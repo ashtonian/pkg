@@ -535,8 +535,8 @@ selection and the `published` check.
 - **The `release-please` run shows `ci` skipped**: the `release-please` or `release-sums`
   job failed. For `release-please`, fix the cause and rerun the run's failed jobs; `ci`
   follows. For `release-sums`, commit the `go.work.sum` lines its log names; the fix's own
-  push runs CI. A failed `sdk-release` skips nothing but `publish`: `ci` runs as a push
-  that publishes nothing, and rerunning the failed jobs selects the release again.
+  push runs CI. A failed `sdk-release` skips only `publish` and `unpublished`: `ci` runs as
+  a push that publishes nothing, and rerunning the failed jobs selects the release again.
 - **`Parse release not published` from the `published` job**: a Parse release is tagged at
   the push's commit and neither this run's `publish` nor a dispatch or earlier attempt
   published it. The error says what `publish` did. After a failed `ci` or `publish`, or a
