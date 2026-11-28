@@ -208,7 +208,7 @@ func (d *Document) pathValue(segs []string, t, elem core.FieldType) (any, bool, 
 	if err != nil || !present {
 		return nil, false, err
 	}
-	return m.boxed(t), true, nil
+	return boxedMember(m, t), true, nil
 }
 
 // arrayValue is entry i's elements of type elem, as arrayMember reads a
@@ -225,7 +225,7 @@ func (d *Document) arrayValue(i uint32, elem core.FieldType) (any, bool, error) 
 			return nil, false, err
 		}
 		if present {
-			out = append(out, m.boxed(elem))
+			out = append(out, boxedMember(m, elem))
 		}
 	}
 	return out, len(out) > 0, nil
@@ -385,58 +385,55 @@ func (d *Document) scalarAt(i uint32) jsonScalar {
 	return s
 }
 
-// pathScalar is a member read as a path of its type reads it, in Row's
-// domain, unboxed: the text of a string, a UUID (lower-case), a timestamp
-// (core.TimestampLayout) or a number member (its canonical decimal text,
-// json.Number boxed), or b for a boolean.
-type pathScalar struct {
-	text string
-	b    bool
-}
-
-// boxed is m as Row's domain holds a member of type t.
-func (m pathScalar) boxed(t core.FieldType) any {
+// boxedMember is m, a member read as a path of type t reads it
+// (readPathScalar), as Row's domain holds it: a number member as its
+// canonical decimal text, a json.Number; a boolean; any other as its text.
+func boxedMember(m core.Scalar, t core.FieldType) any {
 	switch t {
 	case core.FieldTypeBool:
-		return m.b
+		return m.Bool()
 	case core.FieldTypeInt, core.FieldTypeFloat:
-		return json.Number(m.text)
+		return json.Number(m.Text())
 	}
-	return m.text
+	return m.Text()
 }
 
-// readPathScalar is s read as a path of type t, false when it holds no
-// value of t.
-func readPathScalar(s jsonScalar, t core.FieldType) (pathScalar, bool, error) {
-	var m pathScalar
-	present := false
+// readPathScalar is s read as a path of type t reads it, as the Scalar it
+// compares as (core.CompareScalars) in its member type (memberType): a
+// number member's canonical decimal text as a decimal, the text of a
+// string, a UUID (lower-case) or a timestamp (core.TimestampLayout), a
+// boolean. present is false when s holds no value of t.
+func readPathScalar(s jsonScalar, t core.FieldType) (m core.Scalar, present bool, err error) {
 	switch t {
 	case core.FieldTypeString:
-		m.text, present = s.text, s.kind == scalarString
+		return core.TextScalar(s.text), s.kind == scalarString, nil
 	case core.FieldTypeInt, core.FieldTypeFloat:
-		m.text, present = s.text, s.kind == scalarNumber
+		return core.DecimalScalar(s.text), s.kind == scalarNumber, nil
 	case core.FieldTypeDecimal:
 		switch s.kind {
 		case scalarNumber:
-			m.text, present = s.text, true
+			return core.DecimalScalar(s.text), true, nil
 		case scalarString:
-			m.text, present = decimals.StringMember(s.text)
+			text, ok := decimals.StringMember(s.text)
+			return core.DecimalScalar(text), ok, nil
 		}
+		return core.Scalar{}, false, nil
 	case core.FieldTypeBool:
-		m.b, present = s.b, s.kind == scalarBool
+		return core.BoolScalar(s.b), s.kind == scalarBool, nil
 	case core.FieldTypeTimestamp:
-		if s.kind == scalarString {
-			m.text, present = canonicalTimestamp(s.text)
+		if s.kind != scalarString {
+			return core.Scalar{}, false, nil
 		}
+		text, ok := canonicalTimestamp(s.text)
+		return core.TextScalar(text), ok, nil
 	case core.FieldTypeUUID:
-		if s.kind == scalarString {
-			m.text = asciiLower(s.text)
-			present = uuidShape.MatchString(m.text)
+		if s.kind != scalarString {
+			return core.Scalar{}, false, nil
 		}
-	default:
-		return pathScalar{}, false, fmt.Errorf("path type %s is not supported", t)
+		text := asciiLower(s.text)
+		return core.TextScalar(text), uuidShape.MatchString(text), nil
 	}
-	return m, present, nil
+	return core.Scalar{}, false, fmt.Errorf("path type %s is not supported", t)
 }
 
 // pathMember is document member v read as a path of type t, in the domain
@@ -450,11 +447,11 @@ func pathMember(v any, t core.FieldType) (any, bool, error) {
 	}
 	switch t {
 	case core.FieldTypeBool:
-		return m.b, true, nil
+		return m.Bool(), true, nil
 	case core.FieldTypeInt, core.FieldTypeFloat:
-		return heldAs[json.Number](v, m.text), true, nil
+		return heldAs[json.Number](v, m.Text()), true, nil
 	}
-	return heldAs[string](v, m.text), true, nil
+	return heldAs[string](v, m.Text()), true, nil
 }
 
 // heldAs is v itself when it already holds text as a T, and text as a T

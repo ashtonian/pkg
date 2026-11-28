@@ -2,6 +2,7 @@ package filter
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/ashtonian/pkg/parse/core"
 )
@@ -11,28 +12,33 @@ import (
 // set (OpKeyIn) indexed once by its members' canonical values
 // (core.CanonicalValue), so a row's value is found among a set's members
 // by one lookup a column, where Evaluate compares it with each member, and
-// each comparison of a document member read once in its member's canonical
-// form, so a Document's members are compared without boxing. A backend that
-// evaluates its rows in Go compiles a request's filter once and evaluates
-// every row through it. A CompiledFilter is safe for concurrent use.
+// each comparison of a document member or a scalar array's element read
+// once as the value it compares with is read (core.Scalar), so a
+// Document's members and an array's elements are compared without boxing.
+// A backend that evaluates its rows in Go compiles a request's filter once
+// and evaluates every row through it. A CompiledFilter is safe for
+// concurrent use.
 type CompiledFilter struct {
 	root    *FilterNode
 	members map[*FilterNode]*memberIndex
 	keys    map[*FilterNode]*keySetIndex
-	// operands are each comparison of a document member's operand, read
-	// once (CompiledFilter.operand).
+	// operands are each comparison of a document member's or an element's
+	// operand, read once (CompiledFilter.operand).
 	operands map[*FilterNode]compiledOperand
+	// contains are each `$contains` on a scalar array's listed elements,
+	// read once (CompiledFilter.containsOperand).
+	contains map[*FilterNode]*containsOperand
 }
 
 // CompileFilter compiles root, nil for the filter that selects every row.
 // A set holding a member of no canonical value, or a key set of more than
 // maxKeySetColumns columns, is evaluated as Evaluate evaluates it, and a
 // key set's expansion is built once rather than for every row. A
-// comparison of a document member, a path's or a scalar array path's
-// element's, reads its operand once.
+// comparison of a document member or a scalar array's element, and a
+// scalar array's `$contains`, reads its operand once.
 func CompileFilter(root *FilterNode) *CompiledFilter {
 	c := &CompiledFilter{root: root}
-	c.compile(root)
+	c.compile(root, readNone)
 	return c
 }
 
@@ -44,10 +50,13 @@ func (c *CompiledFilter) Evaluate(row Row) (Truth, error) {
 	return c.evaluate(c.root, row)
 }
 
-func (c *CompiledFilter) compile(n *FilterNode) {
+// compile compiles n, a condition within a `$some` / `$none` whose array's
+// elements are read as elements says (readNone outside one).
+func (c *CompiledFilter) compile(n *FilterNode, elements scalarReading) {
 	if n == nil {
 		return
 	}
+	reading := readingOf(n.Field, elements)
 	switch n.Op {
 	case OpKeyIn:
 		if n.Keys != nil {
@@ -55,27 +64,47 @@ func (c *CompiledFilter) compile(n *FilterNode) {
 		}
 		return
 	case OpIn, OpNin:
-		c.compileMembers(n)
+		c.compileMembers(n, reading)
 	case OpEq, OpNe, OpGt, OpGte, OpLt, OpLte:
-		c.compileOperand(n)
+		c.compileOperand(n, reading)
+	case OpContains:
+		c.compileContains(n)
+	case OpSome, OpNone:
+		elements = elementReading(n.Field)
 	}
 	for _, child := range n.Children {
-		c.compile(child)
+		c.compile(child, elements)
 	}
 }
 
-// compileOperand reads the operand of a comparison of a document member
-// (compareScalarMember) once.
-func (c *CompiledFilter) compileOperand(n *FilterNode) {
-	f := n.Field
-	if f == nil || f.Relation != nil || !core.IsKeyType(f.DataType) || f.Path == nil && !isElement(f) {
+// compileOperand reads the operand of a comparison of a value read unboxed
+// as reading reads it (compareScalarLeaf) once.
+func (c *CompiledFilter) compileOperand(n *FilterNode, reading scalarReading) {
+	if reading == readNone {
 		return
 	}
-	m, ok := canonicalMember(f.DataType, n.Value)
+	m, err := operandScalar(reading, scalarInfo(n.Field), n.Value)
 	if c.operands == nil {
 		c.operands = map[*FilterNode]compiledOperand{}
 	}
-	c.operands[n] = compiledOperand{m: m, ok: ok}
+	c.operands[n] = compiledOperand{m: m, ok: err == nil}
+}
+
+// compileContains reads the listed elements of a `$contains` on a scalar
+// array (containsOperand) once.
+func (c *CompiledFilter) compileContains(n *FilterNode) {
+	f := n.Field
+	if f == nil {
+		return
+	}
+	reading := elementReading(f)
+	if reading == readNone {
+		return
+	}
+	if c.contains == nil {
+		c.contains = map[*FilterNode]*containsOperand{}
+	}
+	c.contains[n] = newContainsOperand(reading, elementInfo(f), n.Value)
 }
 
 // memberSet is n's compiled set, nil when n has none or c is nil: Evaluate
@@ -101,9 +130,13 @@ func (c *CompiledFilter) keySet(n *FilterNode) *keySetIndex {
 // both are; null reports a NULL member. Members of one canonical value are
 // kept together and told apart by the comparison Evaluate makes
 // (compareScalar): a float's canonical value is rounded to its precision,
-// where the comparison is exact.
+// where the comparison is exact. scalars are the members as a value read
+// unboxed is (operandScalar), for a set on a document member or a scalar
+// array's element, nil for a set on a column or one holding a member of no
+// Scalar.
 type memberIndex struct {
 	column, member *valueIndex
+	scalars        *core.ScalarSet
 	null           bool
 }
 
@@ -160,9 +193,11 @@ func (x *valueIndex) holds(f *FieldSchema, key, v any) (bool, error) {
 }
 
 // compileMembers indexes a `$in` / `$nin` on a scalar field: a set
-// membershipTruth reaches, of members that each have a canonical value. An
-// empty set is decided before any member is read (compareLeaf).
-func (c *CompiledFilter) compileMembers(n *FilterNode) {
+// membershipTruth reaches, of members that each have a canonical value,
+// and, where the field's value is read unboxed as reading reads it, the
+// members read so. An empty set is decided before any member is read
+// (compareLeaf).
+func (c *CompiledFilter) compileMembers(n *FilterNode, reading scalarReading) {
 	f := n.Field
 	if f == nil || f.Relation != nil || !core.IsKeyType(f.DataType) {
 		return
@@ -171,10 +206,13 @@ func (c *CompiledFilter) compileMembers(n *FilterNode) {
 	if !ok || len(set) == 0 {
 		return
 	}
-	m := &memberIndex{column: newValueIndex(core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}, len(set))}
+	m := &memberIndex{column: newValueIndex(scalarInfo(f), len(set))}
 	m.member = m.column
 	if f.DataType == core.FieldTypeInt || f.DataType == core.FieldTypeFloat {
 		m.member = newValueIndex(memberType(f.DataType), len(set))
+	}
+	if reading != readNone {
+		m.scalars = &core.ScalarSet{}
 	}
 	for _, lit := range set {
 		operand, null, err := storedOperand(f, lit)
@@ -191,11 +229,31 @@ func (c *CompiledFilter) compileMembers(n *FilterNode) {
 		if m.member != m.column && !m.member.add(operand) {
 			return
 		}
+		m.addScalar(reading, f, operand)
 	}
 	if c.members == nil {
 		c.members = map[*FilterNode]*memberIndex{}
 	}
 	c.members[n] = m
+}
+
+// addScalar adds operand, a non-NULL member of a canonical value, to the
+// set's scalars as reading reads it. A member no document member compares
+// with unboxed, a decimal's NaN or infinity, equals none and is left out;
+// any other of no Scalar leaves the set none, so its truth is compareLeaf's.
+func (m *memberIndex) addScalar(reading scalarReading, f *FieldSchema, operand any) {
+	if m.scalars == nil {
+		return
+	}
+	s, err := operandScalar(reading, scalarInfo(f), operand)
+	switch {
+	case errors.Is(err, errNoMemberOperand):
+		return
+	case err != nil:
+		m.scalars = nil
+		return
+	}
+	m.scalars.Add(s)
 }
 
 // truth is the set's `$in` / `$nin` truth for v, the row's non-NULL value,

@@ -352,9 +352,9 @@ func (o *KeyValueOrder) member(doc *Document) (SortValue, error) {
 	if err != nil || !present {
 		return SortValue{}, err
 	}
-	v := SortValue{text: m.text, order: o.text}
+	v := SortValue{text: m.Text(), order: o.text}
 	if o.key.DataType == core.FieldTypeBool {
-		v = SortValue{value: m.b}
+		v = SortValue{value: m.Bool()}
 	}
 	return v, nil
 }

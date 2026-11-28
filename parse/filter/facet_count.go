@@ -143,20 +143,24 @@ func (c *FacetCount) Add(v any) error {
 		}
 		return err
 	}
-	if c.Field.Path != nil && c.Field.typedMember() {
+	if c.Field.Path == nil {
+		// An array column, read as ColumnValue reads it: its Document
+		// (DecodeArray), or a []any of its elements.
+		value, present, err := ColumnValue(c.Field, v)
+		if err != nil || !present {
+			return err
+		}
+		a, err := columnArray(c.Field, value)
+		if err != nil {
+			return facetKeyError(c.Field, err)
+		}
+		return c.addElements(&a)
+	}
+	if c.Field.typedMember() {
 		doc, held := asDocument(v)
 		if held {
 			return c.addMember(doc)
 		}
-	}
-	if c.Field.Path == nil {
-		// An array column's stored JSON text is a list once read as the
-		// column holds it.
-		list, present, err := ColumnValue(c.Field, v)
-		if err != nil || !present {
-			return err
-		}
-		v = list
 	}
 	keys, err := FacetKeys(v, c.Field)
 	if err != nil {
@@ -177,24 +181,28 @@ func (c *FacetCount) addMember(doc *Document) error {
 		return nil
 	}
 	if f.DataType != core.FieldTypeArray {
-		key, ok, err := doc.facetKey(i, f.DataType)
+		key, ok, err := memberFacetKey(doc.scalarAt(i), f.DataType)
 		if ok {
 			c.counts[key]++
 		}
 		return facetKeyError(f, err)
 	}
-	list, _ := doc.entry(i)
-	if list.kind != nodeArray {
-		return nil
-	}
+	a := memberArray(f, doc, i, found)
+	return c.addElements(&a)
+}
+
+// addElements counts a row by a, its list's elements, each distinct key
+// once (FacetKeys), without allocating once the facet has seen as many
+// keys in one row.
+func (c *FacetCount) addElements(a *scalarArray) error {
 	if c.seen == nil {
 		c.seen = map[string]struct{}{}
 	}
 	clear(c.seen)
-	for e := list.at; e < list.at+list.n; e++ {
-		key, ok, err := doc.facetKey(e, f.Elem)
+	for i := range a.len() {
+		key, ok, err := a.key(i)
 		if err != nil {
-			return facetKeyError(f, err)
+			return facetKeyError(c.Field, err)
 		}
 		_, counted := c.seen[key]
 		if !ok || counted {
@@ -220,10 +228,10 @@ func (c *FacetCount) memberRangeKey(doc *Document) (string, bool, error) {
 		return "", false, facetKeyError(f, err)
 	}
 	for k, r := range c.bounds {
-		if r.min != "" && core.CompareDecimalTexts(m.text, r.min) < 0 {
+		if r.min != "" && core.CompareDecimalTexts(m.Text(), r.min) < 0 {
 			continue
 		}
-		if r.max != "" && core.CompareDecimalTexts(m.text, r.max) >= 0 {
+		if r.max != "" && core.CompareDecimalTexts(m.Text(), r.max) >= 0 {
 			continue
 		}
 		return c.cfg.Ranges[k].Key, true, nil

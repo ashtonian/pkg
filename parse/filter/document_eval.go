@@ -10,7 +10,7 @@ import (
 )
 
 // The evaluator's reading of a Document: a path's member is found by binary
-// search and compared as the unboxed pathScalar its type reads, against an
+// search and compared as the unboxed core.Scalar its type reads, against an
 // operand read once (CompiledFilter.operand) or a set's index by canonical
 // value, so a row whose documents are Documents is filtered without boxing
 // a member or parsing text. Each reading here answers as compareLeaf
@@ -49,7 +49,7 @@ func (c *CompiledFilter) compareMember(n *FilterNode, doc *Document) (Truth, err
 	if f.DataType == core.FieldTypeArray {
 		return c.compareArrayMember(n, doc, i, found)
 	}
-	var m pathScalar
+	var m core.Scalar
 	present := false
 	if found {
 		var err error
@@ -58,46 +58,53 @@ func (c *CompiledFilter) compareMember(n *FilterNode, doc *Document) (Truth, err
 			return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
 		}
 	}
-	return c.compareScalarMember(n, m, present)
+	return c.compareScalarLeaf(n, m, present, readMember)
 }
 
-// compareScalarMember is n's truth on m, a member of n's field's type
-// (present false for an absent one): a path's member, or a scalar array
-// path's element under a condition on the element itself.
-func (c *CompiledFilter) compareScalarMember(n *FilterNode, m pathScalar, present bool) (Truth, error) {
+// compareScalarLeaf is n's truth on s, its field's value read unboxed as
+// reading reads it (present false for an absent member): a path's member,
+// or a scalar array's element under a condition on the element itself. It
+// answers as compareLeaf answers for the value boxed, and falls back to it
+// where it holds no operand of the value's kind, or the value is a member
+// compared boxed (typedMember).
+func (c *CompiledFilter) compareScalarLeaf(n *FilterNode, s core.Scalar, present bool, reading scalarReading) (Truth, error) {
 	f, op := n.Field, n.Op
 	t, decided, err := decidedLeaf(f, op, n.Value, present)
 	if decided || err != nil {
 		return t, err
 	}
-	if !typedMember(f.DataType) {
-		return compareLeaf(f, op, n.Value, m.boxed(f.DataType), true, c.memberSet(n))
+	if reading == readMember && !typedMember(f.DataType) {
+		return compareLeaf(f, op, n.Value, boxedMember(s, f.DataType), true, c.memberSet(n))
 	}
 	switch op {
 	case OpEq, OpNe, OpGt, OpGte, OpLt, OpLte:
-		operand, ok := c.operand(n)
+		operand, ok := c.operand(n, reading)
 		if ok {
-			return truthOf(ordered(compareMembers(f.DataType, m, operand), op)), nil
+			order, comparable := core.CompareScalars(s, operand)
+			if comparable {
+				return truthOf(ordered(order, op)), nil
+			}
 		}
 	case OpIn, OpNin:
 		members := c.memberSet(n)
-		if members != nil {
-			return members.memberTruth(f.DataType, op, m), nil
+		if members != nil && members.scalars != nil {
+			return members.scalarTruth(op, s), nil
 		}
 	case OpContains, OpLike, OpILike:
 		pattern, ok := n.Value.(string)
-		if ok && m.isText(f.DataType) {
+		if ok && textDomain(f.DataType) {
 			if op == OpContains {
-				return truthOf(strings.Contains(m.text, pattern)), nil
+				return truthOf(strings.Contains(s.Text(), pattern)), nil
 			}
-			return truthOf(MatchLike(m.text, pattern, op == OpILike)), nil
+			return truthOf(MatchLike(s.Text(), pattern, op == OpILike)), nil
 		}
 	}
-	return compareLeaf(f, op, n.Value, m.boxed(f.DataType), true, c.memberSet(n))
+	return compareLeaf(f, op, n.Value, boxedScalar(s, scalarInfo(f), reading), true, c.memberSet(n))
 }
 
 // typedMember reports a member of type t is compared, keyed and sorted by
-// its pathScalar alone, which every reading of it holds exactly. A
+// its Scalar alone (readPathScalar), which every reading of it holds
+// exactly. A
 // timestamp member is not: its shape is checked as it is read, but an
 // instant that does not exist ("2026-02-30T00:00:00Z") is refused only
 // where it is compared, as PostgreSQL refuses the cast, so it is read
@@ -114,94 +121,68 @@ func (f *FieldSchema) typedMember() bool {
 	return typedMember(t)
 }
 
-// isText reports Row's domain holds a member of type t as its text, a
-// string, which $contains, $like and $ilike match.
-func (m pathScalar) isText(t core.FieldType) bool {
+// textDomain reports Row's domain holds a member or an element of type t
+// as its text, a string, which $contains, $like and $ilike match.
+func textDomain(t core.FieldType) bool {
 	return t != core.FieldTypeBool && t != core.FieldTypeInt && t != core.FieldTypeFloat
 }
 
-// compareMembers orders a and b, two members of type t, as compareScalar
-// orders the values Row's domain holds them as: a number member exactly as
-// a decimal, by its canonical text; a boolean false first; any other by
-// its canonical text's code points, which order as its values do
-// (core.TextOrdered).
-func compareMembers(t core.FieldType, a, b pathScalar) int {
-	switch memberType(t).Type {
-	case core.FieldTypeBool:
-		switch {
-		case a.b == b.b:
-			return 0
-		case b.b:
-			return -1
-		}
-		return 1
-	case core.FieldTypeDecimal:
-		return core.CompareDecimalTexts(a.text, b.text)
-	}
-	return strings.Compare(a.text, b.text)
-}
-
-// operand is n's value as compareMembers compares a member with it, read
-// once when c compiled n; ok is false for a NULL value or one of no
-// canonical value, which compareLeaf decides.
-func (c *CompiledFilter) operand(n *FilterNode) (pathScalar, bool) {
+// operand is n's value as compareScalarLeaf compares a value read as
+// reading reads it with it (operandScalar), read once when c compiled n; ok
+// is false for a NULL value or one of no Scalar, which compareLeaf decides.
+func (c *CompiledFilter) operand(n *FilterNode, reading scalarReading) (core.Scalar, bool) {
 	if c != nil {
 		o, compiled := c.operands[n]
 		if compiled {
 			return o.m, o.ok
 		}
 	}
-	return canonicalMember(n.Field.DataType, n.Value)
+	s, err := operandScalar(reading, scalarInfo(n.Field), n.Value)
+	return s, err == nil
 }
 
 // compiledOperand is a comparison's operand as operand reads it.
 type compiledOperand struct {
-	m  pathScalar
+	m  core.Scalar
 	ok bool
 }
 
 // canonicalMember is lit, a filter value, as a member of type t holds it
-// (pathScalar): the canonical value of its stored value (core.StoredValue)
-// in the member's type (memberType). ok is false for NULL, for a value of no
-// canonical value, and for a decimal's NaN or infinity, which no member
-// holds and compareLeaf orders.
-func canonicalMember(t core.FieldType, lit any) (pathScalar, bool) {
+// (readPathScalar): the canonical value of its stored value
+// (core.StoredValue) in the member's type (memberType). ok is false for
+// NULL, for a value of no canonical value, and for a decimal's NaN or
+// infinity, which no member holds and compareLeaf orders.
+func canonicalMember(t core.FieldType, lit any) (core.Scalar, bool) {
 	stored, null, err := core.StoredValue(lit)
 	if err != nil || null {
-		return pathScalar{}, false
+		return core.Scalar{}, false
 	}
 	typ := memberType(t)
 	v, err := core.CanonicalValue(typ, stored)
 	if err != nil {
-		return pathScalar{}, false
+		return core.Scalar{}, false
 	}
-	var m pathScalar
 	switch x := v.(type) {
 	case string:
-		if typ.Type == core.FieldTypeDecimal && !canonicalDecimal(x) {
-			return pathScalar{}, false
+		if typ.Type != core.FieldTypeDecimal {
+			return core.TextScalar(x), true
 		}
-		m.text = x
+		if !canonicalDecimal(x) {
+			return core.Scalar{}, false
+		}
+		return core.DecimalScalar(x), true
 	case bool:
-		m.b = x
-	default:
-		return pathScalar{}, false
+		return core.BoolScalar(x), true
 	}
-	return m, true
+	return core.Scalar{}, false
 }
 
-// memberTruth is the set's `$in` / `$nin` truth for v, a document member's
-// non-NULL value of type t, as truth gives it, found by the canonical value
-// the set indexes its members by (core.CanonicalValue). A member's types
-// have one canonical value per value, so a member found is equal and none
-// is compared again.
-func (m *memberIndex) memberTruth(t core.FieldType, op FilterOperator, v pathScalar) Truth {
-	var key any = v.text
-	if t == core.FieldTypeBool {
-		key = v.b
-	}
-	_, found := m.member.members[key]
-	in := truthOf(found)
+// scalarTruth is the set's `$in` / `$nin` truth for v, a value of the
+// field read unboxed as the set's reading reads it, as truth gives it,
+// found among the members read so (scalars). Each value has one Scalar, so
+// a member found is equal and none is compared again.
+func (m *memberIndex) scalarTruth(op FilterOperator, v core.Scalar) Truth {
+	in := truthOf(m.scalars.Has(v))
 	if in == False && m.null {
 		return Unknown
 	}
@@ -213,25 +194,28 @@ func (m *memberIndex) memberTruth(t core.FieldType, op FilterOperator, v pathSca
 
 // compareArrayMember is n's truth on doc's array member at i (found false
 // for none): present while it holds an element of its type, as PathValue
-// reads it.
+// reads it. A `$contains` of elements of a type read unboxed
+// (typedMember) compares them so; any other comparison, and one listing an
+// element no member compares with unboxed, is compareLeaf's on the
+// elements boxed.
 func (c *CompiledFilter) compareArrayMember(n *FilterNode, doc *Document, i uint32, found bool) (Truth, error) {
 	f := n.Field
-	present := false
-	if found {
-		var err error
-		present, err = doc.holdsElementOf(i, f.Elem)
-		if err != nil {
-			return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
-		}
+	a := memberArray(f, doc, i, found)
+	present, err := a.present()
+	if err != nil {
+		return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
 	}
 	t, decided, err := decidedLeaf(f, n.Op, n.Value, present)
 	if decided || err != nil {
 		return t, err
 	}
 	if n.Op == OpContains && typedMember(f.Elem) {
-		t, ok := doc.arrayContains(i, f.Elem, n.Value)
-		if ok {
-			return t, nil
+		o := c.containsOperand(n, readMember)
+		if o.err == nil {
+			t, err := o.truth(&a)
+			if err == nil {
+				return t, nil
+			}
 		}
 	}
 	v, _, err := doc.arrayValue(i, f.Elem)
@@ -239,87 +223,6 @@ func (c *CompiledFilter) compareArrayMember(n *FilterNode, doc *Document, i uint
 		return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
 	}
 	return compareLeaf(f, n.Op, n.Value, v, true, c.memberSet(n))
-}
-
-// holdsElementOf reports entry i is an array holding an element of type
-// elem.
-func (d *Document) holdsElementOf(i uint32, elem core.FieldType) (bool, error) {
-	a, _ := d.entry(i)
-	if a.kind != nodeArray {
-		return false, nil
-	}
-	for e := a.at; e < a.at+a.n; e++ {
-		_, present, err := readPathScalar(d.scalarAt(e), elem)
-		if err != nil || present {
-			return present, err
-		}
-	}
-	return false, nil
-}
-
-// arrayContains is arrayContains of entry i, an array member of elements of
-// type elem, unboxed; ok is false where a listed element has no canonical
-// value, which arrayContains decides.
-func (d *Document) arrayContains(i uint32, elem core.FieldType, lit any) (Truth, bool) {
-	want, isList := core.AnySlice(lit)
-	if !isList {
-		want = []any{lit}
-	}
-	a, _ := d.entry(i)
-	for _, w := range want {
-		operand, ok := canonicalMember(elem, w)
-		if !ok {
-			return False, false
-		}
-		found := false
-		for e := a.at; e < a.at+a.n && !found; e++ {
-			m, present, err := readPathScalar(d.scalarAt(e), elem)
-			if err != nil {
-				return False, false
-			}
-			found = present && compareMembers(elem, m, operand) == 0
-		}
-		if !found {
-			return False, true
-		}
-	}
-	return True, true
-}
-
-// memberElements is `$some` / `$none` of n on doc's scalar array member,
-// each element of its type tested as evaluateElements tests it.
-func (c *CompiledFilter) memberElements(n *FilterNode, doc *Document) (Truth, error) {
-	f := n.Field
-	child, direct := elementCondition(n)
-	found := false
-	i, ok := doc.path(f.Path.Segments)
-	a, _ := doc.entry(i)
-	if ok && a.kind == nodeArray {
-		for e := a.at; e < a.at+a.n && !found; e++ {
-			m, present, err := readPathScalar(doc.scalarAt(e), f.Elem)
-			if err != nil {
-				return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
-			}
-			if !present {
-				continue
-			}
-			if len(n.Children) == 0 {
-				found = true
-				break
-			}
-			var t Truth
-			if direct {
-				t, err = c.compareScalarMember(child, m, true)
-			} else {
-				t, err = c.evaluate(child, ElementRow{Element: m.boxed(f.Elem)})
-			}
-			if err != nil {
-				return False, err
-			}
-			found = t == True
-		}
-	}
-	return truthOf(found == (n.Op == OpSome)), nil
 }
 
 // documentElements is `$some` / `$none` of n on doc, a JSON array document,

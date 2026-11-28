@@ -37,54 +37,45 @@ func (r *record) value(i int) any {
 	if i >= len(r.values) {
 		return nil
 	}
-	switch d := r.values[i].(type) {
-	case *document:
-		return d.stored
-	case *list:
+	d, read := r.values[i].(*document)
+	if read {
 		return d.stored
 	}
 	return r.values[i]
 }
 
 // read is the row's value of the column at position i as a filter, a sort
-// key or a facet reads it: a JSON column's reading, otherwise its storage
-// form.
+// key or a facet reads it: a JSON or array column's reading, otherwise its
+// storage form.
 func (r *record) read(i int) any {
 	if i >= len(r.values) {
 		return nil
 	}
-	switch d := r.values[i].(type) {
-	case *document:
+	d, read := r.values[i].(*document)
+	if read {
 		return &d.doc
-	case *list:
-		return d.elements
 	}
 	return r.values[i]
 }
 
-// document is a document's or a geo shape's JSON text as a record holds it
-// (core.StorageValue), read once as the row is written (filter.Document),
-// so a filter, sort key or facet reads every row's without decoding it.
-// The Document shares the text where it can and holds no pointer the
-// collector scans but its own two; every reader shares it and none changes
-// it. A patch edits its own decoding of the text.
+// document is a document's, a geo shape's or an array's JSON text as a
+// record holds it (core.StorageValue), read once as the row is written
+// (filter.Document; an array's elements as its column reads them,
+// filter.DecodeArray), so a filter, sort key or facet reads every row's
+// without decoding it. The Document shares the text where it can and holds
+// no pointer the collector scans but its own two; every reader shares it
+// and none changes it. A patch edits its own decoding of the text.
 type document struct {
 	stored any
 	doc    filter.Document
 }
 
-// list is an array's JSON text as a record holds it, with its elements read
-// once as the row is written, each its element type's value
-// (filter.ColumnValue), boxed once so reading them allocates nothing.
-type list struct {
-	stored   any
-	elements any
-}
-
 // holding is v, a stored value of a column of type t, as a record holds
-// it: a JSON column's text with its reading (document, list), any other
+// it: a JSON or array column's text with its reading (document), any other
 // value as it is. Text that does not read so is held as it is, and every
-// read of it fails as it fails to.
+// read of it fails as it fails to; so is an array of an element type of no
+// order, which only a schema built by hand declares, read from its text on
+// every read.
 func holding(t core.TypeInfo, v any) any {
 	switch t.Type {
 	case core.FieldTypeJSON, core.FieldTypeObject, core.FieldTypeGeo:
@@ -104,17 +95,21 @@ func holding(t core.TypeInfo, v any) any {
 		d := &document{stored: v, doc: doc}
 		return d
 	case core.FieldTypeArray:
-		switch v.(type) {
-		case string, []byte:
+		var text string
+		switch s := v.(type) {
+		case string:
+			text = s
+		case []byte:
+			text = string(s)
 		default:
 			return v
 		}
-		elements, present, err := filter.ColumnValue(&filter.FieldSchema{DataType: t.Type, Elem: t.Elem, NumberKind: t.NumberKind}, v)
-		if err != nil || !present {
+		doc, err := filter.DecodeArray(&filter.FieldSchema{DataType: t.Type, Elem: t.Elem, NumberKind: t.NumberKind}, text)
+		if err != nil {
 			return v
 		}
-		l := &list{stored: v, elements: elements}
-		return l
+		d := &document{stored: v, doc: doc}
+		return d
 	}
 	return v
 }

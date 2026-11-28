@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/filter/filtertest"
 )
@@ -102,13 +103,29 @@ func TestEvaluateArrayConformance(t *testing.T) {
 	t.Run("decoded", func(t *testing.T) {
 		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
 			return r.ID, byColumn(map[string]any{"id": r.ID, "doc": decodedJSON(t, r.Doc),
-				"labels": decodedJSON(t, r.Labels), "scores": decodedJSON(t, r.Scores), "lines": decodedJSON(t, r.Lines)})
+				"labels": decodedJSON(t, r.Labels), "scores": decodedJSON(t, r.Scores), "weights": decodedJSON(t, r.Weights), "lines": decodedJSON(t, r.Lines)})
 		}))
 	})
 	t.Run("parsed", func(t *testing.T) {
 		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
 			return r.ID, byColumn(map[string]any{"id": r.ID, "doc": parsedDocument(t, r.Doc),
-				"labels": r.Labels, "scores": r.Scores, "lines": parsedDocument(t, r.Lines)})
+				"labels": r.Labels, "scores": r.Scores, "weights": r.Weights, "lines": parsedDocument(t, r.Lines)})
+		}))
+	})
+	// An array column held as its JSON text, as SQLite holds one, and as
+	// the Document the memory store reads the text into (DecodeArray).
+	t.Run("JSON text", func(t *testing.T) {
+		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
+			return r.ID, byColumn(map[string]any{"id": r.ID, "doc": r.Doc,
+				"labels": storedText(t, schema, "labels", r.Labels), "scores": storedText(t, schema, "scores", r.Scores),
+				"weights": storedText(t, schema, "weights", r.Weights), "lines": r.Lines})
+		}))
+	})
+	t.Run("decoded arrays", func(t *testing.T) {
+		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
+			return r.ID, byColumn(map[string]any{"id": r.ID, "doc": parsedDocument(t, r.Doc),
+				"labels": decodedArray(t, schema, "labels", r.Labels), "scores": decodedArray(t, schema, "scores", r.Scores),
+				"weights": decodedArray(t, schema, "weights", r.Weights), "lines": parsedDocument(t, r.Lines)})
 		}))
 	})
 }
@@ -357,6 +374,33 @@ func parsedDocument(t *testing.T, v any) any {
 }
 
 // decodedJSON is v as generic JSON (numbers as json.Number), nil for null.
+// storedText is v, a value of schema's field, in the form a row stores it
+// (core.StorageValue): an array as its JSON text.
+func storedText(t *testing.T, schema *filter.ResourceSchema, field string, v any) any {
+	t.Helper()
+	f := schema.Fields[field]
+	stored, err := core.StorageValue(core.TypeInfo{Type: f.DataType, Elem: f.Elem, NumberKind: f.NumberKind}, v)
+	if err != nil {
+		t.Fatalf("store %s %v: %v", field, v, err)
+	}
+	return stored
+}
+
+// decodedArray is v, a value of schema's array field, as the memory store
+// holds it: its stored text read once (filter.DecodeArray). NULL is nil.
+func decodedArray(t *testing.T, schema *filter.ResourceSchema, field string, v any) any {
+	t.Helper()
+	text, isText := storedText(t, schema, field, v).(string)
+	if !isText {
+		return nil
+	}
+	doc, err := filter.DecodeArray(schema.Fields[field], text)
+	if err != nil {
+		t.Fatalf("decode %s %s: %v", field, text, err)
+	}
+	return &doc
+}
+
 func decodedJSON(t *testing.T, v any) any {
 	b, err := json.Marshal(v)
 	if err != nil {

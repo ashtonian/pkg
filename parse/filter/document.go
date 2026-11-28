@@ -74,6 +74,11 @@ const (
 	// then the arena offset of the key's span, its offset and length as two
 	// little-endian uint32s.
 	keyLong
+	// columnElements marks the root of an array column's Document
+	// (DecodeArray): each of its elements is the value of the column's
+	// element type ColumnValue normalizes it to, rather than JSON's reading
+	// of the element.
+	columnElements
 )
 
 // node is one JSON value of a Document.

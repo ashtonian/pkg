@@ -40,13 +40,27 @@ func FacetKeys(v any, f *FieldSchema) ([]string, error) {
 	if v == nil {
 		return nil, nil
 	}
-	items, ok := core.AnySlice(v)
-	if !ok {
-		return nil, fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+	a := scalarArray{field: f, reading: readColumn}
+	items, isSlice := core.AnySlice(v)
+	switch {
+	case isSlice:
+		a.items = items
+	default:
+		var err error
+		a, err = columnArray(f, v)
+		if err != nil {
+			return nil, fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		}
 	}
+	return a.distinctKeys(f)
+}
+
+// distinctKeys are the array's elements' facet keys, each once, in the
+// order their elements are held.
+func (a *scalarArray) distinctKeys(f *FieldSchema) ([]string, error) {
 	var keys distinctKeys
-	for _, item := range items {
-		key, ok, err := valueFacetKey(item, f.Elem, f.NumberKind)
+	for i := range a.len() {
+		key, ok, err := a.key(i)
 		if err != nil {
 			return nil, facetKeyError(f, err)
 		}
@@ -68,45 +82,32 @@ func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 		return nil, nil
 	}
 	if f.DataType != core.FieldTypeArray {
-		key, ok, err := d.facetKey(i, f.DataType)
+		key, ok, err := memberFacetKey(d.scalarAt(i), f.DataType)
 		if err != nil || !ok {
 			return nil, facetKeyError(f, err)
 		}
 		return []string{key}, nil
 	}
-	list, _ := d.entry(i)
-	if list.kind != nodeArray {
-		return nil, nil
-	}
-	var keys distinctKeys
-	for e := list.at; e < list.at+list.n; e++ {
-		key, ok, err := d.facetKey(e, f.Elem)
-		if err != nil {
-			return nil, facetKeyError(f, err)
-		}
-		if ok {
-			keys.add(key)
-		}
-	}
-	return keys.list, nil
+	a := memberArray(f, d, i, ok)
+	return a.distinctKeys(f)
 }
 
-// facetKey is entry i's key as a member of type t reads it (pathMember):
+// memberFacetKey is s's key as a member of type t reads it (pathMember):
 // its canonical text (core.CanonicalText), a number member exactly as
 // written, read without boxing it where the member's text is its key
 // (typedMember).
-func (d *Document) facetKey(i uint32, t core.FieldType) (string, bool, error) {
-	m, present, err := readPathScalar(d.scalarAt(i), t)
+func memberFacetKey(s jsonScalar, t core.FieldType) (string, bool, error) {
+	m, present, err := readPathScalar(s, t)
 	if err != nil || !present {
 		return "", false, err
 	}
 	switch {
 	case t == core.FieldTypeBool:
-		return strconv.FormatBool(m.b), true, nil
+		return strconv.FormatBool(m.Bool()), true, nil
 	case typedMember(t):
-		return m.text, true, nil
+		return m.Text(), true, nil
 	}
-	text, err := core.CanonicalText(memberType(t), m.boxed(t))
+	text, err := core.CanonicalText(memberType(t), boxedMember(m, t))
 	if err != nil {
 		return "", false, err
 	}

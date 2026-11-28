@@ -1,0 +1,398 @@
+package core
+
+import (
+	"cmp"
+	"fmt"
+	"math"
+	"reflect"
+	"strings"
+
+	"github.com/ashtonian/pkg/gowalker"
+)
+
+// Scalar is a value of a key type (IsKeyType) as CompareCanonical compares
+// it, held without an interface: a number by value — an integer within
+// int64 or uint64, whether written as an integer or as a float, else a
+// float64, a float column's NaN among them — a decimal column's value as
+// its canonical text (DecimalText) or PostgreSQL's NaN or infinities, the
+// canonical text of any other type whose text orders as its values do
+// (TextOrdered), or a boolean. CompareCanonical reduces the values it
+// orders to Scalars (ScalarOf) and orders those (CompareScalars), so a
+// reader that holds its values unboxed, a Document's array elements,
+// compares them by the one order every reader is held to. Each value has
+// one Scalar, so two Scalars of one type are equal (==) exactly where
+// CompareScalars orders them equal, and a set of Scalars finds a value by
+// it. The zero Scalar is no value.
+type Scalar struct {
+	text string
+	bits uint64
+	kind scalarKind
+}
+
+type scalarKind uint8
+
+// The zero scalarKind is the zero Scalar's, no value.
+const (
+	// scalarSigned is an integer within int64, scalarUnsigned one above
+	// math.MaxInt64 within uint64, and scalarFloat a float64 that is
+	// neither: one with a fraction, one beyond 64 bits, an infinity or NaN.
+	scalarSigned scalarKind = iota + 1
+	scalarUnsigned
+	scalarFloat
+	scalarDecimal
+	scalarText
+	scalarBool
+)
+
+// IntScalar is i, a value of an int column.
+func IntScalar(i int64) Scalar {
+	s := Scalar{bits: uint64(i), kind: scalarSigned}
+	return s
+}
+
+// UintScalar is u, a value of an int column of an unsigned kind.
+func UintScalar(u uint64) Scalar {
+	if u <= math.MaxInt64 {
+		return IntScalar(int64(u))
+	}
+	s := Scalar{bits: u, kind: scalarUnsigned}
+	return s
+}
+
+// FloatScalar is f, a value of a float column, NaN included. A float32
+// column's value is held at float32 precision already (NormalizeStored).
+// An integral f within 64 bits is held as that integer, -0 as 0, so a
+// float and an integer of one value are one Scalar.
+func FloatScalar(f float64) Scalar {
+	integral := f == math.Trunc(f) && f >= -two63 && f < 2*two63
+	switch {
+	case integral && f >= two63:
+		return UintScalar(uint64(f))
+	case integral:
+		return IntScalar(int64(f))
+	case math.IsNaN(f):
+		f = math.NaN()
+	}
+	s := Scalar{bits: math.Float64bits(f), kind: scalarFloat}
+	return s
+}
+
+// TextScalar is s, the canonical text (CanonicalText) of a value of a type
+// whose text orders as its values do (TextOrdered): a string, a UUID, a
+// timestamp, a date and the rest.
+func TextScalar(text string) Scalar {
+	s := Scalar{text: text, kind: scalarText}
+	return s
+}
+
+// BoolScalar is b, a value of a bool column.
+func BoolScalar(b bool) Scalar {
+	s := Scalar{kind: scalarBool}
+	if b {
+		s.bits = 1
+	}
+	return s
+}
+
+// DecimalScalar is s, a decimal column's value as its canonical text
+// (DecimalText), or PostgreSQL's text for its NaN or an infinity
+// (NonFinite).
+func DecimalScalar(s string) Scalar {
+	rank := decimalTextRank(s)
+	if rank != 0 {
+		return decimalScalar("", rank)
+	}
+	return decimalScalar(s, 0)
+}
+
+// decimalScalar is a decimal column's value: s, its canonical text, or, for
+// PostgreSQL's NaN and infinities, rank (nonFiniteRank).
+func decimalScalar(text string, rank int) Scalar {
+	s := Scalar{text: text, bits: uint64(int64(rank)), kind: scalarDecimal}
+	return s
+}
+
+// Text is the text s holds: a decimal's canonical text, or a text type's;
+// "" for any other.
+func (s Scalar) Text() string { return s.text }
+
+// Bool is the boolean s holds, false for any other.
+func (s Scalar) Bool() bool { return s.kind == scalarBool && s.bits == 1 }
+
+// Value is s as a column of type t holds it, the value StoredScalar reads:
+// an int column's number as an int64, or a uint64 for a column of an
+// unsigned kind or above math.MaxInt64; a float column's as a float64; a
+// decimal column's canonical text, or PostgreSQL's text for its NaN or an
+// infinity; a text type's text; a boolean. It is nil for the zero Scalar.
+// Boxing a number or a text allocates, so a reader that compares Scalars
+// boxes one only where a comparison takes a boxed value.
+func (s Scalar) Value(t TypeInfo) any {
+	switch s.kind {
+	case scalarSigned:
+		switch {
+		case t.Type == FieldTypeFloat:
+			return float64(int64(s.bits))
+		case isUnsignedKind(t.NumberKind) && int64(s.bits) >= 0:
+			return s.bits
+		}
+		return int64(s.bits)
+	case scalarUnsigned:
+		if t.Type == FieldTypeFloat {
+			return float64(s.bits)
+		}
+		return s.bits
+	case scalarFloat:
+		return math.Float64frombits(s.bits)
+	case scalarDecimal:
+		switch int64(s.bits) {
+		case 2:
+			return "NaN"
+		case 1:
+			return "Infinity"
+		case -1:
+			return "-Infinity"
+		}
+		return s.text
+	case scalarText:
+		return s.text
+	case scalarBool:
+		return s.bits == 1
+	}
+	return nil
+}
+
+func operandScalar(o operand) Scalar {
+	switch o.kind {
+	case operandUnsigned:
+		return UintScalar(o.bits)
+	case operandFloat:
+		return FloatScalar(o.float())
+	}
+	return IntScalar(int64(o.bits))
+}
+
+func (s Scalar) number() bool {
+	return s.kind == scalarSigned || s.kind == scalarUnsigned || s.kind == scalarFloat
+}
+
+func (s Scalar) nan() bool {
+	return s.kind == scalarFloat && math.IsNaN(math.Float64frombits(s.bits))
+}
+
+func (s Scalar) operand() operand {
+	o := operand{bits: s.bits, kind: operandSigned}
+	switch s.kind {
+	case scalarUnsigned:
+		o.kind = operandUnsigned
+	case scalarFloat:
+		o.kind = operandFloat
+	}
+	return o
+}
+
+// CompareScalars orders a and b, two Scalars of one column's type, as
+// CompareCanonical orders the values they hold, returning -1, 0 or +1:
+// numbers by value, exactly, a float column's NaN after every number and
+// equal to NaN; a decimal column's by value, -Infinity first and Infinity
+// then NaN last; text by code point; false before true. ok is false for
+// two of different kinds (a number and a text, say), which no type holds
+// together but an object's or an untyped key's, and for the zero Scalar.
+func CompareScalars(a, b Scalar) (c int, ok bool) {
+	switch {
+	case a.number() && b.number():
+		return compareNumberReadings(a.operand(), a.nan(), b.operand(), b.nan()), true
+	case a.kind != b.kind:
+		return 0, false
+	}
+	switch a.kind {
+	case scalarDecimal:
+		ar, br := int64(a.bits), int64(b.bits)
+		if ar == 0 && br == 0 {
+			return compareDecimalText(a.text, b.text), true
+		}
+		return cmp.Compare(ar, br), true
+	case scalarText:
+		return strings.Compare(a.text, b.text), true
+	case scalarBool:
+		return cmp.Compare(a.bits, b.bits), true
+	}
+	return 0, false
+}
+
+// ScalarOf is v, a value of a column of type t, as the Scalar CompareCanonical
+// compares it: read as the database holds it (StoredValue), then as t reads
+// it — a number of an int or float column by value, a float32 column's at
+// float32 precision; a decimal's canonical text; any other key type's
+// canonical text, in whichever spelling it is written; a bool. An object's
+// or an untyped key's value is the scalar it reduces to. NULL, a value t
+// cannot hold, and a type with no order are errors.
+func ScalarOf(t TypeInfo, v any) (Scalar, error) {
+	x, null, err := StoredValue(v)
+	if err != nil {
+		return Scalar{}, err
+	}
+	if null {
+		return Scalar{}, fmt.Errorf("a %s value is NULL", t.Type)
+	}
+	s, held, err := scalarOf(t, x)
+	if err != nil {
+		return Scalar{}, err
+	}
+	if !held {
+		return Scalar{}, fmt.Errorf("%s does not hold a %s value", gowalker.TypeText(reflect.TypeOf(x)), t.Type)
+	}
+	return s, nil
+}
+
+// scalarOf reduces x, a stored value other than NULL, as a value of type t;
+// held is false for a value t cannot hold, which CompareCanonical reports
+// as incomparable with the value it is compared with. err is an error
+// reading x as t, or a type with no order.
+func scalarOf(t TypeInfo, x any) (s Scalar, held bool, err error) {
+	switch t.Type {
+	case FieldTypeInt, FieldTypeFloat:
+		o, nan, ok, err := numberReading(t, x)
+		if nan {
+			return FloatScalar(math.NaN()), true, nil
+		}
+		return operandScalar(o), ok, err
+	case FieldTypeDecimal:
+		rank := nonFiniteRank(FieldTypeDecimal, x)
+		if rank != 0 {
+			return decimalScalar("", rank), true, nil
+		}
+		text, err := DecimalText(x)
+		return decimalScalar(text, 0), err == nil, nil
+	case FieldTypeString, FieldTypeUUID, FieldTypeTimestamp, FieldTypeDate, FieldTypeTime,
+		FieldTypeInterval, FieldTypeInet, FieldTypeCIDR, FieldTypeMACAddr:
+		text, err := canonicalText(t.Type, plainString(x))
+		if err != nil {
+			return Scalar{}, false, err
+		}
+		return TextScalar(text), true, nil
+	case FieldTypeBool:
+		b, ok := boolean(x)
+		return BoolScalar(b), ok, nil
+	case FieldTypeObject, "":
+		return untypedScalar(x)
+	}
+	return Scalar{}, false, fmt.Errorf("a %s value has no order", t.Type)
+}
+
+// numberReading is x, a stored value of an int or float column of type t,
+// as a number compares: its operand by value; for a float column nan,
+// which a stored value may be though no request value is, and a float32
+// column's finite value at float32 precision, which its column holds it
+// at. ok is false for a value that is no number of t.
+func numberReading(t TypeInfo, x any) (o operand, nan, ok bool, err error) {
+	if t.Type == FieldTypeFloat {
+		if isNaN(x) {
+			return operand{}, true, true, nil
+		}
+		if t.NumberKind == reflect.Float32 && IsNumber(x) && !isInf(x) {
+			f, err := NormalizeFloat(x, reflect.Float32)
+			if err != nil {
+				return operand{}, false, false, err
+			}
+			x = f
+		}
+	}
+	o, ok = numberOperand(x)
+	return o, false, ok, nil
+}
+
+// compareNumberReadings orders two numbers as numberReading reads them: by
+// value, exactly, NaN after every number and equal to NaN. It is the one
+// order of numbers CompareScalars and CompareCanonical share.
+func compareNumberReadings(x operand, xnan bool, y operand, ynan bool) int {
+	switch {
+	case xnan && ynan:
+		return 0
+	case xnan:
+		return 1
+	case ynan:
+		return -1
+	}
+	return compareOperands(x, y)
+}
+
+// compareNumberValues orders x and y, two stored values of an int or float
+// column of type t, as CompareScalars orders their Scalars, without reading
+// either into one: a lock order, a keyset and a column's comparison order
+// numbers on every row.
+func compareNumberValues(t TypeInfo, x, y any) (int, error) {
+	xo, xnan, xok, err := numberReading(t, x)
+	if err != nil {
+		return 0, err
+	}
+	yo, ynan, yok, err := numberReading(t, y)
+	if err != nil {
+		return 0, err
+	}
+	if !xok || !yok {
+		return 0, incomparable(t.Type, x, y)
+	}
+	return compareNumberReadings(xo, xnan, yo, ynan), nil
+}
+
+// ScalarSet is a set of Scalars of one type, which holds a value exactly
+// where == finds its Scalar: a text or a decimal by its text, any other
+// Scalar by its bits, so a lookup hashes a string or a uint64 and never a
+// Scalar. The zero ScalarSet is empty and ready to use. Adding to it is
+// not safe for concurrent use; finding in it is.
+type ScalarSet struct {
+	texts    map[string]struct{}
+	decimals map[string]struct{}
+	// bits holds the bits of every other Scalar, with a bit set for each
+	// kind of Scalar the set holds of them.
+	bits map[uint64]uint8
+}
+
+// Add adds s to the set.
+func (set *ScalarSet) Add(s Scalar) {
+	switch {
+	case s.kind == scalarText:
+		if set.texts == nil {
+			set.texts = map[string]struct{}{}
+		}
+		set.texts[s.text] = struct{}{}
+	case s.kind == scalarDecimal && s.bits == 0:
+		if set.decimals == nil {
+			set.decimals = map[string]struct{}{}
+		}
+		set.decimals[s.text] = struct{}{}
+	default:
+		if set.bits == nil {
+			set.bits = map[uint64]uint8{}
+		}
+		set.bits[s.bits] |= 1 << s.kind
+	}
+}
+
+// Has reports the set holds s.
+func (set *ScalarSet) Has(s Scalar) bool {
+	switch {
+	case s.kind == scalarText:
+		_, ok := set.texts[s.text]
+		return ok
+	case s.kind == scalarDecimal && s.bits == 0:
+		_, ok := set.decimals[s.text]
+		return ok
+	}
+	return set.bits[s.bits]&(1<<s.kind) != 0
+}
+
+// untypedScalar reduces x, a value of a column whose type names no scalar,
+// to the scalar it is: a number, a text or a boolean.
+func untypedScalar(x any) (Scalar, bool, error) {
+	if IsNumber(x) {
+		o, ok := numberOperand(x)
+		return operandScalar(o), ok, nil
+	}
+	s, ok := text(x)
+	if ok {
+		return TextScalar(s), true, nil
+	}
+	b, ok := boolean(x)
+	return BoolScalar(b), ok, nil
+}

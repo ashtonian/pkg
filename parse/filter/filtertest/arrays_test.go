@@ -10,7 +10,8 @@ import (
 )
 
 // The resource declaration and the stored row differ only in Labels' Go
-// element type: every field, tag and other type is the same.
+// element type and Weights' JSON text: every field, tag and other type is
+// the same.
 func TestArrayResourceDeclaresArrayRecord(t *testing.T) {
 	row, decl := reflect.TypeFor[ArrayRecord](), reflect.TypeFor[arrayResource]()
 	if !assert.Equal(t, row.NumField(), decl.NumField()) {
@@ -20,10 +21,13 @@ func TestArrayResourceDeclaresArrayRecord(t *testing.T) {
 		r, d := row.Field(i), decl.Field(i)
 		assert.Equal(t, r.Name, d.Name)
 		assert.Equal(t, r.Tag, d.Tag, r.Name)
-		if r.Name == "Labels" {
+		switch r.Name {
+		case "Labels":
 			assert.Equal(t, reflect.PointerTo(d.Type.Elem()), r.Type.Elem())
-			continue
+		case "Weights":
+			assert.True(t, r.Type.ConvertibleTo(d.Type), "Weights holds the declared []float64")
+		default:
+			assert.Equal(t, r.Type, d.Type, r.Name)
 		}
-		assert.Equal(t, r.Type, d.Type, r.Name)
 	}
 }

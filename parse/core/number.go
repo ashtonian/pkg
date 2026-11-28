@@ -201,15 +201,20 @@ func CompareNumbers(a, b any) (cmp int, ok bool) {
 	if !ok {
 		return 0, false
 	}
+	return compareOperands(x, y), true
+}
+
+// compareOperands orders two operands by value, exactly.
+func compareOperands(x, y operand) int {
 	switch {
 	case x.kind == operandFloat && y.kind == operandFloat:
-		return compareFloats(x.float(), y.float()), true
+		return compareFloats(x.float(), y.float())
 	case x.kind == operandFloat:
-		return -compareIntFloat(y, x.float()), true
+		return -compareIntFloat(y, x.float())
 	case y.kind == operandFloat:
-		return compareIntFloat(x, y.float()), true
+		return compareIntFloat(x, y.float())
 	}
-	return compareInts(x, y), true
+	return compareInts(x, y)
 }
 
 // operand is a number reduced for comparison: an int64, a uint64 above
@@ -542,14 +547,20 @@ func nonFiniteRank(t FieldType, v any) int {
 			return -1
 		}
 	case t == FieldTypeDecimal && rv.Kind() == reflect.String:
-		switch rv.String() {
-		case "NaN":
-			return 2
-		case "Infinity":
-			return 1
-		case "-Infinity":
-			return -1
-		}
+		return decimalTextRank(rv.String())
+	}
+	return 0
+}
+
+// decimalTextRank is nonFiniteRank of s, a decimal column's text.
+func decimalTextRank(s string) int {
+	switch s {
+	case "NaN":
+		return 2
+	case "Infinity":
+		return 1
+	case "-Infinity":
+		return -1
 	}
 	return 0
 }

@@ -118,6 +118,8 @@ func TestEvaluateRefusals(t *testing.T) {
 		{"unresolved relation", &FilterNode{Field: relation, Op: OpEq, Value: "x"}, valueRow(nil), ""},
 		{"elements of a document without element paths", &FilterNode{Field: doc, Op: OpSome}, valueRow(nil), ""},
 		{"a scalar array held outside []any", &FilterNode{Field: labels, Op: OpNone}, valueRow([]string{"a"}), ""},
+		{"a scalar array held as its text", &FilterNode{Field: labels, Op: OpNone}, valueRow(`["a"]`), ""},
+		{"a scalar array held as a document's", &FilterNode{Field: labels, Op: OpNone}, valueRow(mustDocument(t, `["a"]`)), ""},
 		{"a document held outside decoded JSON", &FilterNode{Field: items, Op: OpNone}, valueRow(json.RawMessage(`[{}]`)), ""},
 		{"a row value outside the field's domain", &FilterNode{Field: name, Op: OpEq, Value: "a"}, valueRow(int64(1)), ""},
 		{"and without children", &FilterNode{Op: OpAnd}, valueRow(nil), ""},
