@@ -60,62 +60,159 @@ func belongsToOf(child, parent string) *core.RelationSchema {
 // An include and an expansion read each owner's pairs only to the cap and
 // one past it, however many the owner has, where the junction's index on
 // the owner and then the related key in code-point order orders them: an
-// owner with two thousand children reads as many junction rows as one with
-// the cap. The expansion's rows are at most the cap per owner, and it
-// names what the include names. PostgreSQL's executed plan counts the
-// junction rows each statement reads; SQLite's plan reads each owner's
-// first pairs by a search of the index, with no sort that would read them
-// all first.
+// owner with two thousand children or pairs reads as many junction rows as
+// one with the cap, and a belongs-to reads each owner's one row by its
+// key. The expansion's rows are at most the cap per owner, each read once
+// by its key, and it names what the include names. PostgreSQL's executed
+// plan counts the rows each statement reads of each table; SQLite's plan
+// reads each owner's first pairs by a search of the index, with no sort
+// that would read them all first, and every other table by a search.
 func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
 		const big, perOwner = 2000, 3
-		children := [][]any{}
+		// parents holds rows no child names, so that a belongs-to reads
+		// its parents by key from a table larger than the page.
+		owners, parents := []core.Key{{"big"}}, [][]any{{"big"}}
+		var children, targets, pairs [][]any
 		for i := range big {
-			children = append(children, []any{fmt.Sprintf("c%04d", i), "big", "on"})
+			id := fmt.Sprintf("c%04d", i)
+			children = append(children, []any{id, "big", "on"})
+			targets = append(targets, []any{id})
+			pairs = append(pairs, []any{"big", id})
+			parents = append(parents, []any{fmt.Sprintf("p%04d", i)})
 		}
-		owners := []core.Key{{"big"}}
 		for _, small := range []string{"s1", "s2", "s3", "s4"} {
-			owners = append(owners, core.Key{small})
+			owners, parents = append(owners, core.Key{small}), append(parents, []any{small})
 			children = append(children, []any{small + "-a", small, "on"}, []any{small + "-b", small, "off"})
+			pairs = append(pairs, []any{small, "c0001"}, []any{small, "c0000"})
 		}
 		text := func(name string) sqlColumn { return column[string](name).required() }
+		b.load(t, db, sqlTable{name: "pair_owners", key: []string{"id"}, columns: []sqlColumn{text("id")}}, parents)
 		b.load(t, db, sqlTable{name: "pair_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id"), text("state")}}, children)
-		dbtest.Exec(t, db, "CREATE INDEX pair_children_owner ON pair_children (owner_id, "+b.dialect.CodePointOrder("id")+")", "ANALYZE")
+		b.load(t, db, sqlTable{name: "pair_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, targets)
+		b.load(t, db, sqlTable{name: "pair_owner_targets", columns: []sqlColumn{text("owner_id"), text("target_id")}}, pairs)
+		dbtest.Exec(t, db,
+			"CREATE INDEX pair_children_owner ON pair_children (owner_id, "+b.dialect.CodePointOrder("id")+")",
+			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+b.dialect.CodePointOrder("target_id")+")",
+			"ANALYZE")
 
-		field := pairField("pair_owners", hasManyOf("pair_children"))
-		want := filter.IncludeRows{
-			IDs: map[string][]string{
-				"big": {"c0000", "c0001", "c0002"},
-				"s1":  {"s1-a", "s1-b"}, "s2": {"s2-a", "s2-b"}, "s3": {"s3-a", "s3-b"}, "s4": {"s4-a", "s4-b"},
-			},
-			Truncated: []string{"big"},
+		ownChildren := map[string][]string{
+			"big": {"c0000", "c0001", "c0002"},
+			"s1":  {"s1-a", "s1-b"}, "s2": {"s2-a", "s2-b"}, "s3": {"s3-a", "s3-b"}, "s4": {"s4-a", "s4-b"},
 		}
-		capped := filter.WithMaxIncludePerRelation(perOwner)
-		readsAtMost := float64(len(owners) * (perOwner + 1))
+		pairedTargets := map[string][]string{
+			"big": {"c0000", "c0001", "c0002"},
+			"s1":  {"c0000", "c0001"}, "s2": {"c0000", "c0001"}, "s3": {"c0000", "c0001"}, "s4": {"c0000", "c0001"},
+		}
+		for _, tc := range []struct {
+			name    string
+			field   *filter.FieldSchema
+			owners  []core.Key
+			columns []filter.ExpandColumn
+			want    filter.IncludeRows
+			// table is the expansion's table; junction what the expansion's
+			// statement reads the pairs under on PostgreSQL.
+			table, junction string
+			// search is how SQLite's plan reads each owner's first pairs.
+			search string
+		}{
+			{
+				name: "has-many", field: pairField("pair_owners", hasManyOf("pair_children")), owners: owners,
+				columns: []filter.ExpandColumn{{Name: "state", Term: `"pair_children"."state"`}},
+				want:    filter.IncludeRows{IDs: ownChildren, Truncated: []string{"big"}},
+				table:   "pair_children", junction: "pair_children",
+				search: "SEARCH j USING COVERING INDEX pair_children_owner (owner_id=?)",
+			},
+			{
+				name: "many-to-many", field: pairField("pair_owners", manyToManyOf("pair_owner_targets", "pair_targets")), owners: owners,
+				columns: []filter.ExpandColumn{{Name: "id", Term: `"pair_targets"."id"`}},
+				want:    filter.IncludeRows{IDs: pairedTargets, Truncated: []string{"big"}},
+				table:   "pair_targets", junction: "j",
+				search: "SEARCH j USING COVERING INDEX pair_owner_targets_owner (owner_id=?)",
+			},
+			{
+				name: "belongs-to", field: pairField("pair_children", belongsToOf("pair_children", "pair_owners")),
+				owners:  []core.Key{{"c0000"}, {"c1999"}, {"s1-a"}, {"s4-b"}},
+				columns: []filter.ExpandColumn{{Name: "id", Term: `"pair_owners"."id"`}},
+				want:    filter.IncludeRows{IDs: map[string][]string{"c0000": {"big"}, "c1999": {"big"}, "s1-a": {"s1"}, "s4-b": {"s4"}}},
+				table:   "pair_owners", junction: "j",
+				search: "SEARCH j USING INDEX sqlite_autoindex_pair_children_1 (id=?)",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				capped := filter.WithMaxIncludePerRelation(perOwner)
+				readsAtMost := float64(len(tc.owners) * (perOwner + 1))
+				rows := 0
+				for _, ids := range tc.want.IDs {
+					rows += len(ids)
+				}
 
-		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, capped)
-		require.NoError(t, err)
-		assert.Equal(t, want, includeRows(t, db, include))
+				include, err := filter.BuildIncludeQuery(tc.field, b.dialect, tc.owners, capped)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, includeRows(t, db, include))
 
-		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "state", Term: `"pair_children"."state"`}}, capped)
-		require.NoError(t, err)
-		expanded, states, err := expandedPairs(t, db, expand, 1)
-		require.NoError(t, err, expand.SQL)
-		assert.Equal(t, want, expanded)
-		assert.Len(t, states, perOwner+2*(len(owners)-1), "no row past the cap")
+				expand, err := filter.BuildExpandQuery(tc.field, b.dialect, tc.owners, tc.columns, capped)
+				require.NoError(t, err)
+				expanded, values, err := expandedPairs(t, db, expand, len(tc.columns))
+				require.NoError(t, err, expand.SQL)
+				assert.Equal(t, tc.want, expanded)
+				assert.Len(t, values, rows, "no row past the cap")
 
-		switch b.engine {
-		case Postgres:
-			assert.LessOrEqual(t, pgRowsRead(t, db, include.SQL, include.Args, "j"), readsAtMost, include.SQL)
-			assert.LessOrEqual(t, pgRowsRead(t, db, expand.SQL, expand.Args, "pair_children"), readsAtMost, expand.SQL)
-		case SQLite:
-			for _, query := range []struct {
-				sql  string
-				args []any
-			}{{include.SQL, include.Args}, {expand.SQL, expand.Args}} {
-				searchesEachOwnersFirstPairs(t, sqlitePlan(t, db, query.sql, query.args), "pair_children_owner")
-			}
+				switch b.engine {
+				case Postgres:
+					assert.LessOrEqual(t, pgRowsRead(t, db, include.SQL, include.Args, "j"), readsAtMost, include.SQL)
+					assert.LessOrEqual(t, pgRowsRead(t, db, expand.SQL, expand.Args, tc.junction), readsAtMost, expand.SQL)
+					if tc.junction != tc.table {
+						assert.LessOrEqual(t, pgRowsRead(t, db, expand.SQL, expand.Args, tc.table), float64(rows), "each related row read once by its key: %s", expand.SQL)
+					}
+				case SQLite:
+					includePlan := sqlitePlan(t, db, include.SQL, include.Args)
+					searchesEachOwnersFirstPairs(t, includePlan, tc.search)
+					searchesOnly(t, includePlan, "pair__")
+					expandPlan := sqlitePlan(t, db, expand.SQL, expand.Args)
+					searchesEachOwnersFirstPairs(t, expandPlan, tc.search)
+					searchesOnly(t, expandPlan, tc.table)
+				}
+			})
+		}
+	})
+}
+
+// An owner a page names twice is read, and named, once: its pairs once in
+// the include, its related rows once in the expansion.
+func includeReadsEachOwnerOnce(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		text := func(name string) sqlColumn { return column[string](name).required() }
+		b.load(t, db, sqlTable{name: "once_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id")}},
+			[][]any{{"a1", "a"}, {"a2", "a"}, {"b1", "b"}})
+		b.load(t, db, sqlTable{name: "once_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"k1"}, {"k2"}})
+		b.load(t, db, sqlTable{name: "once_pairs", columns: []sqlColumn{text("owner_id"), text("target_id")}},
+			[][]any{{"a", "k1"}, {"a", "k2"}, {"b", "k2"}})
+		owners := []core.Key{{"a"}, {"b"}, {"a"}, {"b"}, {"a"}}
+		for _, tc := range []struct {
+			name    string
+			field   *filter.FieldSchema
+			columns []filter.ExpandColumn
+			want    map[string][]string
+		}{
+			{"has-many", pairField("once_owners", hasManyOf("once_children")), []filter.ExpandColumn{{Name: "id", Term: `"once_children"."id"`}},
+				map[string][]string{"a": {"a1", "a2"}, "b": {"b1"}}},
+			{"many-to-many", pairField("once_owners", manyToManyOf("once_pairs", "once_targets")), []filter.ExpandColumn{{Name: "id", Term: `"once_targets"."id"`}},
+				map[string][]string{"a": {"k1", "k2"}, "b": {"k2"}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				include, err := filter.BuildIncludeQuery(tc.field, b.dialect, owners)
+				require.NoError(t, err)
+				assert.Equal(t, filter.IncludeRows{IDs: tc.want}, includeRows(t, db, include))
+				expand, err := filter.BuildExpandQuery(tc.field, b.dialect, owners, tc.columns)
+				require.NoError(t, err)
+				expanded, values, err := expandedPairs(t, db, expand, 1)
+				require.NoError(t, err, expand.SQL)
+				assert.Equal(t, filter.IncludeRows{IDs: tc.want}, expanded)
+				assert.Len(t, values, 3, "each related row once an owner")
+			})
 		}
 	})
 }
@@ -451,14 +548,14 @@ func planText(plan []sqlitePlanNode) string {
 }
 
 // searchesEachOwnersFirstPairs holds that plan reads the junction (j) only
-// by a search of index and that no correlated subquery, each owner's first
-// pairs, sorts: a sort there would read all of an owner's pairs before its
-// limit applies.
-func searchesEachOwnersFirstPairs(t *testing.T, plan []sqlitePlanNode, index string) {
+// as search, the line reading each owner's first pairs, and that no
+// correlated subquery, each owner's first pairs, sorts: a sort there would
+// read all of an owner's pairs before its limit applies.
+func searchesEachOwnersFirstPairs(t *testing.T, plan []sqlitePlanNode, search string) {
 	t.Helper()
 	text := planText(plan)
-	assert.Contains(t, text, "SEARCH j USING COVERING INDEX "+index+" (owner_id=?)", text)
-	assert.NotContains(t, text, "SCAN j", text)
+	assert.Contains(t, text, search, text)
+	searchesOnly(t, plan, "j")
 	under := map[int64][]sqlitePlanNode{}
 	for _, n := range plan {
 		under[n.parent] = append(under[n.parent], n)
