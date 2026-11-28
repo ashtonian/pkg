@@ -1,7 +1,7 @@
 github.com/ashtonian/pkg/httpx v0.6.0 h1:xjwus+kH1aYZeJbgYAvVyKljspziUbAe3T8vAIeYx+o=
 github.com/ashtonian/pkg/httpx v0.6.0/go.mod h1:oLFQmeD4ZqDFBITukwUdu4XKLHPdERFim+IPXrNtU9M=
-github.com/ashtonian/pkg/parse/client v0.1.0 h1:Lsn6UTtUjwVzB+8jGpcgTmtbuIvsfkgeN+8/rArXxDU=
-github.com/ashtonian/pkg/parse/client v0.1.0/go.mod h1:ontqs5WnLZP5zHR2HYBNqRFC9Cky3pzB5AMTcRIEXcY=
+github.com/ashtonian/pkg/parse/client v0.2.0 h1:5ZYpdtVC6T130Z3YW0L7k6DxvO93MDlwSDBMf0J2l7Y=
+github.com/ashtonian/pkg/parse/client v0.2.0/go.mod h1:ontqs5WnLZP5zHR2HYBNqRFC9Cky3pzB5AMTcRIEXcY=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=

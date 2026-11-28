@@ -152,8 +152,8 @@ func repositoryFixture(t *testing.T, name string) string {
 
 // updating reports whether the test binary runs with -update, which
 // rewrites the fixtures a case records instead of comparing them. The
-// corpus registers no flag: the provider test binary that runs it does, in
-// its TestMain.
+// corpus's cases register no flag: the provider test binary that runs them
+// does, in its TestMain, as the corpus's own does for TestCapabilityMatrix.
 func updating() bool {
 	f := flag.Lookup("update")
 	return f != nil && f.Value.String() == "true"

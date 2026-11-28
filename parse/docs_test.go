@@ -29,6 +29,7 @@ import (
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
+	"github.com/ashtonian/pkg/parse/internal/doctable"
 	"github.com/ashtonian/pkg/parse/patch"
 )
 
@@ -228,67 +229,26 @@ func exampleOutputs(t *testing.T, pkg string) map[string]string {
 	return outputs
 }
 
-// A renderedTable is a guide's table whose rows the code determines. It
-// sits between the lines
-//
-//	<!-- BEGIN rendered NAME: edit the code, then go test -tags=unit -run TestDocTables -update -->
-//	<!-- END rendered NAME -->
-//
-// Cells the code holds are rendered; the others are prose, kept from the
-// guide's row with the same key, so a guide reads as written while its
-// values cannot drift. A row the code adds starts with its prose empty,
-// which fails until someone writes it.
-type renderedTable struct {
-	file, name string
-	header     []string
-	rows       func(t *testing.T, kept keptRows) [][]string
-}
+// docTablesUpdate is the command that rewrites the guides' tables
+// TestDocTables renders, as each table's opening line names it.
+const docTablesUpdate = "go test -tags=unit -run TestDocTables -update"
 
-// keptRows are a table's current rows, by their first cell.
-type keptRows map[string][]string
-
-// cell is column col of the row keyed key, "" when there is none.
-func (k keptRows) cell(key string, col int) string {
-	if row, ok := k[key]; ok && col < len(row) {
-		return row[col]
-	}
-	return ""
-}
-
+// TestDocTables holds the guides' tables that this package's code
+// determines to it (doctable.Table).
 func TestDocTables(t *testing.T) {
-	tables := []renderedTable{
-		{file: "docs/queries.md", name: "operators", header: []string{"Type", "Operators", "Default when `filter_ops` is omitted", "As the key"}, rows: operatorRows},
-		{file: "docs/patches.md", name: "patch-operations", header: []string{"Type", "Default operations"}, rows: patchOperationRows},
-		{file: "docs/schema-configuration.md", name: "parser-options", header: []string{"Option", "Type", "Default", "Description"}, rows: parserOptionRows},
-		{file: "docs/http-errors.md", name: "error-codes", header: []string{"Code", "HTTP", "Meaning"}, rows: errorCodeRows},
-		{file: "docs/grammar-mapping.md", name: "mapping-operators", header: []string{"Operator", "Flat parameter", "PostgREST", "django-filter", "ent"}, rows: mappingOperatorRows},
-		{file: "docs/grammar-mapping.md", name: "mapping-list-parameters", header: []string{"Parameter", "PostgREST", "django-filter and DRF", "ent"}, rows: mappingListParameterRows},
-		{file: "docs/grammar-mapping.md", name: "mapping-patch-operations", header: []string{"Operation", "parse", "PostgREST", "DRF", "ent"}, rows: mappingPatchOperationRows},
+	tables := []doctable.Table{
+		{File: "docs/queries.md", Name: "operators", Header: []string{"Type", "Operators", "Default when `filter_ops` is omitted", "As the key"}, Rows: operatorRows},
+		{File: "docs/patches.md", Name: "patch-operations", Header: []string{"Type", "Default operations"}, Rows: patchOperationRows},
+		{File: "docs/schema-configuration.md", Name: "parser-options", Header: []string{"Option", "Type", "Default", "Description"}, Rows: parserOptionRows},
+		{File: "docs/http-errors.md", Name: "error-codes", Header: []string{"Code", "HTTP", "Meaning"}, Rows: errorCodeRows},
+		{File: "docs/grammar-mapping.md", Name: "mapping-operators", Header: []string{"Operator", "Flat parameter", "PostgREST", "django-filter", "ent"}, Rows: mappingOperatorRows},
+		{File: "docs/grammar-mapping.md", Name: "mapping-list-parameters", Header: []string{"Parameter", "PostgREST", "django-filter and DRF", "ent"}, Rows: mappingListParameterRows},
+		{File: "docs/grammar-mapping.md", Name: "mapping-patch-operations", Header: []string{"Operation", "parse", "PostgREST", "DRF", "ent"}, Rows: mappingPatchOperationRows},
 	}
 	for _, table := range tables {
-		t.Run(table.name, func(t *testing.T) {
-			raw, err := os.ReadFile(table.file)
-			require.NoError(t, err)
-			doc := string(raw)
-			begin := fmt.Sprintf("<!-- BEGIN rendered %s: edit the code, then go test -tags=unit -run TestDocTables -update -->\n", table.name)
-			end := fmt.Sprintf("<!-- END rendered %s -->\n", table.name)
-			before, rest, ok := strings.Cut(doc, begin)
-			require.True(t, ok, "%s has no line %q", table.file, begin)
-			current, after, ok := strings.Cut(rest, end)
-			require.True(t, ok, "%s has no line %q", table.file, end)
-
-			rows := table.rows(t, parseTableRows(current))
-			want := renderTable(table.header, rows)
-			if *updateRendered && current != want {
-				require.NoError(t, os.WriteFile(table.file, []byte(before+begin+want+end+after), 0o644))
-				current = want
-			}
-			assert.Equal(t, want, current, "%s's %s table differs from the code: run go test -tags=unit -run TestDocTables -update, then review the diff", table.file, table.name)
-			for _, row := range rows {
-				for i, c := range row {
-					assert.NotEmpty(t, c, "%s: the %s row's %q cell is empty: write it", table.file, row[0], table.header[i])
-				}
-			}
+		t.Run(table.Name, func(t *testing.T) {
+			table.Update = docTablesUpdate
+			doctable.Check(t, table, *updateRendered)
 		})
 	}
 }
@@ -296,7 +256,7 @@ func TestDocTables(t *testing.T) {
 // operatorRows is a row per field type: the operators it may declare,
 // those a bare parse:"filter" field gets, and those a key column of the
 // type takes.
-func operatorRows(t *testing.T, kept keptRows) [][]string {
+func operatorRows(t *testing.T, kept doctable.Kept) [][]string {
 	defaults := filter.DefaultFilterOps()
 	var rows [][]string
 	for _, ft := range fieldTypes(t) {
@@ -314,12 +274,12 @@ func operatorRows(t *testing.T, kept keptRows) [][]string {
 	require.NoError(t, err)
 	tags, ok := schema.RequestField("tags")
 	require.True(t, ok)
-	return append(rows, []string{"relation", kept.cell("relation", 1), words(tags.AllowedOperators), "not a key"})
+	return append(rows, []string{"relation", kept.Cell("relation", 1), words(tags.AllowedOperators), "not a key"})
 }
 
 // patchOperationRows is a row per field type: the operations a bare
 // parse:"patch" field gets.
-func patchOperationRows(t *testing.T, _ keptRows) [][]string {
+func patchOperationRows(t *testing.T, _ doctable.Kept) [][]string {
 	defaults := patch.DefaultPatchOps()
 	var rows [][]string
 	for _, ft := range fieldTypes(t) {
@@ -363,7 +323,7 @@ var parserOptions = []parserOption{
 // parserOptionRows is a row per Option: its parameter's type, and the
 // default DefaultConfig holds for a limit. The other defaults are fallbacks
 // a nil field selects, described in prose.
-func parserOptionRows(t *testing.T, kept keptRows) [][]string {
+func parserOptionRows(t *testing.T, kept doctable.Kept) [][]string {
 	def := reflect.ValueOf(*core.DefaultConfig())
 	configType := def.Type()
 	setBy := map[string]string{}
@@ -394,11 +354,11 @@ func parserOptionRows(t *testing.T, kept keptRows) [][]string {
 			dflt = fmt.Sprintf("`0`: derived, `MaxInputSize` + `%d` (`%d` at the default input size), or `%d` when `MaxInputSize` is unlimited",
 				cfg.ListBodyLimit()-cfg.MaxInputSize, cfg.ListBodyLimit(), unlimited.ListBodyLimit())
 		case value.IsZero():
-			dflt = kept.cell(o.cell, 2)
+			dflt = kept.Cell(o.cell, 2)
 		default:
 			t.Fatalf("DefaultConfig sets %s: render its default", field)
 		}
-		rows = append(rows, []string{o.cell, parameterType(reflect.TypeOf(o.fn)), dflt, kept.cell(o.cell, 3)})
+		rows = append(rows, []string{o.cell, parameterType(reflect.TypeOf(o.fn)), dflt, kept.Cell(o.cell, 3)})
 	}
 	for i := range configType.NumField() {
 		if f := configType.Field(i); f.IsExported() {
@@ -423,10 +383,10 @@ func parameterType(fn reflect.Type) string {
 
 // errorCodeRows is a row per code: its HTTP status, and its meaning in
 // prose, starting from the code's default message.
-func errorCodeRows(_ *testing.T, kept keptRows) [][]string {
+func errorCodeRows(_ *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
 	for _, c := range parse.Codes() {
-		meaning := kept.cell(c.String(), 2)
+		meaning := kept.Cell(c.String(), 2)
 		if meaning == "" {
 			r, size := utf8.DecodeRuneInString(c.ErrorMessage())
 			meaning = string(unicode.ToUpper(r)) + c.ErrorMessage()[size:]
@@ -438,11 +398,11 @@ func errorCodeRows(_ *testing.T, kept keptRows) [][]string {
 
 // mappingOperatorRows is a row per operator of the filter grammar: its flat
 // parameter, and its counterparts in prose.
-func mappingOperatorRows(t *testing.T, kept keptRows) [][]string {
+func mappingOperatorRows(t *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
 	for _, op := range grammarOperators(t) {
 		key := "`$" + string(op) + "`"
-		rows = append(rows, []string{key, flatParameter(op), kept.cell(key, 2), kept.cell(key, 3), kept.cell(key, 4)})
+		rows = append(rows, []string{key, flatParameter(op), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4)})
 	}
 	return rows
 }
@@ -454,7 +414,7 @@ func mappingOperatorRows(t *testing.T, kept keptRows) [][]string {
 // reads, so an operator added to the grammar is a row of the table.
 func grammarOperators(t *testing.T) []filter.FilterOperator {
 	ops := filter.Operators()
-	declared := declaredConstants(t, "filter", func(_ string, typ ast.Expr) bool {
+	declared := doctable.DeclaredConstants(t, "filter", func(_ string, typ ast.Expr) bool {
 		ident, ok := typ.(*ast.Ident)
 		return ok && ident.Name == "FilterOperator"
 	})
@@ -487,23 +447,23 @@ func flatParameter(op filter.FilterOperator) string {
 
 // mappingListParameterRows is a row per list request parameter
 // (filter.Param*), with its counterparts in prose.
-func mappingListParameterRows(t *testing.T, kept keptRows) [][]string {
+func mappingListParameterRows(t *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
-	for _, name := range declaredConstants(t, "filter", func(name string, _ ast.Expr) bool { return strings.HasPrefix(name, "Param") }) {
+	for _, name := range doctable.DeclaredConstants(t, "filter", func(name string, _ ast.Expr) bool { return strings.HasPrefix(name, "Param") }) {
 		require.True(t, filter.IsListParam(name), "filter.Param* %q is no list parameter", name)
 		key := "`" + name + "`"
-		rows = append(rows, []string{key, kept.cell(key, 1), kept.cell(key, 2), kept.cell(key, 3)})
+		rows = append(rows, []string{key, kept.Cell(key, 1), kept.Cell(key, 2), kept.Cell(key, 3)})
 	}
 	return rows
 }
 
 // mappingPatchOperationRows is a row per patch operation, with what it does
 // in parse and its counterparts in prose.
-func mappingPatchOperationRows(_ *testing.T, kept keptRows) [][]string {
+func mappingPatchOperationRows(_ *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
 	for _, op := range patch.Ops() {
 		key := "`" + string(op) + "`"
-		rows = append(rows, []string{key, kept.cell(key, 1), kept.cell(key, 2), kept.cell(key, 3), kept.cell(key, 4)})
+		rows = append(rows, []string{key, kept.Cell(key, 1), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4)})
 	}
 	return rows
 }
@@ -512,53 +472,13 @@ func mappingPatchOperationRows(_ *testing.T, kept keptRows) [][]string {
 // them nowhere else.
 func fieldTypes(t *testing.T) []core.FieldType {
 	var types []core.FieldType
-	for _, s := range declaredConstants(t, "core", func(_ string, typ ast.Expr) bool {
+	for _, s := range doctable.DeclaredConstants(t, "core", func(_ string, typ ast.Expr) bool {
 		ident, ok := typ.(*ast.Ident)
 		return ok && ident.Name == "FieldType"
 	}) {
 		types = append(types, core.FieldType(s))
 	}
 	return types
-}
-
-// declaredConstants are the values of the string constants the package in
-// dir declares, in declaration order, whose name and declared type keep
-// selects (the type is nil for an untyped constant). They are read from the
-// package's source.
-func declaredConstants(t *testing.T, dir string, keep func(name string, typ ast.Expr) bool) []string {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	require.NoError(t, err)
-	fset := token.NewFileSet()
-	var values []string
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
-		require.NoError(t, err)
-		for _, decl := range file.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.CONST {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				vs := spec.(*ast.ValueSpec)
-				for i, ident := range vs.Names {
-					if i >= len(vs.Values) || !keep(ident.Name, vs.Type) {
-						continue
-					}
-					lit, ok := vs.Values[i].(*ast.BasicLit)
-					require.True(t, ok && lit.Kind == token.STRING, "%s: constant %s is no string literal", name, ident.Name)
-					s, err := strconv.Unquote(lit.Value)
-					require.NoError(t, err)
-					values = append(values, s)
-				}
-			}
-		}
-	}
-	require.NotEmpty(t, values, "no constant of %s matches", dir)
-	return values
 }
 
 // words is a list of operators as the tables write it, "none" for none.
@@ -571,58 +491,4 @@ func words[S ~string](ops []S) string {
 		out[i] = string(op)
 	}
 	return strings.Join(out, " ")
-}
-
-func renderTable(header []string, rows [][]string) string {
-	var b strings.Builder
-	b.WriteString("\n| " + strings.Join(header, " | ") + " |\n|")
-	b.WriteString(strings.Repeat("---|", len(header)) + "\n")
-	for _, row := range rows {
-		b.WriteString("| " + strings.Join(row, " | ") + " |\n")
-	}
-	b.WriteString("\n")
-	return b.String()
-}
-
-// parseTableRows reads a region's body rows, by their first cell.
-func parseTableRows(region string) keptRows {
-	rows := keptRows{}
-	for i, line := range strings.Split(strings.TrimSpace(region), "\n") {
-		if i < 2 || !strings.HasPrefix(line, "|") {
-			continue
-		}
-		cells := splitTableRow(line)
-		if len(cells) > 0 {
-			rows[cells[0]] = cells
-		}
-	}
-	return rows
-}
-
-// splitTableRow splits a Markdown table row at the pipes outside code spans
-// and not escaped.
-func splitTableRow(line string) []string {
-	line = strings.TrimSpace(line)
-	line = strings.TrimPrefix(line, "|")
-	line = strings.TrimSuffix(line, "|")
-	var cells []string
-	var cell strings.Builder
-	inCode := false
-	for i := 0; i < len(line); i++ {
-		switch c := line[i]; {
-		case c == '\\' && i+1 < len(line):
-			cell.WriteByte(c)
-			cell.WriteByte(line[i+1])
-			i++
-		case c == '`':
-			inCode = !inCode
-			cell.WriteByte(c)
-		case c == '|' && !inCode:
-			cells = append(cells, strings.TrimSpace(cell.String()))
-			cell.Reset()
-		default:
-			cell.WriteByte(c)
-		}
-	}
-	return append(cells, strings.TrimSpace(cell.String()))
 }

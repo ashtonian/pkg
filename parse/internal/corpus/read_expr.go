@@ -23,7 +23,7 @@ import (
 
 func readExpr(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		if b.engine == Memory {
+		if !b.supports(ComputedColumns) {
 			requireComputedRefused(t, b)
 			return
 		}
@@ -246,7 +246,7 @@ func keysOf[T any](t *testing.T, db *sql.DB, r *parse.Resource[T], filterJSON st
 // table lacks.
 func readExprRelationIncludesCompileTheTargetsPolicy(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		if b.engine == Memory {
+		if !b.supports(ComputedColumns) {
 			requireComputedRefused(t, b)
 			return
 		}
@@ -282,7 +282,7 @@ func readExprRelationIncludesCompileTheTargetsPolicy(t *testing.T, engine Engine
 // application's transaction, whose statements every engine reports.
 func readExprUpdateRereadsAfterRelationChanges(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		if b.engine == Memory {
+		if !b.supports(ComputedColumns) {
 			requireComputedRefused(t, b)
 			return
 		}

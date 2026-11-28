@@ -1056,7 +1056,7 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 		raw := parse.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{
 			"assets": {Constraints: []*filter.PolicyConstraint{{RawSQL: "assets.name = $1", RawArgs: []any{"root"}}}},
 		}}
-		if b.engine == Memory {
+		if !b.supports(RawPolicies) {
 			_, err = assets.List(t.Context(), req, raw)
 			assert.ErrorIs(t, err, parse.ErrUnsupported, "raw policy SQL runs on no table of a provider that runs no SQL")
 			return
