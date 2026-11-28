@@ -90,6 +90,7 @@ func sqlCases() []sqlCase {
 		{name: "ExpandReads_TargetKeyCollation", only: SQLite, run: expandReadsTargetKeyCollation},
 		{name: "ExpandReads_TermsReadTheTableAlone", sqlOnly: "runs an expansion's statement with computed columns of the related table", run: expandReadsTermsReadTheTableAlone},
 		{name: "IncludeReads_KeyColumnsAlone", only: Postgres, run: includeReadsKeyColumnsAlone},
+		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
 		{name: "RelationE2E_Facet_TenantScoped", run: relationE2EFacetTenantScoped},
 		{name: "RelationE2E_Filter_CrossTenantBlocked", run: relationE2EFilterCrossTenantBlocked},

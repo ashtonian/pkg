@@ -324,6 +324,40 @@ func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
 	})
 }
 
+// The owner's text an include and an expansion name it by is its key's
+// canonical text, read through the storage its key column declares: an
+// inet key stored as PostgreSQL's inet reads as its address
+// ("10.0.0.1"), not inet's own text ("10.0.0.1/32").
+func includeReadsOwnerTextOfDeclaredStorage(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		text := func(name string) sqlColumn { return column[string](name).required() }
+		addr := column[core.Inet]("owner_id").required()
+		b.load(t, db, sqlTable{name: "inet_children", key: []string{"id"}, columns: []sqlColumn{text("id"), addr}},
+			[][]any{{"c1", "10.0.0.1"}, {"c2", "10.0.0.1"}, {"c3", "192.168.0.0/16"}})
+		inet := core.TypeInfo{Type: core.FieldTypeInet, SQLType: core.SQLInet}
+		rel := &core.RelationSchema{
+			Kind: core.HasMany, JoinTable: "inet_children", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"id"},
+			SourceTypes: []core.TypeInfo{inet}, TargetTypes: textKey(),
+		}
+		field := &filter.FieldSchema{
+			ExternalName: "children", DataType: core.FieldTypeString, Includable: true, Relation: rel,
+			RelatedBy: []*filter.FieldSchema{{ExternalName: "addr", Table: "inet_owners", Column: "addr", DataType: core.FieldTypeInet}},
+		}
+		owners := []core.Key{{"10.0.0.1"}, {"192.168.0.0/16"}}
+		want := filter.IncludeRows{IDs: map[string][]string{"10.0.0.1": {"c1", "c2"}, "192.168.0.0/16": {"c3"}}}
+
+		include, err := filter.BuildIncludeQuery(field, b.dialect, owners)
+		require.NoError(t, err)
+		assert.Equal(t, want, includeRows(t, db, include))
+		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "id", Term: `"inet_children"."id"`}})
+		require.NoError(t, err)
+		expanded, _, err := expandedPairs(t, db, expand, 1)
+		require.NoError(t, err, expand.SQL)
+		assert.Equal(t, want, expanded)
+	})
+}
+
 // expandedPairs reads q's statement on db, each row's n columns read as
 // text: the include its pairs name (filter.ExpandPairs) and each row's
 // columns, or the error the statement fails with.

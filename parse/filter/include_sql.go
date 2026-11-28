@@ -52,7 +52,7 @@ func pgOwners(d Dialect, r *pairRead) (ownerRows, error) {
 	if err != nil {
 		return ownerRows{}, fmt.Errorf("owner keys: %w", err)
 	}
-	rows := ownerRows{from: from, fields: set.fields}
+	rows := ownerRows{from: from, fields: set.fields, types: rel.SourceTypes}
 	for i, c := range columns {
 		value := qualified(d, ownersAlias, c)
 		rows.values = append(rows.values, value)
@@ -163,6 +163,7 @@ func sqliteOwners(d SQLiteDialect, r *pairRead) (ownerRows, error) {
 		from:   "json_each(" + r.pairs.s.binder(d)(arr) + ") AS " + d.QuoteIdent(keysAlias),
 		values: set.sqliteMembers(qualified(d, keysAlias, "value")),
 		fields: set.fields,
+		types:  r.pairs.field.Relation.SourceTypes,
 	}
 	rows.operands = sqliteOwnerOperands(d, rows)
 	return rows, nil
@@ -269,7 +270,7 @@ func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 	for i, v := range owners.values {
 		defined[i] = v + " AS " + columns[i]
 	}
-	outer := ownerRows{values: prefixed(ownersAlias+".", columns), fields: owners.fields}
+	outer := ownerRows{values: prefixed(ownersAlias+".", columns), fields: owners.fields, types: owners.types}
 	outer.operands = sqliteOwnerOperands(d, outer)
 	first, err := sqliteFirstPairs(p, outer.operands, "LIMIT "+limit)
 	if err != nil {

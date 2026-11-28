@@ -424,13 +424,15 @@ func (r *pairRead) tableKeys() []relatedKey {
 }
 
 // ownerRows are a statement's owners, one row each, as the dialect reads
-// them back from the parameters they bind as: the FROM item, and each
-// source column's value as its column's type holds it and as a join
-// compares it (keyOperand).
+// them back from the parameters they bind as: the FROM item, each source
+// column's value as its column's type holds it and as a join compares it
+// (keyOperand), and the columns' fields and types, a declared storage
+// (core.TypeInfo.SQLType) included.
 type ownerRows struct {
 	from             string
 	values, operands []string
 	fields           []*FieldSchema
+	types            []core.TypeInfo
 }
 
 // texts are the owners' values as an include names each owner
@@ -438,7 +440,7 @@ type ownerRows struct {
 func (o ownerRows) texts(d Dialect) []string {
 	out := make([]string, len(o.values))
 	for i, v := range o.values {
-		out[i] = includeKey(d, v, core.TypeInfo{Type: o.fields[i].DataType, NumberKind: o.fields[i].NumberKind})
+		out[i] = includeKey(d, v, o.types[i])
 	}
 	return out
 }
