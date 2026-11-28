@@ -5,6 +5,7 @@ import { posix } from 'node:path';
 import test from 'node:test';
 import { Generic } from 'release-please/build/src/updaters/generic.js';
 import { Version } from 'release-please/build/src/version.js';
+import { compareSemver, parseGoMod as goMod } from './gomod.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = path => fs.readFileSync(new URL(path, root), 'utf8');
@@ -73,51 +74,6 @@ const released = new Map(
   generic.map(({ path }) => [path, new Generic({ version: new Version(99, 98, 97), versionsMap: new Map() }).updateContent(read(path))]));
 const afterRelease = path => released.get(path) ?? read(path);
 
-const goMod = text => {
-  let module = '';
-  const requires = new Map();
-  const replaces = new Map();
-  let block = null;
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\/\/.*$/, '').trim();
-    if (line === '') continue;
-    if (block !== null && line === ')') {
-      block = null;
-      continue;
-    }
-    let directive = block;
-    let rest = line;
-    if (block === null) {
-      const head = line.match(/^(\w+)\s*(.*)$/);
-      if (head === null) continue;
-      [, directive, rest] = head;
-      if (rest === '(') {
-        block = directive;
-        continue;
-      }
-    }
-    if (directive === 'module') module = rest;
-    if (directive === 'require') {
-      const [module, version] = rest.split(/\s+/);
-      requires.set(module, version);
-    }
-    if (directive === 'replace') {
-      const local = rest.match(/^(\S+)(?:\s+\S+)?\s+=>\s+(\.{1,2}\/\S*|\.{1,2})$/);
-      if (local !== null) replaces.set(local[1], local[2]);
-    }
-  }
-  return { module, requires, replaces };
-};
-
-// compareVersions orders vMAJOR.MINOR.PATCH, a pre-release or pseudo-version
-// below its release.
-const compareVersions = (a, b) => {
-  const parts = v => v.replace(/^v/, '').split(/[-+]/)[0].split('.').map(Number);
-  const [pa, pb] = [parts(a), parts(b)];
-  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
-  return (b.includes('-') ? 1 : 0) - (a.includes('-') ? 1 : 0);
-};
-
 const goModPaths = execFileSync('git', ['ls-files', '--', 'go.mod', '**/go.mod'], { cwd: root, encoding: 'utf8' })
   .split('\n').filter(path => path !== '');
 const inRepo = new Set(goModPaths.map(path => goMod(read(path)).module));
@@ -131,7 +87,7 @@ for (const path of goModPaths.filter(path => goMod(read(path)).replaces.size > 0
         for (const [required, version] of goMod(readMod(target)).requires) {
           if (!inRepo.has(required)) continue;
           const own = mod.requires.get(required);
-          assert.ok(own !== undefined && compareVersions(own, version) >= 0,
+          assert.ok(own !== undefined && compareSemver(own, version) >= 0,
             `${path} (${label}) requires ${required} ${own ?? '(nothing)'}, below the ${version} that ${target} requires, the working tree it replaces ${module} with: ` +
             'mark the requirement x-release-please-version and list the file in that module\'s extra-files');
         }

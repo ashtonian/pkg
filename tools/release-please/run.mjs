@@ -10,8 +10,8 @@ import { parseArgs } from 'node:util';
 import { GitHub, Manifest, VERSION } from 'release-please';
 import { fetchBranchHead, readHistory } from './first-parent.mjs';
 import { Output, outputPullRequests, outputReleases } from './outputs.mjs';
-import { LinkedVersions } from 'release-please/build/src/plugins/linked-versions.js';
-import { FIRST_PARENT, FirstParentLinkedVersions, FirstParentPlugin, registerFirstParent } from './plugin.mjs';
+import { GO_WORK_SUM, GoWorkSumPlugin, registerGoWorkSum } from './go-work-sum.mjs';
+import { FIRST_PARENT, FirstParentPlugin, registerFirstParent, runnerPlugins } from './plugin.mjs';
 import { installReleaseBody } from './release-body.mjs';
 
 function parseOptions() {
@@ -56,24 +56,23 @@ async function main() {
     console.log(`first-parent: history at ${head} (${args.remote}/${branch}), ${history.mergeOf.size} branch commits mapped to their merges`);
   }
   registerFirstParent(history);
+  registerGoWorkSum();
   installReleaseBody();
   // Each phase reads the repository afresh, as the action does: creating the
   // releases changes what the release PR holds.
-  let warned = false;
+  const warned = new Set();
+  const warn = type => {
+    if (!warned.has(type)) console.warn(`${args['config-file']} on ${branch} names no ${type} plugin; adding it`);
+    warned.add(type);
+  };
   const manifest = async () => {
     const loaded = await Manifest.fromManifest(github, branch, args['config-file'], args['manifest-file']);
-    // The config names the plugin so the stock action refuses it; a config
-    // that does not still gets it. It runs first, before any plugin that
-    // rewrites the messages it matches headers by, and a linked-versions group
-    // takes its version from the commits it keeps.
-    let plugin = loaded.plugins.find(p => p instanceof FirstParentPlugin);
-    if (plugin === undefined) {
-      if (!warned) console.warn(`${args['config-file']} on ${branch} names no ${FIRST_PARENT} plugin; adding it`);
-      warned = true;
-      plugin = new FirstParentPlugin(github, branch, loaded.repositoryConfig, history);
-    }
-    const linked = p => (p instanceof LinkedVersions ? new FirstParentLinkedVersions(p, plugin) : p);
-    loaded.plugins = [plugin, ...loaded.plugins.filter(p => p !== plugin).map(linked)];
+    // The config names the plugins so the stock action refuses it; a config
+    // that does not still gets them.
+    loaded.plugins = runnerPlugins(loaded.plugins, {
+      [FIRST_PARENT]: () => new FirstParentPlugin(github, branch, loaded.repositoryConfig, history),
+      [GO_WORK_SUM]: () => new GoWorkSumPlugin(github, branch, loaded.repositoryConfig),
+    }, warn);
     return loaded;
   };
 

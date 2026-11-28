@@ -18,7 +18,8 @@
         "parse/parsememory"
       ],
       "merge": false
-    }
+    },
+    "go-work-sum"
   ],
   "last-release-sha": "b98d84c5ce000b457cdec5086dd7897368a96c42",
   "packages": {

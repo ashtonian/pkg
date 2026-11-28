@@ -352,7 +352,9 @@ A pull request's `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block, which re
 The `release notes` workflow checks this on every pull request, and again when its description changes. It reads, with release-please's own parser, each commit the pull request brings and the override, and fails naming each commit or override entry whose type, notes or references release-please would lose. A merge carries no release note of its own, so merges are not read; nor are a commit and its revert on the same branch, which count for nothing. With an override, a commit's problems only warn: release-please reads the override in its place. Run the check before pushing: `pnpm -C tools/release-please install --frozen-lockfile`, then `node tools/release-please/check-commits.mjs --base origin/main`. On main, the release job warns naming each merge whose entry lacks what release-please could not read of one of its branch commits; before the release PR merges, give that pull request's description an override stating its whole change. Once the release is published, repair it by hand: add what release-please would have written (the entry under its type's section, the `BREAKING CHANGE` note, the references) to that version's section of the module's `CHANGELOG.md`, in a `docs` commit of a feature pull request, which releases nothing, never in a release commit, and edit the GitHub release's notes to match the section.
 
 Merge a release PR with a signed merge commit whose diff includes every
-released module. If a changelog needs a follow-up edit, do not fast-forward
+released module, once the `release-pr` run for main's latest push has
+finished: its `go.work.sum` lines (below) hold for the `go.mod` files it was
+built from. If a changelog needs a follow-up edit, do not fast-forward
 only that final commit onto main: release-please finds each module's boundary
 by the files changed in its release commit. A final commit that changes only
 one module can cause another module's old changes to appear unreleased.
@@ -379,6 +381,15 @@ requirement (the provider modules' `parse` line), the replacing module marks
 its own requirement `// x-release-please-version` and is a `generic` extra file
 of that package; `make release-please-check` simulates a release and fails on a
 requirement left below what a replaced tree requires.
+A release that raises a workspace module's requirement on a module it releases
+(the provider modules' `parse` line) also writes, in `go.work.sum`, the
+checksum of that version's `go.mod`, which the go command checks in workspace
+mode and would otherwise record in the first build after the release. The
+release PR computes it from the `go.mod` it leaves, which its tag serves
+([go.work.sum](tools/release-please/README.md#goworksum)). Merged behind a push
+that changed a released module's `go.mod`, the tag serves another file, and
+every workspace build fails with `verifying <module>@<version>/go.mod: checksum
+mismatch`: delete the line, run `go list -m all` and commit `go.work.sum`.
 Published modules contain no local replacements. Validate candidate archives
 with `make httpx-release-check`, and verify public-proxy installation after
 release. Release a dependency before raising another module's requirement.
