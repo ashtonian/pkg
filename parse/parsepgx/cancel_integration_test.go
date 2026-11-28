@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,14 +39,14 @@ type observed struct {
 	products *parse.Resource[product]
 }
 
-func (c *catalog) observed(t *testing.T, maxConns int32) observed {
+func (c *catalog) observed(t *testing.T, maxConns int32, configure ...func(*pgxpool.Config)) observed {
 	t.Helper()
 	app := "parsepgx_" + strings.ToLower(rand.Text())
 	ctx := testContext(t)
-	pool := c.open(t, ctx, pgx.QueryExecModeCacheStatement, func(cfg *pgxpool.Config) {
+	pool := c.open(t, ctx, pgx.QueryExecModeCacheStatement, append([]func(*pgxpool.Config){func(cfg *pgxpool.Config) {
 		cfg.MaxConns = maxConns
 		cfg.ConnConfig.RuntimeParams["application_name"] = app
-	})
+	}}, configure...)...)
 	o := observed{pool: pool, app: app, products: newProducts(provider(t, ctx, pool))}
 	return o
 }
@@ -238,6 +239,80 @@ func TestUpdate_CancelledBetweenStatements(t *testing.T) {
 	_, err := o.products.Update(ctx, mergePatch(t, o.products, `{"labels":["after"]}`), parse.ByID(c.ids["a"]), c.scopeA)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"after"}, labels(t, c, "a", c.tenantA))
+}
+
+// A list in one snapshot whose context is cancelled while its includes
+// wait, its transaction open, ends that transaction whichever way pgx
+// handles the cancellation: closing the connection (pgx's default), which
+// the pool discards and whose backend ends, and which returns ctx's error;
+// or a cancel request (CancelRequestContextWatcherHandler), which returns
+// the statement the server cancelled (57014), after which the transaction
+// is rolled back and the connection kept. Either way the pool's one
+// connection slot serves the next list.
+func TestList_OneSnapshotCancelledMidList(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure []func(*pgxpool.Config)
+		kept      bool
+	}{
+		{name: "closing the connection"},
+		{name: "by a cancel request", kept: true, configure: []func(*pgxpool.Config){func(cfg *pgxpool.Config) {
+			cfg.ConnConfig.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+				handler := &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: time.Minute}
+				return handler
+			}
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCatalog(t)
+			ctx := testContext(t)
+			o := c.observed(t, 1, tc.configure...)
+			req := listRequest(t, o.products, walkQuery)
+			// The pool's one connection prepares the list's statements now,
+			// so the includes wait at their execution, after the page's
+			// batch has begun the transaction.
+			_, err := o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			require.NoError(t, err)
+			before := o.await(t, ctx, c, "true", 1)
+
+			release := c.hold(t, ctx, `LOCK TABLE product_labels IN ACCESS EXCLUSIVE MODE`)
+			listCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			var page *filter.Page[product]
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				page, err = o.products.List(listCtx, req, c.scopeA, parse.OneSnapshot())
+				done <- err
+			}()
+			o.await(t, ctx, c, "wait_event_type = 'Lock' AND state = 'active'", 1)
+			cancel()
+			err = result(t, ctx, done)
+			if tc.kept {
+				failed, ok := errors.AsType[*parse.StatementError](err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, "include labels", failed.Statement)
+				pgErr, ok := errors.AsType[*pgconn.PgError](err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, "57014", pgErr.Code)
+			} else {
+				require.ErrorIs(t, err, context.Canceled)
+			}
+			assert.Nil(t, page)
+			o.ended(t, ctx, c)
+			release()
+
+			page, err = o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
+			after := o.await(t, ctx, c, "true", 1)
+			if tc.kept {
+				assert.Equal(t, before, after, "the connection was rolled back and kept")
+			} else {
+				assert.NotEqual(t, before, after, "the closed connection was discarded")
+			}
+		})
+	}
 }
 
 // An update's statements run in one transaction on one connection, so the

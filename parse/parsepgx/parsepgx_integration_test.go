@@ -5,6 +5,7 @@ package parsepgx_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -71,8 +72,14 @@ type catalog struct {
 
 func newCatalog(t *testing.T) *catalog {
 	t.Helper()
+	return newCatalogOn(t, pgtest.PostgresPoolConfig(t))
+}
+
+// newCatalogOn creates the catalog where config connects.
+func newCatalogOn(t *testing.T, config *pgxpool.Config) *catalog {
+	t.Helper()
 	ctx := testContext(t)
-	c := &catalog{config: pgtest.PostgresPoolConfig(t), tenantA: uuid.New(), tenantB: uuid.New(), ids: map[string]uuid.UUID{}}
+	c := &catalog{config: config, tenantA: uuid.New(), tenantB: uuid.New(), ids: map[string]uuid.UUID{}}
 	c.pool = c.open(t, ctx, pgx.QueryExecModeCacheStatement)
 	c.provider = provider(t, ctx, c.pool)
 	c.products = newProducts(c.provider)
@@ -131,7 +138,14 @@ func newCatalog(t *testing.T) *catalog {
 // its settings first.
 func (c *catalog) open(t *testing.T, ctx context.Context, mode pgx.QueryExecMode, configure ...func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	cfg := c.config.Copy()
+	return openPool(t, ctx, c.config, mode, configure...)
+}
+
+// openPool opens a pool on a copy of config in mode; configure adjusts its
+// settings first.
+func openPool(t *testing.T, ctx context.Context, config *pgxpool.Config, mode pgx.QueryExecMode, configure ...func(*pgxpool.Config)) *pgxpool.Pool {
+	t.Helper()
+	cfg := config.Copy()
 	cfg.ConnConfig.DefaultQueryExecMode = mode
 	cfg.MaxConns = 4
 	cfg.MaxConnLifetime = time.Minute
@@ -295,25 +309,39 @@ func TestList_ReadsOnlyWhatThePlanAsks(t *testing.T) {
 	assert.Nil(t, empty.Facets, "no rows, no buckets")
 }
 
-// List and update plans encode in every pgx execution mode, the
-// no-describe ones included: UUID lists, text arrays, floats and keyset
-// seeks.
-func TestEveryExecMode(t *testing.T) {
-	c := newCatalog(t)
-	ctx := testContext(t)
-	query := `filter=` + url.QueryEscape(`{"sizes":{"$contains":["m"]},"id":{"$in":["`+
-		c.ids["a"].String()+`","`+c.ids["b"].String()+`","`+c.ids["e"].String()+`","`+c.ids["g"].String()+`"]}}`) +
-		`&sort=-price&include_total=true&facets=category&include=labels`
-
-	for name, mode := range map[string]pgx.QueryExecMode{
+// execModes are pgx's query execution modes, by name.
+func execModes() map[string]pgx.QueryExecMode {
+	modes := map[string]pgx.QueryExecMode{
 		"cache statement": pgx.QueryExecModeCacheStatement,
 		"cache describe":  pgx.QueryExecModeCacheDescribe,
 		"describe exec":   pgx.QueryExecModeDescribeExec,
 		"exec":            pgx.QueryExecModeExec,
 		"simple protocol": pgx.QueryExecModeSimpleProtocol,
-	} {
+	}
+	return modes
+}
+
+// List and update plans encode in every pgx execution mode, the
+// no-describe ones included: UUID lists, text arrays, floats and keyset
+// seeks.
+func TestEveryExecMode(t *testing.T) {
+	c := newCatalog(t)
+	everyExecMode(t, c, c.config)
+}
+
+// everyExecMode walks c's list and updates it in every execution mode, on
+// pools that config opens: plain lists, lists in one snapshot with and
+// without includes, and plain and guarded updates.
+func everyExecMode(t *testing.T, c *catalog, config *pgxpool.Config) {
+	t.Helper()
+	ctx := testContext(t)
+	query := `filter=` + url.QueryEscape(`{"sizes":{"$contains":["m"]},"id":{"$in":["`+
+		c.ids["a"].String()+`","`+c.ids["b"].String()+`","`+c.ids["e"].String()+`","`+c.ids["g"].String()+`"]}}`) +
+		`&sort=-price&include_total=true&facets=category&include=labels`
+
+	for name, mode := range execModes() {
 		t.Run(name, func(t *testing.T) {
-			products := newProducts(provider(t, ctx, c.open(t, ctx, mode)))
+			products := newProducts(provider(t, ctx, openPool(t, ctx, config, mode)))
 			page, err := listProducts(t, ctx, products, query, c.scopeA)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
@@ -522,33 +550,83 @@ func beginTx(t *testing.T, ctx context.Context, c *catalog, opts pgx.TxOptions) 
 	return tx
 }
 
-// A list in one snapshot whose second batch fails rolls its transaction
-// back: the pool's one connection goes back idle, kept rather than
-// discarded, and serves the next list.
+// A list in one snapshot whose batch fails rolls its transaction back: the
+// pool's one connection goes back idle, kept rather than discarded, and
+// serves the next list. The batch that fails is the first of two, which
+// BEGIN leads and no COMMIT ends; the last of two, which COMMIT ends; or the
+// only one, which holds both.
 func TestList_OneSnapshotFailureRollsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		query         string
+		table, column string
+		statement     string
+	}{
+		{"the first of two batches", walkQuery, "products", "category", "page"},
+		{"the last of two batches", walkQuery, "product_labels", "label_id", "include labels"},
+		{"the only batch", strings.Replace(walkQuery, "&include=labels", "", 1), "products", "category", "page"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCatalog(t)
+			ctx := testContext(t)
+			o := c.observed(t, 1)
+			req := listRequest(t, o.products, tc.query)
+			_, err := o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			require.NoError(t, err)
+			before := o.await(t, ctx, c, "true", 1)
+
+			rename(t, ctx, c, tc.table, tc.column, "renamed")
+			page, err := o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			failed, ok := errors.AsType[*parse.StatementError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.statement, failed.Statement)
+			assert.Nil(t, page)
+			o.ended(t, ctx, c)
+			assert.Equal(t, before, o.await(t, ctx, c, "true", 1), "the connection was rolled back and kept")
+
+			rename(t, ctx, c, tc.table, "renamed", tc.column)
+			page, err = o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
+		})
+	}
+}
+
+// A failed list in one snapshot whose ROLLBACK goes unconfirmed, here sent
+// after its settle timeout passed, leaves its connection in the
+// transaction, and the pool discards it: the backend that held the
+// transaction ends, and a new connection serves the next list.
+func TestList_OneSnapshotUnconfirmedRollbackDiscards(t *testing.T) {
 	c := newCatalog(t)
 	ctx := testContext(t)
 	o := c.observed(t, 1)
-	req := listRequest(t, o.products, walkQuery)
-	_, err := o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+	products := newProducts(provider(t, ctx, o.pool, parsepgx.SettleTimeout(time.Nanosecond)))
+	req := listRequest(t, products, walkQuery)
+	_, err := products.List(ctx, req, c.scopeA, parse.OneSnapshot())
 	require.NoError(t, err)
 	before := o.await(t, ctx, c, "true", 1)
 
-	_, err = c.pool.Exec(ctx, `ALTER TABLE product_labels RENAME COLUMN label_id TO tag_id`)
-	require.NoError(t, err)
-	page, err := o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+	rename(t, ctx, c, "products", "category", "renamed")
+	page, err := products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the rollback's settle timeout")
 	failed, ok := errors.AsType[*parse.StatementError](err)
 	require.True(t, ok, "%v", err)
-	assert.Equal(t, "include labels", failed.Statement)
+	assert.Equal(t, "page", failed.Statement)
 	assert.Nil(t, page)
-	o.ended(t, ctx, c)
-	assert.Equal(t, before, o.await(t, ctx, c, "true", 1), "the connection was rolled back and kept")
+	o.await(t, ctx, c, fmt.Sprintf("pid = %d", before[0]), 0)
 
-	_, err = c.pool.Exec(ctx, `ALTER TABLE product_labels RENAME COLUMN tag_id TO label_id`)
-	require.NoError(t, err)
-	page, err = o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+	rename(t, ctx, c, "products", "renamed", "category")
+	page, err = products.List(ctx, req, c.scopeA, parse.OneSnapshot())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
+	assert.NotEqual(t, before, o.await(t, ctx, c, "true", 1), "a new connection")
+}
+
+// rename renames table's column from to to, on the catalog's own pool.
+func rename(t *testing.T, ctx context.Context, c *catalog, table, from, to string) {
+	t.Helper()
+	_, err := c.pool.Exec(ctx, `ALTER TABLE `+table+` RENAME COLUMN `+from+` TO `+to)
+	require.NoError(t, err)
 }
 
 // A failing statement returns the database's error as the statement it

@@ -113,7 +113,7 @@ func TestListPartial_SelectsTheMasksColumns(t *testing.T) {
 func TestListPartial_WalksInEveryExecMode(t *testing.T) {
 	c := newCatalog(t)
 	ctx := testContext(t)
-	for name, mode := range jsonExecModes() {
+	for name, mode := range execModes() {
 		t.Run(name, func(t *testing.T) {
 			products := newProducts(provider(t, ctx, c.open(t, ctx, mode)))
 			query := "sort=name&fields=category"

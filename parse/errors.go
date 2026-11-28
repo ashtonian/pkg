@@ -103,7 +103,9 @@ var ErrRegistered = errors.New("already registered")
 // Page, IncludeQueries, ListQuery, BuildUpdate, …) on a provider that
 // compiles no SQL. *UnsupportedError names the provider and the operation;
 // errors.Is matches this under it. The SQL providers support every
-// operation.
+// operation, but for the PostgreSQL provider's one-snapshot list
+// (OneSnapshot) on a connection through PgBouncer in statement pooling
+// mode, which holds no transaction.
 var ErrUnsupported = errors.New("not supported by the provider")
 
 // UnsupportedError is an operation a provider does not support

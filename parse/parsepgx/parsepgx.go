@@ -60,8 +60,8 @@ func ContainmentMaxValues(n int) Option {
 
 // SettleTimeout bounds each statement that settles an update's
 // transaction: COMMIT, ROLLBACK, RELEASE SAVEPOINT and ROLLBACK TO
-// SAVEPOINT. It must be positive; the default is
-// parse.DefaultSettleTimeout.
+// SAVEPOINT; and the ROLLBACK of a one-snapshot list's that failed. It must
+// be positive; the default is parse.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
 	return func(cfg *config) { cfg.settle = d }
 }
@@ -179,11 +179,19 @@ const beginSnapshot = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 // that leaves the transaction open — a statement PostgreSQL refused, which
 // aborts it and skips the batch's COMMIT; a scan or a panic before the last
 // batch — is rolled back under the settle timeout, so the connection goes
-// back to the pool idle.
+// back to the pool idle; one whose rollback is unconfirmed is still in the
+// transaction, and the pool discards it. A connection through PgBouncer in
+// statement pooling mode is refused before anything is sent
+// (statementPooled).
 func (d database) Snapshot(ctx context.Context, table string, settle time.Duration, read func(sqlexec.Sender) ([]sqlexec.Step, error)) (err error) {
 	conn, err := d.pool.Acquire(ctx)
 	if err != nil {
 		return parse.StatementFailed(table, "begin", err)
+	}
+	if statementPooled(conn.Conn().PgConn()) {
+		conn.Release()
+		unsupported := &parse.UnsupportedError{Provider: Name, Capability: "one snapshot (parse.OneSnapshot) behind PgBouncer in statement pooling mode"}
+		return fmt.Errorf("parse: %s: %w", table, unsupported)
 	}
 	defer func() {
 		err = errors.Join(err, endSnapshot(ctx, table, settle, conn.Conn()))
@@ -192,6 +200,16 @@ func (d database) Snapshot(ctx context.Context, table string, settle time.Durati
 	begin := []sqlexec.Step{{Name: "begin", SQL: beginSnapshot}}
 	commit := []sqlexec.Step{{Name: "commit", SQL: "COMMIT"}}
 	return sqlexec.ReadBetween(ctx, connection{conn: conn}, table, begin, commit, read)
+}
+
+// statementPooled reports whether conn reaches the server through PgBouncer
+// in statement pooling mode, as PgBouncer 1.26 and later report at login.
+// PgBouncer holds a transaction there only until the end of the batch that
+// began it: a one-snapshot list of one batch would run and one of two be
+// refused at its first, so both are refused up front. An older PgBouncer
+// reports no mode, and refuses only the second kind.
+func statementPooled(conn *pgconn.PgConn) bool {
+	return conn.ParameterStatus("pgbouncer.pool_mode") == "statement"
 }
 
 // endSnapshot rolls back the snapshot's transaction where a failure left it
