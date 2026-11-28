@@ -36,6 +36,12 @@ GOLANGCI_LINT_VERSION := v2.15.0
 # wazero runs the memory provider's tests as a WASI module. It is built for the
 # host: go test's -exec runs it with the GOOS and GOARCH of the test build.
 WAZERO := env -u GOOS -u GOARCH go run github.com/tetratelabs/wazero/cmd/wazero@v1.12.0
+# actionlint checks every workflow: its YAML, its expressions and the contexts
+# they read, reusable workflows' inputs, secrets and permissions, and runner
+# labels, the self-hosted ones from .github/actionlint.yaml. Its shellcheck and
+# pyflakes passes are off: each runs whichever shellcheck or pyflakes the host
+# installed, or none, so a run's result would depend on the host.
+ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
 LINT_WORK := .lint.work
 # Empty: golangci-lint reports only the issues on lines changed since the merge
 # base with origin/main (.golangci.yml). 1: every issue.
@@ -117,7 +123,7 @@ test-httpx-unit:
 test-httpx-integration:
 	$(call scoped,go test $(RACE) -count=1,$(HTTPX_MODULES),integration)
 
-.PHONY: test-parse-race test-parse-race-all test-parse-wasip1 lint-cookbook fix
+.PHONY: test-parse-race test-parse-race-all test-parse-wasip1 lint-cookbook lint-workflows fix
 
 ## test-parse-unit: parse unit tests, without the race detector.
 test-parse-unit:
@@ -202,12 +208,13 @@ test-parse-sdk:
 parse-sdk-release-check:
 	bash tools/check-parse-sdk-release.sh
 
-## lint: gofmt over every tracked Go file, then go vet, go fix -diff, staticcheck
-## and golangci-lint over every published module's covered packages. Tagged
+## lint: actionlint over the workflows (lint-workflows), gofmt over every
+## tracked Go file, then go vet, go fix -diff, staticcheck and golangci-lint
+## over every published module's covered packages. Tagged
 ## modules take both tags in one pass: no file requires either tag's absence.
 ## golangci-lint reports only new issues unless LINT_ALL=1; gofmt and go fix
 ## report every one. make fix applies gofmt's and go fix's.
-lint: $(LINT_WORK)
+lint: $(LINT_WORK) lint-workflows
 	@unformatted="$$(git ls-files '*.go' | xargs $(GOFMT) -l)" || exit 1; \
 	if [ -n "$$unformatted" ]; then printf 'gofmt: run make fix\n%s\n' "$$unformatted"; exit 1; fi
 	$(call scoped,go vet,$(UNTAGGED_MODULES))
@@ -222,6 +229,10 @@ lint: $(LINT_WORK)
 # The lint workspace: go.work and its sums, plus the ruleguard rules' module.
 $(LINT_WORK): go.work go.work.sum tools/gorules/go.mod
 	cp go.work $@ && cp go.work.sum $@.sum && go work edit -use=./tools/gorules $@
+
+## lint-workflows: actionlint over every workflow in .github/workflows.
+lint-workflows:
+	$(ACTIONLINT)
 
 ## fix: apply gofmt to every tracked Go file and go fix's fixers, as lint checks
 ## them, to every published module's covered packages.

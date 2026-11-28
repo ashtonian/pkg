@@ -21,7 +21,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make parse-client-resource-release-check` | Fresh module-archive consumer of parse/client/resource against the released parse/client and httpx it requires: tests, no module beyond those and httpx's dependencies linked, no parse server module in the graph, and the README program |
 | `make parse-sdk-release-check` | Packed SDK consumer, TypeScript declarations, runtime subpaths and sourcemaps |
 | `make parse-sdk-registry-check` | Registry readiness and retries: a version that appears late, never appears, or fails otherwise, through scripted pnpm and through the real pnpm against a loopback registry; integrity checks and the bounds' configuration |
-| `make lint` / `make lint-cookbook` | gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags / `go vet`, `go fix -diff` and staticcheck over the cookbook |
+| `make lint` / `make lint-cookbook` | actionlint over every workflow (`make lint-workflows` alone), gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags / `go vet`, `go fix -diff` and staticcheck over the cookbook |
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
 | `make release-check` | Every module as a consumer gets it, without the race detector: gitx and config standalone builds plus the module archive checks below. `RELEASE_CHECKS='parse-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
@@ -97,6 +97,15 @@ paths run all of them. The documentation check reads every module, in the worksp
   instrumented compiling and matrix suites to every pull request. A unit test file that
   starts goroutines or calls `t.Parallel` carries the tag; `tools/test_ci_parse_race.py`
   fails the change-scope job when one does not. The nightly run races every parse test.
+- Lint runs actionlint v1.7.12 over every workflow. A workflow that does not parse, or that
+  reads a context, input or secret it does not have, fails on its pull request, including
+  one that runs only on `main`, such as `release-please.yml`. `.github/actionlint.yaml`
+  lists the self-hosted runner labels (`arc-pkg`): a job on a label neither listed there nor
+  hosted by GitHub fails with `label "…" is unknown`, and a new self-hosted label goes in
+  that file. Its shellcheck and pyflakes passes are off, so the result does
+  not depend on what a host installed. Every workflow change runs the lint job, as
+  `.github/**` is a shared input; `tools/test_ci_workflows.py` holds the pin and that
+  wiring.
 - Lint vets every reached package and test on Go 1.27.0, the declared floor, so it is also
   the floor's build check; the cookbook lints there whenever its check runs or lint covers
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
