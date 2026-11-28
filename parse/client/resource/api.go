@@ -106,8 +106,9 @@ func pathBelow(p string) (string, error) {
 	if strings.ContainsAny(trimmed, "?#") {
 		return "", errors.New("a path holds no query or fragment")
 	}
-	if i := strings.IndexFunc(trimmed, isControl); i >= 0 {
-		return "", fmt.Errorf("a path holds no control character, and byte %d is %q; escape it", i, trimmed[i])
+	control := strings.IndexFunc(trimmed, isControl)
+	if control >= 0 {
+		return "", fmt.Errorf("a path holds no control character, and byte %d is %q; escape it", control, trimmed[control])
 	}
 	for segment := range strings.SplitSeq(trimmed, "/") {
 		switch segment {
