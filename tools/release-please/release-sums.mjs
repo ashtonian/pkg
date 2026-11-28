@@ -193,6 +193,21 @@ export async function checkReleasePullRequest(repoDir, { remote = 'origin', bran
   return { head, target, tree, conflict: false, ...(await releaseSums(repoDir, tree, target)) };
 }
 
+// pushedReleaseCommits lists the release commits a push brought, oldest
+// first: each commit on after's first-parent chain since before whose
+// manifest differs from its first parent's. A shallow clone fetches the whole
+// history first; a before or after the history lacks (a force push's) throws.
+export function pushedReleaseCommits(repoDir, { remote = 'origin', before, after }) {
+  const git = gitIn(repoDir);
+  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') fetch(repoDir, `the history of ${remote}`, '--unshallow', remote);
+  for (const [name, revision] of [['before', before], ['after', after]]) {
+    if (spawnSync('git', ['-C', repoDir, 'cat-file', '-e', `${revision}^{commit}`]).status !== 0) {
+      throw new Error(`the push's ${name} commit ${revision} is not in the history; check each release commit with --release-commit`);
+    }
+  }
+  return git('rev-list', '--first-parent', '--reverse', `${before}..${after}`, '--', MANIFEST).split('\n').filter(Boolean);
+}
+
 // checkReleaseCommit checks a release commit, the release PR's merge, after
 // its release is tagged: its go.work.sum must hold the lines that the go.mod
 // files its tags serve require. The release is what the merge changed in the

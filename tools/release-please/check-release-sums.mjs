@@ -1,25 +1,54 @@
 // Checks the go.mod checksums a release requires in go.work.sum (README.md,
 // "go.work.sum"): the release PR's merge before it happens, from make
-// release-pr-check, and a release commit's after its release is tagged,
-// from the release-please workflow.
+// release-pr-check, and release commits' after release-please runs, from the
+// release-please workflow.
 //
 //   node tools/release-please/check-release-sums.mjs --pull-request [--remote origin] [--branch main]
-//   node tools/release-please/check-release-sums.mjs --release-commit <sha>
+//   node tools/release-please/check-release-sums.mjs [--pushed <before>..<after>] [--release-shas <json>] [--release-commit <sha>…]
 import { parseArgs } from 'node:util';
-import { checkReleaseCommit, checkReleasePullRequest } from './release-sums.mjs';
+import { checkReleaseCommit, checkReleasePullRequest, pushedReleaseCommits } from './release-sums.mjs';
+
+const USAGE = 'give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>';
 
 function parseOptions() {
   const { values } = parseArgs({
     options: {
       'pull-request': { type: 'boolean', default: false },
-      'release-commit': { type: 'string' },
+      'release-commit': { type: 'string', multiple: true, default: [] },
+      pushed: { type: 'string' },
+      'release-shas': { type: 'string' },
       remote: { type: 'string', default: 'origin' },
       branch: { type: 'string', default: 'main' },
       checkout: { type: 'string', default: '.' },
     },
   });
-  if (values['pull-request'] === (values['release-commit'] !== undefined)) throw new Error('give one of --pull-request and --release-commit <sha>');
+  const releaseCommits = values['release-commit'].length > 0 || values.pushed !== undefined || values['release-shas'] !== undefined;
+  if (values['pull-request'] === releaseCommits) throw new Error(USAGE);
+  if (values.pushed !== undefined) {
+    const [before, after, ...rest] = values.pushed.split('..');
+    if (rest.length > 0 || !before || !after || [before, after].some(revision => revision.startsWith('-'))) {
+      throw new Error(`--pushed takes <before>..<after>, not ${JSON.stringify(values.pushed)}`);
+    }
+    values.pushed = { before, after };
+  }
+  values['release-shas'] = releaseShas(values['release-shas']);
   return values;
+}
+
+// releaseShas reads the release-please job's release_shas output: a JSON
+// array of commits, or empty when it created no release or failed.
+function releaseShas(text) {
+  if (text === undefined || text === '') return [];
+  let shas;
+  try {
+    shas = JSON.parse(text);
+  } catch {
+    shas = undefined;
+  }
+  if (!Array.isArray(shas) || !shas.every(sha => typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha))) {
+    throw new Error(`--release-shas takes a JSON array of commit SHAs, not ${JSON.stringify(text)}`);
+  }
+  return shas;
 }
 
 async function main() {
@@ -52,11 +81,21 @@ async function main() {
     return;
   }
 
-  const result = await checkReleaseCommit(args.checkout, args['release-commit']);
-  if (result.add.length > 0 || result.remove.length > 0) {
-    fail(`go.work.sum at ${result.commit} does not hold the go.mod checksums its release requires. Commit the change to ${args.branch}'s go.work.sum; the tags stand:\n${lines(result)}`);
-  } else {
-    console.log(`go.work.sum at ${result.commit} holds ${counted(result)}`);
+  const pushed = args.pushed === undefined ? [] : pushedReleaseCommits(args.checkout, { remote: args.remote, ...args.pushed });
+  const results = [];
+  for (const commit of [...pushed, ...args['release-shas'], ...args['release-commit']]) {
+    const result = await checkReleaseCommit(args.checkout, commit);
+    if (!results.some(seen => seen.commit === result.commit)) results.push(result);
+  }
+  if (results.length === 0) {
+    console.log(`go.work.sum: the push ${args.pushed.before}..${args.pushed.after} changed no version in .release-please-manifest.json, and release-please tagged no commit; nothing to check`);
+  }
+  for (const result of results) {
+    if (result.add.length > 0 || result.remove.length > 0) {
+      fail(`go.work.sum at ${result.commit} does not hold the go.mod checksums its release requires. Commit the change to ${args.branch}'s go.work.sum; the tags stand:\n${lines(result)}`);
+    } else {
+      console.log(`go.work.sum at ${result.commit} holds ${counted(result)}`);
+    }
   }
 }
 

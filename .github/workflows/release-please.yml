@@ -36,6 +36,7 @@ jobs:
       pull-requests: write
     outputs:
       parse_tag: ${{ steps.release.outputs['parse--tag_name'] }}
+      release_shas: ${{ steps.release.outputs.release_shas }}
     runs-on: arc-pkg
     timeout-minutes: 15
     steps:
@@ -51,26 +52,33 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
         run: node tools/release-please/run.mjs --skip-github-pull-request
 
-  # The release commit's go.work.sum must hold the go.mod checksums its tags
+  # A release commit's go.work.sum must hold the go.mod checksums its tags
   # serve (tools/release-please, go.work.sum). A release PR merged behind a
-  # push to main holds checksums of other go.mod files. The check runs once
-  # the tags exist and fails naming the lines to commit; it never holds the
-  # tags back, which are right, and whose absence would fail every build.
+  # push to main holds checksums of other go.mod files. The check runs after
+  # release-please whatever its result, so a release whose tagging failed is
+  # checked too: every commit the push brought that changed the manifest, and
+  # every commit release-please tagged. It fails naming the lines to commit;
+  # it never holds the tags back, which are right, and whose absence would
+  # fail every build.
   release-sums:
     needs: release-please
-    if: "github.actor_id == '4212452' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main')"
+    if: ${{ !cancelled() && github.actor_id == '4212452' && github.event_name == 'push' }}
     permissions:
       contents: read
     runs-on: arc-pkg
     timeout-minutes: 10
     steps:
-      # The commit and its first parent, whose manifest the release changed.
+      # The whole history: the push's commits, their first parents, and any
+      # earlier commit release-please tagged.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/release-please-tool
-      - run: node tools/release-please/check-release-sums.mjs --release-commit "$GITHUB_SHA"
+      - env:
+          PUSHED: ${{ github.event.before }}..${{ github.sha }}
+          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
+        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"
 
   # ci.yml skips a release commit's push: the commit's go.mod files require
   # the versions this run tags. The commit's CI runs here instead, once they

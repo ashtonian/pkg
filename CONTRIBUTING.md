@@ -400,9 +400,11 @@ release PR computes it from the `go.mod` it leaves, which its tag serves
 that changed a released module's `go.mod`, the tag serves another file, and
 every workspace build fails with `verifying <module>@<version>/go.mod: checksum
 mismatch`. The `release-please` workflow's `release-sums` job checks the
-release commit once it is tagged: on a mismatch it fails with the lines to
-commit, keeps the tags, and the release commit's CI does not run. Commit those
-lines to `go.work.sum` in a `chore` pull request.
+release commit after the `release-please` job, whatever that job's result: on
+every push, each commit the push brought that changed a version in the
+manifest, and each commit `release-please` tagged. On a mismatch it fails with
+the lines to commit, keeps the tags, and the release commit's CI does not run.
+Commit those lines to `go.work.sum` in a `chore` pull request.
 Published modules contain no local replacements. Validate candidate archives
 with `make httpx-release-check`, and verify public-proxy installation after
 release. Release a dependency before raising another module's requirement.

@@ -43,6 +43,8 @@ export function outputReleases(output, releases) {
     }
   }
   output.set('paths_released', JSON.stringify(paths));
+  // The runner's own: the commits the releases tag, for the release-sums job.
+  output.set('release_shas', JSON.stringify([...new Set(created.map(release => release.sha))]));
 }
 
 // outputPullRequests writes Manifest.createPullRequests' result.

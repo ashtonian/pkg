@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { goModSum } from './gomod.mjs';
-import { checkReleaseCommit, checkReleasePullRequest, corrections, releasesBetween, requireMergeTree, requiredSums } from './release-sums.mjs';
+import { checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releasesBetween, requireMergeTree, requiredSums } from './release-sums.mjs';
 
 const CLI = fileURLToPath(new URL('check-release-sums.mjs', import.meta.url));
 const TITLE = 'chore: release main';
@@ -269,12 +269,101 @@ test("a release commit merged behind main fails with the lines its tags' go.mod 
   assert.match(annotated.stdout, /^::error title=go\.work\.sum::go\.work\.sum at [0-9a-f]{40} does not hold .*%0A- .*%0A\+ .*\n$/);
 });
 
+test('a release commit whose go.work.sum holds another checksum beside the right one fails with the line to remove', async t => {
+  const { git, releasePullRequest, cli } = scratch(t);
+  const extra = 'example.com/r/core v0.2.0/go.mod h1:other=';
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest({ files: { 'go.work.sum': `${line('0.1.0', CORE)}${line('0.2.0', CORE)}${extra}\n` } }));
+  const merge = git('rev-parse', 'HEAD');
+  const run = cli(git('rev-parse', '--show-toplevel'), '--release-commit', merge);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, `error: go.work.sum at ${merge} does not hold the go.mod checksums its release requires. Commit the change to main's go.work.sum; the tags stand:\n- ${extra}\n`);
+});
+
 test('a release commit merged from a current release PR holds its lines', async t => {
   const { git, releasePullRequest, cli } = scratch(t);
   git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest());
   const run = cli(git('rev-parse', '--show-toplevel'), '--release-commit', git('rev-parse', 'HEAD'));
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /holds the 1 go\.mod checksum its release of 2 modules requires\n$/);
+});
+
+// The release-sums job's push: a feature branch cut before the release, the
+// release PR's merge, then the feature's merge, whose manifest is its first
+// parent's and not its branch's.
+function releasePush(t) {
+  const fixture = scratch(t);
+  const { git, base, commit, releasePullRequest } = fixture;
+  git('switch', '-q', '-c', 'topic');
+  commit({ 'core/x.go': 'package core\n' }, 'feat(core): x');
+  git('switch', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest());
+  const release = git('rev-parse', 'HEAD');
+  git('merge', '-q', '--no-ff', '-m', 'feat(core): x (#2)', 'topic');
+  const feature = git('rev-parse', 'HEAD');
+  git('push', '-q', 'origin', 'main');
+  return { ...fixture, repo: git('rev-parse', '--show-toplevel'), before: base, release, feature };
+}
+
+const holds = sha => `go.work.sum at ${sha} holds the 1 go.mod checksum its release of 2 modules requires\n`;
+
+test("a push's release commits are the first-parent commits that changed the manifest", async t => {
+  const { repo, before, release, feature, cli } = releasePush(t);
+  assert.deepEqual(pushedReleaseCommits(repo, { before, after: feature }), [release]);
+  assert.deepEqual(pushedReleaseCommits(repo, { before: release, after: feature }), []);
+
+  // release-please failed: no release SHAs, and the push's release is checked.
+  const run = cli(repo, '--pushed', `${before}..${feature}`, '--release-shas', '');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, holds(release));
+});
+
+test('the commits release-please tagged are checked beside the push\'s, each once', async t => {
+  const { git, commit, repo, before, release, feature, cli } = releasePush(t);
+  let run = cli(repo, '--pushed', `${before}..${feature}`, '--release-shas', JSON.stringify([release]));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, holds(release));
+
+  // A later push, on which release-please tagged the earlier release commit.
+  const later = commit({ 'core/y.go': 'package core\n' }, 'feat(core): y');
+  run = cli(repo, '--pushed', `${feature}..${later}`, '--release-shas', JSON.stringify([release]));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, holds(release));
+
+  run = cli(repo, '--pushed', `${feature}..${later}`, '--release-shas', '[]');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, `go.work.sum: the push ${feature}..${later} changed no version in .release-please-manifest.json, and release-please tagged no commit; nothing to check\n`);
+  assert.equal(git('rev-parse', 'HEAD'), later);
+});
+
+test("a push's release commit merged behind main fails, whatever release-please did", async t => {
+  const { git, base, releasePullRequest, changeCore, CHANGED, cli } = scratch(t);
+  const head = releasePullRequest();
+  changeCore();
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, head);
+  const merge = git('rev-parse', 'HEAD');
+  for (const shas of ['', JSON.stringify([merge])]) {
+    const run = cli(git('rev-parse', '--show-toplevel'), '--pushed', `${base}..${merge}`, '--release-shas', shas);
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.equal(run.stdout, [
+      `error: go.work.sum at ${merge} does not hold the go.mod checksums its release requires. Commit the change to main's go.work.sum; the tags stand:`,
+      `- ${line('0.2.0', CORE).trim()}`,
+      `+ ${line('0.2.0', CHANGED).trim()}`,
+      '',
+    ].join('\n'));
+  }
+});
+
+test("a push is read from a shallow clone's fetched history, and one the history lacks fails closed", async t => {
+  const { clone, before, release, feature, cli } = releasePush(t);
+  const repo = clone('--depth=1');
+  let run = cli(repo, '--pushed', `${before}..${feature}`, '--release-shas', '');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, holds(release));
+
+  const zero = '0'.repeat(40);
+  run = cli(repo, '--pushed', `${zero}..${feature}`, '--release-shas', '');
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.equal(run.stderr, `check-release-sums failed: the push's before commit ${zero} is not in the history; check each release commit with --release-commit\n`);
 });
 
 // The lines a workspace requires of a release of example.com/w/a at 0.2.0,
@@ -353,10 +442,23 @@ test('corrections name a missing line and every other checksum held for its vers
     { add: [], remove: ['m v1.0.0/go.mod h1:other='] });
 });
 
-test('the command takes one of its two checks', () => {
-  for (const args of [[], ['--pull-request', '--release-commit', 'HEAD']]) {
+test('the command takes the release PR check or release commits, well formed', () => {
+  const cases = [
+    [[], /give --pull-request, or the release commits to check: --pushed <before>\.\.<after>, --release-shas <json>, --release-commit <sha>/],
+    [['--pull-request', '--release-commit', 'HEAD'], /give --pull-request, or the release commits/],
+    [['--pull-request', '--pushed', 'a..b'], /give --pull-request, or the release commits/],
+    [['--pull-request', '--release-shas', ''], /give --pull-request, or the release commits/],
+    [['--pushed', 'a'], /--pushed takes <before>\.\.<after>, not "a"/],
+    [['--pushed', 'a..b..c'], /--pushed takes <before>\.\.<after>, not "a\.\.b\.\.c"/],
+    [['--pushed', '..b'], /--pushed takes <before>\.\.<after>/],
+    [['--pushed', 'a..--output=x'], /--pushed takes <before>\.\.<after>/],
+    [['--release-shas', 'nope'], /--release-shas takes a JSON array of commit SHAs, not "nope"/],
+    [['--release-shas', '{"a":1}'], /--release-shas takes a JSON array of commit SHAs/],
+    [['--release-shas', '["HEAD"]'], /--release-shas takes a JSON array of commit SHAs/],
+  ];
+  for (const [args, message] of cases) {
     const run = spawnSync('node', [CLI, ...args], { encoding: 'utf8', env });
-    assert.equal(run.status, 2);
-    assert.match(run.stderr, /give one of --pull-request and --release-commit <sha>/);
+    assert.equal(run.status, 2, args.join(' '));
+    assert.match(run.stderr, message, args.join(' '));
   }
 });

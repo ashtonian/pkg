@@ -92,14 +92,18 @@ class ReleaseCommitCI(unittest.TestCase):
                 self.assertIn(f"      {secret}: ${{{{ secrets.{secret} }}}}\n", ci)
 
     def test_release_please_checks_the_release_commits_go_work_sum_after_tagging(self):
-        # After the tags, so a wrong go.work.sum never holds them back.
-        self.assertEqual(gate(RELEASE, "release-sums"), gate(RELEASE, "ci"))
+        # After the tags, so a wrong go.work.sum never holds them back, and
+        # whatever release-please's result: on every push, by what the push
+        # changed rather than its subject, and on what release-please tagged.
+        self.assertEqual(gate(RELEASE, "release-sums"), "${{ !cancelled() && github.actor_id == '4212452' && github.event_name == 'push' }}")
         self.assertEqual(needs(RELEASE, "release-sums"), ["release-please"])
         sums = job(RELEASE, "release-sums")
         self.assertEqual(permissions(sums), {"contents": "read"})
-        # The manifest the release changed is the commit's first parent's.
-        self.assertIn("          fetch-depth: 2\n", sums)
-        self.assertIn('      - run: node tools/release-please/check-release-sums.mjs --release-commit "$GITHUB_SHA"\n', sums)
+        self.assertIn("      release_shas: ${{ steps.release.outputs.release_shas }}\n", job(RELEASE, "release-please"))
+        self.assertIn("          fetch-depth: 0\n", sums)
+        self.assertIn("          PUSHED: ${{ github.event.before }}..${{ github.sha }}\n", sums)
+        self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", sums)
+        self.assertIn('        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"\n', sums)
 
     def test_the_release_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. In the release run it is
