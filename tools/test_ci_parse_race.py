@@ -78,7 +78,7 @@ class ParseRaceLane(unittest.TestCase):
         self.assertEqual(missing, [], f"add `|| {RACE_LANE_TAG}` to their //go:build lines")
 
     def test_nested_modules_race_every_test(self):
-        targets = {"parse/client": "test-parse-client", "parse/examples/server": "parse-example-check"}
+        targets = {"parse/client": "test-parse-client", "parse/client/resource": "test-parse-client", "parse/examples/server": "parse-example-check"}
         targets |= {module: "test-parse-race-all" for module in make_list("PARSE_MODULES") if module != "parse"}
         nested = sorted(str(path.relative_to(ROOT)) for path in nested_modules())
         self.assertEqual(nested, sorted(targets), "name the target that tests each nested module")

@@ -1,0 +1,198 @@
+//go:build integration
+
+package main
+
+// The Go resource client (parse/client/resource) against the example's
+// routes on every backend: what a generated Go SDK sends and reads.
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/parse/client"
+	"github.com/ashtonian/pkg/parse/client/resource"
+)
+
+// productPatch is the products' merge patch, as a generator emits it.
+type productPatch struct {
+	Name     client.Nullable[string]         `json:"name,omitzero"`
+	Category client.Nullable[string]         `json:"category,omitzero"`
+	Price    client.Nullable[float64]        `json:"price,omitzero"`
+	Labels   client.Nullable[map[string]any] `json:"labels,omitzero"`
+}
+
+// productFields is the products' catalog, as a generator emits it.
+type productFields struct {
+	Name      client.SortableText
+	Category  client.Field[string]
+	Price     client.SortableOrdered[float64]
+	CreatedAt client.SortableTime
+}
+
+func productCatalog() productFields {
+	return productFields{
+		Name:      client.NewSortableText("name"),
+		Category:  client.NewField[string]("category"),
+		Price:     client.NewSortableOrdered[float64]("price"),
+		CreatedAt: client.NewSortableTime("created_at"),
+	}
+}
+
+// apiAt is the API of the example at srv below path, with cfg's other
+// settings.
+func apiAt(t *testing.T, srv *httptest.Server, path string, cfg resource.Config) *resource.API {
+	t.Helper()
+	cfg.BaseURL = srv.URL + path
+	httpClient := srv.Client()
+	httpClient.Timeout = 10 * time.Second
+	api, err := resource.NewAPI(cfg, httpClient)
+	require.NoError(t, err)
+	return api
+}
+
+// productsAt is the products collection of the example at srv, the API at
+// its /api with cfg's other settings.
+func productsAt(t *testing.T, srv *httptest.Server, cfg resource.Config) *resource.Client[Product, productPatch] {
+	t.Helper()
+	products, err := resource.NewClient[Product, productPatch](apiAt(t, srv, "/api", cfg), "products")
+	require.NoError(t, err)
+	return products
+}
+
+// An application loads the client's settings with its own, through
+// pkg/config: the defaults fill what the source leaves out.
+func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
+	srv := backends[0].server(t)
+	cfg, err := config.Decode[resource.Config](t.Context(), map[string]any{"base_url": srv.URL + "/api", "max_url_length": 2048})
+	require.NoError(t, err)
+	assert.Equal(t, resource.Config{BaseURL: srv.URL + "/api", MaxURLLength: 2048, MaxResponseBytes: 10 << 20}, *cfg)
+	api, err := resource.NewAPI(*cfg, srv.Client())
+	require.NoError(t, err)
+	products, err := resource.NewClient[Product, productPatch](api, "products")
+	require.NoError(t, err)
+	page, err := products.List(t.Context(), client.ListParams{PageSize: 1})
+	require.NoError(t, err)
+	assert.Len(t, page.Items, 1)
+
+	_, err = config.Decode[resource.Config](t.Context(), map[string]any{})
+	require.Error(t, err, "the base URL is required")
+	assert.Contains(t, err.Error(), "base_url")
+	_, err = config.Decode[resource.Config](t.Context(), map[string]any{"base_url": "http://127.0.0.1", "max_url_length": -1})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max_url_length")
+}
+
+// A walk follows the server's cursors to the last page, as a GET query or,
+// past the URL bound, as POST bodies.
+func TestClient_WalksThePagesOnEitherTransport(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		srv := b.server(t)
+		f := productCatalog()
+		params := client.ListParams{Filter: f.Category.Eq("books"), Sort: client.Sort{f.Price.Desc()}, PageSize: 2, IncludeTotal: true}
+		for _, bound := range []int{0, 1} {
+			var names []string
+			for page, err := range productsAt(t, srv, resource.Config{MaxURLLength: bound}).Pages(t.Context(), params) {
+				require.NoError(t, err)
+				require.NotNil(t, page.PageInfo.TotalCount)
+				assert.Equal(t, int64(3), *page.PageInfo.TotalCount)
+				for _, p := range page.Items {
+					names = append(names, p.Name)
+				}
+			}
+			assert.Equal(t, []string{"Go Programming", "Clean Code", "Design Patterns"}, names, "max URL length %d", bound)
+		}
+	})
+}
+
+func TestClient_CountsFacets(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		products := productsAt(t, b.server(t), resource.Config{})
+		f := productCatalog()
+		counts, err := products.Facets(t.Context(), resource.FacetParams{Facets: []string{"category"}, Filter: f.Price.Lte(50)})
+		require.NoError(t, err)
+		assert.Equal(t, []client.FacetBucket{{Key: "books", Count: 3}, {Key: "electronics", Count: 2}, {Key: "clothing", Count: 1}}, counts.Facets["category"])
+
+		page, err := products.List(t.Context(), client.ListParams{Filter: f.Price.Lte(50), Facets: []string{"category"}, PageSize: 1})
+		require.NoError(t, err)
+		assert.Equal(t, counts.Facets, page.Facets, "a page carries the counts of the whole matched population")
+	})
+}
+
+func TestClient_PatchesProducts(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		products := productsAt(t, b.server(t), resource.Config{})
+		ctx := t.Context()
+
+		one, err := products.Patch(ctx, resource.Key{"p01"}, productPatch{Price: client.Set(999.0), Labels: client.Set(map[string]any{"sale": "summer"})})
+		require.NoError(t, err)
+		require.Len(t, one.Updated, 1)
+		assert.InDelta(t, 999.0, one.Updated[0].Price, 0)
+		assert.Equal(t, map[string]any{"brand": "acme", "refurb": false, "sale": "summer"}, one.Updated[0].Labels, "a merge patch keeps the document's siblings")
+
+		ops, err := products.PatchOps(ctx, resource.Key{"p02"}, []client.Operation{client.Replace("/name", "Silent Mouse")})
+		require.NoError(t, err)
+		require.Len(t, ops.Updated, 1)
+		assert.Equal(t, "Silent Mouse", ops.Updated[0].Name)
+
+		many, err := products.PatchMany(ctx, []any{"p03", "nope"}, productPatch{Category: client.Set("home")})
+		require.NoError(t, err)
+		require.Len(t, many.Updated, 1)
+		assert.Equal(t, "home", many.Updated[0].Category)
+		require.Len(t, many.Failed, 1)
+		assert.Equal(t, client.PatchFailure{ID: "nope", Code: codeNotFound, Error: "product nope not found"}, many.Failed[0])
+
+		_, err = products.Patch(ctx, resource.Key{"nope"}, productPatch{Price: client.Set(1.0)})
+		refused, ok := errors.AsType[*client.Error](err)
+		require.True(t, ok, "%v is a *client.Error", err)
+		assert.Equal(t, http.StatusNotFound, refused.Status)
+		assert.Equal(t, client.Code(codeNotFound), refused.Code, "a missing row is the application's code")
+
+		_, err = products.Patch(ctx, resource.Key{"p01"}, productPatch{Category: client.Set("toys")})
+		assert.ErrorIs(t, err, client.CodePatchValueInvalid)
+	})
+}
+
+func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		srv := b.server(t)
+		products := productsAt(t, srv, resource.Config{})
+		ctx := t.Context()
+
+		doc, err := products.Schema(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "products", doc.Resource)
+		assert.Equal(t, []string{"id"}, doc.Key)
+		assert.Contains(t, doc.Filter.Fields["name"].Operators, "ilike")
+
+		_, err = products.List(ctx, client.ListParams{Filter: client.NewField[string]("colour").Eq("red")})
+		assert.ErrorIs(t, err, client.CodeUnknownField)
+		_, err = products.List(ctx, client.ListParams{Filter: productCatalog().Name.Gt("a")})
+		assert.ErrorIs(t, err, client.CodeInvalidOperator)
+
+		list, err := apiAt(t, srv, "/api", resource.Config{}).Schemas(ctx)
+		require.NoError(t, err)
+		require.Len(t, list.Schemas, 1)
+		assert.Equal(t, doc, list.Schemas[0])
+		gadgets, err := resource.NewClient[Product, productPatch](apiAt(t, srv, "/api", resource.Config{}), "products", resource.WithSchemaName("gadgets"))
+		require.NoError(t, err)
+		_, err = gadgets.Schema(ctx)
+		assert.ErrorIs(t, err, client.CodeSchemaNotFound, "no resource is registered as gadgets")
+
+		// The application's own routes go through Do: the readiness probe,
+		// and a route the example does not serve.
+		var ready readyAnswer
+		require.NoError(t, apiAt(t, srv, "", resource.Config{}).Do(ctx, http.MethodGet, resource.Call{Path: "readyz"}, &ready))
+		assert.Equal(t, "ready", ready.Status)
+		err = products.Do(ctx, http.MethodDelete, resource.Key{"p01"}, resource.Call{}, nil)
+		refused, ok := errors.AsType[*client.Error](err)
+		require.True(t, ok, "%v is a *client.Error", err)
+		assert.Equal(t, http.StatusMethodNotAllowed, refused.Status)
+	})
+}

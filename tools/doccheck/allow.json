@@ -4,5 +4,8 @@
   },
   "parse/client": {
     "reverse": true
+  },
+  "parse/client/resource": {
+    "reverse": true
   }
 }

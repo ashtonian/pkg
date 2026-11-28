@@ -57,6 +57,7 @@ const (
 	CodeRelationValueInvalid   Code = "E2118"
 	CodeRelationPatchTooLarge  Code = "E2119"
 	CodeSchemaEncodingFailed   Code = "E2120"
+	CodeSchemaViewFailed       Code = "E2121"
 )
 
 // codeInfo is each code's HTTP status and default message. Statuses are
@@ -101,6 +102,7 @@ var codeInfo = map[Code]struct {
 	CodeRelationValueInvalid:   {422, "relation patch value must be array"},
 	CodeRelationPatchTooLarge:  {422, "relation patch values exceed maximum"},
 	CodeSchemaEncodingFailed:   {500, "schema encoding failed"},
+	CodeSchemaViewFailed:       {500, "schema view failed"},
 }
 
 // Codes returns every code in order. The table is the catalog: a code

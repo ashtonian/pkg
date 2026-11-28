@@ -27,12 +27,14 @@ type benchDevice struct {
 }
 
 // discard is a ResponseWriter that keeps nothing, so the benchmark measures
-// encoding and masking alone.
+// encoding and masking alone. It writes strings as net/http's does
+// (io.StringWriter).
 type discard struct{ header http.Header }
 
-func (d *discard) Header() http.Header         { return d.header }
-func (d *discard) Write(p []byte) (int, error) { return len(p), nil }
-func (d *discard) WriteHeader(int)             {}
+func (d *discard) Header() http.Header               { return d.header }
+func (d *discard) Write(p []byte) (int, error)       { return len(p), nil }
+func (d *discard) WriteString(s string) (int, error) { return len(s), nil }
+func (d *discard) WriteHeader(int)                   {}
 
 // BenchmarkWriteList writes a 100-item page as a list answers it: whole,
 // and narrowed to two of its eight members.

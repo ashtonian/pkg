@@ -3,6 +3,7 @@
     "conf_bare": {
       "version": 1,
       "resource": "conf_bare",
+      "revision": "2fd787d64bd21d14931fad56739d31f6",
       "key": [
         "id"
       ],
@@ -37,6 +38,7 @@
     "conf_entities": {
       "version": 1,
       "resource": "conf_entities",
+      "revision": "0b0f957f3f656d41519d5f16d2b899c6",
       "key": [
         "id"
       ],
@@ -515,6 +517,7 @@
     "owners": {
       "version": 1,
       "resource": "owners",
+      "revision": "800ab29ebe64ed05a39823a9371be2cd",
       "key": [
         "id"
       ],
@@ -553,6 +556,7 @@
     "parts": {
       "version": 1,
       "resource": "parts",
+      "revision": "9d2d278caee44d43aede52af5ba9c0ba",
       "key": [
         "id"
       ],

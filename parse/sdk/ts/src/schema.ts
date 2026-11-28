@@ -13,6 +13,16 @@ export interface ResourceSchema {
   version: number;
   resource: string;
   /**
+   * Identifies the document's content, a hash the server computes:
+   * `resource` and `revision` are the document's identity. A request's view
+   * of the resource (Go `parse.RegisterResourceViews`) has the revision of
+   * the paths it declares. The schema route sends it as the document's
+   * `ETag`. A parse server always sends it; a document built by hand, for a
+   * `SchemaValidator` of its own, may leave it out, and the client's
+   * cache then takes it for a new document each time it is fetched.
+   */
+  revision?: string;
+  /**
    * The key columns, in key order: together they name one row, and every
    * list ends its keyset with them. Absent for a schema registered without a key.
    */

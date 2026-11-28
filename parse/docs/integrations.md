@@ -114,6 +114,8 @@ The client needs a server that implements the [HTTP contract](http-errors.md). I
 
 `patch(key, input)` takes a row's key: one value, or for a key of several columns a tuple of a value per column in key order, the handle typed `resource<Stock, [string, string]>("stock")` so a key of another arity does not compile. It sends `PATCH /stock/w1/a%2Fb`, the wire form `parsehttp.ItemKey` reads. `patchMany`'s `id[]` holds one value per row, so it addresses only a key of one column.
 
+A row type types a filter by its members, any operator on any member. A handle given the resource's capabilities as well, `resource<Product, string, Products>("products")` with `Products` a `ResourceCapabilities` declaration emitted from the schema document, compiles only the operators each field declares, the sortable fields, the includable relations, the facetable fields and the field mask's names ([typed resources](../sdk/ts/README.md#typed-resources)). The declaration is a compile-time copy of the document; the server validates every request against the document it serves.
+
 parse serves lists, facets, patches and schemas, not create, get or delete. A server's other routes are reached with `request`, through the client's transport, payload encoder and error decoding: `client.request(method, path, opts)` sends to any path below `baseURL`, a handle's `request(method, { key, path, query, body })` to its collection or to a row's path, a segment per key value as `patch` writes it. The caller states the response and body types, and `response: "none"` reads a 204 as `undefined` ([other routes](../sdk/ts/README.md#other-routes)). A generated TypeScript SDK keeps its types and a binding per operation and takes the client, the resource methods, `request`, the errors, iteration and validation from the package: [generated SDKs](../sdk/ts/docs/generated-sdks.md). A generated Go SDK's split is in `parse/client`'s README, [For generated SDKs](../client/README.md#for-generated-sdks).
 
 ## Go client
@@ -137,6 +139,17 @@ q, err := client.ListParams{
 Patches are a struct of `client.Nullable` members with the `omitzero` option (a merge patch), or a `[]client.Operation` (a JSON Patch, which also adds and removes relation members). The client sends only what the grammar can express and leaves every other check to the server; its tests hold it to the same filter and patch corpora as the TypeScript SDK.
 
 The answers decode into the client's types, generic over the row type: `client.Page[Product]` for a list, `client.FacetsAnswer` for its facets, `client.PatchAnswer[Product]` for a patch of one row or a batch, `client.Schema` for the schema document. A refused request reads with `client.DecodeError(status, body)`, an `*client.Error` matched with `errors.As` whose code is an `errors.Is` target (`client.CodeUnknownField`). The client's tests decode every answer this package's handlers recorded on every engine (`testdata/sdk_wire.json`, regenerated with `go test -tags=integration -run 'TestCorpus/SDKWire' ./parsesql -update`) and encode it back unchanged. The client README's [For generated SDKs](../client/README.md#for-generated-sdks) says what a generator emits per resource.
+
+[`parse/client/resource`](../client/resource/README.md) sends those requests and decodes the answers (`go get github.com/ashtonian/pkg/parse/client/resource@latest`), over an `*http.Client` built with [`httpx`](../../httpx/README.md), which carries the credentials, retries and deadlines. A `resource.Client[Product, ProductPatch]` is one collection: `List` (a GET, or the same request as a POST body once the URL passes `resource.Config`'s `MaxURLLength`), `Pages` (an iterator that follows the cursors), `Facets`, `Patch`, `PatchOps`, `PatchMany`, `PatchManyOps` and `Schema`, and `Do` for the routes the application serves beside parse's, as the TypeScript client's `request` is. `resource.Config` carries `pkg/config` tags, so the base URL and the bounds load with the application's settings. A refused request is the same `*client.Error`; a 2xx answer that is not parse's is a `*resource.ResponseError`. The example server's tests drive it on every provider.
+
+```go
+api, err := resource.NewAPI(resource.Config{BaseURL: "https://api.example.com/api"}, httpClient)
+products, err := resource.NewClient[Product, ProductPatch](api, "products")
+for page, err := range products.Pages(ctx, client.ListParams{Filter: Products.Price.Lt(20), PageSize: 25}) {
+	// page.Items are []Product.
+}
+answer, err := products.Patch(ctx, resource.Key{"p01"}, ProductPatch{Price: client.Set(19.99)})
+```
 
 ## Custom schemas and SQL expressions
 

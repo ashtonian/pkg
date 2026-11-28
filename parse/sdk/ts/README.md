@@ -60,10 +60,11 @@ console.log(page.items, page.page_info.total_count, page.page_info.end_cursor);
 | `validateBeforeSend` | boolean | `false` | Validate filters, sorts, includes, expansions and their masks, facets, field masks, search and patches against the server schema before sending |
 | `timeout` | positive integer (ms), at most 2^32 - 1 | `30000` | Per-request deadline, combined with any caller `AbortSignal`. `createClient` throws `RangeError` for any other value, `0` included |
 | `maxURLLength` | positive integer | none: every list is a GET | Opts `list` and `listAll` into the [POST body transport](#large-filters): the longest list URL sent as a GET, past which the same request is sent as a JSON body in a POST to the same path. Set it only once the server routes POST lists, through Go `parsehttp.ParseList` or `Resource.ParseListPost`. `createClient` throws `RangeError` for any other value |
+| `schemaMaxAge` | non-negative integer (ms), or `Infinity` | `60000` | How long a cached schema document is fresh ([the schema cache](#the-schema-cache)): past it, `schema()` and `validator()` fetch it again and wait, and a validating call validates against it while it is fetched again in the background; `0` fetches it again on every use, `Infinity` keeps it until `invalidateSchemas`. `createClient` throws `RangeError` for any other value |
 
 ## Server Contract
 
-`client.resource<T>(path, { schema? })` is a collection at `{baseURL}/{path}`. Its schema document is `{baseURL}/{schemaPrefix}/{name}/schema`, where `name` is the resource's registry name (Go: its table, the document's `resource`): `schema` when given, else the path's last segment. Relation targets are fetched by registry name too, and the schema cache is keyed by it, so `schemas()` followed by any handle's `schema()` sends nothing. A collection served under another name than its table, `/api/work-orders` over `work_orders`, is `client.resource("work-orders", { schema: "work_orders" })`. A schema document for another resource than the one requested is `SchemaResourceError`. An empty path throws `RangeError`.
+`client.resource<T>(path, { schema? })` is a collection at `{baseURL}/{path}`. Its schema document is `{baseURL}/{schemaPrefix}/{name}/schema`, where `name` is the resource's registry name (Go: its table, the document's `resource`): `schema` when given, else the path's last segment. Relation targets are fetched by registry name too, and the [schema cache](#the-schema-cache) is keyed by it, so `schemas()` followed by any handle's `schema()` sends nothing while the documents are fresh. A collection served under another name than its table, `/api/work-orders` over `work_orders`, is `client.resource("work-orders", { schema: "work_orders" })`. A schema document for another resource than the one requested is `SchemaResourceError`. An empty path throws `RangeError`.
 
 The client calls the routes a server built on the Go module serves; the [example server](../../examples/server/) serves every one, with `baseURL` set to its origin and `/api`. `request` alone sends to routes parse does not define, the server's own beside parse's ([other routes](#other-routes)). Every public method has a row:
 
@@ -78,6 +79,7 @@ The client calls the routes a server built on the Go module serves; the [example
 | `schema()` | `GET /{schemaPrefix}/{name}/schema` | `parsehttp.SchemaHandler` |
 | `schemas()` | `GET /{schemaPrefix}/schemas` → `{ schemas: […] }` | `parsehttp.SchemaListHandler` |
 | `validator()` | `schema()`'s request; one validator per cached document | The schema route |
+| `invalidateSchemas(name?)` on the client | Nothing: the next use of the document, or of every document, sends `schema()`'s request | — |
 | `resource(path, opts)` | Nothing: a handle whose calls send the requests above | — |
 | `request(method, path, opts)` on the client | `{method} /{path}?{query}`, below `baseURL`, with `opts.body` as `application/json` when set | The server's own handler: parse serves no create, get or delete |
 | `request(method, { key, path, query, body })` on a handle | `{method} /{resource}/{value}/…/{path}?{query}`: the collection, or the row `key` names with a path segment per key value as `patch` sends it, then `path` below either | The server's own handler |
@@ -108,7 +110,104 @@ const notArchived = and<Product>(inRange, not<Product>({ category: "archive" }))
 
 `filter<T>()` builds a conjunction of field conditions. It is immutable: each `where` returns a new builder, and copies its operand's plain data (objects, arrays, Dates), and `build()` returns a copy, so changing a value after passing it, or the expression `build()` returned, changes no builder. An operand that is not plain data, such as a class instance with a `toJSON`, is kept as the caller's value. A second `where` on a field merges its operators into the first; an operator the field already has, or a second condition beside a bare value, throws `RangeError`, so no call drops a condition already added. `and(...)`, `or(...)` and `not(...)` take expressions or builders and return expressions, as the Go client's `And`, `Or` and `Not` do: empty expressions match every row (`and()` is `{}`, an `or` holding one is `{}`), nested groups of the same kind flatten, and `or()` of nothing and `not({})`, which would match no row, throw `RangeError`.
 
-Operator semantics are the server's: equality and ordering are case-sensitive (strings order by code point), `$contains` is a literal substring on strings, document containment on JSON fields and element containment on arrays, `$has_key` tests a JSON document for a top-level key (jsonb `?`), declared JSON paths are fields named `document.member`, and a predicate on a missing (NULL) value never matches, so `$ne` / `$nin` / `$not` exclude it. A plain object on a JSON field is document equality.
+Operator semantics are the server's: equality and ordering are case-sensitive (strings order by code point), `$contains` is a literal substring on strings, document containment on JSON fields and element containment on arrays, `$has_key` tests a JSON document for a top-level key (jsonb `?`), declared JSON paths are fields named `document.member`, and a predicate on a missing (NULL) value never matches, so `$ne` / `$nin` / `$not` exclude it. A plain object on a JSON field is document equality, unless it holds an operator or only `$` members: the server reads that object as operators, so compare such a document with `$eq`.
+
+With a row type, `filter<T>()` takes any member with any operator, and a list sorts by, includes, counts and masks any name. [Typed resources](#typed-resources) narrow each to what the server takes.
+
+## Typed resources
+
+A resource's schema document says what the server takes: each filter field's `operators`, the sortable fields, the includable and facetable relations and fields, the field mask's names. A generated SDK declares that per resource as a type extending `ResourceCapabilities`, and the same builders, combinators and list options, given the declaration where they take the row type, compile only what it declares:
+
+```typescript
+import { createClient, type FieldCapability, filter, type ResourceCapabilities, sort } from "@ashtonian/parse";
+
+interface Reviews extends ResourceCapabilities {
+  filter: {
+    id: FieldCapability<string, "eq" | "in">;
+    stars: FieldCapability<number, "eq" | "gte" | "lte">;
+  };
+  sort: never;
+  include: never;
+  facet: never;
+  mask: "id" | "stars";
+  expand: never;
+}
+
+interface Products extends ResourceCapabilities {
+  filter: {
+    name: FieldCapability<string, "eq" | "ne" | "like" | "in">;
+    category: FieldCapability<"books" | "games", "eq" | "in">;
+    price: FieldCapability<number, "gt" | "gte" | "lt" | "lte">;
+    labels: FieldCapability<Record<string, string>, "eq" | "contains" | "has_key">;
+    reviews: FieldCapability<string, "some" | "none", Reviews>;
+  };
+  sort: "name" | "price";
+  include: "reviews";
+  facet: "category";
+  mask: "id" | "name" | "price" | "category" | "labels";
+  expand: "reviews";
+}
+
+const products = client.resource<Product, string, Products>("products");
+
+const page = await products.list({
+  filter: filter<Products>()
+    .where("category", { $in: ["books", "games"] })
+    .where("reviews", { $some: { stars: { $gte: 4 } } })
+    .build(),
+  sort: "-price",
+  include: ["reviews"],
+  facets: ["category"],
+  fields: ["id", "name", "price"],
+  expand: ["reviews"],
+  expandFields: { reviews: ["id", "stars"] },
+});
+
+// None of these compiles:
+products.list({ filter: { price: 10 } });                 // price declares no eq, so no bare value
+products.list({ filter: { name: { $gt: "m" } } });        // name declares no gt
+products.list({ filter: { labels: { tier: "gold", $has_key: "env" } } }); // a document member beside an operator
+products.list({ sort: "name,-price" });                   // a comma list: write sort<Products>().asc("name").desc("price")
+products.list({ include: ["category"] });                 // category is no includable relation
+products.list({ expand: ["category"] });                  // category is no expandable relation
+products.list({ expand: ["reviews"], expandFields: { reviews: ["name"] } }); // name is no field Reviews masks
+products.facets(["name"]);                                 // name is not facetable
+```
+
+`client.resource<T, K, C>(path)` takes the declaration as `C`: it types the options of `list` and `listAll` and the fields and options of `facets`, while `T` still types the items a page carries and the patches. Without `C` a handle is its row type's, and every untyped call compiles as it does without declarations. The type parameter `X` of `filter`, `sort`, `and`, `or`, `not`, `Filterable`, `FilterExpression`, `ListOptions`, `FacetOptions` and `SortField` is a row type or a declaration: a type that extends `ResourceCapabilities` is a declaration, any other type (`any` included) a row type.
+
+| Declaration member | Schema document | What it types |
+|---|---|---|
+| `filter` | `filter.fields`, each entry's `operators` | The fields a filter names and each one's condition |
+| `sort` | `sort.fields` | `SortField.field`, `sort<X>().asc` / `desc`, a sort string's term |
+| `include` | the `includable` fields | `ListOptions.include` |
+| `facet` | the `facetable` fields | `ListOptions.facets`, `facets(fields)` |
+| `mask` | `mask.fields` | `ListOptions.fields`, and on the target's declaration the names of an expanded relation's `ListOptions.expandFields` |
+| `expand` | the `expandable` relations | `ListOptions.expand` and the relations of `ListOptions.expandFields` (`ExpandableField<X>`, `ExpandFields<X>`) |
+
+Each of `sort`, `include`, `facet`, `mask` and `expand` is a union of names, `never` for none; a member a declaration leaves out keeps the base's `string`, which takes any name, so a declaration states all six. `filter` is a type literal (`{ … }`, not an interface, which has no index signature to extend the base's with) of `FieldCapability<V, Op, N>` by field name: `V` the value its operands take, `Op` the union of its operators, and `N` what its `$some`, `$none`, `$is` and `$is_not` filter. A relation's `N` is its target's declaration, a JSON array of documents' a type literal of `FieldCapability` by element path (the document's `elements`); without `N` those operators take what they take on a row type's member (`ElementCondition<E>` on a scalar array).
+
+A typed filter takes:
+
+- only declared fields, at every level of `$and`, `$or` and `$not`, which take the same typed expression;
+- a bare value, which is `$eq`, only on a field that declares `eq`;
+- an operator object holding only the field's declared operators, each with the operand it takes on a row type's member (`$in` a list of `V`, `$like` a string, `$exists` a boolean);
+- on a JSON field, a bare document without `$` members; a document holding them is compared with `{ $eq: doc }`;
+- under `$some`, `$none`, `$is` and `$is_not`, the typed filter of `N`.
+
+A typed sort string is one term, `"price"` or `"-price"`, or the text of a `sort<X>()` builder for the same declaration (`sort<Products>().desc("price").asc("name").toString()`). A comma list written by hand has no type that checks its terms, so it compiles only for a row type; write it as sort fields or with `sort<X>()`. `ExpandableField<X>` and `ExpandFields<X>`, the types of `ListOptions.expand` and `ListOptions.expandFields`, are the relations a declaration expands and, by relation, the field mask of its expanded rows (`fields[rel]`), each name one its target's declaration masks; a relation's target is the `N` its filter field declares.
+
+Code generic over `X` cannot tell whether `X` is a declaration, so the types it derives stay unresolved there. A `FilterExpression<X>` parameter still takes an object literal at each call, and `filter<X>().where(field, value)` takes a `field` of `K extends FilterField<X>` and a `value` of `FilterValue<X, K>`:
+
+```typescript
+function byField<X, K extends FilterField<X>>(field: K, value: FilterValue<X, K>): FilterExpression<X> {
+  return filter<X>().where(field, value).build();
+}
+```
+
+A value typed from a row type, `T[K]` with `K extends keyof T & string`, is not a `FilterValue<T, K>` in generic code and does not compile as `where`'s operand: type it `FilterValue<T, K>`, as above.
+
+The declarations check object literals as TypeScript checks any: an operator object or document held in a variable of a wider type (`Record<string, unknown>`) is checked by that type alone. A declaration states the schema document it was generated from; the server validates every request against the document it serves now, and `validateBeforeSend` checks that one before sending. Regenerate the declarations when the server's grammar changes. `src/filter/capabilities.test.ts` holds this package's fixture declarations to the recorded schema documents, every name list and relation target, and validates each name they type a mask or an expansion by against those documents, so its typed tests fail when the server's capabilities move.
 
 ## Facets
 
@@ -217,9 +316,19 @@ v.keyColumns();             // ["id"]: the key columns, in key order
 
 The document lists every name the server's filter accepts, the resource's key included whether or not it is tagged, and for each the operators the server takes on it: a field that declares one NULL test (`null`, `not_null`, `exists`) lists all three. `filterableFields()` and `operatorsFor()` read them as listed.
 
-The schema document carries its format version; the client reads version `SCHEMA_VERSION` and refuses any other with `SchemaVersionError`, so a document whose members changed meaning never validates a request. With `validateBeforeSend: true` the schema is fetched once per resource and every filter, sort, include, expansion, facet, field mask, search and patch is validated first, by `list` and `facets` alike. Validation reads the JSON the request sends, encoded once and read by the transport too: a `Date` is checked as the RFC 3339 text it travels as, and an `undefined` member, which the wire never carries, is neither refused nor counted against `max_operations`; a search on a resource whose schema has no search enabled is E2067, as the server answers. A patch path is looked up as the server looks it up: its exact key, else the most specific `*` / `**` pattern that matches it. A filter's relation predicates (`$some`, `$none`, `$is`, `$is_not` on a field whose `relation.target` names another resource) validate against that resource's schema, which the client fetches the same way, two levels deep; a JSON array of objects' element filters validate against its `elements`, and a scalar array's element conditions (`{"$some": {"$gte": 5, "$lt": 10}}`, typed by `ElementCondition<E>`) against its `element`, as do its `$contains` members. A membership patch path whose relation targets a key of several columns lists them in `key` (`RelationKeyColumn`: `data_type`, `wire`, `number_kind`), and each of its values is an array of a value per column, in key order, validated as that column, repeats counted once. `validateFilter` (with an optional `RelatedSchemas` lookup), `relatedTargets`, `validateSort` and `validatePatch` are also exported for direct use.
+The schema document carries its format version; the client reads version `SCHEMA_VERSION` and refuses any other with `SchemaVersionError`, so a document whose members changed meaning never validates a request. With `validateBeforeSend: true` the schema is fetched from the [cache](#the-schema-cache) and every filter, sort, include, expansion, facet, field mask, search and patch is validated first, by `list` and `facets` alike. Validation reads the JSON the request sends, encoded once and read by the transport too: a `Date` is checked as the RFC 3339 text it travels as, and an `undefined` member, which the wire never carries, is neither refused nor counted against `max_operations`; a search on a resource whose schema has no search enabled is E2067, as the server answers. A patch path is looked up as the server looks it up: its exact key, else the most specific `*` / `**` pattern that matches it. A filter's relation predicates (`$some`, `$none`, `$is`, `$is_not` on a field whose `relation.target` names another resource) validate against that resource's schema, which the client fetches the same way, two levels deep; a JSON array of objects' element filters validate against its `elements`, and a scalar array's element conditions (`{"$some": {"$gte": 5, "$lt": 10}}`, typed by `ElementCondition<E>`) against its `element`, as do its `$contains` members. A membership patch path whose relation targets a key of several columns lists them in `key` (`RelationKeyColumn`: `data_type`, `wire`, `number_kind`), and each of its values is an array of a value per column, in key order, validated as that column, repeats counted once. `validateFilter` (with an optional `RelatedSchemas` lookup), `relatedTargets`, `validateSort` and `validatePatch` are also exported for direct use.
 
 Concurrent calls that need a resource's schema share one request, sent with the first call's headers. It runs under the client's `timeout`, not any one call's `signal`: a call whose signal aborts rejects with the signal's reason while the others keep waiting, and the request is cancelled once every waiting call has aborted. A call with no signal always waits for the result. A failed, cancelled or refused fetch is retried by the next call; only a schema the client reads is cached.
+
+### The schema cache
+
+The client caches one document per registry name, with the time the server last served it. A document is fresh for `schemaMaxAge` (a minute by default). The next `schema()` or `validator()` after that fetches it again and waits for the answer. A validating call after that validates against the cached document and fetches it again in the background (stale-while-revalidate), so the request waits on no schema request; when that fetch fails, the cached document stays (stale-if-error) and the next validating call tries again. A document is fetched once at a time per registry name, whoever asks; a caller that joins a background fetch and aborts does not cancel it. A document's identity is its `resource` and `revision`, a hash of its content the server computes: a document fetched again with the cached one's revision keeps the cached object, frozen as before, and with it the validator built from it, while another revision replaces both. `schemas()` caches each document it lists the same way, and caches none of a listing it refuses a document of.
+
+A server whose grammar differs per request (Go `parse.RegisterResourceViews`, a tenant's declared fields) serves each request the document of its view, with that view's revision. The cache holds the documents this client's requests see: a client is one view, its `headers` and its `fetch`'s credentials picking it. `client.invalidateSchemas(name)` drops one document and `client.invalidateSchemas()` every one, so the next use fetches it; call it when what picks the view changes, such as the user or tenant a `fetch` wrapper authenticates as. A fetch in flight at the call still answers its callers, and caches nothing.
+
+A cached document can be out of date: for up to `schemaMaxAge`, and past it until its background fetch brings back the current one. So with `validateBeforeSend`, a request refused against a document the call took from the cache is validated once more against the documents the server serves now, the resource's and its relation targets', fetched again: a field the view has just gained is sent rather than refused. The request is refused only when that second pass refuses it too, at the cost of one schema request per refusal. The second pass waits for its fetch, joining one in flight. When that fetch fails, the request is sent as it is: the server validates every request, so a refusal the cached document had right comes back from the server with the same code, and one it had wrong does not fail a request because the schema route is down. A call whose `signal` aborts during the fetch still rejects with the abort's reason and sends nothing. A request admitted, or refused against a document the call itself fetched, sends no extra request.
+
+The client sends no `If-None-Match` of its own: in a browser that header would make a cross-origin schema request a preflighted one, which a server's CORS policy may refuse. A browser's HTTP cache that has stored the document revalidates it with the server's `ETag` itself, without a preflight, so a 304 saves the body there; elsewhere each fetch reads the whole document, a few kilobytes once per `schemaMaxAge`.
 
 Two Go-emitted corpora pin client to server: `testdata/filter_conformance.json` records the server's verdict and error code on filters, sort strings and list requests, and `testdata/patch_conformance.json` on merge patches, each with the schema documents the registry serves; the client validates every input against those documents and must give the same answer. A schema document without a filter, patch or sort section validates as one with no fields, as the server answers: each name is E2071, E2076 or E2079 (E2078 is the schema route's 404 for a resource the server does not register, read as an `ApiError`). Patch validation checks what the server checks per path — patchable, null only where `nullable`, the value's type, an integer within its Go kind (`number_kind`, exactly for kinds of 32 bits or fewer, and for every kind when the path's `wire` is `"string"`), the enum, the bounds (`min_length` / `max_length` in code points; `minimum` / `maximum`, exact decimal text compared exactly with an integer or decimal and at the kind's precision with a float), an array's element type and element counts (`min_items` / `max_items`) with each element's enum and bounds, a relation's list of keys and their count once repeats are removed (`max_relation_values`, E2119), and the operation count. A field or path whose schema `wire` is `"string"` (Go `json:",string"`) takes its value as a JSON string holding it (`"9007199254740993"`, never a bare number), which the client checks as the server reads it; a 64-bit integer is then compared exactly, so declare such fields `string` in generated types. Left to the server: timestamp and UUID spellings, 64-bit integer ranges of filter operands, values inside JSON documents, the `$contains` members of an array whose schema names no `element`, geo operand shapes in filters, nesting and cost bounds, and server-specific policy.
 
@@ -273,17 +382,17 @@ Three Go-emitted fixtures keep the client on the server's contract; each fails i
 
 | Fixture | Consumed by | Regenerate |
 |---|---|---|
-| `testdata/filter_conformance.json` — `{schemas, cases, sort, list}`: the schema documents of the corpus's resources, and filters, sort strings and list query strings with the server's verdict and E-code | `src/filter/conformance.test.ts` | `go test -tags=unit -run TestEmitFilterConformance ./parse/ -update` |
+| `testdata/filter_conformance.json` — `{schemas, cases, sort, list}`: the schema documents of the corpus's resources, and filters, sort strings and list query strings with the server's verdict and E-code | `src/filter/conformance.test.ts`; `src/filter/capabilities.test.ts`, whose declarations must equal its schema documents' operators, sort fields, includable, facetable and expandable fields, `mask.fields` and relation targets | `go test -tags=unit -run TestEmitFilterConformance ./parse/ -update` |
 | `testdata/patch_conformance.json` — merge patches with the Go parser's verdict and E-code, and the schema document they are checked against | `src/patch/conformance.test.ts` | `go test -tags=unit -run TestEmitPatchConformance ./parse/ -update` |
-| `testdata/sdk_wire.json` — requests as parse's Go client builds them (`parse/client`'s tests hold each one equal) and the answers `parsehttp`'s handlers gave them: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list, facets, patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`, routed by `parsehttp.ItemPattern` and read by `parsehttp.ItemKey`), the schema routes and their 404, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one; it also sends the composite-key patch, a list, the 422 and the schema 404 through `request`, which holds its key segments, body and answers to the same records (parse serves no create, get or delete, so none is recorded) | `go test -tags=integration -run 'TestCorpus/SDKWire' ./parse/parsesql -update` |
+| `testdata/sdk_wire.json` — requests as parse's Go client builds them (`parse/client`'s tests hold each one equal, and `parse/client/resource`'s send each one) and the answers `parsehttp`'s handlers gave them: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list, facets, patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`, routed by `parsehttp.ItemPattern` and read by `parsehttp.ItemKey`), the schema routes and their 404, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one; it also sends the composite-key patch, a list, the 422 and the schema 404 through `request`, which holds its key segments, body and answers to the same records (parse serves no create, get or delete, so none is recorded). `src/filter/capabilities.test.ts` sends the lists, expansions and facets through a typed handle and holds its declarations to the recorded documents. Both replay through `src/wire.testing.ts`, test code the build leaves out | `go test -tags=integration -run 'TestCorpus/SDKWire' ./parse/parsesql -update` |
 
 ## Operations
 
 - *Deadlines*: every request runs under `timeout` (30 s by default), combined with the call's `AbortSignal`. The client does not retry; a caller that retries decides which failures are safe to repeat (a list is, a patch is not unless the server makes it so, and a `request` as its method and route are), in a wrapper passed as `fetch`.
 - *Connections*: a `request` with `response: "none"` cancels the body of a 2xx it does not read, so the connection is released at once rather than when the response is collected.
 - *Encoding*: a JSON payload without `null` is written by `JSON.stringify` alone. One holding `null` (a removal, a NULL filter) may hide a value written as `null`, so it is written again with a replacer that checks every member, several times `JSON.stringify`'s cost on that payload: microseconds for a patch, tens of microseconds for a 1000-element document.
-- *Schema cache*: `resource.schema()` fetches a resource's document once per client and caches it by registry name; concurrent calls share one request, and a failed fetch is not cached. `schemas()` fetches every document and replaces the cached ones, and each handle's validator follows the document cached now. A server whose schemas change is read afresh by a new client or a call to `schemas()`. A cached document is frozen (`Object.freeze`, all the way down): `schema()` and `schemas()` hand out the document validation reads, so changing it throws `TypeError` rather than changing what later requests are validated against.
-- *Troubleshooting*: a `ResponseError` is a 2xx without the JSON the call reads, usually a proxy or a route that is not parse's. A `SchemaResourceError` means `schemaPrefix` or the resource's registry name points at another resource's document. A 414 from a proxy on a long filter means the list needs `maxURLLength` set, so it goes as a POST body. An `UnencodableValueError` names the member (`err.pointer`): for a `NonFiniteNumberError`, find the arithmetic that produced `NaN` or an infinity; for an invalid `Date`, the text it was parsed from; send `null` where a removal is meant. A `ResponseError` from `listAll` naming `end_cursor` is a server whose cursors do not advance. A `ResponseError` with status 204 from `request` means the route answers no body: pass `response: "none"` and type the call `request<undefined>`. A `request` that reaches the wrong URL: compare `ResponseError.url` or the 404's route with the binding's `path` and `key`; a dynamic segment of `path` needs `encodeURIComponent`, which the `key` segments already have.
+- *Schema cache*: a resource's document is fetched on first use and cached by registry name for `schemaMaxAge` ([the schema cache](#the-schema-cache)); concurrent calls share one request, and a failed fetch is not cached. Each fetch after the first is one schema request per resource per `schemaMaxAge` in use, plus one per request a cached document refuses under `validateBeforeSend`; while the schema route fails, one per validating call past `schemaMaxAge`, each in the background and at most one in flight per resource. A document fetched again with its revision unchanged keeps its object and validator. A server whose schemas change is read within `schemaMaxAge`, at once by `invalidateSchemas()` or `schemas()`. A cached document is frozen (`Object.freeze`, all the way down): `schema()` and `schemas()` hand out the document validation reads, so changing it throws `TypeError` rather than changing what later requests are validated against.
+- *Troubleshooting*: a `ResponseError` is a 2xx without the JSON the call reads, usually a proxy or a route that is not parse's. A `SchemaResourceError` means `schemaPrefix` or the resource's registry name points at another resource's document. A 414 from a proxy on a long filter means the list needs `maxURLLength` set, so it goes as a POST body. An `UnencodableValueError` names the member (`err.pointer`): for a `NonFiniteNumberError`, find the arithmetic that produced `NaN` or an infinity; for an invalid `Date`, the text it was parsed from; send `null` where a removal is meant. A `ResponseError` from `listAll` naming `end_cursor` is a server whose cursors do not advance. A validating call refused for a field the server has just added to the view: check that the server's schema route serves the view the list route parses with (one view function for both), and that the client's requests carry what picks it; a client whose user or tenant changed needs `invalidateSchemas()`. A `ResponseError` with status 204 from `request` means the route answers no body: pass `response: "none"` and type the call `request<undefined>`. A `request` that reaches the wrong URL: compare `ResponseError.url` or the 404's route with the binding's `path` and `key`; a dynamic segment of `path` needs `encodeURIComponent`, which the `key` segments already have.
 
 ## Security
 
@@ -295,7 +404,7 @@ Credentials go in `headers` (`Authorization`), sent with every request to `baseU
 |---|---|
 | `@ashtonian/parse` | `createClient`, `SchemaValidator`, `SCHEMA_VERSION`, builders and combinators, validators, all types |
 | `@ashtonian/parse/core` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError`, `ConstraintName`, `ConstraintFailure`, `ErrorBody`, `Payload`, `Problem`, `FieldError`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions`, `ResourceSendOptions` |
-| `@ashtonian/parse/filter` | `filter`, `and`, `or`, `not`, `sort`, `validateFilter`, `validateSort`, list / facet / schema types |
+| `@ashtonian/parse/filter` | `filter`, `and`, `or`, `not`, `sort`, `validateFilter`, `validateSort`, list / facet / schema types, `ResourceCapabilities`, `FieldCapability` and the types they derive |
 | `@ashtonian/parse/patch` | `validatePatch`, patch schema and result types, `PatchInput`, `MergeDocument`, `MergeValue` |
 
 ## Key Files
@@ -307,6 +416,7 @@ Credentials go in `headers` (`Authorization`), sent with every request to `baseU
 | `src/filter/builder.ts` | `FilterBuilder` (immutable field conjunctions), `and` / `or` / `not`, `SortBuilder` |
 | `src/filter/validate.ts` | `validateFilter` / `validateSort`, mirroring the Go parser |
 | `src/filter/types.ts` | Filter, list, page and facet wire types |
+| `src/filter/capabilities.ts` | `ResourceCapabilities` and `FieldCapability`, the declarations of [typed resources](#typed-resources), and the filter, sort, include, facet, mask and expand types each `X` derives, row type or declaration |
 | `src/patch/validate.ts` | `validatePatch` — merge-patch semantics (null = remove) |
 | `src/patch/pattern.ts` | Patch path lookup: exact key, else the most specific `*` / `**` pattern, as `parse/patch` resolves it |
 | `src/patch/types.ts` | Patch schema, result and input types: `PatchInput`, and the merge documents of JSON object fields (`MergeDocument`, `MergeValue`) |

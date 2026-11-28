@@ -89,6 +89,13 @@
     },
     "parse/client": {
       "component": "parse/client",
+      "initial-version": "0.1.0",
+      "exclude-paths": [
+        "parse/client/resource"
+      ]
+    },
+    "parse/client/resource": {
+      "component": "parse/client/resource",
       "initial-version": "0.1.0"
     },
     "config": {

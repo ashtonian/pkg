@@ -1,9 +1,15 @@
-import type { FilterExpression, FilterOperators, SortField } from "./types.js";
+import type { FilterField, FilterValue, SortableField, SortText } from "./capabilities.js";
+import type { FilterExpression, SortField } from "./types.js";
 
 /** A filter expression, or a builder whose {@link FilterBuilder.build} is one. */
-export type Filterable<T> = FilterExpression<T> | FilterBuilder<T>;
+export type Filterable<X> = FilterExpression<X> | FilterBuilder<X>;
 
-function expression<T>(f: Filterable<T>): FilterExpression<T> {
+// An expression as the functions below combine it: its members, whatever
+// X describes. FilterExpression<X> is a conditional type, so its members
+// are read through this view and the result typed back.
+type Members = Record<string, unknown>;
+
+function expression<X>(f: Filterable<X>): Members {
   return f instanceof FilterBuilder ? f.build() : f;
 }
 
@@ -13,21 +19,20 @@ function isEmpty(expr: object): boolean {
 
 // The members of a group of `op` to splice into an enclosing group of the
 // same op, or undefined for an expression that is more than that group.
-function groupMembers<T>(expr: FilterExpression<T>, op: "$and" | "$or"): FilterExpression<T>[] | undefined {
+function groupMembers(expr: Members, op: "$and" | "$or"): Members[] | undefined {
   const keys = Object.keys(expr);
-  return keys.length === 1 && keys[0] === op ? expr[op] : undefined;
+  return keys.length === 1 && keys[0] === op ? (expr[op] as Members[]) : undefined;
 }
 
-function group<T>(op: "$and" | "$or", exprs: readonly Filterable<T>[]): FilterExpression<T> {
-  const members: FilterExpression<T>[] = [];
-  for (const f of exprs) {
-    const expr = expression(f);
+function group<X>(op: "$and" | "$or", exprs: readonly Members[]): FilterExpression<X> {
+  const members: Members[] = [];
+  for (const expr of exprs) {
     if (isEmpty(expr)) continue;
     members.push(...(groupMembers(expr, op) ?? [expr]));
   }
   if (members.length === 0) return {};
-  if (members.length === 1 && members[0]) return members[0];
-  return { [op]: members } as FilterExpression<T>;
+  if (members.length === 1 && members[0]) return members[0] as FilterExpression<X>;
+  return { [op]: members } as FilterExpression<X>;
 }
 
 /**
@@ -36,8 +41,8 @@ function group<T>(op: "$and" | "$or", exprs: readonly Filterable<T>[]): FilterEx
  * flatten, so a filter built up in a loop stays within the server's nesting
  * depth.
  */
-export function and<T>(...exprs: Filterable<T>[]): FilterExpression<T> {
-  return group("$and", exprs);
+export function and<X>(...exprs: Filterable<X>[]): FilterExpression<X> {
+  return group("$and", exprs.map(expression));
 }
 
 /**
@@ -46,7 +51,7 @@ export function and<T>(...exprs: Filterable<T>[]): FilterExpression<T> {
  * flatten. `or()` of nothing would match no row, which the grammar cannot
  * express: it throws a `RangeError`.
  */
-export function or<T>(...exprs: Filterable<T>[]): FilterExpression<T> {
+export function or<X>(...exprs: Filterable<X>[]): FilterExpression<X> {
   if (exprs.length === 0) {
     throw new RangeError("or() needs at least one filter: a disjunction of nothing matches no row");
   }
@@ -60,12 +65,12 @@ export function or<T>(...exprs: Filterable<T>[]): FilterExpression<T> {
  * every row, so its negation would match none, which the grammar cannot
  * express: it throws a `RangeError`.
  */
-export function not<T>(expr: Filterable<T>): FilterExpression<T> {
+export function not<X>(expr: Filterable<X>): FilterExpression<X> {
   const built = expression(expr);
   if (isEmpty(built)) {
     throw new RangeError("not() of the empty filter matches no row");
   }
-  return { $not: built } as FilterExpression<T>;
+  return { $not: built } as FilterExpression<X>;
 }
 
 // An operator object holds operators only: `{ $gte: 1 }`. Anything else is
@@ -102,13 +107,14 @@ function snapshot(value: unknown): unknown {
  * returns a new builder. Operands are copied when added and the expression
  * when built, so changing a value after passing it, or the expression
  * build() returned, changes no builder. Combine builders and expressions with {@link and},
- * {@link or} and {@link not}.
+ * {@link or} and {@link not}. X is the resource's row type, or the
+ * declaration of its capabilities, which types each field's operators.
  */
-export class FilterBuilder<T> {
-  private readonly conditions: FilterExpression<T>;
+export class FilterBuilder<X> {
+  private readonly conditions: Members;
 
   /** @internal Use {@link filter}. */
-  constructor(conditions: FilterExpression<T> = {}) {
+  constructor(conditions: Members = {}) {
     this.conditions = conditions;
   }
 
@@ -119,15 +125,12 @@ export class FilterBuilder<T> {
    * condition beside a bare value, throws a `RangeError`, so no call drops a
    * condition already added.
    */
-  where<K extends keyof T & string>(
-    field: K,
-    value: T[K] | FilterOperators<T[K]>,
-  ): FilterBuilder<T> {
-    const next = { ...this.conditions } as Record<string, unknown>;
+  where<K extends FilterField<X>>(field: K, value: FilterValue<X, K>): FilterBuilder<X> {
+    const next: Members = { ...this.conditions };
     const added = snapshot(value);
     if (!Object.hasOwn(next, field)) {
       own(next, field, added);
-      return new FilterBuilder<T>(next as FilterExpression<T>);
+      return new FilterBuilder<X>(next);
     }
     const current = next[field];
     if (!isOperatorObject(current) || !isOperatorObject(added)) {
@@ -139,46 +142,47 @@ export class FilterBuilder<T> {
       }
     }
     own(next, field, { ...current, ...added });
-    return new FilterBuilder<T>(next as FilterExpression<T>);
+    return new FilterBuilder<X>(next);
   }
 
   /** The filter expression, each field's conditions conjoined: a copy the caller may change. */
-  build(): FilterExpression<T> {
-    return snapshot(this.conditions) as FilterExpression<T>;
+  build(): FilterExpression<X> {
+    return snapshot(this.conditions) as FilterExpression<X>;
   }
 }
 
-/** Start a new type-safe filter builder. */
-export function filter<T>(): FilterBuilder<T> {
-  return new FilterBuilder<T>();
+/** Start a new type-safe filter builder for X, a row type or a capabilities declaration. */
+export function filter<X>(): FilterBuilder<X> {
+  return new FilterBuilder<X>();
 }
 
-/** Fluent sort builder. */
-export class SortBuilder<T> {
-  private fields: SortField<T>[] = [];
+/** Fluent sort builder: X's sortable fields when X declares its capabilities, any member of the row type X otherwise. */
+export class SortBuilder<X> {
+  private fields: SortField<X>[] = [];
 
-  asc(field: keyof T & string): this {
+  asc(field: SortableField<X>): this {
     this.fields.push({ field, order: "asc" });
     return this;
   }
 
-  desc(field: keyof T & string): this {
+  desc(field: SortableField<X>): this {
     this.fields.push({ field, order: "desc" });
     return this;
   }
 
-  build(): SortField<T>[] {
+  build(): SortField<X>[] {
     return [...this.fields];
   }
 
-  toString(): string {
+  /** The sort's text, `"-price,name"`, which a list of X takes as its sort. */
+  toString(): SortText<X> {
     return this.fields
       .map((s) => (s.order === "desc" ? `-${s.field}` : s.field))
-      .join(",");
+      .join(",") as SortText<X>;
   }
 }
 
-/** Start a new type-safe sort builder. */
-export function sort<T>(): SortBuilder<T> {
-  return new SortBuilder<T>();
+/** Start a new type-safe sort builder for X, a row type or a capabilities declaration. */
+export function sort<X>(): SortBuilder<X> {
+  return new SortBuilder<X>();
 }
