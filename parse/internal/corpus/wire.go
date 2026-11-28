@@ -122,7 +122,7 @@ func runSDKWireFixture(t *testing.T, b sqlBackend) {
 // the repository lie beside the provider package whose tests run the
 // corpus. A downloaded module has none beside it, and the case skips; in
 // the repository, a missing fixture fails.
-func repositoryFixture(t *testing.T, name string) string {
+func repositoryFixture(t testing.TB, name string) string {
 	t.Helper()
 	const dir = "../testdata"
 	_, err := os.Stat(dir)

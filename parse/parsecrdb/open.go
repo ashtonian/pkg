@@ -24,7 +24,7 @@ import (
 type Config struct {
 	DSN                   string        `koanf:"dsn" sensitive:"true" desc:"CockroachDB connection string: a postgresql://, cockroach://, cockroachdb:// or crdb:// URL, or a keyword/value string; required when the application runs on CockroachDB"`
 	SettleTimeout         time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles an update's transaction (commit, rollback, savepoint release)"`
-	ContainmentMaxValues  int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a JSONB path compares by containment; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
+	ContainmentMaxValues  int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a JSONB path compares in a form an inverted index serves; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
 	MaxAttempts           int           `koanf:"max_attempts" default:"5" validate:"min=1" desc:"Most times an update in a transaction of its own runs after serialization failures (40001), its first attempt included; 1 never retries"`
 	RetryBackoff          time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before an update's second attempt; each later bound doubles"`
 	RetryBackoffMax       time.Duration `koanf:"retry_backoff_max" default:"1s" validate:"gt=0" desc:"Largest bound on the wait between an update's attempts; at least retry_backoff"`

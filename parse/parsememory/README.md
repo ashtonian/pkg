@@ -206,5 +206,6 @@ The provider runs no SQL: nothing a request carries is ever executed, and every 
 | [`parsememory_test.go`](parsememory_test.go) | The provider's behaviour: configuration, declarations, writes, transactions, refusals, lists, updates, cancellation |
 | [`concurrency_test.go`](concurrency_test.go) | Under the race detector: one state per read while batches commit, a failed update writing nothing, the writer's wait, a transaction's concurrent operations, a transaction bound to its context |
 | [`corpus_integration_test.go`](corpus_integration_test.go) | `TestCorpus`: parse's database corpus on this provider, through `corpus.Store` |
+| [`workload_integration_test.go`](workload_integration_test.go) | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on this provider, its answers alone, as it has no SQL or planner ([database workload](../docs/operations.md#database-workload)) |
 | [`bench_test.go`](bench_test.go) | `BenchmarkList` and `BenchmarkWrite` over 100,000 rows |
 | [`layout_test.go`](layout_test.go) | No SQL package and no driver linked |

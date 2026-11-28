@@ -25,10 +25,11 @@ import (
 // is configured, and `$ilike` lower-cases as MatchLike does (foldedLike).
 // A terms facet on float32 values is refused (checkTermsFacet).
 //
-// ContainmentMaxValues bounds the `$in` sets a JSONB path compares by
-// containment, as PostgresDialect.ContainmentMaxValues does: 0 is
-// DefaultContainmentMaxValues, and a negative value compares no set by
-// containment.
+// ContainmentMaxValues bounds the `$in` sets a JSONB path, or a `$some` of
+// its array's elements, compares in a form an inverted index serves
+// (memberIn, containsAny), as PostgresDialect.ContainmentMaxValues bounds
+// containment: 0 is DefaultContainmentMaxValues, and a negative value
+// compares no set so.
 type CockroachDialect struct {
 	dialect.Cockroach
 	ContainmentMaxValues int
@@ -42,6 +43,10 @@ type CockroachDialect struct {
 type postgresFamily interface {
 	Dialect
 	containmentMaxValues() int
+	// memberIn holds where the string, boolean or number member at p, a
+	// jsonb path, equals one of members, bound as one array: True exactly
+	// where the typed comparison is (TwoValuedCondition).
+	memberIn(p *JSONPath, members []any, bind func(any) string) (string, error)
 	// containsAny holds where doc, a jsonb document, contains one of
 	// fragments, bound as one array.
 	containsAny(doc string, fragments []string, bind func(any) string) string
@@ -63,12 +68,42 @@ func (d CockroachDialect) containmentMaxValues() int {
 	return d.ContainmentMaxValues
 }
 
-// containsAny tests each fragment in a semi-join, `EXISTS (SELECT 1 FROM
-// unnest(fragments) … WHERE doc @> fragment)`, which CockroachDB plans as
-// an inverted join on an inverted index of doc; it serves no index for
-// `doc @> ANY(fragments)`. It is False for a NULL doc.
+// memberIn compares the member, read by `->`, with each member's JSON
+// value: `doc -> 'k' = ANY(values::JSONB[])`, which an inverted index on doc
+// serves, and which CockroachDB estimates from the index's statistics, so
+// it reads the index for a rare set and the sort's index for a common one.
+// JSON equality is containment's on a scalar member: numbers by value, a
+// member holding an array apart from its elements. It does not serve
+// `doc @> ANY(fragments)`, and it plans a semi-join of containment over
+// the unnested fragments as an inverted join, whatever the set's
+// selectivity, which for a common set reads every match of every tenant.
+func (d CockroachDialect) memberIn(p *JSONPath, members []any, bind func(any) string) (string, error) {
+	values, err := typedSlice(members, func(v any) (string, error) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return "", fmt.Errorf("marshal member value: %w", err)
+		}
+		return string(b), nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return pgMember(d, p.document(d), p.Segments) + " = ANY(" + bind(values) + "::JSONB[])", nil
+}
+
+// containsAny tests the fragments of one bound array each by containment,
+// `doc @> (fragments)[1] OR … OR doc @> (fragments)[n]`, a disjunction
+// CockroachDB serves by the union of an inverted index's spans and
+// estimates fragment by fragment, so it reads the index for a rare set and
+// the sort's index for a common one (memberIn). n is at most
+// ContainmentMaxValues.
 func (CockroachDialect) containsAny(doc string, fragments []string, bind func(any) string) string {
-	return "EXISTS (SELECT 1 FROM unnest(" + bind(fragments) + "::JSONB[]) AS fragment__(v) WHERE " + doc + " @> fragment__.v)"
+	array := "(" + bind(fragments) + "::JSONB[])"
+	terms := make([]string, len(fragments))
+	for i := range fragments {
+		terms[i] = doc + " @> " + array + "[" + strconv.Itoa(i+1) + "]"
+	}
+	return "(" + strings.Join(terms, " OR ") + ")"
 }
 
 // CodePointOrder reads expr as a plain STRING, which CockroachDB orders by
@@ -228,7 +263,7 @@ func (d CockroachDialect) setRows(field *FieldSchema, members []any, bind func(a
 }
 
 // TwoValuedCondition is PostgresDialect.TwoValuedCondition, a set by
-// containsAny.
+// memberIn.
 func (d CockroachDialect) TwoValuedCondition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, bool, error) {
 	return pgTwoValuedCondition(d, field, op, value, bind)
 }
@@ -402,7 +437,8 @@ func (CockroachDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema
 	return pgScalarElement(f, alias)
 }
 
-// containsElement is PostgresDialect.containsElement, a set by containsAny.
+// containsElement is PostgresDialect.containsElement, a set by
+// containsAny.
 func (d CockroachDialect) containsElement(f *FieldSchema, cond *FilterNode, bind func(any) string) (string, bool, error) {
 	return pgContainsElement(d, f, cond, bind)
 }

@@ -33,7 +33,7 @@ None of its own. The settle timeout, the savepoint's name and the pool's limits 
 - `NewTx(tx pgx.Tx, savepoint) sqlexec.Tx` — a transaction on the pool as the executor's transaction: `Send`, `Transact` under the savepoint, `Commit`, `Rollback`.
 - `PoolConfig(dsn, Limits) (*pgxpool.Config, error)` — the pool configuration for a DSN with the providers' limits.
 - `ServerProduct(ctx, pool) (string, error)` — `version()`'s first word: `ProductPostgreSQL` or `ProductCockroachDB`.
-- `pgxtest` (tests only, build tag `integration`) — `NewServer(dsnEnv, requireEnv, setup)`: a test server named by an environment variable, each test on a fresh schema first on the search path (`Server.Pool`, `Server.PoolConfig`), skipped while the variable is unset unless `requireEnv` is `1`; `Context` and `Timeout` bound each test by `PARSE_TEST_TIMEOUT`.
+- `pgxtest` (tests only, build tag `integration`) — `NewServer(dsnEnv, requireEnv, setup)`: a test server named by an environment variable, each test on a fresh schema first on the search path (`Server.Pool`, `Server.PoolConfig`), skipped while the variable is unset unless `requireEnv` is `1`; `Context` and `Timeout` bound each test by `PARSE_TEST_TIMEOUT`; `SimpleQuery(ctx, conn, query, args)` runs a statement over the simple protocol on a `database/sql` connection of pgx's stdlib driver and returns each row's first column as text, `args` written into the text as literals or, with none, the text sent as written, its placeholders left to the server (the corpus's workload reads CockroachDB's plans and every prepared statement's through it).
 
 ## Build, Run and Test
 

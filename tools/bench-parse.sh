@@ -4,16 +4,27 @@
 #   tools/bench-parse.sh --list        the packages, one ./dir per line
 #   tools/bench-parse.sh [out-dir]     (default parse-benchmarks)
 #
-# Packages are found, not listed: every test file go list selects under the
-# unit tag is searched for benchmark functions, so a new benchmark is recorded
-# without editing this script. CI's change scope keeps a static copy of the
-# list, which tools/test_ci_parse_benchmarks.py holds to --list.
+# Packages are found, not listed: every test file go list selects under a
+# lane's build tag is searched for benchmark functions, so a new benchmark is
+# recorded without editing this script. CI's change scope keeps a static copy
+# of the list, which tools/test_ci_parse_benchmarks.py holds to --list.
+#
+# Two lanes run. The unit lane is every package with benchmarks in its
+# unit-tagged test files. The integration lane is every package with
+# benchmarks in its integration-tagged test files: each provider's database
+# workload (BenchmarkWorkload, parse/internal/corpus), which reads the
+# databases the integration tests do, PARSE_POSTGRES_DSN and
+# PARSE_COCKROACH_DSN; with PARSE_REQUIRE_PG=1 and PARSE_REQUIRE_COCKROACH=1
+# a missing one fails instead of skipping its provider.
 #
 # go test profiles one package at a time, so each runs on its own and writes
-# out-dir/<package dir>/:
+# out-dir/<package dir>/ (unit) or out-dir/integration/<package dir>/:
 #   benchmarks.txt   the -bench -benchmem output, as benchstat reads it
 #   cpu.pprof        -cpuprofile
 #   allocs.pprof     -memprofile: the allocations the benchmarks sampled
+#   plans/           integration only: every plan the workload judged
+#                    (PARSE_WORKLOAD_PLANS), one file per engine, case,
+#                    statement and plan kind
 # The profiles carry their symbols; the test binaries are not kept.
 # BENCH_COUNT (default 3) and BENCH_TIME (default 1s) set -count and -benchtime.
 # Every package runs even after one fails; the script then exits 1.
@@ -47,26 +58,39 @@ parse_modules() {
 	go list -m -f '{{.Path}}' | sed -n "s|^${repository}\(parse\(/.*\)\{0,1\}\)$|./\1/...|p"
 }
 
+# benchmarked TAG: the packages with benchmarks in the test files go list
+# selects under TAG whose build constraint names it; the unit lane also takes
+# a file with no constraint, which every lane compiles.
 benchmarked() {
+	local tag=$1
+	local names="^//go:build (.*[^![:alnum:]_])?${tag}([^[:alnum:]_]|$)"
 	# shellcheck disable=SC2046 # one pattern per module
-	go list -tags=unit \
+	go list -tags="$tag" \
 		-f '{{range .TestGoFiles}}{{$.ImportPath}} {{$.Dir}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$.ImportPath}} {{$.Dir}}/{{.}}{{"\n"}}{{end}}' \
 		$(parse_modules) |
 		while read -r pkg file; do
-			if grep -qE "$benchmark" "$file"; then
+			if ! grep -qE "$benchmark" "$file"; then
+				continue
+			fi
+			if grep -qE "$names" "$file" || { [ "$tag" = unit ] && ! grep -q '^//go:build ' "$file"; }; then
 				echo "./${pkg#"$repository"}"
 			fi
 		done |
 		LC_ALL=C sort -u
 }
 
-packages=$(benchmarked)
-if [ -z "$packages" ]; then
+unit=$(benchmarked unit)
+integration=$(benchmarked integration)
+if [ -z "$unit" ]; then
 	echo "::error::no parse package has benchmarks under the unit tag"
 	exit 1
 fi
+if [ -z "$integration" ]; then
+	echo "::error::no parse package has benchmarks under the integration tag"
+	exit 1
+fi
 if $list; then
-	echo "$packages"
+	printf '%s\n%s\n' "$unit" "$integration" | LC_ALL=C sort -u
 	exit 0
 fi
 
@@ -78,20 +102,28 @@ binaries=$(mktemp -d)
 trap 'rm -rf "$binaries"' EXIT
 
 failed=()
-for pkg in $packages; do
-	dir=$out/${pkg#./}
+# record TAG DIR PKG: PKG's TAG benchmarks and profiles into DIR.
+record() {
+	local tag=$1 dir=$2 pkg=$3
 	mkdir -p "$dir"
-	echo "::group::$pkg"
-	if ! go test -tags=unit -run '^$' -bench . -benchmem -count="$count" -benchtime="$benchtime" \
+	echo "::group::$tag $pkg"
+	if ! go test -tags="$tag" -run '^$' -bench . -benchmem -count="$count" -benchtime="$benchtime" \
 		-cpuprofile="$dir/cpu.pprof" -memprofile="$dir/allocs.pprof" -o "$binaries/bench.test" \
 		"$pkg" | tee "$dir/benchmarks.txt"; then
-		failed+=("$pkg")
+		failed+=("$tag $pkg")
 	fi
 	echo "::endgroup::"
+}
+for pkg in $unit; do
+	record unit "$out/${pkg#./}" "$pkg"
+done
+for pkg in $integration; do
+	dir=$out/integration/${pkg#./}
+	PARSE_WORKLOAD_PLANS=$dir/plans record integration "$dir" "$pkg"
 done
 
 if [ ${#failed[@]} -gt 0 ]; then
 	printf '::error::benchmarks failed: %s\n' "${failed[@]}"
 	exit 1
 fi
-echo "recorded the benchmarks and profiles of $(echo "$packages" | wc -l | tr -d ' ') packages in $out"
+echo "recorded the benchmarks and profiles of $(echo "$unit" | wc -l | tr -d ' ') unit and $(echo "$integration" | wc -l | tr -d ' ') integration packages in $out"

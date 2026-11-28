@@ -28,6 +28,13 @@ class ParseBenchmarks(unittest.TestCase):
         self.assertTrue(ignored(SCRIPT))
         self.assertEqual(ci.release_checks([SCRIPT]), [])
 
+    def test_the_job_provisions_the_workload_databases(self):
+        benchmarks = job("parse-benchmarks")
+        for required in ("PARSE_REQUIRE_PG: '1'", "PARSE_REQUIRE_COCKROACH: '1'", "PARSE_POSTGRES_DSN: ",
+                         "make -s parse-cockroach-up", "run: make parse-cockroach-down"):
+            self.assertIn(required, benchmarks, "the integration lane runs the workload on PostgreSQL and CockroachDB")
+        self.assertRegex(benchmarks, r"(?m)^        image: postgis/postgis:[0-9.-]+@sha256:[0-9a-f]{64}$")
+
     def test_the_job_uploads_what_the_script_records(self):
         benchmarks = job("parse-benchmarks")
         self.assertRegex(benchmarks, rf"(?m)^        run: {SCRIPT} parse-benchmarks$")

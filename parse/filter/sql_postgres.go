@@ -295,13 +295,23 @@ func pgTwoValuedCondition(d postgresFamily, field *FieldSchema, op FilterOperato
 		if !ok || len(members) == 0 || len(members) > d.containmentMaxValues() || slices.Contains(members, nil) {
 			return "", false, nil
 		}
-		fragments, err := typedSlice(members, func(v any) (string, error) { return containmentFragment(p.Segments, v) })
+		sql, err := d.memberIn(p, members, bind)
 		if err != nil {
 			return "", false, fmt.Errorf("field %s: %w", field.ExternalName, err)
 		}
-		return d.containsAny(p.document(d), fragments, bind), true, nil
+		return sql, true, nil
 	}
 	return "", false, nil
+}
+
+// memberIn compares the member by containment of one of members'
+// fragments, `doc @> ANY(fragments)` (containsAny).
+func (d PostgresDialect) memberIn(p *JSONPath, members []any, bind func(any) string) (string, error) {
+	fragments, err := typedSlice(members, func(v any) (string, error) { return containmentFragment(p.Segments, v) })
+	if err != nil {
+		return "", err
+	}
+	return d.containsAny(p.document(d), fragments, bind), nil
 }
 
 // containsAny renders doc containing one of fragments, bound as one array:

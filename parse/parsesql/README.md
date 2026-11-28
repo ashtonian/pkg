@@ -322,6 +322,7 @@ SQL text comes from the resource's compiled plans, never from request strings, a
 | [`../internal/geo`](../internal/geo/geo.go) | `Distance` (WGS 84 geodesic, ported from GeographicLib), `Geodetic`, `Box`, `CoveredBy`, `Near`, `ReadPoint` / `ReadPointJSON` and `Coordinate` (a stored point, its members read as float8), the polygon WKB, the function names |
 | [`example_test.go`](example_test.go) | The parse README's quick start and a membership update, run with their output checked |
 | [`corpus_integration_test.go`](corpus_integration_test.go) | `TestCorpus`: parse's database corpus on SQLite |
+| [`workload_integration_test.go`](workload_integration_test.go) | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on SQLite, its query plans held to their budgets ([database workload](../docs/operations.md#database-workload)) |
 | [`sqlite_test.go`](sqlite_test.go) | `MemoryDB`, `HookedMemoryDB`, `HookedFileDB`: the in-memory and file databases this module's tests open |
 | [`ondisk_integration_test.go`](ondisk_integration_test.go) | The on-disk tests that hold [SQLite configuration](#sqlite-configuration) |
 | [`connection_integration_test.go`](connection_integration_test.go) | A connection wait under the caller's context, and a connection left usable by a statement that ended its transaction |

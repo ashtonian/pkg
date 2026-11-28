@@ -53,7 +53,7 @@ type Engine struct {
 	// Open opens a fresh database for one case, as v asks: the provider
 	// resources run on there, and a handle on the same database for the
 	// case's own statements. A variant the engine cannot honor fails t.
-	Open func(t *testing.T, v Variant) (*parse.Provider, *sql.DB)
+	Open func(t testing.TB, v Variant) (*parse.Provider, *sql.DB)
 	// CallerTx runs fn in a transaction of the application's own begun on
 	// conn, as the provider takes one (parsesql.Tx, parsepgx.Tx), whose
 	// statements are reported to dbtest.OnStatement's hook. query reads the
@@ -64,7 +64,14 @@ type Engine struct {
 	// OpenStore opens a fresh Memory database for one case: the provider
 	// resources run on there, and the database's own tables, which the
 	// case's fixtures are written to.
-	OpenStore func(t *testing.T) (*parse.Provider, Store)
+	OpenStore func(t testing.TB) (*parse.Provider, Store)
+	// SimpleQuery runs query over PostgreSQL's simple protocol on conn and
+	// returns the first column of each row as text: args written into the
+	// text as literals by the driver, or, with none, the text as written,
+	// its placeholders left to the server. The workload reads plans through
+	// it on PostgreSQL and CockroachDB: a prepared statement's, and on
+	// CockroachDB every plan, its EXPLAIN taking no parameter.
+	SimpleQuery func(ctx context.Context, conn *sql.Conn, query string, args []any) ([]string, error)
 }
 
 // Variant is what one case asks of the database an Engine opens.
@@ -145,14 +152,14 @@ func runOn(t *testing.T, engine Engine, fn func(t *testing.T, b sqlBackend), opt
 
 // open opens a fresh database on b: the provider resources run on there,
 // compiling for b's dialect, and a handle for the test's own statements.
-func (b sqlBackend) open(t *testing.T) (*parse.Provider, *sql.DB) {
+func (b sqlBackend) open(t testing.TB) (*parse.Provider, *sql.DB) {
 	t.Helper()
 	return b.openSettling(t, parse.DefaultSettleTimeout)
 }
 
 // openSettling is open with each statement that settles an update bounded
 // by settle (parsesql.SettleTimeout, parsepgx.SettleTimeout).
-func (b sqlBackend) openSettling(t *testing.T, settle time.Duration) (*parse.Provider, *sql.DB) {
+func (b sqlBackend) openSettling(t testing.TB, settle time.Duration) (*parse.Provider, *sql.DB) {
 	t.Helper()
 	if b.engine == Memory {
 		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0, "the memory engine has no PostGIS server or session parameters")

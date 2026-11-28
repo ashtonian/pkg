@@ -128,10 +128,11 @@ type config struct {
 	retry   RetryPolicy
 }
 
-// ContainmentMaxValues bounds the `$in` sets a JSONB path compares by
-// containment (filter.CockroachDialect.ContainmentMaxValues): 0, the
-// default, is filter.DefaultContainmentMaxValues, and a negative value
-// compares no set by containment.
+// ContainmentMaxValues bounds the `$in` sets a JSONB path, or a `$some` of
+// its array's elements, compares in a form an inverted index serves
+// (filter.CockroachDialect.ContainmentMaxValues): 0, the default, is
+// filter.DefaultContainmentMaxValues, and a negative value compares no set
+// so.
 func ContainmentMaxValues(n int) Option {
 	return func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
 }

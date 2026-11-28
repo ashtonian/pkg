@@ -105,7 +105,7 @@ jobs:
               "parse-cockroach": {"go": ["./parse/parsecrdb/..."]},
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "parse-sdk": ["parse/sdk/**", "parse/testdata/**", "parse/examples/server/README.md", "tools/check-parse-sdk-*", "tools/check-pnpm.mjs"],
-              "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsehttp", "./parse/parsememory"]},
+              "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsecrdb", "./parse/parsehttp", "./parse/parsememory", "./parse/parsepgx", "./parse/parsesql"]},
               "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./gitx/..."]},
               "modules": ["**"],
               "lint": {"paths": [".golangci.yml", "tools/gorules/**"], "go": ["./..."]}
@@ -443,6 +443,9 @@ jobs:
         run: pnpm test
       - name: Packed SDK consumer on the newest LTS
         run: make parse-sdk-release-check
+  # The integration lane runs the database workload on every provider: the
+  # PostgreSQL service and the CockroachDB node parse-cockroach-up starts,
+  # as the integration jobs provision them.
   parse-benchmarks:
     needs: scope
     name: parse benchmark artifacts
@@ -453,7 +456,25 @@ jobs:
       contents: read
       id-token: write
     runs-on: arc-pkg
-    timeout-minutes: 45
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4
+        env:
+          POSTGRES_USER: parse
+          POSTGRES_PASSWORD: parse
+          POSTGRES_DB: parse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U parse -d parse"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PARSE_POSTGRES_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
+      PARSE_POSTGIS_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
+      # A missing database fails its provider's workload instead of skipping it.
+      PARSE_REQUIRE_PG: '1'
+      PARSE_REQUIRE_COCKROACH: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -462,12 +483,17 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
+      - name: Start CockroachDB
+        run: make -s parse-cockroach-up | sed -n "s/^export \([A-Z_]*\)='\(.*\)'$/\1=\2/p" >> "$GITHUB_ENV"
       - name: Record every parse package's benchmarks and profiles
         run: tools/bench-parse.sh parse-benchmarks
       - uses: ashtonian/go-ci-actions/upload-artifact@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
         with:
           name: parse-benchmarks-${{ github.sha }}
           path: parse-benchmarks
+      - name: Stop CockroachDB
+        if: always()
+        run: make parse-cockroach-down
   minimum-go:
     needs: scope
     name: httpx and gitx (go 1.26)

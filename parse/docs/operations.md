@@ -107,7 +107,7 @@ Set limits deliberately for your endpoint. [Configuration](schema-configuration.
 
 - Match indexes to frequently filtered columns and the stable sort plus unique tie-breaker used by keyset pagination. A keyset whose keys all walk one direction and none is nullable seeks with a row value on both dialects, `("price", "id") < (?1, ?2)`, which an index on the sort columns and then the key serves as a search from the cursor (on SQLite, `EXPLAIN QUERY PLAN` shows `SEARCH … USING INDEX`). SQLite seeks a row value only from a bare leading column, so a seek led by an expression — a decimal key's `parse_decimal_key("amount")` on SQLite, a `ColumnMapper`'s or computed column's expression, a path — also bounds that key on its own on both dialects, `parse_decimal_key("amount") >= parse_decimal_key(?1) AND (…) > (…)`, which an index on the expression and then the remaining keys serves (`CREATE INDEX … (parse_decimal_key(amount), id)`); PostgreSQL's index condition takes both. Mixed directions or a nullable key take an OR chain of the keys instead, which SQLite answers by scanning the index from its start. Text keys walk by code point: SQLite collates the cursor's value BINARY, so a text sort column's index serves the seek only when it is BINARY-collated (the default; a column declared `COLLATE NOCASE` needs `CREATE INDEX … ("name" COLLATE BINARY, "id")`). A key read through an expression (`ColumnMapper`, a computed `CursorKey.Expr`) is collated BINARY on the expression instead, which an index on that expression serves.
 - Index junction owner/target columns and the tenant scope used by the emitted correlated queries.
-- On CockroachDB an index serves a sort only over non-nullable plain columns that are not floats or decimals: it has no `NULLS LAST` index and takes no ordering from an expression index, so a sort with a nullable, float, decimal or expression key sorts every row the filter selects on each page ([`parsecrdb` sort indexes](../parsecrdb/README.md#differences-from-postgresql)). Containment there is served by an inverted index (`CREATE INVERTED INDEX … (doc)`), for path sets of at most `parsecrdb.ContainmentMaxValues` members.
+- On CockroachDB an index serves a sort only over non-nullable plain columns that are not floats or decimals: it has no `NULLS LAST` index and takes no ordering from an expression index, so a sort with a nullable, float, decimal or expression key sorts every row the filter selects on each page ([`parsecrdb` sort indexes](../parsecrdb/README.md#differences-from-postgresql)). A path's `$eq`, its `$in` and an array path's `$some` of elements there are served by an inverted index (`CREATE INVERTED INDEX … (doc)`), for sets of at most `parsecrdb.ContainmentMaxValues` members.
 - PostgreSQL JSON containment can use GIN indexes; choose an index/operator class for the predicates actually issued. Path `$eq` and `$in` sets of at most `parsepgx.ContainmentMaxValues` members (256 by default) on `jsonb` columns compile to containment outside `$not`, so `GIN (doc jsonb_path_ops)` serves them.
 - A `$in` / `$nin` set, and a lookup's `WhereIn` list, binds as one parameter. On PostgreSQL a column's set compares with `= ANY($1)`: index columns that large sets filter, since under a generic plan an unindexed column probes the array member by member for each row. A path's set joins its members unnested, which a hash serves in any plan.
 - SQLite JSON comparisons traverse document structure; measure representative document sizes and filter complexity.
@@ -130,7 +130,7 @@ go test -tags=unit -run '^$' -bench . ./...
 
 `./...` stops at each provider module ([`parsesql`](../parsesql/), [`parsepgx`](../parsepgx/), [`parsecrdb`](../parsecrdb/), [`parsememory`](../parsememory/)), the transport they share ([`internal/pgxconn`](../internal/pgxconn/)) and the [example server](../examples/server/), modules of their own: run the same commands from each provider's directory, or `make test-parse-unit`, `make test-parse-race` and `make test-parse-integration` from the repository root for every parse module but `parsecrdb`, whose integration tests `make test-parse-cockroach` runs; `make parse-example-check` tests the example against this working tree, and `make test-parse-wasip1` runs the memory provider's unit tests under `GOOS=wasip1` on wazero.
 
-`go test` writes a CPU or memory profile for one package at a time. From the repository root, `tools/bench-parse.sh <dir>` runs each package's benchmarks on its own and writes `benchmarks.txt`, `cpu.pprof` and `allocs.pprof` under `<dir>/<package directory>/`, as CI does for main; `BENCH_COUNT` and `BENCH_TIME` set `-count` (default 3) and `-benchtime` (default 1s).
+`go test` writes a CPU or memory profile for one package at a time. From the repository root, `tools/bench-parse.sh <dir>` runs each package's benchmarks on its own and writes `benchmarks.txt`, `cpu.pprof` and `allocs.pprof` under `<dir>/<package directory>/` for the unit-tagged benchmarks and under `<dir>/integration/<package directory>/` for the integration-tagged ones, the [database workload](#database-workload) on every provider, beside the plans it judged (`plans/`), as CI does for main and nightly; `BENCH_COUNT` and `BENCH_TIME` set `-count` (default 3) and `-benchtime` (default 1s). The integration lane reads the servers `PARSE_POSTGRES_DSN` and `PARSE_COCKROACH_DSN` name, and with `PARSE_REQUIRE_PG=1` and `PARSE_REQUIRE_COCKROACH=1`, as CI sets them, a missing one fails its provider instead of skipping it.
 
 `go test -tags=concurrency -race ./...` is the quick race check: it builds only the tests that run parse code on several goroutines (files tagged `concurrency`). Parse starts no goroutines of its own, so the race detector can fail no other unit test.
 
@@ -152,6 +152,69 @@ SQLite cases run locally. PostgreSQL and PostGIS tests run against the servers `
 | [HTTP server](../examples/server/) | Requests on SQLite, the memory provider and PostgreSQL: pagination, facets, and patching |
 | [Filter conformance](../filter/filtertest/) | Shared operator/type behavior for backend implementers |
 | [Database corpus](../internal/corpus/) | Every database-backed case, run by `parsesql`'s, `parsepgx`'s and `parsecrdb`'s `TestCorpus` on their engine, and by `parsememory`'s on its tables but for the cases that need SQL, each skipped naming why: executor contract, lists, keysets, facets, filters, keys, values, updates, policies, relations, tenancy, reserved identifiers, SQLite query plans, filter's builders on the database, patch SQL, string literals, PostGIS geo measures |
+| [Database workload](../internal/corpus/workload.go) | A seeded catalog's list, facet, include and patch requests on every provider (`TestWorkload`, `BenchmarkWorkload`): answers against `testdata/workload.json` and hand-written SQL, and every statement's plan against its structural budget ([database workload](#database-workload)) |
 | [SDK fixtures](../testdata/) | Go-to-TypeScript schema/filter/page contracts |
 
 For the SDK, run `make test-parse-sdk` from the repository root, which first checks the pinned pnpm, or run `pnpm install --frozen-lockfile`, `pnpm run check`, `pnpm run check:compat`, `pnpm run lint`, `pnpm test`, and `pnpm run build` from `sdk/ts`. Regenerate shared fixtures only when the contract change is intentional; the [SDK guide](../sdk/ts/README.md#testing) lists the commands.
+
+## Database workload
+
+The corpus's workload ([`internal/corpus/workload*.go`](../internal/corpus/)) holds parse's SQL to the plans each engine runs it with, on a dataset large enough that a planner prefers an index where one serves. `TestWorkload` runs it on every provider (`parsesql`, `parsepgx`, `parsecrdb`, `parsememory`), in the integration jobs CI runs on every change to them (PostgreSQL 17 and 18, CockroachDB), and `BenchmarkWorkload` times it in the benchmark job.
+
+**The catalog** ([`workload_data.go`](../internal/corpus/workload_data.go)): 4 tenants, each with 6,000 products, 50 suppliers and 20 tags; a product belongs to a supplier, has none to two tags through `wl_product_tags`, and carries a document of attributes (a color, a size, labels and its own sku, so every document is distinct). Every value derives from a hash of the row's id, so every run on every engine holds the same rows. The indexes are those the [index guidance](#index-and-query-design) leads to: a tenant-led index per sort with the key last, the foreign keys, the pair table both ways, and the document's GIN (`jsonb_path_ops`, PostgreSQL) or inverted (CockroachDB) index; PostgreSQL's text sort index takes `pg_c_utf8` and its nullable sort index `NULLS LAST`. Seeding ends with `ANALYZE` (`VACUUM (ANALYZE)` on PostgreSQL, so index-only scans skip the heap).
+
+**The cases** ([`workload_cases.go`](../internal/corpus/workload_cases.go)) are what a catalog API serves: pages by creation time, by name, by rating (nullable float), by price over a range, the next page by cursor, by a supplier's country (belongs-to), by a tag (many-to-many), by a document member's set and an array member's elements, each a common set and one no row holds, the key order with its total, facets by status, supplier and tag, the tags included on a page, a patch of one product and a patch of twenty. Lists and facets read tenant 2, patches write tenant 3.
+
+For every case, on every provider:
+
+1. parse's answer (page ids, whether more follow, the total, includes, facet buckets, the rows an update left) equals the one in [`testdata/workload.json`](../testdata/workload.json): every provider answers alike.
+2. On a SQL engine, hand-written statements for that engine, as a developer writes them against these indexes, answer the same.
+3. On a SQL engine, every statement parse sends for it (page, count, facets, include, lock, owner) has its plan read and judged against the case's budget on that engine.
+
+The memory provider has no SQL and no planner, so there is no plan to judge: it checks the answers alone, and its benchmark times them.
+
+### Plans and budgets
+
+| Engine | Plans read | Rows read |
+|---|---|---|
+| SQLite | `EXPLAIN QUERY PLAN`: `SEARCH` reads through an index, `SCAN` reads a table or index whole (a co-routine's, a materialized view's or a virtual table's reads none), `USE TEMP B-TREE` sorts | Not reported |
+| PostgreSQL | `EXPLAIN (ANALYZE, BUFFERS OFF, FORMAT JSON)`, twice: `custom`, as the statement's first runs plan it for their arguments, and the plan the plan cache runs once the statement has run prepared five times, `cached` or `cached-generic` (`pg_prepared_statements.generic_plans`), as on a pgx connection that caches its statements | The rows each table scan produced and filtered out, times its loops |
+| CockroachDB | `EXPLAIN ANALYZE`, `custom` and the plan cache's under `plan_cache_mode` `auto` (`plan type: generic` names a generic plan); arguments are written as literals of the parameter types the prepared statement declares, since CockroachDB's `EXPLAIN` takes no placeholder | KV rows decoded, but those of a join that fetches again the rows its input read (an index join, or a generic plan's lookup join into the same table) |
+
+A budget ([`wlBudget`](../internal/corpus/workload_plans.go)) is what one statement's plan may do on one engine; CockroachDB takes PostgreSQL's unless the case names its own. The zero budget reads every table through an index, never sorts, and bounds no rows:
+
+| Field | Meaning |
+|---|---|
+| `indexes` | Indexes the plan must read through |
+| `full` | Tables (or aliases) it may read whole, each with why. `wl_suppliers` and `wl_tags`, a page or two each, may always be |
+| `sorted` | Why it may sort; empty, an index order must serve it |
+| `rows` | The most rows it may read, on an engine that reports them |
+| `estimates` | Why a node's estimate may stray more than 10x from the rows it produced (counts under 10 compare as 10); empty, none may. Nodes a limit may stop early, and generic plans, are not judged |
+
+A budget is structural: index use, whole reads, sorts and row counts, never timings. A plan that gets worse changes one of them.
+
+### Running and reading
+
+```bash
+# from parse/, for each provider (PostgreSQL and CockroachDB read their DSN variables)
+go test -tags=integration -run TestWorkload ./parsesql/
+PARSE_WORKLOAD_PLANS=/tmp/plans go test -tags=integration -run TestWorkload ./parsepgx/   # keep every plan
+go test -tags=integration -run '^$' -bench BenchmarkWorkload -benchmem ./parsecrdb/
+```
+
+- `PARSE_WORKLOAD_PLANS=<dir>` writes every plan judged to `<dir>/<engine>/<case>.<statement>.<kind>.txt`: a first line `rows read: N, sorts: n, generic: bool`, a summary a line a node, then the plan as the engine printed it. The benchmark job keeps them in its artifact under `integration/<package>/plans/`.
+- `BenchmarkWorkload` judges each case as `TestWorkload` does, so a plan regression fails the benchmark job too, then times `BenchmarkWorkload/<case>/parse` (parsing the request and answering it through the resource, as a handler does) and, on a SQL engine, `BenchmarkWorkload/<case>/sql` (the hand-written statements, scanned with `database/sql`). `benchstat old/benchmarks.txt new/benchmarks.txt` compares two runs case by case; `/parse` beside `/sql` in one run is parse's cost over the statements a developer writes, on the same database.
+- Each timed run carries the pprof labels `case` and `path`: `go tool pprof -tagfocus=path=parse cpu.pprof` keeps parse's requests, `-tagfocus=case=list/tag` one case, `-tagfocus=path=sql` the hand-written statements. Seeding and plan judging carry no label, so `-tagfocus` leaves them out.
+- Allocation profiles carry no labels: `go tool pprof -sample_index=alloc_space -focus='corpus\.BenchWorkload\.func' allocs.pprof` keeps the timed requests' allocations; `allocs/op` in `benchmarks.txt` is per request.
+
+### When it fails
+
+- **`reads no row through <index>`, `reads <table> whole`, `sorts its rows`, `reads more rows than its budget`, or `<node> estimated N rows, produced M`**: a plan regression; the message prints the plan. Check, in order, whether the SQL parse renders for the case changed (`git log` on `filter/` and the provider's dialect), whether the engine changed (CI's image, the Makefile's `PARSE_CRDB_IMAGE`), and whether the dataset or its statistics changed (`wlSeed`). A plan that is right and different takes a new budget in `workload_cases.go` with its reason (`sorted`, `full`, `estimates`); a plan that is worse is a defect in what parse renders, fixed there. A plan that flips between runs sits on a cost boundary: change the case so it does not, never loosen the budget to cover both.
+- **`parse's answer`** differs: parse's semantics changed. If intended, `go test -tags=integration -run TestWorkload ./parsesql/ -update` rewrites `testdata/workload.json` from SQLite's answers, and every other provider must then answer alike.
+- **`the hand-written statements answer otherwise than parse`**: one of the two is wrong; find which before anything else, and never rewrite the golden answers for it.
+- **`has no golden answer`**: a new case; record it with `-update` as above.
+- **`the cockroachdb engine reads plans through SimpleQuery`**: the provider's test wires no `SimpleQuery` ([`pgxtest.SimpleQuery`](../internal/pgxconn/README.md#api)).
+
+### Adding a case
+
+Add it to `wlCases` with its parse request, the hand-written statements for each SQL engine and a budget per engine. A list or facet reads the reader tenant, which nothing writes; an update writes the writer tenant's rows that no other case reads or writes, since the benchmark leaves a timed update's rows as its last run wrote them. Run `TestWorkload` on SQLite with `-update`, then on every other provider, and read each plan (`PARSE_WORKLOAD_PLANS`) before writing its budget: a budget records a plan someone read and accepted, with the reason for anything it allows.

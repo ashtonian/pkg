@@ -18,21 +18,27 @@ import (
 )
 
 // TestMain registers -update, with which the corpus's fixture cases
-// (SDKWire) rewrite parse's testdata from what this provider serves instead
-// of comparing it.
+// (SDKWire) and its workload (TestWorkload) rewrite parse's testdata from
+// what this provider serves and answers instead of comparing it.
 func TestMain(m *testing.M) {
-	flag.Bool("update", false, "rewrite parse's testdata/sdk_wire.json from the exchanges this provider serves")
+	flag.Bool("update", false, "rewrite parse's testdata/sdk_wire.json and testdata/workload.json from what this provider serves and answers")
 	flag.Parse()
 	os.Exit(m.Run())
 }
 
 func TestCorpus(t *testing.T) {
-	corpus.Run(t, corpus.Engine{Kind: corpus.SQLite, Open: openCorpusDB, CallerTx: callerTx})
+	corpus.Run(t, corpusEngine())
+}
+
+// corpusEngine is this provider as the corpus and its workload run it.
+func corpusEngine() corpus.Engine {
+	engine := corpus.Engine{Kind: corpus.SQLite, Open: openCorpusDB, CallerTx: callerTx}
+	return engine
 }
 
 // openCorpusDB opens a fresh in-memory SQLite database as v asks, and the
 // provider on it.
-func openCorpusDB(t *testing.T, v corpus.Variant) (*parse.Provider, *sql.DB) {
+func openCorpusDB(t testing.TB, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	t.Helper()
 	require.False(t, v.PostGIS || len(v.SessionParams) > 0, "SQLite has no PostGIS server or session parameters")
 	var db *sql.DB

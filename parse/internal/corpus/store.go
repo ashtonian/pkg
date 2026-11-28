@@ -77,7 +77,7 @@ var errNoSQL = errors.New("corpus: the memory engine runs no SQL: the case needs
 // so a case's fixtures load through the same calls on every engine
 // (sqlBackend.load, create, insert, filterIDs). It runs no statement: a
 // case that sends it one fails with errNoSQL, and needs SQL.
-func storeDB(t *testing.T, store Store) *sql.DB {
+func storeDB(t testing.TB, store Store) *sql.DB {
 	t.Helper()
 	db := sql.OpenDB(noSQL{store: store})
 	t.Cleanup(func() { require.NoError(t, db.Close()) })

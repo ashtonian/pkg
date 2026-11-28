@@ -10,6 +10,7 @@ package pgxtest
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"fmt"
 	"os"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // TimeoutEnv names the deadline of a database test, a Go duration (default
@@ -184,4 +186,47 @@ func exec(ctx context.Context, config *pgx.ConnConfig, stmt string) error {
 	defer func() { _ = conn.Close(ctx) }()
 	_, err = conn.Exec(ctx, stmt)
 	return err
+}
+
+// SimpleQuery runs query over the simple protocol on conn, a database/sql
+// connection on pgx's stdlib driver, and returns the first column of each
+// row as text. With args, pgx writes them into the text as literals, for a
+// statement the server takes no parameter for (CockroachDB's EXPLAIN, an
+// EXECUTE's arguments); without, the text goes as written, its
+// placeholders left to the server (a PREPARE).
+func SimpleQuery(ctx context.Context, conn *sql.Conn, query string, args []any) ([]string, error) {
+	var lines []string
+	err := conn.Raw(func(driverConn any) error {
+		c, ok := driverConn.(*stdlib.Conn)
+		if !ok {
+			return fmt.Errorf("pgxtest: not a pgx stdlib connection: %T", driverConn)
+		}
+		if len(args) == 0 {
+			results, err := c.Conn().PgConn().Exec(ctx, query).ReadAll()
+			if err != nil {
+				return err
+			}
+			for _, r := range results {
+				for _, row := range r.Rows {
+					if len(row) > 0 {
+						lines = append(lines, string(row[0]))
+					}
+				}
+			}
+			return nil
+		}
+		rows, err := c.Conn().Query(ctx, query, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			values := rows.RawValues()
+			if len(values) > 0 {
+				lines = append(lines, string(values[0]))
+			}
+		}
+		return rows.Err()
+	})
+	return lines, err
 }
