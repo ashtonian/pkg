@@ -3,6 +3,7 @@
 package parse_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -351,6 +352,204 @@ func TestSchemaDocument_RevisionIdentifiesItsContent(t *testing.T) {
 	tags := parse.MustResource[viewedTag](onSQLite, "viewed_tags")
 	require.NoError(t, items.Relate("tags", parse.HasMany(tags, "item_id")))
 	assert.NotEqual(t, before, reg.SchemaFor("viewed_items").Revision, "a relation declared after registering changes the document, and so its revision")
+}
+
+// revisedItem is a resource the revision test varies one member of at a
+// time.
+type revisedItem struct {
+	ID    string          `json:"id"    db:"id"    parse:"filter,sort"`
+	Name  string          `json:"name"  db:"name"  parse:"filter,sort,patch"`
+	Rank  int64           `json:"rank"  db:"rank"  parse:"filter"`
+	Attrs json.RawMessage `json:"attrs" db:"attrs" parse:"filter"`
+}
+
+// Equal grammars built separately have equal revisions, and changing any
+// one member of the document gives another.
+func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
+	customized := func(fn func(parse.Schemas) error) func(*testing.T) *parse.SchemaResponse {
+		return func(t *testing.T) *parse.SchemaResponse {
+			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items", parse.CustomizeSchemas(fn)))
+		}
+	}
+	variants := map[string]func(*testing.T) *parse.SchemaResponse{
+		"the base": func(t *testing.T) *parse.SchemaResponse {
+			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items"))
+		},
+		"the resource name": func(t *testing.T) *parse.SchemaResponse {
+			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_things"))
+		},
+		"the key": func(t *testing.T) *parse.SchemaResponse {
+			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items", parse.PrimaryKey("id", "rank")))
+		},
+		"a field's operators": customized(func(s parse.Schemas) error {
+			s.Filter.Fields["rank"].AllowedOperators = []filter.FilterOperator{filter.OpEq}
+			return nil
+		}),
+		"a field's label": customized(func(s parse.Schemas) error {
+			s.Filter.Fields["name"].Label = "Name"
+			return nil
+		}),
+		"a sort field": customized(func(s parse.Schemas) error {
+			delete(s.Sort.Fields, "name")
+			return nil
+		}),
+		"a patch path's bounds": customized(func(s parse.Schemas) error {
+			maxLen := 64
+			return s.Patch.UpdatePath("/name", func(p *patch.PathSchema) { p.Bounds.MaxLen = &maxLen })
+		}),
+		"a relation": func(t *testing.T) *parse.SchemaResponse {
+			items := parse.MustResource[revisedItem](onSQLite, "revised_items")
+			tags := parse.MustResource[viewedTag](onSQLite, "viewed_tags")
+			require.NoError(t, items.Relate("tags", parse.HasMany(tags, "item_id")))
+			return registeredDocument(t, items)
+		},
+		"a declared path": func(t *testing.T) *parse.SchemaResponse {
+			items := parse.MustResource[revisedItem](onSQLite, "revised_items")
+			view, err := items.WithPaths(filter.PathDecl{Path: "attrs.tier", Type: core.FieldTypeString})
+			require.NoError(t, err)
+			reg := parse.NewSchemaRegistry()
+			require.NoError(t, parse.RegisterResourceViews(reg, items, func(context.Context) (*parse.Resource[revisedItem], error) { return view, nil }))
+			doc, err := reg.SchemaForContext(t.Context(), "revised_items")
+			require.NoError(t, err)
+			return doc
+		},
+	}
+	byRevision := map[string]string{}
+	for name, build := range variants {
+		doc := build(t)
+		require.Regexp(t, "^[0-9a-f]{32}$", doc.Revision, name)
+		assert.Equal(t, doc.Revision, build(t).Revision, "%s, built again from new resources", name)
+		other, taken := byRevision[doc.Revision]
+		assert.False(t, taken, "%s has the revision of %s", name, other)
+		byRevision[doc.Revision] = name
+	}
+}
+
+// registeredDocument is res's schema document from a registry of its own.
+func registeredDocument[T any](t *testing.T, res *parse.Resource[T]) *parse.SchemaResponse {
+	t.Helper()
+	reg := parse.NewSchemaRegistry()
+	require.NoError(t, parse.RegisterResource(reg, res))
+	doc := reg.SchemaFor(res.Table())
+	require.NotNil(t, doc)
+	return doc
+}
+
+// encodedJSON is doc's JSON, as WriteTo writes it.
+func encodedJSON(t *testing.T, doc parse.EncodedSchema) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	n, err := doc.WriteTo(&buf)
+	require.NoError(t, err)
+	require.Equal(t, int64(doc.Len()), n)
+	return buf.Bytes()
+}
+
+// The encoded document is the one SchemaForContext builds, encoded once:
+// later requests share it and allocate nothing, while SchemaFor and
+// SchemaForContext still hand each caller a document of its own.
+func TestEncodedSchema_IsTheDocumentEncodedOnce(t *testing.T) {
+	items := parse.MustResource[viewedItem](onSQLite, "viewed_items")
+	view, err := items.WithPaths(filter.PathDecl{Path: "attrs.tier", Type: core.FieldTypeString, Sort: true})
+	require.NoError(t, err)
+	reg := parse.NewSchemaRegistry()
+	require.NoError(t, parse.RegisterResourceViews(reg, items, func(ctx context.Context) (*parse.Resource[viewedItem], error) {
+		if ctx.Value(viewTenant{}) == nil {
+			return items, nil
+		}
+		return view, nil
+	}))
+	parse.MustRegister[TestDevice](reg)
+	tenant := context.WithValue(t.Context(), viewTenant{}, "t1")
+
+	for name, tt := range map[string]struct {
+		ctx      context.Context
+		resource string
+	}{
+		"a resource":                {t.Context(), "viewed_items"},
+		"a view the function holds": {tenant, "viewed_items"},
+		"a registered type":         {t.Context(), "test_devices"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			enc, err := reg.EncodedSchemaForContext(tt.ctx, tt.resource)
+			require.NoError(t, err)
+			doc, err := reg.SchemaForContext(tt.ctx, tt.resource)
+			require.NoError(t, err)
+			want, err := json.Marshal(doc)
+			require.NoError(t, err)
+			assert.Equal(t, string(want), string(encodedJSON(t, enc)))
+			assert.Equal(t, doc.Revision, enc.Revision())
+			assert.Equal(t, `"`+doc.Revision+`"`, enc.ETag())
+
+			allocs := testing.AllocsPerRun(100, func() {
+				_, err := reg.EncodedSchemaForContext(tt.ctx, tt.resource)
+				if err != nil {
+					panic(err)
+				}
+			})
+			assert.Zero(t, allocs, "a request after the first builds and encodes nothing")
+
+			again, err := reg.SchemaForContext(tt.ctx, tt.resource)
+			require.NoError(t, err)
+			assert.NotSame(t, doc, again)
+			assert.NotSame(t, doc.Filter, again.Filter)
+			doc.Revision = "changed"
+			clear(doc.Filter.Fields)
+			doc.Sort = nil
+			after, err := reg.SchemaForContext(tt.ctx, tt.resource)
+			require.NoError(t, err)
+			assert.Equal(t, again, after, "changing a document changes no later one")
+			assert.Equal(t, string(want), string(encodedJSON(t, enc)), "nor the encoded one")
+		})
+	}
+	assert.Equal(t, reg.SchemaFor("viewed_items").Revision, func() string {
+		enc, err := reg.EncodedSchemaForContext(t.Context(), "viewed_items")
+		require.NoError(t, err)
+		return enc.Revision()
+	}())
+
+	_, err = reg.EncodedSchemaForContext(t.Context(), "nope")
+	require.ErrorIs(t, err, parse.ECodeSchemaNotFound)
+}
+
+// A relation declared after a document was encoded changes the document of
+// the resource and of every view of it, a view's shared patch schema
+// included, as building them afresh would.
+func TestEncodedSchema_FollowsARelationDeclaredAfterIt(t *testing.T) {
+	items := parse.MustResource[viewedItem](onSQLite, "viewed_items")
+	view, err := items.WithPaths(filter.PathDecl{Path: "attrs.tier", Type: core.FieldTypeString})
+	require.NoError(t, err)
+	reg := parse.NewSchemaRegistry()
+	require.NoError(t, parse.RegisterResourceViews(reg, items, func(ctx context.Context) (*parse.Resource[viewedItem], error) {
+		if ctx.Value(viewTenant{}) == nil {
+			return items, nil
+		}
+		return view, nil
+	}))
+	tenant := context.WithValue(t.Context(), viewTenant{}, "t1")
+	encode := func(ctx context.Context) (parse.EncodedSchema, *parse.SchemaResponse) {
+		enc, err := reg.EncodedSchemaForContext(ctx, "viewed_items")
+		require.NoError(t, err)
+		doc, err := reg.SchemaForContext(ctx, "viewed_items")
+		require.NoError(t, err)
+		want, err := json.Marshal(doc)
+		require.NoError(t, err)
+		require.Equal(t, string(want), string(encodedJSON(t, enc)), "the encoded document is the one built afresh")
+		return enc, doc
+	}
+	baseBefore, _ := encode(t.Context())
+	viewBefore, _ := encode(tenant)
+
+	tags := parse.MustResource[viewedTag](onSQLite, "viewed_tags")
+	require.NoError(t, items.Relate("tags", parse.ManyToMany(tags, parse.Through("viewed_item_tags", "item_id", "tag_id"), parse.Writable())))
+
+	baseAfter, base := encode(t.Context())
+	viewAfter, viewed := encode(tenant)
+	assert.NotEqual(t, baseBefore.Revision(), baseAfter.Revision())
+	assert.Contains(t, base.Filter.Fields, "tags")
+	assert.Contains(t, base.Patch.Paths, "/tags")
+	assert.NotEqual(t, viewBefore.Revision(), viewAfter.Revision(), "the view shares the patch schema the relation's membership path joined")
+	assert.Contains(t, viewed.Patch.Paths, "/tags")
 }
 
 const schemaDocumentPath = "testdata/schema_document.json"

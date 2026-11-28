@@ -3,8 +3,10 @@ package parsehttp
 import (
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/parse"
@@ -16,18 +18,17 @@ type resourceList struct {
 	Resources []string `json:"resources"`
 }
 
-type schemaList struct {
-	Schemas []*parse.SchemaResponse `json:"schemas"`
-}
-
 // SchemaHandler returns a handler that serves the schema document of the
 // resource its {resource} path value names, as the request sees it
 // (parse.SchemaRegistry.SchemaForContext), or {"resources": [...]}, reg's
-// names, on a route without {resource}. The document's revision is its
-// ETag, and a request whose If-None-Match names it is answered 304 with no
-// body. A resource reg has not registered is 404/E2078; a view function's
-// parse error is answered as WriteError answers it, and any other error
-// 500/E2121, the error going to the WithErrorHandler hook alone.
+// names, on a route without {resource}. It writes the document the
+// registry encoded once (parse.SchemaRegistry.EncodedSchemaForContext), so
+// a request costs the view function and the write. The document's revision
+// is its ETag, and a request whose If-None-Match names it is answered 304
+// with no body. A resource reg has not registered is 404/E2078; a view
+// function's parse error is answered as WriteError answers it, and any
+// other error 500/E2121, the error going to the WithErrorHandler hook
+// alone.
 func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 	o := newOptions(opts)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -36,66 +37,106 @@ func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 			o.serveSchema(w, r, http.StatusOK, resourceList{Resources: reg.ResourceNames()})
 			return
 		}
-		doc, err := reg.SchemaForContext(r.Context(), resource)
+		doc, err := reg.EncodedSchemaForContext(r.Context(), resource)
 		if err != nil {
 			o.schemaFailed(w, r, err)
 			return
 		}
-		etag := entityTag(doc.Revision)
-		if etag != "" {
-			w.Header().Set("ETag", etag)
-			if noneMatch(r, etag) {
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
+		etag := doc.ETag()
+		w.Header().Set("ETag", etag)
+		if noneMatch(r, etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
 		}
-		o.serveSchema(w, r, http.StatusOK, doc)
+		o.sendDocuments(w, r, "", []parse.EncodedSchema{doc}, "\n")
 	}
 }
 
 // SchemaListHandler returns a handler that serves {"schemas": [...]}, the
 // schema document of every resource reg has registered, as the request sees
 // each (parse.SchemaRegistry.SchemaForContext); each carries its revision.
+// It writes the documents the registry encoded once, as SchemaHandler does.
 // A view function's error fails the list, as SchemaHandler answers it.
 func SchemaListHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 	o := newOptions(opts)
 	return func(w http.ResponseWriter, r *http.Request) {
 		names := reg.ResourceNames()
-		schemas := make([]*parse.SchemaResponse, 0, len(names))
-		for _, name := range names {
-			doc, err := reg.SchemaForContext(r.Context(), name)
+		docs := make([]parse.EncodedSchema, len(names))
+		for i, name := range names {
+			doc, err := reg.EncodedSchemaForContext(r.Context(), name)
 			if err != nil {
 				o.schemaFailed(w, r, err)
 				return
 			}
-			schemas = append(schemas, doc)
+			docs[i] = doc
 		}
-		o.serveSchema(w, r, http.StatusOK, schemaList{Schemas: schemas})
+		o.sendDocuments(w, r, `{"schemas":[`, docs, "]}\n")
 	}
 }
 
-// schemaFailed answers a document SchemaForContext did not give: a parse
-// error (E2078, or one a view function returned) as WriteError answers it,
-// any other error 500/E2121 with the catalog message only, since the error
-// is the application's and may name what a client should not learn.
+// sendDocuments answers 200 with docs between prefix and suffix, separated
+// by commas. The callers' suffixes end with the newline json.Encoder ends a
+// value with, so the body is what httpjson.Encode gives for the document,
+// or for {"schemas": [...]}.
+func (o options) sendDocuments(w http.ResponseWriter, r *http.Request, prefix string, docs []parse.EncodedSchema, suffix string) {
+	n := len(prefix) + len(suffix) + max(len(docs)-1, 0)
+	for _, doc := range docs {
+		n += doc.Len()
+	}
+	w.Header().Set("Content-Type", httpjson.MediaType)
+	w.Header().Set("Content-Length", strconv.Itoa(n))
+	w.WriteHeader(http.StatusOK)
+	bw := bodyWriter{w: w}
+	bw.writeString(prefix)
+	for i, doc := range docs {
+		if i > 0 {
+			bw.writeString(",")
+		}
+		bw.writeDocument(doc)
+	}
+	bw.writeString(suffix)
+	if bw.err != nil {
+		o.report(r, fmt.Errorf("parsehttp: writing %d response: %w", http.StatusOK, bw.err))
+	}
+}
+
+// bodyWriter writes a response body in pieces and keeps the first error,
+// past which it writes nothing.
+type bodyWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (b *bodyWriter) writeString(s string) {
+	if b.err == nil && s != "" {
+		_, b.err = io.WriteString(b.w, s)
+	}
+}
+
+func (b *bodyWriter) writeDocument(doc parse.EncodedSchema) {
+	if b.err == nil {
+		_, b.err = doc.WriteTo(b.w)
+	}
+}
+
+// schemaFailed answers a document EncodedSchemaForContext did not give: a
+// parse error (E2078, or one a view function returned) as WriteError
+// answers it, a document that does not encode as serveSchema answers one,
+// and any other error 500/E2121 with the catalog message only, since the
+// error is the application's and may name what a client should not learn.
 func (o options) schemaFailed(w http.ResponseWriter, r *http.Request, err error) {
 	pe, ok := errors.AsType[*core.ParseError](err)
 	if ok {
 		o.writeError(w, r, pe)
 		return
 	}
+	if errors.Is(err, parse.ECodeSchemaEncodingFailed) {
+		o.encodingFailed(w, r, fmt.Errorf("parsehttp: %w", err))
+		return
+	}
 	code := parse.ECodeSchemaViewFailed
 	o.report(r, fmt.Errorf("parsehttp: %w: %w", code, err))
 	o.send(w, r, code.ErrorHTTPStatus(), mustEncode(Body{Code: code.String(), Message: code.ErrorMessage()}))
-}
-
-// entityTag is revision as a strong entity tag; none for a document without
-// a revision, one that does not encode.
-func entityTag(revision string) string {
-	if revision == "" {
-		return ""
-	}
-	return `"` + revision + `"`
 }
 
 // noneMatch reports whether r's If-None-Match names etag: "*", or a tag
@@ -140,15 +181,21 @@ func entityTags(header string) iter.Seq[string] {
 	}
 }
 
-// serveSchema answers doc, or 500/E2120 with the catalog message only when
-// doc cannot be encoded: the encoding error names Go types, so it goes to the
-// hook alone.
+// serveSchema answers doc, or encodingFailed when doc cannot be encoded.
 func (o options) serveSchema(w http.ResponseWriter, r *http.Request, status int, doc any) {
 	body, err := httpjson.Encode(doc)
 	if err != nil {
-		code := parse.ECodeSchemaEncodingFailed
-		o.report(r, fmt.Errorf("parsehttp: encoding schema document: %w: %w", code, err))
-		status, body = code.ErrorHTTPStatus(), mustEncode(Body{Code: code.String(), Message: code.ErrorMessage()})
+		o.encodingFailed(w, r, fmt.Errorf("parsehttp: encoding schema document: %w: %w", parse.ECodeSchemaEncodingFailed, err))
+		return
 	}
 	o.send(w, r, status, body)
+}
+
+// encodingFailed answers 500/E2120 with the catalog message only: err, a
+// schema document's encoding error, names Go types, so it goes to the hook
+// alone.
+func (o options) encodingFailed(w http.ResponseWriter, r *http.Request, err error) {
+	code := parse.ECodeSchemaEncodingFailed
+	o.report(r, err)
+	o.send(w, r, code.ErrorHTTPStatus(), mustEncode(Body{Code: code.String(), Message: code.ErrorMessage()}))
 }

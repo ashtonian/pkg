@@ -3,6 +3,8 @@
 package parse_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"sync"
@@ -29,6 +31,44 @@ type filterBudgetDocument struct {
 	Enabled bool           `json:"enabled" db:"enabled" parse:"filter"`
 	Labels  map[string]any `json:"labels" db:"labels" parse:"filter"`
 }
+
+// Concurrent first requests for a resource's document, and for a view's,
+// build each once and agree on it.
+func TestEncodedSchema_ConcurrentFirstRequests(t *testing.T) {
+	items := parse.MustResource[registrySnapshotEntity](onSQLite, "items")
+	view, err := items.WithPaths()
+	require.NoError(t, err)
+	reg := parse.NewSchemaRegistry()
+	require.NoError(t, parse.RegisterResourceViews(reg, items, func(ctx context.Context) (*parse.Resource[registrySnapshotEntity], error) {
+		if ctx.Value(concurrentView{}) == nil {
+			return items, nil
+		}
+		return view, nil
+	}))
+	viewed := context.WithValue(t.Context(), concurrentView{}, true)
+	const requests = 16
+	revisions := make([]string, 2*requests)
+	errs := make([]error, 2*requests)
+	var wg sync.WaitGroup
+	for i := range 2 * requests {
+		ctx := t.Context()
+		if i%2 == 1 {
+			ctx = viewed
+		}
+		wg.Go(func() {
+			enc, err := reg.EncodedSchemaForContext(ctx, "items")
+			revisions[i], errs[i] = enc.Revision(), err
+		})
+	}
+	wg.Wait()
+	require.NoError(t, errors.Join(errs...))
+	want := reg.SchemaFor("items").Revision
+	for _, got := range revisions {
+		assert.Equal(t, want, got, "a view of no paths has its base's document")
+	}
+}
+
+type concurrentView struct{}
 
 // Registrations under new names run beside snapshots of a registered one,
 // and what a snapshot's reader changes stays in the snapshot.

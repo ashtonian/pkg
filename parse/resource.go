@@ -98,6 +98,9 @@ type resourceCore struct {
 	// and tenant graph, so it declares no relation and is no relation's
 	// target.
 	view bool
+	// doc caches the schema document of the resource's schemas
+	// (SchemaRegistry.EncodedSchemaForContext).
+	doc *documentCache
 
 	// provider is the provider the resource was built on, and dialect its
 	// dialect, nil for one that compiles no SQL; exec runs the resource's
@@ -221,6 +224,7 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		provider:    p,
 		dialect:     p.dialect,
 		exec:        p.db,
+		doc:         newDocumentCache(),
 	}
 	err := r.generateSchemas(parserOpts, generate)
 	if err != nil {
@@ -1008,6 +1012,7 @@ func (r *Resource[T]) WithPaths(decls ...filter.PathDecl) (*Resource[T], error) 
 	}
 	view := *r
 	view.filterSchema, view.sortSchema, view.view = fs, ss, true
+	view.doc = r.doc.derive()
 	desc := *r.desc
 	desc.Schema = fs
 	view.desc = &desc

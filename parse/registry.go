@@ -2,11 +2,9 @@ package parse
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -27,29 +25,33 @@ type SchemaRegistry struct {
 	generator *core.SchemaGenerator
 }
 
-// registryEntry is one name's schemas; sort is nil without sort fields and
-// search nil without search fields. view, set by RegisterResourceViews, is
-// the schemas a request sees.
+// registryEntry is the schemas registered as name; sort is nil without
+// sort fields and search nil without search fields. doc holds their
+// document, and view, set by RegisterResourceViews, is the schemas a
+// request sees.
 type registryEntry struct {
+	name   string
 	filter *filter.ResourceSchema
 	patch  *patch.PatchSchema
 	sort   *filter.SortSchema
 	search *filter.SearchSchema
+	doc    *documentCache
 	view   func(context.Context) (registryEntry, error)
 }
 
-func newEntry(fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema) registryEntry {
+func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema, doc *documentCache) registryEntry {
 	if ss != nil && len(ss.Fields) == 0 {
 		ss = nil
 	}
-	e := registryEntry{filter: fs, patch: ps, sort: ss, search: search}
+	e := registryEntry{name: name, filter: fs, patch: ps, sort: ss, search: search, doc: doc}
 	return e
 }
 
-// resourceEntry is the entry of a resource's schemas, as live as the
-// resource: the registry holds its schemas, not copies.
+// resourceEntry is the entry of a resource's schemas under its table, as
+// live as the resource: the registry holds its schemas, not copies, and
+// shares its document.
 func resourceEntry(r *resourceCore) registryEntry {
-	return newEntry(r.filterSchema, r.patchSchema, r.sortSchema, r.searchSchema)
+	return newEntry(r.table, r.filterSchema, r.patchSchema, r.sortSchema, r.searchSchema, r.doc)
 }
 
 // NewSchemaRegistry creates a registry; opts configure the generator
@@ -92,7 +94,7 @@ func Register[T any](r *SchemaRegistry) error {
 	if err != nil {
 		return fmt.Errorf("parse: registering %s: search schema: %w", gowalker.TypeText(t), err)
 	}
-	return r.add(filterSchema.Name, newEntry(filterSchema, patchSchema, sortSchema, searchSchema))
+	return r.add(newEntry(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema, newDocumentCache()))
 }
 
 // RegisterResource registers res's schemas under its table: its filter
@@ -107,7 +109,7 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 	if err != nil {
 		return err
 	}
-	return r.add(res.table, resourceEntry(&res.resourceCore))
+	return r.add(resourceEntry(&res.resourceCore))
 }
 
 // RegisterResourceViews registers res as RegisterResource does, with view,
@@ -120,10 +122,12 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 // and parsing agree on what a request may name.
 //
 // view runs on every discovery request, concurrently, so it must be safe
-// for concurrent use. Its error fails the request: a parse error is
-// answered as it is (parsehttp.WriteError), so an unknown tenant can be
-// E2078, and any other 500/E2121. A resource it returns that is neither res
-// nor a view of it fails the request too.
+// for concurrent use. A resource caches its document, so a view built per
+// request builds its document per request; return a view held per set of
+// declarations to serve its cached one. view's error fails the request: a
+// parse error is answered as it is (parsehttp.WriteError), so an unknown
+// tenant can be E2078, and any other 500/E2121. A resource it returns that
+// is neither res nor a view of it fails the request too.
 func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func(context.Context) (*Resource[T], error)) error {
 	err := registrable(res)
 	if err != nil {
@@ -145,7 +149,7 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 		}
 		return resourceEntry(&v.resourceCore), nil
 	}
-	return r.add(res.table, entry)
+	return r.add(entry)
 }
 
 // registrable refuses a resource the registry cannot register.
@@ -159,13 +163,14 @@ func registrable[T any](res *Resource[T]) error {
 	return nil
 }
 
-func (r *SchemaRegistry) add(name string, e registryEntry) error {
+func (r *SchemaRegistry) add(e registryEntry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, taken := r.entries[name]; taken {
-		return fmt.Errorf("parse: %s: %w", name, ErrRegistered)
+	_, taken := r.entries[e.name]
+	if taken {
+		return fmt.Errorf("parse: %s: %w", e.name, ErrRegistered)
 	}
-	r.entries[name] = e
+	r.entries[e.name] = e
 	return nil
 }
 
@@ -419,13 +424,15 @@ type SearchSchemaResponse struct {
 // SchemaFor builds an independent metadata snapshot for the given resource:
 // the registered resource's document, a resource registered with
 // RegisterResourceViews included; nil for a name not registered. Changing
-// the response does not change the registered schemas.
+// the response does not change the registered schemas. Its revision is
+// computed once per resource and change of its schemas (Relate), not per
+// call.
 func (r *SchemaRegistry) SchemaFor(resource string) *SchemaResponse {
 	e, ok := r.entry(resource)
 	if !ok {
 		return nil
 	}
-	return e.document(resource)
+	return e.document()
 }
 
 // SchemaForContext is the schema document a request with ctx sees: for a
@@ -434,23 +441,95 @@ func (r *SchemaRegistry) SchemaFor(resource string) *SchemaResponse {
 // registered is a parse error matching ECodeSchemaNotFound, and a view
 // function's error is returned wrapped.
 func (r *SchemaRegistry) SchemaForContext(ctx context.Context, resource string) (*SchemaResponse, error) {
-	e, ok := r.entry(resource)
-	if !ok {
-		return nil, core.NewError(ECodeSchemaNotFound, "no schema registered for resource "+resource, core.WithDetail("resource", resource))
+	e, err := r.entryForContext(ctx, resource)
+	if err != nil {
+		return nil, err
 	}
-	if e.view != nil {
-		var err error
-		e, err = e.view(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("parse: %s: view: %w", resource, err)
-		}
-	}
-	return e.document(resource), nil
+	return e.document(), nil
 }
 
-// document is the schema document of the entry registered as resource.
-func (e registryEntry) document(resource string) *SchemaResponse {
-	resp := &SchemaResponse{Version: SchemaVersion, Resource: resource}
+// EncodedSchema is a schema document as the schema routes serve it,
+// encoded once and shared by every request that sees it: its revision and
+// its compact JSON. It is read-only; SchemaForContext builds the document
+// as a value to change.
+type EncodedSchema struct {
+	revision, etag string
+	json           []byte
+}
+
+// Revision is the document's revision (SchemaResponse.Revision).
+func (s EncodedSchema) Revision() string { return s.revision }
+
+// ETag is the revision as the strong entity tag a schema route sends in
+// its ETag header (RFC 9110 §8.8.3): the revision in double quotes.
+func (s EncodedSchema) ETag() string { return s.etag }
+
+// Len is the length of the document's JSON in bytes.
+func (s EncodedSchema) Len() int { return len(s.json) }
+
+// WriteTo writes the document's JSON to w, without the newline
+// json.Encoder writes after a value.
+func (s EncodedSchema) WriteTo(w io.Writer) (int64, error) {
+	n, err := w.Write(s.json)
+	return int64(n), err
+}
+
+// EncodedSchemaForContext is SchemaForContext's document encoded, for a
+// handler that writes it without building or encoding it per request
+// (parsehttp.SchemaHandler): the JSON json.Marshal gives for the document
+// SchemaForContext returns. A resource's document, and a view's, is built
+// and encoded on its first request and again only after Relate changes the
+// resource; a view function that builds a view per request
+// (Resource.WithPaths) builds its document per request, so hold one view
+// per set of declarations it returns. Its errors are SchemaForContext's,
+// and an error matching ECodeSchemaEncodingFailed for a document that does
+// not encode.
+func (r *SchemaRegistry) EncodedSchemaForContext(ctx context.Context, resource string) (EncodedSchema, error) {
+	e, err := r.entryForContext(ctx, resource)
+	if err != nil {
+		return EncodedSchema{}, err
+	}
+	d := e.encoded()
+	if d.err != nil {
+		return EncodedSchema{}, fmt.Errorf("parse: %s: encoding the schema document: %w: %w", resource, ECodeSchemaEncodingFailed, d.err)
+	}
+	enc := EncodedSchema{revision: d.revision, etag: d.etag, json: d.json}
+	return enc, nil
+}
+
+// entryForContext is the entry of the schemas a request with ctx sees as
+// resource (SchemaForContext).
+func (r *SchemaRegistry) entryForContext(ctx context.Context, resource string) (registryEntry, error) {
+	e, ok := r.entry(resource)
+	if !ok {
+		return registryEntry{}, core.NewError(ECodeSchemaNotFound, "no schema registered for resource "+resource, core.WithDetail("resource", resource))
+	}
+	if e.view == nil {
+		return e, nil
+	}
+	v, err := e.view(ctx)
+	if err != nil {
+		return registryEntry{}, fmt.Errorf("parse: %s: view: %w", resource, err)
+	}
+	return v, nil
+}
+
+// document is a fresh copy of the entry's schema document, with the
+// revision its cache holds.
+func (e registryEntry) document() *SchemaResponse {
+	resp := e.response()
+	resp.Revision = e.encoded().revision
+	return resp
+}
+
+// encoded is the entry's document as its cache holds it.
+func (e registryEntry) encoded() *builtDocument {
+	return e.doc.get(e.response)
+}
+
+// response builds the entry's schema document without its revision.
+func (e registryEntry) response() *SchemaResponse {
+	resp := &SchemaResponse{Version: SchemaVersion, Resource: e.name}
 	if e.filter != nil {
 		resp.Filter = filterSchemaToResponse(e.filter)
 		resp.Key = slices.Clone(e.filter.PrimaryKey)
@@ -464,20 +543,7 @@ func (e registryEntry) document(resource string) *SchemaResponse {
 	if e.search != nil {
 		resp.Search = searchSchemaToResponse(e.search)
 	}
-	resp.Revision = revision(resp)
 	return resp
-}
-
-// revision is doc's content hash (SchemaResponse.Revision), over its JSON
-// with Revision empty. A document that does not encode has none: serving
-// it fails as encoding it does (ECodeSchemaEncodingFailed).
-func revision(doc *SchemaResponse) string {
-	data, err := json.Marshal(doc)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:16])
 }
 
 // filterSchemaToResponse lists the fields a request filter may name

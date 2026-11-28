@@ -339,6 +339,9 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	}
 	addEdge()
 	fs.Fields[name] = field
+	// Deferred past the membership paths, so a document built at the new
+	// count holds them too.
+	defer r.doc.changed()
 	if membership != nil {
 		// The name is an identifier the schemas do not hold (checked above),
 		// so adding its path cannot fail.

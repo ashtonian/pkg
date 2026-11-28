@@ -18,6 +18,7 @@ import (
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
+	"github.com/ashtonian/pkg/parse/internal/httpjson"
 )
 
 type widget struct {
@@ -62,6 +63,9 @@ func TestSchemaHandler(t *testing.T) {
 	var schema parse.SchemaResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &schema))
 	assert.Contains(t, schema.Filter.Fields, "name")
+	want, err := httpjson.Encode(reg.SchemaFor("widgets"))
+	require.NoError(t, err)
+	assert.Equal(t, string(want), rec.Body.String(), "the cached document is the bytes encoding the document gives")
 
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/nope/schema", nil))
@@ -81,6 +85,9 @@ func TestSchemaHandler(t *testing.T) {
 
 func TestSchemaListHandler(t *testing.T) {
 	reg := widgetRegistry(t)
+	gadgets, err := parse.NewResource[widget](onSQLite, "gadgets")
+	require.NoError(t, err)
+	require.NoError(t, parse.RegisterResource(reg, gadgets))
 	var hook errorRecorder
 
 	rec := httptest.NewRecorder()
@@ -88,11 +95,16 @@ func TestSchemaListHandler(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, strconv.Itoa(rec.Body.Len()), rec.Header().Get("Content-Length"))
 	var list struct {
-		Schemas []parse.SchemaResponse `json:"schemas"`
+		Schemas []*parse.SchemaResponse `json:"schemas"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
-	require.Len(t, list.Schemas, 1)
-	assert.Equal(t, "widgets", list.Schemas[0].Resource)
+	require.Len(t, list.Schemas, 2)
+	assert.Equal(t, "gadgets", list.Schemas[0].Resource)
+	assert.Equal(t, "widgets", list.Schemas[1].Resource)
+	list.Schemas = []*parse.SchemaResponse{reg.SchemaFor("gadgets"), reg.SchemaFor("widgets")}
+	want, err := httpjson.Encode(list)
+	require.NoError(t, err)
+	assert.Equal(t, string(want), rec.Body.String(), "the cached documents are the bytes encoding the list gives")
 	assert.Empty(t, hook.errs)
 }
 
