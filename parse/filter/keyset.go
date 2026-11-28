@@ -134,11 +134,11 @@ func (p CursorPlan) Token(reverse bool, get func(column string) (any, error)) (*
 // ordering read keys through it alike.
 func KeyValue(k CursorKey, raw any) (any, error) {
 	if k.Path != nil {
-		root, err := decodeDocument(raw)
+		doc, err := readDocument(raw)
 		if err != nil {
 			return nil, err
 		}
-		member, present, err := decodedPathValue(root, k.Path.Segments, k.DataType, "")
+		member, present, err := doc.pathValue(k.Path.Segments, k.DataType, "")
 		if err != nil || !present {
 			return nil, err
 		}
@@ -260,45 +260,103 @@ func compareKeyValues(name string, t core.TypeInfo, a, b any) (int, error) {
 // UUID parses both texts; a value read here is held as its canonical
 // text, which orders by code point as its type's values do
 // (core.TextOrdered), so a walk that compares each row many times reads it
-// once. A number, a boolean and a value of no scalar type are compared as
-// CompareKeyValues compares them.
+// once. A path's number member, held as its canonical decimal text, orders
+// by that text (core.CompareDecimalTexts). Any other number, a boolean and
+// a value of no scalar type are compared as CompareKeyValues compares them.
+// A path key's member of a Document is read without boxing it.
 type KeyValueOrder struct {
 	key CursorKey
 	// t is the type of the key's values (CursorKey.valueType).
-	t      core.TypeInfo
-	byText bool
+	t core.TypeInfo
+	// text is how a value that is text is ordered: by code point for a type
+	// whose canonical text orders as its values do, as a canonical decimal
+	// for a path's number or decimal member, and by its value otherwise.
+	text sortOrder
+	// members reports a path key whose member a Document holds is read
+	// unboxed (KeyValueOrder.member): a boolean, or text ordered by text.
+	members bool
 }
+
+// sortOrder is how a SortValue is compared.
+type sortOrder uint8
+
+const (
+	byValue sortOrder = iota
+	byCodePoint
+	byDecimal
+)
 
 // NewKeyValueOrder is the order of k's values.
 func NewKeyValueOrder(k CursorKey) *KeyValueOrder {
 	t := k.valueType()
-	order := &KeyValueOrder{key: k, t: t, byText: core.TextOrdered(t.Type)}
+	order := &KeyValueOrder{key: k, t: t}
+	switch {
+	case core.TextOrdered(t.Type):
+		order.text = byCodePoint
+	case k.Path != nil && t.Type == core.FieldTypeDecimal:
+		order.text = byDecimal
+	}
+	order.members = k.Path != nil && core.IsKeyType(k.DataType) && typedMember(k.DataType) &&
+		(order.text != byValue || k.DataType == core.FieldTypeBool)
 	return order
 }
 
 // SortValue is one value of a key, read by its KeyValueOrder.
 type SortValue struct {
+	// value is the key value; nil for NULL, and for a value read as its
+	// text alone, which text then holds.
 	value any
-	// text is value's canonical text when the order compares it by code
-	// point.
-	text   string
-	byText bool
+	// text is the value's canonical text where order compares it by text.
+	text  string
+	order sortOrder
 }
 
 // Value is the key value (KeyValue) v holds.
-func (v SortValue) Value() any { return v.value }
+func (v SortValue) Value() any {
+	if v.value == nil && v.order != byValue {
+		return v.text
+	}
+	return v.value
+}
 
 // Null reports NULL: a NULL column, or a path member that is absent.
-func (v SortValue) Null() bool { return v.value == nil }
+func (v SortValue) Null() bool { return v.value == nil && v.order == byValue }
 
 // Read is raw, a row's value of the key's column, read to the key's value
 // (KeyValue).
 func (o *KeyValueOrder) Read(raw any) (SortValue, error) {
+	if o.members {
+		doc, held := asDocument(raw)
+		if held {
+			return o.member(doc)
+		}
+	}
 	v, err := KeyValue(o.key, raw)
 	if err != nil {
 		return SortValue{}, err
 	}
+	if o.text == byDecimal {
+		return o.decimal(v), nil
+	}
 	return o.held(v), nil
+}
+
+// member is the key's value in doc, its path's member, read as KeyValue
+// reads it but unboxed: a member of text held by its text.
+func (o *KeyValueOrder) member(doc *Document) (SortValue, error) {
+	i, found := doc.path(o.key.Path.Segments)
+	if !found {
+		return SortValue{}, nil
+	}
+	m, present, err := readPathScalar(doc.scalarAt(i), o.key.DataType)
+	if err != nil || !present {
+		return SortValue{}, err
+	}
+	v := SortValue{text: m.text, order: o.text}
+	if o.key.DataType == core.FieldTypeBool {
+		v = SortValue{value: m.b}
+	}
+	return v, nil
 }
 
 // ReadCursor is v, the value a validated cursor (ValidateCursor) holds for
@@ -308,22 +366,60 @@ func (o *KeyValueOrder) ReadCursor(v any) (SortValue, error) {
 	if err != nil {
 		return SortValue{}, fmt.Errorf("cursor value for key %q: %w", o.key.Name, err)
 	}
+	if o.text == byDecimal {
+		return o.decimal(held), nil
+	}
 	return o.held(held), nil
 }
 
+// held is v as a SortValue. It is read for every row a sort reads and
+// small enough to inline; a decimal path key's value is held by decimal.
 func (o *KeyValueOrder) held(v any) SortValue {
 	text, isText := v.(string)
-	sv := SortValue{value: v, text: text, byText: o.byText && isText}
+	sv := SortValue{value: v, text: text}
+	if isText {
+		sv.order = o.text
+	}
 	return sv
 }
 
-// Compare orders a and b, two values o read, as CompareKeyValues orders
-// the values they hold.
-func (o *KeyValueOrder) Compare(a, b SortValue) (int, error) {
-	if a.byText && b.byText {
-		return strings.Compare(a.text, b.text), nil
+// decimal is v, a decimal path key's value, as a SortValue: its text
+// ordered as a canonical decimal's, or, for text that is not one (a
+// cursor's NaN, say), by its value.
+func (o *KeyValueOrder) decimal(v any) SortValue {
+	sv := o.held(v)
+	if sv.order == byDecimal && !canonicalDecimal(sv.text) {
+		sv.order = byValue
 	}
-	return compareKeyValues(o.key.Name, o.t, a.value, b.value)
+	return sv
+}
+
+// canonicalDecimal reports text is a finite decimal's canonical text.
+func canonicalDecimal(text string) bool {
+	canonical, err := core.ParseDecimal(text)
+	return err == nil && canonical == text
+}
+
+// Compare orders a and b, two values o read, as CompareKeyValues orders
+// the values they hold: NULL after every value.
+func (o *KeyValueOrder) Compare(a, b SortValue) (int, error) {
+	switch an, bn := a.Null(), b.Null(); {
+	case an && bn:
+		return 0, nil
+	case an:
+		return 1, nil
+	case bn:
+		return -1, nil
+	}
+	if a.order == b.order {
+		switch a.order {
+		case byCodePoint:
+			return strings.Compare(a.text, b.text), nil
+		case byDecimal:
+			return core.CompareDecimalTexts(a.text, b.text), nil
+		}
+	}
+	return compareKeyValues(o.key.Name, o.t, a.Value(), b.Value())
 }
 
 // numberPath reports an int or float path key, whose values are its

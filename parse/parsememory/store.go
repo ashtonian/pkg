@@ -23,7 +23,8 @@ var ErrRowLimit = errors.New("parsememory: row limit")
 var ErrClosed = errors.New("parsememory: database closed")
 
 // record is one row: a value per column of its table's definition, by
-// position, each in its storage form, a JSON column's held as a *document.
+// position, each in its storage form, a JSON column's held with its reading
+// (holding).
 // A position past the end is NULL: the column was declared after the row
 // was written.
 type record struct {
@@ -36,78 +37,86 @@ func (r *record) value(i int) any {
 	if i >= len(r.values) {
 		return nil
 	}
-	d, ok := r.values[i].(*document)
-	if ok {
+	switch d := r.values[i].(type) {
+	case *document:
+		return d.stored
+	case *list:
 		return d.stored
 	}
 	return r.values[i]
 }
 
 // read is the row's value of the column at position i as a filter, a sort
-// key or a facet reads it: a JSON column's decoded document, otherwise its
-// storage form.
+// key or a facet reads it: a JSON column's reading, otherwise its storage
+// form.
 func (r *record) read(i int) any {
 	if i >= len(r.values) {
 		return nil
 	}
-	d, ok := r.values[i].(*document)
-	if ok {
-		return d.decoded
+	switch d := r.values[i].(type) {
+	case *document:
+		return &d.doc
+	case *list:
+		return d.elements
 	}
 	return r.values[i]
 }
 
-// document is a JSON column's value as a record holds it — a document's,
-// an array's or a geo shape's JSON text (core.StorageValue) — with the
-// text read once, when the row is written, so a filter, sort key or facet
-// reads every row's without decoding it: a document's or a geo shape's
-// decoded (filter.Document), an array's as its list of elements, each its
-// element type's value (filter.ColumnValue). decoded is boxed once, so
-// reading it allocates nothing, and shared by every reader, none of which
-// changes it; a patch edits its own decoding of the text.
+// document is a document's or a geo shape's JSON text as a record holds it
+// (core.StorageValue), read once as the row is written (filter.Document),
+// so a filter, sort key or facet reads every row's without decoding it.
+// The Document shares the text where it can and holds no pointer the
+// collector scans but its own two; every reader shares it and none changes
+// it. A patch edits its own decoding of the text.
 type document struct {
-	stored  any
-	decoded any
+	stored any
+	doc    filter.Document
+}
+
+// list is an array's JSON text as a record holds it, with its elements read
+// once as the row is written, each its element type's value
+// (filter.ColumnValue), boxed once so reading them allocates nothing.
+type list struct {
+	stored   any
+	elements any
 }
 
 // holding is v, a stored value of a column of type t, as a record holds
-// it: a JSON column's text with its reading (document), any other value as
-// it is. Text that does not read so is held as it is, and every read of it
-// fails as it fails to.
+// it: a JSON column's text with its reading (document, list), any other
+// value as it is. Text that does not read so is held as it is, and every
+// read of it fails as it fails to.
 func holding(t core.TypeInfo, v any) any {
-	var decoded any
 	switch t.Type {
 	case core.FieldTypeJSON, core.FieldTypeObject, core.FieldTypeGeo:
-		var text []byte
+		var doc filter.Document
+		var err error
 		switch s := v.(type) {
 		case string:
-			text = []byte(s)
+			doc, err = filter.DecodeDocumentString(s)
 		case []byte:
-			text = s
+			doc, err = filter.DecodeDocument(s)
 		default:
 			return v
 		}
-		doc, err := filter.DecodeDocument(text)
 		if err != nil {
 			return v
 		}
-		decoded = doc
+		d := &document{stored: v, doc: doc}
+		return d
 	case core.FieldTypeArray:
 		switch v.(type) {
 		case string, []byte:
 		default:
 			return v
 		}
-		list, present, err := filter.ColumnValue(&filter.FieldSchema{DataType: t.Type, Elem: t.Elem, NumberKind: t.NumberKind}, v)
+		elements, present, err := filter.ColumnValue(&filter.FieldSchema{DataType: t.Type, Elem: t.Elem, NumberKind: t.NumberKind}, v)
 		if err != nil || !present {
 			return v
 		}
-		decoded = list
-	default:
-		return v
+		l := &list{stored: v, elements: elements}
+		return l
 	}
-	d := &document{stored: v, decoded: decoded}
-	return d
+	return v
 }
 
 // tree is one table's rows, ordered by key.

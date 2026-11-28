@@ -3,6 +3,7 @@ package filter
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/parse/core"
@@ -58,28 +59,28 @@ func FacetKeys(v any, f *FieldSchema) ([]string, error) {
 
 // pathFacetKeys is FacetKeys of a JSON path field over doc.
 func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
-	root, err := decodeDocument(doc)
+	d, err := readDocument(doc)
 	if err != nil {
 		return nil, fmt.Errorf("facet %s: %w", f.ExternalName, err)
 	}
-	member, ok := memberAt(root, f.Path.Segments)
+	i, ok := d.path(f.Path.Segments)
 	if !ok {
 		return nil, nil
 	}
 	if f.DataType != core.FieldTypeArray {
-		key, ok, err := memberFacetKey(member, f.DataType)
+		key, ok, err := d.facetKey(i, f.DataType)
 		if err != nil || !ok {
 			return nil, facetKeyError(f, err)
 		}
 		return []string{key}, nil
 	}
-	items, ok := member.([]any)
-	if !ok {
+	list, _ := d.entry(i)
+	if list.kind != nodeArray {
 		return nil, nil
 	}
 	var keys distinctKeys
-	for _, item := range items {
-		key, ok, err := memberFacetKey(item, f.Elem)
+	for e := list.at; e < list.at+list.n; e++ {
+		key, ok, err := d.facetKey(e, f.Elem)
 		if err != nil {
 			return nil, facetKeyError(f, err)
 		}
@@ -90,15 +91,22 @@ func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 	return keys.list, nil
 }
 
-// memberFacetKey is a decoded document member's key as a path of type t
-// reads it (pathMember): its canonical text (core.CanonicalText), a number
-// member exactly as written.
-func memberFacetKey(v any, t core.FieldType) (string, bool, error) {
-	m, present, err := pathMember(v, t)
+// facetKey is entry i's key as a member of type t reads it (pathMember):
+// its canonical text (core.CanonicalText), a number member exactly as
+// written, read without boxing it where the member's text is its key
+// (typedMember).
+func (d *Document) facetKey(i uint32, t core.FieldType) (string, bool, error) {
+	m, present, err := readPathScalar(d.scalarAt(i), t)
 	if err != nil || !present {
 		return "", false, err
 	}
-	text, err := core.CanonicalText(memberType(t), m)
+	switch {
+	case t == core.FieldTypeBool:
+		return strconv.FormatBool(m.b), true, nil
+	case typedMember(t):
+		return m.text, true, nil
+	}
+	text, err := core.CanonicalText(memberType(t), m.boxed(t))
 	if err != nil {
 		return "", false, err
 	}

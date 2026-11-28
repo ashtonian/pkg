@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 
@@ -35,16 +36,46 @@ func evaluateGeo(n *FilterNode, row Row) (Truth, error) {
 	if !present {
 		return Unknown, nil
 	}
-	doc, err := decodeDocument(v)
+	doc, err := readDocument(v)
 	if err != nil {
 		return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
 	}
 	latKey, lonKey := geoKeys(f)
-	p, ok := geo.ReadPoint(doc, latKey, lonKey)
+	p, ok := doc.point(latKey, lonKey)
 	if !ok {
 		return Unknown, nil
 	}
 	return truthOf(holds(p)), nil
+}
+
+// point is the JSONB point the document holds, read as geo.ReadPoint reads
+// a decoded one: ok false unless it is an object whose latKey and lonKey
+// members are coordinates.
+func (d *Document) point(latKey, lonKey string) (geo.Point, bool) {
+	if d.kindAt(d.top()) != nodeObject {
+		return geo.Point{}, false
+	}
+	lat, latOK := d.coordinate(latKey)
+	lon, lonOK := d.coordinate(lonKey)
+	p := geo.Point{Lat: lat, Lon: lon}
+	return p, latOK && lonOK
+}
+
+// coordinate is the root object's member key read as geo.Coordinate reads
+// it: a number by its text, a string holding one.
+func (d *Document) coordinate(key string) (float64, bool) {
+	i, ok := d.member(d.top(), key)
+	if !ok {
+		return 0, false
+	}
+	n := &d.nodes[i]
+	switch n.kind {
+	case nodeNumber:
+		return geo.Coordinate(json.Number(d.str(n)))
+	case nodeString:
+		return geo.Coordinate(d.str(n))
+	}
+	return 0, false
 }
 
 // geoPredicate is the test op makes of a stored point with value, its

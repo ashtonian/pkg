@@ -41,11 +41,23 @@ func Member(v any) (string, bool) {
 	if !ok {
 		return Number(v)
 	}
+	return StringMember(s)
+}
+
+// StringMember is Member of a string member s.
+func StringMember(s string) (string, bool) {
 	if len(s) > MaxMemberLength || !plainShape.MatchString(s) {
 		return "", false
 	}
-	text, err := core.DecimalText(v) // v, not s: boxing s again would allocate on every row a filter reads
+	text, err := core.ParseDecimal(s)
 	return text, err == nil
+}
+
+// NumberText is Number of a JSON number member written as text, a literal
+// of the JSON number grammar.
+func NumberText(text string) (string, bool) {
+	canonical, err := core.ParseDecimal(text)
+	return canonical, err == nil
 }
 
 // Number is the canonical text (core.DecimalText) of a decoded JSON document

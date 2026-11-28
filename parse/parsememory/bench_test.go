@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"runtime/metrics"
 	"testing"
 	"time"
 
@@ -137,8 +138,11 @@ const memoryRows = 10_000
 // BenchmarkRowMemory writes memoryRows rows to an empty table and reports
 // the heap each holds once written (B/row): its values, its share of the
 // table's tree and, for a row holding a document or an array, its JSON
-// text and its reading beside it. The document has a catalog's attributes'
-// shape: four members, one a list of two labels, ~70 bytes of text.
+// text and its reading beside it; and the part of it the collector scans
+// for pointers on every cycle (scan-B/row, runtime/metrics'
+// /gc/scan/heap:bytes), the rest being memory of no pointers it only
+// marks. The document has a catalog's attributes' shape: four members, one
+// a list of two labels, ~70 bytes of text.
 func BenchmarkRowMemory(b *testing.B) {
 	rows := []struct {
 		name string
@@ -164,21 +168,28 @@ func BenchmarkRowMemory(b *testing.B) {
 			batch[i] = tc.row(i)
 		}
 		b.Run(tc.name, func(b *testing.B) {
-			var held float64
+			var held, scanned float64
 			runs := 0
 			for b.Loop() {
-				held += rowMemory(b, batch)
+				heap, scan := rowMemory(b, batch)
+				held += heap
+				scanned += scan
 				runs++
 			}
 			b.ReportMetric(held/float64(runs), "B/row")
+			b.ReportMetric(scanned/float64(runs), "scan-B/row")
 		})
 	}
 }
 
+// heapScanBytes is the live heap the collector scans for pointers, as of
+// the last cycle.
+const heapScanBytes = "/gc/scan/heap:bytes"
+
 // rowMemory is the heap each of rows holds once written to an empty
-// table: the live heap after the write less the live heap before it, per
-// row.
-func rowMemory(b *testing.B, rows []parsememory.Row) float64 {
+// table, and the part of it the collector scans: the live heap, and its
+// scanned bytes, after the write less before it, per row.
+func rowMemory(b *testing.B, rows []parsememory.Row) (heap, scan float64) {
 	b.Helper()
 	db, err := parsememory.Open(b.Context(), parsememory.Config{MaxRows: len(rows)})
 	if err != nil {
@@ -195,16 +206,23 @@ func rowMemory(b *testing.B, rows []parsememory.Row) float64 {
 		b.Fatal(err)
 	}
 	var before, after runtime.MemStats
+	scanBefore := []metrics.Sample{{Name: heapScanBytes}}
+	scanAfter := []metrics.Sample{{Name: heapScanBytes}}
 	runtime.GC()
 	runtime.ReadMemStats(&before)
+	metrics.Read(scanBefore)
 	err = db.Put(b.Context(), "items", rows...)
 	if err != nil {
 		b.Fatal(err)
 	}
 	runtime.GC()
 	runtime.ReadMemStats(&after)
+	metrics.Read(scanAfter)
 	runtime.KeepAlive(db)
-	return (float64(after.HeapAlloc) - float64(before.HeapAlloc)) / float64(len(rows))
+	n := float64(len(rows))
+	heap = (float64(after.HeapAlloc) - float64(before.HeapAlloc)) / n
+	scan = (float64(scanAfter[0].Value.Uint64()) - float64(scanBefore[0].Value.Uint64())) / n
+	return heap, scan
 }
 
 // BenchmarkWrite writes one row of a table of benchRows rows: a write

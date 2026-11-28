@@ -10,20 +10,26 @@ import (
 // truth on every row in Row's domain, with each `$in` / `$nin` set and key
 // set (OpKeyIn) indexed once by its members' canonical values
 // (core.CanonicalValue), so a row's value is found among a set's members
-// by one lookup a column, where Evaluate compares it with each member. A
-// backend that evaluates its rows in Go compiles a request's filter once
-// and evaluates every row through it. A CompiledFilter is safe for
-// concurrent use.
+// by one lookup a column, where Evaluate compares it with each member, and
+// each comparison of a document member read once in its member's canonical
+// form, so a Document's members are compared without boxing. A backend that
+// evaluates its rows in Go compiles a request's filter once and evaluates
+// every row through it. A CompiledFilter is safe for concurrent use.
 type CompiledFilter struct {
 	root    *FilterNode
 	members map[*FilterNode]*memberIndex
 	keys    map[*FilterNode]*keySetIndex
+	// operands are each comparison of a document member's operand, read
+	// once (CompiledFilter.operand).
+	operands map[*FilterNode]compiledOperand
 }
 
 // CompileFilter compiles root, nil for the filter that selects every row.
 // A set holding a member of no canonical value, or a key set of more than
 // maxKeySetColumns columns, is evaluated as Evaluate evaluates it, and a
-// key set's expansion is built once rather than for every row.
+// key set's expansion is built once rather than for every row. A
+// comparison of a document member, a path's or a scalar array path's
+// element's, reads its operand once.
 func CompileFilter(root *FilterNode) *CompiledFilter {
 	c := &CompiledFilter{root: root}
 	c.compile(root)
@@ -50,10 +56,26 @@ func (c *CompiledFilter) compile(n *FilterNode) {
 		return
 	case OpIn, OpNin:
 		c.compileMembers(n)
+	case OpEq, OpNe, OpGt, OpGte, OpLt, OpLte:
+		c.compileOperand(n)
 	}
 	for _, child := range n.Children {
 		c.compile(child)
 	}
+}
+
+// compileOperand reads the operand of a comparison of a document member
+// (compareScalarMember) once.
+func (c *CompiledFilter) compileOperand(n *FilterNode) {
+	f := n.Field
+	if f == nil || f.Relation != nil || !core.IsKeyType(f.DataType) || f.Path == nil && !isElement(f) {
+		return
+	}
+	m, ok := canonicalMember(f.DataType, n.Value)
+	if c.operands == nil {
+		c.operands = map[*FilterNode]compiledOperand{}
+	}
+	c.operands[n] = compiledOperand{m: m, ok: ok}
 }
 
 // memberSet is n's compiled set, nil when n has none or c is nil: Evaluate

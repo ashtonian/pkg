@@ -80,8 +80,9 @@ func documentElements(g *core.SchemaGenerator, field *core.Field, doc *FieldSche
 	return &ResourceSchema{Name: elementColumn, Fields: fields}, nil
 }
 
-// DocumentElements is a JSON array document's elements, decoded as
-// PathValue decodes documents; nil for a document that is not an array. A
+// DocumentElements is a JSON array document's elements, decoded to generic
+// JSON as encoding/json decodes them, numbers as json.Number, a Document's
+// decoded on demand; nil for a document that is not an array. A
 // backend with its own evaluator of `$some` / `$none` tests the node's
 // condition, n.Children[0], on each element e as Evaluate does:
 // Evaluate(n.Children[0], ElementRow{Element: e}), or its own evaluator
@@ -89,7 +90,11 @@ func documentElements(g *core.SchemaGenerator, field *core.Field, doc *FieldSche
 // condition (`{}`) has no children and holds for any element. An element
 // that is not an object, a string included, has no members.
 func DocumentElements(doc any) ([]any, error) {
-	root, err := decodeDocument(doc)
+	d, held := asDocument(doc)
+	if held && d.kindAt(d.top()) != nodeArray {
+		return nil, nil
+	}
+	root, err := decodedDocument(doc)
 	if err != nil {
 		return nil, err
 	}

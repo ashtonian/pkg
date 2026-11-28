@@ -369,7 +369,7 @@ func TestPathValue_NumberMembers(t *testing.T) {
 }
 
 // An array member's elements of another kind are left out, wherever they
-// fall, and an array of its type alone is the document's own.
+// fall, in a Document as in its text.
 func TestPathValue_ArrayMembers(t *testing.T) {
 	labels := &filter.FieldSchema{ExternalName: "attrs.labels", DataType: core.FieldTypeArray, Elem: core.FieldTypeString,
 		Path: &filter.JSONPath{Column: "attrs", Segments: []string{"labels"}, Storage: filter.StorageJSONB}}
@@ -385,24 +385,18 @@ func TestPathValue_ArrayMembers(t *testing.T) {
 		{"empty", `{"labels":[]}`, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, present, err := filter.PathValue(tt.doc, labels)
+			doc, err := filter.DecodeDocumentString(tt.doc)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want != nil, present)
-			if tt.want != nil {
-				assert.Equal(t, tt.want, got)
+			for _, held := range []any{tt.doc, &doc} {
+				got, present, err := filter.PathValue(held, labels)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want != nil, present)
+				if tt.want != nil {
+					assert.Equal(t, tt.want, got)
+				}
 			}
 		})
 	}
-
-	doc, err := filter.DecodeDocument([]byte(`{"labels":["a","b"]}`))
-	require.NoError(t, err)
-	got, _, err := filter.PathValue(doc, labels)
-	require.NoError(t, err)
-	list, ok := got.([]any)
-	require.True(t, ok)
-	held, ok := doc.Root().(map[string]any)["labels"].([]any)
-	require.True(t, ok)
-	assert.Same(t, &held[0], &list[0], "an array of its type alone is read in place")
 }
 
 func TestPaths_Facets(t *testing.T) {
