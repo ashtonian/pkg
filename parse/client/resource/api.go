@@ -18,7 +18,9 @@ import (
 // Config is where a parse server's API is and how much of it a call reads.
 // Its tags are the ones github.com/ashtonian/pkg/config reads, so an
 // application loads it with the rest of its configuration (and Kong flags
-// through config/kongprovider); a zero member is its default.
+// through config/kongprovider). A zero member is its default, the value
+// its default tag gives the loader, so a Config built in code needs only
+// BaseURL.
 type Config struct {
 	BaseURL          string `koanf:"base_url" validate:"required,url" desc:"The parse server's API: an http or https origin and path prefix (https://api.example.com/api), with no query, fragment or credentials; every collection's path is below it"`
 	SchemaPrefix     string `koanf:"schema_prefix" desc:"Path below base_url of the schema routes ({prefix}/{name}/schema, {prefix}/schemas); empty, they are beside the collections"`

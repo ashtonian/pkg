@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -95,6 +97,22 @@ func TestNewAPI_RefusesAnAPIItCannotReach(t *testing.T) {
 	}
 	_, err := NewAPI(Config{BaseURL: "https://example.com"}, nil)
 	checkErrorHas(t, err, "*http.Client")
+}
+
+// max_response_bytes' default is httpx.DefaultMaxResponseBytes whether the
+// loader applies the tag or code leaves the member zero. A tag cannot name
+// the constant, so this holds the tag's number to it.
+func TestConfig_MaxResponseBytesDefaultsToHttpxs(t *testing.T) {
+	field, ok := reflect.TypeFor[Config]().FieldByName("MaxResponseBytes")
+	if !ok {
+		t.Fatal("Config has no MaxResponseBytes")
+	}
+	tagged, err := strconv.ParseInt(field.Tag.Get("default"), 10, 64)
+	must(t, err, "the default tag")
+	check(t, httpx.DefaultMaxResponseBytes, tagged, "the default tag")
+	api, err := NewAPI(Config{BaseURL: "https://example.com"}, &http.Client{})
+	must(t, err)
+	check(t, httpx.DefaultMaxResponseBytes, api.maxBytes, "a Config built in code")
 }
 
 func TestNewClient_RefusesAPathNoCollectionIs(t *testing.T) {
