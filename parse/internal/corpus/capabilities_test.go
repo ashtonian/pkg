@@ -155,7 +155,7 @@ func matrixCell(t *testing.T, row capabilityRow, k Kind, cases []sqlCase) string
 	if !assert.NotEmpty(t, links, "no case covers %q on %s: name it in the covers of a case that runs there", row.capability, k) {
 		return ""
 	}
-	return string(supportOf(row.capability, k)) + ": " + strings.Join(links, ", ")
+	return string(row.on(k)) + ": " + strings.Join(links, ", ")
 }
 
 // runFile is the name of the corpus file declaring c's run function.

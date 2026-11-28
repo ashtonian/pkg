@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,13 +121,9 @@ func refusedBy(ks ...Kind) map[Kind]Support {
 	return support
 }
 
-// capabilityTables are the matrix's tables, built once: every case asserting
-// a refusal asks the matrix (supportOf).
-var capabilityTables = sync.OnceValue(buildCapabilityTables)
-
-// buildCapabilityTables builds the matrix's tables, in the guide's order. The
+// capabilityTables are the matrix's tables, in the guide's order. The
 // Memory engine evaluates no SQL, so it refuses what needs SQL.
-func buildCapabilityTables() []capabilityTable {
+func capabilityTables() []capabilityTable {
 	var filters []capabilityRow
 	for _, ft := range fieldTypes() {
 		filters = append(filters, capabilityRow{capability: filterOn(ft)})
@@ -205,36 +200,52 @@ func fieldTypes() []core.FieldType {
 	return types
 }
 
-// capabilityRows indexes the matrix's rows by capability, the first row of
-// each (TestCapabilityMatrix holds each capability to one row).
-var capabilityRows = sync.OnceValue(func() map[Capability]capabilityRow {
-	rows := map[Capability]capabilityRow{}
-	for _, table := range capabilityTables() {
-		for _, row := range table.rows {
-			if _, seen := rows[row.capability]; !seen {
-				rows[row.capability] = row
-			}
-		}
-	}
-	return rows
-})
-
-// supportOf is what engine k does with c, as the matrix declares.
-func supportOf(c Capability, k Kind) Support {
-	row, ok := capabilityRows()[c]
-	if !ok {
-		panic(fmt.Sprintf("corpus: the capability matrix has no row %q", c))
-	}
-	s, ok := row.support[k]
+// on is what engine k does with the row's capability.
+func (r capabilityRow) on(k Kind) Support {
+	s, ok := r.support[k]
 	if !ok {
 		return Implemented
 	}
 	return s
 }
 
+// capabilityMatrix is the matrix's tables and their rows by capability. Run
+// builds it once for all its cases, since every case asserting a refusal
+// asks it (sqlBackend.supports).
+type capabilityMatrix struct {
+	tables []capabilityTable
+	rows   map[Capability]capabilityRow
+}
+
+// newCapabilityMatrix builds the matrix. A capability's first row stands for
+// it; TestCapabilityMatrix holds each capability to one row.
+func newCapabilityMatrix() *capabilityMatrix {
+	m := &capabilityMatrix{tables: capabilityTables(), rows: map[Capability]capabilityRow{}}
+	for _, table := range m.tables {
+		for _, row := range table.rows {
+			_, seen := m.rows[row.capability]
+			if !seen {
+				m.rows[row.capability] = row
+			}
+		}
+	}
+	return m
+}
+
+// support is what engine k does with c, as the matrix declares.
+func (m *capabilityMatrix) support(c Capability, k Kind) Support {
+	row, ok := m.rows[c]
+	if !ok {
+		panic(fmt.Sprintf("corpus: the capability matrix has no row %q", c))
+	}
+	return row.on(k)
+}
+
 // supports reports whether b's engine runs c, as the matrix declares: a
 // case asserting a refusal asks this instead of naming the engine.
-func (b sqlBackend) supports(c Capability) bool { return supportOf(c, b.engine) != Unsupported }
+func (b sqlBackend) supports(c Capability) bool {
+	return b.opener.matrix.support(c, b.engine) != Unsupported
+}
 
 // call is one call of an operation a provider may lack, and its error.
 type call struct {
@@ -256,7 +267,7 @@ func providerCapabilities(t *testing.T, engine Engine) {
 			DatabaseStamps:  func(t *testing.T) []call { return databaseStampCalls(t, b) },
 		}
 		held := 0
-		for _, table := range capabilityTables() {
+		for _, table := range engine.matrix.tables {
 			for _, row := range table.rows {
 				if row.needs == 0 {
 					continue

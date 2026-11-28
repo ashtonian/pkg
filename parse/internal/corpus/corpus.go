@@ -294,6 +294,7 @@ func Run(t *testing.T, engine Engine) {
 	case engine.Kind != Memory && (engine.Open == nil || engine.CallerTx == nil):
 		t.Fatalf("corpus: the %s engine has no Open or no CallerTx", engine.Kind)
 	}
+	engine.matrix = newCapabilityMatrix()
 	for _, c := range sqlCases() {
 		if !c.listedOn(engine.Kind) {
 			continue
