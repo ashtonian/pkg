@@ -330,6 +330,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 			{"keys", jsonPatch(`[{"op":"add","path":"/tags","value":[` + distinctKeys(patch.DefaultMaxRelationValues+1) + `]}]`), "tags"},
 		}},
 		core.CodeSchemaEncodingFailed: {noField: "a schema document the server could not encode"},
+		core.CodeSchemaViewFailed:     {noField: "a view function the server could not run"},
 	}
 	return rules
 }

@@ -22,6 +22,9 @@ const (
 	// ECodeSchemaEncodingFailed is a schema document that could not be
 	// encoded: a server defect, answered 500.
 	ECodeSchemaEncodingFailed = core.CodeSchemaEncodingFailed
+	// ECodeSchemaViewFailed is a view function (RegisterResourceViews) that
+	// failed with an error other than a parse error, answered 500.
+	ECodeSchemaViewFailed = core.CodeSchemaViewFailed
 )
 
 // Codes returns every code parse and its packages answer, in order, each

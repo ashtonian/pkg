@@ -5,8 +5,9 @@ HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/
 NATIVE_MODULES := process state onepassword
 # parse and its provider modules, which release together at one version.
 PARSE_MODULES := parse parse/parsepgx parse/parsesql parse/parsememory
-# The Go request builder and wire types: standard library only, no SQL suites.
-PARSE_CLIENT_MODULES := parse/client
+# The Go request builder and wire types (standard library only), and the
+# resource client over it and httpx: no SQL suites.
+PARSE_CLIENT_MODULES := parse/client parse/client/resource
 TAGGED_MODULES := $(HTTPX_MODULES) $(PARSE_MODULES) $(PARSE_CLIENT_MODULES) $(NATIVE_MODULES)
 MODULES := $(CORE_MODULES) $(CONFIG_MODULES) $(TAGGED_MODULES)
 # Programs that use the published modules; tested, never published.
@@ -45,7 +46,7 @@ GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 GOWORK=$(CURDIR)/$(LINT_WORK) GO111MODULE=
 # third-party code, so it builds uninstrumented; this repository's code keeps both.
 RACE := -race -gcflags='modernc.org/...=-race=false -d=checkptr=0'
 # Every published module's release check; CI passes only the changed ones.
-RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check parse-release-check parse-client-release-check
+RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check parse-release-check parse-client-release-check parse-client-resource-release-check
 MODULE_PATH := github.com/ashtonian/pkg
 # The packages the test and lint targets cover: "all", or the import paths CI's
 # change scope reaches (go-ci-actions scope's go-args).
@@ -78,7 +79,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -183,13 +184,16 @@ parse-postgres-down:
 	docker rm -f $(PARSE_PG_NAME) $(PARSE_PG_NAME)-pgbouncer-transaction $(PARSE_PG_NAME)-pgbouncer-statement
 	if docker network inspect $(PARSE_PG_NAME)-net >/dev/null 2>&1; then docker network rm $(PARSE_PG_NAME)-net; fi
 
-## test-parse-client: parse/client's unit tests, race detector on, against
-## parse's recorded wire and corpora (parse/testdata).
+## test-parse-client: parse/client's and parse/client/resource's unit tests,
+## race detector on, against parse's recorded wire and corpora (parse/testdata).
 test-parse-client:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(PARSE_CLIENT_MODULES),unit)
 
 parse-client-release-check:
 	bash tools/check-parse-client-release.sh
+
+parse-client-resource-release-check:
+	bash tools/check-parse-client-resource-release.sh
 
 test-parse-sdk:
 	node tools/check-pnpm.mjs

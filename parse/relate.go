@@ -378,6 +378,9 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	if rel.expandable {
 		r.expansions[name] = r.newExpansion(field, rel)
 	}
+	// Deferred past the membership paths, so a document built at the new
+	// count holds them too.
+	defer r.doc.changed()
 	if membership != nil {
 		// The name is an identifier the schemas do not hold (checked above),
 		// so adding its path cannot fail.

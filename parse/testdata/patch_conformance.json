@@ -2,6 +2,7 @@
   "schema": {
     "version": 1,
     "resource": "conf_patches",
+    "revision": "1d852caedcf81d1a6dfe691b7b974ae4",
     "key": [
       "id"
     ],

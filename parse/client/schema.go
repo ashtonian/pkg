@@ -30,6 +30,13 @@ func (e *SchemaVersionError) Error() string {
 type Schema struct {
 	Version  int    `json:"version"`
 	Resource string `json:"resource"`
+	// Revision identifies the document's content, a hash the server
+	// computes: Resource and Revision are the document's identity, the key
+	// a client caches it by. A request's view of the resource (parse's
+	// RegisterResourceViews) has the revision of the paths it declares. The
+	// schema route sends it as the document's ETag, so a GET with
+	// If-None-Match: "<revision>" is answered 304 while it holds.
+	Revision string `json:"revision"`
 	// Key are the key columns, in key order: an item path has a segment per
 	// column (ItemPath). Absent for a schema registered without a key.
 	Key    []string      `json:"key,omitempty"`

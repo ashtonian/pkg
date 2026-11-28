@@ -2,6 +2,25 @@ export { and, filter, FilterBuilder, not, or, sort, SortBuilder } from "./builde
 export type { Filterable } from "./builder.js";
 export { validateFilter, validateSort } from "./validate.js";
 export type {
+  CapabilityFilter,
+  ExpandableField,
+  ExpandFields,
+  FacetableField,
+  FieldCapabilities,
+  FieldCapability,
+  FieldCondition,
+  FilterField,
+  FilterValue,
+  IncludableField,
+  ListFacetField,
+  MaskField,
+  NestedCapability,
+  ResourceCapabilities,
+  SortableField,
+  SortString,
+  SortText,
+} from "./capabilities.js";
+export type {
   ElementCondition,
   FacetBucket,
   FacetOptions,

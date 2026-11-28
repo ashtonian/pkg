@@ -45,7 +45,7 @@ JSON
 cat > index.ts <<'TS'
 import { filter, or, sort, SCHEMA_VERSION } from "@ashtonian/parse";
 import { ApiError } from "@ashtonian/parse/core";
-import type { ListResult } from "@ashtonian/parse/filter";
+import type { ExpandableField, FieldCapability, FilterExpression, FilterField, FilterValue, ListOptions, ListResult, ResourceCapabilities } from "@ashtonian/parse/filter";
 import { validatePatch } from "@ashtonian/parse/patch";
 
 type Product = { id: string; price: number };
@@ -53,6 +53,60 @@ const query = filter<Product>().where("price", { $lt: 20 }).build();
 if (JSON.stringify(query) !== '{"price":{"$lt":20}}') throw new Error("filter wire contract");
 if (JSON.stringify(or<Product>(query, { id: "a" })) !== '{"$or":[{"price":{"$lt":20}},{"id":"a"}]}') throw new Error("or wire contract");
 if (sort<Product>().desc("price").toString() !== "-price") throw new Error("sort wire contract");
+// Declarations made outside the package type the same builders and list
+// options, an expanded relation's mask by its target's declaration.
+interface Reviews extends ResourceCapabilities {
+  filter: { id: FieldCapability<string, "eq" | "in">; stars: FieldCapability<number, "gte"> };
+  sort: never;
+  include: never;
+  facet: never;
+  mask: "id" | "stars";
+  expand: never;
+}
+interface Products extends ResourceCapabilities {
+  filter: {
+    id: FieldCapability<string, "eq" | "in">;
+    price: FieldCapability<number, "lt" | "gte">;
+    reviews: FieldCapability<string, "some", Reviews>;
+  };
+  sort: "price";
+  include: never;
+  facet: never;
+  mask: "id" | "price";
+  expand: "reviews";
+}
+const typed: ListOptions<Products> = {
+  filter: filter<Products>().where("price", { $lt: 20 }).build(), sort: "-price", fields: ["id"],
+  expand: ["reviews"], expandFields: { reviews: ["stars"] },
+};
+if (JSON.stringify(typed.filter) !== '{"price":{"$lt":20}}') throw new Error("typed filter wire contract");
+// @ts-expect-error price is no expandable relation
+const unexpandable: ListOptions<Products> = { expand: ["price"] };
+// @ts-expect-error name is no field Reviews masks
+const unmaskable: ListOptions<Products> = { expand: ["reviews"], expandFields: { reviews: ["name"] } };
+// @ts-expect-error price declares no eq, so it takes no bare value
+filter<Products>().where("price", 20);
+// @ts-expect-error id is not sortable
+sort<Products>().asc("id");
+// Code generic over X: an expression taken whole, and a builder whose
+// operand is typed as the field takes it, for a row type and a declaration.
+function scoped<X>(expr: FilterExpression<X>): FilterExpression<X> {
+  return expr;
+}
+function byField<X, K extends FilterField<X>>(field: K, value: FilterValue<X, K>): FilterExpression<X> {
+  return filter<X>().where(field, value).build();
+}
+function expanding<X>(relation: ExpandableField<X>, opts: ListOptions<X>): ListOptions<X> {
+  return { ...opts, expand: [...(opts.expand ?? []), relation] };
+}
+if (JSON.stringify(scoped<Product>({ price: { $lt: 20 } })) !== '{"price":{"$lt":20}}') throw new Error("generic row filter");
+if (JSON.stringify(scoped<Products>({ price: { $gte: 1 } })) !== '{"price":{"$gte":1}}') throw new Error("generic typed filter");
+if (JSON.stringify(byField<Product, "id">("id", "a")) !== '{"id":"a"}') throw new Error("generic row builder");
+if (JSON.stringify(byField<Products, "price">("price", { $lt: 20 })) !== '{"price":{"$lt":20}}') throw new Error("generic typed builder");
+if (JSON.stringify(expanding<Products>("reviews", { fields: ["id"] }).expand) !== '["reviews"]') throw new Error("generic typed expansion");
+if (JSON.stringify(expanding<Product>("anything", {}).expand) !== '["anything"]') throw new Error("generic row expansion");
+// @ts-expect-error price declares no eq, in generic code too
+scoped<Products>({ price: 20 });
 const page: ListResult<Product> = {
   items: [], page_info: { has_next_page: false, has_prev_page: false },
 };
@@ -76,7 +130,7 @@ assert.equal(pkg.name, '@ashtonian/parse');
 assert.equal(pkg.version, process.argv[2]);
 assert.equal(Object.keys(pkg.dependencies ?? {}).length, 0);
 for (const entry of fs.readdirSync(root, { recursive: true })) {
-  assert.ok(!entry.endsWith('.test.ts'), `test source in package: ${entry}`);
+  assert.ok(!entry.endsWith('.test.ts') && !entry.endsWith('.testing.ts'), `test source in package: ${entry}`);
 }
 for (const entry of fs.readdirSync(path.join(root, 'dist'), { recursive: true })) {
   if (!entry.endsWith('.map')) continue;

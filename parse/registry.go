@@ -1,8 +1,10 @@
 package parse
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -15,27 +17,52 @@ import (
 )
 
 // SchemaRegistry is the schema document's source: the schemas of each
-// registered name, served by SchemaFor and the accessors. A name is
-// registered once. It is safe for concurrent use.
+// registered name, served by SchemaFor, SchemaForContext and the
+// accessors. A name is registered once. It is safe for concurrent use.
 type SchemaRegistry struct {
 	mu        sync.RWMutex
 	entries   map[string]registryEntry
 	generator *core.SchemaGenerator
 }
 
-// registryEntry is one name's schemas; sort is nil without sort fields and
-// search nil without search fields.
+// registryEntry is the schemas registered as name; sort is nil without
+// sort fields and search nil without search fields. doc holds their
+// document, and view, set by RegisterResourceViews, is the schemas a
+// request sees.
 type registryEntry struct {
+	name   string
 	filter *filter.ResourceSchema
 	patch  *patch.PatchSchema
 	sort   *filter.SortSchema
 	search *filter.SearchSchema
-	// fields are the names a registered resource's field mask may name,
-	// sorted; nil for a schema registered without one (Register).
-	fields []string
-	// list is a registered resource's list bounds; nil for a schema
-	// registered without one (Register).
-	list *ListSchemaResponse
+	doc    *documentCache
+	view   func(context.Context) (registryEntry, error)
+	// mask maps the names a registered resource's field mask may name to
+	// their fields (Resource.maskable); nil for a schema registered without
+	// one (Register).
+	mask map[string]maskField
+	// list is a registered resource's list bounds, which are positive; zero
+	// for a schema registered without one (Register). A value, so a view's
+	// entry, built per request, allocates nothing.
+	list ListSchemaResponse
+}
+
+func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema, doc *documentCache) registryEntry {
+	if ss != nil && len(ss.Fields) == 0 {
+		ss = nil
+	}
+	e := registryEntry{name: name, filter: fs, patch: ps, sort: ss, search: search, doc: doc}
+	return e
+}
+
+// resourceEntry is the entry of a resource's schemas under its table, as
+// live as the resource: the registry holds its schemas, not copies, and
+// shares its document.
+func resourceEntry(r *resourceCore) registryEntry {
+	e := newEntry(r.table, r.filterSchema, r.patchSchema, r.sortSchema, r.searchSchema, r.doc)
+	e.mask = r.maskable
+	e.list = ListSchemaResponse{DefaultPageSize: r.pageSize, MaxPageSize: r.maxPageSize, MaxExpandRows: r.maxExpand}
+	return e
 }
 
 // NewSchemaRegistry creates a registry; opts configure the generator
@@ -78,7 +105,7 @@ func Register[T any](r *SchemaRegistry) error {
 	if err != nil {
 		return fmt.Errorf("parse: registering %s: search schema: %w", gowalker.TypeText(t), err)
 	}
-	return r.add(filterSchema.Name, registryEntry{filter: filterSchema, patch: patchSchema, sort: sortSchema, search: searchSchema})
+	return r.add(newEntry(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema, newDocumentCache()))
 }
 
 // RegisterResource registers res's schemas under its table: its filter
@@ -89,30 +116,72 @@ func Register[T any](r *SchemaRegistry) error {
 // one resource whose grammar discovery describes. A view (WithPaths, In),
 // a value for one request, is not registered.
 func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
+	err := registrable(res)
+	if err != nil {
+		return err
+	}
+	return r.add(resourceEntry(&res.resourceCore))
+}
+
+// RegisterResourceViews registers res as RegisterResource does, with view,
+// the function that picks the view of res a request sees: res itself, or
+// one of its views (WithPaths) declaring the paths the request may name,
+// such as its tenant's custom fields. SchemaForContext, and so the schema
+// routes, serve the document of the resource view returns for the
+// request's context; SchemaFor serves res's. Parse the request's lists and
+// patches with the resource the same function returns, so that discovery
+// and parsing agree on what a request may name.
+//
+// view runs on every discovery request, concurrently, so it must be safe
+// for concurrent use. A resource caches its document, so a view built per
+// request builds its document per request; return a view held per set of
+// declarations to serve its cached one. view's error fails the request: a
+// parse error is answered as it is (parsehttp.WriteError), so an unknown
+// tenant can be E2078, and any other 500/E2121. A resource it returns that
+// is neither res nor a view of it fails the request too.
+func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func(context.Context) (*Resource[T], error)) error {
+	err := registrable(res)
+	if err != nil {
+		return err
+	}
+	if view == nil {
+		return fmt.Errorf("parse: %s: registering views without the function that picks a request's view", res.table)
+	}
+	entry := resourceEntry(&res.resourceCore)
+	entry.view = func(ctx context.Context) (registryEntry, error) {
+		v, err := view(ctx)
+		if err != nil {
+			return registryEntry{}, err
+		}
+		// A view shares its base's patch schemas (WithPaths, In), so the
+		// pointer tells res's views from another resource over its table.
+		if v == nil || v.table != res.table || v.patchSchema != res.patchSchema {
+			return registryEntry{}, fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
+		}
+		return resourceEntry(&v.resourceCore), nil
+	}
+	return r.add(entry)
+}
+
+// registrable refuses a resource the registry cannot register.
+func registrable[T any](res *Resource[T]) error {
 	if res == nil {
 		return errors.New("parse: registering a nil resource")
 	}
 	if res.view {
 		return fmt.Errorf("parse: %s: a view (WithPaths, In) is a value for one request and is not registered", res.table)
 	}
-	entry := registryEntry{
-		filter: res.filterSchema, patch: res.patchSchema, sort: res.sortSchema, search: res.searchSchema,
-		fields: slices.Sorted(maps.Keys(res.maskable)),
-		list:   &ListSchemaResponse{DefaultPageSize: res.pageSize, MaxPageSize: res.maxPageSize, MaxExpandRows: res.maxExpand},
-	}
-	return r.add(res.table, entry)
+	return nil
 }
 
-func (r *SchemaRegistry) add(name string, e registryEntry) error {
-	if e.sort != nil && len(e.sort.Fields) == 0 {
-		e.sort = nil
-	}
+func (r *SchemaRegistry) add(e registryEntry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, taken := r.entries[name]; taken {
-		return fmt.Errorf("parse: %s: %w", name, ErrRegistered)
+	_, taken := r.entries[e.name]
+	if taken {
+		return fmt.Errorf("parse: %s: %w", e.name, ErrRegistered)
 	}
-	r.entries[name] = e
+	r.entries[e.name] = e
 	return nil
 }
 
@@ -126,6 +195,15 @@ func MustRegister[T any](r *SchemaRegistry) {
 // MustRegisterResource is like RegisterResource but panics with its error.
 func MustRegisterResource[T any](r *SchemaRegistry, res *Resource[T]) {
 	if err := RegisterResource(r, res); err != nil {
+		panic(err)
+	}
+}
+
+// MustRegisterResourceViews is like RegisterResourceViews but panics with
+// its error.
+func MustRegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func(context.Context) (*Resource[T], error)) {
+	err := RegisterResourceViews(r, res, view)
+	if err != nil {
 		panic(err)
 	}
 }
@@ -164,6 +242,15 @@ func (r *SchemaRegistry) SearchSchema(resource string) (*filter.SearchSchema, bo
 	return e.search.Clone(), ok && e.search != nil
 }
 
+// HasViews reports whether resource is registered with
+// RegisterResourceViews: the document a request sees, and a view
+// function's error, depend on the request, so neither may be served to
+// another. It is false for a name not registered.
+func (r *SchemaRegistry) HasViews(resource string) bool {
+	e, ok := r.entry(resource)
+	return ok && e.view != nil
+}
+
 // ResourceNames returns all registered resource names, sorted.
 func (r *SchemaRegistry) ResourceNames() []string {
 	r.mu.RLock()
@@ -190,6 +277,14 @@ type SchemaResponse struct {
 	// Version is SchemaVersion.
 	Version  int    `json:"version"`
 	Resource string `json:"resource"`
+	// Revision identifies the document's content: the first 128 bits of
+	// the SHA-256 of its JSON with Revision empty, in hex. Resource and
+	// Revision are the document's identity: a client caches the document
+	// by them, and a view (RegisterResourceViews) has the revision of the
+	// paths it declares, so two requests whose views declare the same
+	// paths share it, on any server that runs the same code. SchemaHandler
+	// sends it as the document's ETag.
+	Revision string `json:"revision"`
 	// Key are the key columns, in key order: together they name one row, and
 	// every list ends its keyset with them. Absent for a schema registered
 	// without a key.
@@ -388,19 +483,121 @@ type SearchSchemaResponse struct {
 	Member string `json:"member"`
 }
 
-// SchemaFor builds an independent metadata snapshot for the given resource.
-// Changing the response does not change the registered schemas.
+// SchemaFor builds an independent metadata snapshot for the given resource:
+// the registered resource's document, a resource registered with
+// RegisterResourceViews included; nil for a name not registered. Changing
+// the response does not change the registered schemas. Its revision is
+// computed once per resource and change of its schemas (Relate), not per
+// call.
 func (r *SchemaRegistry) SchemaFor(resource string) *SchemaResponse {
 	e, ok := r.entry(resource)
 	if !ok {
 		return nil
 	}
-	resp := &SchemaResponse{Version: SchemaVersion, Resource: resource}
-	if e.fields != nil {
-		resp.Mask = &MaskSchemaResponse{Fields: slices.Clone(e.fields)}
+	return e.document()
+}
+
+// SchemaForContext is the schema document a request with ctx sees: for a
+// resource registered with RegisterResourceViews, the document of the view
+// its view function returns for ctx; for any other, SchemaFor's. A name not
+// registered is a parse error matching ECodeSchemaNotFound, and a view
+// function's error is returned wrapped.
+func (r *SchemaRegistry) SchemaForContext(ctx context.Context, resource string) (*SchemaResponse, error) {
+	e, err := r.entryForContext(ctx, resource)
+	if err != nil {
+		return nil, err
 	}
-	if e.list != nil {
-		list := *e.list
+	return e.document(), nil
+}
+
+// EncodedSchema is a schema document as the schema routes serve it,
+// encoded once and shared by every request that sees it: its revision and
+// its compact JSON. It is read-only; SchemaForContext builds the document
+// as a value to change.
+type EncodedSchema struct {
+	revision, etag string
+	json           []byte
+}
+
+// Revision is the document's revision (SchemaResponse.Revision).
+func (s EncodedSchema) Revision() string { return s.revision }
+
+// ETag is the revision as the strong entity tag a schema route sends in
+// its ETag header (RFC 9110 §8.8.3): the revision in double quotes.
+func (s EncodedSchema) ETag() string { return s.etag }
+
+// Len is the length of the document's JSON in bytes.
+func (s EncodedSchema) Len() int { return len(s.json) }
+
+// WriteTo writes the document's JSON to w, without the newline
+// json.Encoder writes after a value.
+func (s EncodedSchema) WriteTo(w io.Writer) (int64, error) {
+	n, err := w.Write(s.json)
+	return int64(n), err
+}
+
+// EncodedSchemaForContext is SchemaForContext's document encoded, for a
+// handler that writes it without building or encoding it per request
+// (parsehttp.SchemaHandler): the JSON json.Marshal gives for the document
+// SchemaForContext returns. A resource's document, and a view's, is built
+// and encoded on its first request and again only after Relate changes the
+// resource; a view function that builds a view per request
+// (Resource.WithPaths) builds its document per request, so hold one view
+// per set of declarations it returns. Its errors are SchemaForContext's,
+// and an error matching ECodeSchemaEncodingFailed for a document that does
+// not encode.
+func (r *SchemaRegistry) EncodedSchemaForContext(ctx context.Context, resource string) (EncodedSchema, error) {
+	e, err := r.entryForContext(ctx, resource)
+	if err != nil {
+		return EncodedSchema{}, err
+	}
+	d := e.encoded()
+	if d.err != nil {
+		return EncodedSchema{}, fmt.Errorf("parse: %s: encoding the schema document: %w: %w", resource, ECodeSchemaEncodingFailed, d.err)
+	}
+	enc := EncodedSchema{revision: d.revision, etag: d.etag, json: d.json}
+	return enc, nil
+}
+
+// entryForContext is the entry of the schemas a request with ctx sees as
+// resource (SchemaForContext).
+func (r *SchemaRegistry) entryForContext(ctx context.Context, resource string) (registryEntry, error) {
+	e, ok := r.entry(resource)
+	if !ok {
+		return registryEntry{}, core.NewError(ECodeSchemaNotFound, "no schema registered for resource "+resource, core.WithDetail("resource", resource))
+	}
+	if e.view == nil {
+		return e, nil
+	}
+	v, err := e.view(ctx)
+	if err != nil {
+		return registryEntry{}, fmt.Errorf("parse: %s: view: %w", resource, err)
+	}
+	return v, nil
+}
+
+// document is a fresh copy of the entry's schema document, with the
+// revision its cache holds.
+func (e registryEntry) document() *SchemaResponse {
+	resp := e.response()
+	resp.Revision = e.encoded().revision
+	return resp
+}
+
+// encoded is the entry's document as its cache holds it.
+func (e registryEntry) encoded() *builtDocument {
+	return e.doc.get(e.response)
+}
+
+// response builds the entry's schema document without its revision.
+func (e registryEntry) response() *SchemaResponse {
+	resp := &SchemaResponse{Version: SchemaVersion, Resource: e.name}
+	fields := slices.Sorted(maps.Keys(e.mask))
+	if fields != nil {
+		resp.Mask = &MaskSchemaResponse{Fields: fields}
+	}
+	if e.list != (ListSchemaResponse{}) {
+		list := e.list
 		resp.List = &list
 	}
 	if e.filter != nil {
