@@ -7,7 +7,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  boundMs, installFromRegistry, pnpmRunner, registryHasPackage, RETRY_SECONDS, WAIT_SECONDS, waitForPackage,
+  boundMs, distTag, installFromRegistry, pnpmRunner, registryHasPackage, registryLatest, RETRY_SECONDS, WAIT_SECONDS, waitForPackage,
 } from './check-parse-sdk-registry.mjs';
 
 const CHECK = fileURLToPath(new URL('./check-parse-sdk-registry.mjs', import.meta.url));
@@ -76,6 +76,55 @@ test('the version document fails on other bytes, HTTP errors and malformed metad
   for (const tc of cases) {
     const { fetchImpl } = responses([tc.response]);
     await assert.rejects(registryHasPackage(packed, { fetchImpl }), tc.want, tc.name);
+  }
+});
+
+test('only a version above the registry\'s latest takes latest', () => {
+  const cases = [
+    ['0.21.0', '0.20.0', 'latest'],
+    ['1.0.0', '0.20.0', 'latest'],
+    ['0.10.0', '0.9.0', 'latest'],
+    ['0.20.0+build.7', '0.19.9', 'latest'],
+    // The registry can hold a pre-release as latest: its release is above it.
+    ['1.0.0', '1.0.0-rc.1', 'latest'],
+    ['1.0.1', '1.0.0-rc.1', 'latest'],
+    // Below latest: a tag of its own line, never one that reads as a semver range.
+    ['0.19.3', '0.20.0', 'release-0.19'],
+    ['0.9.0', '0.10.0', 'release-0.9'],
+    ['0.20.0', '0.21.0-rc.1', 'release-0.20'],
+  ];
+  for (const [version, latest, want] of cases) assert.equal(distTag(version, latest), want, `${version} over ${latest}`);
+});
+
+test('the dist-tag decision refuses pre-releases, latest itself and versions that are not semver', () => {
+  // Publication is stable-only, whatever the pre-release's order against latest.
+  for (const [version, latest] of [['0.21.0-rc.1', '0.20.0'], ['0.19.0-rc.1', '0.20.0'], ['1.0.0-rc.1', '1.0.0'],
+    ['0.21.0-rc.10', '0.21.0-rc.9'], ['0.21.0-rc.1', '0.21.0-rc.1'], ['0.21.0-rc.1', 'not semver']]) {
+    assert.throws(() => distTag(version, latest), new RegExp(`^AssertionError \\[ERR_ASSERTION\\]: publication is stable-only: ${version.replaceAll('.', '\\.')} is a pre-release$`),
+      `${version} over ${latest}`);
+  }
+  assert.throws(() => distTag('0.20.0', '0.20.0'), /^AssertionError \[ERR_ASSERTION\]: 0\.20\.0 is the registry's latest already; it is published$/);
+  assert.throws(() => distTag('0.20.0+other', '0.20.0+build.1'), /latest already/);
+  for (const [version, latest] of [['v0.20.0', '0.19.0'], ['0.20', '0.19.0'], ['01.0.0', '0.19.0'], ['0.20.0-01', '0.19.0'], ['0.20.0', ''], ['0.20.0', undefined]]) {
+    assert.throws(() => distTag(version, latest), /is not a semver version/, `${version} over ${latest}`);
+  }
+});
+
+test('the registry\'s latest comes from its dist-tags, and fails closed', async () => {
+  const { fetchImpl, calls } = responses([Response.json({ latest: '0.20.0', next: '0.21.0-rc.1' })]);
+  assert.equal(await registryLatest(packed.name, { fetchImpl }), '0.20.0');
+  assert.equal(calls[0].url, 'https://registry.npmjs.org/-/package/%40ashtonian%2Fparse/dist-tags');
+  assert.equal(calls[0].headers.Accept, 'application/json');
+  assert.ok(calls[0].signal instanceof AbortSignal);
+  const cases = [
+    { name: 'no package', response: new Response(null, { status: 404 }), want: /HTTP 404 .* a first publication is the owner's/ },
+    ...[401, 429, 500].map(status => ({ name: `HTTP ${status}`, response: new Response(null, { status }), want: new RegExp(`HTTP ${status}`) })),
+    { name: 'no latest', response: Response.json({ next: '0.21.0-rc.1' }), want: /names no latest version/ },
+    { name: 'malformed', response: new Response('{invalid'), want: SyntaxError },
+  ];
+  for (const tc of cases) {
+    const { fetchImpl: one } = responses([tc.response]);
+    await assert.rejects(registryLatest(packed.name, { fetchImpl: one }), tc.want, tc.name);
   }
 });
 

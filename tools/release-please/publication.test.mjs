@@ -128,11 +128,9 @@ test('the refusal names the runs that check and publish the release from its tag
   const head = 'b'.repeat(40);
   const checks = `Check it with gh workflow run ci.yml -R ${REPOSITORY} --ref parse/v0.2.0, then publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true`;
   assert.equal(
-    refusal(at, { repository: REPOSITORY, head, published: '' }),
+    refusal(at, { repository: REPOSITORY, head }),
     `parse/v0.2.0 is not published: npm provenance attests a run's own commit, and this push brought ${at.commit} before its head ${head}, so no run publishes it. ${checks}`,
   );
-  assert.ok(refusal(at, { repository: REPOSITORY, head, published: 'parse/v0.3.0' })
-    .endsWith(`${checks}; publishing it after parse/v0.3.0, which this run publishes, moves npm's latest dist-tag back to it`));
 });
 
 test('the command writes the selection as step outputs, from a shallow clone too', t => {
@@ -144,7 +142,7 @@ test('the command writes the selection as step outputs, from a shallow clone too
   const run = cli(clone('--depth=1', '--no-tags'), '--path', 'parse', '--pushed', `${base}..${head}`);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.equal(run.outputs.tag, 'parse/v0.3.0');
-  assert.equal(run.outputs.refusals, refusal({ tag: 'parse/v0.2.0', commit: first }, { repository: REPOSITORY, head, published: 'parse/v0.3.0' }));
+  assert.equal(run.outputs.refusals, refusal({ tag: 'parse/v0.2.0', commit: first }, { repository: REPOSITORY, head }));
   assert.equal(run.stdout, `parse: ${head} is tagged parse/v0.3.0; publish follows the push's ci\n`
     + `parse: parse/v0.2.0, tagged at ${first} before the push's head, has no run of its own; unpublished fails naming it\n`);
 

@@ -168,6 +168,25 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("      RELEASE_TAG: ${{ inputs.tag || needs.sdk-release.outputs.tag }}\n", job(RELEASE, "publish"))
         self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "sdk-release", "ci", "release-pr", "publish", "unpublished"})
 
+    def test_publications_run_one_at_a_time_each_under_the_dist_tag_it_chose(self):
+        # Each publication chooses its dist-tag from the registry's latest, so
+        # none may read it while another publishes, and none is cancelled.
+        publish = job(RELEASE, "publish")
+        self.assertEqual(concurrency(publish), {"group": "parse-sdk-publish", "cancel-in-progress": "false", "queue": "max"})
+        self.assertIn(
+            "        run: node tooling/tools/check-parse-sdk-registry.mjs dist-tag artifacts/pack.json >> \"$GITHUB_OUTPUT\"\n", publish)
+        self.assertIn("          DIST_TAG: ${{ steps.dist-tag.outputs.tag }}\n", publish)
+        publishes = re.findall(r"^ *pnpm publish .*$", publish, re.M)
+        self.assertEqual(len(publishes), 1, publishes)
+        self.assertIn(' --tag "$DIST_TAG" ', publishes[0])
+        # The tag is chosen under the same condition as the publication, so a
+        # publication never runs without one.
+        guard = "        if: steps.registry.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish)\n"
+        chosen = publish.split("        id: dist-tag\n", 1)[1].split("\n      - ", 1)[0]
+        published = publish.split("      - name: Publish with npm trusted publishing\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn(guard, chosen)
+        self.assertIn(guard, published)
+
     def test_every_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. It is the path every
         # module of the repository's workspace is below, and nothing else, so

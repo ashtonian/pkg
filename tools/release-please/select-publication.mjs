@@ -36,7 +36,7 @@ function main() {
   }
   const { head, tag, refused } = selected;
   console.log(tag === '' ? `${args.path}: no release is tagged at ${head}; nothing to publish` : `${args.path}: ${head} is tagged ${tag}; publish follows the push's ci`);
-  const refusals = refused.map(release => refusal(release, { repository: args.repo, head, published: tag }));
+  const refusals = refused.map(release => refusal(release, { repository: args.repo, head }));
   for (const { tag: other, commit } of refused) console.log(`${args.path}: ${other}, tagged at ${commit} before the push's head, has no run of its own; unpublished fails naming it`);
 
   const file = process.env.GITHUB_OUTPUT;

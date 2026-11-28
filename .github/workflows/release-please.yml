@@ -176,13 +176,15 @@ jobs:
 
   # A push publishes the Parse release tagged at its commit once the push's
   # ci has passed; a dispatch, which runs neither job, publishes a tag
-  # already released.
+  # already released. One publication at a time, none cancelled, so each
+  # reads the registry's latest after the one before it has published.
   publish:
     needs: [sdk-release, ci]
     if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || (needs.sdk-release.result == 'success' && needs.ci.result == 'success' && needs.sdk-release.outputs.tag != '')) }}
     concurrency:
-      group: parse-sdk-${{ inputs.tag || needs.sdk-release.outputs.tag }}
+      group: parse-sdk-publish
       cancel-in-progress: false
+      queue: max
     # npm's trusted publisher supports GitHub-hosted runners only.
     runs-on: ubuntu-latest
     # Above the build plus both registry steps' own limits, so those report first.
@@ -253,15 +255,23 @@ jobs:
         id: registry
         run: |
           node tooling/tools/check-parse-sdk-registry.mjs needs-publish artifacts/pack.json >> "$GITHUB_OUTPUT"
+      # npm points latest at whatever it publishes unless told otherwise: only
+      # a stable version above the registry's latest takes it.
+      - name: Choose the dist-tag
+        id: dist-tag
+        if: steps.registry.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish)
+        run: node tooling/tools/check-parse-sdk-registry.mjs dist-tag artifacts/pack.json >> "$GITHUB_OUTPUT"
       - name: Publish with npm trusted publishing
         if: steps.registry.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish)
+        env:
+          DIST_TAG: ${{ steps.dist-tag.outputs.tag }}
         run: |
           # npm provenance records GITHUB_SHA, not an alternate checkout's HEAD.
           if [[ $(git -C source rev-parse HEAD) != "$GITHUB_SHA" ]]; then
             echo '::error::Dispatch publication at the release tag so provenance identifies the package source.'
             exit 1
           fi
-          pnpm publish "$GITHUB_WORKSPACE/artifacts/ashtonian-parse-${RELEASE_TAG#parse/v}.tgz" --access public --provenance --registry=https://registry.npmjs.org/
+          pnpm publish "$GITHUB_WORKSPACE/artifacts/ashtonian-parse-${RELEASE_TAG#parse/v}.tgz" --access public --provenance --tag "$DIST_TAG" --registry=https://registry.npmjs.org/
       # Ready means the consumer's own pnpm install, from a fresh store and cache, finds
       # the retained package (up to PARSE_SDK_REGISTRY_WAIT_SECONDS, 900); the consumer
       # then retries a CDN copy that lags it (PARSE_SDK_REGISTRY_RETRY_SECONDS, 300).

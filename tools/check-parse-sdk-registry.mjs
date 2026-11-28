@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 const PUBLIC_REGISTRY = 'https://registry.npmjs.org/';
 const PACKAGE = '@ashtonian/parse';
 const REGISTRY_SPEC = /^(@ashtonian\/parse)@(\d+\.\d+\.\d+)$/;
-const USAGE = 'usage: node tools/check-parse-sdk-registry.mjs needs-publish|wait pack.json\n'
+const USAGE = 'usage: node tools/check-parse-sdk-registry.mjs needs-publish|dist-tag|wait pack.json\n'
   + '       node tools/check-parse-sdk-registry.mjs install <scratch dir> <tarball.tgz | @ashtonian/parse@X.Y.Z>';
 
 // How long the readiness wait gives npm to process a publication, and how long a
@@ -48,6 +48,60 @@ export async function registryHasPackage(packed, { registry = PUBLIC_REGISTRY, f
   assert.equal(published.version, packed.version, 'registry package version differs');
   assert.equal(published.dist?.integrity, packed.integrity, 'published version has different bytes');
   return true;
+}
+
+// npm's semver: MAJOR.MINOR.PATCH with an optional pre-release and build
+// metadata, numbers without leading zeros.
+const NUMBER = '0|[1-9]\\d*';
+const IDENTIFIER = '[0-9A-Za-z-]+';
+const SEMVER = new RegExp(`^(${NUMBER})\\.(${NUMBER})\\.(${NUMBER})(?:-(${IDENTIFIER}(?:\\.${IDENTIFIER})*))?(?:\\+${IDENTIFIER}(?:\\.${IDENTIFIER})*)?$`);
+
+function parseVersion(version, what) {
+  const match = SEMVER.exec(version ?? '');
+  assert.ok(match, `${what} is not a semver version: ${JSON.stringify(version)}`);
+  const [, major, minor, patch, prerelease] = match;
+  const ids = prerelease === undefined ? [] : prerelease.split('.');
+  assert.ok(!ids.some(id => /^0\d+$/.test(id)), `${what} is not a semver version: ${JSON.stringify(version)}`);
+  return { major: BigInt(major), minor: BigInt(minor), patch: BigInt(patch), prerelease: ids };
+}
+
+function compareCore(a, b) {
+  for (const key of ['major', 'minor', 'patch']) {
+    if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1;
+  }
+  return 0;
+}
+
+// distTag is the dist-tag a publication of version takes, given the
+// registry's latest. npm points latest at whatever it publishes unless told
+// otherwise, so only a version above latest takes it, and an older one takes
+// release-<major>.<minor>: npm refuses a tag that reads as a semver range
+// (v1.4), hence the word. Publication is stable-only, so a pre-release is
+// refused; latest may still be one. latest itself is published already, and
+// is never published again under another tag. Build metadata counts for
+// nothing.
+export function distTag(version, latest) {
+  const published = parseVersion(version, 'the version to publish');
+  assert.ok(published.prerelease.length === 0, `publication is stable-only: ${version} is a pre-release`);
+  const current = parseVersion(latest, "the registry's latest");
+  const core = compareCore(published, current);
+  assert.ok(core !== 0 || current.prerelease.length > 0, `${version} is the registry's latest already; it is published`);
+  // A stable version of latest's own core is above it: latest is its pre-release.
+  return core >= 0 ? 'latest' : `release-${published.major}.${published.minor}`;
+}
+
+// The registry's dist-tags for the package, uncached at npm's CDN; latest must
+// be one, or the decision fails closed.
+export async function registryLatest(name, { registry = PUBLIC_REGISTRY, fetchImpl = fetch } = {}) {
+  const url = new URL(`-/package/${encodeURIComponent(name)}/dist-tags`, registry).href;
+  const response = await fetchImpl(url, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(30_000),
+  });
+  assert.ok(response.ok, `registry returned HTTP ${response.status} for ${url}; a first publication is the owner's (CONTRIBUTING.md, Parse SDK publication)`);
+  const tags = await response.json();
+  assert.equal(typeof tags?.latest, 'string', `${url} names no latest version`);
+  return tags.latest;
 }
 
 // Runs pnpm, copying its output to log and keeping the end of it to classify a failure.
@@ -168,6 +222,12 @@ function readPacked(file) {
 async function main([command, ...args]) {
   if (command === 'needs-publish' && args.length === 1) {
     console.log(`publish=${!await registryHasPackage(readPacked(args[0]))}`);
+  } else if (command === 'dist-tag' && args.length === 1) {
+    const packed = readPacked(args[0]);
+    const latest = await registryLatest(packed.name);
+    const tag = distTag(packed.version, latest);
+    console.error(`${packed.name}@${packed.version}: the registry's latest is ${latest}; publishing under ${tag}`);
+    console.log(`tag=${tag}`);
   } else if (command === 'wait' && args.length === 1) {
     const packed = readPacked(args[0]);
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'parse-sdk-wait-'));

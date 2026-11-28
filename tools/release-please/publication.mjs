@@ -56,10 +56,8 @@ export function publication(repoDir, { path, remote = 'origin', before, after })
 
 // refusal says why a refused release is not published and how to publish
 // it: CI on its tag, then a dispatch of the workflow at the tag, whose run's
-// commit is the release's. published is the tag the run publishes instead,
-// if any: npm's latest dist-tag then moves back to the refused release.
-export function refusal({ tag, commit }, { repository, head, published }) {
-  const later = published === '' ? '' : `; publishing it after ${published}, which this run publishes, moves npm's latest dist-tag back to it`;
+// commit is the release's.
+export function refusal({ tag, commit }, { repository, head }) {
   return `${tag} is not published: npm provenance attests a run's own commit, and this push brought ${commit} before its head ${head}, so no run publishes it. `
-    + `Check it with gh workflow run ci.yml -R ${repository} --ref ${tag}, then publish it with gh workflow run release-please.yml -R ${repository} --ref ${tag} -f tag=${tag} -f publish=true${later}`;
+    + `Check it with gh workflow run ci.yml -R ${repository} --ref ${tag}, then publish it with gh workflow run release-please.yml -R ${repository} --ref ${tag} -f tag=${tag} -f publish=true`;
 }
