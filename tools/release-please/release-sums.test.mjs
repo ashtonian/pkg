@@ -585,6 +585,9 @@ test('the command takes the release PR check or release commits, well formed', (
     [['--release-shas', 'nope'], /--release-shas takes a JSON array of commit SHAs, not "nope"/],
     [['--release-shas', '{"a":1}'], /--release-shas takes a JSON array of commit SHAs/],
     [['--release-shas', '["HEAD"]'], /--release-shas takes a JSON array of commit SHAs/],
+    [['--release-shas', '[]'], /^check-release-sums failed: --release-shas lists the commits release-please tagged for a push: give it with --pushed <before>\.\.<after>, or check commits with --release-commit\n$/],
+    [['--release-shas', '', '--release-commit', 'HEAD'], /--release-shas lists the commits release-please tagged for a push/],
+    [['--release-shas', `["${'a'.repeat(40)}"]`], /--release-shas lists the commits release-please tagged for a push/],
   ];
   for (const [args, message] of cases) {
     const run = spawnSync('node', [CLI, ...args], { encoding: 'utf8', env });

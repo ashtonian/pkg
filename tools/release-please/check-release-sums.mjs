@@ -4,11 +4,12 @@
 // release-please workflow.
 //
 //   node tools/release-please/check-release-sums.mjs --pull-request [--remote origin] [--branch main]
-//   node tools/release-please/check-release-sums.mjs [--pushed <before>..<after>] [--release-shas <json>] [--release-commit <sha>…]
+//   node tools/release-please/check-release-sums.mjs [--pushed <before>..<after> [--release-shas <json>]] [--release-commit <sha>…]
 import { parseArgs } from 'node:util';
 import { checkReleaseCommit, checkReleasePullRequest, pushedReleaseCommits, releaseTag } from './release-sums.mjs';
 
 const USAGE = 'give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>';
+const RELEASE_SHAS_USAGE = '--release-shas lists the commits release-please tagged for a push: give it with --pushed <before>..<after>, or check commits with --release-commit';
 
 function parseOptions() {
   const { values } = parseArgs({
@@ -31,7 +32,10 @@ function parseOptions() {
     }
     values.pushed = { before, after };
   }
-  values['release-shas'] = releaseShas(values['release-shas']);
+  const tagged = values['release-shas'];
+  values['release-shas'] = releaseShas(tagged);
+  // release_shas is a push's release-please output; it comes with the push.
+  if (tagged !== undefined && values.pushed === undefined) throw new Error(RELEASE_SHAS_USAGE);
   return values;
 }
 
