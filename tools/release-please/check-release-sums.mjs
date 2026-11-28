@@ -58,8 +58,11 @@ async function main() {
     console.log(annotate ? `::error title=go.work.sum::${escapeData(text)}` : `error: ${text}`);
     process.exitCode = 1;
   };
-  const counted = ({ sums, releases }) =>
-    `the ${sums.length} go.mod ${sums.length === 1 ? 'checksum' : 'checksums'} its release of ${releases.length} ${releases.length === 1 ? 'module' : 'modules'} requires`;
+  // The lines go.work.sum must hold: a workspace go.sum holds the rest.
+  const counted = ({ sums, releases }) => {
+    const held = sums.filter(sum => sum.heldIn === undefined).length;
+    return `the ${held} go.mod ${held === 1 ? 'checksum' : 'checksums'} its release of ${releases.length} ${releases.length === 1 ? 'module' : 'modules'} requires`;
+  };
   const lines = ({ add, remove }) => [...remove.map(line => `- ${line}`), ...add.map(line => `+ ${line}`)].join('\n');
 
   if (args['pull-request']) {

@@ -96,7 +96,7 @@ test("a current release PR's merge holds the go.work.sum line its release requir
   const result = await check(repo);
   assert.equal(result.conflict, false);
   assert.deepEqual(result.releases, [{ path: 'core', version: '0.2.0' }, { path: 'provider', version: '0.2.0' }]);
-  assert.deepEqual(result.sums, [{ path: 'example.com/r/core', version: 'v0.2.0/go.mod', sum: goModSum(CORE) }]);
+  assert.deepEqual(result.sums, [{ path: 'example.com/r/core', version: 'v0.2.0/go.mod', sum: goModSum(CORE), heldIn: undefined }]);
   assert.deepEqual([result.add, result.remove], [[], []]);
 
   const run = cli(repo, '--pull-request');
@@ -287,6 +287,36 @@ test('a release commit merged from a current release PR holds its lines', async 
   assert.match(run.stdout, /holds the 1 go\.mod checksum its release of 2 modules requires\n$/);
 });
 
+// The go command keeps no go.work.sum line for a version a workspace
+// module's go.sum holds, and refuses another checksum one holds for it.
+test("a version a workspace module's go.sum holds needs no go.work.sum line, and may have none", async t => {
+  const { git, releasePullRequest, cli } = scratch(t);
+  const repo = git('rev-parse', '--show-toplevel');
+  const held = line('0.2.0', CORE);
+  const head = releasePullRequest({ files: { 'provider/go.sum': held, 'go.work.sum': line('0.1.0', CORE) } });
+  const pr = await check(repo);
+  assert.deepEqual({ add: pr.add, remove: pr.remove }, { add: [], remove: [] });
+  assert.deepEqual(pr.sums.map(sum => sum.heldIn), ['provider/go.sum']);
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, head);
+  let run = cli(repo, '--release-commit', 'HEAD');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /holds the 0 go\.mod checksums its release of 2 modules requires\n$/);
+
+  // go.work.sum holding the line as well: the go command would drop it.
+  git('reset', '-q', '--hard', 'HEAD^');
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest({ files: { 'provider/go.sum': held } }));
+  run = cli(repo, '--release-commit', 'HEAD');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, new RegExp(`the tags stand:\n- ${held.trim().replace(/[.+/]/g, '\\$&')}\n$`));
+
+  // Another checksum in a workspace go.sum fails every build.
+  git('reset', '-q', '--hard', 'HEAD^');
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest({ files: { 'provider/go.sum': 'example.com/r/core v0.2.0/go.mod h1:other=\n' } }));
+  run = cli(repo, '--release-commit', 'HEAD');
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.equal(run.stderr, `check-release-sums failed: provider/go.sum: example.com/r/core v0.2.0/go.mod h1:other= is not the checksum of the go.mod the release tags, ${goModSum(CORE)}; the go command refuses it\n`);
+});
+
 // The release-sums job's push: a feature branch cut before the release, the
 // release PR's merge, then the feature's merge, whose manifest is its first
 // parent's and not its branch's.
@@ -459,11 +489,15 @@ test('the release is what the manifest changed', () => {
 });
 
 test('corrections name a missing line and every other checksum held for its version', () => {
-  const sums = [{ path: 'm', version: 'v1.0.0/go.mod', sum: 'h1:right=' }];
+  const sums = [{ path: 'm', version: 'v1.0.0/go.mod', sum: 'h1:right=', heldIn: undefined }];
   assert.deepEqual(corrections('m v1.0.0/go.mod h1:right=\n', sums), { add: [], remove: [] });
   assert.deepEqual(corrections(undefined, sums), { add: ['m v1.0.0/go.mod h1:right='], remove: [] });
   assert.deepEqual(corrections('m v1.0.0/go.mod h1:right=\nm v1.0.0/go.mod h1:other=\n', sums),
     { add: [], remove: ['m v1.0.0/go.mod h1:other='] });
+  // A workspace go.sum holds it: go.work.sum holds none.
+  const held = [{ ...sums[0], heldIn: 'b/go.sum' }];
+  assert.deepEqual(corrections(undefined, held), { add: [], remove: [] });
+  assert.deepEqual(corrections('m v1.0.0/go.mod h1:right=\n', held), { add: [], remove: ['m v1.0.0/go.mod h1:right='] });
 });
 
 test('the command takes the release PR check or release commits, well formed', () => {

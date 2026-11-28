@@ -10,15 +10,18 @@ const WORKSPACE = 'go.work';
 export const WORKSPACE_SUMS = 'go.work.sum';
 const MANIFEST = '.release-please-manifest.json';
 
-// requiredSums returns a go.work.sum entry, {path, version, sum}, for each
-// released module version whose go.mod the go command checks in workspace
-// mode once the release is tagged: each version a workspace module's go.mod
-// requires, through the workspace's replacements (workspaceReplacement), that
-// the release tags. read(path) resolves to a file's content as the release
-// leaves it, or undefined; releases are {path, version}, a release path and
-// the version it is tagged at, without the v. A go.work use the go command
-// could not load (a directory outside the repository, without a go.mod, or
-// whose go.mod it refuses) throws.
+// requiredSums returns a go.mod checksum, {path, version, sum, heldIn}, for
+// each released module version whose go.mod the go command checks in
+// workspace mode once the release is tagged: each version a workspace
+// module's go.mod requires, through the workspace's replacements
+// (workspaceReplacement), that the release tags. go.work.sum holds its line,
+// unless heldIn names a workspace module's go.sum that holds it: the go
+// command keeps no go.work.sum line for a version one of those holds. read(path)
+// resolves to a file's content as the release leaves it, or undefined;
+// releases are {path, version}, a release path and the version it is tagged
+// at, without the v. A go.work use the go command could not load (a directory
+// outside the repository, without a go.mod, or whose go.mod it refuses), and a
+// workspace go.sum holding another checksum for a released go.mod, throw.
 export async function requiredSums(read, releases) {
   const workspace = await read(WORKSPACE);
   if (workspace === undefined) return [];
@@ -39,6 +42,7 @@ export async function requiredSums(read, releases) {
     modules.push({ file, ...parseGoMod(goMod, file) });
   }
   const replace = workspaceReplacement(work.replaces, modules);
+  const heldIn = await workspaceSums(read, modules);
   const sums = new Map();
   for (const { requires } of modules) {
     for (const [module, version] of requires) {
@@ -46,10 +50,39 @@ export async function requiredSums(read, releases) {
       if (loaded === null) continue;
       const release = released.get(loaded.path);
       if (release === undefined || release.version !== loaded.version) continue;
-      sums.set(`${loaded.path} ${loaded.version}`, { path: loaded.path, version: `${loaded.version}/go.mod`, sum: release.sum });
+      const entry = { path: loaded.path, version: `${loaded.version}/go.mod`, sum: release.sum };
+      sums.set(`${entry.path} ${entry.version}`, { ...entry, heldIn: heldIn(entry) });
     }
   }
   return [...sums.values()];
+}
+
+// workspaceSums reads the workspace modules' go.sum files and returns
+// heldIn({path, version, sum}): the first that holds the module version, or
+// undefined. The go command reads each beside go.work.sum and writes no
+// go.work.sum line for a version one holds (cmd/go/internal/modfetch's
+// tidyGoSum, sumInWorkspaceModulesLocked); another h1: checksum one holds for
+// it fails every build (haveModSumLocked), so it throws.
+async function workspaceSums(read, modules) {
+  const files = [];
+  for (const { file } of modules) {
+    const sumFile = posix.join(posix.dirname(file), 'go.sum');
+    const text = await read(sumFile);
+    if (text !== undefined) files.push({ file: sumFile, entries: readGoSum(text, sumFile) });
+  }
+  return ({ path, version, sum }) => {
+    let holder;
+    for (const { file, entries } of files) {
+      const held = entries.get(`${path} ${version}`);
+      if (held === undefined) continue;
+      const other = held.sums.find(h => h !== sum && h.startsWith('h1:'));
+      if (other !== undefined) {
+        throw new Error(`${file}: ${path} ${version} ${other} is not the checksum of the go.mod the release tags, ${sum}; the go command refuses it`);
+      }
+      holder ??= file;
+    }
+    return holder;
+  };
 }
 
 // workspaceReplacement returns what the go command loads for module@version
@@ -92,14 +125,19 @@ export function releasesBetween(before, after) {
   return Object.entries(JSON.parse(after)).filter(([path, version]) => was[path] !== version).map(([path, version]) => ({ path, version }));
 }
 
-// corrections compares go.work.sum's content with the entries it must hold:
-// the lines to add, and the other lines it holds for those versions.
+// corrections compares go.work.sum's content with the checksums requiredSums
+// returns: the lines to add, and the other lines it holds for those versions,
+// every line for a version a workspace go.sum holds included.
 export function corrections(workSum, sums) {
   const entries = readGoSum(workSum ?? '', WORKSPACE_SUMS);
   const add = [];
   const remove = [];
-  for (const { path, version, sum } of sums) {
+  for (const { path, version, sum, heldIn } of sums) {
     const held = entries.get(`${path} ${version}`)?.sums ?? [];
+    if (heldIn !== undefined) {
+      remove.push(...held.map(other => `${path} ${version} ${other}`));
+      continue;
+    }
     if (!held.includes(sum)) add.push(`${path} ${version} ${sum}`);
     // The go command refuses any other h1: checksum for the version.
     remove.push(...held.filter(other => other !== sum).map(other => `${path} ${version} ${other}`));

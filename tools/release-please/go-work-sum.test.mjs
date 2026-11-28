@@ -161,6 +161,17 @@ test('the update replaces a line for the same version and keeps the rest', () =>
   const updater = new GoWorkSum([{ path: 'example.com/a', version: 'v0.1.0/go.mod', sum: 'h1:new=' }]);
   assert.equal(updater.updateContent(workspace['go.work.sum']), 'example.com/a v0.1.0/go.mod h1:new=\nexample.com/z v1.0.0/go.mod h1:Z=\n');
   assert.equal(updater.updateContent(undefined), 'example.com/a v0.1.0/go.mod h1:new=\n');
+  const held = new GoWorkSum([{ path: 'example.com/a', version: 'v0.1.0/go.mod', sum: 'h1:old=', heldIn: 'b/go.sum' }]);
+  assert.equal(held.updateContent(workspace['go.work.sum']), 'example.com/z v1.0.0/go.mod h1:Z=\n');
+});
+
+test("a version a workspace module's go.sum holds gets no line, as the go command writes none", async () => {
+  const sum = goModSum(workspace['a/go.mod']);
+  const releasing = () => [candidate('a', '0.2.0'), candidate('b', '0.2.0', ['b/go.mod'])];
+  const files = { ...workspace, 'b/go.sum': `example.com/a v0.2.0/go.mod ${sum}\n` };
+  assert.equal(await releasedSums(served(files), releasing()), workspace['go.work.sum'].split('\n').filter(Boolean).sort().join('\n') + '\n');
+  const stale = { ...files, 'go.work.sum': `${workspace['go.work.sum']}example.com/a v0.2.0/go.mod ${sum}\n` };
+  assert.equal(await releasedSums(served(stale), releasing()), 'example.com/a v0.1.0/go.mod h1:old=\nexample.com/z v1.0.0/go.mod h1:Z=\n');
 });
 
 test('releases in separate pull requests are refused', async () => {

@@ -3,11 +3,12 @@
 // releases (the provider modules' parse requirement). In workspace mode the
 // go command checks the go.mod of each required version, and records its
 // checksum in go.work.sum when no workspace module's go.sum holds it, which
-// none can for a version not yet tagged: every build after the release would
-// change go.work.sum. The plugin adds those checksums to the release pull
-// request, computed from each released module's go.mod as the pull request
-// leaves it, which is the go.mod its tag serves: the release tags the pull
-// request's merge.
+// none can for a version not yet tagged unless it was written by hand: every
+// build after the release would change go.work.sum. The plugin adds those
+// checksums to the release pull request, computed from each released module's
+// go.mod as the pull request leaves it, which is the go.mod its tag serves:
+// the release tags the pull request's merge. A version a workspace go.sum
+// holds gets no line, as the go command writes none.
 import { posix } from 'node:path';
 import { registerPlugin } from 'release-please';
 import { FileNotFoundError } from 'release-please/build/src/errors/index.js';
@@ -63,8 +64,9 @@ export class GoWorkSumPlugin extends ManifestPlugin {
 }
 
 // GoWorkSum sets go.work.sum's checksums for its module versions, replacing
-// any the file holds for them, and keeps every other line. It writes the file
-// as the go command writes it.
+// any the file holds for them, removes the lines of a version a workspace
+// go.sum holds (requiredSums' heldIn), and keeps every other line. It writes
+// the file as the go command writes it.
 export class GoWorkSum {
   constructor(sums) {
     this.sums = sums;
@@ -72,7 +74,11 @@ export class GoWorkSum {
 
   updateContent(content) {
     const entries = readGoSum(content ?? '', WORKSPACE_SUMS);
-    for (const { path, version, sum } of this.sums) entries.set(`${path} ${version}`, { path, version, sums: [sum] });
+    for (const { path, version, sum, heldIn } of this.sums) {
+      const key = `${path} ${version}`;
+      if (heldIn === undefined) entries.set(key, { path, version, sums: [sum] });
+      else entries.delete(key);
+    }
     return writeGoSum(entries);
   }
 }
