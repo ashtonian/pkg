@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"runtime/pprof"
 	"slices"
@@ -205,22 +206,29 @@ func (w wlWorld) judge(t testing.TB, c wlCase, golden map[string]wlAnswer) wlAns
 	return got
 }
 
-// wlAllocRuns is how many runs of a request its allocations are averaged
-// over, after one to warm its caches.
-const wlAllocRuns = 3
+// wlAllocSamples is how many runs of a request its allocations are
+// counted over, each after one to warm its caches.
+const wlAllocSamples = 5
 
-// wlAllocations is the allocations a run of run makes, averaged
-// (testing.AllocsPerRun).
+// wlAllocations is the fewest allocations a run of run makes in
+// wlAllocSamples runs (testing.AllocsPerRun of one run each). The count is
+// the whole process's, so a pool's health check or another goroutine's
+// work in a run adds to it; such work only adds, and the fewest is the
+// run's own.
 func wlAllocations(t testing.TB, run wlRun) float64 {
 	t.Helper()
 	var err error
-	allocs := testing.AllocsPerRun(wlAllocRuns, func() {
-		if err == nil {
-			_, err = run(t.Context())
-		}
-	})
+	fewest := math.Inf(1)
+	for range wlAllocSamples {
+		allocs := testing.AllocsPerRun(1, func() {
+			if err == nil {
+				_, err = run(t.Context())
+			}
+		})
+		fewest = min(fewest, allocs)
+	}
 	require.NoError(t, err)
-	return allocs
+	return fewest
 }
 
 // wlGoldenName is the golden answers' file among parse's testdata: every

@@ -161,11 +161,17 @@ func labelledAccounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option
 }
 
 // trail is an observer that keeps each stage as it ends, in the order the
-// stages end. ended, when set, runs first, on the request's goroutine.
+// stages end, and holds the provider to the Observer contract: each stage
+// ends once, with the context its start returned, as the attempt and
+// statement it started as. ended, when set, runs first, on the request's
+// goroutine.
 type trail struct {
 	ended  func(ctx context.Context, s parse.Stage, end parse.StageEnd)
 	mu     sync.Mutex
 	stages []trailed
+	starts []*started
+	// faults are the ends the contract does not allow.
+	faults []string
 }
 
 // trailed is a stage as it ended.
@@ -174,7 +180,25 @@ type trailed struct {
 	parse.StageEnd
 }
 
-func (*trail) StageStart(ctx context.Context, _ parse.Stage) context.Context { return ctx }
+// started is a stage as it started, and how many times it ended.
+type started struct {
+	step string
+	ends int
+}
+
+// startedKey keys the started stage in the context StageStart returns.
+type startedKey struct{}
+
+// step is a stage as its attempt and its statement ("2 include labels").
+func step(s parse.Stage) string { return strconv.Itoa(s.Attempt) + " " + s.Statement() }
+
+func (tr *trail) StageStart(ctx context.Context, s parse.Stage) context.Context {
+	st := &started{step: step(s)}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.starts = append(tr.starts, st)
+	return context.WithValue(ctx, startedKey{}, st)
+}
 
 func (tr *trail) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd) {
 	if tr.ended != nil {
@@ -182,19 +206,38 @@ func (tr *trail) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
+	st, ok := ctx.Value(startedKey{}).(*started)
+	switch {
+	case !ok:
+		tr.faults = append(tr.faults, step(s)+" ended without a start")
+	case st.step != step(s):
+		tr.faults = append(tr.faults, step(s)+" ended a stage started as "+st.step)
+	default:
+		st.ends++
+	}
 	tr.stages = append(tr.stages, trailed{Stage: s, StageEnd: end})
 }
 
 // take is every stage kept since the last take, each as its attempt and
-// its statement ("2 include labels"), and the stages themselves.
-func (tr *trail) take() ([]string, []trailed) {
+// its statement ("2 include labels"), and the stages themselves. It holds
+// every stage started since the last take to one end, and every end to a
+// start.
+func (tr *trail) take(t *testing.T) ([]string, []trailed) {
+	t.Helper()
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
+	faults := tr.faults
+	for _, st := range tr.starts {
+		if st.ends != 1 {
+			faults = append(faults, st.step+" ended "+strconv.Itoa(st.ends)+" times")
+		}
+	}
+	assert.Empty(t, faults, "each stage ends once, as it started")
 	stages := tr.stages
-	tr.stages = nil
+	tr.stages, tr.starts, tr.faults = nil, nil, nil
 	steps := make([]string, len(stages))
 	for i, s := range stages {
-		steps[i] = strconv.Itoa(s.Attempt) + " " + s.Statement()
+		steps[i] = step(s.Stage)
 	}
 	return steps, stages
 }
@@ -328,7 +371,7 @@ func TestUpdate_RetriesReportEachAttemptsStages(t *testing.T) {
 			res, err := r.Update(t.Context(), balancePatch(t, r, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
 			require.NoError(t, err)
 			assert.Equal(t, []account{{ID: "a", Balance: 5, Version: 2}}, res.Changed)
-			steps, stages := tr.take()
+			steps, stages := tr.take(t)
 			assert.Equal(t, tc.steps, steps)
 			for i, s := range stages {
 				assert.Equal(t, parse.OperationUpdate, s.Operation)

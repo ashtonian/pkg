@@ -26,12 +26,12 @@ import (
 // Config was built.
 type Config struct {
 	DSN                   string        `koanf:"dsn" sensitive:"true" desc:"CockroachDB connection string: a postgresql://, cockroach://, cockroachdb:// or crdb:// URL, or a keyword/value string; required when the application runs on CockroachDB"`
-	SettleTimeout         time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles an update's transaction (commit, rollback, savepoint release)"`
+	SettleTimeout         time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: an update's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
 	ContainmentMaxValues  int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a JSONB path compares in a form an inverted index serves; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
-	MaxAttempts           int           `koanf:"max_attempts" default:"5" validate:"min=1" desc:"Most times an update in a transaction of its own runs after serialization failures (40001), its first attempt included; 1 never retries"`
-	RetryBackoff          time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before an update's second attempt; each later bound doubles"`
-	RetryBackoffMax       time.Duration `koanf:"retry_backoff_max" default:"1s" validate:"gt=0" desc:"Largest bound on the wait between an update's attempts; at least retry_backoff"`
-	FollowerReadStaleness time.Duration `koanf:"follower_read_staleness" default:"0s" validate:"gte=0" desc:"How far in the past Database.FollowerRead reads; 0 is follower_read_timestamp(), the newest time every replica serves"`
+	MaxAttempts           int           `koanf:"max_attempts" default:"5" validate:"min=1" desc:"Most times an update or a one-snapshot list in a transaction of its own runs, its first attempt included: again after a serialization failure (40001), and a list after a COMMIT whose outcome is unknown too; 1 never retries"`
+	RetryBackoff          time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before a retried update's or one-snapshot list's second attempt; each later bound doubles"`
+	RetryBackoffMax       time.Duration `koanf:"retry_backoff_max" default:"1s" validate:"gt=0" desc:"Largest bound on the wait between a retried update's or one-snapshot list's attempts; at least retry_backoff"`
+	FollowerReadStaleness time.Duration `koanf:"follower_read_staleness" default:"0s" validate:"gte=0" desc:"How far in the past Database.FollowerRead reads, truncated to whole microseconds and at least 1us; 0 is follower_read_timestamp(), the newest time every replica serves"`
 	pgxconn.PoolSettings  `koanf:",squash"`
 }
 

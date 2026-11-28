@@ -33,16 +33,16 @@ type listWalk[T any] struct {
 	id   func(T) int64
 }
 
-// queryWalk walks the pages lq builds, query reading each built page's rows
-// (filter.NewPage).
-func queryWalk[T any](lq *filter.ListQuery, query func(t *testing.T, res *filter.ListResult) []T, id func(T) int64) listWalk[T] {
+// queryWalk walks the pages lq builds under opts, such as a filter, query
+// reading each built page's rows (filter.NewPage).
+func queryWalk[T any](lq *filter.ListQuery, query func(t *testing.T, res *filter.ListResult) []T, id func(T) int64, opts ...filter.ListOption) listWalk[T] {
 	page := func(t *testing.T, sort string, limit int, cursor string) *filter.Page[T] {
 		t.Helper()
-		opts := []filter.ListOption{filter.ListSort(sort), filter.ListLimit(limit)}
+		built := slices.Concat([]filter.ListOption{filter.ListSort(sort), filter.ListLimit(limit)}, opts)
 		if cursor != "" {
-			opts = append(opts, filter.ListCursor(cursor))
+			built = append(built, filter.ListCursor(cursor))
 		}
-		res, err := lq.Build(opts...)
+		res, err := lq.Build(built...)
 		require.NoError(t, err)
 		p, err := filter.NewPage(query(t, res), res.Limit, res.Cursor, func(r T, column string) (any, error) {
 			return filter.CursorValueByTag(r, "db", column)

@@ -28,8 +28,9 @@ const followerReadCapability = "updates in a follower read"
 // older than the cluster's closed timestamp (kv.closed_timestamp.target_duration,
 // 3s by default). A staleness of 0 reads at follower_read_timestamp(), the
 // newest time CockroachDB expects every replica to serve, 4.2s ago
-// at the default settings; a positive staleness reads exactly that long
-// ago, and one shorter than the closed timestamp goes to the leaseholder.
+// at the default settings; a positive staleness reads that long ago,
+// truncated to whole microseconds and 1µs at least, and one shorter than
+// the closed timestamp goes to the leaseholder.
 // Rows written since are not seen. An update or update batch in it is
 // refused before anything is sent, with a *parse.UnsupportedError
 // (parse.ErrUnsupported); CockroachDB refuses any write and locking read in

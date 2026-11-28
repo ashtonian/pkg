@@ -121,6 +121,9 @@ func (tx *Tx) Rollback(ctx context.Context) error {
 // request's cancellation cut short would leave the update half reported, so
 // each settling statement runs under the request's values without its
 // cancellation, bounded by a timeout of its own: a stalled database holds
-// the call for that long and no longer. Each provider package takes the
-// timeout as an option (parsesql.SettleTimeout, parsepgx.SettleTimeout).
+// the call for that long and no longer. On PostgreSQL and CockroachDB the
+// ROLLBACK of a one-snapshot list (OneSnapshot) that failed runs so too; its
+// COMMIT rides its last batch, under the request's context. Each provider
+// package takes the timeout as an option (parsesql.SettleTimeout,
+// parsepgx.SettleTimeout, parsecrdb.SettleTimeout).
 const DefaultSettleTimeout = 10 * time.Second

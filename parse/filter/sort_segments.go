@@ -1,6 +1,8 @@
 package filter
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -119,8 +121,9 @@ func (s *sortSplit) extend(n int) {
 // order. A segment's rows are those where holds (the filter and search),
 // of its classes and, after a cursor, past its boundary b; a segment none
 // of whose rows follows the boundary is left out, and with every segment
-// left out the predicate holds no row.
-func (s *sortSplit) in(where []string, reverse bool, b *seekBounds, limit int) string {
+// left out the predicate holds no row. A boundary value of no class of its
+// key (seek) is refused.
+func (s *sortSplit) in(where []string, reverse bool, b *seekBounds, limit int) (string, error) {
 	d := s.d
 	columns := make([]string, len(s.pk))
 	for i, k := range s.pk {
@@ -136,7 +139,10 @@ func (s *sortSplit) in(where []string, reverse bool, b *seekBounds, limit int) s
 			}
 		}
 		if b != nil {
-			seek, follows := s.seek(seg, reverse, b)
+			seek, follows, err := s.seek(seg, reverse, b)
+			if err != nil {
+				return "", err
+			}
 			if !follows {
 				continue
 			}
@@ -152,15 +158,15 @@ func (s *sortSplit) in(where []string, reverse bool, b *seekBounds, limit int) s
 		segments = append(segments, segment+" LIMIT "+strconv.Itoa(limit))
 	}
 	if len(segments) == 0 {
-		return "1=0"
+		return "1=0", nil
 	}
 	if len(s.pk) > 1 {
 		selected = "(" + selected + ")"
 	}
 	if len(segments) == 1 {
-		return selected + " IN (" + segments[0] + ")"
+		return selected + " IN (" + segments[0] + ")", nil
 	}
-	return selected + " IN ((" + strings.Join(segments, ") UNION ALL (") + "))"
+	return selected + " IN ((" + strings.Join(segments, ") UNION ALL (") + "))", nil
 }
 
 // orderBy is a segment's ORDER BY: each key by its values' order, which
@@ -192,8 +198,10 @@ func (s *sortSplit) orderBy(seg []int, reverse bool) string {
 // its rows whose earlier keys equal the boundary's follow it, or all
 // before, so those do not. A key the segment holds one value of compares
 // equal. follows is false when no row of the segment is past the
-// boundary, and the predicate is "" when every row is.
-func (s *sortSplit) seek(seg []int, reverse bool, b *seekBounds) (predicate string, follows bool) {
+// boundary, and the predicate is "" when every row is. A boundary value of
+// no class of its key, which ValidateCursor refuses, has no place in the
+// walk and is refused here too.
+func (s *sortSplit) seek(seg []int, reverse bool, b *seekBounds) (predicate string, follows bool, err error) {
 	d := s.d
 	var exprs, bounds []string
 	var directions []SortDirection
@@ -202,7 +210,11 @@ func (s *sortSplit) seek(seg []int, reverse bool, b *seekBounds) (predicate stri
 		direction := effectiveDirection(k, reverse)
 		c := seg[i]
 		if c >= 0 {
-			at := s.classOf(i, b.values[i])
+			at, classed := s.classOf(i, b.values[i])
+			if !classed {
+				return "", false, core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name),
+					core.WithCause(errors.New("no class of the sort holds it")))
+			}
 			if at != c {
 				after := c > at
 				if direction == SortDesc {
@@ -222,14 +234,15 @@ func (s *sortSplit) seek(seg []int, reverse bool, b *seekBounds) (predicate stri
 		exprs, bounds, directions = append(exprs, expr), append(bounds, bound), append(directions, direction)
 	}
 	if len(exprs) == 0 {
-		return "", !strict
+		return "", !strict, nil
 	}
-	return compareRows(exprs, bounds, directions, strict), true
+	return compareRows(exprs, bounds, directions, strict), true, nil
 }
 
 // classOf is the index among key i's classes of the class holding v, the
-// boundary's value of the key.
-func (s *sortSplit) classOf(i int, v any) int {
+// boundary's value of the key; classed is false when none does: a NULL of
+// a key that is not nullable.
+func (s *sortSplit) classOf(i int, v any) (at int, classed bool) {
 	kind := classValues
 	switch {
 	case v == nil:
@@ -237,7 +250,8 @@ func (s *sortSplit) classOf(i int, v any) int {
 	case core.IsNaN(s.keys[i].DataType, v):
 		kind = classNaN
 	}
-	return slices.IndexFunc(s.classes[i], func(c keyClass) bool { return c.kind == kind })
+	at = slices.IndexFunc(s.classes[i], func(c keyClass) bool { return c.kind == kind })
+	return at, at >= 0
 }
 
 // compareRows renders exprs after bounds lexicographically, each in its

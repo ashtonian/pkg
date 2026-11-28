@@ -505,7 +505,11 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 	// every placeholder is read and a segment reads the same arguments.
 	split := splitSort(d, lq.filterSchema.Name, keys, lq.keys)
 	if split != nil {
-		parts[0] = "WHERE " + strings.Join(append(slices.Clone(whereParts), split.in(matched, plan.Reverse, bounds, fetchLimit)), " AND ")
+		segments, err := split.in(matched, plan.Reverse, bounds, fetchLimit)
+		if err != nil {
+			return nil, err
+		}
+		parts[0] = "WHERE " + strings.Join(append(slices.Clone(whereParts), segments), " AND ")
 	}
 	if orderBy != "" {
 		parts = append(parts, orderBy)

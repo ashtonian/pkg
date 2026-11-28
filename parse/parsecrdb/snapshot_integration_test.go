@@ -163,7 +163,7 @@ func TestList_OneSnapshot(t *testing.T) {
 			assert.Equal(t, []account{{ID: "a", Balance: 10, Version: 1}, {ID: "b", Balance: 20, Version: 1}}, page.Items)
 			assert.EqualValues(t, 2, *page.PageInfo.TotalCount)
 			assert.Equal(t, tc.labels, page.Relations["labels"]["a"])
-			steps, stages := tr.take()
+			steps, stages := tr.take(t)
 			assert.Equal(t, tc.steps, steps)
 			for _, s := range stages {
 				require.NoError(t, s.Err, "stage %s", s.Statement())
@@ -214,7 +214,7 @@ func TestList_OneSnapshotRefusedAtReadCommitted(t *testing.T) {
 			require.ErrorContains(t, err, "parse: accounts: snapshot: ")
 			require.ErrorContains(t, err, "(READ COMMITTED)")
 			assert.Nil(t, page)
-			steps, stages := tr.take()
+			steps, stages := tr.take(t)
 			assert.Equal(t, append(tc.began, "1 snapshot", "1 page", "1 count"), steps)
 			ended := stages[len(tc.began):]
 			require.ErrorIs(t, ended[0].Err, parse.ErrSnapshotIsolation)
@@ -228,7 +228,7 @@ func TestList_OneSnapshotRefusedAtReadCommitted(t *testing.T) {
 			require.NoError(t, err, "the transaction is usable")
 			writer.requireWrote(t)
 			assert.Equal(t, []string{"blue", "red"}, page.Relations["labels"]["a"], "the includes read after the label committed")
-			steps, _ = tr.take()
+			steps, _ = tr.take(t)
 			assert.Equal(t, []string{"1 page", "1 count", "1 include labels"}, steps)
 		})
 	}
@@ -294,7 +294,7 @@ func TestList_OneSnapshotRetriesSerializationFailures(t *testing.T) {
 			assert.Equal(t, []account{{ID: "a", Balance: tc.balance, Version: 1}, {ID: "b", Balance: 20, Version: 1}}, page.Items, "one page, the committed attempt's")
 			assert.EqualValues(t, 2, *page.PageInfo.TotalCount)
 			assert.Equal(t, tc.labels, page.Relations["labels"]["a"], "the committed attempt's includes")
-			steps, stages := tr.take()
+			steps, stages := tr.take(t)
 			assert.Equal(t, tc.steps, steps)
 			var notRun []string
 			included := map[string]int64{}
@@ -340,7 +340,7 @@ func TestList_OneSnapshotStopsAtItsAttempts(t *testing.T) {
 			page, err := r.List(crdbtest.Context(t), labelsList(t, r), parse.Scope{}, parse.OneSnapshot())
 			requireExhausted(t, err, 2)
 			assert.Nil(t, page)
-			steps, stages := tr.take()
+			steps, stages := tr.take(t)
 			var want, failed []string
 			for _, n := range []string{"1", "2"} {
 				for _, stage := range tc.attempt {

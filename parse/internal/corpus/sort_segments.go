@@ -54,7 +54,8 @@ func segmentedSeeds() []segmentedSeed {
 // (filter's sort segments), and on PostgreSQL by one index order. Both
 // walk the same pages, in both directions, at every page size, so past a
 // cursor in each segment, and every page's cursors hold its boundary
-// rows' values.
+// rows' values; a table keyed by two columns does too under a filter
+// (tenantedWalks).
 func segmentedWalks(t *testing.T, engine Engine) {
 	b := sqlBackendOf(engine)
 	for _, field := range []core.FieldType{core.FieldTypeFloat, core.FieldTypeDecimal} {
@@ -78,6 +79,127 @@ func segmentedWalks(t *testing.T, engine Engine) {
 						w.boundaries(t, tc.sort, limit, len(tc.want), s.holdsBoundary)
 					}
 				})
+			}
+		})
+	}
+	t.Run("composite key under a filter", func(t *testing.T) {
+		tenantedWalks(t, b)
+	})
+}
+
+// tenantedRow is a row of a table keyed by (tenant_id, id), sorted by a
+// nullable float. Score is the number as the driver scans it.
+type tenantedRow struct {
+	TenantID int64 `db:"tenant_id"`
+	ID       int64 `db:"id"`
+	Score    any   `db:"score"`
+}
+
+// tenantedSeed is a row to store: its key, its score, nil for NULL, and
+// whether the filter keeps it.
+type tenantedSeed struct {
+	tenant, id int64
+	score      any
+	kept       bool
+}
+
+// The seeds repeat each id in two tenants, tie on every score, NaN and
+// NULL included, and hold the rows the filter drops between the ones it
+// keeps in every class, so a segment that read past the filter would
+// fill its page with rows the list drops and skip the rows it keeps.
+func tenantedSeeds() []tenantedSeed {
+	nan, inf := math.NaN(), math.Inf(1)
+	seeds := []tenantedSeed{
+		{1, 1, 1.5, true}, {1, 2, nan, true}, {1, 3, nil, false}, {1, 4, -inf, true}, {1, 5, 1.5, false},
+		{1, 6, nil, true}, {1, 7, nan, false}, {1, 8, 0.0, true}, {1, 9, inf, false},
+		{2, 1, 1.5, false}, {2, 2, nan, true}, {2, 3, nil, true}, {2, 4, -inf, false}, {2, 5, 1.5, true},
+		{2, 6, nil, false}, {2, 7, nan, true}, {2, 8, 0.0, false}, {2, 9, inf, true},
+	}
+	return seeds
+}
+
+// tenantedID names a tenanted row: its tenant, then its id.
+func tenantedID(tenant, id int64) int64 { return tenant*10 + id }
+
+// A list of a table keyed by two columns reads its CockroachDB segments'
+// rows by both, a row value IN its segments' keys, and keeps a filter
+// inside every segment past a cursor (filter's sort segments): each walk
+// of the rows the filter keeps, at every page size and in both directions,
+// is the one PostgreSQL's index order gives.
+func tenantedWalks(t *testing.T, b sqlBackend) {
+	s := scoresOn(t, b, core.FieldTypeFloat)
+	status := b.columnType(core.TypeInfo{Type: core.FieldTypeString})
+	_, err := s.db.ExecContext(t.Context(), "CREATE TABLE tenanted (tenant_id INTEGER NOT NULL, id INTEGER NOT NULL, score "+s.column+", status "+status+" NOT NULL, PRIMARY KEY (tenant_id, id))")
+	require.NoError(t, err)
+	insert := "INSERT INTO tenanted (tenant_id, id, score, status) VALUES (" +
+		s.dialect.Placeholder(1) + ", " + s.dialect.Placeholder(2) + ", " + s.dialect.Placeholder(3) + ", " + s.dialect.Placeholder(4) + ")"
+	seeds := map[int64]tenantedSeed{}
+	for _, seed := range tenantedSeeds() {
+		state := "dropped"
+		if seed.kept {
+			state = "kept"
+		}
+		_, err = s.db.ExecContext(t.Context(), insert, seed.tenant, seed.id, seed.score, state)
+		require.NoError(t, err, "storing %d/%d", seed.tenant, seed.id)
+		seeds[tenantedID(seed.tenant, seed.id)] = seed
+	}
+
+	key := func(name string) *filter.FieldSchema {
+		field := &filter.FieldSchema{ExternalName: name, Table: "tenanted", Column: name, DataType: core.FieldTypeInt, NumberKind: reflect.Int64}
+		return field
+	}
+	score := s.scoreField()
+	score.Table = "tenanted"
+	schema := &filter.ResourceSchema{
+		Name: "tenanted", PrimaryKey: []string{"tenant_id", "id"},
+		SystemFields: map[string]*filter.FieldSchema{"tenant_id": key("tenant_id"), "id": key("id")},
+		Fields: map[string]*filter.FieldSchema{
+			"score":  score,
+			"status": {ExternalName: "status", Table: "tenanted", Column: "status", DataType: core.FieldTypeString, AllowedOperators: []filter.FilterOperator{filter.OpEq}},
+		},
+	}
+	sorts := &filter.SortSchema{Fields: map[string]*filter.SortFieldSchema{
+		"score": {Table: "tenanted", Column: "score", DataType: core.FieldTypeFloat, NumberKind: reflect.Float64, Nullable: true},
+	}}
+	query := func(t *testing.T, res *filter.ListResult) []tenantedRow {
+		t.Helper()
+		rows, err := s.db.QueryContext(t.Context(), "SELECT tenanted.tenant_id, tenanted.id, tenanted.score FROM tenanted "+res.Fragment, res.Args...)
+		require.NoError(t, err, res.Fragment)
+		defer func() { require.NoError(t, rows.Close()) }()
+		var items []tenantedRow
+		for rows.Next() {
+			var r tenantedRow
+			require.NoError(t, rows.Scan(&r.TenantID, &r.ID, &r.Score))
+			items = append(items, r)
+		}
+		require.NoError(t, rows.Err())
+		return items
+	}
+	holds := func(t *testing.T, row tenantedRow, token *filter.PageToken) {
+		t.Helper()
+		seed := seeds[tenantedID(row.TenantID, row.ID)]
+		values := map[string]any{"tenant_id": seed.tenant, "id": seed.id, "score": seed.score}
+		for _, f := range token.Fields {
+			want, ok := values[f.Name]
+			require.True(t, ok, "the cursor names %q", f.Name)
+			assert.Equal(t, boundaryText(want), boundaryText(f.Value), "row %d/%d's %s", row.TenantID, row.ID, f.Name)
+		}
+	}
+	w := queryWalk(mustListQuery(t, schema, sorts, s.dialect), query, func(r tenantedRow) int64 { return tenantedID(r.TenantID, r.ID) },
+		filter.ListFilter(`{"status":"kept"}`))
+	for _, tc := range []struct {
+		sort string
+		want []int64
+	}{
+		// -Infinity, 0, the 1.5s, +Infinity, the NaNs and the NULLs, each
+		// tie by (tenant_id, id) in the sort's direction.
+		{"score", []int64{14, 18, 11, 25, 29, 12, 22, 27, 16, 23}},
+		{"-score", []int64{23, 16, 27, 22, 12, 29, 25, 11, 18, 14}},
+	} {
+		t.Run(tc.sort, func(t *testing.T) {
+			w.check(t, tc.sort, tc.want)
+			for limit := 1; limit < len(tc.want); limit++ {
+				w.boundaries(t, tc.sort, limit, len(tc.want), holds)
 			}
 		})
 	}
