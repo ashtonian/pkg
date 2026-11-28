@@ -510,6 +510,9 @@ func (SQLiteDialect) nanOrdered(_ *FieldSchema, _ string, _ bool, comparison str
 	return comparison
 }
 
+// sortClasses is nil: SQLite's lists read no segments.
+func (SQLiteDialect) sortClasses(CursorKey, string) []keyClass { return nil }
+
 // numberKey reads a number member's JSON literal as written through
 // parse_decimal, which json_extract would round to a double, and a REAL
 // column through parse_decimal (a double) or parse_decimal_float32 (a

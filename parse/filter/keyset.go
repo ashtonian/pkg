@@ -382,13 +382,23 @@ func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 // through Dialect.DecimalOrder; and a float or decimal column's NaN after
 // +Infinity (Dialect.nanLast).
 func keyExpr(d Dialect, k CursorKey) string {
+	if codePointKey(k) {
+		return valueOrder(d, k)
+	}
+	return k.nanLast(d, valueOrder(d, k))
+}
+
+// valueOrder is what orders a key's values but NaN: text by code point,
+// decimals through Dialect.DecimalOrder, any other value as it is. A
+// segment that holds no NaN orders by it (sortSplit).
+func valueOrder(d Dialect, k CursorKey) string {
 	switch {
 	case codePointKey(k):
 		return d.CodePointOrder(keyValue(d, k))
 	case k.DataType == core.FieldTypeDecimal:
-		return k.nanLast(d, d.DecimalOrder(keyDecimal(d, k)))
+		return d.DecimalOrder(keyDecimal(d, k))
 	}
-	return k.nanLast(d, keyValue(d, k))
+	return keyValue(d, k)
 }
 
 // nanLast is expr, k's value or a bound of it, ordered as Dialect.nanLast
@@ -480,26 +490,57 @@ func SeekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 // (readsAsNull); a number path's decimal text is read as the dialect
 // compares the member (pathNumberBound).
 func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any) string) string {
-	values := make([]any, len(keys))
-	phs := make([]string, len(keys))
-	native := len(keys) > 1
+	return seekFrom(d, keys, token.Reverse, bindSeek(d, keys, token, bind))
+}
+
+// seekBounds is a cursor's boundary on a keyset, bound once for every
+// predicate that seeks from it (seekFrom, sortSplit.seek): each key's value,
+// nil where the database reads it as NULL (readsAsNull), and each non-null
+// value's placeholder as the key's values compare, a decimal's through
+// Dialect.DecimalOrder and a number path's as pathNumberBound reads it,
+// NaN not ordered last.
+type seekBounds struct {
+	values []any
+	bounds []string
+}
+
+// bindSeek binds token's non-null values, in key order: bind binds one
+// value and returns its placeholder.
+func bindSeek(d Dialect, keys []CursorKey, token *PageToken, bind func(any) string) seekBounds {
+	b := seekBounds{values: make([]any, len(keys)), bounds: make([]string, len(keys))}
 	for i, k := range keys {
 		v := token.Fields[i].Value
 		if d.readsAsNull(k.DataType, v) {
 			v = nil
 		}
-		values[i] = v
-		if v != nil {
-			phs[i] = bind(v)
-			switch {
-			case k.DataType == core.FieldTypeDecimal:
-				phs[i] = d.DecimalOrder(DecimalParam(phs[i]))
-			case k.numberPath():
-				phs[i] = d.pathNumberBound(phs[i])
-			}
-			phs[i] = k.nanLast(d, phs[i])
+		b.values[i] = v
+		if v == nil {
+			continue
 		}
-		if k.Nullable || v == nil || effectiveDirection(k, token.Reverse) != effectiveDirection(keys[0], token.Reverse) {
+		ph := bind(v)
+		switch {
+		case k.DataType == core.FieldTypeDecimal:
+			ph = d.DecimalOrder(DecimalParam(ph))
+		case k.numberPath():
+			ph = d.pathNumberBound(ph)
+		}
+		b.bounds[i] = ph
+	}
+	return b
+}
+
+// seekFrom renders the predicate holding the rows strictly after the
+// boundary b in the walk order of keys, walked backwards when reverse is
+// set (seekPredicate).
+func seekFrom(d Dialect, keys []CursorKey, reverse bool, b seekBounds) string {
+	values := b.values
+	phs := make([]string, len(keys))
+	native := len(keys) > 1
+	for i, k := range keys {
+		if values[i] != nil {
+			phs[i] = k.nanLast(d, b.bounds[i])
+		}
+		if k.Nullable || values[i] == nil || effectiveDirection(k, reverse) != effectiveDirection(keys[0], reverse) {
 			native = false
 		}
 	}
@@ -516,7 +557,7 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 			exprs[i] = keyExpr(d, k)
 		}
 		op := ">"
-		if effectiveDirection(keys[0], token.Reverse) == SortDesc {
+		if effectiveDirection(keys[0], reverse) == SortDesc {
 			op = "<"
 		}
 		seek := "(" + strings.Join(exprs, ", ") + ") " + op + " (" + strings.Join(phs, ", ") + ")"
@@ -533,7 +574,7 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 
 	var branches []string
 	for i, k := range keys {
-		after := afterExpr(keyExpr(d, k), k.Nullable, values[i], phs[i], effectiveDirection(k, token.Reverse))
+		after := afterExpr(keyExpr(d, k), k.Nullable, values[i], phs[i], effectiveDirection(k, reverse))
 		if after == "" {
 			continue // nothing orders after a NULL boundary on this key
 		}

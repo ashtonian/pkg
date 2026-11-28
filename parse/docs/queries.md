@@ -269,8 +269,8 @@ Underneath, `NewListQuery(filterSchema, sortSchema, dialect)` returns a `*ListQu
 
 | Field | Content |
 |---|---|
-| `Fragment` | `WHERE … ORDER BY … LIMIT n` to append to `SELECT … FROM <table>` |
-| `Where`, `OrderBy`, `Args` | The parts, for custom composition |
+| `Fragment` | `WHERE … ORDER BY … LIMIT n` to append to `SELECT … FROM <table>`, the schema's `Name`. On CockroachDB a sort no index orders as the walk does (a nullable, float or decimal key) also selects the rows whose key is among the first page of each segment an index does order ([sort indexes](../parsecrdb/README.md#differences-from-postgresql)), so the page reads a page of rows per segment rather than every row the filter selects |
+| `Where`, `OrderBy`, `Args` | The parts, for custom composition: the page's predicate and order alone, on every dialect, so on CockroachDB a statement composed from them sorts every row `Where` selects where `Fragment` reads segments. `Args` bind both |
 | `FetchLimit` / `Limit` | Rows to fetch (limit + 1) / the requested page size |
 | `Cursor` | The keyset plan `NewPage` needs |
 | `CountSQL`, `CountArgs` | `SELECT COUNT(*)` with the same WHERE (`ListWithCount`) |

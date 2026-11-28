@@ -168,6 +168,41 @@ func (CockroachDialect) nanOrdered(field *FieldSchema, expr string, above bool, 
 	return "(" + comparison + " AND " + expr + " <> " + crdbNaN(field.DataType) + ")"
 }
 
+// sortClasses splits what no CockroachDB index orders as the walk does: a
+// float's or decimal's numbers, which an index orders with NaN before them
+// (crdbNumbers), from its NaN, ordered after +Infinity; and a nullable
+// key's values from its NULLs, which an index orders first ascending and
+// no index takes NULLS LAST for. A key of any other type, NOT NULL, is one
+// class.
+func (CockroachDialect) sortClasses(k CursorKey, expr string) []keyClass {
+	var classes []keyClass
+	switch k.DataType {
+	case core.FieldTypeFloat, core.FieldTypeDecimal:
+		classes = append(classes,
+			keyClass{kind: classValues, where: crdbNumbers(expr, k.DataType)},
+			keyClass{kind: classNaN, where: expr + " = " + crdbNaN(k.DataType)})
+	default:
+		if !k.Nullable {
+			return nil
+		}
+		classes = append(classes, keyClass{kind: classValues, where: expr + " IS NOT NULL"})
+	}
+	if k.Nullable {
+		classes = append(classes, keyClass{kind: classNull, where: expr + " IS NULL"})
+	}
+	return classes
+}
+
+// crdbNumbers holds expr's numbers, the infinities included, and neither
+// NaN nor NULL: CockroachDB compares NaN below -Infinity, so the bound is
+// one index span.
+func crdbNumbers(expr string, t core.FieldType) string {
+	if t == core.FieldTypeDecimal {
+		return expr + " >= '-Infinity'::DECIMAL"
+	}
+	return expr + " >= '-Infinity'::FLOAT8"
+}
+
 // crdbNaN is NaN as a value of t, a float or a decimal.
 func crdbNaN(t core.FieldType) string {
 	if t == core.FieldTypeDecimal {

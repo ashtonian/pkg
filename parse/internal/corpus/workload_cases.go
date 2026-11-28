@@ -110,8 +110,11 @@ func wlCases() []wlCase {
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_price"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_price"}, rows: 30}},
-				Cockroach: {"page": {indexes: []string{"wl_products_price"}, rows: 2000,
-					sorted: "a float key sorts NaN after +Infinity by an expression no index orders (cockroachdb/cockroach#98681): a top-k of the range"}},
+				// The page reads the range's numbers and its NaNs as two
+				// segments of a page each, the NaNs' empty: the filter holds
+				// NaN above every number, past the range.
+				Cockroach: {"page": {indexes: []string{"wl_products_price"}, rows: 52,
+					sorted: "a float key sorts NaN after +Infinity by an expression no index orders (cockroachdb/cockroach#98681): a sort of the segments' rows"}},
 			}),
 		wlListCase("list/rating", "sort=rating",
 			func(q wlSQL) (string, []any) {
@@ -121,10 +124,10 @@ func wlCases() []wlCase {
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_rating"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_rating"}, rows: 30}},
-				Cockroach: {"page": {rows: 25000,
-					sorted: "no CockroachDB index orders NULLS LAST, nor a float key's NaN expression: a top-k of every row the tenant floor selects",
-					full: map[string]string{"wl_products": "CockroachDB reads the tenant's rows by a full scan of the primary key, " +
-						"which it costs below joining the tenant index's rows to it at this table's size"}}},
+				// The numbers, the NaNs and the NULLs are three index spans of a
+				// page each, whose keys the page then reads by the primary key.
+				Cockroach: {"page": {indexes: []string{"wl_products_rating", "wl_products_pkey"}, rows: 156,
+					sorted: "no CockroachDB index orders NULLS LAST, nor a float key's NaN expression: a top-k of the segments' rows"}},
 			}),
 		wlListCase("list/supplier-country", `filter={"supplier":{"$is":{"country":"DE"}}}&sort=-created_at`,
 			func(q wlSQL) (string, []any) {

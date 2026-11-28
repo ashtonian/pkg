@@ -172,6 +172,13 @@ type Dialect interface {
 	// (<, <=) otherwise, with a NaN of field's float or decimal column
 	// greater than every bound, as nanLast orders it.
 	nanOrdered(field *FieldSchema, expr string, above bool, comparison string) string
+	// sortClasses splits key k's values, read by expr, into the classes
+	// the dialect's indexes order apart from the order the keyset walks:
+	// each class's rows an index orders as the walk does, the classes in
+	// the walk's ascending order (sortSplit). nil where an index orders
+	// all of k's values as the walk does, and on a dialect whose lists
+	// read no segments.
+	sortClasses(k CursorKey, expr string) []keyClass
 
 	// checkTermsFacet refuses a terms facet on f whose keys the dialect
 	// cannot render as FacetKeys gives them, wrapping

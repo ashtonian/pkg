@@ -886,6 +886,10 @@ func (PostgresDialect) numberMember(kind, text string) string { return pgNumberM
 // nanLast is expr: float8 and numeric order NaN after +Infinity.
 func (PostgresDialect) nanLast(expr string, _ core.FieldType) string { return expr }
 
+// sortClasses is nil: an index orders NaN after +Infinity and NULLs last
+// (CREATE INDEX … NULLS LAST), as the keyset walks.
+func (PostgresDialect) sortClasses(CursorKey, string) []keyClass { return nil }
+
 // nanOrdered is comparison: PostgreSQL holds NaN greater than every number.
 func (PostgresDialect) nanOrdered(_ *FieldSchema, _ string, _ bool, comparison string) string {
 	return comparison

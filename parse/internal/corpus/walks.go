@@ -123,6 +123,33 @@ func (w listWalk[T]) walk(t *testing.T, sort string, limit int, cursor string, b
 	return slices.Concat(pages...), lastStart
 }
 
+// boundaries walks the list by sort forwards, limit rows a page, and holds
+// each page's cursors to the rows they bound (holds): its start cursor,
+// a backward one, to its first row, and its end cursor to its last.
+func (w listWalk[T]) boundaries(t *testing.T, sort string, limit, rows int, holds func(t *testing.T, row T, token *filter.PageToken)) {
+	t.Helper()
+	cursor := ""
+	for n := 0; ; n++ {
+		require.LessOrEqual(t, n, rows, "sort=%s, %d a page: the walk does not end", sort, limit)
+		page := w.page(t, sort, limit, cursor)
+		require.NotEmpty(t, page.Items, "sort=%s, %d a page", sort, limit)
+		if page.PageInfo.HasPrevPage {
+			token, err := filter.DecodeCursor(string(page.PageInfo.StartCursor))
+			require.NoError(t, err)
+			assert.True(t, token.Reverse, "sort=%s, %d a page: a start cursor seeks backwards", sort, limit)
+			holds(t, page.Items[0], token)
+		}
+		if !page.PageInfo.HasNextPage {
+			return
+		}
+		token, err := filter.DecodeCursor(string(page.PageInfo.EndCursor))
+		require.NoError(t, err)
+		assert.False(t, token.Reverse, "sort=%s, %d a page: an end cursor seeks forwards", sort, limit)
+		holds(t, page.Items[len(page.Items)-1], token)
+		cursor = string(page.PageInfo.EndCursor)
+	}
+}
+
 // PostgreSQL orders the codec's text column by its collation; the
 // declared key orders and pages by code point, as the cursor compares, on
 // every engine.

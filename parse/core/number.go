@@ -519,6 +519,12 @@ func NonFinite(t FieldType, v any) bool {
 	return nonFiniteRank(t, v) != 0
 }
 
+// IsNaN reports v, a value a column of type t holds, is NaN: a float's, or
+// a decimal's "NaN" text.
+func IsNaN(t FieldType, v any) bool {
+	return nonFiniteRank(t, v) == 2
+}
+
 // nonFiniteRank is v's place among the values of a column of type t as
 // PostgreSQL orders them: -1 for -Infinity, before every finite value
 // (0), 1 for Infinity, 2 for NaN.

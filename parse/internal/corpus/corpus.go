@@ -226,6 +226,7 @@ func sqlCases() []sqlCase {
 		{name: "PathNumberFilters", run: pathNumberFilters},
 		{name: "PathNumberWalk", run: pathNumberWalk},
 		{name: "PathNumberWalk_PostgresResumesAFloat64TokenFromItsRoundedValue", only: []Kind{Postgres, Cockroach}, run: pathNumberWalkPostgresResumesAFloat64TokenFromItsRoundedValue},
+		{name: "SegmentedWalks", only: []Kind{Postgres, Cockroach}, run: segmentedWalks},
 
 		{name: "FacetExternalName", run: facetExternalName},
 		{name: "QuotedRelationKeys", run: quotedRelationKeys},
