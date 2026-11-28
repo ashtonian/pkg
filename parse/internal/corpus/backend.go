@@ -40,6 +40,13 @@ const (
 	Memory Kind = "memory"
 )
 
+// kinds are the kinds of engine Run takes, each a column of the capability
+// matrix.
+func kinds() []Kind {
+	all := []Kind{SQLite, Postgres, Memory}
+	return all
+}
+
 // Engine is a database a provider package runs the corpus on: what kind of
 // database it is, and how a case opens one. The corpus imports no provider
 // and no driver; the provider's TestCorpus supplies the functions, Open and

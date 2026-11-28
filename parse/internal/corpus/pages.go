@@ -112,7 +112,7 @@ func runWidgetLists(t *testing.T, b sqlBackend) {
 			"search": {"search=gamma", parse.Scope{Tenant: "t1"}, []string{"w3"}},
 		} {
 			t.Run(name, func(t *testing.T) {
-				if b.engine == Memory && name == "search" {
+				if name == "search" && !b.supports(Search) {
 					req, err := r.ParseList(url.Values{"search": {"gamma"}})
 					require.NoError(t, err)
 					_, err = r.List(t.Context(), req, tc.scope)

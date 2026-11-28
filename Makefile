@@ -308,9 +308,12 @@ tool-check:
 	cd tools/modarchive && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./...
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
-## relative links and anchors, code maps (tools/doccheck)
+## relative links and anchors, code maps (tools/doccheck); and parse's guide tables against the
+## code they render from: its operator, option and error tables (TestDocTables) and its capability
+## matrix (TestCapabilityMatrix), which needs no database
 docs-check:
 	cd tools/doccheck && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off go run . -root ../..
+	cd parse && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
 
 ## release-please-check: the release workflow's runner (first-parent notes and their release-please wiring),
 ## the release-notes check of a pull request's commits, and the repository's pnpm contract (tools/check-pnpm.mjs)

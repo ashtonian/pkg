@@ -163,6 +163,7 @@ jobs:
               "parse/testdata/client_requests.json": ["./parse/client", "./parse/parsepgx", "./parse/parsesql"],
               "parse/core/code.go": ["./parse/client"],
               "parse/docs/*.md": ["./parse"],
+              "parse/docs/capabilities.md": ["./parse/internal/corpus"],
               "parse/parsepgx/*_test.go": ["./parse"],
               "parse/parsesql/*_test.go": ["./parse"]
             }

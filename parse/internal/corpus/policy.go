@@ -116,8 +116,8 @@ func rawPolicy(t *testing.T, engine Engine) {
 }
 
 // runRawPolicy runs every case on a fresh database of b holding
-// loadRawPolicy's rows. The Memory engine evaluates no SQL, so it refuses
-// each of them.
+// loadRawPolicy's rows. An engine that runs no raw SQL policy (the Memory
+// engine, which evaluates no SQL) refuses each of them.
 func runRawPolicy(t *testing.T, b sqlBackend) {
 	t.Helper()
 	noteID := func(n rawPolicyNote) string { return n.ID }
@@ -127,7 +127,7 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		return parsed
 	}
-	if b.engine == Memory {
+	if !b.supports(RawPolicies) {
 		r, _ := loadRawPolicy(t, b)
 		req, err := r.ParseList(url.Values{})
 		require.NoError(t, err)

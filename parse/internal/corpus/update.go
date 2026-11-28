@@ -402,7 +402,7 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			res, err := r.UpdateBatch(t.Context(), []parse.RowUpdate{{Key: parse.Key{test.key}, Patch: parsetest.UpdateBatchPatch(t, r, test.raw)}}, parse.Scope{Tenant: "t1"}, parse.UpdateBatchLimits{}, test.opt)
-			if b.engine == Memory && test.name == "server-stamp-owns-value" {
+			if test.name == "server-stamp-owns-value" && !b.supports(DatabaseStamps) {
 				require.ErrorIs(t, err, parse.ErrUnsupported, "the memory provider evaluates no StampSQL")
 				return
 			}
@@ -588,7 +588,7 @@ func buildUpdateStamps(t *testing.T, engine Engine) {
 		require.NotNil(t, got[0].UpdatedAt)
 		assert.True(t, at.Equal(*got[0].UpdatedAt), "stamped %v", *got[0].UpdatedAt)
 
-		if b.engine == Memory {
+		if !b.supports(DatabaseStamps) {
 			_, err := r.Update(t.Context(), p, parse.ByIDs("g2", "h1"), parse.Scope{Tenant: "t1"}, parse.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 			require.ErrorIs(t, err, parse.ErrUnsupported)
 		} else {

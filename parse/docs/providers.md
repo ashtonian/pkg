@@ -20,27 +20,20 @@ A provider is the database every resource built on it runs on, chosen once at st
 
 ## Capabilities
 
-Every provider runs the same requests through the same resource API, and parse's database corpus ([`internal/corpus`](../internal/corpus/)) holds each to the same assertions: `TestCorpus` in [`parsememory`](../parsememory/corpus_integration_test.go), [`parsesql`](../parsesql/corpus_integration_test.go) and [`parsepgx`](../parsepgx/corpus_integration_test.go). The memory provider runs every case that does not need SQL and skips each that does, naming why. An operation a provider does not support is refused before anything runs, with an `*parse.UnsupportedError` naming the provider and the operation (`errors.Is(err, parse.ErrUnsupported)`). Each refusal below links the test that holds it.
+Every provider runs the same requests through the same resource API, and parse's database corpus ([`internal/corpus`](../internal/corpus/)) holds each to the same assertions: `TestCorpus` in [`parsememory`](../parsememory/corpus_integration_test.go), [`parsesql`](../parsesql/corpus_integration_test.go) and [`parsepgx`](../parsepgx/corpus_integration_test.go). The memory provider runs every case that does not need SQL and skips each that does, naming why. An operation a provider does not support is refused before anything runs, with an `*parse.UnsupportedError` naming the provider and the operation (`errors.Is(err, parse.ErrUnsupported)`).
 
-| Capability | Memory | SQLite | PostgreSQL |
+The [capability matrix](capabilities.md) lists what each provider runs and refuses: the filters of each type, a list's capabilities, each update and patch operation, scopes and policies, transactions and the operations that need SQL, every cell linking the corpus cases that execute it on that provider. How each provider runs them, and what the corpus does not hold:
+
+| | Memory | SQLite | PostgreSQL |
 |---|---|---|---|
-| Lists: filters, sorts, keyset pages both ways, counts, terms and range facets, includes, field masks | Yes, evaluated in Go (`filter.Evaluate`) | Yes | Yes |
-| Relation and membership filters, relation facets, governed lists by row tenant | Yes, resolved through lookups of the related tables | Yes | Yes |
-| Server policies of field constraints | Yes | Yes | Yes |
-| Server policies holding raw SQL (`filter.PolicyConstraint.RawSQL`) | Refused: [`TestCapabilities_RefuseWhatNeedsSQL`](../parsememory/parsememory_test.go) | Yes | Yes |
-| Updates and batches: JSON Patch, Merge Patch, `SkipUnchanged`, stamps and counters, membership changes | Yes, applied to the stored values (`patch.ComposedPatch.Apply`) | Yes | Yes |
-| `StampSQL` (a stamp the database's clock sets) | Refused: [`TestCapabilities_RefuseWhatNeedsSQL`](../parsememory/parsememory_test.go) | Yes | Yes |
-| Full-text search (`search`) | Refused: [`TestCapabilities_RefuseWhatNeedsSQL`](../parsememory/parsememory_test.go) | Phrase search, ASCII case folding | Full-text search |
-| Computed columns (`parse.ReadExpr`) | Refused: [`TestCapabilities_RefuseWhatNeedsSQL`](../parsememory/parsememory_test.go) | Yes, an expression its dialect reads ([`TestReadExpr_RefusedDialect`](../read_expr_test.go)) | Yes, likewise |
-| SQL builders (`BuildList`, `BuildFacets`, `IncludeQueries`, `Page`, `PagePointers`, `ListQuery`, `BuildUpdate`, `BuildUpdateBatch`) | Refused: [`TestCapabilities_RefuseWhatNeedsSQL`](../parsememory/parsememory_test.go) | Yes ([`TestCapabilities_SQLProvidersSupportEvery`](../capability_test.go)) | Yes |
-| `Resource.Query` (the application's own statement) | Refused: [`TestCapabilities_RefuseWhatNeedsSQL`](../parsememory/parsememory_test.go) | Yes | Yes |
+| Lists, facets and includes | Evaluated in Go (`filter.Evaluate`), relations resolved through lookups of the related tables | Compiled to SQL in its dialect | Compiled to SQL in its dialect |
+| Updates and batches | Applied to the stored values (`patch.ComposedPatch.Apply`) | Compiled to SQL in its dialect, run in one transaction | Compiled to SQL in its dialect, run in one transaction |
 | Geo filters on a JSONB point | Yes (`filter.Evaluate`) | Yes, through `parsesql`'s functions | Yes, with PostGIS |
 | Native `geography` / `geometry` storage | Refused, E2115: [`TestEvaluateRefusals`](../filter/evaluate_test.go) | Refused, E2115: [`TestGeoSQL_SQLite_NativeStorage`](../filter/geo_test.go) | Yes, with PostGIS |
 | One snapshot per list (`parse.OneSnapshot`): page, total, facets and includes | Every list, asked or not ([`TestConcurrentUpdates_ListsReadOneState`](../parsememory/concurrency_test.go)) | A read transaction on one connection, or any transaction the resource runs in ([`TestOnDisk_OneSnapshot`](../parsesql/ondisk_integration_test.go)) | `REPEATABLE READ READ ONLY` in the list's own batches, or a transaction at `REPEATABLE READ` or `SERIALIZABLE`; refused at `READ COMMITTED` with `parse.ErrSnapshotIsolation` ([`TestList_OneSnapshot`](../parsepgx/parsepgx_integration_test.go)), and behind PgBouncer in statement pooling mode with `parse.ErrUnsupported` ([`TestPgBouncer_StatementModeRefusesTransactions`](../parsepgx/pgbouncer_integration_test.go)) |
-| The application's writes in parse's transaction | `parsememory.Tx` on a `Txn` | `parsesql.Tx` on a `*sql.Tx` | `parsepgx.Tx` on a `pgx.Tx` |
 | `parse.ErrCommitUnknown` (a commit that went unanswered) | Never: the commit runs in the process | Never: SQLite's commit always answers | Possible ([`commit_test.go`](../parsepgx/commit_test.go)) |
 
-CockroachDB is not a provider yet: `parsepgx.Open` refuses its URL schemes ([`TestOpen_RefusesNamingTheSetting`](../parsepgx/open_test.go)), and a `postgres://` URL to a CockroachDB cluster opens the PostgreSQL provider, whose collation check fails. Its provider is planned in #394. The full matrix of every capability against every provider, each with the test that holds it, is #384.
+CockroachDB is not a provider yet: `parsepgx.Open` refuses its URL schemes ([`TestOpen_RefusesNamingTheSetting`](../parsepgx/open_test.go)), and a `postgres://` URL to a CockroachDB cluster opens the PostgreSQL provider, whose collation check fails. Its provider is planned in #394.
 
 ## Choosing
 
