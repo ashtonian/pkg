@@ -188,7 +188,7 @@ workflow back on from the Actions tab.
 A module that requires another module of this repository requires a released version of it. When it needs an unreleased change, release the dependency first, then raise the requirement.
 
 Workspace development requires Go 1.27. The TypeScript SDK's targets also need Node.js
-22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and pnpm 12; `make release-please-check` and `make release-pr-check` need both too, and the latter git 2.38 or later. Every pnpm project here (`parse/sdk/ts`,
+22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and pnpm 12; `make release-please-check` and `make release-pr-check` need both too. Every pnpm project here (`parse/sdk/ts`,
 `tools/release-please`) pins the same pnpm release in `packageManager`. Both targets start with
 `tools/check-pnpm.mjs`, which refuses any other pnpm on `PATH` and names the command that installs the pinned one
 (`npm install --global pnpm@X.Y.Z`). Raise the pin in every project together.
@@ -366,15 +366,26 @@ Merge a release PR with a signed merge commit whose diff includes every
 released module, immediately after `make release-pr-check` passes. The release
 PR runs no CI (its author is release-please's token), so this local check is
 its gate. It fetches main and the release PR's branch,
-`release-please--branches--main`, from `origin` as they are now, computes the
-tree their merge commit gets (`git merge-tree --write-tree`), and fails unless
-the merge is clean, changes a version in `.release-please-manifest.json`, and
-holds in `go.work.sum` the lines (below) that the released modules' merged
-`go.mod` files require. It ends by printing the head it checked: merge that
-head and no other, `gh pr merge <N> --merge --match-head-commit <head>`. A push
-to main after the check makes release-please rebuild the release PR
-(`always-update`), and the merge then refuses the stale head; one merged
-before that rebuild is caught after tagging by `release-sums` (below). If a changelog needs a follow-up edit, do not fast-forward
+`release-please--branches--main`, from `origin` as they are now, and fails
+unless the branch is release-please's build on main's current head, changes a
+version in `.release-please-manifest.json`, and holds in `go.work.sum` the
+lines (below) that the released modules' `go.mod` files require. release-please
+builds the branch on the target branch's head as one chain of commits, each
+with the release PR's title as its message, up to 100 files a commit
+(code-suggester's `getBranchHead` and `commitAndPush`, which release-please
+vendors under `build/src/util/code-suggester`), so the chain's base is the
+head of main it was built from. A release PR built from an earlier head fails,
+`release PR built from <X>, main is at <Y>; wait for release-pr to rebuild it`:
+the `release-pr` workflow rebuilds it only once the `release-please` run of
+main's newest push has finished, CI included. A branch that is no such chain
+(a merge of main into it, a commit pushed by hand) fails as `not
+release-please's build`. On a current build the merge commit gets the
+branch's tree, so that tree is what the check reads. It ends by printing the
+head it checked: merge that head and no other, `gh pr merge <N> --merge
+--match-head-commit <head>`. A push to main after the check makes the release
+PR stale, and the rebuild it gets then (`always-update`) makes the merge refuse
+the head the check printed; one merged before that rebuild is caught after
+tagging by `release-sums` (below). If a changelog needs a follow-up edit, do not fast-forward
 only that final commit onto main: release-please finds each module's boundary
 by the files changed in its release commit. A final commit that changes only
 one module can cause another module's old changes to appear unreleased.
@@ -446,10 +457,21 @@ the tagging.
 | `release-sums` | `release-please`, whatever its result | Checks the `go.work.sum` of each release commit the push brought or release-please tagged ([Releases](#releases)) |
 | `sdk-release` | `release-please` | Selects the Parse release tagged at the push's commit, and the ones no run can publish, asking the Actions API about those its `release-please` job tagged for an earlier push ([Parse SDK publication](#parse-sdk-publication)) |
 | `ci` | `release-please`, `release-sums`, `sdk-release`, whatever the last's result | Runs `ci.yml` on the push; after a failed `sdk-release`, as a push that publishes nothing |
-| `release-pr` | `release-please` | Opens or rebuilds the release PR ([tools/release-please](tools/release-please/README.md#operations)) |
 | `publish` | `sdk-release`, `ci` | Publishes the selected Parse release once `ci` has passed, one publication at a time, under the dist-tag it chooses ([Parse SDK publication](#parse-sdk-publication)) |
 | `unpublished` | `sdk-release`, whatever else the run did | Fails the run, one error per Parse release no run can publish |
 | `published` | `release-sums`, `sdk-release`, `ci`, `publish`, whatever their results | Fails the run when a Parse release is tagged at the push's commit, as the remote's tags are now, and neither this run's `publish` nor anything before it published it |
+
+Once a push's `release-please` run has completed, whatever it concluded, the `release-pr`
+workflow (`.github/workflows/release-pr.yml`, `on: workflow_run`) opens or rebuilds the
+release PR on main's head ([tools/release-please](tools/release-please/README.md#operations)),
+for a push by the repository's owner only. It follows the run's tagging, since release-please
+opens no release PR while a merged one is untagged. Its runs wait one at a time
+(`concurrency: release-please-pr`), a newer push's pending run replacing an older one's so the
+last push writes the release PR last, and it is a workflow of its own so that a replaced run
+never cancels the `release-please` run later pushes are measured from (below). `workflow_run`
+names `release-please` by the workflow's `name:`, which `tools/test_ci_release_commit.py`
+holds equal, and runs only the default branch's copy of `release-pr.yml`: a change to it takes
+effect, and can be seen working, only once it is on main.
 
 The `release-please` job runs one run's job at a time and never cancels one
 (`concurrency: release-please-tags`, `cancel-in-progress: false`, `queue: max`). A job
@@ -477,7 +499,7 @@ covers. The release checks set `GOPRIVATE` empty and serve the candidates they b
 file proxy, so the setting changes nothing for them.
 
 A push's `ci` run measures the push from the newest `release-please` run on `main` whose
-whole conclusion is success: every job, `release-pr`, `publish`, `unpublished` and `published` included.
+whole conclusion is success: every job, `publish`, `unpublished` and `published` included.
 A run any job of which failed or was cancelled is no base, so the next push checks its
 changes again; acceptance reads its green base from the same runs (`history-workflow:
 release-please.yml`) and its receipts from `ci.yml`'s pull request runs. A push's `ci`
@@ -489,7 +511,7 @@ scheduled runs.
 `tools/test_ci_release_commit.py` holds the triggers, the call, the concurrency groups of
 `release-please`, `ci` and `publish`, the actionlint ignore, the dist-tag `publish` passes,
 the job and step names `tools/release-please/runs.mjs` reads, the `release-sums`,
-`sdk-release` and `published` jobs, the `GOPRIVATE` value and that no workflow or action
+`sdk-release` and `published` jobs, `release-pr.yml`'s trigger and job, the `GOPRIVATE` value and that no workflow or action
 sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or `GOFLAGS`
 besides, and that no workflow reads a commit's subject; `tools/test_ci_job_gates.py` holds
 when each job runs, and what `ci` passes as `publishes`;

@@ -16,6 +16,7 @@ WORKFLOWS = {path.name: path.read_text() for path in sorted((ROOT / ".github/wor
 ACTIONS = {str(path.relative_to(ROOT)): path.read_text() for path in sorted((ROOT / ".github/actions").glob("*/action.yml"))}
 CI = WORKFLOWS["ci.yml"]
 RELEASE = WORKFLOWS["release-please.yml"]
+RELEASE_PR = WORKFLOWS["release-pr.yml"]
 OWNER = "4212452"
 
 # The gates that run after a failed or skipped upstream job, by design.
@@ -30,10 +31,10 @@ STATUS_GATES = {
 RESULTS = ("success", "failure", "cancelled", "skipped")
 
 
-def context(event, results, outputs=None, actor=OWNER):
+def context(event, results, outputs=None, actor=OWNER, payload=None):
     outputs = outputs or {}
     return {
-        "github": {"actor_id": actor, "event_name": event},
+        "github": {"actor_id": actor, "event_name": event, "event": payload or {}},
         "needs": {name: {"result": result, "outputs": outputs.get(name, {})} for name, result in results.items()},
         "inputs": {},
         "vars": {},
@@ -150,7 +151,7 @@ class ReleaseGates(unittest.TestCase):
                 self.assertTrue(runs(RELEASE, "unpublished", "push", {"sdk-release": "success"}, cancelled, outputs=self.REFUSED))
 
     def test_every_push_ends_with_its_releases_last_word_after_everything_that_publishes(self):
-        self.assertEqual(set(upstream(RELEASE, "published")), set(jobs(RELEASE)) - {"published", "unpublished", "release-pr"})
+        self.assertEqual(set(upstream(RELEASE, "published")), set(jobs(RELEASE)) - {"published", "unpublished"})
         for name, result, cancelled in itertools.product(upstream(RELEASE, "published"), RESULTS, (False, True)):
             with self.subTest(upstream=name, result=result, cancelled=cancelled):
                 self.assertTrue(runs(RELEASE, "published", "push", {name: result}, cancelled))
@@ -160,6 +161,22 @@ class ReleaseGates(unittest.TestCase):
         run = simulate(RELEASE, "workflow_dispatch")
         self.assertEqual({name for name, result in run.items() if result != "skipped"}, {"publish"})
         self.assertEqual(simulate(RELEASE, "workflow_dispatch", cancelled=True)["publish"], "skipped")
+
+
+class ReleasePrGate(unittest.TestCase):
+    @staticmethod
+    def finished(event="push", actor=int(OWNER), conclusion="success"):
+        """A release-please run's workflow_run payload, its actor's id a number."""
+        return {"workflow_run": {"event": event, "actor": {"id": actor}, "conclusion": conclusion, "head_branch": "main"}}
+
+    def test_the_release_pr_follows_every_push_run_of_the_pipeline_whatever_it_concluded(self):
+        for conclusion in ("success", "failure", "cancelled", "skipped"):
+            with self.subTest(conclusion=conclusion):
+                self.assertTrue(runs(RELEASE_PR, "release-pr", "workflow_run", {}, payload=self.finished(conclusion=conclusion)))
+
+    def test_a_dispatched_or_another_actors_run_leaves_the_release_pr_alone(self):
+        self.assertFalse(runs(RELEASE_PR, "release-pr", "workflow_run", {}, payload=self.finished(event="workflow_dispatch")))
+        self.assertFalse(runs(RELEASE_PR, "release-pr", "workflow_run", {}, payload=self.finished(actor=1)))
 
 
 class AcceptanceGate(unittest.TestCase):

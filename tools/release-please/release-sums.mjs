@@ -194,18 +194,9 @@ function taggedBefore(repoDir, release, commit) {
   return ancestor.status === 0;
 }
 
-// requireMergeTree refuses a git older than 2.38, the first whose merge-tree
-// writes a merge's tree (--write-tree) without a work tree or index.
-export function requireMergeTree(version) {
-  const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(version) ?? [];
-  if (major === undefined || Number(major) < 2 || (Number(major) === 2 && Number(minor) < 38)) {
-    throw new Error(`git 2.38 or later is required for git merge-tree --write-tree; found ${version.trim()}`);
-  }
-}
-
 // fetchBranches fetches each branch from remote, as it is there now, and
 // returns its commit. A shallow clone fetches the whole history first, which
-// merge-tree needs to find the branches' merge base.
+// releaseBranchBuild needs to walk the release branch down to main.
 function fetchBranches(repoDir, remote, branches) {
   const git = gitIn(repoDir);
   if (git('rev-parse', '--is-shallow-repository').trim() === 'true') fetch(repoDir, `the history of ${remote}`, '--unshallow', remote);
@@ -223,23 +214,49 @@ function fetch(repoDir, what, ...args) {
   throw new Error(`fetching ${what}: ${/couldn't find remote ref/.test(detail) ? 'no such branch' : detail}`);
 }
 
+// releaseBranchBuild reads the release branch at head as release-please
+// builds it, against target, the target branch's head: release-please's
+// code-suggester (release-please/build/src/util/code-suggester) reads the
+// target branch's head (github/branch.js, getBranchHead), commits the release
+// PR's files onto it, up to 100 a commit, each commit the next one's only
+// parent and every one with the same message (github/commit-and-push.js,
+// commitAndPush; github/create-commit.js), and force-updates the branch to
+// the last. It returns {base, commits}, the commit the branch was built on
+// and the branch's commits from it, oldest first, or {problem} when the
+// commits head has and target lacks are not such a chain: none at all, a
+// merge, a root, or a message that differs from the rest. Commits of one
+// parent each, all that head has and target lacks, are one chain.
+export function releaseBranchBuild(repoDir, target, head) {
+  const listed = gitIn(repoDir)('log', '--reverse', '--topo-order', '--format=%H %P%x00%B%x00', `${target}..${head}`);
+  const commits = [];
+  const fields = listed.split('\0');
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [sha, ...parents] = fields[i].trim().split(' ');
+    commits.push({ sha, parents, message: fields[i + 1] });
+  }
+  if (commits.length === 0) return { problem: `it has no commit ${target} lacks` };
+  for (const { sha, parents, message } of commits) {
+    if (parents.length !== 1) return { problem: `${sha} has ${parents.length === 0 ? 'no parent' : `${parents.length} parents`}, where each of its commits has one` };
+    if (message !== commits[0].message) return { problem: `${sha}'s message differs from ${commits[0].sha}'s, where every one of its commits has the release PR's one message` };
+  }
+  return { base: commits[0].parents[0], commits: commits.map(commit => commit.sha) };
+}
+
 // checkReleasePullRequest checks the release PR on releaseBranch before it
-// merges into branch, both as remote has them now. It computes the tree the
-// merge commit will get (git merge-tree --write-tree): its release is what
-// the merge changes in the manifest, and its go.work.sum must hold the lines
-// that release requires of the merged go.mod files, whatever the ancestry of
-// the two heads. A merge that conflicts, or that releases nothing, is
-// reported as such; a branch or history it cannot fetch throws.
+// merges into branch, both as remote has them now. The branch must be
+// release-please's build (releaseBranchBuild) on branch's head: one built on
+// an earlier head is stale, {stale: true, base}, whatever it changes, and
+// one release-please did not build is {problem}. A current build's merge
+// commit gets head's tree, so its release is what head changes in the
+// manifest against target, and head's go.work.sum must hold the lines that
+// release requires; one that releases nothing is reported as such. A branch
+// or history it cannot fetch throws.
 export async function checkReleasePullRequest(repoDir, { remote = 'origin', branch = 'main', releaseBranch }) {
-  const git = gitIn(repoDir);
-  requireMergeTree(git('version'));
   const [target, head] = fetchBranches(repoDir, remote, [branch, releaseBranch]);
-  const merge = spawnSync('git', ['-C', repoDir, 'merge-tree', '--write-tree', '--no-messages', target, head], { encoding: 'utf8' });
-  // Exit status 1 is a conflict; anything else is an error.
-  if (merge.status === 1) return { head, target, conflict: true };
-  if (merge.status !== 0) throw new Error(`git merge-tree ${target} ${head}: ${merge.stderr.trim()}`);
-  const tree = merge.stdout.split('\n')[0];
-  return { head, target, tree, conflict: false, ...(await releaseSums(repoDir, tree, target)) };
+  const build = releaseBranchBuild(repoDir, target, head);
+  if (build.problem !== undefined) return { head, target, problem: build.problem };
+  if (build.base !== target) return { head, target, base: build.base, stale: true };
+  return { head, target, base: build.base, stale: false, ...(await releaseSums(repoDir, head, target)) };
 }
 
 // parsePushed reads a push's range, <before>..<after>, as the workflows pass

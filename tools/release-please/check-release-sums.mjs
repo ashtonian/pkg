@@ -54,12 +54,14 @@ async function main() {
     const releaseBranch = BranchName.ofTargetBranch(args.branch).toString();
     const result = await checkReleasePullRequest(args.checkout, { remote: args.remote, branch: args.branch, releaseBranch });
     const at = `${releaseBranch} at ${result.head}, merged into ${args.remote}/${args.branch} at ${result.target}`;
-    if (result.conflict) {
-      fail(`release PR conflicts with ${args.branch}; wait for release-please to rebuild it (${at})`);
+    if (result.problem !== undefined) {
+      fail(`release PR is not release-please's build: ${result.problem} (${at}). Rebuild it: push to ${args.branch}, or rerun the release-pr workflow`);
+    } else if (result.stale) {
+      fail(`release PR built from ${result.base}, ${args.branch} is at ${result.target}; wait for release-pr to rebuild it (${at})`);
     } else if (result.releases.length === 0) {
       fail(`release PR releases nothing: the merge changes no version in .release-please-manifest.json (${at})`);
     } else if (result.add.length > 0 || result.remove.length > 0) {
-      fail(`release PR's merge does not hold in go.work.sum the go.mod checksums its release requires (${at}). Rebuild the release PR (push to ${args.branch}, or rerun the release-please workflow's release-pr job) rather than editing it:\n${lines(result)}`);
+      fail(`release PR's merge does not hold in go.work.sum the go.mod checksums its release requires (${at}). Rebuild the release PR (push to ${args.branch}, or rerun the release-pr workflow) rather than editing it:\n${lines(result)}`);
     } else {
       console.log(`go.work.sum: ${at}, holds ${counted(result)}; merge it with --match-head-commit ${result.head}`);
     }

@@ -334,9 +334,9 @@ release-please-check:
 	cd tools/release-please && pnpm install --frozen-lockfile && node --test
 
 ## release-pr-check: the open release PR's merge into main, as origin has both branches now
-## (tools/release-please/check-release-sums.mjs, git 2.38 or later): it is clean, releases something, and its
-## go.work.sum holds the go.mod checksums that release requires. Run it immediately before merging the release PR,
-## with gh pr merge --match-head-commit set to the head it prints.
+## (tools/release-please/check-release-sums.mjs): it is release-please's build on main's current head, releases
+## something, and its go.work.sum holds the go.mod checksums that release requires. Run it immediately before merging
+## the release PR, with gh pr merge --match-head-commit set to the head it prints.
 release-pr-check:
 	node tools/check-pnpm.mjs
 	cd tools/release-please && pnpm install --frozen-lockfile && node check-release-sums.mjs --pull-request

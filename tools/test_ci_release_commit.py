@@ -20,8 +20,15 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 CI = (WORKFLOWS / "ci.yml").read_text()
 RELEASE = (WORKFLOWS / "release-please.yml").read_text()
+RELEASE_PR = (WORKFLOWS / "release-pr.yml").read_text()
 ACTIONLINT = (ROOT / ".github/actionlint.yaml").read_text()
 RUNS = (ROOT / "tools/release-please/runs.mjs").read_text()
+
+
+def workflow_run(workflow):
+    """The workflow_run trigger's keys, each a list."""
+    block = workflow.split("\n  workflow_run:\n", 1)[1].split("\n\n", 1)[0]
+    return {key: [item.strip() for item in items.split(",")] for key, items in re.findall(r"^    ([a-z_]+): \[(.+)\]$", block, re.M)}
 
 
 def workflow_env(workflow):
@@ -64,6 +71,24 @@ class OnePushPipeline(unittest.TestCase):
         self.assertEqual(triggers(CI), ["pull_request", "workflow_dispatch", "workflow_call"])
         self.assertEqual(triggers(RELEASE), ["push", "workflow_dispatch"])
         self.assertIn("  push:\n    branches: [main]\n", RELEASE)
+
+    def test_the_release_pr_is_rebuilt_once_each_run_of_the_pipeline_on_main_finishes(self):
+        # workflow_run names a workflow by its name:, not its file, and fires
+        # once the run has finished, whatever it concluded.
+        self.assertEqual(triggers(RELEASE_PR), ["workflow_run"])
+        name = re.search(r"^name: (.+)$", RELEASE, re.M)[1]
+        self.assertEqual(workflow_run(RELEASE_PR), {"workflows": [name], "types": ["completed"], "branches": ["main"]})
+        self.assertEqual(jobs(RELEASE_PR), ["release-pr"])
+        release_pr = job(RELEASE_PR, "release-pr")
+        self.assertEqual(permissions(RELEASE_PR), {"contents": "read"})
+        self.assertEqual(permissions(release_pr), {"contents": "write", "pull-requests": "write"})
+        # One at a time; a newer push's pending run replaces an older one's.
+        self.assertEqual(concurrency(release_pr), {"group": "release-please-pr", "cancel-in-progress": "false"})
+        self.assertIn("          fetch-depth: 0\n", release_pr)
+        self.assertIn("      - uses: ./.github/actions/release-please-tool\n", release_pr)
+        self.assertIn("        run: node tools/release-please/run.mjs --skip-github-release\n", release_pr)
+        # The pipeline only tags.
+        self.assertEqual(re.findall(r"run\.mjs (--\S+)", RELEASE), ["--skip-github-pull-request"])
 
     def test_every_push_runs_ci_once_its_releases_are_tagged(self):
         # The release job creates the tags; a go.work.sum release-sums finds
@@ -188,7 +213,7 @@ class OnePushPipeline(unittest.TestCase):
     def test_a_push_publishes_the_sdk_only_after_its_ci_passed(self):
         self.assertEqual(needs(RELEASE, "publish"), ["sdk-release", "ci"])
         self.assertIn("      RELEASE_TAG: ${{ inputs.tag || needs.sdk-release.outputs.tag }}\n", job(RELEASE, "publish"))
-        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "sdk-release", "ci", "release-pr", "publish", "unpublished", "published"})
+        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "sdk-release", "ci", "publish", "unpublished", "published"})
 
     def test_every_push_checks_the_release_at_its_commit_is_published(self):
         published = job(RELEASE, "published")

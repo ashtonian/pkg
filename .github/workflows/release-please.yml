@@ -30,7 +30,8 @@ env:
 # require therefore exist before any CI on main, whatever the commit's subject
 # or the order its pull request merged in. ci.yml itself runs only on pull
 # requests, and its scope measures a push from the last run of this workflow
-# whose every job passed.
+# whose every job passed. Once a push's run has finished, release-pr.yml
+# rebuilds the release PR.
 jobs:
   # Creates the releases every merged release PR describes, one run's job at
   # a time and none cancelled. release-please fails with DuplicateReleaseError
@@ -59,9 +60,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/release-please-tool
-      # A release PR opened with GITHUB_TOKEN does not trigger CI; set the
-      # RELEASE_PLEASE_TOKEN secret (a fine-grained token with contents and
-      # pull-request write) for checks to run on it.
+      # release-pr.yml's token: this job creates the releases and labels each
+      # merged release PR tagged.
       - id: release
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
@@ -162,32 +162,6 @@ jobs:
     secrets:
       CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
       PRIVATE_REFERENCE_PATTERNS: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
-
-  # Opens or updates the release PR with first-parent notes (tools/release-please),
-  # one run at a time: each reads main as GitHub has it when it starts, and a
-  # newer push's pending run replaces an older one's, so the last push writes
-  # the release PR last.
-  release-pr:
-    needs: release-please
-    if: github.actor_id == '4212452' && github.event_name == 'push'
-    permissions:
-      contents: write
-      pull-requests: write
-    runs-on: arc-pkg
-    timeout-minutes: 15
-    concurrency:
-      group: release-please-pr
-      cancel-in-progress: false
-    steps:
-      # The whole history: the plugin maps each branch commit to its merge.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/release-please-tool
-      - env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
-        run: node tools/release-please/run.mjs --skip-github-release
 
   # A push publishes the Parse release tagged at its commit once the push's
   # ci has passed; a dispatch, which runs neither job, publishes a tag

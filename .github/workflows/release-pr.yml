@@ -1,0 +1,45 @@
+name: release-pr
+
+# Rebuilds the release PR with first-parent notes (tools/release-please) once
+# a push's release-please run has completed, whatever it concluded, so after
+# that run tagged what the push released. A workflow of its own: a run
+# replaced while it waits for release-please-pr must not cancel the
+# release-please run that ci.yml measures later pushes from. workflow_run
+# names that workflow by its name: and runs only main's copy of this file.
+on:
+  workflow_run:
+    workflows: [release-please]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-pr:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.actor.id == '4212452'
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: arc-pkg
+    timeout-minutes: 15
+    concurrency:
+      group: release-please-pr
+      cancel-in-progress: false
+    steps:
+      # The whole history: the plugin maps each branch commit to its merge.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/release-please-tool
+      # A release PR opened with GITHUB_TOKEN does not trigger CI; the
+      # RELEASE_PLEASE_TOKEN secret (a fine-grained token with contents and
+      # pull-request write) does.
+      - env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+        run: node tools/release-please/run.mjs --skip-github-release
