@@ -141,17 +141,25 @@ func (r *rowReader) bareOf(rec *record) func(string) (any, bool) {
 	return r.bare
 }
 
-// evaluate reports whether ast selects rec: True, as a WHERE clause admits
-// a row.
-func (r *rowReader) evaluate(ast *filter.FilterAST, rec *record) (bool, error) {
-	if ast == nil || ast.Root == nil {
+// evaluate reports whether where selects rec: True, as a WHERE clause
+// admits a row. A nil where selects every row.
+func (r *rowReader) evaluate(where *filter.CompiledFilter, rec *record) (bool, error) {
+	if where == nil {
 		return true, nil
 	}
-	truth, err := filter.Evaluate(ast.Root, r.of(rec))
+	truth, err := where.Evaluate(r.of(rec))
 	if err != nil {
 		return false, err
 	}
 	return truth == filter.True, nil
+}
+
+// compiled is ast compiled to evaluate a scan's rows, nil for no filter.
+func compiled(ast *filter.FilterAST) *filter.CompiledFilter {
+	if ast == nil || ast.Root == nil {
+		return nil
+	}
+	return filter.CompileFilter(ast.Root)
 }
 
 // errRawSQL is a filter holding a policy constraint of raw SQL
@@ -215,6 +223,7 @@ func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*
 	if t == nil || selectsNone(l.Where) {
 		return def, nil, nil
 	}
+	where, matches := compiled(ast), filter.CompileLookupCond(l.Where)
 	var out []*record
 	var err error
 	n := 0
@@ -228,9 +237,9 @@ func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*
 			}
 		}
 		var ok bool
-		ok, err = filter.MatchLookupRow(l.Where, reader.bareOf(rec))
+		ok, err = matches.Match(reader.bareOf(rec))
 		if err == nil && ok {
-			ok, err = reader.evaluate(ast, rec)
+			ok, err = reader.evaluate(where, rec)
 		}
 		if err != nil {
 			return false

@@ -85,8 +85,8 @@ func (def *tableDef) lookupRows(t *tree, cond *filter.LookupCond, visit func(*re
 // otherwise, and when a value is none its key columns hold: a scan then
 // leaves the decision to the condition itself.
 func (def *tableDef) lookupRanges(cond *filter.LookupCond, rows int) ([]keyRange, bool) {
-	prefixes, ok := def.keyPrefixes(cond)
-	if !ok || len(prefixes)*bits.Len(uint(rows)) >= rows {
+	prefixes, ok := def.keyPrefixes(cond, rows)
+	if !ok {
 		return nil, false
 	}
 	ranges := make([]keyRange, 0, len(prefixes))
@@ -115,14 +115,16 @@ func (def *tableDef) lookupRanges(cond *filter.LookupCond, rows int) ([]keyRange
 // so holds a row exactly when the table's key order (core.CompareCanonical)
 // holds the row's key equal to a value; an untyped one compares by its
 // values' Go types, so ok is false for it, as it is for a condition that
-// pins no key prefix.
-func (def *tableDef) keyPrefixes(cond *filter.LookupCond) ([]core.Key, bool) {
+// pins no key prefix. ok is false too for a condition of so many values
+// that finding each one's range in a table of rows rows costs more than
+// reading the rows, before any prefix is built.
+func (def *tableDef) keyPrefixes(cond *filter.LookupCond, rows int) ([]core.Key, bool) {
 	if cond == nil || len(cond.Or) > 0 {
 		return nil, false
 	}
 	if len(cond.And) > 0 {
 		for _, c := range cond.And {
-			prefixes, ok := def.keyPrefixes(c)
+			prefixes, ok := def.keyPrefixes(c, rows)
 			if ok {
 				return prefixes, true
 			}
@@ -130,19 +132,18 @@ func (def *tableDef) keyPrefixes(cond *filter.LookupCond) ([]core.Key, bool) {
 		return nil, false
 	}
 	var columns []string
-	var prefixes []core.Key
+	var count int
 	switch cond.Op {
 	case filter.LookupOpEq:
-		columns, prefixes = []string{cond.Column}, []core.Key{{cond.Value}}
+		columns, count = []string{cond.Column}, 1
 	case filter.LookupOpIn:
-		columns = []string{cond.Column}
-		prefixes = make([]core.Key, len(cond.Values))
-		for i, v := range cond.Values {
-			prefixes[i] = core.Key{v}
-		}
+		columns, count = []string{cond.Column}, len(cond.Values)
 	case filter.LookupOpKeyIn:
-		columns, prefixes = cond.Columns, cond.Keys
+		columns, count = cond.Columns, len(cond.Keys)
 	default:
+		return nil, false
+	}
+	if count*bits.Len(uint(rows)) >= rows {
 		return nil, false
 	}
 	if len(columns) == 0 || len(columns) > len(def.key) || len(cond.Types) != len(columns) {
@@ -154,6 +155,18 @@ func (def *tableDef) keyPrefixes(cond *filter.LookupCond) ([]core.Key, bool) {
 		if c.name != name || !typed || !typesAgree(c.typ, cond.Types[i]) {
 			return nil, false
 		}
+	}
+	var prefixes []core.Key
+	switch cond.Op {
+	case filter.LookupOpEq:
+		prefixes = []core.Key{{cond.Value}}
+	case filter.LookupOpIn:
+		prefixes = make([]core.Key, len(cond.Values))
+		for i, v := range cond.Values {
+			prefixes[i] = core.Key{v}
+		}
+	case filter.LookupOpKeyIn:
+		prefixes = cond.Keys
 	}
 	return prefixes, true
 }

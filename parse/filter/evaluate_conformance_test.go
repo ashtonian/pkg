@@ -18,7 +18,8 @@ import (
 
 // The reference evaluator answers every conformance case the SQL dialects
 // answer: over rows held as Go values, and over paths whose documents are
-// held as JSON text, Go structs or decoded JSON.
+// held as JSON text, Go structs or decoded JSON. A compiled filter
+// (CompileFilter) gives its truth, or its failure, on every row.
 
 func TestEvaluateConformance(t *testing.T) {
 	filtertest.Run(t, evaluateOver(filtertest.Records(), func(r filtertest.Record) (string, filter.Row) {
@@ -287,10 +288,15 @@ func TestEvaluatePathConformance(t *testing.T) {
 // Evaluate holds True.
 func evaluateOver[R any](records []R, row func(R) (string, filter.Row)) filtertest.Backend {
 	return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
+		root := f.AST().Root
+		compiled := filter.CompileFilter(root)
 		var ids []string
 		for _, r := range records {
 			id, rw := row(r)
-			truth, err := filter.Evaluate(f.AST().Root, rw)
+			truth, err := filter.Evaluate(root, rw)
+			compiledTruth, compiledErr := compiled.Evaluate(rw)
+			require.Equal(t, err != nil, compiledErr != nil, "row %s: Evaluate's error %v, the compiled filter's %v", id, err, compiledErr)
+			require.Equal(t, truth, compiledTruth, "row %s: the compiled filter's truth", id)
 			if err != nil {
 				return nil, err
 			}

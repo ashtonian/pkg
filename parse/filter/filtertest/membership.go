@@ -3,6 +3,7 @@ package filtertest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -168,7 +169,9 @@ func MembershipCases() []MembershipCase {
 }
 
 // Lookups resolves the cases' memberships over LookupTables with
-// filter.MatchLookupRow: the in-memory answer to every lookup.
+// filter.MatchLookupRow: the in-memory answer to every lookup. Each row is
+// matched by the compiled condition too (filter.CompileLookupCond), and a
+// lookup fails where the two disagree.
 func Lookups() filter.MembershipLookup { return tableLookup(LookupTables()) }
 
 type tableLookup []LookupTable
@@ -193,15 +196,21 @@ func (ts tableLookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any
 			return nil, fmt.Errorf("filtertest: table %q has no column %q", l.Table, name)
 		}
 	}
+	compiled := filter.CompileLookupCond(l.Where)
 	var out []any
 	for _, row := range t.Rows {
-		ok, err := filter.MatchLookupRow(l.Where, func(name string) (any, bool) {
+		column := func(name string) (any, bool) {
 			c := slices.IndexFunc(t.Columns, func(c LookupColumn) bool { return c.Name == name })
 			if c < 0 {
 				return nil, false
 			}
 			return row[c], true
-		})
+		}
+		ok, err := filter.MatchLookupRow(l.Where, column)
+		compiledOK, compiledErr := compiled.Match(column)
+		if ok != compiledOK || (err == nil) != (compiledErr == nil) {
+			return nil, fmt.Errorf("filtertest: lookup of %q: the compiled condition answers %v, MatchLookupRow %v: %w", l.Table, compiledOK, ok, errors.Join(compiledErr, err))
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -132,11 +132,12 @@ type lister struct {
 	// (filter.RelationScope.RowTenant) resolves them per row tenant:
 	// tenantAt is the tenant column's position, open the filter with every
 	// relation and membership unknown, which decides most rows without
-	// resolving them, and byTenant each tenant's resolved filter.
-	where    *filter.FilterAST
+	// resolving them, and byTenant each tenant's resolved filter. Each is
+	// compiled once, for every row the list reads.
+	where    *filter.CompiledFilter
 	tenantAt int
-	open     *filter.FilterAST
-	byTenant map[tenantGroup]*filter.FilterAST
+	open     *filter.CompiledFilter
+	byTenant map[tenantGroup]*filter.CompiledFilter
 }
 
 // tenantGroup names a governed list's row tenant: its canonical text, or
@@ -384,7 +385,7 @@ func (l *lister) resolve(ctx context.Context) error {
 		if err != nil {
 			return parse.StatementFailed(l.table, "page", err)
 		}
-		l.where = resolved.AST()
+		l.where = compiled(resolved.AST())
 		return nil
 	}
 	at, ok := l.def.index[scope.RowTenant]
@@ -392,8 +393,8 @@ func (l *lister) resolve(ctx context.Context) error {
 		return fmt.Errorf("parsememory: row tenant column %q is no column of table %q", scope.RowTenant, l.table)
 	}
 	l.tenantAt = at
-	l.open = &filter.FilterAST{Root: unresolved(ast.Root)}
-	l.byTenant = map[tenantGroup]*filter.FilterAST{}
+	l.open = filter.CompileFilter(unresolved(ast.Root))
+	l.byTenant = map[tenantGroup]*filter.CompiledFilter{}
 	return nil
 }
 
@@ -411,7 +412,7 @@ func (l *lister) selects(ctx context.Context, rec *record) (bool, tenantGroup, a
 	if err != nil {
 		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
 	}
-	truth, err := filter.Evaluate(l.open.Root, l.reader.of(rec))
+	truth, err := l.open.Evaluate(l.reader.of(rec))
 	if err != nil {
 		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
 	}
@@ -451,7 +452,7 @@ func (l *lister) rowTenant(rec *record) (tenantGroup, any, error) {
 
 // tenantFilter is the governed list's filter with its relations bound to
 // tenant, resolved once per tenant.
-func (l *lister) tenantFilter(ctx context.Context, group tenantGroup, tenant any) (*filter.FilterAST, error) {
+func (l *lister) tenantFilter(ctx context.Context, group tenantGroup, tenant any) (*filter.CompiledFilter, error) {
 	where, ok := l.byTenant[group]
 	if ok {
 		return where, nil
@@ -460,7 +461,7 @@ func (l *lister) tenantFilter(ctx context.Context, group tenantGroup, tenant any
 	if err != nil {
 		return nil, parse.StatementFailed(l.table, "page", err)
 	}
-	where = resolved.AST()
+	where = compiled(resolved.AST())
 	l.byTenant[group] = where
 	return where, nil
 }

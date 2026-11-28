@@ -128,7 +128,15 @@ func NormalizeScalar(dt FieldType, kind reflect.Kind, v any) (any, error) {
 		}
 		return f, nil
 	case FieldTypeDecimal:
-		return DecimalText(plainString(v))
+		s, err := DecimalText(plainString(v))
+		if err != nil {
+			return nil, err
+		}
+		held, ok := v.(string)
+		if ok && held == s {
+			return v, nil // boxing s again would allocate
+		}
+		return s, nil
 	case FieldTypeBool:
 		b, ok := boolean(v)
 		if !ok {
@@ -175,6 +183,10 @@ func canonicalText(dt FieldType, v any) (string, error) {
 		}
 		return s, nil
 	case FieldTypeUUID:
+		s, isText := v.(string)
+		if isText && canonicalUUID(s) {
+			return s, nil // a stored UUID is read on every row a filter or set reads; formatting it again allocates
+		}
 		id, err := uuidOf(v)
 		if err != nil {
 			return "", err
@@ -213,6 +225,28 @@ func canonicalText(dt FieldType, v any) (string, error) {
 		return normalizeMACAddr(v)
 	}
 	return "", fmt.Errorf("a %s value has no canonical text", dt)
+}
+
+// canonicalUUID reports s is a UUID's canonical text: lower-case
+// hexadecimal, hyphenated 8-4-4-4-12, the text uuid.UUID.String writes.
+func canonicalUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // uuidOf is the UUID v spells, as canonicalText reads a UUID: a UUID

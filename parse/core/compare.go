@@ -253,11 +253,22 @@ func incomparable(t FieldType, x, y any) error {
 // two texts a fraction of a microsecond apart are one value there. NULL,
 // NaN, the infinities and a type of no scalar (IsKeyType) have none.
 func CanonicalText(t TypeInfo, v any) (string, error) {
-	n, err := normalizeKeyValue(t, v)
+	n, err := CanonicalValue(t, v)
 	if err != nil {
 		return "", err
 	}
 	return normalizedText(t, n)
+}
+
+// CanonicalValue is the value CanonicalText writes out as v's text: a
+// string, bool, int64, uint64 or float64, a float32 column's at float32
+// precision. Two are equal (==) exactly when their texts are, so a set
+// keyed by it finds a value by its canonical text without writing the
+// text out. A value already in that form is returned as it is, so reading
+// a stored value allocates nothing. A value CanonicalText has no text for
+// is an error.
+func CanonicalValue(t TypeInfo, v any) (any, error) {
+	return normalizeKeyValue(t, v)
 }
 
 // CompareCanonicalTexts orders a and b, two canonical texts (CanonicalText)

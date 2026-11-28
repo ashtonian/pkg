@@ -236,25 +236,31 @@ func isNilReference(v any) bool {
 //     WGS 84 geodesic distance (ST_DWithin on geography), $within and
 //     $intersects a box or polygon planar in lon/lat, boundary included. A
 //     point on native geometry or geography storage is an error (E2115).
+//
+// Evaluate compares a set's members with the row's value one by one; a
+// backend evaluating many rows compiles the filter once (CompileFilter).
 func Evaluate(root *FilterNode, row Row) (Truth, error) {
 	if root == nil {
 		return True, nil
 	}
-	return evaluate(root, row)
+	var uncompiled *CompiledFilter
+	return uncompiled.evaluate(root, row)
 }
 
-func evaluate(n *FilterNode, row Row) (Truth, error) {
+// evaluate is n's truth on row, each set c compiled read through its
+// index; a nil c compiled none.
+func (c *CompiledFilter) evaluate(n *FilterNode, row Row) (Truth, error) {
 	if n == nil {
 		return False, errors.New("filter: nil AST node")
 	}
 	switch n.Op {
 	case OpAnd, OpOr:
-		return evaluateLogical(n, row)
+		return c.evaluateLogical(n, row)
 	case OpNot:
 		if len(n.Children) != 1 {
 			return False, fmt.Errorf("filter: $not node has %d children, want 1", len(n.Children))
 		}
-		t, err := evaluate(n.Children[0], row)
+		t, err := c.evaluate(n.Children[0], row)
 		if err != nil || t == Unknown {
 			return t, err
 		}
@@ -265,7 +271,11 @@ func evaluate(n *FilterNode, row Row) (Truth, error) {
 		if n.Keys == nil {
 			return False, errors.New("filter: key set node has no keys")
 		}
-		return evaluate(n.Keys.expand(), row)
+		k := c.keySet(n)
+		if k != nil {
+			return c.evaluateKeySet(k, row)
+		}
+		return c.evaluate(n.Keys.expand(), row)
 	}
 	f := n.Field
 	if f == nil {
@@ -275,7 +285,7 @@ func evaluate(n *FilterNode, row Row) (Truth, error) {
 		return False, unresolvableRelation(f, "is evaluated outside SQL only once resolved (ResolveMemberships)")
 	}
 	if n.Op == OpSome || n.Op == OpNone {
-		return evaluateElements(n, row)
+		return c.evaluateElements(n, row)
 	}
 	if isGeoOp(n.Op) && f.DataType == core.FieldTypeGeo {
 		return evaluateGeo(n, row)
@@ -284,12 +294,12 @@ func evaluate(n *FilterNode, row Row) (Truth, error) {
 	if err != nil {
 		return False, err
 	}
-	return compareLeaf(f, n.Op, n.Value, v, present)
+	return compareLeaf(f, n.Op, n.Value, v, present, c.memberSet(n))
 }
 
 // evaluateLogical applies Kleene AND / OR: a False (AND) or True (OR) child
 // decides; otherwise any Unknown child makes the node Unknown.
-func evaluateLogical(n *FilterNode, row Row) (Truth, error) {
+func (c *CompiledFilter) evaluateLogical(n *FilterNode, row Row) (Truth, error) {
 	if len(n.Children) == 0 {
 		return False, fmt.Errorf("filter: %s node has no children", n.Op)
 	}
@@ -298,8 +308,8 @@ func evaluateLogical(n *FilterNode, row Row) (Truth, error) {
 		decides = True
 	}
 	unknown := false
-	for _, c := range n.Children {
-		t, err := evaluate(c, row)
+	for _, child := range n.Children {
+		t, err := c.evaluate(child, row)
 		if err != nil {
 			return False, err
 		}
@@ -320,7 +330,7 @@ func evaluateLogical(n *FilterNode, row Row) (Truth, error) {
 // array: EXISTS / NOT EXISTS of an element its child holds for. A NULL
 // array, or a document that is not an array, has no elements, so the
 // predicate is never Unknown.
-func evaluateElements(n *FilterNode, row Row) (Truth, error) {
+func (c *CompiledFilter) evaluateElements(n *FilterNode, row Row) (Truth, error) {
 	f := n.Field
 	if f.Elements == nil && !isScalarArray(f) {
 		return False, fmt.Errorf("filter: $%s on %s: the field has no elements", n.Op, f.ExternalName)
@@ -341,7 +351,7 @@ func evaluateElements(n *FilterNode, row Row) (Truth, error) {
 			found = true
 			break
 		}
-		t, err := evaluate(n.Children[0], ElementRow{Element: e})
+		t, err := c.evaluate(n.Children[0], ElementRow{Element: e})
 		if err != nil {
 			return False, err
 		}
@@ -427,8 +437,9 @@ func (r ElementRow) Value(f *FieldSchema) (any, bool, error) {
 }
 
 // compareLeaf answers one comparison of the row's value v (present false for
-// NULL) with the filter's value lit.
-func compareLeaf(f *FieldSchema, op FilterOperator, lit, v any, present bool) (Truth, error) {
+// NULL) with the filter's value lit, a `$in` / `$nin` set's through members
+// when it was compiled (CompileFilter), nil when not.
+func compareLeaf(f *FieldSchema, op FilterOperator, lit, v any, present bool, members *memberIndex) (Truth, error) {
 	// Decided before the value, so an operator the type does not define
 	// fails on every row, NULL or not.
 	if op == OpExists {
@@ -470,6 +481,12 @@ func compareLeaf(f *FieldSchema, op FilterOperator, lit, v any, present bool) (T
 		}
 		return truthOf(ordered(c, op)), nil
 	case OpIn, OpNin:
+		if members != nil {
+			t, decided, err := members.truth(f, op, v)
+			if decided || err != nil {
+				return t, err
+			}
+		}
 		return membershipTruth(f, op, lit, v)
 	case OpContains, OpLike, OpILike:
 		s, ok := v.(string)

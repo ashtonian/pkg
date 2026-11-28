@@ -191,10 +191,10 @@ func (e executor) updater(w *write, res *backend.Resource, scope filter.Relation
 }
 
 // resolve is where, a filter over the resource's table, with its relations
-// and memberships resolved under the update's scope, so each row is
-// evaluated without a lookup; a lookup's failure fails the part named
-// step. A filter holding raw SQL is refused.
-func (u *updater) resolve(ctx context.Context, where *filter.FilterAST, step string) (*filter.FilterAST, error) {
+// and memberships resolved under the update's scope and compiled, so each
+// row is evaluated without a lookup; a lookup's failure fails the part
+// named step. A filter holding raw SQL is refused.
+func (u *updater) resolve(ctx context.Context, where *filter.FilterAST, step string) (*filter.CompiledFilter, error) {
 	if where == nil {
 		return nil, nil
 	}
@@ -206,12 +206,12 @@ func (u *updater) resolve(ctx context.Context, where *filter.FilterAST, step str
 	if err != nil {
 		return nil, parse.StatementFailed(u.res.Table, step, err)
 	}
-	return resolved.AST(), nil
+	return compiled(resolved.AST()), nil
 }
 
 // targets are the rows where selects, in key order: those of keys, each
 // looked up by key, or, for no keys, those a scan of the table finds.
-func (u *updater) targets(ctx context.Context, where *filter.FilterAST, keys []core.Key) ([]*record, error) {
+func (u *updater) targets(ctx context.Context, where *filter.CompiledFilter, keys []core.Key) ([]*record, error) {
 	t := u.w.rows(u.def.name)
 	if t == nil {
 		return nil, nil
@@ -260,7 +260,7 @@ func (u *updater) targets(ctx context.Context, where *filter.FilterAST, keys []c
 }
 
 // target is the row of key that where selects, nil for none.
-func (u *updater) target(where *filter.FilterAST, key core.Key) (*record, error) {
+func (u *updater) target(where *filter.CompiledFilter, key core.Key) (*record, error) {
 	t := u.w.rows(u.def.name)
 	if t == nil {
 		return nil, nil
