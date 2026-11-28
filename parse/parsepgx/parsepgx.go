@@ -60,10 +60,10 @@ func ContainmentMaxValues(n int) Option {
 	return func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
 }
 
-// SettleTimeout bounds each statement that settles an update's
-// transaction: COMMIT, ROLLBACK, RELEASE SAVEPOINT and ROLLBACK TO
-// SAVEPOINT; and the ROLLBACK of a one-snapshot list's that failed. It must
-// be positive; the default is parse.DefaultSettleTimeout.
+// SettleTimeout bounds each statement that settles a transaction past the
+// caller's cancellation: an update's COMMIT, ROLLBACK, RELEASE SAVEPOINT
+// and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
+// failed. It must be positive; the default is parse.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
 	return func(cfg *config) { cfg.settle = d }
 }
