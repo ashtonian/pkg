@@ -92,9 +92,9 @@ jobs:
           persist-credentials: false
       # Every runs-on label must be one a runner of this repository carries,
       # or the job waits until it is cancelled; macos-latest is GitHub's.
-      - uses: ashtonian/go-ci-actions/runner-labels@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions/runner-labels@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
       # Go for scope's package graph; nothing is built.
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.x'
           cache-mode: off
@@ -111,7 +111,7 @@ jobs:
       # files tests read outside their package. tools/test_ci_release_checks.py
       # keeps both, and the module lists, in step with the Makefile and tests.
       - id: scope
-        uses: ashtonian/go-ci-actions/scope@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+        uses: ashtonian/go-ci-actions/scope@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           workflow: ci.yml
           jobs: |
@@ -200,7 +200,7 @@ jobs:
       # GitHub shows the job passed there, and its selection covers this one.
       - id: accepted
         if: github.event_name == 'push'
-        uses: ashtonian/go-ci-actions/acceptance@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+        uses: ashtonian/go-ci-actions/acceptance@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           mode: verify
           base: ${{ steps.scope.outputs.base }}
@@ -226,7 +226,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -286,7 +286,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -357,7 +357,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -400,7 +400,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -422,7 +422,7 @@ jobs:
           persist-credentials: false
       # Before pnpm: points pnpm at the runner's in-cluster npm cache when it answers,
       # and leaves npmjs otherwise.
-      - uses: ashtonian/go-ci-actions/npm-registry@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions/npm-registry@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
       # pnpm next: setup-node's pnpm cache asks pnpm for its store path. The version
       # comes from the SDK's packageManager field.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -474,13 +474,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
       - name: Record every parse package's benchmarks and profiles
         run: tools/bench-parse.sh parse-benchmarks
-      - uses: ashtonian/go-ci-actions/upload-artifact@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions/upload-artifact@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           name: parse-benchmarks-${{ github.sha }}
           path: parse-benchmarks
@@ -497,7 +497,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.26.x'
           cache-dependency-path: "**/go.sum"
@@ -535,7 +535,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -569,7 +569,7 @@ jobs:
           # golangci-lint reports the issues new since the merge base with
           # origin/main (.golangci.yml), which needs main's history.
           fetch-depth: 0
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.0'
           cache-dependency-path: "**/go.sum"
@@ -605,7 +605,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions/acceptance@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions/acceptance@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           mode: record
           results: ${{ toJSON(needs) }}
