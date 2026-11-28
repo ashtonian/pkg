@@ -5,6 +5,7 @@ it needs failed or was skipped, so each such gate is listed here with the
 upstream results it runs after, and no other condition calls one."""
 from pathlib import Path
 import itertools
+import json
 import re
 import unittest
 
@@ -18,6 +19,7 @@ CI = WORKFLOWS["ci.yml"]
 RELEASE = WORKFLOWS["release-please.yml"]
 RELEASE_PR = WORKFLOWS["release-pr.yml"]
 OWNER = "4212452"
+REPOSITORY = "ashtonian/pkg"
 
 # The gates that run after a failed or skipped upstream job, by design.
 STATUS_GATES = {
@@ -34,7 +36,7 @@ RESULTS = ("success", "failure", "cancelled", "skipped")
 def context(event, results, outputs=None, actor=OWNER, payload=None):
     outputs = outputs or {}
     return {
-        "github": {"actor_id": actor, "event_name": event, "event": payload or {}},
+        "github": {"actor_id": actor, "event_name": event, "event": payload or {}, "repository": REPOSITORY},
         "needs": {name: {"result": result, "outputs": outputs.get(name, {})} for name, result in results.items()},
         "inputs": {},
         "vars": {},
@@ -133,8 +135,9 @@ class ReleaseGates(unittest.TestCase):
         for name in ("release-please", "release-sums", "sdk-release", "ci"):
             with self.subTest(failed=name):
                 self.assertEqual(self.push({name: "failure"})["publish"], "skipped")
-        # ci replaced by a newer push's skips it, as does the run cancelled
-        # by hand.
+        # ci replaced by a newer push's ends cancelled while cancelled()
+        # stays false here (runs 46199840458 and 46199840477), so its result
+        # skips it; the run cancelled by hand makes cancelled() true.
         for cancelled in (False, True):
             self.assertFalse(runs(RELEASE, "publish", "push", {"ci": "cancelled"}, cancelled, outputs=self.TAGGED))
         self.assertFalse(runs(RELEASE, "publish", "push", {}, cancelled=True, outputs=self.TAGGED))
@@ -145,7 +148,8 @@ class ReleaseGates(unittest.TestCase):
         self.assertEqual(self.push()["unpublished"], "skipped")
         self.assertEqual(self.push({"sdk-release": "failure"}, outputs=self.REFUSED)["unpublished"], "skipped")
         # Once sdk-release has refused one, neither a job cancelled elsewhere
-        # in the run nor the run cancelled by hand hides the refusal.
+        # in the run, which leaves cancelled() false, nor the run cancelled
+        # by hand, which makes it true, hides the refusal.
         for cancelled in (False, True):
             with self.subTest(cancelled=cancelled):
                 self.assertTrue(runs(RELEASE, "unpublished", "push", {"sdk-release": "success"}, cancelled, outputs=self.REFUSED))
@@ -194,6 +198,25 @@ class CancelledJob(unittest.TestCase):
                 run = simulate(RELEASE, "push", {name: "cancelled"}, outputs=self.OUTPUTS)
                 self.assertEqual({job for job, result in run.items() if result == "skipped"}, skipped)
                 self.assertEqual(run["published"], "success" if name != "published" else "cancelled")
+
+    def test_acceptance_records_no_ci_run_any_job_of_which_ended_cancelled(self):
+        # ci.yml's jobs share its workflow-level group, which replaces or
+        # cancels a run whole; any of them can still end cancelled alone.
+        every = {"scope": {"jobs": json.dumps(jobs(CI)), "selected": json.dumps(jobs(CI))}}
+        owners = {"pull_request": {"user": {"id": int(OWNER)}, "head": {"repo": {"full_name": REPOSITORY}}}}
+        for event, idle in (("pull_request", {"parse-benchmarks"}), ("workflow_dispatch", set())):
+            ran = simulate(CI, event, outputs=every, payload=owners)
+            self.assertEqual({job for job, result in ran.items() if result == "skipped"}, idle, event)
+            for name in set(jobs(CI)) - idle - {"accepted"}:
+                with self.subTest(event=event, cancelled=name):
+                    run = simulate(CI, event, {name: "cancelled"}, outputs=every, payload=owners)
+                    skipped = {job for job, result in run.items() if result == "skipped"} - idle
+                    if name == "scope":
+                        self.assertEqual(skipped, set(jobs(CI)) - idle - {"scope"})
+                    else:
+                        # accepted does not need parse-benchmarks, which runs on
+                        # pushes and dispatches alone.
+                        self.assertEqual(skipped, {"accepted"} if name in needs(CI, "accepted") else set())
 
     def test_a_replaced_release_pr_leaves_every_other_job_alone(self):
         # Its run holds it alone; release-please.yml's runs do not hold it.

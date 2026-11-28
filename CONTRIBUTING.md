@@ -514,7 +514,8 @@ release-please.yml`) and its receipts from `ci.yml`'s pull request runs. A push'
 waiting behind another's is replaced by the next push's, and its run shows cancelled, except
 a push whose run publishes a Parse release (`publishes: true`): its `ci` has a concurrency
 group of its own, since `publish` waits for it. A replaced job leaves `cancelled()` false in
-the rest of its run (probed 2026-11-28), so a gate that calls `always()` or `!cancelled()`
+the rest of its run (probed 2026-11-28, runs 46199840458 and 46199840477 of this
+repository), so a gate that calls `always()` or `!cancelled()`
 runs after it unless the gate reads that job's result: `publish` requires `ci`'s and
 `sdk-release`'s success, `unpublished` `sdk-release`'s, and `published` runs whatever they
 did and reads `publish`'s result itself. `tools/test_ci_job_gates.py` holds what every job
