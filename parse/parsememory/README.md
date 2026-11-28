@@ -80,7 +80,7 @@ The provider has no other setting: no timeouts (nothing leaves the process; ever
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `Observer(o)` | `parse.Observer` | none: nothing is reported | Reports each part of a request the provider runs, and each that begins or settles its write, savepoint or transaction, to `o` as a stage ([observing stages](../docs/operations.md#observing-stages)). The commit and rollback of a transaction the application began and wrapped (`Tx`) are the application's and are not reported; the requests run in it are. |
+| `Observer(o)` | `parse.Observer` | none: nothing is reported | Reports each part of a request the provider runs, and each that begins or settles its write, savepoint or transaction, to `o` as a stage ([observing stages](../docs/operations.md#observing-stages)). The commit and rollback of a transaction the application began and wrapped (`Tx`) are the application's and are not reported; the requests run in it are. `o`'s methods must not panic; a typed nil pointer is an observer whose methods are called. |
 
 ## External Dependencies
 

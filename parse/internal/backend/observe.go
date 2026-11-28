@@ -96,6 +96,28 @@ func (op Request) RunSpan(ctx context.Context, name core.StageName, relation str
 	return op.observe(ctx, name, relation, args, run)
 }
 
+// Settle runs end, which settles what the request holds (a transaction's
+// commit or rollback, a savepoint's release or rollback, the memory
+// provider's writer), as the stage name, reported as Run reports it. When
+// the observer panics before end runs, undo runs in its place as the panic
+// unwinds, so a panicking observer leaves nothing held: the rollback for a
+// commit, end itself for a rollback.
+func (op Request) Settle(ctx context.Context, name core.StageName, end, undo func(context.Context) error) error {
+	if op.observing == nil {
+		return end(ctx)
+	}
+	ran := false
+	defer func() {
+		if !ran {
+			_ = undo(ctx)
+		}
+	}()
+	return op.observe(ctx, name, "", nil, func(ctx context.Context, _ StageSpan) error {
+		ran = true
+		return end(ctx)
+	})
+}
+
 func (op Request) observe(ctx context.Context, name core.StageName, relation string, args []any, run func(context.Context, StageSpan) error) error {
 	ctx, span := op.start(ctx, name, relation, args)
 	// After run returns, its end is reported and this one is not.

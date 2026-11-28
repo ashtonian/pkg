@@ -400,7 +400,8 @@ type DB interface {
 	Executor
 	// Begin begins a transaction the caller settles (parse.Provider.Begin).
 	// The transaction is not bound to ctx's cancellation: it lasts until
-	// Commit or Rollback.
+	// Commit or Rollback. A failure names the stage it failed at
+	// (parse.StatementFailed): the begin, or PostgreSQL's acquire.
 	Begin(ctx context.Context) (Tx, error)
 	// Join is the executor that runs requests in tx, a transaction Begin
 	// began or a provider package wrapped (Transaction), configured as the
@@ -410,7 +411,11 @@ type DB interface {
 }
 
 // Tx is a transaction a caller holds and settles. Rollback of a
-// transaction already settled does nothing and returns nil.
+// transaction already settled does nothing and returns nil. Commit's and
+// Rollback's errors are the causes, the commit's or the rollback's stage's
+// end, which parse.Tx names (parse.StatementFailed): sqlexec, which reports
+// those stages for the SQL providers, cannot. A COMMIT whose outcome is
+// unknown wraps parse.ErrCommitUnknown.
 type Tx interface {
 	Executor
 	Commit(ctx context.Context) error

@@ -140,14 +140,19 @@ var errNoRow = errors.New("no row")
 // DB is a SQL provider's database.
 type DB interface {
 	Conn
-	// Begin begins a transaction the caller settles (parse.Provider.Begin).
+	// Begin begins a transaction the caller settles (parse.Provider.Begin),
+	// each statement that takes its connection or begins it a stage of op.
 	// The transaction is not bound to ctx's cancellation: it lasts until
-	// Commit or Rollback.
-	Begin(ctx context.Context) (Tx, error)
+	// Commit or Rollback. A failure names the stage it failed at
+	// (parse.StatementFailed), and leaves nothing held, as does a panic of
+	// op's observer.
+	Begin(ctx context.Context, op backend.Request) (Tx, error)
 }
 
 // Tx is a transaction a caller holds and settles. Rollback of a
-// transaction already settled does nothing and returns nil.
+// transaction already settled does nothing and returns nil. Commit's and
+// Rollback's errors are the causes (backend.Tx): a COMMIT whose outcome is
+// unknown wraps parse.ErrCommitUnknown.
 type Tx interface {
 	Conn
 	Commit(ctx context.Context) error

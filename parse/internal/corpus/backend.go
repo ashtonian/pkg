@@ -83,6 +83,10 @@ type Variant struct {
 	// Observer is told of every stage the provider runs (parsesql.Observer,
 	// parsepgx.Observer, parsememory.Observer); nil for none.
 	Observer parse.Observer
+	// MaxConns caps the PostgreSQL provider's pool at that many
+	// connections; 0 for the pool's default. SQLite's in-memory database
+	// is one connection whatever it says.
+	MaxConns int32
 }
 
 // sqlStateError is a database error that carries its SQLSTATE code, as
@@ -234,6 +238,13 @@ func sessionParams(params map[string]string) sqlBackendOption {
 // observing reports every stage of the provider b opens to o.
 func observing(o parse.Observer) sqlBackendOption {
 	return func(b *sqlBackend) { b.variant.Observer = o }
+}
+
+// oneConnection opens PostgreSQL's pool with one connection, as SQLite's
+// in-memory database has, so a connection a request keeps from the pool
+// wedges the next request.
+func oneConnection() sqlBackendOption {
+	return on(Postgres, func(b *sqlBackend) { b.variant.MaxConns = 1 })
 }
 
 // hooked opens SQLite through the driver that reports each statement to the

@@ -53,6 +53,7 @@ const (
 	StageOwner               = core.StageOwner
 	StageRelations           = core.StageRelations
 	StageReread              = core.StageReread
+	StageAcquire             = core.StageAcquire
 	StageBegin               = core.StageBegin
 	StageSnapshot            = core.StageSnapshot
 	StageSavepoint           = core.StageSavepoint
@@ -62,8 +63,8 @@ const (
 	StageCommit              = core.StageCommit
 )
 
-// ErrStageNotRun is the end of a stage of a pipelined batch after one of
-// the batch that failed, whose result was never read (core.ErrStageNotRun).
+// ErrStageNotRun is the end of a stage of a pipelined batch whose result
+// was never read because another stage of it failed (core.ErrStageNotRun).
 var ErrStageNotRun = core.ErrStageNotRun
 
 // ErrStagePanicked is the failure of a stage the request panicked in

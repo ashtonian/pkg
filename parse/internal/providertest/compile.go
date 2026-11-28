@@ -57,7 +57,9 @@ func (noDatabase) Snapshot(context.Context, backend.Request, time.Duration, func
 	return ErrNoDatabase
 }
 
-func (noDatabase) Begin(context.Context) (sqlexec.Tx, error) { return nil, ErrNoDatabase }
+func (noDatabase) Begin(context.Context, backend.Request) (sqlexec.Tx, error) {
+	return nil, ErrNoDatabase
+}
 
 // Bare is a provider named name that compiles no SQL (a nil dialect) and
 // supports none of the operations a provider may lack

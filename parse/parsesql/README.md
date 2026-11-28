@@ -95,7 +95,14 @@ parse's SQLite statements need **SQLite 3.47.0** or later (`MinSQLiteVersion`), 
 
 `Open` puts `_busy_timeout` (from `busy_timeout`) and `_txlock=immediate` in the DSN, so every transaction on its database begins `IMMEDIATE`, the application's own on `DB()` included. The journal mode is the DSN's ([SQLite configuration](#sqlite-configuration)).
 
-`New` takes its configuration as options: `SettleTimeout(d)` (default `parse.DefaultSettleTimeout`; must be positive) and `Observer(o)` (default none: nothing is reported), which reports every stage the provider runs to `o`, a `parse.Observer` ([observing stages](../docs/operations.md#observing-stages)); the `COMMIT` and `ROLLBACK` of a transaction the application began and wrapped (`Tx`) are the application's and are not reported, while the requests run in it are. `Open` and `Choice` take the same options after `Config`, applied after the settle timeout `Config` sets. The connection, its pool limits, its journal mode and its transaction mode belong to the caller's `*sql.DB`, set as [SQLite configuration](#sqlite-configuration) lists. The functions take no configuration: they are pure and deterministic.
+`New` takes these options:
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `SettleTimeout(d)` | `time.Duration` | `10s` (`parse.DefaultSettleTimeout`) | As `settle_timeout` above. Must be positive. |
+| `Observer(o)` | `parse.Observer` | none: nothing is reported | Reports each stage the provider runs to `o`: every statement of a resource's requests and every one that begins or settles their transaction or savepoint ([observing stages](../docs/operations.md#observing-stages)). The `COMMIT` and `ROLLBACK` of a transaction the application began and wrapped (`Tx`) are the application's and are not reported; the requests run in it are. `o`'s methods must not panic; a typed nil pointer is an observer whose methods are called. |
+
+`Open` and `Choice` take the same options after `Config`, applied after the settle timeout `Config` sets. The connection, its pool limits, its journal mode and its transaction mode belong to the caller's `*sql.DB`, set as [SQLite configuration](#sqlite-configuration) lists. The functions take no configuration: they are pure and deterministic.
 
 ## SQLite configuration
 

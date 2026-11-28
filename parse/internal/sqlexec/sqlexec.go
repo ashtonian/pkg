@@ -71,9 +71,7 @@ type database struct {
 }
 
 func (d database) Begin(ctx context.Context) (backend.Tx, error) {
-	ctx, span := d.request("", core.OperationTransaction).Start(ctx, core.StageBegin, "", nil)
-	tx, err := d.db.Begin(ctx)
-	span.End(err)
+	tx, err := d.db.Begin(ctx, d.request("", core.OperationTransaction))
 	if err != nil {
 		return nil, err
 	}
@@ -114,26 +112,29 @@ type transaction struct {
 	settled *atomic.Bool
 }
 
+// Commit commits the transaction as its commit stage, or rolls it back
+// when the observer panics before the COMMIT is sent.
 func (t transaction) Commit(ctx context.Context) error {
-	return t.settle(ctx, core.StageCommit, t.tx.Commit)
+	if t.settled == nil {
+		return t.tx.Commit(ctx)
+	}
+	commit := func(ctx context.Context) error {
+		t.settled.Store(true)
+		return t.tx.Commit(ctx)
+	}
+	return t.request("", core.OperationTransaction).Settle(ctx, core.StageCommit, commit, t.rollback)
 }
 
 func (t transaction) Rollback(ctx context.Context) error {
-	if t.settled != nil && t.settled.Load() {
+	if t.settled == nil || t.settled.Load() {
 		return t.tx.Rollback(ctx)
 	}
-	return t.settle(ctx, core.StageRollback, t.tx.Rollback)
+	return t.request("", core.OperationTransaction).Settle(ctx, core.StageRollback, t.rollback, t.rollback)
 }
 
-// settle runs end, the transaction's commit or rollback, as the stage
-// name; the transaction is settled after, whether end succeeded or not.
-func (t transaction) settle(ctx context.Context, name core.StageName, end func(context.Context) error) error {
-	if t.settled == nil {
-		return end(ctx)
-	}
-	ctx, span := t.request("", core.OperationTransaction).Start(ctx, name, "", nil)
-	err := end(ctx)
+// rollback rolls an observed transaction back; it is settled from then on,
+// whether the ROLLBACK succeeds or not.
+func (t transaction) rollback(ctx context.Context) error {
 	t.settled.Store(true)
-	span.End(err)
-	return err
+	return t.tx.Rollback(ctx)
 }

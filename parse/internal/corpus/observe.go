@@ -5,9 +5,13 @@ package corpus
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"net/url"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,6 +62,74 @@ func (r *stageRecorder) StageEnd(ctx context.Context, s parse.Stage, end parse.S
 		return
 	}
 	r.stages[i].ends = append(r.stages[i].ends, recordedEnd{stage: s, end: end})
+}
+
+// observerPanicked is what a panickingObserver panics with.
+const observerPanicked = "panickingObserver: an observer that panics"
+
+// panickingObserver records stages as stageRecorder does and, once armed,
+// panics with observerPanicked at the at'th stage reported from then: as
+// it starts, before it is recorded, or, ending, as it ends, once its end
+// is recorded. It panics once; the stages a request runs as the panic
+// unwinds are recorded as any other.
+type panickingObserver struct {
+	stageRecorder
+	at     int
+	ending bool
+	// mu guards armed, started and fired.
+	mu      sync.Mutex
+	armed   bool
+	started int
+	fired   bool
+}
+
+// arm clears what was recorded and arms the observer.
+func (p *panickingObserver) arm(t *testing.T) {
+	t.Helper()
+	p.take(t)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.armed = true
+}
+
+// hasFired reports whether the observer has panicked.
+func (p *panickingObserver) hasFired() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.fired
+}
+
+// fires reports whether the observer panics now, at the stage at index i
+// as it starts or ends; it panics once.
+func (p *panickingObserver) fires(i int, ending bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.armed || ending != p.ending || i != p.at {
+		return false
+	}
+	p.armed, p.fired = false, true
+	return true
+}
+
+func (p *panickingObserver) StageStart(ctx context.Context, s parse.Stage) context.Context {
+	p.mu.Lock()
+	i := p.started
+	if p.armed {
+		p.started++
+	}
+	p.mu.Unlock()
+	if p.fires(i, false) {
+		panic(observerPanicked)
+	}
+	return p.stageRecorder.StageStart(ctx, s)
+}
+
+func (p *panickingObserver) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd) {
+	p.stageRecorder.StageEnd(ctx, s, end)
+	i, ok := ctx.Value(recordedKey{}).(int)
+	if ok && p.fires(i, true) {
+		panic(observerPanicked)
+	}
 }
 
 // observedStage is a stage that started and ended once.
@@ -137,12 +209,18 @@ func runObserver(t *testing.T, b sqlBackend) {
 		rec.take(t)
 		return r, db, rec
 	}
-	// on are the stages SQL providers and the memory provider run.
-	on := func(sql, memory []string) []string {
-		if b.engine == Memory {
+	// on are the stages each provider runs. PostgreSQL's take a connection
+	// from the pool as a stage of their own (acquire), for each batch
+	// outside a transaction and for each transaction; database/sql takes
+	// SQLite's within a stage.
+	on := func(sqlite, postgres, memory []string) []string {
+		switch b.engine {
+		case Postgres:
+			return postgres
+		case Memory:
 			return memory
 		}
-		return sql
+		return sqlite
 	}
 	// of holds every stage to the provider, the resource's table, op and
 	// the first attempt, succeeded.
@@ -178,7 +256,11 @@ func runObserver(t *testing.T, b sqlBackend) {
 		page := listPage(t, r, req, execScope())
 		stages := rec.take(t)
 		// The memory provider counts in the page's one pass.
-		assert.Equal(t, on([]string{"page", "count", "include tags"}, []string{"page", "include tags"}), stageNames(stages))
+		assert.Equal(t, on(
+			[]string{"page", "count", "include tags"},
+			[]string{"acquire", "page", "count", "acquire", "include tags"},
+			[]string{"page", "include tags"},
+		), stageNames(stages))
 		of(t, r, stages, "exec_items", parse.OperationList)
 		succeeded(t, stages)
 		assert.Equal(t, int64(len(page.Items)), stageNamed(t, stages, "page").Rows)
@@ -195,12 +277,15 @@ func runObserver(t *testing.T, b sqlBackend) {
 		described := plan.Describe()
 		assert.Equal(t, parse.OperationList, described.Operation)
 		assert.Equal(t, "exec_items", described.Table)
-		require.Len(t, described.Stages, len(stages))
+		// A plan describes its statements; the wait for a connection to
+		// send them on is the provider's.
+		statements := slices.DeleteFunc(slices.Clone(stages), func(s observedStage) bool { return s.Name == parse.StageAcquire })
+		require.Len(t, described.Stages, len(statements))
 		for i, s := range described.Stages {
-			assert.Equal(t, stages[i].Name, s.Name)
-			assert.Equal(t, stages[i].Relation, s.Relation)
+			assert.Equal(t, statements[i].Name, s.Name)
+			assert.Equal(t, statements[i].Relation, s.Relation)
 			if s.Name != parse.StageInclude {
-				assert.Equal(t, stages[i].Params, s.Params, "stage %q binds what its plan describes", s.Name)
+				assert.Equal(t, statements[i].Params, s.Params, "stage %q binds what its plan describes", s.Name)
 			}
 		}
 		page0 := stageNamed(t, stages, "page")
@@ -219,7 +304,11 @@ func runObserver(t *testing.T, b sqlBackend) {
 		stages := rec.take(t)
 		// The memory provider reads every part from one snapshot it holds
 		// without a transaction.
-		assert.Equal(t, on([]string{"begin", "page", "count", "include tags", "commit"}, []string{"page", "include tags"}), stageNames(stages))
+		assert.Equal(t, on(
+			[]string{"begin", "page", "count", "include tags", "commit"},
+			[]string{"acquire", "begin", "page", "count", "include tags", "commit"},
+			[]string{"page", "include tags"},
+		), stageNames(stages))
 		of(t, r, stages, "exec_items", parse.OperationList)
 		succeeded(t, stages)
 	})
@@ -228,7 +317,11 @@ func runObserver(t *testing.T, b sqlBackend) {
 		r, _, rec := open(t)
 		res := rename(t, r, "e1", `{"name":"renamed","tags":["blue"]}`)
 		stages := rec.take(t)
-		assert.Equal(t, on([]string{"begin", "owner", "relations", "relations", "commit"}, []string{"begin", "owner", "relations", "commit"}), stageNames(stages))
+		assert.Equal(t, on(
+			[]string{"begin", "owner", "relations", "relations", "commit"},
+			[]string{"acquire", "begin", "owner", "relations", "relations", "commit"},
+			[]string{"begin", "owner", "relations", "commit"},
+		), stageNames(stages))
 		of(t, r, stages, "exec_items", parse.OperationUpdate)
 		succeeded(t, stages)
 		assert.Equal(t, int64(1), stageNamed(t, stages, "owner").Rows, "the one row written")
@@ -246,7 +339,11 @@ func runObserver(t *testing.T, b sqlBackend) {
 		_, err := r.UpdateBatch(t.Context(), rows, execScope(), parse.UpdateBatchLimits{})
 		require.NoError(t, err)
 		stages := rec.take(t)
-		assert.Equal(t, []string{"begin", "current", "owner", "commit"}, stageNames(stages))
+		assert.Equal(t, on(
+			[]string{"begin", "current", "owner", "commit"},
+			[]string{"acquire", "begin", "current", "owner", "commit"},
+			[]string{"begin", "current", "owner", "commit"},
+		), stageNames(stages))
 		of(t, r, stages, "exec_items", parse.OperationUpdateBatch)
 		succeeded(t, stages)
 		assert.Equal(t, int64(2), stageNamed(t, stages, "current").Rows)
@@ -271,9 +368,17 @@ func runObserver(t *testing.T, b sqlBackend) {
 				stages := rec.take(t)
 				// The memory provider's savepoint is a copy, which needs no
 				// release.
-				require.Equal(t, on([]string{"begin", "savepoint", "owner", "release savepoint", settle}, []string{"begin", "savepoint", "owner", settle}), stageNames(stages))
-				of(t, r, []observedStage{stages[0], stages[len(stages)-1]}, "", parse.OperationTransaction)
-				of(t, r, stages[1:len(stages)-1], "exec_items", parse.OperationUpdate)
+				require.Equal(t, on(
+					[]string{"begin", "savepoint", "owner", "release savepoint", settle},
+					[]string{"acquire", "begin", "savepoint", "owner", "release savepoint", settle},
+					[]string{"begin", "savepoint", "owner", settle},
+				), stageNames(stages))
+				began := 1
+				if b.engine == Postgres {
+					began = 2
+				}
+				of(t, r, slices.Concat(stages[:began], stages[len(stages)-1:]), "", parse.OperationTransaction)
+				of(t, r, stages[began:len(stages)-1], "exec_items", parse.OperationUpdate)
 				succeeded(t, stages)
 			})
 		}
@@ -299,6 +404,8 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.Len(t, failed, 1, "one stage failed: %v", stageNames(stages))
 		assert.Equal(t, failing.statement, failed[0].Statement())
 		require.ErrorIs(t, err, failed[0].Err, "the stage's failure is the update's")
+		_, named := errors.AsType[*parse.StatementError](failed[0].Err)
+		assert.False(t, named, "a stage ends with the cause, which the update's error names: %v", failed[0].Err)
 		assert.Equal(t, parse.StageRollbackToSavepoint, stages[len(stages)-1].Name)
 	})
 
@@ -313,29 +420,177 @@ func runObserver(t *testing.T, b sqlBackend) {
 		stages := rec.take(t)
 		// PostgreSQL's statements go in one batch; SQLite's one at a time,
 		// so the count never starts.
-		want := []string{"page"}
+		require.Equal(t, on([]string{"page"}, []string{"acquire", "page", "count"}, nil), stageNames(stages))
+		page := stageNamed(t, stages, "page")
+		require.Error(t, page.Err)
+		require.ErrorIs(t, err, page.Err)
+		_, named := errors.AsType[*parse.StatementError](page.Err)
+		assert.False(t, named, "a stage ends with the cause, which the request's error names: %v", page.Err)
 		if b.engine == Postgres {
-			want = []string{"page", "count"}
-		}
-		require.Equal(t, want, stageNames(stages))
-		require.Error(t, stages[0].Err)
-		require.ErrorIs(t, err, stages[0].Err)
-		if b.engine == Postgres {
-			assert.ErrorIs(t, stages[1].Err, parse.ErrStageNotRun)
+			assert.ErrorIs(t, stageNamed(t, stages, "count").Err, parse.ErrStageNotRun)
 		}
 	})
 
-	t.Run("a panic ends the stage it ran in as panicked, and the rollback follows", func(t *testing.T) {
-		r, db, rec := open(t)
-		panics := execPanics(r.Provider())
-		b.load(t, db, execPanicTable(), [][]any{execPanicRow()})
-		renaming, err := panics.ParseMergePatch([]byte(`{"name":"renamed"}`))
-		require.NoError(t, err)
-		assert.PanicsWithValue(t, execPanicked, func() { _, _ = panics.Update(t.Context(), renaming, parse.ByID("p1"), parse.Scope{}) })
-		stages := rec.take(t)
-		assert.Equal(t, []string{"begin", "owner", "rollback"}, stageNames(stages))
-		require.ErrorIs(t, stageNamed(t, stages, "owner").Err, parse.ErrStagePanicked)
-		assert.NoError(t, stageNamed(t, stages, "rollback").Err)
+	// A panic as a row is read ends the stage it ran in as panicked and
+	// every later stage of its batch as not run: each stage the request
+	// started ends once, and the transaction the request began is rolled
+	// back.
+	panicking := []struct {
+		name string
+		run  func(t *testing.T, panics *parse.Resource[execPanicItem])
+		want []string
+		// panicked is the stage the panic ran in.
+		panicked string
+	}{
+		{
+			name: "a list with its total",
+			run: func(t *testing.T, panics *parse.Resource[execPanicItem]) {
+				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+				require.NoError(t, err)
+				_, _ = panics.List(t.Context(), req, parse.Scope{})
+			},
+			want:     on([]string{"page"}, []string{"acquire", "page", "count"}, []string{"page"}),
+			panicked: "page",
+		},
+		{
+			name: "a list in one snapshot",
+			run: func(t *testing.T, panics *parse.Resource[execPanicItem]) {
+				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+				require.NoError(t, err)
+				_, _ = panics.List(t.Context(), req, parse.Scope{}, parse.OneSnapshot())
+			},
+			// PostgreSQL's one batch holds the snapshot's COMMIT, which the
+			// server runs as the rest of the batch is read off the
+			// connection, so the transaction needs no rollback.
+			want: on(
+				[]string{"begin", "page", "rollback"},
+				[]string{"acquire", "begin", "page", "count", "commit"},
+				[]string{"page"},
+			),
+			panicked: "page",
+		},
+		{
+			name: "an update",
+			run: func(t *testing.T, panics *parse.Resource[execPanicItem]) {
+				renaming, err := panics.ParseMergePatch([]byte(`{"name":"renamed"}`))
+				require.NoError(t, err)
+				_, _ = panics.Update(t.Context(), renaming, parse.ByID("p1"), parse.Scope{})
+			},
+			want:     on([]string{"begin", "owner", "rollback"}, []string{"acquire", "begin", "owner", "rollback"}, []string{"begin", "owner", "rollback"}),
+			panicked: "owner",
+		},
+		{
+			name: "an update that skips unchanged rows",
+			run: func(t *testing.T, panics *parse.Resource[execPanicItem]) {
+				renaming, err := panics.ParseMergePatch([]byte(`{"name":"renamed"}`))
+				require.NoError(t, err)
+				_, _ = panics.Update(t.Context(), renaming, parse.ByID("p1"), parse.Scope{}, parse.SkipUnchanged())
+			},
+			want: on(
+				[]string{"begin", "current", "rollback"},
+				[]string{"acquire", "begin", "current", "owner", "rollback"},
+				[]string{"begin", "owner", "rollback"},
+			),
+			// The memory provider reads its targets in the owner part.
+			panicked: on([]string{"current"}, []string{"current"}, []string{"owner"})[0],
+		},
+	}
+	for _, tc := range panicking {
+		t.Run("a panic in "+tc.name+" ends the stage it ran in as panicked and the later ones as not run", func(t *testing.T) {
+			r, db, rec := open(t)
+			panics := execPanics(r.Provider())
+			b.load(t, db, execPanicTable(), [][]any{execPanicRow()})
+			rec.take(t)
+			assert.PanicsWithValue(t, execPanicked, func() { tc.run(t, panics) })
+			stages := rec.take(t)
+			require.Equal(t, tc.want, stageNames(stages))
+			after := false
+			for _, s := range stages {
+				switch {
+				case s.Statement() == tc.panicked:
+					require.ErrorIs(t, s.Err, parse.ErrStagePanicked, "stage %q", s.Name)
+					after = true
+				case s.Name == parse.StageRollback:
+					require.NoError(t, s.Err, "the rollback that follows")
+				case after:
+					require.ErrorIs(t, s.Err, parse.ErrStageNotRun, "stage %q of the batch after the panic", s.Name)
+				default:
+					require.NoError(t, s.Err, "stage %q before the panic", s.Name)
+				}
+			}
+		})
+	}
+
+	t.Run("an observer that panics leaves nothing held, so the next request proceeds", func(t *testing.T) {
+		requests := []struct {
+			name string
+			run  func(t *testing.T, r *parse.Resource[parsetest.ExecItem])
+		}{
+			{"a list", func(t *testing.T, r *parse.Resource[parsetest.ExecItem]) {
+				req, err := r.ParseList(listing)
+				require.NoError(t, err)
+				_, err = r.List(t.Context(), req, execScope())
+				require.NoError(t, err)
+			}},
+			{"a list in one snapshot", func(t *testing.T, r *parse.Resource[parsetest.ExecItem]) {
+				req, err := r.ParseList(listing)
+				require.NoError(t, err)
+				_, err = r.List(t.Context(), req, execScope(), parse.OneSnapshot())
+				require.NoError(t, err)
+			}},
+			{"an update", func(t *testing.T, r *parse.Resource[parsetest.ExecItem]) {
+				rename(t, r, "e1", `{"name":"renamed","tags":["blue"]}`)
+			}},
+			{"a transaction", func(t *testing.T, r *parse.Resource[parsetest.ExecItem]) {
+				tx, err := r.Provider().Begin(t.Context())
+				require.NoError(t, err)
+				defer func() { _ = tx.Rollback(t.Context()) }()
+				scoped, err := r.In(tx)
+				require.NoError(t, err)
+				rename(t, scoped, "e1", `{"name":"renamed"}`)
+				require.NoError(t, tx.Commit(t.Context()))
+			}},
+		}
+		for _, req := range requests {
+			// The stages the request runs, counted on a database of their
+			// own; the observer panics at each in turn.
+			counter := &stageRecorder{}
+			counted, _ := openExec(t, b.with(observing(counter)))
+			counter.take(t)
+			req.run(t, counted)
+			stages := len(counter.take(t))
+			for _, ending := range []bool{false, true} {
+				phase := "starts"
+				if ending {
+					phase = "ends"
+				}
+				for at := range stages {
+					t.Run(fmt.Sprintf("%s, as stage %d %s", req.name, at, phase), func(t *testing.T) {
+						obs := &panickingObserver{at: at, ending: ending}
+						r, _ := openExec(t, b.with(observing(obs), oneConnection()))
+						obs.arm(t)
+						recovered := func() (v any) {
+							defer func() { v = recover() }()
+							req.run(t, r)
+							return nil
+						}()
+						require.True(t, obs.hasFired(), "the observer panics at stage %d of the request's %d", at, stages)
+						require.Equal(t, observerPanicked, recovered, "the observer's panic goes on to the caller")
+						obs.take(t)
+						// Bounded: a connection the request kept would hold
+						// the pool's only one, a write it left open the
+						// writer or SQLite's write lock, so the update would
+						// wait for it.
+						ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+						defer cancel()
+						p, err := r.ParseMergePatch([]byte(`{"name":"next"}`))
+						require.NoError(t, err)
+						_, err = r.Update(ctx, p, parse.ByID("e2"), execScope())
+						require.NoError(t, err, "the next request proceeds")
+					})
+				}
+			}
+		}
 	})
 
 	t.Run("a stage's parameters never carry the values it binds", func(t *testing.T) {

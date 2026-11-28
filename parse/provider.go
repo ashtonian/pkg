@@ -90,11 +90,12 @@ func NewTx(t backend.Transaction) *Tx {
 	return tx
 }
 
-// Commit commits the transaction.
+// Commit commits the transaction. A failure is a *StatementError of the
+// commit, which wraps ErrCommitUnknown when the outcome is unknown.
 func (tx *Tx) Commit(ctx context.Context) error {
 	err := tx.tx.Commit(ctx)
 	if err != nil {
-		return fmt.Errorf("parse: %s: %w", tx.provider, err)
+		return fmt.Errorf("parse: %s: %w", tx.provider, StatementFailed("", StageCommit, "", err))
 	}
 	return nil
 }
@@ -105,7 +106,7 @@ func (tx *Tx) Commit(ctx context.Context) error {
 func (tx *Tx) Rollback(ctx context.Context) error {
 	err := tx.tx.Rollback(ctx)
 	if err != nil {
-		return fmt.Errorf("parse: %s: %w", tx.provider, err)
+		return fmt.Errorf("parse: %s: %w", tx.provider, StatementFailed("", StageRollback, "", err))
 	}
 	return nil
 }
