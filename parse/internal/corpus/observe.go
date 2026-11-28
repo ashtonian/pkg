@@ -194,7 +194,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		described := plan.Describe()
 		assert.Equal(t, parse.OperationList, described.Operation)
-		assert.Equal(t, "exec_items", described.Resource)
+		assert.Equal(t, "exec_items", described.Table)
 		require.Len(t, described.Stages, len(stages))
 		for i, s := range described.Stages {
 			assert.Equal(t, stages[i].Name, s.Name)

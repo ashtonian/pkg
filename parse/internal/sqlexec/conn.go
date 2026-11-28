@@ -10,8 +10,8 @@ import (
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
 
-// Step is one statement a provider sends, a stage of the operation Send
-// was given (backend.Operation.Start): page, count, facets, include,
+// Step is one statement a provider sends, a stage of the request Send
+// was given (backend.Request.Start): page, count, facets, include,
 // expand, query, current, conflict, lock, owner, relations or reread, or a
 // snapshot's begin, snapshot (its transaction's check) or commit. The
 // provider reports a failed step as parse.StatementFailed(op.Table,
@@ -34,13 +34,13 @@ type Step struct {
 // Sender sends statements: a Conn, or the read a Conn holds one snapshot
 // for (Conn.Snapshot). op is the request whose statements they are: every
 // failure the provider reports names its table (parse.StatementFailed),
-// and every statement is a stage of it (backend.Operation.Start).
+// and every statement is a stage of it (backend.Request.Start).
 type Sender interface {
 	// Send runs steps in order and stops at the first that fails. A
 	// provider may send them in one round trip (a pgx batch); each runs in
 	// its own snapshot unless the Conn is a transaction that holds one, or
 	// the Sender is a snapshot's.
-	Send(ctx context.Context, op backend.Operation, steps ...Step) error
+	Send(ctx context.Context, op backend.Request, steps ...Step) error
 }
 
 // Conn sends statements: a provider's database, or a transaction on it.
@@ -57,9 +57,9 @@ type Conn interface {
 	// undo its writes, if they fail too. A panic in apply settles as an
 	// error does on its way out. Each statement that begins or settles the
 	// transaction or savepoint is a stage of op, named as its failure is,
-	// and apply is given the operation its statements are stages of: op,
+	// and apply is given the request its statements are stages of: op,
 	// or, from a provider that retries the transaction, the attempt's.
-	Transact(ctx context.Context, op backend.Operation, settle time.Duration, apply func(tx Conn, op backend.Operation) error) error
+	Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(tx Conn, op backend.Request) error) error
 	// Snapshot runs read with every statement it sends reading one
 	// snapshot of the database. read sends what it must read before it can
 	// name the rest and returns the steps that end it, which Snapshot sends
@@ -73,15 +73,15 @@ type Conn interface {
 	// one snapshot for its life, and otherwise refuses with
 	// parse.ErrSnapshotIsolation before any of read's rows reach a sink.
 	// Each statement that begins, checks or ends the snapshot is a stage
-	// of op, and read is given the operation its statements are stages of,
+	// of op, and read is given the request its statements are stages of,
 	// as Transact's apply is.
-	Snapshot(ctx context.Context, op backend.Operation, settle time.Duration, read func(s Sender, op backend.Operation) ([]Step, error)) error
+	Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(s Sender, op backend.Request) ([]Step, error)) error
 }
 
 // ReadThrough runs read through s and sends the steps it returns: a read
 // in one snapshot where s already holds one, or in a statement's own
 // snapshot each.
-func ReadThrough(ctx context.Context, s Sender, op backend.Operation, read func(Sender, backend.Operation) ([]Step, error)) error {
+func ReadThrough(ctx context.Context, s Sender, op backend.Request, read func(Sender, backend.Request) ([]Step, error)) error {
 	return ReadBetween(ctx, s, op, nil, nil, read)
 }
 
@@ -91,7 +91,7 @@ func ReadThrough(ctx context.Context, s Sender, op backend.Operation, read func(
 // or that check the transaction holds one, sent in the round trips read's
 // own statements take. A read that sends nothing and returns nothing sends
 // neither.
-func ReadBetween(ctx context.Context, s Sender, op backend.Operation, lead, tail []Step, read func(Sender, backend.Operation) ([]Step, error)) error {
+func ReadBetween(ctx context.Context, s Sender, op backend.Request, lead, tail []Step, read func(Sender, backend.Request) ([]Step, error)) error {
 	l := &leading{s: s, lead: lead}
 	last, err := read(l, op)
 	if err != nil {
@@ -111,7 +111,7 @@ type leading struct {
 	sent bool
 }
 
-func (l *leading) Send(ctx context.Context, op backend.Operation, steps ...Step) error {
+func (l *leading) Send(ctx context.Context, op backend.Request, steps ...Step) error {
 	if !l.sent {
 		steps = slices.Concat(l.lead, steps)
 		l.sent = true

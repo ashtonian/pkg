@@ -26,7 +26,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	op := e.operation(l.table, core.OperationList)
+	op := e.request(l.table, core.OperationList)
 	var res passResult
 	err = op.RunSpan(ctx, core.StagePage, "", nil, func(ctx context.Context, span backend.StageSpan) error {
 		var err error
@@ -93,7 +93,7 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 		return nil, err
 	}
 	var results []filter.FacetResult
-	err = e.operation(l.table, core.OperationFacets).Run(ctx, core.StageFacets, func(ctx context.Context) error {
+	err = e.request(l.table, core.OperationFacets).Run(ctx, core.StageFacets, func(ctx context.Context) error {
 		res, err := l.pass(ctx)
 		if err != nil {
 			return err
@@ -759,7 +759,7 @@ func (l *lister) related(ctx context.Context, field *filter.FieldSchema, o owner
 // includes reads each included relation's related keys for the page's
 // owners from the list's snapshot, per tenant for a governed list, whose
 // owners' tenants the page's rows hold.
-func (l *lister) includes(ctx context.Context, op backend.Operation, fields []string, o owners, sink backend.ListSink) error {
+func (l *lister) includes(ctx context.Context, op backend.Request, fields []string, o owners, sink backend.ListSink) error {
 	resolve := func(ctx context.Context, field *filter.FieldSchema, keys []core.Key, lookup filter.IncludeLookup, opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
 		rows, err := filter.ResolveInclude(ctx, field, keys, lookup, opts...)
 		return rows, nil, err
@@ -771,7 +771,7 @@ func (l *lister) includes(ctx context.Context, op backend.Operation, fields []st
 				return err
 			}
 			if span.Observed() {
-				span.Changed(pairCount(rows))
+				span.SetRows(pairCount(rows))
 			}
 			sink.Include(name, rows)
 			return nil
@@ -796,7 +796,7 @@ func pairCount(rows filter.IncludeRows) int64 {
 // includes reads an include's at the expansion's per-owner cap, then the
 // rows of its target those keys name, of the expansion's columns, all from
 // the list's snapshot.
-func (l *lister) expansions(ctx context.Context, op backend.Operation, expand []backend.Expansion, o owners, sink backend.ListSink) error {
+func (l *lister) expansions(ctx context.Context, op backend.Request, expand []backend.Expansion, o owners, sink backend.ListSink) error {
 	for _, x := range expand {
 		name := x.Relation.ExternalName
 		err := op.RunSpan(ctx, core.StageExpand, name, nil, func(ctx context.Context, span backend.StageSpan) error {

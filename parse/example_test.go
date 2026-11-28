@@ -328,7 +328,7 @@ func ExampleListPlan_Describe() {
 	}
 	fmt.Println(string(described))
 	// Output:
-	// {"operation":"list","resource":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
+	// {"operation":"list","table":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
 }
 
 // A merge patch applied to one device, compiled for PostgreSQL under the

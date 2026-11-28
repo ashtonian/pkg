@@ -45,15 +45,15 @@ func (c compiling) Join(backend.Tx) (backend.Executor, error) { return c.DB, nil
 
 type noDatabase struct{}
 
-func (noDatabase) Send(context.Context, backend.Operation, ...sqlexec.Step) error {
+func (noDatabase) Send(context.Context, backend.Request, ...sqlexec.Step) error {
 	return ErrNoDatabase
 }
 
-func (noDatabase) Transact(context.Context, backend.Operation, time.Duration, func(sqlexec.Conn, backend.Operation) error) error {
+func (noDatabase) Transact(context.Context, backend.Request, time.Duration, func(sqlexec.Conn, backend.Request) error) error {
 	return ErrNoDatabase
 }
 
-func (noDatabase) Snapshot(context.Context, backend.Operation, time.Duration, func(sqlexec.Sender, backend.Operation) ([]sqlexec.Step, error)) error {
+func (noDatabase) Snapshot(context.Context, backend.Request, time.Duration, func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
 	return ErrNoDatabase
 }
 

@@ -27,7 +27,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	op := e.operation(req.Resource.Table, core.OperationList)
+	op := e.request(req.Resource.Table, core.OperationList)
 	first := []Step{rowsStep(core.StagePage, plan.Page, sink.Page)}
 	if plan.Count != nil {
 		first = append(first, Step{Name: core.StageCount, SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {
@@ -44,7 +44,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		first = append(first, facetStep(*plan.Facets, sink.Facets))
 	}
 	// A list without includes or expansions ends with its first send.
-	read := func(s Sender, op backend.Operation) ([]Step, error) {
+	read := func(s Sender, op backend.Request) ([]Step, error) {
 		if len(req.Include) == 0 && len(req.Expand) == 0 {
 			return first, nil
 		}
@@ -134,7 +134,7 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 		return nil, err
 	}
 	var results []filter.FacetResult
-	op := e.operation(req.Resource.Table, core.OperationFacets)
+	op := e.request(req.Resource.Table, core.OperationFacets)
 	err = e.conn.Send(ctx, op, facetStep(*plan.Facets, func(read []filter.FacetResult) { results = read }))
 	if err != nil {
 		return nil, err
@@ -143,7 +143,7 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 }
 
 func (e executor) Query(ctx context.Context, req backend.QueryRequest, sink backend.QuerySink) error {
-	op := e.operation(req.Resource.Table, core.OperationQuery)
+	op := e.request(req.Resource.Table, core.OperationQuery)
 	return e.conn.Send(ctx, op, rowsStep(core.StageQuery, sqlplan.Statement{SQL: req.SQL, Args: req.Args}, sink.Rows))
 }
 
@@ -162,8 +162,8 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 	if err != nil {
 		return err
 	}
-	op := e.operation(req.Resource.Table, core.OperationUpdate)
-	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Operation) error {
+	op := e.request(req.Resource.Table, core.OperationUpdate)
+	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		err := updateTargets(ctx, tx, op, plan, sink)
 		if err != nil {
 			return err
@@ -185,7 +185,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 // between: its lock holds every target while the guarded update compares
 // them, so the rows it read and the update did not return are exactly the
 // unchanged ones. A Conflict row fails the update before Owner is sent.
-func updateTargets(ctx context.Context, tx Conn, op backend.Operation, plan *sqlplan.Update, sink backend.UpdateSink) error {
+func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink) error {
 	var steps []Step
 	if plan.Current != nil {
 		steps = append(steps, rowsStep(core.StageCurrent, *plan.Current, sink.Targets))
@@ -275,8 +275,8 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 	if err != nil || len(plan.Chunks) == 0 {
 		return err
 	}
-	op := e.operation(req.Resource.Table, core.OperationUpdateBatch)
-	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Operation) error {
+	op := e.request(req.Resource.Table, core.OperationUpdateBatch)
+	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		steps := make([]Step, len(plan.Chunks))
 		for i, chunk := range plan.Chunks {
 			keys := chunk.Keys

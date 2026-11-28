@@ -143,11 +143,11 @@ func (o stageTimer) StageEnd(ctx context.Context, s parse.Stage, end parse.Stage
 }
 ```
 
-A plan describes itself for a log line or a trace attribute without its SQL or its values: `ListPlan.Describe`, `UpdatePlan.Describe` and `UpdateBatchPlan.Describe` return a `parse.PlanDescription`, its operation, its table and its stages in the order the provider runs them, each a `StageDescription` (`Name`, `Relation`, `Params`) as the observer sees it. An include, a relation change and a reread are compiled once the owners' keys are known, so a plan names each once, without parameters. The SQL is left out because it inlines numbers taken from the request, such as a page's `LIMIT`.
+A plan describes itself for a log line or a trace attribute without its SQL or its values: `ListPlan.Describe`, `UpdatePlan.Describe` and `UpdateBatchPlan.Describe` return a `parse.PlanDescription`, its operation, its `Table` (as a `Stage` names it) and its stages in the order the provider runs them, each a `StageDescription` (`Name`, `Relation`, `Params`) as the observer sees it. An include, a relation change and a reread are compiled once the owners' keys are known, so a plan names each once, without parameters. The SQL is left out because it inlines numbers taken from the request, such as a page's `LIMIT`.
 
 <!-- output of ExampleListPlan_Describe -->
 ```json
-{"operation":"list","resource":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
+{"operation":"list","table":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
 ```
 
 Without an observer a stage costs one nil check and no allocation. With one, each stage allocates its state (160 bytes), the slice of its parameters' types when it binds any, and the wrapper that counts the rows it reads, when it reads rows; beside whatever the observer does, that measured 0.1 to 0.25 µs a stage with an observer that only counts (`BenchmarkStages` in each provider).

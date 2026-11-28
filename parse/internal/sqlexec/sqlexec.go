@@ -6,7 +6,7 @@
 // supplies only how statements are sent (Conn), how their rows are read
 // (backend.Rows) and how a transaction is held (DB, Tx), and wraps them
 // with Provider or NewTx. Every statement it sends is a stage of the
-// request's backend.Operation, which the provider reports to its observer.
+// request's backend.Request, which the provider reports to its observer.
 package sqlexec
 
 import (
@@ -53,9 +53,9 @@ type executor struct {
 	settle    time.Duration
 }
 
-// operation is the executor's request name on table.
-func (e executor) operation(table string, name core.Operation) backend.Operation {
-	return e.observing.Operation(table, name)
+// request is the executor's request of operation name on table.
+func (e executor) request(table string, name core.Operation) backend.Request {
+	return e.observing.Request(table, name)
 }
 
 // in is the executor, as configured, sending its statements on conn.
@@ -71,7 +71,7 @@ type database struct {
 }
 
 func (d database) Begin(ctx context.Context) (backend.Tx, error) {
-	ctx, span := d.operation("", core.OperationTransaction).Start(ctx, core.StageBegin, "", nil)
+	ctx, span := d.request("", core.OperationTransaction).Start(ctx, core.StageBegin, "", nil)
 	tx, err := d.db.Begin(ctx)
 	span.End(err)
 	if err != nil {
@@ -102,7 +102,7 @@ func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 var errNotJoinable = errors.New("not a SQL provider's transaction")
 
 // transaction is a SQL provider's transaction as a backend.Tx. Its commit
-// and rollback are stages of a transaction operation, reported to the
+// and rollback are stages of a transaction request, reported to the
 // observer of the database that began it; a rollback after the
 // transaction settled does nothing and reports nothing.
 type transaction struct {
@@ -131,7 +131,7 @@ func (t transaction) settle(ctx context.Context, name core.StageName, end func(c
 	if t.settled == nil {
 		return end(ctx)
 	}
-	ctx, span := t.operation("", core.OperationTransaction).Start(ctx, name, "", nil)
+	ctx, span := t.request("", core.OperationTransaction).Start(ctx, name, "", nil)
 	err := end(ctx)
 	t.settled.Store(true)
 	span.End(err)

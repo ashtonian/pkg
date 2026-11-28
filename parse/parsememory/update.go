@@ -48,7 +48,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 	if err != nil {
 		return err
 	}
-	op := e.operation(res.Table, core.OperationUpdate)
+	op := e.request(res.Table, core.OperationUpdate)
 	return e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
@@ -67,7 +67,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			if err != nil {
 				return err
 			}
-			span.Changed(int64(len(changed) + len(unchanged)))
+			span.SetRows(int64(len(changed) + len(unchanged)))
 			err = u.scan(sink.Changed, changed)
 			if err == nil {
 				err = u.scan(sink.Unchanged, unchanged)
@@ -93,7 +93,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 				if err != nil {
 					return parse.StatementFailed(res.Table, core.StageRelations, "", err)
 				}
-				span.Changed(n)
+				span.SetRows(n)
 				sink.RelationRows(n)
 				return nil
 			})
@@ -133,7 +133,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		}
 		updates[i], keys[i] = update, row.Key
 	}
-	op := e.operation(res.Table, core.OperationUpdateBatch)
+	op := e.request(res.Table, core.OperationUpdateBatch)
 	return e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
@@ -156,7 +156,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 					targets = append(targets, rec)
 				}
 			}
-			span.Changed(int64(len(targets)))
+			span.SetRows(int64(len(targets)))
 			err := u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
 			return parse.StatementFailed(res.Table, core.StageCurrent, "", err)
 		})
@@ -179,7 +179,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				}
 				changed = append(changed, written...)
 			}
-			span.Changed(int64(len(changed)))
+			span.SetRows(int64(len(changed)))
 			err := u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
 			return parse.StatementFailed(res.Table, core.StageOwner, "", err)
 		})

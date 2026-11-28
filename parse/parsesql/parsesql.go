@@ -183,13 +183,13 @@ type database struct {
 	db *sql.DB
 }
 
-func (d database) Send(ctx context.Context, op backend.Operation, steps ...sqlexec.Step) error {
+func (d database) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
 	return send(ctx, op, d.db, steps)
 }
 
 // Transact runs apply in a write transaction (inTransaction) on a
 // connection taken under ctx, so the wait for one keeps ctx's deadline.
-func (d database) Transact(ctx context.Context, op backend.Operation, _ time.Duration, apply func(sqlexec.Conn, backend.Operation) error) error {
+func (d database) Transact(ctx context.Context, op backend.Request, _ time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
 	conn, err := d.begin(ctx, op, beginWrite)
 	if err != nil {
 		return err
@@ -202,7 +202,7 @@ func (d database) Transact(ctx context.Context, op backend.Operation, _ time.Dur
 
 // Snapshot runs read in a read transaction (inSnapshot) on a connection
 // taken under ctx, so the wait for one keeps ctx's deadline.
-func (d database) Snapshot(ctx context.Context, op backend.Operation, _ time.Duration, read func(sqlexec.Sender, backend.Operation) ([]sqlexec.Step, error)) error {
+func (d database) Snapshot(ctx context.Context, op backend.Request, _ time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
 	conn, err := d.begin(ctx, op, beginRead)
 	if err != nil {
 		return err
@@ -216,7 +216,7 @@ func (d database) Snapshot(ctx context.Context, op backend.Operation, _ time.Dur
 // begin takes a connection under ctx and begins a transaction on it with
 // start, together op's begin stage. A connection whose BEGIN failed began
 // nothing, and goes back to the pool as it came.
-func (d database) begin(ctx context.Context, op backend.Operation, start func(context.Context, *sql.Conn) error) (*sql.Conn, error) {
+func (d database) begin(ctx context.Context, op backend.Request, start func(context.Context, *sql.Conn) error) (*sql.Conn, error) {
 	ctx, span := op.Start(ctx, core.StageBegin, "", nil)
 	conn, err := d.db.Conn(ctx)
 	if err == nil {
@@ -278,15 +278,15 @@ func (t *ownTransaction) statements() querier {
 	return t.conn
 }
 
-func (t *ownTransaction) Send(ctx context.Context, op backend.Operation, steps ...sqlexec.Step) error {
+func (t *ownTransaction) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
 	return openTx{q: t.statements()}.Send(ctx, op, steps...)
 }
 
-func (t *ownTransaction) Transact(ctx context.Context, op backend.Operation, settle time.Duration, apply func(sqlexec.Conn, backend.Operation) error) error {
+func (t *ownTransaction) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
 	return openTx{q: t.statements()}.Transact(ctx, op, settle, apply)
 }
 
-func (t *ownTransaction) Snapshot(ctx context.Context, op backend.Operation, settle time.Duration, read func(sqlexec.Sender, backend.Operation) ([]sqlexec.Step, error)) error {
+func (t *ownTransaction) Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
 	return openTx{q: t.statements()}.Snapshot(ctx, op, settle, read)
 }
 
@@ -350,18 +350,18 @@ type openTx struct {
 	q querier
 }
 
-func (o openTx) Send(ctx context.Context, op backend.Operation, steps ...sqlexec.Step) error {
+func (o openTx) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
 	return send(ctx, op, o.q, steps)
 }
 
-func (o openTx) Transact(ctx context.Context, op backend.Operation, settle time.Duration, apply func(sqlexec.Conn, backend.Operation) error) error {
+func (o openTx) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
 	return underSavepoint(ctx, op, settle, o.q, apply)
 }
 
 // Snapshot runs read in the transaction, which holds one snapshot: a
 // SQLite transaction reads one state of the database from its first
 // statement to its end, beside its own writes.
-func (o openTx) Snapshot(ctx context.Context, op backend.Operation, _ time.Duration, read func(sqlexec.Sender, backend.Operation) ([]sqlexec.Step, error)) error {
+func (o openTx) Snapshot(ctx context.Context, op backend.Request, _ time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
 	return sqlexec.ReadThrough(ctx, o, op, read)
 }
 
@@ -371,7 +371,7 @@ func (o openTx) Snapshot(ctx context.Context, op backend.Operation, _ time.Durat
 // begin and settle it take ctx's values without its cancellation. SQLite's
 // commit never leaves its outcome unknown, so parse.ErrCommitUnknown is not
 // one of its errors.
-func inTransaction(ctx context.Context, op backend.Operation, conn *sql.Conn, apply func(sqlexec.Conn, backend.Operation) error) error {
+func inTransaction(ctx context.Context, op backend.Request, conn *sql.Conn, apply func(sqlexec.Conn, backend.Request) error) error {
 	returned := false
 	defer func() {
 		if !returned {
@@ -390,14 +390,14 @@ func inTransaction(ctx context.Context, op backend.Operation, conn *sql.Conn, ap
 
 // settleConn runs end, the commit or rollback of the transaction open on
 // conn, as op's stage name.
-func settleConn(ctx context.Context, op backend.Operation, name core.StageName, conn *sql.Conn, end func(context.Context, *sql.Conn) error) error {
+func settleConn(ctx context.Context, op backend.Request, name core.StageName, conn *sql.Conn, end func(context.Context, *sql.Conn) error) error {
 	return op.Run(ctx, name, func(ctx context.Context) error { return end(ctx, conn) })
 }
 
 // inSnapshot runs read in the read transaction begun on conn (beginRead),
 // committed once read's statements have run and rolled back otherwise, or
 // as a panic in read unwinds.
-func inSnapshot(ctx context.Context, op backend.Operation, conn *sql.Conn, read func(sqlexec.Sender, backend.Operation) ([]sqlexec.Step, error)) error {
+func inSnapshot(ctx context.Context, op backend.Request, conn *sql.Conn, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
 	returned := false
 	defer func() {
 		if !returned {
@@ -484,7 +484,7 @@ func rollback(ctx context.Context, conn *sql.Conn) error {
 // savepoint, released once apply succeeds and rolled back to otherwise, or
 // as a panic in apply unwinds, so the transaction keeps nothing apply wrote
 // when it fails and stays usable.
-func underSavepoint(ctx context.Context, op backend.Operation, settle time.Duration, q querier, apply func(sqlexec.Conn, backend.Operation) error) error {
+func underSavepoint(ctx context.Context, op backend.Request, settle time.Duration, q querier, apply func(sqlexec.Conn, backend.Request) error) error {
 	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
 		_, err := q.ExecContext(ctx, "SAVEPOINT "+savepoint)
 		return err
@@ -517,7 +517,7 @@ func underSavepoint(ctx context.Context, op backend.Operation, settle time.Durat
 // undoSavepoint rolls the transaction open on q back to the update's
 // savepoint and releases it, so the transaction keeps nothing the update
 // wrote and stays usable: together op's rollback to savepoint stage.
-func undoSavepoint(ctx context.Context, op backend.Operation, settle time.Duration, q querier) error {
+func undoSavepoint(ctx context.Context, op backend.Request, settle time.Duration, q querier) error {
 	err := op.Run(ctx, core.StageRollbackToSavepoint, func(ctx context.Context) error {
 		rollback := settleExec(ctx, settle, q, "ROLLBACK TO SAVEPOINT "+savepoint)
 		release := settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
@@ -542,9 +542,9 @@ type querier interface {
 }
 
 // send runs steps one after another on q, each a stage of op
-// (backend.Operation.RunSpan), stopping at the first that fails, its
+// (backend.Request.RunSpan), stopping at the first that fails, its
 // failure named as the step.
-func send(ctx context.Context, op backend.Operation, q querier, steps []sqlexec.Step) error {
+func send(ctx context.Context, op backend.Request, q querier, steps []sqlexec.Step) error {
 	for _, step := range steps {
 		err := op.RunSpan(ctx, step.Name, step.Relation, step.Args, func(ctx context.Context, span backend.StageSpan) error {
 			return run(ctx, q, step, span)
@@ -570,7 +570,7 @@ func run(ctx context.Context, q querier, step sqlexec.Step, span backend.StageSp
 	if err != nil {
 		return err
 	}
-	span.Changed(n)
+	span.SetRows(n)
 	if step.Changed != nil {
 		step.Changed(n)
 	}

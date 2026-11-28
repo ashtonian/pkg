@@ -78,9 +78,9 @@ var ErrStagePanicked = core.ErrStagePanicked
 type PlanDescription struct {
 	// Operation is OperationList, OperationUpdate or OperationUpdateBatch.
 	Operation Operation `json:"operation"`
-	// Resource is the resource's table.
-	Resource string             `json:"resource"`
-	Stages   []StageDescription `json:"stages"`
+	// Table is the resource's table, as a Stage names it.
+	Table  string             `json:"table"`
+	Stages []StageDescription `json:"stages"`
 }
 
 // Describe describes the list's stages: page, then count and facets when
@@ -98,7 +98,7 @@ func (p *ListPlan) Describe() PlanDescription {
 	for _, field := range p.Include {
 		stages = append(stages, core.DescribeStage(StageInclude, field, nil))
 	}
-	d := PlanDescription{Operation: OperationList, Resource: p.table, Stages: stages}
+	d := PlanDescription{Operation: OperationList, Table: p.table, Stages: stages}
 	return d
 }
 
@@ -124,7 +124,7 @@ func (p *UpdatePlan) Describe() PlanDescription {
 			stages = append(stages, core.DescribeStage(StageReread, "", nil))
 		}
 	}
-	d := PlanDescription{Operation: OperationUpdate, Resource: p.table, Stages: stages}
+	d := PlanDescription{Operation: OperationUpdate, Table: p.table, Stages: stages}
 	return d
 }
 
@@ -140,6 +140,6 @@ func (p *UpdateBatchPlan) Describe() PlanDescription {
 			stages = append(stages, core.DescribeStage(StageOwner, "", chunk.Owner.Args))
 		}
 	}
-	d := PlanDescription{Operation: OperationUpdateBatch, Resource: p.table, Stages: stages}
+	d := PlanDescription{Operation: OperationUpdateBatch, Table: p.table, Stages: stages}
 	return d
 }

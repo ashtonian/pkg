@@ -63,7 +63,7 @@ func TestDescribe(t *testing.T) {
 				require.NoError(t, err)
 				d := plan.Describe()
 				assert.Equal(t, parse.OperationList, d.Operation)
-				assert.Equal(t, "accounts", d.Resource)
+				assert.Equal(t, "accounts", d.Table)
 				stages(t, d, []stage{{"page", plan.Page.Args}, {"count", plan.Count.Args}, {"facets", plan.Facets.Args}, {"include groups", nil}})
 				assert.Equal(t, parse.StageDescription{Name: parse.StageInclude, Relation: "groups"}, d.Stages[3], "an include's relation is its own field")
 				assert.Contains(t, d.Stages[0].Params, "string", "the tenant and the name bind as strings")
@@ -103,7 +103,7 @@ func TestDescribe(t *testing.T) {
 				} {
 					d := tc.plan.Describe()
 					assert.Equal(t, parse.OperationUpdate, d.Operation)
-					assert.Equal(t, "accounts", d.Resource)
+					assert.Equal(t, "accounts", d.Table)
 					stages(t, d, tc.want)
 					redacted(t, d)
 				}
@@ -117,7 +117,7 @@ func TestDescribe(t *testing.T) {
 				require.NoError(t, err)
 				d := plan.Describe()
 				assert.Equal(t, parse.OperationUpdateBatch, d.Operation)
-				assert.Equal(t, "accounts", d.Resource)
+				assert.Equal(t, "accounts", d.Table)
 				require.Len(t, plan.Chunks, 1)
 				require.NotNil(t, plan.Chunks[0].Owner)
 				stages(t, d, []stage{{"current", plan.Chunks[0].Current.Args}, {"owner", plan.Chunks[0].Owner.Args}})

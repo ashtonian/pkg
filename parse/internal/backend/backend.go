@@ -8,8 +8,8 @@
 // (parsesql, parsepgx) share one executor, internal/sqlexec, which compiles
 // the requests to SQL through internal/sqlplan; nothing here assumes SQL, so
 // a provider that evaluates requests in Go implements the same interfaces
-// over its own store. Each request is an Operation whose stages a provider
-// reports to the observer it was opened with (Observing). The package
+// over its own store. A provider runs each request as a Request whose
+// stages it reports to the observer it was opened with (Observing). The package
 // imports filter, patch and core alone, and is internal so that only
 // parse's own packages open a provider.
 package backend

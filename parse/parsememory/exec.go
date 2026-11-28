@@ -19,10 +19,10 @@ type executor struct {
 	txn *Txn
 }
 
-// operation is the executor's request name on table, reported to the
-// database's observer.
-func (e executor) operation(table string, name core.Operation) backend.Operation {
-	return e.db.observing.Operation(table, name)
+// request is the executor's request of operation name on table, reported
+// to the database's observer.
+func (e executor) request(table string, name core.Operation) backend.Request {
+	return e.db.observing.Request(table, name)
 }
 
 // hold runs the executor's request alone in its transaction, after the
@@ -65,7 +65,7 @@ func (e executor) view() (view, error) {
 // transaction, the begin otherwise. Each of these is a stage of op, named
 // as the SQL providers name the statement that does it: begin (the wait
 // for the writer), commit, rollback, savepoint and rollback to savepoint.
-func (e executor) write(ctx context.Context, op backend.Operation, apply func(*write) error) error {
+func (e executor) write(ctx context.Context, op backend.Request, apply func(*write) error) error {
 	err := e.db.open()
 	if err != nil {
 		return err
@@ -106,7 +106,7 @@ func (e executor) write(ctx context.Context, op backend.Operation, apply func(*w
 // underSavepoint runs apply in the executor's transaction, which it holds
 // (hold) from the savepoint on, under a savepoint, restored unless apply
 // returns nil.
-func (e executor) underSavepoint(ctx context.Context, op backend.Operation, apply func(*write) error) error {
+func (e executor) underSavepoint(ctx context.Context, op backend.Request, apply func(*write) error) error {
 	var saved savepoint
 	release := func() {}
 	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
@@ -172,7 +172,7 @@ func (d database) Declare(res *backend.Resource) error {
 // for the writer under ctx: parse.Provider.Begin's contract, which the SQL
 // providers keep too, is a transaction not bound to ctx's cancellation.
 func (d database) Begin(ctx context.Context) (backend.Tx, error) {
-	op := d.operation("", core.OperationTransaction)
+	op := d.request("", core.OperationTransaction)
 	var txn *Txn
 	err := op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
 		var err error
@@ -205,7 +205,7 @@ var errNotJoinable = errors.New("parsememory: not a transaction of this database
 // began and wrapped (Tx) reports neither, as the SQL providers' do not.
 type transaction struct {
 	executor
-	op backend.Operation
+	op backend.Request
 }
 
 func (t transaction) Commit(ctx context.Context) error {
