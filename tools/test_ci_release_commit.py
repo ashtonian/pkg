@@ -10,30 +10,13 @@ import posixpath
 import re
 import unittest
 
+from ci_workflows import gate, job, jobs, needs
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 CI = (WORKFLOWS / "ci.yml").read_text()
 RELEASE = (WORKFLOWS / "release-please.yml").read_text()
 CONFIG = json.loads((ROOT / "release-please-config.json").read_text())
-
-
-def job(workflow, name):
-    """The text of one job of a workflow."""
-    return re.split(r"\n  (?=[a-z-]+:\n)", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
-
-
-def jobs(workflow):
-    return re.findall(r"^  ([a-z-]+):\n", workflow.split("\njobs:\n", 1)[1], re.M)
-
-
-def gate(workflow, name):
-    """A job's if, unquoted: a double-quoted one holds no escapes."""
-    return re.search(r'^    if: "?(.+?)"?$', job(workflow, name), re.M)[1]
-
-
-def needs(workflow, name):
-    listed = re.search(r"^    needs: (.+)$", job(workflow, name), re.M)
-    return [] if listed is None else listed[1].strip("[]").replace(" ", "").split(",")
 
 
 def workflow_env(workflow):
@@ -121,9 +104,16 @@ class ReleaseCommitCI(unittest.TestCase):
         self.assertEqual(posixpath.commonpath(workspace_modules()), "github.com/ashtonian/pkg")
         self.assertIn("  GOPRIVATE: ${{ inputs.release && 'github.com/ashtonian/pkg' || '' }}\n", workflow_env(CI))
         # Every job inherits the workflow's env. Nothing sets it again, for a
-        # job, a step or a later step's environment, and nothing sets what it
-        # implies, which would take precedence over it.
-        self.assertEqual(re.findall(r"\bGO(?:PRIVATE|NOPROXY|NOSUMDB)\b[:=]", CI), ["GOPRIVATE:"])
+        # job, a step or a later step's environment, in a workflow or an
+        # action a job uses; nothing sets what it implies, which would take
+        # precedence over it; and nothing changes where the go command
+        # fetches modules from or how it verifies them.
+        settings = r"\bGO(?:PRIVATE|NOPROXY|NOSUMDB|SUMDB|PROXY|INSECURE|FLAGS)\b[:=]"
+        found = {
+            str(path.relative_to(ROOT)): re.findall(settings, path.read_text())
+            for path in sorted([*WORKFLOWS.glob("*.yml"), *(ROOT / ".github/actions").glob("**/*.yml")])
+        }
+        self.assertEqual({path: names for path, names in found.items() if names}, {".github/workflows/ci.yml": ["GOPRIVATE:"]})
 
     def test_a_release_commit_is_the_merge_of_the_release_pull_request(self):
         # The merge's subject starts with the release pull request's title,

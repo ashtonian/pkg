@@ -107,6 +107,14 @@ paths run all of them. The documentation check reads every module, in the worksp
   not depend on what a host installed. Every workflow change runs the lint job, as
   `.github/**` is a shared input; `tools/test_ci_workflows.py` holds the pin and that
   wiring.
+- `tools/test_ci_job_gates.py` evaluates every job's `if` as Actions does
+  (`tools/ci_expressions.py`, following GitHub's expression reference). A job without a
+  status function runs only once every job it needs, directly or through others, succeeded.
+  The jobs that call one (`always()`, `cancelled()`, `failure()`, `success()`) are listed
+  there with the upstream results they run after: `accepted` after jobs the scope skipped,
+  `release-sums` after `release-please` whatever its result, and `publish` on a dispatch,
+  without the push's jobs. A status function anywhere else, in a workflow or a composite
+  action, fails the test until it is listed with its cases.
 - Lint vets every reached package and test on Go 1.27.0, the declared floor, so it is also
   the floor's build check; the cookbook lints there whenever its check runs or lint covers
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
@@ -447,7 +455,10 @@ The run belongs to the `release-please` workflow, whose runs the scope does not 
 the next push is measured from the commit before the release and checks the release's
 changes again. The run has a concurrency group of its own, so a newer push neither replaces
 it nor waits for it. `tools/test_ci_release_commit.py` holds the skip, the call, the
-concurrency group, the `release-sums` job and the `GOPRIVATE` value;
+concurrency group, the `release-sums` job and the `GOPRIVATE` value, and that no workflow or
+action sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or
+`GOFLAGS` besides; `tools/test_ci_job_gates.py` holds when `release-sums`, `ci` and
+`publish` run;
 `tools/release-please/release-commit.test.mjs`
 holds the subject the workflows test to the title release-please writes for the release PR.
 

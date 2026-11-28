@@ -129,7 +129,7 @@ jobs:
           shared: |
             .github/**
             Makefile
-            tools/ci_release_checks.py
+            tools/ci_*.py
             tools/make_dry_run.py
             tools/private_references.py
             tools/test_ci_*.py
