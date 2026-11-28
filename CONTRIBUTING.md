@@ -144,7 +144,7 @@ A newer run of the same PR cancels the older one. Runs on `main` all finish: eac
 measured from the last green run, so a cancelled one would hold the next push's base back,
 and a push waiting behind another is replaced by the next, which covers both. Dispatched
 runs finish, and so does a release commit's run, which the `release-please` workflow starts
-once the versions the commit requires are served; the commit's own push runs no job
+once it has tagged the release; the commit's own push runs no job
 ([Release commit CI](#release-commit-ci)).
 
 One check runs apart from `ci.yml`: the `release notes` workflow ([Releases](#releases))
@@ -387,61 +387,41 @@ A release commit (the merge of release-please's `chore: release main` pull reque
 the repository's requirements on its own modules to the versions it releases, such as the
 provider modules' `parse` line and `parse/examples/server`'s requirements. Those versions
 exist only once the `release-please` workflow's `release-please` job has tagged them, and
-even then they may not resolve. A version requested before its tag existed stays not found
-in proxy.golang.org and sum.golang.org until their negative cache expires, about half an
-hour later. Any checkout of main or local check can make that request, so tagging first is
-not enough.
+even then the module proxy may not serve them. A version requested before its tag existed
+stays not found in proxy.golang.org and sum.golang.org until their negative cache expires,
+roughly half an hour later. Any checkout of main or local check can make that request
+between the merge and the tagging.
 
 `ci.yml` therefore runs no job on a push whose subject starts with `chore: release main`.
 The change scope's `if` skips it, every job needs the scope, and the run shows as skipped.
-The `release-please` workflow checks the commit instead:
+The `release-please` workflow's `ci` job runs `ci.yml` on the commit instead, with `release:
+true`, once the `release-please` job has created the tags. In that run alone, `GOPRIVATE`
+is `github.com/ashtonian/pkg`, the path every module of the repository is below. Its jobs
+therefore fetch the repository's own modules straight from their tags on GitHub, with
+`git` over anonymous HTTPS (the runners' checkouts run the same `git`). They skip the proxy
+and the checksum database for those modules (`GOPRIVATE` implies `GONOPROXY` and
+`GONOSUMDB`). Every other module still goes through both, and so does every module in any
+other run, which verifies the release's modules against the checksum database once it
+serves them. The release checks set `GOPRIVATE` empty and serve the candidates they build
+from a file proxy, so the run changes nothing for them.
 
-1. `released-modules` (`released Go modules are served`) runs `tools/released_modules.py`
-   after `release-please`, on CI's runners and with the module proxy CI's jobs use. It lists
-   the tags origin holds on the commit that name a module of the checkout: `<dir>/vX.Y.Z`
-   where `<dir>/go.mod` exists. For each one, it runs `go mod download -json
-   <module>@<version>` from an empty directory and module cache, which reads the proxy and
-   checks the checksum database as a consumer does. It repeats that until every version
-   succeeds. A report that the version is not served (`404 Not Found`, `410 Gone`, `unknown
-   revision`) is retried, with a pause that starts at 5 seconds and doubles to 30; no attempt
-   starts after the bound. Any other failure stops the wait at once.
-2. `ci` runs `ci.yml` on the commit with `release: true` once both jobs have passed. Its
-   scope measures the commit from main's last green `ci` run, as a push's would. The run
-   belongs to the `release-please` workflow, whose runs the scope does not read, so the next
-   push is measured from the commit before the release and checks the release's changes
-   again. The run has a concurrency group of its own, so a newer push neither replaces it nor
-   waits for it.
+The run's scope measures the commit from main's last green `ci` run, as a push's would.
+The run belongs to the `release-please` workflow, whose runs the scope does not read, so
+the next push is measured from the commit before the release and checks the release's
+changes again. The run has a concurrency group of its own, so a newer push neither replaces
+it nor waits for it. `tools/test_ci_release_commit.py` holds the skip, the call, the
+concurrency group and the `GOPRIVATE` value; `tools/release-please/release-commit.test.mjs`
+holds the subject the workflows test to the title release-please writes for the release PR.
 
-`tools/test_ci_release_commit.py` holds the skip, the jobs and the wait's behaviour against
-a local module proxy. `tools/release-please/release-commit.test.mjs` holds the subject the
-workflows test to the title release-please writes for the release PR. From a checkout of a
-release commit, `python3 -B tools/released_modules.py` runs the same wait through your own
-`GOPROXY` and `GOSUMDB`.
-
-| Variable | Default | Description |
-|---|---|---|
-| `RELEASED_MODULES_WAIT_SECONDS` | `2400` | Whole seconds after the first attempt past which no attempt starts: the proxy's negative cache lifetime, with margin. In the workflow, the step's `timeout-minutes: 45` and the job's `50` stop it beyond that |
-| `RELEASED_MODULES_ATTEMPT_SECONDS` | `120` | Whole seconds one `go mod download` may run; one still running then fails the wait |
-
-The job holds `contents: read` and no secrets; `ci` holds what `ci.yml` declares (`contents:
-read`, `actions: read`, `id-token: write`) and passes its two secrets.
-
-- **The release commit's `ci` run is skipped and the `release-please` run shows `ci`
-  skipped**: `release-please` or `released-modules` failed. Fix the cause and rerun the
-  `release-please` run's failed jobs; `ci` follows them. Rerunning the push's own `ci` run
+- **The `release-please` run shows `ci` skipped**: the `release-please` job failed. Fix the
+  cause and rerun the run's failed jobs; `ci` follows. Rerunning the push's own `ci` run
   changes nothing, since it skips again.
-- **`<module>@<version> is not served 2400 s after the first attempt: … 404 Not Found`**:
-  check that `git ls-remote --tags origin <dir>/<version>` names the release commit. If it
-  does not, the release is missing: see the `release-please` job's log. If it does, the proxy
-  still caches the miss; rerun the job.
-- **`<module>@<version>: …` with any other error**: a 5xx or connection error is the proxy's
-  or the network's; rerun the job once it recovers. `go mod download still running after
-  120 s` is a stalled proxy. A `checksum mismatch` (`SECURITY ERROR`) means the tag changed
-  after the checksum database recorded it: never move a release tag. Release a new version
-  instead.
-- **`no Go module version is tagged on <sha>`**: release-please created no Go release for the
-  commit, so `ci` fails wherever the commit requires a version nobody tagged. Check the
-  `release-please` job's log.
+- **`unknown revision <dir>/vX.Y.Z` in the release run**: git found no such tag. Check
+  `git ls-remote --tags origin <dir>/vX.Y.Z`; if it is missing, the release is missing (see
+  the `release-please` job's log).
+- **`fatal: could not read Username for 'https://github.com'`**: anonymous `git` cannot
+  fetch the repository, which happens only if it is no longer public. The direct fetch then
+  needs git credentials for `https://github.com/ashtonian/pkg` in the release run's jobs.
 
 ## Documentation checks
 

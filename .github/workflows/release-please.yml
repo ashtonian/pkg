@@ -52,35 +52,12 @@ jobs:
         run: node tools/release-please/run.mjs --skip-github-pull-request
 
   # ci.yml skips a release commit's push: the commit's go.mod files require
-  # the versions this run tags, and a version requested before its tag
-  # existed stays not found in the module proxy and checksum database for
-  # about half an hour. The commit's CI runs here instead, once both serve
-  # every Go module version tagged on it (tools/released_modules.py).
-  released-modules:
-    name: released Go modules are served
-    needs: release-please
-    if: "github.actor_id == '4212452' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main')"
-    permissions:
-      contents: read
-    runs-on: arc-pkg
-    # Above the step's limit, which is above the wait's own bound
-    # (RELEASED_MODULES_WAIT_SECONDS, 2400) and one attempt's (120).
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Setup exports the runner's module proxy as GOPROXY, as in CI's jobs.
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
-        with:
-          go-version: '1.27.x'
-          cache-mode: off
-      - name: Wait until the proxy and checksum database serve each tagged module
-        timeout-minutes: 45
-        run: python3 -B tools/released_modules.py
-
+  # the versions this run tags. The commit's CI runs here instead, once they
+  # are tagged, and fetches the repository's own modules from the tags
+  # (ci.yml's GOPRIVATE): the module proxy and checksum database may still
+  # answer a version requested before its tag existed as not found.
   ci:
-    needs: [release-please, released-modules]
+    needs: release-please
     if: "github.actor_id == '4212452' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main')"
     permissions:
       id-token: write
