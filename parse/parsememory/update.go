@@ -338,7 +338,7 @@ func (def *tableDef) rewritten(rec *record, at []int, values []any) (*record, er
 		if err != nil {
 			return nil, fmt.Errorf("column %s: %w", c.name, err)
 		}
-		next.values[pos] = values[i]
+		next.values[pos] = holding(c.typ, values[i])
 	}
 	return next, nil
 }

@@ -136,7 +136,8 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 // type f.Elem, each read as a member of that type is; elements of another
 // kind are left out. It is absent when no element is left: a JSON array
 // with no element of the type has no value, as a search engine's `exists`
-// reads one.
+// reads one. When every element is already its value, the array is the
+// document's own, which the caller must not change.
 //
 // An element path (a field of FieldSchema.Elements) reads one element of a
 // JSON array document, not a column's document, and is an error here:
@@ -191,21 +192,34 @@ func memberAt(root any, segs []string) (any, bool) {
 }
 
 // arrayMember is a JSON array's elements of type elem, absent when it has
-// none.
+// none. An array whose every element is already its value (pathMember) is
+// returned as it is, shared with its document, since a filter reads it on
+// every row and copying it would allocate there.
 func arrayMember(v any, elem core.FieldType) (any, bool, error) {
 	items, ok := v.([]any)
 	if !ok {
 		return nil, false, nil
 	}
+	// out stays nil while every element so far is held as it is.
 	var out []any
-	for _, item := range items {
+	for i, item := range items {
 		e, present, err := pathMember(item, elem)
 		if err != nil {
 			return nil, false, err
 		}
+		if out == nil && present && e == item {
+			continue
+		}
+		if out == nil {
+			out = make([]any, i, len(items))
+			copy(out, items[:i])
+		}
 		if present {
 			out = append(out, e)
 		}
+	}
+	if out == nil {
+		return v, len(items) > 0, nil // v holds items; boxing them again would allocate
 	}
 	return out, len(out) > 0, nil
 }

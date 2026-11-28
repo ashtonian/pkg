@@ -142,7 +142,9 @@ func (r ColumnRow) Value(f *FieldSchema) (any, bool, error) {
 // normalize to f.Elem; a scalar is f's type's stored value
 // (core.StoredScalar: read as the database holds it, then normalized as a
 // stored value), so it compares as SQL compares it: a time.Time a driver
-// scans a DATE into as its day, a float's NaN after +Infinity.
+// scans a DATE into as its day, a float's NaN after +Infinity. The value
+// may be v's own — a Document's decoded tree, or a []any whose every
+// element is already its value — so the caller must not change it.
 func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 	v, err := core.Deref(v)
 	if err != nil {
@@ -167,16 +169,34 @@ func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 			return nil, false, fmt.Errorf("field %s: an array column holds a slice or a JSON array, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
 		}
 		// A NULL element is no element, as the SQL element renderings skip
-		// it: a PostgreSQL array holds NULLs whatever the Go type is.
-		out := make([]any, 0, len(items))
-		for _, item := range items {
-			e, present, err := ColumnValue(&FieldSchema{ExternalName: f.ExternalName, DataType: f.Elem, NumberKind: f.NumberKind}, item)
+		// it: a PostgreSQL array holds NULLs whatever the Go type is. A list
+		// whose every element is already its value is returned as it is,
+		// as a stored scalar is (core.StoredScalar): out stays nil until
+		// an element is not.
+		elem := &FieldSchema{ExternalName: f.ExternalName, DataType: f.Elem, NumberKind: f.NumberKind}
+		var out []any
+		for i, item := range items {
+			e, present, err := ColumnValue(elem, item)
 			if err != nil {
 				return nil, false, err
+			}
+			if out == nil && present && heldElement(e, item) {
+				continue
+			}
+			if out == nil {
+				out = make([]any, i, len(items))
+				copy(out, items[:i])
 			}
 			if present {
 				out = append(out, e)
 			}
+		}
+		_, list := v.([]any)
+		if out == nil && list {
+			return v, true, nil // v holds items; boxing them again would allocate
+		}
+		if out == nil {
+			return items, true, nil
 		}
 		return out, true, nil
 	case f.DataType == core.FieldTypeGeo || f.DataType == core.FieldTypeAny:
@@ -189,10 +209,23 @@ func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 	return scalar, present, nil
 }
 
-// jsonArray decodes an array held as JSON text, as SQLite stores one.
+// heldElement reports e, an array element's value, is item, the element as
+// the list holds it: a scalar the list already holds as its value. A
+// document or list is never held, so no comparison is of values Go cannot
+// compare.
+func heldElement(e, item any) bool {
+	switch e.(type) {
+	case string, bool, int64, uint64, float64:
+		return e == item
+	}
+	return false
+}
+
+// jsonArray decodes an array held as JSON text, as SQLite stores one, or
+// the text already decoded (Document).
 func jsonArray(v any) ([]any, bool) {
 	switch v.(type) {
-	case string, []byte, json.RawMessage:
+	case string, []byte, json.RawMessage, Document, *Document:
 	default:
 		return nil, false
 	}
@@ -287,7 +320,7 @@ func (c *CompiledFilter) evaluate(n *FilterNode, row Row) (Truth, error) {
 	if n.Op == OpSome || n.Op == OpNone {
 		return c.evaluateElements(n, row)
 	}
-	if isGeoOp(n.Op) && f.DataType == core.FieldTypeGeo {
+	if !comparesValue(n) {
 		return evaluateGeo(n, row)
 	}
 	v, present, err := row.Value(f)
@@ -295,6 +328,22 @@ func (c *CompiledFilter) evaluate(n *FilterNode, row Row) (Truth, error) {
 		return False, err
 	}
 	return compareLeaf(f, n.Op, n.Value, v, present, c.memberSet(n))
+}
+
+// comparesValue reports n compares its field's value with its own
+// (compareLeaf): a condition on a field of the row's table, no logical,
+// key-set, membership or elements node, nor a geo predicate on a geo
+// field.
+func comparesValue(n *FilterNode) bool {
+	switch n.Op {
+	case OpAnd, OpOr, OpNot, OpUnknown, OpRawSQL, OpMember, OpKeyIn, OpSome, OpNone:
+		return false
+	}
+	f := n.Field
+	if f == nil || f.Relation != nil {
+		return false
+	}
+	return !isGeoOp(n.Op) || f.DataType != core.FieldTypeGeo
 }
 
 // evaluateLogical applies Kleene AND / OR: a False (AND) or True (OR) child
@@ -345,13 +394,26 @@ func (c *CompiledFilter) evaluateElements(n *FilterNode, row Row) (Truth, error)
 			return False, err
 		}
 	}
+	// A condition on the element itself compares it as ElementRow reads
+	// it, without boxing a row for each element.
+	var child *FilterNode
+	direct := false
+	if len(n.Children) > 0 {
+		child = n.Children[0]
+		direct = child != nil && comparesValue(child) && isElement(child.Field)
+	}
 	found := false
 	for _, e := range elems {
 		if len(n.Children) == 0 {
 			found = true
 			break
 		}
-		t, err := c.evaluate(n.Children[0], ElementRow{Element: e})
+		var t Truth
+		if direct {
+			t, err = compareLeaf(child.Field, child.Op, child.Value, e, e != nil, c.memberSet(child))
+		} else {
+			t, err = c.evaluate(child, ElementRow{Element: e})
+		}
 		if err != nil {
 			return False, err
 		}

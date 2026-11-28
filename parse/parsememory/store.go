@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/btree"
 
 	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/filter"
 )
 
 // ErrRowLimit is a write that would leave a table holding more rows than
@@ -22,18 +23,91 @@ var ErrRowLimit = errors.New("parsememory: row limit")
 var ErrClosed = errors.New("parsememory: database closed")
 
 // record is one row: a value per column of its table's definition, by
-// position, each in its storage form. A position past the end is NULL: the
-// column was declared after the row was written.
+// position, each in its storage form, a JSON column's held as a *document.
+// A position past the end is NULL: the column was declared after the row
+// was written.
 type record struct {
 	values []any
 }
 
-// value is the row's value of the column at position i.
+// value is the row's value of the column at position i, in its storage
+// form: what a scan hands a sink, a patch edits and a lookup compares.
 func (r *record) value(i int) any {
 	if i >= len(r.values) {
 		return nil
 	}
+	d, ok := r.values[i].(*document)
+	if ok {
+		return d.stored
+	}
 	return r.values[i]
+}
+
+// read is the row's value of the column at position i as a filter, a sort
+// key or a facet reads it: a JSON column's decoded document, otherwise its
+// storage form.
+func (r *record) read(i int) any {
+	if i >= len(r.values) {
+		return nil
+	}
+	d, ok := r.values[i].(*document)
+	if ok {
+		return d.decoded
+	}
+	return r.values[i]
+}
+
+// document is a JSON column's value as a record holds it — a document's,
+// an array's or a geo shape's JSON text (core.StorageValue) — with the
+// text read once, when the row is written, so a filter, sort key or facet
+// reads every row's without decoding it: a document's or a geo shape's
+// decoded (filter.Document), an array's as its list of elements, each its
+// element type's value (filter.ColumnValue). decoded is boxed once, so
+// reading it allocates nothing, and shared by every reader, none of which
+// changes it; a patch edits its own decoding of the text.
+type document struct {
+	stored  any
+	decoded any
+}
+
+// holding is v, a stored value of a column of type t, as a record holds
+// it: a JSON column's text with its reading (document), any other value as
+// it is. Text that does not read so is held as it is, and every read of it
+// fails as it fails to.
+func holding(t core.TypeInfo, v any) any {
+	var decoded any
+	switch t.Type {
+	case core.FieldTypeJSON, core.FieldTypeObject, core.FieldTypeGeo:
+		var text []byte
+		switch s := v.(type) {
+		case string:
+			text = []byte(s)
+		case []byte:
+			text = s
+		default:
+			return v
+		}
+		doc, err := filter.DecodeDocument(text)
+		if err != nil {
+			return v
+		}
+		decoded = doc
+	case core.FieldTypeArray:
+		switch v.(type) {
+		case string, []byte:
+		default:
+			return v
+		}
+		list, present, err := filter.ColumnValue(&filter.FieldSchema{DataType: t.Type, Elem: t.Elem, NumberKind: t.NumberKind}, v)
+		if err != nil || !present {
+			return v
+		}
+		decoded = list
+	default:
+		return v
+	}
+	d := &document{stored: v, decoded: decoded}
+	return d
 }
 
 // tree is one table's rows, ordered by key.

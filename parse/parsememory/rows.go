@@ -105,9 +105,9 @@ func newRowReader(def *tableDef) *rowReader {
 	return r
 }
 
-// ofTable reads a column of this table, bare or qualified by its name. A
-// row holds no other table's column, and no computed one, which the
-// provider refuses before anything runs.
+// ofTable reads a column of this table, bare or qualified by its name, as
+// a filter reads it (record.read). A row holds no other table's column,
+// and no computed one, which the provider refuses before anything runs.
 func (r *rowReader) ofTable(c filter.ColumnRef) (any, bool) {
 	if c.Expr != "" {
 		return nil, false
@@ -115,9 +115,14 @@ func (r *rowReader) ofTable(c filter.ColumnRef) (any, bool) {
 	if c.Table != "" && c.Table != r.def.name {
 		return nil, false
 	}
-	return r.column(c.Column)
+	at, ok := r.def.index[c.Column]
+	if !ok {
+		return nil, false
+	}
+	return r.rec.read(at), true
 }
 
+// column reads a column by bare name, in its storage form (record.value).
 func (r *rowReader) column(name string) (any, bool) {
 	at, ok := r.def.index[name]
 	if !ok {

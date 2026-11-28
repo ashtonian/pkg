@@ -337,7 +337,7 @@ func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *t
 		if f.Relation {
 			continue
 		}
-		err = f.Add(rec.value(l.facetAt[i]))
+		err = f.Add(rec.read(l.facetAt[i]))
 		if err != nil {
 			return parse.StatementFailed(l.table, "facets", err)
 		}
@@ -507,7 +507,11 @@ func (l *lister) sortKeys(rec *record) ([]filter.SortValue, error) {
 		l.scratch = make([]filter.SortValue, len(l.keys))
 	}
 	for i, k := range l.keys {
-		v, err := l.orders[i].Read(rec.value(l.keyAt[i]))
+		raw := rec.value(l.keyAt[i])
+		if k.Path != nil {
+			raw = rec.read(l.keyAt[i])
+		}
+		v, err := l.orders[i].Read(raw)
 		if err != nil {
 			return nil, fmt.Errorf("sort key %s: %w", k.Name, err)
 		}

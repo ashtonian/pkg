@@ -175,6 +175,9 @@ func TestColumnValue(t *testing.T) {
 		{"empty array is a value", arrayOf(core.FieldTypeString), []string{}, []any{}, true},
 		{"nil array is NULL", arrayOf(core.FieldTypeString), []string(nil), nil, false},
 		{"array held as JSON text", arrayOf(core.FieldTypeString), `["a","b"]`, []any{"a", "b"}, true},
+		{"a NULL element after held ones", arrayOf(core.FieldTypeString), []any{"a", nil, "b"}, []any{"a", "b"}, true},
+		{"an element to normalize after held ones", arrayOf(core.FieldTypeInt), []any{int64(1), json.Number("2"), int64(3)}, []any{int64(1), int64(2), int64(3)}, true},
+		{"JSON text's NULL element after held ones", arrayOf(core.FieldTypeString), `["a",null,"b"]`, []any{"a", "b"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,6 +193,14 @@ func TestColumnValue(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, present)
 	assert.Equal(t, []any{"x"}, got, "a NULL element is no element, as SQL reads one")
+
+	held := []any{"a", "b"}
+	got, present, err = ColumnValue(arrayOf(core.FieldTypeString), held)
+	require.NoError(t, err)
+	assert.True(t, present)
+	list, ok := got.([]any)
+	require.True(t, ok)
+	assert.Same(t, &held[0], &list[0], "a list whose elements are already their values is read in place")
 }
 
 // A hand-built schema's scalar array element, built without newElement,

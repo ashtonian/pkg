@@ -228,7 +228,7 @@ func (def *tableDef) record(row Row) (*record, error) {
 		if err != nil {
 			return nil, fmt.Errorf("column %s: %w", c.name, err)
 		}
-		values[i] = stored
+		values[i] = holding(c.typ, stored)
 	}
 	rec := &record{values: values}
 	for _, at := range def.key {
