@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/parsetest"
 	"github.com/ashtonian/pkg/parse/parsepgx"
 	"github.com/ashtonian/pkg/parse/parsepgx/internal/pgtest"
@@ -69,7 +70,7 @@ func benchProvider(b *testing.B, opts ...parsepgx.Option) *parse.Provider {
 	b.Helper()
 	pool := pgtest.PostgresPool(b)
 	ctx := pgtest.Context(b)
-	for _, table := range parsetest.ExpandBenchTables() {
+	for _, table := range parsetest.ExpandBenchTables(filter.PostgresDialect{}.CodePointOrder) {
 		_, err := pool.Exec(ctx, table)
 		if err != nil {
 			b.Fatal(err)

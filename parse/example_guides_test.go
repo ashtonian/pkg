@@ -416,8 +416,8 @@ func Example_include() {
 	fmt.Println(q.SQL)
 	fmt.Println(q.Args)
 	// Output:
-	// SELECT CAST(include__.owner_pk AS TEXT), CAST(include__.target_id AS TEXT) FROM (SELECT owner_pk, target_id, ROW_NUMBER() OVER (PARTITION BY owner_pk ORDER BY target_id) AS include_rank FROM (SELECT DISTINCT "j"."product_id" AS owner_pk, "j"."collection_id" AS target_id FROM "product_collections" j WHERE "j"."product_id" = ANY($1)) pairs__) include__ WHERE include_rank <= 101 ORDER BY include__.owner_pk, include__.target_id
-	// [[0190f3c2-0000-7000-8000-000000000011 0190f3c2-0000-7000-8000-000000000012]]
+	// SELECT CAST("owners__"."product_id" AS TEXT), CAST(include__.target_id AS TEXT) FROM jsonb_populate_recordset(NULL::"product_collections", $1) AS "owners__" CROSS JOIN LATERAL (SELECT DISTINCT ON (target_id) "j"."collection_id" AS target_id FROM "product_collections" j WHERE "j"."product_id" = "owners__"."product_id" ORDER BY target_id LIMIT 101) include__ ORDER BY "owners__"."product_id", include__.target_id
+	// [[{"product_id":"0190f3c2-0000-7000-8000-000000000011"},{"product_id":"0190f3c2-0000-7000-8000-000000000012"}]]
 }
 
 // Example_jsonDocuments: a JSON column is compared or contained as a whole

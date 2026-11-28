@@ -185,6 +185,22 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 		}
 		return s.row(d) + " <> ALL(" + param + ")", nil
 	}
+	records, err := s.records(columns)
+	if err != nil {
+		return "", err
+	}
+	selected := make([]string, len(s.fields))
+	for i, f := range s.fields {
+		selected[i] = keyOperand(d, keyField(f.ExternalName, qualified(d, "k", f.ExternalName), core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}))
+	}
+	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM jsonb_populate_recordset(NULL::" + quoteTable(d, table) +
+		", " + bind(records) + ") AS " + d.QuoteIdent("k") + ")", nil
+}
+
+// records is the set's keys as the JSON array of objects PostgreSQL reads
+// back as rows of the set's table (jsonb_populate_recordset), each key's
+// value under its column's name, so each takes its column's type.
+func (s keySetOn) records(columns []string) (string, error) {
 	doc := make([]map[string]any, len(s.keys))
 	for i, key := range s.keys {
 		doc[i] = make(map[string]any, len(columns))
@@ -194,14 +210,9 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 	}
 	arr, err := json.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("key set on %s: %w", table, err)
+		return "", fmt.Errorf("key set on %s: %w", s.table, err)
 	}
-	selected := make([]string, len(s.fields))
-	for i, f := range s.fields {
-		selected[i] = keyOperand(d, keyField(f.ExternalName, qualified(d, "k", f.ExternalName), core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}))
-	}
-	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM jsonb_populate_recordset(NULL::" + quoteTable(d, table) +
-		", " + bind(string(arr)) + ") AS " + d.QuoteIdent("k") + ")", nil
+	return string(arr), nil
 }
 
 // pgSetParam binds a set's members as the array `= ANY` compares f with:
@@ -239,20 +250,32 @@ func (d SQLiteDialect) keyIn(table string, read func(column string) string, colu
 	if err != nil {
 		return "", err
 	}
+	arr, err := s.sqliteArray()
+	if err != nil {
+		return "", err
+	}
+	members := s.sqliteMembers("value")
+	operands := make([]string, len(s.fields))
+	for i, f := range s.fields {
+		operands[i] = sqliteSetOperand(d, f, members[i])
+	}
+	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(operands, ", ") + " FROM json_each(" + bind(arr) + "))", nil
+}
+
+// sqliteArray is the set's keys as the JSON array SQLite reads back by
+// json_each, each member held as its column holds it (sqliteSetMembers):
+// one column's members, or for several each key's array of them.
+func (s keySetOn) sqliteArray() (string, error) {
 	positions := make([][]any, len(s.fields))
 	for i, f := range s.fields {
 		values, err := sqliteSetMembers(f, s.position(i))
 		if err != nil {
-			return "", fmt.Errorf("key set on %s: %w", table, err)
+			return "", fmt.Errorf("key set on %s: %w", s.table, err)
 		}
 		positions[i], _ = core.AnySlice(values)
 	}
-	var doc any
-	operands := make([]string, len(s.fields))
-	if len(s.fields) == 1 {
-		doc = positions[0]
-		operands[0] = sqliteSetOperand(d, s.fields[0], "value")
-	} else {
+	var doc any = positions[0]
+	if len(s.fields) > 1 {
 		rows := make([][]any, len(s.keys))
 		for k := range s.keys {
 			rows[k] = make([]any, len(s.fields))
@@ -261,15 +284,27 @@ func (d SQLiteDialect) keyIn(table string, read func(column string) string, colu
 			}
 		}
 		doc = rows
-		for i, f := range s.fields {
-			operands[i] = sqliteSetOperand(d, f, "json_extract(value, '$["+strconv.Itoa(i)+"]')")
-		}
 	}
 	arr, err := json.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("key set on %s: %w", table, err)
+		return "", fmt.Errorf("key set on %s: %w", s.table, err)
 	}
-	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(operands, ", ") + " FROM json_each(" + bind(string(arr)) + "))", nil
+	return string(arr), nil
+}
+
+// sqliteMembers are each column's member of a key json_each reads from
+// sqliteArray as value: value itself for one column, its elements for
+// several.
+func (s keySetOn) sqliteMembers(value string) []string {
+	out := make([]string, len(s.fields))
+	if len(s.fields) == 1 {
+		out[0] = value
+		return out
+	}
+	for i := range s.fields {
+		out[i] = "json_extract(" + value + ", '$[" + strconv.Itoa(i) + "]')"
+	}
+	return out
 }
 
 // sqliteSetOperand is a set member, read as expr from its JSON array, as

@@ -1,7 +1,6 @@
 package filter
 
 import (
-	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -117,27 +116,39 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 }
 
 // BuildIncludeQuery emits the batched read of one relation field's related
-// IDs across the supplied owner keys, the lowest target IDs first, at
+// IDs across the supplied owner keys: each owner's lowest target IDs, at
 // most the per-owner cap plus one (IncludeQuery.Scan cuts and reports it).
 // Text keys use code-point order; numeric and UUID keys use native order.
 // Both IDs come back as text in the database's canonical spelling, the
 // form items carry, whatever the column type and driver (a native UUID
-// scanned into any is a byte array):
+// scanned into any is a byte array). On PostgreSQL:
 //
-//	SELECT CAST(owner_pk AS TEXT), CAST(target_id AS TEXT) FROM (
-//	  SELECT owner_pk, target_id,
-//	         ROW_NUMBER() OVER (PARTITION BY owner_pk ORDER BY target_id) AS include_rank
-//	  FROM (SELECT DISTINCT j.<source> AS owner_pk, j.<target> AS target_id FROM <junction> j
-//	        [JOIN <target> t ON t.<key> = j.<target>]
-//	        WHERE j.<source> IN ($1, $2, ...) [AND <scope>]) pairs__) include__
-//	WHERE include_rank <= <cap+1> ORDER BY include__.owner_pk, include__.target_id
+//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.target_id AS TEXT)
+//	FROM jsonb_populate_recordset(NULL::<junction>, $1) AS "owners__"
+//	CROSS JOIN LATERAL (
+//	  SELECT DISTINCT ON (target_id) j.<target> COLLATE pg_c_utf8 AS target_id FROM <junction> j
+//	  [JOIN <target> target__ ON target__.<key> = j.<target>]
+//	  WHERE j.<source> = "owners__"."<source>" [AND <scope>]
+//	  ORDER BY target_id LIMIT <cap+1>) include__
+//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.target_id
 //
-// A key of several columns projects a column per key column (owner_pk,
-// owner_pk_1, …; target_id, target_id_1, …), ranks and orders by all of
-// them, binds the owner keys as one row-value set and comes back as its
-// text (core.KeyText), so Scan reads every include alike.
+// Each owner reads its own pairs, stopping one past the cap, so an owner
+// with a million pairs costs what one with the cap does where an index
+// on the junction's owner and then related key columns orders them: on
+// PostgreSQL a string related key's column in the code-point collation
+// (`CREATE INDEX … (<source>, <target> COLLATE pg_c_utf8)`), on SQLite
+// BINARY, its default. SQLite, which has no LATERAL, reads each owner's
+// first pairs as a correlated list and the junction's rows by them
+// (Dialect). The owner keys bind as one JSON parameter, read back as the
+// junction's source columns' types, so the statement's text does not vary
+// with the page; each distinct owner is read once and named by its key as
+// bound.
 //
-// Pairs are distinct before they are ranked: a junction holding two rows
+// A key of several columns projects a column per key column (target_id,
+// target_id_1, …), orders by all of them and comes back as its text
+// (core.KeyText), so Scan reads every include alike.
+//
+// Pairs are distinct before they are counted: a junction holding two rows
 // for one pair (two typed edges between the same rows) names the target
 // once and spends one place of the cap. The cap applies in the database:
 // truncating after the scan would still transfer every junction row. A
@@ -155,22 +166,16 @@ func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key
 		return IncludeQuery{Field: field.ExternalName, Schema: rel, Limit: cfg.maxPerOwner}, nil
 	}
 
-	s := &buildState{args: make([]any, 0, len(ownerKeys)+2)}
-	pairs, err := rankPairs(field, dialect, ownerKeys, cfg, s, false)
+	s := &buildState{args: make([]any, 0, 2)}
+	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, false), owners: ownerKeys, limit: cfg.maxPerOwner + 1}
+	sql, err := dialect.includeSQL(read)
 	if err != nil {
 		return IncludeQuery{}, fmt.Errorf("BuildIncludeQuery: field %q: %w", field.ExternalName, err)
 	}
-	var b strings.Builder
-	b.WriteString("SELECT " + includeText(dialect, pairs.owners) + ", " + includeText(dialect, pairs.targets) + " FROM (")
-	b.WriteString(pairs.sql)
-	b.WriteString(") include__ WHERE include_rank <= ")
-	b.WriteString(strconv.Itoa(cfg.maxPerOwner + 1))
-	b.WriteString(" ORDER BY include__." + strings.Join(slices.Concat(pairs.owners, pairs.orders), ", include__."))
-
 	q := IncludeQuery{
 		Field:  field.ExternalName,
 		Schema: rel,
-		SQL:    b.String(),
+		SQL:    sql,
 		Args:   s.args,
 		Limit:  cfg.maxPerOwner,
 	}
@@ -192,9 +197,18 @@ type ExpandQuery struct {
 	// Limit is the per-owner cap: an owner with more related rows gets the
 	// first Limit and is reported truncated.
 	Limit int
-	// pairs is the select list of each row's pair, and from the rest of
-	// the statement; both empty for no owners.
-	pairs, from string
+	// with is what the statement defines before its SELECT, pairs the
+	// select list of each row's pair and from the rest of the statement
+	// (expandSQL); pairs and from are empty for no owners.
+	with, pairs, from string
+}
+
+// expandSQL is an expansion's statement around its projection, as
+// Dialect.expandSQL renders it: what it defines before its SELECT (a CTE,
+// or nothing), the select list of each row's pair (ExpandPairs.Scan), and
+// the rest of the statement, which reads the projection's table unaliased.
+type expandSQL struct {
+	with, pairs, from string
 }
 
 // SQL is q's statement reading projection, terms over q.Table, after each
@@ -203,33 +217,42 @@ func (q ExpandQuery) SQL(projection string) string {
 	if q.from == "" {
 		return ""
 	}
-	return "SELECT " + q.pairs + ", " + projection + q.from
+	return q.with + "SELECT " + q.pairs + ", " + projection + q.from
 }
 
 // Pairs gathers the pairs of q's rows as a scan of its related rows reads
 // them (ExpandPairs.Scan).
 func (q ExpandQuery) Pairs() *ExpandPairs {
-	p := &ExpandPairs{limit: q.Limit, ranked: map[string][]rankedKey{}}
+	p := &ExpandPairs{keys: map[string][]string{}, truncated: map[string]bool{}}
 	return p
 }
 
 // BuildExpandQuery emits the read of field's expansion for ownerKeys: the
 // pairs an include of field under the same options keeps (BuildIncludeQuery),
-// ranked once and joined to the related rows they name by key, compared as
-// a relation join compares it, with the one more pair an include reads to
-// tell a cut list:
+// each owner's read as the include reads them, joined to the related rows
+// they name by key, compared as a relation join compares it. On
+// PostgreSQL:
 //
-//	SELECT CAST(include__.owner_pk AS TEXT), CAST(include__.target_id AS TEXT), include__.include_rank, <projection>
-//	FROM (SELECT owner_pk, target_id, ROW_NUMBER() OVER (PARTITION BY owner_pk ORDER BY <key order>) AS include_rank
-//	      FROM (<the include's distinct pairs>) pairs__) include__
+//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.target_id AS TEXT), include__.include_more, <projection>
+//	FROM <the include's owners> CROSS JOIN LATERAL (
+//	  SELECT target_id, target_id_o, ROW_NUMBER() OVER w AS include_rank,
+//	         (ROW_NUMBER() OVER w = <cap> AND LEAD(1) OVER w IS NOT NULL) AS include_more
+//	  FROM (<the include's distinct pairs of the owner, to cap+1>) pairs__
+//	  WINDOW w AS (ORDER BY target_id_o)) include__
 //	JOIN <target> ON <target>.<key> = include__.target_id
-//	WHERE include__.include_rank <= <cap+1>
+//	WHERE include__.include_rank <= <cap>
+//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.target_id_o
 //
-// A key of several columns joins on each column and comes back as its text
-// (core.KeyText). The rows come in no order: each carries its pair's rank,
-// which ExpandPairs orders by. They are at most the owners times one past
-// the cap, each pair joining the one row its key names. A relation that
-// pairs keys alone, with no target table, has no rows to read.
+// The pair one past the cap is read from the index alone: no statement
+// reads its related row, so the rows are at most the owners times the cap,
+// each pair joining the one row its key names. SQLite reads each owner's
+// first pairs as a correlated list, the related rows by key in it, and
+// whether the owner has more from the pairs alone (Dialect). The rows come
+// in the include's order, each owner's together and in key order, each
+// row leading with its owner's text, its key's and whether the owner has
+// pairs past the cap. A key of several columns joins on each column and
+// comes back as its text (core.KeyText). A relation that pairs keys alone,
+// with no target table, has no rows to read.
 func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, opts ...IncludeQueryOption) (ExpandQuery, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
@@ -247,20 +270,14 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 	if len(ownerKeys) == 0 {
 		return q, nil
 	}
-	s := &buildState{args: make([]any, 0, len(ownerKeys)+2)}
-	pairs, err := rankPairs(field, dialect, ownerKeys, cfg, s, true)
+	s := &buildState{args: make([]any, 0, 3)}
+	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, true), owners: ownerKeys, limit: cfg.maxPerOwner, table: table, keys: keys}
+	x, err := dialect.expandSQL(read)
 	if err != nil {
 		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
 	}
-	on := make([]string, len(keys))
-	for i, c := range keys {
-		related := keyOperand(dialect, keyField(c, qualified(dialect, table, c), rel.TargetTypes[i]))
-		on[i] = related + " = include__." + pairs.targets[i]
-	}
 	q.Args = s.args
-	q.pairs = includeText(dialect, pairs.owners) + ", " + includeText(dialect, pairs.texts) + ", include__.include_rank"
-	q.from = " FROM (" + pairs.sql + ") include__ JOIN " + dialect.QuoteIdent(table) + " ON " + strings.Join(on, " AND ") +
-		" WHERE include__.include_rank <= " + strconv.Itoa(cfg.maxPerOwner+1)
+	q.with, q.pairs, q.from = x.with, x.pairs, x.from
 	return q, nil
 }
 
@@ -268,142 +285,286 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 // gathered as a scan of the rows reads them, and the include they name
 // (Include).
 type ExpandPairs struct {
-	limit  int
-	ranked map[string][]rankedKey
-	// owner, target and rank are the current row's pair, and dest the
+	// keys are each owner's related keys in the order the rows came, and
+	// truncated the owners a row flagged as having more.
+	keys      map[string][]string
+	truncated map[string]bool
+	// owner, target and more are the current row's pair, and dest the
 	// destinations of its scan, held across rows.
 	owner, target any
-	rank          int64
+	more          bool
 	dest          []any
-}
-
-// rankedKey is a related key of an owner and its rank among the owner's
-// keys.
-type rankedKey struct {
-	rank int64
-	key  string
 }
 
 // Scan scans the current row of rows, a row of the expansion's statement:
 // its pair into p, the related row's columns into dest.
 func (p *ExpandPairs) Scan(rows Rows, dest ...any) error {
-	p.dest = append(append(p.dest[:0], &p.owner, &p.target, &p.rank), dest...)
+	p.dest = append(append(p.dest[:0], &p.owner, &p.target, &p.more), dest...)
 	err := rows.Scan(p.dest...)
 	if err != nil {
 		return err
 	}
 	owner := core.KeyText(core.Key{p.owner})
-	p.ranked[owner] = append(p.ranked[owner], rankedKey{rank: p.rank, key: core.KeyText(core.Key{p.target})})
+	p.keys[owner] = append(p.keys[owner], core.KeyText(core.Key{p.target}))
+	if p.more {
+		p.truncated[owner] = true
+	}
 	return nil
 }
 
 // Include is the include the scanned pairs name, as IncludeQuery.Scan reads
-// an include: each owner's related keys in rank order, at most the limit,
-// the owners with a key ranked past it truncated, in key order. The row
-// read for a key past the cap is no owner's unless another owner keeps it.
+// an include: each owner's related keys in the order the statement gives
+// them, which is key order and at most the cap, and the owners with pairs
+// past the cap truncated, in key order.
 func (p *ExpandPairs) Include() IncludeRows {
-	out := IncludeRows{IDs: make(map[string][]string, len(p.ranked))}
-	for owner, keys := range p.ranked {
-		slices.SortFunc(keys, func(a, b rankedKey) int { return cmp.Compare(a.rank, b.rank) })
-		kept := make([]string, 0, min(len(keys), p.limit))
-		for _, k := range keys {
-			if k.rank > int64(p.limit) {
-				out.Truncated = append(out.Truncated, owner)
-				break
-			}
-			kept = append(kept, k.key)
-		}
-		out.IDs[owner] = kept
+	out := IncludeRows{IDs: p.keys}
+	for owner := range p.truncated {
+		out.Truncated = append(out.Truncated, owner)
 	}
 	slices.Sort(out.Truncated)
 	return out
 }
 
-// rankedPairs is the include__ subquery an include and an expansion read:
-// each owner's distinct pairs with the relation's visible related keys,
-// ranked per owner in key order as include_rank, under the aliases owners
-// and targets, ordered by orders and named, as an include names them, by
-// texts.
-type rankedPairs struct {
-	sql                            string
-	owners, targets, orders, texts []string
+// pairRead is the read of a relation's pairs an include's or an
+// expansion's statement makes for a page's owners, which the dialect
+// renders (Dialect.includeSQL, Dialect.expandSQL): each owner's first
+// limit pairs, and for an expansion the rows of table they name by keys.
+type pairRead struct {
+	pairs ownerPairs
+	// owners are the owner keys, a value per source column each.
+	owners []core.Key
+	// limit is the pairs read for each owner: one past the cap for an
+	// include, which Scan cuts, and the cap for an expansion, which flags
+	// an owner with more instead of reading a row for it.
+	limit int
+	// table and keys are an expansion's related rows' table and its key
+	// columns, paired with the relation's target columns.
+	table string
+	keys  []string
 }
 
-// rankPairs builds the ranked pairs of field for ownerKeys, binding
-// through s. Each related key column is projected as an include names it
-// (includeKey, by code point for a string), or, for operands, as a
-// relation join compares it (keyOperand) beside, where its text is not the
-// operand's, the text an include names it by; either way it ranks as an
-// include ranks it, by a column of its own where its projection does not
-// order as the key does (KeyOrder).
-func rankPairs(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, cfg *includeQueryConfig, s *buildState, operands bool) (rankedPairs, error) {
-	rel := field.Relation
-	bind := s.binder(dialect)
-	owners, targets := includeColumns("owner_pk", len(rel.SourceColumns)), includeColumns("target_id", len(rel.TargetColumns))
-	selected := make([]string, 0, len(owners)+2*len(targets))
-	for i, c := range rel.SourceColumns {
-		selected = append(selected, includeKey(dialect, qualified(dialect, junctionAlias, c), rel.SourceTypes[i])+" AS "+owners[i])
+// sources is r's owner keys as a key set on the junction's source columns,
+// each value normalized as its column's type, each key once: an owner the
+// page names twice would otherwise read, and name, its pairs twice.
+func (r *pairRead) sources() (keySetOn, error) {
+	rel := r.pairs.field.Relation
+	set, err := newKeySet(rel.JoinTable, aliasColumns(r.pairs.dialect, ""), rel.SourceColumns, rel.SourceTypes, r.owners)
+	if err != nil {
+		return keySetOn{}, fmt.Errorf("owner keys: %w", err)
 	}
-	// A target whose text does not order as its value orders by a column
-	// of its own (KeyOrder), so the cap keeps the keys ResolveInclude keeps.
-	orders := slices.Clone(targets)
-	texts := slices.Clone(targets)
-	passed := slices.Clone(targets)
-	for i, c := range rel.TargetColumns {
-		column, t := qualified(dialect, junctionAlias, c), rel.TargetTypes[i]
-		value := includeKey(dialect, column, t)
-		if t.Type == core.FieldTypeString {
-			// The projection's collation governs DISTINCT, ranking and output
-			// order, including keys stored under a different column collation.
-			value = dialect.CodePointOrder(value)
+	seen := make(map[string]bool, len(set.keys))
+	set.keys = slices.DeleteFunc(set.keys, func(k core.Key) bool {
+		text := core.KeyText(k)
+		if seen[text] {
+			return true
 		}
-		order := value
-		if !storedCanonical(t.Type) {
-			order = KeyOrder(dialect, column, t)
+		seen[text] = true
+		return false
+	})
+	return set, nil
+}
+
+// tableKeys are an expansion's related key columns of r.table.
+func (r *pairRead) tableKeys() []relatedKey {
+	d := r.pairs.dialect
+	types := r.pairs.field.Relation.TargetTypes
+	out := make([]relatedKey, len(r.keys))
+	for i, c := range r.keys {
+		out[i] = readRelatedKey(d, c, qualified(d, r.table, c), types[i])
+	}
+	return out
+}
+
+// ownerRows are a statement's owners, one row each, as the dialect reads
+// them back from the one parameter they bind as: the FROM item, and each
+// source column's value as its column's type holds it and as a join
+// compares it (keyOperand).
+type ownerRows struct {
+	from             string
+	values, operands []string
+	fields           []*FieldSchema
+}
+
+// texts are the owners' values as an include names each owner
+// (includeKey).
+func (o ownerRows) texts(d Dialect) []string {
+	out := make([]string, len(o.values))
+	for i, v := range o.values {
+		out[i] = includeKey(d, v, core.TypeInfo{Type: o.fields[i].DataType, NumberKind: o.fields[i].NumberKind})
+	}
+	return out
+}
+
+// order is what orders the owners' rows apart, exprs being their values
+// or texts: each column's, a string's by code point, the cheapest order
+// whose ties are one owner. Sorting by owner and key costs less than
+// numbering the owners and sorting within each: one sort over the rows
+// beats one per owner, measured on PostgreSQL.
+func (o ownerRows) order(d Dialect, exprs []string) []string {
+	out := make([]string, len(exprs))
+	for i, e := range exprs {
+		out[i] = e
+		if o.fields[i].DataType == core.FieldTypeString {
+			out[i] = d.CodePointOrder(e)
 		}
-		named := value
-		if operands {
-			value = keyOperand(dialect, keyField(c, column, t))
-		}
-		selected = append(selected, value+" AS "+targets[i])
-		if order != value {
-			orders[i] = targets[i] + "_o"
-			passed = append(passed, orders[i])
-			selected = append(selected, order+" AS "+orders[i])
+	}
+	return out
+}
+
+// ownerPairs are a relation's pairs as an include or an expansion reads
+// them, one owner at a time: the related key columns of the junction,
+// projected under the aliases an outer statement reads, compared and
+// ordered as an include compares and orders them, and the body holding
+// the junction to one owner's visible pairs.
+type ownerPairs struct {
+	field   *FieldSchema
+	dialect Dialect
+	cfg     *includeQueryConfig
+	s       *buildState
+	// operands projects each related key column as a relation join
+	// compares it (an expansion's), not as an include names it.
+	operands bool
+	// targets are the aliases of the related key's columns, orders those of
+	// what orders them and texts those of the text an include names them by,
+	// each a target's own alias where that column serves; passed is every
+	// alias the pairs project: targets, then each column's others.
+	targets, orders, texts, passed []string
+}
+
+// newOwnerPairs are field's pairs, binding through s. Each related key
+// column is projected as an include names it (includeKey, by code point for
+// a string), or, for operands, as a relation join compares it (keyOperand)
+// beside, where its text is not the operand's, the text an include names it
+// by; either way it orders as an include orders it, by a column of its own
+// where its projection does not order as the key does (KeyOrder), so the
+// cap keeps the keys ResolveInclude keeps.
+func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig, s *buildState, operands bool) ownerPairs {
+	targets := includeColumns("target_id", len(field.Relation.TargetColumns))
+	p := ownerPairs{field: field, dialect: dialect, cfg: cfg, s: s, operands: operands,
+		targets: targets, orders: slices.Clone(targets), texts: slices.Clone(targets), passed: slices.Clone(targets)}
+	for i, k := range p.keys(junctionAlias) {
+		if k.order != p.projected(k) {
+			p.orders[i] = targets[i] + "_o"
+			p.passed = append(p.passed, p.orders[i])
 		}
 		// A string, UUID or integer operand casts to the text an include
 		// names it by; any other type's text is its own expression.
-		if !storedCanonical(t.Type) && named != value {
-			texts[i] = targets[i] + "_t"
-			passed = append(passed, texts[i])
-			selected = append(selected, named+" AS "+texts[i])
+		if operands && !storedCanonical(k.t.Type) && k.value != k.operand {
+			p.texts[i] = targets[i] + "_t"
+			p.passed = append(p.passed, p.texts[i])
 		}
 	}
-	ownerList := strings.Join(owners, ", ")
+	return p
+}
 
+// relatedKey is a related key column as the pairs read it, column typed t:
+// value is the column as an include projects it (includeKey, by code point
+// for a string: the projection's collation governs DISTINCT, the order and
+// the text, including a key stored under a different column collation),
+// order what orders it as an include orders it (KeyOrder, value itself
+// where value orders so), and operand the column as a relation join
+// compares it (keyOperand).
+type relatedKey struct {
+	name                  string
+	t                     core.TypeInfo
+	value, order, operand string
+}
+
+func readRelatedKey(d Dialect, name, column string, t core.TypeInfo) relatedKey {
+	value := includeKey(d, column, t)
+	if t.Type == core.FieldTypeString {
+		value = d.CodePointOrder(value)
+	}
+	order := value
+	if !storedCanonical(t.Type) {
+		order = KeyOrder(d, column, t)
+	}
+	k := relatedKey{name: name, t: t, value: value, order: order, operand: keyOperand(d, keyField(name, column, t))}
+	return k
+}
+
+// listed is what a list of an owner's pairs holds the key as, compared with
+// the column's operand: a string by code point, so the list's DISTINCT and
+// limit count keys as the include does, and any other key as its operand.
+func (k relatedKey) listed() string {
+	if k.t.Type == core.FieldTypeString {
+		return k.value
+	}
+	return k.operand
+}
+
+// keys are the related key columns of the junction under alias.
+func (p ownerPairs) keys(alias string) []relatedKey {
+	rel := p.field.Relation
+	out := make([]relatedKey, len(rel.TargetColumns))
+	for i, c := range rel.TargetColumns {
+		out[i] = readRelatedKey(p.dialect, c, qualified(p.dialect, alias, c), rel.TargetTypes[i])
+	}
+	return out
+}
+
+// projected is what the pairs project k as under its target alias.
+func (p ownerPairs) projected(k relatedKey) string {
+	if p.operands {
+		return k.operand
+	}
+	return k.value
+}
+
+// columns are the pairs' columns over the junction under alias, each
+// "<expr> AS <alias>", in passed's order.
+func (p ownerPairs) columns(alias string) []string {
+	keys := p.keys(alias)
+	out := make([]string, 0, len(p.passed))
+	for i, k := range keys {
+		out = append(out, p.projected(k)+" AS "+p.targets[i])
+	}
+	for i, k := range keys {
+		if p.orders[i] != p.targets[i] {
+			out = append(out, k.order+" AS "+p.orders[i])
+		}
+		if p.texts[i] != p.targets[i] {
+			out = append(out, k.value+" AS "+p.texts[i])
+		}
+	}
+	return out
+}
+
+// correlate holds the junction under alias to one owner: each source
+// column's operand equal to the owner's (ownerRows.operands).
+func (p ownerPairs) correlate(alias string, owners []string) string {
+	rel := p.field.Relation
+	terms := make([]string, len(rel.SourceColumns))
+	for i, c := range rel.SourceColumns {
+		terms[i] = keyOperand(p.dialect, keyField(c, qualified(p.dialect, alias, c), rel.SourceTypes[i])) + " = " + owners[i]
+	}
+	return strings.Join(terms, " AND ")
+}
+
+// body is the FROM and WHERE of one owner's pairs: the junction (alias j)
+// held to the owner by owner (correlate), joined to the target where the
+// relation has one and to the owner's row for a row tenant, and scoped to
+// the visible related rows. Each call binds the scope's values anew, so a
+// statement reading the pairs twice renders the body twice.
+func (p ownerPairs) body(owner string) (string, error) {
+	rel, d := p.field.Relation, p.dialect
+	bind := p.s.binder(d)
 	var b strings.Builder
-	b.WriteString("SELECT " + ownerList + ", " + strings.Join(passed, ", ") + ", ROW_NUMBER() OVER (PARTITION BY " + ownerList + " ORDER BY " + strings.Join(orders, ", ") + ") AS include_rank FROM (")
-	b.WriteString("SELECT DISTINCT " + strings.Join(selected, ", ") + " FROM " + dialect.QuoteIdent(rel.JoinTable) + " " + junctionAlias)
-	b.WriteString(relatedJoin(dialect, rel, junctionAlias, targetAlias))
-	scope := cfg.scope
+	b.WriteString(" FROM " + d.QuoteIdent(rel.JoinTable) + " " + junctionAlias)
+	b.WriteString(relatedJoin(d, rel, junctionAlias, targetAlias))
+	scope := p.cfg.scope
 	if scope.row.column != "" {
-		b.WriteString(" JOIN " + dialect.QuoteIdent(cfg.owner.Name) + " " + includeOwnerAlias + " ON " + correlation(dialect, includeOwnerAlias, rel.OwnerColumns(), junctionAlias, rel.SourceColumns, rel.SourceTypes))
-		scope = scope.over(dialect, cfg.owner)
-		scope.row.expr = qualified(dialect, includeOwnerAlias, scope.row.column)
+		b.WriteString(" JOIN " + d.QuoteIdent(p.cfg.owner.Name) + " " + includeOwnerAlias + " ON " + correlation(d, includeOwnerAlias, rel.OwnerColumns(), junctionAlias, rel.SourceColumns, rel.SourceTypes))
+		scope = scope.over(d, p.cfg.owner)
+		scope.row.expr = qualified(d, includeOwnerAlias, scope.row.column)
 	}
-	in, err := includeOwners(field, dialect, ownerKeys, bind)
+	b.WriteString(" WHERE " + owner)
+	relScope, err := relatedScope(p.field, d, scope, p.cfg.related, p.s, bind, junctionAlias, targetAlias)
 	if err != nil {
-		return rankedPairs{}, err
-	}
-	b.WriteString(" WHERE " + in)
-	relScope, err := relatedScope(field, dialect, scope, cfg.related, s, bind, junctionAlias, targetAlias)
-	if err != nil {
-		return rankedPairs{}, err
+		return "", err
 	}
 	b.WriteString(relScope)
-	b.WriteString(") pairs__")
-	pairs := rankedPairs{sql: b.String(), owners: owners, targets: targets, orders: orders, texts: texts}
-	return pairs, nil
+	return b.String(), nil
 }
 
 // includeColumns are the aliases an include projects a key of n columns
@@ -429,49 +590,22 @@ func includeKey(dialect Dialect, column string, t core.TypeInfo) string {
 	return keyValueText(dialect, column, t)
 }
 
-// includeText is the text an include names a key by, its columns being the
-// include__ projection's columns: one column's own text, several columns'
-// core.KeyText.
-func includeText(dialect Dialect, columns []string) string {
-	if len(columns) == 1 {
-		return "CAST(include__." + columns[0] + " AS TEXT)"
-	}
-	exprs := make([]string, len(columns))
-	for i, c := range columns {
-		exprs[i] = "include__." + c
+// includeText is the text an include names a key by, its columns' values
+// being exprs: one column's own text, several columns' core.KeyText.
+func includeText(dialect Dialect, exprs []string) string {
+	if len(exprs) == 1 {
+		return "CAST(" + exprs[0] + " AS TEXT)"
 	}
 	return dialect.keyText(exprs)
 }
 
-// includeOwners is the predicate holding the junction's rows to the owner
-// keys, bound as one set typed as the relation's source columns, so the
-// statement's text does not vary with the page: the source column `$in`
-// the keys for a one-column key, the row value of the source columns in
-// them for a longer one (Dialect.KeyIn).
-func includeOwners(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, bind func(any) string) (string, error) {
-	rel := field.Relation
-	if len(rel.SourceColumns) == 1 {
-		values := make([]any, len(ownerKeys))
-		for i, k := range ownerKeys {
-			n, err := core.NormalizeKey(rel.SourceTypes, k)
-			if err != nil {
-				return "", fmt.Errorf("owner key %d: %w", i, err)
-			}
-			values[i] = n[0]
-		}
-		source := keyField(rel.SourceColumns[0], "", rel.SourceTypes[0])
-		source.Table, source.Expr = junctionAlias, ""
-		in, err := dialect.Condition(source, OpIn, values, bind)
-		if err != nil {
-			return "", fmt.Errorf("owner keys: %w", err)
-		}
-		return in, nil
+// prefixed is each of names qualified by prefix.
+func prefixed(prefix string, names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = prefix + n
 	}
-	in, err := dialect.KeyIn(rel.JoinTable, junctionAlias, rel.SourceColumns, rel.SourceTypes, ownerKeys, true, bind)
-	if err != nil {
-		return "", fmt.Errorf("owner keys: %w", err)
-	}
-	return in, nil
+	return out
 }
 
 func includeConfig(field *FieldSchema, opts ...IncludeQueryOption) (*includeQueryConfig, error) {
@@ -653,6 +787,7 @@ func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) strin
 // listed in Truncated, in key order. Caller owns the iterator's Close.
 func (q IncludeQuery) Scan(rows Rows) (IncludeRows, error) {
 	out := IncludeRows{IDs: make(map[string][]string)}
+	truncated := make(map[string]bool)
 	for rows.Next() {
 		var ownerPK, targetID any
 		if err := rows.Scan(&ownerPK, &targetID); err != nil {
@@ -660,15 +795,16 @@ func (q IncludeQuery) Scan(rows Rows) (IncludeRows, error) {
 		}
 		owner := core.KeyText(core.Key{ownerPK})
 		if q.Limit > 0 && len(out.IDs[owner]) == q.Limit {
-			if !slices.Contains(out.Truncated, owner) {
-				out.Truncated = append(out.Truncated, owner)
-			}
+			truncated[owner] = true
 			continue
 		}
 		out.IDs[owner] = append(out.IDs[owner], core.KeyText(core.Key{targetID}))
 	}
 	if err := rows.Err(); err != nil {
 		return IncludeRows{}, err
+	}
+	for owner := range truncated {
+		out.Truncated = append(out.Truncated, owner)
 	}
 	slices.Sort(out.Truncated)
 	return out, nil

@@ -66,7 +66,8 @@ Start with the [runnable package example](../README.md#quick-start). The focused
 | `membership.go` / `membership_sql.go` / `membership_resolve.go` / `relation_resolve.go` | Lookups and their SQL; `ResolveMemberships` for backends outside SQL, relation predicates included |
 | `search.go` | Search schema and condition |
 | `include_resolve.go` | `ResolveInclude`, `ResolveExpansion`, `IncludeLookup`, `IncludePair` — tenant- and policy-scoped projections outside SQL, distinct keys ordered before the per-owner cap; `ResolveRelationFacet`, `VisibleTargets` |
-| `include.go` | `include` relation projections — `ParseIncludes` / `ParseIncludeNames`, per-owner-capped `BuildIncludeQuery`, `IncludeQuery.Scan`, `Page.SetInclude`; `expand` rows — `BuildExpandQuery`, `ExpandPairs`, `Page.SetExpanded` |
+| `include.go` | `include` relation projections — `ParseIncludes` / `ParseIncludeNames`, per-owner-capped `BuildIncludeQuery`, `IncludeQuery.Scan`, `Page.SetInclude`; `expand` rows — `BuildExpandQuery`, `ExpandPairs`, `Page.SetExpanded`; the pairs both read for each owner (`pairRead`, `ownerPairs`) |
+| `include_sql.go` | The include's and expansion's statements per dialect: each owner's first pairs as a PostgreSQL `LATERAL` subquery or a SQLite correlated list, the owners read back from one JSON parameter |
 | `policy.go` | Policy constraints |
 | `key_set.go` | Key constraints (`PolicyConstraint.Fields`): `KeySet`, `OpKeyIn`, its SQL (a row-value `IN` over a set bound as one parameter, through `Dialect.KeyIn`) and its in-memory expansion |
 | `key_compare.go` | One comparison rule for keys of every scalar type: `keyOperand` (a filter's equality operand: a decimal through `DecimalOrder`, a date by its day), typed correlations, `KeyIn` per dialect, the canonical key text statements project, `KeyOrder`, `StoredKeyValue` |

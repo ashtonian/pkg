@@ -179,6 +179,15 @@ type Dialect interface {
 	// row of such a key by it.
 	keyText(exprs []string) string
 
+	// includeSQL renders an include's statement (BuildIncludeQuery): r's
+	// first pairs of each owner, each row an owner's text and a related
+	// key's, an owner's rows together and in key order.
+	includeSQL(r *pairRead) (string, error)
+	// expandSQL renders an expansion's statement (BuildExpandQuery) around
+	// its projection: r's first pairs of each owner, each with the related
+	// row its key names, read once per pair, and whether the owner has more.
+	expandSQL(r *pairRead) (expandSQL, error)
+
 	// search renders a free-text search of schema's fields for query, its
 	// parameters numbered after startIdx.
 	search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error)
