@@ -101,10 +101,11 @@ export function earlierPublication(earlier, runsOf) {
 // that failed refuses its release.
 export const unpublishedEarlier = settled => settled.filter(release => release.error || !release.runs.some(run => run.publishes));
 
-// How a refused release is published: CI on its tag, then a dispatch of the
-// workflow at the tag, whose run's commit is the release's.
-const howToPublish = (tag, repository) => `Check it with gh workflow run ci.yml -R ${repository} --ref ${tag}, `
-  + `then publish it with gh workflow run release-please.yml -R ${repository} --ref ${tag} -f tag=${tag} -f publish=true`;
+// How a refused release is published: a dispatch of the workflow at the
+// tag, whose run's commit is the release's, and whose publish job runs CI's
+// SDK checks at the tag first.
+export const howToPublish = (tag, repository) => `Publish it with gh workflow run release-please.yml -R ${repository} --ref ${tag} -f tag=${tag} -f publish=true, `
+  + 'which runs the SDK checks at the tag before it publishes';
 
 // refusal says why a refused release is not published and how to publish it;
 // a pre-release, never published, says so instead.

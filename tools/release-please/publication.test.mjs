@@ -154,7 +154,7 @@ test('a release commit tagged twice for one path is refused outright', t => {
 test('the refusal names the runs that check and publish the release from its tag', () => {
   const at = { tag: 'parse/v0.2.0', commit: 'a'.repeat(40) };
   const head = 'b'.repeat(40);
-  const checks = `Check it with gh workflow run ci.yml -R ${REPOSITORY} --ref parse/v0.2.0, then publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true`;
+  const checks = `Publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true, which runs the SDK checks at the tag before it publishes`;
   assert.equal(
     refusal(at, { path: 'parse', repository: REPOSITORY, head }),
     `parse/v0.2.0 is not published: npm provenance attests a run's own commit, and this push brought ${at.commit} before its head ${head}, so no run publishes it. ${checks}`,
@@ -204,7 +204,7 @@ test("an earlier release is refused unless a run on its commit publishes it, and
   for (const [name, runsOf] of Object.entries(lookups)) [settled[name]] = await earlierPublication([at], runsOf);
   assert.deepEqual(unpublishedEarlier(Object.values(settled)), [settled.none, settled.cancelled, settled.unreadable]);
 
-  const checks = `Check it with gh workflow run ci.yml -R ${REPOSITORY} --ref parse/v0.2.0, then publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true`;
+  const checks = `Publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true, which runs the SDK checks at the tag before it publishes`;
   const opening = `parse/v0.2.0 is not published: this run's release-please job tagged it at ${at.commit}, which an earlier push brought, and`;
   const words = name => earlierRefusal(settled[name], { repository: REPOSITORY, workflow: 'release-please.yml' });
   assert.equal(words('none'), `${opening} it has no push run of release-please.yml. ${checks}`);

@@ -425,42 +425,8 @@ jobs:
       # Before pnpm: points pnpm at the runner's in-cluster npm cache when it answers,
       # and leaves npmjs otherwise.
       - uses: ashtonian/go-ci-actions/npm-registry@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
-      # pnpm next: setup-node's pnpm cache asks pnpm for its store path. The version
-      # comes from the SDK's packageManager field.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: parse/sdk/ts/package.json
-      # package.json's engines floor, exactly: every check runs here.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22.13.0'
-          cache: pnpm
-          cache-dependency-path: parse/sdk/ts/pnpm-lock.yaml
-      - name: Check the engines floor is the Node.js under test
-        working-directory: parse/sdk/ts
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const floor = JSON.parse(fs.readFileSync('package.json', 'utf8')).engines.node;
-          if (floor !== `>=${process.versions.node}`) {
-            console.error(`::error::package.json engines.node is ${floor}; this leg runs Node.js ${process.versions.node}. Keep the two equal.`);
-            process.exit(1);
-          }
-          JS
-      - run: make test-parse-sdk
-      - name: Registry availability checks
-        run: make parse-sdk-registry-check
-      - name: Packed SDK consumer
-        run: make parse-sdk-release-check
-      # The newest LTS repeats only what the runtime decides, on the same build.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 'lts/*'
-      - name: Corpora and runtime tests on the newest LTS
-        working-directory: parse/sdk/ts
-        run: pnpm test
-      - name: Packed SDK consumer on the newest LTS
-        run: make parse-sdk-release-check
+      # The SDK's checks, which every publication runs at its tag too.
+      - uses: ./.github/actions/parse-sdk-checks
   parse-benchmarks:
     needs: scope
     name: parse benchmark artifacts

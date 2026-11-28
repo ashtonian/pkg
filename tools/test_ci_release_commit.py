@@ -207,6 +207,28 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn(guard, chosen)
         self.assertIn(guard, published)
 
+    def test_every_publication_runs_cis_sdk_checks_at_the_release_first(self):
+        # One composite action holds the checks: CI's parse-sdk job and the
+        # publish job, at the release's own checkout, run the same steps.
+        action = (ROOT / ".github/actions/parse-sdk-checks/action.yml").read_text()
+        self.assertRegex(job(CI, "parse-sdk"), r"(?m)^      - uses: \./\.github/actions/parse-sdk-checks$")
+        publish = job(RELEASE, "publish")
+        checks = publish.index("        uses: ./tooling/.github/actions/parse-sdk-checks\n        with:\n          root: source\n")
+        self.assertLess(publish.index("      - name: Check out the immutable release\n"), checks)
+        self.assertLess(checks, publish.index("      - name: Pack and verify the released SDK\n"))
+        # Both Node.js legs, in order, and nothing that needs Go.
+        floor, lts = action.split("        node-version: 'lts/*'\n", 1)
+        self.assertIn("        node-version: '22.13.0'\n", floor)
+        for goal in ("test-parse-sdk", "parse-sdk-registry-check", "parse-sdk-release-check"):
+            with self.subTest(leg="floor", goal=goal):
+                self.assertIn(f'make -C "${{{{ inputs.root }}}}" {goal}\n', floor)
+        self.assertIn("      run: pnpm test\n", lts)
+        self.assertIn('make -C "${{ inputs.root }}" parse-sdk-release-check\n', lts)
+        self.assertNotRegex(action, r"\bgo (test|build|vet|run)\b|setup-go")
+        # The SDK's steps live in the action alone.
+        for workflow in (CI, RELEASE):
+            self.assertNotIn("test-parse-sdk", workflow)
+
     def test_every_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. It is the path every
         # module of the repository's workspace is below, and nothing else, so

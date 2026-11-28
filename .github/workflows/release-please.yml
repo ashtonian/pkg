@@ -193,8 +193,8 @@ jobs:
       queue: max
     # npm's trusted publisher supports GitHub-hosted runners only.
     runs-on: ubuntu-latest
-    # Above the build plus both registry steps' own limits, so those report first.
-    timeout-minutes: 35
+    # Above the SDK checks plus both registry steps' own limits, so those report first.
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -221,16 +221,16 @@ jobs:
           path: source
           fetch-depth: 0
           persist-credentials: false
-      # The release's own packageManager field selects pnpm, which also exchanges the
-      # job's OIDC token for npm trusted publishing.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # The checks CI's parse-sdk job runs, at the release, before anything is
+      # packed: a dispatch publishes only what passed them, whatever CI did on
+      # the commit. None needs Go, so a release commit whose go.work.sum
+      # release-sums refused publishes this way too. The release's own
+      # packageManager field selects pnpm, which also exchanges the job's OIDC
+      # token for npm trusted publishing; Node.js ends on the newest LTS.
+      - name: Run the SDK checks at the release
+        uses: ./tooling/.github/actions/parse-sdk-checks
         with:
-          package_json_file: source/parse/sdk/ts/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: lts/*
-          cache: pnpm
-          cache-dependency-path: source/parse/sdk/ts/pnpm-lock.yaml
+          root: source
       - name: Check release identity
         run: |
           git -C source merge-base --is-ancestor HEAD origin/main
@@ -243,9 +243,8 @@ jobs:
           assert.equal(`parse/v${pkg.version}`, process.env.RELEASE_TAG);
           assert.equal(manifest.parse, pkg.version);
           JS
-      - name: Build, pack and verify the released SDK
+      - name: Pack and verify the released SDK
         run: |
-          make -C source test-parse-sdk
           mkdir artifacts
           pnpm --dir "$PARSE_SDK_DIR" pack --json --pack-destination "$GITHUB_WORKSPACE/artifacts" > artifacts/pack.json
           version=${RELEASE_TAG#parse/v}
