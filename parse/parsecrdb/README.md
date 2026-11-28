@@ -19,7 +19,7 @@ page, err := devices.List(ctx, req, parse.Scope{Tenant: tenant})  // req from pa
 res, err := devices.Update(ctx, patch, parse.ByID(id), parse.Scope{Tenant: tenant}) // retried on 40001 within the bound
 ```
 
-The handlers are the ones every provider serves; [`parsepgx`'s recipe](../parsepgx/recipe_test.go) is the complete list and Merge Patch endpoint, unchanged on this provider. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
+The handlers are the ones every provider serves: the [example server](../examples/server/README.md) is the complete list, facet and Merge Patch API, unchanged on this provider, whose walkthrough CI runs on CockroachDB. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
 
 ```go
 pool, err := pgxpool.NewWithConfig(ctx, poolConfig) // the application's pool, its limits set

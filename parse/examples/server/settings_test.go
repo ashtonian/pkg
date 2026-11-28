@@ -17,15 +17,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// settingsFrom loads the settings args name once, with no reloads.
+// settingsFrom loads the settings the serve command args name once, with
+// no reloads.
 func settingsFrom(t *testing.T, args ...string) (*serverSettings, error) {
 	t.Helper()
-	r, err := loadSettings(t.Context(), args)
+	r, err := reloaderFrom(t, args)
 	if err != nil {
 		return nil, err
 	}
 	require.NoError(t, r.Stop(t.Context()))
 	return r.Config(), nil
+}
+
+// reloaderFrom loads the settings the serve command args name.
+func reloaderFrom(t *testing.T, args []string, opts ...config.ReloadOption) (*config.Reloader[serverSettings], error) {
+	t.Helper()
+	c, parsed, err := parseCommandLine(args)
+	if err != nil {
+		return nil, err
+	}
+	require.Equal(t, "serve", parsed.Command(), "the serve command runs when none is named")
+	return loadSettings(t.Context(), parsed, &c.Serve, opts...)
 }
 
 func TestSettings_ExplicitFlagsOverrideEnvironmentWithoutMaskingIt(t *testing.T) {
@@ -127,7 +139,7 @@ func TestSettings_AReloadChangesTheLogLevelLive(t *testing.T) {
 	level := new(slog.LevelVar)
 	var logs bytes.Buffer
 	log := newLogger(&logs, level)
-	r, err := loadSettings(t.Context(), []string{"--config", path}, levelApplier(level, log))
+	r, err := reloaderFrom(t, []string{"--config", path}, levelApplier(level, log))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, r.Stop(context.WithoutCancel(t.Context()))) })
 	level.Set(slog.LevelWarn)

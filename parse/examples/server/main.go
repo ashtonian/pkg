@@ -1,21 +1,25 @@
 // Command server is a runnable API built on github.com/ashtonian/pkg/parse. It speaks the
 // list contract HTTP handlers and the TypeScript SDK share
 // (filter.Param*): keyset-paginated lists with JSON or flat-parameter
-// filters, read from a GET's query string or a POST's JSON body, facets
-// over OPTIONS, JSON Merge Patch updates and schema discovery, on the
-// database its db settings name, which parseprovider opens among the
-// providers the binary links (parsesql, parsepgx, parsememory): an
-// in-memory SQLite database by default, PostgreSQL, or the memory provider,
-// which holds the rows in the process. It is a module of its own, outside
-// the repository's Go workspace; from its directory:
+// filters, relation filters among them, read from a GET's query string or a
+// POST's JSON body, facets over OPTIONS, JSON Merge Patch updates under a
+// role's write policy, and schema discovery, each for the tenant a bearer
+// token names. It runs on the database its db settings name, which
+// parseprovider opens among the providers the binary links (parsesql,
+// parsepgx, parsecrdb, parsememory): an in-memory SQLite database by
+// default, PostgreSQL, CockroachDB, or the memory provider, which holds the
+// rows in the process. It is a module of its own, outside the repository's
+// Go workspace; from its directory:
 //
-//	GOWORK=off go run . --addr 127.0.0.1:8080
-//	curl '127.0.0.1:8080/api/products?category=books&sort=-price&page_size=2'
-//	curl -H 'Content-Type: application/json' -d '{"filter":{"category":"books"},"sort":"-price","page_size":2}' 127.0.0.1:8080/api/products
+//	export PARSE_SERVER_AUTH_SIGNING_KEY=$(openssl rand -hex 32)
+//	GOWORK=off go run . --addr 127.0.0.1:8080 &
+//	TOKEN=$(GOWORK=off go run . token --tenant acme --user ana --role editor)
+//	curl -H "Authorization: Bearer $TOKEN" '127.0.0.1:8080/api/products?category=books&sort=-price&page_size=2'
 //
-// On PostgreSQL, or on the memory provider:
+// On PostgreSQL, CockroachDB or the memory provider:
 //
 //	PARSE_SERVER_DB_PROVIDER=postgres PARSE_SERVER_DB_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/app' GOWORK=off go run .
+//	PARSE_SERVER_DB_PROVIDER=cockroachdb PARSE_SERVER_DB_COCKROACHDB_DSN='postgresql://root@127.0.0.1:26257/app?sslmode=disable' GOWORK=off go run .
 //	PARSE_SERVER_DB_PROVIDER=memory GOWORK=off go run .
 package main
 
@@ -26,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -41,8 +46,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/parsecrdb"
 	"github.com/ashtonian/pkg/parse/parsememory"
 	"github.com/ashtonian/pkg/parse/parsepgx"
 	"github.com/ashtonian/pkg/parse/parseprovider"
@@ -65,18 +70,47 @@ type serverSettings struct {
 	ReadTimeout       time.Duration `koanf:"read_timeout" default:"10s" validate:"gt=0" desc:"HTTP request read deadline"`
 	WriteTimeout      time.Duration `koanf:"write_timeout" default:"10s" validate:"gt=0" desc:"HTTP response write deadline"`
 	IdleTimeout       time.Duration `koanf:"idle_timeout" default:"60s" validate:"gt=0" desc:"HTTP keep-alive idle deadline"`
-	// DB has no flags: the environment or the settings file sets it, so a
-	// DSN's password stays out of the process list and shell history.
-	DB dbSettings `koanf:"db" kong:"-"`
+	// DB and Auth have no flags: the environment or the settings file sets
+	// them, so a DSN's password and the signing key stay out of the process
+	// list and shell history.
+	DB   dbSettings   `koanf:"db" kong:"-"`
+	Auth authSettings `koanf:"auth" kong:"-"`
 }
 
 // dbSettings name the provider the server runs on, and set up each provider
 // it links; Open uses the named provider's settings alone.
 type dbSettings struct {
-	Provider string             `koanf:"provider" default:"sqlite" validate:"oneof=sqlite postgres memory" desc:"Database parse runs on: sqlite, postgres or memory"`
-	SQLite   parsesql.Config    `koanf:"sqlite"`
-	Postgres parsepgx.Config    `koanf:"postgres"`
-	Memory   parsememory.Config `koanf:"memory"`
+	Provider  string             `koanf:"provider" default:"sqlite" validate:"oneof=sqlite postgres cockroachdb memory" desc:"Database parse runs on: sqlite, postgres, cockroachdb or memory"`
+	SQLite    parsesql.Config    `koanf:"sqlite"`
+	Postgres  parsepgx.Config    `koanf:"postgres"`
+	Cockroach parsecrdb.Config   `koanf:"cockroachdb"`
+	Memory    parsememory.Config `koanf:"memory"`
+}
+
+// authSettings verify the API's bearer tokens and sign those the token
+// command prints.
+type authSettings struct {
+	SigningKey string `koanf:"signing_key" sensitive:"true" validate:"omitempty,hexadecimal,min=64" desc:"HMAC-SHA256 key bearer tokens are signed and verified with, as hex: at least 32 bytes (64 digits); unset, every /api request is refused"`
+}
+
+// cli is the command line: serve, which runs when no command is named, or
+// token.
+type cli struct {
+	Serve serveCommand `cmd:"" default:"withargs" help:"Serve the API; the command run when none is named"`
+	Token tokenCommand `cmd:"" help:"Print a bearer token for a tenant's user, signed with auth.signing_key"`
+}
+
+type serveCommand struct {
+	ConfigFile string         `name:"config" type:"path" help:"Settings file, YAML or JSON, read beneath the environment and flags; a change to it reloads the settings"`
+	Settings   serverSettings `embed:""`
+}
+
+type tokenCommand struct {
+	ConfigFile string        `name:"config" type:"path" help:"Settings file, YAML or JSON, holding auth.signing_key beneath the environment"`
+	Tenant     string        `required:"" help:"Tenant every request with the token is held to: 1 to 64 of a-z, 0-9, '-' and '_'"`
+	User       string        `required:"" help:"The token's holder, which the request log names: 1 to 64 of a-z, 0-9, '-' and '_'"`
+	Role       string        `default:"editor" enum:"editor,pricing" help:"What the holder may patch: editor, every patchable member; pricing, the price alone"`
+	TTL        time.Duration `name:"ttl" default:"1h" help:"How long the token is valid"`
 }
 
 func main() {
@@ -87,7 +121,7 @@ func main() {
 	log := newLogger(os.Stderr, level)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := run(ctx, stop, os.Args[1:], level, log)
+	err := run(ctx, stop, os.Args[1:], os.Stdout, level, log, time.Now)
 	if err != nil {
 		log.ErrorContext(ctx, "server exited", slog.Any("error", err))
 		os.Exit(1)
@@ -95,26 +129,28 @@ func main() {
 	log.InfoContext(ctx, "stopped")
 }
 
-// loadSettings reads the command line and loads the settings from the
-// environment, the --config file when one is named, and the flags given,
-// each above the one before. The reloader re-reads the same sources on every
-// reload: a change to the file, or one of opts' triggers.
-func loadSettings(ctx context.Context, args []string, opts ...config.ReloadOption) (*config.Reloader[serverSettings], error) {
-	var cli struct {
-		ConfigFile string         `name:"config" type:"path" help:"Settings file, YAML or JSON, read beneath the environment and flags; a change to it reloads the settings"`
-		Settings   serverSettings `embed:""`
-	}
-	parser, err := kong.New(&cli, kong.Name(serviceName), kongprovider.HelpFromConfig(&cli.Settings, envPrefix))
+// parseCommandLine reads args: the command they name, and its flags.
+func parseCommandLine(args []string) (*cli, *kong.Context, error) {
+	var c cli
+	parser, err := kong.New(&c, kong.Name(serviceName), kongprovider.HelpFromConfig(&c.Serve.Settings, envPrefix))
 	if err != nil {
-		return nil, fmt.Errorf("configuring CLI: %w", err)
+		return nil, nil, fmt.Errorf("configuring CLI: %w", err)
 	}
 	parsed, err := parser.Parse(args)
 	if err != nil {
-		return nil, fmt.Errorf("parsing CLI: %w", err)
+		return nil, nil, fmt.Errorf("parsing CLI: %w", err)
 	}
-	sources := []config.Option{config.WithEnvPrefix(envPrefix), kongprovider.WithOverridesFromStruct(parsed, &cli.Settings)}
-	if cli.ConfigFile != "" {
-		sources = append(sources, config.WithRequiredFile(cli.ConfigFile))
+	return &c, parsed, nil
+}
+
+// loadSettings loads the serve command's settings from the environment, the
+// --config file when one is named, and the flags parsed gives, each above
+// the one before. The reloader re-reads the same sources on every reload: a
+// change to the file, or one of opts' triggers.
+func loadSettings(ctx context.Context, parsed *kong.Context, serve *serveCommand, opts ...config.ReloadOption) (*config.Reloader[serverSettings], error) {
+	sources := []config.Option{config.WithEnvPrefix(envPrefix), kongprovider.WithOverridesFromStruct(parsed, &serve.Settings)}
+	if serve.ConfigFile != "" {
+		sources = append(sources, config.WithRequiredFile(serve.ConfigFile))
 		opts = append(opts, config.WithFileWatch(0))
 	}
 	return config.NewReloader[serverSettings](ctx, sources, opts...)
@@ -161,11 +197,53 @@ func version() string {
 	return "unknown"
 }
 
+// run runs the command args name: token prints a token to stdout; serve
+// serves until ctx ends. now is the clock tokens expire by.
+func run(ctx context.Context, stop context.CancelFunc, args []string, stdout io.Writer, level *slog.LevelVar, log *slog.Logger, now func() time.Time) error {
+	c, parsed, err := parseCommandLine(args)
+	if err != nil {
+		return err
+	}
+	switch parsed.Command() {
+	case "token":
+		return c.Token.run(ctx, stdout, now)
+	case "serve":
+		return c.Serve.run(ctx, stop, parsed, level, log, now)
+	}
+	return fmt.Errorf("parsing CLI: no command %q", parsed.Command())
+}
+
+// run prints a token naming the command's tenant, user and role, signed
+// with the auth.signing_key the environment or the --config file sets.
+func (c *tokenCommand) run(ctx context.Context, stdout io.Writer, now func() time.Time) error {
+	sources := []config.Option{config.WithEnvPrefix(envPrefix)}
+	if c.ConfigFile != "" {
+		sources = append(sources, config.WithRequiredFile(c.ConfigFile))
+	}
+	settings, err := config.Load[serverSettings](ctx, sources...)
+	if err != nil {
+		return err
+	}
+	signer, err := newTokens(settings.Auth.SigningKey, now)
+	if err != nil {
+		return err
+	}
+	token, err := signer.mint(principal{Tenant: c.Tenant, User: c.User, Role: role(c.Role)}, c.TTL)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, token)
+	if err != nil {
+		return fmt.Errorf("writing token: %w", err)
+	}
+	return nil
+}
+
 // run loads the settings, serves until ctx ends, then drains the requests in
 // flight. It calls stop once ctx has ended, so a second SIGINT or SIGTERM
 // ends the process at once rather than waiting out the drain.
-func run(ctx context.Context, stop context.CancelFunc, args []string, level *slog.LevelVar, log *slog.Logger) (err error) {
-	settings, err := loadSettings(ctx, args,
+func (c *serveCommand) run(ctx context.Context, stop context.CancelFunc, parsed *kong.Context, level *slog.LevelVar, log *slog.Logger, now func() time.Time) (err error) {
+	settings, err := loadSettings(ctx, parsed, c,
 		config.WithSignalReload(syscall.SIGHUP), config.WithReloadLogger(log), levelApplier(level, log))
 	if err != nil {
 		return err
@@ -196,6 +274,13 @@ func run(ctx context.Context, stop context.CancelFunc, args []string, level *slo
 		<-reloading
 	}()
 
+	verifier, err := newTokens(startup.Auth.SigningKey, now)
+	if err != nil {
+		return err
+	}
+	if startup.Auth.SigningKey == "" {
+		log.WarnContext(ctx, "auth.signing_key is unset: every /api request is refused")
+	}
 	db, err := openDB(ctx, startup.DB)
 	if err != nil {
 		return err
@@ -204,7 +289,7 @@ func run(ctx context.Context, stop context.CancelFunc, args []string, level *slo
 	// has drained the requests that use the database.
 	defer func() { err = errors.Join(err, db.Close()) }()
 	log.InfoContext(ctx, "database opened", slog.String("provider", db.Provider().Name()))
-	handler, err := newServer(db, db.products, log, startup.RequestTimeout, rand.Text)
+	handler, err := newServer(db, db.catalog, verifier, log, startup.RequestTimeout, rand.Text)
 	if err != nil {
 		return err
 	}
@@ -252,49 +337,69 @@ func serve(ctx context.Context, stop context.CancelFunc, settings *serverSetting
 	return nil
 }
 
-// store is the database the server runs on and the products resource,
-// built on it once, at startup.
+// store is the database the server runs on and the resources, built on it
+// once, at startup.
 type store struct {
 	parseprovider.Database
-	products *parse.Resource[Product]
+	catalog
 }
 
-// openDB opens the database cfg names, builds the products resource on it
-// and seeds the products. The resource comes first: on the memory
-// provider it declares the products table the seed writes.
+// openDB opens the database cfg names, builds the resources on it and seeds
+// them. The resources come first: on the memory provider they declare the
+// tables the seed writes.
 func openDB(ctx context.Context, cfg dbSettings) (*store, error) {
 	db, err := parseprovider.Open(ctx, cfg.Provider,
-		parsesql.Choice(cfg.SQLite), parsepgx.Choice(cfg.Postgres), parsememory.Choice(cfg.Memory))
+		parsesql.Choice(cfg.SQLite), parsepgx.Choice(cfg.Postgres), parsecrdb.Choice(cfg.Cockroach), parsememory.Choice(cfg.Memory))
 	if err != nil {
 		return nil, err
 	}
-	products, err := newProducts(db.Provider())
+	cat, err := newCatalog(db.Provider())
 	if err == nil {
 		err = seed(ctx, db)
 	}
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	opened := &store{Database: db, products: products}
+	opened := &store{Database: db, catalog: cat}
 	return opened, nil
 }
 
+// The demonstration's tenants: acme, which holds most of the catalog, and
+// globex, whose products and suppliers no request of acme's reaches.
+const (
+	tenantAcme   = "acme"
+	tenantGlobex = "globex"
+)
+
+// seedSuppliers are the demonstration suppliers, each of one tenant.
+var seedSuppliers = []struct{ id, tenant, name, country string }{
+	{"s01", tenantAcme, "Hansa Werke", "DE"},
+	{"s02", tenantAcme, "Atelier Lyon", "FR"},
+	{"s03", tenantAcme, "Lone Star Goods", "US"},
+	{"s04", tenantGlobex, "Rhein Logistik", "DE"},
+	{"s05", tenantGlobex, "Osaka Trading", "JP"},
+}
+
 // seedProducts are the demonstration products, p01 onwards, each created
-// an hour after the one before it from seedEpoch.
+// an hour after the one before it from seedEpoch, and supplied by one of
+// its tenant's suppliers.
 var seedProducts = []struct {
-	name, category, labels string
-	price                  float64
+	tenant, supplier, name, category, labels string
+	price                                    float64
 }{
-	{"Gaming Laptop", "electronics", `{"brand":"acme","refurb":false}`, 1299.99},
-	{"Wireless Mouse", "electronics", `{"brand":"acme"}`, 29.99},
-	{"USB-C Hub", "electronics", `{"brand":"volt"}`, 45},
-	{"Cotton T-Shirt", "clothing", `{}`, 19.99},
-	{"Running Shoes", "clothing", `{"sizes":[40,41,42]}`, 120},
-	{"Go Programming", "books", `{"format":"paperback"}`, 39.99},
-	{"Clean Code", "books", `{"format":"hardcover"}`, 32},
-	{"Design Patterns", "books", `{"format":"paperback"}`, 15},
-	{"Desk Lamp", "home", `{}`, 55},
-	{"Coffee Maker", "home", `{"brand":"volt"}`, 79.99},
+	{tenantAcme, "s01", "Gaming Laptop", "electronics", `{"brand":"zephyr","refurb":false}`, 1299.99},
+	{tenantAcme, "s03", "Wireless Mouse", "electronics", `{"brand":"zephyr"}`, 29.99},
+	{tenantAcme, "s01", "USB-C Hub", "electronics", `{"brand":"volt"}`, 45},
+	{tenantAcme, "s02", "Cotton T-Shirt", "clothing", `{}`, 19.99},
+	{tenantAcme, "s01", "Running Shoes", "clothing", `{"sizes":[40,41,42]}`, 120},
+	{tenantAcme, "s03", "Go Programming", "books", `{"format":"paperback"}`, 39.99},
+	{tenantAcme, "s03", "Clean Code", "books", `{"format":"hardcover"}`, 32},
+	{tenantAcme, "s02", "Design Patterns", "books", `{"format":"paperback"}`, 15},
+	{tenantAcme, "s01", "Desk Lamp", "home", `{}`, 55},
+	{tenantAcme, "s02", "Coffee Maker", "home", `{"brand":"volt"}`, 79.99},
+	{tenantGlobex, "s04", "Cordless Drill", "home", `{"brand":"volt"}`, 89},
+	{tenantGlobex, "s04", "Work Gloves", "clothing", `{}`, 12.5},
+	{tenantGlobex, "s05", "Field Guide", "books", `{"format":"paperback"}`, 24},
 }
 
 var seedEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -305,76 +410,137 @@ func seedID(i int) string { return fmt.Sprintf("p%02d", i+1) }
 
 func seedCreatedAt(i int) time.Time { return seedEpoch.Add(time.Duration(i) * time.Hour) }
 
-// seedSchema is one provider's statements for the products table, run in
-// order, and the insert of one product, which takes the id, name,
-// category, price, labels and creation time.
+// seedSchema is one provider's statements for the tables, run in order,
+// and the inserts of one supplier (its id, tenant, name and country) and of
+// one product (its id, tenant, supplier, name, category, price, labels and
+// creation time).
 type seedSchema struct {
-	create []string
-	insert string
+	create   []string
+	supplier string
+	product  string
 	// createdAt is a creation time as the provider's column holds it.
 	createdAt func(time.Time) any
 }
 
-// The tables hold what Product's types read: on SQLite the labels as JSON
-// text and the creation time as parse's timestamp text (core.FormatTimestamp),
-// on PostgreSQL jsonb and timestamptz. The labels' index is the one their
-// indexed tag declares, which PostgreSQL's containment filter uses.
+// The tables hold what the resources' types read: on SQLite the labels as
+// JSON text and the creation time as parse's timestamp text
+// (core.FormatTimestamp), on PostgreSQL and CockroachDB jsonb and
+// timestamptz. A product's supplier is one of its own tenant's, which the
+// foreign key over both columns holds. The indexes lead with the tenant,
+// which every statement parse sends filters by: the default sort's, and the
+// supplier's, which the relation filter and its facet read; the labels'
+// index is the one their indexed tag declares, PostgreSQL's GIN and
+// CockroachDB's inverted index, which the containment filter uses.
 var (
 	sqliteSeed = seedSchema{
-		create: []string{`CREATE TABLE IF NOT EXISTS products (
-			id         TEXT PRIMARY KEY,
-			name       TEXT NOT NULL,
-			category   TEXT NOT NULL,
-			price      REAL NOT NULL,
-			labels     TEXT NOT NULL DEFAULT '{}',
-			created_at TEXT NOT NULL
-		)`},
-		insert:    `INSERT INTO products VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING`,
+		create: []string{`CREATE TABLE IF NOT EXISTS suppliers (
+			id        TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL,
+			name      TEXT NOT NULL,
+			country   TEXT NOT NULL,
+			UNIQUE (tenant_id, id)
+		)`, `CREATE TABLE IF NOT EXISTS products (
+			id          TEXT PRIMARY KEY,
+			tenant_id   TEXT NOT NULL,
+			supplier_id TEXT NOT NULL,
+			name        TEXT NOT NULL,
+			category    TEXT NOT NULL,
+			price       REAL NOT NULL,
+			labels      TEXT NOT NULL DEFAULT '{}',
+			created_at  TEXT NOT NULL,
+			FOREIGN KEY (tenant_id, supplier_id) REFERENCES suppliers (tenant_id, id)
+		)`,
+			`CREATE INDEX IF NOT EXISTS products_tenant_created ON products (tenant_id, created_at)`,
+			`CREATE INDEX IF NOT EXISTS products_tenant_supplier ON products (tenant_id, supplier_id)`,
+		},
+		supplier:  `INSERT INTO suppliers (id, tenant_id, name, country) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (id) DO NOTHING`,
+		product:   `INSERT INTO products (id, tenant_id, supplier_id, name, category, price, labels, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (id) DO NOTHING`,
 		createdAt: func(t time.Time) any { return core.FormatTimestamp(t) },
 	}
 	postgresSeed = seedSchema{
-		create: []string{`CREATE TABLE IF NOT EXISTS products (
-			id         text PRIMARY KEY,
-			name       text NOT NULL,
-			category   text NOT NULL,
-			price      double precision NOT NULL,
-			labels     jsonb NOT NULL DEFAULT '{}',
-			created_at timestamptz NOT NULL
-		)`, `CREATE INDEX IF NOT EXISTS products_labels ON products USING gin (labels)`},
-		insert:    `INSERT INTO products VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
+		create:    append(pgxTables(), `CREATE INDEX IF NOT EXISTS products_labels ON products USING gin (labels)`),
+		supplier:  pgxSupplierInsert,
+		product:   pgxProductInsert,
+		createdAt: func(t time.Time) any { return t },
+	}
+	cockroachSeed = seedSchema{
+		create:    append(pgxTables(), `CREATE INVERTED INDEX IF NOT EXISTS products_labels ON products (labels)`),
+		supplier:  pgxSupplierInsert,
+		product:   pgxProductInsert,
 		createdAt: func(t time.Time) any { return t },
 	}
 )
 
-// seed creates the products table when it is missing and adds the
-// demonstration products it does not hold, so a database that persists
-// keeps the changes made to them across restarts. The memory provider's
-// database starts empty on every start, its table declared by the
-// products resource: the seed puts every product.
+// pgxTables are the tables and indexes PostgreSQL and CockroachDB share;
+// they index the labels each its own way.
+func pgxTables() []string {
+	stmts := []string{`CREATE TABLE IF NOT EXISTS suppliers (
+			id        text PRIMARY KEY,
+			tenant_id text NOT NULL,
+			name      text NOT NULL,
+			country   text NOT NULL,
+			UNIQUE (tenant_id, id)
+		)`, `CREATE TABLE IF NOT EXISTS products (
+			id          text PRIMARY KEY,
+			tenant_id   text NOT NULL,
+			supplier_id text NOT NULL,
+			name        text NOT NULL,
+			category    text NOT NULL,
+			price       double precision NOT NULL,
+			labels      jsonb NOT NULL DEFAULT '{}',
+			created_at  timestamptz NOT NULL,
+			FOREIGN KEY (tenant_id, supplier_id) REFERENCES suppliers (tenant_id, id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS products_tenant_created ON products (tenant_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS products_tenant_supplier ON products (tenant_id, supplier_id)`,
+	}
+	return stmts
+}
+
+const (
+	pgxSupplierInsert = `INSERT INTO suppliers (id, tenant_id, name, country) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`
+	pgxProductInsert  = `INSERT INTO products (id, tenant_id, supplier_id, name, category, price, labels, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING`
+)
+
+// seed creates the tables when they are missing and adds the
+// demonstration suppliers and products they do not hold, so a database that
+// persists keeps the changes made to them across restarts. The memory
+// provider's database starts empty on every start, its tables declared by
+// the resources: the seed puts every row.
 func seed(ctx context.Context, db parseprovider.Database) error {
 	switch opened := db.(type) {
 	case *parsesql.Database:
 		return sqliteSeed.run(ctx, sqliteExec(opened.DB()))
 	case *parsepgx.Database:
 		return postgresSeed.run(ctx, poolExec(opened.Pool()))
+	case *parsecrdb.Database:
+		return cockroachSeed.run(ctx, poolExec(opened.Pool()))
 	case *parsememory.Database:
 		return memorySeed(ctx, opened)
 	}
-	return fmt.Errorf("seeding products: provider %s: no products schema for it", db.Provider().Name())
+	return fmt.Errorf("seeding: provider %s: no schema for it", db.Provider().Name())
 }
 
-// memorySeed puts the products into the memory provider's table, each
-// value as the application would bind it to SQL: the labels as their JSON
-// text, the creation time as a time.Time.
+// memorySeed puts the suppliers and products into the memory provider's
+// tables, each value as the application would bind it to SQL: the labels
+// as their JSON text, the creation time as a time.Time.
 func memorySeed(ctx context.Context, db *parsememory.Database) error {
-	rows := make([]parsememory.Row, len(seedProducts))
+	suppliers := make([]parsememory.Row, len(seedSuppliers))
+	for i, s := range seedSuppliers {
+		suppliers[i] = parsememory.Row{"id": s.id, "tenant_id": s.tenant, "name": s.name, "country": s.country}
+	}
+	err := db.Put(ctx, "suppliers", suppliers...)
+	if err != nil {
+		return fmt.Errorf("seeding suppliers: %w", err)
+	}
+	products := make([]parsememory.Row, len(seedProducts))
 	for i, p := range seedProducts {
-		rows[i] = parsememory.Row{
-			"id": seedID(i), "name": p.name, "category": p.category, "price": p.price,
-			"labels": json.RawMessage(p.labels), "created_at": seedCreatedAt(i),
+		products[i] = parsememory.Row{
+			"id": seedID(i), "tenant_id": p.tenant, "supplier_id": p.supplier, "name": p.name, "category": p.category,
+			"price": p.price, "labels": json.RawMessage(p.labels), "created_at": seedCreatedAt(i),
 		}
 	}
-	err := db.Put(ctx, "products", rows...)
+	err = db.Put(ctx, "products", products...)
 	if err != nil {
 		return fmt.Errorf("seeding products: %w", err)
 	}
@@ -398,17 +564,24 @@ func poolExec(pool *pgxpool.Pool) execFunc {
 	}
 }
 
-// run creates the table and inserts the products through exec.
+// run creates the tables and inserts the suppliers, then the products,
+// through exec.
 func (s seedSchema) run(ctx context.Context, exec execFunc) error {
 	for _, stmt := range s.create {
 		err := exec(ctx, stmt)
 		if err != nil {
-			return fmt.Errorf("creating products: %w", err)
+			return fmt.Errorf("creating tables: %w", err)
+		}
+	}
+	for _, sup := range seedSuppliers {
+		err := exec(ctx, s.supplier, sup.id, sup.tenant, sup.name, sup.country)
+		if err != nil {
+			return fmt.Errorf("seeding supplier %s: %w", sup.id, err)
 		}
 	}
 	for i, p := range seedProducts {
 		id := seedID(i)
-		err := exec(ctx, s.insert, id, p.name, p.category, p.price, p.labels, s.createdAt(seedCreatedAt(i)))
+		err := exec(ctx, s.product, id, p.tenant, p.supplier, p.name, p.category, p.price, p.labels, s.createdAt(seedCreatedAt(i)))
 		if err != nil {
 			return fmt.Errorf("seeding product %s: %w", id, err)
 		}

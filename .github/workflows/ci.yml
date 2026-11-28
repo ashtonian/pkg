@@ -103,6 +103,7 @@ jobs:
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
               "parse-postgres": {"go": ["./parse/...", "./parse/internal/pgxconn/...", "./parse/parsepgx/...", "./parse/parsesql/...", "./parse/parsememory/..."]},
               "parse-cockroach": {"go": ["./parse/parsecrdb/..."]},
+              "parse-example": ["parse/**", "!parse/client/**"],
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "parse-sdk": ["parse/sdk/**", "parse/testdata/**", "parse/examples/server/README.md", "tools/check-parse-sdk-*", "tools/check-pnpm.mjs"],
               "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsecrdb", "./parse/parsehttp", "./parse/parsememory", "./parse/parsepgx", "./parse/parsesql"]},
@@ -355,6 +356,44 @@ jobs:
       - name: Stop CockroachDB
         if: always()
         run: make parse-cockroach-down
+  # The server example's checks, its README's walkthrough among its tests, on
+  # SQLite, the memory provider, PostgreSQL and CockroachDB, the servers the
+  # Makefile starts from the images it pins. The example replaces Parse and
+  # its providers with this working tree, so a change to any file of theirs
+  # runs it; its databases stay out of the modules job, which runs on every
+  # change.
+  parse-example:
+    needs: scope
+    name: parse server example (SQLite, memory, PostgreSQL, CockroachDB)
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"parse-example"')
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-pkg
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Parse server example checks on every provider, with race detection
+        env:
+          # A missing DSN fails the PostgreSQL and CockroachDB legs here instead of skipping them.
+          PARSE_REQUIRE_PG: '1'
+          PARSE_REQUIRE_COCKROACH: '1'
+        run: |
+          eval "$(make -s parse-postgres-up)"
+          eval "$(make -s parse-cockroach-up)"
+          make parse-example-check
+      - name: Stop PostgreSQL
+        if: always()
+        run: make parse-postgres-down
+      - name: Stop CockroachDB
+        if: always()
+        run: make parse-cockroach-down
   # The settings-store recipe documents PostgreSQL's behaviour (the lock row
   # under READ COMMITTED, ON CONFLICT, the octet_length size query); this runs
   # its database tests on SQLite and PostgreSQL. It runs when the recipe, its
@@ -601,7 +640,7 @@ jobs:
 
   accepted:
     name: Preserve complete validation coverage
-    needs: [scope, test, test-darwin, parse-postgres, parse-cockroach, cookbook-postgres, parse-sdk, minimum-go, modules, lint]
+    needs: [scope, test, test-darwin, parse-postgres, parse-cockroach, parse-example, cookbook-postgres, parse-sdk, minimum-go, modules, lint]
     # The receipt names the commit this run checked; the merge push reads which
     # jobs passed from GitHub. A dispatched run on a bot's pull request branch
     # checks every job in full and records too.

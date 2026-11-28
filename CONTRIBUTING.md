@@ -30,7 +30,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
-| `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race |
+| `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB through `PARSE_POSTGRES_DSN` and `PARSE_COCKROACH_DSN` (`make parse-postgres-up` and `make parse-cockroach-up` start the servers) |
 | `make ci` | All of the above |
 
 | Make variable | Default | Description |
@@ -57,8 +57,9 @@ superseded run leaves no change unvalidated. The scope lists the workspace's pac
 - The jobs whose packages or paths the change reaches: the Ubuntu suites and lint for any
   package, macOS for the platform modules, the PostgreSQL legs for parse, and for the
   cookbook's settings-store recipe when the recipe, its database fixture or the cookbook's
-  dependencies change or a change reaches the config package, Go 1.26 for httpx and gitx,
-  the SDK job for the SDK, the corpora in `parse/testdata` or its check scripts.
+  dependencies change or a change reaches the config package, the server example's job for
+  any file of parse's but its Go client's, Go 1.26 for httpx and gitx, the SDK job for the
+  SDK, the corpora in `parse/testdata` or its check scripts.
   Their test and lint targets cover only the reached packages (`PACKAGES`), and of those
   only the ones with a file under the target's build tags, as a `path/...` pattern does: go
   refuses a package named explicitly whose files the tags all exclude, such as
@@ -83,9 +84,11 @@ step's log: each job's line names the file or package that selected it, and `rea
 
 Release checks run per module: each reads only its module's tree, its own script and the
 archive tooling, so a change runs the checks of the modules it touches (the cookbook's with
-either config module, the Parse server example's with Parse; a nested module such as
-`parse/client` is its own module, not part of its parent's archive or replacement), and shared build files, workflow, tooling, manifests and unknown
-paths run all of them. The documentation check reads every module, in the workspace or not, so a change to any of them runs it. The suites run once each:
+either config module; a nested module such as `parse/client` is its own module, not part of
+its parent's archive or replacement), and shared build files, workflow, tooling, manifests and unknown
+paths run all of them. The Parse server example's check is not one of them: it runs in the
+`parse-example` job, which needs database servers, whenever a file of parse's but its Go
+client's changes. The documentation check reads every module, in the workspace or not, so a change to any of them runs it. The suites run once each:
 
 - Ubuntu runs the reached packages' race tests (parse's unit tests as below) on the newest
   Go 1.27 patch release; macOS runs only the modules with platform code (config, process,
@@ -105,6 +108,9 @@ paths run all of them. The documentation check reads every module, in the worksp
 - The settings-store recipe's database tests run on SQLite and PostgreSQL 19, in their own
   job (`cookbook-postgres`), so the recipe's PostgreSQL behaviour runs on a real server
   without a service container in the modules job, which runs on every change.
+- The Parse server example's checks run in their own job (`parse-example`), on PostgreSQL
+  and CockroachDB servers the Makefile's up targets start, with `PARSE_REQUIRE_PG=1` and
+  `PARSE_REQUIRE_COCKROACH=1`, so its README's walkthrough runs on all four providers.
 - The SDK runs every check on its Node.js floor, then only its runtime tests and packed
   consumer on the newest LTS.
 - Unit tests replay passing results across runs and runners: setup gives every tracked file

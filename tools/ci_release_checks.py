@@ -32,8 +32,6 @@ CHECKS = {
     "parse-client-release-check": ("parse/client/", "tools/check-parse-client-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
-    # The Parse server example replaces Parse with its working tree.
-    "parse-example-check": ("parse/",),
     "tool-check": (ARCHIVE_TOOLING,),
     # With the pnpm contract every pnpm project keeps, which it runs and tests.
     "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
@@ -47,7 +45,6 @@ CHECKS = {
 NESTED = {
     "config-release-check": ("config/kongprovider/", "config/examples/cookbook/"),
     "parse-release-check": ("parse/examples/server/", "parse/client/"),
-    "parse-example-check": ("parse/client/",),
 }
 # Prose outside every module, and the scripts only their own job runs: the
 # parse benchmarks' and the SDK's.
@@ -58,8 +55,8 @@ SDK_TOOLING = "tools/check-parse-sdk-"
 LINT_CONFIG = (".golangci.yml", "tools/gorules/")
 # Jobs that validate a change, as ci.yml names them. parse-benchmarks records
 # main's benchmarks and validates nothing, so acceptance does not require it.
-VALIDATION_JOBS = ("test", "test-darwin", "parse-postgres", "parse-cockroach", "cookbook-postgres", "parse-sdk", "minimum-go",
-                   "modules", "lint")
+VALIDATION_JOBS = ("test", "test-darwin", "parse-postgres", "parse-cockroach", "parse-example", "cookbook-postgres", "parse-sdk",
+                   "minimum-go", "modules", "lint")
 JOBS = VALIDATION_JOBS + ("parse-benchmarks",)
 
 

@@ -32,7 +32,7 @@ A field tagged `parse:"server"` is a column only the server sets — a credentia
 
 `parsehttp.ParsePatch(r, products)` reads a `PATCH` request's body in the grammar its `Content-Type` names: `application/merge-patch+json` (`parse.MediaTypeMergePatch`) or `application/json`, which the SDK sends, is a merge patch; `application/json-patch+json` (`parse.MediaTypeJSONPatch`) is a JSON Patch. Any other media type, or none, is E2086 with `details.parameter` `content-type`. The body is read no further than `MaxInputSize`, the size the patch parsers hold a body to, or 1 MiB when `MaxInputSize` is unlimited (`(*core.ParserConfig).PatchBodyLimit`); a longer one is E2063. A framework that hands its handlers a request's parts calls `Resource.ParsePatchRequest(contentType, body, opts...)`, which applies the same rules.
 
-A body that cannot be read to its end, because the client went away or sent less than its `Content-Length`, is a `*parse.BodyReadError` wrapping the reader's error, for a patch and a list body alike. It is not a `ParseError`, so `parsehttp.WriteError` declines it, and not a server fault: answer it as a bad request at `WARN`, as the example and the pgx recipe do, without an `ERROR` entry.
+A body that cannot be read to its end, because the client went away or sent less than its `Content-Length`, is a `*parse.BodyReadError` wrapping the reader's error, for a patch and a list body alike. It is not a `ParseError`, so `parsehttp.WriteError` declines it, and not a server fault: answer it as a bad request at `WARN`, as the [example server](../examples/server/server.go) does, without an `ERROR` entry.
 
 ## Validation
 
@@ -153,7 +153,7 @@ A path that is neither a relation nor has a `SQLColumn` fails with `patch.ErrSQL
 
 `PatchSQLResult.Assignments` exposes each folded `ColumnAssignment{Column, Expression}` before rendering the comma-separated `SetClause`. Both forms share `Args` and placeholder numbering. `Resource.BuildUpdateBatch` composes these expressions for distinct per-key column patches; its [transaction and exact-preimage contract](operations.md#varied-native-update-batches) applies to every chunk. A row patch with a document-member precondition the stored row decides is E2070 there: update that row with `BuildUpdate`, whose `Conflict` reports the operation it fails.
 
-A SET clause is not a complete UPDATE. `Resource.BuildUpdate` builds the complete statement ([Resource updates](#resource-updates)); without a resource, add a trusted table/column projection, scoped WHERE, and correctly offset placeholders, and reject or deliberately handle an empty patch before executing SQL. See [the pgx recipe](../parsepgx/recipe_test.go). With `WithChangePredicate()`, `ChangePredicate` ANDed into that WHERE writes only the rows the patch changes; it uses the SET clause's placeholders, so the WHERE's own still start after `ParamCount`.
+A SET clause is not a complete UPDATE. `Resource.BuildUpdate` builds the complete statement ([Resource updates](#resource-updates)); without a resource, add a trusted table/column projection, scoped WHERE, and correctly offset placeholders, and reject or deliberately handle an empty patch before executing SQL. The [example server](../examples/server/server.go) runs every update through `Resource.Update`. With `WithChangePredicate()`, `ChangePredicate` ANDed into that WHERE writes only the rows the patch changes; it uses the SET clause's placeholders, so the WHERE's own still start after `ParamCount`.
 
 ## Patches built in code
 

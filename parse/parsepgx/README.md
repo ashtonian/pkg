@@ -13,29 +13,28 @@ go get github.com/ashtonian/pkg/parse@latest github.com/ashtonian/pkg/parse/pars
 ```go
 db, err := parsepgx.Open(ctx, cfg) // cfg parsepgx.Config: its DSN, and the pool's limits
 defer db.Close()                   // after the HTTP server has drained
-devices, err := parse.NewResource[Device](db.Provider(), "devices", parse.TenantColumn("tenant_id"), parse.PageSize(25, 100))
+products, err := parse.NewResource[Product](db.Provider(), "products", parse.TenantColumn("tenant_id"), parse.PageSize(25, 100))
 
-func (a *deviceAPI) list(w http.ResponseWriter, r *http.Request) {
-	tenant, err := a.tenant(r) // from the request's authentication
+// p is the principal the request's verified credential names, never the request's own.
+func (s *server) list(w http.ResponseWriter, r *http.Request, p principal) {
+	req, err := parsehttp.ParseList(r, s.products)
 	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		s.fail(w, r, err)
 		return
 	}
-	req, err := parsehttp.ParseList(r, a.devices)
+	page, err := s.products.List(r.Context(), req, parse.Scope{Tenant: p.Tenant})
 	if err != nil {
-		a.fail(w, r, err)
+		s.fail(w, r, err) // parsehttp.WriteError for parse errors, 500 otherwise
 		return
 	}
-	page, err := a.devices.List(r.Context(), req, parse.Scope{Tenant: tenant.String()})
+	err = parsehttp.WriteList(w, r, req, page) // the page under its field mask
 	if err != nil {
-		a.fail(w, r, err) // parsehttp.WriteError for parse errors, 500 otherwise
-		return
+		s.encodingFailed(w, r, err)
 	}
-	a.reply(w, r, page)
 }
 ```
 
-The complete recipe — resource declaration, list and Merge Patch endpoints, error handling — is [`recipe_test.go`](recipe_test.go), compiled in the unit lane and served against PostgreSQL by `TestRecipe`. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
+The complete recipe — the resources' declaration, an authenticated tenant scope, the list, facet and Merge Patch endpoints, their error handling — is the [example server](../examples/server/README.md), which serves it on PostgreSQL through `Open` (`parsepgx.Choice`) and runs its walkthrough there in CI. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
 
 ```go
 pool, err := pgxpool.NewWithConfig(ctx, poolConfig) // the application's pool, its limits set
@@ -216,8 +215,6 @@ PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...     #
 | `plans_integration_test.go` | The plans PostgreSQL gives the set renderings the builder chooses, custom and generic: a GIN index or the column's index serves them |
 | `include_integration_test.go` | An include of a native UUID key reads it back as its canonical text |
 | `json_integration_test.go` | Typed JSON lists/updates, nulls, projections and failure isolation in every execution mode |
-| `recipe_test.go` | The README recipe: `Device`, list and Merge Patch handlers, `Example` |
-| `recipe_integration_test.go` | `TestRecipe`: the recipe served against PostgreSQL |
 | `parsepgx_integration_test.go` | Page walks, tenancy, every exec mode, snapshots, updates (guarded ones, on the pool and in a transaction, with relations and rereads), rollback, `Provider.Begin` and `Tx`, both collations |
 | `cancel_integration_test.go` | Concurrent relation replaces of one owner; a list and an update cancelled mid-statement, and an update past its deadline in a policy subquery: the error, the rollback and the pool's next call |
 | `civil_date_integration_test.go`, `column_type_integration_test.go`, `sql_text_values_integration_test.go` | Native date, network, interval and text values read back through the row contract and cursors |

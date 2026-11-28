@@ -54,6 +54,13 @@ def glob(pattern):
     return re.compile(f"^{source}$")
 
 
+def selects(globs, path):
+    """Whether a scope path list selects path: a glob matches it and no "!" glob does."""
+    excluded = [g[1:] for g in globs if g.startswith("!")]
+    included = [g for g in globs if not g.startswith("!")]
+    return any(glob(g).match(path) for g in included) and not any(glob(g).match(path) for g in excluded)
+
+
 def ignored(path):
     return any(glob(pattern).match(path) for pattern in scope_input("go-ignore").split("\n"))
 
@@ -74,7 +81,7 @@ OWNERS = json.loads(scope_input("go-owners"))
 
 class ReleaseChecks(unittest.TestCase):
     def test_archive_examples_remain_required_for_prose(self):
-        self.assertEqual(ci.release_checks(["parse/docs/queries.md"]), ["parse-release-check", "parse-example-check", "docs-check"])
+        self.assertEqual(ci.release_checks(["parse/docs/queries.md"]), ["parse-release-check", "docs-check"])
         modules = job("modules")
         self.assertIn("contains(needs.scope.outputs.jobs, '\"modules\"')", modules)
         self.assertIn("needs.scope.outputs.checks", modules)
@@ -87,20 +94,21 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_release_checks_follow_the_changed_modules(self):
         cases = {
-            ("parse/internal/dialect/dialect.go",): ["parse-release-check", "parse-example-check", "docs-check"],
-            ("parse/sdk/ts/src/client.ts", "parse/README.md"): ["parse-release-check", "parse-example-check", "docs-check"],
+            ("parse/internal/dialect/dialect.go",): ["parse-release-check", "docs-check"],
+            ("parse/sdk/ts/src/client.ts", "parse/README.md"): ["parse-release-check", "docs-check"],
             # parse/client is a module of its own; parse's tests read the
             # requests it records in parse's testdata.
             ("parse/client/page.go",): ["parse-client-release-check", "docs-check"],
             ("tools/check-parse-client-release.sh",): ["parse-client-release-check"],
-            ("parse/testdata/client_requests.json",): ["parse-release-check", "parse-example-check", "docs-check"],
+            ("parse/testdata/client_requests.json",): ["parse-release-check", "docs-check"],
             ("httpx/codec/proto/codec.go",): ["httpx-release-check", "docs-check"],
             ("tools/check-httpx-release.sh",): ["httpx-release-check"],
             ("state/store.go", "onepassword/client.go"): ["native-release-check", "docs-check"],
             ("config/watch.go",): ["config-release-check", "cookbook-check", "docs-check"],
             ("config/kongprovider/load.go",): ["kongprovider-release-check", "cookbook-check", "docs-check"],
             ("config/examples/cookbook/main.go",): ["cookbook-check", "docs-check"],
-            ("parse/examples/server/server.go", "parse/examples/server/go.mod"): ["parse-example-check", "docs-check"],
+            # The server example's check runs in a job of its own (parse-example).
+            ("parse/examples/server/server.go", "parse/examples/server/go.mod"): ["docs-check"],
             ("gitx/merge.go", "jsonvalue/value.go"): ["gitx-release-check", "jsonvalue-release-check", "docs-check"],
             ("tools/doccheck/check.go",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
@@ -158,7 +166,7 @@ class ReleaseChecks(unittest.TestCase):
 class Plan(unittest.TestCase):
     def test_the_modules_job_runs_only_with_a_release_check(self):
         self.assertEqual(ci.plan(["test", "modules"], ["CONTRIBUTING.md"]), (["test"], []))
-        self.assertEqual(ci.plan(["test", "modules"], ["parse/list.go"]), (["test", "modules"], ["parse-release-check", "parse-example-check", "docs-check"]))
+        self.assertEqual(ci.plan(["test", "modules"], ["parse/list.go"]), (["test", "modules"], ["parse-release-check", "docs-check"]))
 
     def test_the_cookbook_lints_whenever_its_check_runs(self):
         self.assertEqual(ci.plan(["modules"], ["config/examples/cookbook/main.go"]),
@@ -189,13 +197,13 @@ class Plan(unittest.TestCase):
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(json.loads(values["jobs"]), ["test", "modules", "parse-benchmarks"])
             self.assertEqual(json.loads(values["required"]), ["test", "modules"])
-            self.assertEqual(values["checks"], "httpx-release-check parse-release-check parse-example-check docs-check")
+            self.assertEqual(values["checks"], "httpx-release-check parse-release-check docs-check")
             self.assertEqual(values["lint-cookbook"], "false")
-            self.assertEqual(json.loads(values["selections"])["modules"], ["httpx-release-check", "parse-release-check", "parse-example-check", "docs-check"])
+            self.assertEqual(json.loads(values["selections"])["modules"], ["httpx-release-check", "parse-release-check", "docs-check"])
             # The pull request's run, measured from the merge's first parent,
             # made only parse's release check: it does not cover this push's.
             self.assertEqual(json.loads(values["parent-selections"]),
-                             {"test": [parse], "modules": ["parse-release-check", "parse-example-check", "docs-check"], "parse-benchmarks": [parse]})
+                             {"test": [parse], "modules": ["parse-release-check", "docs-check"], "parse-benchmarks": [parse]})
             for full, listing in (("true", str(files)), ("false", "")):
                 with self.subTest(full=full, listing=listing):
                     self.assertIsNone(ci.changed_paths({"SCOPE_FULL": full, "SCOPE_FILES": listing}))
@@ -284,6 +292,31 @@ class Scope(unittest.TestCase):
         self.assertIn(f"image: {image}\n", job("cookbook-postgres"))
         self.assertIn("COOKBOOK_REQUIRE_PG: '1'", job("cookbook-postgres"))
         self.assertEqual(re.findall(r"run: make (\S+)", job("cookbook-postgres")), ["cookbook-integration"])
+
+    def test_parse_example_runs_its_walkthrough_on_every_makefile_server(self):
+        # The example replaces Parse and every provider with the working tree,
+        # outside the workspace the package graph loads: any file of parse's
+        # but its Go client's, a module the example does not require, runs it.
+        globs = SCOPE_JOBS["parse-example"]
+        for path in ("parse/examples/server/README.md", "parse/examples/server/go.sum", "parse/list.go",
+                     "parse/parsepgx/open.go", "parse/parsecrdb/open.go", "parse/internal/pgxconn/pool.go",
+                     "parse/docs/queries.md", "parse/go.mod"):
+            with self.subTest(path=path):
+                self.assertTrue(selects(globs, path))
+        for path in ("parse/client/page.go", "parse/client/go.mod", "config/load.go"):
+            with self.subTest(path=path):
+                self.assertFalse(selects(globs, path))
+        self.assertNotIn("github.com/ashtonian/pkg/parse/client", (ROOT / "parse/examples/server/go.mod").read_text())
+        # Its check runs here alone, on servers the Makefile starts, required.
+        self.assertNotIn("parse-example-check", ci.CHECKS)
+        example = job("parse-example")
+        self.assertIn("PARSE_REQUIRE_PG: '1'", example)
+        self.assertIn("PARSE_REQUIRE_COCKROACH: '1'", example)
+        self.assertIn('eval "$(make -s parse-postgres-up)"\n          eval "$(make -s parse-cockroach-up)"\n'
+                      "          make parse-example-check\n", example)
+        self.assertIn("if: always()\n        run: make parse-postgres-down", example)
+        self.assertIn("if: always()\n        run: make parse-cockroach-down", example)
+        self.assertNotIn("services:", example)
 
     def test_parse_cockroach_runs_the_corpus_on_the_makefile_server(self):
         cockroach = job("parse-cockroach")

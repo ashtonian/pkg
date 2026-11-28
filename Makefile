@@ -313,7 +313,12 @@ cookbook-postgres-down:
 	docker rm -f $(COOKBOOK_PG_NAME)
 
 ## parse-example-check: vet, staticcheck and test the Parse server example, a
-## module outside the workspace, against the Parse working tree
+## module outside the workspace, against the Parse working tree. Its tests, the
+## README's walkthrough among them, run on SQLite and the memory provider, and
+## on the servers PARSE_POSTGRES_DSN and PARSE_COCKROACH_DSN name
+## (parse-postgres-up, parse-cockroach-up); those legs skip without them,
+## unless PARSE_REQUIRE_PG=1 and PARSE_REQUIRE_COCKROACH=1, as CI's
+## parse-example job runs it.
 parse-example-check:
 	cd $(PARSE_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
 

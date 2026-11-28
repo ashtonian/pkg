@@ -21,7 +21,8 @@ const (
 )
 
 // requestLog writes one entry per request, after it is answered: Info with
-// the method, route, status, duration and request ID; at debug also the
+// the method, route, status, duration and request ID, and the tenant, user
+// and role of a request authentication verified; at debug also the
 // body sizes, the client address and the query parameter names; at trace
 // also the request and response bodies, each capped at maxLoggedBody. The
 // example's bodies hold no credentials or personal data; a service whose
@@ -45,7 +46,7 @@ func (l requestLog) wrap(next http.Handler) http.Handler {
 		if !usableRequestID(id) {
 			id = l.newID()
 		}
-		ctx := withRequestID(r.Context(), id)
+		ctx := withRequest(r.Context(), id)
 		_, route := l.routes.Handler(r)
 		level := slog.LevelInfo
 		if l.traceRoutes[route] {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,9 +35,9 @@ func levelName(level slog.Level) string {
 	return level.String()
 }
 
-// newLogger writes JSON entries to w at level. Each entry carries the
-// request ID its context holds, so a call site inside a request names its
-// request without adding the ID itself.
+// newLogger writes JSON entries to w at level. Each entry carries what its
+// context holds of the request it is logged under, its ID and principal,
+// so a call site inside a request names them without adding them itself.
 func newLogger(w io.Writer, level slog.Leveler) *slog.Logger {
 	opts := &slog.HandlerOptions{
 		Level: level,
@@ -55,22 +56,46 @@ func newLogger(w io.Writer, level slog.Leveler) *slog.Logger {
 	return slog.New(h)
 }
 
-type requestIDKey struct{}
-
-// withRequestID returns ctx carrying a request's ID for every entry logged
-// under it.
-func withRequestID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, requestIDKey{}, id)
+// requestFacts are what every entry logged under one request names: its
+// ID from the start, and its principal once authentication has verified
+// it. Authentication runs inside the request log, so it notes the principal
+// here rather than deriving a context the request's own entry would not see.
+type requestFacts struct {
+	id string
+	// principal is set once, by authentication; read by every entry after.
+	principal atomic.Pointer[principal]
 }
 
-// contextHandler adds to each entry the request ID of the context it is
-// logged under.
+type requestFactsKey struct{}
+
+// withRequest returns ctx carrying a request's facts, starting with its
+// ID, for every entry logged under it.
+func withRequest(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestFactsKey{}, &requestFacts{id: id})
+}
+
+// noteAuthenticated notes p on the facts of the request ctx belongs to:
+// every entry logged under it after names p's tenant, user and role.
+func noteAuthenticated(ctx context.Context, p principal) {
+	facts, ok := ctx.Value(requestFactsKey{}).(*requestFacts)
+	if ok {
+		facts.principal.Store(&p)
+	}
+}
+
+// contextHandler adds to each entry the facts of the request it is logged
+// under.
 type contextHandler struct{ slog.Handler }
 
 func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
-	id, ok := ctx.Value(requestIDKey{}).(string)
-	if ok {
-		r.AddAttrs(slog.String("request_id", id))
+	facts, ok := ctx.Value(requestFactsKey{}).(*requestFacts)
+	if !ok {
+		return h.Handler.Handle(ctx, r)
+	}
+	r.AddAttrs(slog.String("request_id", facts.id))
+	p := facts.principal.Load()
+	if p != nil {
+		r.AddAttrs(slog.String("tenant", p.Tenant), slog.String("user_id", p.User), slog.String("role", string(p.Role)))
 	}
 	return h.Handler.Handle(ctx, r)
 }

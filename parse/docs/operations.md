@@ -140,7 +140,6 @@ SQLite cases run locally. PostgreSQL and PostGIS tests run against the servers `
 |---|---|
 | [Main example](../example_test.go) | Public typed parser/list/patch flow |
 | [SQL examples](../example_guides_test.go) | Request-to-SQL examples across dialects |
-| [pgx recipe](../parsepgx/recipe_test.go) | List and Merge Patch endpoints on `parsepgx`; `TestRecipe` serves them against PostgreSQL |
 | [parsepgx suite](../parsepgx/parsepgx_integration_test.go) | Page walks with totals, facets and includes; tenancy; every pgx exec mode; snapshots; update rollback; guarded updates |
 | [parsepgx cancellation](../parsepgx/cancel_integration_test.go) | Concurrent relation updates of one owner; lists and updates cancelled or past their deadline mid-statement |
 | [Change predicate cases](../internal/corpus/patch.go) | `SkipUnchanged`'s comparisons per column kind, executed on SQLite, PostgreSQL and CockroachDB |
@@ -149,7 +148,7 @@ SQLite cases run locally. PostgreSQL and PostGIS tests run against the servers `
 | [parsecrdb follower reads](../parsecrdb/open_integration_test.go) | One snapshot per follower read, its staleness, updates in one refused |
 | [parsememory suite](../parsememory/parsememory_test.go) | The memory provider: declarations, writes, `max_rows`, transactions, refusals, key-ordered pages against a full pass, updates, a done context running nothing |
 | [parsememory concurrency](../parsememory/concurrency_test.go) | Under the race detector: one snapshot per list while batches commit, a failed update writing nothing, the writer's wait |
-| [HTTP server](../examples/server/) | Requests on SQLite, the memory provider and PostgreSQL: pagination, facets, and patching |
+| [HTTP server](../examples/server/) | The complete HTTP recipe on SQLite, PostgreSQL, CockroachDB and the memory provider: its README's walkthrough (`TestWalkthrough`), relation filters, pagination, facets, patching, and refused requests (no credential, another tenant, a role's policy) |
 | [Filter conformance](../filter/filtertest/) | Shared operator/type behavior for backend implementers |
 | [Database corpus](../internal/corpus/) | Every database-backed case, run by `parsesql`'s, `parsepgx`'s and `parsecrdb`'s `TestCorpus` on their engine, and by `parsememory`'s on its tables but for the cases that need SQL, each skipped naming why: executor contract, lists, keysets, facets, filters, keys, values, updates, policies, relations, tenancy, reserved identifiers, SQLite query plans, filter's builders on the database, patch SQL, string literals, PostGIS geo measures |
 | [Database workload](../internal/corpus/workload.go) | A seeded catalog's list, facet, include and patch requests on every provider (`TestWorkload`, `BenchmarkWorkload`): answers against `testdata/workload.json` and hand-written SQL, and every statement's plan against its structural budget ([database workload](#database-workload)) |
