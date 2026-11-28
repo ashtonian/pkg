@@ -36,8 +36,9 @@ type keyTextRow struct {
 
 // ParseKey reads each column's text by the column's type and normalizes the
 // key as ByKey does. A text its column cannot hold, U+0000 and invalid UTF-8
-// included, is the request's ErrNoSuchKey naming the column; another number
-// of texts than columns is the caller's ErrKeyInvalid.
+// included, and an integer beyond the int64 every provider stores, is the
+// request's ErrNoSuchKey naming the column; another number of texts than
+// columns is the caller's ErrKeyInvalid.
 func TestResource_ParseKey(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -51,7 +52,7 @@ func TestResource_ParseKey(t *testing.T) {
 	}{
 		{name: "string", key: []string{"s"}, texts: []string{"a/b c"}, want: parse.Key{"a/b c"}},
 		{name: "negative int64", key: []string{"i64"}, texts: []string{"-42"}, want: parse.Key{int64(-42)}},
-		{name: "largest uint64", key: []string{"u64"}, texts: []string{"18446744073709551615"}, want: parse.Key{uint64(18446744073709551615)}},
+		{name: "largest stored uint64", key: []string{"u64"}, texts: []string{"9223372036854775807"}, want: parse.Key{uint64(9223372036854775807)}},
 		{name: "leading zeros", key: []string{"i64"}, texts: []string{"007"}, want: parse.Key{int64(7)}},
 		{name: "float64", key: []string{"f64"}, texts: []string{"1e3"}, want: parse.Key{float64(1000)}},
 		{name: "float32 at its precision", key: []string{"f32"}, texts: []string{"0.1"}, want: parse.Key{float64(float32(0.1))}},
@@ -65,6 +66,7 @@ func TestResource_ParseKey(t *testing.T) {
 
 		{name: "int8 overflow", key: []string{"i8"}, texts: []string{"128"}, wantErr: "key column i8: 128 overflows int8"},
 		{name: "uint64 overflow", key: []string{"u64"}, texts: []string{"18446744073709551616"}, wantErr: "key column u64: 18446744073709551616 overflows uint64"},
+		{name: "uint64 beyond storage", key: []string{"u64"}, texts: []string{"9223372036854775808"}, wantErr: "key column u64: integer beyond the 64-bit signed range every provider stores: 9223372036854775808"},
 		{name: "negative unsigned", key: []string{"u16"}, texts: []string{"-1"}, wantErr: "key column u16: -1 is negative"},
 		{name: "plus sign", key: []string{"i64"}, texts: []string{"+5"}, wantErr: `key column i64: "+5" is not a decimal integer`},
 		{name: "exponent integer", key: []string{"i64"}, texts: []string{"1e3"}, wantErr: `key column i64: "1e3" is not a decimal integer`},
@@ -276,7 +278,7 @@ func TestCompositeKey_UpdateTargets(t *testing.T) {
 	plan, err := r.BuildUpdate(p, parse.ByKey(parse.Key{"w1", "a"}), scope)
 	require.NoError(t, err)
 	assert.Contains(t, plan.Owner.SQL, `WHERE (("stock_rows"."tenant_id" = $2 AND "stock_rows"."deleted_at" IS NULL) AND ("stock_rows"."warehouse_id" = $3 AND "stock_rows"."sku" = $4))`)
-	assert.Equal(t, []any{int64(7), "t1", "w1", "a"}, plan.Owner.Args)
+	assert.Equal(t, []any{"7", "t1", "w1", "a"}, plan.Owner.Args)
 
 	plan, err = r.BuildUpdate(p, parse.ByKeys(parse.Key{"w1", "a"}, parse.Key{"w2", "b"}), scope)
 	require.NoError(t, err)

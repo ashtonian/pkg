@@ -141,6 +141,29 @@ func numberKeys(t *testing.T, engine Engine) {
 	})
 }
 
+// rangeBoundRecord is an integer column faceted into ranges whose bounds
+// are fractional.
+type rangeBoundRecord struct {
+	ID string `json:"id" db:"id" parse:"filter"`
+	N  int64  `json:"n"  db:"n"  parse:"filter,facet" facet:"range:0-2.5,2.5-7.5,7.5+"`
+}
+
+// A range facet compares an integer column with its bounds by value, the
+// bound neither truncated nor rounded to the column's type: 2 falls below
+// 2.5, 3 and 7 between 2.5 and 7.5, and 8 above it, on every backend.
+func rangeFacetFractionalBounds(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		_, db := b.open(t)
+		schema, err := filter.GenerateFilterSchema[rangeBoundRecord](core.NewSchemaGenerator())
+		require.NoError(t, err)
+		table := schemaTable(schema)
+		records := []rangeBoundRecord{{ID: "a", N: 2}, {ID: "b", N: 3}, {ID: "c", N: 7}, {ID: "d", N: 8}}
+		b.load(t, db, table, recordRows(t, table, records))
+		got := facetCounts(t, db, b.dialect, schema, "n")
+		assert.Equal(t, map[string]map[string]int64{"n": {"0-2.5": 1, "2.5-7.5": 2, "7.5+": 1}}, got)
+	})
+}
+
 // Facets over paths on each backend: every PathFacets facet over
 // PathRecords in one facet query, and each order's keys.
 func pathFacets(t *testing.T, engine Engine) {

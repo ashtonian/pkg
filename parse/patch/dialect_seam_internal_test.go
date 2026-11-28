@@ -57,7 +57,7 @@ func (providerDialect) MergePatch(doc string, p map[string]any, bind func(any) s
 	return "merge(" + doc + ", " + bind(string(text)) + ")", nil
 }
 
-func (providerDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
+func (providerDialect) ArrayAppend(array string, element any, _ core.TypeInfo, bind func(any) string) (string, error) {
 	return "append(" + array + ", " + bind(element) + ")", nil
 }
 

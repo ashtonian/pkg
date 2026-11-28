@@ -128,6 +128,12 @@ func newKeySet(table string, read func(column string) string, columns []string, 
 			}
 			return keySetOn{}, fmt.Errorf("key set on %s: key %d: column %s: %w", table, i, columns[valueErr.Index], valueErr.Err)
 		}
+		for c, f := range fields {
+			err = storedIntegers(f, n[c])
+			if err != nil {
+				return keySetOn{}, fmt.Errorf("key set on %s: key %d: %w", table, i, err)
+			}
+		}
 		normalized[i] = n
 	}
 	set := keySetOn{table: table, fields: fields, keys: normalized}

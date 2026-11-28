@@ -57,8 +57,15 @@ func (SQLiteDialect) MergePatch(doc string, patch map[string]any, bind func(any)
 // ArrayAppend inserts at '$[#]' of the JSON text array, a NULL one as []. The
 // element is bound as its JSON encoding — the one a full replace writes —
 // and read back through json(): a bound SQL value would be inserted as a
-// SQL scalar, so a Go true would land as the integer 1.
-func (SQLiteDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
+// SQL scalar, so a Go true would land as the integer 1. An integer element
+// above int64 is core.ErrIntegerBeyondStorage, as a whole array's is.
+func (SQLiteDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+	if t.Type == core.FieldTypeInt {
+		err := core.StoredInteger(element)
+		if err != nil {
+			return "", err
+		}
+	}
 	data, err := json.Marshal(element)
 	if err != nil {
 		return "", fmt.Errorf("encoding the appended element: %w", err)

@@ -920,7 +920,7 @@
         "op": "eq",
         "value": 18446744073709551615
       },
-      "sqlPostgres": "\"conf_entities\".\"big\" = $1",
+      "sqlPostgresCode": "E2073",
       "sqlSqliteCode": "E2073"
     },
     {
@@ -2850,7 +2850,7 @@
           "distance": "1500m"
         }
       },
-      "sqlPostgres": "ST_DWithin(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326)::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)",
+      "sqlPostgres": "ST_DWithin(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326)::geography, ST_SetSRID(ST_MakePoint($1::double precision, $2::double precision), 4326)::geography, $3::double precision)",
       "sqlSqlite": "parse_geo_near(json(\"conf_entities\".\"spot\"), ?1, ?2, ?3, ?4, ?5)"
     },
     {
@@ -2884,7 +2884,7 @@
           }
         }
       },
-      "sqlPostgres": "ST_CoveredBy(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326), ST_MakeEnvelope($1, $2, $3, $4, 4326))",
+      "sqlPostgres": "ST_CoveredBy(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326), ST_MakeEnvelope($1::double precision, $2::double precision, $3::double precision, $4::double precision, 4326))",
       "sqlSqlite": "parse_geo_in_box(json(\"conf_entities\".\"spot\"), ?1, ?2, ?3, ?4, ?5, ?6)"
     },
     {

@@ -425,17 +425,25 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 // column need not be of the field's type.
 type heldText struct {
 	ID  string    `json:"id"  db:"id"  parse:"filter,sort"`
-	Day core.Date `json:"day" db:"day" parse:"filter" filter_ops:"eq,in,nin"`
+	Day core.Date `json:"day" db:"day" parse:"filter,patch" filter_ops:"eq,in,nin"`
 	At  time.Time `json:"at"  db:"at"  parse:"filter" filter_ops:"eq,in,nin"`
 }
 
-// On PostgreSQL a set's members bind as their canonical text, which the
-// column's own input reads, so `$in` selects what `$eq` selects for its
-// member and `$nin` the rest: a date a text column holds is found by its
-// text, and a timestamp by the microsecond PostgreSQL rounds its text to.
-// A key set of one column (Dialect.KeyIn), which a relation's writes and
-// lookups compare keys with, binds the same way, an integer key a text
-// column holds among them.
+// heldNum reads held_text's num, a text column, as the integer it holds:
+// filters only, since pgx scans no text into an int64.
+type heldNum struct {
+	ID  string `json:"id"  db:"id"  parse:"filter"`
+	Num int64  `json:"num" db:"num" parse:"filter" filter_ops:"eq,in,nin"`
+}
+
+// On PostgreSQL every value binds as its canonical text, which the column's
+// own input reads, so `$eq` finds a date or an integer a text column holds
+// by its text, `$in` selects what `$eq` selects for its member and `$nin`
+// the rest, and a timestamp is found by the microsecond PostgreSQL rounds
+// its text to. A key set of one column (Dialect.KeyIn), which a relation's
+// writes and lookups compare keys with, binds the same way, an integer key a
+// text column holds among them, and a date written to a text column is
+// stored as the text its filters find.
 func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		provider, db := b.open(t)
@@ -449,14 +457,28 @@ func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
 			require.NoError(t, err)
 			return parsetest.ItemIDs(listPage(t, resource, query, parse.Scope{}).Items, func(r heldText) string { return r.ID })
 		}
-		for _, tc := range []struct{ field, member string }{
-			{"day", `"2026-01-02"`},
-			{"at", `"2026-01-02T03:04:05.0000015Z"`},
+		nums := parse.MustResource[heldNum](provider, "held_text")
+		numIDs := func(filterJSON string) []string {
+			t.Helper()
+			f, err := nums.ParseFilter(filterJSON)
+			require.NoError(t, err)
+			got, err := b.filterIDs(db, nums.FilterSchema())(t, f)
+			require.NoError(t, err)
+			slices.Sort(got)
+			return got
+		}
+		for _, tc := range []struct {
+			field, member string
+			ids           func(filterJSON string) []string
+		}{
+			{"day", `"2026-01-02"`, ids},
+			{"num", `7`, numIDs},
+			{"at", `"2026-01-02T03:04:05.0000015Z"`, ids},
 		} {
-			equal := ids(`{"` + tc.field + `":` + tc.member + `}`)
+			equal := tc.ids(`{"` + tc.field + `":` + tc.member + `}`)
 			assert.Equal(t, []string{"a"}, equal, tc.field)
-			assert.Equal(t, equal, ids(`{"`+tc.field+`":{"$in":[`+tc.member+`]}}`), "%s: $in selects what $eq selects", tc.field)
-			assert.Equal(t, []string{"b"}, ids(`{"`+tc.field+`":{"$nin":[`+tc.member+`]}}`), "%s: $nin selects the rest", tc.field)
+			assert.Equal(t, equal, tc.ids(`{"`+tc.field+`":{"$in":[`+tc.member+`]}}`), "%s: $in selects what $eq selects", tc.field)
+			assert.Equal(t, []string{"b"}, tc.ids(`{"`+tc.field+`":{"$nin":[`+tc.member+`]}}`), "%s: $nin selects the rest", tc.field)
 		}
 		for _, tc := range []struct {
 			column string
@@ -475,6 +497,13 @@ func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
 				assert.Equal(t, want, dbtest.QueryRows[string](t, db, "SELECT id FROM held_text WHERE "+in+" ORDER BY id", args...), "%s, member %t", tc.column, member)
 			}
 		}
+
+		parsed, err := resource.ParseMergePatch([]byte(`{"day":"2026-01-04"}`))
+		require.NoError(t, err)
+		_, err = applyUpdate(t, resource, false, parsed, parse.ByID("b"), parse.Scope{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"2026-01-04"}, dbtest.QueryRows[string](t, db, "SELECT day FROM held_text WHERE id = 'b'"), "the date is stored as its text")
+		assert.Equal(t, []string{"b"}, ids(`{"day":"2026-01-04"}`))
 	})
 }
 
@@ -659,7 +688,12 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 		} else {
 			res, err := patch.BuildPatchSQL(parsed, b.dialect)
 			require.NoError(t, err)
-			require.Equal(t, []any{int64(9007199254740993)}, res.Args)
+			// PostgreSQL binds the integer's text, SQLite the integer.
+			bound := any(int64(9007199254740993))
+			if b.engine == Postgres {
+				bound = "9007199254740993"
+			}
+			require.Equal(t, []any{bound}, res.Args)
 			_, err = db.ExecContext(t.Context(), "UPDATE numeric_entities SET "+res.SetClause+" WHERE id = 1", res.Args...)
 			require.NoError(t, err)
 		}
@@ -710,4 +744,76 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 			assert.Equal(t, []string{"2"}, ids)
 		})
 	}
+}
+
+// wideCount is an unsigned counter and a list of them, which every backend
+// stores as 64-bit signed integers: a BIGINT and a BIGINT[] on PostgreSQL,
+// an INTEGER and JSON text on SQLite.
+type wideCount struct {
+	ID     int64    `json:"id"     db:"id"     parse:"filter,sort"`
+	Count  uint64   `json:"count"  db:"count"  parse:"filter,sort,patch" filter_ops:"eq,in"`
+	Counts []uint64 `json:"counts" db:"counts" parse:"filter,patch" filter_ops:"contains"`
+}
+
+// An unsigned value above int64's range is one the field's Go type holds
+// and no backend stores. Filtering by it is the request's E2073 and writing
+// it the request's E2077, on every backend before any statement runs, never
+// a database's out-of-range error, and the write changes nothing. A cursor
+// bound beyond it comes from no page parse served, since every bound is a
+// stored value: E2082, the invalid cursor.
+func integersBeyondStorage(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		table := sqlTable{name: "wide_counts", key: []string{"id"}, columns: []sqlColumn{
+			column[int64]("id"), column[uint64]("count").required(), column[[]uint64]("counts").required(),
+		}}
+		b.load(t, db, table, [][]any{{int64(1), int64(7), []uint64{7}}})
+		r, err := parse.NewResource[wideCount](p, "wide_counts")
+		require.NoError(t, err)
+		for name, body := range map[string]string{
+			"eq": `{"count": 9223372036854775808}`,
+			"in": `{"count": {"$in": [7, 9223372036854775808]}}`,
+		} {
+			t.Run(name, func(t *testing.T) {
+				req, err := r.ParseList(url.Values{filter.ParamFilter: {body}})
+				require.NoError(t, err, "a uint64 holds the value")
+				_, err = r.List(t.Context(), req, parse.Scope{})
+				requireParseCode(t, err, filter.ECodeValueTypeMismatch)
+			})
+		}
+		t.Run("contains", func(t *testing.T) {
+			// An array's elements are read as JSON's portable integers.
+			_, err := r.ParseList(url.Values{filter.ParamFilter: {`{"counts": {"$contains": [9223372036854775808]}}`}})
+			requireParseCode(t, err, filter.ECodeValueTypeMismatch)
+		})
+		for name, write := range map[string]func() (*patch.ParsedPatch, error){
+			"write": func() (*patch.ParsedPatch, error) { return r.ParseMergePatch([]byte(`{"count": 9223372036854775808}`)) },
+			"array": func() (*patch.ParsedPatch, error) {
+				return r.ParseMergePatch([]byte(`{"counts": [7, 9223372036854775808]}`))
+			},
+			"append": func() (*patch.ParsedPatch, error) {
+				return r.ParsePatch([]byte(`[{"op":"array_append","path":"/counts","value":9223372036854775808}]`))
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				parsed, err := write()
+				require.NoError(t, err, "a uint64 holds the value")
+				_, err = applyUpdate(t, r, false, parsed, parse.ByID(int64(1)), parse.Scope{})
+				requireParseCode(t, err, patch.ECodePatchValueInvalid)
+				req, err := r.ParseList(url.Values{})
+				require.NoError(t, err)
+				page := listPage(t, r, req, parse.Scope{})
+				assert.Equal(t, []wideCount{{ID: 1, Count: 7, Counts: []uint64{7}}}, page.Items, "nothing is written")
+			})
+		}
+		t.Run("cursor", func(t *testing.T) {
+			cursor := mintCursor(t, false,
+				filter.CursorField{Name: "count", Value: uint64(math.MaxInt64) + 1, Direction: filter.SortAsc},
+				filter.CursorField{Name: "id", Value: int64(1), Direction: filter.SortAsc})
+			req, err := r.ParseListInput(parse.ListInput{Sort: "count", Cursor: cursor})
+			require.NoError(t, err)
+			_, err = r.List(t.Context(), req, parse.Scope{})
+			requireParseCode(t, err, filter.ECodeInvalidCursor)
+		})
+	})
 }

@@ -62,6 +62,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildFacetQuery_RoundTrip_PerFacetLimit", run: buildFacetQueryRoundTripPerFacetLimit},
 		{name: "BuildFacetQuery_RoundTrip_TenantScoped", run: buildFacetQueryRoundTripTenantScoped},
 		{name: "NumberKeys", run: numberKeys},
+		{name: "RangeFacet_FractionalBounds", run: rangeFacetFractionalBounds},
 		{name: "PathFacets", run: pathFacets},
 
 		{name: "DecimalMatrix", run: decimalMatrix},
@@ -220,6 +221,7 @@ func sqlCases() []sqlCase {
 		{name: "DecimalSQL", run: decimalSQL},
 		{name: "DecimalSQL_PostgresIsExact", only: Postgres, run: decimalSQLPostgresIsExact},
 		{name: "ExactIntegers", run: exactIntegers},
+		{name: "IntegersBeyondStorage", run: integersBeyondStorage},
 		{name: "Float32FilterAndPatchSQLiteParity", only: SQLite, run: float32FilterAndPatchSQLiteParity},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", run: sqlTextValuesSQL},

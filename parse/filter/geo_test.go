@@ -215,12 +215,9 @@ func TestGeoSQL_Postgres_Near(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, result.Where, "ST_DWithin")
-	assert.Contains(t, result.Where, "ST_MakePoint")
-	assert.Len(t, result.Args, 3)
-	// Args: lon, lat, distance_meters.
-	assert.InDelta(t, -74.006, result.Args[0], 0.001)
-	assert.InDelta(t, 40.7128, result.Args[1], 0.001)
-	assert.InDelta(t, 5000.0, result.Args[2], 0.1)
+	assert.Contains(t, result.Where, "ST_MakePoint($1::double precision, $2::double precision)")
+	// Args: lon, lat, distance_meters, each the text float8 reads exactly.
+	assert.Equal(t, []any{"-74.006", "40.7128", "5000"}, result.Args)
 }
 
 // --- SQL: Postgres $within bbox ---
@@ -237,8 +234,8 @@ func TestGeoSQL_Postgres_WithinBBox(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, result.Where, "ST_CoveredBy") // boundary-inclusive, like SQLite's BETWEEN
-	assert.Contains(t, result.Where, "ST_MakeEnvelope")
-	assert.Equal(t, []any{-74.10, 40.65, -73.70, 40.80}, result.Args) // xmin, ymin, xmax, ymax
+	assert.Contains(t, result.Where, "ST_MakeEnvelope($1::double precision, $2::double precision, $3::double precision, $4::double precision, 4326)")
+	assert.Equal(t, []any{"-74.1", "40.65", "-73.7", "40.8"}, result.Args) // xmin, ymin, xmax, ymax
 }
 
 // A polygon binds one WKT ring, not an envelope's four corners.

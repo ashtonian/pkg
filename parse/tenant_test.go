@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/parsetest"
 )
 
@@ -104,7 +105,7 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 			"the refused target is not reached")
 		args, err := listArgs(t, devices, parsetest.DepthTwoFilter, "44")
 		require.NoError(t, err)
-		assert.Contains(t, args, int64(44))
+		assert.Contains(t, args, "44")
 	})
 
 	t.Run("an owner without a tenant binds a depth-two column's type", func(t *testing.T) {
@@ -116,8 +117,7 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 
 			args, err := listArgs(t, devices, parsetest.DepthTwoFilter, "44")
 			require.NoError(t, err)
-			assert.Contains(t, args, int64(44))
-			assert.NotContains(t, args, "44")
+			assert.Contains(t, args, "44", "the tenant binds as the integer's canonical text")
 			_, err = listArgs(t, devices, parsetest.DepthTwoFilter, "t-44")
 			assert.ErrorIs(t, err, parse.ErrTenantInvalid)
 		})
@@ -193,7 +193,7 @@ func TestTenantKey_IntegersAreRangeCheckedAgainstEveryColumn(t *testing.T) {
 				}
 				args, err := list(t, "44")
 				require.NoError(t, err)
-				assert.Contains(t, args, int64(44))
+				assert.Contains(t, args, "44")
 			})
 		})
 	}
@@ -280,8 +280,9 @@ func TestTenantKey_PairTablesBindTheResourceKey(t *testing.T) {
 
 					args, err := listArgs(t, devices, `{"tags":20}`, "44")
 					require.NoError(t, err)
-					assert.Contains(t, args, int64(44), "the pair table's tenant is the request's one tenant, in its type")
-					assert.NotContains(t, args, "44")
+					assert.Contains(t, args, "44", "the pair table's tenant is the request's one tenant")
+					_, err = listArgs(t, devices, `{"tags":20}`, "t-44")
+					assert.ErrorIs(t, err, parse.ErrTenantInvalid, "the pair table's tenant is read as the typed column's")
 				})
 			})
 		}
@@ -290,9 +291,9 @@ func TestTenantKey_PairTablesBindTheResourceKey(t *testing.T) {
 	t.Run("a graph without a typed tenant column binds the text", func(t *testing.T) {
 		devices := parse.MustResource[parsetest.UntenantedDevice](onPostgres, "devices")
 		devices.MustRelate("tags", parse.ManyToMany(parse.MustResource[parsetest.UntenantedTag](onPostgres, "tags"), pairs, parse.Indexed()))
-		args, err := listArgs(t, devices, `{"tags":20}`, "44")
+		args, err := listArgs(t, devices, `{"tags":20}`, "t-44")
 		require.NoError(t, err)
-		assert.Contains(t, args, "44")
+		assert.Contains(t, args, "t-44")
 	})
 }
 
@@ -453,8 +454,8 @@ func TestTenantColumn_BindsTheKeyType(t *testing.T) {
 		tenant string
 		bound  any
 	}{
-		"int32":  {"44", int64(44)},
-		"uint64": {"18446744073709551615", uint64(18446744073709551615)},
+		"int32":  {"44", "44"},
+		"uint64": {"9223372036854775807", "9223372036854775807"},
 		"uuid":   {"3F2504E0-4F89-41D3-9A0C-0305E82C3301", "3f2504e0-4f89-41d3-9a0c-0305e82c3301"},
 		"string": {"t-44", "t-44"},
 	}
@@ -471,6 +472,12 @@ func TestTenantColumn_BindsTheKeyType(t *testing.T) {
 			}
 		})
 	}
+
+	// An unsigned tenant column holds only the integers every provider
+	// stores, so a tenant beyond them is the server's mistake.
+	_, _, _, err := tenantKeyStatements[uint64TenantDevice](t, "9223372036854775808")
+	require.ErrorIs(t, err, parse.ErrTenantInvalid)
+	require.ErrorIs(t, err, core.ErrIntegerBeyondStorage)
 }
 
 func TestTenantColumn_RefusesTextTheKeyCannotHold(t *testing.T) {
@@ -537,8 +544,7 @@ func TestRelate_TenantKeysAgree(t *testing.T) {
 		require.NoError(t, err)
 		plan, err := devices.BuildList(req, parse.Scope{Tenant: "44"})
 		require.NoError(t, err)
-		assert.Contains(t, plan.Page.Args, int64(44))
-		assert.NotContains(t, plan.Page.Args, "44")
+		assert.Contains(t, plan.Page.Args, "44")
 
 		_, err = devices.BuildList(req, parse.Scope{Tenant: "t-44"})
 		assert.ErrorIs(t, err, parse.ErrTenantInvalid)
@@ -556,7 +562,8 @@ func TestRelate_TenantKeysAgree(t *testing.T) {
 		includes, err := devices.IncludeQueries(plan, []parse.Key{{1}})
 		require.NoError(t, err)
 		require.Len(t, includes, 1)
-		assert.Contains(t, includes[0].Args, int64(44))
-		assert.NotContains(t, includes[0].Args, "44")
+		assert.Contains(t, includes[0].Args, "44")
+		_, err = devices.BuildList(req, parse.Scope{Tenant: "3000000000"})
+		assert.ErrorIs(t, err, parse.ErrTenantInvalid, "the junction's tenant is read as the int32 column's")
 	})
 }

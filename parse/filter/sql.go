@@ -158,6 +158,15 @@ type Dialect interface {
 	// float's NaN where a float column stores NaN as NULL, a decimal's NaN
 	// or infinity (core.NonFinite) where a decimal column holds none.
 	readsAsNull(t core.FieldType, v any) bool
+	// param is v, a value of a column of type t in its canonical form, as
+	// the dialect binds it in a parameter the column types: a seek's
+	// bound, a relation table's tenant.
+	param(t core.TypeInfo, v any) (any, error)
+	// rangeBound is a range facet's bound, a finite number the schema
+	// declares, as the argument placeholder ph binds and the operand a
+	// number field's value compares with, by value: a fractional bound
+	// meets an integer column as itself.
+	rangeBound(bound float64, ph string) (arg any, operand string, err error)
 	// pathNumberBound renders a seek's bound for an int or float path key,
 	// bound at ph as the member's canonical decimal text (KeyValue), as the
 	// dialect compares the member the key orders by.
@@ -201,7 +210,7 @@ type Dialect interface {
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	ChangedDocumentCondition(column, doc string) (string, error)
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
-	ArrayAppend(array string, element any, bind func(any) string) (string, error)
+	ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
 	MemberDocument(expr string) (string, error)
 	SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error)
 	RemoveMember(doc string, member []string, bind func(any) string) (string, error)
@@ -511,7 +520,15 @@ func (sc relationScope) clause(d Dialect, table, column, alias string, typ core.
 	case sc.row.column != "":
 		return sc.row.match(qualified(d, alias, column), typ), nil
 	}
-	return " AND " + qualified(d, alias, column) + " = " + bind(sc.tenant), nil
+	t := core.TypeInfo{Type: typ}
+	if typ == "" {
+		t = core.TypeOf(reflect.TypeOf(sc.tenant))
+	}
+	tenant, err := d.param(t, sc.tenant)
+	if err != nil {
+		return "", fmt.Errorf("relation table %s tenant: %w", table, err)
+	}
+	return " AND " + qualified(d, alias, column) + " = " + bind(tenant), nil
 }
 
 // tenantMissing is ErrRelationTenantRequired for a relation table whose
@@ -880,13 +897,4 @@ func checkPairKeyOp(f *FieldSchema, op FilterOperator) error {
 		return nil
 	}
 	return invalidRelation(f, fmt.Sprintf("compares a key of several columns, which $%s cannot name; it takes $null", op))
-}
-
-// boundScalar is value, bound to a column of type t, as the column holds
-// it (core.StoredScalar): a pointer followed, a Valuer read as the value it
-// writes, then the type's canonical value; nil for SQL NULL, which request
-// normalization refuses for a scalar operand on its own.
-func boundScalar(t core.FieldType, value any) (any, error) {
-	v, _, err := core.StoredScalar(t, reflect.Invalid, value)
-	return v, err
 }

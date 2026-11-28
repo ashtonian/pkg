@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -141,10 +142,16 @@ func hasNestedObject(patch map[string]any) bool {
 
 // ArrayAppend is array_append over the array, a NULL one as the untyped
 // '{}', which takes the column's array type, so BIGINT[] and UUID[] columns
-// append as well as TEXT[]. It keeps element order; the UPDATE's row lock
-// serialises concurrent appenders without losing values.
-func (PostgresDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
-	return "array_append(COALESCE(" + array + ", '{}'), " + bind(element) + ")", nil
+// append as well as TEXT[]. The element binds as a value of the column's
+// element type (MarshalValue), which types the parameter. It keeps element
+// order; the UPDATE's row lock serialises concurrent appenders without
+// losing values.
+func (d PostgresDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+	value, err := d.MarshalValue(element, t)
+	if err != nil {
+		return "", err
+	}
+	return "array_append(COALESCE(" + array + ", '{}'), " + bind(value) + ")", nil
 }
 
 // MemberDocument reads expr as jsonb, whatever type its column has (jsonb,
@@ -220,7 +227,15 @@ func (d PostgresDialect) RelationRows(rel *core.RelationSchema, owners, values [
 		rows.Targets[i] = qualified(d, "v", c)
 	}
 	if tenant != nil {
-		rows.Tenant = pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(tenant.Value), false)
+		value := tenant.Value
+		if value != nil {
+			var err error
+			value, err = d.param(core.TypeOf(reflect.TypeOf(value)), value)
+			if err != nil {
+				return core.PairRows{}, fmt.Errorf("tenant: %w", err)
+			}
+		}
+		rows.Tenant = pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)
 	}
 	return rows, nil
 }

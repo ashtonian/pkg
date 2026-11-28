@@ -335,6 +335,18 @@ func dialectError(what, path string, err error) error {
 	return pe
 }
 
+// storageError is err, from writing the value at path as its column stores
+// it, as the write's error: a value no provider stores
+// (core.ErrIntegerBeyondStorage) is the request's E2077 naming path, before
+// any statement runs; anything else is the server's.
+func storageError(path string, err error) error {
+	if errors.Is(err, core.ErrIntegerBeyondStorage) {
+		return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("value for %s: %v", path, err),
+			core.WithPath(path), core.WithCause(err))
+	}
+	return fmt.Errorf("marshaling value for %s: %w", path, err)
+}
+
 // fieldPath is the path of the field op writes, or a member of.
 func fieldPath(op *PatchOperation) string {
 	tokens, err := core.ParsePointer(op.Path)
@@ -448,10 +460,10 @@ type SQLDialect interface {
 	// merges as {} (RFC 7396 §2).
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
 
-	// ArrayAppend appends element to the native array expression array, a
-	// NULL array as an empty one, so the first append to a fresh column
-	// yields a one-element array.
-	ArrayAppend(array string, element any, bind func(any) string) (string, error)
+	// ArrayAppend appends element, a value of the array's element type t,
+	// to the native array expression array, a NULL array as an empty one,
+	// so the first append to a fresh column yields a one-element array.
+	ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
 
 	// MemberDocument is the JSON document column expression expr holds,
 	// as the member methods read and write it.
@@ -514,9 +526,14 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		return merged, nil
 	case changeAppend:
 		expr := col
+		array := pathType(ch.ops[0].Schema)
+		elem := core.TypeInfo{Type: array.Elem, NumberKind: array.NumberKind}
 		for _, op := range ch.appends {
 			var err error
-			expr, err = b.dialect.ArrayAppend(expr, op.Value, b.bind)
+			expr, err = b.dialect.ArrayAppend(expr, op.Value, elem, b.bind)
+			if errors.Is(err, core.ErrIntegerBeyondStorage) {
+				return columnWrite{}, storageError(op.Path, err)
+			}
 			if err != nil {
 				return columnWrite{}, dialectError(string(op.Op), op.Path, err)
 			}
@@ -547,7 +564,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	}
 	val, err := b.dialect.MarshalValue(ch.value, pathType(ch.base.Schema))
 	if err != nil {
-		return columnWrite{}, fmt.Errorf("marshaling value for %s: %w", ch.base.Path, err)
+		return columnWrite{}, storageError(ch.base.Path, err)
 	}
 	bound := columnWrite{expr: b.bind(val), schema: ch.schema}
 	return bound, nil

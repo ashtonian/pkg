@@ -31,7 +31,7 @@ func TestPairTable_OperatorsBeyondEquality(t *testing.T) {
 	res, err := filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(parsed)
 	require.NoError(t, err)
 	assert.Equal(t, `EXISTS (SELECT 1 FROM "item_ranks" WHERE "item_ranks"."item_id" = "ranked_items"."id" AND "item_ranks"."rank_id" > $1)`, res.Where)
-	assert.Equal(t, []any{int64(3)}, res.Args)
+	assert.Equal(t, []any{"3"}, res.Args)
 
 	_, err = filter.ResolveMemberships(context.Background(), filter.NewParsedFilter(parsed), noLookup{})
 	require.ErrorIs(t, err, filter.ErrRelationUnresolvable, "the server's backend cannot evaluate what its schema offers")

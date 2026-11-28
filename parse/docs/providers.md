@@ -42,6 +42,21 @@ Every provider runs the same requests through the same resource API, and parse's
 
 CockroachDB is not a provider yet: `parsepgx.Open` refuses its URL schemes ([`TestOpen_RefusesNamingTheSetting`](../parsepgx/open_test.go)), and a `postgres://` URL to a CockroachDB cluster opens the PostgreSQL provider, whose collation check fails. Its provider is planned in #394. The full matrix of every capability against every provider, each with the test that holds it, is #384.
 
+## Integer storage
+
+Every provider stores an integer within the 64-bit signed range, int64: SQLite's `INTEGER` is a 64-bit signed value, the memory provider stores an `int64` (`core.StorageValue`), and on PostgreSQL declare an integer field's column `smallint`, `integer` or `bigint`, the widest its Go kind needs. A `uint64` field holds `0` to `math.MaxInt64` on every provider; a `numeric(20)` column under it gains nothing, since parse refuses a value above int64 before any statement runs (`core.ErrIntegerBeyondStorage`), as a value no row holds:
+
+| Where the value comes from | Refusal |
+|---|---|
+| A filter operand, alone or in a set | E2073 naming the field, the request's; an integer array's `$contains` operand is E2073 when the filter is parsed, since an array's elements read as JSON's portable integers |
+| A patch value, an array element or an appended one included | E2077 naming the path, the request's |
+| A cursor's bound | E2082, the invalid cursor: every bound is a stored value, so parse minted no cursor holding it |
+| A target key (`ByID`, `ByKeys`, a batch row's key) | `parse.ErrKeyInvalid`, the caller's |
+| An item route's key text (`ParseKey`) | `parse.ErrNoSuchKey`: no row has that key |
+| `Scope.Tenant` | `parse.ErrTenantInvalid`, the server's |
+
+A JSON path's number is a document member, which no integer column holds: PostgreSQL compares it as `numeric` and `filter.Evaluate` exactly, so a `uint64` path operand above int64 filters there, while SQLite's driver binds no integer above int64, so on SQLite it is E2073 too. [`IntegersBeyondStorage`](../internal/corpus/values.go) holds a filter, a write and a cursor to these refusals on every provider.
+
 ## Reserved column names
 
 Column names beginning with `parse__` (`filter.ComputedColumnPrefix`), in any case, are reserved on every provider: the SQL providers' include and expansion statements name the columns they compute with it (`parse__target`, `parse__owner`, `parse__rank`, `parse__more`), and a resource declares the same columns on whichever provider it runs. `NewResource` refuses a field whose column begins with the prefix, naming the field and the column ([`TestNewResource_RefusesTheComputedColumnPrefix`](../resource_test.go)), and `filter.BuildExpandQuery` refuses to read a column of such a name. parse never reads the catalog, so it cannot refuse a column of the table that no field declares; such a column, unread, never reaches an include or an expansion, which read the related rows' columns the resource reads and nothing else ([`ExpandReads_TableColumnsOfComputedNames`](../internal/corpus/pair_reads.go)).

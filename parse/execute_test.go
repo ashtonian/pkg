@@ -164,28 +164,25 @@ func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 	}
 }
 
-// A request value the dialect's integers cannot hold is the request's E2073,
-// as a typed field's Go kind refuses one: SQLite's integers end at int64.
-func TestBuildList_AnUnsignedOperandSQLiteCannotHold(t *testing.T) {
-	rows := parse.MustResource[unsignedRow](onSQLite, "rows")
-	numeric := parse.MustResource[unsignedRow](onPostgres, "rows")
-	for _, f := range []string{
-		`{"n":18446744073709551615}`,
-		`{"n":{"$gt":9223372036854775808}}`,
-		`{"n":{"$in":[1,18446744073709551615]}}`,
-	} {
-		req, err := rows.ParseListInput(parse.ListInput{Filter: f})
-		require.NoError(t, err, f)
-		_, err = rows.BuildList(req, parse.Scope{})
-		require.ErrorIs(t, err, filter.ECodeValueTypeMismatch, f)
-		pe, ok := errors.AsType[*core.ParseError](err)
-		require.True(t, ok, f)
-		assert.Equal(t, "n", pe.Details[core.DetailField], f)
-		assert.Contains(t, pe.Message, "exceeds SQLite's 64-bit signed integers", f)
-
-		req, err = numeric.ParseListInput(parse.ListInput{Filter: f})
-		require.NoError(t, err, f)
-		_, err = numeric.BuildList(req, parse.Scope{})
-		assert.NoError(t, err, "a numeric column holds it: %s", f)
+// A request value above the 64-bit signed integers every provider stores is
+// the request's E2073, as a typed field's Go kind refuses one: an unsigned
+// field parses it, and no row holds it.
+func TestBuildList_AnUnsignedOperandNoProviderStores(t *testing.T) {
+	for _, on := range []*parse.Provider{onSQLite, onPostgres} {
+		rows := parse.MustResource[unsignedRow](on, "rows")
+		for _, f := range []string{
+			`{"n":18446744073709551615}`,
+			`{"n":{"$gt":9223372036854775808}}`,
+			`{"n":{"$in":[1,18446744073709551615]}}`,
+		} {
+			req, err := rows.ParseListInput(parse.ListInput{Filter: f})
+			require.NoError(t, err, f)
+			_, err = rows.BuildList(req, parse.Scope{})
+			require.ErrorIs(t, err, filter.ECodeValueTypeMismatch, f)
+			require.ErrorIs(t, err, core.ErrIntegerBeyondStorage, f)
+			pe, ok := errors.AsType[*core.ParseError](err)
+			require.True(t, ok, f)
+			assert.Equal(t, "n", pe.Details[core.DetailField], f)
+		}
 	}
 }

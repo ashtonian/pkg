@@ -499,7 +499,7 @@ func TestParseRequestFilter(t *testing.T) {
 	res, err := lq.Build(filter.ListFilterAST(parsed.AST()))
 	require.NoError(t, err)
 	assert.Equal(t, `("products"."category" = $1 AND "products"."price" >= $2)`, res.Where)
-	assert.Equal(t, []any{"tools", float64(10)}, res.Args)
+	assert.Equal(t, []any{"tools", "10"}, res.Args)
 
 	// Each part is affordable alone; together they are not.
 	strict, err := parse.NewResource[Product](onPostgres, "products", parse.ParserOptions(core.WithMaxCost(25)))

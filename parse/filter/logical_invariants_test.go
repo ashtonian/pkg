@@ -150,7 +150,7 @@ func TestParseThenBuild(t *testing.T) {
 		{
 			name:     "or of an equality and a comparison",
 			input:    `{"$or": [{"status": "active"}, {"count": {"$gt": 5}}]}`,
-			postgres: built{`("items"."status" = $1 OR "items"."count" > $2)`, []any{"active", int64(5)}},
+			postgres: built{`("items"."status" = $1 OR "items"."count" > $2)`, []any{"active", "5"}},
 			sqlite:   built{`("items"."status" = ?1 OR "items"."count" > ?2)`, []any{"active", int64(5)}},
 		},
 		{
@@ -174,7 +174,7 @@ func TestParseThenBuild(t *testing.T) {
 		{
 			name:     "an integer past 2^53 written with a fraction",
 			input:    `{"count":9007199254740993.0}`,
-			postgres: built{`"items"."count" = $1`, []any{int64(9007199254740993)}},
+			postgres: built{`"items"."count" = $1`, []any{"9007199254740993"}},
 			sqlite:   built{`"items"."count" = ?1`, []any{int64(9007199254740993)}},
 		},
 		{

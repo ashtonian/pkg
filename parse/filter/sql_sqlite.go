@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -171,18 +170,14 @@ func sqliteSetParam(field *FieldSchema, members []any, bind func(any) string) (s
 }
 
 // sqliteIntegers refuses an unsigned operand above int64, alone or in a
-// list: SQLite's integers end there and its driver cannot bind one, so no
-// row holds the value as an integer. It is E2073, the request's error, as a
-// typed field whose Go kind cannot hold a value is.
+// list (core.ErrIntegerBeyondStorage), a document member's as well as a
+// column's: SQLite's integers end there and its driver cannot bind one, so
+// no row holds the value as an integer. It is E2073, the request's error,
+// as a typed field whose Go kind cannot hold a value is.
 func sqliteIntegers(field *FieldSchema, value any) error {
-	values := []any{value}
-	if items, ok := core.AnySlice(value); ok {
-		values = items
-	}
-	for _, v := range values {
-		if n, ok := v.(uint64); ok && n > math.MaxInt64 {
-			return valueMismatch(field, fmt.Errorf("%d exceeds SQLite's 64-bit signed integers", n))
-		}
+	err := core.StoredInteger(value)
+	if err != nil {
+		return valueMismatch(field, err)
 	}
 	return nil
 }

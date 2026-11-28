@@ -64,6 +64,34 @@ func BenchmarkStages(b *testing.B) {
 	})
 }
 
+// BenchmarkUpdateBatchTyped writes every column of a batch of rows of
+// int8, float8, numeric, timestamptz, date, uuid and boolean columns on the
+// PostgreSQL test server (parsetest.BenchTypedUpdates): what binding each
+// value costs beside the batch's round trips.
+func BenchmarkUpdateBatchTyped(b *testing.B) {
+	pool := pgtest.PostgresPool(b)
+	ctx := pgtest.Context(b)
+	_, err := pool.Exec(ctx, `CREATE TABLE typed_rows (
+		id bigint PRIMARY KEY, i8 bigint NOT NULL, f8 double precision NOT NULL, num numeric NOT NULL,
+		at timestamptz NOT NULL, day date NOT NULL, u uuid NOT NULL, flag boolean NOT NULL)`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	batch := &pgx.Batch{}
+	for id := range int64(parsetest.TypedBenchRows) {
+		batch.Queue(`INSERT INTO typed_rows VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, parsetest.TypedBenchValues(id+1)...)
+	}
+	err = pool.SendBatch(ctx, batch).Close()
+	if err != nil {
+		b.Fatal(err)
+	}
+	p, err := parsepgx.New(ctx, pool)
+	if err != nil {
+		b.Fatal(err)
+	}
+	parsetest.BenchTypedUpdates(b, parse.MustResource[parsetest.TypedRow](p, "typed_rows"))
+}
+
 // benchProvider is the provider over a fresh schema of the test server
 // holding the owners and children parsetest.ExpandBenchData holds.
 func benchProvider(b *testing.B, opts ...parsepgx.Option) *parse.Provider {

@@ -270,6 +270,20 @@ func (s *statement) bind(v any) string {
 	return s.d.Placeholder(len(s.args))
 }
 
+// tenant binds tenant, the value every pair's tenant column holds, as the
+// dialect binds a column value of its Go type (SQLDialect.MarshalValue):
+// on PostgreSQL its text, which the column's type reads.
+func (s *statement) tenant(tenant any) (string, error) {
+	if tenant == nil {
+		return s.bind(nil), nil
+	}
+	value, err := s.d.MarshalValue(tenant, core.TypeOf(reflect.TypeOf(tenant)))
+	if err != nil {
+		return "", fmt.Errorf("relation tenant: %w", err)
+	}
+	return s.bind(value), nil
+}
+
 // in is the membership of columns of table, each qualified by alias and
 // typed by types, in keys, bound as one parameter (RelationDialect.KeyIn).
 func (s *statement) in(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool) (string, error) {
@@ -314,7 +328,11 @@ func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 	}
 	sb.WriteString("DELETE FROM " + pairs + " WHERE " + owners)
 	if r.hasTenant {
-		sb.WriteString(" AND " + column(rel.TenantColumn) + " = " + s.bind(r.opts.TenantValue))
+		tenant, err := s.tenant(r.opts.TenantValue)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
+		sb.WriteString(" AND " + column(rel.TenantColumn) + " = " + tenant)
 	}
 	if !keep || len(r.values) > 0 {
 		targets, err := s.in(rel.JoinTable, rel.JoinTable, rel.TargetColumns, rel.TargetTypes, r.values, !keep)
@@ -418,7 +436,11 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	}
 	sb.WriteString(" WHERE " + owners)
 	if r.hasTenant && r.opts.Owner.Tenant != "" {
-		sb.WriteString(" AND " + owner(r.opts.Owner.Tenant) + " = " + s.bind(r.opts.TenantValue))
+		tenant, err := s.tenant(r.opts.TenantValue)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
+		sb.WriteString(" AND " + owner(r.opts.Owner.Tenant) + " = " + tenant)
 	}
 	targets, err := s.in(rel.TargetTable, relationTarget, rel.TargetKeys, rel.TargetTypes, r.values, true)
 	if err != nil {
