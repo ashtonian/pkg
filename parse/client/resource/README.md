@@ -131,7 +131,7 @@ Every request carries `Accept: application/json`. A merge patch travels as `appl
 
 `Client.Schema` reads the whole document on each call and keeps none, so it sends no `If-None-Match`; a caller that caches documents keys them by `Resource` and `Revision`. A server whose grammar differs per request (parse's `RegisterResourceViews`) answers the document of the view the request picks, by what the `*http.Client`'s transport sends (its credentials, a tenant header), and parses the same client's lists against that view.
 
-`Pages` sends nothing until its first iteration. It ends after a failed call, when the loop breaks, and at the last page, and it fails with a `*ResponseError` rather than loop when a page says it has a next page but gives no `end_cursor`, or gives back the cursor it was asked with.
+`Pages` sends nothing until its first iteration. Each range over the sequence it returns is a walk of its own from the cursor it was given, so the sequence can be ranged again, and from several goroutines at once. A walk ends after a failed call, when the loop breaks, and at the last page, and it fails with a `*ResponseError` rather than loop when a page says it has a next page but gives no `end_cursor`, or gives back the cursor it was asked with.
 
 ## Errors
 

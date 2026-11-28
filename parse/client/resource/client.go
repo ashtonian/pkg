@@ -112,11 +112,14 @@ func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Pa
 // error and ends the walk, and so does a page that has a next page without
 // an end_cursor or with the cursor it was asked with, which would end the
 // walk early or page forever: a *ResponseError. Nothing is sent until the
-// first iteration.
+// first iteration. Each range over the sequence is a walk of its own from
+// p.Cursor, so it may be ranged again, and from several goroutines at once.
 func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2[client.Page[T], error] {
 	return func(yield func(client.Page[T], error) bool) {
+		// The walk's own copy: the cursor it advances is never p's.
+		walk := p
 		for {
-			page, r, err := c.list(ctx, p)
+			page, r, err := c.list(ctx, walk)
 			if err != nil {
 				yield(client.Page[T]{}, err)
 				return
@@ -129,11 +132,11 @@ func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2
 			case "":
 				yield(client.Page[T]{}, r.unread(http.StatusOK, "page_info.has_next_page is true without an end_cursor to fetch it with", nil))
 				return
-			case p.Cursor:
+			case walk.Cursor:
 				yield(client.Page[T]{}, r.unread(http.StatusOK, "page_info.end_cursor repeats the cursor the request sent, so the next page would be this one", nil))
 				return
 			}
-			p.Cursor = next
+			walk.Cursor = next
 		}
 	}
 }

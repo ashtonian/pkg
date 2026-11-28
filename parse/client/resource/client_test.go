@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"iter"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -272,6 +273,55 @@ func TestClient_PagesEndsAWalkItsCursorsWouldNotEnd(t *testing.T) {
 		break
 	}
 	check(t, 1, len(rec.sent()), "a break sends no further request")
+}
+
+// Each range over a walk starts again from its cursor, and walks ranged at
+// once from several goroutines each read every page.
+func TestClient_PagesWalksAgainEachRange(t *testing.T) {
+	pages := map[string]string{
+		"":   `{"items":[{"id":"a"}],"page_info":{"has_next_page":true,"has_prev_page":false,"end_cursor":"c1"}}`,
+		"c1": `{"items":[{"id":"b"}],"page_info":{"has_next_page":true,"has_prev_page":true,"end_cursor":"c2"}}`,
+		"c2": `{"items":[{"id":"c"}],"page_info":{"has_next_page":false,"has_prev_page":true}}`,
+	}
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		answer(http.StatusOK, jsonMediaType, pages[r.URL.Query().Get("cursor")])(w, r)
+	})
+	devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	params := client.ListParams{PageSize: 1}
+	ids := func(walk iter.Seq2[client.Page[device], error]) ([]string, error) {
+		var ids []string
+		for page, err := range walk {
+			if err != nil {
+				return ids, err
+			}
+			for _, d := range page.Items {
+				ids = append(ids, d.ID)
+			}
+		}
+		return ids, nil
+	}
+	want := []string{"a", "b", "c"}
+	again := devices.Pages(t.Context(), params)
+	for i := range 2 {
+		got, err := ids(again)
+		must(t, err, "range", i)
+		checkDeep(t, want, got, "range", i)
+	}
+
+	// A sequence no range has advanced yet, ranged from several goroutines.
+	shared := devices.Pages(t.Context(), params)
+	const walkers = 4
+	got := make([][]string, walkers)
+	errs := make([]error, walkers)
+	var wg sync.WaitGroup
+	for i := range walkers {
+		wg.Go(func() { got[i], errs[i] = ids(shared) })
+	}
+	wg.Wait()
+	for i := range walkers {
+		must(t, errs[i], "walker", i)
+		checkDeep(t, want, got[i], "walker", i)
+	}
 }
 
 // What the grammar or the key cannot carry fails the call before anything
