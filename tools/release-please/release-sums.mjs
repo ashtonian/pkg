@@ -1,11 +1,10 @@
 // The go.work.sum lines a release requires (README.md, "go.work.sum"), and the
-// checks that a release PR holds them before it merges and that its release
-// commit holds them after.
-import { execFileSync } from 'node:child_process';
+// checks that a release PR's merge holds them before it happens and that its
+// release commit holds them after.
+import { execFileSync, spawnSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { MANIFEST_PULL_REQUEST_TITLE_PATTERN } from 'release-please/build/src/manifest.js';
 import { PullRequestTitle } from 'release-please/build/src/util/pull-request-title.js';
-import { fetchBranchHead } from './first-parent.mjs';
 import { goModSum, parseGoMod, parseGoWork, readGoSum } from './gomod.mjs';
 
 const WORKSPACE = 'go.work';
@@ -127,46 +126,71 @@ const quiet = { error() {}, warn() {}, info() {}, debug() {}, trace() {} };
 
 const gitIn = repoDir => (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 });
 
-// treeReader reads a commit's files by repository path; a path the commit
-// lacks reads as undefined.
-export function treeReader(repoDir, commit) {
+// treeReader reads the files of treeish, a commit or a tree, by repository
+// path; a path it lacks reads as undefined.
+export function treeReader(repoDir, treeish) {
   const git = gitIn(repoDir);
-  const paths = new Set(git('ls-tree', '-r', '--full-tree', '--name-only', '-z', commit).split('\0'));
-  return async path => (paths.has(path) ? git('show', `${commit}:${path}`) : undefined);
+  const paths = new Set(git('ls-tree', '-r', '--full-tree', '--name-only', '-z', treeish).split('\0'));
+  return async path => (paths.has(path) ? git('show', `${treeish}:${path}`) : undefined);
 }
 
-// The go.work.sum entries the commit's release requires, against its
-// parent's manifest, and the corrections its go.work.sum needs.
-async function releaseSums(repoDir, commit, parent) {
-  const git = gitIn(repoDir);
-  const read = treeReader(repoDir, commit);
+// The go.work.sum entries a release requires of tree, a commit or a merge's
+// tree, against parent's manifest, and the corrections its go.work.sum
+// needs.
+async function releaseSums(repoDir, tree, parent) {
+  const read = treeReader(repoDir, tree);
   const parentManifest = await treeReader(repoDir, parent)(MANIFEST);
   const releases = releasesBetween(parentManifest, await read(MANIFEST));
   const sums = await requiredSums(read, releases);
-  return { sums, releases, ...corrections(await read(WORKSPACE_SUMS), sums), commit: git('rev-parse', commit).trim() };
+  return { sums, releases, ...corrections(await read(WORKSPACE_SUMS), sums) };
 }
 
-// checkReleasePullRequest checks a release PR's head before it merges. A
-// head that is not one (not a single commit whose message is the release
-// title) has nothing to check. A release PR's head must have the target
-// branch, as the remote has it now, among its ancestors: a release PR built
-// before the branch's last push may tag go.mod files other than those its
-// go.work.sum lines were computed from. Its go.work.sum must then hold the
-// lines its release requires.
-export async function checkReleasePullRequest(repoDir, { head = 'HEAD', remote = 'origin', branch = 'main', title }) {
-  const git = gitIn(repoDir);
-  const [parents, message] = git('log', '-1', '--format=%P%x00%B', head).split('\0');
-  const sha = git('rev-parse', head).trim();
-  if (parents.split(' ').filter(Boolean).length !== 1 || message.trim() !== title) return { checked: false, head: sha };
-  const target = fetchBranchHead(repoDir, remote, branch);
-  try {
-    git('merge-base', '--is-ancestor', target, sha);
-  } catch (err) {
-    // Exit status 1 is the answer no; anything else is an error.
-    if (err.status !== 1) throw err;
-    return { checked: true, head: sha, target, behind: true };
+// requireMergeTree refuses a git older than 2.38, the first whose merge-tree
+// writes a merge's tree (--write-tree) without a work tree or index.
+export function requireMergeTree(version) {
+  const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(version) ?? [];
+  if (major === undefined || Number(major) < 2 || (Number(major) === 2 && Number(minor) < 38)) {
+    throw new Error(`git 2.38 or later is required for git merge-tree --write-tree; found ${version.trim()}`);
   }
-  return { checked: true, head: sha, target, behind: false, ...(await releaseSums(repoDir, sha, `${sha}^`)) };
+}
+
+// fetchBranches fetches each branch from remote, as it is there now, and
+// returns its commit. A shallow clone fetches the whole history first, which
+// merge-tree needs to find the branches' merge base.
+function fetchBranches(repoDir, remote, branches) {
+  const git = gitIn(repoDir);
+  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') fetch(repoDir, `the history of ${remote}`, '--unshallow', remote);
+  return branches.map(branch => {
+    fetch(repoDir, `${branch} from ${remote}`, remote, `refs/heads/${branch}`);
+    return git('rev-parse', '--verify', 'FETCH_HEAD^{commit}').trim();
+  });
+}
+
+// fetch runs git fetch with args, its errors as what it could not fetch.
+function fetch(repoDir, what, ...args) {
+  const run = spawnSync('git', ['-C', repoDir, 'fetch', '--quiet', '--no-tags', ...args], { encoding: 'utf8' });
+  if (run.status === 0) return;
+  const detail = `${run.stderr ?? ''}${run.error?.message ?? ''}`.trim();
+  throw new Error(`fetching ${what}: ${/couldn't find remote ref/.test(detail) ? 'no such branch' : detail}`);
+}
+
+// checkReleasePullRequest checks the release PR on releaseBranch before it
+// merges into branch, both as remote has them now. It computes the tree the
+// merge commit will get (git merge-tree --write-tree): its release is what
+// the merge changes in the manifest, and its go.work.sum must hold the lines
+// that release requires of the merged go.mod files, whatever the ancestry of
+// the two heads. A merge that conflicts, or that releases nothing, is
+// reported as such; a branch or history it cannot fetch throws.
+export async function checkReleasePullRequest(repoDir, { remote = 'origin', branch = 'main', releaseBranch }) {
+  const git = gitIn(repoDir);
+  requireMergeTree(git('version'));
+  const [target, head] = fetchBranches(repoDir, remote, [branch, releaseBranch]);
+  const merge = spawnSync('git', ['-C', repoDir, 'merge-tree', '--write-tree', '--no-messages', target, head], { encoding: 'utf8' });
+  // Exit status 1 is a conflict; anything else is an error.
+  if (merge.status === 1) return { head, target, conflict: true };
+  if (merge.status !== 0) throw new Error(`git merge-tree ${target} ${head}: ${merge.stderr.trim()}`);
+  const tree = merge.stdout.split('\n')[0];
+  return { head, target, tree, conflict: false, ...(await releaseSums(repoDir, tree, target)) };
 }
 
 // checkReleaseCommit checks a release commit, the release PR's merge, after
@@ -174,5 +198,6 @@ export async function checkReleasePullRequest(repoDir, { head = 'HEAD', remote =
 // files its tags serve require. The release is what the merge changed in the
 // manifest against its first parent.
 export async function checkReleaseCommit(repoDir, commit) {
-  return releaseSums(repoDir, commit, `${commit}^1`);
+  const sha = gitIn(repoDir)('rev-parse', '--verify', `${commit}^{commit}`).trim();
+  return { commit: sha, ...(await releaseSums(repoDir, sha, `${sha}^1`)) };
 }

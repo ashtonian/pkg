@@ -85,7 +85,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -327,13 +327,19 @@ docs-check:
 	cd parse && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
 
 ## release-please-check: the release workflow's runner (first-parent notes and their release-please wiring),
-## the release-notes check of a pull request's commits, and the repository's pnpm contract (tools/check-pnpm.mjs).
-## On a release PR's head, it also checks that the PR contains origin/main and holds the go.work.sum lines its
-## release requires (tools/release-please/check-release-sums.mjs): a precondition of merging it.
+## the release-notes check of a pull request's commits, and the repository's pnpm contract (tools/check-pnpm.mjs)
 release-please-check:
 	node tools/check-pnpm.mjs
 	node --test tools/check-pnpm.test.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && node --test && node check-release-sums.mjs --pull-request
+	cd tools/release-please && pnpm install --frozen-lockfile && node --test
+
+## release-pr-check: the open release PR's merge into main, as origin has both branches now
+## (tools/release-please/check-release-sums.mjs, git 2.38 or later): it is clean, releases something, and its
+## go.work.sum holds the go.mod checksums that release requires. Run it immediately before merging the release PR,
+## with gh pr merge --match-head-commit set to the head it prints.
+release-pr-check:
+	node tools/check-pnpm.mjs
+	cd tools/release-please && pnpm install --frozen-lockfile && node check-release-sums.mjs --pull-request
 
 ## ci: everything CI runs
 ci: lint lint-cookbook test release-check parse-sdk-release-check parse-sdk-registry-check cookbook-check parse-example-check tool-check release-please-check docs-check

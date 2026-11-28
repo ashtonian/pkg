@@ -29,6 +29,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make tool-check` | Module archive tooling tests and static analysis |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)); and parse's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
+| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: clean, releasing something, and holding the `go.work.sum` lines its release requires. Run it immediately before merging the release PR ([Releases](#releases)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
 | `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race |
@@ -177,7 +178,7 @@ workflow back on from the Actions tab.
 A module that requires another module of this repository requires a released version of it. When it needs an unreleased change, release the dependency first, then raise the requirement.
 
 Workspace development requires Go 1.27. The TypeScript SDK's targets also need Node.js
-22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and pnpm 12; `make release-please-check` needs both too. Every pnpm project here (`parse/sdk/ts`,
+22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and pnpm 12; `make release-please-check` and `make release-pr-check` need both too, and the latter git 2.38 or later. Every pnpm project here (`parse/sdk/ts`,
 `tools/release-please`) pins the same pnpm release in `packageManager`. Both targets start with
 `tools/check-pnpm.mjs`, which refuses any other pnpm on `PATH` and names the command that installs the pinned one
 (`npm install --global pnpm@X.Y.Z`). Raise the pin in every project together.
@@ -352,13 +353,18 @@ A pull request's `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block, which re
 The `release notes` workflow checks this on every pull request, and again when its description changes. It reads, with release-please's own parser, each commit the pull request brings and the override, and fails naming each commit or override entry whose type, notes or references release-please would lose. A merge carries no release note of its own, so merges are not read; nor are a commit and its revert on the same branch, which count for nothing. With an override, a commit's problems only warn: release-please reads the override in its place. Run the check before pushing: `pnpm -C tools/release-please install --frozen-lockfile`, then `node tools/release-please/check-commits.mjs --base origin/main`. On main, the release job warns naming each merge whose entry lacks what release-please could not read of one of its branch commits; before the release PR merges, give that pull request's description an override stating its whole change. Once the release is published, repair it by hand: add what release-please would have written (the entry under its type's section, the `BREAKING CHANGE` note, the references) to that version's section of the module's `CHANGELOG.md`, in a `docs` commit of a feature pull request, which releases nothing, never in a release commit, and edit the GitHub release's notes to match the section.
 
 Merge a release PR with a signed merge commit whose diff includes every
-released module, once the `release-pr` run for main's latest push has
-finished: that run rebuilds the release PR on main's head, so its `go.work.sum`
-lines (below) hold for the `go.mod` files it was built from.
-`make release-please-check` on its head enforces both: it fetches `origin/main`
-and fails, `release PR is behind main: wait for release-please to rebuild it`,
-unless the head contains it, and fails unless the head's `go.work.sum` holds
-the lines its `go.mod` files require. If a changelog needs a follow-up edit, do not fast-forward
+released module, immediately after `make release-pr-check` passes. The release
+PR runs no CI (its author is release-please's token), so this local check is
+its gate. It fetches main and the release PR's branch,
+`release-please--branches--main`, from `origin` as they are now, computes the
+tree their merge commit gets (`git merge-tree --write-tree`), and fails unless
+the merge is clean, changes a version in `.release-please-manifest.json`, and
+holds in `go.work.sum` the lines (below) that the released modules' merged
+`go.mod` files require. It ends by printing the head it checked: merge that
+head and no other, `gh pr merge <N> --merge --match-head-commit <head>`. A push
+to main after the check makes release-please rebuild the release PR
+(`always-update`), and the merge then refuses the stale head; one merged
+before that rebuild is caught after tagging by `release-sums` (below). If a changelog needs a follow-up edit, do not fast-forward
 only that final commit onto main: release-please finds each module's boundary
 by the files changed in its release commit. A final commit that changes only
 one module can cause another module's old changes to appear unreleased.

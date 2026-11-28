@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { goModSum } from './gomod.mjs';
-import { checkReleaseCommit, checkReleasePullRequest, corrections, releasesBetween, requiredSums } from './release-sums.mjs';
+import { checkReleaseCommit, checkReleasePullRequest, corrections, releasesBetween, requireMergeTree, requiredSums } from './release-sums.mjs';
 
 const CLI = fileURLToPath(new URL('check-release-sums.mjs', import.meta.url));
 const TITLE = 'chore: release main';
@@ -48,95 +48,201 @@ function scratch(t) {
   gitAt(dir)('clone', '-q', '--bare', work, remote);
   git('remote', 'add', 'origin', remote);
 
-  // The release PR release-please builds on main's head: the next version,
-  // the provider's pin, and go.work.sum's line for it (sum: its checksum).
-  const releasePullRequest = (sum = goModSum(CORE)) => {
-    git('switch', '-q', '-c', 'release-please--branches--main');
+  // The release PR release-please builds on main's head and pushes: the
+  // next version, the provider's pin, and go.work.sum's line for it (sum: its
+  // checksum). files replace or add to what it changes.
+  const releasePullRequest = ({ sum = goModSum(CORE), files = {} } = {}) => {
+    git('switch', '-q', '-C', RELEASE_BRANCH, 'main');
     const head = commit({
       '.release-please-manifest.json': manifest('0.2.0'),
       'provider/go.mod': provider('0.2.0'),
       'go.work.sum': `${line('0.1.0', CORE)}example.com/r/core v0.2.0/go.mod ${sum}\n`,
+      ...files,
     }, TITLE);
+    git('push', '-q', '--force', 'origin', RELEASE_BRANCH);
     git('switch', '-q', 'main');
     return head;
   };
-  // A push to main that changes the core module's go.mod.
-  const CHANGED = `${CORE}\nrequire example.com/x v1.0.0\n`;
-  const changeCore = () => {
-    const sha = commit({ 'core/go.mod': CHANGED }, 'fix(core): require x');
+  // A push to main of files.
+  const push = (files, message) => {
+    const sha = commit(files, message);
     git('push', '-q', 'origin', 'main');
     return sha;
   };
-  const clone = sha => {
-    const into = path.join(dir, `clone-${sha.slice(0, 7)}`);
-    gitAt(dir)('clone', '-q', remote, into);
-    gitAt(into)('fetch', '-q', work, sha);
-    gitAt(into)('checkout', '-q', '--detach', sha);
+  // A push to main that changes the core module's go.mod.
+  const CHANGED = `${CORE}\nrequire example.com/x v1.0.0\n`;
+  const changeCore = () => push({ 'core/go.mod': CHANGED }, 'fix(core): require x');
+  let clones = 0;
+  const clone = (...flags) => {
+    const into = path.join(dir, `clone-${clones++}`);
+    gitAt(dir)('clone', '-q', ...flags, `file://${remote}`, into);
     return into;
   };
   const cli = (repo, ...args) => spawnSync('node', [CLI, '--checkout', repo, ...args], { encoding: 'utf8', env });
-  return { git, commit, base, releasePullRequest, changeCore, CHANGED, clone, cli };
+  return { git, commit, base, releasePullRequest, push, changeCore, CHANGED, clone, cli, remote };
 }
 
-test('a current release PR holds the go.work.sum line its release requires', async t => {
-  const { releasePullRequest, clone, cli } = scratch(t);
-  const head = releasePullRequest();
-  const repo = clone(head);
+// release-please's branch for main's release PR.
+const RELEASE_BRANCH = 'release-please--branches--main';
+const check = repo => checkReleasePullRequest(repo, { releaseBranch: RELEASE_BRANCH });
+const okLine = (head, target) =>
+  `go.work.sum: ${RELEASE_BRANCH} at ${head}, merged into origin/main at ${target}, holds the 1 go.mod checksum its release of 2 modules requires; merge it with --match-head-commit ${head}\n`;
 
-  const result = await checkReleasePullRequest(repo, { title: TITLE });
-  assert.equal(result.checked, true);
-  assert.equal(result.behind, false);
+test("a current release PR's merge holds the go.work.sum line its release requires", async t => {
+  const { git, releasePullRequest, clone, cli } = scratch(t);
+  const head = releasePullRequest();
+  const repo = clone();
+
+  const result = await check(repo);
+  assert.equal(result.conflict, false);
+  assert.deepEqual(result.releases, [{ path: 'core', version: '0.2.0' }, { path: 'provider', version: '0.2.0' }]);
   assert.deepEqual(result.sums, [{ path: 'example.com/r/core', version: 'v0.2.0/go.mod', sum: goModSum(CORE) }]);
   assert.deepEqual([result.add, result.remove], [[], []]);
 
   const run = cli(repo, '--pull-request');
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /^go\.work\.sum at [0-9a-f]{40} holds the 1 go\.mod checksum its release of 2 modules requires; the release PR contains origin\/main at [0-9a-f]{40}\n$/);
+  assert.equal(run.stdout, okLine(head, git('rev-parse', 'main')));
 });
 
-test('a release PR behind main fails until release-please rebuilds it', async t => {
-  const { releasePullRequest, changeCore, clone, cli } = scratch(t);
+// What matters is the tree the merge commit gets, not whether the head
+// contains main.
+test("a release PR behind main passes while main's pushes leave the released go.mod files alone", async t => {
+  const { releasePullRequest, push, clone, cli } = scratch(t);
   const head = releasePullRequest();
-  const repo = clone(head);
-  const pushed = changeCore();
+  const pushed = push({ 'core/x.go': 'package core\n', 'README.md': 'r\n' }, 'feat(core): x');
 
-  const result = await checkReleasePullRequest(repo, { title: TITLE });
-  assert.deepEqual([result.checked, result.behind, result.target], [true, true, pushed]);
+  const run = cli(clone(), '--pull-request');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, okLine(head, pushed));
+});
+
+test("a release PR behind a push that changed a released go.mod fails with the lines its merge needs", async t => {
+  const { releasePullRequest, changeCore, CHANGED, clone, cli } = scratch(t);
+  const head = releasePullRequest();
+  const pushed = changeCore();
+  const repo = clone();
+
+  const result = await check(repo);
+  assert.deepEqual([result.head, result.target, result.conflict], [head, pushed, false]);
+  assert.deepEqual(result.add, [line('0.2.0', CHANGED).trim()]);
+  assert.deepEqual(result.remove, [line('0.2.0', CORE).trim()]);
 
   const run = cli(repo, '--pull-request');
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.equal(run.stdout, `error: release PR is behind main: wait for release-please to rebuild it (${head} does not contain origin/main at ${pushed})\n`);
+  assert.equal(run.stdout, [
+    `error: release PR's merge does not hold in go.work.sum the go.mod checksums its release requires (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${pushed}). Rebuild the release PR (push to main, or rerun the release-please workflow's release-pr job) rather than editing it:`,
+    `- ${line('0.2.0', CORE).trim()}`,
+    `+ ${line('0.2.0', CHANGED).trim()}`,
+    '',
+  ].join('\n'));
 });
 
 test("a release PR whose go.work.sum line is not its go.mod's checksum fails with the line to hold", async t => {
   const { releasePullRequest, clone } = scratch(t);
-  const repo = clone(releasePullRequest('h1:wrong='));
+  releasePullRequest({ sum: 'h1:wrong=' });
 
-  const result = await checkReleasePullRequest(repo, { title: TITLE });
-  assert.equal(result.behind, false);
+  const result = await check(clone());
   assert.deepEqual(result.add, [line('0.2.0', CORE).trim()]);
   assert.deepEqual(result.remove, ['example.com/r/core v0.2.0/go.mod h1:wrong=']);
 });
 
-test('a commit that is not a release PR head has nothing to check', async t => {
-  const { git, commit, releasePullRequest, clone, cli } = scratch(t);
-  const feature = commit({ 'core/x.go': 'package core\n' }, 'feat(core): x');
-  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest());
-  const release = git('rev-parse', 'HEAD');
-  git('switch', '-q', '-c', 'topic');
-  commit({ 'core/y.go': 'package core\n' }, 'feat(core): y');
+// The go command refuses a second checksum for a version, beside the right
+// one too.
+test('a release PR whose go.work.sum holds another checksum beside the right one fails', async t => {
+  const { releasePullRequest, clone, cli } = scratch(t);
+  const right = line('0.2.0', CORE);
+  releasePullRequest({ files: { 'go.work.sum': `${line('0.1.0', CORE)}${right}example.com/r/core v0.2.0/go.mod h1:other=\n` } });
+
+  const run = cli(clone(), '--pull-request');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /rather than editing it:\n- example\.com\/r\/core v0\.2\.0\/go\.mod h1:other=\n$/);
+});
+
+// A head with main merged into it, which release-please does not write, is
+// checked through its merge like any other.
+test('a release PR head that merged main is checked, not skipped', async t => {
+  const { git, releasePullRequest, changeCore, CHANGED, clone, cli } = scratch(t);
+  releasePullRequest();
+  const pushed = changeCore();
+  git('switch', '-q', RELEASE_BRANCH);
+  git('merge', '-q', '--no-ff', '-m', 'Merge main', 'main');
+  git('push', '-q', 'origin', RELEASE_BRANCH);
+  const synced = git('rev-parse', 'HEAD');
   git('switch', '-q', 'main');
-  git('merge', '-q', '--no-ff', '-m', TITLE, 'topic');
-  const titled = git('rev-parse', 'HEAD');
-  // A feature commit; a release commit, which merges the release PR; and a
-  // merge whose message is the release title.
-  for (const sha of [feature, release, titled]) {
-    const repo = clone(sha);
-    assert.deepEqual(await checkReleasePullRequest(repo, { title: TITLE }), { checked: false, head: sha });
-    const run = cli(repo, '--pull-request');
-    assert.equal(run.status, 0, run.stdout + run.stderr);
-    assert.equal(run.stdout, `go.work.sum: ${sha} is not a release PR head; nothing to check\n`);
-  }
+
+  const result = await check(clone());
+  assert.deepEqual([result.head, result.target], [synced, pushed]);
+  assert.deepEqual(result.add, [line('0.2.0', CHANGED).trim()]);
+  const run = cli(clone(), '--pull-request');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+});
+
+test('a shallow clone fetches the history the merge needs', async t => {
+  const { git, releasePullRequest, push, clone, cli } = scratch(t);
+  push({ 'core/a.go': 'package core\n' }, 'feat(core): a');
+  const head = releasePullRequest();
+  const pushed = push({ 'core/b.go': 'package core\n' }, 'feat(core): b');
+  const repo = clone('--depth=1');
+  assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', '--is-shallow-repository'], { encoding: 'utf8', env }).trim(), 'true');
+
+  const run = cli(repo, '--pull-request');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, okLine(head, pushed));
+});
+
+test('a release PR that conflicts with main is refused', async t => {
+  const { releasePullRequest, push, clone, cli } = scratch(t);
+  const head = releasePullRequest();
+  const pushed = push({ 'provider/go.mod': provider('0.1.1') }, 'fix(provider): pin core 0.1.1');
+
+  const run = cli(clone(), '--pull-request');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, `error: release PR conflicts with main; wait for release-please to rebuild it (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${pushed})\n`);
+});
+
+test('the check fails closed on what it cannot resolve', async t => {
+  const { git, commit, clone, cli, remote } = scratch(t);
+  const repo = clone();
+
+  let run = cli(repo, '--pull-request');
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.equal(run.stderr, `check-release-sums failed: fetching ${RELEASE_BRANCH} from origin: no such branch\n`);
+
+  // A release branch whose merge changes no version.
+  git('switch', '-q', '-c', RELEASE_BRANCH);
+  const head = commit({ 'core/x.go': 'package core\n' }, TITLE);
+  git('push', '-q', 'origin', RELEASE_BRANCH);
+  git('switch', '-q', 'main');
+  run = cli(repo, '--pull-request');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, `error: release PR releases nothing: the merge changes no version in .release-please-manifest.json (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${git('rev-parse', 'main')})\n`);
+
+  execFileSync('git', ['-C', repo, 'remote', 'set-url', 'origin', `${remote}.missing`], { env });
+  run = cli(repo, '--pull-request');
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /^check-release-sums failed: fetching main from origin: fatal: .+ does not appear to be a git repository\n/);
+});
+
+test('the check refuses a git without merge-tree --write-tree', async t => {
+  const { releasePullRequest, clone } = scratch(t);
+  releasePullRequest();
+  const repo = clone();
+  // A git that reports 2.37.9 and is otherwise the real one.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'old-git-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor arg in "$@"; do [ "$arg" = version ] && { echo 'git version 2.37.9'; exit 0; }; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
+
+  const run = spawnSync('node', [CLI, '--checkout', repo, '--pull-request'], { encoding: 'utf8', env: { ...env, PATH: `${bin}:${env.PATH}` } });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.equal(run.stderr, 'check-release-sums failed: git 2.38 or later is required for git merge-tree --write-tree; found git version 2.37.9\n');
+});
+
+test('git older than 2.38 is refused', () => {
+  assert.throws(() => requireMergeTree('git version 2.37.9\n'), /git 2\.38 or later is required for git merge-tree --write-tree; found git version 2\.37\.9/);
+  assert.throws(() => requireMergeTree('git version 1.99.0\n'), /found git version 1\.99\.0/);
+  assert.throws(() => requireMergeTree('not git\n'), /found not git/);
+  for (const version of ['git version 2.38.0\n', 'git version 2.56.1 (Apple Git-160)\n', 'git version 3.0.0\n']) requireMergeTree(version);
 });
 
 test("a release commit merged behind main fails with the lines its tags' go.mod files require", async t => {
