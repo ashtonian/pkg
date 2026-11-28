@@ -13,6 +13,7 @@
  */
 
 import { SchemaValidationError } from "./core/errors.js";
+import { trimSpace } from "./core/wire.js";
 import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from "./filter/types.js";
 import { type RelatedSchemas, relatedTargets, validateFilter } from "./filter/validate.js";
 import { validateSort as validateSortImpl } from "./filter/validate.js";
@@ -33,6 +34,20 @@ export { validateSort } from "./filter/validate.js";
 const noFilter: FilterSchema = { fields: {} };
 const noPatch: PatchSchema = { paths: {}, max_operations: 0 };
 const noSort: SortSchema = { fields: {}, max_fields: 0 };
+
+/** The names a list parameter (`include`, `expand`, a `fields` mask)
+ *  lists, as the server reads them: each trimmed as Go trims it, blank and
+ *  repeated ones skipped. */
+function listNames(names: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of names) {
+    const name = trimSpace(raw);
+    if (name !== "") {
+      out.add(name);
+    }
+  }
+  return [...out];
+}
 
 /**
  * A pre-bound validator for a specific resource schema.
@@ -70,9 +85,9 @@ export class SchemaValidator {
     validateSortImpl(sortStr, this.schema.sort ?? noSort);
   }
 
-  /** Validate `include` fields. Throws unless each is an includable relation field (E2071 / E2083, as the server). */
+  /** Validate `include` fields. Throws unless each is an includable relation field (E2071 / E2083, as the server); names are read as the server reads them (`listNames`). */
   validateInclude(fields: readonly string[]): void {
-    for (const field of fields) {
+    for (const field of listNames(fields)) {
       const f = this.filterField(field);
       if (!f) {
         throw new SchemaValidationError(field, "E2071", `include field '${field}' does not exist`);
@@ -83,6 +98,45 @@ export class SchemaValidator {
     }
   }
 
+  /** Validate `expand` fields and the relations `fields[<relation>]`
+   *  masks name. Throws unless each expanded field is an expandable
+   *  relation field (E2071 / E2083) and each masked relation is expanded
+   *  (E2067), as the server; the masks' names are the targets' to check
+   *  (`validateExpandFields`). Expanded names are read as the server reads
+   *  them (`listNames`). */
+  validateExpand(fields: readonly string[], masked: readonly string[] = []): void {
+    const expanded = listNames(fields);
+    for (const field of expanded) {
+      const f = this.filterField(field);
+      if (!f) {
+        throw new SchemaValidationError(field, "E2071", `expand field '${field}' does not exist`);
+      }
+      if (!f.expandable) {
+        throw new SchemaValidationError(field, "E2083", `field '${field}' is not an expandable relation`);
+      }
+    }
+    for (const relation of masked) {
+      if (!expanded.includes(relation)) {
+        const param = `fields[${relation}]`;
+        throw new SchemaValidationError(param, "E2067", `${param} masks the rows of a relation the list does not expand`);
+      }
+    }
+  }
+
+  /** Validate the mask `fields[<relation>]` of the rows an expansion of
+   *  `relation` returns, this schema being the relation's target's. Throws
+   *  unless each name is a field the target's rows carry (E2071, as the
+   *  server); a schema without a `mask` checks nothing. */
+  validateExpandFields(relation: string, fields: readonly string[]): void {
+    this.checkMask(fields, (field) => `response field '${field}' of relation '${relation}' does not exist`);
+  }
+
+  /** Returns the target resource of relation field `name`, or undefined
+   *  for no relation field or a relation naming no target resource. */
+  relationTarget(name: string): string | undefined {
+    return this.filterField(name)?.relation?.target;
+  }
+
   /** Validate `facets` fields. Throws unless each is a facetable field (E2071, as the server). */
   validateFacets(fields: readonly string[]): void {
     for (const field of fields) {
@@ -90,6 +144,31 @@ export class SchemaValidator {
         throw new SchemaValidationError(field, "E2071", `facet field '${field}' does not exist or is not facetable`);
       }
     }
+  }
+
+  /** Validate a `fields` mask. Throws unless each name is a field the
+   *  response carries (E2071, as the server); a blank name is skipped, as
+   *  the server skips it. A schema without a `mask` checks nothing. */
+  validateFields(fields: readonly string[]): void {
+    this.checkMask(fields, (field) => `response field '${field}' does not exist`);
+  }
+
+  private checkMask(fields: readonly string[], unknown: (field: string) => string): void {
+    const known = this.schema.mask?.fields;
+    if (!known) {
+      return;
+    }
+    for (const field of listNames(fields)) {
+      if (!known.includes(field)) {
+        throw new SchemaValidationError(field, "E2071", unknown(field));
+      }
+    }
+  }
+
+  /** Returns the names a `fields` mask may name; empty for a schema that
+   *  lists none. */
+  maskableFields(): string[] {
+    return [...(this.schema.mask?.fields ?? [])];
   }
 
   /** Returns the key columns, in key order: a value per column names one
@@ -137,6 +216,14 @@ export class SchemaValidator {
     if (!this.schema.filter) return [];
     return Object.entries(this.schema.filter.fields)
       .filter(([, f]) => f.includable)
+      .map(([k]) => k);
+  }
+
+  /** Returns relation fields a list can `expand`; `relationTarget` names each one's target resource. */
+  expandableFields(): string[] {
+    if (!this.schema.filter) return [];
+    return Object.entries(this.schema.filter.fields)
+      .filter(([, f]) => f.expandable)
       .map(([k]) => k);
   }
 

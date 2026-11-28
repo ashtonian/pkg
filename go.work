@@ -13,6 +13,7 @@ use (
 	./gitx
 	./parse
 	./parse/client
+	./parse/client/resource
 	./parse/internal/pgxconn
 	./parse/parsecrdb
 	./parse/parsememory

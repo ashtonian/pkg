@@ -195,6 +195,31 @@ func (srv *apiServer) anonymous() *apiServer {
 	return other
 }
 
+// httpClient is an *http.Client to srv, of its own, whose requests carry
+// srv's bearer token, as an application's client of the API carries its
+// credential.
+func (srv *apiServer) httpClient() *http.Client {
+	c := *srv.Client()
+	c.Transport = bearer{token: srv.token, next: c.Transport}
+	return &c
+}
+
+// bearer sends each request with token as its bearer credential; none when
+// token is empty.
+type bearer struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	if b.token == "" {
+		return b.next.RoundTrip(req)
+	}
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	return b.next.RoundTrip(req)
+}
+
 func acmeEditor() principal {
 	p := principal{Tenant: tenantAcme, User: "ana", Role: roleEditor}
 	return p

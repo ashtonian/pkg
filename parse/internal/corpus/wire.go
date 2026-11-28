@@ -4,6 +4,7 @@ package corpus
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -26,6 +27,7 @@ import (
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/dbtest"
+	"github.com/ashtonian/pkg/parse/internal/parsetest"
 	"github.com/ashtonian/pkg/parse/parsehttp"
 )
 
@@ -68,20 +70,35 @@ type wireStock struct {
 }
 
 // wireRequest is a request as the server receives it. Query holds every
-// value of each parameter; Body is JSON.
+// value of each parameter; Header the headers the exchange is about beside
+// Content-Type (the view a request asks for, a conditional GET's
+// If-None-Match); Body is JSON.
 type wireRequest struct {
 	Method      string              `json:"method"`
 	Path        string              `json:"path"`
 	Query       map[string][]string `json:"query,omitempty"`
+	Header      map[string]string   `json:"header,omitempty"`
 	ContentType string              `json:"content_type,omitempty"`
 	Body        json.RawMessage     `json:"body,omitempty"`
 }
 
+// wireResponse is an answer as the client receives it. Header holds the
+// headers a client reads beside Content-Type: a schema document's ETag, its
+// revision. Body is JSON, absent for a 304.
 type wireResponse struct {
-	Status      int             `json:"status"`
-	ContentType string          `json:"content_type"`
-	Body        json.RawMessage `json:"body"`
+	Status      int               `json:"status"`
+	Header      map[string]string `json:"header,omitempty"`
+	ContentType string            `json:"content_type,omitempty"`
+	Body        json.RawMessage   `json:"body,omitempty"`
 }
+
+// wireViewHeader names the view of wire_items a request asks for. The
+// recording server puts it in the request's context, as an application
+// puts the tenant its authentication found, and the view function reads it
+// there.
+const wireViewHeader = "X-Wire-View"
+
+type wireViewKey struct{}
 
 type wireCall struct {
 	Request  wireRequest  `json:"request"`
@@ -146,6 +163,9 @@ func updating() bool {
 // so the first owner's include is cut and named in _truncated.
 const wireTagsPerOwner = filter.DefaultMaxIncludePerRelation + 1
 
+// wirePartsPerOwner is the most parts an expansion carries for an item.
+const wirePartsPerOwner = 2
+
 // wireDB is the provider on b the fixture's server runs on, its database
 // seeded.
 func wireDB(t *testing.T, b sqlBackend) *parse.Provider {
@@ -157,7 +177,10 @@ func wireDB(t *testing.T, b sqlBackend) *parse.Provider {
 		items = append(items, []any{string(rune('a' + i)), name, "{}", nil})
 	}
 	b.load(t, db, sqlTable{name: "wire_items", key: []string{"id"}, columns: []sqlColumn{text("id"), text("name"), column[map[string]any]("labels").required(), column[string]("unit")}}, items)
-	b.create(t, db, sqlTable{name: "wire_parts", key: []string{"id"}, columns: []sqlColumn{text("id"), text("item_id"), text("state")}})
+	// Item b (alpha) has one more part than an expansion carries for an
+	// owner, so its expansion is cut and named in _truncated.
+	b.load(t, db, sqlTable{name: "wire_parts", key: []string{"id"}, columns: []sqlColumn{text("id"), text("item_id"), text("state")}},
+		[][]any{{"p1", "b", "ok"}, {"p2", "b", "worn"}, {"p3", "b", "ok"}, {"p4", "d", "worn"}, {"p5", "a", "ok"}})
 	var tags [][]any
 	for i := range wireTagsPerOwner {
 		tags = append(tags, []any{"b", fmt.Sprintf("t%03d", i+1)})
@@ -174,15 +197,24 @@ func wireDB(t *testing.T, b sqlBackend) *parse.Provider {
 // wireServer serves wire_items as a parse server does: lists by GET and
 // POST, facets by OPTIONS, merge patches of one row or of the rows id[]
 // names, and the schema routes; and merge patches of one wire_stock row by
-// its key of two columns.
+// its key of two columns. A request whose X-Wire-View is "env" sees
+// wire_items through a view declaring the path labels.env, in its lists,
+// its facets and its schema document alike.
 func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 	t.Helper()
 	items := parse.MustResource[wireItem](p, "wire_items")
 	parts := parse.MustResource[wirePart](p, "wire_parts")
-	items.MustRelate("parts", parse.HasMany(parts, "item_id", parse.Indexed()))
+	items.MustRelate("parts", parse.HasMany(parts, "item_id", parse.Indexed(), parse.Expandable(), parse.ExpandLimit(wirePartsPerOwner)))
 	stock := parse.MustResource[wireStock](p, "wire_stock", parse.PrimaryKey("warehouse_id", "sku"))
+	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
+	view := func(ctx context.Context) (*parse.Resource[wireItem], error) {
+		if ctx.Value(wireViewKey{}) != "env" {
+			return items, nil
+		}
+		return items.WithPaths(env)
+	}
 	reg := parse.NewSchemaRegistry()
-	require.NoError(t, parse.RegisterResource(reg, items))
+	require.NoError(t, parse.RegisterResourceViews(reg, items, view))
 	require.NoError(t, parse.RegisterResource(reg, parts))
 	require.NoError(t, parse.RegisterResource(reg, stock))
 
@@ -201,24 +233,32 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 	routeItem(t, mux, items, handle)
 	routeItem(t, mux, stock, handle)
 	list := handle(func(w http.ResponseWriter, r *http.Request) error {
-		req, err := parsehttp.ParseList(r, items)
+		res, err := view(r.Context())
 		if err != nil {
 			return err
 		}
-		page, err := items.List(r.Context(), req, parse.Scope{})
+		req, err := parsehttp.ParseList(r, res)
 		if err != nil {
 			return err
 		}
-		return parsehttp.WriteList(w, r, req, page)
+		page, err := res.ListPartial(r.Context(), req, parse.Scope{})
+		if err != nil {
+			return err
+		}
+		return parsehttp.WriteJSON(w, r, http.StatusOK, page)
 	})
 	mux.Handle("GET /wire_items", list)
 	mux.Handle("POST /wire_items", list)
 	mux.Handle("OPTIONS /wire_items", handle(func(w http.ResponseWriter, r *http.Request) error {
-		req, err := parsehttp.ParseFacets(r, items)
+		res, err := view(r.Context())
 		if err != nil {
 			return err
 		}
-		facets, err := items.Facets(r.Context(), req, parse.Scope{})
+		req, err := parsehttp.ParseFacets(r, res)
+		if err != nil {
+			return err
+		}
+		facets, err := res.Facets(r.Context(), req, parse.Scope{})
 		if err != nil {
 			return err
 		}
@@ -244,7 +284,10 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 	}))
 	mux.Handle("GET /{resource}/schema", parsehttp.SchemaHandler(reg))
 	mux.Handle("GET /schemas", parsehttp.SchemaListHandler(reg))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), wireViewKey{}, r.Header.Get(wireViewHeader))
+		mux.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // routeItem serves the merge patch of one row of res below its table's
@@ -296,15 +339,27 @@ func record(t *testing.T, h http.Handler, req wireRequest) wireCall {
 		target += "?" + url.Values(req.Query).Encode()
 	}
 	r := httptest.NewRequestWithContext(t.Context(), req.Method, target, bytes.NewReader(req.Body))
+	for name, value := range req.Header {
+		r.Header.Set(name, value)
+	}
 	if req.ContentType != "" {
 		r.Header.Set("Content-Type", req.ContentType)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
-	require.True(t, json.Valid(rec.Body.Bytes()), "%s %s answered %d %s", req.Method, target, rec.Code, rec.Body)
+	body := bytes.TrimSpace(rec.Body.Bytes())
+	if rec.Code == http.StatusNotModified {
+		require.Empty(t, body, "%s %s answered 304 with a body", req.Method, target)
+	} else {
+		require.True(t, json.Valid(body), "%s %s answered %d %s", req.Method, target, rec.Code, rec.Body)
+	}
 	call := wireCall{Request: req, Response: wireResponse{
-		Status: rec.Code, ContentType: rec.Header().Get("Content-Type"), Body: bytes.TrimSpace(rec.Body.Bytes()),
+		Status: rec.Code, ContentType: rec.Header().Get("Content-Type"), Body: body,
 	}}
+	etag := rec.Header().Get("ETag")
+	if etag != "" {
+		call.Response.Header = map[string]string{"ETag": etag}
+	}
 	return call
 }
 
@@ -340,6 +395,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 			"ParamPageSize": filter.ParamPageSize, "ParamIncludeTotal": filter.ParamIncludeTotal,
 			"ParamIncludeDeleted": filter.ParamIncludeDeleted, "ParamSearch": filter.ParamSearch,
 			"ParamFacets": filter.ParamFacets, "ParamFields": filter.ParamFields, "ParamInclude": filter.ParamInclude,
+			"ParamExpand": filter.ParamExpand,
 		},
 		PageSize:  2,
 		Sort:      "name",
@@ -391,6 +447,27 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 		require.Equal(t, []string{"name"}, slices.Sorted(maps.Keys(item)))
 	}
 
+	// The first page with each item's parts, by GET and by POST: the parts'
+	// keys in _relations, the rows under their own mask in _expanded, and
+	// the item with more parts than the expansion carries in _truncated.
+	expanded := url.Values{
+		filter.ParamSort: {wire.Sort}, filter.ParamPageSize: {pageSize},
+		filter.ParamExpand: {"parts"}, filter.ExpandFieldsParam("parts"): {"state"},
+	}
+	wire.Exchanges["list_expanded"] = record(t, h, listGET(expanded))
+	expandedBody := json.RawMessage(`{"sort":"` + wire.Sort + `","page_size":` + pageSize + `,"expand":["parts"],"` + filter.ExpandFieldsParam("parts") + `":["state"]}`)
+	wire.Exchanges["list_expanded_post"] = record(t, h, wireRequest{Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json", Body: expandedBody})
+	require.JSONEq(t, string(wire.Exchanges["list_expanded"].Response.Body), string(wire.Exchanges["list_expanded_post"].Response.Body))
+	var expandedPage struct {
+		Relations map[string]map[string][]string `json:"_relations"`
+		Truncated map[string][]string            `json:"_truncated"`
+		Expanded  map[string]map[string]wirePart `json:"_expanded"`
+	}
+	require.NoError(t, json.Unmarshal(wire.Exchanges["list_expanded"].Response.Body, &expandedPage))
+	require.Equal(t, map[string]map[string][]string{"parts": {"b": {"p1", "p2"}, "d": {"p4"}}}, expandedPage.Relations)
+	require.Equal(t, map[string][]string{"parts": {"b"}}, expandedPage.Truncated)
+	require.Equal(t, map[string]wirePart{"p1": {State: "ok"}, "p2": {State: "worn"}, "p4": {State: "worn"}}, expandedPage.Expanded["parts"])
+
 	// A list that matches nothing: items [], with its total and facets.
 	none := url.Values{
 		filter.ParamFilter: {wireNoRow}, filter.ParamIncludeTotal: {"true"},
@@ -406,6 +483,14 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 	wire.Exchanges["schema"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/wire_items/schema"})
 	wire.Exchanges["schemas"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/schemas"})
 	wire.Exchanges["schema_not_found"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/gadgets/schema"})
+	// A request's view: its own document, with its own revision, and a
+	// conditional GET of the base document by the revision it was served
+	// with, answered 304.
+	wire.Exchanges["schema_view"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/wire_items/schema", Header: map[string]string{wireViewHeader: "env"}})
+	etag := wire.Exchanges["schema"].Response.Header["ETag"]
+	require.NotEmpty(t, etag)
+	require.NotEqual(t, etag, wire.Exchanges["schema_view"].Response.Header["ETag"], "a view has the revision of the paths it declares")
+	wire.Exchanges["schema_not_modified"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/wire_items/schema", Header: map[string]string{"If-None-Match": etag}})
 
 	// Patches last: they change the rows the lists read.
 	wire.Exchanges["patch"] = record(t, h, wireRequest{Method: http.MethodPatch, Path: "/wire_items/b", ContentType: "application/json", Body: json.RawMessage(`{"labels":{"env":"prod"}}`)})
@@ -419,6 +504,14 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 	wire.Exchanges["patch_composite_key"] = record(t, h, wireRequest{
 		Method: http.MethodPatch, Path: "/wire_stock/" + item, ContentType: "application/json", Body: json.RawMessage(`{"qty":3}`),
 	})
+	// After the patches, which gave b and d an env: a list through the view
+	// filters, sorts and counts the path it declares.
+	byEnv := listGET(url.Values{
+		filter.ParamFilter: {`{"labels.env":{"$in":["prod","test"]}}`}, filter.ParamSort: {"-labels.env"}, filter.ParamFacets: {"labels.env"},
+	})
+	byEnv.Header = map[string]string{wireViewHeader: "env"}
+	wire.Exchanges["list_view"] = record(t, h, byEnv)
+	require.Equal(t, []string{"d", "b"}, parsetest.ItemIDs(pageOf(t, wire.Exchanges["list_view"]).Items, func(it wireItem) string { return it.ID }))
 
 	for name, call := range wire.Exchanges {
 		wantStatus := http.StatusOK
@@ -427,10 +520,12 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 			wantStatus = http.StatusUnprocessableEntity
 		case "schema_not_found":
 			wantStatus = http.StatusNotFound
+		case "schema_not_modified":
+			wantStatus = http.StatusNotModified
 		}
 		require.Equal(t, wantStatus, call.Response.Status, "%s: %s", name, call.Response.Body)
 	}
-	require.Equal(t, []string{"error", "facets", "list_backward", "list_empty", "list_masked", "list_post", "list_total", "patch", "patch_composite_key", "patch_many", "schema", "schema_not_found", "schemas"},
+	require.Equal(t, []string{"error", "facets", "list_backward", "list_empty", "list_expanded", "list_expanded_post", "list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "schema", "schema_not_found", "schema_not_modified", "schema_view", "schemas"},
 		slices.Sorted(maps.Keys(wire.Exchanges)))
 	var stocked parsehttp.PatchAnswer[wireStock]
 	require.NoError(t, json.Unmarshal(wire.Exchanges["patch_composite_key"].Response.Body, &stocked))

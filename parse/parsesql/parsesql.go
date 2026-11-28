@@ -92,6 +92,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 	"github.com/ashtonian/pkg/parse/internal/sqlexec"
@@ -107,7 +108,8 @@ const savepoint = "parsesql_update"
 type Option func(*options)
 
 type options struct {
-	settle time.Duration
+	settle   time.Duration
+	observer parse.Observer
 }
 
 // SettleTimeout bounds each statement that settles an update in a
@@ -119,6 +121,16 @@ type options struct {
 // lock is the busy timeout's.
 func SettleTimeout(d time.Duration) Option {
 	return func(o *options) { o.settle = d }
+}
+
+// Observer reports every stage the provider runs to o: each statement of
+// a resource's requests, and each that begins or settles a transaction or
+// savepoint (parse.Observer). The commit and rollback of a transaction the
+// application began and wrapped (Tx) are its own, and not reported.
+// Without it nothing is reported, at the cost of one check a stage. A
+// typed nil pointer is an observer, not none (parse.Observer).
+func Observer(o parse.Observer) Option {
+	return func(opts *options) { opts.observer = o }
 }
 
 // New opens the SQLite provider over db: it reads sqlite_version() once
@@ -150,7 +162,7 @@ func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*
 	if err != nil {
 		return nil, err
 	}
-	p := parse.NewProvider(sqlexec.Provider(Name, filter.SQLiteDialect{}, database{db: db}, o.settle))
+	p := parse.NewProvider(sqlexec.Provider(Name, filter.SQLiteDialect{}, database{db: db}, o.settle, o.observer))
 	return p, nil
 }
 
@@ -172,36 +184,89 @@ type database struct {
 	db *sql.DB
 }
 
-func (d database) Send(ctx context.Context, table string, steps ...sqlexec.Step) error {
-	return send(ctx, table, d.db, steps)
+func (d database) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
+	return send(ctx, op, d.db, steps)
 }
 
-// Transact begins a write transaction (beginWrite) on a connection taken
-// under ctx, so the wait for one keeps ctx's deadline.
-func (d database) Transact(ctx context.Context, table string, _ time.Duration, apply func(sqlexec.Conn) error) error {
-	conn, err := d.db.Conn(ctx)
+// Transact runs apply in a write transaction (beginWrite, inTransaction)
+// on a connection taken under ctx, so the wait for one keeps ctx's
+// deadline.
+func (d database) Transact(ctx context.Context, op backend.Request, _ time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
+	conn, err := d.begin(ctx, op, beginWrite)
 	if err != nil {
-		return parse.StatementFailed(table, "begin", err)
+		return err
 	}
 	// Close fails only on a second close. It runs after inTransaction's
 	// own deferred settle, which ends the transaction holding conn.
 	defer func() { _ = conn.Close() }()
-	return inTransaction(ctx, table, conn, apply)
+	return inTransaction(ctx, op, conn, func() error { return apply(openTx{q: conn}, op) })
+}
+
+// Snapshot runs read in a read transaction (beginRead, inTransaction) on a
+// connection taken under ctx, so the wait for one keeps ctx's deadline.
+func (d database) Snapshot(ctx context.Context, op backend.Request, _ time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
+	conn, err := d.begin(ctx, op, beginRead)
+	if err != nil {
+		return err
+	}
+	// Close fails only on a second close. It runs after inTransaction's
+	// own deferred settle, which ends the transaction holding conn.
+	defer func() { _ = conn.Close() }()
+	return inTransaction(ctx, op, conn, func() error { return sqlexec.ReadThrough(ctx, openTx{q: conn}, op, read) })
+}
+
+// begin takes a connection under ctx and begins a transaction on it with
+// start, together op's begin stage. A connection whose BEGIN failed began
+// nothing, and goes back to the pool as it came; one a panic keeps from the
+// caller, the observer's as the stage ends included, is rolled back first,
+// so it goes back outside any transaction.
+func (d database) begin(ctx context.Context, op backend.Request, start func(context.Context, *sql.Conn) error) (*sql.Conn, error) {
+	var conn *sql.Conn
+	handed := false
+	defer func() {
+		if conn != nil && !handed {
+			_ = rollback(ctx, conn)
+			_ = conn.Close()
+		}
+	}()
+	err := op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
+		var err error
+		conn, err = d.db.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		err = start(ctx, conn)
+		if err != nil {
+			err = joinClose(err, conn)
+			conn = nil
+		}
+		return err
+	})
+	if err != nil {
+		return nil, parse.StatementFailed(op.Table, core.StageBegin, "", err)
+	}
+	handed = true
+	return conn, nil
+}
+
+// joinClose is err, a BEGIN's failure on conn, with conn returned to the
+// pool, joined with that failure too if it fails.
+func joinClose(err error, conn *sql.Conn) error {
+	closed := conn.Close()
+	if closed != nil {
+		return errors.Join(err, closed)
+	}
+	return err
 }
 
 // Begin begins a write transaction (beginWrite) on a connection taken
-// under ctx, so the wait for one keeps ctx's deadline. The transaction is
-// not bound to ctx's cancellation: it holds the connection until Commit or
-// Rollback.
-func (d database) Begin(ctx context.Context) (sqlexec.Tx, error) {
-	conn, err := d.db.Conn(ctx)
+// under ctx, so the wait for one keeps ctx's deadline, as op's begin stage
+// (begin). The transaction is not bound to ctx's cancellation: it holds the
+// connection until Commit or Rollback.
+func (d database) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, error) {
+	conn, err := d.begin(ctx, op, beginWrite)
 	if err != nil {
-		return nil, parse.StatementFailed("", "begin", err)
-	}
-	err = beginWrite(ctx, conn)
-	if err != nil {
-		// A BEGIN that failed began nothing, so conn goes back as it came.
-		return nil, errors.Join(parse.StatementFailed("", "begin", err), conn.Close())
+		return nil, err
 	}
 	begun := &ownTransaction{conn: conn}
 	return begun, nil
@@ -224,23 +289,27 @@ func (t *ownTransaction) statements() querier {
 	return t.conn
 }
 
-func (t *ownTransaction) Send(ctx context.Context, table string, steps ...sqlexec.Step) error {
-	return openTx{q: t.statements()}.Send(ctx, table, steps...)
+func (t *ownTransaction) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
+	return openTx{q: t.statements()}.Send(ctx, op, steps...)
 }
 
-func (t *ownTransaction) Transact(ctx context.Context, table string, settle time.Duration, apply func(sqlexec.Conn) error) error {
-	return openTx{q: t.statements()}.Transact(ctx, table, settle, apply)
+func (t *ownTransaction) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
+	return openTx{q: t.statements()}.Transact(ctx, op, settle, apply)
+}
+
+func (t *ownTransaction) Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
+	return openTx{q: t.statements()}.Snapshot(ctx, op, settle, read)
 }
 
 func (t *ownTransaction) Commit(ctx context.Context) error {
 	if t.conn == nil {
-		return parse.StatementFailed("", "commit", sql.ErrTxDone)
+		return sql.ErrTxDone
 	}
 	conn := t.conn
 	t.conn = nil
 	// Close fails only on a second close: commit discarded conn.
 	defer func() { _ = conn.Close() }()
-	return parse.StatementFailed("", "commit", commit(ctx, conn))
+	return commit(ctx, conn)
 }
 
 func (t *ownTransaction) Rollback(ctx context.Context) error {
@@ -251,7 +320,7 @@ func (t *ownTransaction) Rollback(ctx context.Context) error {
 	t.conn = nil
 	// Close fails only on a second close: rollback discarded conn.
 	defer func() { _ = conn.Close() }()
-	return parse.StatementFailed("", "rollback", rollback(ctx, conn))
+	return rollback(ctx, conn)
 }
 
 // settled is the querier of a settled transaction: it refuses every
@@ -274,7 +343,7 @@ type transaction struct {
 }
 
 func (t transaction) Commit(context.Context) error {
-	return parse.StatementFailed("", "commit", t.tx.Commit())
+	return t.tx.Commit()
 }
 
 func (t transaction) Rollback(context.Context) error {
@@ -282,7 +351,7 @@ func (t transaction) Rollback(context.Context) error {
 	if errors.Is(err, sql.ErrTxDone) {
 		return nil
 	}
-	return parse.StatementFailed("", "rollback", err)
+	return err
 }
 
 // openTx sends statements in a transaction already open on q: a
@@ -292,39 +361,62 @@ type openTx struct {
 	q querier
 }
 
-func (o openTx) Send(ctx context.Context, table string, steps ...sqlexec.Step) error {
-	return send(ctx, table, o.q, steps)
+func (o openTx) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
+	return send(ctx, op, o.q, steps)
 }
 
-func (o openTx) Transact(ctx context.Context, table string, settle time.Duration, apply func(sqlexec.Conn) error) error {
-	return underSavepoint(ctx, table, settle, o.q, apply)
+func (o openTx) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
+	return underSavepoint(ctx, op, settle, o.q, apply)
 }
 
-// inTransaction runs apply in a write transaction begun on conn
-// (beginWrite), committed once apply succeeds and rolled back otherwise, or
-// as a panic in apply unwinds. The statements in it take ctx; the ones that
-// begin and settle it take ctx's values without its cancellation. SQLite's
-// commit never leaves its outcome unknown, so parse.ErrCommitUnknown is not
-// one of its errors.
-func inTransaction(ctx context.Context, table string, conn *sql.Conn, apply func(sqlexec.Conn) error) error {
-	err := beginWrite(ctx, conn)
-	if err != nil {
-		return parse.StatementFailed(table, "begin", err)
+// Snapshot runs read in the transaction, which holds one snapshot: a
+// SQLite transaction reads one state of the database from its first
+// statement to its end, beside its own writes.
+func (o openTx) Snapshot(ctx context.Context, op backend.Request, _ time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
+	return sqlexec.ReadThrough(ctx, o, op, read)
+}
+
+// inTransaction runs body in the transaction begun on conn, an update's
+// write transaction (beginWrite) or a one-snapshot list's read one
+// (beginRead), committed once body succeeds and rolled back otherwise, or
+// as a panic unwinds, body's or the observer's as the commit or rollback
+// stage starts, so conn goes back to the pool outside any transaction. The
+// statements in it take ctx; the ones that begin and settle it take ctx's
+// values without its cancellation. SQLite's commit never leaves its
+// outcome unknown, so parse.ErrCommitUnknown is not one of its errors.
+func inTransaction(ctx context.Context, op backend.Request, conn *sql.Conn, body func() error) error {
+	settled := false
+	settle := func(end func(context.Context, *sql.Conn) error) func(context.Context) error {
+		return func(ctx context.Context) error {
+			settled = true
+			return end(ctx, conn)
+		}
 	}
-	returned := false
+	undo := settle(rollback)
 	defer func() {
-		if !returned {
+		if !settled {
 			// The panic goes on to the caller; the rollback's error has
 			// nowhere to go.
-			_ = rollback(ctx, conn)
+			_ = op.Settle(ctx, core.StageRollback, undo, undo)
 		}
 	}()
-	err = apply(openTx{q: conn})
-	returned = true
+	err := body()
 	if err != nil {
-		return errors.Join(err, parse.StatementFailed(table, "rollback", rollback(ctx, conn)))
+		return errors.Join(err, parse.StatementFailed(op.Table, core.StageRollback, "", op.Settle(ctx, core.StageRollback, undo, undo)))
 	}
-	return parse.StatementFailed(table, "commit", commit(ctx, conn))
+	return parse.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, settle(commit), undo))
+}
+
+// beginRead begins a read transaction on conn. BEGIN DEFERRED takes no
+// lock until the first read, whose snapshot the transaction keeps to its
+// end: in WAL mode beside a writer's commits, in rollback-journal mode by
+// holding off a writer's commit until the read ends. It is DEFERRED
+// whatever _txlock the DSN names, which sets the mode of database/sql's
+// transactions alone, so a read never takes the write lock. It runs
+// without ctx's cancellation, as a write's BEGIN does.
+func beginRead(ctx context.Context, conn *sql.Conn) error {
+	_, err := conn.ExecContext(context.WithoutCancel(ctx), "BEGIN DEFERRED")
+	return err
 }
 
 // beginWrite begins a write transaction on conn. BEGIN IMMEDIATE takes
@@ -383,40 +475,51 @@ func rollback(ctx context.Context, conn *sql.Conn) error {
 
 // underSavepoint runs apply in the transaction open on q after a
 // savepoint, released once apply succeeds and rolled back to otherwise, or
-// as a panic in apply unwinds, so the transaction keeps nothing apply wrote
-// when it fails and stays usable.
-func underSavepoint(ctx context.Context, table string, settle time.Duration, q querier, apply func(sqlexec.Conn) error) error {
-	_, err := q.ExecContext(ctx, "SAVEPOINT "+savepoint)
-	if err != nil {
-		return parse.StatementFailed(table, "savepoint", err)
+// as a panic unwinds, apply's or the observer's at any of the savepoint's
+// stages, so the transaction keeps nothing apply wrote when it fails and
+// stays usable.
+func underSavepoint(ctx context.Context, op backend.Request, settle time.Duration, q querier, apply func(sqlexec.Conn, backend.Request) error) error {
+	taken, settled := false, false
+	undo := func(ctx context.Context) error {
+		settled = true
+		rollback := settleExec(ctx, settle, q, "ROLLBACK TO SAVEPOINT "+savepoint)
+		release := settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
+		return errors.Join(rollback, release)
 	}
-	returned := false
+	// undoSavepoint is the rollback to savepoint stage: together the
+	// rollback to the savepoint and its release.
+	undoSavepoint := func() error {
+		err := op.Settle(ctx, core.StageRollbackToSavepoint, undo, undo)
+		return parse.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
+	}
 	defer func() {
-		if !returned {
+		if taken && !settled {
 			// The panic goes on to the caller; the undo's error has nowhere
 			// to go.
-			_ = undoSavepoint(ctx, table, settle, q)
+			_ = undoSavepoint()
 		}
 	}()
-	err = apply(openTx{q: q})
-	returned = true
+	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
+		_, err := q.ExecContext(ctx, "SAVEPOINT "+savepoint)
+		taken = err == nil
+		return err
+	})
 	if err != nil {
-		return errors.Join(err, undoSavepoint(ctx, table, settle, q))
+		return parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
 	}
-	err = settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
+	err = apply(openTx{q: q}, op)
 	if err != nil {
-		return errors.Join(parse.StatementFailed(table, "release savepoint", err), undoSavepoint(ctx, table, settle, q))
+		return errors.Join(err, undoSavepoint())
+	}
+	release := func(ctx context.Context) error {
+		settled = true
+		return settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
+	}
+	err = op.Settle(ctx, core.StageReleaseSavepoint, release, undo)
+	if err != nil {
+		return errors.Join(parse.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), undoSavepoint())
 	}
 	return nil
-}
-
-// undoSavepoint rolls the transaction open on q back to the update's
-// savepoint and releases it, so the transaction keeps nothing the update
-// wrote and stays usable.
-func undoSavepoint(ctx context.Context, table string, settle time.Duration, q querier) error {
-	rollback := settleExec(ctx, settle, q, "ROLLBACK TO SAVEPOINT "+savepoint)
-	release := settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
-	return parse.StatementFailed(table, "rollback to savepoint", errors.Join(rollback, release))
 }
 
 // settleExec runs statement, one that settles the update, on q under a
@@ -434,23 +537,26 @@ type querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// send runs steps one after another on q, stopping at the first that
-// fails, its failure named as the step.
-func send(ctx context.Context, table string, q querier, steps []sqlexec.Step) error {
+// send runs steps one after another on q, each a stage of op
+// (backend.Request.RunSpan), stopping at the first that fails, its
+// failure named as the step.
+func send(ctx context.Context, op backend.Request, q querier, steps []sqlexec.Step) error {
 	for _, step := range steps {
-		err := run(ctx, q, step)
+		err := op.RunSpan(ctx, step.Name, step.Relation, step.Args, func(ctx context.Context, span backend.StageSpan) error {
+			return run(ctx, q, step, span)
+		})
 		if err != nil {
-			return parse.StatementFailed(table, step.Name, err)
+			return parse.StatementFailed(op.Table, step.Name, step.Relation, err)
 		}
 	}
 	return nil
 }
 
 // run runs one step: a query whose rows its Read reads, or a statement
-// whose changed rows its Changed is given.
-func run(ctx context.Context, q querier, step sqlexec.Step) error {
+// whose changed rows its Changed is given, either counted as span's.
+func run(ctx context.Context, q querier, step sqlexec.Step, span backend.StageSpan) error {
 	if step.Read != nil {
-		return query(ctx, q, step)
+		return query(ctx, q, step, span)
 	}
 	res, err := q.ExecContext(ctx, step.SQL, step.Args...)
 	if err != nil || step.Changed == nil {
@@ -460,19 +566,20 @@ func run(ctx context.Context, q querier, step sqlexec.Step) error {
 	if err != nil {
 		return err
 	}
+	span.SetRows(n)
 	step.Changed(n)
 	return nil
 }
 
-// query runs step's query and hands its rows to step.Read, closing them
-// after, as a panic in Read unwinds too.
-func query(ctx context.Context, q querier, step sqlexec.Step) (err error) {
+// query runs step's query and hands its rows to step.Read, counted as
+// span's, closing them after, as a panic in Read unwinds too.
+func query(ctx context.Context, q querier, step sqlexec.Step, span backend.StageSpan) (err error) {
 	rs, err := q.QueryContext(ctx, step.SQL, step.Args...)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, rs.Close()) }()
-	err = step.Read(rows{rs})
+	err = step.Read(span.Rows(rows{rs}))
 	if err != nil {
 		return err
 	}

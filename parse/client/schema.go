@@ -28,6 +28,13 @@ func (e *SchemaVersionError) Error() string {
 type Schema struct {
 	Version  int    `json:"version"`
 	Resource string `json:"resource"`
+	// Revision identifies the document's content, a hash the server
+	// computes: Resource and Revision are the document's identity, the key
+	// a client caches it by. A request's view of the resource (parse's
+	// RegisterResourceViews) has the revision of the paths it declares. The
+	// schema route sends it as the document's ETag, so a GET with
+	// If-None-Match: "<revision>" is answered 304 while it holds.
+	Revision string `json:"revision"`
 	// Key are the key columns, in key order: an item path has a segment per
 	// column (ItemPath). Absent for a schema registered without a key.
 	Key    []string      `json:"key,omitempty"`
@@ -35,6 +42,10 @@ type Schema struct {
 	Patch  *PatchSchema  `json:"patch,omitempty"`
 	Sort   *SortSchema   `json:"sort,omitempty"`
 	Search *SearchSchema `json:"search,omitempty"`
+	// Mask is what a list's field mask (ListParams.Fields) may name.
+	// Absent for a schema the server registered without a resource, whose
+	// mask it does not know.
+	Mask *MaskSchema `json:"mask,omitempty"`
 }
 
 // UnmarshalJSON decodes a schema document, refusing a version other than
@@ -85,6 +96,7 @@ type FilterFieldSchema struct {
 	Facetable  bool             `json:"facetable,omitempty"`
 	Searchable bool             `json:"searchable,omitempty"`
 	Includable bool             `json:"includable,omitempty"`
+	Expandable bool             `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
 	Group      string           `json:"group,omitempty"`
 	Order      int              `json:"order,omitempty"`
 	GeoConfig  *GeoConfigSchema `json:"geo_config,omitempty"`
@@ -191,4 +203,10 @@ type SearchSchema struct {
 	Param string `json:"param"`
 	// Member is the list body member a POST list takes the search in.
 	Member string `json:"member"`
+}
+
+// MaskSchema is a resource's field mask.
+type MaskSchema struct {
+	// Fields are the names a field mask may name, sorted.
+	Fields []string `json:"fields"`
 }

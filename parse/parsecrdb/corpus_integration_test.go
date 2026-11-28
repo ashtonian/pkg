@@ -3,24 +3,17 @@
 package parsecrdb_test
 
 import (
-	"context"
 	"database/sql"
-	"errors"
 	"flag"
-	"fmt"
 	"maps"
 	"os"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/internal/corpus"
-	"github.com/ashtonian/pkg/parse/internal/dbtest"
 	"github.com/ashtonian/pkg/parse/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/parse/parsecrdb"
 	"github.com/ashtonian/pkg/parse/parsecrdb/internal/crdbtest"
@@ -41,68 +34,26 @@ func TestCorpus(t *testing.T) {
 
 // corpusEngine is this provider as the corpus and its workload run it.
 func corpusEngine() corpus.Engine {
+	callerTx := pgxtest.CallerTx(parsecrdb.Tx)
 	engine := corpus.Engine{Kind: corpus.Cockroach, Open: openCorpusDB, CallerTx: callerTx, SimpleQuery: pgxtest.SimpleQuery}
 	return engine
 }
 
 // openCorpusDB opens a fresh schema of the CockroachDB test server, on a
-// pool whose connections start with v's session parameters, and the
-// provider on it with v's settings. CockroachDB's spatial functions are
-// built in, so a PostGIS case runs on the same server.
+// pool of up to v's connections, each starting with v's session parameters,
+// and the provider on it with v's settings. CockroachDB's spatial functions
+// are built in, so a PostGIS case runs on the same server.
 func openCorpusDB(t testing.TB, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	t.Helper()
 	config := crdbtest.PoolConfig(t)
 	maps.Copy(config.ConnConfig.RuntimeParams, v.SessionParams)
+	if v.MaxConns > 0 {
+		config.MaxConns = v.MaxConns
+	}
 	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
 	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	return crdbtest.ProviderOn(t, pool, parsecrdb.ContainmentMaxValues(v.ContainmentMaxValues), parsecrdb.SettleTimeout(v.Settle))
-}
-
-// callerTx runs fn in a pgx.Tx begun on conn's pgx connection, through
-// parsecrdb.Tx, and rolls it back unless fn settled it. The transaction
-// reports each statement it sends to dbtest.OnStatement's hook (announced).
-func callerTx(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error {
-	return conn.Raw(func(driverConn any) (err error) {
-		c, ok := driverConn.(*stdlib.Conn)
-		if !ok {
-			return fmt.Errorf("conn is no pgx stdlib connection: %T", driverConn)
-		}
-		pgxTx, err := c.Conn().Begin(ctx)
-		if err != nil {
-			return err
-		}
-		tx := parsecrdb.Tx(announced{Tx: pgxTx})
-		defer func() { err = errors.Join(err, tx.Rollback(context.WithoutCancel(ctx))) }()
-		return fn(tx, func(stmt string) ([]string, error) {
-			rows, err := pgxTx.Query(ctx, stmt)
-			if err != nil {
-				return nil, err
-			}
-			return pgx.CollectRows(rows, pgx.RowTo[string])
-		})
-	})
-}
-
-// announced is a caller's pgx.Tx that reports each statement it sends to
-// the hook dbtest.OnStatement put in the statement's context, as the
-// database parsesql.HookedMemoryDB opens does on SQLite (dbtest.Hooked).
-type announced struct {
-	pgx.Tx
-}
-
-func (c announced) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
-	for _, q := range b.QueuedQueries {
-		// pgx refuses the batch itself once a hook has ended ctx.
-		_ = dbtest.Announce(ctx, q.SQL)
-	}
-	return c.Tx.SendBatch(ctx, b)
-}
-
-func (c announced) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	err := dbtest.Announce(ctx, query)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return c.Tx.Exec(ctx, query, args...)
+	t.Cleanup(func() { pgxtest.ClosePool(t, pool) })
+	return crdbtest.ProviderOn(t, pool,
+		parsecrdb.ContainmentMaxValues(v.ContainmentMaxValues), parsecrdb.SettleTimeout(v.Settle),
+		parsecrdb.Observer(v.Observer))
 }

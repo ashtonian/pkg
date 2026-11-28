@@ -35,6 +35,25 @@ export { and, filter, FilterBuilder, not, or, sort, SortBuilder } from "./filter
 export type { Filterable } from "./filter/index.js";
 export { validateFilter, validateSort } from "./filter/index.js";
 export type {
+  CapabilityFilter,
+  ExpandableField,
+  ExpandFields,
+  FacetableField,
+  FieldCapabilities,
+  FieldCapability,
+  FieldCondition,
+  FilterField,
+  FilterValue,
+  IncludableField,
+  ListFacetField,
+  MaskField,
+  NestedCapability,
+  ResourceCapabilities,
+  SortableField,
+  SortString,
+  SortText,
+} from "./filter/index.js";
+export type {
   ElementCondition,
   FacetBucket,
   FacetOptions,
@@ -76,7 +95,7 @@ export type {
 export { createClient } from "./client.js";
 export type { Client, ClientConfig, Resource } from "./client.js";
 export { SCHEMA_VERSION } from "./schema.js";
-export type { ResourceSchema } from "./schema.js";
+export type { MaskSchema, ResourceSchema } from "./schema.js";
 export { SchemaValidator } from "./validate.js";
 
 export type { ConstraintName, ConstraintFailure } from "./core/errors.js";

@@ -90,15 +90,17 @@ func (p RetryPolicy) check() error {
 	return nil
 }
 
-// run runs attempt until it succeeds, fails with an error it does not
-// retry (retried), or has run MaxAttempts times, waiting out the backoff
-// between attempts (pause). retry is called before each attempt after the
-// first, to discard what the aborted one kept. A run that ran out of
-// attempts, or whose context ended before another, says how many attempts
-// ran.
-func (p RetryPolicy) run(ctx context.Context, retry func(), attempt func() error) error {
+// run runs attempt, a transaction of the provider's own, until it
+// succeeds, fails with an error it does not retry (retried), or has run
+// MaxAttempts times, waiting out the backoff between attempts (pause)
+// (pgxconn.Retry). Each attempt is op's copy with its number as Attempt,
+// so its stages report it and the executor discards what the aborted one
+// kept. A run that ran out of attempts, or whose context ended before
+// another, says how many attempts ran.
+func (p RetryPolicy) run(ctx context.Context, op backend.Request, attempt func(backend.Request) error) error {
 	for n := 1; ; n++ {
-		err := attempt()
+		op.Attempt = n
+		err := attempt(op)
 		if !retried(err) {
 			return err
 		}
@@ -112,7 +114,6 @@ func (p RetryPolicy) run(ctx context.Context, retry func(), attempt func() error
 		if paused != nil {
 			return fmt.Errorf("parsecrdb: waiting to retry after attempt %d: %w: %w", n, paused, err)
 		}
-		retry()
 	}
 }
 
@@ -176,9 +177,10 @@ func (p RetryPolicy) bound(n int) time.Duration {
 type Option func(*config)
 
 type config struct {
-	dialect filter.CockroachDialect
-	settle  time.Duration
-	retry   RetryPolicy
+	dialect  filter.CockroachDialect
+	settle   time.Duration
+	retry    RetryPolicy
+	observer parse.Observer
 }
 
 // ContainmentMaxValues bounds the `$in` sets a JSONB path, or a `$some` of
@@ -190,19 +192,35 @@ func ContainmentMaxValues(n int) Option {
 	return func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
 }
 
-// SettleTimeout bounds each statement that settles an update's
-// transaction: COMMIT, ROLLBACK, RELEASE SAVEPOINT and ROLLBACK TO
-// SAVEPOINT. It must be positive; the default is
-// parse.DefaultSettleTimeout.
+// SettleTimeout bounds each statement that settles a transaction past the
+// caller's cancellation: an update's COMMIT, ROLLBACK, RELEASE SAVEPOINT
+// and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
+// failed. It must be positive; the default is parse.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
 	return func(cfg *config) { cfg.settle = d }
 }
 
-// Retries sets how an update in a transaction of its own runs again after a
-// serialization failure. The default is DefaultMaxAttempts attempts,
-// backing off from DefaultRetryBackoff to DefaultRetryBackoffMax.
+// Retries sets how an update, or a one-snapshot list, in a transaction of
+// its own runs again after a serialization failure. The default is
+// DefaultMaxAttempts attempts, backing off from DefaultRetryBackoff to
+// DefaultRetryBackoffMax.
 func Retries(p RetryPolicy) Option {
 	return func(cfg *config) { cfg.retry = p }
+}
+
+// Observer reports every stage the provider runs to o: each statement of
+// a resource's requests, each that begins or settles a transaction or
+// savepoint, and each wait for a pool's connection (parse.StageAcquire)
+// (parse.Observer). The statements of one batch are sent together, so
+// their stages start together and each ends as its result is read. Each
+// attempt of a transaction the provider runs again (Retries) reports its
+// stages anew, its number as parse.Stage.Attempt. The commit and rollback
+// of a transaction the application began and wrapped (Tx, FollowerRead)
+// are its own, and not reported. Without it nothing is reported, at the
+// cost of one check a stage. A typed nil pointer is an observer, not none
+// (parse.Observer).
+func Observer(o parse.Observer) Option {
+	return func(cfg *config) { cfg.observer = o }
 }
 
 // New opens the CockroachDB provider over pool: it checks under ctx that the
@@ -235,8 +253,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	if err != nil {
 		return nil, err
 	}
-	p := sqlexec.Provider(Name, cfg.dialect, pgxconn.NewDB(pool, savepoint), cfg.settle)
-	p.DB = database{DB: p.DB, retry: cfg.retry}
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run})
+	p := sqlexec.Provider(Name, cfg.dialect, db, cfg.settle, cfg.observer)
+	p.DB = database{DB: p.DB}
 	return parse.NewProvider(p), nil
 }
 
@@ -265,21 +284,12 @@ func Tx(tx pgx.Tx) *parse.Tx {
 }
 
 // database is the provider's database: sqlexec's executor over the pool,
-// which retries updates and update batches in a transaction of their own
-// under its policy, and runs nothing in a follower read that writes.
-// Begin's and Tx's transactions join the executor as sqlexec does, without
-// retries.
+// whose transactions of its own the transport runs again under the retry
+// policy (pgxconn.Config.Retry), and which runs nothing in a follower read
+// that writes. Begin's and Tx's transactions join the executor as sqlexec
+// does, without retries.
 type database struct {
 	backend.DB
-	retry RetryPolicy
-}
-
-func (d database) Update(ctx context.Context, req backend.UpdateRequest, sink backend.UpdateSink) error {
-	return d.retry.run(ctx, sink.Reset, func() error { return d.DB.Update(ctx, req, sink) })
-}
-
-func (d database) UpdateBatch(ctx context.Context, req backend.UpdateBatchRequest, sink backend.BatchSink) error {
-	return d.retry.run(ctx, sink.Reset, func() error { return d.DB.UpdateBatch(ctx, req, sink) })
 }
 
 func (d database) Join(tx backend.Tx) (backend.Executor, error) {

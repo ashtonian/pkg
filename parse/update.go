@@ -155,6 +155,10 @@ type UpdatePlan struct {
 	// compiled is the plan as internal/sqlplan compiled it, which judges
 	// Conflict's operations and holds the relation changes.
 	compiled *sqlplan.Update
+	table    string
+	// computed reports a resource with computed columns, whose rows an
+	// update of relations reads again (Describe).
+	computed bool
 }
 
 // conflictError is the failure of an update whose Conflict statement
@@ -201,6 +205,8 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 		Conflict: (*Statement)(compiled.Conflict),
 		Writes:   compiled.Writes,
 		compiled: compiled,
+		table:    r.table,
+		computed: req.Resource.Computed,
 	}
 	return plan, nil
 }

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "resource": "doc_entities",
+  "revision": "524d47b7018cefdd32f9702272a85c51",
   "key": [
     "id"
   ],
@@ -325,5 +326,21 @@
     ],
     "param": "search",
     "member": "search"
+  },
+  "mask": {
+    "fields": [
+      "id",
+      "lines",
+      "location",
+      "meta",
+      "name",
+      "note",
+      "rank",
+      "scores",
+      "serial",
+      "status",
+      "tags",
+      "tenant_id"
+    ]
   }
 }

@@ -36,27 +36,28 @@ sequenceDiagram
     participant E as SQL executor (parse/internal/sqlexec)
     participant C as pgx transport (parse/internal/pgxconn)
     participant DB as CockroachDB (pgx pool)
-    H->>R: Update(ctx, patch, target, Scope)
-    R->>D: the composed update, with its sink
+    H->>R: Update(ctx, patch, target, Scope), or List(…, OneSnapshot())
+    R->>E: the composed update or list, with its sink
+    E->>C: Transact or Snapshot
     loop until it commits, fails otherwise, or runs out of attempts
-        D->>E: Update
-        E->>C: Transact: BEGIN, the update's batches, COMMIT
+        C->>D: an attempt (pgxconn.Config.Retry), its number in each stage
+        D->>C: acquire, BEGIN, the batches, COMMIT
         C->>DB: statements
         DB-->>C: rows, or 40001 (restart transaction)
-        C-->>D: ErrSerialization: sink reset, jittered wait
+        C-->>D: ErrSerialization: jittered wait, the next attempt's sink reset
     end
-    R-->>H: UpdateResult[T]: Changed, Unchanged, RelationRows
+    R-->>H: UpdateResult[T] (Changed, Unchanged, RelationRows), or the page
 ```
 
 **Entry points**
-- `Open(ctx, cfg)` — a pool from `Config` and the provider on it; `Choice(cfg)` is the same for `parseprovider.Open`.
-- `New(ctx, pool, opts...)` — the provider over a pool; `ContainmentMaxValues`, `SettleTimeout` and `Retries` configure it.
+- `Open(ctx, cfg, opts...)` — a pool from `Config` and the provider on it, `opts` applied after the settings `Config` gives; `Choice(cfg, opts...)` is the same for `parseprovider.Open`.
+- `New(ctx, pool, opts...)` — the provider over a pool; `ContainmentMaxValues`, `SettleTimeout`, `Retries` and `Observer` configure it.
 - `Tx(tx)` — the application's own `pgx.Tx` as a `*parse.Tx` for `Resource.In`.
 - `FollowerRead(ctx, pool, staleness)`, `Database.FollowerRead(ctx)` — a read-only snapshot in the past as a `*parse.Tx` for `Resource.In`.
 - Every call on a resource built on the provider: `List`, `Facets`, `Query`, `Update`, `UpdateBatch`, and `Provider.Begin`.
 
 **Exit points**
-- Statements to the pool through `SendBatch`, and for an update through `Begin` (a transaction of its own, once per attempt) or `Exec` of a savepoint (in a transaction the resource runs in). Statement text and arguments come only from the resource's plans.
+- Statements over the pgx transport (`parse/internal/pgxconn`), which `parsepgx` shares: a connection taken from the pool (`Acquire`, the `acquire` stage) for each batch sent outside a transaction, and once per attempt of an update or a one-snapshot list; batches through `SendBatch`; an update's `Begin` (a transaction of its own, once per attempt) or `Exec` of a savepoint (in a transaction the resource runs in); a one-snapshot list's `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` leading its first batch and its `COMMIT` ending its last. Statement text and arguments come only from the resource's plans.
 - Rows scan through the resource's row contract (`parse.RowScanner`), as on PostgreSQL ([parsepgx's exit points](../parsepgx/README.md#architecture)); a `JSONB` result column decodes through the checked JSON decoder.
 
 **Failure modes**
@@ -64,7 +65,8 @@ sequenceDiagram
 - `New`: a nil pool, a settle timeout that is not positive or a retry policy out of range is refused before any statement (`parsecrdb: retry backoff max 1ms: must be at least the backoff (1s)`); a PostgreSQL server is `parsecrdb: the server is PostgreSQL, not CockroachDB; open it with parsepgx`, a server of any other product `parsecrdb: the server is "<product>", not CockroachDB` (`version()`'s first word), and an unreachable one `parsecrdb: reading the server's version: …`.
 - A resource whose schema declares a terms facet of `float32` values: `NewResource` refuses it with a `*parse.UnsupportedError` (`the cockroachdb provider does not support the facets the schema declares`), naming the field ([float32 facets](#differences-from-postgresql)).
 - A statement error: a `*parse.StatementError` naming the table and the statement, with the pgx error under it (`*pgconn.PgError`), as on [PostgreSQL](../parsepgx/README.md#architecture).
-- An update in a transaction of its own that CockroachDB aborts to keep transactions serializable (`40001`, at a statement or at `COMMIT`): run again from its start, up to `max_attempts` attempts; the last one's failure is `parsecrdb: 5 attempts: parse: devices: <statement>: transaction aborted to keep transactions serializable: …`, which matches `parse.ErrSerialization`. Nothing an aborted attempt wrote is kept, and the result is the committed attempt's alone.
+- An update in a transaction of its own that CockroachDB aborts to keep transactions serializable (`40001`, at a statement or at `COMMIT`): run again from its start, up to `max_attempts` attempts; the last one's failure is `parsecrdb: 5 attempts: parse: devices: <statement>: transaction aborted to keep transactions serializable: …`, which matches `parse.ErrSerialization`. Nothing an aborted attempt wrote is kept, and the result is the committed attempt's alone. A one-snapshot list on the pool (`parse.OneSnapshot`) that CockroachDB aborts, as it may abort a read-only `SERIALIZABLE` transaction, is run again the same way, and its page is the committed attempt's.
+- A one-snapshot list in a transaction at `READ COMMITTED`, the application's or one `Provider.Begin` began on sessions that default to it: refused before any row reaches the page, `parse: devices: snapshot: the transaction takes a snapshot per statement, not one for the list (READ COMMITTED)`, which matches `parse.ErrSnapshotIsolation`; the transaction stays usable.
 - An update in a transaction the resource runs in (`Tx`, `Provider.Begin`) that CockroachDB aborts: returned at once, never retried, matching `parse.ErrSerialization`. Once the transaction has read or written, CockroachDB has aborted it whole, which its savepoint cannot recover: the error joins `parse: devices: rollback to savepoint: … cannot rollback to savepoint after a transaction restart (SQLSTATE 40001)`. Roll the transaction back and run it again from its start. An update that is the transaction's first statement is the exception: the rollback to its savepoint succeeds, the error joins no refusal, and the transaction stays usable ([transactions](#transactions-and-retries)).
 - A `COMMIT` whose outcome is unknown — CockroachDB's ambiguous result (`40003`), the connection lost or the settle timeout run out while it was in flight: `parse: devices: commit: commit outcome unknown: …`, which matches `parse.ErrCommitUnknown`; it is never retried, since the update may have been applied, even when the error matches `parse.ErrSerialization` too.
 - An update or update batch in a follower read: refused before anything is sent with a `*parse.UnsupportedError` (`parse: devices: the cockroachdb provider does not support updates in a follower read`), which matches `parse.ErrUnsupported`.
@@ -72,7 +74,7 @@ sequenceDiagram
 - A context done before a retry's wait: `parsecrdb: waiting to retry after attempt 2: context canceled: …`, the serialization failure under it, and a context cancelled during the wait the same; no further attempt runs.
 
 **Dependencies**
-- *Imports*: `parse`, `parse/filter`, `parse/parseprovider`, `parse/internal/backend`, `parse/internal/sqlexec`, `parse/internal/dialect`, `parse/internal/pgxconn`, `github.com/jackc/pgx/v5`
+- *Imports*: `parse`, `parse/core`, `parse/filter`, `parse/parseprovider`, `parse/internal/backend`, `parse/internal/sqlexec`, `parse/internal/dialect`, `parse/internal/pgxconn`, `github.com/jackc/pgx/v5`
 - *Imported by*: applications serving parse resources on CockroachDB, through `Open`, `Choice` or `New`
 - *Module boundary*: the CockroachDB provider, released with parse at one version ([versions](#versions)); parse's own module requires no driver
 
@@ -85,8 +87,8 @@ sequenceDiagram
 | `dsn` | string (sensitive) | none | A `postgresql://`, `postgres://`, `cockroach://`, `cockroachdb://` or `crdb://` URL (the last three read as the `postgresql://` URL pgx reads) or a keyword/value string, without `pool_*` parameters, which the pool settings set. It has no default and no `validate` tag, so an application that links this provider beside another loads its settings without one while configuration chooses the other; `Open` refuses it empty. Redacted in every config printout |
 | `settle_timeout` | duration | `10s` (`parse.DefaultSettleTimeout`) | `SettleTimeout`, below. Must be positive |
 | `containment_max_values` | int | `0` | `ContainmentMaxValues`, below |
-| `max_attempts` | int | `5` (`DefaultMaxAttempts`) | The most times an update in a transaction of its own runs after serialization failures (`40001`), its first attempt included; `1` never retries. At least 1 |
-| `retry_backoff` | duration | `10ms` (`DefaultRetryBackoff`) | The bound on the random wait before an update's second attempt; each later bound doubles. Positive |
+| `max_attempts` | int | `5` (`DefaultMaxAttempts`) | The most times an update or a one-snapshot list in a transaction of its own runs after serialization failures (`40001`), its first attempt included; `1` never retries. At least 1 |
+| `retry_backoff` | duration | `10ms` (`DefaultRetryBackoff`) | The bound on the random wait before a second attempt; each later bound doubles. Positive |
 | `retry_backoff_max` | duration | `1s` (`DefaultRetryBackoffMax`) | The largest bound on a wait between attempts; at least `retry_backoff` |
 | `follower_read_staleness` | duration | `0s` | How far in the past `Database.FollowerRead` reads: `0` is `follower_read_timestamp()`, the newest time CockroachDB expects every replica to serve (4.2s ago at the cluster's default settings); a positive value reads exactly that long ago, in whole microseconds. Not negative |
 | `max_conns` | int | `10` | Most connections the pool opens; at least 1 |
@@ -97,13 +99,14 @@ sequenceDiagram
 | `health_check_period` | duration | `1m` | How often the pool checks idle connections and closes expired ones; positive |
 | `connect_timeout` | duration | `5s` | Bound on opening one connection, TLS and authentication included; positive |
 
-`New` takes these options:
+`New` takes these options, and `Open` and `Choice` apply them after the settings `Config` gives (a `Retries` among them replaces the retry settings):
 
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `ContainmentMaxValues(n)` | int | `0` (`filter.DefaultContainmentMaxValues`, 256) | The largest `$in` set a JSONB path compares by JSON equality (`doc -> 'k' = ANY(…)`), or a `$some` of its array's elements by an `OR` of containments (`@>`), forms an inverted index on the document serves; a negative value compares none so. |
-| `SettleTimeout(d)` | `time.Duration` | `10s` (`parse.DefaultSettleTimeout`) | Bounds each statement that settles an update (`COMMIT`, `ROLLBACK`, `RELEASE SAVEPOINT`, `ROLLBACK TO SAVEPOINT`), which runs past the caller's cancellation. A `COMMIT` still in flight when it runs out is `parse.ErrCommitUnknown`. Must be positive. |
-| `Retries(p)` | `RetryPolicy` | `DefaultMaxAttempts` attempts, `DefaultRetryBackoff` to `DefaultRetryBackoffMax` | How an update in a transaction of its own runs again after a serialization failure: `RetryPolicy.MaxAttempts` attempts at most, the first included; before each later one a random wait from zero to a bound that starts at `RetryPolicy.Backoff` and doubles up to `RetryPolicy.MaxBackoff` (full jitter), so conflicting updates spread out instead of meeting again. `RetryPolicy.Jitter` picks each wait from a bound (nil: `math/rand/v2`'s uniform `N`) and `RetryPolicy.Sleep` waits it (nil: a timer bound to the context), so a test controls both. `New` refuses fewer than one attempt, a backoff that is not positive and a maximum below it. |
+| `SettleTimeout(d)` | `time.Duration` | `10s` (`parse.DefaultSettleTimeout`) | Bounds each statement that settles an update (`COMMIT`, `ROLLBACK`, `RELEASE SAVEPOINT`, `ROLLBACK TO SAVEPOINT`), and the `ROLLBACK` of a one-snapshot list that failed, which runs past the caller's cancellation. A `COMMIT` still in flight when it runs out is `parse.ErrCommitUnknown`. Must be positive. |
+| `Observer(o)` | `parse.Observer` | none | Reports every stage the provider runs to `o` ([observing stages](../docs/operations.md#observing-stages)): each statement, each that begins or settles a transaction or savepoint, and each wait for a pool connection (`acquire`), as `parsepgx` reports them. Each attempt `Retries` runs reports its stages anew, its number in `parse.Stage.Attempt`. The begin, commit and rollback of the application's `Tx` and of a `FollowerRead` are not reported. Without one a stage costs one nil check. |
+| `Retries(p)` | `RetryPolicy` | `DefaultMaxAttempts` attempts, `DefaultRetryBackoff` to `DefaultRetryBackoffMax` | How an update or a one-snapshot list in a transaction of its own runs again after a serialization failure: `RetryPolicy.MaxAttempts` attempts at most, the first included; before each later one a random wait from zero to a bound that starts at `RetryPolicy.Backoff` and doubles up to `RetryPolicy.MaxBackoff` (full jitter), so conflicting updates spread out instead of meeting again. `RetryPolicy.Jitter` picks each wait from a bound (nil: `math/rand/v2`'s uniform `N`) and `RetryPolicy.Sleep` waits it (nil: a timer bound to the context), so a test controls both. `New` refuses fewer than one attempt, a backoff that is not positive and a maximum below it. |
 
 With `New`, the pool, its limits and its connections' settings belong to the application's `pgxpool.Config`; `Open` sets the limits from `Config` and leaves the rest at pgx's defaults and the DSN's. Every pgx `QueryExecMode` runs the plans, as on [PostgreSQL](../parsepgx/README.md#execution-modes).
 
@@ -115,7 +118,7 @@ When CockroachDB cannot order a transaction among concurrent ones it aborts it w
 
 | Where the update runs | On `40001` | What is kept | Tested by |
 |---|---|---|---|
-| A transaction of its own (`Update`, `UpdateBatch` on a pool) | Run again from `BEGIN`, up to `max_attempts`, after a jittered wait; the result is the committed attempt's, its `RelationRows` included | Nothing of an aborted attempt | [`TestUpdate_RetriesSerializationFailuresToSuccess`, `TestUpdate_RetriesRelationMembershipPatches`, `TestUpdateBatch_RetriesSerializationFailuresToSuccess`, `TestUpdate_StopsAtItsAttempts`, `TestUpdateBatch_StopsAtItsAttempts`](retry_integration_test.go) |
+| A transaction of its own (`Update`, `UpdateBatch` on a pool) | Run again from its `acquire`, on a connection and in a transaction of its own, up to `max_attempts`, after a jittered wait; the result is the committed attempt's, its `RelationRows` included, and an observer sees each attempt's stages under its number | Nothing of an aborted attempt | [`TestUpdate_RetriesSerializationFailuresToSuccess`, `TestUpdate_RetriesRelationMembershipPatches`, `TestUpdateBatch_RetriesSerializationFailuresToSuccess`, `TestUpdate_StopsAtItsAttempts`, `TestUpdateBatch_StopsAtItsAttempts`](retry_integration_test.go) |
 | A transaction the resource runs in (`Tx`, `Provider.Begin`) that has read or written before the update | Returned at once as `parse.ErrSerialization`; never retried | Nothing of the transaction: CockroachDB aborted it whole, and refuses `ROLLBACK TO SAVEPOINT` after a restart, so the transaction is unusable (`25P02`) and its `COMMIT` rolls back | [`TestUpdate_InTheCallersTransactionReturnsTheSentinel`](retry_integration_test.go) |
 | A transaction the resource runs in, the update its first statement | Returned at once as `parse.ErrSerialization`; never retried | The transaction, usable: CockroachDB restarts it at the savepoint the update took before anything was read or written, so the rollback to it succeeds and the update's writes are undone | [`TestUpdate_FirstInTheCallersTransactionRecoversAtItsSavepoint`](retry_integration_test.go) |
 
@@ -148,7 +151,7 @@ The corpus (`internal/corpus`) runs every case on CockroachDB as on PostgreSQL (
 | Timestamps | Rounds nanoseconds to the microsecond half up (PostgreSQL rounds half to even) | Key values are held as CockroachDB stores them (`filter.CockroachDialect.StoredKeyValue`), so a cursor resumes at the stored instant |
 | Geo filters | Its `ST_CoveredBy` and `ST_Intersects` miss points on some polygon vertices; its geography refuses a latitude beyond a pole | `$within`, `$intersects` and `$near` on a JSONB point are decided in SQL arithmetic CockroachDB evaluates exactly, giving PostGIS's answers and `filter.Evaluate`'s ([`GeoFilters_CockroachDecidesAsGo`](../internal/corpus/geo.go)). Native `geometry` / `geography` storage is refused (E2115) |
 | Sort indexes | An index serves `ORDER BY` only over plain columns: no index takes `NULLS LAST` (`CREATE INDEX … (x ASC NULLS LAST)` is unimplemented), and the optimizer takes no ordering from an expression index or an index on a virtual computed column ([cockroachdb/cockroach#98681](https://github.com/cockroachdb/cockroach/issues/98681)) | parse orders as every provider does — a nullable key's NULLs last ascending and first descending, a float's or decimal's NaN after `+Infinity`, an expression key (a `ColumnMapper`, a computed `CursorKey.Expr`, a document member) by its expression. A list whose sort keys are the table's columns reads its page as segments an index does order: a nullable key's values (`IS NOT NULL`) apart from its NULLs, a float's or decimal's numbers (`>= '-Infinity'`) apart from its NaNs, one segment per combination of the keys' classes, each the first page of its rows in index order, seeking past the cursor within it. The page is the first of those rows in the walk's order: `ListResult.Fragment` selects them as `(key) IN ((SELECT key … LIMIT n) UNION ALL …)` under the list's `WHERE … ORDER BY … LIMIT n`, so `EXPLAIN` shows a `top-k` of at most a page per segment over limited index spans, and a lookup join by the primary key. A sort past nine segments (three nullable float keys), or with an expression key, sorts the rows its filter selects on every page (`EXPLAIN` shows a `top-k` over a scan), and its seek bounds no index span. A sort of non-nullable columns of other types (a string read as plain `STRING`) is served by an index on its columns and the key, and its seek is an index span. Give each sort an index on its columns and the key, as on PostgreSQL (the workload's `list/rating`, `list/price-range`, `list/name` and `list/name-next`, [database workload](../docs/operations.md#database-workload)) |
-| Transactions | `SERIALIZABLE` by default, `READ COMMITTED` where the session chooses it; aborts with `40001`, after which a savepoint recovers a transaction only if nothing was read or written before it; `40003` for an ambiguous commit | Transactions run at the session's level, as on PostgreSQL. Owned updates retry on `40001`; a caller's transaction gets `parse.ErrSerialization` and is aborted, unless the update was its first statement ([transactions](#transactions-and-retries)) |
+| Transactions | `SERIALIZABLE` by default, `READ COMMITTED` where the session chooses it; aborts with `40001`, after which a savepoint recovers a transaction only if nothing was read or written before it; `40003` for an ambiguous commit | Transactions run at the session's level, as on PostgreSQL. Owned updates and one-snapshot lists retry on `40001`; a caller's transaction gets `parse.ErrSerialization` and is aborted, unless the update was its first statement ([transactions](#transactions-and-retries)) |
 | Follower reads | `AS OF SYSTEM TIME` | `FollowerRead`; updates in one refused ([follower reads](#follower-reads)) |
 
 ## Versions
@@ -161,9 +164,9 @@ The CI job `parse-cockroach` runs the integration tests and the corpus on Cockro
 
 - *Health*: `Database.Ping` for readiness; the pool's health check closes expired connections every `health_check_period`.
 - *Shutdown*: close the `Database` (or the application's pool) after the HTTP server has drained; the pool's `Close` blocks until every connection in use is released.
-- *Timeouts*: every statement of a list, and of an update up to its settle, takes the caller's context, as does each retry's wait; give the request a deadline that covers `max_attempts` attempts and their waits. The settle runs past the caller's cancellation, each statement bounded by `SettleTimeout` (default `10s`).
-- *Retries*: at the defaults an update runs at most 5 times and waits at most 10ms, 20ms, 40ms and 80ms (each a random fraction) between attempts. A workload that exhausts its attempts is contended on the same rows: shorten its transactions, or spread its keys, before raising `max_attempts`.
-- *Observability*: the package emits no metrics or logs of its own. Instrument the pool with a pgx `QueryTracer` / `BatchTracer`; a retried update shows as one `BEGIN` per attempt. Count `parse.ErrSerialization` errors returned to handlers as the retries that ran out.
+- *Timeouts*: every statement of a list, and of an update up to its settle, takes the caller's context, as does each retry's wait and each wait for a pool connection; give the request a deadline that covers `max_attempts` attempts and their waits. The settle runs past the caller's cancellation, each statement bounded by `SettleTimeout` (default `10s`).
+- *Retries*: at the defaults an update or a one-snapshot list runs at most 5 times and waits at most 10ms, 20ms, 40ms and 80ms (each a random fraction) between attempts. A workload that exhausts its attempts is contended on the same rows: shorten its transactions, or spread its keys, before raising `max_attempts`.
+- *Observability*: the package emits no metrics or logs of its own. Open the provider with `Observer` for a stage per statement, per transaction settle and per pool wait ([observing stages](../docs/operations.md#observing-stages)): a retried attempt's stages carry its number (`parse.Stage.Attempt`), the aborted attempt's last one ending with `parse.ErrSerialization`, and pool saturation shows in the `acquire` stage alone. A pgx `QueryTracer` / `BatchTracer` on the pool sees a statement sent alone, and a batch of one, under its stage's context, so a span the observer starts is its parent; a batch of several runs under the request's. Count `parse.ErrSerialization` errors returned to handlers as the retries that ran out.
 - *Troubleshooting*:
   - `parsecrdb: dsn: a sqlite connection string` or `parsecrdb: dsn: parse: unsupported DSN: scheme "mysql": …` names a DSN of another database; `parsecrdb: dsn: not a PostgreSQL connection string pgx reads` is a malformed one, which the error does not quote: check it by hand. `parsecrdb: dsn: pool_max_conns: the pool is set by …`: remove the parameter and use the setting.
   - `parsecrdb: the server is PostgreSQL, not CockroachDB; open it with parsepgx`: the DSN reaches a PostgreSQL server; configure `parsepgx` for it, or point the DSN at the cluster.
@@ -174,6 +177,8 @@ The CI job `parse-cockroach` runs the integration tests and the corpus on Cockro
   - `parsecrdb: opening the pool: …`: pgx refused the pool configuration `Open` built; the text after it is pgx's, naming the rule. Connection failures are never this error: they are `reading the server's version`.
   - `parsecrdb: follower read: …`: the follower read's `BEGIN` failed; the text after it is pgx's or CockroachDB's, a connection failure as for `reading the server's version`.
   - A follower read's list failing with `batch timestamp … must be after replica GC threshold …` (`XXUUU`): the snapshot is older than what the table keeps (`gc.ttlseconds`, `SHOW ZONE CONFIGURATION FROM TABLE …`); lower `follower_read_staleness` well below it.
+  - `parse.ErrSnapshotIsolation` (`snapshot: the transaction takes a snapshot per statement, not one for the list (READ COMMITTED)`): a one-snapshot list in a `READ COMMITTED` transaction. List outside it, where the list reads in a transaction of its own, or begin the transaction `SERIALIZABLE` (the session's `default_transaction_isolation`, or `pgx.TxOptions`).
+  - Many `acquire` stages that take long, beside fast statements: the pool is saturated; raise `max_conns`, or find the requests that hold connections (long transactions, a slow `Provider.Begin` caller).
   - `parse.ErrCommitUnknown` with `result is ambiguous` (`40003`): a node failed or a range moved while the commit was in flight; the update may have been applied, so read before retrying.
   - `the cockroachdb provider does not support the facets the schema declares: facet <name>: float32 values …`: declare the field `float64`, or drop `facet` from it.
   - `the cockroachdb provider does not support updates in a follower read`: run the update on the pool or in a `Tx`, not in a `FollowerRead`.
@@ -198,13 +203,13 @@ From the repository root, `eval "$(make -s parse-cockroach-up)"` starts a single
 
 ## API Reference
 
-- `Open(ctx, cfg Config) (*Database, error)` — checks `cfg`, opens a pool on `cfg.DSN` with its limits, and the provider on it (`New`) under `ctx`; a failure closes the pool.
+- `Open(ctx, cfg Config, opts ...Option) (*Database, error)` — checks `cfg`, opens a pool on `cfg.DSN` with its limits, and the provider on it (`New`) under `ctx`, configured by `cfg` and then by `opts`; a failure closes the pool.
 - `Database` — `Provider()` (the provider to build resources on), `Pool()` (the `*pgxpool.Pool`, for the application's schema, its own statements and a transaction it shares with parse), `FollowerRead(ctx)` (a follower read at `follower_read_staleness`), `Ping(ctx)` (a readiness probe), `Close()`; all but `FollowerRead` are the pgx transport's, the same on `parsepgx.Database`.
-- `Choice(cfg Config) parseprovider.Choice` — this provider by its name, opened from `cfg`, for `parseprovider.Open` to choose among the providers a binary links.
+- `Choice(cfg Config, opts ...Option) parseprovider.Choice` — this provider by its name, opened from `cfg` and `opts` (`Open`), for `parseprovider.Open` to choose among the providers a binary links.
 - `New(ctx, pool *pgxpool.Pool, opts ...Option) (*parse.Provider, error)` — the CockroachDB provider over pool, which stays the application's to close.
 - `Tx(tx pgx.Tx) *parse.Tx` — the application's own transaction on the provider's pool, for `Resource.In`; commit or roll back tx itself, or through the returned `Tx`.
 - `FollowerRead(ctx, pool *pgxpool.Pool, staleness time.Duration) (*parse.Tx, error)` — a read-only transaction at a snapshot `staleness` in the past (`0`: `follower_read_timestamp()`); a negative staleness is refused.
-- `Option`: `ContainmentMaxValues`, `SettleTimeout`, `Retries` (the table above); `RetryPolicy` (`MaxAttempts`, `Backoff`, `MaxBackoff`, and the `Jitter` and `Sleep` seams, nil for random waits on a timer) and its defaults `DefaultMaxAttempts`, `DefaultRetryBackoff`, `DefaultRetryBackoffMax`.
+- `Option`: `ContainmentMaxValues`, `SettleTimeout`, `Observer`, `Retries` (the table above); `RetryPolicy` (`MaxAttempts`, `Backoff`, `MaxBackoff`, and the `Jitter` and `Sleep` seams, nil for random waits on a timer) and its defaults `DefaultMaxAttempts`, `DefaultRetryBackoff`, `DefaultRetryBackoffMax`.
 - `Name` — `"cockroachdb"`, the provider's `parse.Provider.Name` and its name in configuration.
 
 ## Key Files
@@ -213,9 +218,8 @@ From the repository root, `eval "$(make -s parse-cockroach-up)"` starts a single
 |------|----------------|
 | `go.mod`, `contract.go` | The module, which requires parse and pgxconn at its own release, and the compile-time check that the parse it builds against is that release ([versions](#versions)) |
 | `open.go` | `Config` (the pool settings embedded from `parse/internal/pgxconn`), `Open` and its checks, the pool configuration with CockroachDB's URL schemes, `Database`, `Choice` |
-| `parsecrdb.go` | `New` and its server check, `Option`s, `RetryPolicy` and its jittered run, `Tx`; the database that retries owned updates and joins follower reads read-only |
-| `follower.go` | `FollowerRead`: the `AS OF SYSTEM TIME` transaction and the executor that refuses its writes |
-| `corpus_integration_test.go` | `TestCorpus`: parse's database corpus (`internal/corpus`) on CockroachDB |
+| `parsecrdb.go` | `New` and its server check, `Option`s, `RetryPolicy` and its jittered run, which the pgx transport runs each owned transaction's attempts under (`pgxconn.Config.Retry`), `Tx`; the database that joins follower reads read-only |
+| `follower.go` | `FollowerRead`: the `AS OF SYSTEM TIME` transaction and the executor that refuses its writes || `corpus_integration_test.go` | `TestCorpus`: parse's database corpus (`internal/corpus`) on CockroachDB |
 | `workload_integration_test.go` | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on CockroachDB, its plans, custom and from the plan cache, and its requests' allocations held to their budgets ([database workload](../docs/operations.md#database-workload)) |
 | `retry_integration_test.go` | Owned updates, membership patches and batches retrying to success on injected `40001`s, at a statement and at `COMMIT`, each attempt counted as a `BEGIN`; updates and batches running out of attempts; in a caller's transaction, the sentinel, the refused rollback after a read, and the recovery when the update is the first statement |
 | `isolation_integration_test.go` | Updates and batches at `READ COMMITTED`: the session's level kept, and concurrent writers of one row losing no write |

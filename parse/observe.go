@@ -1,0 +1,147 @@
+package parse
+
+import "github.com/ashtonian/pkg/parse/core"
+
+// Observer is told of each stage a provider runs (core.Observer). A
+// provider takes one when it is opened (parsesql.Observer,
+// parsepgx.Observer, parsecrdb.Observer, parsememory.Observer) and reports
+// to it the stages of every resource's requests on it, in a transaction
+// (In) or not, so no resource can be left unobserved, and the begin,
+// commit and rollback of every transaction it begins (Provider.Begin). A
+// transaction the application began and wrapped (parsesql.Tx, parsepgx.Tx,
+// parsecrdb.Tx, parsememory.Tx), or a follower read
+// (parsecrdb.FollowerRead), settles without the provider, so its commit
+// and rollback are not reported.
+type Observer = core.Observer
+
+// Stage is one stage a provider runs (core.Stage).
+type Stage = core.Stage
+
+// StageDescription names a stage and its parameters' types, never their
+// values (core.StageDescription).
+type StageDescription = core.StageDescription
+
+// StageEnd is how a stage ended (core.StageEnd).
+type StageEnd = core.StageEnd
+
+// Operation is the request a stage is part of (core.Operation).
+type Operation = core.Operation
+
+// The operations a provider reports stages of (core.OperationList…).
+const (
+	OperationList        = core.OperationList
+	OperationFacets      = core.OperationFacets
+	OperationQuery       = core.OperationQuery
+	OperationUpdate      = core.OperationUpdate
+	OperationUpdateBatch = core.OperationUpdateBatch
+	OperationTransaction = core.OperationTransaction
+)
+
+// StageName is what a stage does (core.StageName).
+type StageName = core.StageName
+
+// The stages a provider runs (core.StagePage…).
+const (
+	StagePage                = core.StagePage
+	StageCount               = core.StageCount
+	StageFacets              = core.StageFacets
+	StageInclude             = core.StageInclude
+	StageExpand              = core.StageExpand
+	StageQuery               = core.StageQuery
+	StageCurrent             = core.StageCurrent
+	StageConflict            = core.StageConflict
+	StageLock                = core.StageLock
+	StageOwner               = core.StageOwner
+	StageRelations           = core.StageRelations
+	StageReread              = core.StageReread
+	StageAcquire             = core.StageAcquire
+	StageBegin               = core.StageBegin
+	StageSnapshot            = core.StageSnapshot
+	StageSavepoint           = core.StageSavepoint
+	StageReleaseSavepoint    = core.StageReleaseSavepoint
+	StageRollbackToSavepoint = core.StageRollbackToSavepoint
+	StageRollback            = core.StageRollback
+	StageCommit              = core.StageCommit
+)
+
+// ErrStageNotRun is the end of a stage of a pipelined batch whose result
+// was never read because another stage of it failed (core.ErrStageNotRun).
+var ErrStageNotRun = core.ErrStageNotRun
+
+// ErrStagePanicked is the failure of a stage the request panicked in
+// (core.ErrStagePanicked).
+var ErrStagePanicked = core.ErrStagePanicked
+
+// PlanDescription describes a compiled plan for a log line or a trace
+// attribute: its operation, its resource's table, and its stages in the
+// order the provider runs them, each with the Go types of the parameters
+// it binds. It holds no bound value and no SQL, which inlines
+// request-derived numbers such as a page's LIMIT.
+type PlanDescription struct {
+	// Operation is OperationList, OperationUpdate or OperationUpdateBatch.
+	Operation Operation `json:"operation"`
+	// Table is the resource's table, as a Stage names it.
+	Table  string             `json:"table"`
+	Stages []StageDescription `json:"stages"`
+}
+
+// Describe describes the list's stages: page, then count and facets when
+// asked for, then an include for each relation the list includes. An
+// include is compiled once the page's keys are known, so it is described
+// without parameters.
+func (p *ListPlan) Describe() PlanDescription {
+	stages := []StageDescription{core.DescribeStage(StagePage, "", p.Page.Args)}
+	if p.Count != nil {
+		stages = append(stages, core.DescribeStage(StageCount, "", p.Count.Args))
+	}
+	if p.Facets != nil {
+		stages = append(stages, core.DescribeStage(StageFacets, "", p.Facets.Args))
+	}
+	for _, field := range p.Include {
+		stages = append(stages, core.DescribeStage(StageInclude, field, nil))
+	}
+	d := PlanDescription{Operation: OperationList, Table: p.table, Stages: stages}
+	return d
+}
+
+// Describe describes the update's stages in the order Update runs them:
+// current, conflict and lock when the plan has them, then owner; then,
+// for a patch that changes relations, relations, and reread for a
+// resource with computed columns. Those last two are compiled once Owner's
+// rows are known, so each is described once and without parameters,
+// however many statements it runs.
+func (p *UpdatePlan) Describe() PlanDescription {
+	var stages []StageDescription
+	for _, s := range []struct {
+		name StageName
+		stmt *Statement
+	}{{StageCurrent, p.Current}, {StageConflict, p.Conflict}, {StageLock, p.Lock}, {StageOwner, &p.Owner}} {
+		if s.stmt != nil {
+			stages = append(stages, core.DescribeStage(s.name, "", s.stmt.Args))
+		}
+	}
+	if p.HasRelations() {
+		stages = append(stages, core.DescribeStage(StageRelations, "", nil))
+		if p.computed {
+			stages = append(stages, core.DescribeStage(StageReread, "", nil))
+		}
+	}
+	d := PlanDescription{Operation: OperationUpdate, Table: p.table, Stages: stages}
+	return d
+}
+
+// Describe describes the batch's stages in the order UpdateBatch runs
+// them: every chunk's current, then every chunk's owner.
+func (p *UpdateBatchPlan) Describe() PlanDescription {
+	stages := make([]StageDescription, 0, 2*len(p.Chunks))
+	for _, chunk := range p.Chunks {
+		stages = append(stages, core.DescribeStage(StageCurrent, "", chunk.Current.Args))
+	}
+	for _, chunk := range p.Chunks {
+		if chunk.Owner != nil {
+			stages = append(stages, core.DescribeStage(StageOwner, "", chunk.Owner.Args))
+		}
+	}
+	d := PlanDescription{Operation: OperationUpdateBatch, Table: p.table, Stages: stages}
+	return d
+}

@@ -10,8 +10,9 @@ PARSE_MODULES := parse parse/internal/pgxconn parse/parsepgx parse/parsecrdb par
 # The modules whose integration tests run on CockroachDB, in its own CI job;
 # the rest run on SQLite and PostgreSQL.
 PARSE_COCKROACH_MODULES := parse/parsecrdb
-# The Go request builder and wire types: standard library only, no SQL suites.
-PARSE_CLIENT_MODULES := parse/client
+# The Go request builder and wire types (standard library only), and the
+# resource client over it and httpx: no SQL suites.
+PARSE_CLIENT_MODULES := parse/client parse/client/resource
 TAGGED_MODULES := $(HTTPX_MODULES) $(PARSE_MODULES) $(PARSE_CLIENT_MODULES) $(NATIVE_MODULES)
 MODULES := $(CORE_MODULES) $(CONFIG_MODULES) $(TAGGED_MODULES)
 # Programs that use the published modules; tested, never published.
@@ -50,7 +51,7 @@ GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 GOWORK=$(CURDIR)/$(LINT_WORK) GO111MODULE=
 # third-party code, so it builds uninstrumented; this repository's code keeps both.
 RACE := -race -gcflags='modernc.org/...=-race=false -d=checkptr=0'
 # Every published module's release check; CI passes only the changed ones.
-RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check parse-release-check parse-client-release-check
+RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check parse-release-check parse-client-release-check parse-client-resource-release-check
 MODULE_PATH := github.com/ashtonian/pkg
 # The packages the test and lint targets cover: "all", or the import paths CI's
 # change scope reaches (go-ci-actions scope's go-args).
@@ -83,7 +84,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -174,20 +175,33 @@ PARSE_PG_NAME ?= parse-postgres
 PARSE_PG_PORT ?= 55432
 PARSE_PG_READY_SECONDS ?= 180
 PARSE_PG_DSN = postgres://parse:parse@127.0.0.1:$(PARSE_PG_PORT)/parse?sslmode=disable
+# PgBouncer in front of it in transaction and statement pool mode, as in CI.
+PARSE_PGBOUNCER_IMAGE ?= edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+PARSE_PGBOUNCER_TRANSACTION_PORT ?= 56432
+PARSE_PGBOUNCER_STATEMENT_PORT ?= 56433
+PARSE_PGBOUNCER_DSN = postgres://parse:parse@127.0.0.1:$(1)/parse?sslmode=disable
 
-## parse-postgres-up: start the PostgreSQL integration server and print the
-## exports that point the parse tests at it: eval "$(make -s parse-postgres-up)".
-## A server that stops while starting, or is not ready in time, is removed
+## parse-postgres-up: start the PostgreSQL integration server and the
+## PgBouncer servers in front of it, and print the exports that point the
+## parse tests at them: eval "$(make -s parse-postgres-up)". A server that
+## stops while starting, or is not ready in time, is removed with the others
 ## after its log is printed (tools/db-up.sh).
 parse-postgres-up:
 	@bash tools/db-up.sh --engine postgres --name '$(PARSE_PG_NAME)' --image '$(PARSE_PG_IMAGE)' --platform linux/amd64 \
-		--port '$(PARSE_PG_PORT)' --user parse --ready-seconds '$(PARSE_PG_READY_SECONDS)'
+		--port '$(PARSE_PG_PORT)' --user parse --ready-seconds '$(PARSE_PG_READY_SECONDS)' \
+		--pgbouncer-image '$(PARSE_PGBOUNCER_IMAGE)' \
+		--pgbouncer '$(PARSE_PG_NAME)-pgbouncer-transaction:$(PARSE_PGBOUNCER_TRANSACTION_PORT):transaction' \
+		--pgbouncer '$(PARSE_PG_NAME)-pgbouncer-statement:$(PARSE_PGBOUNCER_STATEMENT_PORT):statement'
 	@echo "export PARSE_POSTGRES_DSN='$(PARSE_PG_DSN)'"
 	@echo "export PARSE_POSTGIS_DSN='$(PARSE_PG_DSN)'"
+	@echo "export PARSE_PGBOUNCER_TRANSACTION_DSN='$(call PARSE_PGBOUNCER_DSN,$(PARSE_PGBOUNCER_TRANSACTION_PORT))'"
+	@echo "export PARSE_PGBOUNCER_STATEMENT_DSN='$(call PARSE_PGBOUNCER_DSN,$(PARSE_PGBOUNCER_STATEMENT_PORT))'"
 
-## parse-postgres-down: stop and remove the PostgreSQL integration server.
+## parse-postgres-down: stop and remove the PostgreSQL integration server,
+## its PgBouncer servers and their network.
 parse-postgres-down:
-	docker rm -f $(PARSE_PG_NAME)
+	docker rm -f $(PARSE_PG_NAME) $(PARSE_PG_NAME)-pgbouncer-transaction $(PARSE_PG_NAME)-pgbouncer-statement
+	if docker network inspect $(PARSE_PG_NAME)-net >/dev/null 2>&1; then docker network rm $(PARSE_PG_NAME)-net; fi
 
 # The CockroachDB integration server, as CI's parse-cockroach job provisions
 # it: one insecure node, pinned by digest (an index of amd64 and arm64
@@ -213,13 +227,16 @@ parse-cockroach-up:
 parse-cockroach-down:
 	docker rm -f $(PARSE_CRDB_NAME)
 
-## test-parse-client: parse/client's unit tests, race detector on, against
-## parse's recorded wire and corpora (parse/testdata).
+## test-parse-client: parse/client's and parse/client/resource's unit tests,
+## race detector on, against parse's recorded wire and corpora (parse/testdata).
 test-parse-client:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(PARSE_CLIENT_MODULES),unit)
 
 parse-client-release-check:
 	bash tools/check-parse-client-release.sh
+
+parse-client-resource-release-check:
+	bash tools/check-parse-client-resource-release.sh
 
 test-parse-sdk:
 	node tools/check-pnpm.mjs

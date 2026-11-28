@@ -395,6 +395,77 @@ func TestOnDisk_AnUpdateInADeferredTransactionFailsWhenAnotherWriterCommitsBetwe
 	}
 }
 
+// shelved is a row of shelf, a table on a database file whose rows a list
+// facets by kind and includes the tags of.
+type shelved struct {
+	ID   string   `json:"id"   db:"id"   parse:"filter,sort"`
+	Kind string   `json:"kind" db:"kind" parse:"filter,facet" facet:"terms:10"`
+	Tags []string `json:"tags" db:"-"    parse:"filter,include" relation:"shelf_tags,item_id,tag_id,id"`
+}
+
+// A list that asks for one snapshot (parse.OneSnapshot) reads in a read
+// transaction on one connection: in WAL mode another writer commits
+// between the list's page and its total, and the total, the facets and the
+// includes read none of it; without it, each statement after the page reads
+// the commit.
+func TestOnDisk_OneSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		opts  []parse.ListOption
+		total int64
+		kinds []filter.FacetBucket
+		aTags []string
+	}{
+		{"one snapshot", []parse.ListOption{parse.OneSnapshot()}, 3, []filter.FacetBucket{{Key: "x", Count: 2}, {Key: "y", Count: 1}}, []string{"red"}},
+		{"a snapshot per statement", nil, 4, []filter.FacetBucket{{Key: "x", Count: 2}, {Key: "y", Count: 2}}, []string{"blue", "red"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := databaseFile(t)
+			db := parsesql.HookedFileDB(t, path+"?_journal_mode=WAL&_busy_timeout=5000", 2)
+			dbtest.Exec(t, db,
+				`CREATE TABLE shelf (id TEXT PRIMARY KEY, kind TEXT NOT NULL)`,
+				`CREATE TABLE shelf_tags (item_id TEXT NOT NULL, tag_id TEXT NOT NULL, PRIMARY KEY (item_id, tag_id))`,
+				`INSERT INTO shelf VALUES ('a', 'x'), ('b', 'x'), ('c', 'y')`,
+				`INSERT INTO shelf_tags VALUES ('a', 'red')`,
+			)
+			p, err := parsesql.New(t.Context(), db)
+			require.NoError(t, err)
+			shelf := parse.MustResource[shelved](p, "shelf", parse.PageSize(2, 10))
+			other := otherHandle(t, path, "_busy_timeout=5000")
+			// The list's second read is the one after its page.
+			var reads int
+			var otherErr error
+			ctx := dbtest.OnStatement(t.Context(), func(ctx context.Context, query string) {
+				if !strings.HasPrefix(query, "SELECT") {
+					return
+				}
+				reads++
+				if reads != 2 {
+					return
+				}
+				for _, stmt := range []string{`INSERT INTO shelf VALUES ('d', 'y')`, `INSERT INTO shelf_tags VALUES ('a', 'blue')`} {
+					_, err := other.ExecContext(ctx, stmt)
+					otherErr = errors.Join(otherErr, err)
+				}
+			})
+			req, err := shelf.ParseList(url.Values{filter.ParamSort: {"id"}, filter.ParamIncludeTotal: {"true"}, filter.ParamFacets: {"kind"}, filter.ParamInclude: {"tags"}})
+			require.NoError(t, err)
+			page, err := shelf.List(ctx, req, parse.Scope{}, tc.opts...)
+			require.NoError(t, err)
+			require.NoError(t, otherErr, "the other writer commits beside the list's read")
+
+			ids := make([]string, len(page.Items))
+			for i, item := range page.Items {
+				ids[i] = item.ID
+			}
+			assert.Equal(t, []string{"a", "b"}, ids)
+			assert.Equal(t, tc.total, *page.PageInfo.TotalCount)
+			assert.Equal(t, tc.kinds, page.Facets["kind"])
+			assert.Equal(t, tc.aTags, page.Relations["tags"]["a"])
+		})
+	}
+}
+
 // onlineBackup copies db's database to dst through SQLite's online backup
 // API, which modernc.org/sqlite's connection offers (NewBackup).
 func onlineBackup(t *testing.T, db *sql.DB, dst string) {

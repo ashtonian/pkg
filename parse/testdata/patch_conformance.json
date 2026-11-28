@@ -2,6 +2,7 @@
   "schema": {
     "version": 1,
     "resource": "conf_patches",
+    "revision": "807509f96364cf4280484adc1090b241",
     "key": [
       "id"
     ],
@@ -310,6 +311,40 @@
       },
       "max_operations": 50,
       "max_relation_values": 1000
+    },
+    "mask": {
+      "fields": [
+        "active",
+        "amount",
+        "big",
+        "codes",
+        "count",
+        "currency",
+        "id",
+        "labels",
+        "level",
+        "live",
+        "members",
+        "mode",
+        "modes",
+        "name",
+        "nick",
+        "opt",
+        "pinned",
+        "price",
+        "quota",
+        "rate",
+        "ratio",
+        "readonly",
+        "scores",
+        "seen_at",
+        "serial",
+        "share",
+        "small",
+        "status",
+        "tags",
+        "zones"
+      ]
     }
   },
   "cases": [

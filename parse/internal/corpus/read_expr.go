@@ -137,6 +137,34 @@ func runReadExpr(t *testing.T, b sqlBackend) {
 		assert.Equal(t, want, got, "two rows a page, in the one page's order")
 	})
 
+	t.Run("a masked list reads a computed sort column through its expression", func(t *testing.T) {
+		q := url.Values{filter.ParamSort: {"-member_count"}, filter.ParamFields: {"name"}}
+		var walked []int
+		for range 10 {
+			req, err := computedAccounts.ParseList(q)
+			require.NoError(t, err)
+			whole := page(t, req)
+			partial, err := computedAccounts.ListPartial(t.Context(), req, parse.Scope{Tenant: "t1"})
+			require.NoError(t, err)
+			assert.Equal(t, whole.PageInfo, partial.PageInfo)
+			require.Len(t, partial.Items, len(whole.Items))
+			for i, item := range partial.Items {
+				w := whole.Items[i]
+				assert.Equal(t, parsetest.ComputedAccount{ID: w.ID, Name: w.Name, MemberCount: w.MemberCount}, item.Item,
+					"the key, the mask's name and the sort's computed count, and none of the other computed columns")
+				assert.False(t, item.Has("member_count"))
+				walked = append(walked, item.Item.ID)
+			}
+			if !partial.PageInfo.HasNextPage {
+				break
+			}
+			q.Set(filter.ParamCursor, string(partial.PageInfo.EndCursor))
+		}
+		all, err := computedAccounts.ParseList(url.Values{filter.ParamSort: {"-member_count"}, filter.ParamPageSize: {"10"}})
+		require.NoError(t, err)
+		assert.Equal(t, parsetest.ItemIDs(page(t, all).Items, computedAccountID), walked)
+	})
+
 	t.Run("filters and counts compare the computed value", func(t *testing.T) {
 		req, err := computedAccounts.ParseList(url.Values{
 			filter.ParamFilter:       {`{"member_count":{"$gte":2}}`},

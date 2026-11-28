@@ -36,6 +36,9 @@ type ListRequest struct {
 	fields         []string
 	// members are the JSON members fields encode as (FieldMembers).
 	members []string
+	// expand are the relations whose related rows the page carries
+	// (Expand).
+	expand []listExpansion
 	// now is the instant the request was parsed at: its filter's
 	// relative-time tokens resolved against it, and BuildList resolves its
 	// policy's, the related tables' policies' and its includes' against it.
@@ -94,12 +97,44 @@ func (req *ListRequest) Facets() []string { return slices.Clone(req.facets) }
 // Include names relation fields whose IDs to project beside the page.
 func (req *ListRequest) Include() []string { return slices.Clone(req.include) }
 
+// Expand names the Expandable relations whose related rows the page
+// carries beside their keys, which it names in its Relations whether or
+// not Include names them.
+func (req *ListRequest) Expand() []string {
+	names := make([]string, len(req.expand))
+	for i, e := range req.expand {
+		names[i] = e.name
+	}
+	return names
+}
+
+// ExpandFields is the field mask of an expanded relation's rows
+// (`fields[relation]`): the fields of the related resource each row
+// carries, by name under its field-name tag; empty is every field.
+func (req *ListRequest) ExpandFields(relation string) []string {
+	for _, e := range req.expand {
+		if e.name == relation {
+			return slices.Clone(e.fields)
+		}
+	}
+	return nil
+}
+
+// expansions are the request's expansions; none for a nil request.
+func (req *ListRequest) expansions() []listExpansion {
+	if req == nil {
+		return nil
+	}
+	return req.expand
+}
+
 // Fields is the response field mask: the fields each item returns, by name
 // under the field-name tag; empty is every field. Each is a field a
 // response carries, one whose column the resource reads or one with no
-// column, which the service fills. The service applies the mask to the
-// items it writes; the page's SELECT reads every read column whatever the
-// mask names.
+// column, which the service fills. ListPartial reads only the columns the
+// mask and the page need, and its items carry the masked fields alone;
+// List reads every column whatever the mask names, and the service applies
+// the mask to the items it writes (parsehttp.WriteList).
 func (req *ListRequest) Fields() []string { return slices.Clone(req.fields) }
 
 // FieldMembers is the field mask as the JSON members its fields encode as,
@@ -131,20 +166,27 @@ type ListInput struct {
 	IncludeTotal   bool
 	IncludeDeleted bool
 	Search         string
-	// Facets, Include and Fields are field names. Each name is trimmed, and
-	// empty and repeated names are dropped.
+	// Facets, Include, Fields and Expand are field names. Each name is
+	// trimmed, and empty and repeated names are dropped.
 	Facets  []string
 	Include []string
 	Fields  []string
+	Expand  []string
+	// ExpandFields is the field mask of each expanded relation's rows, by
+	// relation (`fields[relation]`): names of the related resource's
+	// response fields, trimmed, empty and repeated ones dropped. Each
+	// relation must be one Expand names.
+	ExpandFields map[string][]string
 }
 
 // ParseListInput validates a list request against its resource: the JSON and
 // flat filters, bounded as one expression, sort, cursor, page size, the total,
-// deleted rows, search, facets, includes and the field mask. A negative page
-// size, deleted rows of a resource without them, or search on a resource
-// without search fields is E2067; a field filter, facet, include or field
-// mask name that names no field it can serve is E2071 (an include that is no
-// relation, E2083).
+// deleted rows, search, facets, includes, the field mask and the expansions
+// with their field masks. A negative page size, deleted rows of a resource
+// without them, or search on a resource without search fields is E2067; a
+// field filter, facet, include, expansion or field mask name that names no
+// field it can serve is E2071 (an include or expansion that is no such
+// relation, E2083). The expansions are bounded as parseExpand bounds them.
 func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 	req := &ListRequest{
 		cursor: in.Cursor, pageSize: r.pageSize,
@@ -183,10 +225,14 @@ func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 		return nil, err
 	}
 	for _, name := range req.fields {
-		member := r.maskable[name]
+		member := r.maskable[name].member
 		if member != "" {
 			req.members = append(req.members, member)
 		}
+	}
+	req.expand, err = r.parseExpand(in.Expand, in.ExpandFields, req.include, req.pageSize)
+	if err != nil {
+		return nil, err
 	}
 	return req, nil
 }
@@ -215,8 +261,9 @@ func unknownListField(msg, name string) *core.ParseError {
 // ParseList reads a list request's query parameters (filter.Param*) into a
 // ListInput and validates it with ParseListInput. A list parameter given
 // more than once, a page size that is not a positive integer, or a flag that
-// is not a boolean, is E2067: facets, include and fields are one
-// comma-separated value, as the body form takes one member each. The search
+// is not a boolean, is E2067: facets, include, fields, expand and each
+// expanded relation's fields[relation] are one comma-separated value, as
+// the body form takes one member each. The search
 // is read from filter.ParamSearch or from the parameter the search schema
 // advertises (core.WithSearchParam), and a request naming both is E2067.
 // Every other parameter that AcceptParams does not name is a field filter,
@@ -249,6 +296,7 @@ func (r *resourceCore) listInput(q url.Values) (ListInput, error) {
 		Facets:  splitNames(q.Get(filter.ParamFacets)),
 		Include: splitNames(q.Get(filter.ParamInclude)),
 		Fields:  splitNames(q.Get(filter.ParamFields)),
+		Expand:  splitNames(q.Get(filter.ParamExpand)),
 	}
 	if raw := q.Get(filter.ParamPageSize); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -264,6 +312,14 @@ func (r *resourceCore) listInput(q url.Values) (ListInput, error) {
 		return ListInput{}, err
 	}
 	for key, values := range q {
+		relation, masks := filter.ExpandFieldsRelation(key)
+		if masks && len(values) > 0 {
+			if in.ExpandFields == nil {
+				in.ExpandFields = map[string][]string{}
+			}
+			in.ExpandFields[relation] = splitNames(values[0])
+			continue
+		}
 		if len(values) == 0 || r.isListParam(key) || slices.Contains(r.accepted, key) {
 			continue
 		}
@@ -539,8 +595,18 @@ type ListPlan struct {
 // The SQL is the provider's dialect's. A nil req is a first page with no
 // filter; a request another resource parsed, a WithPaths view's or its
 // base's included, is ErrForeign. A provider that compiles no SQL refuses
-// it (ErrUnsupported).
+// it (ErrUnsupported). A request that expands relations (Expand) is
+// refused: List and ListPartial read an expansion's rows, which BuildList
+// compiles no statement for.
 func (r *resourceCore) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
+	if len(req.expansions()) > 0 {
+		return nil, fmt.Errorf("parse: %s: BuildList: the list request expands %s, whose rows List and ListPartial read", r.table, strings.Join(req.Expand(), ", "))
+	}
+	return r.buildList(req, s)
+}
+
+// buildList is BuildList of every request, its expansions left unread.
+func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -633,7 +699,11 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 	if err != nil {
 		return backend.ListRequest{}, err
 	}
-	composed := backend.ListRequest{Resource: r.desc, List: list, Include: slices.Clone(req.include)}
+	// An expanded relation's keys are its expansion's, at its own cap.
+	include := slices.DeleteFunc(slices.Clone(req.include), func(name string) bool {
+		return slices.ContainsFunc(req.expand, func(e listExpansion) bool { return e.name == name })
+	})
+	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand)}
 	return composed, nil
 }
 
@@ -703,8 +773,9 @@ func facetParam(name string) bool {
 // ParseFacets reads a facets request's query parameters: facets, the JSON
 // filter and the flat field filters, search and include_deleted, read and
 // refused as ParseList reads and refuses them. A list parameter that shapes
-// a page (cursor, sort, page_size, include_total, include, fields) is
-// E2067, never accepted and ignored. BuildFacets compiles the request.
+// a page (cursor, sort, page_size, include_total, include, expand, fields,
+// fields[relation]) is E2067, never accepted and ignored. BuildFacets
+// compiles the request.
 func (r *resourceCore) ParseFacets(q url.Values) (*ListRequest, error) {
 	for _, name := range slices.Sorted(maps.Keys(q)) {
 		if filter.IsListParam(name) && !facetParam(name) {
@@ -720,7 +791,7 @@ func (r *resourceCore) ParseFacets(q url.Values) (*ListRequest, error) {
 // soft-delete masking and policy. A request naming no facets compiles to
 // nil.
 func (r *resourceCore) BuildFacets(req *ListRequest, s Scope) (*filter.FacetQuery, error) {
-	plan, err := r.BuildList(req, s)
+	plan, err := r.buildList(req, s)
 	if err != nil {
 		return nil, err
 	}

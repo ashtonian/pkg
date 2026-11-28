@@ -24,6 +24,10 @@ type listSink[T any] struct {
 	total    *int64
 	facets   []filter.FacetResult
 	includes []pageInclude
+	// expand are the request's expansions, and expanded the rows each
+	// relation's Expanded scanned, by relation.
+	expand   []listExpansion
+	expanded map[string]map[string]any
 	// built is the page, once Keys or result has built it from items.
 	built *filter.Page[T]
 }
@@ -36,7 +40,7 @@ type pageInclude struct {
 }
 
 func (s *listSink[T]) Page(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, s.list.Columns)
 	s.items = items
 	return err
 }
@@ -45,12 +49,14 @@ func (s *listSink[T]) Count(n int64) { s.total = &n }
 
 func (s *listSink[T]) Facets(results []filter.FacetResult) { s.facets = results }
 
+func (s *listSink[T]) Reset() { *s = listSink[T]{r: s.r, list: s.list, expand: s.expand} }
+
 func (s *listSink[T]) Keys() ([]core.Key, error) {
 	page, err := s.page()
 	if err != nil {
 		return nil, err
 	}
-	if len(s.list.Include) == 0 || len(page.Items) == 0 {
+	if (len(s.list.Include) == 0 && len(s.list.Expand) == 0) || len(page.Items) == 0 {
 		return nil, nil
 	}
 	keys, err := s.r.keys(page.Items)
@@ -62,6 +68,23 @@ func (s *listSink[T]) Keys() ([]core.Key, error) {
 
 func (s *listSink[T]) Include(field string, rows filter.IncludeRows) {
 	s.includes = append(s.includes, pageInclude{field: field, rows: rows})
+}
+
+func (s *listSink[T]) Expanded(field string, rows backend.Rows) error {
+	i := slices.IndexFunc(s.expand, func(e listExpansion) bool { return e.name == field })
+	if i < 0 {
+		return fmt.Errorf("parse: %s: related rows of %q, which the list does not expand", s.r.table, field)
+	}
+	e := s.expand[i]
+	read, err := e.exp.target.expandedRows(rows, e.columns, e.mask)
+	if err != nil {
+		return err
+	}
+	if s.expanded == nil {
+		s.expanded = make(map[string]map[string]any, len(s.expand))
+	}
+	s.expanded[field] = read
+	return nil
 }
 
 // page is the page built from the rows Page scanned, truncated to the
@@ -79,7 +102,8 @@ func (s *listSink[T]) page() (*filter.Page[T], error) {
 }
 
 // result is the list's page with its total when the list counted, its
-// facet counts and its includes.
+// facet counts, its includes and its expansions' keys and rows, held to
+// each other (agree).
 func (s *listSink[T]) result() (*filter.Page[T], error) {
 	page, err := s.page()
 	if err != nil {
@@ -91,6 +115,11 @@ func (s *listSink[T]) result() (*filter.Page[T], error) {
 	page.Facets = filter.FacetMap(s.facets)
 	for _, include := range s.includes {
 		page.SetInclude(include.field, include.rows)
+	}
+	for _, e := range s.expand {
+		rows := s.expanded[e.name]
+		agree(page, e.name, rows)
+		page.SetExpanded(e.name, rows)
 	}
 	return page, nil
 }

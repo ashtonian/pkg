@@ -59,25 +59,53 @@ type Database struct {
 	provider *parse.Provider
 	catalog  *catalog
 	store    *store
-	closed   atomic.Bool
+	// observing is told of every part a request runs; nil for none.
+	observing *backend.Observing
+	closed    atomic.Bool
+}
+
+// Option configures Open.
+type Option func(*options)
+
+type options struct {
+	observer parse.Observer
+}
+
+// Observer reports every part the provider runs to o, as the SQL
+// providers report their statements (parse.Observer): a list's page (its
+// one pass, which counts too), facets, include and expand; an update's
+// current, owner and relations; the begin, commit and rollback of the
+// write an update runs in, or the savepoint and rollback to savepoint of
+// the transaction it runs in; and the begin, commit and rollback of a
+// transaction the provider began (parse.Provider.Begin). The commit and
+// rollback of a transaction the application began and wrapped (Tx) are
+// its own, and not reported. Without it nothing is reported, at the cost
+// of one check a part.
+func Observer(o parse.Observer) Option {
+	return func(opts *options) { opts.observer = o }
 }
 
 // Open opens an empty database and the provider on it, its tables holding
-// at most cfg.MaxRows rows each. It refuses a setting out of its range.
-func Open(_ context.Context, cfg Config) (*Database, error) {
+// at most cfg.MaxRows rows each, configured by opts. It refuses a setting
+// out of its range.
+func Open(_ context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if cfg.MaxRows < 1 {
 		return nil, fmt.Errorf("parsememory: max_rows: %d: must be at least 1", cfg.MaxRows)
 	}
-	db := &Database{catalog: newCatalog(), store: newStore(cfg.MaxRows)}
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	db := &Database{catalog: newCatalog(), store: newStore(cfg.MaxRows), observing: backend.NewObserving(Name, o.observer)}
 	db.provider = parse.NewProvider(backend.Provider{Name: Name, Storage: storage{}, DB: newDatabase(db)})
 	return db, nil
 }
 
-// Choice is the memory provider opened from cfg, for parseprovider.Open to
-// choose among the providers a binary links.
-func Choice(cfg Config) parseprovider.Choice {
+// Choice is the memory provider opened from cfg and opts (Open), for
+// parseprovider.Open to choose among the providers a binary links.
+func Choice(cfg Config, opts ...Option) parseprovider.Choice {
 	choice := parseprovider.Choice{Name: Name, Open: func(ctx context.Context) (parseprovider.Database, error) {
-		db, err := Open(ctx, cfg)
+		db, err := Open(ctx, cfg, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -406,6 +434,13 @@ func (t *Txn) Commit(context.Context) error {
 	}
 	t.settled()
 	return t.w.commit()
+}
+
+// done reports whether the transaction is committed or rolled back.
+func (t *Txn) done() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.w.done
 }
 
 // Rollback drops what the transaction wrote and releases the writer, once

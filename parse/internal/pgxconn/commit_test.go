@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 )
 
 // unsent is an error pgx reports for a statement it never sent.
@@ -23,7 +24,7 @@ type unsent struct{}
 func (unsent) Error() string     { return "conn closed before the statement was sent" }
 func (unsent) SafeToRetry() bool { return true }
 
-func TestCommitFailed_SaysWhetherTheCommitMayHaveTaken(t *testing.T) {
+func TestCommitOutcome_SaysWhetherTheCommitMayHaveTaken(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		err           error
@@ -40,29 +41,19 @@ func TestCommitFailed_SaysWhetherTheCommitMayHaveTaken(t *testing.T) {
 		{"the settle timeout run out in flight", context.DeadlineExceeded, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := commitFailed("products", tc.err)
+			err := commitOutcome(tc.err)
 			require.ErrorIs(t, err, tc.err)
-			failed, ok := errors.AsType[*parse.StatementError](err)
-			require.True(t, ok, "%v", err)
-			assert.Equal(t, "products", failed.Table, "the resource whose update commits")
-			assert.Equal(t, "commit", failed.Statement)
-			require.ErrorContains(t, err, "parse: products: commit: ")
 			assert.Equal(t, tc.unknown, errors.Is(err, parse.ErrCommitUnknown))
 			assert.Equal(t, tc.serialization, errors.Is(err, parse.ErrSerialization))
-			if tc.unknown {
-				require.ErrorContains(t, err, "parse: products: commit: commit outcome unknown: ")
+			// The commit stage's end is the cause; the request names it.
+			_, named := errors.AsType[*parse.StatementError](err)
+			assert.False(t, named, "%v", err)
+			if !tc.unknown && !tc.serialization {
+				assert.Equal(t, tc.err, err, "a known outcome is the cause as it is")
 			}
 		})
 	}
-	require.NoError(t, commitFailed("products", nil))
-
-	// A transaction's own commit (parse.Tx) belongs to no resource.
-	err := commitFailed("", io.ErrUnexpectedEOF)
-	failed, ok := errors.AsType[*parse.StatementError](err)
-	require.True(t, ok, "%v", err)
-	assert.Empty(t, failed.Table)
-	assert.Equal(t, "commit", failed.Statement)
-	require.ErrorIs(t, err, parse.ErrCommitUnknown)
+	require.NoError(t, commitOutcome(nil))
 }
 
 // A statement's failure carries the sentinel its SQLSTATE means, under the
@@ -83,7 +74,7 @@ func TestClassify(t *testing.T) {
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			pgErr := &pgconn.PgError{Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: tc.code}
-			err := parse.StatementFailed("products", "owner", classify(fmt.Errorf("reading rows: %w", pgErr)))
+			err := parse.StatementFailed("products", core.StageOwner, "", classify(fmt.Errorf("reading rows: %w", pgErr)))
 			require.ErrorIs(t, err, pgErr)
 			assert.Equal(t, tc.serialization, errors.Is(err, parse.ErrSerialization))
 			assert.Equal(t, tc.unknown, errors.Is(err, parse.ErrCommitUnknown))

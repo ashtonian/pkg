@@ -33,10 +33,10 @@ func corpusEngine() corpus.Engine {
 }
 
 // openCorpusStore opens a fresh database, closed when the case ends, and
-// the provider on it.
-func openCorpusStore(t testing.TB) (*parse.Provider, corpus.Store) {
+// the provider on it, reporting its stages to v's observer.
+func openCorpusStore(t testing.TB, v corpus.Variant) (*parse.Provider, corpus.Store) {
 	t.Helper()
-	db, err := parsememory.Open(t.Context(), parsememory.Config{MaxRows: corpusMaxRows})
+	db, err := parsememory.Open(t.Context(), parsememory.Config{MaxRows: corpusMaxRows}, parsememory.Observer(v.Observer))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	store := &corpusStore{db: db, rowKeyed: map[string]int64{}}

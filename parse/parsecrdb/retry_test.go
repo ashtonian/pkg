@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/internal/backend"
 )
 
 // clock is a RetryPolicy's jitter and sleep under a test's control: the
@@ -46,10 +48,16 @@ func serializationFailure() error {
 	return fmt.Errorf("parse: accounts: owner: %w: restart transaction", parse.ErrSerialization)
 }
 
+// firstAttempt is an update's request as the executor hands the policy its
+// first attempt.
+func firstAttempt() backend.Request {
+	return (*backend.Observing)(nil).Request("accounts", core.OperationUpdate)
+}
+
 // An update runs again after a serialization failure alone, up to its
-// attempts, each retry first discarding what the aborted attempt kept;
-// never after another failure, nor after a commit whose outcome is unknown,
-// even one that carries a serialization failure too.
+// attempts, each retry the request with its attempt's number; never after
+// another failure, nor after a commit whose outcome is unknown, even one
+// that carries a serialization failure too.
 func TestRetryPolicy_RunsAgainAfterSerializationFailures(t *testing.T) {
 	serialization := serializationFailure()
 	refused := errors.New("parse: accounts: owner: check violation")
@@ -73,14 +81,17 @@ func TestRetryPolicy_RunsAgainAfterSerializationFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &clock{pick: longest}
 			policy := c.on(RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
-			attempts, retries := 0, 0
-			err := policy.run(t.Context(), func() { retries++ }, func() error {
+			attempts := 0
+			op := firstAttempt()
+			err := policy.run(t.Context(), op, func(attempt backend.Request) error {
 				attempts++
+				want := op
+				want.Attempt = attempts
+				assert.Equal(t, want, attempt, "each attempt is the request, numbered")
 				return tc.results[attempts-1]
 			})
 			assert.Equal(t, len(tc.results), attempts)
-			assert.Equal(t, attempts-1, retries, "a retry before each attempt after the first")
-			assert.Len(t, c.slept, retries, "a wait before each retry")
+			assert.Len(t, c.slept, attempts-1, "a wait before each retry")
 			if tc.want == nil {
 				require.NoError(t, err)
 				return
@@ -96,7 +107,7 @@ func TestRetryPolicy_OneAttemptRetriesNothing(t *testing.T) {
 	serialization := serializationFailure()
 	c := &clock{pick: longest}
 	attempts := 0
-	err := c.on(RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour}).run(t.Context(), func() {}, func() error {
+	err := c.on(RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour}).run(t.Context(), firstAttempt(), func(backend.Request) error {
 		attempts++
 		return serialization
 	})
@@ -126,7 +137,7 @@ func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
 			c := &clock{pick: tc.pick}
 			policy := c.on(RetryPolicy{MaxAttempts: 6, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond})
 			attempts := 0
-			err := policy.run(t.Context(), func() {}, func() error {
+			err := policy.run(t.Context(), firstAttempt(), func(backend.Request) error {
 				attempts++
 				return serializationFailure()
 			})
@@ -147,7 +158,7 @@ func TestRetryPolicy_AnEndedContextStartsNoAttempt(t *testing.T) {
 	cancel(errors.New("shutting down"))
 	c := &clock{pick: func(time.Duration) time.Duration { return 0 }}
 	attempts := 0
-	err := c.on(RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}).run(ctx, func() {}, func() error {
+	err := c.on(RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}).run(ctx, firstAttempt(), func(backend.Request) error {
 		attempts++
 		return serialization
 	})
@@ -176,7 +187,7 @@ func TestRetryPolicy_WaitEndsWithTheContext(t *testing.T) {
 		},
 	}
 	attempts := 0
-	err := policy.run(ctx, func() {}, func() error {
+	err := policy.run(ctx, firstAttempt(), func(backend.Request) error {
 		attempts++
 		return serialization
 	})

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 	"github.com/ashtonian/pkg/parse/internal/pgxconn"
 	"github.com/ashtonian/pkg/parse/internal/sqlexec"
@@ -43,7 +44,11 @@ func FollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Durati
 		// CockroachDB reads an interval of whole microseconds.
 		begin = "BEGIN TRANSACTION AS OF SYSTEM TIME '-" + strconv.FormatInt(max(1, staleness.Microseconds()), 10) + "us'"
 	}
-	tx, err := pgxconn.NewDB(pool, savepoint).BeginTx(ctx, pgx.TxOptions{BeginQuery: begin})
+	// The read is the application's, begun without the provider: no
+	// observer is told of its begin, commit or rollback.
+	unobserved := (*backend.Observing)(nil).Request("", core.OperationTransaction)
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint})
+	tx, err := db.BeginTx(ctx, unobserved, pgx.TxOptions{BeginQuery: begin})
 	if err != nil {
 		return nil, fmt.Errorf("parsecrdb: follower read: %w", err)
 	}

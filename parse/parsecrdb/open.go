@@ -52,11 +52,11 @@ func (d *Database) FollowerRead(ctx context.Context) (*parse.Tx, error) {
 	return FollowerRead(ctx, d.Pool(), d.staleness)
 }
 
-// Choice is the CockroachDB provider opened from cfg, for parseprovider.Open
-// to choose among the providers a binary links.
-func Choice(cfg Config) parseprovider.Choice {
+// Choice is the CockroachDB provider opened from cfg and opts (Open), for
+// parseprovider.Open to choose among the providers a binary links.
+func Choice(cfg Config, opts ...Option) parseprovider.Choice {
 	choice := parseprovider.Choice{Name: Name, Open: func(ctx context.Context) (parseprovider.Database, error) {
-		db, err := Open(ctx, cfg)
+		db, err := Open(ctx, cfg, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -66,21 +66,23 @@ func Choice(cfg Config) parseprovider.Choice {
 }
 
 // Open opens a pool on the cluster cfg.DSN names, with the limits cfg sets,
-// and the provider on it (New) under ctx. It refuses, naming the setting, an
-// empty DSN, one of another database or one pgx does not read, a DSN that
-// sets the pool's limits, and a setting out of its range. Errors never quote
-// the DSN.
-func Open(ctx context.Context, cfg Config) (*Database, error) {
+// and the provider on it (New) under ctx, configured by cfg and then by
+// opts, such as Observer. It refuses, naming the setting, an empty DSN, one
+// of another database or one pgx does not read, a DSN that sets the pool's
+// limits, and a setting out of its range. Errors never quote the DSN.
+func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	retry := RetryPolicy{MaxAttempts: cfg.MaxAttempts, Backoff: cfg.RetryBackoff, MaxBackoff: cfg.RetryBackoffMax}
 	poolConfig, err := cfg.pool()
 	if err != nil {
 		return nil, err
 	}
+	configured := []Option{
+		ContainmentMaxValues(cfg.ContainmentMaxValues),
+		SettleTimeout(cfg.SettleTimeout),
+		Retries(retry),
+	}
 	db, err := pgxconn.Open(ctx, "parsecrdb", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*parse.Provider, error) {
-		return New(ctx, pool,
-			ContainmentMaxValues(cfg.ContainmentMaxValues),
-			SettleTimeout(cfg.SettleTimeout),
-			Retries(retry))
+		return New(ctx, pool, append(configured, opts...)...)
 	})
 	if err != nil {
 		return nil, err

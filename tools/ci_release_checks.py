@@ -30,6 +30,7 @@ CHECKS = {
     "httpx-release-check": ("httpx/", "tools/check-httpx-release.sh"),
     "parse-release-check": ("parse/", "tools/check-parse-release.sh"),
     "parse-client-release-check": ("parse/client/", "tools/check-parse-client-release.sh"),
+    "parse-client-resource-release-check": ("parse/client/resource/", "tools/check-parse-client-resource-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
     "tool-check": (ARCHIVE_TOOLING,),
@@ -45,6 +46,7 @@ CHECKS = {
 NESTED = {
     "config-release-check": ("config/kongprovider/", "config/examples/cookbook/"),
     "parse-release-check": ("parse/examples/server/", "parse/client/"),
+    "parse-client-release-check": ("parse/client/resource/",),
 }
 # Prose outside every module, and the scripts only their own job runs: the
 # parse benchmarks' and the SDK's.

@@ -22,6 +22,7 @@ updates:
       - /onepassword
       - /parse
       - /parse/client
+      - /parse/client/resource
       - /parse/examples/server
       - /parse/internal/pgxconn
       - /parse/parsecrdb

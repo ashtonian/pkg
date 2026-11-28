@@ -41,6 +41,13 @@ func sqlCases() []sqlCase {
 		{name: "PolicyStoredValues", run: policyStoredValues},
 
 		{name: "ExecutorContract", run: executorContract},
+		{name: "Observer", run: observer},
+
+		{name: "Expand_Caps", run: expandCaps},
+		{name: "Expand_Governed", run: expandGoverned},
+		{name: "Expand_Masks", run: expandMasks},
+		{name: "Expand_Relations", run: expandRelations},
+		{name: "Expand_SelfRelations", run: expandSelfRelations},
 
 		{name: "ArrayMatrix", run: arrayMatrix},
 		{name: "BuildFacetQuery_RelationFacet_KeysByCodePoint", run: buildFacetQueryRelationFacetKeysByCodePoint},
@@ -170,6 +177,7 @@ func sqlCases() []sqlCase {
 		{name: "RelationAlgebra", run: relationAlgebra},
 
 		{name: "List_NamesAScanFailureOnce", run: listNamesAScanFailureOnce},
+		{name: "ListPartial_ReadsTheMaskAndWhatThePageNeeds", run: listPartialReadsTheMaskAndWhatThePageNeeds},
 		{name: "RowScanner_EmbeddedStructs", run: rowScannerEmbeddedStructs},
 		{name: "RowScanner_RefusesWhatTheRowCannotHold", run: rowScannerRefusesWhatTheRowCannotHold},
 		{name: "RowScanner_Storage", run: rowScannerStorage},
@@ -179,6 +187,7 @@ func sqlCases() []sqlCase {
 		{name: "TenantKeyGraph", run: tenantKeyGraph},
 
 		{name: "In_TransactionsOfItsProvider", run: inTransactionsOfItsProvider},
+		{name: "OneSnapshot_ListsInTransactionsThatHoldOne", run: oneSnapshotListsInTransactionsThatHoldOne},
 
 		{name: "BuildUpdate_AnEmptyPatchIsAScopedRead", run: buildUpdateAnEmptyPatchIsAScopedRead},
 		{name: "BuildUpdate_ChangesOnlyTheScopedTargetRows", run: buildUpdateChangesOnlyTheScopedTargetRows},

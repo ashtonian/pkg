@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -19,8 +20,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/internal/dbtest"
 )
 
 // The test servers' variables, each a DSN pgx reads, as `make
@@ -129,15 +134,83 @@ func Context(t testing.TB) context.Context {
 }
 
 // Pool is a pgx pool on a fresh schema of the server (PoolConfig), closed
-// at cleanup.
+// at cleanup (ClosePool).
 func (s *Server) Pool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	pool, err := pgxpool.NewWithConfig(Context(t), s.PoolConfig(t))
 	if err != nil {
 		t.Fatalf("pgxtest: %s pool: %v", s.dsnEnv, err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() { ClosePool(t, pool) })
 	return pool
+}
+
+// ClosePool closes pool as a test ends. Close waits for every connection a
+// request acquired to be released, so one a request kept would hold the
+// test forever: after a minute the test fails instead, the pool left open.
+func ClosePool(t testing.TB, pool *pgxpool.Pool) {
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(time.Minute):
+		t.Errorf("pgxtest: closing the pool: %d of its connections still acquired after a minute", pool.Stat().AcquiredConns())
+	}
+}
+
+// CallerTx is the corpus's caller transaction (corpus.Engine.CallerTx) for
+// a pgx provider whose Tx is wrap: it runs fn in a pgx.Tx begun on conn's
+// pgx connection, wrapped, and rolls it back unless fn settled it. The
+// transaction reports each statement it sends to dbtest.OnStatement's hook
+// (announced).
+func CallerTx(wrap func(pgx.Tx) *parse.Tx) func(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error {
+	return func(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error {
+		return conn.Raw(func(driverConn any) (err error) {
+			c, ok := driverConn.(*stdlib.Conn)
+			if !ok {
+				return fmt.Errorf("conn is no pgx stdlib connection: %T", driverConn)
+			}
+			pgxTx, err := c.Conn().Begin(ctx)
+			if err != nil {
+				return err
+			}
+			tx := wrap(announced{Tx: pgxTx})
+			defer func() { err = errors.Join(err, tx.Rollback(context.WithoutCancel(ctx))) }()
+			return fn(tx, func(stmt string) ([]string, error) {
+				rows, err := pgxTx.Query(ctx, stmt)
+				if err != nil {
+					return nil, err
+				}
+				return pgx.CollectRows(rows, pgx.RowTo[string])
+			})
+		})
+	}
+}
+
+// announced is a caller's pgx.Tx that reports each statement it sends to
+// the hook dbtest.OnStatement put in the statement's context, as the
+// database parsesql.HookedMemoryDB opens does on SQLite (dbtest.Hooked).
+type announced struct {
+	pgx.Tx
+}
+
+func (c announced) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	for _, q := range b.QueuedQueries {
+		// pgx refuses the batch itself once a hook has ended ctx.
+		_ = dbtest.Announce(ctx, q.SQL)
+	}
+	return c.Tx.SendBatch(ctx, b)
+}
+
+func (c announced) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	err := dbtest.Announce(ctx, query)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return c.Tx.Exec(ctx, query, args...)
 }
 
 // PoolConfig creates a schema for the test, dropped at cleanup, and returns
@@ -176,6 +249,44 @@ func (s *Server) PoolConfig(t testing.TB) *pgxpool.Config {
 	// A startup parameter, so every connection opened from the config has
 	// it, whichever form the DSN takes.
 	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	return config
+}
+
+// Database creates a database for the test on a PostgreSQL server, dropped
+// at cleanup with the connections still on it, and returns the server's
+// config on that database. It is a database rather than the schema
+// PoolConfig gives, for connections that cannot carry the search_path
+// startup parameter: PgBouncer forwards it only where it tracks it
+// (PostgreSQL 18 and later) and refuses it elsewhere.
+func (s *Server) Database(t testing.TB) *pgxpool.Config {
+	t.Helper()
+	s.RequireSet(t)
+	base, err := s.ready()
+	if err != nil {
+		t.Fatalf("pgxtest: %s server: %v", s.dsnEnv, err)
+	}
+
+	name := "t_" + strings.ToLower(rand.Text())
+	limit := Timeout(t)
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	err = exec(ctx, base.ConnConfig, "CREATE DATABASE "+name)
+	if err != nil {
+		t.Fatalf("pgxtest: create database: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		// FORCE ends the connections still on it, such as those a PgBouncer
+		// holds to the server.
+		err := exec(ctx, base.ConnConfig, "DROP DATABASE "+name+" WITH (FORCE)")
+		if err != nil {
+			t.Logf("pgxtest: drop database %s: %v", name, err)
+		}
+	})
+
+	config := base.Copy()
+	config.ConnConfig.Database = name
 	return config
 }
 

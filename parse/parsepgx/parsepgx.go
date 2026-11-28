@@ -38,8 +38,9 @@ const savepoint = "parsepgx_update"
 type Option func(*config)
 
 type config struct {
-	dialect filter.PostgresDialect
-	settle  time.Duration
+	dialect  filter.PostgresDialect
+	settle   time.Duration
+	observer parse.Observer
 }
 
 // Collation is the code-point collation string sorts, keyset seeks and
@@ -58,12 +59,25 @@ func ContainmentMaxValues(n int) Option {
 	return func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
 }
 
-// SettleTimeout bounds each statement that settles an update's
-// transaction: COMMIT, ROLLBACK, RELEASE SAVEPOINT and ROLLBACK TO
-// SAVEPOINT. It must be positive; the default is
-// parse.DefaultSettleTimeout.
+// SettleTimeout bounds each statement that settles a transaction past the
+// caller's cancellation: an update's COMMIT, ROLLBACK, RELEASE SAVEPOINT
+// and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
+// failed. It must be positive; the default is parse.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
 	return func(cfg *config) { cfg.settle = d }
+}
+
+// Observer reports every stage the provider runs to o: each statement of
+// a resource's requests, each that begins or settles a transaction or
+// savepoint, and each wait for a pool's connection (parse.StageAcquire)
+// (parse.Observer). The statements of one batch are sent together, so
+// their stages start together and each ends as its result is read. The
+// commit and rollback of a transaction the application began and wrapped
+// (Tx) are its own, and not reported. Without it nothing is reported, at
+// the cost of one check a stage. A typed nil pointer is an observer, not
+// none (parse.Observer).
+func Observer(o parse.Observer) Option {
+	return func(cfg *config) { cfg.observer = o }
 }
 
 // New opens the PostgreSQL provider over pool: it checks under ctx that the
@@ -94,7 +108,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	if err != nil {
 		return nil, err
 	}
-	p := parse.NewProvider(sqlexec.Provider(Name, cfg.dialect, pgxconn.NewDB(pool, savepoint), cfg.settle))
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint})
+	p := parse.NewProvider(sqlexec.Provider(Name, cfg.dialect, db, cfg.settle, cfg.observer))
 	return p, nil
 }
 

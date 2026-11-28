@@ -60,11 +60,11 @@ func (d *Database) Close() error {
 	return nil
 }
 
-// Choice is the SQLite provider opened from cfg, for parseprovider.Open to
-// choose among the providers a binary links.
-func Choice(cfg Config) parseprovider.Choice {
+// Choice is the SQLite provider opened from cfg and opts (Open), for
+// parseprovider.Open to choose among the providers a binary links.
+func Choice(cfg Config, opts ...Option) parseprovider.Choice {
 	choice := parseprovider.Choice{Name: Name, Open: func(ctx context.Context) (parseprovider.Database, error) {
-		db, err := Open(ctx, cfg)
+		db, err := Open(ctx, cfg, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -92,11 +92,12 @@ func ownedParams() []ownedParam {
 
 // Open opens the SQLite database cfg.DSN names through modernc.org/sqlite,
 // with parse's SQL functions registered (Register) and the connection
-// limits cfg sets, and the provider on it (New) under ctx. It refuses,
-// naming the setting, a DSN of another database or of a form the driver
-// does not open, a DSN that sets what a setting owns, and a setting out of
-// its range. Errors never quote the DSN.
-func Open(ctx context.Context, cfg Config) (*Database, error) {
+// limits cfg sets, and the provider on it (New) under ctx, configured by
+// cfg and then by opts, such as Observer. It refuses, naming the
+// setting, a DSN of another database or of a form the driver does not
+// open, a DSN that sets what a setting owns, and a setting out of its
+// range. Errors never quote the DSN.
+func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	dsn, err := cfg.dsn()
 	if err != nil {
 		return nil, err
@@ -116,7 +117,7 @@ func Open(ctx context.Context, cfg Config) (*Database, error) {
 	db.SetMaxIdleConns(cfg.MaxOpenConns)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	p, err := New(ctx, db, SettleTimeout(cfg.SettleTimeout))
+	p, err := New(ctx, db, append([]Option{SettleTimeout(cfg.SettleTimeout)}, opts...)...)
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}

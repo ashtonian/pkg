@@ -1,6 +1,8 @@
 package sqlplan
 
 import (
+	"strings"
+
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
@@ -34,7 +36,7 @@ func CompileList(d filter.Dialect, req backend.ListRequest) (*List, error) {
 		return nil, err
 	}
 	list := &List{
-		Page:     Statement{SQL: "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment, Args: res.Args},
+		Page:     Statement{SQL: "SELECT " + projection(req, sql) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment, Args: res.Args},
 		Fragment: res.Fragment,
 		Facets:   res.Facets,
 	}
@@ -42,6 +44,28 @@ func CompileList(d filter.Dialect, req backend.ListRequest) (*List, error) {
 		list.Count = &Statement{SQL: res.CountSQL, Args: res.CountArgs}
 	}
 	return list, nil
+}
+
+// projection is what the page selects (projectionOf).
+func projection(req backend.ListRequest, sql *backend.SQLResource) string {
+	return projectionOf(req.Resource, sql, req.Columns)
+}
+
+// projectionOf is what a statement over res selects: every column, or the
+// terms of columns, a subsequence of res.Columns.
+func projectionOf(res *backend.Resource, sql *backend.SQLResource, columns []string) string {
+	if columns == nil {
+		return sql.Projection
+	}
+	terms := make([]string, 0, len(columns))
+	next := 0
+	for i, column := range res.Columns {
+		if next < len(columns) && columns[next] == column {
+			terms = append(terms, sql.Terms[i])
+			next++
+		}
+	}
+	return strings.Join(terms, ", ")
 }
 
 // Includes are the statements reading, for each relation field req
@@ -63,6 +87,40 @@ func Includes(d filter.Dialect, req backend.ListRequest, owners []core.Key) ([]f
 		if q.SQL != "" {
 			out = append(out, q)
 		}
+	}
+	return out, nil
+}
+
+// Expansion is the statement one expansion of a list reads: its pairs,
+// ranked as an include of its relation ranks them at its per-owner cap,
+// each with the related row it names.
+type Expansion struct {
+	Query filter.ExpandQuery
+	Statement
+}
+
+// Expansions are the statements of each expansion of req
+// (backend.ListRequest.Expand) for owners, the page's rows' keys
+// normalized (backend.ListSink.Keys), scoped as the list was
+// (filter.BuildExpandQuery), each reading its target's columns. No owners
+// need none.
+func Expansions(d filter.Dialect, req backend.ListRequest, owners []core.Key) ([]Expansion, error) {
+	if len(req.Expand) == 0 || len(owners) == 0 {
+		return nil, nil
+	}
+	out := make([]Expansion, len(req.Expand))
+	for i, e := range req.Expand {
+		sql, err := sqlOf(e.Target)
+		if err != nil {
+			return nil, err
+		}
+		q, err := filter.BuildExpandQuery(e.Relation, d, owners,
+			filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(req.Resource.Schema),
+			filter.WithMaxIncludePerRelation(e.PerOwner))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = Expansion{Query: q, Statement: Statement{SQL: q.SQL(projectionOf(e.Target, sql, e.Columns)), Args: q.Args}}
 	}
 	return out, nil
 }

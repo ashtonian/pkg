@@ -100,6 +100,10 @@ class ReleaseChecks(unittest.TestCase):
             # requests it records in parse's testdata.
             ("parse/client/page.go",): ["parse-client-release-check", "docs-check"],
             ("tools/check-parse-client-release.sh",): ["parse-client-release-check"],
+            # The resource client is a module of its own, nested in the
+            # client's, requiring the client's release.
+            ("parse/client/resource/client.go",): ["parse-client-resource-release-check", "docs-check"],
+            ("tools/check-parse-client-resource-release.sh",): ["parse-client-resource-release-check"],
             ("parse/testdata/client_requests.json",): ["parse-release-check", "docs-check"],
             ("httpx/codec/proto/codec.go",): ["httpx-release-check", "docs-check"],
             ("tools/check-httpx-release.sh",): ["httpx-release-check"],
@@ -294,19 +298,20 @@ class Scope(unittest.TestCase):
         self.assertEqual(re.findall(r"run: make (\S+)", job("cookbook-postgres")), ["cookbook-integration"])
 
     def test_parse_example_runs_its_walkthrough_on_every_makefile_server(self):
-        # The example replaces Parse and every provider with the working tree,
-        # outside the workspace the package graph loads: any file of parse's
-        # but its Go client's, a module the example does not require, runs it.
+        # The example replaces Parse, every provider, its Go client and the
+        # resource client with the working tree, outside the workspace the
+        # package graph loads: any file of parse's runs it.
         globs = SCOPE_JOBS["parse-example"]
         for path in ("parse/examples/server/README.md", "parse/examples/server/go.sum", "parse/list.go",
                      "parse/parsepgx/open.go", "parse/parsecrdb/open.go", "parse/internal/pgxconn/pool.go",
-                     "parse/docs/queries.md", "parse/go.mod"):
+                     "parse/docs/queries.md", "parse/go.mod", "parse/client/page.go", "parse/client/resource/client.go"):
             with self.subTest(path=path):
                 self.assertTrue(selects(globs, path))
-        for path in ("parse/client/page.go", "parse/client/go.mod", "config/load.go"):
-            with self.subTest(path=path):
-                self.assertFalse(selects(globs, path))
-        self.assertNotIn("github.com/ashtonian/pkg/parse/client", (ROOT / "parse/examples/server/go.mod").read_text())
+        self.assertFalse(selects(globs, "config/load.go"))
+        example_mod = (ROOT / "parse/examples/server/go.mod").read_text()
+        for module in ("parse/client", "parse/client/resource"):
+            with self.subTest(module=module):
+                self.assertIn(f"github.com/ashtonian/pkg/{module} => ../../{module.removeprefix('parse/')}\n", example_mod)
         # Its check runs here alone, on servers the Makefile starts, required.
         self.assertNotIn("parse-example-check", ci.CHECKS)
         example = job("parse-example")

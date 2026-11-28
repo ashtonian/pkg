@@ -93,7 +93,7 @@ func TestJSONStorage_QueryAndUpdateEveryExecMode(t *testing.T) {
 		Raw: json.RawMessage(`null`), Pointer: new("pointed"), Decoded: jsonDecoded{Value: "custom", Calls: 1},
 		Native: []string{"native"}, Binary: []byte("a"), Secret: "private",
 	}
-	for name, mode := range jsonExecModes() {
+	for name, mode := range execModes() {
 		t.Run(name, func(t *testing.T) {
 			pool := c.open(t, ctx, mode)
 			p := provider(t, ctx, pool)
@@ -149,7 +149,7 @@ func TestJSONStorage_RejectsLossyRowsEveryExecMode(t *testing.T) {
 	_, err := setup.Exec(ctx, `CREATE TABLE stored_values (id text PRIMARY KEY, value json, name text);
 		CREATE TABLE value_labels (value_id text, label_id text, PRIMARY KEY(value_id,label_id))`)
 	require.NoError(t, err)
-	for name, mode := range jsonExecModes() {
+	for name, mode := range execModes() {
 		t.Run(name, func(t *testing.T) {
 			pool := c.open(t, ctx, mode)
 			p := provider(t, ctx, pool)
@@ -192,14 +192,4 @@ func rejectJSONRow[T any](t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	var labels int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM value_labels`).Scan(&labels))
 	assert.Zero(t, labels)
-}
-
-func jsonExecModes() map[string]pgx.QueryExecMode {
-	return map[string]pgx.QueryExecMode{
-		"cache statement": pgx.QueryExecModeCacheStatement,
-		"cache describe":  pgx.QueryExecModeCacheDescribe,
-		"describe exec":   pgx.QueryExecModeDescribeExec,
-		"exec":            pgx.QueryExecModeExec,
-		"simple protocol": pgx.QueryExecModeSimpleProtocol,
-	}
 }

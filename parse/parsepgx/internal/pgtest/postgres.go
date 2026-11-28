@@ -80,6 +80,13 @@ func PostgresPoolConfig(t testing.TB) *pgxpool.Config {
 	return postgresServer.PoolConfig(t)
 }
 
+// PostgresPool is a pgx pool on a fresh schema of the Postgres server,
+// closed at cleanup.
+func PostgresPool(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	return postgresServer.Pool(t)
+}
+
 // PostGISPoolConfig is PostgresPoolConfig on the PostGIS server, with the
 // PostGIS extension enabled in its public schema, for geo predicates.
 func PostGISPoolConfig(t testing.TB) *pgxpool.Config {

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -413,18 +414,18 @@ func ktResources(t *testing.T, p *parse.Provider) ktGraph {
 		readings: parse.MustResource[ktReading](p, "kt_readings", parse.PrimaryKey("device_id", "at")),
 		alerts:   parse.MustResource[ktAlert](p, "kt_alerts"),
 	}
-	all := []parse.RelationOption{parse.Indexed(), parse.Includable(), parse.Facetable()}
+	all := []parse.RelationOption{parse.Indexed(), parse.Includable(), parse.Facetable(), parse.Expandable()}
 	writable := slices.Concat(all, []parse.RelationOption{parse.Writable()})
 	reading := []string{"device_id", "at"}
 	require.NoError(t, g.prices.Relate("notes", parse.HasMany(g.notes, "price_id", all...)))
 	require.NoError(t, g.prices.Relate("tags", parse.ManyToMany(g.tags, parse.Through("kt_price_tags", "price_id", "tag_id"), writable...)))
-	require.NoError(t, g.notes.Relate("price", parse.BelongsTo(g.prices, "price_id")))
+	require.NoError(t, g.notes.Relate("price", parse.BelongsTo(g.prices, "price_id", parse.Expandable())))
 	require.NoError(t, g.tags.Relate("prices", parse.ManyToMany(g.prices, parse.Through("kt_price_tags", "tag_id", "price_id"), writable...)))
 	require.NoError(t, g.ticks.Relate("tags", parse.ManyToMany(g.tags, parse.Through("kt_tick_tags", "tick_at", "tag_id"), writable...)))
 	require.NoError(t, g.tags.Relate("ticks", parse.ManyToMany(g.ticks, parse.Through("kt_tick_tags", "tag_id", "tick_at"), writable...)))
 	require.NoError(t, g.readings.Relate("alerts", parse.HasMany(g.alerts, reading, all...)))
 	require.NoError(t, g.readings.Relate("tags", parse.ManyToMany(g.tags, parse.Through("kt_reading_tags", reading, "tag_id"), writable...)))
-	require.NoError(t, g.alerts.Relate("reading", parse.BelongsTo(g.readings, reading)))
+	require.NoError(t, g.alerts.Relate("reading", parse.BelongsTo(g.readings, reading, parse.Expandable())))
 	require.NoError(t, g.tags.Relate("readings", parse.ManyToMany(g.readings, parse.Through("kt_reading_tags", "tag_id", reading), writable...)))
 	return g
 }
@@ -605,6 +606,44 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		}
 	})
 
+	// An expansion joins its rows as a relation join compares the key, so a
+	// key stored as "1.50" meets 1.5, and names each row by the text its
+	// include names the key by: a decimal's and a timestamp's canonical
+	// text, a key of several columns as its JSON array.
+	t.Run("expansions", func(t *testing.T) {
+		names := map[string]string{"1.5": "one", "2": "two", "12345678901234567890": "big", "12345678901234567891": "bigger"}
+		tags := crxPage(t, g.tags, url.Values{filter.ParamExpand: {"prices,ticks,readings"}})
+		assert.Equal(t, map[string][]string{
+			"blue": {"1.5", "12345678901234567890"}, "green": {"12345678901234567891"}, "red": {"1.5", "2"},
+		}, tags.Relations["prices"])
+		assert.Equal(t, names, ktExpanded(t, tags, "prices", func(p ktPrice) string { return p.Name }))
+		assert.Equal(t, map[string][]string{"blue": {ktText(ktT1)}, "red": {ktText(ktT0)}}, tags.Relations["ticks"])
+		assert.Equal(t, map[string]string{ktText(ktT0): "zero", ktText(ktT1): "one"}, ktExpanded(t, tags, "ticks", func(k ktTick) string { return k.Name }))
+		assert.Equal(t, map[string][]string{
+			"blue": {ktReadingText("d1", ktT1)}, "red": {ktReadingText("d1", ktT0), ktReadingText("d2", ktT0)},
+		}, tags.Relations["readings"])
+		assert.Equal(t, map[string]int64{ktReadingText("d1", ktT0): 1, ktReadingText("d1", ktT1): 2, ktReadingText("d2", ktT0): 3},
+			ktExpanded(t, tags, "readings", func(r ktReading) int64 { return r.Value }))
+
+		prices := crxPage(t, g.prices, url.Values{filter.ParamExpand: {"notes,tags"}})
+		assert.Equal(t, map[string][]string{"1.5": {"n1", "n3"}, "12345678901234567890": {"n2"}, "12345678901234567891": {"n4"}}, prices.Relations["notes"])
+		assert.Equal(t, map[string]string{"n1": "1.5", "n2": "12345678901234567890", "n3": "1.5", "n4": "12345678901234567891"},
+			ktExpanded(t, prices, "notes", func(n ktNote) string { return n.PriceID.String() }))
+		assert.Equal(t, []string{"blue", "green", "red"}, slices.Sorted(maps.Keys(ktExpanded(t, prices, "tags", crxTagKeyOf))))
+
+		notes := crxPage(t, g.notes, url.Values{filter.ParamExpand: {"price"}})
+		assert.Equal(t, map[string][]string{"n1": {"1.5"}, "n2": {"12345678901234567890"}, "n3": {"1.5"}, "n4": {"12345678901234567891"}}, notes.Relations["price"])
+		delete(names, "2")
+		assert.Equal(t, names, ktExpanded(t, notes, "price", func(p ktPrice) string { return p.Name }), "a parent several rows name is carried once")
+
+		alerts := crxPage(t, g.alerts, url.Values{filter.ParamExpand: {"reading"}})
+		assert.Equal(t, map[string][]string{
+			"a1": {ktReadingText("d1", ktT0)}, "a2": {ktReadingText("d1", ktT1)}, "a3": {ktReadingText("d2", ktT0)},
+		}, alerts.Relations["reading"], "a4 names no reading")
+		assert.Equal(t, map[string]int64{ktReadingText("d1", ktT0): 1, ktReadingText("d1", ktT1): 2, ktReadingText("d2", ktT0): 3},
+			ktExpanded(t, alerts, "reading", func(r ktReading) int64 { return r.Value }))
+	})
+
 	t.Run("memberships", func(t *testing.T) {
 		member := func(field, table, project string) parse.Scope {
 			scope := parse.Scope{Policy: &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{
@@ -754,6 +793,19 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 			})
 		}
 	})
+}
+
+// ktExpanded are page's expanded rows of relation by key text, each as
+// read reads it.
+func ktExpanded[U, T any, V any](t *testing.T, page *filter.Page[T], relation string, read func(U) V) map[string]V {
+	t.Helper()
+	rows, err := parse.ExpandedRows[U](page, relation)
+	require.NoError(t, err)
+	out := make(map[string]V, len(rows))
+	for key, row := range rows {
+		out[key] = read(row.Item)
+	}
+	return out
 }
 
 func ktPriceKey(p ktPrice) string { return p.ID.String() }

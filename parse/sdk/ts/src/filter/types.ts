@@ -1,5 +1,8 @@
 import type { FieldType } from "../core/types.js";
 import type { Wire } from "../core/wire.js";
+import type { ExpandableField, ExpandFields, FilterExpression, IncludableField, ListFacetField, MaskField, SortableField, SortString } from "./capabilities.js";
+
+export type { FilterExpression } from "./capabilities.js";
 
 /** Filter operator (mirrors Go filter.FilterOperator). */
 export type FilterOperator =
@@ -92,21 +95,12 @@ export type NestedFilter<V> =
     ? [E] extends [string | number | boolean] ? ElementCondition<E> : Record<string, unknown>
     : Record<string, unknown>;
 
-/** A filter expression for resource type T. */
-export type FilterExpression<T> = {
-  [K in keyof T & string]?: T[K] | FilterOperators<T[K]>;
-} & {
-  $and?: FilterExpression<T>[];
-  $or?: FilterExpression<T>[];
-  $not?: FilterExpression<T>;
-};
-
 /** Sort direction. */
 export type SortDirection = "asc" | "desc";
 
-/** A single sort field + direction. */
-export interface SortField<T> {
-  field: keyof T & string;
+/** A single sort field + direction: a sortable field of X when X declares its capabilities, any member of the row type X otherwise. */
+export interface SortField<X> {
+  field: SortableField<X>;
   order?: SortDirection;
 }
 
@@ -136,6 +130,8 @@ export interface FilterFieldSchema {
   searchable?: boolean;
   /** A relation field whose related IDs a list can project (`include`). */
   includable?: boolean;
+  /** A relation field whose rows a list can return beside its items (`expand`), each a row of `relation.target`. */
+  expandable?: boolean;
   group?: string;
   order?: number;
   geo_config?: { storage_type: string; srid: number };
@@ -178,12 +174,18 @@ export interface FacetBucket {
   count: number;
 }
 
-/** Options accepted by a list call; each maps to one query parameter. */
-export interface ListOptions<T> {
+/** Options accepted by a list call; each maps to one query parameter. X is
+ *  the resource's row type, or the declaration of its capabilities
+ *  (`ResourceCapabilities`), which types the filter, sort, include, facets,
+ *  field mask, expansions and each expansion's mask by what the server
+ *  takes. */
+export interface ListOptions<X> {
   /** `filter` — JSON filter expression. */
-  filter?: FilterExpression<T>;
-  /** `sort` — `"-price,name"`, or sort fields. */
-  sort?: SortField<T>[] | string;
+  filter?: FilterExpression<X>;
+  /** `sort` — sort fields, or their text: `"-price,name"`; for a declared X
+   *  one term (`"-price"`) or a `sort<X>()` builder's text, a comma list
+   *  being written as sort fields. */
+  sort?: SortField<X>[] | SortString<X>;
   /** `cursor` — a `page_info` cursor from an earlier page: its `end_cursor`
    *  fetches the page after it, its `start_cursor` the page before it. */
   cursor?: string;
@@ -196,14 +198,26 @@ export interface ListOptions<T> {
   /** `search` — free-text search. */
   search?: string;
   /** `include` — relation fields whose related IDs the page carries in `_relations`. */
-  include?: readonly string[];
+  include?: readonly IncludableField<X>[];
   /** `facets` — facetable fields whose counts over the matched rows the page carries in `facets`. */
-  facets?: readonly string[];
+  facets?: readonly ListFacetField<X>[];
   /** `fields` — the response field mask: the members each item carries.
-   *  The server refuses a name that is no field of its response (E2071).
-   *  The schema document lists no maskable names, so `validateBeforeSend`
-   *  does not check the mask. */
-  fields?: readonly string[];
+   *  The server refuses a name that is no field of its response (E2071);
+   *  `validateBeforeSend` checks each against the schema document's
+   *  `mask.fields`, when it has a mask. */
+  fields?: readonly MaskField<X>[];
+  /** `expand` — expandable relation fields whose related IDs the page
+   *  carries in `_relations` and whose rows it carries in `_expanded`, one
+   *  hop away. The server caps the rows per item (an item cut there is in
+   *  `_truncated`) and per page (a page too large to carry one row per item
+   *  is E2067 on `page_size`). */
+  expand?: readonly ExpandableField<X>[];
+  /** `fields[<relation>]` — each expanded relation's field mask, by
+   *  relation: the members each of its rows carries, names of the target
+   *  resource's `mask.fields`, which a declared X types by the target's
+   *  declaration. A relation it leaves out, or names with no field, carries
+   *  every member; a relation the list does not expand is E2067. */
+  expandFields?: ExpandFields<X>;
 }
 
 /** Pagination state (mirrors Go filter.PageInfo). */
@@ -219,17 +233,19 @@ export interface PageInfo {
 export interface ListResult<T> {
   items: T[];
   page_info: PageInfo;
-  /** `include` projections: relation field → owner id → related ids. */
+  /** `include` and `expand` projections: relation field → owner id → related ids. */
   _relations?: Record<string, Record<string, string[]>>;
-  /** `include` owners whose related ids were cut at the per-owner cap: relation field → owner ids. */
+  /** `include` and `expand` owners whose related ids were cut at the per-owner cap: relation field → owner ids. */
   _truncated?: Record<string, string[]>;
+  /** `expand` rows: relation field → related id (as `_relations` names it) → the row, under the relation's `fields[<relation>]` mask; each row once, however many items name it. */
+  _expanded?: Record<string, Record<string, Record<string, unknown>>>;
   /** `facets` counts: field → buckets, terms by count then key, ranges as declared. */
   facets?: FacetResult;
 }
 
 /** Options for a facet request: the population whose counts to return. */
-export interface FacetOptions<T> {
-  filter?: FilterExpression<T>;
+export interface FacetOptions<X> {
+  filter?: FilterExpression<X>;
   /** Free-text search: counts describe the list the same search returns. */
   search?: string;
   includeDeleted?: boolean;

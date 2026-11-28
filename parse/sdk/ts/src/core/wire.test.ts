@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import { decimalInteger } from "./decimal.js";
-import { fromWire } from "./wire.js";
+import { fromWire, trimSpace } from "./wire.js";
+
+describe("trimSpace", () => {
+  it("trims what Go's strings.TrimSpace trims, not what String.prototype.trim does", () => {
+    const goSpaces = "\t\n\v\f\r \u0085                 　";
+    expect(trimSpace(`${goSpaces}a b${goSpaces}`)).toBe("a b");
+    expect(trimSpace("\u0085name")).toBe("name");
+    expect(trimSpace("﻿name﻿")).toBe("﻿name﻿");
+    expect(trimSpace("   ")).toBe("");
+    expect(trimSpace("")).toBe("");
+  });
+});
 
 describe("fromWire", () => {
   it("reads a quoted integer as its exact text", () => {

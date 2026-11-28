@@ -59,22 +59,87 @@ func (r *resourceCore) joins(tx *Tx) error {
 	return nil
 }
 
+// ListOption configures List.
+type ListOption func(*listConfig)
+
+type listConfig struct {
+	snapshot bool
+}
+
+// OneSnapshot reads the page, its total, its facets and its includes from
+// one snapshot of the database, so they describe the same rows whatever
+// commits while the list reads. Outside a transaction a SQL provider reads
+// on one connection in a read-only transaction of its own: on PostgreSQL
+// REPEATABLE READ READ ONLY, its BEGIN and COMMIT sent in the round trips
+// the list takes anyway (an empty page that asks for includes takes one
+// more, for the COMMIT); on SQLite a deferred read transaction, which takes
+// no write lock. In a transaction the resource runs in (In) the list reads
+// there when the transaction holds one snapshot for its life — any SQLite
+// or memory transaction, a PostgreSQL one at REPEATABLE READ or
+// SERIALIZABLE — and is refused with ErrSnapshotIsolation otherwise. The
+// memory provider reads every list from one snapshot, asked or not.
+func OneSnapshot() ListOption {
+	return func(c *listConfig) { c.snapshot = true }
+}
+
+// listOptions applies opts to the composed list.
+func listOptions(list *backend.ListRequest, opts []ListOption) {
+	var cfg listConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	list.Snapshot = cfg.snapshot
+}
+
 // List composes req under scope s, as BuildList does, and reads the page on
 // the provider's database: its rows, its total when the request asks for
 // it, its facet counts, and the related keys of its rows for each relation
 // it includes. On a SQL provider the page, count and facet statements are
 // sent together, and the includes, which need the page's keys, after them.
-// Each statement runs in its own snapshot unless the resource runs in a
-// transaction that holds one (In, on PostgreSQL at REPEATABLE READ or
-// stricter); hold one when the total and facets must describe exactly the
-// page's rows under concurrent writes.
-func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope) (*filter.Page[T], error) {
+// Each statement runs in its own snapshot unless the list asks for one
+// (OneSnapshot) or the resource runs in a transaction that holds one (In,
+// on PostgreSQL at REPEATABLE READ or stricter): ask for one when the total,
+// facets and includes must describe exactly the page's rows under
+// concurrent writes.
+func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
 	list, err := r.composeList(req, s)
 	if err != nil {
 		return nil, err
 	}
-	sink := &listSink[T]{r: r, list: list}
-	err = r.exec.List(ctx, list, sink)
+	listOptions(&list, opts)
+	return r.list(ctx, list, req.expansions())
+}
+
+// ListPartial reads the page as List does under the request's field mask
+// (ListRequest.Fields), and selects only the columns its items need: the
+// columns of the fields the mask names, and the ones the page reads its
+// cursors and includes from, its key and its sort's columns. Each item
+// says which fields it carries (Partial) and encodes as those alone, as
+// parsehttp.MaskPage narrows a List page. Without a mask it reads every
+// column, and each item carries every field.
+func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
+	list, err := r.composeList(req, s)
+	if err != nil {
+		return nil, err
+	}
+	listOptions(&list, opts)
+	var mask *fieldMask
+	if req != nil && len(req.fields) > 0 {
+		mask = newFieldMask(req.fields, req.members)
+		list.Columns = r.maskColumns(req.fields, list.List.Plan())
+	}
+	page, err := r.list(ctx, list, req.expansions())
+	if err != nil {
+		return nil, err
+	}
+	return partialPage(page, mask), nil
+}
+
+// list runs the composed list, which expands expand, on the resource's
+// executor and builds its page.
+func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
+	sink := &listSink[T]{r: r, list: list, expand: expand}
+	err := r.exec.List(ctx, list, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -167,10 +232,16 @@ func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope
 }
 
 // scanRows scans rows, a result's over Columns, through the row contract.
-// A provider that reports which of the result's columns are documents
+func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
+	return r.scanRowsOver(rows, nil)
+}
+
+// scanRowsOver scans rows, a result's over columns, a subsequence of the
+// columns the resource reads, or over every one when columns is nil. A
+// provider that reports which of the result's columns are documents
 // (backend.Rows.Documents) does so once the first row is read; they decode
 // as stored documents, so their rules are built then.
-func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
+func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, error) {
 	var (
 		out   []T
 		rules *rowRules
@@ -178,7 +249,7 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 	for rows.Next() {
 		if rules == nil {
 			var err error
-			rules, err = r.rulesFor(rows.Documents())
+			rules, err = r.rulesFor(columns, rows.Documents())
 			if err != nil {
 				return nil, err
 			}
@@ -196,14 +267,18 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 	return out, nil
 }
 
-// rulesFor are the scan rules for a result whose documents columns the
-// database reports as JSON documents: the resource's own when there are
-// none. Its errors, as a scan's, are a statement's, which name the table.
-func (r *resourceCore) rulesFor(documents []string) (*rowRules, error) {
-	if len(documents) == 0 {
+// rulesFor are the scan rules for a result over columns (every column the
+// resource reads when nil) whose documents columns the database reports as
+// JSON documents: the resource's own for every column and no such report.
+// Its errors, as a scan's, are a statement's, which name the table.
+func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) {
+	if columns == nil && len(documents) == 0 {
 		return &r.scanRules, nil
 	}
-	rules, err := r.rowRules(ScanJSON(documents...))
+	if columns == nil {
+		columns = r.read
+	}
+	rules, err := r.rowRulesOver(columns, ScanJSON(documents...))
 	if err != nil {
 		return nil, err
 	}

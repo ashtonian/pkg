@@ -193,7 +193,49 @@ Request documents (JSON filters, JSON Patch and merge patch bodies) decode with 
 
 ## Schema discovery
 
-`parse.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `parse.RegisterResource(registry, resource)` or `parse.MustRegisterResource`: its filter schema (relations included), patch, sort and search schemas, under its table. `parse.Register[T](registry)` or `parse.MustRegister[T]` generate schemas for a type no `Resource` serves, with the registry's generator options; they never mirror a resource, which has its own relations, read set, computed columns and options. A name is registered once: a second registration under it, such as a second resource over the same table, is `parse.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers. See [HTTP and errors](http-errors.md) for routing and [TypeScript integration](integrations.md#typescript-client) for consuming the schema.
+`parse.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `parse.RegisterResource(registry, resource)` or `parse.MustRegisterResource`: its filter schema (relations included), patch, sort and search schemas, under its table. `parse.Register[T](registry)` or `parse.MustRegister[T]` generate schemas for a type no `Resource` serves, with the registry's generator options; they never mirror a resource, which has its own relations, read set, computed columns and options. A name is registered once: a second registration under it, such as a second resource over the same table, is `parse.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers.
+
+Every document carries a `revision`: the first 128 bits of the SHA-256 of its JSON with the revision empty, in hex. A document's `resource` and `revision` are its identity, the key a client caches it by; the same schemas give the same revision on every replica that runs the same code, and any change to what the document says changes it.
+
+The registry builds, hashes and encodes each document once, on its first request, and again only after `Relate` changes the resource's schemas (a relation declared after the resource was registered). `EncodedSchemaForContext(ctx, name)` returns that encoding, a read-only `EncodedSchema` with its `Revision`, its `ETag` (the revision quoted) and its JSON (`Len`, `WriteTo`); it is what the schema routes write, so a discovery request costs the view function and one write. `SchemaFor` and `SchemaForContext` build a document of the caller's own on each call and take its revision from the cache. The cache holds one document per resource or view the application holds, so its size is bounded by them, never by requests.
+
+A resource whose grammar differs per request, such as a tenant's declared custom fields ([per-request paths](queries.md#json-paths)), is registered with `parse.RegisterResourceViews(registry, resource, view)` (or `MustRegisterResourceViews`), where `view func(context.Context) (*Resource[T], error)` returns the view a request sees: the resource itself, or one of its `WithPaths` views. `SchemaForContext(ctx, name)` is the document a request with `ctx` sees, the one the schema routes serve; `SchemaFor(name)` stays the resource's own. Parse the resource's lists and patches with the resource the same function returns, so discovery and parsing name the same fields:
+
+```go
+func tenantView(ctx context.Context) (*parse.Resource[Item], error) {
+	paths, err := tenantFields(ctx) // the tenant's PathDecls, from the application's store
+	if err != nil {
+		return nil, err
+	}
+	return items.WithPaths(paths...)
+}
+
+parse.MustRegisterResourceViews(registry, items, tenantView)
+mux.HandleFunc("GET /api/{resource}/schema", parsehttp.SchemaHandler(registry))
+mux.HandleFunc("GET /api/items", func(w http.ResponseWriter, r *http.Request) {
+	view, err := tenantView(r.Context())
+	if err != nil {
+		answerError(w, r, err) // the application's: parsehttp.WriteError, else 500
+		return
+	}
+	req, err := parsehttp.ParseList(r, view)
+	if err != nil {
+		answerError(w, r, err)
+		return
+	}
+	page, err := view.List(r.Context(), req, scopeOf(r))
+	if err != nil {
+		answerError(w, r, err)
+		return
+	}
+	err = parsehttp.WriteList(w, r, req, page)
+	if err != nil {
+		answerError(w, r, err)
+	}
+})
+```
+
+The function runs on every discovery request, concurrently, so it must be safe for concurrent use. A view's document is cached with the view value: a function that builds a view on every request, as above, builds, hashes and encodes its document on every request, as it parses. One that holds a view per set of declarations, built again only when the declarations change, serves its cached document. A view of the same paths has the same revision for every tenant that declares them. Its error fails the request: a `*core.ParseError` is answered as it is (an unknown tenant as 404/E2078, say), any other 500/E2121 ([HTTP and errors](http-errors.md#schema-routes)). A resource the function returns that is neither the registered one nor a view of it is an error too. `HasViews(name)` reports a resource registered with views; the schema routes keep every answer for one out of shared caches (`Cache-Control: private, no-cache`, [HTTP and errors](http-errors.md#schema-routes)). See [HTTP and errors](http-errors.md) for routing and [TypeScript integration](integrations.md#typescript-client) for consuming the schema.
 
 ## Request-specific options
 
