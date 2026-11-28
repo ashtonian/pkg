@@ -146,14 +146,23 @@ func (d SQLiteDialect) memberSet(field *FieldSchema, members []any, in bool, bin
 // json_each as rows of v holding the values a scalar parameter binds:
 // integers as INTEGER, floats as REAL, booleans as 1 and 0, text as TEXT,
 // and decimals as their canonical text, the value FieldExpr reads a decimal
-// as.
+// as. Each is read as a member of no affinity (sqliteMember), so the
+// column's affinity applies to it as to $eq's parameter.
 func (SQLiteDialect) setRows(field *FieldSchema, members []any, bind func(any) string) (string, error) {
 	param, err := sqliteSetParam(field, members, bind)
 	if err != nil {
 		return "", err
 	}
-	return "SELECT value AS v FROM json_each(" + param + ")", nil
+	return "SELECT " + sqliteMember("value") + " AS v FROM json_each(" + param + ")", nil
 }
+
+// sqliteMember is json_each's value column, value, read as an expression
+// of no affinity, as a bound parameter is. The column itself has BLOB
+// affinity, under which a TEXT column converts no member: an integer member
+// would miss the text '42' that $eq's integer parameter finds. Of no
+// affinity, a member takes the column's, TEXT as INTEGER, REAL or NUMERIC,
+// so a set selects what $eq selects for each of its members.
+func sqliteMember(value string) string { return "+" + value }
 
 // sqliteSetParam binds a set's members as one JSON array (sqliteSetMembers)
 // and returns its placeholder.
@@ -195,15 +204,26 @@ func sqliteSetMembers(field *FieldSchema, members []any) (any, error) {
 	for i, m := range members {
 		switch v := m.(type) {
 		case float64:
-			// Always a REAL: encoding/json writes an integral float below
-			// 1e21 as an integer literal, which SQLite reads as an INTEGER
-			// unequal to the float itself above 2^53.
-			doc[i] = json.Number(strconv.FormatFloat(v, 'g', -1, 64))
+			doc[i] = sqliteReal(v)
 		default:
 			doc[i] = v
 		}
 	}
 	return doc, nil
+}
+
+// sqliteReal is f as the JSON literal json_each reads as the REAL f, as a
+// bound float64 is: the shortest text that reads back as f, a fraction or
+// an exponent always. An integral float's text has neither (100), which
+// json_each reads as the INTEGER 100: equal to the REAL in a numeric
+// column, but in a TEXT column, which holds a REAL's text ('100.0'), it
+// finds nothing.
+func sqliteReal(f float64) json.Number {
+	text := strconv.FormatFloat(f, 'g', -1, 64)
+	if !strings.ContainsAny(text, ".e") {
+		text += ".0"
+	}
+	return json.Number(text)
 }
 
 // sqliteJSONMatch compiles document equality (contains=false) or jsonb

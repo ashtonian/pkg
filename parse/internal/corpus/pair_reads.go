@@ -218,6 +218,51 @@ func includeReadsEachOwnerOnce(t *testing.T, engine Engine) {
 	})
 }
 
+// An include and an expansion find integer owners whose pairs TEXT columns
+// hold, by the columns' text: on SQLite an owner read back from its JSON
+// array compares as a bound parameter does, under the column's affinity,
+// and on PostgreSQL it binds as its canonical text, which the column reads.
+func includeReadsIntegerOwnersOfTextColumns(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		text := func(name string) sqlColumn { return column[string](name).required() }
+		b.load(t, db, sqlTable{name: "counted_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id")}},
+			[][]any{{"c1", "1"}, {"c2", "1"}, {"c3", "2"}})
+		b.load(t, db, sqlTable{name: "counted_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"k1"}, {"k2"}})
+		b.load(t, db, sqlTable{name: "counted_pairs", columns: []sqlColumn{text("owner_id"), text("target_id")}},
+			[][]any{{"1", "k1"}, {"1", "k2"}, {"2", "k2"}})
+		integerOwners := func(rel *core.RelationSchema) *filter.FieldSchema {
+			rel.SourceTypes = []core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int64}}
+			field := pairField("counted_owners", rel)
+			field.RelatedBy[0].DataType, field.RelatedBy[0].NumberKind = core.FieldTypeInt, reflect.Int64
+			return field
+		}
+		owners := []core.Key{{int64(1)}, {int64(2)}}
+		for _, tc := range []struct {
+			name    string
+			field   *filter.FieldSchema
+			columns []filter.ExpandColumn
+			want    map[string][]string
+		}{
+			{"has-many", integerOwners(hasManyOf("counted_children")), []filter.ExpandColumn{{Name: "id", Term: `"counted_children"."id"`}},
+				map[string][]string{"1": {"c1", "c2"}, "2": {"c3"}}},
+			{"many-to-many", integerOwners(manyToManyOf("counted_pairs", "counted_targets")), []filter.ExpandColumn{{Name: "id", Term: `"counted_targets"."id"`}},
+				map[string][]string{"1": {"k1", "k2"}, "2": {"k2"}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				include, err := filter.BuildIncludeQuery(tc.field, b.dialect, owners)
+				require.NoError(t, err)
+				assert.Equal(t, filter.IncludeRows{IDs: tc.want}, includeRows(t, db, include))
+				expand, err := filter.BuildExpandQuery(tc.field, b.dialect, owners, tc.columns)
+				require.NoError(t, err)
+				expanded, _, err := expandedPairs(t, db, expand, 1)
+				require.NoError(t, err, expand.SQL)
+				assert.Equal(t, filter.IncludeRows{IDs: tc.want}, expanded)
+			})
+		}
+	})
+}
+
 // An expansion's columns read the related table as the target's own
 // statements do, whichever relation reaches it: a computed column naming
 // the table's columns bare reads the related row's, though the owner's

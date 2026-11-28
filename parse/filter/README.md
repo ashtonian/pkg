@@ -48,7 +48,7 @@ Start with the [runnable package example](../README.md#quick-start). The focused
 | `operators.go` | `OperatorsFor` — the operator × type table; `KeyOperators`, `CheckOperators` |
 | `generate.go` | Schema generation from struct tags; default operators |
 | `sql.go` | `Dialect`, `SQLBuilder` (negation tracking), set rendering, relation `EXISTS`, junction tenancy (a bound tenant or the owner row's) |
-| `sql_postgres.go` / `sql_sqlite.go` | Dialect predicates (strings, decimals, documents, arrays, sets, geo); PostgreSQL path containment; on PostgreSQL every field value bound as its canonical text |
+| `sql_postgres.go` / `sql_sqlite.go` | Dialect predicates (strings, decimals, documents, arrays, sets, geo); PostgreSQL path containment; on PostgreSQL every field value bound as its canonical text; on SQLite a set's and a key set's members read from `json_each` as expressions of no affinity (`sqliteMember`), as a bound parameter is |
 | `stored_integers.go` | `CheckStoredOperand`: an integer operand or key above int64, which no provider stores, as E2073 |
 | `write_postgres.go` / `write_sqlite.go` | The SQL a patch writes (`patch.SQLDialect`, `patch.RelationDialect`): a changed column's condition, an RFC 7396 merge, an array append, a document member's read, set, removal and preconditions, and the rows a pair table's insert reads without a target table |
 | `like.go` | LIKE patterns: escaping, GLOB translation, `MatchLike` |

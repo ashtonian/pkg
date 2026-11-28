@@ -507,6 +507,93 @@ func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
 	})
 }
 
+// heldAffinity is a row of held_affinity, whose integer and date fields
+// each have a TEXT column and an INTEGER one, whose float field has those
+// and a REAL one, and whose string field has a NOCASE column.
+type heldAffinity struct {
+	ID      string    `json:"id"      db:"id"      parse:"filter"`
+	NText   int64     `json:"n_text"  db:"n_text"  parse:"filter" filter_ops:"eq,in,nin"`
+	NInt    int64     `json:"n_int"   db:"n_int"   parse:"filter" filter_ops:"eq,in,nin"`
+	FText   float64   `json:"f_text"  db:"f_text"  parse:"filter" filter_ops:"eq,in,nin"`
+	FInt    float64   `json:"f_int"   db:"f_int"   parse:"filter" filter_ops:"eq,in,nin"`
+	FReal   float64   `json:"f_real"  db:"f_real"  parse:"filter" filter_ops:"eq,in,nin"`
+	DText   core.Date `json:"d_text"  db:"d_text"  parse:"filter" filter_ops:"eq,in,nin"`
+	DInt    core.Date `json:"d_int"   db:"d_int"   parse:"filter" filter_ops:"eq,in,nin"`
+	SNoCase string    `json:"s_nocase" db:"s_nocase" parse:"filter" filter_ops:"eq,in,nin"`
+}
+
+// On SQLite a set's member compares with a column as `$eq`'s parameter
+// does, under the column's affinity and collation: a TEXT column holds an
+// integer or a float bound to it as its text, which `$in` finds by the
+// member's value, an integral float ('100.0') and one needing 17 digits
+// among them; an INTEGER column holds the integral float as the integer
+// 100 and a REAL one as 100.0, which the member 100 finds in both; an
+// INTEGER column holds a date as text, which a member's text finds; and a
+// NOCASE column's collation compares a member as it compares `$eq`'s
+// operand. `$in` selects what `$eq` selects for each member and `$nin` the
+// rest, and a key set of one column (Dialect.KeyIn) finds an integer key a
+// TEXT column holds.
+func setsMatchAsEqualityMatchesUnderAffinity(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		dbtest.Exec(t, db, "CREATE TABLE held_affinity (id TEXT PRIMARY KEY, n_text TEXT, n_int INTEGER, "+
+			"f_text TEXT, f_int INTEGER, f_real REAL, d_text TEXT, d_int INTEGER, s_nocase TEXT COLLATE NOCASE)")
+		// Each value bound as the driver binds the Go value, which each
+		// column's affinity then converts.
+		for _, row := range [][]any{
+			{"a", int64(7), int64(7), 2.5, 2.5, 2.5, "2026-01-02", "2026-01-02", "abc"},
+			{"b", int64(8), int64(8), 100.0, 100.0, 100.0, "2026-01-03", "2026-01-03", "Def"},
+			{"c", int64(9), int64(9), 0.30000000000000004, 0.30000000000000004, 0.30000000000000004, "2026-01-04", "2026-01-04", "ghi"},
+		} {
+			_, err := db.ExecContext(t.Context(), "INSERT INTO held_affinity VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row...)
+			require.NoError(t, err)
+		}
+		require.Equal(t, [][]any{{"100.0", "integer", "real"}}, dbtest.QueryRows[[]any](t, db, "SELECT f_text, typeof(f_int), typeof(f_real) FROM held_affinity WHERE id = 'b'"),
+			"a TEXT column holds the integral float's text, an INTEGER one the integer, a REAL one the real")
+		r := parse.MustResource[heldAffinity](provider, "held_affinity")
+		ids := func(filterJSON string) []string {
+			t.Helper()
+			f, err := r.ParseFilter(filterJSON)
+			require.NoError(t, err)
+			got, err := b.filterIDs(db, r.FilterSchema())(t, f)
+			require.NoError(t, err)
+			slices.Sort(got)
+			return got
+		}
+		rows := []string{"a", "b", "c"}
+		integers := map[string]string{"a": `7`, "b": `8`, "c": `9`}
+		floats := map[string]string{"a": `2.5`, "b": `100`, "c": `0.30000000000000004`}
+		dates := map[string]string{"a": `"2026-01-02"`, "b": `"2026-01-03"`, "c": `"2026-01-04"`}
+		for _, field := range []struct {
+			name    string
+			members map[string]string
+		}{
+			{"n_text", integers}, {"n_int", integers},
+			{"f_text", floats}, {"f_int", floats}, {"f_real", floats},
+			{"d_text", dates}, {"d_int", dates},
+			{"s_nocase", map[string]string{"a": `"ABC"`, "b": `"dEF"`, "c": `"GHI"`}},
+		} {
+			field, members := field.name, field.members
+			for _, id := range rows {
+				member := members[id]
+				equal := ids(`{"` + field + `":` + member + `}`)
+				assert.Equal(t, []string{id}, equal, "%s: $eq %s", field, member)
+				assert.Equal(t, equal, ids(`{"`+field+`":{"$in":[`+member+`]}}`), "%s: $in [%s] selects what $eq selects", field, member)
+				rest := slices.DeleteFunc(slices.Clone(rows), func(r string) bool { return r == id })
+				assert.Equal(t, rest, ids(`{"`+field+`":{"$nin":[`+member+`]}}`), "%s: $nin [%s] selects the rest", field, member)
+			}
+		}
+		for member, want := range map[bool][]string{true: {"a"}, false: {"b", "c"}} {
+			var args []any
+			bind := func(v any) string { args = append(args, v); return b.dialect.Placeholder(len(args)) }
+			in, err := b.dialect.KeyIn("held_affinity", "held_affinity", []string{"n_text"},
+				[]core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int64}}, []core.Key{{int64(7)}}, member, bind)
+			require.NoError(t, err)
+			assert.Equal(t, want, dbtest.QueryRows[string](t, db, "SELECT id FROM held_affinity WHERE "+in+" ORDER BY id", args...), "member %t", member)
+		}
+	})
+}
+
 // Timestamps on each backend. SQLite's column holds each row's canonical
 // text, declared TEXT or DATETIME; modernc.org/sqlite scans the DATETIME
 // column's text into a time.Time of the same instant. PostgreSQL's

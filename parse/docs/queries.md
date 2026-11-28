@@ -78,7 +78,7 @@ A `$in` / `$nin` set, an array's `$contains` list ([array elements](#array-eleme
 | Backend | Column | [Path](#json-paths) |
 |---|---|---|
 | PostgreSQL | `col = ANY($1)` / `col <> ALL($1)`: the members bind as their canonical text and the parameter takes the column's array type, so the column's own equality applies whatever type holds the field (a date a text column holds, a timestamp at the microsecond PostgreSQL rounds its text to, as `$eq` reads it) and its index serves the set | `expr IN (SELECT unnest($1::text[]) AS v)` / `NOT IN`, the members' canonical text unnested to the type the path renders (`unnest($1::text[])::numeric`, `::boolean`) |
-| SQLite | `col IN (SELECT value AS v FROM json_each(?1))` / `NOT IN`; floats encode as REAL, decimals compare by key, `parse_decimal_key(col) IN (SELECT parse_decimal_key(value) FROM json_each(?1))` ([decimals](schema-configuration.md#decimals)) | the same |
+| SQLite | `col IN (SELECT +value AS v FROM json_each(?1))` / `NOT IN`; each member is read as an expression of no affinity (`+value`), as a bound parameter is, so the column's affinity applies to it as to `$eq`'s parameter and a set selects what `$eq` selects for each member, an integer a TEXT column holds included; floats encode as REAL (`1.0`, never `1`), decimals compare by key, `parse_decimal_key(col) IN (SELECT parse_decimal_key(value) FROM json_each(?1))` ([decimals](schema-configuration.md#decimals)) | the same |
 
 A path's set joins its members as a relation, which PostgreSQL hashes in every plan. A column's `= ANY` is served by an index on the column; without one, under a generic plan (pgx caches prepared statements, and PostgreSQL may plan one generically after five executions) it probes the array member by member for each row it scans, so index a column that large sets filter. No provider stores an integer above int64 ([integer storage](providers.md#integer-storage)): a `uint64` member above it is E2073 on every provider, before any statement runs.
 
@@ -448,7 +448,7 @@ type Product struct {
 ```text
 {"category":"tools","name":{"$in":["saw","drill"]}}
 postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools [saw drill]]
-sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT value AS v FROM json_each(?2))) … [tools ["saw","drill"]]
+sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT +value AS v FROM json_each(?2))) … [tools ["saw","drill"]]
 {"price":{"$gte":10,"$lt":100},"stock":{"$null":false}}
 postgres WHERE (("products"."price" >= $1 AND "products"."price" < $2) AND "products"."stock" IS NOT NULL) … [10 100]
 …

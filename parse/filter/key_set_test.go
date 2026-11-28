@@ -103,7 +103,7 @@ func TestKeyIn_TypedColumns(t *testing.T) {
 		{
 			name: "sqlite decimal", dialect: filter.SQLiteDialect{}, columns: []string{"price"}, types: []core.TypeInfo{dec},
 			keys: []core.Key{{"1.50"}}, member: false,
-			sql: `parse_decimal_key("p"."price") NOT IN (SELECT parse_decimal_key(value) FROM json_each(?1))`, args: []any{`["1.5"]`},
+			sql: `parse_decimal_key("p"."price") NOT IN (SELECT parse_decimal_key(+value) FROM json_each(?1))`, args: []any{`["1.5"]`},
 		},
 		{
 			name: "postgres device and instant", dialect: filter.PostgresDialect{}, columns: []string{"device_id", "at"}, types: []core.TypeInfo{str, at},

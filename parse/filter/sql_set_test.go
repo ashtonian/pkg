@@ -130,9 +130,9 @@ func TestSetRendering(t *testing.T) {
 		{"pg text storage keeps the typed set", PostgresDialect{}, &FilterNode{Field: textColor, Op: OpIn, Value: []any{"red"}},
 			FieldExpr(PostgresDialect{}, textColor) + " IN (SELECT unnest($1::text[]) AS v)", []any{[]string{"red"}}},
 		{"sqlite column", SQLiteDialect{}, &FilterNode{Field: statusField, Op: OpIn, Value: []any{"a", "b"}},
-			`"items"."status" IN (SELECT value AS v FROM json_each(?1))`, []any{`["a","b"]`}},
+			`"items"."status" IN (SELECT +value AS v FROM json_each(?1))`, []any{`["a","b"]`}},
 		{"sqlite floats are REAL", SQLiteDialect{}, &FilterNode{Field: &FieldSchema{ExternalName: "score", Table: "items", Column: "score", DataType: core.FieldTypeFloat}, Op: OpNin, Value: []any{2.5, 8.172340535545245e18, 1.0}},
-			`"items"."score" NOT IN (SELECT value AS v FROM json_each(?1))`, []any{`[2.5,8.172340535545245e+18,1]`}},
+			`"items"."score" NOT IN (SELECT +value AS v FROM json_each(?1))`, []any{`[2.5,8.172340535545245e+18,1.0]`}},
 		{"sqlite decimals", SQLiteDialect{}, &FilterNode{Field: &FieldSchema{ExternalName: "amount", Table: "items", Column: "amount", DataType: core.FieldTypeDecimal}, Op: OpIn, Value: []any{"9.5"}},
 			`parse_decimal_key("items"."amount") IN (SELECT parse_decimal_key(value) FROM json_each(?1))`, []any{`["9.5"]`}},
 	}

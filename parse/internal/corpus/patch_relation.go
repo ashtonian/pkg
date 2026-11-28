@@ -258,31 +258,31 @@ func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
 	})
 }
 
-// A relation's writes find its keys by the text their columns hold: a
-// date target a text column of the pair table holds, so a replace keeps
-// the pairs it names, their other columns as they were, and a remove
-// deletes the pairs it names.
+// A relation's writes find its keys by the text their columns hold: an
+// integer owner and a date target text columns of the pair table hold, so a
+// replace keeps the pairs it names, their other columns as they were, and a
+// remove deletes the pairs it names.
 func renderRelationOpFindsKeysByTheirColumnsText(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
 		dbtest.Exec(t, db,
 			`CREATE TABLE dated_text_pairs (owner_id TEXT NOT NULL, day TEXT NOT NULL, note TEXT NOT NULL DEFAULT 'added', PRIMARY KEY (owner_id, day))`,
-			`INSERT INTO dated_text_pairs VALUES ('o1', '2026-01-01', 'dropped'), ('o1', '2026-01-02', 'kept')`)
+			`INSERT INTO dated_text_pairs VALUES ('1', '2026-01-01', 'dropped'), ('1', '2026-01-02', 'kept')`)
 		d := patchDialectOf(t, b)
 		rel := &core.RelationSchema{
 			JoinTable: "dated_text_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"},
-			SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeDate}},
+			SourceTypes: []core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int64}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeDate}},
 		}
 		rdb := relationDB{db: db, dialect: d}
 		for _, op := range []patch.RelationPatchOp{
 			{Field: "days", Schema: rel, Verb: patch.RelationVerbReplace, Values: []any{"2026-01-02", "2026-01-03"}},
 			{Field: "days", Schema: rel, Verb: patch.RelationVerbRemove, Values: []any{"2026-01-03"}},
 		} {
-			stmts, err := patch.RenderRelationOp(op, d, []core.Key{{"o1"}, {"o2"}}, patch.RenderRelationOpOptions{})
+			stmts, err := patch.RenderRelationOp(op, d, []core.Key{{int64(1)}, {int64(2)}}, patch.RenderRelationOpOptions{})
 			require.NoError(t, err)
 			rdb.execute(t, stmts)
 		}
 		got := dbtest.QueryRows[[]any](t, db, `SELECT owner_id, day, note FROM dated_text_pairs ORDER BY owner_id, day`)
-		assert.Equal(t, [][]any{{"o1", "2026-01-02", "kept"}, {"o2", "2026-01-02", "added"}}, got)
+		assert.Equal(t, [][]any{{"1", "2026-01-02", "kept"}, {"2", "2026-01-02", "added"}}, got)
 	})
 }

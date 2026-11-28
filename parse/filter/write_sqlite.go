@@ -114,10 +114,12 @@ func sqliteMemberPath(member []string, bind func(any) string) string {
 
 // RelationRows reads the owners and the values each from one bound JSON
 // array with json_each: a one-column key as each row's value, a longer
-// key's columns by position from each row's array. SQLite types values by
-// the column's affinity on insert, so no row type is needed. The tenant
-// binds as a parameter of its own, and the condition true makes a WHERE
-// that parts the upsert's ON CONFLICT from a join's ON.
+// key's columns by position from each row's array, each of no affinity
+// (sqliteMember). SQLite types values by the column's affinity on insert,
+// so no row type is needed, and a pair's column compares with them as with
+// a bound parameter. The tenant binds as a parameter of its own, and the
+// condition true makes a WHERE that parts the upsert's ON CONFLICT from a
+// join's ON.
 func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
 	bindKeys := func(keys []core.Key) (string, error) {
 		var doc any = keys
@@ -144,7 +146,7 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 	}
 	read := func(alias string, width int) []string {
 		if width == 1 {
-			columns := []string{alias + ".value"}
+			columns := []string{sqliteMember(alias + ".value")}
 			return columns
 		}
 		positions := make([]string, width)

@@ -91,6 +91,7 @@ func sqlCases() []sqlCase {
 		{name: "ExpandReads_TargetKeyCollation", only: SQLite, run: expandReadsTargetKeyCollation},
 		{name: "ExpandReads_TermsReadTheTableAlone", sqlOnly: "runs an expansion's statement with computed columns of the related table", run: expandReadsTermsReadTheTableAlone},
 		{name: "IncludeReads_EachOwnerOnce", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsEachOwnerOnce},
+		{name: "IncludeReads_IntegerOwnersOfTextColumns", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsIntegerOwnersOfTextColumns},
 		{name: "IncludeReads_KeyColumnsAlone", only: Postgres, run: includeReadsKeyColumnsAlone},
 		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
@@ -226,6 +227,7 @@ func sqlCases() []sqlCase {
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", run: sqlTextValuesSQL},
 		{name: "Sets_MatchAsEqualityMatches", only: Postgres, run: setsMatchAsEqualityMatches},
+		{name: "Sets_MatchAsEqualityMatchesUnderAffinity", only: SQLite, run: setsMatchAsEqualityMatchesUnderAffinity},
 		{name: "Timestamps", run: timestamps},
 		{name: "TypedDocumentSQLiteParity", only: SQLite, run: typedDocumentSQLiteParity},
 
