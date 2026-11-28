@@ -19,7 +19,7 @@ import { type RelatedSchemas, relatedTargets, validateFilter } from "./filter/va
 import { validateSort as validateSortImpl } from "./filter/validate.js";
 import type { PatchSchema } from "./patch/types.js";
 import { validatePatch } from "./patch/validate.js";
-import type { ResourceSchema } from "./schema.js";
+import { checkListBounds, type ResourceSchema } from "./schema.js";
 
 export { SchemaValidationError };
 export { relatedTargets, validateFilter } from "./filter/validate.js";
@@ -55,7 +55,11 @@ function listNames(names: readonly string[]): string[] {
  * (lists available fields, operators, enums, facets, etc.).
  */
 export class SchemaValidator {
-  constructor(private readonly schema: ResourceSchema) {}
+  /** Throws `RangeError` for a document whose list bounds no parse server
+   *  sends ({@link checkListBounds}). */
+  constructor(private readonly schema: ResourceSchema) {
+    checkListBounds(schema);
+  }
 
   private filterField(name: string): FilterFieldSchema | undefined {
     const fields = this.schema.filter?.fields;
@@ -108,6 +112,48 @@ export class SchemaValidator {
    *  reads them (`listNames`). A schema without `list` bounds no page. */
   validateExpand(fields: readonly string[], masked: readonly string[] = [], pageSize = 0): void {
     const expanded = listNames(fields);
+    this.checkExpanded(expanded);
+    for (const relation of masked) {
+      if (!expanded.includes(relation)) {
+        const param = `fields[${relation}]`;
+        throw new SchemaValidationError(param, "E2067", `${param} masks the rows of a relation the list does not expand`);
+      }
+    }
+    const page = this.pageRows(pageSize);
+    if (page !== undefined && expanded.length > 0) {
+      this.expandShare(expanded.length, page);
+    }
+  }
+
+  /** Returns the most rows of `relation` each item of a page of
+   *  `pageSize` rows (0 for the default) carries when the list expands
+   *  `expand`: the relation's `expand_limit`, or the page's share of
+   *  `max_expand_rows` over its rows where that is smaller. Throws
+   *  {@link SchemaValidationError} for expansions the server refuses, in
+   *  its order: a name of no field (E2071) or of a field that is no
+   *  expandable relation (E2083), then a page too large to carry one row of
+   *  each expansion per item (E2067 on `page_size`). Undefined for a
+   *  relation `expand` does not name or one the schema does not bound, a
+   *  schema without the bounds, or a negative page size, which the server
+   *  refuses on its own. */
+  expandPerItem(relation: string, expand: readonly string[], pageSize = 0): number | undefined {
+    const expanded = listNames(expand);
+    const page = this.pageRows(pageSize);
+    if (page === undefined || expanded.length === 0) {
+      return undefined;
+    }
+    this.checkExpanded(expanded);
+    const perItem = this.expandShare(expanded.length, page);
+    const limit = this.filterField(relation)?.expand_limit;
+    if (limit === undefined || !expanded.includes(relation)) {
+      return undefined;
+    }
+    return Math.min(limit, perItem);
+  }
+
+  /** Throws unless each of `expanded` is an expandable relation field
+   *  (E2071 / E2083), as the server refuses its names. */
+  private checkExpanded(expanded: readonly string[]): void {
     for (const field of expanded) {
       const f = this.filterField(field);
       if (!f) {
@@ -117,34 +163,6 @@ export class SchemaValidator {
         throw new SchemaValidationError(field, "E2083", `field '${field}' is not an expandable relation`);
       }
     }
-    for (const relation of masked) {
-      if (!expanded.includes(relation)) {
-        const param = `fields[${relation}]`;
-        throw new SchemaValidationError(param, "E2067", `${param} masks the rows of a relation the list does not expand`);
-      }
-    }
-    const list = this.schema.list;
-    const page = this.pageRows(pageSize);
-    if (list && page !== undefined && expanded.length > 0 && this.expandShare(expanded.length, page) === 0) {
-      const share = Math.floor(list.max_expand_rows / expanded.length);
-      throw new SchemaValidationError("page_size", "E2067",
-        `a page expanding ${String(expanded.length)} relations holds at most ${String(share)} rows, its share of the ${String(list.max_expand_rows)} related rows a page expands; got page_size ${String(page)}`);
-    }
-  }
-
-  /** Returns the most rows of `relation` each item of a page of
-   *  `pageSize` rows (0 for the default) carries when the list expands
-   *  `expand`: the relation's `expand_limit`, or the page's share of
-   *  `max_expand_rows` over its rows where that is smaller. Undefined for
-   *  no expandable relation, or a schema without the bounds. */
-  expandPerItem(relation: string, expand: readonly string[], pageSize = 0): number | undefined {
-    const limit = this.filterField(relation)?.expand_limit;
-    const page = this.pageRows(pageSize);
-    const expanded = listNames(expand);
-    if (limit === undefined || page === undefined || !expanded.includes(relation)) {
-      return undefined;
-    }
-    return Math.min(limit, this.expandShare(expanded.length, page));
   }
 
   /** The rows the server reads a page of `pageSize` as: the default for
@@ -159,10 +177,19 @@ export class SchemaValidator {
   }
 
   /** Each item's share of a page's expanded rows, one expansion of
-   *  `expansions` over `page` rows, as the server divides them. */
+   *  `expansions` over `page` rows, as the server divides them. Throws the
+   *  server's E2067 on `page_size` for a page too large to carry one row
+   *  an item. Only for a schema with list bounds, which the constructor
+   *  holds to a positive page size. */
   private expandShare(expansions: number, page: number): number {
-    const share = Math.floor((this.schema.list?.max_expand_rows ?? 0) / expansions);
-    return Math.floor(share / page);
+    const rows = this.schema.list?.max_expand_rows ?? 0;
+    const share = Math.floor(rows / expansions);
+    const perItem = Math.floor(share / page);
+    if (perItem === 0) {
+      throw new SchemaValidationError("page_size", "E2067",
+        `a page expanding ${String(expansions)} relations holds at most ${String(share)} rows, its share of the ${String(rows)} related rows a page expands; got page_size ${String(page)}`);
+    }
+    return perItem;
   }
 
   /** Validate the mask `fields[<relation>]` of the rows an expansion of

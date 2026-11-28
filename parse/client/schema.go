@@ -57,15 +57,36 @@ type Schema struct {
 // when p expands it: the relation's ExpandLimit, or the item's share of
 // the page's expanded rows where that is smaller, the share the server
 // gives it (MaxExpandRows shared evenly among p.Expand, over the page's
-// rows). A page too large to carry one row of each expansion per item is
-// the server's E2067 on page_size, an *Error without a Status. Zero, with
+// rows). Before the request is sent it answers the server's refusal of
+// p.Expand, an *Error without a Status, in the server's order: a name of
+// no field (E2071) or of a field that is no expandable relation (E2083),
+// then a page too large to carry one row of each expansion per item
+// (E2067 on page_size). It counts neither p.ExpandFields nor p.Include: a
+// mask of a relation p does not expand (E2067), and more than three
+// relations included and expanded together (E2083), are the server's to
+// refuse, and it refuses them before a page too large, so for those
+// requests the server's answer is not the E2067 this returns. Zero, with
 // no error, for a relation p does not expand or one the schema does not
 // bound, a schema without List, or a negative page size, which the server
-// refuses on its own.
+// refuses on its own. A Schema built by hand whose List no parse server
+// sends (ListSchema) is an error.
 func (s *Schema) ExpandPerItem(relation string, p ListParams) (int, error) {
-	expanded := listNames(p.Expand)
-	if s.List == nil || p.PageSize < 0 || len(expanded) == 0 {
+	if s.List == nil {
 		return 0, nil
+	}
+	err := s.List.check(s.Resource)
+	if err != nil {
+		return 0, err
+	}
+	expanded := listNames(p.Expand)
+	if p.PageSize < 0 || len(expanded) == 0 {
+		return 0, nil
+	}
+	for _, name := range expanded {
+		err = s.expandable(name)
+		if err != nil {
+			return 0, err
+		}
 	}
 	page := s.List.DefaultPageSize
 	if p.PageSize > 0 {
@@ -82,14 +103,34 @@ func (s *Schema) ExpandPerItem(relation string, p ListParams) (int, error) {
 		}
 		return 0, refused
 	}
-	if s.Filter == nil || !slices.Contains(expanded, relation) {
+	if !slices.Contains(expanded, relation) {
 		return 0, nil
 	}
-	field, ok := s.Filter.Fields[relation]
-	if !ok || field.ExpandLimit == 0 {
+	limit := s.Filter.Fields[relation].ExpandLimit
+	if limit == 0 {
 		return 0, nil
 	}
-	return min(field.ExpandLimit, perItem), nil
+	return min(limit, perItem), nil
+}
+
+// expandable is nil for a field a list may expand, otherwise the server's
+// refusal of its name in expand, an *Error: E2071 for no field, E2083 for
+// a field that is no expandable relation.
+func (s *Schema) expandable(name string) error {
+	var field FilterFieldSchema
+	ok := false
+	if s.Filter != nil {
+		field, ok = s.Filter.Fields[name]
+	}
+	switch {
+	case !ok:
+		refused := &Error{Code: CodeUnknownField, Message: fmt.Sprintf("expand field '%s' does not exist", name), Details: map[string]any{"field": name}}
+		return refused
+	case !field.Expandable:
+		refused := &Error{Code: CodeInvalidRelation, Message: fmt.Sprintf("field '%s' is not an expandable relation", name), Details: map[string]any{"field": name}}
+		return refused
+	}
+	return nil
 }
 
 // listNames are the names a list parameter lists, as the server reads
@@ -106,7 +147,10 @@ func listNames(names []string) []string {
 }
 
 // ListSchema is a resource's list bounds: the page sizes and the related
-// rows its expansions share (ListParams.PageSize, ListParams.Expand).
+// rows its expansions share (ListParams.PageSize, ListParams.Expand). A
+// parse server's are positive, the default page size at most the maximum;
+// decoding a Schema refuses others, under which a page's share of the
+// expanded rows is no number.
 type ListSchema struct {
 	// DefaultPageSize is the rows of a page that names no page size.
 	DefaultPageSize int `json:"default_page_size"`
@@ -119,8 +163,18 @@ type ListSchema struct {
 	MaxExpandRows int `json:"max_expand_rows"`
 }
 
+// check refuses bounds no parse server sends, those of resource's document.
+func (l *ListSchema) check(resource string) error {
+	if l.DefaultPageSize > 0 && l.DefaultPageSize <= l.MaxPageSize && l.MaxExpandRows > 0 {
+		return nil
+	}
+	return fmt.Errorf("client: the schema document of %q bounds its lists with default_page_size %d, max_page_size %d and max_expand_rows %d; "+
+		"a parse server's are positive, the default at most the maximum", resource, l.DefaultPageSize, l.MaxPageSize, l.MaxExpandRows)
+}
+
 // UnmarshalJSON decodes a schema document, refusing a version other than
-// SchemaVersion with a *SchemaVersionError.
+// SchemaVersion with a *SchemaVersionError, and list bounds no parse
+// server sends (ListSchema).
 func (s *Schema) UnmarshalJSON(data []byte) error {
 	type document Schema
 	var doc document
@@ -131,6 +185,12 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 	if doc.Version != SchemaVersion {
 		refused := &SchemaVersionError{Resource: doc.Resource, Version: doc.Version}
 		return refused
+	}
+	if doc.List != nil {
+		err = doc.List.check(doc.Resource)
+		if err != nil {
+			return err
+		}
 	}
 	*s = Schema(doc)
 	return nil

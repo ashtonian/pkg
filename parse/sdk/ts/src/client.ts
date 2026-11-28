@@ -15,7 +15,7 @@ import type { FacetableField } from "./filter/capabilities.js";
 import type { FacetOptions, FacetResult, FilterSchema, ListOptions, ListResult, SortField } from "./filter/types.js";
 import type { RelatedSchemas } from "./filter/validate.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
-import { type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
+import { checkListBounds, type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
 import { SchemaValidator } from "./validate.js";
 
 // ---------------------------------------------------------------------------
@@ -23,13 +23,15 @@ import { SchemaValidator } from "./validate.js";
 // ---------------------------------------------------------------------------
 
 // A document in another format could rename or redefine a member the
-// validators read, so it would validate requests wrongly rather than fail.
-// The document the cache keeps is frozen: every caller and validator reads
-// the same one, so none can change what the others see.
-function checkVersion(schema: ResourceSchema): ResourceSchema {
+// validators read, so it would validate requests wrongly rather than fail,
+// and list bounds no parse server sends bound no page. The document the
+// cache keeps is frozen: every caller and validator reads the same one, so
+// none can change what the others see.
+function checkDocument(schema: ResourceSchema): ResourceSchema {
   if (schema.version !== SCHEMA_VERSION) {
     throw new SchemaVersionError(schema.resource, schema.version, SCHEMA_VERSION);
   }
+  checkListBounds(schema);
   return deepFreeze(schema);
 }
 
@@ -769,7 +771,7 @@ export function createClient(cfg: ClientConfig): Client {
     const fetched = fetchJSON<ResourceSchema>("GET", schemaURL(name), undefined, opts, schemaShape);
     const shared: SharedSchemaFetch = {
       schema: fetched.then((doc) => {
-        const schema = checkVersion(doc);
+        const schema = checkDocument(doc);
         if (schema.resource !== name) throw new SchemaResourceError(name, schema.resource);
         return keep(name, schema, start);
       }),
@@ -1033,7 +1035,7 @@ export function createClient(cfg: ClientConfig): Client {
     async schemas(reqOpts?: RequestOptions): Promise<ResourceSchema[]> {
       const start = epoch;
       const resp = await fetchJSON<{ schemas: ResourceSchema[] }>("GET", joinURL(cfg.baseURL, schemaPrefix, "schemas"), undefined, reqOpts, schemaListShape);
-      const docs = resp.schemas.map(checkVersion);
+      const docs = resp.schemas.map(checkDocument);
       return docs.map((doc) => keep(doc.resource, doc, start));
     },
 

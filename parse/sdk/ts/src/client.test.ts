@@ -608,6 +608,17 @@ describe("schema", () => {
     const server = fakeServer(() => json({ schemas: [schema, { ...schema, resource: "other", version: 0 }] }));
     await expect(client(server.fetch).schemas()).rejects.toBeInstanceOf(SchemaVersionError);
   });
+
+  it("refuses a document whose list bounds no page, without caching it", async () => {
+    const unbounded = { ...schema, list: { default_page_size: 0, max_page_size: 200, max_expand_rows: 500 } };
+    const server = fakeServer(() => json(unbounded));
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+
+    await expect(items.schema()).rejects.toThrow(RangeError);
+    await expect(items.list({ sort: "name" })).rejects.toThrow("the schema document of wire_items bounds its lists with default_page_size 0");
+    expect(server.calls).toHaveLength(2);
+    await expect(client(fakeServer(() => json({ schemas: [schema, unbounded] })).fetch).schemas()).rejects.toThrow(RangeError);
+  });
 });
 
 describe("patch", () => {

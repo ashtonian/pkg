@@ -5,6 +5,7 @@ package client
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -33,58 +34,122 @@ func TestSchema_DocumentsRoundTrip(t *testing.T) {
 	roundTrip[Schema](t, patchConformancePath, patches.Schema)
 }
 
+// expandCase is one case of parse's expansion table
+// (testdata/expand_conformance.json), which the server's list parsing reads
+// too: a resource's list bounds and expandable relations, each by its
+// limit, beside a field "id" that is no relation; a list's expansions and
+// page size; the rows each expanded relation's items carry, or the
+// server's refusal.
+type expandCase struct {
+	Name      string         `json:"name"`
+	List      ListSchema     `json:"list"`
+	Relations map[string]int `json:"relations"`
+	Expand    []string       `json:"expand"`
+	PageSize  int            `json:"page_size"`
+	PerItem   map[string]int `json:"per_item"`
+	Error     *struct {
+		Code      Code   `json:"code"`
+		Message   string `json:"message"`
+		Field     string `json:"field"`
+		Parameter string `json:"parameter"`
+	} `json:"error"`
+}
+
+// schema is the document of tc's resource.
+func (tc expandCase) schema() *Schema {
+	fields := map[string]FilterFieldSchema{"id": {Name: "id", DataType: "string"}}
+	for name, limit := range tc.Relations {
+		fields[name] = FilterFieldSchema{Name: name, Expandable: true, ExpandLimit: limit}
+	}
+	list := tc.List
+	schema := &Schema{Version: SchemaVersion, Resource: "owners", List: &list, Filter: &FilterSchema{Fields: fields}}
+	return schema
+}
+
 // An item carries at most its relation's limit, or its share of the
 // page's expanded rows where that is smaller, the page's size read as the
-// server reads it; a page too large to carry one row of each expansion
-// per item is the server's E2067 on page_size.
+// server reads it, and a request the server refuses for its expansions is
+// refused as the server refuses it, in its order: a name of no expandable
+// relation, then a page too large to carry one row of each expansion per
+// item, E2067 on page_size. The cases are the server's.
 func TestSchema_ExpandPerItem(t *testing.T) {
-	schema := &Schema{
-		List: &ListSchema{DefaultPageSize: 50, MaxPageSize: 200, MaxExpandRows: 500},
-		Filter: &FilterSchema{Fields: map[string]FilterFieldSchema{
-			"children": {Name: "children", Expandable: true, ExpandLimit: 20},
-			"parent":   {Name: "parent", Expandable: true, ExpandLimit: 1},
-			"tags":     {Name: "tags", Expandable: true, ExpandLimit: 20},
-		}},
+	var corpus struct {
+		Cases []expandCase `json:"cases"`
 	}
-	tests := []struct {
-		name     string
-		relation string
-		params   ListParams
-		want     int
-	}{
-		{"the default page's share", "children", ListParams{Expand: []string{"children"}}, 10},
-		{"the relation's limit", "children", ListParams{Expand: []string{"children"}, PageSize: 10}, 20},
-		{"a share of two", "children", ListParams{Expand: []string{" children ", "tags", "tags"}, PageSize: 50}, 5},
-		{"a limit below the share", "parent", ListParams{Expand: []string{"children", "parent"}, PageSize: 10}, 1},
-		{"a page clamped to the maximum", "children", ListParams{Expand: []string{"children", "parent"}, PageSize: 1000}, 1},
-		{"a relation not expanded", "tags", ListParams{Expand: []string{"children"}}, 0},
-		{"a negative page, the server's to refuse", "children", ListParams{Expand: []string{"children"}, PageSize: -1}, 0},
+	decodeCorpus(t, expandConformancePath, &corpus)
+	if len(corpus.Cases) == 0 {
+		t.Fatalf("%s holds no cases", expandConformancePath)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := schema.ExpandPerItem(tt.relation, tt.params)
-			if err != nil {
-				t.Fatal(err)
+	for _, tc := range corpus.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			schema := tc.schema()
+			params := ListParams{Expand: tc.Expand, PageSize: tc.PageSize}
+			for relation := range tc.Relations {
+				got, err := schema.ExpandPerItem(relation, params)
+				if tc.Error == nil {
+					must(t, err, relation)
+					check(t, tc.PerItem[relation], got, relation)
+					continue
+				}
+				refused, ok := errors.AsType[*Error](err)
+				if !ok {
+					t.Fatalf("%s: got %v, want an *Error", relation, err)
+				}
+				check(t, tc.Error.Code, refused.Code, relation)
+				check(t, tc.Error.Message, refused.Message, relation)
+				check(t, 0, refused.Status, relation)
+				if tc.Error.Field != "" {
+					check(t, any(tc.Error.Field), refused.Details["field"], relation)
+				}
+				if tc.Error.Parameter != "" {
+					check(t, any(tc.Error.Parameter), refused.Details["parameter"], relation)
+				}
 			}
-			check(t, tt.want, got)
 		})
 	}
 
-	_, err := schema.ExpandPerItem("children", ListParams{Expand: []string{"children", "parent", "tags"}, PageSize: 1000})
-	refused, ok := errors.AsType[*Error](err)
-	if !ok {
-		t.Fatalf("got %v, want an *Error", err)
-	}
-	check(t, CodeInvalidListParam, refused.Code)
-	check(t, "a page expanding 3 relations holds at most 166 rows, its share of the 500 related rows a page expands; got page_size 200", refused.Message)
-	check(t, any("page_size"), refused.Details["parameter"])
-
-	unbounded := &Schema{Filter: schema.Filter}
-	got, err := unbounded.ExpandPerItem("children", ListParams{Expand: []string{"children"}, PageSize: 100000})
-	if err != nil {
-		t.Fatal(err)
-	}
+	bounded := corpus.Cases[0].schema()
+	got, err := bounded.ExpandPerItem("a", ListParams{Expand: []string{"a"}, PageSize: -1})
+	must(t, err)
+	check(t, 0, got, "a negative page is the server's to refuse")
+	unbounded := &Schema{Filter: bounded.Filter}
+	got, err = unbounded.ExpandPerItem("a", ListParams{Expand: []string{"a", "nope"}, PageSize: 100000})
+	must(t, err)
 	check(t, 0, got, "a schema without list bounds bounds no page")
+}
+
+// A schema document whose list bounds no parse server sends, a page size
+// that is not positive, a default past the maximum or no expanded rows, is
+// refused as it is decoded, and a Schema built with them refuses to bound
+// a page rather than divide by zero.
+func TestSchema_RefusesListBoundsNoServerSends(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		list ListSchema
+	}{
+		{"no default page size", ListSchema{MaxPageSize: 200, MaxExpandRows: 500}},
+		{"no largest page size", ListSchema{DefaultPageSize: 50, MaxExpandRows: 500}},
+		{"a default past the maximum", ListSchema{DefaultPageSize: 50, MaxPageSize: 10, MaxExpandRows: 500}},
+		{"no expanded rows", ListSchema{DefaultPageSize: 50, MaxPageSize: 200}},
+		{"a negative page size", ListSchema{DefaultPageSize: -1, MaxPageSize: 200, MaxExpandRows: 500}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := `{"version":1,"resource":"owners","list":` + encode(t, tt.list) + `}`
+			want := fmt.Sprintf("client: the schema document of \"owners\" bounds its lists with default_page_size %d, max_page_size %d and max_expand_rows %d; "+
+				"a parse server's are positive, the default at most the maximum", tt.list.DefaultPageSize, tt.list.MaxPageSize, tt.list.MaxExpandRows)
+			var decoded Schema
+			err := json.Unmarshal([]byte(doc), &decoded)
+			if err == nil || err.Error() != want {
+				t.Fatalf("decoding %s: got %v, want %s", doc, err, want)
+			}
+			list := tt.list
+			built := &Schema{Resource: "owners", List: &list, Filter: &FilterSchema{Fields: map[string]FilterFieldSchema{"a": {Name: "a", Expandable: true, ExpandLimit: 20}}}}
+			_, err = built.ExpandPerItem("a", ListParams{Expand: []string{"a"}, PageSize: 10})
+			if err == nil || err.Error() != want {
+				t.Fatalf("a Schema built with %+v: got %v, want %s", tt.list, err, want)
+			}
+		})
+	}
 }
 
 func TestSchema_RefusesAnotherVersion(t *testing.T) {
