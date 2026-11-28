@@ -87,6 +87,7 @@ func sqlCases() []sqlCase {
 
 		{name: "BuildIncludeQuery_TextKeysUseCodePointOrder", run: buildIncludeQueryTextKeysUseCodePointOrder},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
+		{name: "ExpandReads_NoComputedColumnFromTheTable", sqlOnly: "runs an expansion's statement over a table holding columns of its computed columns' names", run: expandReadsNoComputedColumnFromTheTable},
 		{name: "RelationE2E_Facet_TenantScoped", run: relationE2EFacetTenantScoped},
 		{name: "RelationE2E_Filter_CrossTenantBlocked", run: relationE2EFilterCrossTenantBlocked},
 		{name: "RelationE2E_Filter_TenantScopedJunction", run: relationE2EFilterTenantScopedJunction},

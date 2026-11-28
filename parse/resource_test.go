@@ -114,6 +114,24 @@ func TestNewResource_RefusesHiddenFieldsSharingAColumn(t *testing.T) {
 	require.ErrorContains(t, err, `fields Stamp and Stamp are both column "stamp"`)
 }
 
+// A column beginning with the prefix of the columns parse's statements
+// compute is refused in any case, naming the field and the column: an
+// expansion names those columns beside the table's.
+func TestNewResource_RefusesTheComputedColumnPrefix(t *testing.T) {
+	type lower struct {
+		ID   string `json:"id"   db:"id"`
+		Rank int    `json:"rank" db:"parse__rank"`
+	}
+	type mixed struct {
+		ID   string `json:"id"   db:"id"`
+		More bool   `json:"more" db:"Parse__More"`
+	}
+	_, err := parse.NewResource[lower](onSQLite, "ranked")
+	require.EqualError(t, err, `parse: ranked: field Rank: column "parse__rank" begins with "parse__", which names the columns parse's statements compute`)
+	_, err = parse.NewResource[mixed](onSQLite, "ranked")
+	require.ErrorContains(t, err, `field More: column "Parse__More" begins with "parse__"`)
+}
+
 func TestNewResource_RefusesMisspeltTagKeys(t *testing.T) {
 	type row struct {
 		ID   string `json:"id" db:"id"`

@@ -42,6 +42,15 @@ Every provider runs the same requests through the same resource API, and parse's
 
 CockroachDB is not a provider yet: `parsepgx.Open` refuses its URL schemes ([`TestOpen_RefusesNamingTheSetting`](../parsepgx/open_test.go)), and a `postgres://` URL to a CockroachDB cluster opens the PostgreSQL provider, whose collation check fails. Its provider is planned in #394. The full matrix of every capability against every provider, each with the test that holds it, is #384.
 
+## Reserved column names
+
+Column names beginning with `parse__` (`filter.ComputedColumnPrefix`), in any case, are reserved on every provider: the SQL providers' include and expansion statements name the columns they compute with it (`parse__target`, `parse__owner`, `parse__rank`, `parse__more`), and a resource declares the same columns on whichever provider it runs. `NewResource` refuses a field whose column begins with the prefix, naming the field and the column ([`TestNewResource_RefusesTheComputedColumnPrefix`](../resource_test.go)). parse never reads the catalog, so it cannot refuse a column of the table that no field declares. Such a column of a computed column's name never yields wrong rows ([`ExpandReads_NoComputedColumnFromTheTable`](../internal/corpus/pair_reads.go)):
+
+| Statement | Memory | SQLite | PostgreSQL |
+|---|---|---|---|
+| Expansion of a has-many or belongs-to | No statement | Unaffected: the computed columns are on the owners' rows, and the related rows' columns are the table's own | Fails with `column reference "parse__more" is ambiguous` (SQLSTATE 42702): the statement reads the related rows where it computes its columns, under the table's name, so that it reads each row once |
+| Expansion of a many-to-many, include | No statement | Unaffected: the computed columns are a subquery's or the owners' rows' own | Unaffected: the computed columns are a subquery's own |
+
 ## Choosing
 
 - The data must outlive the process, or several processes share it: PostgreSQL, or SQLite at a file path for one process.

@@ -70,11 +70,11 @@ func TestBuildIncludeQuery_Postgres_TenantScoped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	require.Equal(t, `SELECT CAST("owners__"."widget_id" AS TEXT), CAST(include__.target_id AS TEXT) `+
+	require.Equal(t, `SELECT CAST("owners__"."widget_id" AS TEXT), CAST(include__.parse__target AS TEXT) `+
 		`FROM jsonb_populate_recordset(NULL::"widget_tags", $1) AS "owners__" `+
-		`CROSS JOIN LATERAL (SELECT DISTINCT ON (target_id) "j"."tag_id" COLLATE pg_c_utf8 AS target_id FROM "widget_tags" j `+
-		`WHERE "j"."widget_id" = "owners__"."widget_id" AND "j"."tenant_id" = $2 ORDER BY target_id LIMIT 101) include__ `+
-		`ORDER BY "owners__"."widget_id" COLLATE pg_c_utf8, include__.target_id`, q.SQL,
+		`CROSS JOIN LATERAL (SELECT DISTINCT ON (parse__target) "j"."tag_id" COLLATE pg_c_utf8 AS parse__target FROM "widget_tags" j `+
+		`WHERE "j"."widget_id" = "owners__"."widget_id" AND "j"."tenant_id" = $2 ORDER BY parse__target LIMIT 101) include__ `+
+		`ORDER BY "owners__"."widget_id" COLLATE pg_c_utf8, include__.parse__target`, q.SQL,
 		"each owner's pairs to the default cap and one past it, in the tenant")
 	require.Equal(t, []any{`[{"widget_id":"w1"},{"widget_id":"w2"}]`, "tenant-A"}, q.Args, "one owner set and the tenant")
 }
@@ -197,12 +197,12 @@ func TestBuildIncludeQuery_CapsInSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	require.Equal(t, `SELECT CAST(include__.owner_pk AS TEXT), CAST(include__.target_id AS TEXT) `+
-		`FROM (SELECT DISTINCT "keys__"."value" AS owner_pk, "pair__"."tag_id" COLLATE BINARY AS target_id `+
+	require.Equal(t, `SELECT CAST(include__.parse__owner AS TEXT), CAST(include__.parse__target AS TEXT) `+
+		`FROM (SELECT DISTINCT "keys__"."value" AS parse__owner, "pair__"."tag_id" COLLATE BINARY AS parse__target `+
 		`FROM json_each(?1) AS "keys__" JOIN "widget_tags" pair__ ON "pair__"."widget_id" = "keys__"."value" `+
 		`WHERE "pair__"."tag_id" COLLATE BINARY IN (SELECT DISTINCT "j"."tag_id" COLLATE BINARY FROM "widget_tags" j `+
 		`WHERE "j"."widget_id" = "keys__"."value" ORDER BY "j"."tag_id" COLLATE BINARY LIMIT 3)) include__ `+
-		`ORDER BY include__.owner_pk COLLATE BINARY, include__.target_id`, q.SQL,
+		`ORDER BY include__.parse__owner COLLATE BINARY, include__.parse__target`, q.SQL,
 		"a list of each owner's first distinct pairs, one past the cap of 2, and the junction's rows by it")
 	require.Equal(t, []any{`["w1"]`}, q.Args)
 }

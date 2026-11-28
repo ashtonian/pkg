@@ -68,9 +68,10 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, cap)
 		require.NoError(t, err)
 		statement := expand.SQL(`"pair_children"."state"`)
-		expanded, rows := expandedPairs(t, db, statement, expand)
+		expanded, states, err := expandedPairs(t, db, statement, expand)
+		require.NoError(t, err, statement)
 		assert.Equal(t, want, expanded)
-		assert.Equal(t, perOwner+2*(len(owners)-1), rows, "no row past the cap")
+		assert.Len(t, states, perOwner+2*(len(owners)-1), "no row past the cap")
 
 		switch b.engine {
 		case Postgres:
@@ -87,22 +88,72 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 	})
 }
 
+// A table column named as a column an expansion's statement computes never
+// reads as either: a has-many's expansion on PostgreSQL reads the related
+// rows beside its computed columns, under the table's name, so the
+// statement fails as an ambiguous column reference; SQLite's computed
+// columns are on the owners' rows, so its statement reads the table's own
+// column and the pairs it computes. An include computes its columns apart
+// from the junction's on both.
+func expandReadsNoComputedColumnFromTheTable(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		text := func(name string) sqlColumn { return column[string](name).required() }
+		b.load(t, db, sqlTable{name: "clash_children", key: []string{"id"}, columns: []sqlColumn{
+			text("id"), text("owner_id"), text("parse__rank"), text("parse__more"),
+		}}, [][]any{
+			{"a1", "a", "table rank", "table more"}, {"a2", "a", "table rank", "table more"}, {"a3", "a", "table rank", "table more"},
+			{"b1", "b", "table rank", "table more"},
+		})
+		field := &filter.FieldSchema{
+			ExternalName: "children", DataType: core.FieldTypeString, Includable: true,
+			Relation: &core.RelationSchema{
+				Kind: core.HasMany, JoinTable: "clash_children", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"id"},
+				SourceTypes: textKey(), TargetTypes: textKey(),
+			},
+			RelatedBy: []*filter.FieldSchema{{ExternalName: "id", Table: "clash_owners", Column: "id", DataType: core.FieldTypeString}},
+		}
+		owners := []core.Key{{"a"}, {"b"}}
+		cap := filter.WithMaxIncludePerRelation(2)
+		want := filter.IncludeRows{IDs: map[string][]string{"a": {"a1", "a2"}, "b": {"b1"}}, Truncated: []string{"a"}}
+
+		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, cap)
+		require.NoError(t, err)
+		assert.Equal(t, want, includeRows(t, db, include))
+
+		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, cap)
+		require.NoError(t, err)
+		statement := expand.SQL(`"clash_children"."parse__more"`)
+		expanded, values, err := expandedPairs(t, db, statement, expand)
+		switch b.engine {
+		case SQLite:
+			require.NoError(t, err, statement)
+			assert.Equal(t, want, expanded)
+			assert.Equal(t, []string{"table more", "table more", "table more"}, values, "the table's own column")
+		default:
+			require.ErrorContains(t, err, `column reference "parse__more" is ambiguous`, statement)
+		}
+	})
+}
+
 // expandedPairs reads statement, q's on db with one related column: the
-// include its pairs name (filter.ExpandPairs) and how many rows it read.
-func expandedPairs(t *testing.T, db *sql.DB, statement string, q filter.ExpandQuery) (filter.IncludeRows, int) {
+// include its pairs name (filter.ExpandPairs) and the column's value in
+// each row, or the error the statement fails with.
+func expandedPairs(t *testing.T, db *sql.DB, statement string, q filter.ExpandQuery) (filter.IncludeRows, []string, error) {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), statement, q.Args...)
-	require.NoError(t, err, statement)
+	if err != nil {
+		return filter.IncludeRows{}, nil, err
+	}
 	defer func() { require.NoError(t, rows.Close()) }()
 	pairs := q.Pairs()
-	read := 0
+	var values []string
 	for rows.Next() {
-		var state string
-		require.NoError(t, pairs.Scan(rows, &state), statement)
-		read++
+		var value string
+		require.NoError(t, pairs.Scan(rows, &value), statement)
+		values = append(values, value)
 	}
-	require.NoError(t, rows.Err())
-	return pairs.Include(), read
+	return pairs.Include(), values, rows.Err()
 }
 
 // pgPlanNode is a node of PostgreSQL's executed plan (EXPLAIN (ANALYZE,

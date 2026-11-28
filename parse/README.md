@@ -171,6 +171,8 @@ String ordering uses PostgreSQL's `pg_c_utf8` collation (PostgreSQL 17+; `filter
 
 Construct a resource once and share it. Its schemas are fixed when `NewResource` returns: customize them with `parse.CustomizeSchemas`; the schema accessors hand out copies.
 
+Column names beginning with `parse__` (`filter.ComputedColumnPrefix`), in any case, are reserved: the include and expansion statements name the columns they compute with it. `NewResource` refuses a field whose column begins with it, naming the field and the column, and a table column no field declares must not begin with it either: on PostgreSQL an expansion over such a table fails as an ambiguous column ([reserved column names](docs/providers.md#reserved-column-names)).
+
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `parse.PrimaryKey(columns...)` | `ResourceOption` | `"id"` | Key columns, in key order and unique together among the table's rows: the final keyset columns of every list, what an update by key reaches and what relations correlate on. A key of several columns, such as `("warehouse_id", "sku")`, is a `parse.Key` of a value per column (`ByKey`, `ByKeys`, `Resource.Key`); the tenant column may be one of them. Each column is a scalar of any type, a pointer or nullable wrapper (`core.NullWrapperOf`: `sql.NullInt64`, `uuid.NullUUID`) counting as the type it holds, compared wherever a key is as a filter compares its type (a decimal by value, a timestamp at its instant). `NewResource` refuses no column, one listed twice, and one that is not T's, is no scalar (a document, array or geometry), is computed, is not read or is the soft-delete column ([keys](docs/schema-configuration.md#keys)) |

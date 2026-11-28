@@ -34,12 +34,13 @@ func stringKeys(n int) []core.TypeInfo {
 // An expansion is one statement: each owner's first pairs, read as the
 // include reads them to one past the cap, ranked within the owner, the
 // pair at the cap flagging whether one follows, and the related rows of
-// the pairs within the cap joined by key as a relation join compares it,
-// a key of several columns on each column, each row leading with its pair.
-// SQLite reads the related rows by a list of each owner's first keys and
-// the flag from a second list. A has-many reads its join table, a relation
-// with a target table that table, and keys paired with no target table
-// have no rows to read.
+// the pairs within the cap, each row leading with its pair. On PostgreSQL
+// a has-many's pairs are rows of its own table, read whole where they are
+// ranked and named by the table's name; a many-to-many's join the target's
+// rows by key as a relation join compares it, a key of several columns on
+// each column. SQLite reads the related rows by a list of each owner's
+// first keys and the flag from a second list. Keys paired with no target
+// table have no rows to read.
 func TestBuildExpandQuery(t *testing.T) {
 	unscoped := filter.WithIncludeRelationScope(filter.RelationScope{Unscoped: true})
 	t.Run("a has-many's own table", func(t *testing.T) {
@@ -50,21 +51,40 @@ func TestBuildExpandQuery(t *testing.T) {
 		opts := []filter.IncludeQueryOption{filter.WithIncludeRelationScope(filter.RelationScope{Tenant: "t1"}), filter.WithMaxIncludePerRelation(2)}
 		q, err := filter.BuildExpandQuery(field, filter.PostgresDialect{}, []core.Key{{"d1"}, {"d2"}, {"d1"}}, opts...)
 		require.NoError(t, err)
-		assert.Equal(t, `SELECT CAST("owners__"."device_id" AS TEXT), CAST(include__.target_id AS TEXT), include__.include_more, "commands"."status" `+
+		assert.Equal(t, `SELECT CAST("owners__"."device_id" AS TEXT), CAST("commands"."id" COLLATE pg_c_utf8 AS TEXT), "commands".parse__more, "commands"."status" `+
 			`FROM jsonb_populate_recordset(NULL::"commands", $1) AS "owners__" `+
-			`CROSS JOIN LATERAL (SELECT target_id, target_id_o, ROW_NUMBER() OVER w AS include_rank, (ROW_NUMBER() OVER w = 2 AND LEAD(1) OVER w IS NOT NULL) AS include_more `+
-			`FROM (SELECT DISTINCT ON (target_id_o) "j"."id" AS target_id, "j"."id" COLLATE pg_c_utf8 AS target_id_o FROM "commands" j `+
-			`WHERE "j"."device_id" = "owners__"."device_id" AND "j"."tenant_id" = $2 ORDER BY target_id_o LIMIT 3) pairs__ WINDOW w AS (ORDER BY target_id_o)) include__ `+
-			`JOIN "commands" ON "commands"."id" = include__.target_id WHERE include__.include_rank <= 2 `+
-			`ORDER BY "owners__"."device_id" COLLATE pg_c_utf8, include__.target_id_o`,
+			`CROSS JOIN LATERAL (SELECT pairs__.*, ROW_NUMBER() OVER w AS parse__rank, (ROW_NUMBER() OVER w = 2 AND LEAD(1) OVER w IS NOT NULL) AS parse__more `+
+			`FROM (SELECT DISTINCT ON ("j"."id" COLLATE pg_c_utf8) "j".* FROM "commands" j `+
+			`WHERE "j"."device_id" = "owners__"."device_id" AND "j"."tenant_id" = $2 ORDER BY "j"."id" COLLATE pg_c_utf8 LIMIT 3) pairs__ `+
+			`WINDOW w AS (ORDER BY "pairs__"."id" COLLATE pg_c_utf8)) "commands" WHERE "commands".parse__rank <= 2 `+
+			`ORDER BY "owners__"."device_id" COLLATE pg_c_utf8, "commands"."id" COLLATE pg_c_utf8`,
 			q.SQL(`"commands"."status"`))
 		assert.Equal(t, []any{`[{"device_id":"d1"},{"device_id":"d2"}]`, "t1"}, q.Args, "each owner once")
 		assert.Equal(t, "commands", q.Table)
 		assert.Equal(t, 2, q.Limit)
 		include, err := filter.BuildIncludeQuery(field, filter.PostgresDialect{}, []core.Key{{"d1"}, {"d2"}, {"d1"}}, opts...)
 		require.NoError(t, err)
-		assert.Contains(t, include.SQL, "ORDER BY target_id LIMIT 3) include__", "both read the key one past the cap")
+		assert.Contains(t, include.SQL, "ORDER BY parse__target LIMIT 3) include__", "both read the key one past the cap")
 		assert.Equal(t, include.Args, q.Args)
+	})
+
+	t.Run("a many-to-many's target table", func(t *testing.T) {
+		field := expandField(&core.RelationSchema{
+			Kind: core.ManyToMany, JoinTable: "device_zones", SourceColumns: []string{"device_id"}, SourceTypes: stringKeys(1),
+			TargetColumns: []string{"zone_id"}, TargetTypes: stringKeys(1), TargetTable: "zones", TargetKeys: []string{"id"},
+		})
+		q, err := filter.BuildExpandQuery(field, filter.PostgresDialect{}, []core.Key{{"d1"}}, unscoped, filter.WithMaxIncludePerRelation(2))
+		require.NoError(t, err)
+		assert.Equal(t, `SELECT CAST("owners__"."device_id" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, "zones".* `+
+			`FROM jsonb_populate_recordset(NULL::"device_zones", $1) AS "owners__" `+
+			`CROSS JOIN LATERAL (SELECT parse__target, parse__target_o, ROW_NUMBER() OVER w AS parse__rank, (ROW_NUMBER() OVER w = 2 AND LEAD(1) OVER w IS NOT NULL) AS parse__more `+
+			`FROM (SELECT DISTINCT ON (parse__target_o) "j"."zone_id" AS parse__target, "j"."zone_id" COLLATE pg_c_utf8 AS parse__target_o FROM "device_zones" j `+
+			`JOIN "zones" target__ ON "target__"."id" = "j"."zone_id" `+
+			`WHERE "j"."device_id" = "owners__"."device_id" ORDER BY parse__target_o LIMIT 3) pairs__ WINDOW w AS (ORDER BY parse__target_o)) include__ `+
+			`JOIN "zones" ON "zones"."id" = include__.parse__target WHERE include__.parse__rank <= 2 `+
+			`ORDER BY "owners__"."device_id" COLLATE pg_c_utf8, include__.parse__target_o`,
+			q.SQL(`"zones".*`))
+		assert.Equal(t, "zones", q.Table)
 	})
 
 	t.Run("a target table by a key of two columns", func(t *testing.T) {
@@ -78,11 +98,11 @@ func TestBuildExpandQuery(t *testing.T) {
 		first := `SELECT DISTINCT "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY FROM "device_stock" j ` +
 			`JOIN "stock" target__ ON "target__"."warehouse" = "j"."warehouse_id" AND "target__"."code" = "j"."sku" ` +
 			`WHERE "j"."device_id" = %s ORDER BY "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY `
-		assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT "keys__"."value" AS owner_v, `+
-			`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `"keys__"."value"`)+`LIMIT 1 OFFSET 100)) AS include_more FROM json_each(?1) AS "keys__") `+
-			`SELECT CAST(owners__.owner_v AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), owners__.include_more, "stock".* `+
-			`FROM owners__ JOIN "stock" ON ("stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY) IN (`+fmt.Sprintf(first, "owners__.owner_v")+`LIMIT 100) `+
-			`ORDER BY owners__.owner_v COLLATE BINARY, "stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY`,
+		assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT "keys__"."value" AS parse__owner, `+
+			`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `"keys__"."value"`)+`LIMIT 1 OFFSET 100)) AS parse__more FROM json_each(?1) AS "keys__") `+
+			`SELECT CAST(owners__.parse__owner AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), owners__.parse__more, "stock".* `+
+			`FROM owners__ JOIN "stock" ON ("stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY) IN (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 100) `+
+			`ORDER BY owners__.parse__owner COLLATE BINARY, "stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY`,
 			q.SQL(`"stock".*`))
 		assert.Equal(t, []any{`["d1"]`}, q.Args)
 		assert.Equal(t, "stock", q.Table)

@@ -21,8 +21,19 @@ const DefaultMaxIncludePerRelation = 100
 // together, a relation both included and expanded counted once.
 const MaxIncludes = 3
 
+// ComputedColumnPrefix begins the name of every column an include's or an
+// expansion's statement computes beside the rows it reads, and no table
+// column a relation reads may begin with it. On PostgreSQL an expansion of
+// a has-many or belongs-to reads the related rows in the subquery that
+// computes its columns, under the related table's own name, so the table's
+// columns and the computed ones share one namespace: a table column of a
+// computed column's name makes the statement fail as ambiguous (SQLSTATE
+// 42702) instead of reading either. parse.NewResource refuses a declared
+// column beginning with it, in any case.
+const ComputedColumnPrefix = "parse__"
+
 // IncludeQuery is a single batched read of related IDs: one SQL statement
-// that returns (owner_pk, target_id) rows for every owner in ownerPKs, at
+// that returns (owner, related key) rows for every owner in ownerPKs, at
 // most Limit+1 per owner so Scan can tell a cut list from a complete one.
 type IncludeQuery struct {
 	// Field is the include-path name on the wire (e.g. "tags").
@@ -123,14 +134,14 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 // form items carry, whatever the column type and driver (a native UUID
 // scanned into any is a byte array). On PostgreSQL:
 //
-//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.target_id AS TEXT)
+//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.parse__target AS TEXT)
 //	FROM jsonb_populate_recordset(NULL::<junction>, $1) AS "owners__"
 //	CROSS JOIN LATERAL (
-//	  SELECT DISTINCT ON (target_id) j.<target> COLLATE pg_c_utf8 AS target_id FROM <junction> j
+//	  SELECT DISTINCT ON (parse__target) j.<target> COLLATE pg_c_utf8 AS parse__target FROM <junction> j
 //	  [JOIN <target> target__ ON target__.<key> = j.<target>]
 //	  WHERE j.<source> = "owners__"."<source>" [AND <scope>]
-//	  ORDER BY target_id LIMIT <cap+1>) include__
-//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.target_id
+//	  ORDER BY parse__target LIMIT <cap+1>) include__
+//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.parse__target
 //
 // Each owner reads its own pairs, stopping one past the cap, so an owner
 // with a million pairs costs what one with the cap does where an index
@@ -144,9 +155,10 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 // with the page; each distinct owner is read once and named by its key as
 // bound.
 //
-// A key of several columns projects a column per key column (target_id,
-// target_id_1, …), orders by all of them and comes back as its text
-// (core.KeyText), so Scan reads every include alike.
+// A key of several columns projects a column per key column
+// (parse__target, parse__target_1, …), orders by all of them and comes
+// back as its text (core.KeyText), so Scan reads every include alike. The
+// columns the statement computes are named under ComputedColumnPrefix.
 //
 // Pairs are distinct before they are counted: a junction holding two rows
 // for one pair (two typed edges between the same rows) names the target
@@ -189,8 +201,11 @@ func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key
 type ExpandQuery struct {
 	// Field is the relation field's name on the wire.
 	Field string
-	// Table is the related rows' table, which the statement reads
-	// unaliased: a has-many's join table, a many-to-many's target table.
+	// Table is the related rows' table, which the projection names them
+	// by: a has-many's or belongs-to's join table, a many-to-many's target
+	// table. The statement reads the table under its own name, or on
+	// PostgreSQL a has-many's or belongs-to's subquery reading its rows
+	// under that name (BuildExpandQuery).
 	Table string
 	// Args are the bound values: owner keys first, then the scope's.
 	Args []any
@@ -206,7 +221,8 @@ type ExpandQuery struct {
 // expandSQL is an expansion's statement around its projection, as
 // Dialect.expandSQL renders it: what it defines before its SELECT (a CTE,
 // or nothing), the select list of each row's pair (ExpandPairs.Scan), and
-// the rest of the statement, which reads the projection's table unaliased.
+// the rest of the statement, which reads the related rows under their
+// table's name (ExpandQuery.Table).
 type expandSQL struct {
 	with, pairs, from string
 }
@@ -229,30 +245,48 @@ func (q ExpandQuery) Pairs() *ExpandPairs {
 
 // BuildExpandQuery emits the read of field's expansion for ownerKeys: the
 // pairs an include of field under the same options keeps (BuildIncludeQuery),
-// each owner's read as the include reads them, joined to the related rows
-// they name by key, compared as a relation join compares it. On
-// PostgreSQL:
+// each owner's read as the include reads them, with the related rows they
+// name. On PostgreSQL a has-many's or belongs-to's pairs are rows of the
+// related table itself, which the subquery reading them passes through
+// under the table's name:
 //
-//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.target_id AS TEXT), include__.include_more, <projection>
+//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(<table>.<key> AS TEXT), <table>.parse__more, <projection>
 //	FROM <the include's owners> CROSS JOIN LATERAL (
-//	  SELECT target_id, target_id_o, ROW_NUMBER() OVER w AS include_rank,
-//	         (ROW_NUMBER() OVER w = <cap> AND LEAD(1) OVER w IS NOT NULL) AS include_more
-//	  FROM (<the include's distinct pairs of the owner, to cap+1>) pairs__
-//	  WINDOW w AS (ORDER BY target_id_o)) include__
-//	JOIN <target> ON <target>.<key> = include__.target_id
-//	WHERE include__.include_rank <= <cap>
-//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.target_id_o
+//	  SELECT pairs__.*, ROW_NUMBER() OVER w AS parse__rank,
+//	         (ROW_NUMBER() OVER w = <cap> AND LEAD(1) OVER w IS NOT NULL) AS parse__more
+//	  FROM (SELECT DISTINCT ON (<key order>) j.* FROM <table> j
+//	        WHERE <the include's correlation and scope> ORDER BY <key order> LIMIT <cap+1>) pairs__
+//	  WINDOW w AS (ORDER BY <key order>)) <table>
+//	WHERE <table>.parse__rank <= <cap>
+//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, <table>.<key order>
 //
-// The pair one past the cap is read from the index alone: no statement
-// reads its related row, so the rows are at most the owners times the cap,
-// each pair joining the one row its key names. SQLite reads each owner's
-// first pairs as a correlated list, the related rows by key in it, and
-// whether the owner has more from the pairs alone (Dialect). The rows come
-// in the include's order, each owner's together and in key order, each
-// row leading with its owner's text, its key's and whether the owner has
-// pairs past the cap. A key of several columns joins on each column and
-// comes back as its text (core.KeyText). A relation that pairs keys alone,
-// with no target table, has no rows to read.
+// A many-to-many's pairs join the target's rows they name by key, compared
+// as a relation join compares it:
+//
+//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, <projection>
+//	FROM <the include's owners> CROSS JOIN LATERAL (
+//	  SELECT parse__target, parse__target_o, <the rank and the flag, as above>
+//	  FROM (<the include's distinct pairs of the owner, to cap+1>) pairs__
+//	  WINDOW w AS (ORDER BY parse__target_o)) include__
+//	JOIN <target> ON <target>.<key> = include__.parse__target
+//	WHERE include__.parse__rank <= <cap>
+//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.parse__target_o
+//
+// Each related row is read once, and the rows are at most the owners times
+// the cap: the pair one past the cap only flags its owner, read from the
+// junction's index for a many-to-many and as the one row more for a
+// has-many or belongs-to. The projection names the related rows by
+// ExpandQuery.Table either way, and a has-many's or belongs-to's carry
+// every column of the table beside the computed ones, which is why no
+// table column may begin with ComputedColumnPrefix. SQLite reads each
+// owner's first pairs as a correlated list, the related rows by key in it,
+// and whether the owner has more from the pairs alone (Dialect); its
+// computed columns are on the owners' rows, never beside the table's. The
+// rows come in the include's order, each owner's together and in key
+// order, each row leading with its owner's text, its key's and whether the
+// owner has pairs past the cap. A key of several columns joins on each
+// column and comes back as its text (core.KeyText). A relation that pairs
+// keys alone, with no target table, has no rows to read.
 func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, opts ...IncludeQueryOption) (ExpandQuery, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
@@ -439,7 +473,7 @@ type ownerPairs struct {
 // where its projection does not order as the key does (KeyOrder), so the
 // cap keeps the keys ResolveInclude keeps.
 func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig, s *buildState, operands bool) ownerPairs {
-	targets := includeColumns("target_id", len(field.Relation.TargetColumns))
+	targets := includeColumns(targetColumn, len(field.Relation.TargetColumns))
 	p := ownerPairs{field: field, dialect: dialect, cfg: cfg, s: s, operands: operands,
 		targets: targets, orders: slices.Clone(targets), texts: slices.Clone(targets), passed: slices.Clone(targets)}
 	for i, k := range p.keys(junctionAlias) {
@@ -782,7 +816,7 @@ func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) strin
 	return " JOIN " + d.QuoteIdent(rel.TargetTable) + " " + target + " ON " + correlation(d, target, rel.TargetKeys, join, rel.TargetColumns, rel.TargetTypes)
 }
 
-// Scan reads the (owner_pk, target_id) rows of q, grouped by owner key as
+// Scan reads the (owner, related key) rows of q, grouped by owner key as
 // text: an owner with more than q.Limit IDs keeps the first Limit and is
 // listed in Truncated, in key order. Caller owns the iterator's Close.
 func (q IncludeQuery) Scan(rows Rows) (IncludeRows, error) {
