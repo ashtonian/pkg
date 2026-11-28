@@ -161,11 +161,12 @@ a single package: the `parse-benchmarks-<commit>` artifact holds, per package di
 profiles carry their symbols, so `go tool pprof -top cpu.pprof` reads one without the test
 binary. The scope's package list for the job is a literal like every job's;
 `tools/test_ci_parse_benchmarks.py` fails when it differs from the script's.
-A newer run of the same PR cancels the older one. Runs on `main` all finish: each push is
-measured from the last green run, so a cancelled one would hold the next push's base back,
-and a push's run waiting behind another's is replaced by the next, which covers both.
-Dispatched runs finish, and so does the run of a push that publishes a Parse release, which
-`publish` waits for ([CI on main](#ci-on-main)).
+A newer run of the same PR cancels the older one. A run on `main` is never cancelled once
+it has started: each push is measured from the last green run, so a cancelled one would hold
+the next push's base back. A push's run still waiting behind another's is replaced by the
+next push's run, which covers both. A dispatched run, and the run of a push that publishes a
+Parse release, which `publish` waits for, each have a concurrency group of their own and are
+never replaced ([CI on main](#ci-on-main)).
 
 One check runs apart from `ci.yml`: the `release notes` workflow ([Releases](#releases))
 reads a pull request's commits and description rather than its tree. It runs on every pull
@@ -474,13 +475,16 @@ holds equal, and runs only the default branch's copy of `release-pr.yml`: a chan
 effect, and can be seen working, only once it is on main.
 
 The `release-please` job runs one run's job at a time and never cancels one
-(`concurrency: release-please-tags`, `cancel-in-progress: false`, `queue: max`). A job
-waiting for the group waits in the order it started waiting, and up to 100 wait
+(`concurrency: release-please-tags`, `cancel-in-progress: false`, `queue: max`). Up to 100
+jobs wait for the group, and GitHub starts them first in, first out by when each started
+waiting, an order it does not guarantee
 ([`jobs.<job_id>.concurrency`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency));
 the default, `queue: single`, cancels a waiting job when another arrives, and with it that
-push's `ci` and publication. Once a job ends, every release PR merged before its push is
-tagged, by that run or an earlier one, so each push's `ci` starts after the tags its commit
-can require, whatever the commit's subject. Two jobs at once would both try to create the
+push's `ci` and publication. Nothing here needs the order: once a job ends, every release PR
+merged before its push is tagged, by that run or another, so each push's `ci` starts after
+the tags its commit can require, whatever the commit's subject, and a Parse release a later
+push's job tagged first is still its own push's run's to publish
+([Parse SDK publication](#parse-sdk-publication)). Two jobs at once would both try to create the
 same releases, and release-please fails the second (`DuplicateReleaseError`), skipping its
 push's `ci`. actionlint does not know the `queue` key yet
 ([rhysd/actionlint#654](https://github.com/rhysd/actionlint/pull/654)):

@@ -14,7 +14,8 @@ defaults:
     shell: bash
 concurrency:
   group: artifact-storage-${{ github.ref }}
-  # A newer push to a pull request replaces its run; main's runs all finish.
+  # A newer push to a pull request cancels its run. A run on main is never
+  # cancelled once started; one still waiting is replaced by the next push's.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   contract:

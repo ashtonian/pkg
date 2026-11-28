@@ -37,8 +37,9 @@ jobs:
   # a time and none cancelled. release-please fails with DuplicateReleaseError
   # on releases another run has just created, so two at once would fail one
   # and skip its push's ci; once a job ends, every release PR merged before
-  # its push is tagged, so its ci starts after them. queue: max keeps up to
-  # 100 jobs waiting, oldest first, where the default (single) cancels a
+  # its push is tagged, so its ci starts after them, in whatever order the
+  # jobs ran. queue: max keeps up to 100 jobs waiting, started first in,
+  # first out but not guaranteed to be, where the default (single) cancels a
   # waiting job when another arrives and with it that push's ci and
   # publication. .github/actionlint.yaml ignores the key until actionlint
   # knows it.
