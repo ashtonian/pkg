@@ -214,6 +214,17 @@ function fetch(repoDir, what, ...args) {
   throw new Error(`fetching ${what}: ${/couldn't find remote ref/.test(detail) ? 'no such branch' : detail}`);
 }
 
+// The identity release-please's commits carry. release-please passes
+// code-suggester no author, committer or signer (github.js,
+// createPullRequest and updatePullRequest; code-suggester's
+// github/create-commit.js), so GitHub makes each commit as the token's
+// identity and commits it itself: github-actions[bot] for the GITHUB_TOKEN
+// release-pr.yml passes while no RELEASE_PLEASE_TOKEN secret is set, as on
+// every release commit to date. A RELEASE_PLEASE_TOKEN makes its owner the
+// author, and these must then name that identity.
+export const RELEASE_PLEASE_AUTHOR = 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>';
+export const RELEASE_PLEASE_COMMITTER = 'GitHub <noreply@github.com>';
+
 // releaseBranchBuild reads the release branch at head as release-please
 // builds it, against target, the target branch's head: release-please's
 // code-suggester (release-please/build/src/util/code-suggester) reads the
@@ -224,19 +235,22 @@ function fetch(repoDir, what, ...args) {
 // the last. It returns {base, commits}, the commit the branch was built on
 // and the branch's commits from it, oldest first, or {problem} when the
 // commits head has and target lacks are not such a chain: none at all, a
-// merge, a root, or a message that differs from the rest. Commits of one
-// parent each, all that head has and target lacks, are one chain.
+// merge, a root, a message that differs from the rest, or a commit another
+// identity made. Commits of one parent each, all that head has and target
+// lacks, are one chain.
 export function releaseBranchBuild(repoDir, target, head) {
-  const listed = gitIn(repoDir)('log', '--reverse', '--topo-order', '--format=%H %P%x00%B%x00', `${target}..${head}`);
+  const listed = gitIn(repoDir)('log', '--reverse', '--topo-order', '--format=%H %P%x00%an <%ae>%x00%cn <%ce>%x00%B%x00', `${target}..${head}`);
   const commits = [];
   const fields = listed.split('\0');
-  for (let i = 0; i + 1 < fields.length; i += 2) {
+  for (let i = 0; i + 3 < fields.length; i += 4) {
     const [sha, ...parents] = fields[i].trim().split(' ');
-    commits.push({ sha, parents, message: fields[i + 1] });
+    commits.push({ sha, parents, author: fields[i + 1], committer: fields[i + 2], message: fields[i + 3] });
   }
   if (commits.length === 0) return { problem: `it has no commit ${target} lacks` };
-  for (const { sha, parents, message } of commits) {
+  for (const { sha, parents, author, committer, message } of commits) {
     if (parents.length !== 1) return { problem: `${sha} has ${parents.length === 0 ? 'no parent' : `${parents.length} parents`}, where each of its commits has one` };
+    if (author !== RELEASE_PLEASE_AUTHOR) return { problem: `${sha} authored by ${author}, where release-please's commits are authored by ${RELEASE_PLEASE_AUTHOR}` };
+    if (committer !== RELEASE_PLEASE_COMMITTER) return { problem: `${sha} committed by ${committer}, where GitHub commits release-please's as ${RELEASE_PLEASE_COMMITTER}` };
     if (message !== commits[0].message) return { problem: `${sha}'s message differs from ${commits[0].sha}'s, where every one of its commits has the release PR's one message` };
   }
   return { base: commits[0].parents[0], commits: commits.map(commit => commit.sha) };

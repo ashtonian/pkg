@@ -375,12 +375,16 @@ builds the branch on the target branch's head as one chain of commits, each
 with the release PR's title as its message, up to 100 files a commit
 (code-suggester's `getBranchHead` and `commitAndPush`, which release-please
 vendors under `build/src/util/code-suggester`), so the chain's base is the
-head of main it was built from. A release PR built from an earlier head fails,
+head of main it was built from. GitHub makes each of those commits as the
+token's identity and commits it itself: `github-actions[bot]`, committed by
+`GitHub <noreply@github.com>`, as `RELEASE_PLEASE_AUTHOR` and
+`RELEASE_PLEASE_COMMITTER` in `tools/release-please/release-sums.mjs` name
+them. A release PR built from an earlier head fails,
 `release PR built from <X>, main is at <Y>; wait for release-pr to rebuild it`:
 the `release-pr` workflow rebuilds it only once the `release-please` run of
 main's newest push has finished, CI included. A branch that is no such chain
-(a merge of main into it, a commit pushed by hand) fails as `not
-release-please's build`. On a current build the merge commit gets the
+(a merge of main into it, a commit pushed or amended by hand, whatever its
+message) fails as `not release-please's build`. On a current build the merge commit gets the
 branch's tree, so that tree is what the check reads. It ends by printing the
 head it checked: merge that head and no other, `gh pr merge <N> --merge
 --match-head-commit <head>`. A push to main after the check makes the release

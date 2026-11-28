@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { TagName } from 'release-please/build/src/util/tag-name.js';
 import { Version } from 'release-please/build/src/version.js';
 import { goModSum } from './gomod.mjs';
-import { checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releaseTag, releasesBetween, requiredSums } from './release-sums.mjs';
+import { RELEASE_PLEASE_AUTHOR, RELEASE_PLEASE_COMMITTER, checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releaseTag, releasesBetween, requiredSums } from './release-sums.mjs';
 
 const CLI = fileURLToPath(new URL('check-release-sums.mjs', import.meta.url));
 const TITLE = 'chore: release main';
@@ -21,21 +21,31 @@ const provider = version => `module example.com/r/provider\n\ngo 1.27.0\n\nrequi
 const line = (version, goMod) => `example.com/r/core v${version}/go.mod ${goModSum(goMod)}\n`;
 const manifest = version => `${JSON.stringify({ core: version, provider: version })}\n`;
 
+// The git environment that makes a commit as role ('AUTHOR' or 'COMMITTER')
+// with identity, 'name <email>'.
+const as = (role, identity) => {
+  const [, name, email] = /^(.*) <(.*)>$/.exec(identity);
+  return { [`GIT_${role}_NAME`]: name, [`GIT_${role}_EMAIL`]: email };
+};
+// release-please's commits, as GitHub makes them for it.
+const RELEASE_PLEASE = { ...as('AUTHOR', RELEASE_PLEASE_AUTHOR), ...as('COMMITTER', RELEASE_PLEASE_COMMITTER) };
+
 function scratch(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-sums-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const gitAt = repo => (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', env }).trim();
+  const gitAt = (repo, identity = {}) => (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', env: { ...env, ...identity } }).trim();
   const work = path.join(dir, 'work');
   fs.mkdirSync(work);
   const git = gitAt(work);
   git('init', '-q', '-b', 'main');
-  const commit = (files, message) => {
+  // Commits files with message, as t unless identity says otherwise.
+  const commit = (files, message, identity = {}) => {
     for (const [name, content] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(work, name)), { recursive: true });
       fs.writeFileSync(path.join(work, name), content);
       git('add', name);
     }
-    git('commit', '-q', '-m', message);
+    gitAt(work, identity)('commit', '-q', '-m', message);
     return git('rev-parse', 'HEAD');
   };
   const base = commit({
@@ -60,7 +70,7 @@ function scratch(t) {
       'provider/go.mod': provider('0.2.0'),
       'go.work.sum': `${line('0.1.0', CORE)}example.com/r/core v0.2.0/go.mod ${sum}\n`,
       ...files,
-    }, TITLE);
+    }, TITLE, RELEASE_PLEASE);
     git('push', '-q', '--force', 'origin', RELEASE_BRANCH);
     git('switch', '-q', 'main');
     return head;
@@ -181,13 +191,19 @@ test("a release branch of several commits is release-please's build only as one 
     git('switch', '-q', 'main');
     return head;
   };
-  const split = rebuild(() => commit({ 'core/CHANGELOG.md': '# 0.2.0\n' }, TITLE));
+  const split = rebuild(() => commit({ 'core/CHANGELOG.md': '# 0.2.0\n' }, TITLE, RELEASE_PLEASE));
   const result = await check(clone());
   assert.deepEqual([result.head, result.base, result.stale, result.add, result.remove], [split, git('rev-parse', 'main'), false, [], []]);
 
   const cases = [
-    // A commit pushed onto the build by hand.
-    ['edited', () => commit({ 'core/NOTES.md': 'n\n' }, 'docs: notes'), head => `${head}'s message differs from `],
+    // A commit pushed onto the build by hand, with the build's message too.
+    ['by hand', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE), head => `${head} authored by t <t@example.com>, where release-please's commits are authored by ${RELEASE_PLEASE_AUTHOR}`],
+    // GitHub's committer identity, without release-please's author.
+    ['committed as GitHub', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, as('COMMITTER', RELEASE_PLEASE_COMMITTER)), head => `${head} authored by t <t@example.com>, `],
+    // release-please's commit amended: its author kept, its committer not.
+    ['amended', () => git('commit', '-q', '--amend', '--no-edit'), head => `${head} committed by t <t@example.com>, where GitHub commits release-please's as ${RELEASE_PLEASE_COMMITTER}`],
+    // Another message, by the same identity.
+    ['edited', () => commit({ 'core/NOTES.md': 'n\n' }, 'docs: notes', RELEASE_PLEASE), head => `${head}'s message differs from `],
     // main merged into the branch.
     ['merged', () => {
       git('switch', '-q', 'main');
@@ -245,7 +261,7 @@ test('the check fails closed on what it cannot resolve', async t => {
 
   // A release branch whose merge changes no version.
   git('switch', '-q', '-C', RELEASE_BRANCH);
-  const head = commit({ 'core/x.go': 'package core\n' }, TITLE);
+  const head = commit({ 'core/x.go': 'package core\n' }, TITLE, RELEASE_PLEASE);
   git('push', '-q', '--force', 'origin', RELEASE_BRANCH);
   git('switch', '-q', 'main');
   run = cli(repo, '--pull-request');
