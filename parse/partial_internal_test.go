@@ -29,6 +29,7 @@ func TestPartialPage_KeepsEveryPageMember(t *testing.T) {
 		PageInfo:  filter.PageInfo{HasNextPage: true, EndCursor: "c", TotalCount: &total},
 		Relations: map[string]map[string][]string{"tags": {"a": {"red"}}},
 		Truncated: map[string][]string{"tags": {"a"}},
+		Expanded:  map[string]map[string]any{"tags": {"red": &Partial[partialRow]{Item: partialRow{ID: "red"}}}},
 		Facets:    map[string][]filter.FacetBucket{"name": {{Key: "x", Count: 1}}},
 	}
 	partial := partialPage(page, nil)
@@ -49,7 +50,7 @@ func TestPartialPage_KeepsEveryPageMember(t *testing.T) {
 // alone, as the encoder wrote them; one without a mask carries and encodes
 // every field.
 func TestPartial_CarriesTheMasksFields(t *testing.T) {
-	mask := newFieldMask(&ListRequest{fields: []string{"name", "id"}, members: []string{"name", "id"}})
+	mask := newFieldMask([]string{"name", "id"}, []string{"name", "id"})
 	masked := Partial[partialRow]{Item: partialRow{ID: "a", Count: 3}, mask: mask}
 	assert.True(t, masked.Has("id"))
 	assert.False(t, masked.Has("count"))
@@ -71,7 +72,7 @@ func TestPartial_CarriesTheMasksFields(t *testing.T) {
 // or by its MarshalJSON.
 func TestPartial_EncodesAsTheRowDoes(t *testing.T) {
 	row := partialRow{ID: "<a&b>", Name: "x\u2028", Count: 1}
-	mask := newFieldMask(&ListRequest{fields: []string{"id"}, members: []string{"id"}})
+	mask := newFieldMask([]string{"id"}, []string{"id"})
 	for _, tc := range []struct {
 		name string
 		item Partial[partialRow]

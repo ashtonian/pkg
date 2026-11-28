@@ -507,4 +507,13 @@ func TestListParams_LeavesZeroMembersOut(t *testing.T) {
 
 	_, err = ListParams{Filter: Or()}.Values()
 	checkErrorIs(t, err, ErrEmptyOr)
+
+	// An empty mask is no mask: the relation's rows carry every member.
+	expand := ListParams{Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": nil}}
+	q, err = expand.Values()
+	must(t, err)
+	check(t, "expand=parts", q.Encode())
+	body, err := expand.Body()
+	must(t, err)
+	checkJSON(t, `{"expand":["parts"]}`, string(body))
 }

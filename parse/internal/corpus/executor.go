@@ -437,7 +437,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	})
 
 	// The resource on a missing table fails at its first statement, and a
-	// list's include over a missing junction table once the page has read.
+	// list's include over a missing junction table, or its expansion of a
+	// missing table's rows, once the page has read.
 	t.Run("a statement that fails is named", func(t *testing.T) {
 		b.sqlOnly(t, "fails statements on tables no fixture created, where a memory resource declares its own")
 		r, _ := setup(t)
@@ -448,6 +449,10 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		rename, err := missing.ParseMergePatch([]byte(`{"name":"x"}`))
 		require.NoError(t, err)
 		include, err := orphans.ParseList(url.Values{filter.ParamInclude: {"tags"}})
+		require.NoError(t, err)
+		expanding := on("exec_items")
+		expanding.MustRelate("missing", parse.HasMany(missing, "name", parse.Expandable()))
+		expand, err := expanding.ParseList(url.Values{filter.ParamExpand: {"missing"}})
 		require.NoError(t, err)
 		facets, err := missing.ParseFacets(url.Values{filter.ParamFacets: {"name"}})
 		require.NoError(t, err)
@@ -465,6 +470,10 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 			}},
 			{"a list's include", "include tags", func(ctx context.Context) error {
 				_, err := orphans.List(ctx, include, execScope())
+				return err
+			}},
+			{"a list's expansion", "expand missing", func(ctx context.Context) error {
+				_, err := expanding.List(ctx, expand, execScope())
 				return err
 			}},
 			{"a facets request's count", "facets", func(ctx context.Context) error {

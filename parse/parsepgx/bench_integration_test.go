@@ -40,3 +40,33 @@ func BenchmarkListPartial(b *testing.B) {
 	}
 	parsetest.BenchWideLists(b, parse.MustResource[parsetest.WideRow](p, "wide_rows", parse.PageSize(100, 100)))
 }
+
+// BenchmarkListExpand lists a page of owners with their children from the
+// PostgreSQL test server, as keys, as keys and then the children's own
+// list, and as an expansion, whole and under a mask
+// (parsetest.BenchExpandLists): each statement a round trip.
+func BenchmarkListExpand(b *testing.B) {
+	pool := pgtest.PostgresPool(b)
+	ctx := pgtest.Context(b)
+	for _, table := range parsetest.ExpandBenchTables() {
+		_, err := pool.Exec(ctx, table)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	batch := &pgx.Batch{}
+	for insert, rows := range parsetest.ExpandBenchRows(func(n int) string { return "$" + strconv.Itoa(n) }) {
+		for _, row := range rows {
+			batch.Queue(insert, row...)
+		}
+	}
+	err := pool.SendBatch(ctx, batch).Close()
+	if err != nil {
+		b.Fatal(err)
+	}
+	p, err := parsepgx.New(ctx, pool)
+	if err != nil {
+		b.Fatal(err)
+	}
+	parsetest.BenchExpandLists(b, p)
+}

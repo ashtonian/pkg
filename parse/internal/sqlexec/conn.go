@@ -12,8 +12,9 @@ import (
 // Step is one statement a provider sends.
 type Step struct {
 	// Name names the statement in a failure: page, count, facets, include
-	// <field>, query, current, conflict, lock, owner, relations or reread,
-	// or a snapshot's begin, snapshot (its transaction's check) or commit.
+	// <field>, expand <field>, query, current, conflict, lock, owner,
+	// relations or reread, or a snapshot's begin, snapshot (its
+	// transaction's check) or commit.
 	// The provider reports a failed step as parse.StatementFailed(table,
 	// Name, err), table the one Send was given.
 	Name string

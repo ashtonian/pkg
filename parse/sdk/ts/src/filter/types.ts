@@ -136,6 +136,8 @@ export interface FilterFieldSchema {
   searchable?: boolean;
   /** A relation field whose related IDs a list can project (`include`). */
   includable?: boolean;
+  /** A relation field whose rows a list can return beside its items (`expand`), each a row of `relation.target`. */
+  expandable?: boolean;
   group?: string;
   order?: number;
   geo_config?: { storage_type: string; srid: number };
@@ -204,6 +206,17 @@ export interface ListOptions<T> {
    *  `validateBeforeSend` checks each against the schema document's
    *  `mask.fields`, when it has a mask. */
   fields?: readonly string[];
+  /** `expand` — expandable relation fields whose related IDs the page
+   *  carries in `_relations` and whose rows it carries in `_expanded`, one
+   *  hop away. The server caps the rows per item (an item cut there is in
+   *  `_truncated`) and per page (a page too large to carry one row per item
+   *  is E2067 on `page_size`). */
+  expand?: readonly string[];
+  /** `fields[<relation>]` — each expanded relation's field mask, by
+   *  relation: the members each of its rows carries, names of the target
+   *  resource's `mask.fields`. A relation it leaves out, or names with no
+   *  field, carries every member. */
+  expandFields?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** Pagination state (mirrors Go filter.PageInfo). */
@@ -219,10 +232,12 @@ export interface PageInfo {
 export interface ListResult<T> {
   items: T[];
   page_info: PageInfo;
-  /** `include` projections: relation field → owner id → related ids. */
+  /** `include` and `expand` projections: relation field → owner id → related ids. */
   _relations?: Record<string, Record<string, string[]>>;
-  /** `include` owners whose related ids were cut at the per-owner cap: relation field → owner ids. */
+  /** `include` and `expand` owners whose related ids were cut at the per-owner cap: relation field → owner ids. */
   _truncated?: Record<string, string[]>;
+  /** `expand` rows: relation field → related id (as `_relations` names it) → the row, under the relation's `fields[<relation>]` mask; each row once, however many items name it. */
+  _expanded?: Record<string, Record<string, Record<string, unknown>>>;
   /** `facets` counts: field → buckets, terms by count then key, ranges as declared. */
   facets?: FacetResult;
 }

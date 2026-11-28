@@ -236,6 +236,11 @@ type FilterFieldResponse struct {
 	Facetable  bool                    `json:"facetable,omitempty"`
 	Searchable bool                    `json:"searchable,omitempty"`
 	Includable bool                    `json:"includable,omitempty"`
+	// Expandable reports a relation whose related rows a list may carry
+	// beside their keys (`expand`), each the row of the relation's target
+	// resource (Relation.Target), whose schema lists the names the
+	// relation's field mask (`fields[name]`) may hold.
+	Expandable bool                    `json:"expandable,omitempty"`
 	Group      string                  `json:"group,omitempty"`
 	Order      int                     `json:"order,omitempty"`
 	GeoConfig  *GeoFieldConfigResponse `json:"geo_config,omitempty"`
@@ -405,7 +410,7 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 		Name: f.ExternalName, Label: f.Label, Description: f.Description,
 		DataType: f.DataType, Wire: f.Wire, Operators: f.EffectiveOperators(), Indexed: f.Indexed,
 		Immutable: f.Immutable, EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
-		Searchable: f.Searchable, Includable: f.Includable, Group: f.Group, Order: f.Order,
+		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, Group: f.Group, Order: f.Order,
 	}
 	if f.GeoConfig != nil {
 		resp.GeoConfig = &GeoFieldConfigResponse{

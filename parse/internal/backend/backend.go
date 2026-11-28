@@ -208,6 +208,30 @@ type ListRequest struct {
 	// (parse.Resource.ListPartial): the mask's columns and the ones the
 	// page needs, its key and keyset columns. Nil holds every column.
 	Columns []string
+	// Expand are the relations whose related rows the page carries beside
+	// their keys; none of them is in Include.
+	Expand []Expansion
+}
+
+// Expansion is a relation a list expands (parse.Expandable): the related
+// keys of the page's rows, read as an include of Relation is read and
+// capped at PerOwner keys an owner, and the rows of Target those keys
+// name. An executor reads both from the page's keys (ListSink.Keys) and
+// one snapshot, hands the rows, of Columns, to ListSink.Expanded and the
+// keys to ListSink.Include.
+type Expansion struct {
+	// Relation is the relation as an include reads it, its name the
+	// field's ExternalName: the resource's has-many or many-to-many field,
+	// or for a belongs-to a relation of the owner's key with the target's
+	// key its foreign key holds, through the owner's own table.
+	Relation *filter.FieldSchema
+	// Target is the related resource's descriptor.
+	Target *Resource
+	// Columns are the columns the related rows hold, a subsequence of
+	// Target.Columns holding its key; nil holds every column.
+	Columns []string
+	// PerOwner is the most related keys, and rows, an owner carries.
+	PerOwner int
 }
 
 // QueryRequest is a statement of the application's own over the resource's
@@ -289,13 +313,18 @@ type ListSink interface {
 	// them.
 	Facets([]filter.FacetResult)
 	// Keys builds the page from the rows Page scanned and returns its rows'
-	// keys, normalized to the key columns' types, for the list's includes:
-	// none when the list includes nothing or the page holds no row. An
-	// executor that reads includes calls it once the page's rows are read.
+	// keys, normalized to the key columns' types, for the list's includes
+	// and expansions: none when the list includes and expands nothing or
+	// the page holds no row. An executor that reads includes calls it once
+	// the page's rows are read.
 	Keys() ([]core.Key, error)
 	// Include keeps the related keys of one relation field the list
-	// includes, by owner key.
+	// includes or expands, by owner key.
 	Include(field string, rows filter.IncludeRows)
+	// Expanded scans the related rows of one relation field the list
+	// expands: the rows of its Expansion's target, of the expansion's
+	// columns, in any order.
+	Expanded(field string, rows Rows) error
 }
 
 // QuerySink keeps the rows of a statement of the application's own.

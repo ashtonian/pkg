@@ -60,6 +60,10 @@ type resourceCore struct {
 	deleted     string
 	pageSize    int
 	maxPageSize int
+	// maxExpand is the most related rows a page expands (MaxExpandRows),
+	// and expansions the Expandable relations, by field name.
+	maxExpand  int
+	expansions map[string]*expansion
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
@@ -189,7 +193,7 @@ func (r *resourceCore) declare(desc *backend.Resource) error {
 // newResourceCore is NewResource's resource without what depends on T:
 // rowType is T, and generate generates the schemas T's struct tags declare.
 func newResourceCore(p *Provider, table string, rowType reflect.Type, generate func(*core.SchemaGenerator) (Schemas, error), opts []ResourceOption) (*resourceCore, error) {
-	cfg := resourceConfig{pk: []string{core.DefaultPrimaryKey}, pageSize: filter.DefaultListLimit, maxPage: filter.MaxListLimit}
+	cfg := resourceConfig{pk: []string{core.DefaultPrimaryKey}, pageSize: filter.DefaultListLimit, maxPage: filter.MaxListLimit, maxExpandRows: DefaultMaxExpandRows}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -201,6 +205,9 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	}
 	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
 		return nil, fmt.Errorf("parse: %s: page size %d must be positive and at most the maximum %d", table, cfg.pageSize, cfg.maxPage)
+	}
+	if cfg.maxExpandRows <= 0 {
+		return nil, fmt.Errorf("parse: %s: MaxExpandRows %d is not positive", table, cfg.maxExpandRows)
 	}
 	parserOpts := append(cfg.parserOpts, func(pc *core.ParserConfig) {
 		types := make(map[string]core.SQLType, len(cfg.sqlTypes))
@@ -217,6 +224,8 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		deleted:     cfg.deleted,
 		pageSize:    cfg.pageSize,
 		maxPageSize: cfg.maxPage,
+		maxExpand:   cfg.maxExpandRows,
+		expansions:  map[string]*expansion{},
 		accepted:    slices.Clone(cfg.accepted),
 		provider:    p,
 		dialect:     p.dialect,

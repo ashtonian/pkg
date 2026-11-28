@@ -34,7 +34,8 @@ type CrTag struct {
 // (soft-deleted, tenant-scoped), commands have receipts, devices belong to a
 // device type (platform types shared, tenant types private: policy-scoped),
 // devices and tags pair through device_tags, and assets belong to a parent
-// asset (a relation back to its own table).
+// asset (a relation back to its own table). Every declared relation of a
+// device or an asset expands, an asset's children one an owner.
 
 type RelDevice struct {
 	ID        string     `json:"id"         db:"id"         parse:"filter,sort"`
@@ -97,14 +98,14 @@ func RelationResources(t *testing.T, p *parse.Provider) RelResources {
 	tags := parse.MustResource[relTag](p, "tags", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
 	assets := parse.MustResource[RelAsset](p, "assets", parse.TenantColumn("tenant_id"))
 
-	devices.MustRelate("commands", parse.HasMany(commands, "device_id", parse.Indexed(), parse.Includable(), parse.Facetable()))
-	devices.MustRelate("type", parse.BelongsTo(types, "type_id", parse.PolicyScoped()))
-	devices.MustRelate("tags", parse.ManyToMany(tags, parse.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, parse.Indexed(), parse.Includable(), parse.Facetable(), parse.Writable()))
-	devices.MustRelate("shared_types", parse.ManyToMany(types, parse.Through("device_shared_types", "device_id", "type_id"), parse.PolicyScoped(), parse.Includable(), parse.Facetable(), parse.Writable()))
+	devices.MustRelate("commands", parse.HasMany(commands, "device_id", parse.Indexed(), parse.Includable(), parse.Facetable(), parse.Expandable()))
+	devices.MustRelate("type", parse.BelongsTo(types, "type_id", parse.PolicyScoped(), parse.Expandable()))
+	devices.MustRelate("tags", parse.ManyToMany(tags, parse.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, parse.Indexed(), parse.Includable(), parse.Facetable(), parse.Writable(), parse.Expandable()))
+	devices.MustRelate("shared_types", parse.ManyToMany(types, parse.Through("device_shared_types", "device_id", "type_id"), parse.PolicyScoped(), parse.Includable(), parse.Facetable(), parse.Writable(), parse.Expandable()))
 	commands.MustRelate("device", parse.BelongsTo(devices, "device_id"))
 	commands.MustRelate("receipts", parse.HasMany(receipts, "command_id", parse.Indexed()))
-	assets.MustRelate("parent", parse.BelongsTo(assets, "parent_id"))
-	assets.MustRelate("children", parse.HasMany(assets, "parent_id", parse.Indexed()))
+	assets.MustRelate("parent", parse.BelongsTo(assets, "parent_id", parse.Expandable()))
+	assets.MustRelate("children", parse.HasMany(assets, "parent_id", parse.Indexed(), parse.Expandable(), parse.ExpandLimit(1)))
 	resources := RelResources{Devices: devices, Assets: assets}
 	return resources
 }

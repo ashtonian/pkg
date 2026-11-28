@@ -37,9 +37,10 @@ type fieldMask struct {
 	members *jsonmask.Mask
 }
 
-func newFieldMask(req *ListRequest) *fieldMask {
-	m := &fieldMask{fields: req.fields, names: make(map[string]bool, len(req.fields)), members: jsonmask.New(req.members)}
-	for _, name := range req.fields {
+// newFieldMask is the mask of fields, which encode as members.
+func newFieldMask(fields, members []string) *fieldMask {
+	m := &fieldMask{fields: fields, names: make(map[string]bool, len(fields)), members: jsonmask.New(members)}
+	for _, name := range fields {
 		m.names[name] = true
 	}
 	return m
@@ -130,6 +131,7 @@ func partialPage[T any](page *filter.Page[T], mask *fieldMask) *filter.Page[Part
 		PageInfo:  page.PageInfo,
 		Relations: page.Relations,
 		Truncated: page.Truncated,
+		Expanded:  page.Expanded,
 		Facets:    page.Facets,
 	}
 	return partial

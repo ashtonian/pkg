@@ -104,7 +104,7 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 		return nil, err
 	}
 	listOptions(&list, opts)
-	return r.list(ctx, list)
+	return r.list(ctx, list, req.expansions())
 }
 
 // ListPartial reads the page as List does under the request's field mask
@@ -122,20 +122,20 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 	listOptions(&list, opts)
 	var mask *fieldMask
 	if req != nil && len(req.fields) > 0 {
-		mask = newFieldMask(req)
+		mask = newFieldMask(req.fields, req.members)
 		list.Columns = r.maskColumns(req.fields, list.List.Plan())
 	}
-	page, err := r.list(ctx, list)
+	page, err := r.list(ctx, list, req.expansions())
 	if err != nil {
 		return nil, err
 	}
 	return partialPage(page, mask), nil
 }
 
-// list runs the composed list on the resource's executor and builds its
-// page.
-func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest) (*filter.Page[T], error) {
-	sink := &listSink[T]{r: r, list: list}
+// list runs the composed list, which expands expand, on the resource's
+// executor and builds its page.
+func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
+	sink := &listSink[T]{r: r, list: list, expand: expand}
 	err := r.exec.List(ctx, list, sink)
 	if err != nil {
 		return nil, err

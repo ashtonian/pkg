@@ -42,6 +42,12 @@ func sqlCases() []sqlCase {
 
 		{name: "ExecutorContract", run: executorContract},
 
+		{name: "Expand_Caps", run: expandCaps},
+		{name: "Expand_Governed", run: expandGoverned},
+		{name: "Expand_Masks", run: expandMasks},
+		{name: "Expand_Relations", run: expandRelations},
+		{name: "Expand_SelfRelations", run: expandSelfRelations},
+
 		{name: "ArrayMatrix", run: arrayMatrix},
 		{name: "BuildFacetQuery_RelationFacet_KeysByCodePoint", run: buildFacetQueryRelationFacetKeysByCodePoint},
 		{name: "BuildFacetQuery_RelationFacet_NumbersTieByValue", run: buildFacetQueryRelationFacetNumbersTieByValue},

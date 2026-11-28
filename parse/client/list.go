@@ -22,7 +22,12 @@ const (
 	paramFacets         = "facets"
 	paramFields         = "fields"
 	paramInclude        = "include"
+	paramExpand         = "expand"
 )
+
+// expandFieldsParam is the parameter naming the field mask of an expanded
+// relation's rows (parse/filter's ExpandFieldsParam).
+func expandFieldsParam(relation string) string { return paramFields + "[" + relation + "]" }
 
 // ListParams is one list request: what parse's Resource.ParseList reads from
 // a query string. Zero members are left out, so the server applies its
@@ -53,6 +58,18 @@ type ListParams struct {
 	// need; one that lists with List reads every column and narrows the
 	// rows it writes.
 	Fields []string
+	// Expand names the relations whose rows the page returns beside its
+	// items (Page.Expanded), each declared expandable (the schema field's
+	// Expandable), one hop from the resource. Together with Include, at
+	// most three relations. The server caps the rows per item and per page:
+	// an item whose rows were cut is in Page.Truncated, and a page too
+	// large to carry one row per item is E2067 on page_size.
+	Expand []string
+	// ExpandFields is the field mask of each expanded relation's rows, by
+	// relation: the members each of its rows returns, names of the target
+	// resource's mask (Schema.Mask). A relation it does not name returns
+	// every member; one the request does not expand is E2067.
+	ExpandFields map[string][]string
 }
 
 // Values encodes p as query parameters. It fails only with the filter's
@@ -81,14 +98,19 @@ func (p ListParams) Values() (url.Values, error) {
 	setNonEmpty(q, paramFacets, strings.Join(p.Facets, ","))
 	setNonEmpty(q, paramInclude, strings.Join(p.Include, ","))
 	setNonEmpty(q, paramFields, strings.Join(p.Fields, ","))
+	setNonEmpty(q, paramExpand, strings.Join(p.Expand, ","))
+	for relation, fields := range p.ExpandFields {
+		setNonEmpty(q, expandFieldsParam(relation), strings.Join(fields, ","))
+	}
 	return q, nil
 }
 
 // Body encodes p as a list body: the JSON document a server reads from a
 // POST (parse's Resource.ParseListBody), for a request too large for a URL.
 // Its members are the query parameters Values sets, with the filter as a
-// document and the name lists as arrays; zero members are left out. It
-// fails only with the filter's error (Filter.Err).
+// document and the name lists as arrays, each of ExpandFields under its
+// parameter's name (fields[relation]); zero members are left out. It fails
+// only with the filter's error (Filter.Err).
 func (p ListParams) Body() ([]byte, error) {
 	var b struct {
 		Filter         json.RawMessage `json:"filter,omitempty"`
@@ -101,6 +123,7 @@ func (p ListParams) Body() ([]byte, error) {
 		Facets         []string        `json:"facets,omitempty"`
 		Include        []string        `json:"include,omitempty"`
 		Fields         []string        `json:"fields,omitempty"`
+		Expand         []string        `json:"expand,omitempty"`
 	}
 	if !p.Filter.IsZero() {
 		doc, err := json.Marshal(p.Filter)
@@ -111,8 +134,28 @@ func (p ListParams) Body() ([]byte, error) {
 	}
 	b.Sort, b.Cursor, b.PageSize = p.Sort.String(), p.Cursor, p.PageSize
 	b.IncludeTotal, b.IncludeDeleted, b.Search = p.IncludeTotal, p.IncludeDeleted, p.Search
-	b.Facets, b.Include, b.Fields = p.Facets, p.Include, p.Fields
-	return json.Marshal(b)
+	b.Facets, b.Include, b.Fields, b.Expand = p.Facets, p.Include, p.Fields, p.Expand
+	doc, err := json.Marshal(b)
+	if err != nil || len(p.ExpandFields) == 0 {
+		return doc, err
+	}
+	// A mask's member is named by its relation, so it has no struct field.
+	members := map[string]json.RawMessage{}
+	err = json.Unmarshal(doc, &members)
+	if err != nil {
+		return nil, fmt.Errorf("client: encode list body: %w", err)
+	}
+	for relation, fields := range p.ExpandFields {
+		if len(fields) == 0 {
+			continue
+		}
+		mask, err := json.Marshal(fields)
+		if err != nil {
+			return nil, fmt.Errorf("client: encode fields of %s: %w", relation, err)
+		}
+		members[expandFieldsParam(relation)] = mask
+	}
+	return json.Marshal(members)
 }
 
 func setNonEmpty(q url.Values, name, value string) {

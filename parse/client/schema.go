@@ -89,6 +89,7 @@ type FilterFieldSchema struct {
 	Facetable  bool             `json:"facetable,omitempty"`
 	Searchable bool             `json:"searchable,omitempty"`
 	Includable bool             `json:"includable,omitempty"`
+	Expandable bool             `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
 	Group      string           `json:"group,omitempty"`
 	Order      int              `json:"order,omitempty"`
 	GeoConfig  *GeoConfigSchema `json:"geo_config,omitempty"`

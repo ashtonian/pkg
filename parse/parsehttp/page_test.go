@@ -44,6 +44,7 @@ func listingPage() *filter.Page[listing] {
 		PageInfo:  filter.PageInfo{HasNextPage: true, HasPrevPage: true, StartCursor: "s", EndCursor: "e", TotalCount: &total},
 		Relations: map[string]map[string][]string{"tags": {"1": {"red"}}},
 		Truncated: map[string][]string{"tags": {"1"}},
+		Expanded:  map[string]map[string]any{"tags": {"red": map[string]string{"id": "red"}}},
 		Facets:    map[string][]filter.FacetBucket{"note": {{Key: "kept", Count: 1}}},
 	}
 	return page

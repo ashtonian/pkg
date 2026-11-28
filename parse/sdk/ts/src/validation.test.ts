@@ -119,6 +119,42 @@ describe("field mask validation", () => {
   });
 });
 
+describe("expansion validation", () => {
+  const relation = (kind: "has_many" | "belongs_to" | "many_to_many", target?: string): FilterFieldSchema =>
+    ({ ...stringField, relation: target === undefined ? { kind } : { kind, target } });
+  const owners = new SchemaValidator({
+    version: SCHEMA_VERSION, resource: "owners", filter: { fields: {
+      name: stringField,
+      children: { ...relation("has_many", "children"), includable: true, expandable: true },
+      parent: { ...relation("belongs_to", "owners"), expandable: true },
+      tags: { ...relation("many_to_many"), includable: true },
+    } },
+  });
+  const children = new SchemaValidator({ version: SCHEMA_VERSION, resource: "children", mask: { fields: ["id", "state"] } });
+
+  it("lists the expandable relations and their targets", () => {
+    expect(owners.expandableFields()).toEqual(["children", "parent"]);
+    expect(owners.relationTarget("children")).toBe("children");
+    expect(owners.relationTarget("tags")).toBeUndefined();
+    expect(owners.relationTarget("name")).toBeUndefined();
+  });
+
+  it("refuses what the server refuses, with its codes and messages", () => {
+    expect(() => { owners.validateExpand(["children", "parent"], ["children"]); }).not.toThrow();
+    expect(() => { owners.validateExpand(["kids"]); }).toThrow("expand field 'kids' does not exist");
+    expectCode(() => { owners.validateExpand(["tags"]); }, "E2083");
+    expectCode(() => { owners.validateExpand(["name"]); }, "E2083");
+    expectCode(() => { owners.validateExpand(["__proto__"]); }, "E2071");
+    expect(() => { owners.validateExpand(["parent"], ["children"]); }).toThrow("fields[children] masks the rows of a relation the list does not expand");
+    expectCode(() => { owners.validateExpand([], ["children"]); }, "E2067");
+  });
+
+  it("checks a mask against the target's names", () => {
+    expect(() => { children.validateExpandFields("children", ["state", " id ", ""]); }).not.toThrow();
+    expect(() => { children.validateExpandFields("children", ["note"]); }).toThrow("response field 'note' of relation 'children' does not exist");
+  });
+});
+
 describe("filter builder", () => {
   it("preserves a field called __proto__ on the JSON wire", () => {
     const result = filter<Record<string, unknown>>().where("__proto__", { $eq: "value" }).build();

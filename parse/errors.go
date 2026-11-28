@@ -124,13 +124,14 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 
 // StatementError is the failure of one statement a resource ran on its
 // provider, as the database or the scan of its rows reported it. Statement
-// names it: a list's page, count, facets or include <field>; a query; an
-// update's current, conflict, lock, owner, relations or reread; a step of
-// the transaction an update runs in: begin, savepoint, release savepoint,
-// rollback to savepoint, rollback or commit; or a step of the read a list
-// asking for one snapshot runs in (OneSnapshot): begin, snapshot (the check
-// that a transaction holds one), commit or rollback. Every provider names
-// its statements so, for a log attribute or a metric label.
+// names it: a list's page, count, facets, include <field> or expand
+// <field>; a query; an update's current, conflict, lock, owner, relations
+// or reread; a step of the transaction an update runs in: begin,
+// savepoint, release savepoint, rollback to savepoint, rollback or commit;
+// or a step of the read a list asking for one snapshot runs in
+// (OneSnapshot): begin, snapshot (the check that a transaction holds one),
+// commit or rollback. Every provider names its statements so, for a log
+// attribute or a metric label.
 type StatementError struct {
 	// Table is the table of the resource whose statement it is; empty for
 	// a transaction's own begin, commit or rollback (Provider.Begin, Tx).

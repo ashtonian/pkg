@@ -32,3 +32,26 @@ func BenchmarkListPartial(b *testing.B) {
 	}
 	parsetest.BenchWideLists(b, parse.MustResource[parsetest.WideRow](p, "wide_rows", parse.PageSize(100, 100)))
 }
+
+// BenchmarkListExpand lists a page of owners with their children from an
+// in-memory database, as keys, as keys and then the children's own list,
+// and as an expansion, whole and under a mask (parsetest.BenchExpandLists).
+func BenchmarkListExpand(b *testing.B) {
+	db := parsesql.MemoryDB(b)
+	for _, table := range parsetest.ExpandBenchTables() {
+		dbtest.Exec(b, db, table)
+	}
+	for insert, rows := range parsetest.ExpandBenchRows(func(n int) string { return "?" + strconv.Itoa(n) }) {
+		for _, row := range rows {
+			_, err := db.ExecContext(b.Context(), insert, row...)
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	p, err := parsesql.New(b.Context(), db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	parsetest.BenchExpandLists(b, p)
+}

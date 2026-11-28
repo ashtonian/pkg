@@ -15,7 +15,8 @@ import (
 // them and builds the result.
 
 // List sends the page, count and facet statements together, then, once the
-// page's keys are known (backend.ListSink.Keys), the includes. Each
+// page's keys are known (backend.ListSink.Keys), the includes and the
+// expansions (sqlplan.Expansions) together. Each
 // statement runs in its own snapshot unless the executor runs in a
 // transaction that holds one (on PostgreSQL at REPEATABLE READ or
 // stricter), or the list asks for one snapshot, which the connection holds
@@ -41,9 +42,9 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if plan.Facets != nil {
 		first = append(first, facetStep(*plan.Facets, sink.Facets))
 	}
-	// A list without includes ends with its first send.
+	// A list without includes or expansions ends with its first send.
 	read := func(s Sender) ([]Step, error) {
-		if len(req.Include) == 0 {
+		if len(req.Include) == 0 && len(req.Expand) == 0 {
 			return first, nil
 		}
 		err := s.Send(ctx, table, first...)
@@ -59,29 +60,69 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 }
 
 // includeSteps are the include statements for the page's keys
-// (backend.ListSink.Keys), each handing its related keys to the sink; none
-// for a page without rows.
+// (backend.ListSink.Keys), each handing its related keys to the sink, then
+// the expansions' (expand <field>), each handing the sink its related rows
+// and then their keys; none for a page without rows.
 func (e executor) includeSteps(req backend.ListRequest, sink backend.ListSink) ([]Step, error) {
 	owners, err := sink.Keys()
 	if err != nil {
 		return nil, err
 	}
 	includes, err := sqlplan.Includes(e.dialect, req, owners)
-	if err != nil || len(includes) == 0 {
+	if err != nil {
 		return nil, err
 	}
-	steps := make([]Step, len(includes))
-	for i, q := range includes {
-		steps[i] = Step{Name: "include " + q.Field, SQL: q.SQL, Args: q.Args, Read: func(rows backend.Rows) error {
-			res, err := q.Scan(rows)
-			if err != nil {
-				return err
-			}
-			sink.Include(q.Field, res)
-			return nil
-		}}
+	expansions, err := sqlplan.Expansions(e.dialect, req, owners)
+	if err != nil {
+		return nil, err
+	}
+	steps := make([]Step, 0, len(includes)+len(expansions))
+	for _, q := range includes {
+		steps = append(steps, includeStep(q, sink))
+	}
+	for _, x := range expansions {
+		steps = append(steps, expandStep(x, sink))
 	}
 	return steps, nil
+}
+
+// expandStep reads x's related rows into the sink, and then the keys its
+// rows' pairs name.
+func expandStep(x sqlplan.Expansion, sink backend.ListSink) Step {
+	field := x.Query.Field
+	step := rowsStep("expand "+field, x.Statement, func(rows backend.Rows) error {
+		pairs := x.Query.Pairs()
+		err := sink.Expanded(field, expandedRows{Rows: rows, pairs: pairs})
+		if err != nil {
+			return err
+		}
+		sink.Include(field, pairs.Include())
+		return nil
+	})
+	return step
+}
+
+// expandedRows are an expansion's rows as the sink scans its related rows:
+// each row's leading pair into pairs, the rest into the sink's
+// destinations.
+type expandedRows struct {
+	backend.Rows
+	pairs *filter.ExpandPairs
+}
+
+func (r expandedRows) Scan(dest ...any) error { return r.pairs.Scan(r.Rows, dest...) }
+
+// includeStep reads q's related keys and hands them to the sink.
+func includeStep(q filter.IncludeQuery, sink backend.ListSink) Step {
+	step := Step{Name: "include " + q.Field, SQL: q.SQL, Args: q.Args, Read: func(rows backend.Rows) error {
+		res, err := q.Scan(rows)
+		if err != nil {
+			return err
+		}
+		sink.Include(q.Field, res)
+		return nil
+	}}
+	return step
 }
 
 // Facets sends the facet statement the list compiles to; a request naming

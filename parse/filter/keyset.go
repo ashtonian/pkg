@@ -773,6 +773,11 @@ type Page[T any] struct {
 	// Truncated names, per include field, the owners whose related IDs
 	// were cut at the per-owner cap (IncludeRows.Truncated).
 	Truncated map[string][]string `json:"_truncated,omitempty"`
+	// Expanded holds, per expanded relation field, the related rows the
+	// relation's Relations name, each by its key's text as Relations names
+	// it, when the request asked to `expand` the relation. Each row is the
+	// related resource's, as it encodes under the relation's field mask.
+	Expanded map[string]map[string]any `json:"_expanded,omitempty"`
 	// Facets counts the matched population by each requested facet field
 	// (FacetMap), when the request asked for `facets`.
 	Facets map[string][]FacetBucket `json:"facets,omitempty"`

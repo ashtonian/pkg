@@ -33,16 +33,18 @@ func WriteList[T any](w http.ResponseWriter, r *http.Request, req *parse.ListReq
 // encodes it, through its MarshalJSON, its members' encoders and their tag
 // options, and keeps the members of that object names lists, in the order
 // they were written; a member the encoder leaves out (omitempty) stays out.
-// The cursors, total, includes and facets are page's, whatever names lists,
-// and a page of no items has items []. An item that does not encode as a
-// JSON object is an error. Each item is masked by the encoding a
-// parse.Partial item of the same mask writes.
+// The cursors, total, includes, expanded rows and facets are page's,
+// whatever names lists: each expanded relation's rows are masked by its own
+// field mask when they are read. A page of no items has items []. An item
+// that does not encode as a JSON object is an error. Each item is masked by
+// the encoding a parse.Partial item of the same mask writes.
 func MaskPage[T any](page *filter.Page[T], names []string) (*filter.Page[json.RawMessage], error) {
 	masked := &filter.Page[json.RawMessage]{
 		Items:     make([]json.RawMessage, len(page.Items)),
 		PageInfo:  page.PageInfo,
 		Relations: page.Relations,
 		Truncated: page.Truncated,
+		Expanded:  page.Expanded,
 		Facets:    page.Facets,
 	}
 	mask := jsonmask.New(names)

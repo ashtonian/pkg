@@ -16,9 +16,9 @@ import (
 // List reads the page, the count and the facets in one pass over the
 // table's rows, from one snapshot, the page's rows holding the columns the
 // list reads (backend.ListRequest.Columns), then, once the page's keys are known
-// (backend.ListSink.Keys), the includes from the same snapshot. A failure
-// names the part that failed, as the SQL providers name their statements:
-// page, facets, or include <field>.
+// (backend.ListSink.Keys), the includes and the expansions from the same
+// snapshot. A failure names the part that failed, as the SQL providers name
+// their statements: page, facets, include <field> or expand <field>.
 func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	defer e.hold()()
 	l, err := e.lister(req.Resource.Table, queryOf(req.List), true)
@@ -50,14 +50,22 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		}
 		sink.Facets(results)
 	}
-	if len(req.Include) == 0 {
+	if len(req.Include) == 0 && len(req.Expand) == 0 {
 		return nil
 	}
 	owners, err := sink.Keys()
 	if err != nil || len(owners) == 0 {
 		return err
 	}
-	return l.includes(ctx, req.Include, owners, res.page, sink)
+	groups, err := l.ownerGroups(owners, res.page)
+	if err != nil {
+		return err
+	}
+	err = l.includes(ctx, req.Include, groups, sink)
+	if err != nil {
+		return err
+	}
+	return l.expansions(ctx, req.Expand, groups, sink)
 }
 
 // Facets counts the population by the request's facets in one pass, as
@@ -686,37 +694,127 @@ func compareGroups(a, b tenantGroup) int {
 	return 0
 }
 
-// includes reads each included relation's related keys for owners, the
-// page's keys (backend.ListSink.Keys), from the list's snapshot, per tenant
-// for a governed list, whose owners' tenants the page's rows hold.
-func (l *lister) includes(ctx context.Context, fields []string, owners []core.Key, page []*record, sink backend.ListSink) error {
+// owners are a page's keys (backend.ListSink.Keys) grouped by the tenant
+// their relations resolve under: one group under the list's tenant, or
+// for a governed list a group per tenant the page's rows hold.
+type owners struct {
+	groups  []tenantGroup
+	byGroup map[tenantGroup][]core.Key
+	tenants map[tenantGroup]any
+}
+
+// ownerGroups groups keys, the keys of page's rows, by the tenant their
+// relations resolve under (owners).
+func (l *lister) ownerGroups(keys []core.Key, page []*record) (owners, error) {
 	scope := l.q.scope
-	groups := []tenantGroup{{}}
-	byGroup := map[tenantGroup][]core.Key{{}: owners}
-	tenants := map[tenantGroup]any{{}: scope.Tenant}
-	if scope.RowTenant != "" {
-		var err error
-		groups, byGroup, tenants, err = l.ownersByTenant(owners, page)
-		if err != nil {
-			return err
-		}
+	if scope.RowTenant == "" {
+		o := owners{groups: []tenantGroup{{}}, byGroup: map[tenantGroup][]core.Key{{}: keys}, tenants: map[tenantGroup]any{{}: scope.Tenant}}
+		return o, nil
 	}
-	schema := l.q.schema
-	for _, name := range fields {
-		out := filter.IncludeRows{IDs: map[string][]string{}}
-		for _, group := range groups {
-			rows, err := filter.ResolveInclude(ctx, schema.Fields[name], byGroup[group], l.lookup,
-				filter.WithIncludeRelationScope(tenantScope(scope, tenants[group])))
-			if err != nil {
-				return parse.StatementFailed(l.table, "include "+name, err)
-			}
-			maps.Copy(out.IDs, rows.IDs)
-			out.Truncated = append(out.Truncated, rows.Truncated...)
+	groups, byGroup, tenants, err := l.ownersByTenant(keys, page)
+	if err != nil {
+		return owners{}, err
+	}
+	o := owners{groups: groups, byGroup: byGroup, tenants: tenants}
+	return o, nil
+}
+
+// related resolves fields's related keys for each group of o under its
+// tenant, with opts, through resolve: ResolveInclude's keys merged, and
+// the related keys kept, each once.
+func (l *lister) related(ctx context.Context, field *filter.FieldSchema, o owners, resolve func(context.Context, *filter.FieldSchema, []core.Key, filter.IncludeLookup, ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error), opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
+	out := filter.IncludeRows{IDs: map[string][]string{}}
+	var kept []core.Key
+	for _, group := range o.groups {
+		groupOpts := append([]filter.IncludeQueryOption{filter.WithIncludeRelationScope(tenantScope(l.q.scope, o.tenants[group]))}, opts...)
+		rows, keys, err := resolve(ctx, field, o.byGroup[group], l.lookup, groupOpts...)
+		if err != nil {
+			return filter.IncludeRows{}, nil, err
 		}
-		slices.Sort(out.Truncated)
-		sink.Include(name, out)
+		maps.Copy(out.IDs, rows.IDs)
+		out.Truncated = append(out.Truncated, rows.Truncated...)
+		kept = append(kept, keys...)
+	}
+	slices.Sort(out.Truncated)
+	return out, kept, nil
+}
+
+// includes reads each included relation's related keys for the page's
+// owners from the list's snapshot, per tenant for a governed list, whose
+// owners' tenants the page's rows hold.
+func (l *lister) includes(ctx context.Context, fields []string, o owners, sink backend.ListSink) error {
+	resolve := func(ctx context.Context, field *filter.FieldSchema, keys []core.Key, lookup filter.IncludeLookup, opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
+		rows, err := filter.ResolveInclude(ctx, field, keys, lookup, opts...)
+		return rows, nil, err
+	}
+	for _, name := range fields {
+		rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve)
+		if err != nil {
+			return parse.StatementFailed(l.table, "include "+name, err)
+		}
+		sink.Include(name, rows)
 	}
 	return nil
+}
+
+// expansions reads each expansion's related keys for the page's owners, as
+// includes reads an include's at the expansion's per-owner cap, then the
+// rows of its target those keys name, of the expansion's columns, all from
+// the list's snapshot.
+func (l *lister) expansions(ctx context.Context, expand []backend.Expansion, o owners, sink backend.ListSink) error {
+	for _, x := range expand {
+		name := x.Relation.ExternalName
+		rows, kept, err := l.related(ctx, x.Relation, o, filter.ResolveExpansion, filter.WithMaxIncludePerRelation(x.PerOwner))
+		if err != nil {
+			return parse.StatementFailed(l.table, "expand "+name, err)
+		}
+		sink.Include(name, rows)
+		related, err := l.relatedRows(x, kept)
+		if err != nil {
+			return parse.StatementFailed(l.table, "expand "+name, err)
+		}
+		err = sink.Expanded(name, related)
+		if err != nil {
+			return parse.StatementFailed(l.table, "expand "+name, err)
+		}
+	}
+	return nil
+}
+
+// relatedRows are the rows of x's target keyed by keys, each found in
+// O(log n) and read once, of x's columns.
+func (l *lister) relatedRows(x backend.Expansion, keys []core.Key) (*rows, error) {
+	def, ok := l.lookup.catalog.table(x.Target.Table)
+	if !ok {
+		return nil, fmt.Errorf("parsememory: table %q: no resource declares it", x.Target.Table)
+	}
+	t := l.lookup.view.rows(x.Target.Table)
+	types := def.keyTypes()
+	seen := make(map[string]bool, len(keys))
+	records := make([]*record, 0, len(keys))
+	for _, key := range keys {
+		text, err := core.KeyTextOf(types, key)
+		if err != nil {
+			return nil, err
+		}
+		if seen[text] || t == nil {
+			continue
+		}
+		seen[text] = true
+		r, err := def.prefixRange(key)
+		if err != nil {
+			return nil, err
+		}
+		def.eachInRange(t, r, func(rec *record) bool {
+			records = append(records, rec)
+			return true
+		})
+	}
+	columns := x.Columns
+	if columns == nil {
+		columns = x.Target.Columns
+	}
+	return newRows(def, columns, records)
 }
 
 // ownersByTenant groups owners by the tenant of the page row each names.
