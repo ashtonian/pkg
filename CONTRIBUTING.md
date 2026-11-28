@@ -513,11 +513,16 @@ changes again; acceptance reads its green base from the same runs (`history-work
 release-please.yml`) and its receipts from `ci.yml`'s pull request runs. A push's `ci`
 waiting behind another's is replaced by the next push's, and its run shows cancelled, except
 a push whose run publishes a Parse release (`publishes: true`): its `ci` has a concurrency
-group of its own, since `publish` waits for it. The nightly is measured from its own
+group of its own, since `publish` waits for it. A replaced job leaves `cancelled()` false in
+the rest of its run (probed 2026-11-28), so a gate that calls `always()` or `!cancelled()`
+runs after it unless the gate reads that job's result: `publish` requires `ci`'s and
+`sdk-release`'s success, `unpublished` `sdk-release`'s, and `published` runs whatever they
+did and reads `publish`'s result itself. `tools/test_ci_job_gates.py` holds what every job
+does when any other job of the run ends cancelled. The nightly is measured from its own
 scheduled runs.
 
 `tools/test_ci_release_commit.py` holds the triggers, the call, the concurrency groups of
-`release-please`, `ci` and `publish`, the actionlint ignore, the dist-tag `publish` passes,
+`release-please`, `ci` and `publish` and that a newer push replaces no other job, the actionlint ignore, the dist-tag `publish` passes,
 the job and step names `tools/release-please/runs.mjs` reads, the `release-sums`,
 `sdk-release` and `published` jobs, `release-pr.yml`'s trigger and job, the `GOPRIVATE` value and that no workflow or action
 sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or `GOFLAGS`

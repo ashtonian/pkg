@@ -133,8 +133,8 @@ class ReleaseGates(unittest.TestCase):
         for name in ("release-please", "release-sums", "sdk-release", "ci"):
             with self.subTest(failed=name):
                 self.assertEqual(self.push({name: "failure"})["publish"], "skipped")
-        # A job cancelled in the run, ci replaced by a newer push's, skips
-        # it whether or not cancelled() then holds for the rest of the run.
+        # ci replaced by a newer push's skips it, as does the run cancelled
+        # by hand.
         for cancelled in (False, True):
             self.assertFalse(runs(RELEASE, "publish", "push", {"ci": "cancelled"}, cancelled, outputs=self.TAGGED))
         self.assertFalse(runs(RELEASE, "publish", "push", {}, cancelled=True, outputs=self.TAGGED))
@@ -144,8 +144,8 @@ class ReleaseGates(unittest.TestCase):
         self.assertEqual((run["unpublished"], run["publish"]), ("success", "success"))
         self.assertEqual(self.push()["unpublished"], "skipped")
         self.assertEqual(self.push({"sdk-release": "failure"}, outputs=self.REFUSED)["unpublished"], "skipped")
-        # Once sdk-release has refused one, nothing cancelled elsewhere in the
-        # run, nor cancelled() holding after it, hides the refusal.
+        # Once sdk-release has refused one, neither a job cancelled elsewhere
+        # in the run nor the run cancelled by hand hides the refusal.
         for cancelled in (False, True):
             with self.subTest(cancelled=cancelled):
                 self.assertTrue(runs(RELEASE, "unpublished", "push", {"sdk-release": "success"}, cancelled, outputs=self.REFUSED))
@@ -161,6 +161,44 @@ class ReleaseGates(unittest.TestCase):
         run = simulate(RELEASE, "workflow_dispatch")
         self.assertEqual({name for name, result in run.items() if result != "skipped"}, {"publish"})
         self.assertEqual(simulate(RELEASE, "workflow_dispatch", cancelled=True)["publish"], "skipped")
+
+
+class CancelledJob(unittest.TestCase):
+    """A job that a newer run replaces in its concurrency group ends
+    cancelled while cancelled() stays false in the rest of its run, whether
+    the group is the job's or a workflow it calls (the second probe,
+    2026-11-28: runs 46199840458 and 46199840477). A gate that calls always()
+    or !cancelled() then runs unless it reads that job's result, so each gate
+    is held to what it does after any job of its run ends so."""
+
+    # A push whose head is tagged and whose run refuses an earlier release.
+    OUTPUTS = {"sdk-release": {"tag": "parse/v1.2.3", "refusals": "parse/v1.2.2 is not published: …"}}
+    # For each job ending cancelled, the jobs a push's run then skips.
+    SKIPPED = {
+        "release-please": {"sdk-release", "ci", "publish", "unpublished"},
+        # The release commits' go.work.sum was not checked: no ci, so no publish.
+        "release-sums": {"ci", "publish"},
+        # ci runs as a push that publishes nothing, as after a failed selection.
+        "sdk-release": {"publish", "unpublished"},
+        # A replaced ci: nothing publishes, and the refusal and the last word stand.
+        "ci": {"publish"},
+        "publish": set(),
+        "unpublished": set(),
+        "published": set(),
+    }
+
+    def test_each_release_gate_reads_the_result_of_a_cancelled_job_it_depends_on(self):
+        self.assertEqual(set(self.SKIPPED), set(jobs(RELEASE)))
+        for name, skipped in self.SKIPPED.items():
+            with self.subTest(cancelled=name):
+                run = simulate(RELEASE, "push", {name: "cancelled"}, outputs=self.OUTPUTS)
+                self.assertEqual({job for job, result in run.items() if result == "skipped"}, skipped)
+                self.assertEqual(run["published"], "success" if name != "published" else "cancelled")
+
+    def test_a_replaced_release_pr_leaves_every_other_job_alone(self):
+        # Its run holds it alone; release-please.yml's runs do not hold it.
+        self.assertEqual((jobs(RELEASE_PR), needs(RELEASE_PR, "release-pr")), (["release-pr"], []))
+        self.assertNotIn("release-pr", jobs(RELEASE))
 
 
 class ReleasePrGate(unittest.TestCase):

@@ -134,6 +134,16 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("type: boolean", publishes)
         self.assertIn("default: false", publishes)
 
+    def test_a_newer_push_replaces_no_job_of_the_pipeline_but_a_non_publishing_ci(self):
+        # A replaced job leaves its run cancelled, no base for later pushes.
+        # Every job-level group keeps its waiting jobs, and ci's, the called
+        # workflow's group, replaces only a push's ci that publishes nothing.
+        for name in jobs(RELEASE):
+            with self.subTest(job=name):
+                group = concurrency(job(RELEASE, name))
+                self.assertTrue(group is None or group.get("queue") == "max", group)
+        self.assertEqual([name for name in jobs(RELEASE) if "uses: ./.github/workflows/" in job(RELEASE, name)], ["ci"])
+
     def test_a_push_is_measured_from_the_pipelines_last_green_run(self):
         # The scope's base and acceptance's green base are release-please.yml
         # runs whose every job passed; the jobs and the receipts are ci.yml's.
