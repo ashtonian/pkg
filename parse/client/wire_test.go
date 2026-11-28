@@ -23,18 +23,25 @@ import (
 	"testing"
 )
 
+// wireRequest is a recorded request. Header holds the headers the
+// exchange is about beside Content-Type: the view a request asks for, a
+// conditional GET's If-None-Match.
 type wireRequest struct {
-	Method      string          `json:"method"`
-	Path        string          `json:"path"`
-	Query       url.Values      `json:"query"`
-	ContentType string          `json:"content_type"`
-	Body        json.RawMessage `json:"body"`
+	Method      string            `json:"method"`
+	Path        string            `json:"path"`
+	Query       url.Values        `json:"query"`
+	Header      map[string]string `json:"header"`
+	ContentType string            `json:"content_type"`
+	Body        json.RawMessage   `json:"body"`
 }
 
+// wireResponse is a recorded answer. Header holds a schema document's
+// ETag; a 304 has no body.
 type wireResponse struct {
-	Status      int             `json:"status"`
-	ContentType string          `json:"content_type"`
-	Body        json.RawMessage `json:"body"`
+	Status      int               `json:"status"`
+	Header      map[string]string `json:"header"`
+	ContentType string            `json:"content_type"`
+	Body        json.RawMessage   `json:"body"`
 }
 
 type wireCall struct {
@@ -70,6 +77,9 @@ const (
 	kindError      = "error"
 	kindSchema     = "schema"
 	kindSchemaList = "schema list"
+	// kindNotModified is a conditional GET of a schema document whose
+	// revision the request names: no body.
+	kindNotModified = "not modified"
 )
 
 // answerKind is the kind of c's answer, from the route the request took
@@ -79,6 +89,8 @@ func answerKind(t *testing.T, name string, c wireCall) string {
 	switch {
 	case c.Response.Status >= http.StatusBadRequest:
 		return kindError
+	case c.Response.Status == http.StatusNotModified:
+		return kindNotModified
 	case c.Request.Method == http.MethodOptions:
 		return kindFacets
 	case c.Request.Method == http.MethodPatch:
@@ -129,6 +141,12 @@ func TestWire_AnswersRoundTrip(t *testing.T) {
 		read[kind]++
 		t.Run(name, func(t *testing.T) {
 			body := c.Response.Body
+			if kind == kindNotModified {
+				if len(body) != 0 {
+					t.Errorf("%s: a 304 has no body, the recording holds %s", name, body)
+				}
+				return
+			}
 			check(t, "application/json", c.Response.ContentType)
 			switch kind {
 			case kindPage:
@@ -138,7 +156,8 @@ func TestWire_AnswersRoundTrip(t *testing.T) {
 			case kindPatch:
 				roundTrip[PatchAnswer[json.RawMessage]](t, name, body)
 			case kindSchema:
-				roundTrip[Schema](t, name, body)
+				doc := roundTrip[Schema](t, name, body)
+				check(t, `"`+doc.Revision+`"`, c.Response.Header["ETag"], "the document's revision is its ETag")
 			case kindSchemaList:
 				roundTrip[SchemaList](t, name, body)
 			case kindError:
@@ -151,7 +170,7 @@ func TestWire_AnswersRoundTrip(t *testing.T) {
 			}
 		})
 	}
-	for _, kind := range []string{kindPage, kindFacets, kindPatch, kindError, kindSchema, kindSchemaList} {
+	for _, kind := range []string{kindPage, kindFacets, kindPatch, kindError, kindSchema, kindSchemaList, kindNotModified} {
 		if read[kind] == 0 {
 			t.Errorf("%s records no %s answer", sdkWirePath, kind)
 		}
@@ -227,6 +246,7 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		return c
 	}
 	name := NewSortableText("name")
+	env := NewSortableText("labels.env")
 	filtered := ListParams{Filter: name.Ne("echo"), Sort: Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: true}
 	masked := filtered
 	masked.Fields = []string{"name"}
@@ -236,6 +256,8 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		"list_empty":  {Filter: NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}},
 		"facets":      {Filter: name.Ne("echo"), Facets: []string{"name"}},
 		"error":       {Filter: NewField[int]("nope").Eq(1)},
+		// A view's path is a field of the view's catalog like any other.
+		"list_view": {Filter: env.In("prod", "test"), Sort: Sort{env.Desc()}, Facets: []string{"labels.env"}},
 	}
 	for exchange, params := range queries {
 		q, err := params.Values()
@@ -325,6 +347,21 @@ func TestWire_AnswersDecodeIntoTheirTypes(t *testing.T) {
 	if !reflect.DeepEqual(schema.Filter.Fields["name"].EnumValues, []string{"alpha", "bravo", "charlie", "delta", "echo"}) {
 		t.Errorf("wire_items' name enumerates %v", schema.Filter.Fields["name"].EnumValues)
 	}
+	check(t, schema.Revision, schemas.Schemas[slices.Index(resources, schema.Resource)].Revision, "a document has one revision in the list and alone")
+
+	// A request's view is the same resource with its own revision, and the
+	// revision a client holds is what its conditional GET names.
+	var view Schema
+	must(t, json.Unmarshal(wire.Exchanges["schema_view"].Response.Body, &view))
+	check(t, schema.Resource, view.Resource)
+	_, viewHas := view.Filter.Fields["labels.env"]
+	_, baseHas := schema.Filter.Fields["labels.env"]
+	if view.Revision == schema.Revision || !viewHas || baseHas {
+		t.Errorf("the view's document (%s) is the resource's (%s) with labels.env", view.Revision, schema.Revision)
+	}
+	conditional := wire.Exchanges["schema_not_modified"]
+	check(t, `"`+schema.Revision+`"`, conditional.Request.Header["If-None-Match"])
+	check(t, `"`+schema.Revision+`"`, conditional.Response.Header["ETag"])
 }
 
 // A refused request is an *Error for errors.As, and its code an errors.Is

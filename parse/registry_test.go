@@ -3,9 +3,13 @@
 package parse_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/url"
 	"os"
 	"slices"
 	"testing"
@@ -216,6 +220,137 @@ func TestSchemaRegistry_SearchSchemaAndViews(t *testing.T) {
 	view, err := items.WithPaths()
 	require.NoError(t, err)
 	assert.ErrorContains(t, parse.RegisterResource(parse.NewSchemaRegistry(), view), "parse: items: a view (WithPaths, In) is a value for one request and is not registered")
+}
+
+// viewedItem has a JSON document a request's view declares paths into.
+type viewedItem struct {
+	ID    string          `json:"id"    db:"id"    parse:"filter,sort"`
+	Attrs json.RawMessage `json:"attrs" db:"attrs" parse:"filter"`
+}
+
+// viewedTag is a row of viewedItem's has-many relation.
+type viewedTag struct {
+	ID     string `json:"id"      db:"id"      parse:"filter"`
+	ItemID string `json:"item_id" db:"item_id" parse:"filter"`
+}
+
+type viewTenant struct{}
+
+// A resource registered with its views serves, to a request, the document
+// of the view its function picks for the request's context, and to
+// SchemaFor its own.
+func TestRegisterResourceViews_ServesTheRequestsView(t *testing.T) {
+	items := parse.MustResource[viewedItem](onSQLite, "viewed_items")
+	tier := filter.PathDecl{Path: "attrs.tier", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
+	reg := parse.NewSchemaRegistry()
+	require.NoError(t, parse.RegisterResourceViews(reg, items, func(ctx context.Context) (*parse.Resource[viewedItem], error) {
+		if ctx.Value(viewTenant{}) == nil {
+			return items, nil
+		}
+		return items.WithPaths(tier)
+	}))
+
+	base := reg.SchemaFor("viewed_items")
+	require.NotNil(t, base)
+	assert.NotContains(t, base.Filter.Fields, "attrs.tier")
+	plain, err := reg.SchemaForContext(t.Context(), "viewed_items")
+	require.NoError(t, err)
+	assert.Equal(t, base, plain, "the function picked the resource itself")
+
+	ctx := context.WithValue(t.Context(), viewTenant{}, "t1")
+	viewed, err := reg.SchemaForContext(ctx, "viewed_items")
+	require.NoError(t, err)
+	assert.Equal(t, "viewed_items", viewed.Resource)
+	require.Contains(t, viewed.Filter.Fields, "attrs.tier")
+	assert.True(t, viewed.Filter.Fields["attrs.tier"].Facetable)
+	assert.Contains(t, viewed.Sort.Fields, "attrs.tier")
+	assert.Equal(t, base.Patch, viewed.Patch, "a view shares its base's patch schema")
+	assert.NotEqual(t, base.Revision, viewed.Revision)
+
+	view, err := items.WithPaths(tier)
+	require.NoError(t, err)
+	q := url.Values{"filter": {`{"attrs.tier":{"$eq":"gold"}}`}, "sort": {"attrs.tier"}}
+	_, err = view.ParseList(q)
+	require.NoError(t, err, "the view the document describes parses what the document lists")
+	_, err = items.ParseList(q)
+	require.Error(t, err)
+
+	_, err = reg.SchemaForContext(t.Context(), "nope")
+	require.ErrorIs(t, err, parse.ECodeSchemaNotFound)
+	var pe *core.ParseError
+	require.ErrorAs(t, err, &pe)
+	assert.Equal(t, map[string]any{"resource": "nope"}, pe.Details)
+}
+
+func TestRegisterResourceViews_Refusals(t *testing.T) {
+	items := parse.MustResource[viewedItem](onSQLite, "viewed_items")
+	view, err := items.WithPaths()
+	require.NoError(t, err)
+	reg := parse.NewSchemaRegistry()
+	require.ErrorContains(t, parse.RegisterResourceViews(reg, items, nil), "parse: viewed_items: registering views without the function that picks a request's view")
+	require.ErrorContains(t, parse.RegisterResourceViews(reg, view, func(context.Context) (*parse.Resource[viewedItem], error) { return view, nil }),
+		"parse: viewed_items: a view (WithPaths, In) is a value for one request and is not registered")
+	require.ErrorContains(t, parse.RegisterResourceViews[viewedItem](reg, nil, nil), "parse: registering a nil resource")
+	assert.PanicsWithError(t, "parse: viewed_items: registering views without the function that picks a request's view", func() {
+		parse.MustRegisterResourceViews(reg, items, nil)
+	})
+	assert.Empty(t, reg.ResourceNames(), "a refused registration registers nothing")
+
+	other := parse.MustResource[viewedItem](onSQLite, "viewed_items")
+	others := parse.MustResource[viewedItem](onSQLite, "other_items")
+	cause := errors.New("loading the tenant's fields")
+	var pick *parse.Resource[viewedItem]
+	var pickErr error
+	require.NoError(t, parse.RegisterResourceViews(reg, items, func(context.Context) (*parse.Resource[viewedItem], error) { return pick, pickErr }))
+	require.ErrorIs(t, parse.RegisterResource(reg, items), parse.ErrRegistered)
+
+	for name, tt := range map[string]struct {
+		pick *parse.Resource[viewedItem]
+		err  error
+		want string
+	}{
+		"an error":               {err: cause, want: "parse: viewed_items: view: loading the tenant's fields"},
+		"no resource":            {want: "parse: viewed_items: view: the view function returned a resource that is neither viewed_items nor a view of it"},
+		"another over its table": {pick: other, want: "neither viewed_items nor a view of it"},
+		"another table":          {pick: others, want: "neither viewed_items nor a view of it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pick, pickErr = tt.pick, tt.err
+			doc, err := reg.SchemaForContext(t.Context(), "viewed_items")
+			assert.Nil(t, doc)
+			require.ErrorContains(t, err, tt.want)
+			if tt.err != nil {
+				require.ErrorIs(t, err, tt.err)
+			}
+			assert.NotNil(t, reg.SchemaFor("viewed_items"), "SchemaFor reads no view")
+		})
+	}
+}
+
+// A document's revision is its content's: the same schemas give the same
+// revision wherever they are built, and any change to them another.
+func TestSchemaDocument_RevisionIdentifiesItsContent(t *testing.T) {
+	doc := schemaDocument(t)
+	assert.Regexp(t, "^[0-9a-f]{32}$", doc.Revision)
+	assert.Equal(t, doc.Revision, schemaDocument(t).Revision, "built again, from new resources")
+
+	data, err := json.Marshal(doc)
+	require.NoError(t, err)
+	var decoded parse.SchemaResponse
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	decoded.Revision = ""
+	unrevised, err := json.Marshal(decoded)
+	require.NoError(t, err)
+	sum := sha256.Sum256(unrevised)
+	assert.Equal(t, hex.EncodeToString(sum[:16]), doc.Revision, "the hash of the document's JSON without its revision")
+
+	items := parse.MustResource[viewedItem](onSQLite, "viewed_items")
+	reg := parse.NewSchemaRegistry()
+	parse.MustRegisterResource(reg, items)
+	before := reg.SchemaFor("viewed_items").Revision
+	tags := parse.MustResource[viewedTag](onSQLite, "viewed_tags")
+	require.NoError(t, items.Relate("tags", parse.HasMany(tags, "item_id")))
+	assert.NotEqual(t, before, reg.SchemaFor("viewed_items").Revision, "a relation declared after registering changes the document, and so its revision")
 }
 
 const schemaDocumentPath = "testdata/schema_document.json"

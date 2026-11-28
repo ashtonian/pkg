@@ -3,6 +3,7 @@
 package parsehttp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/filter"
 )
 
 type widget struct {
@@ -155,4 +158,192 @@ func TestSchemaHandler_EncodingFailure(t *testing.T) {
 	assert.ErrorIs(t, hook.errs[0], errUnencodable)
 	var marshalErr *json.MarshalerError
 	assert.ErrorAs(t, hook.errs[0], &marshalErr)
+}
+
+// gizmo has a JSON document a tenant's view declares paths into.
+type gizmo struct {
+	ID     string          `json:"id"     db:"id"`
+	Custom json.RawMessage `json:"custom" db:"custom" parse:"filter"`
+}
+
+// tenantKey carries the tenant a request's middleware found, as an
+// application's authentication would.
+type tenantKey struct{}
+
+// tenantServer serves the schema routes of a registry whose gizmos each
+// tenant sees through its view: tenant t1 declares custom.tier, t2
+// custom.tier too, and t3 custom.rank; no tenant sees the base resource,
+// and the tenant "missing" is a parse error the view function chose.
+func tenantServer(t *testing.T, hook *errorRecorder, viewErr error) (*httptest.Server, *parse.Resource[gizmo]) {
+	t.Helper()
+	gizmos, err := parse.NewResource[gizmo](onSQLite, "gizmos")
+	require.NoError(t, err)
+	others, err := parse.NewResource[gizmo](onSQLite, "gizmos")
+	require.NoError(t, err)
+	tier := filter.PathDecl{Path: "custom.tier", Type: core.FieldTypeString, Sort: true}
+	decls := map[string]filter.PathDecl{"t1": tier, "t2": tier, "t3": {Path: "custom.rank", Type: core.FieldTypeInt}}
+	view := func(ctx context.Context) (*parse.Resource[gizmo], error) {
+		tenant, _ := ctx.Value(tenantKey{}).(string)
+		switch tenant {
+		case "":
+			return gizmos, nil
+		case "failing":
+			return nil, viewErr
+		case "missing":
+			return nil, core.NewError(parse.ECodeSchemaNotFound, "no tenant missing")
+		case "other":
+			return others, nil
+		}
+		return gizmos.WithPaths(decls[tenant])
+	}
+	reg := parse.NewSchemaRegistry()
+	require.NoError(t, parse.RegisterResourceViews(reg, gizmos, view))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{resource}/schema", SchemaHandler(reg, WithErrorHandler(hook.handle)))
+	mux.HandleFunc("GET /schemas", SchemaListHandler(reg, WithErrorHandler(hook.handle)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), tenantKey{}, r.Header.Get("X-Tenant"))
+		mux.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, gizmos
+}
+
+// fetched is an answer, its body read and closed.
+type fetched struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// fetch sends a GET of path to srv with header.
+func fetch(t *testing.T, srv *httptest.Server, path string, header map[string]string) fetched {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+	require.NoError(t, err)
+	for name, value := range header {
+		req.Header.Set(name, value)
+	}
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	got := fetched{status: resp.StatusCode, header: resp.Header, body: body}
+	return got
+}
+
+func schemaOf(t *testing.T, body []byte) parse.SchemaResponse {
+	t.Helper()
+	var doc parse.SchemaResponse
+	require.NoError(t, json.Unmarshal(body, &doc))
+	return doc
+}
+
+// Each request is served the document of its own view, identified by the
+// paths the view declares, with its revision as the ETag.
+func TestSchemaHandler_ServesTheRequestsView(t *testing.T) {
+	var hook errorRecorder
+	srv, gizmos := tenantServer(t, &hook, nil)
+
+	resp := fetch(t, srv, "/gizmos/schema", nil)
+	require.Equal(t, http.StatusOK, resp.status)
+	base := schemaOf(t, resp.body)
+	assert.NotContains(t, base.Filter.Fields, "custom.tier")
+	assert.Equal(t, `"`+base.Revision+`"`, resp.header.Get("ETag"))
+	reg := parse.NewSchemaRegistry()
+	require.NoError(t, parse.RegisterResource(reg, gizmos))
+	assert.Equal(t, reg.SchemaFor("gizmos"), &base, "the base resource's document, as SchemaFor serves it")
+
+	revisions := map[string]string{}
+	for _, tenant := range []string{"t1", "t2", "t3"} {
+		resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": tenant})
+		require.Equal(t, http.StatusOK, resp.status, "%s: %s", tenant, resp.body)
+		doc := schemaOf(t, resp.body)
+		assert.Equal(t, "gizmos", doc.Resource, "a view is its resource's")
+		assert.Len(t, doc.Revision, 32)
+		assert.Equal(t, `"`+doc.Revision+`"`, resp.header.Get("ETag"))
+		revisions[tenant] = doc.Revision
+		if tenant != "t3" {
+			assert.Contains(t, doc.Filter.Fields, "custom.tier")
+			assert.Contains(t, doc.Sort.Fields, "custom.tier")
+		}
+	}
+	assert.Equal(t, revisions["t1"], revisions["t2"], "views that declare the same paths share their revision")
+	assert.NotEqual(t, revisions["t1"], revisions["t3"])
+	assert.NotEqual(t, revisions["t1"], base.Revision)
+	again := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1"})
+	assert.Equal(t, revisions["t1"], schemaOf(t, again.body).Revision, "a view built again has the same revision")
+
+	resp = fetch(t, srv, "/schemas", map[string]string{"X-Tenant": "t3"})
+	require.Equal(t, http.StatusOK, resp.status)
+	var list struct {
+		Schemas []parse.SchemaResponse `json:"schemas"`
+	}
+	require.NoError(t, json.Unmarshal(resp.body, &list))
+	require.Len(t, list.Schemas, 1)
+	assert.Equal(t, revisions["t3"], list.Schemas[0].Revision, "the list serves each resource as the request sees it")
+	assert.Empty(t, resp.header.Get("ETag"), "the list has no entity tag of its own")
+	assert.Empty(t, hook.errs)
+}
+
+// A request that names the document's ETag in If-None-Match is answered
+// 304 with no body, as RFC 9110 has it.
+func TestSchemaHandler_AnswersAConditionalGET(t *testing.T) {
+	var hook errorRecorder
+	srv, _ := tenantServer(t, &hook, nil)
+	resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1"})
+	etag := resp.header.Get("ETag")
+	require.NotEmpty(t, etag)
+
+	for _, header := range []string{etag, "W/" + etag, `"x", ` + etag, `"a,b",` + etag, "*"} {
+		resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1", "If-None-Match": header})
+		assert.Equal(t, http.StatusNotModified, resp.status, header)
+		assert.Empty(t, resp.body, header)
+		assert.Equal(t, etag, resp.header.Get("ETag"), header)
+	}
+	for _, header := range []string{`"x"`, `"a,` + etag[1:], etag[1 : len(etag)-1], `W/"x"`} {
+		resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1", "If-None-Match": header})
+		assert.Equal(t, http.StatusOK, resp.status, header)
+		assert.NotEmpty(t, resp.body, header)
+	}
+	resp = fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t3", "If-None-Match": etag})
+	assert.Equal(t, http.StatusOK, resp.status, "another view's document is another representation")
+	assert.Empty(t, hook.errs)
+}
+
+// A view function's parse error is answered as WriteError answers it; any
+// other failure is 500/E2121 with the catalog message, its cause going to
+// the hook alone.
+func TestSchemaHandlers_AnswerAViewThatFails(t *testing.T) {
+	cause := errors.New("loading tenant settings: connection refused")
+	for _, path := range []string{"/gizmos/schema", "/schemas"} {
+		t.Run(path, func(t *testing.T) {
+			var hook errorRecorder
+			srv, _ := tenantServer(t, &hook, cause)
+
+			resp := fetch(t, srv, path, map[string]string{"X-Tenant": "missing"})
+			assert.Equal(t, http.StatusNotFound, resp.status)
+			var answer Body
+			require.NoError(t, json.Unmarshal(resp.body, &answer))
+			assert.Equal(t, Body{Code: "E2078", Message: "no tenant missing"}, answer)
+			assert.Empty(t, hook.errs, "a parse error is the answer, not a failure")
+
+			for tenant, want := range map[string]error{"failing": cause, "other": nil} {
+				hook = errorRecorder{}
+				resp = fetch(t, srv, path, map[string]string{"X-Tenant": tenant})
+				assert.Equal(t, http.StatusInternalServerError, resp.status, tenant)
+				assert.Empty(t, resp.header.Get("ETag"), tenant)
+				require.NoError(t, json.Unmarshal(resp.body, &answer))
+				assert.Equal(t, Body{Code: "E2121", Message: "schema view failed"}, answer, tenant)
+				require.Len(t, hook.errs, 1, tenant)
+				require.ErrorIs(t, hook.errs[0], parse.ECodeSchemaViewFailed, tenant)
+				if want != nil {
+					require.ErrorIs(t, hook.errs[0], want)
+				} else {
+					require.ErrorContains(t, hook.errs[0], "parse: gizmos: view: the view function returned a resource that is neither gizmos nor a view of it")
+				}
+			}
+		})
+	}
 }

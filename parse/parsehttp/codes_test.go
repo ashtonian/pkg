@@ -3,7 +3,9 @@
 package parsehttp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -242,6 +244,15 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			newOptions(nil).serveSchema(rec, get, http.StatusOK, unencodableSchema{})
 			return rec
 		},
+		parse.ECodeSchemaViewFailed: func() *httptest.ResponseRecorder {
+			reg := parse.NewSchemaRegistry()
+			require.NoError(t, parse.RegisterResourceViews(reg, items, func(context.Context) (*parse.Resource[codeItem], error) {
+				return nil, errors.New("loading the tenant's fields")
+			}))
+			rec := httptest.NewRecorder()
+			SchemaListHandler(reg).ServeHTTP(rec, get)
+			return rec
+		},
 	}
 
 	for _, code := range parse.Codes() {
@@ -264,7 +275,7 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 func TestCodes_TheGrammarsListTheTable(t *testing.T) {
 	table := parse.Codes()
 	assert.True(t, slices.IsSorted(table))
-	discovery := []parse.Code{parse.ECodeSchemaNotFound, parse.ECodeSchemaEncodingFailed}
+	discovery := []parse.Code{parse.ECodeSchemaNotFound, parse.ECodeSchemaEncodingFailed, parse.ECodeSchemaViewFailed}
 	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery)
 	for _, code := range listed {
 		assert.Contains(t, table, code, "listed and not in the table")

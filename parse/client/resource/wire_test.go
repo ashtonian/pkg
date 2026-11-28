@@ -22,22 +22,30 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ashtonian/pkg/parse/client"
 )
 
+// wireRequest is a recorded request. Header holds the headers the
+// exchange is about beside Content-Type: the view a request asks for, a
+// conditional GET's If-None-Match.
 type wireRequest struct {
-	Method      string          `json:"method"`
-	Path        string          `json:"path"`
-	Query       url.Values      `json:"query"`
-	ContentType string          `json:"content_type"`
-	Body        json.RawMessage `json:"body"`
+	Method      string            `json:"method"`
+	Path        string            `json:"path"`
+	Query       url.Values        `json:"query"`
+	Header      map[string]string `json:"header"`
+	ContentType string            `json:"content_type"`
+	Body        json.RawMessage   `json:"body"`
 }
 
+// wireResponse is a recorded answer. Header holds a schema document's
+// ETag; a 304 has no body.
 type wireResponse struct {
-	Status      int             `json:"status"`
-	ContentType string          `json:"content_type"`
-	Body        json.RawMessage `json:"body"`
+	Status      int               `json:"status"`
+	Header      map[string]string `json:"header"`
+	ContentType string            `json:"content_type"`
+	Body        json.RawMessage   `json:"body"`
 }
 
 type wireCall struct {
@@ -70,7 +78,11 @@ func readWire(t *testing.T) sdkWire {
 type replay struct {
 	t     *testing.T
 	calls map[string]wireCall
-	mu    sync.Mutex
+	// headers are the request headers any exchange records: a request
+	// matches an exchange only with each of them as that exchange has it,
+	// absent where it records none.
+	headers []string
+	mu      sync.Mutex
 	// sent counts the requests that matched each exchange.
 	sent map[string]int
 }
@@ -80,7 +92,15 @@ func newReplay(t *testing.T, wire sdkWire) *replay {
 	for i, c := range wire.List {
 		calls["list["+strconv.Itoa(i)+"]"] = c
 	}
-	r := &replay{t: t, calls: calls, sent: map[string]int{}}
+	var headers []string
+	for _, c := range calls {
+		for name := range c.Request.Header {
+			if !slices.Contains(headers, name) {
+				headers = append(headers, name)
+			}
+		}
+	}
+	r := &replay{t: t, calls: calls, headers: headers, sent: map[string]int{}}
 	return r
 }
 
@@ -90,13 +110,18 @@ func (r *replay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		r.t.Errorf("reading the body of %s %s: %v", req.Method, req.URL, err)
 	}
 	for name, c := range r.calls {
-		if !sent(c.Request, req, body) {
+		if !r.matches(c.Request, req, body) {
 			continue
 		}
 		r.mu.Lock()
 		r.sent[name]++
 		r.mu.Unlock()
-		w.Header().Set("Content-Type", c.Response.ContentType)
+		for header, value := range c.Response.Header {
+			w.Header().Set(header, value)
+		}
+		if c.Response.ContentType != "" {
+			w.Header().Set("Content-Type", c.Response.ContentType)
+		}
 		w.WriteHeader(c.Response.Status)
 		_, _ = w.Write(c.Response.Body)
 		return
@@ -105,10 +130,15 @@ func (r *replay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusTeapot)
 }
 
-// sent reports whether req, with body, is the recorded request.
-func sent(recorded wireRequest, req *http.Request, body []byte) bool {
+// matches reports whether req, with body, is the recorded request.
+func (r *replay) matches(recorded wireRequest, req *http.Request, body []byte) bool {
 	if req.Method != recorded.Method || req.URL.EscapedPath() != recorded.Path {
 		return false
+	}
+	for _, name := range r.headers {
+		if req.Header.Get(name) != recorded.Header[name] {
+			return false
+		}
 	}
 	query := req.URL.Query()
 	if (len(query) != 0 || len(recorded.Query) != 0) && !reflect.DeepEqual(query, recorded.Query) {
@@ -130,6 +160,19 @@ type wireItem struct {
 
 type wireItemPatch struct {
 	Labels client.Nullable[map[string]string] `json:"labels,omitzero"`
+}
+
+// viewTransport sends each request with the recorded server's view header,
+// as an application's transport sends the tenant its views are picked by.
+type viewTransport struct {
+	view string
+	next http.RoundTripper
+}
+
+func (v viewTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Wire-View", v.view)
+	return v.next.RoundTrip(req)
 }
 
 // stockRow is a row of wire_stock, keyed by two columns.
@@ -258,6 +301,25 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		check(t, http.StatusNotFound, errorAs[*client.Error](t, err).Status)
 	})
 
+	t.Run("a request's view", func(t *testing.T) {
+		// A copy: srv.Client is the one client every other subtest sends with.
+		httpClient := &http.Client{Timeout: 10 * time.Second, Transport: viewTransport{view: "env", next: srv.Client().Transport}}
+		viewAPI, err := NewAPI(Config{BaseURL: srv.URL}, httpClient)
+		must(t, err)
+		viewed := newClient[wireItem, wireItemPatch](t, viewAPI, "wire_items")
+
+		// No member newer than the parse/client release the module requires:
+		// the release check compiles this file against that release.
+		doc, err := viewed.Schema(ctx)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["schema_view"].Response.Body), encode(t, doc))
+
+		env := client.NewSortableText("labels.env")
+		page, err := viewed.List(ctx, client.ListParams{Filter: env.In("prod", "test"), Sort: client.Sort{env.Desc()}, Facets: []string{"labels.env"}})
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["list_view"].Response.Body), encode(t, page))
+	})
+
 	t.Run("a refused list is its coded error", func(t *testing.T) {
 		_, err := items.List(ctx, client.ListParams{Filter: client.NewField[int]("nope").Eq(1)})
 		checkErrorIs(t, err, client.CodeUnknownField)
@@ -292,8 +354,11 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		checkErrorIs(t, err, client.CodeSchemaNotFound)
 	})
 
+	// The client reads a schema document whole on each call and keeps none,
+	// so it sends no conditional GET.
+	unsent := map[string]bool{"schema_not_modified": true}
 	for _, name := range slices.Sorted(maps.Keys(served.calls)) {
-		if served.count(name) == 0 {
+		if served.count(name) == 0 && !unsent[name] {
 			t.Errorf("no call sent the recorded exchange %s", name)
 		}
 	}

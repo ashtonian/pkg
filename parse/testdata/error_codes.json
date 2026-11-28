@@ -178,5 +178,10 @@
     "code": "E2120",
     "status": 500,
     "message": "schema encoding failed"
+  },
+  {
+    "code": "E2121",
+    "status": 500,
+    "message": "schema view failed"
   }
 ]

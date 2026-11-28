@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
 import { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
@@ -29,18 +29,21 @@ interface WireStock {
 }
 
 // A request as the server received it: every value of each query
-// parameter, and the body as JSON.
+// parameter, the headers the exchange is about beside Content-Type (the
+// view it asks for), and the body as JSON.
 interface WireRequest {
   method: string;
   path: string;
   query?: Record<string, string[]>;
+  header?: Record<string, string>;
   content_type?: string;
   body?: unknown;
 }
 
+// An answer: a schema document's ETag in header, and no body for a 304.
 interface WireCall<R = unknown> {
   request: WireRequest;
-  response: { status: number; content_type: string; body: R };
+  response: { status: number; header?: Record<string, string>; content_type?: string; body: R };
 }
 
 interface Wire {
@@ -66,6 +69,10 @@ function page(i: number): ListResult<WireItem> {
   if (!call) throw new Error(`sdk_wire.json records no list page ${String(i)}`);
   return call.response.body;
 }
+
+// The request headers any exchange records: a request is the recorded one
+// only with each of them as the recording has it, absent where it has none.
+const recordedHeaders = [...new Set([...wire.list, ...Object.values(wire.exchanges)].flatMap((c) => Object.keys(c.request.header ?? {})))];
 
 const schema = exchange<ResourceSchema>("schema").response.body;
 const related = Object.fromEntries(
@@ -132,6 +139,10 @@ function received(call: Call): WireRequest {
   for (const [name, value] of call.url.searchParams) (query[name] ??= []).push(value);
   const req: WireRequest = { method: call.method, path: call.url.pathname };
   if (Object.keys(query).length > 0) req.query = query;
+  for (const name of recordedHeaders) {
+    const value = call.headers.get(name);
+    if (value !== null) (req.header ??= {})[name] = value;
+  }
   const contentType = call.headers.get("Content-Type");
   if (contentType !== null) req.content_type = contentType;
   if (call.body !== undefined) req.body = call.body;
@@ -147,8 +158,10 @@ function replay(...calls: WireCall[]) {
     if (!recorded) {
       throw new Error(`unrecorded request ${JSON.stringify(req)}; recorded ${JSON.stringify(calls.map((c) => c.request))}`);
     }
-    const { status, content_type, body } = recorded.response;
-    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": content_type } });
+    const { status, header, content_type, body } = recorded.response;
+    const headers = new Headers(header);
+    if (content_type !== undefined) headers.set("Content-Type", content_type);
+    return new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
   });
 }
 
@@ -428,8 +441,10 @@ describe("relation filters", () => {
     await expect(items.list({ filter: { parts: { $some: { state: "new" } } } as never })).rejects.toMatchObject({ code: "E2087" });
     await expect(items.list({ filter: { parts: { $is: {} } } as never })).rejects.toMatchObject({ code: "E2072" });
     await expect(items.list({ filter: { parts: "p1" } as never })).resolves.toBeDefined();
+    // Fetched once, and again for each of the three refusals the cached
+    // document gave: the target may have gained what the filter names.
     const schemaCalls = server.calls.filter((c) => c.url.pathname.endsWith("/wire_parts/schema"));
-    expect(schemaCalls).toHaveLength(1);
+    expect(schemaCalls).toHaveLength(4);
   });
 });
 
@@ -673,6 +688,21 @@ describe("schema", () => {
     const missing = await c.resource<WireItem>("gadgets").schema().catch((e: unknown) => e);
     expect(missing).toBeInstanceOf(ApiError);
     expect(missing).toMatchObject({ status: 404, code: "E2078", body: exchange("schema_not_found").response.body });
+  });
+
+  it("sends the recorded view requests, and validates against the view's document", async () => {
+    const view = exchange<ResourceSchema>("schema_view").response.body;
+    expect(view.revision).not.toBe(schema.revision);
+    const server = replay(exchange("schema_view"), exchange("list_view"));
+    const c = createClient({ baseURL: "https://api.test", fetch: server.fetch, validateBeforeSend: true, headers: { "X-Wire-View": "env" } });
+    const items = c.resource<Record<string, unknown>>("wire_items");
+    await expect(items.schema()).resolves.toEqual(view);
+    const res = await items.list({ filter: { "labels.env": { $in: ["prod", "test"] } }, sort: "-labels.env", facets: ["labels.env"] });
+    expect(res).toEqual(exchange("list_view").response.body);
+
+    // The resource's own document declares no such path.
+    const base = client(replay(exchange("schema")).fetch, true).resource<Record<string, unknown>>("wire_items");
+    await expect(base.list({ filter: { "labels.env": "prod" } })).rejects.toMatchObject({ code: "E2071" });
   });
 
   it("refuses a document in a version it does not read, without caching it", async () => {
@@ -1465,11 +1495,163 @@ describe("the schema cache", () => {
   }
   const recordedFilter = schema.filter;
   if (!recordedFilter) throw new Error("the recorded schema has no filter section");
+  // The document once the resource's view gains color: another revision.
   const withColor: ResourceSchema = {
     ...schema,
+    revision: "with-color",
     filter: { ...recordedFilter, fields: { ...recordedFilter.fields, color: { name: "color", data_type: "string", operators: ["eq"] } } },
   };
   const empty = { items: [], page_info: { has_next_page: false, has_prev_page: false } };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // schemaServer serves wire_items' document as served is, and the
+  // recorded document of every other resource.
+  function schemaServer() {
+    const state = { served: schema };
+    const server = fakeServer(({ url }) => {
+      if (url.pathname.endsWith("/schemas")) return json({ schemas: [state.served, ...Object.values(related).filter((s) => s.resource !== "wire_items")] });
+      if (url.pathname.endsWith("/schema")) {
+        const name = url.pathname.split("/").at(-2) ?? "";
+        return json(name === "wire_items" ? state.served : related[name]);
+      }
+      return json(empty);
+    });
+    const fetches = () => server.calls.filter((c) => c.url.pathname.endsWith("/schema")).length;
+    return { state, server, fetches };
+  }
+
+  function caching(fetchFn: typeof globalThis.fetch, schemaMaxAge: number) {
+    return createClient({ baseURL: "https://api.test", fetch: fetchFn, validateBeforeSend: true, schemaMaxAge });
+  }
+
+  it("uses a document for schemaMaxAge, then fetches it again, keeping it and its validator while its revision holds", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const { state, server, fetches } = schemaServer();
+    const r = caching(server.fetch, 1000).resource<Colored>("items", { schema: "wire_items" });
+    const doc = await r.schema();
+    const v = await r.validator();
+    vi.advanceTimersByTime(999);
+    await expect(r.list({ filter: { name: "alpha" } })).resolves.toEqual(empty);
+    expect(fetches()).toBe(1);
+
+    vi.advanceTimersByTime(1);
+    expect(await r.schema()).toBe(doc);
+    expect(await r.validator()).toBe(v);
+    expect(fetches()).toBe(2);
+
+    state.served = withColor;
+    vi.advanceTimersByTime(1000);
+    expect(await r.schema()).toEqual(withColor);
+    const changed = await r.validator();
+    expect(changed).not.toBe(v);
+    expect(changed.filterableFields()).toContain("color");
+  });
+
+  it("fetches a document on every use at schemaMaxAge 0, and once at Infinity", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    for (const [maxAge, want] of [[0, 3], [Infinity, 1]] as const) {
+      const { server, fetches } = schemaServer();
+      const r = caching(server.fetch, maxAge).resource<Colored>("items", { schema: "wire_items" });
+      await r.schema();
+      vi.advanceTimersByTime(365 * 24 * 3600 * 1000);
+      await r.schema();
+      await r.list({ filter: { name: "alpha" } });
+      expect(fetches(), String(maxAge)).toBe(want);
+    }
+  });
+
+  it("refuses a schemaMaxAge it cannot keep", () => {
+    for (const bad of [-1, 1.5, Number.NaN, -Infinity]) {
+      expect(() => caching(fakeServer(() => json(empty)).fetch, bad), String(bad)).toThrow(RangeError);
+    }
+  });
+
+  it("fetches a cached document again when it refuses a request, and sends what the server's revision admits", async () => {
+    const { state, server, fetches } = schemaServer();
+    const r = caching(server.fetch, Infinity).resource<Colored>("items", { schema: "wire_items" });
+    await r.schema();
+    state.served = withColor;
+    await expect(r.list({ filter: { color: "red" } })).resolves.toEqual(empty);
+    expect(fetches()).toBe(2);
+    await expect(r.facets(["name"], { filter: { color: "red" } })).resolves.toEqual({});
+    expect(fetches(), "the new revision is cached").toBe(2);
+  });
+
+  it("refuses a request the document it fetches again refuses too", async () => {
+    const { server, fetches } = schemaServer();
+    const c = caching(server.fetch, Infinity);
+    const r = c.resource<Colored>("items", { schema: "wire_items" });
+    await r.schema();
+    await expect(r.list({ filter: { color: "red" } })).rejects.toMatchObject({ code: "E2071" });
+    expect(fetches()).toBe(2);
+    await expect(r.patch("a", { color: "red" })).rejects.toBeInstanceOf(SchemaValidationError);
+    expect(fetches()).toBe(3);
+    // A related document is fetched again with the resource's.
+    await expect(r.list({ filter: { parts: { $some: { colour: "red" } } } as never })).rejects.toMatchObject({ code: "E2071" });
+    expect(server.calls.filter((call) => call.url.pathname.endsWith("/wire_parts/schema"))).toHaveLength(2);
+
+    // A call that fetched the document itself sends nothing more.
+    const first = caching(server.fetch, Infinity).resource<Colored>("items", { schema: "wire_items" });
+    const before = fetches();
+    await expect(first.list({ filter: { color: "red" } })).rejects.toMatchObject({ code: "E2071" });
+    expect(fetches()).toBe(before + 1);
+  });
+
+  it("drops one document or every one on invalidateSchemas", async () => {
+    const { server, fetches } = schemaServer();
+    const c = caching(server.fetch, Infinity);
+    const items = c.resource<Colored>("items", { schema: "wire_items" });
+    const parts = c.resource("parts", { schema: "wire_parts" });
+    await Promise.all([items.schema(), parts.schema()]);
+    c.invalidateSchemas("wire_items");
+    await Promise.all([items.schema(), parts.schema()]);
+    expect(fetches()).toBe(3);
+    c.invalidateSchemas();
+    await Promise.all([items.schema(), parts.schema()]);
+    expect(fetches()).toBe(5);
+    c.invalidateSchemas("never_registered");
+    await Promise.all([items.schema(), parts.schema()]);
+    expect(fetches()).toBe(5);
+  });
+
+  it("caches nothing a fetch in flight brings back after invalidateSchemas", async () => {
+    const held = heldServer();
+    const c = caching(held.fetch, Infinity);
+    const r = c.resource<WireItem>("items", { schema: "wire_items" });
+    const stale = r.schema();
+    c.invalidateSchemas("wire_items");
+    const current = r.schema();
+    expect(held.requests, "a call after the invalidation does not join the fetch before it").toHaveLength(2);
+    held.requests[1]?.release();
+    held.requests[0]?.release();
+    await expect(stale).resolves.toEqual(schema);
+    const kept = await current;
+    expect(await r.schema()).toBe(kept);
+    expect(held.requests).toHaveLength(2);
+
+    const { server, fetches } = schemaServer();
+    const listing = caching(server.fetch, Infinity);
+    const pending = listing.schemas();
+    listing.invalidateSchemas();
+    await pending;
+    await listing.resource("items", { schema: "wire_items" }).schema();
+    expect(fetches(), "the listing cached nothing").toBe(1);
+  });
+
+  it("caches none of a listing it refuses a document of", async () => {
+    const server = fakeServer(({ url }) => {
+      if (url.pathname.endsWith("/schemas")) return json({ schemas: [withColor, { ...related["wire_parts"], version: SCHEMA_VERSION + 1 }] });
+      return json(schema);
+    });
+    const c = caching(server.fetch, Infinity);
+    const r = c.resource<Colored>("items", { schema: "wire_items" });
+    const doc = await r.schema();
+    await expect(c.schemas()).rejects.toBeInstanceOf(SchemaVersionError);
+    expect(await r.schema(), "the document listed before the refused one is not cached").toBe(doc);
+  });
 
   it("validates against the document schemas() cached last", async () => {
     let served = schema;

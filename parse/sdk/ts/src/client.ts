@@ -313,6 +313,14 @@ async function discardResponse(res: Response): Promise<void> {
 
 const MAX_TIMEOUT_MS = 2 ** 32 - 1;
 
+const DEFAULT_SCHEMA_MAX_AGE_MS = 60_000;
+
+// Two documents of one revision are one document; one without a revision
+// is never the same as another.
+function sameRevision(a: ResourceSchema, b: ResourceSchema): boolean {
+  return typeof a.revision === "string" && a.revision !== "" && a.revision === b.revision;
+}
+
 // ---------------------------------------------------------------------------
 // Client configuration
 // ---------------------------------------------------------------------------
@@ -353,6 +361,13 @@ export interface ClientConfig {
    *  handler. `facets` and `patchMany` always send in the URL. Must be a
    *  positive integer. */
   maxURLLength?: number;
+  /** How long, in milliseconds, a cached schema document is used before
+   *  the next use fetches it again: a non-negative integer, `0` to fetch it
+   *  on every use, or `Infinity` to keep it until
+   *  {@link Client.invalidateSchemas}. Defaults to 60000. A document fetched
+   *  again with the cached one's `revision` keeps the cached object, and
+   *  with it the validator built from it. */
+  schemaMaxAge?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -424,14 +439,17 @@ export interface Resource<T, K extends ResourceKey = KeyValue> {
   facets(this: void, fields: (keyof T & string)[], opts?: FacetOptions<T>, reqOpts?: RequestOptions): Promise<FacetResult>;
 
   /**
-   * Fetch the server-side schema for this resource. Cached after first call.
-   * Concurrent calls share one request, sent with the first call's headers
-   * under the client's timeout; a call's `signal` ends only that call's wait,
-   * and the request is cancelled once every waiting call has aborted.
+   * Fetch the server-side schema for this resource, cached for
+   * {@link ClientConfig.schemaMaxAge}. Concurrent calls share one request,
+   * sent with the first call's headers under the client's timeout; a call's
+   * `signal` ends only that call's wait, and the request is cancelled once
+   * every waiting call has aborted.
    */
   schema(this: void, reqOpts?: RequestOptions): Promise<ResourceSchema>;
 
-  /** Get a {@link SchemaValidator} for client-side validation and introspection. */
+  /** Get the {@link SchemaValidator} of the cached schema document, for
+   *  client-side validation and introspection: the same object while the
+   *  document's `revision` holds. */
   validator(this: void, reqOpts?: RequestOptions): Promise<SchemaValidator>;
 
   /**
@@ -472,6 +490,16 @@ export interface Client {
   schemas(this: void, reqOpts?: RequestOptions): Promise<ResourceSchema[]>;
 
   /**
+   * Drop the cached schema document of the resource registered as `name`,
+   * or, without one, every cached document: the next use fetches it again.
+   * A fetch in flight still answers its callers but is not cached. The
+   * cache holds the documents this client's requests see, so call it when
+   * what picks a server's view changes, such as the user or tenant a
+   * `fetch` wrapper authenticates as.
+   */
+  invalidateSchemas(this: void, name?: string): void;
+
+  /**
    * Send `method` to `path` below `baseURL` (slashes at either end ignored,
    * dynamic segments escaped by the caller) for a route the server serves
    * beside parse's: create, get, delete, or any other a generated SDK binds.
@@ -506,6 +534,7 @@ export function createClient(cfg: ClientConfig): Client {
   const validate = cfg.validateBeforeSend ?? false;
   const timeoutMs = cfg.timeout ?? 30_000;
   const maxURLLength = cfg.maxURLLength;
+  const schemaMaxAge = cfg.schemaMaxAge ?? DEFAULT_SCHEMA_MAX_AGE_MS;
   // AbortSignal.timeout throws on each request for a delay outside this
   // range, and fires at once for 0: refuse both here, once.
   if (!(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS)) {
@@ -515,6 +544,11 @@ export function createClient(cfg: ClientConfig): Client {
   // silently send every list as a POST.
   if (maxURLLength !== undefined && !(Number.isSafeInteger(maxURLLength) && maxURLLength > 0)) {
     throw new RangeError(`maxURLLength must be a positive integer, got ${String(maxURLLength)}`);
+  }
+  // NaN or a negative age would silently fetch on every use, which 0 asks
+  // for on purpose.
+  if (!(schemaMaxAge === Infinity || (Number.isSafeInteger(schemaMaxAge) && schemaMaxAge >= 0))) {
+    throw new RangeError(`schemaMaxAge must be a non-negative integer of milliseconds or Infinity, got ${String(schemaMaxAge)}`);
   }
 
   // Headers' set is case-insensitive, so a caller's content-type replaces
@@ -576,11 +610,43 @@ export function createClient(cfg: ClientConfig): Client {
   }
 
   // Keyed by registry name: a handle's, a relation target's and a listed
-  // document's `resource` are the same name.
-  const schemaCache = new Map<string, ResourceSchema>();
-  // A validator per cached document, so a document schemas() replaces
-  // takes its validator with it.
+  // document's `resource` are the same name. checkedAt is when the server
+  // last served the document, on the monotonic clock.
+  interface CachedSchema {
+    readonly doc: ResourceSchema;
+    readonly checkedAt: number;
+  }
+  const schemaCache = new Map<string, CachedSchema>();
+  // A validator per cached document, so a document replaced by another
+  // revision takes its validator with it.
   const validators = new WeakMap<ResourceSchema, SchemaValidator>();
+
+  function fresh(entry: CachedSchema): boolean {
+    return performance.now() - entry.checkedAt < schemaMaxAge;
+  }
+
+  // Each invalidateSchemas call starts an epoch. A fetch caches its
+  // document only if no invalidation of its name came after it began, so a
+  // fetch already in flight cannot cache what the caller has declared stale.
+  let epoch = 0;
+  let allInvalidatedAt = 0;
+  const invalidatedAt = new Map<string, number>();
+
+  function invalidatedSince(name: string, start: number): boolean {
+    return Math.max(allInvalidatedAt, invalidatedAt.get(name) ?? 0) > start;
+  }
+
+  // keep caches doc, already version-checked, as name's document, and
+  // returns the document its callers get: the cached one when doc has its
+  // revision, so the validator built from it is kept.
+  function keep(name: string, doc: ResourceSchema, start: number): ResourceSchema {
+    const held = schemaCache.get(name)?.doc;
+    const kept = held !== undefined && sameRevision(held, doc) ? held : doc;
+    if (!invalidatedSince(name, start)) {
+      schemaCache.set(name, { doc: kept, checkedAt: performance.now() });
+    }
+    return kept;
+  }
 
   function validatorFor(doc: ResourceSchema): SchemaValidator {
     let v = validators.get(doc);
@@ -599,14 +665,26 @@ export function createClient(cfg: ClientConfig): Client {
   }
   const schemaInflight = new Map<string, SharedSchemaFetch>();
 
+  // How one validation pass reads the schema cache. A pass that refuses a
+  // request against a document it took from the cache runs again with
+  // refetch set, against the documents the server serves now: the refusal
+  // may be the cached document's age, a field the server's view has gained.
+  interface SchemaReads {
+    readonly refetch: boolean;
+    fromCache: boolean;
+  }
+
   // Concurrent callers share one fetch; only a successful schema is cached,
   // so a failed fetch is retried by the next call. The shared request runs
   // under the client's timeout, never one caller's signal: a caller's abort
   // ends only its own wait, and the request is cancelled once no caller is
   // left waiting.
-  async function fetchSchema(name: string, reqOpts?: RequestOptions): Promise<ResourceSchema> {
+  async function fetchSchema(name: string, reqOpts?: RequestOptions, reads?: SchemaReads): Promise<ResourceSchema> {
     const cached = schemaCache.get(name);
-    if (cached) return cached;
+    if (cached && !reads?.refetch && fresh(cached)) {
+      if (reads) reads.fromCache = true;
+      return cached.doc;
+    }
     const signal = reqOpts?.signal;
     signal?.throwIfAborted();
     const shared = schemaInflight.get(name) ?? startSchemaFetch(name, reqOpts?.headers);
@@ -619,13 +697,13 @@ export function createClient(cfg: ClientConfig): Client {
     const cancel = new AbortController();
     const opts: RequestOptions = { signal: cancel.signal };
     if (headers) opts.headers = headers;
+    const start = epoch;
     const fetched = fetchJSON<ResourceSchema>("GET", schemaURL(name), undefined, opts, schemaShape);
     const shared: SharedSchemaFetch = {
       schema: fetched.then((doc) => {
         const schema = checkVersion(doc);
         if (schema.resource !== name) throw new SchemaResourceError(name, schema.resource);
-        schemaCache.set(name, schema);
-        return schema;
+        return keep(name, schema, start);
       }),
       cancel,
       waiters: 0,
@@ -667,15 +745,28 @@ export function createClient(cfg: ClientConfig): Client {
     return shared.schema;
   }
 
+  // validated runs check, a validation pass, and once more with every
+  // document fetched anew when it refuses the request against a document
+  // it took from the cache. The second pass's verdict is the request's.
+  async function validated(check: (reads: SchemaReads) => Promise<void>): Promise<void> {
+    const reads: SchemaReads = { refetch: false, fromCache: false };
+    try {
+      await check(reads);
+    } catch (err) {
+      if (!(err instanceof SchemaValidationError) || !reads.fromCache) throw err;
+      await check({ refetch: true, fromCache: false });
+    }
+  }
+
   // relatedSchemas fetches the schemas of the relation targets a filter's
   // nested relation filters name, two levels deep as the server allows.
-  async function relatedSchemas(v: SchemaValidator, f: Record<string, unknown>, reqOpts?: RequestOptions): Promise<RelatedSchemas> {
+  async function relatedSchemas(v: SchemaValidator, f: Record<string, unknown>, reqOpts: RequestOptions | undefined, reads: SchemaReads): Promise<RelatedSchemas> {
     const known = new Map<string, FilterSchema>();
     const lookup: RelatedSchemas = (name) => known.get(name);
     for (let level = 0; level < 2; level++) {
       const missing = v.relatedTargets(f, lookup).filter((name) => !known.has(name));
       if (missing.length === 0) break;
-      const schemas = await Promise.all(missing.map((name) => fetchSchema(name, reqOpts)));
+      const schemas = await Promise.all(missing.map((name) => fetchSchema(name, reqOpts, reads)));
       missing.forEach((name, i) => {
         const fs = schemas[i]?.filter;
         if (fs) known.set(name, fs);
@@ -684,11 +775,12 @@ export function createClient(cfg: ClientConfig): Client {
     return lookup;
   }
 
-  // validateRequest checks a list's or a facet request's members against the
-  // schema, related schemas included, as the server would.
-  async function validateRequest<T>(v: SchemaValidator, opts: ListOptions<T>, filter: Encoded<Record<string, unknown>> | undefined, reqOpts?: RequestOptions): Promise<void> {
+  // validateRequest checks a list's or a facet request's members against
+  // name's schema, related schemas included, as the server would.
+  async function validateRequest<T>(name: string, opts: ListOptions<T>, filter: Encoded<Record<string, unknown>> | undefined, reqOpts: RequestOptions | undefined, reads: SchemaReads): Promise<void> {
+    const v = validatorFor(await fetchSchema(name, reqOpts, reads));
     if (filter) {
-      v.validateFilter(filter.value, await relatedSchemas(v, filter.value, reqOpts));
+      v.validateFilter(filter.value, await relatedSchemas(v, filter.value, reqOpts, reads));
     }
     const sort = opts.sort === undefined ? "" : encodeSort(opts.sort);
     if (sort) {
@@ -727,7 +819,7 @@ export function createClient(cfg: ClientConfig): Client {
       }
 
       // The validator of the document the cache holds now, so one that
-      // schemas() replaced is never read again.
+      // another revision replaced is never read again.
       async function validator(reqOpts?: RequestOptions): Promise<SchemaValidator> {
         return validatorFor(await fetchSchema(name, reqOpts));
       }
@@ -741,7 +833,7 @@ export function createClient(cfg: ClientConfig): Client {
         const filter = encodeFilter(opts.filter);
         const target = `${collectionURL}${buildListQuery(opts, filter)}`;
         if (validate) {
-          await validateRequest(await validator(reqOpts), opts, filter, reqOpts);
+          await validated((reads) => validateRequest(name, opts, filter, reqOpts, reads));
         }
         const tooLong = maxURLLength !== undefined && target.length > maxURLLength;
         const method = reqOpts?.method ?? (tooLong ? "POST" : "GET");
@@ -781,9 +873,11 @@ export function createClient(cfg: ClientConfig): Client {
         const item = itemPath(values);
         const body = encode(input, "patch");
         if (validate) {
-          const v = await validator(reqOpts);
-          checkKeyArity(name, v.keyColumns(), values.length);
-          v.validatePatch(body.value as Record<string, unknown>);
+          await validated(async (reads) => {
+            const v = validatorFor(await fetchSchema(name, reqOpts, reads));
+            checkKeyArity(name, v.keyColumns(), values.length);
+            v.validatePatch(body.value as Record<string, unknown>);
+          });
         }
         return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}/${item}`, body.text, reqOpts, patchShape);
       }
@@ -800,12 +894,14 @@ export function createClient(cfg: ClientConfig): Client {
         for (const id of ids) params.append("id[]", keyText(id));
         const body = encode(input, "patch");
         if (validate) {
-          const v = await validator(reqOpts);
-          const columns = v.keyColumns();
-          if (columns.length > 1) {
-            throw new RangeError(`patchMany cannot address ${name}: its key is (${columns.join(", ")}) and id[] holds one value per row; patch each row with patch(key)`);
-          }
-          v.validatePatch(body.value as Record<string, unknown>);
+          await validated(async (reads) => {
+            const v = validatorFor(await fetchSchema(name, reqOpts, reads));
+            const columns = v.keyColumns();
+            if (columns.length > 1) {
+              throw new RangeError(`patchMany cannot address ${name}: its key is (${columns.join(", ")}) and id[] holds one value per row; patch each row with patch(key)`);
+            }
+            v.validatePatch(body.value as Record<string, unknown>);
+          });
         }
         return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}${query(params)}`, body.text, reqOpts, patchShape);
       }
@@ -825,7 +921,7 @@ export function createClient(cfg: ClientConfig): Client {
         if (validate) {
           const listOpts: ListOptions<T> = { facets: fields };
           if (opts.search !== undefined) listOpts.search = opts.search;
-          await validateRequest(await validator(reqOpts), listOpts, filter, reqOpts);
+          await validated((reads) => validateRequest(name, listOpts, filter, reqOpts, reads));
         }
         const res = await fetchJSON<{ facets?: FacetResult }>("OPTIONS", `${collectionURL}${query(params)}`, undefined, reqOpts, facetsShape);
         return res.facets ?? {};
@@ -841,12 +937,27 @@ export function createClient(cfg: ClientConfig): Client {
       return { list, listAll, patch, patchMany, facets, schema, validator, request };
     },
 
+    // Every document is checked before any is cached, so a listing the
+    // client refuses changes no cached document.
     async schemas(reqOpts?: RequestOptions): Promise<ResourceSchema[]> {
+      const start = epoch;
       const resp = await fetchJSON<{ schemas: ResourceSchema[] }>("GET", joinURL(cfg.baseURL, schemaPrefix, "schemas"), undefined, reqOpts, schemaListShape);
-      for (const s of resp.schemas) {
-        schemaCache.set(s.resource, checkVersion(s));
+      const docs = resp.schemas.map(checkVersion);
+      return docs.map((doc) => keep(doc.resource, doc, start));
+    },
+
+    invalidateSchemas(name?: string): void {
+      epoch++;
+      if (name === undefined) {
+        allInvalidatedAt = epoch;
+        invalidatedAt.clear();
+        schemaCache.clear();
+        schemaInflight.clear();
+        return;
       }
-      return resp.schemas;
+      invalidatedAt.set(name, epoch);
+      schemaCache.delete(name);
+      schemaInflight.delete(name);
     },
 
     async request<R = unknown, B = unknown>(method: string, path: string, opts: SendOptions<B, R> = {}, reqOpts?: RequestOptions): Promise<R> {
