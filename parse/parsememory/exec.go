@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
 
@@ -16,6 +17,12 @@ import (
 type executor struct {
 	db  *Database
 	txn *Txn
+}
+
+// operation is the executor's request name on table, reported to the
+// database's observer.
+func (e executor) operation(table string, name core.Operation) backend.Operation {
+	return e.db.observing.Operation(table, name)
 }
 
 // hold runs the executor's request alone in its transaction, after the
@@ -55,46 +62,78 @@ func (e executor) view() (view, error) {
 // its way out as an error does: the savepoint is restored, or the write
 // aborted and the writer released. A ctx already done runs nothing, and
 // fails the part the SQL providers would run first: the savepoint in a
-// transaction, the begin otherwise.
-func (e executor) write(ctx context.Context, table string, apply func(*write) error) error {
+// transaction, the begin otherwise. Each of these is a stage of op, named
+// as the SQL providers name the statement that does it: begin (the wait
+// for the writer), commit, rollback, savepoint and rollback to savepoint.
+func (e executor) write(ctx context.Context, op backend.Operation, apply func(*write) error) error {
 	err := e.db.open()
 	if err != nil {
 		return err
 	}
 	if e.txn != nil {
-		err = ctx.Err()
-		if err != nil {
-			return parse.StatementFailed(table, "savepoint", err)
+		return e.underSavepoint(ctx, op, apply)
+	}
+	var w *write
+	err = op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
+		var err error
+		w, err = e.db.store.begin(ctx)
+		return err
+	})
+	if err != nil {
+		return parse.StatementFailed(op.Table, "begin", err)
+	}
+	abort := func(context.Context) error {
+		w.abort()
+		return nil
+	}
+	returned := false
+	defer func() {
+		if !returned {
+			_ = op.Run(ctx, core.StageRollback, abort)
 		}
-		defer e.hold()()
-		return e.underSavepoint(apply)
-	}
-	w, err := e.db.store.begin(ctx)
-	if err != nil {
-		return parse.StatementFailed(table, "begin", err)
-	}
-	// After a commit, abort is a no-op.
-	defer w.abort()
+	}()
 	err = apply(w)
+	returned = true
 	if err != nil {
+		_ = op.Run(ctx, core.StageRollback, abort)
 		return err
 	}
-	return parse.StatementFailed(table, "commit", w.commit())
+	// A commit releases the writer whether or not it publishes.
+	err = op.Run(ctx, core.StageCommit, func(context.Context) error { return w.commit() })
+	return parse.StatementFailed(op.Table, "commit", err)
 }
 
 // underSavepoint runs apply in the executor's transaction, which it holds
-// (hold), under a savepoint, restored unless apply returns nil.
-func (e executor) underSavepoint(apply func(*write) error) error {
-	err := e.txn.live()
+// (hold) from the savepoint on, under a savepoint, restored unless apply
+// returns nil.
+func (e executor) underSavepoint(ctx context.Context, op backend.Operation, apply func(*write) error) error {
+	var saved savepoint
+	release := func() {}
+	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
+		err := ctx.Err()
+		if err != nil {
+			return parse.StatementFailed(op.Table, "savepoint", err)
+		}
+		release = e.hold()
+		err = e.txn.live()
+		if err == nil {
+			saved = e.txn.w.savepoint()
+		}
+		return err
+	})
+	defer release()
 	if err != nil {
 		return err
 	}
 	w := e.txn.w
-	saved := w.savepoint()
+	restore := func(context.Context) error {
+		w.restore(saved)
+		return nil
+	}
 	returned := false
 	defer func() {
 		if !returned {
-			w.restore(saved)
+			_ = op.Run(ctx, core.StageRollbackToSavepoint, restore)
 		}
 	}()
 	err = apply(w)
@@ -104,7 +143,7 @@ func (e executor) underSavepoint(apply func(*write) error) error {
 		w.abort()
 		e.txn.settled()
 	case err != nil:
-		w.restore(saved)
+		_ = op.Run(ctx, core.StageRollbackToSavepoint, restore)
 	}
 	return err
 }
@@ -133,11 +172,17 @@ func (d database) Declare(res *backend.Resource) error {
 // for the writer under ctx: parse.Provider.Begin's contract, which the SQL
 // providers keep too, is a transaction not bound to ctx's cancellation.
 func (d database) Begin(ctx context.Context) (backend.Tx, error) {
-	txn, err := d.db.begin(ctx)
+	op := d.operation("", core.OperationTransaction)
+	var txn *Txn
+	err := op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
+		var err error
+		txn, err = d.db.begin(ctx)
+		return err
+	})
 	if err != nil {
 		return nil, parse.StatementFailed("", "begin", err)
 	}
-	begun := transaction{executor: executor{db: d.db, txn: txn}}
+	begun := transaction{executor: executor{db: d.db, txn: txn}, op: op}
 	return begun, nil
 }
 
@@ -154,15 +199,23 @@ func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 // begin.
 var errNotJoinable = errors.New("parsememory: not a transaction of this database")
 
-// transaction is a transaction of the database as a backend.Tx.
+// transaction is a transaction of the database as a backend.Tx. One the
+// provider began (Begin) reports its commit and rollback as stages of op,
+// a rollback once it has settled reporting nothing; one the application
+// began and wrapped (Tx) reports neither, as the SQL providers' do not.
 type transaction struct {
 	executor
+	op backend.Operation
 }
 
 func (t transaction) Commit(ctx context.Context) error {
-	return parse.StatementFailed("", "commit", t.txn.Commit(ctx))
+	err := t.op.Run(ctx, core.StageCommit, t.txn.Commit)
+	return parse.StatementFailed("", "commit", err)
 }
 
 func (t transaction) Rollback(ctx context.Context) error {
-	return t.txn.Rollback(ctx)
+	if t.txn.done() {
+		return t.txn.Rollback(ctx)
+	}
+	return t.op.Run(ctx, core.StageRollback, t.txn.Rollback)
 }

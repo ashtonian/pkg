@@ -5,50 +5,63 @@
 // describes, and hands their rows to the request's sink. A provider package
 // supplies only how statements are sent (Conn), how their rows are read
 // (backend.Rows) and how a transaction is held (DB, Tx), and wraps them
-// with NewDB, NewTx or Provider.
+// with Provider or NewTx. Every statement it sends is a stage of the
+// request's backend.Operation, which the provider reports to its observer.
 package sqlexec
 
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
 
 // Provider is the backend.Provider of a SQL provider named name, whose
 // statements compile for d and run on db, each statement that settles an
-// update bounded by settle (Settle), positive. A SQL provider supports
-// every capability.
-func Provider(name string, d filter.Dialect, db DB, settle time.Duration) backend.Provider {
-	p := backend.Provider{Name: name, Dialect: d, DB: NewDB(db, d, settle), Capabilities: backend.AllCapabilities}
+// update bounded by settle (Settle), positive, and each stage reported to
+// o as name's, nil for none. A SQL provider supports every capability.
+func Provider(name string, d filter.Dialect, db DB, settle time.Duration, o core.Observer) backend.Provider {
+	e := executor{observing: backend.NewObserving(name, o), conn: db, dialect: d, settle: settle}
+	p := backend.Provider{Name: name, Dialect: d, DB: database{executor: e, db: db}, Capabilities: backend.AllCapabilities}
 	return p
-}
-
-// NewDB is db as a backend.DB: its requests compile for d and run on db,
-// and each statement that settles an update is bounded by settle.
-func NewDB(db DB, d filter.Dialect, settle time.Duration) backend.DB {
-	wrapped := database{executor: executor{conn: db, dialect: d, settle: settle}, db: db}
-	return wrapped
 }
 
 // NewTx is tx, a transaction of the application's own a provider package
 // wraps (parsesql.Tx, parsepgx.Tx), as a backend.Tx: its requests compile
 // for d, and each statement that settles an update in it is bounded by
 // settle. A resource runs in it through its provider's database
-// (backend.DB.Join), as that database is configured.
+// (backend.DB.Join), as that database is configured, its observer
+// included; the transaction's own commit and rollback, which no provider
+// began, are reported to none.
 func NewTx(tx Tx, d filter.Dialect, settle time.Duration) backend.Tx {
 	wrapped := transaction{executor: executor{conn: tx, dialect: d, settle: settle}, tx: tx}
 	return wrapped
 }
 
 // executor runs composed requests on conn, compiled for dialect, each
-// update settling within settle (execute.go).
+// update settling within settle (execute.go), and reports their stages to
+// observer as provider's.
 type executor struct {
-	conn    Conn
-	dialect filter.Dialect
-	settle  time.Duration
+	// observing is nil for a provider without an observer.
+	observing *backend.Observing
+	conn      Conn
+	dialect   filter.Dialect
+	settle    time.Duration
+}
+
+// operation is the executor's request name on table.
+func (e executor) operation(table string, name core.Operation) backend.Operation {
+	return e.observing.Operation(table, name)
+}
+
+// in is the executor, as configured, sending its statements on conn.
+func (e executor) in(conn Conn) executor {
+	e.conn = conn
+	return e
 }
 
 // database is a SQL provider's database as a backend.DB.
@@ -58,24 +71,29 @@ type database struct {
 }
 
 func (d database) Begin(ctx context.Context) (backend.Tx, error) {
+	ctx, span := d.operation("", core.OperationTransaction).Start(ctx, core.StageBegin, "", nil)
 	tx, err := d.db.Begin(ctx)
+	span.End(err)
 	if err != nil {
 		return nil, err
 	}
-	begun := transaction{executor: executor{conn: tx, dialect: d.dialect, settle: d.settle}, tx: tx}
+	begun := transaction{executor: d.in(tx), tx: tx}
+	if d.observing != nil {
+		begun.settled = new(atomic.Bool)
+	}
 	return begun, nil
 }
 
 // Join runs requests in tx, a transaction of a SQL provider (Begin, NewTx),
-// under d's dialect and settle timeout: a transaction the application
-// wrapped names no provider's configuration, so the resource's provider
-// supplies it.
+// under d's dialect, settle timeout and observer: a transaction the
+// application wrapped names no provider's configuration, so the resource's
+// provider supplies it.
 func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 	t, ok := tx.(transaction)
 	if !ok {
 		return nil, errNotJoinable
 	}
-	joined := executor{conn: t.tx, dialect: d.dialect, settle: d.settle}
+	joined := d.in(t.tx)
 	return joined, nil
 }
 
@@ -83,12 +101,39 @@ func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 // wrapped.
 var errNotJoinable = errors.New("not a SQL provider's transaction")
 
-// transaction is a SQL provider's transaction as a backend.Tx.
+// transaction is a SQL provider's transaction as a backend.Tx. Its commit
+// and rollback are stages of a transaction operation, reported to the
+// observer of the database that began it; a rollback after the
+// transaction settled does nothing and reports nothing.
 type transaction struct {
 	executor
 	tx Tx
+	// settled is set once the transaction commits or rolls back; nil for
+	// one no observer watches, whose settles report nothing, so an
+	// unobserved transaction allocates nothing for it.
+	settled *atomic.Bool
 }
 
-func (t transaction) Commit(ctx context.Context) error { return t.tx.Commit(ctx) }
+func (t transaction) Commit(ctx context.Context) error {
+	return t.settle(ctx, core.StageCommit, t.tx.Commit)
+}
 
-func (t transaction) Rollback(ctx context.Context) error { return t.tx.Rollback(ctx) }
+func (t transaction) Rollback(ctx context.Context) error {
+	if t.settled != nil && t.settled.Load() {
+		return t.tx.Rollback(ctx)
+	}
+	return t.settle(ctx, core.StageRollback, t.tx.Rollback)
+}
+
+// settle runs end, the transaction's commit or rollback, as the stage
+// name; the transaction is settled after, whether end succeeded or not.
+func (t transaction) settle(ctx context.Context, name core.StageName, end func(context.Context) error) error {
+	if t.settled == nil {
+		return end(ctx)
+	}
+	ctx, span := t.operation("", core.OperationTransaction).Start(ctx, name, "", nil)
+	err := end(ctx)
+	t.settled.Store(true)
+	span.End(err)
+	return err
+}

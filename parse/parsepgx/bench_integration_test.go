@@ -46,6 +46,27 @@ func BenchmarkListPartial(b *testing.B) {
 // list, and as an expansion, whole and under a mask
 // (parsetest.BenchExpandLists): each statement a round trip.
 func BenchmarkListExpand(b *testing.B) {
+	parsetest.BenchExpandLists(b, benchProvider(b))
+}
+
+// BenchmarkStages lists and updates owners on the PostgreSQL test server
+// on a provider without an observer and on one observed by a counter
+// (parsetest.BenchStages): what reporting the stages costs.
+func BenchmarkStages(b *testing.B) {
+	b.Run("unobserved", func(b *testing.B) { parsetest.BenchStages(b, parsetest.BenchStageOwners(benchProvider(b))) })
+	b.Run("observed", func(b *testing.B) {
+		counter := &parsetest.StageCounter{}
+		parsetest.BenchStages(b, parsetest.BenchStageOwners(benchProvider(b, parsepgx.Observer(counter))))
+		if counter.Ended() == 0 {
+			b.Fatal("no stage was observed")
+		}
+	})
+}
+
+// benchProvider is the provider over a fresh schema of the test server
+// holding the owners and children parsetest.ExpandBenchData holds.
+func benchProvider(b *testing.B, opts ...parsepgx.Option) *parse.Provider {
+	b.Helper()
 	pool := pgtest.PostgresPool(b)
 	ctx := pgtest.Context(b)
 	for _, table := range parsetest.ExpandBenchTables() {
@@ -64,9 +85,9 @@ func BenchmarkListExpand(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	p, err := parsepgx.New(ctx, pool)
+	p, err := parsepgx.New(ctx, pool, opts...)
 	if err != nil {
 		b.Fatal(err)
 	}
-	parsetest.BenchExpandLists(b, p)
+	return p
 }

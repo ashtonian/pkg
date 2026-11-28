@@ -65,11 +65,11 @@ func (d *Database) Close() error {
 	return nil
 }
 
-// Choice is the PostgreSQL provider opened from cfg, for parseprovider.Open
-// to choose among the providers a binary links.
-func Choice(cfg Config) parseprovider.Choice {
+// Choice is the PostgreSQL provider opened from cfg and opts (Open), for
+// parseprovider.Open to choose among the providers a binary links.
+func Choice(cfg Config, opts ...Option) parseprovider.Choice {
 	choice := parseprovider.Choice{Name: Name, Open: func(ctx context.Context) (parseprovider.Database, error) {
-		db, err := Open(ctx, cfg)
+		db, err := Open(ctx, cfg, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -79,11 +79,12 @@ func Choice(cfg Config) parseprovider.Choice {
 }
 
 // Open opens a pool on the database cfg.DSN names, with the limits cfg
-// sets, and the provider on it (New) under ctx. It refuses, naming the
-// setting, an empty DSN, one of another database or one pgx does not read,
-// a DSN that sets the pool's limits, and a setting out of its range. Errors
-// never quote the DSN.
-func Open(ctx context.Context, cfg Config) (*Database, error) {
+// sets, and the provider on it (New) under ctx, configured by cfg and then
+// by opts, such as Observer. It refuses, naming the setting, an empty
+// DSN, one of another database or one pgx does not read, a DSN that sets
+// the pool's limits, and a setting out of its range. Errors never quote
+// the DSN.
+func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	collation, err := collationNamed(cfg.Collation)
 	if err != nil {
 		return nil, err
@@ -96,10 +97,12 @@ func Open(ctx context.Context, cfg Config) (*Database, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parsepgx: opening the pool: %w", err)
 	}
-	p, err := New(ctx, pool,
+	configured := []Option{
 		Collation(collation),
 		ContainmentMaxValues(cfg.ContainmentMaxValues),
-		SettleTimeout(cfg.SettleTimeout))
+		SettleTimeout(cfg.SettleTimeout),
+	}
+	p, err := New(ctx, pool, append(configured, opts...)...)
 	if err != nil {
 		pool.Close()
 		return nil, err

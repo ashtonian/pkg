@@ -30,7 +30,7 @@ var ErrNoDatabase = errors.New("providertest: a compile-only provider has no dat
 // transaction of that name, with none under it, runs as its database
 // does.
 func Compile(d filter.Dialect) *parse.Provider {
-	p := sqlexec.Provider(d.Name(), d, noDatabase{}, parse.DefaultSettleTimeout)
+	p := sqlexec.Provider(d.Name(), d, noDatabase{}, parse.DefaultSettleTimeout, nil)
 	p.DB = compiling{DB: p.DB}
 	return parse.NewProvider(p)
 }
@@ -45,13 +45,15 @@ func (c compiling) Join(backend.Tx) (backend.Executor, error) { return c.DB, nil
 
 type noDatabase struct{}
 
-func (noDatabase) Send(context.Context, string, ...sqlexec.Step) error { return ErrNoDatabase }
-
-func (noDatabase) Transact(context.Context, string, time.Duration, func(sqlexec.Conn) error) error {
+func (noDatabase) Send(context.Context, backend.Operation, ...sqlexec.Step) error {
 	return ErrNoDatabase
 }
 
-func (noDatabase) Snapshot(context.Context, string, time.Duration, func(sqlexec.Sender) ([]sqlexec.Step, error)) error {
+func (noDatabase) Transact(context.Context, backend.Operation, time.Duration, func(sqlexec.Conn, backend.Operation) error) error {
+	return ErrNoDatabase
+}
+
+func (noDatabase) Snapshot(context.Context, backend.Operation, time.Duration, func(sqlexec.Sender, backend.Operation) ([]sqlexec.Step, error)) error {
 	return ErrNoDatabase
 }
 

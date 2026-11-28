@@ -97,6 +97,61 @@ use the same canonical patch expression builder. `patch.PatchSQLResult.Assignmen
 exposes those structured column expressions alongside its rendered SET
 fragment; consumers never split SQL strings to recover them.
 
+## Observing stages
+
+parse writes no logs or metrics of its own. A provider opened with an observer reports to it each stage it runs: every statement a SQL provider sends, every part of a request the memory provider does, and every statement that begins or settles a transaction or a savepoint. The observer belongs to the provider, so every resource on it, every transaction it begins (`Provider.Begin`) and every request run in a transaction (`In`) is reported; no resource can be left out.
+
+```go
+p, err := parsepgx.New(ctx, pool, parsepgx.Observer(o))
+db, err := parsesql.Open(ctx, cfg.SQLite, parsesql.Observer(o))
+choice := parsememory.Choice(cfg.Memory, parsememory.Observer(o))
+```
+
+`parse.Observer` has two methods. `StageStart(ctx, stage)` runs before the stage and returns the context it runs under: `ctx`, or `ctx` holding a span or a start time. `StageEnd(ctx, stage, end)` runs once, with that context, whether the stage succeeded, failed or panicked. Both run on the request's goroutine, and the stages of concurrent requests are reported concurrently, so an observer must be safe for concurrent use and must not block: the request waits for it. A stage of a PostgreSQL batch starts when the batch is sent and ends as its result is read, so the stages of one batch overlap, and their statements run under the request's context rather than each stage's.
+
+A `parse.Stage` carries the provider's name (`sqlite`, `postgres`, `memory`), the resource's table, the operation, the attempt (1; a provider that retries a transaction reports each retry's stages with the next attempt), the stage's name, the relation an include or an expansion reads, and its `Params`: the Go type of each value the statement binds (`string`, `[]string`, `int64`, `nil`), never the value. The operation is a `parse.Operation`, one of `OperationList`, `OperationFacets`, `OperationQuery`, `OperationUpdate`, `OperationUpdateBatch` and `OperationTransaction` (`list` … `transaction`, the last for the begin, commit and rollback of a transaction `Provider.Begin` began, whose table is empty). The name is a `parse.StageName`, one of `StagePage` (`page`), `StageCount` (`count`), `StageFacets` (`facets`), `StageInclude` (`include`), `StageExpand` (`expand`), `StageQuery` (`query`), `StageCurrent` (`current`), `StageConflict` (`conflict`), `StageLock` (`lock`), `StageOwner` (`owner`), `StageRelations` (`relations`), `StageReread` (`reread`), `StageBegin` (`begin`), `StageSnapshot` (`snapshot`), `StageSavepoint` (`savepoint`), `StageReleaseSavepoint` (`release savepoint`), `StageRollbackToSavepoint` (`rollback to savepoint`), `StageRollback` (`rollback`) and `StageCommit` (`commit`), which the table below sets out per provider; `Relation` is the relation field of a `StageInclude` or `StageExpand` stage and empty on every other, so each label an observer takes from a stage has a bounded set of values. A `parse.StageEnd` carries the rows the stage read (a query) or changed (an `INSERT`, `UPDATE` or `DELETE` sent without `RETURNING`), and its failure: one the request's error wraps, so `errors.Is(requestErr, end.Err)` holds (on a SQL provider the driver's error, which the request's `*StatementError` wraps); `parse.ErrStageNotRun` for a statement of a PostgreSQL batch after the one that failed, whose result was never read (after the database's failure it ran none of them; after the request's own, such as a row that did not scan, it may have, and an update's transaction rolls them back); or `parse.ErrStagePanicked` for the stage a panic unwound, such as a row's decoder panicking, whose panic goes on to the caller.
+
+| Stage | SQLite | PostgreSQL | Memory |
+|---|---|---|---|
+| `page`, `count`, `facets`, `include`, `expand`, `query` | One statement each; an include and an expansion one for each relation | One statement each, a list's first three in one batch and its includes and expansions in a second | The page is one pass over the rows that counts too, so there is no `count` stage; `facets`, `include` and `expand` read from the same snapshot; no `query` |
+| `current`, `conflict`, `lock`, `owner` | One statement each; no `lock`, since the write transaction holds every row | One statement each | `current` (a batch's targets) and `owner` (the targets found, written and scanned) |
+| `relations`, `reread` | A statement each: a relation change is often a `DELETE` and an `INSERT` | As SQLite's, in one batch | One `relations` stage for each relation a patch changes; no `reread` |
+| `begin`, `commit`, `rollback` | Taking a connection and its `BEGIN IMMEDIATE` (an update) or `BEGIN DEFERRED` (a one-snapshot list) together, and its `COMMIT` or `ROLLBACK` | An update's `pool.Begin`, which takes a connection; a one-snapshot list's `BEGIN` and `COMMIT` ride in its batches, so its wait for a connection is in no stage, unless it fails, as a `begin` stage | `begin` is the wait for the writer; `commit` publishes, `rollback` drops |
+| `savepoint`, `release savepoint`, `rollback to savepoint` | The update's savepoint in a transaction it runs in (`In`) | As SQLite's | `savepoint` and `rollback to savepoint`; the savepoint is a copy, which needs no release |
+| `snapshot` | — | The isolation check of a one-snapshot list in a transaction | — |
+
+A stage's `Statement()` is the name its failure carries (`StatementError.Statement`): its name, then its relation (`include tags`), so a log line can name a stage that failed as the error the request returned does. The commit and rollback of a transaction the application began and wrapped (`parsesql.Tx`, `parsepgx.Tx`, `parsememory.Tx`) are the application's, and no provider reports them; the requests run in it are reported.
+
+An observer that times each stage by provider, table, operation, stage name and relation, each label a bounded set, since a relation is a field of the schema:
+
+```go
+type stageTimer struct{ seconds *prometheus.HistogramVec }
+
+type stageStartKey struct{}
+
+func (o stageTimer) StageStart(ctx context.Context, _ parse.Stage) context.Context {
+	return context.WithValue(ctx, stageStartKey{}, time.Now())
+}
+
+func (o stageTimer) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd) {
+	start, _ := ctx.Value(stageStartKey{}).(time.Time)
+	outcome := "ok"
+	if end.Err != nil {
+		outcome = "error"
+	}
+	o.seconds.WithLabelValues(s.Provider, s.Table, string(s.Operation), string(s.Name), s.Relation, outcome).Observe(time.Since(start).Seconds())
+}
+```
+
+A plan describes itself for a log line or a trace attribute without its SQL or its values: `ListPlan.Describe`, `UpdatePlan.Describe` and `UpdateBatchPlan.Describe` return a `parse.PlanDescription`, its operation, its table and its stages in the order the provider runs them, each a `StageDescription` (`Name`, `Relation`, `Params`) as the observer sees it. An include, a relation change and a reread are compiled once the owners' keys are known, so a plan names each once, without parameters. The SQL is left out because it inlines numbers taken from the request, such as a page's `LIMIT`.
+
+<!-- output of ExampleListPlan_Describe -->
+```json
+{"operation":"list","resource":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
+```
+
+Without an observer a stage costs one nil check and no allocation. With one, each stage allocates its state (160 bytes), the slice of its parameters' types when it binds any, and the wrapper that counts the rows it reads, when it reads rows; beside whatever the observer does, that measured 0.1 to 0.25 µs a stage with an observer that only counts (`BenchmarkStages` in each provider).
+
 ## Query costs and limits
 
 Parser cost is a rejection heuristic, not a database execution-time estimate. The default `MaxCost` is 50; an indexed relation condition costs 8, an unindexed one 80. `indexed:"true"` describes an actual index you created; it does not create one or make a scan cheap. A filter on the resource's key costs as indexed without a tag, since a primary key is an index.

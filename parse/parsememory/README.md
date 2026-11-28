@@ -66,7 +66,7 @@ flowchart LR
 6. The rows go to the sink as changed and unchanged, then the membership changes are made for the keys of both as `patch.RenderRelationOp`'s statements make them: a replace removes the owner's pairs to other targets and pairs it with each value, an add pairs it with each value, a remove removes its pairs to the values; a pair already held is kept, as `ON CONFLICT DO NOTHING` keeps it, every pair is the update's tenant's when the pair table holds one, and through a target table only targets the update may relate are paired and unpaired (`filter.VisibleTargets`).
 7. The write commits, publishing every change at once.
 
-An update in a transaction (`In`) runs under a savepoint of it, restored when the update fails or panics, so the transaction is left as it was and usable. A failure is a `*parse.StatementError` naming the part as the SQL providers name their statements: `begin` (the writer's wait), `savepoint`, `owner`, `current`, `relations`, `commit`, `page`, `facets`, `include <field>`, `expand <field>`. A request whose context is already done runs nothing, whether or not the writer is free.
+An update in a transaction (`In`) runs under a savepoint of it, restored when the update fails or panics, so the transaction is left as it was and usable. A failure is a `*parse.StatementError` naming the part as the SQL providers name their statements: `begin` (the writer's wait), `savepoint`, `owner`, `current`, `relations`, `commit`, `page`, `facets`, `include <field>`, `expand <field>`. A request whose context is already done runs nothing, whether or not the writer is free. Each part, and the `rollback` of a write and the `rollback to savepoint` of a savepoint that an update's failure undoes, is a stage reported to the provider's observer (`Observer`).
 
 ## Configuration
 
@@ -76,7 +76,11 @@ An update in a transaction (`In`) runs under a savepoint of it, restored when th
 |---|---|---|---|
 | `max_rows` | int, at least 1 | `100000` | Rows one table may hold, pair tables included. A write that would leave a table holding more fails with `ErrRowLimit` and keeps nothing its transaction wrote: a `Put` or `Delete` of its own writes nothing, an update writes nothing, and in a `Txn` the transaction ends, rolled back. It bounds the process's memory: a database holds at most `max_rows` rows per declared table |
 
-The provider has no other setting: no timeouts (nothing leaves the process; every wait is under the caller's context), no pool, no settle bound.
+The provider has no other setting: no timeouts (nothing leaves the process; every wait is under the caller's context), no pool, no settle bound. `Open` and `Choice` take one option:
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `Observer(o)` | `parse.Observer` | none: nothing is reported | Reports each part of a request the provider runs, and each that begins or settles its write, savepoint or transaction, to `o` as a stage ([observing stages](../docs/operations.md#observing-stages)). The commit and rollback of a transaction the application began and wrapped (`Tx`) are the application's and are not reported; the requests run in it are. |
 
 ## External Dependencies
 
@@ -88,8 +92,9 @@ The provider has no other setting: no timeouts (nothing leaves the process; ever
 
 - `Name` (`"memory"`): the provider's name in configuration, `parse.Provider.Name()`.
 - `Config{MaxRows int}`: the setting above.
-- `Open(ctx, cfg Config) (*Database, error)`: an empty database and the provider on it; refuses `MaxRows` below 1.
-- `Choice(cfg Config) parseprovider.Choice`: this provider by its name, opened from `cfg`, for `parseprovider.Open` to choose among the providers a binary links.
+- `Open(ctx, cfg Config, opts ...Option) (*Database, error)`: an empty database and the provider on it, configured by `opts`; refuses `MaxRows` below 1.
+- `Choice(cfg Config, opts ...Option) parseprovider.Choice`: this provider by its name, opened from `cfg` and `opts`, for `parseprovider.Open` to choose among the providers a binary links.
+- `Option`, `Observer(o)`: the option above.
 - `Database`: safe for concurrent use.
   - `Provider() *parse.Provider`: the provider to build resources on; each resource declares its tables as it is built.
   - `Ping(ctx) error`: nil while the database is open, `ErrClosed` after `Close`.
@@ -123,6 +128,7 @@ Every database-backed case of parse's corpus that does not need SQL runs on this
 | One snapshot per list (`parse.OneSnapshot`) | Every list, asked or not, in a transaction too | Only when asked; PostgreSQL refuses it in a `READ COMMITTED` transaction (`parse.ErrSnapshotIsolation`) | A list loads one snapshot; a transaction holds the writer |
 | `parse.ErrCommitUnknown` | Never | PostgreSQL's | A commit in the process always answers |
 | Settle | Nothing to settle past a cancellation: a write that has begun commits or aborts in the process | `SettleTimeout` | No statement runs past the request |
+| Stages an observer sees | A list's page is its one pass, which counts too, so there is no `count` stage; one `relations` stage per relation a patch changes; no `reread`, `lock`, `conflict` or `release savepoint`; `begin` is the wait for the writer | A stage per statement | The provider runs parts of a request, not statements, each named as the statement that does it on SQL |
 | Refusals | SQL builders, `Query`, search, computed columns, `StampSQL`, raw SQL policies | Supported | They are SQL |
 
 ## Versions
@@ -154,7 +160,7 @@ The tests hold: the configuration's default and range; `Choice` through `parsepr
 ## Operations
 
 - *Health*: `Database.Ping(ctx)` answers a readiness probe: nil while open, `ErrClosed` once closed.
-- *Observability*: the package emits no metrics or logs of its own, as parse writes none; label failures by `parse.StatementError.Statement`.
+- *Observability*: the package emits no metrics or logs of its own, as parse writes none; label failures by `parse.StatementError.Statement`. `Observer` reports each part of a request as a stage under its name and relation, whose `Statement()` is that name, with the rows it read or changed and its error ([observing stages](../docs/operations.md#observing-stages)); the commit and rollback of the application's own `Txn` are its own and are not reported. Without an observer a part costs one nil check and no allocation.
 - *Shutdown*: close the database after the HTTP server has drained. `Close` drops every row at once; a write still running when it closes publishes nothing (`ErrClosed`).
 - *Memory*: every row of every table is in the process heap, a document or an array as its JSON text. `max_rows` bounds each table; size it from the largest table the process holds, pair tables included. A list holds at most the page size plus one rows beyond the snapshot, and the rows its expansions carry (at most the resource's `MaxExpandRows`); a list with relation facets holds its population's rows by tenant until it returns.
 - *Concurrency*: reads never wait and never block a writer. Writes — `Put`, `Delete`, `Begin` until it settles, each `Update` and `UpdateBatch` — take the one writer in turn; a `Txn` holds it until `Commit` or `Rollback`, or until the context `Database.Begin` was given ends, so keep transactions short and always settle them (`defer txn.Rollback(ctx)`). A transaction from `Provider().Begin` has no context bounding it: only its `Commit` or `Rollback` releases the writer.
@@ -193,11 +199,11 @@ The provider runs no SQL: nothing a request carries is ever executed, and every 
 
 | File | Responsibility |
 |------|----------------|
-| [`parsememory.go`](parsememory.go) | `Name`, `Config`, `Open`, `Choice`, `Database` (`Provider`, `Ping`, `Close`, `Put`, `Delete`, `Begin`), `Row`, `Txn` (its lock and its context's rollback), `Tx`, `ErrTxnDone`; a row checked against its table's definition, a key's probe |
+| [`parsememory.go`](parsememory.go) | `Name`, `Config`, `Option`, `Observer`, `Open`, `Choice`, `Database` (`Provider`, `Ping`, `Close`, `Put`, `Delete`, `Begin`), `Row`, `Txn` (its lock and its context's rollback), `Tx`, `ErrTxnDone`; a row checked against its table's definition, a key's probe |
 | [`catalog.go`](catalog.go) | The tables the resources declare (`backend.Declarer`): each table's columns and key, the pair tables of the relations their filters read and their patches write, declarations merged and refused (`ErrTableMismatch`) |
 | [`store.go`](store.go) | The published snapshot, the one writer under the caller's context, the copy-on-write write, its savepoints, commit and abort; `ErrRowLimit`, `ErrClosed` |
 | [`keyrange.go`](keyrange.go) | The rows of a key prefix, found by the tree's order: a lookup's key ranges, a pair table's pairs of one owner |
-| [`exec.go`](exec.go) | The executor (`backend.Executor`): reads on the snapshot or the transaction, updates under a write or a savepoint; `Query` refused; the transaction resources join |
+| [`exec.go`](exec.go) | The executor (`backend.Executor`): reads on the snapshot or the transaction, updates under a write or a savepoint, each begin, commit, rollback, savepoint and restore a stage of the request; `Query` refused; the transaction resources join, and the stages of one the provider began |
 | [`list.go`](list.go) | `List` and `Facets`: the one pass, its top-k page, the key-ordered walk, the seek past the cursor, counts, facets, relation facets, includes, governed lists by row tenant |
 | [`update.go`](update.go) | `Update` and `UpdateBatch`: targets, the composed patch applied to stored values, `SkipUnchanged`, the sinks |
 | [`relate.go`](relate.go) | Membership changes on pair tables, as `patch.RenderRelationOp`'s statements make them |
@@ -207,5 +213,5 @@ The provider runs no SQL: nothing a request carries is ever executed, and every 
 | [`parsememory_test.go`](parsememory_test.go) | The provider's behaviour: configuration, declarations, writes, transactions, refusals, lists, updates, cancellation |
 | [`concurrency_test.go`](concurrency_test.go) | Under the race detector: one state per read while batches commit, a failed update writing nothing, the writer's wait, a transaction's concurrent operations, a transaction bound to its context |
 | [`corpus_integration_test.go`](corpus_integration_test.go) | `TestCorpus`: parse's database corpus on this provider, through `corpus.Store` |
-| [`bench_test.go`](bench_test.go) | `BenchmarkList` and `BenchmarkWrite` over 100,000 rows |
+| [`bench_test.go`](bench_test.go) | `BenchmarkList` and `BenchmarkWrite` over 100,000 rows; `BenchmarkStages`: a list and an update on a provider without an observer and on one observed by a counter, the cost of reporting stages |
 | [`layout_test.go`](layout_test.go) | No SQL package and no driver linked |

@@ -54,7 +54,8 @@ func openCorpusDB(t *testing.T, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	return pgtest.ProviderOn(t, pool,
-		parsepgx.Collation(v.Collation), parsepgx.ContainmentMaxValues(v.ContainmentMaxValues), parsepgx.SettleTimeout(v.Settle))
+		parsepgx.Collation(v.Collation), parsepgx.ContainmentMaxValues(v.ContainmentMaxValues), parsepgx.SettleTimeout(v.Settle),
+		parsepgx.Observer(v.Observer))
 }
 
 // callerTx runs fn in a pgx.Tx begun on conn's pgx connection, through

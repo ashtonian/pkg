@@ -37,6 +37,27 @@ func BenchmarkListPartial(b *testing.B) {
 // in-memory database, as keys, as keys and then the children's own list,
 // and as an expansion, whole and under a mask (parsetest.BenchExpandLists).
 func BenchmarkListExpand(b *testing.B) {
+	parsetest.BenchExpandLists(b, benchProvider(b))
+}
+
+// BenchmarkStages lists and updates owners from an in-memory database on a
+// provider without an observer and on one observed by a counter
+// (parsetest.BenchStages): what reporting the stages costs.
+func BenchmarkStages(b *testing.B) {
+	b.Run("unobserved", func(b *testing.B) { parsetest.BenchStages(b, parsetest.BenchStageOwners(benchProvider(b))) })
+	b.Run("observed", func(b *testing.B) {
+		counter := &parsetest.StageCounter{}
+		parsetest.BenchStages(b, parsetest.BenchStageOwners(benchProvider(b, parsesql.Observer(counter))))
+		if counter.Ended() == 0 {
+			b.Fatal("no stage was observed")
+		}
+	})
+}
+
+// benchProvider is the provider over a new in-memory database holding the
+// owners and children parsetest.ExpandBenchData holds.
+func benchProvider(b *testing.B, opts ...parsesql.Option) *parse.Provider {
+	b.Helper()
 	db := parsesql.MemoryDB(b)
 	for _, table := range parsetest.ExpandBenchTables() {
 		dbtest.Exec(b, db, table)
@@ -49,9 +70,9 @@ func BenchmarkListExpand(b *testing.B) {
 			}
 		}
 	}
-	p, err := parsesql.New(b.Context(), db)
+	p, err := parsesql.New(b.Context(), db, opts...)
 	if err != nil {
 		b.Fatal(err)
 	}
-	parsetest.BenchExpandLists(b, p)
+	return p
 }

@@ -6,20 +6,23 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
 
-// Step is one statement a provider sends.
+// Step is one statement a provider sends, a stage of the operation Send
+// was given (backend.Operation.Start): page, count, facets, include,
+// expand, query, current, conflict, lock, owner, relations or reread, or a
+// snapshot's begin, snapshot (its transaction's check) or commit. The
+// provider reports a failed step as parse.StatementFailed(op.Table,
+// step.Statement(), err).
 type Step struct {
-	// Name names the statement in a failure: page, count, facets, include
-	// <field>, expand <field>, query, current, conflict, lock, owner,
-	// relations or reread, or a snapshot's begin, snapshot (its
-	// transaction's check) or commit.
-	// The provider reports a failed step as parse.StatementFailed(table,
-	// Name, err), table the one Send was given.
-	Name string
-	SQL  string
-	Args []any
+	Name core.StageName
+	// Relation is the relation an include or an expansion reads; empty for
+	// any other step.
+	Relation string
+	SQL      string
+	Args     []any
 	// Read reads the statement's rows; the provider closes them after. A
 	// statement without Read is run for the rows it changes (Changed).
 	Read func(backend.Rows) error
@@ -28,15 +31,22 @@ type Step struct {
 	Changed func(int64)
 }
 
+// Statement is the step's name as its failure names it: its Name, then its
+// Relation ("include tags").
+func (s Step) Statement() string {
+	return core.StatementName(s.Name, s.Relation)
+}
+
 // Sender sends statements: a Conn, or the read a Conn holds one snapshot
-// for (Conn.Snapshot). table is the resource's whose statements they are,
-// which every failure the provider reports names (parse.StatementFailed).
+// for (Conn.Snapshot). op is the request whose statements they are: every
+// failure the provider reports names its table (parse.StatementFailed),
+// and every statement is a stage of it (backend.Operation.Start).
 type Sender interface {
 	// Send runs steps in order and stops at the first that fails. A
 	// provider may send them in one round trip (a pgx batch); each runs in
 	// its own snapshot unless the Conn is a transaction that holds one, or
 	// the Sender is a snapshot's.
-	Send(ctx context.Context, table string, steps ...Step) error
+	Send(ctx context.Context, op backend.Operation, steps ...Step) error
 }
 
 // Conn sends statements: a provider's database, or a transaction on it.
@@ -51,8 +61,11 @@ type Conn interface {
 	// kept, unless errors.Is(err, parse.ErrCommitUnknown). apply's error is
 	// returned as it is, joined with the failure of the statements that
 	// undo its writes, if they fail too. A panic in apply settles as an
-	// error does on its way out.
-	Transact(ctx context.Context, table string, settle time.Duration, apply func(Conn) error) error
+	// error does on its way out. Each statement that begins or settles the
+	// transaction or savepoint is a stage of op, named as its failure is,
+	// and apply is given the operation its statements are stages of: op,
+	// or, from a provider that retries the transaction, the attempt's.
+	Transact(ctx context.Context, op backend.Operation, settle time.Duration, apply func(tx Conn, op backend.Operation) error) error
 	// Snapshot runs read with every statement it sends reading one
 	// snapshot of the database. read sends what it must read before it can
 	// name the rest and returns the steps that end it, which Snapshot sends
@@ -65,14 +78,17 @@ type Conn interface {
 	// timeout. In a transaction it reads there when the transaction holds
 	// one snapshot for its life, and otherwise refuses with
 	// parse.ErrSnapshotIsolation before any of read's rows reach a sink.
-	Snapshot(ctx context.Context, table string, settle time.Duration, read func(Sender) ([]Step, error)) error
+	// Each statement that begins, checks or ends the snapshot is a stage
+	// of op, and read is given the operation its statements are stages of,
+	// as Transact's apply is.
+	Snapshot(ctx context.Context, op backend.Operation, settle time.Duration, read func(s Sender, op backend.Operation) ([]Step, error)) error
 }
 
 // ReadThrough runs read through s and sends the steps it returns: a read
 // in one snapshot where s already holds one, or in a statement's own
 // snapshot each.
-func ReadThrough(ctx context.Context, s Sender, table string, read func(Sender) ([]Step, error)) error {
-	return ReadBetween(ctx, s, table, nil, nil, read)
+func ReadThrough(ctx context.Context, s Sender, op backend.Operation, read func(Sender, backend.Operation) ([]Step, error)) error {
+	return ReadBetween(ctx, s, op, nil, nil, read)
 }
 
 // ReadBetween runs read through s with lead sent ahead of the first
@@ -81,16 +97,16 @@ func ReadThrough(ctx context.Context, s Sender, table string, read func(Sender) 
 // or that check the transaction holds one, sent in the round trips read's
 // own statements take. A read that sends nothing and returns nothing sends
 // neither.
-func ReadBetween(ctx context.Context, s Sender, table string, lead, tail []Step, read func(Sender) ([]Step, error)) error {
+func ReadBetween(ctx context.Context, s Sender, op backend.Operation, lead, tail []Step, read func(Sender, backend.Operation) ([]Step, error)) error {
 	l := &leading{s: s, lead: lead}
-	last, err := read(l)
+	last, err := read(l, op)
 	if err != nil {
 		return err
 	}
 	if len(last) == 0 && !l.sent {
 		return nil
 	}
-	return l.Send(ctx, table, slices.Concat(last, tail)...)
+	return l.Send(ctx, op, slices.Concat(last, tail)...)
 }
 
 // leading is a Sender that sends lead ahead of the first statements sent
@@ -101,7 +117,7 @@ type leading struct {
 	sent bool
 }
 
-func (l *leading) Send(ctx context.Context, table string, steps ...Step) error {
+func (l *leading) Send(ctx context.Context, op backend.Operation, steps ...Step) error {
 	if !l.sent {
 		steps = slices.Concat(l.lead, steps)
 		l.sent = true
@@ -109,7 +125,7 @@ func (l *leading) Send(ctx context.Context, table string, steps ...Step) error {
 	if len(steps) == 0 {
 		return nil
 	}
-	return l.s.Send(ctx, table, steps...)
+	return l.s.Send(ctx, op, steps...)
 }
 
 // ReadOne reads a statement's single row into dest.

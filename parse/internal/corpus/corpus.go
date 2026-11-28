@@ -41,6 +41,7 @@ func sqlCases() []sqlCase {
 		{name: "PolicyStoredValues", run: policyStoredValues},
 
 		{name: "ExecutorContract", run: executorContract},
+		{name: "Observer", run: observer},
 
 		{name: "Expand_Caps", run: expandCaps},
 		{name: "Expand_Governed", run: expandGoverned},

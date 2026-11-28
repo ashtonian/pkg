@@ -18,37 +18,50 @@ import (
 // list reads (backend.ListRequest.Columns), then, once the page's keys are known
 // (backend.ListSink.Keys), the includes and the expansions from the same
 // snapshot. A failure names the part that failed, as the SQL providers name
-// their statements: page, facets, include <field> or expand <field>.
+// their statements: page, facets, include <field> or expand <field>; each
+// part is a stage of the list.
 func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	defer e.hold()()
 	l, err := e.lister(req.Resource.Table, queryOf(req.List), true)
 	if err != nil {
 		return err
 	}
-	res, err := l.pass(ctx)
+	op := e.operation(l.table, core.OperationList)
+	var res passResult
+	err = op.RunSpan(ctx, core.StagePage, "", nil, func(ctx context.Context, span backend.StageSpan) error {
+		var err error
+		res, err = l.pass(ctx)
+		if err != nil {
+			return err
+		}
+		columns := req.Columns
+		if columns == nil {
+			columns = req.Resource.Columns
+		}
+		page, err := newRows(l.def, columns, res.page)
+		if err == nil {
+			err = sink.Page(span.Rows(page))
+		}
+		return parse.StatementFailed(l.table, "page", err)
+	})
 	if err != nil {
 		return err
-	}
-	columns := req.Columns
-	if columns == nil {
-		columns = req.Resource.Columns
-	}
-	page, err := newRows(l.def, columns, res.page)
-	if err == nil {
-		err = sink.Page(page)
-	}
-	if err != nil {
-		return parse.StatementFailed(l.table, "page", err)
 	}
 	if req.List.Count() {
 		sink.Count(res.count)
 	}
 	if len(l.facets) > 0 {
-		results, err := l.facetResults(ctx, res)
+		err = op.Run(ctx, core.StageFacets, func(ctx context.Context) error {
+			results, err := l.facetResults(ctx, res)
+			if err != nil {
+				return err
+			}
+			sink.Facets(results)
+			return nil
+		})
 		if err != nil {
 			return parse.StatementFailed(l.table, "facets", err)
 		}
-		sink.Facets(results)
 	}
 	if len(req.Include) == 0 && len(req.Expand) == 0 {
 		return nil
@@ -61,15 +74,15 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	err = l.includes(ctx, req.Include, groups, sink)
+	err = l.includes(ctx, op, req.Include, groups, sink)
 	if err != nil {
 		return err
 	}
-	return l.expansions(ctx, req.Expand, groups, sink)
+	return l.expansions(ctx, op, req.Expand, groups, sink)
 }
 
 // Facets counts the population by the request's facets in one pass, as
-// List does; a request naming no facets reads nothing.
+// List does, the facets stage; a request naming no facets reads nothing.
 func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter.FacetResult, error) {
 	defer e.hold()()
 	if len(req.List.Facets()) == 0 {
@@ -79,13 +92,17 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 	if err != nil {
 		return nil, err
 	}
-	res, err := l.pass(ctx)
+	var results []filter.FacetResult
+	err = e.operation(l.table, core.OperationFacets).Run(ctx, core.StageFacets, func(ctx context.Context) error {
+		res, err := l.pass(ctx)
+		if err != nil {
+			return err
+		}
+		results, err = l.facetResults(ctx, res)
+		return parse.StatementFailed(l.table, "facets", err)
+	})
 	if err != nil {
 		return nil, err
-	}
-	results, err := l.facetResults(ctx, res)
-	if err != nil {
-		return nil, parse.StatementFailed(l.table, "facets", err)
 	}
 	return results, nil
 }
@@ -742,40 +759,60 @@ func (l *lister) related(ctx context.Context, field *filter.FieldSchema, o owner
 // includes reads each included relation's related keys for the page's
 // owners from the list's snapshot, per tenant for a governed list, whose
 // owners' tenants the page's rows hold.
-func (l *lister) includes(ctx context.Context, fields []string, o owners, sink backend.ListSink) error {
+func (l *lister) includes(ctx context.Context, op backend.Operation, fields []string, o owners, sink backend.ListSink) error {
 	resolve := func(ctx context.Context, field *filter.FieldSchema, keys []core.Key, lookup filter.IncludeLookup, opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
 		rows, err := filter.ResolveInclude(ctx, field, keys, lookup, opts...)
 		return rows, nil, err
 	}
 	for _, name := range fields {
-		rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve)
+		err := op.RunSpan(ctx, core.StageInclude, name, nil, func(ctx context.Context, span backend.StageSpan) error {
+			rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve)
+			if err != nil {
+				return err
+			}
+			if span.Observed() {
+				span.Changed(pairCount(rows))
+			}
+			sink.Include(name, rows)
+			return nil
+		})
 		if err != nil {
-			return parse.StatementFailed(l.table, "include "+name, err)
+			return parse.StatementFailed(l.table, core.StatementName(core.StageInclude, name), err)
 		}
-		sink.Include(name, rows)
 	}
 	return nil
+}
+
+// pairCount is how many related keys rows holds over every owner.
+func pairCount(rows filter.IncludeRows) int64 {
+	var n int64
+	for _, ids := range rows.IDs {
+		n += int64(len(ids))
+	}
+	return n
 }
 
 // expansions reads each expansion's related keys for the page's owners, as
 // includes reads an include's at the expansion's per-owner cap, then the
 // rows of its target those keys name, of the expansion's columns, all from
 // the list's snapshot.
-func (l *lister) expansions(ctx context.Context, expand []backend.Expansion, o owners, sink backend.ListSink) error {
+func (l *lister) expansions(ctx context.Context, op backend.Operation, expand []backend.Expansion, o owners, sink backend.ListSink) error {
 	for _, x := range expand {
 		name := x.Relation.ExternalName
-		rows, kept, err := l.related(ctx, x.Relation, o, filter.ResolveExpansion, filter.WithMaxIncludePerRelation(x.PerOwner))
+		err := op.RunSpan(ctx, core.StageExpand, name, nil, func(ctx context.Context, span backend.StageSpan) error {
+			rows, kept, err := l.related(ctx, x.Relation, o, filter.ResolveExpansion, filter.WithMaxIncludePerRelation(x.PerOwner))
+			if err != nil {
+				return err
+			}
+			sink.Include(name, rows)
+			related, err := l.relatedRows(x, kept)
+			if err != nil {
+				return err
+			}
+			return sink.Expanded(name, span.Rows(related))
+		})
 		if err != nil {
-			return parse.StatementFailed(l.table, "expand "+name, err)
-		}
-		sink.Include(name, rows)
-		related, err := l.relatedRows(x, kept)
-		if err != nil {
-			return parse.StatementFailed(l.table, "expand "+name, err)
-		}
-		err = sink.Expanded(name, related)
-		if err != nil {
-			return parse.StatementFailed(l.table, "expand "+name, err)
+			return parse.StatementFailed(l.table, core.StatementName(core.StageExpand, name), err)
 		}
 	}
 	return nil

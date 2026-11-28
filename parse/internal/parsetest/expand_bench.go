@@ -18,7 +18,7 @@ import (
 // bench_children.
 type BenchOwner struct {
 	ID   string `json:"id"   db:"id"   parse:"filter,sort"`
-	Name string `json:"name" db:"name" parse:"filter"`
+	Name string `json:"name" db:"name" parse:"filter,patch"`
 }
 
 // BenchChild is a row of bench_children: a state and a 200-byte note.
@@ -49,16 +49,17 @@ func ExpandBenchTables() []string {
 	return tables
 }
 
-// ExpandBenchRows are the INSERTs of the owners and their children, each
-// with its rows' values, their parameters written by placeholder (1-based).
-func ExpandBenchRows(placeholder func(n int) string) map[string][][]any {
-	insert := func(table string, columns int) string {
-		params := make([]string, columns)
-		for i := range params {
-			params[i] = placeholder(i + 1)
-		}
-		return "INSERT INTO " + table + " VALUES (" + strings.Join(params, ", ") + ")"
-	}
+// BenchTable is a table of the expansion benchmarks' rows: its columns
+// and each row's values in their order.
+type BenchTable struct {
+	Name    string
+	Columns []string
+	Rows    [][]any
+}
+
+// ExpandBenchData are the owners and their children, as ExpandBenchTables
+// declares them.
+func ExpandBenchData() []BenchTable {
 	owners := make([][]any, 0, benchOwners)
 	children := make([][]any, 0, benchOwners*benchChildren)
 	note := strings.Repeat("n", 200)
@@ -69,7 +70,24 @@ func ExpandBenchRows(placeholder func(n int) string) map[string][][]any {
 			children = append(children, []any{fmt.Sprintf("%s-c%d", owner, c), owner, []string{"ok", "worn"}[c%2], note})
 		}
 	}
-	rows := map[string][][]any{insert("bench_owners", 2): owners, insert("bench_children", 4): children}
+	tables := []BenchTable{
+		{Name: "bench_owners", Columns: []string{"id", "name"}, Rows: owners},
+		{Name: "bench_children", Columns: []string{"id", "owner_id", "state", "note"}, Rows: children},
+	}
+	return tables
+}
+
+// ExpandBenchRows are the INSERTs of ExpandBenchData's tables, each with
+// its rows' values, their parameters written by placeholder (1-based).
+func ExpandBenchRows(placeholder func(n int) string) map[string][][]any {
+	rows := map[string][][]any{}
+	for _, t := range ExpandBenchData() {
+		params := make([]string, len(t.Columns))
+		for i := range params {
+			params[i] = placeholder(i + 1)
+		}
+		rows["INSERT INTO "+t.Name+" VALUES ("+strings.Join(params, ", ")+")"] = t.Rows
+	}
 	return rows
 }
 

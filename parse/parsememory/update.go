@@ -48,33 +48,38 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 	if err != nil {
 		return err
 	}
-	return e.write(ctx, res.Table, func(w *write) error {
+	op := e.operation(res.Table, core.OperationUpdate)
+	return e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
 			return err
 		}
-		where, err := u.resolve(ctx, req.Where, "owner")
+		err = op.RunSpan(ctx, core.StageOwner, "", nil, func(ctx context.Context, span backend.StageSpan) error {
+			where, err := u.resolve(ctx, req.Where, "owner")
+			if err != nil {
+				return err
+			}
+			targets, err := u.targets(ctx, where, req.Keys)
+			if err != nil {
+				return parse.StatementFailed(res.Table, "owner", err)
+			}
+			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged)
+			if err != nil {
+				return err
+			}
+			span.Changed(int64(len(changed) + len(unchanged)))
+			err = u.scan(sink.Changed, changed)
+			if err == nil {
+				err = u.scan(sink.Unchanged, unchanged)
+			}
+			return parse.StatementFailed(res.Table, "owner", err)
+		})
 		if err != nil {
 			return err
-		}
-		targets, err := u.targets(ctx, where, req.Keys)
-		if err != nil {
-			return parse.StatementFailed(res.Table, "owner", err)
-		}
-		changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged)
-		if err != nil {
-			return err
-		}
-		err = u.scan(sink.Changed, changed)
-		if err == nil {
-			err = u.scan(sink.Unchanged, unchanged)
-		}
-		if err != nil {
-			return parse.StatementFailed(res.Table, "owner", err)
 		}
 		err = sink.Split()
-		ops := update.RelationOps()
-		if err != nil || len(ops) == 0 {
+		relationOps := update.RelationOps()
+		if err != nil || len(relationOps) == 0 {
 			return err
 		}
 		changedKeys, unchangedKeys, err := sink.Keys()
@@ -82,12 +87,19 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			return err
 		}
 		owners := slices.Concat(changedKeys, unchangedKeys)
-		for _, op := range ops {
-			n, err := u.relate(ctx, op, owners)
+		for _, rel := range relationOps {
+			err := op.RunSpan(ctx, core.StageRelations, "", nil, func(ctx context.Context, span backend.StageSpan) error {
+				n, err := u.relate(ctx, rel, owners)
+				if err != nil {
+					return parse.StatementFailed(res.Table, "relations", err)
+				}
+				span.Changed(n)
+				sink.RelationRows(n)
+				return nil
+			})
 			if err != nil {
-				return parse.StatementFailed(res.Table, "relations", err)
+				return err
 			}
-			sink.RelationRows(n)
 		}
 		return nil
 	})
@@ -121,49 +133,58 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		}
 		updates[i], keys[i] = update, row.Key
 	}
-	return e.write(ctx, res.Table, func(w *write) error {
+	op := e.operation(res.Table, core.OperationUpdateBatch)
+	return e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
 			return err
 		}
 		found := make([]*record, len(req.Rows))
-		var targets []*record
-		for i, row := range req.Rows {
-			where, err := u.resolve(ctx, row.Where, "current")
-			if err != nil {
-				return err
+		err = op.RunSpan(ctx, core.StageCurrent, "", nil, func(ctx context.Context, span backend.StageSpan) error {
+			var targets []*record
+			for i, row := range req.Rows {
+				where, err := u.resolve(ctx, row.Where, "current")
+				if err != nil {
+					return err
+				}
+				rec, err := u.target(where, row.Key)
+				if err != nil {
+					return parse.StatementFailed(res.Table, "current", err)
+				}
+				if rec != nil {
+					found[i] = rec
+					targets = append(targets, rec)
+				}
 			}
-			rec, err := u.target(where, row.Key)
-			if err != nil {
-				return parse.StatementFailed(res.Table, "current", err)
-			}
-			if rec != nil {
-				found[i] = rec
-				targets = append(targets, rec)
-			}
-		}
-		err = u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
-		if err != nil {
+			span.Changed(int64(len(targets)))
+			err := u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
 			return parse.StatementFailed(res.Table, "current", err)
+		})
+		if err != nil {
+			return err
 		}
 		err = sink.Check()
 		if err != nil {
 			return err
 		}
-		var changed []*record
-		for i, rec := range found {
-			if rec == nil {
-				continue
+		err = op.RunSpan(ctx, core.StageOwner, "", nil, func(_ context.Context, span backend.StageSpan) error {
+			var changed []*record
+			for i, rec := range found {
+				if rec == nil {
+					continue
+				}
+				written, _, err := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged)
+				if err != nil {
+					return err
+				}
+				changed = append(changed, written...)
 			}
-			written, _, err := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged)
-			if err != nil {
-				return err
-			}
-			changed = append(changed, written...)
-		}
-		err = u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
-		if err != nil {
+			span.Changed(int64(len(changed)))
+			err := u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
 			return parse.StatementFailed(res.Table, "owner", err)
+		})
+		if err != nil {
+			return err
 		}
 		return sink.Split()
 	})
