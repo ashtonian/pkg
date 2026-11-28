@@ -51,6 +51,10 @@ func (noDatabase) Transact(context.Context, string, time.Duration, func(sqlexec.
 	return ErrNoDatabase
 }
 
+func (noDatabase) Snapshot(context.Context, string, time.Duration, func(sqlexec.Sender) ([]sqlexec.Step, error)) error {
+	return ErrNoDatabase
+}
+
 func (noDatabase) Begin(context.Context) (sqlexec.Tx, error) { return nil, ErrNoDatabase }
 
 // Bare is a provider named name that compiles no SQL (a nil dialect) and

@@ -320,22 +320,27 @@ func executorContract(t *testing.T, engine Engine) {
 	runOn(t, engine, runExecutorContract, hooked())
 }
 
+// openExec opens a fresh database of b holding execFixture, and the
+// contract's resource on its provider.
+func openExec(t *testing.T, b sqlBackend) (*parse.Resource[parsetest.ExecItem], *sql.DB) {
+	t.Helper()
+	p, db := b.open(t)
+	if b.engine == Memory {
+		r := parsetest.ExecItems(p)
+		loadExecRows(t, db)
+		return r, db
+	}
+	dbtest.Exec(t, db, execFixture(b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp}))...)
+	return parsetest.ExecItems(p), db
+}
+
 // runExecutorContract runs every case on a fresh database of b.
 func runExecutorContract(t *testing.T, b sqlBackend) {
 	d := b.dialect
 	timestamp := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
-	// setup opens a fresh database of b holding execFixture, and the
-	// contract's resource on its provider.
 	setup := func(t *testing.T) (*parse.Resource[parsetest.ExecItem], *sql.DB) {
 		t.Helper()
-		p, db := b.open(t)
-		if b.engine == Memory {
-			r := parsetest.ExecItems(p)
-			loadExecRows(t, db)
-			return r, db
-		}
-		dbtest.Exec(t, db, execFixture(timestamp)...)
-		return parsetest.ExecItems(p), db
+		return openExec(t, b)
 	}
 	parsed := func(t *testing.T, r *parse.Resource[parsetest.ExecItem], body string) *patch.ParsedPatch {
 		t.Helper()

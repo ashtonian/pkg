@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -166,6 +167,55 @@ func (d database) Transact(ctx context.Context, table string, settle time.Durati
 	return commitFailed(table, sqlexec.Settle(ctx, settle, tx.Commit))
 }
 
+// beginSnapshot begins the transaction a list that asks for one snapshot
+// reads in on a pool: REPEATABLE READ takes its snapshot at the first
+// statement after BEGIN and keeps it to the end, and READ ONLY refuses any
+// write.
+const beginSnapshot = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+
+// Snapshot runs read on one of the pool's connections in a REPEATABLE READ
+// READ ONLY transaction: its BEGIN leads read's first batch and its COMMIT
+// ends the last, so the snapshot takes no round trip of its own. A failure
+// that leaves the transaction open — a statement PostgreSQL refused, which
+// aborts it and skips the batch's COMMIT; a scan or a panic before the last
+// batch — is rolled back under the settle timeout, so the connection goes
+// back to the pool idle.
+func (d database) Snapshot(ctx context.Context, table string, settle time.Duration, read func(sqlexec.Sender) ([]sqlexec.Step, error)) (err error) {
+	conn, err := d.pool.Acquire(ctx)
+	if err != nil {
+		return parse.StatementFailed(table, "begin", err)
+	}
+	defer func() {
+		err = errors.Join(err, endSnapshot(ctx, table, settle, conn.Conn()))
+		conn.Release()
+	}()
+	begin := []sqlexec.Step{{Name: "begin", SQL: beginSnapshot}}
+	commit := []sqlexec.Step{{Name: "commit", SQL: "COMMIT"}}
+	return sqlexec.ReadBetween(ctx, connection{conn: conn}, table, begin, commit, read)
+}
+
+// endSnapshot rolls back the snapshot's transaction where a failure left it
+// open on conn. A connection pgx closed, as a cancellation mid-statement
+// closes one, holds no transaction, and the pool discards it.
+func endSnapshot(ctx context.Context, table string, settle time.Duration, conn *pgx.Conn) error {
+	if conn.IsClosed() || conn.PgConn().TxStatus() == 'I' {
+		return nil
+	}
+	return parse.StatementFailed(table, "rollback", sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
+		_, err := conn.Exec(ctx, "ROLLBACK")
+		return err
+	}))
+}
+
+// connection is a connection held from the pool for a snapshot's reads.
+type connection struct {
+	conn *pgxpool.Conn
+}
+
+func (c connection) Send(ctx context.Context, table string, steps ...sqlexec.Step) error {
+	return send(ctx, table, c.conn, steps)
+}
+
 // Begin begins a transaction that lasts until Commit or Rollback: pgx reads
 // ctx for the BEGIN alone.
 func (d database) Begin(ctx context.Context) (sqlexec.Tx, error) {
@@ -213,6 +263,31 @@ func (t transaction) Transact(ctx context.Context, table string, settle time.Dur
 		return errors.Join(parse.StatementFailed(table, "release savepoint", err), t.undoSavepoint(ctx, table, settle))
 	}
 	return nil
+}
+
+// Snapshot runs read in the transaction when its isolation holds one
+// snapshot for its life: REPEATABLE READ or SERIALIZABLE. The check leads
+// read's first batch, so it costs no round trip, and refuses a transaction
+// at READ COMMITTED (or READ UNCOMMITTED, which PostgreSQL runs as it) with
+// parse.ErrSnapshotIsolation before the batch's other rows reach a sink.
+func (t transaction) Snapshot(ctx context.Context, table string, _ time.Duration, read func(sqlexec.Sender) ([]sqlexec.Step, error)) error {
+	check := []sqlexec.Step{{Name: "snapshot", SQL: "SELECT current_setting('transaction_isolation')", Read: holdsOneSnapshot}}
+	return sqlexec.ReadBetween(ctx, t, table, check, nil, read)
+}
+
+// holdsOneSnapshot reads the transaction's isolation level and refuses one
+// that takes a snapshot per statement.
+func holdsOneSnapshot(rows backend.Rows) error {
+	var level string
+	err := sqlexec.ReadOne(rows, &level)
+	if err != nil {
+		return err
+	}
+	switch level {
+	case "repeatable read", "serializable":
+		return nil
+	}
+	return fmt.Errorf("%w (%s)", parse.ErrSnapshotIsolation, strings.ToUpper(level))
 }
 
 func (t transaction) Commit(ctx context.Context) error {

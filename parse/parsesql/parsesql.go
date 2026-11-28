@@ -189,6 +189,19 @@ func (d database) Transact(ctx context.Context, table string, _ time.Duration, a
 	return inTransaction(ctx, table, conn, apply)
 }
 
+// Snapshot reads in a read transaction (inSnapshot) on a connection taken
+// under ctx, so the wait for one keeps ctx's deadline.
+func (d database) Snapshot(ctx context.Context, table string, _ time.Duration, read func(sqlexec.Sender) ([]sqlexec.Step, error)) error {
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		return parse.StatementFailed(table, "begin", err)
+	}
+	// Close fails only on a second close. It runs after inSnapshot's own
+	// deferred settle, which ends the transaction holding conn.
+	defer func() { _ = conn.Close() }()
+	return inSnapshot(ctx, table, conn, read)
+}
+
 // Begin begins a write transaction (beginWrite) on a connection taken
 // under ctx, so the wait for one keeps ctx's deadline. The transaction is
 // not bound to ctx's cancellation: it holds the connection until Commit or
@@ -230,6 +243,10 @@ func (t *ownTransaction) Send(ctx context.Context, table string, steps ...sqlexe
 
 func (t *ownTransaction) Transact(ctx context.Context, table string, settle time.Duration, apply func(sqlexec.Conn) error) error {
 	return openTx{q: t.statements()}.Transact(ctx, table, settle, apply)
+}
+
+func (t *ownTransaction) Snapshot(ctx context.Context, table string, settle time.Duration, read func(sqlexec.Sender) ([]sqlexec.Step, error)) error {
+	return openTx{q: t.statements()}.Snapshot(ctx, table, settle, read)
 }
 
 func (t *ownTransaction) Commit(ctx context.Context) error {
@@ -300,6 +317,13 @@ func (o openTx) Transact(ctx context.Context, table string, settle time.Duration
 	return underSavepoint(ctx, table, settle, o.q, apply)
 }
 
+// Snapshot runs read in the transaction, which holds one snapshot: a
+// SQLite transaction reads one state of the database from its first
+// statement to its end, beside its own writes.
+func (o openTx) Snapshot(ctx context.Context, table string, _ time.Duration, read func(sqlexec.Sender) ([]sqlexec.Step, error)) error {
+	return sqlexec.ReadThrough(ctx, o, table, read)
+}
+
 // inTransaction runs apply in a write transaction begun on conn
 // (beginWrite), committed once apply succeeds and rolled back otherwise, or
 // as a panic in apply unwinds. The statements in it take ctx; the ones that
@@ -320,6 +344,36 @@ func inTransaction(ctx context.Context, table string, conn *sql.Conn, apply func
 		}
 	}()
 	err = apply(openTx{q: conn})
+	returned = true
+	if err != nil {
+		return errors.Join(err, parse.StatementFailed(table, "rollback", rollback(ctx, conn)))
+	}
+	return parse.StatementFailed(table, "commit", commit(ctx, conn))
+}
+
+// inSnapshot runs read in a read transaction begun on conn, committed once
+// read's statements have run and rolled back otherwise, or as a panic in
+// read unwinds. BEGIN DEFERRED takes no lock until the first read, whose
+// snapshot the transaction keeps to its end: in WAL mode beside a writer's
+// commits, in rollback-journal mode by holding off a writer's commit until
+// the read ends. It is DEFERRED whatever _txlock the DSN names, which sets
+// the mode of database/sql's transactions alone, so a read never takes the
+// write lock. Its BEGIN and settle run without ctx's cancellation, as a
+// write's do.
+func inSnapshot(ctx context.Context, table string, conn *sql.Conn, read func(sqlexec.Sender) ([]sqlexec.Step, error)) error {
+	_, err := conn.ExecContext(context.WithoutCancel(ctx), "BEGIN DEFERRED")
+	if err != nil {
+		return parse.StatementFailed(table, "begin", err)
+	}
+	returned := false
+	defer func() {
+		if !returned {
+			// The panic goes on to the caller; the rollback's error has
+			// nowhere to go.
+			_ = rollback(ctx, conn)
+		}
+	}()
+	err = sqlexec.ReadThrough(ctx, openTx{q: conn}, table, read)
 	returned = true
 	if err != nil {
 		return errors.Join(err, parse.StatementFailed(table, "rollback", rollback(ctx, conn)))

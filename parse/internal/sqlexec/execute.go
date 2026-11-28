@@ -2,7 +2,6 @@ package sqlexec
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/ashtonian/pkg/parse/filter"
@@ -19,18 +18,19 @@ import (
 // page's keys are known (backend.ListSink.Keys), the includes. Each
 // statement runs in its own snapshot unless the executor runs in a
 // transaction that holds one (on PostgreSQL at REPEATABLE READ or
-// stricter).
+// stricter), or the list asks for one snapshot, which the connection holds
+// for every statement (Conn.Snapshot).
 func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	plan, err := sqlplan.CompileList(e.dialect, req)
 	if err != nil {
 		return err
 	}
 	table := req.Resource.Table
-	steps := []Step{rowsStep("page", plan.Page, sink.Page)}
+	first := []Step{rowsStep("page", plan.Page, sink.Page)}
 	if plan.Count != nil {
-		steps = append(steps, Step{Name: "count", SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {
+		first = append(first, Step{Name: "count", SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {
 			var total int64
-			err := readOne(rows, &total)
+			err := ReadOne(rows, &total)
 			if err != nil {
 				return err
 			}
@@ -39,24 +39,38 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		}})
 	}
 	if plan.Facets != nil {
-		steps = append(steps, facetStep(*plan.Facets, sink.Facets))
+		first = append(first, facetStep(*plan.Facets, sink.Facets))
 	}
-	err = e.conn.Send(ctx, table, steps...)
-	if err != nil {
-		return err
+	// A list without includes ends with its first send.
+	read := func(s Sender) ([]Step, error) {
+		if len(req.Include) == 0 {
+			return first, nil
+		}
+		err := s.Send(ctx, table, first...)
+		if err != nil {
+			return nil, err
+		}
+		return e.includeSteps(req, sink)
 	}
-	if len(req.Include) == 0 {
-		return nil
+	if req.Snapshot {
+		return e.conn.Snapshot(ctx, table, e.settle, read)
 	}
+	return ReadThrough(ctx, e.conn, table, read)
+}
+
+// includeSteps are the include statements for the page's keys
+// (backend.ListSink.Keys), each handing its related keys to the sink; none
+// for a page without rows.
+func (e executor) includeSteps(req backend.ListRequest, sink backend.ListSink) ([]Step, error) {
 	owners, err := sink.Keys()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	includes, err := sqlplan.Includes(e.dialect, req, owners)
 	if err != nil || len(includes) == 0 {
-		return err
+		return nil, err
 	}
-	steps = make([]Step, len(includes))
+	steps := make([]Step, len(includes))
 	for i, q := range includes {
 		steps[i] = Step{Name: "include " + q.Field, SQL: q.SQL, Args: q.Args, Read: func(rows backend.Rows) error {
 			res, err := q.Scan(rows)
@@ -67,7 +81,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 			return nil
 		}}
 	}
-	return e.conn.Send(ctx, table, steps...)
+	return steps, nil
 }
 
 // Facets sends the facet statement the list compiles to; a request naming
@@ -246,21 +260,6 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		}
 		return sink.Split()
 	})
-}
-
-// errNoRow is a statement that returns one row returning none.
-var errNoRow = errors.New("no row")
-
-// readOne reads a statement's single row into dest.
-func readOne(rows backend.Rows, dest ...any) error {
-	if !rows.Next() {
-		err := rows.Err()
-		if err != nil {
-			return err
-		}
-		return errNoRow
-	}
-	return rows.Scan(dest...)
 }
 
 // rowsStep runs stmt, a statement over the resource's Columns, and hands

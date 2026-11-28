@@ -197,6 +197,9 @@ type ListRequest struct {
 	// Include names the relation fields whose related keys the page
 	// carries.
 	Include []string
+	// Snapshot asks for every part of a list (page, count, facets and
+	// includes) to read one snapshot of the database (parse.OneSnapshot).
+	Snapshot bool
 }
 
 // QueryRequest is a statement of the application's own over the resource's
@@ -334,11 +337,15 @@ type BatchSink interface {
 
 // Executor runs composed requests. A list's or a facets request's reads
 // may run in whatever order and round trips the executor chooses, each in
-// its own snapshot unless it runs in a transaction that holds one. An
-// update or a batch runs in one transaction, or under a savepoint of the
-// transaction the executor runs in, settled only once every row has
-// scanned: an error means nothing it wrote is kept, unless
-// errors.Is(err, parse.ErrCommitUnknown).
+// its own snapshot unless it runs in a transaction that holds one. A list
+// that asks for one snapshot (ListRequest.Snapshot) reads every part from
+// one: outside a transaction, in a read of the executor's own that holds
+// one; in a transaction, there when the transaction holds one snapshot for
+// its life, and otherwise it is refused with parse.ErrSnapshotIsolation
+// before any of its rows reach the sink. An update or a batch runs in one
+// transaction, or under a savepoint of the transaction the executor runs
+// in, settled only once every row has scanned: an error means nothing it
+// wrote is kept, unless errors.Is(err, parse.ErrCommitUnknown).
 type Executor interface {
 	List(ctx context.Context, req ListRequest, sink ListSink) error
 	// Facets counts the rows the request matches by each facet it names;

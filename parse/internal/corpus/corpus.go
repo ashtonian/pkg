@@ -178,6 +178,7 @@ func sqlCases() []sqlCase {
 		{name: "TenantKeyGraph", run: tenantKeyGraph},
 
 		{name: "In_TransactionsOfItsProvider", run: inTransactionsOfItsProvider},
+		{name: "OneSnapshot_ListsInTransactionsThatHoldOne", run: oneSnapshotListsInTransactionsThatHoldOne},
 
 		{name: "BuildUpdate_AnEmptyPatchIsAScopedRead", run: buildUpdateAnEmptyPatchIsAScopedRead},
 		{name: "BuildUpdate_ChangesOnlyTheScopedTargetRows", run: buildUpdateChangesOnlyTheScopedTargetRows},

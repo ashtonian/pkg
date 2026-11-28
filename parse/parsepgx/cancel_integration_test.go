@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -236,6 +238,44 @@ func TestUpdate_CancelledBetweenStatements(t *testing.T) {
 	_, err := o.products.Update(ctx, mergePatch(t, o.products, `{"labels":["after"]}`), parse.ByID(c.ids["a"]), c.scopeA)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"after"}, labels(t, c, "a", c.tenantA))
+}
+
+// An update's statements run in one transaction on one connection, so the
+// row locks its Current statement takes hold through every later send: a
+// guarded update whose membership changes wait still holds the target its
+// owner statement left unchanged, and another transaction cannot take it.
+// This is what keeps the changed and unchanged split exact, and why a pooler
+// that cannot hold a transaction (PgBouncer's statement mode) refuses the
+// update's BEGIN.
+func TestUpdate_CurrentLocksHoldAcrossItsSends(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	o := c.observed(t, 1)
+	release := c.hold(t, ctx, `LOCK TABLE product_labels IN SHARE MODE`)
+
+	p := mergePatch(t, o.products, `{"name":"a","labels":["new"]}`)
+	var res parse.UpdateResult[product]
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		res, err = o.products.Update(ctx, p, parse.ByIDs(c.ids["a"], c.ids["b"]), c.scopeA, parse.SkipUnchanged())
+		done <- err
+	}()
+	o.await(t, ctx, c, "wait_event_type = 'Lock'", 1)
+	other, err := c.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = other.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = other.Exec(ctx, `SELECT id FROM products WHERE id = $1 FOR UPDATE NOWAIT`, c.ids["a"])
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "55P03", pgErr.Code, "a, which the update leaves unchanged, is still locked")
+
+	release()
+	require.NoError(t, result(t, ctx, done))
+	assert.Equal(t, []string{"b"}, c.names(productIDs(res.Changed)...))
+	assert.Equal(t, []string{"a"}, c.names(productIDs(res.Unchanged)...))
+	assert.Equal(t, []string{"new"}, labels(t, c, "a", c.tenantA))
+	assert.Equal(t, []string{"new"}, labels(t, c, "b", c.tenantA))
 }
 
 // A deadline that passes while a policy's subquery sleeps ends the update

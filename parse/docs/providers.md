@@ -36,6 +36,7 @@ Every provider runs the same requests through the same resource API, and parse's
 | `Resource.Query` (the application's own statement) | Refused: [`TestCapabilities_RefuseWhatNeedsSQL`](../parsememory/parsememory_test.go) | Yes | Yes |
 | Geo filters on a JSONB point | Yes (`filter.Evaluate`) | Yes, through `parsesql`'s functions | Yes, with PostGIS |
 | Native `geography` / `geometry` storage | Refused, E2115: [`TestEvaluateRefusals`](../filter/evaluate_test.go) | Refused, E2115: [`TestGeoSQL_SQLite_NativeStorage`](../filter/geo_test.go) | Yes, with PostGIS |
+| One snapshot per list (`parse.OneSnapshot`): page, total, facets and includes | Every list, asked or not ([`TestConcurrentUpdates_ListsReadOneState`](../parsememory/concurrency_test.go)) | A read transaction on one connection, or any transaction the resource runs in ([`TestOnDisk_OneSnapshot`](../parsesql/ondisk_integration_test.go)) | `REPEATABLE READ READ ONLY` in the list's own batches, or a transaction at `REPEATABLE READ` or `SERIALIZABLE`; refused at `READ COMMITTED` with `parse.ErrSnapshotIsolation` ([`TestList_OneSnapshot`](../parsepgx/parsepgx_integration_test.go)) |
 | The application's writes in parse's transaction | `parsememory.Tx` on a `Txn` | `parsesql.Tx` on a `*sql.Tx` | `parsepgx.Tx` on a `pgx.Tx` |
 | `parse.ErrCommitUnknown` (a commit that went unanswered) | Never: the commit runs in the process | Never: SQLite's commit always answers | Possible ([`commit_test.go`](../parsepgx/commit_test.go)) |
 

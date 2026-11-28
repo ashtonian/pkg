@@ -56,20 +56,54 @@ func (r *resourceCore) joins(tx *Tx) error {
 	return nil
 }
 
+// ListOption configures List.
+type ListOption func(*listConfig)
+
+type listConfig struct {
+	snapshot bool
+}
+
+// OneSnapshot reads the page, its total, its facets and its includes from
+// one snapshot of the database, so they describe the same rows whatever
+// commits while the list reads. Outside a transaction a SQL provider reads
+// on one connection in a read-only transaction of its own: on PostgreSQL
+// REPEATABLE READ READ ONLY, its BEGIN and COMMIT sent in the round trips
+// the list takes anyway (an empty page that asks for includes takes one
+// more, for the COMMIT); on SQLite a deferred read transaction, which takes
+// no write lock. In a transaction the resource runs in (In) the list reads
+// there when the transaction holds one snapshot for its life — any SQLite
+// or memory transaction, a PostgreSQL one at REPEATABLE READ or
+// SERIALIZABLE — and is refused with ErrSnapshotIsolation otherwise. The
+// memory provider reads every list from one snapshot, asked or not.
+func OneSnapshot() ListOption {
+	return func(c *listConfig) { c.snapshot = true }
+}
+
+// listOptions applies opts to the composed list.
+func listOptions(list *backend.ListRequest, opts []ListOption) {
+	var cfg listConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	list.Snapshot = cfg.snapshot
+}
+
 // List composes req under scope s, as BuildList does, and reads the page on
 // the provider's database: its rows, its total when the request asks for
 // it, its facet counts, and the related keys of its rows for each relation
 // it includes. On a SQL provider the page, count and facet statements are
 // sent together, and the includes, which need the page's keys, after them.
-// Each statement runs in its own snapshot unless the resource runs in a
-// transaction that holds one (In, on PostgreSQL at REPEATABLE READ or
-// stricter); hold one when the total and facets must describe exactly the
-// page's rows under concurrent writes.
-func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope) (*filter.Page[T], error) {
+// Each statement runs in its own snapshot unless the list asks for one
+// (OneSnapshot) or the resource runs in a transaction that holds one (In,
+// on PostgreSQL at REPEATABLE READ or stricter): ask for one when the total,
+// facets and includes must describe exactly the page's rows under
+// concurrent writes.
+func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
 	list, err := r.composeList(req, s)
 	if err != nil {
 		return nil, err
 	}
+	listOptions(&list, opts)
 	sink := &listSink[T]{r: r, list: list}
 	err = r.exec.List(ctx, list, sink)
 	if err != nil {
