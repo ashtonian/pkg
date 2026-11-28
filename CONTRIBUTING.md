@@ -445,9 +445,13 @@ is `github.com/ashtonian/pkg`, the path every module of the repository is below.
 therefore fetch the repository's own modules straight from their tags on GitHub, with
 `git` over anonymous HTTPS (the runners' checkouts run the same `git`). They skip the proxy
 and the checksum database for those modules (`GOPRIVATE` implies `GONOPROXY` and
-`GONOSUMDB`). Every other module still goes through both, and so does every module in any
-other run, which verifies the release's modules against the checksum database once it
-serves them. The release checks set `GOPRIVATE` empty and serve the candidates they build
+`GONOSUMDB`). Every other module still goes through both. In any other run the
+repository's own modules go through the proxy too, but the go command checks what it fetches
+against the `go.sum` and `go.work.sum` lines the repository holds: for a release's `go.mod`
+files, the lines the release PR wrote and `release-sums` verified. It asks the checksum
+database only about a version no line covers, so the database first vouches for a release
+when a consumer outside the repository fetches it, which the public-proxy check after a
+release ([Releases](#releases)) covers. The release checks set `GOPRIVATE` empty and serve the candidates they build
 from a file proxy, so the run changes nothing for them.
 
 The run's scope measures the commit from main's last green `ci` run, as a push's would.
