@@ -8,10 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/internal/pgxconn"
 	"github.com/ashtonian/pkg/parse/parsepgx"
 	"github.com/ashtonian/pkg/parse/parsepgx/internal/pgtest"
 	"github.com/ashtonian/pkg/parse/parseprovider"
@@ -67,4 +69,15 @@ func TestOpen_PoolRunsResources(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, "edited", page.Items[0].Body)
+}
+
+// The server's version() names PostgreSQL first, the product the provider
+// checks for (pgxconn.ServerProduct).
+func TestServerProduct_IsPostgreSQL(t *testing.T) {
+	pool, err := pgxpool.NewWithConfig(pgtest.Context(t), pgtest.PostgresPoolConfig(t))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	product, err := pgxconn.ServerProduct(pgtest.Context(t), pool)
+	require.NoError(t, err)
+	assert.Equal(t, pgxconn.ProductPostgreSQL, product)
 }

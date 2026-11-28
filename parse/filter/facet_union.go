@@ -160,6 +160,10 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 			return FacetQuery{}, fmt.Errorf("BuildFacetQuery: %w", err)
 		}
 		f = columnExprs(exprs).field(f)
+		err = checkDialectFacet(dialect, req.Field, f, fcfg)
+		if err != nil {
+			return FacetQuery{}, fmt.Errorf("BuildFacetQuery: %w", err)
+		}
 		var owner []string
 		if f.Relation != nil {
 			key := f.Relation.OwnerColumns()

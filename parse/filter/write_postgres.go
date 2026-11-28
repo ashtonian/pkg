@@ -16,6 +16,10 @@ import (
 // under "C" collation; a document compares by its canonical jsonb text,
 // whatever its column's type, and a decimal by value alone.
 func (PostgresDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
+	return pgChangedCondition(column, expr, t)
+}
+
+func pgChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	kind, byForm := canonical.KindOf(t)
 	switch {
 	case byForm && kind == canonical.Document:
@@ -61,6 +65,10 @@ func pgDocumentChanged(column, expr string) string {
 // or text column a jsonb function's argument, and the jsonb result assigns
 // back to a jsonb, json or text column.
 func (d PostgresDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {
+	return pgMergePatch(d, doc, patch, bind)
+}
+
+func pgMergePatch(d postgresFamily, doc string, patch map[string]any, bind func(any) string) (string, error) {
 	doc, err := d.MemberDocument(doc)
 	if err != nil {
 		return "", err
@@ -144,32 +152,56 @@ func hasNestedObject(patch map[string]any) bool {
 // append as well as TEXT[]. It keeps element order; the UPDATE's row lock
 // serialises concurrent appenders without losing values.
 func (PostgresDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
+	return pgArrayAppend(array, element, bind)
+}
+
+func pgArrayAppend(array string, element any, bind func(any) string) (string, error) {
 	return "array_append(COALESCE(" + array + ", '{}'), " + bind(element) + ")", nil
 }
 
 // MemberDocument reads expr as jsonb, whatever type its column has (jsonb,
 // json or text): jsonb_set, #- and #> take jsonb.
-func (PostgresDialect) MemberDocument(expr string) (string, error) { return expr + "::jsonb", nil }
+func (PostgresDialect) MemberDocument(expr string) (string, error) {
+	return pgMemberDocument(expr)
+}
+
+func pgMemberDocument(expr string) (string, error) { return expr + "::jsonb", nil }
 
 // SetMember is jsonb_set, which creates a missing last member: the
 // member's path bound as text[], its value as jsonb.
 func (PostgresDialect) SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error) {
+	return pgSetMember(doc, member, value, bind)
+}
+
+func pgSetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error) {
 	path := pgMemberPath(member, bind)
 	return "jsonb_set(" + doc + ", " + path + ", " + bind(string(value)) + "::jsonb, true)", nil
 }
 
 // RemoveMember is #-, the member's path bound as text[].
 func (PostgresDialect) RemoveMember(doc string, member []string, bind func(any) string) (string, error) {
+	return pgRemoveMember(doc, member, bind)
+}
+
+func pgRemoveMember(doc string, member []string, bind func(any) string) (string, error) {
 	return "(" + doc + " #- " + pgMemberPath(member, bind) + ")", nil
 }
 
 // HasMember reads the member with #>, NULL where it is missing.
 func (PostgresDialect) HasMember(doc string, member []string, bind func(any) string) (string, error) {
+	return pgHasMember(doc, member, bind)
+}
+
+func pgHasMember(doc string, member []string, bind func(any) string) (string, error) {
 	return "((" + doc + " #> " + pgMemberPath(member, bind) + ") IS NOT NULL)", nil
 }
 
 // IsObject is jsonb_typeof of the member, read with #>.
 func (PostgresDialect) IsObject(doc string, member []string, bind func(any) string) (string, error) {
+	return pgIsObject(doc, member, bind)
+}
+
+func pgIsObject(doc string, member []string, bind func(any) string) (string, error) {
 	if len(member) > 0 {
 		doc = "(" + doc + " #> " + pgMemberPath(member, bind) + ")"
 	}
@@ -191,6 +223,10 @@ func pgMemberPath(member []string, bind func(any) string) string {
 // column's exact name, the name the quoted column reads. The tenant is a
 // member of each owner record.
 func (d PostgresDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	return pgRelationRows(d, rel, owners, values, tenant, bind)
+}
+
+func pgRelationRows(d postgresFamily, rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
 	var tenantValue any
 	if tenant != nil {
 		v, err := tenant.Record()

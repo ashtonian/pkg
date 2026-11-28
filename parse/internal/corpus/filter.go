@@ -388,14 +388,15 @@ func jsonIntegerEdgesSameRowsOnEveryBackend(t *testing.T, engine Engine) {
 // `$ilike` case on each backend. SQLite lower-cases ASCII letters only. On
 // PostgreSQL a pg_c_utf8 column lower-cases every letter, as the reference
 // evaluator, and so the memory provider, does, and a C column ASCII letters
-// only.
+// only. CockroachDB lower-cases every letter, whatever the column's
+// collation.
 func foldMatrix(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		switch b.engine {
 		case SQLite:
 			runFoldMatrix(t, b, false)
 			return
-		case Memory:
+		case Memory, Cockroach:
 			runFoldMatrix(t, b, true)
 			return
 		}
@@ -536,7 +537,7 @@ func hasKeyAnswers(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Resour
 // PostgreSQL's are each storage a document column can declare.
 func pathMatrix(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		if b.engine != Postgres {
+		if !b.postgresFamily() {
 			runPathMatrix(t, b, "")
 			return
 		}

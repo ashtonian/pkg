@@ -70,6 +70,10 @@ func (c PostgresCollation) String() string {
 
 // Condition renders one predicate; see Dialect.Condition.
 func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
+	return pgCondition(d, field, op, value, bind)
+}
+
+func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
 	expr := FieldExpr(d, field)
 	if op == OpNull || op == OpNotNull {
 		sql, _, err := comparison(expr, op, nil, bind)
@@ -131,11 +135,10 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 		if err != nil {
 			return "", err
 		}
-		keyword := " LIKE "
 		if op == OpILike {
-			keyword = " ILIKE "
+			return d.foldedLike(expr, s, bind), nil
 		}
-		return expr + keyword + bind(s) + ` ESCAPE '\'`, nil
+		return expr + " LIKE " + bind(s) + ` ESCAPE '\'`, nil
 	}
 	if op == OpIn || op == OpNin {
 		return membership(op, value, func(members []any, in bool) (string, error) {
@@ -145,16 +148,25 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 	if isOrdering(op) && orderedAsText(field) {
 		expr = d.CodePointOrder(expr)
 	}
+	compare := expr
+	var sql string
+	var ok bool
+	var err error
 	if field.DataType == core.FieldTypeDecimal {
-		if sql, ok, err := decimalComparison(d, field, op, value, bind); ok {
-			return sql, err
-		}
+		compare = d.DecimalOrder(fieldDecimal(d, field))
+		sql, ok, err = decimalComparison(d, field, op, value, bind)
+	} else {
+		sql, ok, err = comparison(expr, op, value, bind)
+	}
+	switch {
+	case !ok:
 		return "", unsupportedOperator(field, op)
+	case err != nil:
+		return "", err
+	case isOrdering(op):
+		return d.nanOrdered(field, compare, op == OpGt || op == OpGte, sql), nil
 	}
-	if sql, ok, err := comparison(expr, op, value, bind); ok {
-		return sql, err
-	}
-	return "", unsupportedOperator(field, op)
+	return sql, nil
 }
 
 // membership renders a set, bound as one array parameter. A column compares
@@ -165,6 +177,10 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 // generic plan `= ANY` probes a parameter's array member by member for each
 // row.
 func (d PostgresDialect) memberSet(field *FieldSchema, members []any, in bool, bind func(any) string) (string, error) {
+	return pgMemberSet(d, field, members, in, bind)
+}
+
+func pgMemberSet(d postgresFamily, field *FieldSchema, members []any, in bool, bind func(any) string) (string, error) {
 	expr := FieldExpr(d, field)
 	if field.Path != nil {
 		set, err := d.setRows(field, members, bind)
@@ -199,6 +215,10 @@ func (d PostgresDialect) memberSet(field *FieldSchema, members []any, in bool, b
 // setRows is a path's set members, bound as one array parameter, unnested
 // to rows of v, the type PathExpr reads the path as.
 func (d PostgresDialect) setRows(field *FieldSchema, members []any, bind func(any) string) (string, error) {
+	return pgSetRows(d, field, members, bind)
+}
+
+func pgSetRows(d postgresFamily, field *FieldSchema, members []any, bind func(any) string) (string, error) {
 	if field.Path == nil {
 		return "", fmt.Errorf("field %s: a set is read as rows only for a path", field.ExternalName)
 	}
@@ -238,6 +258,10 @@ func (d PostgresDialect) setRows(field *FieldSchema, members []any, bind func(an
 // for an element that is an array holding it. A fragment's members are
 // object keys, as the typed comparison's are (pgMember).
 func (d PostgresDialect) TwoValuedCondition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, bool, error) {
+	return pgTwoValuedCondition(d, field, op, value, bind)
+}
+
+func pgTwoValuedCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, bool, error) {
 	p := field.Path
 	if p == nil || p.element || p.Storage != StorageJSONB {
 		return "", false, nil
@@ -275,9 +299,15 @@ func (d PostgresDialect) TwoValuedCondition(field *FieldSchema, op FilterOperato
 		if err != nil {
 			return "", false, fmt.Errorf("field %s: %w", field.ExternalName, err)
 		}
-		return p.document(d) + " @> ANY(" + bind(fragments) + "::jsonb[])", true, nil
+		return d.containsAny(p.document(d), fragments, bind), true, nil
 	}
 	return "", false, nil
+}
+
+// containsAny renders doc containing one of fragments, bound as one array:
+// `doc @> ANY(fragments)`, which a GIN index on doc serves.
+func (PostgresDialect) containsAny(doc string, fragments []string, bind func(any) string) string {
+	return doc + " @> ANY(" + bind(fragments) + "::jsonb[])"
 }
 
 func (d PostgresDialect) containmentMaxValues() int {
@@ -470,6 +500,10 @@ func typedSlice[T any](items []any, conv func(any) (T, error)) ([]T, error) {
 // SRID. SQLiteDialect and Evaluate decide JSONB points alike through
 // internal/geo.
 func (d PostgresDialect) geoCondition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
+	return pgGeoCondition(d, field, op, value, bind)
+}
+
+func pgGeoCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
 	err := validateGeoValue(field, value)
 	if err != nil {
 		return "", err
@@ -556,6 +590,10 @@ func pgJSONBPoint(d dialect.Dialect, field *FieldSchema) string {
 // map[string]any without an OID hint, and the project standardizes on
 // JSONB for those.
 func (d PostgresDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
+	return pgMarshalValue(d, value, t)
+}
+
+func pgMarshalValue(d postgresFamily, value any, t core.TypeInfo) (any, error) {
 	if t.Type == core.FieldTypeDate {
 		normalized, err := boundScalar(core.FieldTypeDate, value)
 		if err != nil || normalized == nil {
@@ -593,35 +631,51 @@ func (d PostgresDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
 
 // StoresAsText reports false: PostgreSQL stores every value in a type of
 // its own, which the driver scans.
-func (PostgresDialect) StoresAsText(core.FieldType) bool { return false }
+func (PostgresDialect) StoresAsText(t core.FieldType) bool {
+	return pgStoresAsText(t)
+}
+
+func pgStoresAsText(core.FieldType) bool { return false }
 
 // CTEMaterializeHint returns " MATERIALIZED" so PG ≥ 12 doesn't inline a
 // multi-referenced CTE. Critical for BuildFacetQuery so the policy-merged
 // filter scan happens exactly once for the whole facet response.
-func (PostgresDialect) CTEMaterializeHint() string { return " MATERIALIZED" }
+func (PostgresDialect) CTEMaterializeHint() string {
+	return pgCTEMaterializeHint()
+}
+
+func pgCTEMaterializeHint() string { return " MATERIALIZED" }
 
 // RowLock locks selected rows until the transaction ends.
-func (PostgresDialect) RowLock() string { return " FOR UPDATE" }
+func (PostgresDialect) RowLock() string {
+	return pgRowLock()
+}
+
+func pgRowLock() string { return " FOR UPDATE" }
 
 // ReadColumn reads network and interval values as text, since pgx scans
 // their binary encoding into no string: an inet in its display form (abbrev
 // drops a host's /32 or /128), a cidr in its output form, an interval as
 // its canonical ISO 8601 text (isoInterval), and an array element by
 // element, in order, with NULL kept.
-func (PostgresDialect) ReadColumn(column string, t core.SQLType) string {
+func (d PostgresDialect) ReadColumn(column string, t core.SQLType) string {
+	return pgReadColumn(d, column, t)
+}
+
+func pgReadColumn(d postgresFamily, column string, t core.SQLType) string {
 	switch t {
 	case core.SQLInet:
 		return "abbrev(" + column + ")"
 	case core.SQLCIDR:
 		return column + "::text"
 	case core.SQLInterval:
-		return isoInterval(column)
+		return d.intervalText(column)
 	case core.SQLInetArray:
 		return pgArrayOf(column, "abbrev(a)")
 	case core.SQLCIDRArray:
 		return column + "::text[]"
 	case core.SQLIntervalArray:
-		return pgArrayOf(column, isoInterval("a"))
+		return pgArrayOf(column, d.intervalText("a"))
 	}
 	return column
 }
@@ -633,27 +687,47 @@ func pgArrayOf(column, expr string) string {
 		") WITH ORDINALITY AS u(a, n) ORDER BY n) END"
 }
 
+// foldedLike is `$ilike`: ILIKE, which lower-cases each character as
+// MatchLike does under the column's code-point collation (pg_c_utf8), or
+// ASCII letters alone under "C".
+func (PostgresDialect) foldedLike(expr, pattern string, bind func(any) string) string {
+	return expr + " ILIKE " + bind(pattern) + ` ESCAPE '\'`
+}
+
+// intervalText reads an interval as its canonical ISO 8601 text
+// (isoInterval). An infinite interval reads as "infinity" or "-infinity",
+// which core.Interval refuses.
+func (PostgresDialect) intervalText(column string) string {
+	return isoInterval(column, "WHEN NOT isfinite("+column+") THEN "+column+"::text ", "", "")
+}
+
 // isoInterval renders an interval as the text IntervalStyle iso_8601 writes,
 // which is core.Interval's canonical text, under whatever style the session
 // has: a cast to text would follow the session. Each field is extracted and
 // written with its own sign; trim_scale drops the seconds' trailing zeros.
-// An infinite interval reads as "infinity" or "-infinity", which
-// core.Interval refuses.
-func isoInterval(column string) string {
-	return "(SELECT CASE WHEN " + column + " IS NULL THEN NULL WHEN NOT isfinite(" + column + ") THEN " + column + "::text" +
-		" WHEN iso_y = 0 AND iso_mo = 0 AND iso_d = 0 AND iso_h = 0 AND iso_mi = 0 AND iso_s = 0 THEN 'PT0S'" +
+// nonFinite is the CASE branch, if any, that reads an infinite interval;
+// whole and seconds cast the extracted fields to the types that write as
+// written here, where extract's own type does not ("" where it does).
+func isoInterval(column, nonFinite, whole, seconds string) string {
+	return "(SELECT CASE WHEN " + column + " IS NULL THEN NULL " + nonFinite +
+		"WHEN iso_y = 0 AND iso_mo = 0 AND iso_d = 0 AND iso_h = 0 AND iso_mi = 0 AND iso_s = 0 THEN 'PT0S'" +
 		" ELSE 'P' || CASE WHEN iso_y <> 0 THEN iso_y || 'Y' ELSE '' END || CASE WHEN iso_mo <> 0 THEN iso_mo || 'M' ELSE '' END" +
 		" || CASE WHEN iso_d <> 0 THEN iso_d || 'D' ELSE '' END || CASE WHEN iso_h <> 0 OR iso_mi <> 0 OR iso_s <> 0 THEN 'T' ELSE '' END" +
 		" || CASE WHEN iso_h <> 0 THEN iso_h || 'H' ELSE '' END || CASE WHEN iso_mi <> 0 THEN iso_mi || 'M' ELSE '' END" +
 		" || CASE WHEN iso_s <> 0 THEN trim_scale(iso_s) || 'S' ELSE '' END END" +
-		" FROM (SELECT extract(year FROM " + column + ") AS iso_y, extract(month FROM " + column + ") AS iso_mo, extract(day FROM " + column + ") AS iso_d," +
-		" extract(hour FROM " + column + ") AS iso_h, extract(minute FROM " + column + ") AS iso_mi, extract(second FROM " + column + ") AS iso_s) AS iso_fields)"
+		" FROM (SELECT extract(year FROM " + column + ")" + whole + " AS iso_y, extract(month FROM " + column + ")" + whole + " AS iso_mo," +
+		" extract(day FROM " + column + ")" + whole + " AS iso_d, extract(hour FROM " + column + ")" + whole + " AS iso_h," +
+		" extract(minute FROM " + column + ")" + whole + " AS iso_mi, extract(second FROM " + column + ")" + seconds + " AS iso_s) AS iso_fields)"
 }
 
 // DecimalValue reads a decimal column as it is (numeric is exact), a member
 // as PathExpr's numeric, and a parameter cast to numeric: pgx sends a string
 // in text format, which numeric parses exactly.
 func (d PostgresDialect) DecimalValue(o DecimalOperand) string {
+	return pgDecimalValue(d, o)
+}
+
+func pgDecimalValue(d postgresFamily, o DecimalOperand) string {
 	switch o.source {
 	case decimalFromColumn:
 		return o.sql
@@ -666,11 +740,19 @@ func (d PostgresDialect) DecimalValue(o DecimalOperand) string {
 }
 
 // DecimalOrder is DecimalValue: numeric orders exactly.
-func (d PostgresDialect) DecimalOrder(o DecimalOperand) string { return d.DecimalValue(o) }
+func (d PostgresDialect) DecimalOrder(o DecimalOperand) string {
+	return pgDecimalOrder(d, o)
+}
+
+func pgDecimalOrder(d postgresFamily, o DecimalOperand) string { return d.DecimalValue(o) }
 
 // codePointPair collates the column, which an index in the same collation
 // serves.
 func (d PostgresDialect) codePointPair(column, operand string) (string, string) {
+	return pgCodePointPair(d, column, operand)
+}
+
+func pgCodePointPair(d postgresFamily, column, operand string) (string, string) {
 	return d.CodePointOrder(column), operand
 }
 
@@ -692,6 +774,10 @@ func pgDocument(d dialect.Dialect, field *FieldSchema) string {
 // elementRows reads a JSON array as jsonb_array_elements, an array path's
 // member when it is one, and an array column with unnest.
 func (d PostgresDialect) elementRows(f *FieldSchema, alias string) string {
+	return pgElementRows(d, f, alias)
+}
+
+func pgElementRows(d postgresFamily, f *FieldSchema, alias string) string {
 	var array string
 	switch {
 	case f.Path != nil:
@@ -704,11 +790,19 @@ func (d PostgresDialect) elementRows(f *FieldSchema, alias string) string {
 	return "jsonb_array_elements(CASE WHEN jsonb_typeof(" + array + ") = 'array' THEN " + array + " END) AS " + alias + "(v)"
 }
 
-func (PostgresDialect) objectElement(alias string) string { return alias + ".v" }
+func (PostgresDialect) objectElement(alias string) string {
+	return pgObjectElement(alias)
+}
+
+func pgObjectElement(alias string) string { return alias + ".v" }
 
 // scalarElement reads a native array column's element as it is, and a JSON
 // array's as an element path (PathExpr).
 func (PostgresDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema {
+	return pgScalarElement(f, alias)
+}
+
+func pgScalarElement(f *FieldSchema, alias string) *FieldSchema {
 	e := bound(elementOf(f))
 	if f.Path == nil {
 		e.Table, e.Column, e.Expr = "", "", alias+".v"
@@ -728,6 +822,10 @@ func (PostgresDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema 
 // `$some` stays two-valued under any negation. Decimals keep the element
 // table (a decimal element may be held as a string).
 func (d PostgresDialect) containsElement(f *FieldSchema, cond *FilterNode, bind func(any) string) (string, bool, error) {
+	return pgContainsElement(d, f, cond, bind)
+}
+
+func pgContainsElement(d postgresFamily, f *FieldSchema, cond *FilterNode, bind func(any) string) (string, bool, error) {
 	p := f.Path
 	if p == nil || p.Storage != StorageJSONB || !containable(f.Elem) ||
 		cond == nil || cond.Field == nil || !isElement(cond.Field) {
@@ -753,7 +851,7 @@ func (d PostgresDialect) containsElement(f *FieldSchema, cond *FilterNode, bind 
 		if err != nil {
 			return "", false, fmt.Errorf("field %s: %w", f.ExternalName, err)
 		}
-		return "(" + p.document(d) + " IS NOT NULL AND " + p.document(d) + " @> ANY(" + bind(frags) + "::jsonb[]))", true, nil
+		return "(" + p.document(d) + " IS NOT NULL AND " + d.containsAny(p.document(d), frags, bind) + ")", true, nil
 	}
 	return "", false, nil
 }
@@ -762,7 +860,25 @@ func (d PostgresDialect) containsElement(f *FieldSchema, cond *FilterNode, bind 
 // DateStyle or TimeZone changes, at microseconds, PostgreSQL's precision,
 // padded to the canonical nine digits. An infinite timestamp has no key.
 func (PostgresDialect) timestampKey(expr string) string {
+	return pgTimestampKey(expr)
+}
+
+func pgTimestampKey(expr string) string {
 	return "to_char((" + expr + ") AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"000Z\"')"
+}
+
+// checkTermsFacet keys every terms facet.
+func (PostgresDialect) checkTermsFacet(*FieldSchema) error { return nil }
+
+// numberMember is pgNumberMember: jsonb writes a number plain.
+func (PostgresDialect) numberMember(kind, text string) string { return pgNumberMember(kind, text) }
+
+// nanLast is expr: float8 and numeric order NaN after +Infinity.
+func (PostgresDialect) nanLast(expr string, _ core.FieldType) string { return expr }
+
+// nanOrdered is comparison: PostgreSQL holds NaN greater than every number.
+func (PostgresDialect) nanOrdered(_ *FieldSchema, _ string, _ bool, comparison string) string {
+	return comparison
 }
 
 // numberKey reads a path member and a decimal as the numeric FieldExpr
@@ -773,6 +889,10 @@ func (PostgresDialect) timestampKey(expr string) string {
 // A float's or a decimal column's NaN and infinities have none
 // (core.NonFinite); a JSON member holds none.
 func (d PostgresDialect) numberKey(f *FieldSchema) string {
+	return pgNumberKey(d, f)
+}
+
+func pgNumberKey(d postgresFamily, f *FieldSchema) string {
 	expr := FieldExpr(d, f)
 	switch {
 	case f.Path != nil:
@@ -802,17 +922,29 @@ func finiteKey(text, key string) string {
 // NULL rather than a cast error. An element path
 // reads its row's element, jsonb_array_elements' v.
 func (d PostgresDialect) PathExpr(p *JSONPath, t core.FieldType) string {
-	if p.element {
-		v := p.document(d) + ".v"
-		return pgTypedMember(t, "jsonb_typeof("+v+")", "("+v+" #>> '{}')")
-	}
-	doc := pgPathDocument(d, p)
-	return pgTypedMember(t, "jsonb_typeof("+pgMember(d, doc, p.Segments)+")", "("+pgMemberText(d, doc, p.Segments)+")")
+	return pgPathExpr(d, p, t)
 }
 
-func (PostgresDialect) textKey(expr string) string { return expr + "::text" }
+func pgPathExpr(d postgresFamily, p *JSONPath, t core.FieldType) string {
+	if p.element {
+		v := p.document(d) + ".v"
+		return pgTypedMember(d, t, "jsonb_typeof("+v+")", "("+v+" #>> '{}')")
+	}
+	doc := pgPathDocument(d, p)
+	return pgTypedMember(d, t, "jsonb_typeof("+pgMember(d, doc, p.Segments)+")", "("+pgMemberText(d, doc, p.Segments)+")")
+}
+
+func (PostgresDialect) textKey(expr string) string {
+	return pgTextKey(expr)
+}
+
+func pgTextKey(expr string) string { return expr + "::text" }
 
 // search matches the fields' text search vector against the query's.
 func (d PostgresDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
+	return pgSearch(d, schema, query, startIdx)
+}
+
+func pgSearch(d postgresFamily, schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
 	return buildPostgresSearch(schema, d, query, startIdx)
 }

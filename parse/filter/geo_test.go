@@ -316,20 +316,22 @@ func TestGeoSQL_OperandMismatch(t *testing.T) {
 	}
 }
 
-// Native geometry and geography storage need PostGIS; SQLite refuses them
-// with E2115.
-func TestGeoSQL_SQLite_NativeStorage(t *testing.T) {
-	for _, storage := range []filter.GeoStorageType{filter.GeoStorageGeography, filter.GeoStorageGeometry} {
-		t.Run(string(storage), func(t *testing.T) {
-			schema := geoTestSchema()
-			schema.Fields["location"].GeoConfig.StorageType = storage
-			ast, err := filter.NewFilterParser(schema, nil).Parse(`{"location":{"$near":{"lat":1,"lon":1,"distance":"5km"}}}`)
-			require.NoError(t, err)
-			_, err = filter.NewSQLBuilder(schema, filter.SQLiteDialect{}).Build(ast)
-			pe, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "%v", err)
-			assert.Equal(t, filter.ECodeGeoNotSupported.String(), pe.Code)
-		})
+// Native geometry and geography storage need PostGIS; SQLite and
+// CockroachDB refuse them with E2115.
+func TestGeoSQL_NativeStorageNeedsPostGIS(t *testing.T) {
+	for _, d := range []filter.Dialect{filter.SQLiteDialect{}, filter.CockroachDialect{}} {
+		for _, storage := range []filter.GeoStorageType{filter.GeoStorageGeography, filter.GeoStorageGeometry} {
+			t.Run(d.Name()+"/"+string(storage), func(t *testing.T) {
+				schema := geoTestSchema()
+				schema.Fields["location"].GeoConfig.StorageType = storage
+				ast, err := filter.NewFilterParser(schema, nil).Parse(`{"location":{"$near":{"lat":1,"lon":1,"distance":"5km"}}}`)
+				require.NoError(t, err)
+				_, err = filter.NewSQLBuilder(schema, d).Build(ast)
+				pe, ok := errors.AsType[*core.ParseError](err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, filter.ECodeGeoNotSupported.String(), pe.Code)
+			})
+		}
 	}
 }
 

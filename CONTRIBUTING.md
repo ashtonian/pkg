@@ -69,7 +69,7 @@ superseded run leaves no change unvalidated. The scope lists the workspace's pac
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, the root `README.md`,
 changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs` (parse's
 are read by parse's tests, which render their tables from the code), the SDK, the release-please manifest and configuration, the release, SDK and
-benchmark scripts, the local PostgreSQL script (`tools/postgres-up.sh`, which `tools/test_ci_postgres_up.py` checks), golangci-lint's `.golangci.yml`, and the modules outside the workspace (the cookbook, the Gin example, httpx's
+benchmark scripts, the local database script (`tools/db-up.sh`, which `tools/test_ci_db_up.py` checks), golangci-lint's `.golangci.yml`, and the modules outside the workspace (the cookbook, the Gin example, httpx's
 benchmarks, the Parse server example, the ruleguard rules, the archive, documentation and release tooling), whose own checks read them. A change to
 `.golangci.yml` runs lint over every package and nothing else; a change to `tools/gorules/`, a module the
 documentation check reads, runs that check too. A module manifest
@@ -406,7 +406,7 @@ To change the patterns, replace the secret
 
 ## Parse SQL matrix
 
-Parse requires Go 1.27 and publishes as `github.com/ashtonian/pkg/parse`, with `parse/v…` tags. CI runs unit tests and existing fuzz seeds (under the race detector nightly, and on pull requests only the tests tagged `concurrency`), SQLite integration beside PostgreSQL 17/18 with PostGIS 3.6 under the race detector, and the TypeScript SDK's shared corpora. modernc's SQLite builds without race or checkptr instrumentation: it is C translated to Go, and instrumenting it made the SQLite-backed suites about 30 times slower without checking this repository's code. The SDK release check installs its tarball in a fresh consumer and checks public declarations, runtime subpaths and self-contained JavaScript sourcemaps. The SDK package version follows the Parse release component. CI stores the benchmark text, CPU profile and allocation profile of every parse package with benchmarks, from main pushes that change the Go code they build and from the nightly run.
+Parse requires Go 1.27 and publishes as `github.com/ashtonian/pkg/parse`, with `parse/v…` tags. CI runs unit tests and existing fuzz seeds (under the race detector nightly, and on pull requests only the tests tagged `concurrency`), SQLite integration beside PostgreSQL 17/18 with PostGIS 3.6 under the race detector, the CockroachDB provider's integration tests and corpus on a single CockroachDB node in a job of their own (`parse-cockroach`), also under the race detector, and the TypeScript SDK's shared corpora. modernc's SQLite builds without race or checkptr instrumentation: it is C translated to Go, and instrumenting it made the SQLite-backed suites about 30 times slower without checking this repository's code. The SDK release check installs its tarball in a fresh consumer and checks public declarations, runtime subpaths and self-contained JavaScript sourcemaps. The SDK package version follows the Parse release component. CI stores the benchmark text, CPU profile and allocation profile of every parse package with benchmarks, from main pushes that change the Go code they build and from the nightly run.
 
 Pull requests replay the checked-in fuzz seeds; the nightly workflow's `parse fuzzing` job generates inputs every night, each run starting from the corpus the last one saved, so it explores inputs the last did not. `go test -fuzz` keeps the inputs that widen coverage under `$(go env GOCACHE)/fuzz/github.com/ashtonian/pkg/parse`, which go-ci-actions does not carry between runs, so the job restores that directory from the GitHub cache entry `parse-fuzz-corpus-*` created last, and saves it under a key of its own run. Before the save, `tools/fuzz_corpus.py` keeps the newest `FUZZ_CORPUS_MAX_ENTRIES` inputs of each target (1000) and then removes the oldest inputs until the corpus is at most `FUZZ_CORPUS_MAX_BYTES` (32 MiB), so one entry is at most 32 MiB; each run restores only the newest entry, and GitHub evicts an entry unused for seven days, so the corpus entries hold at most about eight times that. `tools/fuzz-parse.sh parse` finds each package's fuzz targets under the `unit` tag (`go test -list '^Fuzz'`), so a new target is fuzzed without a list to edit, and `tools/test_ci_parse_fuzz.py` fails on a target in a file that tag does not select. The script splits `FUZZ_BUDGET_SECONDS` (900 in CI) evenly between the targets and runs every one even after one fails. A failing input fails the job with an error annotation naming the target, the input and the command that replays it, prints the input, and is kept for 30 days as the artifact `parse-fuzz-crashers-<sha>-<attempt>`, at its path under `parse/`. Fix the defect and copy the input into the package's `testdata/fuzz/<target>/` in the same change: it is a seed every test run replays from then on. Locally, `FUZZ_BUDGET_SECONDS=120 tools/fuzz-parse.sh parse` fuzzes every target for two minutes in all, and `FUZZ_CRASHERS` (default `fuzz-crashers`) names where failing inputs are copied.
 
@@ -423,12 +423,28 @@ Pull requests replay the checked-in fuzz seeds; the nightly workflow's `parse fu
 | `PARSE_PG_PORT` | `55432` | Make variable: the server's port on 127.0.0.1 |
 | `PARSE_PG_READY_SECONDS` | `180` | Make variable: how many seconds from the container's start `parse-postgres-up` waits for the server to accept connections. A server that stops before then, or is not ready by then, fails the target |
 
-`parse-postgres-up` runs [`tools/postgres-up.sh`](tools/postgres-up.sh), as `cookbook-postgres-up` does. It writes the exports alone to stdout and everything else to stderr. On a failure it prints the container's log and removes the container, so a rerun starts cleanly; it removes only a container it created.
+`parse-postgres-up` runs [`tools/db-up.sh`](tools/db-up.sh), as `parse-cockroach-up` and `cookbook-postgres-up` do. It writes the exports alone to stdout and everything else to stderr. On a failure it prints the container's log and removes the container, so a rerun starts cleanly; it removes only a container it created.
 
 - **`<name>: stopped while starting: exited (exit code N)`**, then the log: the server exited, and the log says why. Correct the cause and rerun.
 - **`<name>: not ready after Ns`**, then the log: the server was still starting. An arm64 host emulates the image and starts it slower, more so under load: raise `PARSE_PG_READY_SECONDS`.
 - **`Conflict. The container name "/parse-postgres" is already in use`**, then `<name>: docker run failed`: a server of that name is up, perhaps one other work shares, and the target leaves it running. Use it (with its exports), or choose another `PARSE_PG_NAME` and `PARSE_PG_PORT`; `make parse-postgres-down` removes it.
 - **`port is already allocated`**, then `<name>: docker run failed`: another process holds `PARSE_PG_PORT`; choose another.
+
+`eval "$(make -s parse-cockroach-up)"` starts a single insecure CockroachDB node in Docker, the image and flags CI's `parse-cockroach` job runs, waits until it serves SQL, creates the `parse` database, and exports `PARSE_COCKROACH_DSN` pointing at it; `make parse-cockroach-down` removes it. Then run `make test-parse-cockroach`, the CockroachDB provider's integration tests and the corpus on CockroachDB. Each case gets a fresh schema, as on PostgreSQL. An unrequested CockroachDB case skips, unless `PARSE_REQUIRE_COCKROACH=1`, which the `parse-cockroach` job sets. The container's memory is bounded, a quarter of it the node's cache and a quarter its SQL memory, so it fits a host whose Docker VM others share.
+
+| Variable | Default | Description |
+|---|---|---|
+| `PARSE_COCKROACH_DSN` | unset | The CockroachDB server of `parsecrdb`'s integration tests, in either form pgx reads: a URL (`postgresql://root@127.0.0.1:56257/parse?sslmode=disable`) or keyword/value pairs. Unset, its tests skip |
+| `PARSE_REQUIRE_COCKROACH` | unset | `1` fails a CockroachDB test when `PARSE_COCKROACH_DSN` is unset instead of skipping it |
+| `PARSE_CRDB_IMAGE` | `cockroachdb/cockroach:v26.4.1@sha256:1333…` | Make variable: the image `parse-cockroach-up` runs, pinned by the digest of its amd64 and arm64 index |
+| `PARSE_CRDB_NAME` | `parse-cockroach` | Make variable: the container's name, which `parse-cockroach-down` removes |
+| `PARSE_CRDB_PORT` | `56257` | Make variable: the node's SQL port on 127.0.0.1 |
+| `PARSE_CRDB_MEMORY` | `2g` | Make variable: the container's memory limit (docker's `--memory`) |
+| `PARSE_CRDB_READY_SECONDS` | `120` | Make variable: how many seconds from the container's start `parse-cockroach-up` waits for the node to serve SQL and hold the database |
+
+- **`<name>: stopped while starting: exited (exit code 137)`**: the container ran out of memory; raise `PARSE_CRDB_MEMORY`.
+- **`<name>: not ready after Ns`**, then the log: the node was still starting, or `CREATE DATABASE` failed; the log says which. Raise `PARSE_CRDB_READY_SECONDS` on a loaded host.
+- A name or port already in use fails as for PostgreSQL above; choose another `PARSE_CRDB_NAME` or `PARSE_CRDB_PORT`.
 
 ## Parse SDK publication
 

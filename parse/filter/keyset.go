@@ -379,15 +379,25 @@ func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 
 // keyExpr is a key's ordering expression: text keys (codePointKey) order
 // by code point, as filters and the memory backend compare; decimals order
-// through Dialect.DecimalOrder.
+// through Dialect.DecimalOrder; and a float or decimal column's NaN after
+// +Infinity (Dialect.nanLast).
 func keyExpr(d Dialect, k CursorKey) string {
 	switch {
 	case codePointKey(k):
 		return d.CodePointOrder(keyValue(d, k))
 	case k.DataType == core.FieldTypeDecimal:
-		return d.DecimalOrder(keyDecimal(d, k))
+		return k.nanLast(d, d.DecimalOrder(keyDecimal(d, k)))
 	}
-	return keyValue(d, k)
+	return k.nanLast(d, keyValue(d, k))
+}
+
+// nanLast is expr, k's value or a bound of it, ordered as Dialect.nanLast
+// orders a float or decimal column's; a document member holds no NaN.
+func (k CursorKey) nanLast(d Dialect, expr string) string {
+	if k.Path != nil || (k.DataType != core.FieldTypeFloat && k.DataType != core.FieldTypeDecimal) {
+		return expr
+	}
+	return d.nanLast(expr, k.DataType)
 }
 
 // bareColumn reports whether k's seek element is its column itself, as an
@@ -487,6 +497,7 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 			case k.numberPath():
 				phs[i] = d.pathNumberBound(phs[i])
 			}
+			phs[i] = k.nanLast(d, phs[i])
 		}
 		if k.Nullable || v == nil || effectiveDirection(k, token.Reverse) != effectiveDirection(keys[0], token.Reverse) {
 			native = false
@@ -545,7 +556,11 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 
 // readsAsNull reports false: float8 and numeric hold NaN and the
 // infinities, NaN after +Infinity and equal to NaN.
-func (PostgresDialect) readsAsNull(core.FieldType, any) bool { return false }
+func (PostgresDialect) readsAsNull(t core.FieldType, v any) bool {
+	return pgReadsAsNull(t, v)
+}
+
+func pgReadsAsNull(core.FieldType, any) bool { return false }
 
 // readsAsNull reports a float's NaN, which SQLite stores as NULL, and a
 // decimal key's NaN or infinity: a decimal column holds a number literal,
@@ -557,7 +572,11 @@ func (SQLiteDialect) readsAsNull(t core.FieldType, v any) bool {
 
 // pathNumberBound reads the bound through DecimalOrder: a number member
 // orders as numeric, exactly.
-func (d PostgresDialect) pathNumberBound(ph string) string { return d.DecimalOrder(DecimalParam(ph)) }
+func (d PostgresDialect) pathNumberBound(ph string) string {
+	return pgPathNumberBound(d, ph)
+}
+
+func pgPathNumberBound(d postgresFamily, ph string) string { return d.DecimalOrder(DecimalParam(ph)) }
 
 // pathNumberBound casts the bound AS NUMERIC: an INTEGER where its text is
 // one within 64 bits, otherwise the REAL nearest it, as json_extract reads

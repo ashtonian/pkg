@@ -40,12 +40,17 @@ func quoteLiteralReadsAsItself(t *testing.T, engine Engine) {
 		selects(t, connect(t), dialect.SQLite{}.QuoteLiteral)
 		return
 	}
-	for _, setting := range []string{"on", "off"} {
+	// CockroachDB has standard_conforming_strings on alone.
+	settings, quote := []string{"on", "off"}, dialect.Postgres{}.QuoteLiteral
+	if b.engine == Cockroach {
+		settings, quote = settings[:1], dialect.Cockroach{}.QuoteLiteral
+	}
+	for _, setting := range settings {
 		t.Run("standard_conforming_strings "+setting, func(t *testing.T) {
 			conn := connect(t)
 			_, err := conn.ExecContext(t.Context(), "SET standard_conforming_strings = "+setting)
 			require.NoError(t, err)
-			selects(t, conn, dialect.Postgres{}.QuoteLiteral)
+			selects(t, conn, quote)
 		})
 	}
 }

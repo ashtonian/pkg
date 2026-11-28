@@ -23,6 +23,8 @@ updates:
       - /parse
       - /parse/client
       - /parse/examples/server
+      - /parse/internal/pgxconn
+      - /parse/parsecrdb
       - /parse/parsememory
       - /parse/parsepgx
       - /parse/parsesql

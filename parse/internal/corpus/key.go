@@ -639,7 +639,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		// key 400ns past t0 names t0's row there and no row on SQLite.
 		finer := []parse.RowUpdate{{Key: parse.Key{ktT0.Add(400 * time.Nanosecond)}, Patch: ktPatch(t, g.ticks, `{"name":"zéro"}`)}}
 		res, err := g.ticks.UpdateBatch(t.Context(), finer, parse.Scope{}, parse.UpdateBatchLimits{})
-		if b.engine == Postgres {
+		if b.postgresFamily() {
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
 			assert.Equal(t, ktText(ktT0), ktTickKey(res.Changed[0]))

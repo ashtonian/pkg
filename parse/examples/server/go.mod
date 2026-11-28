@@ -6,7 +6,7 @@ require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/ashtonian/pkg/config v0.14.0
 	github.com/ashtonian/pkg/config/kongprovider v0.6.0
-	github.com/ashtonian/pkg/parse v0.18.0
+	github.com/ashtonian/pkg/parse v0.19.0
 	github.com/ashtonian/pkg/parse/parsememory v0.18.0
 	github.com/ashtonian/pkg/parse/parsepgx v0.18.0
 	github.com/ashtonian/pkg/parse/parsesql v0.18.0
@@ -17,6 +17,7 @@ require (
 require (
 	github.com/ashtonian/pkg/gowalker v0.10.0 // indirect
 	github.com/ashtonian/pkg/jsonvalue v0.1.0 // indirect
+	github.com/ashtonian/pkg/parse/internal/pgxconn v0.19.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
@@ -56,6 +57,7 @@ require (
 // The example runs against the Parse working tree it sits in.
 replace (
 	github.com/ashtonian/pkg/parse => ../..
+	github.com/ashtonian/pkg/parse/internal/pgxconn => ../../internal/pgxconn
 	github.com/ashtonian/pkg/parse/parsememory => ../../parsememory
 	github.com/ashtonian/pkg/parse/parsepgx => ../../parsepgx
 	github.com/ashtonian/pkg/parse/parsesql => ../../parsesql

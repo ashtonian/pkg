@@ -167,6 +167,8 @@ func (s *updateSink[T]) Keys() (changed, unchanged []core.Key, err error) {
 
 func (s *updateSink[T]) RelationRows(n int64) { s.relations += n }
 
+func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r} }
+
 func (s *updateSink[T]) result() UpdateResult[T] {
 	res := UpdateResult[T]{Changed: s.changed, Unchanged: s.unchanged, RelationRows: s.relations}
 	return res
@@ -219,6 +221,8 @@ func (s *batchSink[T]) Changed(part int, rows backend.Rows) error {
 	s.parts[part].changed = items
 	return err
 }
+
+func (s *batchSink[T]) Reset() { *s = batchSink[T]{r: s.r} }
 
 // Split builds the result: as Changed the rows each part wrote, part by
 // part, and as Unchanged the targets each part's writes left.

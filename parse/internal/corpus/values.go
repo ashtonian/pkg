@@ -71,7 +71,7 @@ func civilDateSQL(t *testing.T, engine Engine) {
 // over every column type a decimal is held in: PostgreSQL numeric, with and
 // without a declared scale, and SQLite NUMERIC and REAL.
 func decimalSQL(t *testing.T, engine Engine) {
-	columnTypes := map[Kind][]string{SQLite: {"NUMERIC", "REAL"}, Postgres: {"NUMERIC", "NUMERIC(12,4)"}}
+	columnTypes := map[Kind][]string{SQLite: {"NUMERIC", "REAL"}, Postgres: {"NUMERIC", "NUMERIC(12,4)"}, Cockroach: {"DECIMAL", "DECIMAL(12,4)"}}
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		for _, columnType := range columnTypes[b.engine] {
 			t.Run(columnType, func(t *testing.T) { runDecimalSQL(t, b.with(storing(core.FieldTypeDecimal, columnType))) })
@@ -416,14 +416,16 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 		assert.JSONEq(t, `{"id":"b","at":"07:15:00.25","retention":"PT1H30M","actor_ip":"::ffff:10.0.0.9","network":"10.1.0.0/16",
 			"device":"08:00:2b:01:02:05","allowed_ips":["2001:db8::2"],"spans":["P7D","PT1H"]}`, string(wire))
 		assert.Equal(t, []string{"b"}, ids(`{"retention":"PT90M"}`), "the patch stored the canonical text")
-	}, sessionParams(map[string]string{"IntervalStyle": "sql_standard"}))
+	}, sessionParams(Postgres, map[string]string{"IntervalStyle": "sql_standard"}), sessionParams(Cockroach, map[string]string{"IntervalStyle": "sql_standard"}))
 }
 
 // Timestamps on each backend. SQLite's column holds each row's canonical
 // text, declared TEXT or DATETIME; modernc.org/sqlite scans the DATETIME
 // column's text into a time.Time of the same instant. PostgreSQL's
 // TIMESTAMPTZ column is read on sessions whose TimeZone and DateStyle are
-// neither UTC nor ISO, which the facet keys must not depend on.
+// neither UTC nor ISO, which the facet keys must not depend on;
+// CockroachDB's on sessions whose TimeZone is not UTC and whose DateStyle
+// reads day first, since it writes ISO alone.
 func timestamps(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		switch b.engine {
@@ -431,12 +433,12 @@ func timestamps(t *testing.T, engine Engine) {
 			provider, db := b.open(t)
 			runTimestamps(t, b, provider, db)
 			return
-		case Postgres:
+		case Postgres, Cockroach:
 			provider, db := b.open(t)
 			var zone, style string
 			require.NoError(t, db.QueryRowContext(t.Context(), "SELECT current_setting('TimeZone'), current_setting('DateStyle')").Scan(&zone, &style))
 			require.Equal(t, "Asia/Kolkata", zone)
-			require.Equal(t, "SQL, DMY", style)
+			require.Equal(t, b.variant.SessionParams["DateStyle"], style)
 			runTimestamps(t, b, provider, db)
 			return
 		}
@@ -455,7 +457,8 @@ func timestamps(t *testing.T, engine Engine) {
 				assert.True(t, filtertest.TimestampRecords()[0].At.Equal(at), "scanned %v", at)
 			})
 		}
-	}, sessionParams(map[string]string{"TimeZone": "Asia/Kolkata", "DateStyle": "SQL, DMY"}))
+	}, sessionParams(Postgres, map[string]string{"TimeZone": "Asia/Kolkata", "DateStyle": "SQL, DMY"}),
+		sessionParams(Cockroach, map[string]string{"TimeZone": "Asia/Kolkata", "DateStyle": "ISO, DMY"}))
 }
 
 // runTimestamps writes TimestampRecords through the dialect's MarshalValue,

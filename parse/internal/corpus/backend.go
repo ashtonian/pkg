@@ -35,6 +35,10 @@ const (
 	SQLite Kind = "sqlite"
 	// Postgres is a fresh schema of the PostgreSQL test server.
 	Postgres Kind = "postgres"
+	// Cockroach is a fresh schema of the CockroachDB test server, which
+	// reads PostgreSQL's SQL with the differences filter.CockroachDialect
+	// renders.
+	Cockroach Kind = "cockroachdb"
 	// Memory is a database of the memory provider, which holds its own
 	// tables and runs no SQL.
 	Memory Kind = "memory"
@@ -70,15 +74,15 @@ type Variant struct {
 	// Hooked, on SQLite, reports each statement the database runs to the
 	// hook dbtest.OnStatement puts in its context.
 	Hooked bool
-	// Collation and ContainmentMaxValues configure the PostgreSQL
-	// provider's dialect.
+	// Collation configures the PostgreSQL provider's dialect, and
+	// ContainmentMaxValues the PostgreSQL and CockroachDB providers'.
 	Collation            filter.PostgresCollation
 	ContainmentMaxValues int
 	// PostGIS opens PostgreSQL on the PARSE_POSTGIS_DSN server, PostGIS
 	// enabled.
 	PostGIS bool
-	// SessionParams are PostgreSQL runtime parameters, such as TimeZone,
-	// every connection starts with.
+	// SessionParams are PostgreSQL or CockroachDB runtime parameters, such
+	// as TimeZone, every connection starts with.
 	SessionParams map[string]string
 }
 
@@ -124,6 +128,8 @@ func sqlBackendOf(engine Engine, opts ...sqlBackendOption) sqlBackend {
 		b.dialect = filter.SQLiteDialect{}
 	case Postgres:
 		b.dialect = filter.PostgresDialect{}
+	case Cockroach:
+		b.dialect = filter.CockroachDialect{}
 	case Memory:
 	default:
 		panic("corpus: no engine " + string(engine.Kind))
@@ -155,11 +161,19 @@ func (b sqlBackend) openSettling(t *testing.T, settle time.Duration) (*parse.Pro
 	}
 	v := b.variant
 	v.Settle = settle
-	pg, isPostgres := b.dialect.(filter.PostgresDialect)
-	if isPostgres {
-		v.Collation, v.ContainmentMaxValues = pg.Collation, pg.ContainmentMaxValues
+	switch d := b.dialect.(type) {
+	case filter.PostgresDialect:
+		v.Collation, v.ContainmentMaxValues = d.Collation, d.ContainmentMaxValues
+	case filter.CockroachDialect:
+		v.ContainmentMaxValues = d.ContainmentMaxValues
 	}
 	return b.opener.Open(t, v)
+}
+
+// postgresFamily reports whether b reads PostgreSQL's SQL and holds each
+// value in a type of its own: PostgreSQL and CockroachDB.
+func (b sqlBackend) postgresFamily() bool {
+	return b.engine == Postgres || b.engine == Cockroach
 }
 
 // db opens a fresh database on b for statements the case writes itself.
@@ -216,11 +230,11 @@ func collation(c filter.PostgresCollation) sqlBackendOption {
 	})
 }
 
-// sessionParams opens PostgreSQL connections that start with params, runtime
-// parameters such as TimeZone, set as startup parameters so every
-// connection the pool opens has them.
-func sessionParams(params map[string]string) sqlBackendOption {
-	return on(Postgres, func(b *sqlBackend) {
+// sessionParams opens engine's connections with params, runtime parameters
+// such as TimeZone, set as startup parameters so every connection the pool
+// opens has them.
+func sessionParams(engine Kind, params map[string]string) sqlBackendOption {
+	return on(engine, func(b *sqlBackend) {
 		if b.variant.SessionParams == nil {
 			b.variant.SessionParams = map[string]string{}
 		}
@@ -237,7 +251,9 @@ func hooked() sqlBackendOption {
 // columnType is the column type b declares a column of kind with: SQLite
 // holds integers and booleans as INTEGER, floats as REAL and every other
 // value as text (decimals exactly, timestamps as their canonical text,
-// documents and arrays as JSON); PostgreSQL holds each in its native type.
+// documents and arrays as JSON); PostgreSQL holds each in its native type,
+// and CockroachDB in PostgreSQL's but for the two it lacks: a network
+// prefix in INET, which holds prefixes too, and a MAC address as its text.
 func (b sqlBackend) columnType(kind core.TypeInfo) string {
 	declared, ok := b.storage[kind.Type]
 	if ok {
@@ -272,6 +288,14 @@ func (b sqlBackend) columnType(kind core.TypeInfo) string {
 		return "TIMESTAMPTZ"
 	case core.FieldTypeString:
 		return "TEXT"
+	}
+	if b.engine == Cockroach {
+		switch kind.Type {
+		case core.FieldTypeCIDR:
+			return "INET"
+		case core.FieldTypeMACAddr:
+			return "TEXT"
+		}
 	}
 	// date, time, interval, inet, cidr, macaddr, uuid: PostgreSQL's type
 	// of the name.
@@ -308,7 +332,7 @@ func (b sqlBackend) arg(t testing.TB, kind core.TypeInfo, v any) any {
 	if core.IsDocument(kind.Type) || kind.Type == core.FieldTypeGeo {
 		return documentText(t, v)
 	}
-	if kind.Type == core.FieldTypeArray && b.engine == Postgres {
+	if kind.Type == core.FieldTypeArray && b.postgresFamily() {
 		return v
 	}
 	d, isDecimal := v.(interface {
@@ -443,21 +467,34 @@ func recordRows[T any](t testing.TB, table sqlTable, records []T) [][]any {
 	return rows
 }
 
-// declared is c's column type on b.
+// declared is c's column type on b. CockroachDB declares a column as
+// PostgreSQL does unless the fixture names a type of its own there.
 func (b sqlBackend) declared(c sqlColumn) string {
-	declared, ok := c.as[b.engine]
+	declared, ok := onEngine(c.as, b.engine)
 	if ok {
 		return declared
 	}
 	return b.columnType(c.kind)
 }
 
+// onEngine is m's entry for engine, an engine-keyed fixture: CockroachDB
+// takes PostgreSQL's unless m names one of its own, as it reads
+// PostgreSQL's SQL.
+func onEngine[T any](m map[Kind]T, engine Kind) (T, bool) {
+	v, ok := m[engine]
+	if !ok && engine == Cockroach {
+		v, ok = m[Postgres]
+	}
+	return v, ok
+}
+
 // placeholder is the nth parameter's placeholder in a value of c: on
-// PostgreSQL a document's casts to its json or jsonb column.
+// PostgreSQL and CockroachDB a document's casts to its json or jsonb
+// column.
 func (b sqlBackend) placeholder(n int, c sqlColumn) string {
 	ph := b.dialect.Placeholder(n)
 	declared := b.declared(c)
-	if b.engine == Postgres && (declared == "JSONB" || declared == "JSON") {
+	if b.postgresFamily() && (declared == "JSONB" || declared == "JSON") {
 		return ph + "::" + strings.ToLower(declared)
 	}
 	return ph

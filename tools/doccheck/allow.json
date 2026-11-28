@@ -4,5 +4,11 @@
   },
   "parse/client": {
     "reverse": true
+  },
+  "parse/internal/pgxconn": {
+    "reverse": true
+  },
+  "parse/parsecrdb": {
+    "reverse": true
   }
 }

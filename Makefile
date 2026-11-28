@@ -3,8 +3,13 @@ CORE_MODULES := gowalker jsonvalue gitx
 CONFIG_MODULES := config config/kongprovider
 HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/compress/brotli
 NATIVE_MODULES := process state onepassword
-# parse and its provider modules, which release together at one version.
-PARSE_MODULES := parse parse/parsepgx parse/parsesql parse/parsememory
+# parse and its provider modules, which release together at one version;
+# parse/internal/pgxconn is the pgx transport the PostgreSQL and CockroachDB
+# providers share.
+PARSE_MODULES := parse parse/internal/pgxconn parse/parsepgx parse/parsecrdb parse/parsesql parse/parsememory
+# The modules whose integration tests run on CockroachDB, in its own CI job;
+# the rest run on SQLite and PostgreSQL.
+PARSE_COCKROACH_MODULES := parse/parsecrdb
 # The Go request builder and wire types: standard library only, no SQL suites.
 PARSE_CLIENT_MODULES := parse/client
 TAGGED_MODULES := $(HTTPX_MODULES) $(PARSE_MODULES) $(PARSE_CLIENT_MODULES) $(NATIVE_MODULES)
@@ -78,7 +83,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -145,7 +150,13 @@ test-parse-wasip1:
 
 # SQLite always runs. Supply PARSE_POSTGRES_DSN and PARSE_POSTGIS_DSN for SQL parity.
 test-parse-integration:
-	$(call scoped,go test $(RACE) -count=1 -timeout=15m,$(PARSE_MODULES),integration)
+	$(call scoped,go test $(RACE) -count=1 -timeout=15m,$(filter-out $(PARSE_COCKROACH_MODULES),$(PARSE_MODULES)),integration)
+
+## test-parse-cockroach: the CockroachDB provider's integration tests, its
+## corpus run included, on the server PARSE_COCKROACH_DSN names
+## (parse-cockroach-up). They skip without it, unless PARSE_REQUIRE_COCKROACH=1.
+test-parse-cockroach:
+	$(call scoped,go test $(RACE) -count=1 -timeout=20m,$(PARSE_COCKROACH_MODULES),integration)
 
 # The PostgreSQL integration server: one PostGIS server serves both DSN
 # variables, as in CI. postgis/postgis publishes amd64 images only, so arm64
@@ -159,9 +170,9 @@ PARSE_PG_DSN = postgres://parse:parse@127.0.0.1:$(PARSE_PG_PORT)/parse?sslmode=d
 ## parse-postgres-up: start the PostgreSQL integration server and print the
 ## exports that point the parse tests at it: eval "$(make -s parse-postgres-up)".
 ## A server that stops while starting, or is not ready in time, is removed
-## after its log is printed (tools/postgres-up.sh).
+## after its log is printed (tools/db-up.sh).
 parse-postgres-up:
-	@bash tools/postgres-up.sh --name '$(PARSE_PG_NAME)' --image '$(PARSE_PG_IMAGE)' --platform linux/amd64 \
+	@bash tools/db-up.sh --engine postgres --name '$(PARSE_PG_NAME)' --image '$(PARSE_PG_IMAGE)' --platform linux/amd64 \
 		--port '$(PARSE_PG_PORT)' --user parse --ready-seconds '$(PARSE_PG_READY_SECONDS)'
 	@echo "export PARSE_POSTGRES_DSN='$(PARSE_PG_DSN)'"
 	@echo "export PARSE_POSTGIS_DSN='$(PARSE_PG_DSN)'"
@@ -169,6 +180,30 @@ parse-postgres-up:
 ## parse-postgres-down: stop and remove the PostgreSQL integration server.
 parse-postgres-down:
 	docker rm -f $(PARSE_PG_NAME)
+
+# The CockroachDB integration server, as CI's parse-cockroach job provisions
+# it: one insecure node, pinned by digest (an index of amd64 and arm64
+# images), its memory bounded, a quarter of it the node's cache and a
+# quarter its SQL memory.
+PARSE_CRDB_IMAGE ?= cockroachdb/cockroach:v26.4.1@sha256:13331054ac7b815bcf7d4396e3416d3ef53522be308b5c4a8155079f35fe58a1
+PARSE_CRDB_NAME ?= parse-cockroach
+PARSE_CRDB_PORT ?= 56257
+PARSE_CRDB_MEMORY ?= 2g
+PARSE_CRDB_READY_SECONDS ?= 120
+PARSE_CRDB_DSN = postgresql://root@127.0.0.1:$(PARSE_CRDB_PORT)/parse?sslmode=disable
+
+## parse-cockroach-up: start the CockroachDB integration server and print the
+## export that points the parse tests at it: eval "$(make -s parse-cockroach-up)".
+## A server that stops while starting, or is not ready in time, is removed
+## after its log is printed (tools/db-up.sh).
+parse-cockroach-up:
+	@bash tools/db-up.sh --engine cockroachdb --name '$(PARSE_CRDB_NAME)' --image '$(PARSE_CRDB_IMAGE)' \
+		--port '$(PARSE_CRDB_PORT)' --user parse --memory '$(PARSE_CRDB_MEMORY)' --ready-seconds '$(PARSE_CRDB_READY_SECONDS)'
+	@echo "export PARSE_COCKROACH_DSN='$(PARSE_CRDB_DSN)'"
+
+## parse-cockroach-down: stop and remove the CockroachDB integration server.
+parse-cockroach-down:
+	docker rm -f $(PARSE_CRDB_NAME)
 
 ## test-parse-client: parse/client's unit tests, race detector on, against
 ## parse's recorded wire and corpora (parse/testdata).
@@ -269,7 +304,7 @@ COOKBOOK_PG_DSN = postgres://cookbook:cookbook@127.0.0.1:$(COOKBOOK_PG_PORT)/coo
 ## cookbook-postgres-up: start the cookbook's PostgreSQL server and print the
 ## export that points its tests at it: eval "$(make -s cookbook-postgres-up)".
 cookbook-postgres-up:
-	@bash tools/postgres-up.sh --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
+	@bash tools/db-up.sh --engine postgres --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
 		--port '$(COOKBOOK_PG_PORT)' --user cookbook --ready-seconds '$(COOKBOOK_PG_READY_SECONDS)'
 	@echo "export COOKBOOK_POSTGRES_DSN='$(COOKBOOK_PG_DSN)'"
 

@@ -313,6 +313,10 @@ type UpdateSink interface {
 	Keys() (changed, unchanged []core.Key, err error)
 	// RelationRows counts junction rows the relation changes touched.
 	RelationRows(int64)
+	// Reset discards everything the sink kept, for an executor that runs
+	// the update again from its start after the database aborted its
+	// transaction (parse.ErrSerialization).
+	Reset()
 }
 
 // BatchSink keeps an update batch's rows. An executor may run the batch in
@@ -330,6 +334,9 @@ type BatchSink interface {
 	// Split ends the batch's reads: each part's unchanged rows are its
 	// targets whose keys none of its changed rows hold.
 	Split() error
+	// Reset discards every part the sink kept, for an executor that runs
+	// the batch again from its start (UpdateSink.Reset).
+	Reset()
 }
 
 // Executor runs composed requests. A list's or a facets request's reads

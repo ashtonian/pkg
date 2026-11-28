@@ -3,7 +3,6 @@
 package dialect
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,6 +17,7 @@ func TestDialects(t *testing.T) {
 		first string
 	}{
 		{Postgres{}, KindPostgres, "postgres", "$1"},
+		{Cockroach{}, KindCockroach, "cockroachdb", "$1"},
 		{SQLite{}, KindSQLite, "sqlite", "?1"},
 	} {
 		assert.Equal(t, tc.kind, KindOf(tc.d))
@@ -36,6 +36,10 @@ func TestKindOfDSN(t *testing.T) {
 		{"POSTGRES://h/db", "postgres"},
 		{"PostgreSQL://h/db", "postgres"},
 		{"postgres://h/app.db", "postgres"},
+		{"cockroach://root:secret@h:26257/db", "cockroachdb"},
+		{"cockroachdb://h/db", "cockroachdb"},
+		{"crdb://h/app.db", "cockroachdb"},
+		{"CRDB://h/db", "cockroachdb"},
 		{"sqlite://app", "sqlite"},
 		{"sqlite3:///srv/app.db", "sqlite"},
 		{"file:x.db", "sqlite"},
@@ -74,16 +78,11 @@ func TestKindOfDSN(t *testing.T) {
 }
 
 func TestKindOfDSNRefuses(t *testing.T) {
-	const cockroach = "parse: unsupported DSN: scheme %q: CockroachDB is not supported"
 	for _, tc := range []struct {
 		name string
 		dsn  string
 		want string
 	}{
-		{"cockroach", "cockroach://root:secret@h:26257/db", fmt.Sprintf(cockroach, "cockroach")},
-		{"crdb", "crdb://root:secret@h/db", fmt.Sprintf(cockroach, "crdb")},
-		{"crdb with a .db database", "crdb://h/app.db", fmt.Sprintf(cockroach, "crdb")},
-		{"crdb in capitals", "CRDB://h/db", fmt.Sprintf(cockroach, "CRDB")},
 		{"another database", "mysql://u:secret@h/db", `parse: unsupported DSN: scheme "mysql": ` + supportedDSNs},
 		{"another scheme ending in .db", "mysql://h/app.db", `parse: unsupported DSN: scheme "mysql": ` + supportedDSNs},
 		{"misspelled postgres", "postgress://u:secret@h/db", `parse: unsupported DSN: scheme "postgress": ` + supportedDSNs},

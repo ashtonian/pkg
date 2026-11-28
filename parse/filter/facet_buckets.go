@@ -38,7 +38,7 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 		}
 		paramIdx++
 		args = append(args, v)
-		b.WriteString(expr + " " + op + " " + param(paramIdx))
+		b.WriteString(dialect.nanOrdered(field, expr, op == ">=", expr+" "+op+" "+param(paramIdx)))
 		return nil
 	}
 	b.WriteString("CASE")

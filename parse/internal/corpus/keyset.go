@@ -29,8 +29,9 @@ import (
 
 // A column with a linguistic collation still walks in code-point order —
 // the order the memory backend and filters use — page after page, under
-// either code-point collation (pg_c_utf8, the default, and "C" for
-// PostgreSQL 14–16), and a string range filter seeks in the same order.
+// either code-point collation on PostgreSQL (pg_c_utf8, the default, and
+// "C" for PostgreSQL 14–16) and as a plain STRING on CockroachDB, and a
+// string range filter seeks in the same order.
 func keysetWalkLinguisticCollationWalksByCodePoint(t *testing.T, engine Engine) {
 	schema := &filter.ResourceSchema{Name: "probe", PrimaryKey: []string{"id"}, Fields: map[string]*filter.FieldSchema{
 		"name": {ExternalName: "name", Table: "probe", Column: "name", DataType: core.FieldTypeString, AllowedOperators: []filter.FilterOperator{filter.OpGt}},
@@ -39,13 +40,18 @@ func keysetWalkLinguisticCollationWalksByCodePoint(t *testing.T, engine Engine) 
 		"name": {Table: "probe", Column: "name", DataType: core.FieldTypeString},
 		"id":   {Table: "probe", Column: "id", DataType: core.FieldTypeInt},
 	}}
-	for name, dialect := range map[string]filter.PostgresDialect{
-		"pg_c_utf8": {},
-		"C":         {Collation: filter.CollationC},
-	} {
+	dialects := map[string]filter.Dialect{
+		"pg_c_utf8": filter.PostgresDialect{},
+		"C":         filter.PostgresDialect{Collation: filter.CollationC},
+	}
+	linguistic := `TEXT NOT NULL COLLATE "en-US-x-icu"`
+	if engine.Kind == Cockroach {
+		dialects, linguistic = map[string]filter.Dialect{"STRING": filter.CockroachDialect{}}, `STRING NOT NULL COLLATE "en-US"`
+	}
+	for name, dialect := range dialects {
 		t.Run(name, func(t *testing.T) {
 			db := sqlBackendOf(engine).db(t)
-			_, err := db.ExecContext(t.Context(), `CREATE TABLE probe (id INT PRIMARY KEY, name TEXT NOT NULL COLLATE "en-US-x-icu")`)
+			_, err := db.ExecContext(t.Context(), `CREATE TABLE probe (id INT PRIMARY KEY, name `+linguistic+`)`)
 			require.NoError(t, err)
 			_, err = db.ExecContext(t.Context(), `INSERT INTO probe VALUES (1, 'b'), (2, 'B'), (3, 'a'), (4, 'A'), (5, 'é'), (6, 'z')`)
 			require.NoError(t, err)

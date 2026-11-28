@@ -1,6 +1,6 @@
 //go:build integration
 
-package pgtest
+package pgxtest
 
 import (
 	"fmt"
@@ -13,13 +13,23 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// formDSNEnv names the server of a test that sets its DSN itself.
-const formDSNEnv = "PARSE_DBTEST_FORM_DSN"
+// formDSNEnv names the server of a test that sets its DSN itself, and
+// requireEnv the variable that requires it.
+const (
+	formDSNEnv = "PARSE_DBTEST_FORM_DSN"
+	requireEnv = "PARSE_DBTEST_REQUIRE"
+)
+
+// The PostgreSQL test server, which the tests of the helpers run on.
+const (
+	postgresDSNEnv     = "PARSE_POSTGRES_DSN"
+	requirePostgresEnv = "PARSE_REQUIRE_PG"
+)
 
 // stopped ends a recordingTB's test the way FailNow and SkipNow end a real one.
 type stopped struct{}
@@ -42,8 +52,8 @@ func (r *recordingTB) Skipf(format string, args ...any) {
 	panic(stopped{})
 }
 
-// Without a DSN a fixture skips its test, unless PostgreSQL is required: then
-// it fails the test and names the variable that is missing.
+// Without a DSN a fixture skips its test, unless its server is required:
+// then it fails the test and names the variable that is missing.
 func TestMissingDSN(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -56,14 +66,14 @@ func TestMissingDSN(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(PostgresDSNEnv, "")
-			t.Setenv(RequirePostgresEnv, tt.require)
-			r := record(t, func(r *recordingTB) { Postgres(r) })
+			t.Setenv(formDSNEnv, "")
+			t.Setenv(requireEnv, tt.require)
+			r := record(t, func(r *recordingTB) { NewServer(formDSNEnv, requireEnv, nil).PoolConfig(r) })
 			if tt.wantFail {
-				assert.Contains(t, r.fatal, PostgresDSNEnv)
+				assert.Contains(t, r.fatal, formDSNEnv)
 				assert.Empty(t, r.skip)
 			} else {
-				assert.Contains(t, r.skip, PostgresDSNEnv)
+				assert.Contains(t, r.skip, formDSNEnv)
 				assert.Empty(t, r.fatal)
 			}
 		})
@@ -103,8 +113,8 @@ func TestTimeout(t *testing.T) {
 // Every connection a test opens is on a schema of its own, with public after
 // it, whichever form the server's DSN takes and however the test connects.
 func TestSchemaSearchPath(t *testing.T) {
-	postgresServer.requireSet(t)
-	base, err := pgx.ParseConfig(os.Getenv(PostgresDSNEnv))
+	NewServer(postgresDSNEnv, requirePostgresEnv, nil).RequireSet(t)
+	base, err := pgx.ParseConfig(os.Getenv(postgresDSNEnv))
 	require.NoError(t, err)
 	urlForm, keywordForm := dsnForms(base)
 	forms := []struct{ name, dsn string }{
@@ -114,29 +124,27 @@ func TestSchemaSearchPath(t *testing.T) {
 	const query = `SELECT array_to_string(current_schemas(false), ',')`
 	opens := []struct {
 		name string
-		path func(t *testing.T, s *server) string
+		path func(t *testing.T, s *Server) string
 	}{
-		{"sql.DB", func(t *testing.T, s *server) string {
+		{"sql.DB", func(t *testing.T, s *Server) string {
+			db := stdlib.OpenDB(*s.PoolConfig(t).ConnConfig)
+			t.Cleanup(func() { _ = db.Close() })
 			var path string
-			require.NoError(t, s.open(t).QueryRowContext(Context(t), query).Scan(&path))
+			require.NoError(t, db.QueryRowContext(Context(t), query).Scan(&path))
 			return path
 		}},
-		{"pgx", func(t *testing.T, s *server) string {
+		{"pgx", func(t *testing.T, s *Server) string {
 			ctx := Context(t)
-			conn, err := pgx.ConnectConfig(ctx, s.poolConfig(t).ConnConfig)
+			conn, err := pgx.ConnectConfig(ctx, s.PoolConfig(t).ConnConfig)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = conn.Close(ctx) })
 			var path string
 			require.NoError(t, conn.QueryRow(ctx, query).Scan(&path))
 			return path
 		}},
-		{"pgxpool", func(t *testing.T, s *server) string {
-			ctx := Context(t)
-			pool, err := pgxpool.NewWithConfig(ctx, s.poolConfig(t))
-			require.NoError(t, err)
-			t.Cleanup(pool.Close)
+		{"pgxpool", func(t *testing.T, s *Server) string {
 			var path string
-			require.NoError(t, pool.QueryRow(ctx, query).Scan(&path))
+			require.NoError(t, s.Pool(t).QueryRow(Context(t), query).Scan(&path))
 			return path
 		}},
 	}
@@ -146,7 +154,7 @@ func TestSchemaSearchPath(t *testing.T) {
 			for _, open := range opens {
 				t.Run(open.name, func(t *testing.T) {
 					// current_schemas lists only schemas that exist.
-					schemas := strings.Split(open.path(t, newServer(formDSNEnv, nil)), ",")
+					schemas := strings.Split(open.path(t, NewServer(formDSNEnv, requireEnv, nil)), ",")
 					require.Len(t, schemas, 2)
 					assert.True(t, strings.HasPrefix(schemas[0], "t_"), "the test's schema is first: %v", schemas)
 					assert.Equal(t, "public", schemas[1])
@@ -160,7 +168,7 @@ func TestSchemaSearchPath(t *testing.T) {
 // variable and not the password.
 func TestMalformedDSN(t *testing.T) {
 	t.Setenv(formDSNEnv, "host=127.0.0.1 password=hunter2 port=none")
-	r := record(t, func(r *recordingTB) { newServer(formDSNEnv, nil).poolConfig(r) })
+	r := record(t, func(r *recordingTB) { NewServer(formDSNEnv, requireEnv, nil).PoolConfig(r) })
 	assert.Contains(t, r.fatal, formDSNEnv)
 	assert.NotContains(t, r.fatal, "hunter2")
 }

@@ -183,7 +183,7 @@ func rowDocument(t *testing.T, r patchtest.ApplyRow) map[string]any {
 func storedDocument(t *testing.T, b sqlBackend, db *sql.DB, id int64) map[string]any {
 	t.Helper()
 	query := `SELECT name, note, rank, tags, meta, dims, labels FROM apply_rows WHERE id = ` + b.dialect.Placeholder(1)
-	if b.engine == Postgres {
+	if b.postgresFamily() {
 		query = `SELECT name, note, rank, array_to_json(tags)::text, meta::text, dims::text, labels::text FROM apply_rows WHERE id = $1`
 	}
 	var (
@@ -250,7 +250,7 @@ func applierMergesIntoARawMessageMember(t *testing.T, engine Engine) {
 				_, err = db.ExecContext(ctx, "UPDATE raw_member_rows SET "+res.SetClause+" WHERE id = "+d.Placeholder(res.ParamCount+1), append(res.Args, 1)...)
 				require.NoError(t, err)
 				read := `SELECT doc FROM raw_member_rows WHERE id = 1`
-				if b.engine == Postgres {
+				if b.postgresFamily() {
 					read = `SELECT doc::text FROM raw_member_rows WHERE id = 1`
 				}
 				var stored string

@@ -1,0 +1,68 @@
+# parse/internal/pgxconn
+
+## Overview
+
+The pgx transport parse's two pgx providers share, [`parsepgx`](../../parsepgx/README.md) (PostgreSQL) and [`parsecrdb`](../../parsecrdb/README.md) (CockroachDB): a pgx pool, or a transaction on one, as the connection the SQL executor ([`internal/sqlexec`](../sqlexec/)) sends a resource's statements on. The two databases speak one wire protocol and answer these statements alike, so the providers differ only in their dialect, their settings and what they wrap around the executor (CockroachDB's retries and follower reads); everything pgx-specific is here, once.
+
+- The statements of one step go in one pgx batch, one round trip, and every result is read through its step, even past a step that panics, so the connection is left idle (`send`).
+- An update runs in a transaction of its own (`DB.Transact`: `BEGIN`, its batches, then `COMMIT` once every returned row has scanned) or, in a transaction the caller began, under a savepoint the provider names, released once the update succeeds and rolled back to otherwise (`NewTx`). Each settling statement runs under `sqlexec.Settle`, past the caller's cancellation and bounded by the provider's settle timeout.
+- Every failure is reported as the statement it is (`parse.StatementFailed`), marked with the parse sentinel its SQLSTATE means: `40001` and `40P01` are `parse.ErrSerialization` (`classify`); a `COMMIT` that may have taken — `40003`, CockroachDB's ambiguous result, a lost connection, a settle timeout or a `FATAL` while it was in flight — is `parse.ErrCommitUnknown` (`commitFailed`).
+- `PoolConfig` reads a DSN into a `pgxpool.Config` with the providers' pool limits (`Limits`), refusing a limit out of range or a DSN that sets them itself (`pool_*`), and never quoting the DSN.
+- `ServerProduct` names the database product a pool's server runs (`ProductPostgreSQL`, `ProductCockroachDB`), so each provider refuses the other's server when it opens.
+
+It is a module of its own because it imports pgx, which parse's root module must not require, and it is internal: only parse's provider modules import it. It releases with parse at one version ([release-please](../../../tools/release-please/README.md)), its `contract.go` refusing another release of parse as each provider's does.
+
+## Configuration
+
+None of its own. The settle timeout, the savepoint's name and the pool's limits are the providers' settings, passed in by `parsepgx` and `parsecrdb` (their `Config` tables).
+
+| Input | Type | Set by | Description |
+|---|---|---|---|
+| `savepoint` (`NewDB`, `NewTx`) | string | the provider | The savepoint an update takes in a caller's transaction: `parsepgx_update`, `parsecrdb_update` |
+| `settle` (`Transact`) | `time.Duration` | the provider's `settle_timeout` | Bound on each `COMMIT`, `ROLLBACK`, `RELEASE SAVEPOINT` and `ROLLBACK TO SAVEPOINT` |
+| `Limits` (`PoolConfig`) | struct | the provider's `max_conns`, `min_conns`, `max_conn_lifetime`, `max_conn_idle_time`, `health_check_period`, `connect_timeout` | The pool's limits, each refused out of range by its configuration key |
+
+## External Dependencies
+
+- `github.com/jackc/pgx/v5` — the pool, batches, transactions and `*pgconn.PgError`.
+- `github.com/ashtonian/pkg/parse` — the sentinels and `parse.StatementFailed`, and its internal `backend` and `sqlexec` contracts.
+
+## API
+
+- `NewDB(pool, savepoint) DB` — the pool as a SQL provider's database (`sqlexec.DB`): `Send`, `Transact`, `Begin`, `BeginTx` (with `pgx.TxOptions`, such as a follower read's `BeginQuery`).
+- `NewTx(tx pgx.Tx, savepoint) sqlexec.Tx` — a transaction on the pool as the executor's transaction: `Send`, `Transact` under the savepoint, `Commit`, `Rollback`.
+- `PoolConfig(dsn, Limits) (*pgxpool.Config, error)` — the pool configuration for a DSN with the providers' limits.
+- `ServerProduct(ctx, pool) (string, error)` — `version()`'s first word: `ProductPostgreSQL` or `ProductCockroachDB`.
+- `pgxtest` (tests only, build tag `integration`) — `NewServer(dsnEnv, requireEnv, setup)`: a test server named by an environment variable, each test on a fresh schema first on the search path (`Server.Pool`, `Server.PoolConfig`), skipped while the variable is unset unless `requireEnv` is `1`; `Context` and `Timeout` bound each test by `PARSE_TEST_TIMEOUT`.
+
+## Build, Run and Test
+
+From this module's directory:
+
+```bash
+go test -tags=unit ./...                                                       # classification of failed statements and commits
+PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...       # pgxtest's fixture against PostgreSQL
+```
+
+`make test-parse-unit` and `make test-parse-integration` run them with parse's other modules. Every statement this package sends is exercised by the providers' corpora (`TestCorpus` in `parsepgx` and `parsecrdb`).
+
+## Operations
+
+- *Health and metrics*: none of its own; the providers' `Database.Ping` and a pgx tracer on the pool observe it.
+- *Failure modes*: a statement error is a `*parse.StatementError` naming the table and the statement (`page`, `owner`, `begin`, `savepoint`, `release savepoint`, `rollback to savepoint`, `rollback`, `commit`, …), the pgx error under it. A transaction the database aborted whole (`parse.ErrSerialization` on CockroachDB) refuses the rollback to the savepoint too, and the error joins that refusal: the caller's transaction must then be rolled back. A panic while rows are read leaves the batch read to its end and the transaction rolled back, and goes on to the caller.
+- *Troubleshooting*: `dsn: not a PostgreSQL connection string pgx reads` replaces pgx's parse error, which can quote the DSN: check the DSN by hand. `dsn: pool_max_conns: …`: remove the parameter and use the provider's setting.
+
+## Security
+
+No error quotes a DSN or a password. Statement text comes only from the executor's plans, every value a bound argument. The package reads no environment and holds no credentials; `pgxtest` reads its server's DSN from the variable a provider's tests name.
+
+## Code Map
+
+| File | Responsibility |
+|------|----------------|
+| `pgxconn.go` | `DB`, `NewDB`, `NewTx`: batches, the transaction-or-savepoint and its settle, `classify` and `commitFailed`, the json/jsonb columns a result reports |
+| `pool.go` | `Limits`, `PoolConfig` |
+| `server.go` | `ServerProduct`, `ProductPostgreSQL`, `ProductCockroachDB` |
+| `contract.go` | The compile-time check that the parse it builds against is its own release |
+| `commit_test.go` | Which failed statements are `parse.ErrSerialization`, and which failed `COMMIT`s `parse.ErrCommitUnknown` |
+| `pgxtest/` | The test servers' fresh schemas, their deadline and their refusals (`pgxtest_test.go`) |

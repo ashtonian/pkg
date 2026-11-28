@@ -1,14 +1,15 @@
 // Package dialect is the SQL dialect kind parse compiles for: the
-// placeholder, identifier and literal rules of PostgreSQL and SQLite.
+// placeholder, identifier and literal rules of PostgreSQL, CockroachDB and
+// SQLite.
 // filter's dialects embed a kind and add their SQL as methods, which
 // filter.Dialect and the interfaces patch consumes name: SQL differs by
 // database only there. A kind is also what a DSN names (KindOfDSN), which
 // parseprovider holds to the provider its configuration selects.
 //
 // The set is closed. Dialect has an unexported method, so only this
-// package's Postgres and SQLite, and the types embedding them, implement
-// it. A new SQL provider is a kind here and a type in filter implementing
-// filter.Dialect.
+// package's Postgres, Cockroach and SQLite, and the types embedding them,
+// implement it. A new SQL provider is a kind here and a type in filter
+// implementing filter.Dialect.
 package dialect
 
 import (
@@ -25,7 +26,8 @@ var ErrUnknownDSN = errors.New("parse: unsupported DSN")
 // Dialect is the dialect-specific part of a statement: its kind, its
 // placeholders and identifier quoting.
 type Dialect interface {
-	// Name is the dialect's name for messages: "postgres" or "sqlite".
+	// Name is the dialect's name for messages: "postgres", "cockroachdb"
+	// or "sqlite".
 	// SQL is chosen by the dialect's methods, never by name.
 	Name() string
 	// Placeholder is the nth parameter's placeholder (1-based): "$1" on
@@ -50,6 +52,7 @@ type Kind uint8
 const (
 	KindPostgres Kind = iota + 1
 	KindSQLite
+	KindCockroach
 )
 
 // KindOf is d's kind.
@@ -62,6 +65,8 @@ func (k Kind) String() string {
 		return "postgres"
 	case KindSQLite:
 		return "sqlite"
+	case KindCockroach:
+		return "cockroachdb"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -72,20 +77,18 @@ func Unsupported(k Kind, what string) error {
 	return fmt.Errorf("parse: %s has no form for dialect %s", what, k)
 }
 
-const supportedDSNs = "want a postgres:// or postgresql:// URL, a sqlite:// or sqlite3:// URL, a file: URI, :memory:, or an absolute, ./ or ../ path to a .db, .sqlite or .sqlite3 file"
+const supportedDSNs = "want a postgres:// or postgresql:// URL, a cockroach://, cockroachdb:// or crdb:// URL, a sqlite:// or sqlite3:// URL, a file: URI, :memory:, or an absolute, ./ or ../ path to a .db, .sqlite or .sqlite3 file"
 
 // KindOfDSN is the database a connection string names, decided by its form
 // alone.
-// A postgres:// or postgresql:// URL is PostgreSQL. SQLite is a sqlite:// or
+// A postgres:// or postgresql:// URL is PostgreSQL, and a cockroach://,
+// cockroachdb:// or crdb:// URL CockroachDB. SQLite is a sqlite:// or
 // sqlite3:// URL, a file: URI (lower case, as SQLite reads it), :memory:,
 // or a path to a .db, .sqlite or .sqlite3 file, before any ?query, that is
 // absolute (/…, C:\…, C:/…, \\server\…, \\?\C:\…) or relative through ./ or ../ (or
 // .\ and ..\). Schemes and extensions match case-insensitively.
 //
 // Anything else is refused, because another driver's DSN takes its form:
-//   - CockroachDB's cockroach:// and crdb://, where the PostgreSQL dialect's
-//     SQL has never been verified (a postgres:// URL to a CockroachDB
-//     cluster cannot be told apart and selects PostgreSQL);
 //   - a bare name such as app.db or data/app.db, which a keyword/value
 //     string (host=h dbname=app.db), a MySQL DSN (u:pw@tcp(h)/app.db) or an
 //     Oracle easy connect (dbhost:1521/app.db) also ends as;
@@ -95,7 +98,8 @@ const supportedDSNs = "want a postgres:// or postgresql:// URL, a sqlite:// or s
 // The accepted forms are SQLite's own and filesystem paths, but any string
 // is a SQLite file name, so a form is evidence, not proof: another driver's
 // DSN that takes one, such as a MySQL user named file (file:pw@tcp(h)/db),
-// selects SQLite, as a postgres:// URL to CockroachDB selects PostgreSQL.
+// selects SQLite, as a postgres:// URL to a CockroachDB cluster, which
+// speaks PostgreSQL's protocol, selects PostgreSQL.
 //
 // Errors name the scheme and never the DSN, which may carry a password.
 func KindOfDSN(dsn string) (Kind, error) {
@@ -110,8 +114,8 @@ func KindOfDSN(dsn string) (Kind, error) {
 			return KindPostgres, nil
 		case "sqlite", "sqlite3":
 			return KindSQLite, nil
-		case "cockroach", "crdb":
-			return 0, fmt.Errorf("%w: scheme %q: CockroachDB is not supported", ErrUnknownDSN, scheme)
+		case "cockroach", "cockroachdb", "crdb":
+			return KindCockroach, nil
 		default:
 			return 0, fmt.Errorf("%w: scheme %q: %s", ErrUnknownDSN, scheme, supportedDSNs)
 		}
@@ -213,6 +217,25 @@ func (Postgres) Placeholder(n int) string { return placeholder('$', n) }
 
 // QuoteIdent quotes name per the SQL standard.
 func (Postgres) QuoteIdent(name string) string { return quoteIdent(name) }
+
+// Cockroach is CockroachDB, which speaks PostgreSQL's protocol: $n
+// placeholders, and Postgres's identifier and literal rules.
+type Cockroach struct{}
+
+// Name returns "cockroachdb".
+func (Cockroach) Name() string { return KindCockroach.String() }
+
+func (Cockroach) kind() Kind { return KindCockroach }
+
+// MaxParams is 65535, PostgreSQL's protocol's bound, which CockroachDB
+// speaks.
+func (Cockroach) MaxParams() int { return 65535 }
+
+// Placeholder returns "$n"; a non-positive n panics, as for Postgres.
+func (Cockroach) Placeholder(n int) string { return placeholder('$', n) }
+
+// QuoteIdent quotes name per the SQL standard.
+func (Cockroach) QuoteIdent(name string) string { return quoteIdent(name) }
 
 // SQLite is SQLite: ?n placeholders.
 type SQLite struct{}

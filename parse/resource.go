@@ -300,6 +300,13 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		return nil, err
 	}
 	r.computedSQL = r.filterSchema.ComputedSQL()
+	if r.dialect != nil {
+		err = filter.CheckFacets(r.filterSchema, r.dialect)
+		if err != nil {
+			unsupported := &UnsupportedError{Provider: p.name, Capability: "the facets the schema declares"}
+			return nil, fmt.Errorf("parse: %s: %w: %w", table, unsupported, err)
+		}
+	}
 	if err := r.readExprs.checkDocuments(r.filterSchema, r.sortSchema); err != nil {
 		return nil, err
 	}

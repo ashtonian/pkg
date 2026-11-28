@@ -88,14 +88,14 @@ func pgPathDocument(d dialect.Dialect, p *JSONPath) string {
 
 // pgTypedMember is a JSON value of type t, NULL when it has another kind:
 // kind is its jsonb_typeof, text its text (->> or #>> '{}').
-func pgTypedMember(t core.FieldType, kind, text string) string {
+func pgTypedMember(d postgresFamily, t core.FieldType, kind, text string) string {
 	switch t {
 	case core.FieldTypeString:
 		return "(CASE WHEN " + kind + " = 'string' THEN " + text + " END)"
 	case core.FieldTypeInt, core.FieldTypeFloat:
-		return "(CASE WHEN " + pgNumberMember(kind, text) + " THEN " + text + "::numeric END)"
+		return "(CASE WHEN " + d.numberMember(kind, text) + " THEN " + text + "::numeric END)"
 	case core.FieldTypeDecimal:
-		return "(CASE WHEN " + pgNumberMember(kind, text) + " THEN " + text + "::numeric WHEN " + kind + " = 'string' AND length" + text + " <= " + strconv.Itoa(decimals.MaxMemberLength) +
+		return "(CASE WHEN " + d.numberMember(kind, text) + " THEN " + text + "::numeric WHEN " + kind + " = 'string' AND length" + text + " <= " + strconv.Itoa(decimals.MaxMemberLength) +
 			" AND " + text + " ~ '" + decimals.PlainRegex + "' THEN " + text + "::numeric END)"
 	case core.FieldTypeBool:
 		return "(CASE WHEN " + kind + " = 'boolean' THEN " + text + "::boolean END)"
@@ -113,8 +113,13 @@ func pgTypedMember(t core.FieldType, kind, text string) string {
 // it was written with kept), has at most core.MaxDecimalDigits digits once
 // its fraction's trailing zeros are dropped.
 func pgNumberMember(kind, text string) string {
-	digits := "length(split_part(ltrim(" + text + ", '-'), '.', 1)) + length(rtrim(split_part(" + text + ", '.', 2), '0'))"
-	return "(" + kind + " = 'number' AND " + digits + " <= " + strconv.Itoa(core.MaxDecimalDigits) + ")"
+	return "(" + kind + " = 'number' AND " + pgDigits(text) + " <= " + strconv.Itoa(core.MaxDecimalDigits) + ")"
+}
+
+// pgDigits counts the digits of text, a number in plain notation, but its
+// fraction's trailing zeros.
+func pgDigits(text string) string {
+	return "length(split_part(ltrim(" + text + ", '-'), '.', 1)) + length(rtrim(split_part(" + text + ", '.', 2), '0'))"
 }
 
 // sqliteNumber holds for a JSON number of kind; for a document member

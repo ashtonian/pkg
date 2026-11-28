@@ -314,7 +314,7 @@ A document and an array compare through one implementation, `internal/canonical`
 
 A `map[string]any` or `json.RawMessage` field is a JSON document (`jsonb` on PostgreSQL, JSON text on SQLite); a struct field is too, once given `filter_ops`. Filtering one, whole or by its declared members, is in [queries](queries.md#json-documents) and [JSON paths](queries.md#json-paths). Patching one:
 
-- Updates: a merge patch merges recursively in SQL on both dialects and in `ApplyValidatedPatch` — siblings survive, nested `null` deletes. A JSON Patch to `/attrs/color` is refused (E2076); with a `/attrs/*` path pattern it parses, and its `add`, `replace` and `remove` compile to SQL on both dialects, siblings kept, failing with E2077 where RFC 6902 does ([document members](#document-members)).
+- Updates: a merge patch merges recursively in SQL on every dialect and in `ApplyValidatedPatch` — siblings survive, nested `null` deletes. A JSON Patch to `/attrs/color` is refused (E2076); with a `/attrs/*` path pattern it parses, and its `add`, `replace` and `remove` compile to SQL on both dialects, siblings kept, failing with E2077 where RFC 6902 does ([document members](#document-members)).
 - Typed documents have additional canonicalization and merge limits; see [typed document behavior](#typed-document-behavior).
 - Empty JSON Pointer tokens address empty object keys, including intermediate keys, when the path schema allows them.
 

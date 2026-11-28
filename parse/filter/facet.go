@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -280,6 +281,35 @@ var facetKeyTypes = map[core.FieldType]bool{
 	core.FieldTypeInt: true, core.FieldTypeFloat: true, core.FieldTypeDecimal: true,
 	core.FieldTypeDate: true, core.FieldTypeTimestamp: true, core.FieldTypeTime: true,
 	core.FieldTypeUUID: true, core.FieldTypeMACAddr: true,
+}
+
+// CheckFacets refuses each facetable field of schema whose facet d does not
+// count as the other dialects do (Dialect.checkTermsFacet), naming the
+// field, wrapping ErrUnsupportedDialect: a resource checks its schema when
+// it is built, so a provider's refusal comes before any request.
+// BuildFacetQuery refuses the same facets.
+func CheckFacets(schema *ResourceSchema, d Dialect) error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(schema.Fields)) {
+		f := schema.Fields[name]
+		if f.Facetable {
+			errs = append(errs, checkDialectFacet(d, name, f, f.facetConfig()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkDialectFacet refuses field name's facet cfg where d does not count
+// it as the other dialects do.
+func checkDialectFacet(d Dialect, name string, f *FieldSchema, cfg *FacetSchema) error {
+	if cfg.Type != FacetTerms {
+		return nil
+	}
+	err := d.checkTermsFacet(f)
+	if err != nil {
+		return fmt.Errorf("facet %s: %w", name, err)
+	}
+	return nil
 }
 
 // facetConfig is f's facet configuration, terms where none is declared.

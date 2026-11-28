@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/dialect"
+	"github.com/ashtonian/pkg/parse/internal/pgxconn"
 	"github.com/ashtonian/pkg/parse/parseprovider"
 )
 
@@ -127,21 +126,12 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 		return nil, errors.New("parsepgx: dsn: empty")
 	case cfg.SettleTimeout <= 0:
 		return nil, fmt.Errorf("parsepgx: settle_timeout: %s: must be positive", cfg.SettleTimeout)
-	case cfg.MaxConns < 1:
-		return nil, fmt.Errorf("parsepgx: max_conns: %d: must be at least 1", cfg.MaxConns)
-	case cfg.MinConns < 0 || cfg.MinConns > cfg.MaxConns:
-		return nil, fmt.Errorf("parsepgx: min_conns: %d: must be from 0 to max_conns (%d)", cfg.MinConns, cfg.MaxConns)
-	case cfg.MaxConnLifetime <= 0:
-		return nil, fmt.Errorf("parsepgx: max_conn_lifetime: %s: must be positive", cfg.MaxConnLifetime)
-	case cfg.MaxConnIdleTime <= 0:
-		return nil, fmt.Errorf("parsepgx: max_conn_idle_time: %s: must be positive", cfg.MaxConnIdleTime)
-	case cfg.HealthCheckPeriod <= 0:
-		return nil, fmt.Errorf("parsepgx: health_check_period: %s: must be positive", cfg.HealthCheckPeriod)
-	case cfg.ConnectTimeout <= 0:
-		return nil, fmt.Errorf("parsepgx: connect_timeout: %s: must be positive", cfg.ConnectTimeout)
 	}
 	kind, kindErr := dialect.KindOfDSN(cfg.DSN)
-	if kindErr == nil && kind != dialect.KindPostgres {
+	switch {
+	case kindErr == nil && kind == dialect.KindCockroach:
+		return nil, fmt.Errorf("parsepgx: dsn: a %s connection string; open CockroachDB with parsecrdb", kind)
+	case kindErr == nil && kind != dialect.KindPostgres:
 		return nil, fmt.Errorf("parsepgx: dsn: a %s connection string", kind)
 	}
 	// A URL of another scheme is refused as KindOfDSN names it; pgx reads
@@ -150,24 +140,16 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 	if isURL && kindErr != nil {
 		return nil, fmt.Errorf("parsepgx: dsn: %w", kindErr)
 	}
-	connConfig, err := pgx.ParseConfig(cfg.DSN)
+	poolConfig, err := pgxconn.PoolConfig(cfg.DSN, pgxconn.Limits{
+		MaxConns:          cfg.MaxConns,
+		MinConns:          cfg.MinConns,
+		MaxConnLifetime:   cfg.MaxConnLifetime,
+		MaxConnIdleTime:   cfg.MaxConnIdleTime,
+		HealthCheckPeriod: cfg.HealthCheckPeriod,
+		ConnectTimeout:    cfg.ConnectTimeout,
+	})
 	if err != nil {
-		return nil, errors.New("parsepgx: dsn: not a PostgreSQL connection string pgx reads")
+		return nil, fmt.Errorf("parsepgx: %w", err)
 	}
-	for param := range connConfig.RuntimeParams {
-		if strings.HasPrefix(param, "pool_") {
-			return nil, fmt.Errorf("parsepgx: dsn: %s: the pool is set by the max_conns, min_conns and other pool settings", param)
-		}
-	}
-	poolConfig, err := pgxpool.ParseConfig(cfg.DSN)
-	if err != nil {
-		return nil, errors.New("parsepgx: dsn: not a PostgreSQL connection string pgx reads")
-	}
-	poolConfig.MaxConns = cfg.MaxConns
-	poolConfig.MinConns = cfg.MinConns
-	poolConfig.MaxConnLifetime = cfg.MaxConnLifetime
-	poolConfig.MaxConnIdleTime = cfg.MaxConnIdleTime
-	poolConfig.HealthCheckPeriod = cfg.HealthCheckPeriod
-	poolConfig.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
 	return poolConfig, nil
 }

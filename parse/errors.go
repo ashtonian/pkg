@@ -79,6 +79,17 @@ var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
 // errors.Is matches it; the commit's own error is under it.
 var ErrCommitUnknown = errors.New("commit outcome unknown")
 
+// ErrSerialization is a transaction the database aborted to keep
+// concurrent transactions serializable (SQLSTATE 40001), or one it chose to
+// abort to break a deadlock (40P01): nothing the transaction wrote is kept,
+// and running the whole transaction again may succeed. A provider that
+// retries runs an update in a transaction of its own again, within its
+// bound, before it returns this (parsecrdb). In a caller's transaction
+// (Resource.In) it is returned at once: roll the transaction back and run
+// it again from its start. errors.Is matches it; the database's error is
+// under it.
+var ErrSerialization = errors.New("transaction aborted to keep transactions serializable")
+
 // ErrProviderMismatch is a resource given a transaction of another
 // provider (In), or a relation target built on another provider (Relate):
 // a transaction holds one database's statements, and a relation joins

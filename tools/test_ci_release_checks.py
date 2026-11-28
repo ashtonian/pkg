@@ -263,7 +263,10 @@ class Scope(unittest.TestCase):
             return [f"./{module}/..." for module in modules]
         self.assertEqual(SCOPE_JOBS["test-darwin"]["go"], patterns(make_list("NATIVE_MODULES") + make_list("CONFIG_MODULES")))
         self.assertEqual(SCOPE_JOBS["minimum-go"]["go"], patterns(make_list("HTTPX_MODULES") + ["gitx"]))
-        self.assertEqual(SCOPE_JOBS["parse-postgres"]["go"], patterns(make_list("PARSE_MODULES")))
+        cockroach = make_list("PARSE_COCKROACH_MODULES")
+        self.assertEqual(SCOPE_JOBS["parse-postgres"]["go"], patterns([m for m in make_list("PARSE_MODULES") if m not in cockroach]))
+        self.assertEqual(SCOPE_JOBS["parse-cockroach"]["go"], patterns(cockroach))
+        self.assertLessEqual(set(cockroach), set(make_list("PARSE_MODULES")))
         darwin = re.findall(r"run: make (\S+)", job("test-darwin"))
         self.assertEqual(darwin, ["test-native-unit", "test-native-integration", "test-config"])
 
@@ -282,8 +285,19 @@ class Scope(unittest.TestCase):
         self.assertIn("COOKBOOK_REQUIRE_PG: '1'", job("cookbook-postgres"))
         self.assertEqual(re.findall(r"run: make (\S+)", job("cookbook-postgres")), ["cookbook-integration"])
 
+    def test_parse_cockroach_runs_the_corpus_on_the_makefile_server(self):
+        cockroach = job("parse-cockroach")
+        self.assertIn("PARSE_REQUIRE_COCKROACH: '1'", cockroach)
+        self.assertIn('eval "$(make -s parse-cockroach-up)"\n          make test-parse-cockroach\n', cockroach)
+        self.assertEqual(re.findall(r"run: make (\S+)", cockroach), ["parse-cockroach-down"])
+        self.assertIn("if: always()\n        run: make parse-cockroach-down", cockroach)
+        # The server CI runs is the one the Makefile pins by digest.
+        image = MAKEFILE.split("\nPARSE_CRDB_IMAGE ?= ", 1)[1].split("\n", 1)[0]
+        self.assertRegex(image, r"^cockroachdb/cockroach:v[0-9.]+@sha256:[0-9a-f]{64}$")
+        self.assertNotIn("cockroachdb/cockroach", WORKFLOW)
+
     def test_go_jobs_cover_what_the_change_reaches(self):
-        for name in ("test", "test-darwin", "parse-postgres", "lint"):
+        for name in ("test", "test-darwin", "parse-postgres", "parse-cockroach", "lint"):
             with self.subTest(job=name):
                 self.assertIn(f"PACKAGES: ${{{{ contains(needs.scope.outputs.wide-jobs, '\"{name}\"') && 'all' "
                               "|| needs.scope.outputs.go-args }}", job(name))

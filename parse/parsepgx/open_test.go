@@ -31,7 +31,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"no DSN", func(c *parsepgx.Config) { c.DSN = "" }, "parsepgx: dsn: empty"},
 		{"no settle timeout", func(c *parsepgx.Config) { c.SettleTimeout = 0 }, "parsepgx: settle_timeout: 0s: must be positive"},
 		{"a SQLite DSN", func(c *parsepgx.Config) { c.DSN = "./app.db" }, "parsepgx: dsn: a sqlite connection string"},
-		{"CockroachDB", func(c *parsepgx.Config) { c.DSN = "cockroach://root:" + secret + "@db:26257/app" }, `parsepgx: dsn: parse: unsupported DSN: scheme "cockroach": CockroachDB is not supported`},
+		{"CockroachDB", func(c *parsepgx.Config) { c.DSN = "cockroach://root:" + secret + "@db:26257/app" }, "parsepgx: dsn: a cockroachdb connection string; open CockroachDB with parsecrdb"},
 		{"no PostgreSQL connection string", func(c *parsepgx.Config) { c.DSN = "host=db port=notaport password=" + secret }, "parsepgx: dsn: not a PostgreSQL connection string pgx reads"},
 		{"the DSN's pool size", func(c *parsepgx.Config) { c.DSN = "postgres://app:" + secret + "@db/app?pool_max_conns=50" }, "parsepgx: dsn: pool_max_conns: the pool is set by the max_conns, min_conns and other pool settings"},
 		{"another collation", func(c *parsepgx.Config) { c.Collation = "en_US" }, `parsepgx: collation: "en_US": want pg_c_utf8 or C`},

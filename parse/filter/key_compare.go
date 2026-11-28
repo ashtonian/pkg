@@ -42,6 +42,10 @@ func keyOperand(d Dialect, f *FieldSchema) string {
 // KeyOperand renders what a key column, read as expr and typed t, compares
 // by (keyOperand).
 func (d PostgresDialect) KeyOperand(expr string, t core.TypeInfo) string {
+	return pgKeyOperand(d, expr, t)
+}
+
+func pgKeyOperand(d postgresFamily, expr string, t core.TypeInfo) string {
 	return keyOperand(d, keyField("", expr, t))
 }
 
@@ -165,12 +169,20 @@ func (s keySetOn) position(i int) []any {
 // rows of table's own row type (jsonb_populate_recordset), so each
 // position takes its column's type and the key index serves the semi-join.
 func (d PostgresDialect) KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
+	return pgKeyIn(d, table, alias, columns, types, keys, member, bind)
+}
+
+func pgKeyIn(d postgresFamily, table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
 	return d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
 }
 
 // keyIn is KeyIn with each column read as read renders it. table, which
 // may name its schema, types the keys of several columns.
 func (d PostgresDialect) keyIn(table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
+	return pgKeyInRead(d, table, read, columns, types, keys, member, bind)
+}
+
+func pgKeyInRead(d postgresFamily, table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
 	s, err := newKeySet(table, read, columns, types, keys)
 	if err != nil {
 		return "", err
@@ -299,6 +311,10 @@ func (SQLiteDialect) StoredKeyValue(_ core.TypeInfo, v any) (any, error) { retur
 // have one value. A time of day is canonical at microseconds already
 // (core.ParseLocalTime).
 func (PostgresDialect) StoredKeyValue(t core.TypeInfo, v any) (any, error) {
+	return pgStoredKeyValue(t, v)
+}
+
+func pgStoredKeyValue(t core.TypeInfo, v any) (any, error) {
 	if t.Type != core.FieldTypeTimestamp {
 		return v, nil
 	}

@@ -101,7 +101,8 @@ jobs:
             {
               "test": {"go": ["./..."]},
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
-              "parse-postgres": {"go": ["./parse/...", "./parse/parsepgx/...", "./parse/parsesql/...", "./parse/parsememory/..."]},
+              "parse-postgres": {"go": ["./parse/...", "./parse/internal/pgxconn/...", "./parse/parsepgx/...", "./parse/parsesql/...", "./parse/parsememory/..."]},
+              "parse-cockroach": {"go": ["./parse/parsecrdb/..."]},
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "parse-sdk": ["parse/sdk/**", "parse/testdata/**", "parse/examples/server/README.md", "tools/check-parse-sdk-*", "tools/check-pnpm.mjs"],
               "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsehttp", "./parse/parsememory"]},
@@ -140,7 +141,7 @@ jobs:
             release-please-config.json
             tools/check-*
             tools/bench-parse.sh
-            tools/postgres-up.sh
+            tools/db-up.sh
             tools/release-please/**
             tools/modarchive/**
             tools/doccheck/**
@@ -321,6 +322,39 @@ jobs:
           # A missing DSN fails the fixture's tests here instead of skipping them.
           PARSE_REQUIRE_PG: '1'
         run: make test-parse-integration
+  # The CockroachDB provider's integration tests, its corpus run included, on
+  # the single node parse-cockroach-up starts in the runner's Docker from the
+  # image the Makefile pins by digest: a service container cannot be given
+  # the node's start-single-node command.
+  parse-cockroach:
+    needs: scope
+    name: parse integration (CockroachDB)
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"parse-cockroach"')
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-pkg
+    timeout-minutes: 45
+    env:
+      PACKAGES: ${{ contains(needs.scope.outputs.wide-jobs, '"parse-cockroach"') && 'all' || needs.scope.outputs.go-args }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Parse CockroachDB integration with race detection
+        env:
+          # A missing DSN fails the fixture's tests here instead of skipping them.
+          PARSE_REQUIRE_COCKROACH: '1'
+        run: |
+          eval "$(make -s parse-cockroach-up)"
+          make test-parse-cockroach
+      - name: Stop CockroachDB
+        if: always()
+        run: make parse-cockroach-down
   # The settings-store recipe documents PostgreSQL's behaviour (the lock row
   # under READ COMMITTED, ON CONFLICT, the octet_length size query); this runs
   # its database tests on SQLite and PostgreSQL. It runs when the recipe, its
@@ -541,7 +575,7 @@ jobs:
 
   accepted:
     name: Preserve complete validation coverage
-    needs: [scope, test, test-darwin, parse-postgres, cookbook-postgres, parse-sdk, minimum-go, modules, lint]
+    needs: [scope, test, test-darwin, parse-postgres, parse-cockroach, cookbook-postgres, parse-sdk, minimum-go, modules, lint]
     # The receipt names the commit this run checked; the merge push reads which
     # jobs passed from GitHub. A dispatched run on a bot's pull request branch
     # checks every job in full and records too.

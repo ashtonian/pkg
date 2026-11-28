@@ -240,7 +240,7 @@ func keyConstraintEmptySetAdmitsNoRow(t *testing.T, engine Engine) {
 		for name, fields := range map[string][]string{"one column": {"warehouse_id"}, "several columns": {"warehouse_id", "sku"}} {
 			t.Run(name, func(t *testing.T) {
 				c := &filter.PolicyConstraint{Fields: fields, Operator: filter.OpIn, Value: []core.Key{}}
-				for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+				for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}, filter.SQLiteDialect{}} {
 					_, err := keyWhere(t, d, c)
 					require.NoError(t, err, d.Name())
 				}

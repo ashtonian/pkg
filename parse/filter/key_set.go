@@ -191,6 +191,10 @@ func (b *SQLBuilder) buildKeySet(s *buildState, node *FilterNode) (string, error
 // keyText is the compact JSON array of the expressions' texts, the text
 // core.KeyText gives a key of several columns.
 func (d PostgresDialect) keyText(exprs []string) string {
+	return pgKeyText(d, exprs)
+}
+
+func pgKeyText(d postgresFamily, exprs []string) string {
 	texts := make([]string, len(exprs))
 	for i, e := range exprs {
 		texts[i] = d.textKey(e)

@@ -162,7 +162,21 @@ type Dialect interface {
 	// bound at ph as the member's canonical decimal text (KeyValue), as the
 	// dialect compares the member the key orders by.
 	pathNumberBound(ph string) string
+	// nanLast renders what orders expr, a float or decimal column's value
+	// of type t or a bound of one, with NaN after +Infinity, as PostgreSQL
+	// and Evaluate order it: expr itself where the database orders NaN so,
+	// or holds none.
+	nanLast(expr string, t core.FieldType) string
+	// nanOrdered is comparison, expr compared with a finite bound and
+	// holding the values above it (>, >=) when above is set or below it
+	// (<, <=) otherwise, with a NaN of field's float or decimal column
+	// greater than every bound, as nanLast orders it.
+	nanOrdered(field *FieldSchema, expr string, above bool, comparison string) string
 
+	// checkTermsFacet refuses a terms facet on f whose keys the dialect
+	// cannot render as FacetKeys gives them, wrapping
+	// ErrUnsupportedDialect; nil for any facet it keys.
+	checkTermsFacet(f *FieldSchema) error
 	// numberKey renders an int, float or decimal field's value as its
 	// terms facet key: the canonical decimal text (core.DecimalText)
 	// FacetKeys gives the same value.
