@@ -75,9 +75,11 @@ class ReleaseCommitCI(unittest.TestCase):
         self.assertEqual(group, "ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.release) && github.run_id || github.ref }}")
 
     def test_release_please_runs_ci_on_the_release_commit_once_it_is_tagged(self):
-        self.assertEqual(gate(RELEASE, "ci"), f"github.actor_id == '4212452' && github.event_name == 'push' && {RELEASE_COMMIT}")
-        # The release job creates the tags; they exist once it ends.
-        self.assertEqual(needs(RELEASE, "ci"), ["release-please"])
+        on_release_commit = f"github.actor_id == '4212452' && github.event_name == 'push' && {RELEASE_COMMIT}"
+        self.assertEqual(gate(RELEASE, "ci"), on_release_commit)
+        # The release job creates the tags; they exist once it ends. A
+        # go.work.sum release-sums finds wrong would fail ci on its checksum.
+        self.assertEqual(needs(RELEASE, "ci"), ["release-please", "release-sums"])
 
         ci = job(RELEASE, "ci")
         self.assertIn("uses: ./.github/workflows/ci.yml", ci)
@@ -88,6 +90,16 @@ class ReleaseCommitCI(unittest.TestCase):
         for secret in declared:
             with self.subTest(secret=secret):
                 self.assertIn(f"      {secret}: ${{{{ secrets.{secret} }}}}\n", ci)
+
+    def test_release_please_checks_the_release_commits_go_work_sum_after_tagging(self):
+        # After the tags, so a wrong go.work.sum never holds them back.
+        self.assertEqual(gate(RELEASE, "release-sums"), gate(RELEASE, "ci"))
+        self.assertEqual(needs(RELEASE, "release-sums"), ["release-please"])
+        sums = job(RELEASE, "release-sums")
+        self.assertEqual(permissions(sums), {"contents": "read"})
+        # The manifest the release changed is the commit's first parent's.
+        self.assertIn("          fetch-depth: 2\n", sums)
+        self.assertIn('      - run: node tools/release-please/check-release-sums.mjs --release-commit "$GITHUB_SHA"\n', sums)
 
     def test_the_release_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. In the release run it is

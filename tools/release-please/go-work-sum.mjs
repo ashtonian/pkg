@@ -13,11 +13,10 @@ import { registerPlugin } from 'release-please';
 import { FileNotFoundError } from 'release-please/build/src/errors/index.js';
 import { ManifestPlugin } from 'release-please/build/src/plugin.js';
 import { mergeUpdates } from 'release-please/build/src/updaters/composite.js';
-import { goModSum, parseGoMod, parseGoWork, readGoSum, writeGoSum } from './gomod.mjs';
+import { readGoSum, writeGoSum } from './gomod.mjs';
+import { WORKSPACE_SUMS, requiredSums } from './release-sums.mjs';
 
 export const GO_WORK_SUM = 'go-work-sum';
-const WORKSPACE = 'go.work';
-const WORKSPACE_SUMS = 'go.work.sum';
 
 export class GoWorkSumPlugin extends ManifestPlugin {
   // run sees every candidate's updates, which the merge plugin, the one that
@@ -29,45 +28,19 @@ export class GoWorkSumPlugin extends ManifestPlugin {
     if (separate.length > 0) {
       throw new Error(`${GO_WORK_SUM}: ${separate.join(', ')} release in separate pull requests; the plugin needs one release pull request for every module`);
     }
-    const sums = await this.requiredSums(candidates);
+    const sums = await this.releaseSums(candidates);
     if (sums.length > 0) {
       candidates[0].pullRequest.updates.push({ path: WORKSPACE_SUMS, createIfMissing: true, updater: new GoWorkSum(sums) });
     }
     return candidates;
   }
 
-  // requiredSums returns a go.work.sum entry for each module version the
-  // pull request releases that a workspace module's go.mod, as the pull
-  // request leaves it, requires. A go.mod the pull request leaves unchanged
-  // requires none of them: no workspace build succeeds while one requires an
-  // untagged version. A module outside the workspace keeps its checksums in
-  // its own go.sum.
-  async requiredSums(candidates) {
+  // releaseSums is requiredSums over the files as the release pull request
+  // leaves them.
+  async releaseSums(candidates) {
     const updates = new Map(mergeUpdates(candidates.flatMap(candidate => candidate.pullRequest.updates)).map(update => [posix.normalize(update.path), update]));
-    const read = path => this.finalContent(path, updates.get(path));
-    const workspace = await read(WORKSPACE);
-    if (workspace === undefined) return [];
-
-    const released = new Map();
-    for (const { path, pullRequest } of candidates) {
-      if (!pullRequest.version) continue;
-      const goMod = await read(posix.join(path, 'go.mod'));
-      if (goMod === undefined) continue;
-      released.set(parseGoMod(goMod).module, { version: `v${pullRequest.version}`, sum: goModSum(goMod) });
-    }
-
-    const sums = new Map();
-    for (const dir of parseGoWork(workspace)) {
-      const path = posix.join(dir, 'go.mod');
-      if (path.startsWith('../') || posix.isAbsolute(path) || !updates.has(path)) continue;
-      const goMod = await read(path);
-      if (goMod === undefined) continue;
-      for (const [module, version] of parseGoMod(goMod).requires) {
-        const release = released.get(module);
-        if (release?.version === version) sums.set(module, { path: module, version: `${version}/go.mod`, sum: release.sum });
-      }
-    }
-    return [...sums.values()];
+    const releases = candidates.filter(({ pullRequest }) => pullRequest.version).map(({ path, pullRequest }) => ({ path, version: pullRequest.version.toString() }));
+    return requiredSums(path => this.finalContent(path, updates.get(path)), releases);
   }
 
   // finalContent is a file as the release pull request leaves it: the target

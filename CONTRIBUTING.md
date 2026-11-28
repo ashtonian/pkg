@@ -352,9 +352,11 @@ A pull request's `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block, which re
 The `release notes` workflow checks this on every pull request, and again when its description changes. It reads, with release-please's own parser, each commit the pull request brings and the override, and fails naming each commit or override entry whose type, notes or references release-please would lose. A merge carries no release note of its own, so merges are not read; nor are a commit and its revert on the same branch, which count for nothing. With an override, a commit's problems only warn: release-please reads the override in its place. Run the check before pushing: `pnpm -C tools/release-please install --frozen-lockfile`, then `node tools/release-please/check-commits.mjs --base origin/main`. On main, the release job warns naming each merge whose entry lacks what release-please could not read of one of its branch commits; before the release PR merges, give that pull request's description an override stating its whole change. Once the release is published, repair it by hand: add what release-please would have written (the entry under its type's section, the `BREAKING CHANGE` note, the references) to that version's section of the module's `CHANGELOG.md`, in a `docs` commit of a feature pull request, which releases nothing, never in a release commit, and edit the GitHub release's notes to match the section.
 
 Merge a release PR with a signed merge commit whose diff includes every
-released module, once the `release-pr` run for main's latest push has
-finished: its `go.work.sum` lines (below) hold for the `go.mod` files it was
-built from. If a changelog needs a follow-up edit, do not fast-forward
+released module, and only after `make release-please-check` passes on its
+head. There the check also fetches `origin/main` and fails, `release PR is
+behind main: wait for release-please to rebuild it`, unless the head contains
+it, and fails unless the head's `go.work.sum` holds the lines (below) its
+`go.mod` files require. If a changelog needs a follow-up edit, do not fast-forward
 only that final commit onto main: release-please finds each module's boundary
 by the files changed in its release commit. A final commit that changes only
 one module can cause another module's old changes to appear unreleased.
@@ -389,7 +391,10 @@ release PR computes it from the `go.mod` it leaves, which its tag serves
 ([go.work.sum](tools/release-please/README.md#goworksum)). Merged behind a push
 that changed a released module's `go.mod`, the tag serves another file, and
 every workspace build fails with `verifying <module>@<version>/go.mod: checksum
-mismatch`: delete the line, run `go list -m all` and commit `go.work.sum`.
+mismatch`. The `release-please` workflow's `release-sums` job checks the
+release commit once it is tagged: on a mismatch it fails with the lines to
+commit, keeps the tags, and the release commit's CI does not run. Commit those
+lines to `go.work.sum` in a `chore` pull request.
 Published modules contain no local replacements. Validate candidate archives
 with `make httpx-release-check`, and verify public-proxy installation after
 release. Release a dependency before raising another module's requirement.
@@ -415,7 +420,9 @@ between the merge and the tagging.
 `ci.yml` therefore runs no job on a push whose subject starts with `chore: release main`.
 The change scope's `if` skips it, every job needs the scope, and the run shows as skipped.
 The `release-please` workflow's `ci` job runs `ci.yml` on the commit instead, with `release:
-true`, once the `release-please` job has created the tags. In that run alone, `GOPRIVATE`
+true`, once the `release-please` job has created the tags and the `release-sums` job has
+found the commit's `go.work.sum` holding the checksums of the `go.mod` files they serve
+([Releases](#releases)). In that run alone, `GOPRIVATE`
 is `github.com/ashtonian/pkg`, the path every module of the repository is below. Its jobs
 therefore fetch the repository's own modules straight from their tags on GitHub, with
 `git` over anonymous HTTPS (the runners' checkouts run the same `git`). They skip the proxy
@@ -430,12 +437,15 @@ The run belongs to the `release-please` workflow, whose runs the scope does not 
 the next push is measured from the commit before the release and checks the release's
 changes again. The run has a concurrency group of its own, so a newer push neither replaces
 it nor waits for it. `tools/test_ci_release_commit.py` holds the skip, the call, the
-concurrency group and the `GOPRIVATE` value; `tools/release-please/release-commit.test.mjs`
+concurrency group, the `release-sums` job and the `GOPRIVATE` value;
+`tools/release-please/release-commit.test.mjs`
 holds the subject the workflows test to the title release-please writes for the release PR.
 
-- **The `release-please` run shows `ci` skipped**: the `release-please` job failed. Fix the
-  cause and rerun the run's failed jobs; `ci` follows. Rerunning the push's own `ci` run
-  changes nothing, since it skips again.
+- **The `release-please` run shows `ci` skipped**: the `release-please` or the `release-sums`
+  job failed. For `release-please`, fix the cause and rerun the run's failed jobs; `ci`
+  follows. For `release-sums`, commit the `go.work.sum` lines its log names, then run
+  `ci.yml` on that commit. Rerunning the push's own `ci` run changes nothing, since it skips
+  again.
 - **`unknown revision <dir>/vX.Y.Z` in the release run**: git found no such tag. Check
   `git ls-remote --tags origin <dir>/vX.Y.Z`; if it is missing, the release is missing (see
   the `release-please` job's log).

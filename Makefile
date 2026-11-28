@@ -327,11 +327,13 @@ docs-check:
 	cd parse && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
 
 ## release-please-check: the release workflow's runner (first-parent notes and their release-please wiring),
-## the release-notes check of a pull request's commits, and the repository's pnpm contract (tools/check-pnpm.mjs)
+## the release-notes check of a pull request's commits, and the repository's pnpm contract (tools/check-pnpm.mjs).
+## On a release PR's head, it also checks that the PR contains origin/main and holds the go.work.sum lines its
+## release requires (tools/release-please/check-release-sums.mjs): a precondition of merging it.
 release-please-check:
 	node tools/check-pnpm.mjs
 	node --test tools/check-pnpm.test.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && node --test
+	cd tools/release-please && pnpm install --frozen-lockfile && node --test && node check-release-sums.mjs --pull-request
 
 ## ci: everything CI runs
 ci: lint lint-cookbook test release-check parse-sdk-release-check parse-sdk-registry-check cookbook-check parse-example-check tool-check release-please-check docs-check
