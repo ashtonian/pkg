@@ -14,7 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 CI = (WORKFLOWS / "ci.yml").read_text()
 RELEASE = (WORKFLOWS / "release-please.yml").read_text()
-NIGHTLY = (WORKFLOWS / "nightly.yml").read_text()
 CONFIG = json.loads((ROOT / "release-please-config.json").read_text())
 
 
@@ -97,11 +96,10 @@ class ReleaseCommitCI(unittest.TestCase):
         # proxy and checksum database; in any other run it is empty.
         self.assertEqual(posixpath.commonpath(workspace_modules()), "github.com/ashtonian/pkg")
         self.assertIn("  GOPRIVATE: ${{ inputs.release && 'github.com/ashtonian/pkg' || '' }}\n", workflow_env(CI))
-        # Every job inherits the workflow's env: nothing sets it again, for a
-        # job, a step or a later step's environment, nor for the run's callers.
-        self.assertEqual(len(re.findall(r"GOPRIVATE[:=]", CI)), 1)
-        for caller in (NIGHTLY, RELEASE):
-            self.assertNotRegex(caller, r"GOPRIVATE[:=]")
+        # Every job inherits the workflow's env. Nothing sets it again, for a
+        # job, a step or a later step's environment, and nothing sets what it
+        # implies, which would take precedence over it.
+        self.assertEqual(re.findall(r"\bGO(?:PRIVATE|NOPROXY|NOSUMDB)\b[:=]", CI), ["GOPRIVATE:"])
 
     def test_a_release_commit_is_the_merge_of_the_release_pull_request(self):
         # The merge's subject starts with the release pull request's title,
