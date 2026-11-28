@@ -23,10 +23,7 @@ test('a run publishes the release at its commit while it can still select it', (
     { name: 'sdk-release to come', run: run('in_progress'), jobs: [...tagged], want: { publishes: true, state: 'in progress' } },
     { name: 'sdk-release selecting', run: run('in_progress'), jobs: [...tagged, running('sdk-release')], want: { publishes: true, state: 'in progress' } },
     { name: 'selected, publish to come', run: run('in_progress'), jobs: [...tagged, selected, running('ci / scope')], want: { publishes: true, state: 'in progress' } },
-    // Its own failure is the signal; rerunning its failed jobs selects and publishes the release.
-    { name: 'sdk-release failed', run: run('completed', 'failure'), jobs: [...tagged, done('sdk-release', 'failure', [step('Run tools/release-please/select-publication.mjs', 'failure'), step(SELECTED_STEP, 'skipped')]), done('ci / scope', 'success'), done('publish', 'skipped')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
-    { name: 'ci failed', run: run('completed', 'failure'), jobs: [...tagged, selected, done('ci / scope', 'failure'), done('publish', 'skipped')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
-    { name: 'publish failed', run: run('completed', 'failure'), jobs: [...tagged, selected, done('ci / scope', 'success'), done('publish', 'failure')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
+    { name: 'sdk-release failed, run still going', run: run('in_progress'), jobs: [...tagged, done('sdk-release', 'failure'), running('ci / scope')], want: { publishes: true, state: 'in progress' } },
   ];
   for (const tc of cases) assert.deepEqual(runPublishes(tc.run, tc.jobs), tc.want, tc.name);
 });
@@ -47,6 +44,12 @@ test('a run cancelled, failed before its selection or past it does not publish i
     { name: 'selected nothing, ci replaced', run: run('completed', 'cancelled'), jobs: [...tagged, selectedNone, done('ci / scope', 'cancelled'), done('publish', 'skipped')], want: 'its sdk-release job selected no release' },
     // A run of a workflow without the step selected nothing it records.
     { name: 'no selection step', run: run('in_progress'), jobs: [...tagged, done('sdk-release', 'success', [step('Run tools/release-please/select-publication.mjs', 'success')])], want: 'its sdk-release job selected no release' },
+    // Its release-please job tagged nothing, its sdk-release then failed, and
+    // its published job passed: the tag a later run created at its commit is
+    // named by no one unless that later run refuses it.
+    { name: 'sdk-release failed', run: run('completed', 'failure'), jobs: [...tagged, done('sdk-release', 'failure', [step('Run tools/release-please/select-publication.mjs', 'failure'), step(SELECTED_STEP, 'skipped')]), done('ci / scope', 'success'), done('publish', 'skipped'), done('published', 'success')], want: 'failure without publishing it' },
+    { name: 'ci failed', run: run('completed', 'failure'), jobs: [...tagged, selected, done('ci / scope', 'failure'), done('publish', 'skipped')], want: 'failure without publishing it' },
+    { name: 'publish failed', run: run('completed', 'failure'), jobs: [...tagged, selected, done('ci / scope', 'success'), done('publish', 'failure')], want: 'failure without publishing it' },
     { name: 'cancelled after its selection', run: run('completed', 'cancelled'), jobs: [...tagged, selected, done('ci / scope', 'cancelled'), done('publish', 'skipped')], want: 'cancelled without publishing it' },
     { name: 'cancelled before any job', run: run('completed', 'cancelled'), jobs: [], want: 'cancelled without publishing it' },
     { name: 'startup failure', run: run('completed', 'startup_failure'), jobs: [], want: 'startup_failure without publishing it' },

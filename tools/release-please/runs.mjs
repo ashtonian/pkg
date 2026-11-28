@@ -2,9 +2,9 @@
 // release tagged at its commit, read from GitHub's Actions API. A run's
 // sdk-release job selects the release from the tags, so a run whose
 // selection is still to come publishes a release another run tagged; one
-// cancelled, whose release-please or release-sums job did not pass, or
-// whose sdk-release job selected nothing, never does (CONTRIBUTING.md,
-// "Parse SDK publication").
+// whose release-please or release-sums job did not pass, whose sdk-release
+// job selected nothing, or that completed without publishing never does
+// (tools/release-please/README.md, "Operations").
 
 // The release-please workflow's jobs this reads, by the names the API gives
 // them: each job's id, since none sets a name.
@@ -17,9 +17,9 @@ export const SELECTED_STEP = 'Selected a release to publish';
 const PER_PAGE = 100;
 
 // runPublishes says whether a run publishes the release at its commit, and
-// its state in words. A run that failed otherwise fails on its own, and
-// rerunning its failed jobs selects and publishes the release, so it counts
-// as publishing; its published job names the release too.
+// its state in words. A completed run published it or never will: one that
+// failed before selecting the release ran its published job before the tag
+// existed, so only the run that tagged it can name it.
 export function runPublishes(run, jobs) {
   const named = name => jobs.find(job => job.name === name);
   const done = job => job?.status === 'completed';
@@ -40,9 +40,6 @@ export function runPublishes(run, jobs) {
     return { publishes: false, state: `its ${JOBS.select} job selected no release` };
   }
   if (run.status !== 'completed') return { publishes: true, state: run.status.replaceAll('_', ' ') };
-  if (run.conclusion === 'failure') {
-    return { publishes: true, state: `failed after its ${JOBS.release} job; rerunning its failed jobs publishes it` };
-  }
   return { publishes: false, state: `${run.conclusion} without publishing it` };
 }
 
