@@ -410,7 +410,8 @@ every workspace build fails with `verifying <module>@<version>/go.mod: checksum
 mismatch`. The `release-please` workflow's `release-sums` job checks the
 release commit after the `release-please` job, whatever that job's result: on
 every push, each commit the push brought that changed a version in the
-manifest, and each commit `release-please` tagged. On a mismatch it fails with
+manifest to one no tag on its history already releases, and each commit
+`release-please` tagged. On a mismatch it fails with
 the lines to commit, keeps the tags, and the release commit's CI does not run.
 Commit those lines to `go.work.sum` in a `chore` pull request.
 Published modules contain no local replacements. Validate candidate archives

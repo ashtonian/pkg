@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { TagName } from 'release-please/build/src/util/tag-name.js';
+import { Version } from 'release-please/build/src/version.js';
 import { goModSum } from './gomod.mjs';
-import { checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releasesBetween, requireMergeTree, requiredSums } from './release-sums.mjs';
+import { checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releaseTag, releasesBetween, requireMergeTree, requiredSums } from './release-sums.mjs';
 
 const CLI = fileURLToPath(new URL('check-release-sums.mjs', import.meta.url));
 const TITLE = 'chore: release main';
@@ -394,6 +396,76 @@ test("a push is read from a shallow clone's fetched history, and one the history
   run = cli(repo, '--pushed', `${zero}..${feature}`, '--release-shas', '');
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.equal(run.stderr, `check-release-sums failed: the push's before commit ${zero} is not in the history; check each release commit with --release-commit\n`);
+});
+
+// A branch that merged main after a release: the merge changes the manifest
+// to the release's versions, which release-please tagged (tag) on the release
+// commit it merges. That commit lacks its go.work.sum line, as 0.20.0's did.
+function carriedRelease(t, { tag = true } = {}) {
+  const fixture = scratch(t);
+  const { git, commit, releasePullRequest } = fixture;
+  git('switch', '-q', '-c', 'topic');
+  const topic = commit({ 'core/x.go': 'package core\n' }, 'feat(core): x');
+  git('switch', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest({ files: { 'go.work.sum': line('0.1.0', CORE) } }));
+  const release = git('rev-parse', 'HEAD');
+  if (tag) for (const path of ['core', 'provider']) git('tag', `${path}/v0.2.0`, release);
+  git('push', '-q', '--tags', 'origin', 'main');
+  git('switch', '-q', 'topic');
+  git('merge', '-q', '--no-ff', '-m', "Merge branch 'main' into topic", 'main');
+  const sync = git('rev-parse', 'HEAD');
+  git('push', '-q', 'origin', 'topic');
+  return { ...fixture, repo: git('rev-parse', '--show-toplevel'), topic, release, sync };
+}
+
+const missing = sha => [
+  `error: go.work.sum at ${sha} does not hold the go.mod checksums its release requires. Commit the change to main's go.work.sum; the tags stand:`,
+  `+ ${line('0.2.0', CORE).trim()}`,
+  '',
+].join('\n');
+
+test('a merge that carries in an earlier release releases nothing; the release commit answers for it', async t => {
+  const { repo, clone, topic, release, sync, cli } = carriedRelease(t);
+  const carries = `go.work.sum: ${sync} releases nothing: the versions its manifest changes are tagged on commits it merges (core/v0.2.0, provider/v0.2.0)\n`;
+  assert.deepEqual(pushedReleaseCommits(repo, { before: topic, after: sync }), [sync]);
+  let run = cli(repo, '--pushed', `${topic}..${sync}`);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, carries);
+  run = cli(repo, '--release-commit', release, '--release-commit', sync);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, missing(release) + carries);
+
+  // A shallow clone fetches the tags with the history.
+  const shallow = clone('--depth=1', '--branch', 'topic');
+  run = cli(shallow, '--pushed', `${topic}..${sync}`);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, carries);
+});
+
+test('a version whose tag the clone lacks, or names no commit the merge descends from, is checked', async t => {
+  const untagged = carriedRelease(t, { tag: false });
+  let run = untagged.cli(untagged.repo, '--pushed', `${untagged.topic}..${untagged.sync}`);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, missing(untagged.sync));
+
+  // Tags on a commit off the merge's history.
+  const { git, repo, topic, sync, cli } = carriedRelease(t, { tag: false });
+  git('switch', '-q', '-c', 'elsewhere', topic + '^');
+  git('commit', '-q', '--allow-empty', '-m', 'chore: elsewhere');
+  const other = git('rev-parse', 'HEAD');
+  for (const path of ['core', 'provider']) git('tag', `${path}/v0.2.0`, other);
+  run = cli(repo, '--pushed', `${topic}..${sync}`);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, missing(sync));
+});
+
+test("a release's tag is the Go module tag release-please gives its path", () => {
+  const config = JSON.parse(fs.readFileSync(new URL('../../release-please-config.json', import.meta.url), 'utf8'));
+  assert.equal(config['include-component-in-tag'], true);
+  for (const [path, pkg] of Object.entries(config.packages)) {
+    const tag = new TagName(Version.parse('1.2.3'), pkg.component, config['tag-separator'], config['include-v-in-tag']);
+    assert.equal(releaseTag({ path, version: '1.2.3' }), tag.toString(), path);
+  }
 });
 
 // The release-sums job installs no dependency: the release commit checks run

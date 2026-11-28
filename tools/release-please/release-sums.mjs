@@ -157,13 +157,41 @@ export function treeReader(repoDir, treeish) {
 
 // The go.work.sum entries a release requires of tree, a commit or a merge's
 // tree, against parent's manifest, and the corrections its go.work.sum
-// needs.
-async function releaseSums(repoDir, tree, parent) {
+// needs. A version the manifest changes that carried(release) reports was
+// released before is listed in carried, not released.
+async function releaseSums(repoDir, tree, parent, carried = () => false) {
   const read = treeReader(repoDir, tree);
   const parentManifest = await treeReader(repoDir, parent)(MANIFEST);
-  const releases = releasesBetween(parentManifest, await read(MANIFEST));
+  const releases = [];
+  const earlier = [];
+  for (const release of releasesBetween(parentManifest, await read(MANIFEST))) {
+    if (carried(release)) earlier.push(release);
+    else releases.push(release);
+  }
   const sums = await requiredSums(read, releases);
-  return { sums, releases, ...corrections(await read(WORKSPACE_SUMS), sums) };
+  return { sums, releases, carried: earlier, ...corrections(await read(WORKSPACE_SUMS), sums) };
+}
+
+// releaseTag is the tag of a release {path, version}: its directory's Go
+// module tag, which release-please-config.json's include-component-in-tag,
+// tag-separator and include-v-in-tag give each package, its component its
+// path.
+export const releaseTag = ({ path, version }) => (path === '.' ? `v${version}` : `${path}/v${version}`);
+
+// taggedBefore reports whether release's tag names a commit that commit
+// descends from: a merge that carries in an earlier release, such as a
+// branch's merge of main, changes the manifest without releasing it again. A
+// tag the clone lacks counts as none, so the version is checked.
+function taggedBefore(repoDir, release, commit) {
+  const tag = spawnSync('git', ['-C', repoDir, 'rev-parse', '--verify', '--quiet', `refs/tags/${releaseTag(release)}^{commit}`], { encoding: 'utf8' });
+  const tagged = tag.stdout.trim();
+  if (tag.status !== 0 || tagged === commit) return false;
+  const ancestor = spawnSync('git', ['-C', repoDir, 'merge-base', '--is-ancestor', tagged, commit], { encoding: 'utf8' });
+  // Exit status 1 is not an ancestor; anything else is an error.
+  if (ancestor.status !== 0 && ancestor.status !== 1) {
+    throw new Error(`git merge-base --is-ancestor ${tagged} ${commit}: ${`${ancestor.stderr ?? ''}${ancestor.error?.message ?? ''}`.trim()}`);
+  }
+  return ancestor.status === 0;
 }
 
 // requireMergeTree refuses a git older than 2.38, the first whose merge-tree
@@ -217,10 +245,14 @@ export async function checkReleasePullRequest(repoDir, { remote = 'origin', bran
 // pushedReleaseCommits lists the release commits a push brought, oldest
 // first: each commit on after's first-parent chain since before whose
 // manifest differs from its first parent's. A shallow clone fetches the whole
-// history first; a before or after the history lacks (a force push's) throws.
+// history first, and the tags checkReleaseCommit reads; a before or after the
+// history lacks (a force push's) throws.
 export function pushedReleaseCommits(repoDir, { remote = 'origin', before, after }) {
   const git = gitIn(repoDir);
-  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') fetch(repoDir, `the history of ${remote}`, '--unshallow', remote);
+  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
+    fetch(repoDir, `the history of ${remote}`, '--unshallow', remote);
+    fetch(repoDir, `the tags of ${remote}`, remote, 'refs/tags/*:refs/tags/*');
+  }
   for (const [name, revision] of [['before', before], ['after', after]]) {
     if (spawnSync('git', ['-C', repoDir, 'cat-file', '-e', `${revision}^{commit}`]).status !== 0) {
       throw new Error(`the push's ${name} commit ${revision} is not in the history; check each release commit with --release-commit`);
@@ -232,8 +264,9 @@ export function pushedReleaseCommits(repoDir, { remote = 'origin', before, after
 // checkReleaseCommit checks a release commit, the release PR's merge, after
 // its release is tagged: its go.work.sum must hold the lines that the go.mod
 // files its tags serve require. The release is what the merge changed in the
-// manifest against its first parent.
+// manifest against its first parent, less the versions tagged on a commit it
+// descends from (carried), which an earlier release commit holds to its own.
 export async function checkReleaseCommit(repoDir, commit) {
   const sha = gitIn(repoDir)('rev-parse', '--verify', `${commit}^{commit}`).trim();
-  return { commit: sha, ...(await releaseSums(repoDir, sha, `${sha}^1`)) };
+  return { commit: sha, ...(await releaseSums(repoDir, sha, `${sha}^1`, release => taggedBefore(repoDir, release, sha))) };
 }

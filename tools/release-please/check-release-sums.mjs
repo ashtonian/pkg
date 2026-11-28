@@ -6,7 +6,7 @@
 //   node tools/release-please/check-release-sums.mjs --pull-request [--remote origin] [--branch main]
 //   node tools/release-please/check-release-sums.mjs [--pushed <before>..<after>] [--release-shas <json>] [--release-commit <sha>…]
 import { parseArgs } from 'node:util';
-import { checkReleaseCommit, checkReleasePullRequest, pushedReleaseCommits } from './release-sums.mjs';
+import { checkReleaseCommit, checkReleasePullRequest, pushedReleaseCommits, releaseTag } from './release-sums.mjs';
 
 const USAGE = 'give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>';
 
@@ -94,7 +94,10 @@ async function main() {
     console.log(`go.work.sum: the push ${args.pushed.before}..${args.pushed.after} changed no version in .release-please-manifest.json, and release-please tagged no commit; nothing to check`);
   }
   for (const result of results) {
-    if (result.add.length > 0 || result.remove.length > 0) {
+    if (result.releases.length === 0) {
+      const tags = result.carried.map(releaseTag).join(', ');
+      console.log(`go.work.sum: ${result.commit} releases nothing: ${tags === '' ? 'its manifest changes no version' : `the versions its manifest changes are tagged on commits it merges (${tags})`}`);
+    } else if (result.add.length > 0 || result.remove.length > 0) {
       fail(`go.work.sum at ${result.commit} does not hold the go.mod checksums its release requires. Commit the change to ${args.branch}'s go.work.sum; the tags stand:\n${lines(result)}`);
     } else {
       console.log(`go.work.sum at ${result.commit} holds ${counted(result)}`);
