@@ -143,6 +143,7 @@ func sqlCases() []sqlCase {
 		{name: "ComposedPatch_ApplyAgreesWithTheDatabase", sqlOnly: "holds ComposedPatch.Apply, which the memory engine's updates run, to the update a SQL database runs", run: composedPatchApplyAgreesWithTheDatabase},
 
 		{name: "RenderRelationOp_Executes", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpExecutes},
+		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: Postgres, run: renderRelationOpWritesThePairColumnsAlone},
 
 		{name: "CanonicalOrder", run: canonicalOrder},
 		{name: "CanonicalOrder_SQLiteTimeColumns", only: SQLite, run: canonicalOrderSQLiteTimeColumns},

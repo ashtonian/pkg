@@ -183,48 +183,36 @@ func pgMemberPath(member []string, bind func(any) string) string {
 	return bind(slices.Clone(member)) + "::text[]"
 }
 
-// RelationRows binds the owners and the values each as a JSON array of
-// records read as rel.JoinTable's own row type (jsonb_populate_recordset),
-// which types each key as its column: PostgreSQL cannot type an untyped
-// array outside a comparison, and a key's Go type does not name its
-// column's type (a string key of a uuid column). A record's member is the
-// column's exact name, the name the quoted column reads. The tenant is a
-// member of each owner record.
+// RelationRows reads the owners and the values back as rows of their key
+// columns alone (keySetOn.pgRows), each column's values one parameter
+// typed as rel.JoinTable's column: a key's Go type does not name its
+// column's type (a string key of a uuid column), and no other column of
+// the pair table is read, so one the pairs leave out takes its default
+// whatever its type. The tenant binds as one parameter typed as its
+// column (pgColumnTyped).
 func (d PostgresDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
-	var tenantValue any
-	if tenant != nil {
-		v, err := tenant.Record()
-		if err != nil {
-			return core.PairRows{}, fmt.Errorf("tenant: %w", err)
-		}
-		tenantValue = v
-	}
-	ownerRows := make([]map[string]any, len(owners))
-	for i, k := range owners {
-		ownerRows[i] = make(map[string]any, len(k)+1)
-		for j, c := range rel.SourceColumns {
-			ownerRows[i][c] = k[j]
-		}
-		if tenant != nil {
-			ownerRows[i][rel.TenantColumn] = tenantValue
-		}
-	}
-	valueRows := make([]map[string]any, len(values))
-	for i, k := range values {
-		valueRows[i] = make(map[string]any, len(k))
-		for j, c := range rel.TargetColumns {
-			valueRows[i][c] = k[j]
-		}
-	}
-	ownersJSON, err := json.Marshal(ownerRows)
+	read := aliasColumns(d, "")
+	ownerSet, err := newKeySet(rel.JoinTable, read, rel.SourceColumns, rel.SourceTypes, owners)
 	if err != nil {
-		return core.PairRows{}, err
+		return core.PairRows{}, fmt.Errorf("owners: %w", err)
 	}
-	valuesJSON, err := json.Marshal(valueRows)
+	valueSet, err := newKeySet(rel.JoinTable, read, rel.TargetColumns, rel.TargetTypes, values)
 	if err != nil {
-		return core.PairRows{}, err
+		return core.PairRows{}, fmt.Errorf("values: %w", err)
 	}
-	rows := core.PairRows{Sources: make([]string, len(rel.SourceColumns)), Targets: make([]string, len(rel.TargetColumns))}
+	ownerRows, err := ownerSet.pgRows(d, "o", rel.SourceColumns, bind)
+	if err != nil {
+		return core.PairRows{}, fmt.Errorf("owners: %w", err)
+	}
+	valueRows, err := valueSet.pgRows(d, "v", rel.TargetColumns, bind)
+	if err != nil {
+		return core.PairRows{}, fmt.Errorf("values: %w", err)
+	}
+	rows := core.PairRows{
+		Sources: make([]string, len(rel.SourceColumns)),
+		Targets: make([]string, len(rel.TargetColumns)),
+		From:    " FROM " + ownerRows + ", " + valueRows,
+	}
 	for i, c := range rel.SourceColumns {
 		rows.Sources[i] = qualified(d, "o", c)
 	}
@@ -232,9 +220,7 @@ func (d PostgresDialect) RelationRows(rel *core.RelationSchema, owners, values [
 		rows.Targets[i] = qualified(d, "v", c)
 	}
 	if tenant != nil {
-		rows.Tenant = qualified(d, "o", rel.TenantColumn)
+		rows.Tenant = pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(tenant.Value), false)
 	}
-	row := "NULL::" + d.QuoteIdent(rel.JoinTable)
-	rows.From = " FROM jsonb_populate_recordset(" + row + ", " + bind(string(ownersJSON)) + "::jsonb) AS o, jsonb_populate_recordset(" + row + ", " + bind(string(valuesJSON)) + "::jsonb) AS v"
 	return rows, nil
 }

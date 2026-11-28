@@ -224,38 +224,6 @@ func relationKeys(keys []core.Key, columns []string, types []core.TypeInfo) ([]c
 	return out, nil
 }
 
-// tenantScalar is a tenant value as a JSON record binds it: the value the
-// database holds (core.StoredValue) as a JSON scalar, an integer as int64
-// or uint64, a float as float64, a string or a boolean, whatever named
-// type holds it, and a value parse types by its Go type (a UUID, a time, a
-// decimal, a network value) as encoding/json writes it: its text.
-func tenantScalar(k any) (any, error) {
-	k, null, err := core.StoredValue(k)
-	if err != nil {
-		return nil, err
-	}
-	if null {
-		return nil, errors.New("null is not a key")
-	}
-	rv := reflect.ValueOf(k)
-	switch rv.Kind() {
-	case reflect.String:
-		return rv.String(), nil
-	case reflect.Bool:
-		return rv.Bool(), nil
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return rv.Int(), nil
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return rv.Uint(), nil
-	case reflect.Float32, reflect.Float64:
-		return rv.Float(), nil
-	}
-	if core.IsKeyType(core.TypeOf(rv.Type()).Type) {
-		return k, nil
-	}
-	return nil, fmt.Errorf("%s is not a key: keys are strings, numbers or booleans", gowalker.TypeText(reflect.TypeOf(k)))
-}
-
 // RelationDialect is the dialect a relation patch's statements are written
 // for, and what a SQL provider implements for them beside SQLDialect: key
 // columns compared as filters compare their types, and the rows an insert
@@ -403,8 +371,7 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	if rel.TargetTable == "" {
 		var tenant *core.PairTenant
 		if r.hasTenant {
-			value := r.opts.TenantValue
-			tenant = &core.PairTenant{Value: value, Record: func() (any, error) { return tenantScalar(value) }}
+			tenant = &core.PairTenant{Value: r.opts.TenantValue}
 		}
 		rows, err := r.d.RelationRows(rel, r.owners, r.values, tenant, s.bind)
 		if err != nil {

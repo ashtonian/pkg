@@ -222,3 +222,38 @@ func renderRelationOpExecutes(t *testing.T, engine Engine) {
 		})
 	})
 }
+
+// A pair table's insert without a target table writes the pair and tenant
+// columns alone, each value read as its column's own type: a column the
+// pairs leave out takes its default though its type is a NOT NULL domain,
+// and a date key the table stores as text is written as the date's text.
+func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		dbtest.Exec(t, db,
+			"CREATE DOMAIN pair_code AS text NOT NULL CHECK (VALUE <> '')",
+			"CREATE DOMAIN pair_note AS text NOT NULL",
+			`CREATE TABLE dated_pairs (owner_id pair_code, day text NOT NULL, tenant_id pair_code, note pair_note DEFAULT 'kept',
+				PRIMARY KEY (owner_id, day, tenant_id))`,
+			`INSERT INTO dated_pairs (owner_id, day, tenant_id) VALUES ('o1', '2026-01-01', 't1')`)
+		d := patchDialectOf(t, b)
+		rel := &core.RelationSchema{
+			JoinTable: "dated_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"}, TenantColumn: "tenant_id",
+			SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeDate}},
+		}
+		for _, op := range []patch.RelationPatchOp{
+			{Field: "days", Schema: rel, Verb: patch.RelationVerbAdd, Values: []any{"2026-01-02", "2026-01-03"}},
+			{Field: "days", Schema: rel, Verb: patch.RelationVerbReplace, Values: []any{"2026-01-03", "2026-01-04"}},
+		} {
+			stmts, err := patch.RenderRelationOp(op, d, []core.Key{{"o1"}, {"o2"}}, patch.RenderRelationOpOptions{TenantValue: "t1"})
+			require.NoError(t, err)
+			rdb := relationDB{db: db, dialect: d}
+			rdb.execute(t, stmts)
+		}
+		got := dbtest.QueryRows[[]any](t, db, `SELECT owner_id, day, tenant_id, note FROM dated_pairs ORDER BY owner_id, day`)
+		assert.Equal(t, [][]any{
+			{"o1", "2026-01-03", "t1", "kept"}, {"o1", "2026-01-04", "t1", "kept"},
+			{"o2", "2026-01-03", "t1", "kept"}, {"o2", "2026-01-04", "t1", "kept"},
+		}, got)
+	})
+}

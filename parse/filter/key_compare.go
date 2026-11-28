@@ -207,21 +207,25 @@ func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any)
 		if err != nil {
 			return "", fmt.Errorf("key set on %s: %w", s.table, err)
 		}
-		arrays[i], quoted[i] = pgColumnTyped(d, s.table, f.ExternalName, bind(texts)), d.QuoteIdent(names[i])
+		arrays[i], quoted[i] = pgColumnTyped(d, s.table, f.ExternalName, bind(texts), true), d.QuoteIdent(names[i])
 	}
 	return "unnest(" + strings.Join(arrays, ", ") + ") AS " + d.QuoteIdent(alias) + "(" + strings.Join(quoted, ", ") + ")", nil
 }
 
-// pgColumnTyped is param, an array, typed as an array of column of
-// table's values: PostgreSQL infers the parameter's type from a NULL of
-// the column, `COALESCE(param, ARRAY[(NULL::<table>).<column>])`. It is
-// the column's own type exactly, a domain, an enum or citext among them,
-// which neither a key's Go type nor a cast from its field type names. No
-// row of table is populated (jsonb_populate_recordset), which would run
-// every other column's input as well, and fail on a NOT NULL domain the
-// row leaves out before any default applies.
-func pgColumnTyped(d Dialect, table, column, param string) string {
-	return "COALESCE(" + param + ", ARRAY[(NULL::" + quoteTable(d, table) + ")." + d.QuoteIdent(column) + "])"
+// pgColumnTyped is param typed as column of table, or with array as an
+// array of the column's values: PostgreSQL infers the parameter's type
+// from a NULL of the column, `COALESCE(param, (NULL::<table>).<column>)`.
+// It is the column's own type exactly, a domain, an enum or citext among
+// them, which neither a key's Go type nor a cast from its field type
+// names. No row of table is populated (jsonb_populate_recordset), which
+// would run every other column's input as well, and fail on a NOT NULL
+// domain the row leaves out before any default applies.
+func pgColumnTyped(d Dialect, table, column, param string, array bool) string {
+	null := "(NULL::" + quoteTable(d, table) + ")." + d.QuoteIdent(column)
+	if array {
+		null = "ARRAY[" + null + "]"
+	}
+	return "COALESCE(" + param + ", " + null + ")"
 }
 
 // pgColumnTexts are members, values of f, as their canonical text

@@ -37,7 +37,7 @@ commands.MustRelate("device", parse.BelongsTo(devices, "device_id"))
 | `Expandable()` | A list may return the related rows beside its own (`expand=<name>`), each under its own field mask (`fields[<name>]`): a has-many's children, a belongs-to's parent, a many-to-many's targets, as visible to the request ([expand related rows](#expand-related-rows)) |
 | `ExpandLimit(n)` | The most rows of the relation an expansion carries per owner (`parse.DefaultExpandLimit`, 20); only beside `Expandable()` |
 | `Facetable()` | A list may count its rows per related key (`facets=<name>`): distinct owners per visible child or target ([facet by related keys](#facet-by-related-keys)). A belongs-to facets through its foreign-key column |
-| `Writable()` | A patch may change a many-to-many's membership with target keys ([change membership](#change-membership)). The pair table must hold nothing but the pairs and their tenant |
+| `Writable()` | A patch may change a many-to-many's membership with target keys ([change membership](#change-membership)). A pair is written as its key columns and tenant alone: any other column of the pair table takes its default |
 | `Describe(label, description)` | The label and description schema discovery serves for the relation field, as the `label` and `description` tags do for a column |
 
 Related rows are live rows only (the target's `DeletedColumn`) and, unless policy-scoped, rows of the request's tenant (the target's `TenantColumn`). A pair table's `Tenant` column is bound to the request's tenant, as one value with every other tenant column the request reaches ([Tenant key](#tenant-key)). A governed list's rows span tenants, and each row's related rows are its own tenant's ([Governed lists](#governed-lists)).
