@@ -159,6 +159,8 @@ const page = await products.list({
   include: ["reviews"],
   facets: ["category"],
   fields: ["id", "name", "price"],
+  expand: ["reviews"],
+  expandFields: { reviews: ["id", "stars"] },
 });
 
 // None of these compiles:
@@ -167,6 +169,8 @@ products.list({ filter: { name: { $gt: "m" } } });        // name declares no gt
 products.list({ filter: { labels: { tier: "gold", $has_key: "env" } } }); // a document member beside an operator
 products.list({ sort: "name,-price" });                   // a comma list: write sort<Products>().asc("name").desc("price")
 products.list({ include: ["category"] });                 // category is no includable relation
+products.list({ expand: ["category"] });                  // category is no expandable relation
+products.list({ expand: ["reviews"], expandFields: { reviews: ["name"] } }); // name is no field Reviews masks
 products.facets(["name"]);                                 // name is not facetable
 ```
 
@@ -178,8 +182,8 @@ products.facets(["name"]);                                 // name is not faceta
 | `sort` | `sort.fields` | `SortField.field`, `sort<X>().asc` / `desc`, a sort string's term |
 | `include` | the `includable` fields | `ListOptions.include` |
 | `facet` | the `facetable` fields | `ListOptions.facets`, `facets(fields)` |
-| `mask` | `mask.fields` | `ListOptions.fields`, and an expanded relation's mask on the target's declaration |
-| `expand` | the `expandable` relations | `ExpandableField<X>`, `ExpandFields<X>` |
+| `mask` | `mask.fields` | `ListOptions.fields`, and on the target's declaration the names of an expanded relation's `ListOptions.expandFields` |
+| `expand` | the `expandable` relations | `ListOptions.expand` and the relations of `ListOptions.expandFields` (`ExpandableField<X>`, `ExpandFields<X>`) |
 
 Each of `sort`, `include`, `facet`, `mask` and `expand` is a union of names, `never` for none; a member a declaration leaves out keeps the base's `string`, which takes any name, so a declaration states all six. `filter` is a type literal (`{ … }`, not an interface, which has no index signature to extend the base's with) of `FieldCapability<V, Op, N>` by field name: `V` the value its operands take, `Op` the union of its operators, and `N` what its `$some`, `$none`, `$is` and `$is_not` filter. A relation's `N` is its target's declaration, a JSON array of documents' a type literal of `FieldCapability` by element path (the document's `elements`); without `N` those operators take what they take on a row type's member (`ElementCondition<E>` on a scalar array).
 
@@ -191,7 +195,7 @@ A typed filter takes:
 - on a JSON field, a bare document without `$` members; a document holding them is compared with `{ $eq: doc }`;
 - under `$some`, `$none`, `$is` and `$is_not`, the typed filter of `N`.
 
-A typed sort string is one term, `"price"` or `"-price"`, or the text of a `sort<X>()` builder for the same declaration (`sort<Products>().desc("price").asc("name").toString()`). A comma list written by hand has no type that checks its terms, so it compiles only for a row type; write it as sort fields or with `sort<X>()`. `ExpandableField<X>` and `ExpandFields<X>` are the relations a declaration expands and, by relation, the field mask of its expanded rows (`fields[rel]`), each name one its target's declaration masks.
+A typed sort string is one term, `"price"` or `"-price"`, or the text of a `sort<X>()` builder for the same declaration (`sort<Products>().desc("price").asc("name").toString()`). A comma list written by hand has no type that checks its terms, so it compiles only for a row type; write it as sort fields or with `sort<X>()`. `ExpandableField<X>` and `ExpandFields<X>`, the types of `ListOptions.expand` and `ListOptions.expandFields`, are the relations a declaration expands and, by relation, the field mask of its expanded rows (`fields[rel]`), each name one its target's declaration masks; a relation's target is the `N` its filter field declares.
 
 Code generic over `X` cannot tell whether `X` is a declaration, so the types it derives stay unresolved there. A `FilterExpression<X>` parameter still takes an object literal at each call, and `filter<X>().where(field, value)` takes a `field` of `K extends FilterField<X>` and a `value` of `FilterValue<X, K>`:
 
@@ -203,7 +207,7 @@ function byField<X, K extends FilterField<X>>(field: K, value: FilterValue<X, K>
 
 A value typed from a row type, `T[K]` with `K extends keyof T & string`, is not a `FilterValue<T, K>` in generic code and does not compile as `where`'s operand: type it `FilterValue<T, K>`, as above.
 
-The declarations check object literals as TypeScript checks any: an operator object or document held in a variable of a wider type (`Record<string, unknown>`) is checked by that type alone. A declaration states the schema document it was generated from; the server validates every request against the document it serves now, and `validateBeforeSend` checks that one before sending. Regenerate the declarations when the server's grammar changes. `src/filter/capabilities.test.ts` holds this package's fixture declarations to the recorded schema documents, so its typed tests fail when the server's capabilities move.
+The declarations check object literals as TypeScript checks any: an operator object or document held in a variable of a wider type (`Record<string, unknown>`) is checked by that type alone. A declaration states the schema document it was generated from; the server validates every request against the document it serves now, and `validateBeforeSend` checks that one before sending. Regenerate the declarations when the server's grammar changes. `src/filter/capabilities.test.ts` holds this package's fixture declarations to the recorded schema documents, every name list and relation target, and validates each name they type a mask or an expansion by against those documents, so its typed tests fail when the server's capabilities move.
 
 ## Facets
 
@@ -378,9 +382,9 @@ Three Go-emitted fixtures keep the client on the server's contract; each fails i
 
 | Fixture | Consumed by | Regenerate |
 |---|---|---|
-| `testdata/filter_conformance.json` — `{schemas, cases, sort, list}`: the schema documents of the corpus's resources, and filters, sort strings and list query strings with the server's verdict and E-code | `src/filter/conformance.test.ts`; `src/filter/capabilities.test.ts`, whose declarations must equal its schema documents' operators, sort fields, includable and facetable fields | `go test -tags=unit -run TestEmitFilterConformance ./parse/ -update` |
+| `testdata/filter_conformance.json` — `{schemas, cases, sort, list}`: the schema documents of the corpus's resources, and filters, sort strings and list query strings with the server's verdict and E-code | `src/filter/conformance.test.ts`; `src/filter/capabilities.test.ts`, whose declarations must equal its schema documents' operators, sort fields, includable, facetable and expandable fields, `mask.fields` and relation targets | `go test -tags=unit -run TestEmitFilterConformance ./parse/ -update` |
 | `testdata/patch_conformance.json` — merge patches with the Go parser's verdict and E-code, and the schema document they are checked against | `src/patch/conformance.test.ts` | `go test -tags=unit -run TestEmitPatchConformance ./parse/ -update` |
-| `testdata/sdk_wire.json` — requests as parse's Go client builds them (`parse/client`'s tests hold each one equal, and `parse/client/resource`'s send each one) and the answers `parsehttp`'s handlers gave them: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list, facets, patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`, routed by `parsehttp.ItemPattern` and read by `parsehttp.ItemKey`), the schema routes and their 404, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one; it also sends the composite-key patch, a list, the 422 and the schema 404 through `request`, which holds its key segments, body and answers to the same records (parse serves no create, get or delete, so none is recorded). `src/filter/capabilities.test.ts` sends the lists and facets through a typed handle and holds its declarations to the recorded documents. Both replay through `src/wire.testing.ts`, test code the build leaves out | `go test -tags=integration -run 'TestCorpus/SDKWire' ./parse/parsesql -update` |
+| `testdata/sdk_wire.json` — requests as parse's Go client builds them (`parse/client`'s tests hold each one equal, and `parse/client/resource`'s send each one) and the answers `parsehttp`'s handlers gave them: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list, facets, patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`, routed by `parsehttp.ItemPattern` and read by `parsehttp.ItemKey`), the schema routes and their 404, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one; it also sends the composite-key patch, a list, the 422 and the schema 404 through `request`, which holds its key segments, body and answers to the same records (parse serves no create, get or delete, so none is recorded). `src/filter/capabilities.test.ts` sends the lists, expansions and facets through a typed handle and holds its declarations to the recorded documents. Both replay through `src/wire.testing.ts`, test code the build leaves out | `go test -tags=integration -run 'TestCorpus/SDKWire' ./parse/parsesql -update` |
 
 ## Operations
 

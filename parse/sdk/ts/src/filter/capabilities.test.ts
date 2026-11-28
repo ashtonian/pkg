@@ -21,14 +21,20 @@ import type { FacetResult, FilterExpression, FilterOperator, GeoPoint, ListOptio
 const stringOps = ["eq", "ne", "contains", "like", "ilike", "in", "nin"] as const;
 
 // Each resource's capabilities as its schema document lists them: the
-// operators of each filter field (and of each element path), the sortable,
-// includable and facetable names.
+// operators of each filter field (and of each element path); the sortable,
+// includable, facetable, maskable and expandable names; and the target
+// resource each relation names, whose declaration is the relation's N. A
+// document without a mask has no mask list, and its declaration leaves mask
+// out, so a mask takes any name, as the validator, which checks none, does.
 interface Declared {
   filter: Readonly<Record<string, readonly FilterOperator[]>>;
   elements?: Readonly<Record<string, Readonly<Record<string, readonly FilterOperator[]>>>>;
   sort: readonly string[];
   include: readonly string[];
   facet: readonly string[];
+  mask?: readonly string[];
+  expand: readonly string[];
+  targets?: Readonly<Record<string, string>>;
 }
 
 const wireItems = {
@@ -42,6 +48,9 @@ const wireItems = {
   sort: ["id", "name"],
   include: ["tags"],
   facet: ["name"],
+  mask: ["id", "labels", "name", "unit/si~v"],
+  expand: ["parts"],
+  targets: { parts: "wire_parts" },
 } as const satisfies Declared;
 
 const wireParts = {
@@ -49,6 +58,8 @@ const wireParts = {
   sort: [],
   include: [],
   facet: [],
+  mask: ["id", "item_id", "state"],
+  expand: [],
 } as const satisfies Declared;
 
 // The view a request with `X-Wire-View: env` sees: wire_items with the
@@ -58,15 +69,22 @@ const wireItemsEnv = {
   sort: ["id", "labels.env", "name"],
   include: ["tags"],
   facet: ["labels.env", "name"],
+  mask: wireItems.mask,
+  expand: wireItems.expand,
+  targets: wireItems.targets,
 } as const satisfies Declared;
 
 type Ops<L extends readonly FilterOperator[]> = L[number];
 
 type ItemName = "alpha" | "bravo" | "charlie" | "delta" | "echo";
 
-// The wire corpus's resources. mask and expand are declared from the
-// server's field names; the documents recorded here carry neither member,
-// so the runtime test holds the filter, sort, include and facet lists.
+// The wire corpus's declarations by resource name, as a generated SDK names
+// them: a relation's N is the declaration of the target its document names.
+interface WireResources {
+  wire_items: WireItems;
+  wire_parts: WireParts;
+}
+
 interface WireParts extends ResourceCapabilities {
   filter: {
     id: FieldCapability<string, Ops<typeof wireParts.filter.id>>;
@@ -76,8 +94,8 @@ interface WireParts extends ResourceCapabilities {
   sort: (typeof wireParts.sort)[number];
   include: (typeof wireParts.include)[number];
   facet: (typeof wireParts.facet)[number];
-  mask: "id" | "item_id" | "state";
-  expand: never;
+  mask: (typeof wireParts.mask)[number];
+  expand: (typeof wireParts.expand)[number];
 }
 
 interface WireItems extends ResourceCapabilities {
@@ -85,14 +103,14 @@ interface WireItems extends ResourceCapabilities {
     id: FieldCapability<string, Ops<typeof wireItems.filter.id>>;
     labels: FieldCapability<Record<string, unknown>, Ops<typeof wireItems.filter.labels>>;
     name: FieldCapability<ItemName, Ops<typeof wireItems.filter.name>>;
-    parts: FieldCapability<string, Ops<typeof wireItems.filter.parts>, WireParts>;
+    parts: FieldCapability<string, Ops<typeof wireItems.filter.parts>, WireResources[typeof wireItems.targets.parts]>;
     tags: FieldCapability<string, Ops<typeof wireItems.filter.tags>>;
   };
   sort: (typeof wireItems.sort)[number];
   include: (typeof wireItems.include)[number];
   facet: (typeof wireItems.facet)[number];
-  mask: "id" | "labels" | "name" | "unit/si~v";
-  expand: "parts";
+  mask: (typeof wireItems.mask)[number];
+  expand: (typeof wireItems.expand)[number];
 }
 
 interface WireItemsEnv extends ResourceCapabilities {
@@ -100,8 +118,8 @@ interface WireItemsEnv extends ResourceCapabilities {
   sort: (typeof wireItemsEnv.sort)[number];
   include: (typeof wireItemsEnv.include)[number];
   facet: (typeof wireItemsEnv.facet)[number];
-  mask: WireItems["mask"];
-  expand: WireItems["expand"];
+  mask: (typeof wireItemsEnv.mask)[number];
+  expand: (typeof wireItemsEnv.expand)[number];
 }
 
 // The conformance corpus's resources, which declare what the wire corpus's
@@ -148,10 +166,22 @@ const confEntities = {
   sort: ["count", "created", "id", "name"],
   include: ["parts"],
   facet: ["status"],
+  mask: [
+    "active", "addr", "at", "big", "blob", "count", "created", "day", "dims", "id", "key", "lines", "live",
+    "mac", "meta", "name", "note", "price", "ratio", "score", "serial", "span", "spot", "status", "subnet", "tags",
+  ],
+  expand: [],
+  targets: { owner: "owners", parts: "parts" },
 } as const satisfies Declared;
 
-const confOwners = { filter: { id: ["eq", "in"], name: ["eq", "like"] }, sort: [], include: [], facet: [] } as const satisfies Declared;
-const confParts = { filter: { id: ["eq", "in"], state: ["eq", "ne"] }, sort: [], include: [], facet: [] } as const satisfies Declared;
+const confOwners = { filter: { id: ["eq", "in"], name: ["eq", "like"] }, sort: [], include: [], facet: [], mask: ["id", "name"], expand: [] } as const satisfies Declared;
+const confParts = { filter: { id: ["eq", "in"], state: ["eq", "ne"] }, sort: [], include: [], facet: [], mask: ["id", "state"], expand: [] } as const satisfies Declared;
+
+// The conformance corpus's declarations by resource name.
+interface ConfResources {
+  owners: Owners;
+  parts: Parts;
+}
 
 interface Owners extends ResourceCapabilities {
   filter: {
@@ -161,8 +191,8 @@ interface Owners extends ResourceCapabilities {
   sort: never;
   include: never;
   facet: never;
-  mask: never;
-  expand: never;
+  mask: (typeof confOwners.mask)[number];
+  expand: (typeof confOwners.expand)[number];
 }
 
 interface Parts extends ResourceCapabilities {
@@ -173,13 +203,12 @@ interface Parts extends ResourceCapabilities {
   sort: never;
   include: never;
   facet: never;
-  mask: never;
-  expand: never;
+  mask: (typeof confParts.mask)[number];
+  expand: (typeof confParts.expand)[number];
 }
 
 type Conf<K extends keyof typeof confEntities.filter> = Ops<(typeof confEntities.filter)[K]>;
 
-// The corpus records no mask or expandable relation for conf_entities.
 interface ConfEntities extends ResourceCapabilities {
   filter: {
     active: FieldCapability<boolean, Conf<"active">>;
@@ -205,8 +234,8 @@ interface ConfEntities extends ResourceCapabilities {
     "meta.sizes": FieldCapability<number[], Conf<"meta.sizes">>;
     name: FieldCapability<string, Conf<"name">>;
     note: FieldCapability<string, Conf<"note">>;
-    owner: FieldCapability<string, Conf<"owner">, Owners>;
-    parts: FieldCapability<string, Conf<"parts">, Parts>;
+    owner: FieldCapability<string, Conf<"owner">, ConfResources[typeof confEntities.targets.owner]>;
+    parts: FieldCapability<string, Conf<"parts">, ConfResources[typeof confEntities.targets.parts]>;
     price: FieldCapability<string | number, Conf<"price">>;
     ratio: FieldCapability<number, Conf<"ratio">>;
     score: FieldCapability<number, Conf<"score">>;
@@ -220,8 +249,8 @@ interface ConfEntities extends ResourceCapabilities {
   sort: (typeof confEntities.sort)[number];
   include: (typeof confEntities.include)[number];
   facet: (typeof confEntities.facet)[number];
-  mask: never;
-  expand: never;
+  mask: (typeof confEntities.mask)[number];
+  expand: (typeof confEntities.expand)[number];
 }
 
 // --- The runtime pin.
@@ -233,13 +262,17 @@ function declaredBy(doc: ResourceSchema): Declared {
   const elements = fields
     .filter(([, f]) => f.elements !== undefined)
     .map(([name, f]) => [name, Object.fromEntries(Object.entries(f.elements ?? {}).map(([e, ef]) => [e, sorted(ef.operators)]))] as const);
+  const targets = fields.flatMap(([name, f]) => (f.relation?.target === undefined ? [] : [[name, f.relation.target] as const]));
   const out: Declared = {
     filter: Object.fromEntries(fields.map(([name, f]) => [name, sorted(f.operators)])),
     sort: sorted(Object.keys(doc.sort?.fields ?? {})),
     include: sorted(fields.filter(([, f]) => f.includable === true).map(([name]) => name)),
     facet: sorted(fields.filter(([, f]) => f.facetable === true).map(([name]) => name)),
+    expand: sorted(fields.filter(([, f]) => f.expandable === true).map(([name]) => name)),
   };
   if (elements.length > 0) out.elements = Object.fromEntries(elements);
+  if (doc.mask !== undefined) out.mask = sorted(doc.mask.fields);
+  if (targets.length > 0) out.targets = Object.fromEntries(targets);
   return out;
 }
 
@@ -251,7 +284,10 @@ function normalized(d: Declared): Declared {
     sort: sorted(d.sort),
     include: sorted(d.include),
     facet: sorted(d.facet),
+    expand: sorted(d.expand),
   };
+  if (d.mask !== undefined) out.mask = sorted(d.mask);
+  if (d.targets !== undefined) out.targets = { ...d.targets };
   if (d.elements !== undefined) {
     out.elements = Object.fromEntries(Object.entries(d.elements).map(([name, els]) => [name, Object.fromEntries(Object.entries(els).map(([e, ops]) => [e, sorted(ops)]))]));
   }
@@ -290,6 +326,7 @@ describe("the fixture's declarations", () => {
 const itemsFilter = (f: FilterExpression<WireItems>): FilterExpression<WireItems> => f;
 const confFilter = (f: FilterExpression<ConfEntities>): FilterExpression<ConfEntities> => f;
 const itemsList = (o: ListOptions<WireItems>): ListOptions<WireItems> => o;
+const confList = (o: ListOptions<ConfEntities>): ListOptions<ConfEntities> => o;
 
 describe("a typed filter", () => {
   it("takes the declared fields, each with its operators and their operands", () => {
@@ -492,16 +529,18 @@ describe("typed list options", () => {
   });
 
   it("expand expandable relations only, each masked by its target's maskable fields", () => {
-    const expand: readonly ExpandableField<WireItems>[] = ["parts"];
-    const masks: ExpandFields<WireItems> = { parts: ["item_id", "state"] };
-    expect({ expand, masks }).toEqual({ expand: ["parts"], masks: { parts: ["item_id", "state"] } });
+    const expanded = itemsList({ expand: ["parts"], expandFields: { parts: ["item_id", "state"] } });
+    expect(expanded).toEqual({ expand: ["parts"], expandFields: { parts: ["item_id", "state"] } });
     // @ts-expect-error tags is includable, not expandable
-    const unexpandable: readonly ExpandableField<WireItems>[] = ["tags"];
+    itemsList({ expand: ["tags"] });
     // @ts-expect-error tags is no expandable relation, so it has no expanded rows to mask
-    const unexpandableMask: ExpandFields<WireItems> = { tags: ["id"] };
+    itemsList({ expand: ["parts"], expandFields: { tags: ["id"] } });
     // @ts-expect-error name is no maskable field of wire_parts, the target
-    const unmaskable: ExpandFields<WireItems> = { parts: ["name"] };
-    expect([unexpandable, unexpandableMask, unmaskable]).toHaveLength(3);
+    itemsList({ expand: ["parts"], expandFields: { parts: ["name"] } });
+    // @ts-expect-error conf_entities declares no expandable relation
+    confList({ expand: ["parts"] });
+    expectTypeOf<ExpandableField<WireItems>>().toEqualTypeOf<"parts">();
+    expectTypeOf<ExpandFields<WireItems>>().toEqualTypeOf<{ readonly parts?: readonly ("id" | "item_id" | "state")[] }>();
     expectTypeOf<ExpandableField<WireItem>>().toEqualTypeOf<string>();
     expectTypeOf<ExpandFields<WireItem>>().toEqualTypeOf<Readonly<Record<string, readonly string[]>>>();
   });
@@ -517,6 +556,8 @@ describe("an untyped resource", () => {
       include: ["anything"],
       facets: ["labels"],
       fields: ["whatever"],
+      expand: ["anything"],
+      expandFields: { anything: ["whatever"] },
     };
     expect(untyped.sort).toBe("name,-id");
     expect(filter<WireItem>().where("name", { $gt: "a" }).build()).toEqual({ name: { $gt: "a" } });
@@ -569,6 +610,14 @@ describe("a typed resource handle", () => {
     expect(empty.items).toEqual([]);
   });
 
+  it("sends the recorded expansions, each relation's mask typed by its target", async () => {
+    const opts = { sort: "name", pageSize: 2, expand: ["parts"], expandFields: { parts: ["state"] } } as const satisfies ListOptions<WireItems>;
+    const expanded = await typed(replay(exchange("list_expanded")).fetch).list(opts);
+    expect(expanded).toEqual(exchange("list_expanded").response.body);
+    const posted = await typed(replay(exchange("list_expanded_post")).fetch).list(opts, { method: "POST" });
+    expect(posted).toEqual(exchange("list_expanded_post").response.body);
+  });
+
   it("sends the recorded facets request", async () => {
     const res = await typed(replay(exchange("facets")).fetch).facets(["name"], { filter: or<WireItems>({ name: { $ne: "echo" } }) });
     expect(res).toEqual(exchange<{ facets: FacetResult }>("facets").response.body.facets);
@@ -589,5 +638,18 @@ describe("a typed resource handle", () => {
       return json(page(0));
     });
     await expect(typed(server.fetch, true).list({ filter: { parts: { $some: { state: "worn" } } } })).resolves.toEqual(page(0));
+  });
+
+  // Every name the declarations type a mask or an expansion by, validated
+  // against the recorded documents as the server reads them.
+  it("validates every declared mask and expansion against the recorded documents", async () => {
+    const server = fakeServer(({ url }) => {
+      if (url.pathname.endsWith("/wire_parts/schema")) return json(related["wire_parts"]);
+      if (url.pathname.endsWith("/schema")) return json(schema);
+      return json(page(0));
+    });
+    const items = typed(server.fetch, true);
+    await expect(items.list({ fields: [...wireItems.mask], expand: [...wireItems.expand], expandFields: { parts: [...wireParts.mask] } })).resolves.toEqual(page(0));
+    expect(server.calls.filter((call) => !call.url.pathname.endsWith("/schema"))).toHaveLength(1);
   });
 });

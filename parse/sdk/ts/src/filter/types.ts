@@ -1,6 +1,6 @@
 import type { FieldType } from "../core/types.js";
 import type { Wire } from "../core/wire.js";
-import type { FilterExpression, IncludableField, ListFacetField, MaskField, SortableField, SortString } from "./capabilities.js";
+import type { ExpandableField, ExpandFields, FilterExpression, IncludableField, ListFacetField, MaskField, SortableField, SortString } from "./capabilities.js";
 
 export type { FilterExpression } from "./capabilities.js";
 
@@ -176,8 +176,9 @@ export interface FacetBucket {
 
 /** Options accepted by a list call; each maps to one query parameter. X is
  *  the resource's row type, or the declaration of its capabilities
- *  (`ResourceCapabilities`), which types the filter, sort, include, facets
- *  and field mask by what the server takes. */
+ *  (`ResourceCapabilities`), which types the filter, sort, include, facets,
+ *  field mask, expansions and each expansion's mask by what the server
+ *  takes. */
 export interface ListOptions<X> {
   /** `filter` — JSON filter expression. */
   filter?: FilterExpression<X>;
@@ -210,12 +211,13 @@ export interface ListOptions<X> {
    *  hop away. The server caps the rows per item (an item cut there is in
    *  `_truncated`) and per page (a page too large to carry one row per item
    *  is E2067 on `page_size`). */
-  expand?: readonly string[];
+  expand?: readonly ExpandableField<X>[];
   /** `fields[<relation>]` — each expanded relation's field mask, by
    *  relation: the members each of its rows carries, names of the target
-   *  resource's `mask.fields`. A relation it leaves out, or names with no
-   *  field, carries every member. */
-  expandFields?: Readonly<Record<string, readonly string[]>>;
+   *  resource's `mask.fields`, which a declared X types by the target's
+   *  declaration. A relation it leaves out, or names with no field, carries
+   *  every member; a relation the list does not expand is E2067. */
+  expandFields?: ExpandFields<X>;
 }
 
 /** Pagination state (mirrors Go filter.PageInfo). */

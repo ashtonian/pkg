@@ -126,7 +126,13 @@ function expandFieldsParam(relation: string): string {
 // expandMasks are the expanded relations' masks a request sends: those
 // naming a field, as the other name lists are sent only when they do.
 function expandMasks<T>(opts: ListOptions<T>): [string, readonly string[]][] {
-  return Object.entries(opts.expandFields ?? {}).filter(([, fields]) => fields.length > 0);
+  // The names by relation, as the wire carries them whatever T types them by.
+  const masks: Readonly<Record<string, readonly string[] | undefined>> = opts.expandFields ?? {};
+  const sent: [string, readonly string[]][] = [];
+  for (const [relation, fields] of Object.entries(masks)) {
+    if (fields !== undefined && fields.length > 0) sent.push([relation, fields]);
+  }
+  return sent;
 }
 
 // The same request as one JSON document, a POST body the server reads with
