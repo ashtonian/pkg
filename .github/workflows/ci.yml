@@ -13,11 +13,16 @@ on:
   # nightly.yml: every suite at full scope, every unit test rerun rather than
   # replayed from the test cache, every parse unit test under the race
   # detector, and the benchmarks; nothing when main has not moved since the
-  # last green nightly (scope decides).
+  # last green nightly (scope decides). release-please.yml: a release commit,
+  # whose own push runs nothing, once the module versions it tags are served.
   workflow_call:
     inputs:
       nightly:
         description: Rerun every unit test, every parse unit test under the race detector.
+        type: boolean
+        default: false
+      release:
+        description: Check a release commit, whose push skips CI, once release-please has tagged it and the module proxy serves its versions.
         type: boolean
         default: false
     secrets:
@@ -35,9 +40,10 @@ permissions:
 # a push is measured from the last green run and reuses its pull request's
 # jobs only over that commit, so a cancelled push would hold the next one's
 # base back. A push waiting behind another is replaced by the next, which
-# covers both. Dispatched runs complete.
+# covers both. Dispatched runs complete, and so does a release commit's run
+# from release-please.yml: it is older than the pushes it would replace.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.release) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -53,7 +59,12 @@ env:
 jobs:
   scope:
     name: CI change scope
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
+    # A release commit's push runs nothing, since every job needs this one:
+    # its go.mod files require versions that release-please tags only after
+    # the push, and that the module proxy may not serve until later still.
+    # release-please.yml runs ci on the commit (release: true) once it does.
+    # Quoted: the subject holds a colon.
+    if: "github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.release || github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: release main'))"
     runs-on: arc-pkg
     timeout-minutes: 10
     permissions:
@@ -115,6 +126,7 @@ jobs:
             tools/ci_release_checks.py
             tools/make_dry_run.py
             tools/private_references.py
+            tools/released_modules.py
             tools/test_ci_*.py
           # Every platform and -tags set CI compiles: a file joins a package only under some.
           go-builds: |

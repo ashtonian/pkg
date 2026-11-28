@@ -19,7 +19,8 @@ CI = (WORKFLOWS / "ci.yml").read_text()
 
 
 def gate(workflow, job):
-    return re.search(r"^    if: (.+)$", workflow.split(f"\n  {job}:\n", 1)[1], re.M)[1]
+    """A job's if, unquoted: a double-quoted one holds no escapes."""
+    return re.search(r'^    if: "?(.+?)"?$', workflow.split(f"\n  {job}:\n", 1)[1], re.M)[1]
 
 
 class ReleaseNotesCheck(unittest.TestCase):
@@ -35,7 +36,9 @@ class ReleaseNotesCheck(unittest.TestCase):
         self.assertNotIn("release-notes.yml", CI)
 
     def test_it_checks_the_pull_requests_whole_range_for_the_owner(self):
-        self.assertEqual(gate(NOTES, "commits"), gate(CI, "scope"))
+        # ci's scope adds only the skip of a release commit's push
+        # (test_ci_release_commit.py).
+        self.assertTrue(gate(CI, "scope").startswith(gate(NOTES, "commits") + " && "))
         self.assertIn("fetch-depth: 0", NOTES)
         self.assertIn("uses: ./.github/actions/release-please-tool", NOTES)
         self.assertIn('--base "origin/$BASE_REF" --head "$HEAD_SHA" --body-file "$RUNNER_TEMP/description.md"', NOTES)
