@@ -231,6 +231,15 @@ func (r *SchemaRegistry) SearchSchema(resource string) (*filter.SearchSchema, bo
 	return e.search.Clone(), ok && e.search != nil
 }
 
+// HasViews reports whether resource is registered with
+// RegisterResourceViews: the document a request sees, and a view
+// function's error, depend on the request, so neither may be served to
+// another. It is false for a name not registered.
+func (r *SchemaRegistry) HasViews(resource string) bool {
+	e, ok := r.entry(resource)
+	return ok && e.view != nil
+}
+
 // ResourceNames returns all registered resource names, sorted.
 func (r *SchemaRegistry) ResourceNames() []string {
 	r.mu.RLock()

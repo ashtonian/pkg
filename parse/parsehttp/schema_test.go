@@ -66,6 +66,7 @@ func TestSchemaHandler(t *testing.T) {
 	want, err := httpjson.Encode(reg.SchemaFor("widgets"))
 	require.NoError(t, err)
 	assert.Equal(t, string(want), rec.Body.String(), "the cached document is the bytes encoding the document gives")
+	assert.Empty(t, rec.Header().Values("Cache-Control"), "caching a document that is every request's stays the application's")
 
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/nope/schema", nil))
@@ -79,6 +80,7 @@ func TestSchemaHandler(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/resources", nil))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `{"resources": ["widgets"]}`, rec.Body.String())
+	assert.Empty(t, rec.Header().Values("Cache-Control"))
 
 	assert.Empty(t, hook.errs)
 }
@@ -105,6 +107,7 @@ func TestSchemaListHandler(t *testing.T) {
 	want, err := httpjson.Encode(list)
 	require.NoError(t, err)
 	assert.Equal(t, string(want), rec.Body.String(), "the cached documents are the bytes encoding the list gives")
+	assert.Empty(t, rec.Header().Values("Cache-Control"), "no resource has views")
 	assert.Empty(t, hook.errs)
 }
 
@@ -321,6 +324,26 @@ func TestSchemaHandler_AnswersAConditionalGET(t *testing.T) {
 	}
 	resp = fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t3", "If-None-Match": etag})
 	assert.Equal(t, http.StatusOK, resp.status, "another view's document is another representation")
+	assert.Empty(t, hook.errs)
+}
+
+// Every answer of a resource registered with views, its view's document,
+// the 304 that revalidates it and the view function's error alike, is kept
+// out of shared caches and revalidated by a private one, on both routes.
+func TestSchemaHandlers_KeepAViewsAnswersOutOfSharedCaches(t *testing.T) {
+	var hook errorRecorder
+	srv, _ := tenantServer(t, &hook, nil)
+	for _, path := range []string{"/gizmos/schema", "/schemas"} {
+		for _, tenant := range []string{"", "t1", "missing"} {
+			resp := fetch(t, srv, path, map[string]string{"X-Tenant": tenant})
+			assert.Equal(t, "private, no-cache", resp.header.Get("Cache-Control"), "%s for %q: %d", path, tenant, resp.status)
+		}
+	}
+	etag := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1"}).header.Get("ETag")
+	resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1", "If-None-Match": etag})
+	require.Equal(t, http.StatusNotModified, resp.status)
+	assert.Equal(t, "private, no-cache", resp.header.Get("Cache-Control"), "a 304 carries the Cache-Control its 200 does")
+	assert.Equal(t, etag, resp.header.Get("ETag"))
 	assert.Empty(t, hook.errs)
 }
 

@@ -281,6 +281,11 @@ func TestRegisterResourceViews_ServesTheRequestsView(t *testing.T) {
 	var pe *core.ParseError
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, map[string]any{"resource": "nope"}, pe.Details)
+
+	require.NoError(t, parse.RegisterResource(reg, parse.MustResource[viewedItem](onSQLite, "plain_items")))
+	assert.True(t, reg.HasViews("viewed_items"))
+	assert.False(t, reg.HasViews("plain_items"))
+	assert.False(t, reg.HasViews("nope"))
 }
 
 func TestRegisterResourceViews_Refusals(t *testing.T) {

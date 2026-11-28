@@ -6,6 +6,7 @@ import (
 	"io"
 	"iter"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,6 +14,13 @@ import (
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/httpjson"
 )
+
+// perRequestCaching is the Cache-Control of an answer that depends on the
+// request (parse.SchemaRegistry.HasViews). private keeps it out of shared
+// caches, which cannot know what picks the view, and no-cache has a private
+// cache revalidate it on every use, by its ETag where it has one, so a
+// client whose user or tenant changed is not served the last one's answer.
+const perRequestCaching = "private, no-cache"
 
 type resourceList struct {
 	Resources []string `json:"resources"`
@@ -25,10 +33,12 @@ type resourceList struct {
 // registry encoded once (parse.SchemaRegistry.EncodedSchemaForContext), so
 // a request costs the view function and the write. The document's revision
 // is its ETag, and a request whose If-None-Match names it is answered 304
-// with no body. A resource reg has not registered is 404/E2078; a view
-// function's parse error is answered as WriteError answers it, and any
-// other error 500/E2121, the error going to the WithErrorHandler hook
-// alone.
+// with no body. Every answer for a resource registered with views
+// (parse.SchemaRegistry.HasViews) carries Cache-Control: private, no-cache;
+// any other's carries none. A resource reg has not registered is
+// 404/E2078; a view function's parse error is answered as WriteError
+// answers it, and any other error 500/E2121, the error going to the
+// WithErrorHandler hook alone.
 func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 	o := newOptions(opts)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +46,9 @@ func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 		if resource == "" {
 			o.serveSchema(w, r, http.StatusOK, resourceList{Resources: reg.ResourceNames()})
 			return
+		}
+		if reg.HasViews(resource) {
+			w.Header().Set("Cache-Control", perRequestCaching)
 		}
 		doc, err := reg.EncodedSchemaForContext(r.Context(), resource)
 		if err != nil {
@@ -55,12 +68,17 @@ func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 // SchemaListHandler returns a handler that serves {"schemas": [...]}, the
 // schema document of every resource reg has registered, as the request sees
 // each (parse.SchemaRegistry.SchemaForContext); each carries its revision.
-// It writes the documents the registry encoded once, as SchemaHandler does.
-// A view function's error fails the list, as SchemaHandler answers it.
+// It writes the documents the registry encoded once, as SchemaHandler does,
+// and carries SchemaHandler's Cache-Control when any resource is registered
+// with views. A view function's error fails the list, as SchemaHandler
+// answers it.
 func SchemaListHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 	o := newOptions(opts)
 	return func(w http.ResponseWriter, r *http.Request) {
 		names := reg.ResourceNames()
+		if slices.ContainsFunc(names, reg.HasViews) {
+			w.Header().Set("Cache-Control", perRequestCaching)
+		}
 		docs := make([]parse.EncodedSchema, len(names))
 		for i, name := range names {
 			doc, err := reg.EncodedSchemaForContext(r.Context(), name)
