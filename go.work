@@ -33,4 +33,4 @@ use (
 // cannot read its go.mod from the proxy when it loads the workspace's whole
 // module graph, as go vet and go test do; the workspace's own copy answers
 // for it. release-please moves this pin with the provider modules'.
-replace github.com/ashtonian/pkg/parse/internal/pgxconn v0.19.0 => ./parse/internal/pgxconn // x-release-please-version
+replace github.com/ashtonian/pkg/parse/internal/pgxconn v0.20.0 => ./parse/internal/pgxconn // x-release-please-version
