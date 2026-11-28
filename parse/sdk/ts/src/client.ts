@@ -10,6 +10,7 @@ import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValid
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
 import type { ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions } from "./core/types.js";
+import type { FacetableField } from "./filter/capabilities.js";
 import type { FacetOptions, FacetResult, FilterSchema, ListOptions, ListResult, SortField } from "./filter/types.js";
 import type { RelatedSchemas } from "./filter/validate.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
@@ -385,18 +386,26 @@ export interface ClientConfig {
  * for the schema `key` `["warehouse_id", "sku"]`), so a key of another
  * arity does not compile.
  *
+ * `C` describes what a list and a facets request may name: the row type
+ * `T` by default, which takes any member with any operator, or a
+ * declaration of the resource's capabilities (`ResourceCapabilities`, as a
+ * generated SDK emits it from the schema document), which takes the
+ * declared fields with their operators, the sortable fields, the includable
+ * relations, the facetable fields and the maskable fields alone. `T` types
+ * the items and patches either way.
+ *
  * Its methods do not depend on their receiver (`this: void`): a method
  * destructured from the handle, or passed as a callback, makes the requests
  * a call through the handle makes, with validation on or off.
  */
-export interface Resource<T, K extends ResourceKey = KeyValue> {
+export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
   /**
    * Fetch a filtered, sorted, paginated list with optional facets and count.
    * When `validateBeforeSend` is enabled, validates filter and sort against the schema.
    * A GET, unless `reqOpts.method` or {@link ClientConfig.maxURLLength}
    * selects the POST body transport.
    */
-  list(this: void, opts?: ListOptions<T>, reqOpts?: ListRequestOptions): Promise<ListResult<T>>;
+  list(this: void, opts?: ListOptions<C>, reqOpts?: ListRequestOptions): Promise<ListResult<T>>;
 
   /**
    * Auto-paginate through all pages. Yields one {@link ListResult} per page.
@@ -404,7 +413,7 @@ export interface Resource<T, K extends ResourceKey = KeyValue> {
    * transport {@link Resource.list} would. Nothing is sent until the first
    * page is asked for.
    */
-  listAll(this: void, opts?: Omit<ListOptions<T>, "cursor">, reqOpts?: ListRequestOptions): AsyncIterableIterator<ListResult<T>>;
+  listAll(this: void, opts?: Omit<ListOptions<C>, "cursor">, reqOpts?: ListRequestOptions): AsyncIterableIterator<ListResult<T>>;
 
   /**
    * Partially update the row `key` names with a JSON Merge Patch (RFC
@@ -436,7 +445,7 @@ export interface Resource<T, K extends ResourceKey = KeyValue> {
    * filter too large for a URL, ask {@link Resource.list} for `facets`
    * over POST; a page carries the counts of the whole matched population.
    */
-  facets(this: void, fields: (keyof T & string)[], opts?: FacetOptions<T>, reqOpts?: RequestOptions): Promise<FacetResult>;
+  facets(this: void, fields: FacetableField<C>[], opts?: FacetOptions<C>, reqOpts?: RequestOptions): Promise<FacetResult>;
 
   /**
    * Fetch the server-side schema for this resource, cached for
@@ -481,9 +490,10 @@ export interface ResourceOptions {
  *  methods, like a {@link Resource}'s, do not depend on their receiver. */
 export interface Client {
   /** Create a typed resource handle for a collection path below `baseURL`;
-   *  `K` is its rows' key type ({@link Resource}). An empty path throws a
+   *  `K` is its rows' key type and `C` the declaration of its capabilities,
+   *  the row type unless given ({@link Resource}). An empty path throws a
    *  `RangeError`. */
-  resource<T, K extends ResourceKey = KeyValue>(this: void, path: string, opts?: ResourceOptions): Resource<T, K>;
+  resource<T, K extends ResourceKey = KeyValue, C = T>(this: void, path: string, opts?: ResourceOptions): Resource<T, K, C>;
 
   /** Fetch schemas for all registered resources. Populates the schema
    *  cache, keyed by each document's registry name. */
@@ -798,7 +808,7 @@ export function createClient(cfg: ClientConfig): Client {
   }
 
   return {
-    resource<T, K extends ResourceKey = KeyValue>(path: string, resourceOpts: ResourceOptions = {}): Resource<T, K> {
+    resource<T, K extends ResourceKey = KeyValue, C = T>(path: string, resourceOpts: ResourceOptions = {}): Resource<T, K, C> {
       const collection = trimSlashes(path);
       if (collection === "") {
         throw new RangeError(`resource path must name a collection, got ${JSON.stringify(path)}`);
@@ -829,7 +839,7 @@ export function createClient(cfg: ClientConfig): Client {
       // before the schema is fetched; validation reads the encoded JSON.
       // The answer comes with the URL it answered, which listAll names when
       // the server's cursors would page forever.
-      async function listPage(opts: ListOptions<T>, reqOpts: ListRequestOptions | undefined): Promise<{ page: ListResult<T>; url: string }> {
+      async function listPage(opts: ListOptions<C>, reqOpts: ListRequestOptions | undefined): Promise<{ page: ListResult<T>; url: string }> {
         const filter = encodeFilter(opts.filter);
         const target = `${collectionURL}${buildListQuery(opts, filter)}`;
         if (validate) {
@@ -844,14 +854,14 @@ export function createClient(cfg: ClientConfig): Client {
         return { page: await fetchJSON<ListResult<T>>("GET", target, undefined, reqOpts, pageShape), url: target };
       }
 
-      async function list(opts: ListOptions<T> = {}, reqOpts?: ListRequestOptions): Promise<ListResult<T>> {
+      async function list(opts: ListOptions<C> = {}, reqOpts?: ListRequestOptions): Promise<ListResult<T>> {
         return (await listPage(opts, reqOpts)).page;
       }
 
       // A page that says there is a next page names its cursor, and never
       // the one it was asked with: either would end the walk early or page
       // forever, so it is the server's ResponseError.
-      async function* listAll(opts: Omit<ListOptions<T>, "cursor"> = {}, reqOpts?: ListRequestOptions): AsyncIterableIterator<ListResult<T>> {
+      async function* listAll(opts: Omit<ListOptions<C>, "cursor"> = {}, reqOpts?: ListRequestOptions): AsyncIterableIterator<ListResult<T>> {
         let cursor: string | undefined;
         for (;;) {
           const { page, url } = await listPage(cursor === undefined ? opts : { ...opts, cursor }, reqOpts);
@@ -906,7 +916,7 @@ export function createClient(cfg: ClientConfig): Client {
         return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}${query(params)}`, body.text, reqOpts, patchShape);
       }
 
-      async function facets(fields: (keyof T & string)[], opts: FacetOptions<T> = {}, reqOpts?: RequestOptions): Promise<FacetResult> {
+      async function facets(fields: FacetableField<C>[], opts: FacetOptions<C> = {}, reqOpts?: RequestOptions): Promise<FacetResult> {
         const params = new URLSearchParams({ facets: fields.join(",") });
         const filter = encodeFilter(opts.filter);
         if (filter) {
@@ -919,7 +929,7 @@ export function createClient(cfg: ClientConfig): Client {
           params.set("include_deleted", "true");
         }
         if (validate) {
-          const listOpts: ListOptions<T> = { facets: fields };
+          const listOpts: ListOptions<C> = { facets: fields };
           if (opts.search !== undefined) listOpts.search = opts.search;
           await validated((reads) => validateRequest(name, listOpts, filter, reqOpts, reads));
         }

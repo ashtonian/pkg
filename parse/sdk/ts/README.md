@@ -110,7 +110,100 @@ const notArchived = and<Product>(inRange, not<Product>({ category: "archive" }))
 
 `filter<T>()` builds a conjunction of field conditions. It is immutable: each `where` returns a new builder, and copies its operand's plain data (objects, arrays, Dates), and `build()` returns a copy, so changing a value after passing it, or the expression `build()` returned, changes no builder. An operand that is not plain data, such as a class instance with a `toJSON`, is kept as the caller's value. A second `where` on a field merges its operators into the first; an operator the field already has, or a second condition beside a bare value, throws `RangeError`, so no call drops a condition already added. `and(...)`, `or(...)` and `not(...)` take expressions or builders and return expressions, as the Go client's `And`, `Or` and `Not` do: empty expressions match every row (`and()` is `{}`, an `or` holding one is `{}`), nested groups of the same kind flatten, and `or()` of nothing and `not({})`, which would match no row, throw `RangeError`.
 
-Operator semantics are the server's: equality and ordering are case-sensitive (strings order by code point), `$contains` is a literal substring on strings, document containment on JSON fields and element containment on arrays, `$has_key` tests a JSON document for a top-level key (jsonb `?`), declared JSON paths are fields named `document.member`, and a predicate on a missing (NULL) value never matches, so `$ne` / `$nin` / `$not` exclude it. A plain object on a JSON field is document equality.
+Operator semantics are the server's: equality and ordering are case-sensitive (strings order by code point), `$contains` is a literal substring on strings, document containment on JSON fields and element containment on arrays, `$has_key` tests a JSON document for a top-level key (jsonb `?`), declared JSON paths are fields named `document.member`, and a predicate on a missing (NULL) value never matches, so `$ne` / `$nin` / `$not` exclude it. A plain object on a JSON field is document equality, unless it holds an operator or only `$` members: the server reads that object as operators, so compare such a document with `$eq`.
+
+With a row type, `filter<T>()` takes any member with any operator, and a list sorts by, includes, counts and masks any name. [Typed resources](#typed-resources) narrow each to what the server takes.
+
+## Typed resources
+
+A resource's schema document says what the server takes: each filter field's `operators`, the sortable fields, the includable and facetable relations and fields, the field mask's names. A generated SDK declares that per resource as a type extending `ResourceCapabilities`, and the same builders, combinators and list options, given the declaration where they take the row type, compile only what it declares:
+
+```typescript
+import { createClient, type FieldCapability, filter, type ResourceCapabilities, sort } from "@ashtonian/parse";
+
+interface Reviews extends ResourceCapabilities {
+  filter: {
+    id: FieldCapability<string, "eq" | "in">;
+    stars: FieldCapability<number, "eq" | "gte" | "lte">;
+  };
+  sort: never;
+  include: never;
+  facet: never;
+  mask: "id" | "stars";
+  expand: never;
+}
+
+interface Products extends ResourceCapabilities {
+  filter: {
+    name: FieldCapability<string, "eq" | "ne" | "like" | "in">;
+    category: FieldCapability<"books" | "games", "eq" | "in">;
+    price: FieldCapability<number, "gt" | "gte" | "lt" | "lte">;
+    labels: FieldCapability<Record<string, string>, "eq" | "contains" | "has_key">;
+    reviews: FieldCapability<string, "some" | "none", Reviews>;
+  };
+  sort: "name" | "price";
+  include: "reviews";
+  facet: "category";
+  mask: "id" | "name" | "price" | "category" | "labels";
+  expand: "reviews";
+}
+
+const products = client.resource<Product, string, Products>("products");
+
+const page = await products.list({
+  filter: filter<Products>()
+    .where("category", { $in: ["books", "games"] })
+    .where("reviews", { $some: { stars: { $gte: 4 } } })
+    .build(),
+  sort: "-price",
+  include: ["reviews"],
+  facets: ["category"],
+  fields: ["id", "name", "price"],
+});
+
+// None of these compiles:
+products.list({ filter: { price: 10 } });                 // price declares no eq, so no bare value
+products.list({ filter: { name: { $gt: "m" } } });        // name declares no gt
+products.list({ filter: { labels: { tier: "gold", $has_key: "env" } } }); // a document member beside an operator
+products.list({ sort: "name,-price" });                   // a comma list: write sort<Products>().asc("name").desc("price")
+products.list({ include: ["category"] });                 // category is no includable relation
+products.facets(["name"]);                                 // name is not facetable
+```
+
+`client.resource<T, K, C>(path)` takes the declaration as `C`: it types the options of `list` and `listAll` and the fields and options of `facets`, while `T` still types the items a page carries and the patches. Without `C` a handle is its row type's, and every untyped call compiles as it does without declarations. The type parameter `X` of `filter`, `sort`, `and`, `or`, `not`, `Filterable`, `FilterExpression`, `ListOptions`, `FacetOptions` and `SortField` is a row type or a declaration: a type that extends `ResourceCapabilities` is a declaration, any other type (`any` included) a row type.
+
+| Declaration member | Schema document | What it types |
+|---|---|---|
+| `filter` | `filter.fields`, each entry's `operators` | The fields a filter names and each one's condition |
+| `sort` | `sort.fields` | `SortField.field`, `sort<X>().asc` / `desc`, a sort string's term |
+| `include` | the `includable` fields | `ListOptions.include` |
+| `facet` | the `facetable` fields | `ListOptions.facets`, `facets(fields)` |
+| `mask` | `mask.fields` | `ListOptions.fields`, and an expanded relation's mask on the target's declaration |
+| `expand` | the `expandable` relations | `ExpandableField<X>`, `ExpandFields<X>` |
+
+Each of `sort`, `include`, `facet`, `mask` and `expand` is a union of names, `never` for none; a member a declaration leaves out keeps the base's `string`, which takes any name, so a declaration states all six. `filter` is a type literal (`{ … }`, not an interface, which has no index signature to extend the base's with) of `FieldCapability<V, Op, N>` by field name: `V` the value its operands take, `Op` the union of its operators, and `N` what its `$some`, `$none`, `$is` and `$is_not` filter. A relation's `N` is its target's declaration, a JSON array of documents' a type literal of `FieldCapability` by element path (the document's `elements`); without `N` those operators take what they take on a row type's member (`ElementCondition<E>` on a scalar array).
+
+A typed filter takes:
+
+- only declared fields, at every level of `$and`, `$or` and `$not`, which take the same typed expression;
+- a bare value, which is `$eq`, only on a field that declares `eq`;
+- an operator object holding only the field's declared operators, each with the operand it takes on a row type's member (`$in` a list of `V`, `$like` a string, `$exists` a boolean);
+- on a JSON field, a bare document without `$` members; a document holding them is compared with `{ $eq: doc }`;
+- under `$some`, `$none`, `$is` and `$is_not`, the typed filter of `N`.
+
+A typed sort string is one term, `"price"` or `"-price"`, or the text of a `sort<X>()` builder for the same declaration (`sort<Products>().desc("price").asc("name").toString()`). A comma list written by hand has no type that checks its terms, so it compiles only for a row type; write it as sort fields or with `sort<X>()`. `ExpandableField<X>` and `ExpandFields<X>` are the relations a declaration expands and, by relation, the field mask of its expanded rows (`fields[rel]`), each name one its target's declaration masks.
+
+Code generic over `X` cannot tell whether `X` is a declaration, so the types it derives stay unresolved there. A `FilterExpression<X>` parameter still takes an object literal at each call, and `filter<X>().where(field, value)` takes a `field` of `K extends FilterField<X>` and a `value` of `FilterValue<X, K>`:
+
+```typescript
+function byField<X, K extends FilterField<X>>(field: K, value: FilterValue<X, K>): FilterExpression<X> {
+  return filter<X>().where(field, value).build();
+}
+```
+
+A value typed from a row type, `T[K]` with `K extends keyof T & string`, is not a `FilterValue<T, K>` in generic code and does not compile as `where`'s operand: type it `FilterValue<T, K>`, as above.
+
+The declarations check object literals as TypeScript checks any: an operator object or document held in a variable of a wider type (`Record<string, unknown>`) is checked by that type alone. A declaration states the schema document it was generated from; the server validates every request against the document it serves now, and `validateBeforeSend` checks that one before sending. Regenerate the declarations when the server's grammar changes. `src/filter/capabilities.test.ts` holds this package's fixture declarations to the recorded schema documents, so its typed tests fail when the server's capabilities move.
 
 ## Facets
 
@@ -282,9 +375,9 @@ Three Go-emitted fixtures keep the client on the server's contract; each fails i
 
 | Fixture | Consumed by | Regenerate |
 |---|---|---|
-| `testdata/filter_conformance.json` — `{schemas, cases, sort, list}`: the schema documents of the corpus's resources, and filters, sort strings and list query strings with the server's verdict and E-code | `src/filter/conformance.test.ts` | `go test -tags=unit -run TestEmitFilterConformance ./parse/ -update` |
+| `testdata/filter_conformance.json` — `{schemas, cases, sort, list}`: the schema documents of the corpus's resources, and filters, sort strings and list query strings with the server's verdict and E-code | `src/filter/conformance.test.ts`; `src/filter/capabilities.test.ts`, whose declarations must equal its schema documents' operators, sort fields, includable and facetable fields | `go test -tags=unit -run TestEmitFilterConformance ./parse/ -update` |
 | `testdata/patch_conformance.json` — merge patches with the Go parser's verdict and E-code, and the schema document they are checked against | `src/patch/conformance.test.ts` | `go test -tags=unit -run TestEmitPatchConformance ./parse/ -update` |
-| `testdata/sdk_wire.json` — requests as parse's Go client builds them (`parse/client`'s tests hold each one equal, and `parse/client/resource`'s send each one) and the answers `parsehttp`'s handlers gave them: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list, facets, patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`, routed by `parsehttp.ItemPattern` and read by `parsehttp.ItemKey`), the schema routes and their 404, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one; it also sends the composite-key patch, a list, the 422 and the schema 404 through `request`, which holds its key segments, body and answers to the same records (parse serves no create, get or delete, so none is recorded) | `go test -tags=integration -run 'TestCorpus/SDKWire' ./parse/parsesql -update` |
+| `testdata/sdk_wire.json` — requests as parse's Go client builds them (`parse/client`'s tests hold each one equal, and `parse/client/resource`'s send each one) and the answers `parsehttp`'s handlers gave them: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list, facets, patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`, routed by `parsehttp.ItemPattern` and read by `parsehttp.ItemKey`), the schema routes and their 404, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one; it also sends the composite-key patch, a list, the 422 and the schema 404 through `request`, which holds its key segments, body and answers to the same records (parse serves no create, get or delete, so none is recorded). `src/filter/capabilities.test.ts` sends the lists and facets through a typed handle and holds its declarations to the recorded documents. Both replay through `src/wire.testing.ts`, test code the build leaves out | `go test -tags=integration -run 'TestCorpus/SDKWire' ./parse/parsesql -update` |
 
 ## Operations
 
@@ -304,7 +397,7 @@ Credentials go in `headers` (`Authorization`), sent with every request to `baseU
 |---|---|
 | `@ashtonian/parse` | `createClient`, `SchemaValidator`, `SCHEMA_VERSION`, builders and combinators, validators, all types |
 | `@ashtonian/parse/core` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError`, `ConstraintName`, `ConstraintFailure`, `ErrorBody`, `Payload`, `Problem`, `FieldError`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions`, `ResourceSendOptions` |
-| `@ashtonian/parse/filter` | `filter`, `and`, `or`, `not`, `sort`, `validateFilter`, `validateSort`, list / facet / schema types |
+| `@ashtonian/parse/filter` | `filter`, `and`, `or`, `not`, `sort`, `validateFilter`, `validateSort`, list / facet / schema types, `ResourceCapabilities`, `FieldCapability` and the types they derive |
 | `@ashtonian/parse/patch` | `validatePatch`, patch schema and result types, `PatchInput`, `MergeDocument`, `MergeValue` |
 
 ## Key Files
@@ -316,6 +409,7 @@ Credentials go in `headers` (`Authorization`), sent with every request to `baseU
 | `src/filter/builder.ts` | `FilterBuilder` (immutable field conjunctions), `and` / `or` / `not`, `SortBuilder` |
 | `src/filter/validate.ts` | `validateFilter` / `validateSort`, mirroring the Go parser |
 | `src/filter/types.ts` | Filter, list, page and facet wire types |
+| `src/filter/capabilities.ts` | `ResourceCapabilities` and `FieldCapability`, the declarations of [typed resources](#typed-resources), and the filter, sort, include, facet, mask and expand types each `X` derives, row type or declaration |
 | `src/patch/validate.ts` | `validatePatch` — merge-patch semantics (null = remove) |
 | `src/patch/pattern.ts` | Patch path lookup: exact key, else the most specific `*` / `**` pattern, as `parse/patch` resolves it |
 | `src/patch/types.ts` | Patch schema, result and input types: `PatchInput`, and the merge documents of JSON object fields (`MergeDocument`, `MergeValue`) |

@@ -1,11 +1,8 @@
-// Client ⇔ server wire contract. testdata/sdk_wire.json records requests
-// as the Go client builds them and the answers parse's handlers gave them
-// on every engine (parse/internal/corpus/wire.go). replay serves those
-// answers only to a request equal to the recorded one, so these tests hold
-// the SDK to the server's requests and shapes rather than to its own types.
+// Client ⇔ server wire contract, replayed from testdata/sdk_wire.json
+// (wire.testing.ts): these tests hold the SDK to the server's requests and
+// shapes rather than to its own types.
 
 import { readFileSync } from "node:fs";
-import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
@@ -14,97 +11,7 @@ import type { FacetResult, ListResult } from "./filter/types.js";
 import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
 import { type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
-
-interface WireItem {
-  id: string;
-  name: string;
-  labels: Record<string, unknown>;
-}
-
-// The fixture's wire_stock rows, keyed (warehouse_id, sku).
-interface WireStock {
-  warehouse_id: string;
-  sku: string;
-  qty: number;
-}
-
-// A request as the server received it: every value of each query
-// parameter, the headers the exchange is about beside Content-Type (the
-// view it asks for), and the body as JSON.
-interface WireRequest {
-  method: string;
-  path: string;
-  query?: Record<string, string[]>;
-  header?: Record<string, string>;
-  content_type?: string;
-  body?: unknown;
-}
-
-// An answer: a schema document's ETag in header, and no body for a 304.
-interface WireCall<R = unknown> {
-  request: WireRequest;
-  response: { status: number; header?: Record<string, string>; content_type?: string; body: R };
-}
-
-interface Wire {
-  params: Record<string, string>;
-  page_size: number;
-  sort: string;
-  list: WireCall<ListResult<WireItem>>[];
-  exchanges: Record<string, WireCall>;
-}
-
-const wire = JSON.parse(
-  readFileSync(new URL("../../../testdata/sdk_wire.json", import.meta.url), "utf8"),
-) as Wire;
-
-function exchange<R>(name: string): WireCall<R> {
-  const call = wire.exchanges[name];
-  if (!call) throw new Error(`sdk_wire.json records no exchange ${name}`);
-  return call as WireCall<R>;
-}
-
-function page(i: number): ListResult<WireItem> {
-  const call = wire.list[i];
-  if (!call) throw new Error(`sdk_wire.json records no list page ${String(i)}`);
-  return call.response.body;
-}
-
-// The request headers any exchange records: a request is the recorded one
-// only with each of them as the recording has it, absent where it has none.
-const recordedHeaders = [...new Set([...wire.list, ...Object.values(wire.exchanges)].flatMap((c) => Object.keys(c.request.header ?? {})))];
-
-const schema = exchange<ResourceSchema>("schema").response.body;
-const related = Object.fromEntries(
-  exchange<{ schemas: ResourceSchema[] }>("schemas").response.body.schemas.map((s) => [s.resource, s]),
-) as Record<string, ResourceSchema>;
-
-interface Call {
-  method: string;
-  url: URL;
-  headers: Headers;
-  body: unknown;
-}
-
-// fakeServer answers from handler and records every request.
-function fakeServer(handler: (call: Call) => Response) {
-  const calls: Call[] = [];
-  const fetchFn: typeof globalThis.fetch = (input, init) => {
-    const call: Call = {
-      method: init?.method ?? "GET",
-      url: new URL(input instanceof Request ? input.url : String(input)),
-      headers: new Headers(init?.headers),
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
-    };
-    calls.push(call);
-    return Promise.resolve(handler(call));
-  };
-  return { calls, fetch: fetchFn };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
+import { type Call, exchange, fakeServer, json, page, related, replay, schema, wire, type WireCall, type WireItem, type WireStock } from "./wire.testing.js";
 
 interface Held {
   signal: AbortSignal;
@@ -131,38 +38,6 @@ function heldServer() {
     });
   };
   return { requests, fetch: fetchFn };
-}
-
-// received is the request call is, in the recording's shape.
-function received(call: Call): WireRequest {
-  const query: Record<string, string[]> = {};
-  for (const [name, value] of call.url.searchParams) (query[name] ??= []).push(value);
-  const req: WireRequest = { method: call.method, path: call.url.pathname };
-  if (Object.keys(query).length > 0) req.query = query;
-  for (const name of recordedHeaders) {
-    const value = call.headers.get(name);
-    if (value !== null) (req.header ??= {})[name] = value;
-  }
-  const contentType = call.headers.get("Content-Type");
-  if (contentType !== null) req.content_type = contentType;
-  if (call.body !== undefined) req.body = call.body;
-  return req;
-}
-
-// replay answers a request equal to one of calls' with its recorded answer,
-// and fails any other.
-function replay(...calls: WireCall[]) {
-  return fakeServer((call) => {
-    const req = received(call);
-    const recorded = calls.find((c) => isDeepStrictEqual(c.request, req));
-    if (!recorded) {
-      throw new Error(`unrecorded request ${JSON.stringify(req)}; recorded ${JSON.stringify(calls.map((c) => c.request))}`);
-    }
-    const { status, header, content_type, body } = recorded.response;
-    const headers = new Headers(header);
-    if (content_type !== undefined) headers.set("Content-Type", content_type);
-    return new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
-  });
 }
 
 function client(fetchFn: typeof globalThis.fetch, validateBeforeSend = false) {
