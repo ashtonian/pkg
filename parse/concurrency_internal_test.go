@@ -58,7 +58,7 @@ func TestEncodedSchema_ConcurrentFirstRequestsBuildOnce(t *testing.T) {
 
 	// Each build encodes the document anew, so a request answered by a
 	// build other than the one its cache kept holds other JSON.
-	kept := map[bool]*builtDocument{false: items.resourceCore.doc.built.Load(), true: view.resourceCore.doc.built.Load()}
+	kept := map[bool]*builtDocument{false: items.doc.built.Load(), true: view.doc.built.Load()}
 	require.NotNil(t, kept[false])
 	require.NotNil(t, kept[true])
 	require.NotSame(t, kept[false], kept[true], "a WithPaths view has a cache of its own")
