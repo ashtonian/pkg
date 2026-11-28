@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -121,9 +122,13 @@ func refusedBy(ks ...Kind) map[Kind]Support {
 	return support
 }
 
-// capabilityTables are the matrix's tables, in the guide's order. The
+// capabilityTables are the matrix's tables, built once: every case asserting
+// a refusal asks the matrix (supportOf).
+var capabilityTables = sync.OnceValue(buildCapabilityTables)
+
+// buildCapabilityTables builds the matrix's tables, in the guide's order. The
 // Memory engine evaluates no SQL, so it refuses what needs SQL.
-func capabilityTables() []capabilityTable {
+func buildCapabilityTables() []capabilityTable {
 	var filters []capabilityRow
 	for _, ft := range fieldTypes() {
 		filters = append(filters, capabilityRow{capability: filterOn(ft)})
@@ -200,21 +205,31 @@ func fieldTypes() []core.FieldType {
 	return types
 }
 
-// supportOf is what engine k does with c, as the matrix declares.
-func supportOf(c Capability, k Kind) Support {
+// capabilityRows indexes the matrix's rows by capability, the first row of
+// each (TestCapabilityMatrix holds each capability to one row).
+var capabilityRows = sync.OnceValue(func() map[Capability]capabilityRow {
+	rows := map[Capability]capabilityRow{}
 	for _, table := range capabilityTables() {
 		for _, row := range table.rows {
-			if row.capability != c {
-				continue
+			if _, seen := rows[row.capability]; !seen {
+				rows[row.capability] = row
 			}
-			s, ok := row.support[k]
-			if !ok {
-				return Implemented
-			}
-			return s
 		}
 	}
-	panic(fmt.Sprintf("corpus: the capability matrix has no row %q", c))
+	return rows
+})
+
+// supportOf is what engine k does with c, as the matrix declares.
+func supportOf(c Capability, k Kind) Support {
+	row, ok := capabilityRows()[c]
+	if !ok {
+		panic(fmt.Sprintf("corpus: the capability matrix has no row %q", c))
+	}
+	s, ok := row.support[k]
+	if !ok {
+		return Implemented
+	}
+	return s
 }
 
 // supports reports whether b's engine runs c, as the matrix declares: a
