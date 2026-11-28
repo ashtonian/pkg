@@ -362,12 +362,15 @@ export interface ClientConfig {
    *  handler. `facets` and `patchMany` always send in the URL. Must be a
    *  positive integer. */
   maxURLLength?: number;
-  /** How long, in milliseconds, a cached schema document is used before
-   *  the next use fetches it again: a non-negative integer, `0` to fetch it
-   *  on every use, or `Infinity` to keep it until
-   *  {@link Client.invalidateSchemas}. Defaults to 60000. A document fetched
-   *  again with the cached one's `revision` keeps the cached object, and
-   *  with it the validator built from it. */
+  /** How long, in milliseconds, a cached schema document is fresh: a
+   *  non-negative integer, `0` to fetch it again on every use, or
+   *  `Infinity` to keep it until {@link Client.invalidateSchemas}. Defaults
+   *  to 60000. Past it, `schema()` and `validator()` fetch the document
+   *  again and wait for it; a validating call validates against the cached
+   *  document and fetches it again in the background, keeping the cached
+   *  one when that fetch fails. A document fetched again with the cached
+   *  one's `revision` keeps the cached object, and with it the validator
+   *  built from it. */
   schemaMaxAge?: number;
 }
 
@@ -689,16 +692,36 @@ export function createClient(cfg: ClientConfig): Client {
   // under the client's timeout, never one caller's signal: a caller's abort
   // ends only its own wait, and the request is cancelled once no caller is
   // left waiting.
+  //
+  // A validation pass past schemaMaxAge reads the cached document and
+  // fetches it again in the background (stale-while-revalidate), so the
+  // request waits on no schema request; a refresh that fails keeps the
+  // stale document (stale-if-error), and the next such read tries again.
+  // A request the stale document refuses is still validated against a
+  // fetched one (validated). schema() and validator() wait for the fetch.
   async function fetchSchema(name: string, reqOpts?: RequestOptions, reads?: SchemaReads): Promise<ResourceSchema> {
     const cached = schemaCache.get(name);
-    if (cached && !reads?.refetch && fresh(cached)) {
-      if (reads) reads.fromCache = true;
+    if (cached && reads && !reads.refetch) {
+      reads.fromCache = true;
+      if (!fresh(cached)) refreshSchema(name, reqOpts?.headers);
+      return cached.doc;
+    }
+    if (cached && !reads && fresh(cached)) {
       return cached.doc;
     }
     const signal = reqOpts?.signal;
     signal?.throwIfAborted();
     const shared = schemaInflight.get(name) ?? startSchemaFetch(name, reqOpts?.headers);
     return waitForSchema(name, shared, signal);
+  }
+
+  // refreshSchema fetches name's document in the background, unless a fetch
+  // is in flight. The refresh waits as a caller that never leaves, so a
+  // caller that joins it and aborts does not cancel it; its failure is
+  // handled by startSchemaFetch and reaches only callers that joined it.
+  function refreshSchema(name: string, headers: Record<string, string> | undefined): void {
+    if (schemaInflight.has(name)) return;
+    startSchemaFetch(name, headers).waiters++;
   }
 
   // The first caller's headers go with the shared request; the schema cache

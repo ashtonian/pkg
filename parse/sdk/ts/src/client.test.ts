@@ -1383,12 +1383,14 @@ describe("the schema cache", () => {
   });
 
   // schemaServer serves wire_items' document as served is, and the
-  // recorded document of every other resource.
+  // recorded document of every other resource; while down, each schema
+  // request is a 503.
   function schemaServer() {
-    const state = { served: schema };
+    const state = { served: schema, down: false };
     const server = fakeServer(({ url }) => {
       if (url.pathname.endsWith("/schemas")) return json({ schemas: [state.served, ...Object.values(related).filter((s) => s.resource !== "wire_items")] });
       if (url.pathname.endsWith("/schema")) {
+        if (state.down) return json({ code: "E5030", message: "unavailable" }, 503);
         const name = url.pathname.split("/").at(-2) ?? "";
         return json(name === "wire_items" ? state.served : related[name]);
       }
@@ -1436,6 +1438,68 @@ describe("the schema cache", () => {
       await r.list({ filter: { name: "alpha" } });
       expect(fetches(), String(maxAge)).toBe(want);
     }
+  });
+
+  it("validates past schemaMaxAge against the cached document while it fetches it again, and a fetch that fails or never answers fails no call", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const { state, server, fetches } = schemaServer();
+    // While holding, a schema request waits for its release.
+    const held: (() => void)[] = [];
+    let holding = false;
+    const fetchFn: typeof globalThis.fetch = (input, init) => {
+      const answer = server.fetch(input, init);
+      if (!holding || server.calls.at(-1)?.url.pathname.endsWith("/schema") !== true) return answer;
+      return new Promise((resolve) => held.push(() => { resolve(answer); }));
+    };
+    const r = caching(fetchFn, 1000).resource<Colored>("items", { schema: "wire_items" });
+    const doc = await r.schema();
+
+    vi.advanceTimersByTime(1000);
+    state.down = true;
+    await expect(r.list({ filter: { name: "alpha" } })).resolves.toEqual(empty);
+    expect(fetches(), "the list fetched the document again").toBe(2);
+    await expect(r.schema(), "schema() waits for the fetch, which fails").rejects.toBeInstanceOf(ApiError);
+    const down = fetches();
+    await expect(r.facets(["name"])).resolves.toEqual({});
+    expect(fetches(), "a read past schemaMaxAge after a failed fetch tries again").toBe(down + 1);
+
+    state.down = false;
+    holding = true;
+    const before = fetches();
+    await expect(r.list({ filter: { name: "alpha" } })).resolves.toEqual(empty);
+    const aborted = new AbortController();
+    const joined = r.schema({ signal: aborted.signal });
+    aborted.abort(new Error("left"));
+    await expect(joined).rejects.toThrow("left");
+    await expect(r.list({ filter: { name: "bravo" } })).resolves.toEqual(empty);
+    expect(held, "one fetch, which no read waited for and the caller that left did not cancel").toHaveLength(1);
+    held[0]?.();
+    expect(await r.schema(), "the revision held, so the cached object stays").toBe(doc);
+    expect(fetches()).toBe(before + 1);
+  });
+
+  it("replaces the cached document with the one its background fetch brings back, which a request the cached one refuses waits for", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const { state, server, fetches } = schemaServer();
+    const r = caching(server.fetch, 1000).resource<Colored>("items", { schema: "wire_items" });
+    const v = await r.validator();
+    state.served = withColor;
+    vi.advanceTimersByTime(1000);
+    await expect(r.list({ filter: { name: "alpha" } })).resolves.toEqual(empty);
+    expect(fetches()).toBe(2);
+    const changed = await r.validator();
+    expect(changed).not.toBe(v);
+    expect(changed.filterableFields()).toContain("color");
+    await expect(r.list({ filter: { color: "red" } })).resolves.toEqual(empty);
+    expect(fetches(), "the fetched document admits color; nothing is fetched again").toBe(2);
+
+    const refused = schemaServer();
+    const stale = caching(refused.server.fetch, 1000).resource<Colored>("items", { schema: "wire_items" });
+    await stale.schema();
+    refused.state.served = withColor;
+    vi.advanceTimersByTime(1000);
+    await expect(stale.list({ filter: { color: "red" } })).resolves.toEqual(empty);
+    expect(refused.fetches(), "the second pass joined the background fetch").toBe(2);
   });
 
   it("refuses a schemaMaxAge it cannot keep", () => {
