@@ -197,26 +197,49 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 }
 
 // pgRows reads the set's keys back as rows of alias holding a column per
-// key column, under names: one array parameter per column (pgSetParam),
-// unnested in step. A parameter takes its column's own array type, which
-// PostgreSQL infers from a NULL of the column (`(NULL::<table>).<column>`)
-// as `= ANY` infers it from the column, and a decimal's binds as numeric.
-// No other column of the table is read back, so no other column's type
-// constraint (a NOT NULL domain) applies and no other column reaches the
-// statement's scope.
+// key column, under names: each column's values one array parameter typed
+// as the column (pgColumnTyped), unnested in step. No other column of the
+// table is read back, so no other column reaches the statement's scope.
 func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any) string) (string, error) {
 	arrays, quoted := make([]string, len(s.fields)), make([]string, len(s.fields))
 	for i, f := range s.fields {
-		param, err := pgSetParam(f, s.position(i), bind)
+		texts, err := pgColumnTexts(f, s.position(i))
 		if err != nil {
 			return "", fmt.Errorf("key set on %s: %w", s.table, err)
 		}
-		if f.DataType != core.FieldTypeDecimal {
-			param = "COALESCE(" + param + ", ARRAY[(NULL::" + quoteTable(d, s.table) + ")." + d.QuoteIdent(f.ExternalName) + "])"
-		}
-		arrays[i], quoted[i] = param, d.QuoteIdent(names[i])
+		arrays[i], quoted[i] = pgColumnTyped(d, s.table, f.ExternalName, bind(texts)), d.QuoteIdent(names[i])
 	}
 	return "unnest(" + strings.Join(arrays, ", ") + ") AS " + d.QuoteIdent(alias) + "(" + strings.Join(quoted, ", ") + ")", nil
+}
+
+// pgColumnTyped is param, an array, typed as an array of column of
+// table's values: PostgreSQL infers the parameter's type from a NULL of
+// the column, `COALESCE(param, ARRAY[(NULL::<table>).<column>])`. It is
+// the column's own type exactly, a domain, an enum or citext among them,
+// which neither a key's Go type nor a cast from its field type names. No
+// row of table is populated (jsonb_populate_recordset), which would run
+// every other column's input as well, and fail on a NOT NULL domain the
+// row leaves out before any default applies.
+func pgColumnTyped(d Dialect, table, column, param string) string {
+	return "COALESCE(" + param + ", ARRAY[(NULL::" + quoteTable(d, table) + ")." + d.QuoteIdent(column) + "])"
+}
+
+// pgColumnTexts are members, values of f, as their canonical text
+// (core.CanonicalText), which a parameter pgColumnTyped types binds: the
+// column's input reads the text whatever type stores the field (a date in
+// a text column), where pgx encodes a typed Go value only into its own
+// type's column.
+func pgColumnTexts(f *FieldSchema, members []any) ([]string, error) {
+	t := core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}
+	texts := make([]string, len(members))
+	for i, v := range members {
+		text, err := core.CanonicalText(t, v)
+		if err != nil {
+			return nil, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		}
+		texts[i] = text
+	}
+	return texts, nil
 }
 
 // pgSetParam binds a set's members as the array `= ANY` compares f with:

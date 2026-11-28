@@ -106,7 +106,7 @@ UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (
 [7 [w1 w2] [a a]]
 ```
 
-The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as a parameter per key column, however many keys it holds. PostgreSQL reads the set as rows of the key columns alone (`unnest`), each array typed as its column (`ARRAY[(NULL::"stock")."sku"]`), so a key of a uuid, enum or domain column compares as that column, and no other column of the table is read; a decimal column's array binds as `numeric[]` from each key's canonical text. SQLite reads the set as one JSON parameter with `json_each`, each column by position (`json_extract(value, '$[0]')`).
+The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as a parameter per key column, however many keys it holds. PostgreSQL reads the set as rows of the key columns alone (`unnest`), each array typed as its column (`ARRAY[(NULL::"stock")."sku"]`) and each key bound as its canonical text, which the column reads whatever its type: a key of a uuid, citext or domain column compares as that column, a date key a text column holds binds as that text, and no other column of the table is read. SQLite reads the set as one JSON parameter with `json_each`, each column by position (`json_extract(value, '$[0]')`).
 
 ## Parser and generator options
 

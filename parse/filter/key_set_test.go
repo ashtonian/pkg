@@ -4,7 +4,6 @@ package filter_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,7 +110,7 @@ func TestKeyIn_TypedColumns(t *testing.T) {
 			keys: []core.Key{{"d1", "2026-01-02T04:04:05+01:00"}}, member: true,
 			sql: `("p"."device_id", "p"."at") IN (SELECT "k"."device_id", "k"."at" FROM unnest(COALESCE($1, ARRAY[(NULL::"readings")."device_id"]), ` +
 				`COALESCE($2, ARRAY[(NULL::"readings")."at"])) AS "k"("device_id", "at"))`,
-			args: []any{[]string{"d1"}, []time.Time{time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)}},
+			args: []any{[]string{"d1"}, []string{"2026-01-02T03:04:05.000000000Z"}},
 		},
 		{
 			name: "sqlite device and instant", dialect: filter.SQLiteDialect{}, columns: []string{"device_id", "at"}, types: []core.TypeInfo{str, at},

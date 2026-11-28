@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -336,7 +337,8 @@ func expandReadsTableColumnsOfComputedNames(t *testing.T, engine Engine) {
 // column's own type: a junction holding a NOT NULL domain column the key
 // does not name, which a row of the junction's whole type would fail,
 // includes and expands, and so does a key column of a domain type, which
-// pgx binds by text. A key set of several columns binds the same way.
+// pgx binds by text. A key set of several columns binds the same way, and
+// a date or an integer key a text column holds binds as that text.
 func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
@@ -380,6 +382,29 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 			require.NoError(t, err)
 			got := dbtest.QueryRows[[]any](t, db, `SELECT owner_id, target_id FROM key_pairs WHERE `+in+` ORDER BY owner_id, target_id`, args...)
 			assert.Equal(t, [][]any{{"a", "k1"}, {"b", "k2"}}, got)
+		})
+		// A date and an integer key whose columns are text: each owner's
+		// value binds as the text the column holds.
+		t.Run("keys a text column holds", func(t *testing.T) {
+			dbtest.Exec(t, db, "CREATE TABLE text_children (id text PRIMARY KEY, day text NOT NULL, num text NOT NULL)",
+				"INSERT INTO text_children VALUES ('c1', '2026-01-02', '7'), ('c2', '2026-01-02', '8'), ('c3', '2026-01-03', '7')")
+			for _, tc := range []struct {
+				column string
+				key    core.TypeInfo
+				owners []core.Key
+				want   map[string][]string
+			}{
+				{"day", core.TypeInfo{Type: core.FieldTypeDate}, []core.Key{{"2026-01-02"}, {"2026-01-04"}}, map[string][]string{"2026-01-02": {"c1", "c2"}}},
+				{"num", core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}, []core.Key{{int64(7)}}, map[string][]string{"7": {"c1", "c3"}}},
+			} {
+				rel := hasManyOf("text_children")
+				rel.SourceColumns, rel.SourceTypes = []string{tc.column}, []core.TypeInfo{tc.key}
+				field := pairField("text_owners", rel)
+				field.RelatedBy[0].DataType = tc.key.Type
+				include, err := filter.BuildIncludeQuery(field, b.dialect, tc.owners)
+				require.NoError(t, err)
+				assert.Equal(t, filter.IncludeRows{IDs: tc.want}, includeRows(t, db, include), tc.column)
+			}
 		})
 	})
 }
