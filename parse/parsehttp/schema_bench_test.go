@@ -83,6 +83,10 @@ func BenchmarkSchemaHandler(b *testing.B) {
 			w := &discard{header: http.Header{}}
 			b.ReportAllocs()
 			for b.Loop() {
+				// Each response starts with no header, as net/http gives it:
+				// a Cache-Control left by the last would read as the
+				// application's own.
+				clear(w.header)
 				bb.handler(w, bb.r)
 			}
 		})

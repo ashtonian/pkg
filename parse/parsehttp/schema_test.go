@@ -217,6 +217,11 @@ func tenantServer(t *testing.T, hook *errorRecorder, viewErr error) (*httptest.S
 	mux.HandleFunc("GET /{resource}/schema", SchemaHandler(reg, WithErrorHandler(hook.handle)))
 	mux.HandleFunc("GET /schemas", SchemaListHandler(reg, WithErrorHandler(hook.handle)))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The application's own caching, as a middleware sets it.
+		own := r.Header.Get("X-Cache-Control")
+		if own != "" {
+			w.Header().Set("Cache-Control", own)
+		}
 		ctx := context.WithValue(r.Context(), tenantKey{}, r.Header.Get("X-Tenant"))
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	}))
@@ -329,7 +334,8 @@ func TestSchemaHandler_AnswersAConditionalGET(t *testing.T) {
 
 // Every answer of a resource registered with views, its view's document,
 // the 304 that revalidates it and the view function's error alike, is kept
-// out of shared caches and revalidated by a private one, on both routes.
+// out of shared caches and revalidated by a private one, on both routes,
+// when the application set no Cache-Control of its own.
 func TestSchemaHandlers_KeepAViewsAnswersOutOfSharedCaches(t *testing.T) {
 	var hook errorRecorder
 	srv, _ := tenantServer(t, &hook, nil)
@@ -344,6 +350,28 @@ func TestSchemaHandlers_KeepAViewsAnswersOutOfSharedCaches(t *testing.T) {
 	require.Equal(t, http.StatusNotModified, resp.status)
 	assert.Equal(t, "private, no-cache", resp.header.Get("Cache-Control"), "a 304 carries the Cache-Control its 200 does")
 	assert.Equal(t, etag, resp.header.Get("ETag"))
+	assert.Empty(t, hook.errs)
+}
+
+// A Cache-Control the application set before the handler is the answer's,
+// on both routes, the 304 and the view function's error too.
+func TestSchemaHandlers_KeepTheApplicationsCacheControl(t *testing.T) {
+	var hook errorRecorder
+	srv, _ := tenantServer(t, &hook, nil)
+	own := map[string]string{"X-Tenant": "t1", "X-Cache-Control": "private, max-age=60"}
+	for _, path := range []string{"/gizmos/schema", "/schemas"} {
+		resp := fetch(t, srv, path, own)
+		require.Equal(t, http.StatusOK, resp.status, path)
+		assert.Equal(t, []string{"private, max-age=60"}, resp.header.Values("Cache-Control"), path)
+	}
+	etag := fetch(t, srv, "/gizmos/schema", own).header.Get("ETag")
+	own["If-None-Match"] = etag
+	resp := fetch(t, srv, "/gizmos/schema", own)
+	require.Equal(t, http.StatusNotModified, resp.status)
+	assert.Equal(t, []string{"private, max-age=60"}, resp.header.Values("Cache-Control"))
+	resp = fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "missing", "X-Cache-Control": "no-store"})
+	require.Equal(t, http.StatusNotFound, resp.status)
+	assert.Equal(t, []string{"no-store"}, resp.header.Values("Cache-Control"), "the view's error keeps it too")
 	assert.Empty(t, hook.errs)
 }
 

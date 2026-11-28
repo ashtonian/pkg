@@ -1384,9 +1384,10 @@ describe("the schema cache", () => {
 
   // schemaServer serves wire_items' document as served is, and the
   // recorded document of every other resource; while down, each schema
-  // request is a 503.
+  // request is a 503. Every other request is answered empty, or refused
+  // 422 with refuse's code when it is set.
   function schemaServer() {
-    const state = { served: schema, down: false };
+    const state: { served: ResourceSchema; down: boolean; refuse?: string } = { served: schema, down: false };
     const server = fakeServer(({ url }) => {
       if (url.pathname.endsWith("/schemas")) return json({ schemas: [state.served, ...Object.values(related).filter((s) => s.resource !== "wire_items")] });
       if (url.pathname.endsWith("/schema")) {
@@ -1394,6 +1395,7 @@ describe("the schema cache", () => {
         const name = url.pathname.split("/").at(-2) ?? "";
         return json(name === "wire_items" ? state.served : related[name]);
       }
+      if (state.refuse !== undefined) return json({ code: state.refuse, message: "refused by the server" }, 422);
       return json(empty);
     });
     const fetches = () => server.calls.filter((c) => c.url.pathname.endsWith("/schema")).length;
@@ -1537,6 +1539,50 @@ describe("the schema cache", () => {
     const before = fetches();
     await expect(first.list({ filter: { color: "red" } })).rejects.toMatchObject({ code: "E2071" });
     expect(fetches()).toBe(before + 1);
+  });
+
+  it("sends a request the cached document refuses when it cannot fetch the document again, and the server decides", async () => {
+    const { state, server, fetches } = schemaServer();
+    const r = caching(server.fetch, Infinity).resource<Colored>("items", { schema: "wire_items" });
+    await r.schema();
+    state.down = true;
+    const sent = () => server.calls.filter((c) => !c.url.pathname.endsWith("/schema")).length;
+
+    await expect(r.list({ filter: { color: "red" } }), "the server admits what the cached document refused").resolves.toEqual(empty);
+    expect(fetches()).toBe(2);
+    expect(sent()).toBe(1);
+
+    state.refuse = "E2071";
+    const refused = r.patch("a", { color: "red" });
+    await expect(refused).rejects.toBeInstanceOf(ApiError);
+    await expect(refused, "the server's refusal, with the cached document's code").rejects.toMatchObject({ status: 422, code: "E2071" });
+    expect(sent()).toBe(2);
+  });
+
+  it("sends nothing for a refused request whose caller aborts while the document is fetched again", async () => {
+    const { server } = schemaServer();
+    // While holding, a schema request waits until its signal aborts.
+    let holding = false;
+    let held = 0;
+    const fetchFn: typeof globalThis.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+      if (!holding || !url.endsWith("/schema")) return server.fetch(input, init);
+      held++;
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => { reject(init.signal?.reason as Error); }, { once: true });
+      });
+    };
+    const r = caching(fetchFn, Infinity).resource<Colored>("items", { schema: "wire_items" });
+    await r.schema();
+    holding = true;
+    const caller = new AbortController();
+    const call = r.list({ filter: { color: "red" } }, { signal: caller.signal });
+    await vi.waitFor(() => {
+      expect(held, "the second pass is fetching the document").toBe(1);
+    });
+    caller.abort(new Error("left"));
+    await expect(call).rejects.toThrow("left");
+    expect(server.calls.filter((c) => !c.url.pathname.endsWith("/schema"))).toHaveLength(0);
   });
 
   it("drops one document or every one on invalidateSchemas", async () => {

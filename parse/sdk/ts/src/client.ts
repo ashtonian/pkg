@@ -685,6 +685,9 @@ export function createClient(cfg: ClientConfig): Client {
   interface SchemaReads {
     readonly refetch: boolean;
     fromCache: boolean;
+    // Set when a schema fetch the pass waited for failed, which ends the
+    // pass with that fetch's error.
+    fetchFailed: boolean;
   }
 
   // Concurrent callers share one fetch; only a successful schema is cached,
@@ -712,7 +715,12 @@ export function createClient(cfg: ClientConfig): Client {
     const signal = reqOpts?.signal;
     signal?.throwIfAborted();
     const shared = schemaInflight.get(name) ?? startSchemaFetch(name, reqOpts?.headers);
-    return waitForSchema(name, shared, signal);
+    const schema = waitForSchema(name, shared, signal);
+    if (!reads) return schema;
+    return schema.catch((err: unknown) => {
+      reads.fetchFailed = true;
+      throw err;
+    });
   }
 
   // refreshSchema fetches name's document in the background, unless a fetch
@@ -781,13 +789,22 @@ export function createClient(cfg: ClientConfig): Client {
   // validated runs check, a validation pass, and once more with every
   // document fetched anew when it refuses the request against a document
   // it took from the cache. The second pass's verdict is the request's.
-  async function validated(check: (reads: SchemaReads) => Promise<void>): Promise<void> {
-    const reads: SchemaReads = { refetch: false, fromCache: false };
+  // A second pass that cannot fetch a document gives none, and the request
+  // is sent: the server validates it whatever the client does, so a right
+  // refusal comes back from it, and a stale one does not fail a request
+  // because the schema route is down. The caller's abort still ends it.
+  async function validated(check: (reads: SchemaReads) => Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+    const first: SchemaReads = { refetch: false, fromCache: false, fetchFailed: false };
     try {
-      await check(reads);
+      await check(first);
     } catch (err) {
-      if (!(err instanceof SchemaValidationError) || !reads.fromCache) throw err;
-      await check({ refetch: true, fromCache: false });
+      if (!(err instanceof SchemaValidationError) || !first.fromCache) throw err;
+      const second: SchemaReads = { refetch: true, fromCache: false, fetchFailed: false };
+      try {
+        await check(second);
+      } catch (refetchErr) {
+        if (refetchErr instanceof SchemaValidationError || !second.fetchFailed || signal?.aborted) throw refetchErr;
+      }
     }
   }
 
@@ -866,7 +883,7 @@ export function createClient(cfg: ClientConfig): Client {
         const filter = encodeFilter(opts.filter);
         const target = `${collectionURL}${buildListQuery(opts, filter)}`;
         if (validate) {
-          await validated((reads) => validateRequest(name, opts, filter, reqOpts, reads));
+          await validated((reads) => validateRequest(name, opts, filter, reqOpts, reads), reqOpts?.signal);
         }
         const tooLong = maxURLLength !== undefined && target.length > maxURLLength;
         const method = reqOpts?.method ?? (tooLong ? "POST" : "GET");
@@ -910,7 +927,7 @@ export function createClient(cfg: ClientConfig): Client {
             const v = validatorFor(await fetchSchema(name, reqOpts, reads));
             checkKeyArity(name, v.keyColumns(), values.length);
             v.validatePatch(body.value as Record<string, unknown>);
-          });
+          }, reqOpts?.signal);
         }
         return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}/${item}`, body.text, reqOpts, patchShape);
       }
@@ -934,7 +951,7 @@ export function createClient(cfg: ClientConfig): Client {
               throw new RangeError(`patchMany cannot address ${name}: its key is (${columns.join(", ")}) and id[] holds one value per row; patch each row with patch(key)`);
             }
             v.validatePatch(body.value as Record<string, unknown>);
-          });
+          }, reqOpts?.signal);
         }
         return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}${query(params)}`, body.text, reqOpts, patchShape);
       }
@@ -954,7 +971,7 @@ export function createClient(cfg: ClientConfig): Client {
         if (validate) {
           const listOpts: ListOptions<C> = { facets: fields };
           if (opts.search !== undefined) listOpts.search = opts.search;
-          await validated((reads) => validateRequest(name, listOpts, filter, reqOpts, reads));
+          await validated((reads) => validateRequest(name, listOpts, filter, reqOpts, reads), reqOpts?.signal);
         }
         const res = await fetchJSON<{ facets?: FacetResult }>("OPTIONS", `${collectionURL}${query(params)}`, undefined, reqOpts, facetsShape);
         return res.facets ?? {};
