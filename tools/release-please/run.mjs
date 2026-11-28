@@ -7,12 +7,10 @@
 //   GITHUB_TOKEN=… node tools/release-please/run.mjs --repo owner/name [--dry-run]
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
-import { GitHub, Manifest, VERSION } from 'release-please';
+import { GitHub, VERSION } from 'release-please';
 import { fetchBranchHead, readHistory } from './first-parent.mjs';
+import { runnerManifest } from './manifest.mjs';
 import { Output, outputPullRequests, outputReleases } from './outputs.mjs';
-import { GO_WORK_SUM, GoWorkSumPlugin, registerGoWorkSum } from './go-work-sum.mjs';
-import { FIRST_PARENT, FirstParentPlugin, registerFirstParent, runnerPlugins } from './plugin.mjs';
-import { installReleaseBody } from './release-body.mjs';
 
 function parseOptions() {
   return parseArgs({
@@ -55,26 +53,12 @@ async function main() {
     history = readHistory(args.checkout, head, { configFile: args['config-file'] });
     console.log(`first-parent: history at ${head} (${args.remote}/${branch}), ${history.mergeOf.size} branch commits mapped to their merges`);
   }
-  registerFirstParent(history);
-  registerGoWorkSum();
-  installReleaseBody();
-  // Each phase reads the repository afresh, as the action does: creating the
-  // releases changes what the release PR holds.
   const warned = new Set();
   const warn = type => {
     if (!warned.has(type)) console.warn(`${args['config-file']} on ${branch} names no ${type} plugin; adding it`);
     warned.add(type);
   };
-  const manifest = async () => {
-    const loaded = await Manifest.fromManifest(github, branch, args['config-file'], args['manifest-file']);
-    // The config names the plugins so the stock action refuses it; a config
-    // that does not still gets them.
-    loaded.plugins = runnerPlugins(loaded.plugins, {
-      [FIRST_PARENT]: () => new FirstParentPlugin(github, branch, loaded.repositoryConfig, history),
-      [GO_WORK_SUM]: () => new GoWorkSumPlugin(github, branch, loaded.repositoryConfig),
-    }, warn);
-    return loaded;
-  };
+  const manifest = () => runnerManifest(github, branch, { configFile: args['config-file'], manifestFile: args['manifest-file'], history, warn });
 
   if (args['dry-run']) {
     for (const pr of await (await manifest()).buildPullRequests()) {
