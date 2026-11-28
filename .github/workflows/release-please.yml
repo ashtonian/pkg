@@ -102,11 +102,15 @@ jobs:
   # whichever run's release-please job created the tag, since npm provenance
   # attests the run's own commit. One tagged at a release commit the push
   # brought before its head has no run of its own, and unpublished fails
-  # naming it (tools/release-please/publication.mjs).
+  # naming it (tools/release-please/publication.mjs). So does one this run's
+  # release-please job tagged at a commit an earlier push brought, once the
+  # Actions API (actions: read) shows no run on that commit that publishes
+  # it, or cannot be read (tools/release-please/runs.mjs).
   sdk-release:
     needs: release-please
     if: github.actor_id == '4212452' && github.event_name == 'push'
     permissions:
+      actions: read
       contents: read
     outputs:
       tag: ${{ steps.select.outputs.tag }}
@@ -126,7 +130,9 @@ jobs:
       - id: select
         env:
           PUSHED: ${{ github.event.before }}..${{ github.sha }}
-        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED"
+          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED" --release-shas "$RELEASE_SHAS" --workflow release-please.yml
 
   # Every push's CI, once release-please has tagged what the push released:
   # its go.mod files may require those versions. A go.work.sum that

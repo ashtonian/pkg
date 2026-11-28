@@ -442,7 +442,7 @@ the tagging.
 |---|---|---|
 | `release-please` | nothing | Creates the releases every merged release PR describes, one run's job at a time |
 | `release-sums` | `release-please`, whatever its result | Checks the `go.work.sum` of each release commit the push brought or release-please tagged ([Releases](#releases)) |
-| `sdk-release` | `release-please` | Selects the Parse release tagged at the push's commit, and the ones no run can publish ([Parse SDK publication](#parse-sdk-publication)) |
+| `sdk-release` | `release-please` | Selects the Parse release tagged at the push's commit, and the ones no run can publish, asking the Actions API about those its `release-please` job tagged for an earlier push ([Parse SDK publication](#parse-sdk-publication)) |
 | `ci` | `release-please`, `release-sums`, `sdk-release` | Runs `ci.yml` on the push |
 | `release-pr` | `release-please` | Opens or rebuilds the release PR ([tools/release-please](tools/release-please/README.md#operations)) |
 | `publish` | `sdk-release`, `ci` | Publishes the selected Parse release once `ci` has passed, one publication at a time, under the dist-tag it chooses ([Parse SDK publication](#parse-sdk-publication)) |
@@ -484,11 +484,13 @@ group of its own, since `publish` waits for it. The nightly is measured from its
 scheduled runs.
 
 `tools/test_ci_release_commit.py` holds the triggers, the call, the concurrency groups of
-`release-please`, `ci` and `publish`, the actionlint ignore, the dist-tag `publish` passes, the `release-sums` and `sdk-release` jobs, the `GOPRIVATE` value and
-that no workflow or action sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`,
-`GOINSECURE` or `GOFLAGS` besides, and that no workflow reads a commit's subject;
-`tools/test_ci_job_gates.py` holds when each job runs; `tools/release-please/publication.test.mjs`
-holds the Parse release selection.
+`release-please`, `ci` and `publish`, the actionlint ignore, the dist-tag `publish` passes,
+the job names `tools/release-please/runs.mjs` reads, the `release-sums` and `sdk-release`
+jobs, the `GOPRIVATE` value and that no workflow or action sets `GOPRIVATE`, `GONOPROXY`,
+`GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or `GOFLAGS` besides, and that no workflow
+reads a commit's subject; `tools/test_ci_job_gates.py` holds when each job runs;
+`tools/release-please/publication.test.mjs` and `runs.test.mjs` hold the Parse release
+selection.
 
 - **The `release-please` run shows `ci` skipped**: the `release-please`, `release-sums` or
   `sdk-release` job failed. For `release-please` or `sdk-release`, fix the cause and rerun
@@ -501,9 +503,15 @@ holds the Parse release selection.
   `release-please-tags`. Check that job; its `timeout-minutes: 15` ends it, and the next
   waiting job starts.
 - **A run cancelled before its `release-please` job ran** (by hand, or the 101st job waiting
-  for the group): a later run tags its release, and no run selects a Parse release tagged at
-  its commit. Rerun the cancelled run; its `sdk-release` finds the tag and `publish` follows
-  its `ci`.
+  for the group): a later run tags its release, and that run's `sdk-release` finds no run on
+  the commit that publishes a Parse release tagged there, so its `unpublished` job names it
+  ([Parse SDK publication](#parse-sdk-publication)). Rerun the cancelled run, or dispatch
+  the tag as the error says.
+- **A run cancelled after its `release-please` job tagged a Parse release and before
+  `publish`** fails nothing else: no later run tagged that release, so none asks about it.
+  The cancelled run shows `cancelled`; rerun it, and its `sdk-release` selects the tag again
+  and `publish` follows its `ci`. A run cancelled after another run's `sdk-release` found
+  it queued or in progress is the same case.
 - **`unknown revision <dir>/vX.Y.Z` in a CI run**: git found no such tag. Check
   `git ls-remote --tags origin <dir>/vX.Y.Z`; if it is missing, the release is missing (see
   the `release-please` job's log).
@@ -610,7 +618,7 @@ The repository owner can prepare an already published tag without registry write
 gh workflow run release-please.yml -R ashtonian/pkg -f tag=parse/vX.Y.Z
 ```
 
-Add `--ref parse/vX.Y.Z -f publish=true` to publish through the configured trusted publisher and verify registry consumption. Publication requires the workflow's commit to equal the selected release commit so npm provenance identifies the actual package source. A build-only run verifies registry consumption when that exact package already exists; an absent version leaves publication and registry acceptance unexecuted. A push publishes the Parse release tagged at its commit once the push's `ci` run has passed, whichever run's `release-please` job created the tag, including with `GITHUB_TOKEN`: the `sdk-release` job selects it from the tags ([CI on main](#ci-on-main)). A push whose `sdk-release` or `ci` failed or was skipped publishes nothing; fix the cause, then rerun the run's failed jobs, or dispatch the tag. npm provenance attests the run's own commit, so a Parse release tagged at a release commit the push brought before its head (two release commits pushed together, or one pushed with a later commit) has no run that publishes it. The `unpublished` job fails the push's run with an error per such release, `Parse release not published`, naming the `ci.yml` dispatch that checks it on its tag and the dispatch that publishes it; that publication takes `release-<major>.<minor>` when a newer version is published already, so `latest` stays on the newer one. Manual dispatch supports artifact preparation and retries; it does not create a release PR or a GitHub release. For tags that predate this workflow's publication support, use the authenticated first-publication procedure above. A tag whose SDK has a `package-lock.json` and no `packageManager` field is built with npm: dispatch it with `--ref <tag>`, which runs that tag's own workflow, because this workflow sets pnpm up from the release's `packageManager` field. On authentication failure, verify the npm publisher's repository and workflow filename. On an integrity mismatch, inspect the retained artifact and registry version; do not change an existing tag or overwrite a published version.
+Add `--ref parse/vX.Y.Z -f publish=true` to publish through the configured trusted publisher and verify registry consumption. Publication requires the workflow's commit to equal the selected release commit so npm provenance identifies the actual package source. A build-only run verifies registry consumption when that exact package already exists; an absent version leaves publication and registry acceptance unexecuted. A push publishes the Parse release tagged at its commit once the push's `ci` run has passed, whichever run's `release-please` job created the tag, including with `GITHUB_TOKEN`: the `sdk-release` job selects it from the tags ([CI on main](#ci-on-main)). A push whose `sdk-release` or `ci` failed or was skipped publishes nothing; fix the cause, then rerun the run's failed jobs, or dispatch the tag. npm provenance attests the run's own commit, so a Parse release tagged at a release commit the push brought before its head (two release commits pushed together, or one pushed with a later commit) has no run that publishes it. The `unpublished` job fails the push's run with an error per such release, `Parse release not published`, naming the `ci.yml` dispatch that checks it on its tag and the dispatch that publishes it; that publication takes `release-<major>.<minor>` when a newer version is published already, so `latest` stays on the newer one. A run's `release-please` job can also tag a Parse release at a commit an earlier push brought, when that push's run was cancelled before its own `release-please` job ran or runs it later. That release is the earlier push's run's to publish, so `sdk-release` asks the Actions API (`actions: read`) for that commit's push runs of `release-please.yml`, matched by the workflow's path, and their latest jobs. It refuses the release, with an `unpublished` error naming why, unless one run is queued or in progress before its `publish` job, published it, or failed after its `release-please` job (its own failure shows, and rerunning it publishes); a commit with no such run, and runs that cannot be read, refuse it too ([tools/release-please](tools/release-please/README.md#operations) lists the states). A release tagged at a commit after the push's head is that push's run's own. Manual dispatch supports artifact preparation and retries; it does not create a release PR or a GitHub release. For tags that predate this workflow's publication support, use the authenticated first-publication procedure above. A tag whose SDK has a `package-lock.json` and no `packageManager` field is built with npm: dispatch it with `--ref <tag>`, which runs that tag's own workflow, because this workflow sets pnpm up from the release's `packageManager` field. On authentication failure, verify the npm publisher's repository and workflow filename. On an integrity mismatch, inspect the retained artifact and registry version; do not change an existing tag or overwrite a published version.
 
 The registry steps log each retry as `@ashtonian/parse@X.Y.Z: not installable from https://registry.npmjs.org/ yet (pnpm add exited with status 1 (ERR_PNPM_…)); retrying in N s`, with pnpm's own output above it.
 

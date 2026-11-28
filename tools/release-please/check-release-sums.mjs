@@ -6,7 +6,7 @@
 //   node tools/release-please/check-release-sums.mjs --pull-request [--remote origin] [--branch main]
 //   node tools/release-please/check-release-sums.mjs [--pushed <before>..<after> [--release-shas <json>]] [--release-commit <sha>…]
 import { parseArgs } from 'node:util';
-import { PushOutsideHistory, checkReleaseCommit, checkReleasePullRequest, parsePushed, pushedReleaseCommits, releaseTag } from './release-sums.mjs';
+import { PushOutsideHistory, checkReleaseCommit, checkReleasePullRequest, parsePushed, parseReleaseShas, pushedReleaseCommits, releaseTag } from './release-sums.mjs';
 
 const USAGE = 'give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>';
 const RELEASE_SHAS_USAGE = '--release-shas lists the commits release-please tagged for a push: give it with --pushed <before>..<after>, or check commits with --release-commit';
@@ -27,26 +27,10 @@ function parseOptions() {
   if (values['pull-request'] === releaseCommits) throw new Error(USAGE);
   if (values.pushed !== undefined) values.pushed = parsePushed(values.pushed);
   const tagged = values['release-shas'];
-  values['release-shas'] = releaseShas(tagged);
+  values['release-shas'] = parseReleaseShas(tagged);
   // release_shas is a push's release-please output; it comes with the push.
   if (tagged !== undefined && values.pushed === undefined) throw new Error(RELEASE_SHAS_USAGE);
   return values;
-}
-
-// releaseShas reads the release-please job's release_shas output: a JSON
-// array of commits, or empty when it created no release or failed.
-function releaseShas(text) {
-  if (text === undefined || text === '') return [];
-  let shas;
-  try {
-    shas = JSON.parse(text);
-  } catch {
-    shas = undefined;
-  }
-  if (!Array.isArray(shas) || !shas.every(sha => typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha))) {
-    throw new Error(`--release-shas takes a JSON array of commit SHAs, not ${JSON.stringify(text)}`);
-  }
-  return shas;
 }
 
 async function main() {

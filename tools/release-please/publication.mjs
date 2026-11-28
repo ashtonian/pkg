@@ -4,7 +4,9 @@
 // commit, whichever run's release-please job created the tag. A release
 // tagged at a commit the push brought before its head has no run of its own;
 // the run reports it as refused, with the runs that publish it from its tag.
-import { execFileSync } from 'node:child_process';
+// So is one the run's release-please job tagged at a commit an earlier push
+// brought, once no run on that commit publishes it (runs.mjs).
+import { execFileSync, spawnSync } from 'node:child_process';
 import { pushedReleaseCommits, releaseTag } from './release-sums.mjs';
 
 // A release-please version: semver, as release-please's Version parses it.
@@ -31,12 +33,22 @@ export function releaseTagsByCommit(repoDir, path) {
   return byCommit;
 }
 
+// isAncestor says whether commit is before's or one of its ancestors.
+function isAncestor(repoDir, commit, before) {
+  const { status, stderr } = spawnSync('git', ['-C', repoDir, 'merge-base', '--is-ancestor', commit, before], { encoding: 'utf8' });
+  if (status === 0 || status === 1) return status === 0;
+  throw new Error(`git merge-base --is-ancestor ${commit} ${before}: ${stderr.trim() || `exit ${status}`}`);
+}
+
 // publication returns what a push's run publishes of path: tag, the release
-// tagged at after ('' for none), and refused, the {tag, commit} of each
-// release tagged at a release commit the push brought before after, oldest
-// first. The clone needs the push's history and the tags release-please
-// created; a shallow one fetches both (pushedReleaseCommits).
-export function publication(repoDir, { path, remote = 'origin', before, after }) {
+// tagged at after ('' for none); refused, the {tag, commit} of each release
+// tagged at a release commit the push brought before after, oldest first;
+// and of the commits tagged (the run's release_shas), earlier, the {tag,
+// commit} of each release at a commit before the push, whose own push's run
+// may still publish it, and later, those at a commit after the push, whose
+// own push's run is to come. The clone needs the push's history and the tags
+// release-please created; a shallow one fetches both (pushedReleaseCommits).
+export function publication(repoDir, { path, remote = 'origin', before, after, tagged = [] }) {
   const commits = pushedReleaseCommits(repoDir, { remote, before, after });
   const head = gitIn(repoDir)('rev-parse', '--verify', `${after}^{commit}`).trim();
   const tags = releaseTagsByCommit(repoDir, path);
@@ -45,19 +57,53 @@ export function publication(repoDir, { path, remote = 'origin', before, after })
     if (found.length > 1) throw new Error(`${commit} is tagged ${found.join(' and ')}: a release commit releases one version of ${path}`);
     return found[0];
   };
-  const refused = commits
-    .filter(commit => commit !== head)
-    .flatMap(commit => {
-      const tag = tagAt(commit);
-      return tag === undefined ? [] : [{ tag, commit }];
-    });
-  return { head, tag: tagAt(head) ?? '', refused };
+  const released = commit => {
+    const tag = tagAt(commit);
+    return tag === undefined ? [] : [{ tag, commit }];
+  };
+  const refused = commits.filter(commit => commit !== head).flatMap(released);
+  const outside = [...new Set(tagged)].filter(commit => commit !== head && !commits.includes(commit)).flatMap(released);
+  return {
+    head,
+    tag: tagAt(head) ?? '',
+    refused,
+    earlier: outside.filter(release => isAncestor(repoDir, release.commit, before)),
+    later: outside.filter(release => !isAncestor(repoDir, release.commit, before)),
+  };
 }
 
-// refusal says why a refused release is not published and how to publish
-// it: CI on its tag, then a dispatch of the workflow at the tag, whose run's
-// commit is the release's.
+// earlierPublication asks runsOf (runs.mjs's actionsRuns) for the runs on
+// each earlier release's commit: {...release, runs} with each run's verdict,
+// or {...release, error} when they could not be read.
+export function earlierPublication(earlier, runsOf) {
+  return Promise.all(earlier.map(async release => {
+    try {
+      return { ...release, runs: await runsOf(release.commit) };
+    } catch (error) {
+      return { ...release, error };
+    }
+  }));
+}
+
+// unpublishedEarlier keeps the earlier releases no run publishes: a lookup
+// that failed refuses its release.
+export const unpublishedEarlier = settled => settled.filter(release => release.error || !release.runs.some(run => run.publishes));
+
+// How a refused release is published: CI on its tag, then a dispatch of the
+// workflow at the tag, whose run's commit is the release's.
+const howToPublish = (tag, repository) => `Check it with gh workflow run ci.yml -R ${repository} --ref ${tag}, `
+  + `then publish it with gh workflow run release-please.yml -R ${repository} --ref ${tag} -f tag=${tag} -f publish=true`;
+
+// refusal says why a refused release is not published and how to publish it.
 export function refusal({ tag, commit }, { repository, head }) {
-  return `${tag} is not published: npm provenance attests a run's own commit, and this push brought ${commit} before its head ${head}, so no run publishes it. `
-    + `Check it with gh workflow run ci.yml -R ${repository} --ref ${tag}, then publish it with gh workflow run release-please.yml -R ${repository} --ref ${tag} -f tag=${tag} -f publish=true`;
+  return `${tag} is not published: npm provenance attests a run's own commit, and this push brought ${commit} before its head ${head}, so no run publishes it. ${howToPublish(tag, repository)}`;
+}
+
+// earlierRefusal says why an earlier release no run publishes is refused, from
+// earlierPublication's account of its commit's runs of workflow.
+export function earlierRefusal({ tag, commit, runs, error }, { repository, workflow }) {
+  const reason = error ? `its runs of ${workflow} could not be read (${error.message}), so none is known to publish it`
+    : runs.length === 0 ? `it has no push run of ${workflow}`
+      : `no push run of ${workflow} on it publishes it (${runs.map(run => `run ${run.id}: ${run.state}`).join('; ')})`;
+  return `${tag} is not published: this run's release-please job tagged it at ${commit}, which an earlier push brought, and ${reason}. ${howToPublish(tag, repository)}`;
 }

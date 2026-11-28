@@ -252,6 +252,23 @@ export function parsePushed(text) {
   return { before, after };
 }
 
+// parseReleaseShas reads the release-please job's release_shas output, as
+// the workflows pass it to --release-shas: a JSON array of commits, or empty
+// when the job created no release or failed.
+export function parseReleaseShas(text) {
+  if (text === undefined || text === '') return [];
+  let shas;
+  try {
+    shas = JSON.parse(text);
+  } catch {
+    shas = undefined;
+  }
+  if (!Array.isArray(shas) || !shas.every(sha => typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha))) {
+    throw new Error(`--release-shas takes a JSON array of commit SHAs, not ${JSON.stringify(text)}`);
+  }
+  return shas;
+}
+
 // PushOutsideHistory is a push's before or after commit that the clone's
 // history lacks, as after a force push. Each command says how to go on
 // without the push's range.

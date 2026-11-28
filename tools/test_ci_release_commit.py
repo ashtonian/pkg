@@ -20,6 +20,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 CI = (WORKFLOWS / "ci.yml").read_text()
 RELEASE = (WORKFLOWS / "release-please.yml").read_text()
 ACTIONLINT = (ROOT / ".github/actionlint.yaml").read_text()
+RUNS = (ROOT / "tools/release-please/runs.mjs").read_text()
 
 
 def workflow_env(workflow):
@@ -140,16 +141,35 @@ class OnePushPipeline(unittest.TestCase):
         release = job(RELEASE, "sdk-release")
         self.assertIn("    if: github.actor_id == '4212452' && github.event_name == 'push'\n", release)
         self.assertEqual(needs(RELEASE, "sdk-release"), ["release-please"])
-        self.assertEqual(permissions(release), {"contents": "read"})
+        # actions: read for the runs on the commits of releases an earlier
+        # push brought, which the run's release-please job tagged.
+        self.assertEqual(permissions(release), {"actions": "read", "contents": "read"})
         # A checkout after the tagging, with every tag; Node.js alone, as
         # publication.test.mjs runs it.
         self.assertIn("          fetch-depth: 0\n", release)
         self.assertNotIn("release-please-tool", release)
         self.assertIn("          PUSHED: ${{ github.event.before }}..${{ github.sha }}\n", release)
-        self.assertIn('        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED"\n', release)
+        self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", release)
+        self.assertIn("          GITHUB_TOKEN: ${{ github.token }}\n", release)
+        self.assertIn(
+            '        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED" '
+            '--release-shas "$RELEASE_SHAS" --workflow release-please.yml\n', release)
         for output in ("tag", "refusals"):
             with self.subTest(output=output):
                 self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", release)
+
+    def test_the_run_state_lookup_reads_this_workflows_jobs_by_their_api_names(self):
+        # runs.mjs finds a run's jobs by the names the jobs API gives them:
+        # the job's id when it sets no name, and "ci / <job>" for the jobs
+        # of the workflow the ci job calls.
+        names = dict(re.findall(r"(\w+): '([a-z-]+)'", re.search(r"^export const JOBS = \{(.+)\};$", RUNS, re.M)[1]))
+        self.assertEqual(names, {"release": "release-please", "select": "sdk-release", "ci": "ci", "publish": "publish"})
+        for name in names.values():
+            with self.subTest(job=name):
+                self.assertIn(name, jobs(RELEASE))
+                self.assertNotRegex(job(RELEASE, name), r"(?m)^    name:")
+        self.assertIn("    uses: ./.github/workflows/ci.yml\n", job(RELEASE, "ci"))
+        self.assertIn("needs.sdk-release.outputs.tag != ''", job(RELEASE, "publish"))
 
     def test_a_parse_release_no_run_publishes_fails_the_push(self):
         refused = job(RELEASE, "unpublished")
