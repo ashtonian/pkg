@@ -209,7 +209,7 @@ PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...     #
 | `open.go` | `Config`, `Open` and its checks, the pool configuration, `Database`, `Choice` |
 | `parsepgx.go` | `New` and its server and collation checks, `Option`s, `Tx`, over the pgx transport ([`internal/pgxconn`](../internal/pgxconn/README.md)) |
 | `corpus_integration_test.go` | `TestCorpus`: parse's database corpus (`internal/corpus`) on PostgreSQL, as `parsesql`'s runs it on SQLite |
-| `workload_integration_test.go` | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on PostgreSQL, its plans, custom and from the plan cache, held to their budgets ([database workload](../docs/operations.md#database-workload)) |
+| `workload_integration_test.go` | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on PostgreSQL, its plans, custom and from the plan cache, and its requests' allocations held to their budgets ([database workload](../docs/operations.md#database-workload)) |
 | `new_test.go` | What `New` refuses before any statement |
 | `open_test.go`, `open_integration_test.go` | `Config`'s defaults against the provider's, every refusal of `Open` naming its setting, `Choice`; a pool `Open` opens on the test server with the configured limits, running a resource; `New` and `Open` refusing a CockroachDB server (`make test-parse-cross-server`) |
 | `internal/pgtest` | The test servers' fresh schemas (`PARSE_POSTGRES_DSN`, `PARSE_POSTGIS_DSN`, `PARSE_REQUIRE_PG`, `PARSE_TEST_TIMEOUT`), and the provider on one |

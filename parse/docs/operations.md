@@ -151,7 +151,7 @@ SQLite cases run locally. PostgreSQL and PostGIS tests run against the servers `
 | [HTTP server](../examples/server/) | The complete HTTP recipe on SQLite, PostgreSQL, CockroachDB and the memory provider: its README's walkthrough (`TestWalkthrough`), relation filters, pagination, facets, patching, and refused requests (no credential, another tenant, a role's policy) |
 | [Filter conformance](../filter/filtertest/) | Shared operator/type behavior for backend implementers |
 | [Database corpus](../internal/corpus/) | Every database-backed case, run by `parsesql`'s, `parsepgx`'s and `parsecrdb`'s `TestCorpus` on their engine, and by `parsememory`'s on its tables but for the cases that need SQL, each skipped naming why: executor contract, lists, keysets, facets, filters, keys, values, updates, policies, relations, tenancy, reserved identifiers, SQLite query plans, filter's builders on the database, patch SQL, string literals, PostGIS geo measures |
-| [Database workload](../internal/corpus/workload.go) | A seeded catalog's list, facet, include and patch requests on every provider (`TestWorkload`, `BenchmarkWorkload`): answers against `testdata/workload.json` and hand-written SQL, and every statement's plan against its structural budget ([database workload](#database-workload)) |
+| [Database workload](../internal/corpus/workload.go) | A seeded catalog's list, facet, include and patch requests on every provider (`TestWorkload`, `BenchmarkWorkload`): answers against `testdata/workload.json` and hand-written SQL, every statement's plan against its structural budget, and each request's allocations against its allocation budget ([database workload](#database-workload)) |
 | [SDK fixtures](../testdata/) | Go-to-TypeScript schema/filter/page contracts |
 
 For the SDK, run `make test-parse-sdk` from the repository root, which first checks the pinned pnpm, or run `pnpm install --frozen-lockfile`, `pnpm run check`, `pnpm run check:compat`, `pnpm run lint`, `pnpm test`, and `pnpm run build` from `sdk/ts`. Regenerate shared fixtures only when the contract change is intentional; the [SDK guide](../sdk/ts/README.md#testing) lists the commands.
@@ -169,8 +169,9 @@ For every case, on every provider:
 1. parse's answer (page ids, whether more follow, the total, includes, facet buckets, the rows an update left) equals the one in [`testdata/workload.json`](../testdata/workload.json): every provider answers alike.
 2. On a SQL engine, hand-written statements for that engine, as a developer writes them against these indexes, answer the same.
 3. On a SQL engine, every statement parse sends for it (page, count, facets, include, lock, owner) has its plan read and judged against the case's budget on that engine.
+4. parse's request makes no more allocations than the case's [allocation budget](#allocation-budgets) on that engine.
 
-The memory provider has no SQL and no planner, so there is no plan to judge: it checks the answers alone, and its benchmark times them.
+The memory provider has no SQL and no planner, so there is no plan to judge: it checks the answers and the allocations, and its benchmark times them.
 
 ### Plans and budgets
 
@@ -192,6 +193,12 @@ A budget ([`wlBudget`](../internal/corpus/workload_plans.go)) is what one statem
 
 A budget is structural: index use, whole reads, sorts and row counts, never timings. A plan that gets worse changes one of them.
 
+### Allocation budgets
+
+Each case names, for every engine, the most allocations parse's request may make (`wlCase.allocating`), counted with `testing.AllocsPerRun` over three runs after one that warms the request's caches; CockroachDB takes PostgreSQL's unless the case names its own. A request allocates for what it parses and answers — its page, its count, its facet buckets — so its count is flat in the table's size; one that allocates for each row it reads, of the 6,000 a tenant holds, overruns its budget many times over. Each budget is the most a case allocated with and without the race detector (every integration target runs with it, and it adds allocations), plus a quarter, rounded up to 50: a request's own variation stays under it, a cost per row read never does. The one budget that grows with the data is the memory provider's facets: it counts a relation facet's owners outside SQL, pair by pair (`filter.ResolveRelationFacet`), so its allocations grow with the pairs of the rows the filter selects.
+
+Every run logs each case's count (`<case>: N allocations a request on <engine>`), with `-v` or on failure.
+
 ### Running and reading
 
 ```bash
@@ -212,8 +219,10 @@ go test -tags=integration -run '^$' -bench BenchmarkWorkload -benchmem ./parsecr
 - **`parse's answer`** differs: parse's semantics changed. If intended, `go test -tags=integration -run TestWorkload ./parsesql/ -update` rewrites `testdata/workload.json` from SQLite's answers, and every other provider must then answer alike.
 - **`the hand-written statements answer otherwise than parse`**: one of the two is wrong; find which before anything else, and never rewrite the golden answers for it.
 - **`has no golden answer`**: a new case; record it with `-update` as above.
+- **`parse's allocations a request on <engine>`**: the request allocates more than its budget. Profile that case alone, every allocation counted: `go test -tags=integration -run 'TestWorkload/<case>$' -memprofile mem.pprof -memprofilerate 1 -o p.test ./<provider>/`, then `go tool pprof -sample_index=alloc_objects -focus=wlAllocations -top p.test mem.pprof`. An allocation in every row read (a value decoded, boxed or copied per row, a set searched by text) is a defect in that code; a cost the request rightly gained (a new facet, a wider page) takes a new budget, measured with and without `-race` as above.
+- **`names no allocation budget on <engine>`**: a case without `.allocating(…)`, or one without that engine's.
 - **`the cockroachdb engine reads plans through SimpleQuery`**: the provider's test wires no `SimpleQuery` ([`pgxtest.SimpleQuery`](../internal/pgxconn/README.md#api)).
 
 ### Adding a case
 
-Add it to `wlCases` with its parse request, the hand-written statements for each SQL engine and a budget per engine. A list or facet reads the reader tenant, which nothing writes; an update writes the writer tenant's rows that no other case reads or writes, since the benchmark leaves a timed update's rows as its last run wrote them. Run `TestWorkload` on SQLite with `-update`, then on every other provider, and read each plan (`PARSE_WORKLOAD_PLANS`) before writing its budget: a budget records a plan someone read and accepted, with the reason for anything it allows.
+Add it to `wlCases` with its parse request, the hand-written statements for each SQL engine, a budget per engine and an [allocation budget](#allocation-budgets) per engine. A list or facet reads the reader tenant, which nothing writes; an update writes the writer tenant's rows that no other case reads or writes, since the benchmark leaves a timed update's rows as its last run wrote them. Run `TestWorkload` on SQLite with `-update`, then on every other provider, and read each plan (`PARSE_WORKLOAD_PLANS`) before writing its budget: a budget records a plan someone read and accepted, with the reason for anything it allows.

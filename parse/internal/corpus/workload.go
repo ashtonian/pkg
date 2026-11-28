@@ -25,7 +25,8 @@ import (
 // workload_data.go, seeded once, and the requests a catalog API serves over
 // it, each a case of workload_cases.go. On every engine a case's request
 // runs through parse's resources and must answer as the golden answer in
-// parse's testdata/workload.json records it. On a SQL engine a hand-written
+// parse's testdata/workload.json records it, making no more allocations
+// than the case's budget on that engine. On a SQL engine a hand-written
 // statement must answer alike, and the plan of every statement parse sends
 // is read and held to the case's budget on that engine: the indexes it
 // reads through, the tables it may read whole, whether it may sort, the
@@ -50,6 +51,18 @@ type wlCase struct {
 	// takes PostgreSQL's unless it names its own, and a role without one
 	// takes the zero budget.
 	budgets map[Kind]map[string]wlBudget
+	// allocs is the most allocations parse's request may make a run, by
+	// engine (wlAllocations), under the race detector too: work a request
+	// does for each row it reads, rather than each row it answers, overruns
+	// it many times. Every case names one for every engine, CockroachDB
+	// taking PostgreSQL's unless it names its own.
+	allocs map[Kind]float64
+}
+
+// allocating is c with its allocation budgets.
+func (c wlCase) allocating(budgets map[Kind]float64) wlCase {
+	c.allocs = budgets
+	return c
 }
 
 // wlRun answers a request once.
@@ -158,7 +171,8 @@ func BenchWorkload(b *testing.B, engine Engine) {
 // statement's plans against its budget. It returns parse's answer.
 func (w wlWorld) judge(t testing.TB, c wlCase, golden map[string]wlAnswer) wlAnswer {
 	t.Helper()
-	got, err := c.parse(t, w.catalog)(t.Context())
+	run := c.parse(t, w.catalog)
+	got, err := run(t.Context())
 	require.NoError(t, err, "%s: parse", c.name)
 	got = got.canonical(t)
 	want, ok := golden[c.name]
@@ -166,6 +180,11 @@ func (w wlWorld) judge(t testing.TB, c wlCase, golden map[string]wlAnswer) wlAns
 		require.True(t, ok, "%s has no golden answer; record it with -update", c.name)
 		assert.Equal(t, want, got, "%s: parse's answer", c.name)
 	}
+	allocs := wlAllocations(t, run)
+	t.Logf("%s: %.0f allocations a request on %s", c.name, allocs, w.engine.Kind)
+	budget, ok := onEngine(c.allocs, w.engine.Kind)
+	require.True(t, ok, "%s names no allocation budget on %s", c.name, w.engine.Kind)
+	assert.LessOrEqual(t, allocs, budget, "%s: parse's allocations a request on %s", c.name, w.engine.Kind)
 	if w.engine.Kind == Memory {
 		return got
 	}
@@ -184,6 +203,24 @@ func (w wlWorld) judge(t testing.TB, c wlCase, golden map[string]wlAnswer) wlAns
 		}
 	}
 	return got
+}
+
+// wlAllocRuns is how many runs of a request its allocations are averaged
+// over, after one to warm its caches.
+const wlAllocRuns = 3
+
+// wlAllocations is the allocations a run of run makes, averaged
+// (testing.AllocsPerRun).
+func wlAllocations(t testing.TB, run wlRun) float64 {
+	t.Helper()
+	var err error
+	allocs := testing.AllocsPerRun(wlAllocRuns, func() {
+		if err == nil {
+			_, err = run(t.Context())
+		}
+	})
+	require.NoError(t, err)
+	return allocs
 }
 
 // wlGoldenName is the golden answers' file among parse's testdata: every
