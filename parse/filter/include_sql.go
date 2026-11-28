@@ -178,9 +178,10 @@ func sqliteOwnerOperands(d SQLiteDialect, o ownerRows) []string {
 
 // sqliteFirstPairs is the list of one owner's distinct related keys, the
 // owner's operands owners, in key order, as an IN list holds them
-// (relatedKey.listed), limited to limit. SQLite has no LATERAL: a
-// correlated list is how a statement reads each owner's first pairs, and
-// the index serving the order stops the read at the limit.
+// (relatedKey.listed) under the pairs' target aliases, limited to limit.
+// SQLite has no LATERAL: a correlated list is how a statement reads each
+// owner's first pairs, and the index serving the order stops the read at
+// the limit.
 func sqliteFirstPairs(p ownerPairs, owners []string, limit string) (string, error) {
 	body, err := p.body(junctionAlias, p.correlate(junctionAlias, owners), false)
 	if err != nil {
@@ -189,18 +190,14 @@ func sqliteFirstPairs(p ownerPairs, owners []string, limit string) (string, erro
 	keys := p.keys(junctionAlias)
 	listed, orders := make([]string, len(keys)), make([]string, len(keys))
 	for i, k := range keys {
-		listed[i], orders[i] = k.listed(), k.order
+		listed[i], orders[i] = k.listed()+" AS "+p.targets[i], k.order
 	}
 	return "SELECT DISTINCT " + strings.Join(listed, ", ") + body + " ORDER BY " + strings.Join(orders, ", ") + " " + limit, nil
 }
 
-// inList is keys, as their list holds them (relatedKey.listed), in list:
-// one key column's own IN, several columns' row value IN.
-func inList(keys []relatedKey, list string) string {
-	exprs := make([]string, len(keys))
-	for i, k := range keys {
-		exprs[i] = k.listed()
-	}
+// inList is exprs, a key's columns, in list: one column's own IN, several
+// columns' row value IN.
+func inList(exprs []string, list string) string {
 	lhs := exprs[0]
 	if len(exprs) > 1 {
 		lhs = "(" + strings.Join(exprs, ", ") + ")"
@@ -228,25 +225,34 @@ func (d SQLiteDialect) includeSQL(r *pairRead) (string, error) {
 		selected = append(selected, text+" AS "+ownerColumns[i])
 	}
 	selected = append(selected, p.columns(pairAlias)...)
+	keys := p.keys(pairAlias)
+	listed := make([]string, len(keys))
+	for i, k := range keys {
+		listed[i] = k.listed()
+	}
 	rel := p.field.Relation
 	var b strings.Builder
 	b.WriteString("SELECT " + includeText(d, prefixed("include__.", ownerColumns)) + ", " + includeText(d, prefixed("include__.", p.targets)))
 	b.WriteString(" FROM (SELECT DISTINCT " + strings.Join(selected, ", ") + " FROM " + owners.from)
 	b.WriteString(" JOIN " + d.QuoteIdent(rel.JoinTable) + " " + pairAlias + " ON " + p.correlate(pairAlias, owners.operands))
-	b.WriteString(" WHERE " + inList(p.keys(pairAlias), first) + ") include__")
+	b.WriteString(" WHERE " + inList(listed, first) + ") include__")
 	b.WriteString(" ORDER BY " + strings.Join(append(owners.order(d, prefixed("include__.", ownerColumns)), prefixed("include__.", p.orders)...), ", "))
 	return b.String(), nil
 }
 
 // expandSQL reads, for each owner, the related rows its first r.limit
 // distinct pairs name (sqliteFirstPairs), by their key: a list of keys
-// per owner yields no duplicate row and no row past the cap. Whether the
-// owner has more is a second list of its pairs alone, one past the cap,
-// read once per owner in a materialized CTE. The computed columns stay on
-// the owners' rows, never beside the related rows: SQLite resolves a name
-// two columns of a subquery share to the first of them, without an error,
-// so a table column of a computed column's name would be read in its
-// place.
+// per owner yields no duplicate row and no row past the cap. The table's
+// key columns compare with the list as the include's join compares them,
+// by the columns' own collation, which the list's values read back
+// through its subquery's columns leave in force where the list's own
+// COLLATE BINARY would override it; the key's index then serves the
+// lookup. Whether the owner has more is a second list of its pairs alone,
+// one past the cap, read once per owner in a materialized CTE. The
+// computed columns stay on the owners' rows, never beside the related
+// rows: SQLite resolves a name two columns of a subquery share to the
+// first of them, without an error, so a table column of a computed
+// column's name would be read in its place.
 func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 	owners, err := sqliteOwners(d, r)
 	if err != nil {
@@ -270,9 +276,9 @@ func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 		return "", err
 	}
 	keys := r.tableKeys()
-	texts, orders := make([]string, len(keys)), make([]string, len(keys))
+	texts, orders, operands := make([]string, len(keys)), make([]string, len(keys)), make([]string, len(keys))
 	for i, k := range keys {
-		texts[i], orders[i] = k.value, k.order
+		texts[i], orders[i], operands[i] = k.value, k.order, k.operand
 	}
 	terms := make([]string, len(r.columns))
 	for i, c := range r.columns {
@@ -282,7 +288,7 @@ func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 	b.WriteString("WITH " + ownersAlias + " AS MATERIALIZED (SELECT " + strings.Join(defined, ", ") +
 		", EXISTS (SELECT 1 FROM (" + more + ")) AS " + moreColumn + " FROM " + owners.from + ") ")
 	b.WriteString("SELECT " + includeText(d, outer.texts(d)) + ", " + includeText(d, texts) + ", " + ownersAlias + "." + moreColumn + ", " + strings.Join(terms, ", "))
-	b.WriteString(" FROM " + ownersAlias + " JOIN " + d.QuoteIdent(r.table) + " ON " + inList(keys, first))
+	b.WriteString(" FROM " + ownersAlias + " JOIN " + d.QuoteIdent(r.table) + " ON " + inList(operands, "SELECT "+strings.Join(p.targets, ", ")+" FROM ("+first+")"))
 	b.WriteString(" ORDER BY " + strings.Join(append(outer.order(d, outer.values), orders...), ", "))
 	return b.String(), nil
 }

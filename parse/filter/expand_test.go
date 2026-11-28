@@ -121,13 +121,13 @@ func TestBuildExpandQuery(t *testing.T) {
 		stock := []filter.ExpandColumn{{Name: "qty", Term: `"stock"."qty"`}}
 		q, err := filter.BuildExpandQuery(field, filter.SQLiteDialect{}, []core.Key{{"d1"}}, stock, unscoped)
 		require.NoError(t, err)
-		first := `SELECT DISTINCT "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY FROM "device_stock" j ` +
+		first := `SELECT DISTINCT "j"."warehouse_id" COLLATE BINARY AS parse__target, "j"."sku" COLLATE BINARY AS parse__target_1 FROM "device_stock" j ` +
 			`JOIN "stock" target__ ON "target__"."warehouse" = "j"."warehouse_id" AND "target__"."code" = "j"."sku" ` +
 			`WHERE "j"."device_id" = %s ORDER BY "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY `
 		assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT "keys__"."value" AS parse__owner, `+
 			`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `"keys__"."value"`)+`LIMIT 1 OFFSET 100)) AS parse__more FROM json_each(?1) AS "keys__") `+
 			`SELECT CAST(owners__.parse__owner AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), owners__.parse__more, "stock"."qty" `+
-			`FROM owners__ JOIN "stock" ON ("stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY) IN (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 100) `+
+			`FROM owners__ JOIN "stock" ON ("stock"."warehouse", "stock"."code") IN (SELECT parse__target, parse__target_1 FROM (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 100)) `+
 			`ORDER BY owners__.parse__owner COLLATE BINARY, "stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY`,
 			q.SQL)
 		assert.Equal(t, []any{`["d1"]`}, q.Args)

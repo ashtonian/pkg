@@ -287,6 +287,43 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 	})
 }
 
+// On SQLite an expansion reads the related rows by their key as the key
+// columns compare, by their own collation, as the include's join admits
+// the pairs: a pair spelled "w1"/"abc" names the target row "W1"/"ABC" of
+// a NOCASE key, which the expansion reads and names by the row's own
+// spelling, the key's index serving the lookup.
+func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		text := func(name string) sqlColumn { return column[string](name).required() }
+		nocase := func(name string) sqlColumn { return text(name).holding(SQLite, "TEXT COLLATE NOCASE") }
+		b.load(t, db, sqlTable{name: "nocase_stock", key: []string{"warehouse", "code"}, columns: []sqlColumn{nocase("warehouse"), nocase("code"), text("qty")}},
+			[][]any{{"W1", "ABC", "1"}, {"W1", "DEF", "2"}, {"W2", "ABC", "3"}})
+		b.load(t, db, sqlTable{name: "nocase_pairs", columns: []sqlColumn{text("owner_id"), text("warehouse_id"), text("sku")}},
+			[][]any{{"o1", "w1", "abc"}, {"o1", "W1", "DEF"}, {"o2", "W2", "abc"}})
+		field := pairField("nocase_owners", &core.RelationSchema{
+			Kind: core.ManyToMany, JoinTable: "nocase_pairs", SourceColumns: []string{"owner_id"}, SourceTypes: textKey(),
+			TargetColumns: []string{"warehouse_id", "sku"}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeString}, {Type: core.FieldTypeString}},
+			TargetTable: "nocase_stock", TargetKeys: []string{"warehouse", "code"},
+		})
+		owners := []core.Key{{"o1"}, {"o2"}}
+
+		include, err := filter.BuildIncludeQuery(field, b.dialect, owners)
+		require.NoError(t, err)
+		assert.Equal(t, filter.IncludeRows{IDs: map[string][]string{"o1": {`["W1","DEF"]`, `["w1","abc"]`}, "o2": {`["W2","abc"]`}}}, includeRows(t, db, include),
+			"the include names the pairs as the junction spells them")
+
+		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "qty", Term: `"nocase_stock"."qty"`}})
+		require.NoError(t, err)
+		expanded, values, err := expandedPairs(t, db, expand, 1)
+		require.NoError(t, err, expand.SQL)
+		assert.Equal(t, filter.IncludeRows{IDs: map[string][]string{"o1": {`["W1","ABC"]`, `["W1","DEF"]`}, "o2": {`["W2","ABC"]`}}}, expanded,
+			"the expansion names each row by its own key")
+		assert.Equal(t, [][]string{{"1"}, {"2"}, {"3"}}, values)
+		searchesOnly(t, sqlitePlan(t, db, expand.SQL, expand.Args), "nocase_stock")
+	})
+}
+
 // expandedPairs reads q's statement on db, each row's n columns read as
 // text: the include its pairs name (filter.ExpandPairs) and each row's
 // columns, or the error the statement fails with.
@@ -370,21 +407,28 @@ func sqlitePlan(t *testing.T, db *sql.DB, query string, args []any) []sqlitePlan
 	return plan
 }
 
+// planText is plan's lines, one a line.
+func planText(plan []sqlitePlanNode) string {
+	lines := make([]string, len(plan))
+	for i, n := range plan {
+		lines[i] = n.detail
+	}
+	return strings.Join(lines, "\n")
+}
+
 // searchesEachOwnersFirstPairs holds that plan reads the junction (j) only
 // by a search of index and that no correlated subquery, each owner's first
 // pairs, sorts: a sort there would read all of an owner's pairs before its
 // limit applies.
 func searchesEachOwnersFirstPairs(t *testing.T, plan []sqlitePlanNode, index string) {
 	t.Helper()
-	lines := make([]string, len(plan))
-	under := map[int64][]sqlitePlanNode{}
-	for i, n := range plan {
-		lines[i] = n.detail
-		under[n.parent] = append(under[n.parent], n)
-	}
-	text := strings.Join(lines, "\n")
+	text := planText(plan)
 	assert.Contains(t, text, "SEARCH j USING COVERING INDEX "+index+" (owner_id=?)", text)
 	assert.NotContains(t, text, "SCAN j", text)
+	under := map[int64][]sqlitePlanNode{}
+	for _, n := range plan {
+		under[n.parent] = append(under[n.parent], n)
+	}
 	var subtree func(id int64) []string
 	subtree = func(id int64) []string {
 		var out []string
@@ -402,4 +446,18 @@ func searchesEachOwnersFirstPairs(t *testing.T, plan []sqlitePlanNode, index str
 		assert.NotContains(t, strings.Join(subtree(n.id), "\n"), "TEMP B-TREE", text)
 	}
 	assert.Positive(t, correlated, "each owner's pairs are a correlated subquery: %s", text)
+}
+
+// searchesOnly holds that plan reads alias, a table or its alias, and only
+// by a search of an index, never by a scan.
+func searchesOnly(t *testing.T, plan []sqlitePlanNode, alias string) {
+	t.Helper()
+	searched := false
+	for _, n := range plan {
+		assert.False(t, n.detail == "SCAN "+alias || strings.HasPrefix(n.detail, "SCAN "+alias+" "), "%s is scanned: %s", alias, planText(plan))
+		if strings.HasPrefix(n.detail, "SEARCH "+alias+" ") {
+			searched = true
+		}
+	}
+	assert.True(t, searched, "%s is searched: %s", alias, planText(plan))
 }

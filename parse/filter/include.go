@@ -270,14 +270,15 @@ func (q ExpandQuery) Pairs() *ExpandPairs {
 // junction's index for a many-to-many and as the one row more for a
 // has-many, whose terms it computes too. No column's name may begin with
 // ComputedColumnPrefix. SQLite reads each owner's first pairs as a
-// correlated list, the related rows by key in it, and whether the owner
-// has more from the pairs alone (Dialect), and reads columns over the
-// related rows beside the owners' computed columns. The rows come in the
-// include's order, each owner's together and in key order, each row
-// leading with its owner's text, its key's and whether the owner has pairs
-// past the cap. A key of several columns joins on each column and comes
-// back as its text (core.KeyText). A relation that pairs keys alone, with
-// no target table, has no rows to read.
+// correlated list, the related rows by key in it, compared as the
+// target's key column compares (its collation), and whether the owner has
+// more from the pairs alone (Dialect), and reads columns over the related
+// rows beside the owners' computed columns. The rows come in the include's
+// order, each owner's together and in key order, each row leading with
+// its owner's text, its key's and whether the owner has pairs past the
+// cap. A key of several columns joins on each column and comes back as its
+// text (core.KeyText). A relation that pairs keys alone, with no target
+// table, has no rows to read.
 func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, columns []ExpandColumn, opts ...IncludeQueryOption) (ExpandQuery, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
