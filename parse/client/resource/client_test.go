@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,7 @@ func TestNewAPI_RefusesAnAPIItCannotReach(t *testing.T) {
 		{"a fragment", Config{BaseURL: "https://example.com/api#top"}, "query or fragment"},
 		{"a dot segment in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta/../x"}, `".." segment`},
 		{"a query in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta?x"}, "query or fragment"},
+		{"a control character in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta\tx"}, `control character, and byte 4 is '\t'`},
 		{"a negative URL bound", Config{BaseURL: "https://example.com", MaxURLLength: -1}, "negative"},
 		{"a negative body bound", Config{BaseURL: "https://example.com", MaxResponseBytes: -1}, "negative"},
 	}
@@ -99,14 +101,16 @@ func TestNewClient_RefusesAPathNoCollectionIs(t *testing.T) {
 	api, err := NewAPI(Config{BaseURL: "https://example.com/api/"}, &http.Client{})
 	must(t, err)
 	for path, want := range map[string]string{
-		"":         "names no collection",
-		"/":        "names no collection",
-		"a//b":     "empty segment",
-		"a/./b":    `"." segment`,
-		"a/../b":   `".." segment`,
-		"a?b=1":    "query or fragment",
-		"a/%zz":    "invalid URL escape",
-		"devices#": "query or fragment",
+		"":          "names no collection",
+		"/":         "names no collection",
+		"a//b":      "empty segment",
+		"a/./b":     `"." segment`,
+		"a/../b":    `".." segment`,
+		"a?b=1":     "query or fragment",
+		"a/%zz":     "invalid URL escape",
+		"devices#":  "query or fragment",
+		"dev\nices": `control character, and byte 3 is '\n'`,
+		"a/b\x7f":   `control character, and byte 3 is '\x7f'`,
 	} {
 		_, err := NewClient[device, devicePatch](api, path)
 		checkErrorHas(t, err, want)
@@ -359,6 +363,11 @@ func TestClient_RefusesWhatItCannotSend(t *testing.T) {
 	checkErrorHas(t, err, "names its HTTP method")
 	err = devices.Do(ctx, http.MethodGet, nil, Call{Path: "x?y=1"}, nil)
 	checkErrorHas(t, err, "query or fragment")
+	err = devices.Do(ctx, http.MethodGet, nil, Call{Path: "x\r\ny", Query: url.Values{"search": {"secret-text"}}}, nil)
+	checkErrorHas(t, err, "control character")
+	if strings.Contains(err.Error(), "secret-text") {
+		t.Errorf("error %q holds the call's query", err)
+	}
 	err = devices.Do(ctx, http.MethodPost, nil, Call{Body: math.Inf(1)}, nil)
 	checkErrorHas(t, err, "encoding the body")
 	err = devices.Do(ctx, http.MethodGet, Key{}, Call{}, nil)
@@ -446,6 +455,20 @@ func TestClient_ACallEndsWithItsContext(t *testing.T) {
 	if strings.Contains(err.Error(), "secret-text") {
 		t.Errorf("error %q holds the request's query", err)
 	}
+}
+
+// A request that cannot be built fails without the query too, as one the
+// transport fails does (above). Every path a call builds is refused a
+// control character before this point, so no call builds this URL.
+func TestAPI_ARequestThatCannotBeBuiltFailsWithoutItsQuery(t *testing.T) {
+	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{}`))
+	api := newAPI(t, srv, Config{})
+	err := api.call(t.Context(), request{method: http.MethodGet, url: srv.URL + "/devices\x00?search=secret-text"}, nil, nil)
+	checkErrorHas(t, err, "resource: GET "+srv.URL+"/devices\x00: ", "invalid control character")
+	if strings.Contains(err.Error(), "secret-text") {
+		t.Errorf("error %q holds the request's query", err)
+	}
+	check(t, 0, len(rec.sent()), "requests sent")
 }
 
 // The list body a long URL becomes is the one client.ListParams.Body

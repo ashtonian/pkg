@@ -182,7 +182,7 @@ The SDK takes the `Config` and `*http.Client` from its caller, so the applicatio
 | `max_url_length` | int | `0` | Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body in a POST to the collection, which the server must route (`parsehttp.ParseList`). `0` sends every list as a GET |
 | `max_response_bytes` | int64 | `10485760` | Largest answer body a call reads, error bodies included; `0` is `httpx.DefaultMaxResponseBytes` (10 MiB) |
 
-`NewAPI` refuses a nil `*http.Client`, a base URL that is not an absolute `http` or `https` URL or that holds credentials, a query or a fragment, a schema prefix with a query, a fragment or a `.` or `..` segment, and a negative bound. The timeouts, retries, connection limits, credentials, metrics and logging are the `*http.Client`'s ([`httpx`](../../../httpx/README.md)); a call's context bounds it as well.
+`NewAPI` refuses a nil `*http.Client`, a base URL that is not an absolute `http` or `https` URL or that holds credentials, a query or a fragment, a schema prefix with a query, a fragment, a `.` or `..` segment or a control character, and a negative bound. The timeouts, retries, connection limits, credentials, metrics and logging are the `*http.Client`'s ([`httpx`](../../../httpx/README.md)); a call's context bounds it as well.
 
 ## External dependencies
 
@@ -218,12 +218,13 @@ The module logs nothing and keeps no state beyond its configuration; a `Client` 
 - `*ResponseError`, "the body is not JSON" or a member missing: the URL reached something other than a parse route. Check `BaseURL`, `SchemaPrefix` and the collection path; its `URL` is the one sent.
 - `*ResponseError` wrapping `httpx.ErrResponseTooLarge`: lower the page size, narrow a field mask, or raise `max_response_bytes`.
 - `*SchemaResourceError`: the schema route answered another resource; set `WithSchemaName` to the registry name, or fix `SchemaPrefix`.
+- "a path holds no control character" from `NewAPI`, `NewClient` or `Do`: the path text carries a raw byte below 0x20 or 0x7f, often a newline from configuration or input read with its line ending. Trim it, or escape a segment that holds one with `url.PathEscape`.
 - A `*ResponseError` from `Pages` about the cursor: the server's keyset pagination is broken; the walk stopped instead of repeating a page.
 - A context deadline or an httpx error (`httpx.ErrCircuitOpen`, `httpx.ErrRateLimited`): the transport stopped the request; see httpx's [failure handling](../../../httpx/README.md#failure-handling-and-failover).
 
 ## Security
 
-Credentials are the transport's: `httpx.WithAuth` binds a provider to the API's origin, so they never travel to another host on a redirect. `NewAPI` refuses credentials in the base URL, since every error naming the URL would repeat them. Errors name a request's URL without its query, which holds filter and search text. Every answer body is read through `httpx.ReadAtMost` to `max_response_bytes`, an error body included, and a call that reads no answer drains at most 64 KiB before closing it. Values are encoded with encoding/json and query parameters with `net/url`, and each key value is escaped as one path segment, so a value never changes a request's structure; a `Call.Path` with a query, a fragment or a `.` or `..` segment is refused. The server validates every request; this module's refusals are a convenience, not a control. Do not show a `*client.Error`'s `Message` or `Details` to end users as-is.
+Credentials are the transport's: `httpx.WithAuth` binds a provider to the API's origin, so they never travel to another host on a redirect. `NewAPI` refuses credentials in the base URL, since every error naming the URL would repeat them. Errors name a request's URL without its query, which holds filter and search text, whether the request failed to be built or to be sent: the `*url.Error` net/http returns, which repeats the whole URL, is replaced by the error it wraps. Every answer body is read through `httpx.ReadAtMost` to `max_response_bytes`, an error body included, and a call that reads no answer drains at most 64 KiB before closing it. Values are encoded with encoding/json and query parameters with `net/url`, and each key value is escaped as one path segment, so a value never changes a request's structure; a collection path, `SchemaPrefix` or `Call.Path` with a query, a fragment, a `.` or `..` segment or an ASCII control character is refused before anything is sent, and a control character must be escaped (`%0A`). The server validates every request; this module's refusals are a convenience, not a control. Do not show a `*client.Error`'s `Message` or `Details` to end users as-is.
 
 ## Code map
 

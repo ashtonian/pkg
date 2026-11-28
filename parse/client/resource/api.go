@@ -94,6 +94,8 @@ func baseURL(text string) (string, error) {
 // pathBelow is a path below the base URL, as escaped path text, without the
 // slashes at either end. A query or fragment would change the URL's
 // structure, and a "." or ".." segment, which URL parsing drops, its target.
+// A control character, which URL parsing refuses, would fail every request
+// at the transport instead of here.
 func pathBelow(p string) (string, error) {
 	trimmed := strings.Trim(p, "/")
 	if trimmed == "" {
@@ -101,6 +103,9 @@ func pathBelow(p string) (string, error) {
 	}
 	if strings.ContainsAny(trimmed, "?#") {
 		return "", errors.New("a path holds no query or fragment")
+	}
+	if i := strings.IndexFunc(trimmed, isControl); i >= 0 {
+		return "", fmt.Errorf("a path holds no control character, and byte %d is %q; escape it", i, trimmed[i])
 	}
 	for segment := range strings.SplitSeq(trimmed, "/") {
 		switch segment {
@@ -115,6 +120,12 @@ func pathBelow(p string) (string, error) {
 		}
 	}
 	return trimmed, nil
+}
+
+// isControl reports the characters net/url refuses in a URL: the ASCII
+// control characters.
+func isControl(r rune) bool {
+	return r < 0x20 || r == 0x7f
 }
 
 // joinURL joins base and the paths below it with one slash each, leaving
@@ -165,6 +176,17 @@ func (r request) path() string {
 	return path
 }
 
+// failed is err, which building or sending r returned, named by r's method
+// and path. A *url.Error repeats the whole URL, query and all, which holds
+// filter and search text, so the error it wraps stands in for it.
+func (r request) failed(err error) error {
+	urlErr, ok := errors.AsType[*url.Error](err)
+	if ok {
+		err = urlErr.Err
+	}
+	return fmt.Errorf("resource: %s %s: %w", r.method, r.path(), err)
+}
+
 // unread is a 2xx answer to r that the call cannot read.
 func (r request) unread(status int, reason string, err error) error {
 	unread := &ResponseError{Method: r.method, URL: r.path(), Status: status, Reason: reason, Err: err}
@@ -181,7 +203,7 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, r.method, r.url, body)
 	if err != nil {
-		return fmt.Errorf("resource: %s %s: %w", r.method, r.path(), err)
+		return r.failed(err)
 	}
 	req.Header.Set("Accept", jsonMediaType)
 	if r.body != nil {
@@ -189,13 +211,7 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {
-		// A *url.Error repeats the whole URL, query and all, which the
-		// request's method and path already name.
-		urlErr, ok := errors.AsType[*url.Error](err)
-		if ok {
-			err = urlErr.Err
-		}
-		return fmt.Errorf("resource: %s %s: %w", r.method, r.path(), err)
+		return r.failed(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return a.refused(r, resp)
