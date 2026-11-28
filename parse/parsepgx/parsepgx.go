@@ -160,7 +160,7 @@ func (d database) Transact(ctx context.Context, op backend.Operation, settle tim
 		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, "begin", err)
+		return parse.StatementFailed(op.Table, core.StageBegin, "", err)
 	}
 	settleTx := func(name core.StageName, end func(context.Context) error) error {
 		return op.Run(ctx, name, func(ctx context.Context) error { return sqlexec.Settle(ctx, settle, end) })
@@ -181,7 +181,7 @@ func (d database) Transact(ctx context.Context, op backend.Operation, settle tim
 		// nothing to roll back.
 		rollback := settleTx(core.StageRollback, tx.Rollback)
 		if !errors.Is(rollback, pgx.ErrTxClosed) {
-			err = errors.Join(err, parse.StatementFailed(op.Table, "rollback", rollback))
+			err = errors.Join(err, parse.StatementFailed(op.Table, core.StageRollback, "", rollback))
 		}
 		return err
 	}
@@ -210,7 +210,7 @@ func (d database) Snapshot(ctx context.Context, op backend.Operation, settle tim
 	conn, err := d.pool.Acquire(ctx)
 	if err != nil {
 		_ = op.Run(ctx, core.StageBegin, func(context.Context) error { return err })
-		return parse.StatementFailed(op.Table, "begin", err)
+		return parse.StatementFailed(op.Table, core.StageBegin, "", err)
 	}
 	if statementPooled(conn.Conn().PgConn()) {
 		conn.Release()
@@ -250,7 +250,7 @@ func endSnapshot(ctx context.Context, op backend.Operation, settle time.Duration
 			return err
 		})
 	})
-	return parse.StatementFailed(op.Table, "rollback", err)
+	return parse.StatementFailed(op.Table, core.StageRollback, "", err)
 }
 
 // connection is a connection held from the pool for a snapshot's reads.
@@ -267,7 +267,7 @@ func (c connection) Send(ctx context.Context, op backend.Operation, steps ...sql
 func (d database) Begin(ctx context.Context) (sqlexec.Tx, error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
-		return nil, parse.StatementFailed("", "begin", err)
+		return nil, parse.StatementFailed("", core.StageBegin, "", err)
 	}
 	begun := transaction{tx: tx}
 	return begun, nil
@@ -292,7 +292,7 @@ func (t transaction) Transact(ctx context.Context, op backend.Operation, settle 
 		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, "savepoint", err)
+		return parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
 	}
 	returned := false
 	defer func() {
@@ -311,7 +311,7 @@ func (t transaction) Transact(ctx context.Context, op backend.Operation, settle 
 		return t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+savepoint)
 	})
 	if err != nil {
-		return errors.Join(parse.StatementFailed(op.Table, "release savepoint", err), t.undoSavepoint(ctx, op, settle))
+		return errors.Join(parse.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), t.undoSavepoint(ctx, op, settle))
 	}
 	return nil
 }
@@ -350,7 +350,7 @@ func (t transaction) Rollback(ctx context.Context) error {
 	if errors.Is(err, pgx.ErrTxClosed) {
 		return nil
 	}
-	return parse.StatementFailed("", "rollback", err)
+	return parse.StatementFailed("", core.StageRollback, "", err)
 }
 
 // undoSavepoint rolls the transaction back to the update's savepoint and
@@ -363,7 +363,7 @@ func (t transaction) undoSavepoint(ctx context.Context, op backend.Operation, se
 		release := t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+savepoint)
 		return errors.Join(rollback, release)
 	})
-	return parse.StatementFailed(op.Table, "rollback to savepoint", err)
+	return parse.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
 }
 
 // settleExec runs statement, one that settles the update, on the
@@ -390,9 +390,9 @@ func commitFailed(table string, err error) error {
 	pgErr, answered := errors.AsType[*pgconn.PgError](err)
 	refused := answered && pgErr.SeverityUnlocalized == "ERROR"
 	if refused || errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
-		return parse.StatementFailed(table, "commit", err)
+		return parse.StatementFailed(table, core.StageCommit, "", err)
 	}
-	return parse.StatementFailed(table, "commit", fmt.Errorf("%w: %w", parse.ErrCommitUnknown, err))
+	return parse.StatementFailed(table, core.StageCommit, "", fmt.Errorf("%w: %w", parse.ErrCommitUnknown, err))
 }
 
 // batcher sends statement batches: *pgxpool.Pool and pgx.Tx.
@@ -446,7 +446,7 @@ func send(ctx context.Context, op backend.Operation, db batcher, steps []sqlexec
 			err = errors.Join(err, rs.Err())
 			span.End(err)
 			if err != nil {
-				return parse.StatementFailed(table, core.StatementName(name, relation), err)
+				return parse.StatementFailed(table, name, relation, err)
 			}
 			done++
 			return nil
@@ -470,7 +470,7 @@ func send(ctx context.Context, op backend.Operation, db batcher, steps []sqlexec
 	if named || done >= len(steps) {
 		return err
 	}
-	return parse.StatementFailed(op.Table, steps[done].Statement(), err)
+	return parse.StatementFailed(op.Table, steps[done].Name, steps[done].Relation, err)
 }
 
 // startSpans starts a stage of op for each of steps, as the batch holding

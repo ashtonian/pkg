@@ -15,7 +15,7 @@ import (
 // expand, query, current, conflict, lock, owner, relations or reread, or a
 // snapshot's begin, snapshot (its transaction's check) or commit. The
 // provider reports a failed step as parse.StatementFailed(op.Table,
-// step.Statement(), err).
+// step.Name, step.Relation, err).
 type Step struct {
 	Name core.StageName
 	// Relation is the relation an include or an expansion reads; empty for
@@ -29,12 +29,6 @@ type Step struct {
 	// Changed, when set, is given the number of rows a statement without
 	// Read changed.
 	Changed func(int64)
-}
-
-// Statement is the step's name as its failure names it: its Name, then its
-// Relation ("include tags").
-func (s Step) Statement() string {
-	return core.StatementName(s.Name, s.Relation)
 }
 
 // Sender sends statements: a Conn, or the read a Conn holds one snapshot

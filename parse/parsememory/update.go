@@ -55,13 +55,13 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			return err
 		}
 		err = op.RunSpan(ctx, core.StageOwner, "", nil, func(ctx context.Context, span backend.StageSpan) error {
-			where, err := u.resolve(ctx, req.Where, "owner")
+			where, err := u.resolve(ctx, req.Where, core.StageOwner)
 			if err != nil {
 				return err
 			}
 			targets, err := u.targets(ctx, where, req.Keys)
 			if err != nil {
-				return parse.StatementFailed(res.Table, "owner", err)
+				return parse.StatementFailed(res.Table, core.StageOwner, "", err)
 			}
 			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged)
 			if err != nil {
@@ -72,7 +72,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			if err == nil {
 				err = u.scan(sink.Unchanged, unchanged)
 			}
-			return parse.StatementFailed(res.Table, "owner", err)
+			return parse.StatementFailed(res.Table, core.StageOwner, "", err)
 		})
 		if err != nil {
 			return err
@@ -91,7 +91,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			err := op.RunSpan(ctx, core.StageRelations, "", nil, func(ctx context.Context, span backend.StageSpan) error {
 				n, err := u.relate(ctx, rel, owners)
 				if err != nil {
-					return parse.StatementFailed(res.Table, "relations", err)
+					return parse.StatementFailed(res.Table, core.StageRelations, "", err)
 				}
 				span.Changed(n)
 				sink.RelationRows(n)
@@ -143,13 +143,13 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		err = op.RunSpan(ctx, core.StageCurrent, "", nil, func(ctx context.Context, span backend.StageSpan) error {
 			var targets []*record
 			for i, row := range req.Rows {
-				where, err := u.resolve(ctx, row.Where, "current")
+				where, err := u.resolve(ctx, row.Where, core.StageCurrent)
 				if err != nil {
 					return err
 				}
 				rec, err := u.target(where, row.Key)
 				if err != nil {
-					return parse.StatementFailed(res.Table, "current", err)
+					return parse.StatementFailed(res.Table, core.StageCurrent, "", err)
 				}
 				if rec != nil {
 					found[i] = rec
@@ -158,7 +158,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 			}
 			span.Changed(int64(len(targets)))
 			err := u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
-			return parse.StatementFailed(res.Table, "current", err)
+			return parse.StatementFailed(res.Table, core.StageCurrent, "", err)
 		})
 		if err != nil {
 			return err
@@ -181,7 +181,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 			}
 			span.Changed(int64(len(changed)))
 			err := u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
-			return parse.StatementFailed(res.Table, "owner", err)
+			return parse.StatementFailed(res.Table, core.StageOwner, "", err)
 		})
 		if err != nil {
 			return err
@@ -215,7 +215,7 @@ func (e executor) updater(w *write, res *backend.Resource, scope filter.Relation
 // and memberships resolved under the update's scope, so each row is
 // evaluated without a lookup; a lookup's failure fails the part named
 // step. A filter holding raw SQL is refused.
-func (u *updater) resolve(ctx context.Context, where *filter.FilterAST, step string) (*filter.FilterAST, error) {
+func (u *updater) resolve(ctx context.Context, where *filter.FilterAST, step core.StageName) (*filter.FilterAST, error) {
 	if where == nil {
 		return nil, nil
 	}
@@ -225,7 +225,7 @@ func (u *updater) resolve(ctx context.Context, where *filter.FilterAST, step str
 	}
 	resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(u.res.Schema, where), u.lookup, filter.ResolveRelationScope(u.scope))
 	if err != nil {
-		return nil, parse.StatementFailed(u.res.Table, step, err)
+		return nil, parse.StatementFailed(u.res.Table, step, "", err)
 	}
 	return resolved.AST(), nil
 }
@@ -316,7 +316,7 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 	for i, c := range columns {
 		pos, ok := u.def.index[c]
 		if !ok {
-			return nil, nil, parse.StatementFailed(u.res.Table, "owner", fmt.Errorf("parsememory: table %q: no resource declares the column %s the update assigns", u.def.name, c))
+			return nil, nil, parse.StatementFailed(u.res.Table, core.StageOwner, "", fmt.Errorf("parsememory: table %q: no resource declares the column %s the update assigns", u.def.name, c))
 		}
 		at[i] = pos
 	}
@@ -327,7 +327,7 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 			if refused {
 				return nil, nil, err
 			}
-			return nil, nil, parse.StatementFailed(u.res.Table, "owner", err)
+			return nil, nil, parse.StatementFailed(u.res.Table, core.StageOwner, "", err)
 		}
 		if skipUnchanged && !write.Changed {
 			unchanged = append(unchanged, rec)
@@ -335,7 +335,7 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 		}
 		next, err := u.def.rewritten(rec, at, write.Values)
 		if err != nil {
-			return nil, nil, parse.StatementFailed(u.res.Table, "owner", err)
+			return nil, nil, parse.StatementFailed(u.res.Table, core.StageOwner, "", err)
 		}
 		changed = append(changed, next)
 	}

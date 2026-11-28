@@ -80,7 +80,7 @@ func (e executor) write(ctx context.Context, op backend.Operation, apply func(*w
 		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, "begin", err)
+		return parse.StatementFailed(op.Table, core.StageBegin, "", err)
 	}
 	abort := func(context.Context) error {
 		w.abort()
@@ -100,7 +100,7 @@ func (e executor) write(ctx context.Context, op backend.Operation, apply func(*w
 	}
 	// A commit releases the writer whether or not it publishes.
 	err = op.Run(ctx, core.StageCommit, func(context.Context) error { return w.commit() })
-	return parse.StatementFailed(op.Table, "commit", err)
+	return parse.StatementFailed(op.Table, core.StageCommit, "", err)
 }
 
 // underSavepoint runs apply in the executor's transaction, which it holds
@@ -112,7 +112,7 @@ func (e executor) underSavepoint(ctx context.Context, op backend.Operation, appl
 	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
 		err := ctx.Err()
 		if err != nil {
-			return parse.StatementFailed(op.Table, "savepoint", err)
+			return parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
 		}
 		release = e.hold()
 		err = e.txn.live()
@@ -180,7 +180,7 @@ func (d database) Begin(ctx context.Context) (backend.Tx, error) {
 		return err
 	})
 	if err != nil {
-		return nil, parse.StatementFailed("", "begin", err)
+		return nil, parse.StatementFailed("", core.StageBegin, "", err)
 	}
 	begun := transaction{executor: executor{db: d.db, txn: txn}, op: op}
 	return begun, nil
@@ -210,7 +210,7 @@ type transaction struct {
 
 func (t transaction) Commit(ctx context.Context) error {
 	err := t.op.Run(ctx, core.StageCommit, t.txn.Commit)
-	return parse.StatementFailed("", "commit", err)
+	return parse.StatementFailed("", core.StageCommit, "", err)
 }
 
 func (t transaction) Rollback(ctx context.Context) error {

@@ -19,19 +19,25 @@ import (
 	"github.com/ashtonian/pkg/parse/parsehttp"
 )
 
-// A statement's failure names its resource's table once, and a
-// transaction's own statement names none.
+// A statement's failure names its resource's table once, and its stage
+// with the relation an include reads; a transaction's own statement names
+// no table.
 func TestStatementFailed(t *testing.T) {
 	cause := assert.AnError
 	for _, tc := range []struct {
-		name, table, statement, want string
+		name, table string
+		stage       parse.StageName
+		relation    string
+		statement   string
+		want        string
 	}{
-		{"a resource's statement", "widgets", "include tags", "parse: widgets: include tags: " + cause.Error()},
-		{"a transaction's own statement", "", "commit", "commit: " + cause.Error()},
+		{"a resource's include", "widgets", parse.StageInclude, "tags", "include tags", "parse: widgets: include tags: " + cause.Error()},
+		{"a resource's page", "widgets", parse.StagePage, "", "page", "parse: widgets: page: " + cause.Error()},
+		{"a transaction's own statement", "", parse.StageCommit, "", "commit", "commit: " + cause.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, parse.StatementFailed(tc.table, tc.statement, nil))
-			err := parse.StatementFailed(tc.table, tc.statement, cause)
+			require.NoError(t, parse.StatementFailed(tc.table, tc.stage, tc.relation, nil))
+			err := parse.StatementFailed(tc.table, tc.stage, tc.relation, cause)
 			require.ErrorIs(t, err, cause)
 			require.EqualError(t, err, tc.want)
 			failed, ok := errors.AsType[*parse.StatementError](err)

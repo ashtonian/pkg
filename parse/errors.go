@@ -149,15 +149,16 @@ func (e *StatementError) Error() string {
 
 func (e *StatementError) Unwrap() error { return e.Err }
 
-// StatementFailed is err as the failure of statement, one of table's
-// resource ("" for a transaction's own), a *StatementError, or nil when err
-// is nil, for parse's provider packages, which report each statement's
-// failure so.
-func StatementFailed(table, statement string, err error) error {
+// StatementFailed is err as the failure of the stage name, of relation for
+// an include or an expansion (empty for any other), one of table's resource
+// ("" for a transaction's own): a *StatementError whose Statement is the
+// name the stage's observer sees (core.StatementName), or nil when err is
+// nil. parse's provider packages report each statement's failure so.
+func StatementFailed(table string, name StageName, relation string, err error) error {
 	if err == nil {
 		return nil
 	}
-	failed := &StatementError{Table: table, Statement: statement, Err: err}
+	failed := &StatementError{Table: table, Statement: core.StatementName(name, relation), Err: err}
 	return failed
 }
 

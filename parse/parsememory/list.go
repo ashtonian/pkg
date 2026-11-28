@@ -42,7 +42,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		if err == nil {
 			err = sink.Page(span.Rows(page))
 		}
-		return parse.StatementFailed(l.table, "page", err)
+		return parse.StatementFailed(l.table, core.StagePage, "", err)
 	})
 	if err != nil {
 		return err
@@ -60,7 +60,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 			return nil
 		})
 		if err != nil {
-			return parse.StatementFailed(l.table, "facets", err)
+			return parse.StatementFailed(l.table, core.StageFacets, "", err)
 		}
 	}
 	if len(req.Include) == 0 && len(req.Expand) == 0 {
@@ -99,7 +99,7 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 			return err
 		}
 		results, err = l.facetResults(ctx, res)
-		return parse.StatementFailed(l.table, "facets", err)
+		return parse.StatementFailed(l.table, core.StageFacets, "", err)
 	})
 	if err != nil {
 		return nil, err
@@ -252,7 +252,7 @@ type passResult struct {
 func (l *lister) pass(ctx context.Context) (passResult, error) {
 	err := ctx.Err()
 	if err != nil {
-		return passResult{}, parse.StatementFailed(l.table, l.part(), err)
+		return passResult{}, parse.StatementFailed(l.table, l.part(), "", err)
 	}
 	err = l.resolve(ctx)
 	if err != nil {
@@ -275,7 +275,7 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	visit := func(rec *record) bool {
 		n++
 		if n%checkEvery == 0 && ctx.Err() != nil {
-			passErr = parse.StatementFailed(l.table, l.part(), ctx.Err())
+			passErr = parse.StatementFailed(l.table, l.part(), "", ctx.Err())
 			return false
 		}
 		passErr = l.offer(ctx, rec, &res, top)
@@ -292,18 +292,18 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	}
 	res.page = top.sorted()
 	if top.err != nil {
-		return passResult{}, parse.StatementFailed(l.table, "page", top.err)
+		return passResult{}, parse.StatementFailed(l.table, core.StagePage, "", top.err)
 	}
 	return res, nil
 }
 
 // part names the list's part as the SQL providers name its statement: a
 // list's page, or a facets request's facets.
-func (l *lister) part() string {
+func (l *lister) part() core.StageName {
 	if l.paged {
-		return "page"
+		return core.StagePage
 	}
-	return "facets"
+	return core.StageFacets
 }
 
 // keyOrdered reports a page whose rows the table's tree holds in walk
@@ -368,7 +368,7 @@ func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *t
 		}
 		err = f.Add(rec.value(l.facetAt[i]))
 		if err != nil {
-			return parse.StatementFailed(l.table, "facets", err)
+			return parse.StatementFailed(l.table, core.StageFacets, "", err)
 		}
 	}
 	if res.population != nil {
@@ -380,12 +380,12 @@ func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *t
 	}
 	values, err := l.sortKeys(rec)
 	if err != nil {
-		return parse.StatementFailed(l.table, "page", err)
+		return parse.StatementFailed(l.table, core.StagePage, "", err)
 	}
 	if l.cursor != nil {
 		past, err := l.past(values)
 		if err != nil {
-			return parse.StatementFailed(l.table, "page", err)
+			return parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		if !past {
 			return nil
@@ -412,7 +412,7 @@ func (l *lister) resolve(ctx context.Context) error {
 	if scope.RowTenant == "" {
 		resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(l.q.schema, ast), l.lookup, filter.ResolveRelationScope(scope))
 		if err != nil {
-			return parse.StatementFailed(l.table, "page", err)
+			return parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		l.where = resolved.AST()
 		return nil
@@ -433,17 +433,17 @@ func (l *lister) selects(ctx context.Context, rec *record) (bool, tenantGroup, a
 	if l.tenantAt < 0 {
 		ok, err := l.reader.evaluate(l.where, rec)
 		if err != nil {
-			return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+			return false, tenantGroup{}, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		return ok, tenantGroup{}, l.q.scope.Tenant, nil
 	}
 	group, tenant, err := l.rowTenant(rec)
 	if err != nil {
-		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 	}
 	truth, err := filter.Evaluate(l.open.Root, l.reader.of(rec))
 	if err != nil {
-		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 	}
 	if truth != filter.Unknown {
 		return truth == filter.True, group, tenant, nil
@@ -454,7 +454,7 @@ func (l *lister) selects(ctx context.Context, rec *record) (bool, tenantGroup, a
 	}
 	ok, err := l.reader.evaluate(where, rec)
 	if err != nil {
-		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 	}
 	return ok, group, tenant, nil
 }
@@ -488,7 +488,7 @@ func (l *lister) tenantFilter(ctx context.Context, group tenantGroup, tenant any
 	}
 	resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(l.q.schema, l.q.filter), l.lookup, filter.ResolveRelationScope(tenantScope(l.q.scope, tenant)))
 	if err != nil {
-		return nil, parse.StatementFailed(l.table, "page", err)
+		return nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 	}
 	where = resolved.AST()
 	l.byTenant[group] = where
@@ -777,7 +777,7 @@ func (l *lister) includes(ctx context.Context, op backend.Operation, fields []st
 			return nil
 		})
 		if err != nil {
-			return parse.StatementFailed(l.table, core.StatementName(core.StageInclude, name), err)
+			return parse.StatementFailed(l.table, core.StageInclude, name, err)
 		}
 	}
 	return nil
@@ -812,7 +812,7 @@ func (l *lister) expansions(ctx context.Context, op backend.Operation, expand []
 			return sink.Expanded(name, span.Rows(related))
 		})
 		if err != nil {
-			return parse.StatementFailed(l.table, core.StatementName(core.StageExpand, name), err)
+			return parse.StatementFailed(l.table, core.StageExpand, name, err)
 		}
 	}
 	return nil
@@ -861,11 +861,11 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 	for _, rec := range page {
 		key, err := l.ownerKey(rec)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		text, err := core.KeyTextOf(keyTypes, key)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		ofOwner[text] = rec
 	}
@@ -874,7 +874,7 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 	for _, owner := range owners {
 		text, err := core.KeyTextOf(keyTypes, owner)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		rec, ok := ofOwner[text]
 		if !ok {
@@ -882,7 +882,7 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 		}
 		group, tenant, err := l.rowTenant(rec)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		byGroup[group] = append(byGroup[group], owner)
 		tenants[group] = tenant

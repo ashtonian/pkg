@@ -228,7 +228,7 @@ func (d database) begin(ctx context.Context, op backend.Operation, start func(co
 	}
 	span.End(err)
 	if err != nil {
-		return nil, parse.StatementFailed(op.Table, "begin", err)
+		return nil, parse.StatementFailed(op.Table, core.StageBegin, "", err)
 	}
 	return conn, nil
 }
@@ -250,12 +250,12 @@ func joinClose(err error, conn *sql.Conn) error {
 func (d database) Begin(ctx context.Context) (sqlexec.Tx, error) {
 	conn, err := d.db.Conn(ctx)
 	if err != nil {
-		return nil, parse.StatementFailed("", "begin", err)
+		return nil, parse.StatementFailed("", core.StageBegin, "", err)
 	}
 	err = beginWrite(ctx, conn)
 	if err != nil {
 		// A BEGIN that failed began nothing, so conn goes back as it came.
-		return nil, parse.StatementFailed("", "begin", joinClose(err, conn))
+		return nil, parse.StatementFailed("", core.StageBegin, "", joinClose(err, conn))
 	}
 	begun := &ownTransaction{conn: conn}
 	return begun, nil
@@ -292,13 +292,13 @@ func (t *ownTransaction) Snapshot(ctx context.Context, op backend.Operation, set
 
 func (t *ownTransaction) Commit(ctx context.Context) error {
 	if t.conn == nil {
-		return parse.StatementFailed("", "commit", sql.ErrTxDone)
+		return parse.StatementFailed("", core.StageCommit, "", sql.ErrTxDone)
 	}
 	conn := t.conn
 	t.conn = nil
 	// Close fails only on a second close: commit discarded conn.
 	defer func() { _ = conn.Close() }()
-	return parse.StatementFailed("", "commit", commit(ctx, conn))
+	return parse.StatementFailed("", core.StageCommit, "", commit(ctx, conn))
 }
 
 func (t *ownTransaction) Rollback(ctx context.Context) error {
@@ -309,7 +309,7 @@ func (t *ownTransaction) Rollback(ctx context.Context) error {
 	t.conn = nil
 	// Close fails only on a second close: rollback discarded conn.
 	defer func() { _ = conn.Close() }()
-	return parse.StatementFailed("", "rollback", rollback(ctx, conn))
+	return parse.StatementFailed("", core.StageRollback, "", rollback(ctx, conn))
 }
 
 // settled is the querier of a settled transaction: it refuses every
@@ -332,7 +332,7 @@ type transaction struct {
 }
 
 func (t transaction) Commit(context.Context) error {
-	return parse.StatementFailed("", "commit", t.tx.Commit())
+	return parse.StatementFailed("", core.StageCommit, "", t.tx.Commit())
 }
 
 func (t transaction) Rollback(context.Context) error {
@@ -340,7 +340,7 @@ func (t transaction) Rollback(context.Context) error {
 	if errors.Is(err, sql.ErrTxDone) {
 		return nil
 	}
-	return parse.StatementFailed("", "rollback", err)
+	return parse.StatementFailed("", core.StageRollback, "", err)
 }
 
 // openTx sends statements in a transaction already open on q: a
@@ -383,9 +383,9 @@ func inTransaction(ctx context.Context, op backend.Operation, conn *sql.Conn, ap
 	err := apply(openTx{q: conn}, op)
 	returned = true
 	if err != nil {
-		return errors.Join(err, parse.StatementFailed(op.Table, "rollback", settleConn(ctx, op, core.StageRollback, conn, rollback)))
+		return errors.Join(err, parse.StatementFailed(op.Table, core.StageRollback, "", settleConn(ctx, op, core.StageRollback, conn, rollback)))
 	}
-	return parse.StatementFailed(op.Table, "commit", settleConn(ctx, op, core.StageCommit, conn, commit))
+	return parse.StatementFailed(op.Table, core.StageCommit, "", settleConn(ctx, op, core.StageCommit, conn, commit))
 }
 
 // settleConn runs end, the commit or rollback of the transaction open on
@@ -409,9 +409,9 @@ func inSnapshot(ctx context.Context, op backend.Operation, conn *sql.Conn, read 
 	err := sqlexec.ReadThrough(ctx, openTx{q: conn}, op, read)
 	returned = true
 	if err != nil {
-		return errors.Join(err, parse.StatementFailed(op.Table, "rollback", settleConn(ctx, op, core.StageRollback, conn, rollback)))
+		return errors.Join(err, parse.StatementFailed(op.Table, core.StageRollback, "", settleConn(ctx, op, core.StageRollback, conn, rollback)))
 	}
-	return parse.StatementFailed(op.Table, "commit", settleConn(ctx, op, core.StageCommit, conn, commit))
+	return parse.StatementFailed(op.Table, core.StageCommit, "", settleConn(ctx, op, core.StageCommit, conn, commit))
 }
 
 // beginRead begins a read transaction on conn. BEGIN DEFERRED takes no
@@ -490,7 +490,7 @@ func underSavepoint(ctx context.Context, op backend.Operation, settle time.Durat
 		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, "savepoint", err)
+		return parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
 	}
 	returned := false
 	defer func() {
@@ -509,7 +509,7 @@ func underSavepoint(ctx context.Context, op backend.Operation, settle time.Durat
 		return settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
 	})
 	if err != nil {
-		return errors.Join(parse.StatementFailed(op.Table, "release savepoint", err), undoSavepoint(ctx, op, settle, q))
+		return errors.Join(parse.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), undoSavepoint(ctx, op, settle, q))
 	}
 	return nil
 }
@@ -523,7 +523,7 @@ func undoSavepoint(ctx context.Context, op backend.Operation, settle time.Durati
 		release := settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
 		return errors.Join(rollback, release)
 	})
-	return parse.StatementFailed(op.Table, "rollback to savepoint", err)
+	return parse.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
 }
 
 // settleExec runs statement, one that settles the update, on q under a
@@ -550,7 +550,7 @@ func send(ctx context.Context, op backend.Operation, q querier, steps []sqlexec.
 			return run(ctx, q, step, span)
 		})
 		if err != nil {
-			return parse.StatementFailed(op.Table, step.Statement(), err)
+			return parse.StatementFailed(op.Table, step.Name, step.Relation, err)
 		}
 	}
 	return nil
