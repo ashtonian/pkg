@@ -25,17 +25,32 @@ defaults:
 env:
   CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
 
+# Every push to main runs one pipeline: release-please tags what the push
+# released, then ci runs ci.yml on the push. The tags a commit's go.mod files
+# require therefore exist before any CI on main, whatever the commit's subject
+# or the order its pull request merged in. ci.yml itself runs only on pull
+# requests, and its scope measures a push from the last run of this workflow
+# whose every job passed.
 jobs:
-  # Each push's run creates the releases a merged release PR describes:
-  # publish attests a release from its release commit's own run, so this job
-  # is never queued behind another.
+  # Creates the releases every merged release PR describes, one run's job at
+  # a time and none cancelled. release-please fails with DuplicateReleaseError
+  # on releases another run has just created, so two at once would fail one
+  # and skip its push's ci; once a job ends, every release PR merged before
+  # its push is tagged, so its ci starts after them. queue: max keeps up to
+  # 100 jobs waiting, oldest first, where the default (single) cancels a
+  # waiting job when another arrives and with it that push's ci and
+  # publication. .github/actionlint.yaml ignores the key until actionlint
+  # knows it.
   release-please:
     if: github.actor_id == '4212452' && github.event_name == 'push'
+    concurrency:
+      group: release-please-tags
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       pull-requests: write
     outputs:
-      parse_tag: ${{ steps.release.outputs['parse--tag_name'] }}
       release_shas: ${{ steps.release.outputs.release_shas }}
     runs-on: arc-pkg
     timeout-minutes: 15
@@ -83,23 +98,52 @@ jobs:
           RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
         run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"
 
-  # ci.yml skips a release commit's push: the commit's go.mod files require
-  # the versions this run tags. The commit's CI runs here instead, once they
-  # are tagged, and fetches the repository's own modules from the tags
-  # (ci.yml's GOPRIVATE): the module proxy and checksum database may still
-  # answer a version requested before its tag existed as not found. A
-  # go.work.sum that release-sums finds wrong would fail every job on its
-  # checksum, so ci waits for it.
+  # The Parse release this push publishes: the one tagged at its commit,
+  # whichever run's release-please job created the tag, since npm provenance
+  # attests the run's own commit. One tagged at a release commit the push
+  # brought before its head has no run of its own, and unpublished fails
+  # naming it (tools/release-please/publication.mjs).
+  sdk-release:
+    needs: release-please
+    if: github.actor_id == '4212452' && github.event_name == 'push'
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      refusals: ${{ steps.select.outputs.refusals }}
+    runs-on: arc-pkg
+    timeout-minutes: 10
+    steps:
+      # The whole history and every tag, those release-please just created
+      # included.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 'lts/*'
+      - id: select
+        env:
+          PUSHED: ${{ github.event.before }}..${{ github.sha }}
+        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED"
+
+  # Every push's CI, once release-please has tagged what the push released:
+  # its go.mod files may require those versions. A go.work.sum that
+  # release-sums finds wrong would fail every job on its checksum, so ci
+  # waits for it. A run that publishes keeps its ci (publishes: true); any
+  # other push's ci waiting behind another is replaced by the next
+  # (ci.yml's concurrency).
   ci:
-    needs: [release-please, release-sums]
-    if: "github.actor_id == '4212452' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main')"
+    needs: [release-please, release-sums, sdk-release]
+    if: github.actor_id == '4212452' && github.event_name == 'push'
     permissions:
       id-token: write
       contents: read
       actions: read
     uses: ./.github/workflows/ci.yml
     with:
-      release: true
+      publishes: ${{ needs.sdk-release.outputs.tag != '' }}
     secrets:
       CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
       PRIVATE_REFERENCE_PATTERNS: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
@@ -130,14 +174,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
         run: node tools/release-please/run.mjs --skip-github-release
 
-  # A push publishes the Parse release its release commit tagged once that
-  # commit's ci has passed; a dispatch, which runs neither job, publishes a
-  # tag already released.
+  # A push publishes the Parse release tagged at its commit once the push's
+  # ci has passed; a dispatch, which runs neither job, publishes a tag
+  # already released.
   publish:
-    needs: [release-please, ci]
-    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || (needs.release-please.result == 'success' && needs.ci.result == 'success' && needs.release-please.outputs.parse_tag != '')) }}
+    needs: [sdk-release, ci]
+    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || (needs.sdk-release.result == 'success' && needs.ci.result == 'success' && needs.sdk-release.outputs.tag != '')) }}
     concurrency:
-      group: parse-sdk-${{ inputs.tag || needs.release-please.outputs.parse_tag }}
+      group: parse-sdk-${{ inputs.tag || needs.sdk-release.outputs.tag }}
       cancel-in-progress: false
     # npm's trusted publisher supports GitHub-hosted runners only.
     runs-on: ubuntu-latest
@@ -147,7 +191,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || needs.release-please.outputs.parse_tag }}
+      RELEASE_TAG: ${{ inputs.tag || needs.sdk-release.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
       PARSE_SDK_DIR: ${{ github.workspace }}/source/parse/sdk/ts
     steps:
@@ -229,3 +273,21 @@ jobs:
         if: steps.registry.outputs.publish == 'false' || github.event_name == 'push' || inputs.publish
         timeout-minutes: 10
         run: bash tooling/tools/check-parse-sdk-release.sh --registry "${RELEASE_TAG#parse/v}"
+
+  # A Parse release no run publishes fails the push's run, one error per
+  # release, each naming the runs that check and publish it from its tag.
+  unpublished:
+    needs: sdk-release
+    if: github.actor_id == '4212452' && github.event_name == 'push' && needs.sdk-release.outputs.refusals != ''
+    permissions:
+      contents: read
+    runs-on: arc-pkg
+    timeout-minutes: 5
+    steps:
+      - env:
+          REFUSALS: ${{ needs.sdk-release.outputs.refusals }}
+        run: |
+          while IFS= read -r refusal; do
+            echo "::error title=Parse release not published::$refusal"
+          done <<<"$REFUSALS"
+          exit 1

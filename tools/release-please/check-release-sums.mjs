@@ -6,7 +6,7 @@
 //   node tools/release-please/check-release-sums.mjs --pull-request [--remote origin] [--branch main]
 //   node tools/release-please/check-release-sums.mjs [--pushed <before>..<after> [--release-shas <json>]] [--release-commit <sha>…]
 import { parseArgs } from 'node:util';
-import { checkReleaseCommit, checkReleasePullRequest, pushedReleaseCommits, releaseTag } from './release-sums.mjs';
+import { PushOutsideHistory, checkReleaseCommit, checkReleasePullRequest, parsePushed, pushedReleaseCommits, releaseTag } from './release-sums.mjs';
 
 const USAGE = 'give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>';
 const RELEASE_SHAS_USAGE = '--release-shas lists the commits release-please tagged for a push: give it with --pushed <before>..<after>, or check commits with --release-commit';
@@ -25,13 +25,7 @@ function parseOptions() {
   });
   const releaseCommits = values['release-commit'].length > 0 || values.pushed !== undefined || values['release-shas'] !== undefined;
   if (values['pull-request'] === releaseCommits) throw new Error(USAGE);
-  if (values.pushed !== undefined) {
-    const [before, after, ...rest] = values.pushed.split('..');
-    if (rest.length > 0 || !before || !after || [before, after].some(revision => revision.startsWith('-'))) {
-      throw new Error(`--pushed takes <before>..<after>, not ${JSON.stringify(values.pushed)}`);
-    }
-    values.pushed = { before, after };
-  }
+  if (values.pushed !== undefined) values.pushed = parsePushed(values.pushed);
   const tagged = values['release-shas'];
   values['release-shas'] = releaseShas(tagged);
   // release_shas is a push's release-please output; it comes with the push.
@@ -88,7 +82,7 @@ async function main() {
     return;
   }
 
-  const pushed = args.pushed === undefined ? [] : pushedReleaseCommits(args.checkout, { remote: args.remote, ...args.pushed });
+  const pushed = args.pushed === undefined ? [] : pushedCommits(args);
   const results = [];
   for (const commit of [...pushed, ...args['release-shas'], ...args['release-commit']]) {
     const result = await checkReleaseCommit(args.checkout, commit);
@@ -106,6 +100,15 @@ async function main() {
     } else {
       console.log(`go.work.sum at ${result.commit} holds ${counted(result)}`);
     }
+  }
+}
+
+function pushedCommits(args) {
+  try {
+    return pushedReleaseCommits(args.checkout, { remote: args.remote, ...args.pushed });
+  } catch (err) {
+    if (err instanceof PushOutsideHistory) throw new Error(`${err.message}; check each release commit with --release-commit`);
+    throw err;
   }
 }
 

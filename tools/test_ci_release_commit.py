@@ -1,27 +1,36 @@
-"""A release commit's CI runs once its release is tagged. The commit raises the
-repository's requirements on its own modules to the versions its release
-tags, so ci.yml skips the commit's push, and release-please.yml runs ci.yml on
-it after tagging. That run fetches the repository's own modules from their
-tags, since the module proxy and checksum database may still answer a version
-requested before its tag existed as not found."""
-import json
+"""Every push to main runs one pipeline, release-please.yml: its release-please
+job tags what the push released, one run's job at a time, then its ci job runs
+ci.yml on the push. A commit's go.mod files can require the versions its
+release tags, so no CI on main runs before the tags exist, and none knows a
+release commit by its subject. ci.yml runs on pull requests itself, and every
+run fetches the repository's own modules from their tags, since the module
+proxy and checksum database may still answer a version requested before its
+tag existed as not found. A push publishes the Parse release tagged at its
+commit; one no run can publish fails the push's run."""
 from pathlib import Path
 import posixpath
 import re
 import unittest
 
-from ci_workflows import gate, job, jobs, needs
+from ci_workflows import job, jobs, needs
+from test_ci_release_checks import scope_input
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 CI = (WORKFLOWS / "ci.yml").read_text()
 RELEASE = (WORKFLOWS / "release-please.yml").read_text()
-CONFIG = json.loads((ROOT / "release-please-config.json").read_text())
+ACTIONLINT = (ROOT / ".github/actionlint.yaml").read_text()
 
 
 def workflow_env(workflow):
     """The workflow-level env block's lines."""
     return workflow.split("\nenv:\n", 1)[1].split("\njobs:\n", 1)[0]
+
+
+def triggers(workflow):
+    """The events a workflow's on: block names."""
+    block = workflow.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    return re.findall(r"^  ([a-z_]+):", block, re.M)
 
 
 def workspace_modules():
@@ -37,36 +46,32 @@ def permissions(text):
     return dict(line.strip().split(": ") for line in block[2].splitlines())
 
 
-RELEASE_COMMIT = "startsWith(github.event.head_commit.message, 'chore: release main')"
+def concurrency(text):
+    """A job's concurrency block (indent 4), each key's value."""
+    block = re.search(r"^    concurrency:\n((?:      [a-z-]+: .+\n)+)", text, re.M)
+    return None if block is None else dict(line.strip().split(": ", 1) for line in block[1].splitlines())
 
 
-class ReleaseCommitCI(unittest.TestCase):
-    def test_ci_skips_a_release_commits_push_and_nothing_else(self):
-        skip = f" && (inputs.release || github.event_name != 'push' || !{RELEASE_COMMIT})"
-        self.assertTrue(gate(CI, "scope").endswith(skip))
-        # Skipping the scope skips the run: every other job needs it.
-        for name in jobs(CI):
-            if name != "scope":
-                with self.subTest(job=name):
-                    self.assertIn("scope", needs(CI, name))
-        release = CI.split("\n      release:\n", 1)[1].split("\n    secrets:\n", 1)[0]
-        self.assertIn("type: boolean", release)
-        self.assertIn("default: false", release)
+def step(text, uses):
+    """A job's step that uses an action, from its uses: line on."""
+    return re.split(r"\n      - ", text.split(f"    uses: {uses}", 1)[1], maxsplit=1)[0]
 
-    def test_the_release_commits_run_is_never_replaced_by_a_newer_push(self):
-        group = re.search(r"^  group: (.+)$", CI, re.M)[1]
-        self.assertEqual(group, "ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.release) && github.run_id || github.ref }}")
 
-    def test_release_please_runs_ci_on_the_release_commit_once_it_is_tagged(self):
-        on_release_commit = f"github.actor_id == '4212452' && github.event_name == 'push' && {RELEASE_COMMIT}"
-        self.assertEqual(gate(RELEASE, "ci"), on_release_commit)
-        # The release job creates the tags; they exist once it ends. A
-        # go.work.sum release-sums finds wrong would fail ci on its checksum.
-        self.assertEqual(needs(RELEASE, "ci"), ["release-please", "release-sums"])
+class OnePushPipeline(unittest.TestCase):
+    def test_ci_runs_on_pull_requests_and_main_only_through_the_pipeline(self):
+        self.assertEqual(triggers(CI), ["pull_request", "workflow_dispatch", "workflow_call"])
+        self.assertEqual(triggers(RELEASE), ["push", "workflow_dispatch"])
+        self.assertIn("  push:\n    branches: [main]\n", RELEASE)
 
+    def test_every_push_runs_ci_once_its_releases_are_tagged(self):
+        self.assertEqual(job(RELEASE, "ci").split("\n    if: ", 1)[1].split("\n", 1)[0], "github.actor_id == '4212452' && github.event_name == 'push'")
+        # The release job creates the tags; a go.work.sum release-sums finds
+        # wrong would fail every build on its checksum; sdk-release says
+        # whether publish waits for this run.
+        self.assertEqual(needs(RELEASE, "ci"), ["release-please", "release-sums", "sdk-release"])
         ci = job(RELEASE, "ci")
-        self.assertIn("uses: ./.github/workflows/ci.yml", ci)
-        self.assertIn("      release: true\n", ci)
+        self.assertIn("    uses: ./.github/workflows/ci.yml\n", ci)
+        self.assertIn("      publishes: ${{ needs.sdk-release.outputs.tag != '' }}\n", ci)
         self.assertEqual(permissions(ci), permissions(CI))
         declared = re.findall(r"^      ([A-Z_]+):\n        required: true$", CI, re.M)
         self.assertTrue(declared)
@@ -74,13 +79,52 @@ class ReleaseCommitCI(unittest.TestCase):
             with self.subTest(secret=secret):
                 self.assertIn(f"      {secret}: ${{{{ secrets.{secret} }}}}\n", ci)
 
+    def test_no_workflow_knows_a_release_commit_by_its_subject(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            with self.subTest(workflow=path.name):
+                self.assertNotIn("head_commit", path.read_text())
+
+    def test_release_please_jobs_run_one_at_a_time_and_none_is_cancelled(self):
+        # Job level: a run's other jobs, ci among them, never wait on another
+        # run's. queue: max keeps every waiting job, where single would
+        # cancel one, and with it its push's ci and publication.
+        self.assertNotIn("\nconcurrency:", RELEASE)
+        self.assertEqual(concurrency(job(RELEASE, "release-please")), {"group": "release-please-tags", "cancel-in-progress": "false", "queue": "max"})
+        self.assertEqual(needs(RELEASE, "release-please"), [])
+        # The ignore is for that key in that file alone.
+        ignore = "paths:\n  .github/workflows/release-please.yml:\n    ignore:\n      - 'unexpected key \"queue\" for \"concurrency\" section'\n"
+        self.assertTrue(ACTIONLINT.endswith(ignore))
+        self.assertEqual(ACTIONLINT.count("ignore:"), 1)
+        self.assertIn("https://github.com/rhysd/actionlint/pull/654", ACTIONLINT)
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            with self.subTest(workflow=path.name):
+                self.assertEqual("queue:" in path.read_text(), path.name == "release-please.yml")
+
+    def test_a_publishing_pushs_ci_is_never_replaced_by_a_newer_one(self):
+        group = re.search(r"^  group: (.+)$", CI, re.M)[1]
+        self.assertEqual(group, "ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.publishes) && github.run_id || github.ref }}")
+        self.assertEqual(re.search(r"^  cancel-in-progress: (.+)$", CI, re.M)[1], "${{ github.event_name == 'pull_request' }}")
+        publishes = CI.split("\n      publishes:\n", 1)[1].split("\n    secrets:\n", 1)[0]
+        self.assertIn("type: boolean", publishes)
+        self.assertIn("default: false", publishes)
+
+    def test_a_push_is_measured_from_the_pipelines_last_green_run(self):
+        # The scope's base and acceptance's green base are release-please.yml
+        # runs whose every job passed; the jobs and the receipts are ci.yml's.
+        self.assertEqual(scope_input("workflow"), "release-please.yml")
+        self.assertEqual(scope_input("jobs-workflow"), "ci.yml")
+        verify = step(job(CI, "scope"), "ashtonian/go-ci-actions/acceptance@")
+        self.assertIn("          mode: verify\n", verify)
+        self.assertIn("          workflow: ci.yml\n", verify)
+        self.assertIn("          history-workflow: release-please.yml\n", verify)
+
     def test_release_please_checks_the_release_commits_go_work_sum_after_tagging(self):
         # After the tags, so a wrong go.work.sum never holds them back, and
         # whatever release-please's result: on every push, by what the push
         # changed rather than its subject, and on what release-please tagged.
-        self.assertEqual(gate(RELEASE, "release-sums"), "${{ !cancelled() && github.actor_id == '4212452' && github.event_name == 'push' }}")
-        self.assertEqual(needs(RELEASE, "release-sums"), ["release-please"])
         sums = job(RELEASE, "release-sums")
+        self.assertIn("    if: ${{ !cancelled() && github.actor_id == '4212452' && github.event_name == 'push' }}\n", sums)
+        self.assertEqual(needs(RELEASE, "release-sums"), ["release-please"])
         self.assertEqual(permissions(sums), {"contents": "read"})
         self.assertIn("      release_shas: ${{ steps.release.outputs.release_shas }}\n", job(RELEASE, "release-please"))
         self.assertIn("          fetch-depth: 0\n", sums)
@@ -92,21 +136,45 @@ class ReleaseCommitCI(unittest.TestCase):
         self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", sums)
         self.assertIn('        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"\n', sums)
 
-    def test_a_push_publishes_the_sdk_only_after_the_release_commits_ci_passed(self):
-        self.assertEqual(needs(RELEASE, "publish"), ["release-please", "ci"])
-        self.assertEqual(
-            gate(RELEASE, "publish"),
-            "${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || "
-            "(needs.release-please.result == 'success' && needs.ci.result == 'success' && needs.release-please.outputs.parse_tag != '')) }}",
-        )
+    def test_a_push_selects_the_parse_release_tagged_at_its_commit(self):
+        release = job(RELEASE, "sdk-release")
+        self.assertIn("    if: github.actor_id == '4212452' && github.event_name == 'push'\n", release)
+        self.assertEqual(needs(RELEASE, "sdk-release"), ["release-please"])
+        self.assertEqual(permissions(release), {"contents": "read"})
+        # A checkout after the tagging, with every tag; Node.js alone, as
+        # publication.test.mjs runs it.
+        self.assertIn("          fetch-depth: 0\n", release)
+        self.assertNotIn("release-please-tool", release)
+        self.assertIn("          PUSHED: ${{ github.event.before }}..${{ github.sha }}\n", release)
+        self.assertIn('        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED"\n', release)
+        for output in ("tag", "refusals"):
+            with self.subTest(output=output):
+                self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", release)
 
-    def test_the_release_run_fetches_the_repositorys_own_modules_from_their_tags(self):
-        # GOPRIVATE implies GONOPROXY and GONOSUMDB. In the release run it is
-        # the path every module of the repository's workspace is below, and
-        # nothing else, so every other module still goes through the module
-        # proxy and checksum database; in any other run it is empty.
+    def test_a_parse_release_no_run_publishes_fails_the_push(self):
+        refused = job(RELEASE, "unpublished")
+        self.assertEqual(needs(RELEASE, "unpublished"), ["sdk-release"])
+        self.assertIn("    if: github.actor_id == '4212452' && github.event_name == 'push' && needs.sdk-release.outputs.refusals != ''\n", refused)
+        self.assertIn("          REFUSALS: ${{ needs.sdk-release.outputs.refusals }}\n", refused)
+        self.assertIn("          exit 1\n", refused)
+
+    def test_a_push_publishes_the_sdk_only_after_its_ci_passed(self):
+        self.assertEqual(needs(RELEASE, "publish"), ["sdk-release", "ci"])
+        self.assertIn(
+            "    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || "
+            "(needs.sdk-release.result == 'success' && needs.ci.result == 'success' && needs.sdk-release.outputs.tag != '')) }}\n",
+            job(RELEASE, "publish"),
+        )
+        self.assertIn("      RELEASE_TAG: ${{ inputs.tag || needs.sdk-release.outputs.tag }}\n", job(RELEASE, "publish"))
+        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "sdk-release", "ci", "release-pr", "publish", "unpublished"})
+
+    def test_every_run_fetches_the_repositorys_own_modules_from_their_tags(self):
+        # GOPRIVATE implies GONOPROXY and GONOSUMDB. It is the path every
+        # module of the repository's workspace is below, and nothing else, so
+        # every other module still goes through the module proxy and checksum
+        # database.
         self.assertEqual(posixpath.commonpath(workspace_modules()), "github.com/ashtonian/pkg")
-        self.assertIn("  GOPRIVATE: ${{ inputs.release && 'github.com/ashtonian/pkg' || '' }}\n", workflow_env(CI))
+        self.assertIn("  GOPRIVATE: github.com/ashtonian/pkg\n", workflow_env(CI))
         # Every job inherits the workflow's env. Nothing sets it again, for a
         # job, a step or a later step's environment, in a workflow or an
         # action a job uses; nothing sets what it implies, which would take
@@ -118,14 +186,6 @@ class ReleaseCommitCI(unittest.TestCase):
             for path in sorted([*WORKFLOWS.glob("*.yml"), *(ROOT / ".github/actions").glob("**/*.yml")])
         }
         self.assertEqual({path: names for path, names in found.items() if names}, {".github/workflows/ci.yml": ["GOPRIVATE:"]})
-
-    def test_a_release_commit_is_the_merge_of_the_release_pull_request(self):
-        # The merge's subject starts with the release pull request's title,
-        # which release-please renders from its default pattern for the
-        # branch the workflows run on; release-commit.test.mjs renders it.
-        self.assertFalse(CONFIG["separate-pull-requests"])
-        self.assertNotIn("group-pull-request-title-pattern", CONFIG)
-        self.assertIn("branches: [main]", RELEASE.split("\njobs:\n", 1)[0])
 
 
 if __name__ == "__main__":

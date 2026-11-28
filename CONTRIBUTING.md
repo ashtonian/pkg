@@ -46,8 +46,9 @@ GitHub Actions runs workflows here only for the repository owner. Pull requests 
 
 CI runs what a change reaches. Its change-scope job runs go-ci-actions `scope`, configured
 in `ci.yml`. A pull request is measured from the base its merge commit merges into, and a
-push to `main` from the newest green `ci.yml` run on `main`, so a failed, cancelled or
-superseded run leaves no change unvalidated. The scope lists the workspace's packages with
+push to `main` from the newest `release-please` workflow run on `main` whose every job passed
+([CI on main](#ci-on-main)), so a failed, cancelled or superseded run leaves no change
+unvalidated. The scope lists the workspace's packages with
 `go list -test` and selects:
 
 - The packages a change reaches: each package holding a changed file (its directory, its
@@ -160,10 +161,9 @@ binary. The scope's package list for the job is a literal like every job's;
 `tools/test_ci_parse_benchmarks.py` fails when it differs from the script's.
 A newer run of the same PR cancels the older one. Runs on `main` all finish: each push is
 measured from the last green run, so a cancelled one would hold the next push's base back,
-and a push waiting behind another is replaced by the next, which covers both. Dispatched
-runs finish, and so does a release commit's run, which the `release-please` workflow starts
-once it has tagged the release; the commit's own push runs no job
-([Release commit CI](#release-commit-ci)).
+and a push's run waiting behind another's is replaced by the next, which covers both.
+Dispatched runs finish, and so does the run of a push that publishes a Parse release, which
+`publish` waits for ([CI on main](#ci-on-main)).
 
 One check runs apart from `ci.yml`: the `release notes` workflow ([Releases](#releases))
 reads a pull request's commits and description rather than its tree. It runs on every pull
@@ -412,7 +412,7 @@ release commit after the `release-please` job, whatever that job's result: on
 every push, each commit the push brought that changed a version in the
 manifest to one no tag on its history already releases, and each commit
 `release-please` tagged. On a mismatch it fails with
-the lines to commit, keeps the tags, and the release commit's CI does not run.
+the lines to commit, keeps the tags, and the push's CI does not run.
 Commit those lines to `go.work.sum` in a `chore` pull request.
 Published modules contain no local replacements. Validate candidate archives
 with `make httpx-release-check`, and verify public-proxy installation after
@@ -425,59 +425,91 @@ examples, tests and normal module files. References to HTTP standards remain
 valid. Candidate checks use isolated checksums and never
 write synthetic archive checksums into tracked `go.sum` files.
 
-### Release commit CI
+### CI on main
 
-A release commit (the merge of release-please's `chore: release main` pull request) raises
-the repository's requirements on its own modules to the versions it releases, such as the
-provider modules' `parse` line and `parse/examples/server`'s requirements. Those versions
-exist only once the `release-please` workflow's `release-please` job has tagged them, and
-even then the module proxy may not serve them. A version requested before its tag existed
-stays not found in proxy.golang.org and sum.golang.org until their negative cache expires,
-roughly half an hour later. Any checkout of main or local check can make that request
-between the merge and the tagging.
+Every push to `main` runs one pipeline, the `release-please` workflow; `ci.yml` runs on
+pull requests and dispatches itself. A release commit (the merge of release-please's
+release pull request) raises the repository's requirements on its own modules to the
+versions it releases, such as the provider modules' `parse` line and
+`parse/examples/server`'s requirements, and every later commit keeps them. Those versions
+exist only once the workflow's `release-please` job has tagged them, and even then the
+module proxy may not serve them. A version requested before its tag existed stays not found
+in proxy.golang.org and sum.golang.org until their negative cache expires, roughly half an
+hour later. Any checkout of main or local check can make that request between the merge and
+the tagging.
 
-`ci.yml` therefore runs no job on a push whose subject starts with `chore: release main`.
-The change scope's `if` skips it, every job needs the scope, and the run shows as skipped.
-The `release-please` workflow's `ci` job runs `ci.yml` on the commit instead, with `release:
-true`, once the `release-please` job has created the tags and the `release-sums` job has
-found the commit's `go.work.sum` holding the checksums of the `go.mod` files they serve
-([Releases](#releases)). In that run alone, `GOPRIVATE`
-is `github.com/ashtonian/pkg`, the path every module of the repository is below. Its jobs
-therefore fetch the repository's own modules straight from their tags on GitHub, with
-`git` over anonymous HTTPS (the runners' checkouts run the same `git`). They skip the proxy
-and the checksum database for those modules (`GOPRIVATE` implies `GONOPROXY` and
-`GONOSUMDB`). Every other module still goes through both. In any other run the
-repository's own modules go through the proxy too, but the go command checks what it fetches
-against the `go.sum` and `go.work.sum` lines the repository holds: for a release's `go.mod`
-files, the lines the release PR wrote and `release-sums` verified. It asks the checksum
-database only about a version no line covers, so the database first vouches for a release
-when a consumer outside the repository fetches it, which the public-proxy check after a
-release ([Releases](#releases)) covers. The release checks set `GOPRIVATE` empty and serve the candidates they build
-from a file proxy, so the run changes nothing for them.
+| Job | Needs | Does |
+|---|---|---|
+| `release-please` | nothing | Creates the releases every merged release PR describes, one run's job at a time |
+| `release-sums` | `release-please`, whatever its result | Checks the `go.work.sum` of each release commit the push brought or release-please tagged ([Releases](#releases)) |
+| `sdk-release` | `release-please` | Selects the Parse release tagged at the push's commit, and the ones no run can publish ([Parse SDK publication](#parse-sdk-publication)) |
+| `ci` | `release-please`, `release-sums`, `sdk-release` | Runs `ci.yml` on the push |
+| `release-pr` | `release-please` | Opens or rebuilds the release PR ([tools/release-please](tools/release-please/README.md#operations)) |
+| `publish` | `sdk-release`, `ci` | Publishes the selected Parse release once `ci` has passed |
+| `unpublished` | `sdk-release` | Fails the run, one error per Parse release no run can publish |
 
-The run's scope measures the commit from main's last green `ci` run, as a push's would.
-The run belongs to the `release-please` workflow, whose runs the scope does not read, so
-the next push is measured from the commit before the release and checks the release's
-changes again. The run has a concurrency group of its own, so a newer push neither replaces
-it nor waits for it. `tools/test_ci_release_commit.py` holds the skip, the call, the
-concurrency group, the `release-sums` job and the `GOPRIVATE` value, and that no workflow or
-action sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or
-`GOFLAGS` besides; `tools/test_ci_job_gates.py` holds when `release-sums`, `ci` and
-`publish` run;
-`tools/release-please/release-commit.test.mjs`
-holds the subject the workflows test to the title release-please writes for the release PR.
+The `release-please` job runs one run's job at a time and never cancels one
+(`concurrency: release-please-tags`, `cancel-in-progress: false`, `queue: max`). A job
+waiting for the group waits in the order it started waiting, and up to 100 wait
+([`jobs.<job_id>.concurrency`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency));
+the default, `queue: single`, cancels a waiting job when another arrives, and with it that
+push's `ci` and publication. Once a job ends, every release PR merged before its push is
+tagged, by that run or an earlier one, so each push's `ci` starts after the tags its commit
+can require, whatever the commit's subject. Two jobs at once would both try to create the
+same releases, and release-please fails the second (`DuplicateReleaseError`), skipping its
+push's `ci`. actionlint does not know the `queue` key yet
+([rhysd/actionlint#654](https://github.com/rhysd/actionlint/pull/654)):
+`.github/actionlint.yaml` ignores that one message in `release-please.yml` alone.
 
-- **The `release-please` run shows `ci` skipped**: the `release-please` or the `release-sums`
-  job failed. For `release-please`, fix the cause and rerun the run's failed jobs; `ci`
-  follows. For `release-sums`, commit the `go.work.sum` lines its log names, then run
-  `ci.yml` on that commit. Rerunning the push's own `ci` run changes nothing, since it skips
-  again.
-- **`unknown revision <dir>/vX.Y.Z` in the release run**: git found no such tag. Check
+Every `ci.yml` run sets `GOPRIVATE` to `github.com/ashtonian/pkg`, the path every module of
+the repository is below. Its jobs therefore fetch the repository's own modules straight from
+their tags on GitHub, with `git` over anonymous HTTPS (the runners' checkouts run the same
+`git`). They skip the proxy and the checksum database for those modules (`GOPRIVATE`
+implies `GONOPROXY` and `GONOSUMDB`). Every other module still goes through both. The go
+command checks what it fetches against the `go.sum` and `go.work.sum` lines the repository
+holds: for a release's `go.mod` files, the lines the release PR wrote and `release-sums`
+verified. The checksum database first vouches for a release when a consumer outside the
+repository fetches it, which the public-proxy check after a release ([Releases](#releases))
+covers. The release checks set `GOPRIVATE` empty and serve the candidates they build from a
+file proxy, so the setting changes nothing for them.
+
+A push's `ci` run measures the push from the newest `release-please` run on `main` whose
+whole conclusion is success: every job, `release-pr`, `publish` and `unpublished` included.
+A run any job of which failed or was cancelled is no base, so the next push checks its
+changes again; acceptance reads its green base from the same runs (`history-workflow:
+release-please.yml`) and its receipts from `ci.yml`'s pull request runs. A push's `ci`
+waiting behind another's is replaced by the next push's, and its run shows cancelled, except
+a push whose run publishes a Parse release (`publishes: true`): its `ci` has a concurrency
+group of its own, since `publish` waits for it. The nightly is measured from its own
+scheduled runs.
+
+`tools/test_ci_release_commit.py` holds the triggers, the call, both concurrency groups and
+the actionlint ignore, the `release-sums` and `sdk-release` jobs, the `GOPRIVATE` value and
+that no workflow or action sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`,
+`GOINSECURE` or `GOFLAGS` besides, and that no workflow reads a commit's subject;
+`tools/test_ci_job_gates.py` holds when each job runs; `tools/release-please/publication.test.mjs`
+holds the Parse release selection.
+
+- **The `release-please` run shows `ci` skipped**: the `release-please`, `release-sums` or
+  `sdk-release` job failed. For `release-please` or `sdk-release`, fix the cause and rerun
+  the run's failed jobs; `ci` follows. For `release-sums`, commit the `go.work.sum` lines
+  its log names; the fix's own push runs CI.
+- **`ci` cancelled, with `Canceling since a higher priority waiting request for
+  ci-push-refs/heads/main exists`**: a later push's `ci` replaced it while it waited; that
+  push measures from the same base and checks its changes. Nothing to do.
+- **A run's `release-please` job waits for a long time**: an earlier run's job holds
+  `release-please-tags`. Check that job; its `timeout-minutes: 15` ends it, and the next
+  waiting job starts.
+- **A run cancelled before its `release-please` job ran** (by hand, or the 101st job waiting
+  for the group): a later run tags its release, and no run selects a Parse release tagged at
+  its commit. Rerun the cancelled run; its `sdk-release` finds the tag and `publish` follows
+  its `ci`.
+- **`unknown revision <dir>/vX.Y.Z` in a CI run**: git found no such tag. Check
   `git ls-remote --tags origin <dir>/vX.Y.Z`; if it is missing, the release is missing (see
   the `release-please` job's log).
 - **`fatal: could not read Username for 'https://github.com'`**: anonymous `git` cannot
   fetch the repository, which happens only if it is no longer public. The direct fetch then
-  needs git credentials for `https://github.com/ashtonian/pkg` in the release run's jobs.
+  needs git credentials for `https://github.com/ashtonian/pkg` in `ci.yml`'s jobs.
 
 ## Documentation checks
 
@@ -567,7 +599,7 @@ The repository owner can prepare an already published tag without registry write
 gh workflow run release-please.yml -R ashtonian/pkg -f tag=parse/vX.Y.Z
 ```
 
-Add `--ref parse/vX.Y.Z -f publish=true` to publish through the configured trusted publisher and verify registry consumption. Publication requires the workflow's commit to equal the selected release commit so npm provenance identifies the actual package source. A build-only run verifies registry consumption when that exact package already exists; an absent version leaves publication and registry acceptance unexecuted. When release-please creates a Parse release, its output starts the publishing job in the same workflow, including when it uses `GITHUB_TOKEN`, once the release commit's `ci` run has passed: a push whose `release-please` or `ci` job failed, or whose `ci` was skipped (by `release-sums`, or a release commit merged under another subject), publishes nothing. Fix the cause, then rerun the run's failed jobs, or dispatch the tag. Manual dispatch supports artifact preparation and retries; it does not create a release PR or a GitHub release. For tags that predate this workflow's publication support, use the authenticated first-publication procedure above. A tag whose SDK has a `package-lock.json` and no `packageManager` field is built with npm: dispatch it with `--ref <tag>`, which runs that tag's own workflow, because this workflow sets pnpm up from the release's `packageManager` field. On authentication failure, verify the npm publisher's repository and workflow filename. On an integrity mismatch, inspect the retained artifact and registry version; do not change an existing tag or overwrite a published version.
+Add `--ref parse/vX.Y.Z -f publish=true` to publish through the configured trusted publisher and verify registry consumption. Publication requires the workflow's commit to equal the selected release commit so npm provenance identifies the actual package source. A build-only run verifies registry consumption when that exact package already exists; an absent version leaves publication and registry acceptance unexecuted. A push publishes the Parse release tagged at its commit once the push's `ci` run has passed, whichever run's `release-please` job created the tag, including with `GITHUB_TOKEN`: the `sdk-release` job selects it from the tags ([CI on main](#ci-on-main)). A push whose `sdk-release` or `ci` failed or was skipped publishes nothing; fix the cause, then rerun the run's failed jobs, or dispatch the tag. npm provenance attests the run's own commit, so a Parse release tagged at a release commit the push brought before its head (two release commits pushed together, or one pushed with a later commit) has no run that publishes it. The `unpublished` job fails the push's run with an error per such release, `Parse release not published`, naming the `ci.yml` dispatch that checks it on its tag and the dispatch that publishes it; publishing it after a newer version moves npm's `latest` dist-tag back to it. Manual dispatch supports artifact preparation and retries; it does not create a release PR or a GitHub release. For tags that predate this workflow's publication support, use the authenticated first-publication procedure above. A tag whose SDK has a `package-lock.json` and no `packageManager` field is built with npm: dispatch it with `--ref <tag>`, which runs that tag's own workflow, because this workflow sets pnpm up from the release's `packageManager` field. On authentication failure, verify the npm publisher's repository and workflow filename. On an integrity mismatch, inspect the retained artifact and registry version; do not change an existing tag or overwrite a published version.
 
 The registry steps log each retry as `@ashtonian/parse@X.Y.Z: not installable from https://registry.npmjs.org/ yet (pnpm add exited with status 1 (ERR_PNPM_…)); retrying in N s`, with pnpm's own output above it.
 

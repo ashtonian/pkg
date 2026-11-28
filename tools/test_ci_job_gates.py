@@ -25,10 +25,10 @@ STATUS_GATES = {
 }
 
 
-def context(event, results, message="feat(parse): x (#1)", outputs=None):
+def context(event, results, outputs=None):
     outputs = outputs or {}
     return {
-        "github": {"actor_id": OWNER, "event_name": event, "event": {"head_commit": {"message": message}}},
+        "github": {"actor_id": OWNER, "event_name": event},
         "needs": {name: {"result": result, "outputs": outputs.get(name, {})} for name, result in results.items()},
         "inputs": {},
         "vars": {},
@@ -86,40 +86,43 @@ class StatusFunctions(unittest.TestCase):
 
 
 class ReleaseGates(unittest.TestCase):
-    RELEASE_COMMIT = "chore: release main (#9)"
-    TAGGED = {"release-please": {"parse_tag": "parse/v1.2.3"}}
+    TAGGED = {"sdk-release": {"tag": "parse/v1.2.3", "refusals": ""}}
 
-    def push(self, outcomes=None, message=RELEASE_COMMIT, outputs=TAGGED, cancelled=False):
-        return simulate(RELEASE, "push", outcomes, cancelled, message=message, outputs=outputs)
+    def push(self, outcomes=None, outputs=TAGGED, cancelled=False):
+        return simulate(RELEASE, "push", outcomes, cancelled, outputs=outputs)
 
     def test_release_sums_runs_after_release_please_whatever_its_result(self):
-        for message in (self.RELEASE_COMMIT, "feat(parse): x (#1)"):
-            for outcome in ("success", "failure"):
-                with self.subTest(message=message, outcome=outcome):
-                    self.assertEqual(self.push({"release-please": outcome}, message)["release-sums"], "success")
+        for outcome in ("success", "failure"):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(self.push({"release-please": outcome})["release-sums"], "success")
         self.assertEqual(self.push(cancelled=True)["release-sums"], "skipped")
         self.assertEqual(simulate(RELEASE, "workflow_dispatch")["release-sums"], "skipped")
 
-    def test_a_release_commits_ci_needs_its_tags_and_its_go_work_sum(self):
+    def test_every_push_runs_ci_after_its_tags_go_work_sum_and_selection(self):
         self.assertEqual(self.push()["ci"], "success")
-        self.assertEqual(self.push(message="feat(parse): x (#1)")["ci"], "skipped")
-        for job in ("release-please", "release-sums"):
+        self.assertEqual(self.push(outputs={})["ci"], "success")
+        for job in ("release-please", "release-sums", "sdk-release"):
             with self.subTest(failed=job):
                 self.assertEqual(self.push({job: "failure"})["ci"], "skipped")
 
-    def test_a_push_publishes_only_after_the_release_and_its_ci_passed(self):
+    def test_a_push_publishes_only_after_its_selection_and_its_ci_passed(self):
         self.assertEqual(self.push()["publish"], "success")
-        self.assertEqual(self.push(outputs={"release-please": {"parse_tag": ""}})["publish"], "skipped")
-        # A release commit merged under another subject: its ci never runs.
-        self.assertEqual(self.push(message="Merge pull request #9")["publish"], "skipped")
-        for job in ("release-please", "release-sums", "ci"):
+        self.assertEqual(self.push(outputs={"sdk-release": {"tag": ""}})["publish"], "skipped")
+        for job in ("release-please", "release-sums", "sdk-release", "ci"):
             with self.subTest(failed=job):
                 self.assertEqual(self.push({job: "failure"})["publish"], "skipped")
         self.assertEqual(self.push(cancelled=True)["publish"], "skipped")
 
+    def test_a_release_no_run_publishes_fails_the_push_beside_the_heads_publication(self):
+        refused = {"sdk-release": {"tag": "parse/v1.2.4", "refusals": "parse/v1.2.3 is not published: …"}}
+        run = self.push(outputs=refused)
+        self.assertEqual((run["unpublished"], run["publish"]), ("success", "success"))
+        self.assertEqual(self.push()["unpublished"], "skipped")
+        self.assertEqual(self.push({"sdk-release": "failure"}, outputs=refused)["unpublished"], "skipped")
+
     def test_a_dispatch_publishes_a_released_tag_without_the_push_jobs(self):
         run = simulate(RELEASE, "workflow_dispatch")
-        self.assertEqual([run[job] for job in ("release-please", "release-sums", "ci", "release-pr")], ["skipped"] * 4)
+        self.assertEqual([run[job] for job in ("release-please", "release-sums", "sdk-release", "ci", "release-pr", "unpublished")], ["skipped"] * 6)
         self.assertEqual(run["publish"], "success")
         self.assertEqual(simulate(RELEASE, "workflow_dispatch", cancelled=True)["publish"], "skipped")
 

@@ -1,3 +1,10 @@
 self-hosted-runner:
   labels:
     - arc-pkg
+# actionlint does not know concurrency's queue key yet
+# (https://github.com/rhysd/actionlint/pull/654); the release-please job's
+# queue: max is the one use. Remove this once the pinned release knows it.
+paths:
+  .github/workflows/release-please.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

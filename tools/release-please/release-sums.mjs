@@ -242,11 +242,31 @@ export async function checkReleasePullRequest(repoDir, { remote = 'origin', bran
   return { head, target, tree, conflict: false, ...(await releaseSums(repoDir, tree, target)) };
 }
 
+// parsePushed reads a push's range, <before>..<after>, as the workflows pass
+// github.event.before and github.sha. Neither revision may read as an option.
+export function parsePushed(text) {
+  const [before, after, ...rest] = text.split('..');
+  if (rest.length > 0 || !before || !after || [before, after].some(revision => revision.startsWith('-'))) {
+    throw new Error(`--pushed takes <before>..<after>, not ${JSON.stringify(text)}`);
+  }
+  return { before, after };
+}
+
+// PushOutsideHistory is a push's before or after commit that the clone's
+// history lacks, as after a force push. Each command says how to go on
+// without the push's range.
+export class PushOutsideHistory extends Error {
+  constructor(name, revision) {
+    super(`the push's ${name} commit ${revision} is not in the history`);
+    this.name = 'PushOutsideHistory';
+  }
+}
+
 // pushedReleaseCommits lists the release commits a push brought, oldest
 // first: each commit on after's first-parent chain since before whose
 // manifest differs from its first parent's. A shallow clone fetches the whole
 // history first, and the tags checkReleaseCommit reads; a before or after the
-// history lacks (a force push's) throws.
+// history lacks throws PushOutsideHistory.
 export function pushedReleaseCommits(repoDir, { remote = 'origin', before, after }) {
   const git = gitIn(repoDir);
   if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
@@ -255,7 +275,7 @@ export function pushedReleaseCommits(repoDir, { remote = 'origin', before, after
   }
   for (const [name, revision] of [['before', before], ['after', after]]) {
     if (spawnSync('git', ['-C', repoDir, 'cat-file', '-e', `${revision}^{commit}`]).status !== 0) {
-      throw new Error(`the push's ${name} commit ${revision} is not in the history; check each release commit with --release-commit`);
+      throw new PushOutsideHistory(name, revision);
     }
   }
   return git('rev-list', '--first-parent', '--reverse', `${before}..${after}`, '--', MANIFEST).split('\n').filter(Boolean);
