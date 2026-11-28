@@ -1,10 +1,9 @@
 // The go.work.sum lines a release requires (README.md, "go.work.sum"), and the
 // checks that a release PR's merge holds them before it happens and that its
-// release commit holds them after.
+// release commit holds them after. It imports nothing of release-please, so
+// the release commit checks run with Node.js and git alone.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { posix } from 'node:path';
-import { MANIFEST_PULL_REQUEST_TITLE_PATTERN } from 'release-please/build/src/manifest.js';
-import { PullRequestTitle } from 'release-please/build/src/util/pull-request-title.js';
 import { goModSum, parseGoMod, parseGoWork, readGoSum } from './gomod.mjs';
 
 const WORKSPACE = 'go.work';
@@ -107,22 +106,6 @@ export function corrections(workSum, sums) {
   }
   return { add, remove };
 }
-
-// releaseTitle is the release PR's title on branch, which release-please
-// gives its commit and the merge's subject starts with: the one the merge
-// plugin's PullRequestTitle.ofComponentTargetBranchVersion renders for the
-// combined PR, built here with a logger that drops its warnings about the
-// pattern's unused parts.
-export function releaseTitle(config, branch) {
-  return new PullRequestTitle({
-    targetBranch: branch,
-    pullRequestTitlePattern: config['group-pull-request-title-pattern'] ?? MANIFEST_PULL_REQUEST_TITLE_PATTERN,
-    componentNoSpace: config['component-no-space'],
-    logger: quiet,
-  }).toString();
-}
-
-const quiet = { error() {}, warn() {}, info() {}, debug() {}, trace() {} };
 
 const gitIn = repoDir => (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 });
 

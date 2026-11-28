@@ -74,7 +74,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/release-please-tool
+      # Node.js alone: the release commit checks import nothing of release-please.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 'lts/*'
       - env:
           PUSHED: ${{ github.event.before }}..${{ github.sha }}
           RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}

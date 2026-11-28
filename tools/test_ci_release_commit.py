@@ -84,6 +84,10 @@ class ReleaseCommitCI(unittest.TestCase):
         self.assertEqual(permissions(sums), {"contents": "read"})
         self.assertIn("      release_shas: ${{ steps.release.outputs.release_shas }}\n", job(RELEASE, "release-please"))
         self.assertIn("          fetch-depth: 0\n", sums)
+        # Node.js and git alone: release-sums.test.mjs runs the checks from
+        # the tool's files without its dependencies.
+        self.assertNotIn("release-please-tool", sums)
+        self.assertIn("      - uses: actions/setup-node@", sums)
         self.assertIn("          PUSHED: ${{ github.event.before }}..${{ github.sha }}\n", sums)
         self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", sums)
         self.assertIn('        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"\n', sums)

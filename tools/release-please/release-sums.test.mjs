@@ -366,6 +366,30 @@ test("a push is read from a shallow clone's fetched history, and one the history
   assert.equal(run.stderr, `check-release-sums failed: the push's before commit ${zero} is not in the history; check each release commit with --release-commit\n`);
 });
 
+// The release-sums job installs no dependency: the release commit checks run
+// from the tool's files with Node.js and git alone, and only the release PR
+// check loads release-please.
+test('the release commit checks need no installed dependency', async t => {
+  const { git, base, releasePullRequest } = scratch(t);
+  git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, releasePullRequest());
+  const merge = git('rev-parse', 'HEAD');
+  const repo = git('rev-parse', '--show-toplevel');
+  const tool = fs.mkdtempSync(path.join(os.tmpdir(), 'release-sums-tool-'));
+  t.after(() => fs.rmSync(tool, { recursive: true, force: true }));
+  const here = path.dirname(CLI);
+  for (const file of fs.readdirSync(here)) {
+    if (file.endsWith('.mjs') && !file.endsWith('.test.mjs')) fs.copyFileSync(path.join(here, file), path.join(tool, file));
+  }
+  const copy = (...args) => spawnSync('node', [path.join(tool, 'check-release-sums.mjs'), '--checkout', repo, ...args], { encoding: 'utf8', env });
+
+  let run = copy('--pushed', `${base}..${merge}`, '--release-shas', JSON.stringify([merge]), '--release-commit', merge);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, `go.work.sum at ${merge} holds the 1 go.mod checksum its release of 2 modules requires\n`);
+  run = copy('--pull-request');
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /^check-release-sums failed: Cannot find package 'release-please'/);
+});
+
 // The lines a workspace requires of a release of example.com/w/a at 0.2.0,
 // through its replacements, as the go command loads them.
 const A = 'module example.com/w/a\n';
