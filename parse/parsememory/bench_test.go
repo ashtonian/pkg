@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/internal/parsetest"
 	"github.com/ashtonian/pkg/parse/parsememory"
 )
 
@@ -152,4 +153,49 @@ func BenchmarkWrite(b *testing.B) {
 			i++
 		}
 	})
+}
+
+// BenchmarkStages lists and updates owners on a provider without an
+// observer and on one observed by a counter (parsetest.BenchStages): what
+// reporting the stages costs.
+func BenchmarkStages(b *testing.B) {
+	b.Run("unobserved", func(b *testing.B) { parsetest.BenchStages(b, openStageOwners(b)) })
+	b.Run("observed", func(b *testing.B) {
+		counter := &parsetest.StageCounter{}
+		parsetest.BenchStages(b, openStageOwners(b, parsememory.Observer(counter)))
+		if counter.Ended() == 0 {
+			b.Fatal("no stage was observed")
+		}
+	})
+}
+
+// openStageOwners is the owners of a database configured by opts holding
+// parsetest.ExpandBenchData (parsetest.BenchStageOwners).
+func openStageOwners(b *testing.B, opts ...parsememory.Option) *parse.Resource[parsetest.BenchOwner] {
+	b.Helper()
+	db, err := parsememory.Open(b.Context(), parsememory.Config{MaxRows: benchRows}, opts...)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		err := db.Close()
+		if err != nil {
+			b.Error(err)
+		}
+	})
+	owners := parsetest.BenchStageOwners(db.Provider())
+	for _, table := range parsetest.ExpandBenchData() {
+		rows := make([]parsememory.Row, len(table.Rows))
+		for i, values := range table.Rows {
+			rows[i] = make(parsememory.Row, len(values))
+			for c, value := range values {
+				rows[i][table.Columns[c]] = value
+			}
+		}
+		err = db.Put(b.Context(), table.Name, rows...)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	return owners
 }

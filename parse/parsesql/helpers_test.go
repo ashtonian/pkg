@@ -18,10 +18,11 @@ type tagged struct {
 	Tags []string `json:"tags" db:"-"    parse:"patch" relation:"tagged_tags,item_id,tag_id,id" indexed:"true"`
 }
 
-// taggedItems opens the provider on a fresh SQLite database whose
-// statements dbtest.OnStatement can observe, holding row a named one, and
-// returns the resource each test runs on with the database under it.
-func taggedItems(t *testing.T) (*parse.Resource[tagged], *sql.DB) {
+// taggedItems opens the provider, configured by opts, on a fresh SQLite
+// database whose statements dbtest.OnStatement can observe, holding row a
+// named one, and returns the resource each test runs on with the database
+// under it.
+func taggedItems(t *testing.T, opts ...Option) (*parse.Resource[tagged], *sql.DB) {
 	t.Helper()
 	db := HookedMemoryDB(t)
 	for _, stmt := range []string{
@@ -32,7 +33,7 @@ func taggedItems(t *testing.T) (*parse.Resource[tagged], *sql.DB) {
 		_, err := db.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
-	p, err := New(t.Context(), db)
+	p, err := New(t.Context(), db, opts...)
 	require.NoError(t, err)
 	items := parse.MustResource[tagged](p, "tagged")
 	return items, db

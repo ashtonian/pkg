@@ -79,6 +79,15 @@ var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
 // errors.Is matches it; the commit's own error is under it.
 var ErrCommitUnknown = errors.New("commit outcome unknown")
 
+// ErrSnapshotIsolation is a list that asks for one snapshot (OneSnapshot)
+// in a transaction that takes a snapshot per statement, such as a
+// PostgreSQL transaction at READ COMMITTED: the list's parts could read
+// different states, so it is refused before any of its rows are returned.
+// Run the list outside the transaction, where it reads in one of its own,
+// or in a transaction begun REPEATABLE READ or SERIALIZABLE. It is the
+// server's mistake, never the request's.
+var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per statement, not one for the list")
+
 // ErrProviderMismatch is a resource given a transaction of another
 // provider (In), or a relation target built on another provider (Relate):
 // a transaction holds one database's statements, and a relation joins
@@ -94,7 +103,9 @@ var ErrRegistered = errors.New("already registered")
 // Page, IncludeQueries, ListQuery, BuildUpdate, …) on a provider that
 // compiles no SQL. *UnsupportedError names the provider and the operation;
 // errors.Is matches this under it. The SQL providers support every
-// operation.
+// operation, but for the PostgreSQL provider's one-snapshot list
+// (OneSnapshot) on a connection through PgBouncer in statement pooling
+// mode, which holds no transaction.
 var ErrUnsupported = errors.New("not supported by the provider")
 
 // UnsupportedError is an operation a provider does not support
@@ -113,11 +124,14 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 
 // StatementError is the failure of one statement a resource ran on its
 // provider, as the database or the scan of its rows reported it. Statement
-// names it: a list's page, count, facets or include <field>; a query; an
-// update's current, conflict, lock, owner, relations or reread; or a step
-// of the transaction an update runs in: begin, savepoint, release
-// savepoint, rollback to savepoint, rollback or commit. Every provider
-// names its statements so, for a log attribute or a metric label.
+// names it: a list's page, count, facets, include <field> or expand
+// <field>; a query; an update's current, conflict, lock, owner, relations
+// or reread; a step of the transaction an update runs in: begin,
+// savepoint, release savepoint, rollback to savepoint, rollback or commit;
+// or a step of the read a list asking for one snapshot runs in
+// (OneSnapshot): begin, snapshot (the check that a transaction holds one),
+// commit or rollback. Every provider names its statements so, for a log
+// attribute or a metric label.
 type StatementError struct {
 	// Table is the table of the resource whose statement it is; empty for
 	// a transaction's own begin, commit or rollback (Provider.Begin, Tx).
@@ -135,15 +149,16 @@ func (e *StatementError) Error() string {
 
 func (e *StatementError) Unwrap() error { return e.Err }
 
-// StatementFailed is err as the failure of statement, one of table's
-// resource ("" for a transaction's own), a *StatementError, or nil when err
-// is nil, for parse's provider packages, which report each statement's
-// failure so.
-func StatementFailed(table, statement string, err error) error {
+// StatementFailed is err as the failure of the stage name, of relation for
+// an include or an expansion (empty for any other), one of table's resource
+// ("" for a transaction's own): a *StatementError whose Statement is the
+// name the stage's observer sees (core.StatementName), or nil when err is
+// nil. parse's provider packages report each statement's failure so.
+func StatementFailed(table string, name StageName, relation string, err error) error {
 	if err == nil {
 		return nil
 	}
-	failed := &StatementError{Table: table, Statement: statement, Err: err}
+	failed := &StatementError{Table: table, Statement: core.StatementName(name, relation), Err: err}
 	return failed
 }
 

@@ -60,6 +60,10 @@ type resourceCore struct {
 	deleted     string
 	pageSize    int
 	maxPageSize int
+	// maxExpand is the most related rows a page expands (MaxExpandRows),
+	// and expansions the Expandable relations, by field name.
+	maxExpand  int
+	expansions map[string]*expansion
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
@@ -88,9 +92,9 @@ type resourceCore struct {
 	// access is what a request may learn of each column of T (ReadColumns,
 	// QueryOnlyColumns).
 	access map[string]columnAccess
-	// maskable maps the names a list's field mask may name to the JSON
-	// members their fields encode as (maskableFields).
-	maskable map[string]string
+	// maskable maps the names a list's field mask may name to their
+	// fields' JSON members and columns (maskableFields).
+	maskable map[string]maskField
 	// readExprs are the computed columns (ReadExpr); nil without any.
 	readExprs *computedColumns
 	// view marks a WithPaths view or a resource scoped to a transaction
@@ -189,7 +193,7 @@ func (r *resourceCore) declare(desc *backend.Resource) error {
 // newResourceCore is NewResource's resource without what depends on T:
 // rowType is T, and generate generates the schemas T's struct tags declare.
 func newResourceCore(p *Provider, table string, rowType reflect.Type, generate func(*core.SchemaGenerator) (Schemas, error), opts []ResourceOption) (*resourceCore, error) {
-	cfg := resourceConfig{pk: []string{core.DefaultPrimaryKey}, pageSize: filter.DefaultListLimit, maxPage: filter.MaxListLimit}
+	cfg := resourceConfig{pk: []string{core.DefaultPrimaryKey}, pageSize: filter.DefaultListLimit, maxPage: filter.MaxListLimit, maxExpandRows: DefaultMaxExpandRows}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -201,6 +205,9 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	}
 	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
 		return nil, fmt.Errorf("parse: %s: page size %d must be positive and at most the maximum %d", table, cfg.pageSize, cfg.maxPage)
+	}
+	if cfg.maxExpandRows <= 0 {
+		return nil, fmt.Errorf("parse: %s: MaxExpandRows %d is not positive", table, cfg.maxExpandRows)
 	}
 	parserOpts := append(cfg.parserOpts, func(pc *core.ParserConfig) {
 		types := make(map[string]core.SQLType, len(cfg.sqlTypes))
@@ -217,6 +224,8 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		deleted:     cfg.deleted,
 		pageSize:    cfg.pageSize,
 		maxPageSize: cfg.maxPage,
+		maxExpand:   cfg.maxExpandRows,
+		expansions:  map[string]*expansion{},
 		accepted:    slices.Clone(cfg.accepted),
 		provider:    p,
 		dialect:     p.dialect,
@@ -539,15 +548,22 @@ func columnAccesses(columns map[string]reflect.Type, read, queryOnly map[string]
 	return out
 }
 
-// maskableFields maps the names a list's field mask may name to the JSON
-// member each field encodes as. The names are T's fields under the
-// field-name tag whose values a response can carry: a field whose column the
-// resource reads, or a field with no column, which only the service fills (a
-// relation's keys, a derived value). A field whose column the resource does
-// not read is zero in every response. Under a field-name tag other than
-// json, the member is the name encoding/json gives the same struct field,
-// and "" for a field it writes no member for.
-func maskableFields(gen *core.SchemaGenerator, walk *core.StructFields, byColumn map[string]*core.Field, access map[string]columnAccess) (map[string]string, error) {
+// maskField is a field a list's field mask may name: the JSON member it
+// encodes as, and the column it reads, "" for a field with no column.
+type maskField struct {
+	member string
+	column string
+}
+
+// maskableFields maps the names a list's field mask may name to their
+// fields. The names are T's fields under the field-name tag whose values a
+// response can carry: a field whose column the resource reads, or a field
+// with no column, which only the service fills (a relation's keys, a
+// derived value). A field whose column the resource does not read is zero
+// in every response. Under a field-name tag other than json, the member is
+// the name encoding/json gives the same struct field, and "" for a field it
+// writes no member for.
+func maskableFields(gen *core.SchemaGenerator, walk *core.StructFields, byColumn map[string]*core.Field, access map[string]columnAccess) (map[string]maskField, error) {
 	member, err := jsonMembers(gen, walk)
 	if err != nil {
 		return nil, err
@@ -556,13 +572,13 @@ func maskableFields(gen *core.SchemaGenerator, walk *core.StructFields, byColumn
 	for column, f := range byColumn {
 		columnOf[f] = column
 	}
-	out := make(map[string]string, walk.Len())
+	out := make(map[string]maskField, walk.Len())
 	for f := range walk.Fields() {
 		column, isColumn := columnOf[f]
 		if f.Hidden() || (isColumn && access[column] != columnRead) {
 			continue
 		}
-		out[f.External()] = member(f)
+		out[f.External()] = maskField{member: member(f), column: column}
 	}
 	return out, nil
 }
@@ -796,7 +812,8 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Computed:       r.readExprs != nil,
 	}
 	if r.dialect != nil {
-		desc.SQL = &backend.SQLResource{Projection: strings.Join(r.Columns(), ", ")}
+		terms := r.Columns()
+		desc.SQL = &backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms}
 	}
 	return desc
 }

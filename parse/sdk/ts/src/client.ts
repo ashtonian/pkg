@@ -10,6 +10,7 @@ import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValid
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
 import type { ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions } from "./core/types.js";
+import { trimSpace } from "./core/wire.js";
 import type { FacetOptions, FacetResult, FilterSchema, ListOptions, ListResult, SortField } from "./filter/types.js";
 import type { RelatedSchemas } from "./filter/validate.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
@@ -106,7 +107,25 @@ function buildListQuery<T>(opts: ListOptions<T>, filter: Encoded<unknown> | unde
   if (opts.fields && opts.fields.length > 0) {
     params.set("fields", opts.fields.join(","));
   }
+  if (opts.expand && opts.expand.length > 0) {
+    params.set("expand", opts.expand.join(","));
+  }
+  for (const [relation, fields] of expandMasks(opts)) {
+    params.set(expandFieldsParam(relation), fields.join(","));
+  }
   return query(params);
+}
+
+// expandFieldsParam is the parameter naming the field mask of an expanded
+// relation's rows (Go filter.ExpandFieldsParam).
+function expandFieldsParam(relation: string): string {
+  return `fields[${relation}]`;
+}
+
+// expandMasks are the expanded relations' masks a request sends: those
+// naming a field, as the other name lists are sent only when they do.
+function expandMasks<T>(opts: ListOptions<T>): [string, readonly string[]][] {
+  return Object.entries(opts.expandFields ?? {}).filter(([, fields]) => fields.length > 0);
 }
 
 // The same request as one JSON document, a POST body the server reads with
@@ -125,6 +144,8 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
   if (opts.include && opts.include.length > 0) body["include"] = [...opts.include];
   if (opts.facets && opts.facets.length > 0) body["facets"] = [...opts.facets];
   if (opts.fields && opts.fields.length > 0) body["fields"] = [...opts.fields];
+  if (opts.expand && opts.expand.length > 0) body["expand"] = [...opts.expand];
+  for (const [relation, fields] of expandMasks(opts)) body[expandFieldsParam(relation)] = [...fields];
   return body;
 }
 
@@ -700,7 +721,21 @@ export function createClient(cfg: ClientConfig): Client {
     if (opts.facets) {
       v.validateFacets(opts.facets);
     }
-    if (opts.search?.trim() && !v.isSearchEnabled()) {
+    if (opts.fields) {
+      v.validateFields(opts.fields);
+    }
+    const masks = expandMasks(opts);
+    if (opts.expand || masks.length > 0) {
+      v.validateExpand(opts.expand ?? [], masks.map(([relation]) => relation));
+      // A mask names the target's response fields, in the target's schema.
+      await Promise.all(masks.map(async ([relation, fields]) => {
+        const target = v.relationTarget(relation);
+        if (target !== undefined) {
+          validatorFor(await fetchSchema(target, reqOpts)).validateExpandFields(relation, fields);
+        }
+      }));
+    }
+    if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
       throw new SchemaValidationError("search", "E2067", "this resource has no search fields");
     }
   }

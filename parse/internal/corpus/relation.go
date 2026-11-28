@@ -5,6 +5,7 @@ package corpus
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"iter"
 	"net/url"
@@ -239,12 +240,12 @@ func crxResources(t *testing.T, p *parse.Provider) crxGraph {
 		tags:  parse.MustResource[parsetest.CrTag](p, "crx_tags"),
 	}
 	key := []string{"warehouse_id", "sku"}
-	all := []parse.RelationOption{parse.Indexed(), parse.Includable(), parse.Facetable()}
+	all := []parse.RelationOption{parse.Indexed(), parse.Includable(), parse.Facetable(), parse.Expandable()}
 	require.NoError(t, g.bins.Relate("stock", parse.HasMany(g.stock, "warehouse_id", all...)))
-	require.NoError(t, g.stock.Relate("bin", parse.BelongsTo(g.bins, "warehouse_id")))
+	require.NoError(t, g.stock.Relate("bin", parse.BelongsTo(g.bins, "warehouse_id", parse.Expandable())))
 	require.NoError(t, g.stock.Relate("moves", parse.HasMany(g.moves, key, all...)))
 	require.NoError(t, g.stock.Relate("tags", parse.ManyToMany(g.tags, parse.Through("crx_stock_tags", key, "tag_id"), append(all, parse.Writable())...)))
-	require.NoError(t, g.moves.Relate("stock", parse.BelongsTo(g.stock, key)))
+	require.NoError(t, g.moves.Relate("stock", parse.BelongsTo(g.stock, key, parse.Expandable())))
 	require.NoError(t, g.tags.Relate("stock", parse.ManyToMany(g.stock, parse.Through("crx_stock_tags", "tag_id", key), append(all, parse.Writable())...)))
 	return g
 }
@@ -354,6 +355,44 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 				assert.NotEmpty(t, ids)
 			}
 		}
+	})
+
+	// Each relation's rows are named as its keys are, a key of several
+	// columns by its text, whichever side of the relation holds it.
+	t.Run("expansions", func(t *testing.T) {
+		expanded := func(t *testing.T, page any) map[string]json.RawMessage {
+			t.Helper()
+			data, err := json.Marshal(page)
+			require.NoError(t, err)
+			var wire struct {
+				Expanded map[string]json.RawMessage `json:"_expanded"`
+			}
+			require.NoError(t, json.Unmarshal(data, &wire))
+			return wire.Expanded
+		}
+		stock := crxPage(t, g.stock, url.Values{filter.ParamExpand: {"moves,tags,bin"}})
+		assert.Equal(t, map[string][]string{`["1","a"]`: {"10", "11"}, `["2","b"]`: {"12"}}, stock.Relations["moves"])
+		assert.Equal(t, map[string][]string{`["1","a"]`: {"1"}, `["1","b"]`: {"1"}, `["2","a"]`: {"2"}, `["2","b"]`: {"2"}}, stock.Relations["bin"])
+		rows := expanded(t, stock)
+		assert.JSONEq(t, `{"10":{"id":10,"warehouse_id":1,"sku":"a","code":"in"},"11":{"id":11,"warehouse_id":1,"sku":"a","code":"out"},"12":{"id":12,"warehouse_id":2,"sku":"b","code":"in"}}`, string(rows["moves"]))
+		assert.JSONEq(t, `{"blue":{"id":"blue","label":"Blue"},"red":{"id":"red","label":"Red"}}`, string(rows["tags"]))
+		assert.JSONEq(t, `{"1":{"id":1,"name":"north"},"2":{"id":2,"name":"south"}}`, string(rows["bin"]))
+
+		// Move 13's stock does not exist, so it names none.
+		moves := crxPage(t, g.moves, url.Values{filter.ParamExpand: {"stock"}, filter.ExpandFieldsParam("stock"): {"name"}})
+		assert.Equal(t, map[string][]string{"10": {`["1","a"]`}, "11": {`["1","a"]`}, "12": {`["2","b"]`}}, moves.Relations["stock"])
+		assert.JSONEq(t, `{"[\"1\",\"a\"]":{"name":"bolt"},"[\"2\",\"b\"]":{"name":"bolt"}}`, string(expanded(t, moves)["stock"]))
+		typed, err := parse.ExpandedRows[parsetest.CrStock](moves, "stock")
+		require.NoError(t, err)
+		assert.Equal(t, parsetest.CrStock{WarehouseID: 1, SKU: "a", Name: "bolt"}, typed[`["1","a"]`].Item, "the row holds its key whatever its mask")
+
+		bins := crxPage(t, g.bins, url.Values{filter.ParamExpand: {"stock"}, filter.ExpandFieldsParam("stock"): {"sku"}})
+		assert.Equal(t, map[string][]string{"1": {`["1","a"]`, `["1","b"]`}, "2": {`["2","a"]`, `["2","b"]`}}, bins.Relations["stock"])
+		assert.JSONEq(t, `{"[\"1\",\"a\"]":{"sku":"a"},"[\"1\",\"b\"]":{"sku":"b"},"[\"2\",\"a\"]":{"sku":"a"},"[\"2\",\"b\"]":{"sku":"b"}}`, string(expanded(t, bins)["stock"]))
+
+		tags := crxPage(t, g.tags, url.Values{filter.ParamExpand: {"stock"}})
+		assert.Equal(t, map[string][]string{"blue": {`["1","a"]`, `["2","b"]`}, "red": {`["1","a"]`, `["2","a"]`}}, tags.Relations["stock"])
+		assert.JSONEq(t, `{"[\"1\",\"a\"]":{"warehouse_id":1,"sku":"a","name":"bolt"},"[\"2\",\"a\"]":{"warehouse_id":2,"sku":"a","name":"washer"},"[\"2\",\"b\"]":{"warehouse_id":2,"sku":"b","name":"bolt"}}`, string(expanded(t, tags)["stock"]))
 	})
 
 	// The pair rows are the relation: a pair whose target key names no

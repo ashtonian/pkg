@@ -325,5 +325,21 @@
     ],
     "param": "search",
     "member": "search"
+  },
+  "mask": {
+    "fields": [
+      "id",
+      "lines",
+      "location",
+      "meta",
+      "name",
+      "note",
+      "rank",
+      "scores",
+      "serial",
+      "status",
+      "tags",
+      "tenant_id"
+    ]
   }
 }

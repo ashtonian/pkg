@@ -2,9 +2,9 @@ package sqlexec
 
 import (
 	"context"
-	"errors"
 	"slices"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 	"github.com/ashtonian/pkg/parse/internal/sqlplan"
@@ -16,21 +16,23 @@ import (
 // them and builds the result.
 
 // List sends the page, count and facet statements together, then, once the
-// page's keys are known (backend.ListSink.Keys), the includes. Each
+// page's keys are known (backend.ListSink.Keys), the includes and the
+// expansions (sqlplan.Expansions) together. Each
 // statement runs in its own snapshot unless the executor runs in a
 // transaction that holds one (on PostgreSQL at REPEATABLE READ or
-// stricter).
+// stricter), or the list asks for one snapshot, which the connection holds
+// for every statement (Conn.Snapshot).
 func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	plan, err := sqlplan.CompileList(e.dialect, req)
 	if err != nil {
 		return err
 	}
-	table := req.Resource.Table
-	steps := []Step{rowsStep("page", plan.Page, sink.Page)}
+	op := e.request(req.Resource.Table, core.OperationList)
+	first := []Step{rowsStep(core.StagePage, plan.Page, sink.Page)}
 	if plan.Count != nil {
-		steps = append(steps, Step{Name: "count", SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {
+		first = append(first, Step{Name: core.StageCount, SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {
 			var total int64
-			err := readOne(rows, &total)
+			err := ReadOne(rows, &total)
 			if err != nil {
 				return err
 			}
@@ -39,35 +41,89 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		}})
 	}
 	if plan.Facets != nil {
-		steps = append(steps, facetStep(*plan.Facets, sink.Facets))
+		first = append(first, facetStep(*plan.Facets, sink.Facets))
 	}
-	err = e.conn.Send(ctx, table, steps...)
-	if err != nil {
-		return err
+	// A list without includes or expansions ends with its first send.
+	read := func(s Sender, op backend.Request) ([]Step, error) {
+		if len(req.Include) == 0 && len(req.Expand) == 0 {
+			return first, nil
+		}
+		err := s.Send(ctx, op, first...)
+		if err != nil {
+			return nil, err
+		}
+		return e.includeSteps(req, sink)
 	}
-	if len(req.Include) == 0 {
-		return nil
+	if req.Snapshot {
+		return e.conn.Snapshot(ctx, op, e.settle, read)
 	}
+	return ReadThrough(ctx, e.conn, op, read)
+}
+
+// includeSteps are the include statements for the page's keys
+// (backend.ListSink.Keys), each handing its related keys to the sink, then
+// the expansions' (expand <field>), each handing the sink its related rows
+// and then their keys; none for a page without rows.
+func (e executor) includeSteps(req backend.ListRequest, sink backend.ListSink) ([]Step, error) {
 	owners, err := sink.Keys()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	includes, err := sqlplan.Includes(e.dialect, req, owners)
-	if err != nil || len(includes) == 0 {
-		return err
+	if err != nil {
+		return nil, err
 	}
-	steps = make([]Step, len(includes))
-	for i, q := range includes {
-		steps[i] = Step{Name: "include " + q.Field, SQL: q.SQL, Args: q.Args, Read: func(rows backend.Rows) error {
-			res, err := q.Scan(rows)
-			if err != nil {
-				return err
-			}
-			sink.Include(q.Field, res)
-			return nil
-		}}
+	expansions, err := sqlplan.Expansions(e.dialect, req, owners)
+	if err != nil {
+		return nil, err
 	}
-	return e.conn.Send(ctx, table, steps...)
+	steps := make([]Step, 0, len(includes)+len(expansions))
+	for _, q := range includes {
+		steps = append(steps, includeStep(q, sink))
+	}
+	for _, x := range expansions {
+		steps = append(steps, expandStep(x, sink))
+	}
+	return steps, nil
+}
+
+// expandStep reads x's related rows into the sink, and then the keys its
+// rows' pairs name.
+func expandStep(x sqlplan.Expansion, sink backend.ListSink) Step {
+	field := x.Query.Field
+	step := Step{Name: core.StageExpand, Relation: field, SQL: x.SQL, Args: x.Args, Read: func(rows backend.Rows) error {
+		pairs := x.Query.Pairs()
+		err := sink.Expanded(field, expandedRows{Rows: rows, pairs: pairs})
+		if err != nil {
+			return err
+		}
+		sink.Include(field, pairs.Include())
+		return nil
+	}}
+	return step
+}
+
+// expandedRows are an expansion's rows as the sink scans its related rows:
+// each row's leading pair into pairs, the rest into the sink's
+// destinations.
+type expandedRows struct {
+	backend.Rows
+	pairs *filter.ExpandPairs
+}
+
+func (r expandedRows) Scan(dest ...any) error { return r.pairs.Scan(r.Rows, dest...) }
+
+// includeStep reads q's related keys and hands them to the sink.
+func includeStep(q filter.IncludeQuery, sink backend.ListSink) Step {
+	step := Step{Name: core.StageInclude, Relation: q.Field, SQL: q.SQL, Args: q.Args, Read: func(rows backend.Rows) error {
+		res, err := q.Scan(rows)
+		if err != nil {
+			return err
+		}
+		sink.Include(q.Field, res)
+		return nil
+	}}
+	return step
 }
 
 // Facets sends the facet statement the list compiles to; a request naming
@@ -78,7 +134,8 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 		return nil, err
 	}
 	var results []filter.FacetResult
-	err = e.conn.Send(ctx, req.Resource.Table, facetStep(*plan.Facets, func(read []filter.FacetResult) { results = read }))
+	op := e.request(req.Resource.Table, core.OperationFacets)
+	err = e.conn.Send(ctx, op, facetStep(*plan.Facets, func(read []filter.FacetResult) { results = read }))
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +143,8 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 }
 
 func (e executor) Query(ctx context.Context, req backend.QueryRequest, sink backend.QuerySink) error {
-	return e.conn.Send(ctx, req.Resource.Table, rowsStep("query", sqlplan.Statement{SQL: req.SQL, Args: req.Args}, sink.Rows))
+	op := e.request(req.Resource.Table, core.OperationQuery)
+	return e.conn.Send(ctx, op, rowsStep(core.StageQuery, sqlplan.Statement{SQL: req.SQL, Args: req.Args}, sink.Rows))
 }
 
 // Update runs the update in one transaction, or under a savepoint of the
@@ -104,9 +162,9 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 	if err != nil {
 		return err
 	}
-	table := req.Resource.Table
-	return e.conn.Transact(ctx, table, e.settle, func(tx Conn) error {
-		err := updateTargets(ctx, tx, table, plan, sink)
+	op := e.request(req.Resource.Table, core.OperationUpdate)
+	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+		err := updateTargets(ctx, tx, op, plan, sink)
 		if err != nil {
 			return err
 		}
@@ -118,7 +176,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if err != nil || len(steps) == 0 {
 			return err
 		}
-		return tx.Send(ctx, table, steps...)
+		return tx.Send(ctx, op, steps...)
 	})
 }
 
@@ -127,14 +185,14 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 // between: its lock holds every target while the guarded update compares
 // them, so the rows it read and the update did not return are exactly the
 // unchanged ones. A Conflict row fails the update before Owner is sent.
-func updateTargets(ctx context.Context, tx Conn, table string, plan *sqlplan.Update, sink backend.UpdateSink) error {
+func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink) error {
 	var steps []Step
 	if plan.Current != nil {
-		steps = append(steps, rowsStep("current", *plan.Current, sink.Targets))
+		steps = append(steps, rowsStep(core.StageCurrent, *plan.Current, sink.Targets))
 	}
 	if plan.Conflict != nil {
 		var unmet *int64
-		steps = append(steps, Step{Name: "conflict", SQL: plan.Conflict.SQL, Args: plan.Conflict.Args, Read: func(rows backend.Rows) error {
+		steps = append(steps, Step{Name: core.StageConflict, SQL: plan.Conflict.SQL, Args: plan.Conflict.Args, Read: func(rows backend.Rows) error {
 			if rows.Next() {
 				var op int64
 				err := rows.Scan(&op)
@@ -145,7 +203,7 @@ func updateTargets(ctx context.Context, tx Conn, table string, plan *sqlplan.Upd
 			}
 			return rows.Err()
 		}})
-		err := tx.Send(ctx, table, steps...)
+		err := tx.Send(ctx, op, steps...)
 		if err != nil {
 			return err
 		}
@@ -155,7 +213,7 @@ func updateTargets(ctx context.Context, tx Conn, table string, plan *sqlplan.Upd
 		steps = nil
 	}
 	if plan.Lock != nil {
-		steps = append(steps, Step{Name: "lock", SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: func(rows backend.Rows) error {
+		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: func(rows backend.Rows) error {
 			return rows.Err()
 		}})
 	}
@@ -165,8 +223,8 @@ func updateTargets(ctx context.Context, tx Conn, table string, plan *sqlplan.Upd
 	if plan.Assigns {
 		owner = sink.Changed
 	}
-	steps = append(steps, rowsStep("owner", plan.Owner, owner))
-	return tx.Send(ctx, table, steps...)
+	steps = append(steps, rowsStep(core.StageOwner, plan.Owner, owner))
+	return tx.Send(ctx, op, steps...)
 }
 
 // relationSteps are what an update that changes relations sends once its
@@ -196,13 +254,13 @@ func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update,
 	}
 	steps := make([]Step, 0, len(relations)+2)
 	for _, stmt := range relations {
-		steps = append(steps, Step{Name: "relations", SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows})
+		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows})
 	}
 	if rereadChanged != nil {
-		steps = append(steps, rowsStep("reread", *rereadChanged, sink.Changed))
+		steps = append(steps, rowsStep(core.StageReread, *rereadChanged, sink.Changed))
 	}
 	if rereadUnchanged != nil {
-		steps = append(steps, rowsStep("reread", *rereadUnchanged, sink.Unchanged))
+		steps = append(steps, rowsStep(core.StageReread, *rereadUnchanged, sink.Unchanged))
 	}
 	return steps, nil
 }
@@ -217,14 +275,14 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 	if err != nil || len(plan.Chunks) == 0 {
 		return err
 	}
-	table := req.Resource.Table
-	return e.conn.Transact(ctx, table, e.settle, func(tx Conn) error {
+	op := e.request(req.Resource.Table, core.OperationUpdateBatch)
+	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		steps := make([]Step, len(plan.Chunks))
 		for i, chunk := range plan.Chunks {
 			keys := chunk.Keys
-			steps[i] = rowsStep("current", chunk.Current, func(rows backend.Rows) error { return sink.Targets(keys, rows) })
+			steps[i] = rowsStep(core.StageCurrent, chunk.Current, func(rows backend.Rows) error { return sink.Targets(keys, rows) })
 		}
-		err := tx.Send(ctx, table, steps...)
+		err := tx.Send(ctx, op, steps...)
 		if err != nil {
 			return err
 		}
@@ -235,11 +293,11 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		steps = make([]Step, 0, len(plan.Chunks))
 		for i, chunk := range plan.Chunks {
 			if chunk.Owner != nil {
-				steps = append(steps, rowsStep("owner", *chunk.Owner, func(rows backend.Rows) error { return sink.Changed(i, rows) }))
+				steps = append(steps, rowsStep(core.StageOwner, *chunk.Owner, func(rows backend.Rows) error { return sink.Changed(i, rows) }))
 			}
 		}
 		if len(steps) > 0 {
-			err := tx.Send(ctx, table, steps...)
+			err := tx.Send(ctx, op, steps...)
 			if err != nil {
 				return err
 			}
@@ -248,31 +306,16 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 	})
 }
 
-// errNoRow is a statement that returns one row returning none.
-var errNoRow = errors.New("no row")
-
-// readOne reads a statement's single row into dest.
-func readOne(rows backend.Rows, dest ...any) error {
-	if !rows.Next() {
-		err := rows.Err()
-		if err != nil {
-			return err
-		}
-		return errNoRow
-	}
-	return rows.Scan(dest...)
-}
-
 // rowsStep runs stmt, a statement over the resource's Columns, and hands
 // its rows to read, a sink's.
-func rowsStep(name string, stmt sqlplan.Statement, read func(backend.Rows) error) Step {
+func rowsStep(name core.StageName, stmt sqlplan.Statement, read func(backend.Rows) error) Step {
 	step := Step{Name: name, SQL: stmt.SQL, Args: stmt.Args, Read: read}
 	return step
 }
 
 // facetStep runs q and hands its counts to keep (filter.ScanFacetUnion).
 func facetStep(q filter.FacetQuery, keep func([]filter.FacetResult)) Step {
-	step := Step{Name: "facets", SQL: q.SQL, Args: q.Args, Read: func(rows backend.Rows) error {
+	step := Step{Name: core.StageFacets, SQL: q.SQL, Args: q.Args, Read: func(rows backend.Rows) error {
 		results, err := filter.ScanFacetUnion(rows)
 		if err != nil {
 			return err

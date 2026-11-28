@@ -20,12 +20,19 @@ import (
 var reservedParams = map[string]bool{
 	ParamFilter: true, ParamSort: true, ParamCursor: true, ParamPageSize: true,
 	ParamIncludeTotal: true, ParamIncludeDeleted: true, ParamSearch: true,
-	ParamFacets: true, ParamFields: true, ParamInclude: true,
+	ParamFacets: true, ParamFields: true, ParamInclude: true, ParamExpand: true,
 }
 
 // IsListParam reports whether name is one of the list request parameters
-// (Param*), which a query string never carries as a field filter.
-func IsListParam(name string) bool { return reservedParams[name] }
+// (Param*, and an expanded relation's field mask, ExpandFieldsParam), which
+// a query string never carries as a field filter.
+func IsListParam(name string) bool {
+	if reservedParams[name] {
+		return true
+	}
+	_, ok := ExpandFieldsRelation(name)
+	return ok
+}
 
 // QueryParamOption configures a QueryParamParser.
 type QueryParamOption func(*queryParamConfig)
@@ -163,7 +170,7 @@ func (p *QueryParamParser) Parse(params url.Values) (*FilterAST, error) {
 	operands := flatOperands{}
 	for _, key := range slices.Sorted(maps.Keys(params)) { // deterministic SQL text
 		values := params[key]
-		if len(values) == 0 || (reservedParams[key] && !p.fieldsOnly) || p.accepted[key] {
+		if len(values) == 0 || (IsListParam(key) && !p.fieldsOnly) || p.accepted[key] {
 			continue
 		}
 		fieldName, op := p.splitFieldOp(key)

@@ -1,6 +1,7 @@
 {
   "params": {
     "ParamCursor": "cursor",
+    "ParamExpand": "expand",
     "ParamFacets": "facets",
     "ParamFields": "fields",
     "ParamFilter": "filter",
@@ -620,6 +621,151 @@
         }
       }
     },
+    "list_expanded": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items",
+        "query": {
+          "expand": [
+            "parts"
+          ],
+          "fields[parts]": [
+            "state"
+          ],
+          "page_size": [
+            "2"
+          ],
+          "sort": [
+            "name"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "b",
+              "name": "alpha",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "d",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2pWJyYXZvoWSjYXNjg6FuomlkoXahZKFko2FzYw"
+          },
+          "_relations": {
+            "parts": {
+              "b": [
+                "p1",
+                "p2"
+              ],
+              "d": [
+                "p4"
+              ]
+            }
+          },
+          "_truncated": {
+            "parts": [
+              "b"
+            ]
+          },
+          "_expanded": {
+            "parts": {
+              "p1": {
+                "state": "ok"
+              },
+              "p2": {
+                "state": "worn"
+              },
+              "p4": {
+                "state": "worn"
+              }
+            }
+          }
+        }
+      }
+    },
+    "list_expanded_post": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "sort": "name",
+          "page_size": 2,
+          "expand": [
+            "parts"
+          ],
+          "fields[parts]": [
+            "state"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "b",
+              "name": "alpha",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "d",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2pWJyYXZvoWSjYXNjg6FuomlkoXahZKFko2FzYw"
+          },
+          "_relations": {
+            "parts": {
+              "b": [
+                "p1",
+                "p2"
+              ],
+              "d": [
+                "p4"
+              ]
+            }
+          },
+          "_truncated": {
+            "parts": [
+              "b"
+            ]
+          },
+          "_expanded": {
+            "parts": {
+              "p1": {
+                "state": "ok"
+              },
+              "p2": {
+                "state": "worn"
+              },
+              "p4": {
+                "state": "worn"
+              }
+            }
+          }
+        }
+      }
+    },
     "list_masked": {
       "request": {
         "method": "GET",
@@ -919,6 +1065,7 @@
                   "exists"
                 ],
                 "indexed": true,
+                "expandable": true,
                 "relation": {
                   "kind": "has_many",
                   "target": "wire_parts"
@@ -985,6 +1132,14 @@
               "name": {}
             },
             "max_fields": 3
+          },
+          "mask": {
+            "fields": [
+              "id",
+              "labels",
+              "name",
+              "unit/si~v"
+            ]
           }
         }
       }
@@ -1083,6 +1238,7 @@
                       "exists"
                     ],
                     "indexed": true,
+                    "expandable": true,
                     "relation": {
                       "kind": "has_many",
                       "target": "wire_parts"
@@ -1149,6 +1305,14 @@
                   "name": {}
                 },
                 "max_fields": 3
+              },
+              "mask": {
+                "fields": [
+                  "id",
+                  "labels",
+                  "name",
+                  "unit/si~v"
+                ]
               }
             },
             {
@@ -1208,6 +1372,13 @@
                 "paths": {},
                 "max_operations": 50,
                 "max_relation_values": 1000
+              },
+              "mask": {
+                "fields": [
+                  "id",
+                  "item_id",
+                  "state"
+                ]
               }
             },
             {
@@ -1259,6 +1430,13 @@
                 },
                 "max_operations": 50,
                 "max_relation_values": 1000
+              },
+              "mask": {
+                "fields": [
+                  "qty",
+                  "sku",
+                  "warehouse_id"
+                ]
               }
             }
           ]

@@ -219,6 +219,18 @@ describe("list", () => {
     expect(res.page_info).toEqual(exchange<ListResult<WireItem>>("list_total").response.body.page_info);
   });
 
+  it("reads a list's expanded rows, by GET and by POST, as the server wrote them", async () => {
+    const expanded = { sort: wire.sort, pageSize: wire.page_size, expand: ["parts"], expandFields: { parts: ["state"] } };
+    const recorded = exchange<ListResult<WireItem>>("list_expanded");
+    const items = client(replay(recorded, exchange("list_expanded_post")).fetch).resource<WireItem>("wire_items");
+    const res = await items.list(expanded);
+    expect(res).toEqual(recorded.response.body);
+    expect(await items.list(expanded, { method: "POST" })).toEqual(res);
+    expect(res._relations?.["parts"]).toEqual({ b: ["p1", "p2"], d: ["p4"] });
+    expect(res._truncated?.["parts"]).toEqual(["b"]);
+    expect(res._expanded?.["parts"]).toEqual({ p1: { state: "ok" }, p2: { state: "worn" }, p4: { state: "worn" } });
+  });
+
   it("sends the recorded list body over POST, and reads the page GET reads", async () => {
     const items = client(replay(exchange("list_post")).fetch).resource<WireItem>("wire_items");
     const res = await items.list(filtered, { method: "POST" });
@@ -1157,10 +1169,20 @@ describe("list members", () => {
     expect(server.calls[1]?.body).toEqual({ [p("ParamFields")]: ["id", "name"] });
   });
 
+  it("sends an expansion's mask under its relation's parameter on both transports", async () => {
+    const server = fakeServer(() => json(empty));
+    const items = client(server.fetch).resource<WireItem>("items");
+    const opts = { expand: ["parts", "tags"], expandFields: { parts: ["id", "state"], tags: [] } };
+    await items.list(opts);
+    await items.list(opts, { method: "POST" });
+    expect(Object.fromEntries(server.calls[0]?.url.searchParams ?? [])).toEqual({ [p("ParamExpand")]: "parts,tags", "fields[parts]": "id,state" });
+    expect(server.calls[1]?.body).toEqual({ [p("ParamExpand")]: ["parts", "tags"], "fields[parts]": ["id", "state"] });
+  });
+
   it("leaves zero members out, as the Go client does", async () => {
     const server = fakeServer(() => json(empty));
     const items = client(server.fetch).resource<WireItem>("items");
-    const zero = { sort: [], pageSize: 0, include: [], facets: [], fields: [], search: "", cursor: "" };
+    const zero = { sort: [], pageSize: 0, include: [], facets: [], fields: [], expand: [], expandFields: { parts: [] }, search: "", cursor: "" };
     await items.list(zero);
     await items.list(zero, { method: "POST" });
     expect(server.calls[0]?.url.search).toBe("");
@@ -1202,12 +1224,28 @@ describe("validation before sending", () => {
     expect(server.calls.filter((c) => c.method === "OPTIONS")).toHaveLength(1);
   });
 
+  it("validates an expansion and each mask against its target's schema", async () => {
+    const server = facetServer();
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    await expect(items.list({ expand: ["parts"], expandFields: { parts: ["state", "id"] } })).resolves.toBeDefined();
+    await expect(items.list({ expand: ["nope"] })).rejects.toMatchObject({ code: "E2071", field: "nope" });
+    await expect(items.list({ expand: ["tags"] })).rejects.toMatchObject({ code: "E2083", field: "tags" });
+    await expect(items.list({ expand: ["name"] })).rejects.toMatchObject({ code: "E2083", field: "name" });
+    await expect(items.list({ expandFields: { parts: ["state"] } })).rejects.toMatchObject({ code: "E2067", field: "fields[parts]" });
+    await expect(items.list({ expand: ["parts"], expandFields: { parts: ["name"] } })).rejects.toMatchObject({ code: "E2071", field: "name" });
+    await expect(items.list({ expand: ["parts"], expandFields: { parts: [] } })).resolves.toBeDefined();
+    expect(server.calls.filter((c) => c.url.pathname.endsWith("/wire_parts/schema"))).toHaveLength(1);
+  });
+
   it("refuses a search on a resource whose schema has no search", async () => {
     const server = facetServer();
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
     await expect(items.list({ search: "drill" })).rejects.toMatchObject({ code: "E2067", field: "search" });
     await expect(items.facets(["name"], { search: "drill" })).rejects.toMatchObject({ code: "E2067" });
     await expect(items.list({ search: "  " })).resolves.toBeDefined();
+    // The server trims a search as Go's strings.TrimSpace does: U+0085 is blank, U+FEFF a search.
+    await expect(items.list({ search: "\u0085" })).resolves.toBeDefined();
+    await expect(items.list({ search: "﻿" })).rejects.toMatchObject({ code: "E2067", field: "search" });
   });
 });
 

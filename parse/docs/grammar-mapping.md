@@ -74,7 +74,7 @@ The same spelling can select different rows. These are the differences a port ha
 
 ## List parameters
 
-A list endpoint reads the `filter.Param*` parameters ([request parameters](http-errors.md#request-parameters)). Each is given once: a repeat is E2067 naming it, where `q.Get` would read the first and drop the rest. `facets`, `fields` and `include` take their names comma-separated in one value. The search parameter is `search`, or the name `core.WithSearchParam` gives the resource, `search` staying an alias; both in one request is E2067 ([search parameter](http-errors.md#search-parameter)). The same request may be a JSON body on `POST` when a URL would be too long ([the same request as a POST body](http-errors.md#the-same-request-as-a-post-body)). `TestDocTables` renders a row per `filter.Param*` constant.
+A list endpoint reads the `filter.Param*` parameters ([request parameters](http-errors.md#request-parameters)). Each is given once: a repeat is E2067 naming it, where `q.Get` would read the first and drop the rest. `facets`, `fields`, `include`, `expand` and `fields[relation]` take their names comma-separated in one value. The search parameter is `search`, or the name `core.WithSearchParam` gives the resource, `search` staying an alias; both in one request is E2067 ([search parameter](http-errors.md#search-parameter)). The same request may be a JSON body on `POST` when a URL would be too long ([the same request as a POST body](http-errors.md#the-same-request-as-a-post-body)). `TestDocTables` renders a row per `filter.Param*` constant.
 
 <!-- BEGIN rendered mapping-list-parameters: edit the code, then go test -tags=unit -run TestDocTables -update -->
 
@@ -90,6 +90,7 @@ A list endpoint reads the `filter.Param*` parameters ([request parameters](http-
 | `facets` | aggregates, disabled by default (`db-aggregates-enabled`): `select=count(),category` groups by `category` | — | `GroupBy(user.FieldName).Aggregate(ent.Count())` |
 | `fields` | `select=first_name,age`, which narrows the query and can rename and cast | — | `Select(pet.FieldName)` |
 | `include` | embedding, `select=*,actors(*)`: the related rows themselves | — | eager loading, `With<Edge>(…)`: one more query per edge |
+| `expand` | embedding with its own columns and limit: `select=*,actors(name)&actors.limit=20` | nested serializers or `Meta.depth`, with `prefetch_related` a query per relation; `expand=` is the third-party drf-flex-fields | eager loading with a column list, `With<Edge>(func(q) { q.Select(…) })`; a `Limit` there limits the edge's one query, not each owner |
 
 <!-- END rendered mapping-list-parameters -->
 
@@ -101,6 +102,7 @@ What parse does with each, where it differs:
 - `facets` counts the matched rows per term or per declared range of a `parse:"facet"` field, or per related key of a `Facetable()` relation ([facet by related keys](relations.md#facet-by-related-keys)); no sum, average, minimum or maximum.
 - `fields` is checked (a name that is no field of the response is E2071) but does not narrow the query: the service drops the members the mask leaves out ([field mask](queries.md#field-mask)).
 - `include` returns related keys, not rows: each page row's visible related keys in `_relations`, at most `filter.MaxIncludes` (3) relations and 100 keys per owner (`filter.WithMaxIncludePerRelation`) ([include related keys](relations.md#include-related-keys)).
+- `expand` returns the rows of a relation declared `Expandable()` one hop from the page: the keys in `_relations` and each related row once in `_expanded`, by key, narrowed to its own mask `fields[relation]`, whose bracket names the relation where JSON:API's `fields[type]` names a type. An owner carries at most the relation's `ExpandLimit` (20 by default) and the page at most `MaxExpandRows` (500) related rows; the include and expansion relations together are at most `filter.MaxIncludes` ([expand related rows](relations.md#expand-related-rows)).
 
 ## Sorting
 
@@ -137,7 +139,7 @@ parse filters by related rows through relations declared on the resource (`Resou
 | A related key | `{"commands":"c1"}`, flat `commands=c1`, `$in`, `$ne`, `$nin` | `commands.id=eq.c1` on an `!inner` embed | `commands=c1` (`ModelMultipleChoiceFilter`) | `HasCommandsWith(command.ID(c1))` |
 | OR across relations | `{"$or":[{"tags":"red"},{"commands":{"$some":{…}}}]}` | `or=(tags.not.is.null,commands.not.is.null)` over filtered empty embeds | A `method` | `Or(HasTagsWith(…), HasCommandsWith(…))` |
 
-parse allows two levels (`devices → commands → receipts`, E2074 beyond) and 8 relation predicates per filter (E2089 beyond). A relation predicate's cost (8 indexed, 80 not) counts against `MaxCost`. Related rows come back as keys (`include`), not as embedded rows: read the rows through the target's own list.
+parse allows two levels (`devices → commands → receipts`, E2074 beyond) and 8 relation predicates per filter (E2089 beyond). A relation predicate's cost (8 indexed, 80 not) counts against `MaxCost`. Related rows come back as keys (`include`) or, one hop from the page and capped per owner and per page, as rows beside the page's own (`expand`); deeper rows are read through the target's own list.
 
 ## Patches
 
@@ -177,7 +179,7 @@ What parse refuses that one of the others accepts:
 - **A null equality** (`{"f":null}`, E2073), where Django's `exact=None` is `IS NULL`.
 - **Repeated list parameters** (E2067) and repeated non-equality flat parameters (E2072), each of which another server might read as first or last.
 - **Search variants.** One search parameter per request, `plainto_tsquery` in the resource's language; no per-request language, no phrase or web-search syntax, no DRF prefix (`^`, `=`, `$`, `@`).
-- **Rows of related resources and other aggregates.** `include` returns related keys, `facets` counts; no embedded rows, sums or averages.
+- **Nested rows and other aggregates.** `include` returns related keys, `expand` the related rows one hop away beside the page's rows rather than nested in each, `facets` counts; no rows two hops away, sums or averages.
 - **Writes other than updates.** No insert, upsert or delete; `move`, `copy`, `test` and edits of an array element below a field apply to a Go value only (E2068 / E2070 in SQL).
 
 What parse offers that the cited documentation of the others does not:

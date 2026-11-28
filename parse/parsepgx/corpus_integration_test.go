@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -39,8 +40,8 @@ func TestCorpus(t *testing.T) {
 }
 
 // openCorpusDB opens a fresh schema of the PostgreSQL test server, or of the
-// PostGIS one, on a pool whose connections start with v's session
-// parameters, and the provider on it with v's dialect settings.
+// PostGIS one, on a pool of up to v's connections, each starting with v's
+// session parameters, and the provider on it with v's dialect settings.
 func openCorpusDB(t *testing.T, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	t.Helper()
 	var config *pgxpool.Config
@@ -50,11 +51,31 @@ func openCorpusDB(t *testing.T, v corpus.Variant) (*parse.Provider, *sql.DB) {
 		config = pgtest.PostgresPoolConfig(t)
 	}
 	maps.Copy(config.ConnConfig.RuntimeParams, v.SessionParams)
+	if v.MaxConns > 0 {
+		config.MaxConns = v.MaxConns
+	}
 	pool, err := pgxpool.NewWithConfig(pgtest.Context(t), config)
 	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() { closePool(t, pool) })
 	return pgtest.ProviderOn(t, pool,
-		parsepgx.Collation(v.Collation), parsepgx.ContainmentMaxValues(v.ContainmentMaxValues), parsepgx.SettleTimeout(v.Settle))
+		parsepgx.Collation(v.Collation), parsepgx.ContainmentMaxValues(v.ContainmentMaxValues), parsepgx.SettleTimeout(v.Settle),
+		parsepgx.Observer(v.Observer))
+}
+
+// closePool closes pool as a case ends. Close waits for every connection a
+// request acquired to be released, so one a request kept would hold the
+// case forever: after a minute the case fails instead, the pool left open.
+func closePool(t *testing.T, pool *pgxpool.Pool) {
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(time.Minute):
+		t.Errorf("closing the pool: %d of its connections still acquired after a minute", pool.Stat().AcquiredConns())
+	}
 }
 
 // callerTx runs fn in a pgx.Tx begun on conn's pgx connection, through

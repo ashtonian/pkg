@@ -27,6 +27,11 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "mask": {
+        "fields": [
+          "id"
+        ]
       }
     },
     "conf_entities": {
@@ -475,6 +480,36 @@
           "name": {}
         },
         "max_fields": 3
+      },
+      "mask": {
+        "fields": [
+          "active",
+          "addr",
+          "at",
+          "big",
+          "blob",
+          "count",
+          "created",
+          "day",
+          "dims",
+          "id",
+          "key",
+          "lines",
+          "live",
+          "mac",
+          "meta",
+          "name",
+          "note",
+          "price",
+          "ratio",
+          "score",
+          "serial",
+          "span",
+          "spot",
+          "status",
+          "subnet",
+          "tags"
+        ]
       }
     },
     "owners": {
@@ -507,6 +542,12 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "mask": {
+        "fields": [
+          "id",
+          "name"
+        ]
       }
     },
     "parts": {
@@ -543,6 +584,12 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "mask": {
+        "fields": [
+          "id",
+          "state"
+        ]
       }
     }
   },
@@ -3248,6 +3295,15 @@
       "valid": true
     },
     {
+      "name": "fields_blank_slots",
+      "input": {
+        "fields": [
+          "id,,name, "
+        ]
+      },
+      "valid": true
+    },
+    {
       "name": "err_fields_unknown",
       "input": {
         "fields": [
@@ -3255,8 +3311,17 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071",
-      "tsApplicable": false
+      "errorCode": "E2071"
+    },
+    {
+      "name": "err_fields_a_hidden_field",
+      "input": {
+        "fields": [
+          "owner_id"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2071"
     },
     {
       "name": "err_include_total_word",

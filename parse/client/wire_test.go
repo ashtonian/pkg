@@ -165,6 +165,7 @@ func TestWire_ParamsAreTheServersNames(t *testing.T) {
 		"ParamPageSize": paramPageSize, "ParamIncludeTotal": paramIncludeTotal,
 		"ParamIncludeDeleted": paramIncludeDeleted, "ParamSearch": paramSearch,
 		"ParamFacets": paramFacets, "ParamFields": paramFields, "ParamInclude": paramInclude,
+		"ParamExpand": paramExpand,
 	}, readWire(t).Params)
 }
 
@@ -230,12 +231,14 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 	filtered := ListParams{Filter: name.Ne("echo"), Sort: Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: true}
 	masked := filtered
 	masked.Fields = []string{"name"}
+	expanded := ListParams{Sort: Sort{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
 	queries := map[string]ListParams{
-		"list_total":  filtered,
-		"list_masked": masked,
-		"list_empty":  {Filter: NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}},
-		"facets":      {Filter: name.Ne("echo"), Facets: []string{"name"}},
-		"error":       {Filter: NewField[int]("nope").Eq(1)},
+		"list_total":    filtered,
+		"list_masked":   masked,
+		"list_expanded": expanded,
+		"list_empty":    {Filter: NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}},
+		"facets":        {Filter: name.Ne("echo"), Facets: []string{"name"}},
+		"error":         {Filter: NewField[int]("nope").Eq(1)},
 	}
 	for exchange, params := range queries {
 		q, err := params.Values()
@@ -243,11 +246,13 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		checkDeep(t, call(exchange).Request.Query, q, exchange)
 	}
 
-	body, err := filtered.Body()
-	must(t, err)
-	post := call("list_post").Request
-	check(t, http.MethodPost, post.Method)
-	checkJSON(t, string(post.Body), string(body), "list_post")
+	for exchange, params := range map[string]ListParams{"list_post": filtered, "list_expanded_post": expanded} {
+		body, err := params.Body()
+		must(t, err)
+		post := call(exchange).Request
+		check(t, http.MethodPost, post.Method, exchange)
+		checkJSON(t, string(post.Body), string(body), exchange)
+	}
 
 	type itemPatch struct {
 		Labels Nullable[map[string]string] `json:"labels,omitzero"`
@@ -288,6 +293,26 @@ func TestWire_AnswersDecodeIntoTheirTypes(t *testing.T) {
 	check(t, "delta", masked.Items[0].Name)
 	if masked.PageInfo.TotalCount == nil || *masked.PageInfo.TotalCount != 4 {
 		t.Errorf("list_masked's total is %v, want 4", masked.PageInfo.TotalCount)
+	}
+
+	var expanded Page[wireItem]
+	must(t, json.Unmarshal(wire.Exchanges["list_expanded"].Response.Body, &expanded))
+	type partState struct {
+		State string `json:"state"`
+	}
+	parts, err := ExpandedRows[partState](expanded, "parts")
+	must(t, err)
+	checkDeep(t, map[string]partState{"p1": {"ok"}, "p2": {"worn"}, "p4": {"worn"}}, parts)
+	checkDeep(t, []string{"p1", "p2"}, expanded.Relations["parts"]["b"], "an item's parts name its rows")
+	checkDeep(t, []string{"b"}, expanded.Truncated["parts"], "the item with more parts than the server carries")
+	none, err := ExpandedRows[partState](expanded, "tags")
+	must(t, err)
+	if none != nil {
+		t.Errorf("a relation the page did not expand decodes as %v, want nil", none)
+	}
+	_, err = ExpandedRows[int](expanded, "parts")
+	if err == nil {
+		t.Error("a part decoded as an int")
 	}
 
 	var empty Page[wireItem]

@@ -2,20 +2,27 @@ package sqlexec
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
 
-// Step is one statement a provider sends.
+// Step is one statement a provider sends, a stage of the request Send
+// was given (backend.Request.Start): page, count, facets, include,
+// expand, query, current, conflict, lock, owner, relations or reread, or a
+// snapshot's begin, snapshot (its transaction's check) or commit. The
+// provider reports a failed step as parse.StatementFailed(op.Table,
+// step.Name, step.Relation, err).
 type Step struct {
-	// Name names the statement in a failure: page, count, facets, include
-	// <field>, query, current, conflict, lock, owner, relations or reread.
-	// The provider reports a failed step as parse.StatementFailed(table,
-	// Name, err), table the one Send was given.
-	Name string
-	SQL  string
-	Args []any
+	Name core.StageName
+	// Relation is the relation an include or an expansion reads; empty for
+	// any other step.
+	Relation string
+	SQL      string
+	Args     []any
 	// Read reads the statement's rows; the provider closes them after. A
 	// statement without Read is run for the rows it changes (Changed).
 	Read func(backend.Rows) error
@@ -24,14 +31,21 @@ type Step struct {
 	Changed func(int64)
 }
 
-// Conn sends statements: a provider's database, or a transaction on it.
-// table is the resource's whose statements they are, which every failure
-// the provider reports names (parse.StatementFailed).
-type Conn interface {
+// Sender sends statements: a Conn, or the read a Conn holds one snapshot
+// for (Conn.Snapshot). op is the request whose statements they are: every
+// failure the provider reports names its table (parse.StatementFailed),
+// and every statement is a stage of it (backend.Request.Start).
+type Sender interface {
 	// Send runs steps in order and stops at the first that fails. A
 	// provider may send them in one round trip (a pgx batch); each runs in
-	// its own snapshot unless the Conn is a transaction that holds one.
-	Send(ctx context.Context, table string, steps ...Step) error
+	// its own snapshot unless the Conn is a transaction that holds one, or
+	// the Sender is a snapshot's.
+	Send(ctx context.Context, op backend.Request, steps ...Step) error
+}
+
+// Conn sends statements: a provider's database, or a transaction on it.
+type Conn interface {
+	Sender
 	// Transact runs apply in one transaction, settled only once apply has
 	// returned. On a database it begins one of its own and commits or
 	// rolls it back; in a transaction it takes a savepoint, released or
@@ -41,21 +55,104 @@ type Conn interface {
 	// kept, unless errors.Is(err, parse.ErrCommitUnknown). apply's error is
 	// returned as it is, joined with the failure of the statements that
 	// undo its writes, if they fail too. A panic in apply settles as an
-	// error does on its way out.
-	Transact(ctx context.Context, table string, settle time.Duration, apply func(Conn) error) error
+	// error does on its way out. Each statement that begins or settles the
+	// transaction or savepoint is a stage of op, named as its failure is,
+	// and apply is given the request its statements are stages of: op,
+	// or, from a provider that retries the transaction, the attempt's.
+	Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(tx Conn, op backend.Request) error) error
+	// Snapshot runs read with every statement it sends reading one
+	// snapshot of the database. read sends what it must read before it can
+	// name the rest and returns the steps that end it, which Snapshot sends
+	// itself: a provider that pipelines its statements begins the snapshot
+	// in read's first send and ends it in the last (ReadBetween), so the
+	// snapshot costs no round trip of its own. On a database it reads on
+	// one connection, in a read-only transaction of its own that holds one
+	// snapshot, rolled back when read or a statement fails or a panic in
+	// read unwinds, each settling statement under Settle with the settle
+	// timeout. In a transaction it reads there when the transaction holds
+	// one snapshot for its life, and otherwise refuses with
+	// parse.ErrSnapshotIsolation before any of read's rows reach a sink.
+	// Each statement that begins, checks or ends the snapshot is a stage
+	// of op, and read is given the request its statements are stages of,
+	// as Transact's apply is.
+	Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(s Sender, op backend.Request) ([]Step, error)) error
 }
+
+// ReadThrough runs read through s and sends the steps it returns: a read
+// in one snapshot where s already holds one, or in a statement's own
+// snapshot each.
+func ReadThrough(ctx context.Context, s Sender, op backend.Request, read func(Sender, backend.Request) ([]Step, error)) error {
+	return ReadBetween(ctx, s, op, nil, nil, read)
+}
+
+// ReadBetween runs read through s with lead sent ahead of the first
+// statements read sends, in the same send, and tail after the steps read
+// returns, which it sends: the statements that begin and end a snapshot,
+// or that check the transaction holds one, sent in the round trips read's
+// own statements take. A read that sends nothing and returns nothing sends
+// neither.
+func ReadBetween(ctx context.Context, s Sender, op backend.Request, lead, tail []Step, read func(Sender, backend.Request) ([]Step, error)) error {
+	l := &leading{s: s, lead: lead}
+	last, err := read(l, op)
+	if err != nil {
+		return err
+	}
+	if len(last) == 0 && !l.sent {
+		return nil
+	}
+	return l.Send(ctx, op, slices.Concat(last, tail)...)
+}
+
+// leading is a Sender that sends lead ahead of the first statements sent
+// through it.
+type leading struct {
+	s    Sender
+	lead []Step
+	sent bool
+}
+
+func (l *leading) Send(ctx context.Context, op backend.Request, steps ...Step) error {
+	if !l.sent {
+		steps = slices.Concat(l.lead, steps)
+		l.sent = true
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	return l.s.Send(ctx, op, steps...)
+}
+
+// ReadOne reads a statement's single row into dest.
+func ReadOne(rows backend.Rows, dest ...any) error {
+	if !rows.Next() {
+		err := rows.Err()
+		if err != nil {
+			return err
+		}
+		return errNoRow
+	}
+	return rows.Scan(dest...)
+}
+
+// errNoRow is a statement that returns one row returning none.
+var errNoRow = errors.New("no row")
 
 // DB is a SQL provider's database.
 type DB interface {
 	Conn
-	// Begin begins a transaction the caller settles (parse.Provider.Begin).
+	// Begin begins a transaction the caller settles (parse.Provider.Begin),
+	// each statement that takes its connection or begins it a stage of op.
 	// The transaction is not bound to ctx's cancellation: it lasts until
-	// Commit or Rollback.
-	Begin(ctx context.Context) (Tx, error)
+	// Commit or Rollback. A failure names the stage it failed at
+	// (parse.StatementFailed), and leaves nothing held, as does a panic of
+	// op's observer.
+	Begin(ctx context.Context, op backend.Request) (Tx, error)
 }
 
 // Tx is a transaction a caller holds and settles. Rollback of a
-// transaction already settled does nothing and returns nil.
+// transaction already settled does nothing and returns nil. Commit's and
+// Rollback's errors are the causes (backend.Tx): a COMMIT whose outcome is
+// unknown wraps parse.ErrCommitUnknown.
 type Tx interface {
 	Conn
 	Commit(ctx context.Context) error

@@ -5,8 +5,10 @@ package parsepgx_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,8 +72,14 @@ type catalog struct {
 
 func newCatalog(t *testing.T) *catalog {
 	t.Helper()
+	return newCatalogOn(t, pgtest.PostgresPoolConfig(t))
+}
+
+// newCatalogOn creates the catalog where config connects.
+func newCatalogOn(t *testing.T, config *pgxpool.Config) *catalog {
+	t.Helper()
 	ctx := testContext(t)
-	c := &catalog{config: pgtest.PostgresPoolConfig(t), tenantA: uuid.New(), tenantB: uuid.New(), ids: map[string]uuid.UUID{}}
+	c := &catalog{config: config, tenantA: uuid.New(), tenantB: uuid.New(), ids: map[string]uuid.UUID{}}
 	c.pool = c.open(t, ctx, pgx.QueryExecModeCacheStatement)
 	c.provider = provider(t, ctx, c.pool)
 	c.products = newProducts(c.provider)
@@ -130,7 +138,14 @@ func newCatalog(t *testing.T) *catalog {
 // its settings first.
 func (c *catalog) open(t *testing.T, ctx context.Context, mode pgx.QueryExecMode, configure ...func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	cfg := c.config.Copy()
+	return openPool(t, ctx, c.config, mode, configure...)
+}
+
+// openPool opens a pool on a copy of config in mode; configure adjusts its
+// settings first.
+func openPool(t *testing.T, ctx context.Context, config *pgxpool.Config, mode pgx.QueryExecMode, configure ...func(*pgxpool.Config)) *pgxpool.Pool {
+	t.Helper()
+	cfg := config.Copy()
 	cfg.ConnConfig.DefaultQueryExecMode = mode
 	cfg.MaxConns = 4
 	cfg.MaxConnLifetime = time.Minute
@@ -180,11 +195,15 @@ func listProducts(t *testing.T, ctx context.Context, products *parse.Resource[pr
 }
 
 func pageIDs(p *filter.Page[product]) []uuid.UUID {
-	out := make([]uuid.UUID, len(p.Items))
-	for i, it := range p.Items {
-		out[i] = it.ID
+	return productIDs(p.Items)
+}
+
+func productIDs(products []product) []uuid.UUID {
+	ids := make([]uuid.UUID, len(products))
+	for i, p := range products {
+		ids[i] = p.ID
 	}
-	return out
+	return ids
 }
 
 const walkQuery = `filter={"sizes":{"$contains":["m"]}}&sort=-price&include_total=true&facets=category,price,sizes&include=labels`
@@ -290,31 +309,55 @@ func TestList_ReadsOnlyWhatThePlanAsks(t *testing.T) {
 	assert.Nil(t, empty.Facets, "no rows, no buckets")
 }
 
-// List and update plans encode in every pgx execution mode, the
-// no-describe ones included: UUID lists, text arrays, floats and keyset
-// seeks.
-func TestEveryExecMode(t *testing.T) {
-	c := newCatalog(t)
-	ctx := testContext(t)
-	query := `filter=` + url.QueryEscape(`{"sizes":{"$contains":["m"]},"id":{"$in":["`+
-		c.ids["a"].String()+`","`+c.ids["b"].String()+`","`+c.ids["e"].String()+`","`+c.ids["g"].String()+`"]}}`) +
-		`&sort=-price&include_total=true&facets=category&include=labels`
-
-	for name, mode := range map[string]pgx.QueryExecMode{
+// execModes are pgx's query execution modes, by name.
+func execModes() map[string]pgx.QueryExecMode {
+	modes := map[string]pgx.QueryExecMode{
 		"cache statement": pgx.QueryExecModeCacheStatement,
 		"cache describe":  pgx.QueryExecModeCacheDescribe,
 		"describe exec":   pgx.QueryExecModeDescribeExec,
 		"exec":            pgx.QueryExecModeExec,
 		"simple protocol": pgx.QueryExecModeSimpleProtocol,
-	} {
+	}
+	return modes
+}
+
+// List and update plans encode in every pgx execution mode, the
+// no-describe ones included: UUID lists, text arrays, floats and keyset
+// seeks.
+func TestEveryExecMode(t *testing.T) {
+	c := newCatalog(t)
+	everyExecMode(t, c, c.config)
+}
+
+// everyExecMode walks c's list and updates it in every execution mode, on
+// pools that config opens: plain lists, lists in one snapshot with and
+// without includes, and plain and guarded updates.
+func everyExecMode(t *testing.T, c *catalog, config *pgxpool.Config) {
+	t.Helper()
+	ctx := testContext(t)
+	query := `filter=` + url.QueryEscape(`{"sizes":{"$contains":["m"]},"id":{"$in":["`+
+		c.ids["a"].String()+`","`+c.ids["b"].String()+`","`+c.ids["e"].String()+`","`+c.ids["g"].String()+`"]}}`) +
+		`&sort=-price&include_total=true&facets=category&include=labels`
+
+	for name, mode := range execModes() {
 		t.Run(name, func(t *testing.T) {
-			products := newProducts(provider(t, ctx, c.open(t, ctx, mode)))
+			products := newProducts(provider(t, ctx, openPool(t, ctx, config, mode)))
 			page, err := listProducts(t, ctx, products, query, c.scopeA)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
 			assert.EqualValues(t, 3, *page.PageInfo.TotalCount, "g is B's")
 			assert.Equal(t, []filter.FacetBucket{{Key: "tools", Count: 2}, {Key: "books", Count: 1}}, page.Facets["category"])
 			assert.Equal(t, map[string][]string{c.ids["a"].String(): {"blue", "red"}, c.ids["b"].String(): {"red"}}, page.Relations["labels"])
+
+			// In one snapshot: BEGIN leads the first batch, and COMMIT ends
+			// the includes' batch, or the first when there are none.
+			for _, q := range []string{query, strings.Replace(query, "&include=labels", "", 1)} {
+				one, err := products.List(ctx, listRequest(t, products, q), c.scopeA, parse.OneSnapshot())
+				require.NoError(t, err, q)
+				plain, err := listProducts(t, ctx, products, q, c.scopeA)
+				require.NoError(t, err, q)
+				assert.Equal(t, plain, one, q)
+			}
 
 			next, err := listProducts(t, ctx, products, query+"&cursor="+url.QueryEscape(string(page.PageInfo.EndCursor)), c.scopeA)
 			require.NoError(t, err)
@@ -361,6 +404,229 @@ func TestList_InATransaction(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 4, *after.PageInfo.TotalCount, "the transaction's snapshot")
 	assert.Equal(t, pageIDs(before), pageIDs(after))
+}
+
+// facetedProduct is a product whose labels a list facets as well as
+// includes, so its facets statement reads product_labels.
+type facetedProduct struct {
+	ID        uuid.UUID  `json:"id"         db:"id"         parse:"filter,sort"`
+	TenantID  uuid.UUID  `json:"tenant_id"  db:"tenant_id"`
+	Name      string     `json:"name"       db:"name"       parse:"filter,sort"`
+	Category  string     `json:"category"   db:"category"   parse:"filter,facet" facet:"terms:10"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+	Labels    []string   `json:"labels"     db:"-"          parse:"filter,include,facet" relation:"product_labels,product_id,label_id,id,tenant_id"`
+}
+
+// A list that asks for one snapshot (parse.OneSnapshot) reads its page,
+// total, facets and includes from one state while another transaction
+// commits between them; without it each statement reads the state as it
+// finds it. The writer holds product_labels while the list's page and total
+// read, so the facets statement, which reads it for the labels facet, waits;
+// the writer then deletes e, labels a green and commits, before the facets
+// and the includes read.
+func TestList_OneSnapshot(t *testing.T) {
+	const query = `sort=name&include_total=true&facets=category,labels&include=labels`
+	for _, tc := range []struct {
+		name string
+		opts []parse.ListOption
+		// faceted is the population the category facet counts, green
+		// whether the labels facet counts a green, and aLabels a's
+		// included labels.
+		faceted int64
+		green   bool
+		aLabels []string
+	}{
+		{name: "one snapshot", opts: []parse.ListOption{parse.OneSnapshot()}, faceted: 5, aLabels: []string{"blue", "red"}},
+		{name: "a snapshot per statement", faceted: 4, green: true, aLabels: []string{"blue", "green", "red"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCatalog(t)
+			ctx := testContext(t)
+			o := c.observed(t, 1)
+			products := parse.MustResource[facetedProduct](provider(t, ctx, o.pool), "products",
+				parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"), parse.PageSize(2, 10))
+			req := listRequest(t, products, query)
+			// The pool's one connection prepares the list's statements now:
+			// one it prepares while the writer holds the table waits at its
+			// parse, before any statement of the batch has read.
+			_, err := products.List(ctx, req, c.scopeA, tc.opts...)
+			require.NoError(t, err)
+
+			writer, err := c.pool.Begin(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = writer.Rollback(context.WithoutCancel(ctx)) })
+			_, err = writer.Exec(ctx, `LOCK TABLE product_labels IN ACCESS EXCLUSIVE MODE`)
+			require.NoError(t, err)
+			var page *filter.Page[facetedProduct]
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				page, err = products.List(ctx, req, c.scopeA, tc.opts...)
+				done <- err
+			}()
+			o.await(t, ctx, c, "wait_event_type = 'Lock'", 1)
+			_, err = writer.Exec(ctx, `UPDATE products SET deleted_at = now() WHERE id = $1`, c.ids["e"])
+			require.NoError(t, err)
+			_, err = writer.Exec(ctx, `INSERT INTO product_labels VALUES ($1, 'green', $2)`, c.ids["a"], c.tenantA)
+			require.NoError(t, err)
+			require.NoError(t, writer.Commit(ctx))
+			require.NoError(t, result(t, ctx, done))
+
+			ids := make([]uuid.UUID, len(page.Items))
+			for i, p := range page.Items {
+				ids[i] = p.ID
+			}
+			assert.Equal(t, []string{"a", "b"}, c.names(ids...))
+			assert.EqualValues(t, 5, *page.PageInfo.TotalCount, "the total reads before the writer commits")
+			var faceted int64
+			for _, b := range page.Facets["category"] {
+				faceted += b.Count
+			}
+			assert.Equal(t, tc.faceted, faceted, "the population the category facet counts")
+			green := slices.ContainsFunc(page.Facets["labels"], func(b filter.FacetBucket) bool { return b.Key == "green" })
+			assert.Equal(t, tc.green, green, "the labels facet counts green")
+			assert.Equal(t, tc.aLabels, page.Relations["labels"][c.ids["a"].String()])
+		})
+	}
+}
+
+// In a transaction the resource runs in, a list that asks for one snapshot
+// reads there when the transaction holds one for its life, at REPEATABLE
+// READ or SERIALIZABLE. At READ COMMITTED, the isolation Provider.Begin and
+// pgx's Begin give, it is refused before any row is returned, and the
+// transaction is still usable.
+func TestList_OneSnapshotInATransaction(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	for _, tc := range []struct {
+		name    string
+		begin   func(t *testing.T) *parse.Tx
+		refused string
+	}{
+		{name: "repeatable read", begin: func(t *testing.T) *parse.Tx {
+			return parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}))
+		}},
+		{name: "serializable", begin: func(t *testing.T) *parse.Tx {
+			return parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: pgx.ReadOnly}))
+		}},
+		{name: "read committed", refused: "READ COMMITTED", begin: func(t *testing.T) *parse.Tx {
+			return parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{}))
+		}},
+		{name: "begun by the provider", refused: "READ COMMITTED", begin: func(t *testing.T) *parse.Tx {
+			tx, err := c.provider.Begin(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
+			return tx
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scoped, err := c.products.In(tc.begin(t))
+			require.NoError(t, err)
+			req := listRequest(t, scoped, walkQuery)
+			page, err := scoped.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			if tc.refused != "" {
+				require.ErrorIs(t, err, parse.ErrSnapshotIsolation)
+				require.ErrorContains(t, err, "parse: products: snapshot: ")
+				require.ErrorContains(t, err, "("+tc.refused+")")
+				assert.Nil(t, page)
+				page, err = scoped.List(ctx, req, c.scopeA)
+				require.NoError(t, err, "the transaction is usable")
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
+			assert.EqualValues(t, 4, *page.PageInfo.TotalCount)
+			assert.Equal(t, []string{"blue", "red"}, page.Relations["labels"][c.ids["a"].String()])
+		})
+	}
+}
+
+// beginTx begins a transaction on the catalog's pool under opts, rolled
+// back at cleanup unless the test settled it.
+func beginTx(t *testing.T, ctx context.Context, c *catalog, opts pgx.TxOptions) pgx.Tx {
+	t.Helper()
+	tx, err := c.pool.BeginTx(ctx, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
+	return tx
+}
+
+// A list in one snapshot whose batch fails rolls its transaction back: the
+// pool's one connection goes back idle, kept rather than discarded, and
+// serves the next list. The batch that fails is the first of two, which
+// BEGIN leads and no COMMIT ends; the last of two, which COMMIT ends; or the
+// only one, which holds both.
+func TestList_OneSnapshotFailureRollsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		query         string
+		table, column string
+		statement     string
+	}{
+		{"the first of two batches", walkQuery, "products", "category", "page"},
+		{"the last of two batches", walkQuery, "product_labels", "label_id", "include labels"},
+		{"the only batch", strings.Replace(walkQuery, "&include=labels", "", 1), "products", "category", "page"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCatalog(t)
+			ctx := testContext(t)
+			o := c.observed(t, 1)
+			req := listRequest(t, o.products, tc.query)
+			_, err := o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			require.NoError(t, err)
+			before := o.await(t, ctx, c, "true", 1)
+
+			rename(t, ctx, c, tc.table, tc.column, "renamed")
+			page, err := o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			failed, ok := errors.AsType[*parse.StatementError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.statement, failed.Statement)
+			assert.Nil(t, page)
+			o.ended(t, ctx, c)
+			assert.Equal(t, before, o.await(t, ctx, c, "true", 1), "the connection was rolled back and kept")
+
+			rename(t, ctx, c, tc.table, "renamed", tc.column)
+			page, err = o.products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
+		})
+	}
+}
+
+// A failed list in one snapshot whose ROLLBACK goes unconfirmed, here sent
+// after its settle timeout passed, leaves its connection in the
+// transaction, and the pool discards it: the backend that held the
+// transaction ends, and a new connection serves the next list.
+func TestList_OneSnapshotUnconfirmedRollbackDiscards(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	o := c.observed(t, 1)
+	products := newProducts(provider(t, ctx, o.pool, parsepgx.SettleTimeout(time.Nanosecond)))
+	req := listRequest(t, products, walkQuery)
+	_, err := products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+	require.NoError(t, err)
+	before := o.await(t, ctx, c, "true", 1)
+
+	rename(t, ctx, c, "products", "category", "renamed")
+	page, err := products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the rollback's settle timeout")
+	failed, ok := errors.AsType[*parse.StatementError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "page", failed.Statement)
+	assert.Nil(t, page)
+	o.await(t, ctx, c, fmt.Sprintf("pid = %d", before[0]), 0)
+
+	rename(t, ctx, c, "products", "renamed", "category")
+	page, err = products.List(ctx, req, c.scopeA, parse.OneSnapshot())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, c.names(pageIDs(page)...))
+	assert.NotEqual(t, before, o.await(t, ctx, c, "true", 1), "a new connection")
+}
+
+// rename renames table's column from to to, on the catalog's own pool.
+func rename(t *testing.T, ctx context.Context, c *catalog, table, from, to string) {
+	t.Helper()
+	_, err := c.pool.Exec(ctx, `ALTER TABLE `+table+` RENAME COLUMN `+from+` TO `+to)
+	require.NoError(t, err)
 }
 
 // A failing statement returns the database's error as the statement it

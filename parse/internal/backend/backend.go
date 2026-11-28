@@ -8,8 +8,10 @@
 // (parsesql, parsepgx) share one executor, internal/sqlexec, which compiles
 // the requests to SQL through internal/sqlplan; nothing here assumes SQL, so
 // a provider that evaluates requests in Go implements the same interfaces
-// over its own store. The package imports filter, patch and core alone, and
-// is internal so that only parse's own packages open a provider.
+// over its own store. A provider runs each request as a Request whose
+// stages it reports to the observer it was opened with (Observing). The package
+// imports filter, patch and core alone, and is internal so that only
+// parse's own packages open a provider.
 package backend
 
 import (
@@ -185,6 +187,9 @@ type SQLResource struct {
 	// Projection selects Columns, each table-qualified and quoted, a
 	// computed column through its expression, each under its own name.
 	Projection string
+	// Terms are Projection's terms, one per Columns entry in its order,
+	// for a list that reads some of the columns (ListRequest.Columns).
+	Terms []string
 }
 
 // ListRequest is a composed list or facets request.
@@ -197,6 +202,38 @@ type ListRequest struct {
 	// Include names the relation fields whose related keys the page
 	// carries.
 	Include []string
+	// Snapshot asks for every part of a list (page, count, facets and
+	// includes) to read one snapshot of the database (parse.OneSnapshot).
+	Snapshot bool
+	// Columns are the columns the page's rows hold, a subsequence of
+	// Resource.Columns, for a list read under a field mask
+	// (parse.Resource.ListPartial): the mask's columns and the ones the
+	// page needs, its key and keyset columns. Nil holds every column.
+	Columns []string
+	// Expand are the relations whose related rows the page carries beside
+	// their keys; none of them is in Include.
+	Expand []Expansion
+}
+
+// Expansion is a relation a list expands (parse.Expandable): the related
+// keys of the page's rows, read as an include of Relation is read and
+// capped at PerOwner keys an owner, and the rows of Target those keys
+// name. An executor reads both from the page's keys (ListSink.Keys) and
+// one snapshot, hands the rows, of Columns, to ListSink.Expanded and the
+// keys to ListSink.Include.
+type Expansion struct {
+	// Relation is the relation as an include reads it, its name the
+	// field's ExternalName: the resource's has-many or many-to-many field,
+	// or for a belongs-to a relation of the owner's key with the target's
+	// key its foreign key holds, through the owner's own table.
+	Relation *filter.FieldSchema
+	// Target is the related resource's descriptor.
+	Target *Resource
+	// Columns are the columns the related rows hold, a subsequence of
+	// Target.Columns holding its key; nil holds every column.
+	Columns []string
+	// PerOwner is the most related keys, and rows, an owner carries.
+	PerOwner int
 }
 
 // QueryRequest is a statement of the application's own over the resource's
@@ -278,13 +315,18 @@ type ListSink interface {
 	// them.
 	Facets([]filter.FacetResult)
 	// Keys builds the page from the rows Page scanned and returns its rows'
-	// keys, normalized to the key columns' types, for the list's includes:
-	// none when the list includes nothing or the page holds no row. An
-	// executor that reads includes calls it once the page's rows are read.
+	// keys, normalized to the key columns' types, for the list's includes
+	// and expansions: none when the list includes and expands nothing or
+	// the page holds no row. An executor that reads includes calls it once
+	// the page's rows are read.
 	Keys() ([]core.Key, error)
 	// Include keeps the related keys of one relation field the list
-	// includes, by owner key.
+	// includes or expands, by owner key.
 	Include(field string, rows filter.IncludeRows)
+	// Expanded scans the related rows of one relation field the list
+	// expands: the rows of its Expansion's target, of the expansion's
+	// columns, in any order.
+	Expanded(field string, rows Rows) error
 }
 
 // QuerySink keeps the rows of a statement of the application's own.
@@ -334,11 +376,15 @@ type BatchSink interface {
 
 // Executor runs composed requests. A list's or a facets request's reads
 // may run in whatever order and round trips the executor chooses, each in
-// its own snapshot unless it runs in a transaction that holds one. An
-// update or a batch runs in one transaction, or under a savepoint of the
-// transaction the executor runs in, settled only once every row has
-// scanned: an error means nothing it wrote is kept, unless
-// errors.Is(err, parse.ErrCommitUnknown).
+// its own snapshot unless it runs in a transaction that holds one. A list
+// that asks for one snapshot (ListRequest.Snapshot) reads every part from
+// one: outside a transaction, in a read of the executor's own that holds
+// one; in a transaction, there when the transaction holds one snapshot for
+// its life, and otherwise it is refused with parse.ErrSnapshotIsolation
+// before any of its rows reach the sink. An update or a batch runs in one
+// transaction, or under a savepoint of the transaction the executor runs
+// in, settled only once every row has scanned: an error means nothing it
+// wrote is kept, unless errors.Is(err, parse.ErrCommitUnknown).
 type Executor interface {
 	List(ctx context.Context, req ListRequest, sink ListSink) error
 	// Facets counts the rows the request matches by each facet it names;
@@ -354,7 +400,8 @@ type DB interface {
 	Executor
 	// Begin begins a transaction the caller settles (parse.Provider.Begin).
 	// The transaction is not bound to ctx's cancellation: it lasts until
-	// Commit or Rollback.
+	// Commit or Rollback. A failure names the stage it failed at
+	// (parse.StatementFailed): the begin, or PostgreSQL's acquire.
 	Begin(ctx context.Context) (Tx, error)
 	// Join is the executor that runs requests in tx, a transaction Begin
 	// began or a provider package wrapped (Transaction), configured as the
@@ -364,7 +411,11 @@ type DB interface {
 }
 
 // Tx is a transaction a caller holds and settles. Rollback of a
-// transaction already settled does nothing and returns nil.
+// transaction already settled does nothing and returns nil. Commit's and
+// Rollback's errors are the causes, the commit's or the rollback's stage's
+// end, which parse.Tx names (parse.StatementFailed): sqlexec, which reports
+// those stages for the SQL providers, cannot. A COMMIT whose outcome is
+// unknown wraps parse.ErrCommitUnknown.
 type Tx interface {
 	Executor
 	Commit(ctx context.Context) error

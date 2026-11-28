@@ -1,22 +1,30 @@
 package client
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // Page is a list answer, as parse's handlers write it: a page of items in
 // the order the request sorted them, the page's position among the matched
-// rows, and the includes and facet counts the request asked for. T is the
-// item: the resource's row type, a narrower one for a field mask (each item
-// then holds the masked members only), or json.RawMessage.
+// rows, and the includes, expansions and facet counts the request asked
+// for. T is the item: the resource's row type, a narrower one for a field
+// mask (each item then holds the masked members only), or json.RawMessage.
 type Page[T any] struct {
 	// Items are the page's rows. A list that matches nothing answers [].
 	Items    []T      `json:"items"`
 	PageInfo PageInfo `json:"page_info"`
-	// Relations are the keys of the related rows the request's include
-	// named: by relation, then by the owning row's key text.
+	// Relations are the keys of the related rows the request's include and
+	// expand named: by relation, then by the owning row's key text.
 	Relations map[string]map[string][]string `json:"_relations,omitempty"`
 	// Truncated names, by relation, the owners whose related keys were cut
 	// at the server's per-owner cap.
 	Truncated map[string][]string `json:"_truncated,omitempty"`
+	// Expanded are the rows of each relation the request expanded, by
+	// relation, then by the key text Relations names them by: each related
+	// row once, however many items name it, holding the members of the
+	// relation's mask (ListParams.ExpandFields). ExpandedRows decodes them.
+	Expanded map[string]map[string]json.RawMessage `json:"_expanded,omitempty"`
 	// Facets are the matched rows' counts by each field the request's
 	// facets named.
 	Facets map[string][]FacetBucket `json:"facets,omitempty"`
@@ -29,6 +37,27 @@ func (p Page[T]) MarshalJSON() ([]byte, error) {
 		p.Items = []T{}
 	}
 	return json.Marshal(page(p))
+}
+
+// ExpandedRows decodes the rows page expanded for relation (Page.Expanded)
+// into U, the relation's target row type or a narrower one for its mask, by
+// the key text Page.Relations names them by. It is nil when the page holds
+// no rows of relation.
+func ExpandedRows[U, T any](page Page[T], relation string) (map[string]U, error) {
+	rows := page.Expanded[relation]
+	if rows == nil {
+		return nil, nil
+	}
+	out := make(map[string]U, len(rows))
+	for key, row := range rows {
+		var v U
+		err := json.Unmarshal(row, &v)
+		if err != nil {
+			return nil, fmt.Errorf("client: decode expanded %s row %s: %w", relation, key, err)
+		}
+		out[key] = v
+	}
+	return out, nil
 }
 
 // PageInfo is a page's position among the matched rows.

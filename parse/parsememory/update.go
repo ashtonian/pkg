@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
@@ -48,33 +47,38 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 	if err != nil {
 		return err
 	}
-	return e.write(ctx, res.Table, func(w *write) error {
+	op := e.request(res.Table, core.OperationUpdate)
+	return e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
 			return err
 		}
-		where, err := u.resolve(ctx, req.Where, "owner")
+		err = runStage(ctx, op, core.StageOwner, "", func(ctx context.Context, span backend.StageSpan) error {
+			where, err := u.resolve(ctx, req.Where)
+			if err != nil {
+				return err
+			}
+			targets, err := u.targets(ctx, where, req.Keys)
+			if err != nil {
+				return err
+			}
+			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged)
+			if err != nil {
+				return err
+			}
+			span.SetRows(int64(len(changed) + len(unchanged)))
+			err = u.scan(sink.Changed, changed)
+			if err != nil {
+				return err
+			}
+			return u.scan(sink.Unchanged, unchanged)
+		})
 		if err != nil {
 			return err
-		}
-		targets, err := u.targets(ctx, where, req.Keys)
-		if err != nil {
-			return parse.StatementFailed(res.Table, "owner", err)
-		}
-		changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged)
-		if err != nil {
-			return err
-		}
-		err = u.scan(sink.Changed, changed)
-		if err == nil {
-			err = u.scan(sink.Unchanged, unchanged)
-		}
-		if err != nil {
-			return parse.StatementFailed(res.Table, "owner", err)
 		}
 		err = sink.Split()
-		ops := update.RelationOps()
-		if err != nil || len(ops) == 0 {
+		relationOps := update.RelationOps()
+		if err != nil || len(relationOps) == 0 {
 			return err
 		}
 		changedKeys, unchangedKeys, err := sink.Keys()
@@ -82,12 +86,19 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			return err
 		}
 		owners := slices.Concat(changedKeys, unchangedKeys)
-		for _, op := range ops {
-			n, err := u.relate(ctx, op, owners)
+		for _, rel := range relationOps {
+			err := runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
+				n, err := u.relate(ctx, rel, owners)
+				if err != nil {
+					return err
+				}
+				span.SetRows(n)
+				sink.RelationRows(n)
+				return nil
+			})
 			if err != nil {
-				return parse.StatementFailed(res.Table, "relations", err)
+				return err
 			}
-			sink.RelationRows(n)
 		}
 		return nil
 	})
@@ -121,49 +132,56 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		}
 		updates[i], keys[i] = update, row.Key
 	}
-	return e.write(ctx, res.Table, func(w *write) error {
+	op := e.request(res.Table, core.OperationUpdateBatch)
+	return e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
 			return err
 		}
 		found := make([]*record, len(req.Rows))
-		var targets []*record
-		for i, row := range req.Rows {
-			where, err := u.resolve(ctx, row.Where, "current")
-			if err != nil {
-				return err
+		err = runStage(ctx, op, core.StageCurrent, "", func(ctx context.Context, span backend.StageSpan) error {
+			var targets []*record
+			for i, row := range req.Rows {
+				where, err := u.resolve(ctx, row.Where)
+				if err != nil {
+					return err
+				}
+				rec, err := u.target(where, row.Key)
+				if err != nil {
+					return err
+				}
+				if rec != nil {
+					found[i] = rec
+					targets = append(targets, rec)
+				}
 			}
-			rec, err := u.target(where, row.Key)
-			if err != nil {
-				return parse.StatementFailed(res.Table, "current", err)
-			}
-			if rec != nil {
-				found[i] = rec
-				targets = append(targets, rec)
-			}
-		}
-		err = u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
+			span.SetRows(int64(len(targets)))
+			return u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
+		})
 		if err != nil {
-			return parse.StatementFailed(res.Table, "current", err)
+			return err
 		}
 		err = sink.Check()
 		if err != nil {
 			return err
 		}
-		var changed []*record
-		for i, rec := range found {
-			if rec == nil {
-				continue
+		err = runStage(ctx, op, core.StageOwner, "", func(_ context.Context, span backend.StageSpan) error {
+			var changed []*record
+			for i, rec := range found {
+				if rec == nil {
+					continue
+				}
+				written, _, err := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged)
+				if err != nil {
+					return err
+				}
+				changed = append(changed, written...)
 			}
-			written, _, err := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged)
-			if err != nil {
-				return err
-			}
-			changed = append(changed, written...)
-		}
-		err = u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
+			span.SetRows(int64(len(changed)))
+			return u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
+		})
 		if err != nil {
-			return parse.StatementFailed(res.Table, "owner", err)
+			return err
 		}
 		return sink.Split()
 	})
@@ -192,19 +210,18 @@ func (e executor) updater(w *write, res *backend.Resource, scope filter.Relation
 
 // resolve is where, a filter over the resource's table, with its relations
 // and memberships resolved under the update's scope, so each row is
-// evaluated without a lookup; a lookup's failure fails the part named
-// step. A filter holding raw SQL is refused.
-func (u *updater) resolve(ctx context.Context, where *filter.FilterAST, step string) (*filter.FilterAST, error) {
+// evaluated without a lookup. A filter holding raw SQL is refused (refuse).
+func (u *updater) resolve(ctx context.Context, where *filter.FilterAST) (*filter.FilterAST, error) {
 	if where == nil {
 		return nil, nil
 	}
 	err := checkEvaluable(u.res.Table, where.Root)
 	if err != nil {
-		return nil, err
+		return nil, refuse(err)
 	}
 	resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(u.res.Schema, where), u.lookup, filter.ResolveRelationScope(u.scope))
 	if err != nil {
-		return nil, parse.StatementFailed(u.res.Table, step, err)
+		return nil, err
 	}
 	return resolved.AST(), nil
 }
@@ -283,9 +300,9 @@ func (u *updater) target(where *filter.FilterAST, key core.Key) (*record, error)
 // apply applies update to each target's stored values and writes the rows
 // it changes, all or none: the targets it wrote, as it left them, and
 // those it left, which are every target when it assigns no column. A
-// target the patch does not apply to is the patch's error, returned as it
-// is (a *core.ParseError); a stored value the patch cannot read fails the
-// owner part.
+// target the patch does not apply to is the patch's refusal (refuse), a
+// *core.ParseError; a stored value the patch cannot read fails the owner
+// part.
 func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnchanged bool) (changed, unchanged []*record, err error) {
 	if !update.Assigns() || len(targets) == 0 {
 		return nil, targets, nil
@@ -295,7 +312,7 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 	for i, c := range columns {
 		pos, ok := u.def.index[c]
 		if !ok {
-			return nil, nil, parse.StatementFailed(u.res.Table, "owner", fmt.Errorf("parsememory: table %q: no resource declares the column %s the update assigns", u.def.name, c))
+			return nil, nil, fmt.Errorf("parsememory: table %q: no resource declares the column %s the update assigns", u.def.name, c)
 		}
 		at[i] = pos
 	}
@@ -304,9 +321,9 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 		if err != nil {
 			_, refused := errors.AsType[*core.ParseError](err)
 			if refused {
-				return nil, nil, err
+				return nil, nil, refuse(err)
 			}
-			return nil, nil, parse.StatementFailed(u.res.Table, "owner", err)
+			return nil, nil, err
 		}
 		if skipUnchanged && !write.Changed {
 			unchanged = append(unchanged, rec)
@@ -314,7 +331,7 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 		}
 		next, err := u.def.rewritten(rec, at, write.Values)
 		if err != nil {
-			return nil, nil, parse.StatementFailed(u.res.Table, "owner", err)
+			return nil, nil, err
 		}
 		changed = append(changed, next)
 	}

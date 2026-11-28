@@ -85,15 +85,15 @@ func swap(patches map[string]*patch.ParsedPatch, k int, first string) []parse.Ro
 	return updates
 }
 
-// checkOneState lists every row with its count and facets and reports
-// whether they read one state that holds the invariant: as many rows in a
-// as in b, by the page, the facet and the count alike.
-func checkOneState(ctx context.Context, r *parse.Resource[member]) error {
+// checkOneState lists every row with its count and facets, under opts, and
+// reports whether they read one state that holds the invariant: as many
+// rows in a as in b, by the page, the facet and the count alike.
+func checkOneState(ctx context.Context, r *parse.Resource[member], opts ...parse.ListOption) error {
 	req, err := r.ParseListInput(parse.ListInput{PageSize: 2 * memberPairs, IncludeTotal: true, Facets: []string{"group"}})
 	if err != nil {
 		return err
 	}
-	page, err := r.List(ctx, req, parse.Scope{})
+	page, err := r.List(ctx, req, parse.Scope{}, opts...)
 	if err != nil {
 		return err
 	}
@@ -118,8 +118,8 @@ func checkOneState(ctx context.Context, r *parse.Resource[member]) error {
 }
 
 // A list's page, count and facets read one published state, whatever
-// commits meanwhile: batches that each move both rows of a pair are seen
-// whole or not at all.
+// commits meanwhile, whether or not it asks for one (parse.OneSnapshot):
+// batches that each move both rows of a pair are seen whole or not at all.
 func TestConcurrentUpdates_ListsReadOneState(t *testing.T) {
 	_, r := openMembers(t)
 	ctx := t.Context()
@@ -137,10 +137,14 @@ func TestConcurrentUpdates_ListsReadOneState(t *testing.T) {
 			}
 		})
 	}
-	for range memberReaders {
+	for reader := range memberReaders {
+		var opts []parse.ListOption
+		if reader%2 == 1 {
+			opts = append(opts, parse.OneSnapshot())
+		}
 		workers.Go(func() {
 			for range memberRounds {
-				err := checkOneState(ctx, r)
+				err := checkOneState(ctx, r, opts...)
 				if err != nil {
 					t.Error(err)
 					return

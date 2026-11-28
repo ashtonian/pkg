@@ -41,7 +41,7 @@ func openCorpusDB(t *testing.T, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	} else {
 		db = parsesql.MemoryDB(t)
 	}
-	p, err := parsesql.New(t.Context(), db, parsesql.SettleTimeout(v.Settle))
+	p, err := parsesql.New(t.Context(), db, parsesql.SettleTimeout(v.Settle), parsesql.Observer(v.Observer))
 	require.NoError(t, err)
 	return p, db
 }

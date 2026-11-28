@@ -15,6 +15,7 @@ type resourceConfig struct {
 	pk                []string
 	tenant, deleted   string
 	pageSize, maxPage int
+	maxExpandRows     int
 	parserOpts        []core.Option
 	accepted          []string
 	read              []string
@@ -81,6 +82,22 @@ func DeletedColumn(column string) ResourceOption {
 // largest it may name; default 50 and 1000.
 func PageSize(def, max int) ResourceOption {
 	return func(c *resourceConfig) { c.pageSize, c.maxPage = def, max }
+}
+
+// DefaultMaxExpandRows is the most related rows one page of a list
+// expands (MaxExpandRows).
+const DefaultMaxExpandRows = 500
+
+// MaxExpandRows caps the related rows one page of the resource's lists
+// expands (Expandable) at n, which is positive; the default is
+// DefaultMaxExpandRows. The relations a list expands share it evenly, and
+// each owner carries at most its relation's share over the page size,
+// never more than the relation's ExpandLimit: a page of 50 rows expanding
+// two relations carries at most 5 rows an owner of each. A page too large
+// to carry one row an owner (page_size above n over the relations
+// expanded) is E2067.
+func MaxExpandRows(n int) ResourceOption {
+	return func(c *resourceConfig) { c.maxExpandRows = n }
 }
 
 // ReadColumns limits the columns the resource reads — Columns, a list's
