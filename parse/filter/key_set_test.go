@@ -98,7 +98,7 @@ func TestKeyIn_TypedColumns(t *testing.T) {
 		{
 			name: "postgres decimal", dialect: filter.PostgresDialect{}, columns: []string{"price"}, types: []core.TypeInfo{dec},
 			keys: []core.Key{{"1.50"}, {"12345678901234567890"}}, member: true,
-			sql: `"p"."price" = ANY($1::text[]::numeric[])`, args: []any{[]string{"1.5", "12345678901234567890"}},
+			sql: `"p"."price" = ANY($1)`, args: []any{[]string{"1.5", "12345678901234567890"}},
 		},
 		{
 			name: "sqlite decimal", dialect: filter.SQLiteDialect{}, columns: []string{"price"}, types: []core.TypeInfo{dec},

@@ -1044,7 +1044,7 @@
           "0"
         ]
       },
-      "sqlPostgres": "\"conf_entities\".\"price\" = ANY($1::text[]::numeric[])",
+      "sqlPostgres": "\"conf_entities\".\"price\" = ANY($1)",
       "sqlSqlite": "parse_decimal_key(\"conf_entities\".\"price\") IN (SELECT parse_decimal_key(value) FROM json_each(?1))"
     },
     {

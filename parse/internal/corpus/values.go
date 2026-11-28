@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/filter/filtertest"
+	"github.com/ashtonian/pkg/parse/internal/dbtest"
 	"github.com/ashtonian/pkg/parse/internal/parsetest"
 	"github.com/ashtonian/pkg/parse/internal/providertest"
 	"github.com/ashtonian/pkg/parse/patch"
@@ -417,6 +419,63 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			"device":"08:00:2b:01:02:05","allowed_ips":["2001:db8::2"],"spans":["P7D","PT1H"]}`, string(wire))
 		assert.Equal(t, []string{"b"}, ids(`{"retention":"PT90M"}`), "the patch stored the canonical text")
 	}, sessionParams(map[string]string{"IntervalStyle": "sql_standard"}))
+}
+
+// heldText is a row of held_text, whose day a text column holds: a field's
+// column need not be of the field's type.
+type heldText struct {
+	ID  string    `json:"id"  db:"id"  parse:"filter,sort"`
+	Day core.Date `json:"day" db:"day" parse:"filter" filter_ops:"eq,in,nin"`
+	At  time.Time `json:"at"  db:"at"  parse:"filter" filter_ops:"eq,in,nin"`
+}
+
+// On PostgreSQL a set's members bind as their canonical text, which the
+// column's own input reads, so `$in` selects what `$eq` selects for its
+// member and `$nin` the rest: a date a text column holds is found by its
+// text, and a timestamp by the microsecond PostgreSQL rounds its text to.
+// A key set of one column (Dialect.KeyIn), which a relation's writes and
+// lookups compare keys with, binds the same way, an integer key a text
+// column holds among them.
+func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		dbtest.Exec(t, db,
+			"CREATE TABLE held_text (id text PRIMARY KEY, day text NOT NULL, num text NOT NULL, at timestamptz NOT NULL)",
+			`INSERT INTO held_text VALUES ('a', '2026-01-02', '7', '2026-01-02T03:04:05.0000015Z'), ('b', '2026-01-03', '8', '2026-01-03T03:04:05Z')`)
+		resource := parse.MustResource[heldText](provider, "held_text")
+		ids := func(filterJSON string) []string {
+			t.Helper()
+			query, err := resource.ParseList(url.Values{"filter": {filterJSON}, "sort": {"id"}})
+			require.NoError(t, err)
+			return parsetest.ItemIDs(listPage(t, resource, query, parse.Scope{}).Items, func(r heldText) string { return r.ID })
+		}
+		for _, tc := range []struct{ field, member string }{
+			{"day", `"2026-01-02"`},
+			{"at", `"2026-01-02T03:04:05.0000015Z"`},
+		} {
+			equal := ids(`{"` + tc.field + `":` + tc.member + `}`)
+			assert.Equal(t, []string{"a"}, equal, tc.field)
+			assert.Equal(t, equal, ids(`{"`+tc.field+`":{"$in":[`+tc.member+`]}}`), "%s: $in selects what $eq selects", tc.field)
+			assert.Equal(t, []string{"b"}, ids(`{"`+tc.field+`":{"$nin":[`+tc.member+`]}}`), "%s: $nin selects the rest", tc.field)
+		}
+		for _, tc := range []struct {
+			column string
+			key    core.TypeInfo
+			value  any
+		}{
+			{"day", core.TypeInfo{Type: core.FieldTypeDate}, "2026-01-02"},
+			{"num", core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}, int64(7)},
+			{"at", core.TypeInfo{Type: core.FieldTypeTimestamp}, "2026-01-02T03:04:05.0000015Z"},
+		} {
+			for member, want := range map[bool][]string{true: {"a"}, false: {"b"}} {
+				var args []any
+				bind := func(v any) string { args = append(args, v); return b.dialect.Placeholder(len(args)) }
+				in, err := b.dialect.KeyIn("held_text", "held_text", []string{tc.column}, []core.TypeInfo{tc.key}, []core.Key{{tc.value}}, member, bind)
+				require.NoError(t, err)
+				assert.Equal(t, want, dbtest.QueryRows[string](t, db, "SELECT id FROM held_text WHERE "+in+" ORDER BY id", args...), "%s, member %t", tc.column, member)
+			}
+		}
+	})
 }
 
 // Timestamps on each backend. SQLite's column holds each row's canonical

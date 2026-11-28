@@ -143,6 +143,7 @@ func sqlCases() []sqlCase {
 		{name: "ComposedPatch_ApplyAgreesWithTheDatabase", sqlOnly: "holds ComposedPatch.Apply, which the memory engine's updates run, to the update a SQL database runs", run: composedPatchApplyAgreesWithTheDatabase},
 
 		{name: "RenderRelationOp_Executes", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpExecutes},
+		{name: "RenderRelationOp_FindsKeysByTheirColumnsText", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpFindsKeysByTheirColumnsText},
 		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: Postgres, run: renderRelationOpWritesThePairColumnsAlone},
 
 		{name: "CanonicalOrder", run: canonicalOrder},
@@ -222,6 +223,7 @@ func sqlCases() []sqlCase {
 		{name: "Float32FilterAndPatchSQLiteParity", only: SQLite, run: float32FilterAndPatchSQLiteParity},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", run: sqlTextValuesSQL},
+		{name: "Sets_MatchAsEqualityMatches", only: Postgres, run: setsMatchAsEqualityMatches},
 		{name: "Timestamps", run: timestamps},
 		{name: "TypedDocumentSQLiteParity", only: SQLite, run: typedDocumentSQLiteParity},
 

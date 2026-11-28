@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -182,15 +183,16 @@ func TestContainmentOnlyWhereSelectionIsTwoValued(t *testing.T) {
 
 func TestSetMembersOutsideTheDialect(t *testing.T) {
 	big := uint64(math.MaxInt64) + 1
-	count := &FieldSchema{ExternalName: "count", Table: "items", Column: "count", DataType: core.FieldTypeInt}
+	count := &FieldSchema{ExternalName: "count", Table: "items", Column: "count", DataType: core.FieldTypeInt, NumberKind: reflect.Uint64}
 
 	res := buildWhere(t, PostgresDialect{}, &FilterNode{Field: count, Op: OpIn, Value: []any{uint64(1), big}})
-	assert.Equal(t, []any{[]uint64{1, big}}, res.Args, "unsigned members above int64 bind for a numeric column")
+	assert.Equal(t, []any{[]string{"1", "9223372036854775808"}}, res.Args, "unsigned members above int64 bind as the text a numeric column reads")
 
 	// Each is a value the request named and the dialect cannot hold: E2073,
 	// naming the field.
-	_, err := NewSQLBuilder(&ResourceSchema{Name: "items"}, PostgresDialect{}).Build(&FilterAST{Root: &FilterNode{Field: count, Op: OpIn, Value: []any{int64(-1), big}}})
-	assertValueMismatch(t, err, "count", "no PostgreSQL integer array holds both")
+	native := &FieldSchema{ExternalName: "counts", Table: "items", Column: "counts", DataType: core.FieldTypeArray, Elem: core.FieldTypeInt}
+	_, err := NewSQLBuilder(&ResourceSchema{Name: "items"}, PostgresDialect{}).Build(&FilterAST{Root: &FilterNode{Field: native, Op: OpContains, Value: []any{int64(-1), big}}})
+	assertValueMismatch(t, err, "counts", "no PostgreSQL integer array holds both")
 
 	_, err = NewSQLBuilder(&ResourceSchema{Name: "items"}, SQLiteDialect{}).Build(&FilterAST{Root: &FilterNode{Field: count, Op: OpIn, Value: []any{big}}})
 	assertValueMismatch(t, err, "count", "SQLite integers end at int64")

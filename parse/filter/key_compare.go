@@ -161,9 +161,10 @@ func (s keySetOn) position(i int) []any {
 // keys bound as one parameter per column whatever their number. A column
 // and each key's value compare as a filter compares the column's type
 // (keyOperand): a decimal by value, a date by its calendar day. One column
-// compares `= ANY` its typed array, as `$in` does; several read the keys
-// back as rows of their columns alone (keySetOn.pgRows), so each position
-// takes its column's type and the key index serves the semi-join.
+// compares `= ANY` its keys' canonical text, as `$in` does (pgSetParam);
+// several read the keys back as rows of their columns alone
+// (keySetOn.pgRows), so each position takes its column's type and the key
+// index serves the semi-join.
 func (d PostgresDialect) KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
 	return d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
 }
@@ -229,10 +230,10 @@ func pgColumnTyped(d Dialect, table, column, param string, array bool) string {
 }
 
 // pgColumnTexts are members, values of f, as their canonical text
-// (core.CanonicalText), which a parameter pgColumnTyped types binds: the
-// column's input reads the text whatever type stores the field (a date in
-// a text column), where pgx encodes a typed Go value only into its own
-// type's column.
+// (core.CanonicalText), which a parameter typed as the column binds
+// (pgColumnTyped, or the operand of `= ANY`): the column's input reads the
+// text whatever type stores the field (a date in a text column), where pgx
+// encodes a typed Go value only into its own type's column.
 func pgColumnTexts(f *FieldSchema, members []any) ([]string, error) {
 	t := core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}
 	texts := make([]string, len(members))
@@ -246,22 +247,17 @@ func pgColumnTexts(f *FieldSchema, members []any) ([]string, error) {
 	return texts, nil
 }
 
-// pgSetParam binds a set's members as the array `= ANY` compares f with:
-// a decimal's as numeric from their canonical text, any other type's as
-// its typed array (pgArray).
+// pgSetParam binds a set's members, values of f, as the array `= ANY`
+// compares f's operand with: their canonical text (pgColumnTexts), which
+// PostgreSQL types as an array of the operand's own type, so the column's
+// input reads each member whatever type stores the field (a date in a text
+// column), as a scalar comparison's canonical value is read.
 func pgSetParam(f *FieldSchema, members []any, bind func(any) string) (string, error) {
-	if f.DataType == core.FieldTypeDecimal {
-		arr, err := typedSlice(members, core.DecimalText)
-		if err != nil {
-			return "", fmt.Errorf("field %s: %w", f.ExternalName, err)
-		}
-		return bind(arr) + "::text[]::numeric[]", nil
-	}
-	arr, err := pgFieldArray(f, f.DataType, members)
+	texts, err := pgColumnTexts(f, members)
 	if err != nil {
 		return "", err
 	}
-	return bind(arr), nil
+	return bind(texts), nil
 }
 
 // KeyIn renders the key columns of table, each qualified by alias and

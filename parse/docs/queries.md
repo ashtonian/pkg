@@ -77,7 +77,7 @@ A `$in` / `$nin` set, an array's `$contains` list ([array elements](#array-eleme
 
 | Backend | Column | [Path](#json-paths) |
 |---|---|---|
-| PostgreSQL | `col = ANY($1)` / `col <> ALL($1)`: the parameter takes the column's array type, so the column's own equality applies and its index serves the set; decimals `= ANY($1::text[]::numeric[])` | `expr IN (SELECT unnest($1::text[]) AS v)` / `NOT IN`, unnested to the type the path renders (`::numeric`, `::boolean[]`) |
+| PostgreSQL | `col = ANY($1)` / `col <> ALL($1)`: the members bind as their canonical text and the parameter takes the column's array type, so the column's own equality applies whatever type holds the field (a date a text column holds, a timestamp at the microsecond PostgreSQL rounds its text to, as `$eq` reads it) and its index serves the set | `expr IN (SELECT unnest($1::text[]) AS v)` / `NOT IN`, unnested to the type the path renders (`::numeric`, `::boolean[]`) |
 | SQLite | `col IN (SELECT value AS v FROM json_each(?1))` / `NOT IN`; floats encode as REAL, decimals compare by key, `parse_decimal_key(col) IN (SELECT parse_decimal_key(value) FROM json_each(?1))` ([decimals](schema-configuration.md#decimals)) | the same |
 
 A path's set joins its members as a relation, which PostgreSQL hashes in every plan. A column's `= ANY` is served by an index on the column; without one, under a generic plan (pgx caches prepared statements, and PostgreSQL may plan one generically after five executions) it probes the array member by member for each row it scans, so index a column that large sets filter. SQLite holds integers within int64: a `uint64` member above it is an error, as binding one is.

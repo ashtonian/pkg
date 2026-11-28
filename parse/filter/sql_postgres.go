@@ -158,12 +158,12 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 }
 
 // membership renders a set, bound as one array parameter. A column compares
-// with `= ANY`, the parameter taking the column's own array type, so the
-// column's equality applies and its index serves the set. A path's value
-// has the type PathExpr renders, so its set joins the array unnested to
-// that type (setRows): a hash serves it in every plan, where under a
-// generic plan `= ANY` probes a parameter's array member by member for each
-// row.
+// with `= ANY` its members' canonical text (pgSetParam), the parameter
+// taking the column's own array type, so the column's equality applies and
+// its index serves the set. A path's value has the type PathExpr renders,
+// so its set joins the array unnested to that type (setRows): a hash serves
+// it in every plan, where under a generic plan `= ANY` probes a parameter's
+// array member by member for each row.
 func (d PostgresDialect) memberSet(field *FieldSchema, members []any, in bool, bind func(any) string) (string, error) {
 	expr := FieldExpr(d, field)
 	if field.Path != nil {
@@ -176,19 +176,9 @@ func (d PostgresDialect) memberSet(field *FieldSchema, members []any, in bool, b
 		}
 		return expr + " NOT IN (" + set + ")", nil
 	}
-	var param string
-	if field.DataType == core.FieldTypeDecimal {
-		arr, err := typedSlice(members, core.DecimalText)
-		if err != nil {
-			return "", fmt.Errorf("field %s: %w", field.ExternalName, err)
-		}
-		param = bind(arr) + "::text[]::numeric[]"
-	} else {
-		arr, err := pgFieldArray(field, field.DataType, members)
-		if err != nil {
-			return "", err
-		}
-		param = bind(arr)
+	param, err := pgSetParam(field, members, bind)
+	if err != nil {
+		return "", err
 	}
 	if in {
 		return expr + " = ANY(" + param + ")", nil
