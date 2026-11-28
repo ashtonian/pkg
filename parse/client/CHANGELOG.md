@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/ashtonian/pkg/compare/parse/client/v0.1.0...parse/client/v0.2.0) (2026-11-28)
+
+
+### Features
+
+* **parse:** a Go resource client, per-request schema views and capability-typed TypeScript builders ([#474](https://github.com/ashtonian/pkg/issues/474)) ([6e9594a](https://github.com/ashtonian/pkg/commit/6e9594a6c96f272f448d262d39019f052574e757)), refs [#388](https://github.com/ashtonian/pkg/issues/388) [#378](https://github.com/ashtonian/pkg/issues/378)
+* **parse:** one-snapshot lists, field masks, one-hop expansion and a provider stage observer ([#472](https://github.com/ashtonian/pkg/issues/472)) ([3573a77](https://github.com/ashtonian/pkg/commit/3573a77e9d829a0bc6ac1afae36f28ee545332ab))
+
 ## 0.1.0 (2026-11-28)
 
 

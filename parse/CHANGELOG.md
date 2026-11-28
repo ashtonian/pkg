@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.20.0](https://github.com/ashtonian/pkg/compare/parse/v0.19.0...parse/v0.20.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **parse:** in code generic over X, FilterBuilder.where takes its operand as FilterValue&lt;X, K&gt; for a field K extends FilterField&lt;X&gt;, since whether X is a declaration is unknown there. A generic helper that passes a value typed from the row type, filter&lt;T&gt;().where(field, value) with value: T[K] and K extends keyof T & string, no longer compiles: type the value FilterValue&lt;T, K&gt;. Calls on a concrete row type, and a FilterExpression&lt;X&gt; parameter given an object literal, compile as before.
+* **parse:** parse.PlanDescription.Resource is now Table, and its JSON key is "table" instead of "resource".
+* **parse:** parse.StatementFailed takes (table, name StageName, relation, err) instead of (table, statement string, err).
+
+### Features
+
+* **parse:** a Go resource client, per-request schema views and capability-typed TypeScript builders ([#474](https://github.com/ashtonian/pkg/issues/474)) ([6e9594a](https://github.com/ashtonian/pkg/commit/6e9594a6c96f272f448d262d39019f052574e757)), refs [#387](https://github.com/ashtonian/pkg/issues/387) [#388](https://github.com/ashtonian/pkg/issues/388) [#378](https://github.com/ashtonian/pkg/issues/378)
+* **parse:** one-snapshot lists, field masks, one-hop expansion and a provider stage observer ([#472](https://github.com/ashtonian/pkg/issues/472)) ([3573a77](https://github.com/ashtonian/pkg/commit/3573a77e9d829a0bc6ac1afae36f28ee545332ab))
+
 ## [0.19.0](https://github.com/ashtonian/pkg/compare/parse/v0.18.0...parse/v0.19.0) (2026-11-28)
 
 
