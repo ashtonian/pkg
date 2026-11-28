@@ -32,6 +32,11 @@
         "fields": [
           "id"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     },
     "conf_entities": {
@@ -510,6 +515,11 @@
           "subnet",
           "tags"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     },
     "owners": {
@@ -548,6 +558,11 @@
           "id",
           "name"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     },
     "parts": {
@@ -590,6 +605,11 @@
           "id",
           "state"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     }
   },

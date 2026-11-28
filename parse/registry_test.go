@@ -264,7 +264,7 @@ func schemaDocument(t *testing.T) *parse.SchemaResponse {
 	parts, err := parse.NewResource[schemaDocPart](onSQLite, "doc_parts", parse.TenantColumn("tenant_id"))
 	require.NoError(t, err)
 	require.NoError(t, entities.Relate("parts", parse.HasMany(parts, "entity_id", parse.Includable(), parse.Facetable(),
-		parse.Describe("Parts", "The entity's parts"))))
+		parse.Expandable(), parse.ExpandLimit(5), parse.Describe("Parts", "The entity's parts"))))
 	labels, err := parse.NewResource[schemaDocLabel](onSQLite, "doc_labels", parse.TenantColumn("tenant_id"))
 	require.NoError(t, err)
 	require.NoError(t, entities.Relate("labels", parse.ManyToMany(labels, parse.Through("doc_entity_labels", "entity_id", "label_id"), parse.Writable())))

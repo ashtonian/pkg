@@ -3,6 +3,8 @@ package client
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // SchemaVersion is the schema document format this client reads
@@ -39,6 +41,75 @@ type Schema struct {
 	// Absent for a schema the server registered without a resource, whose
 	// mask it does not know.
 	Mask *MaskSchema `json:"mask,omitempty"`
+	// List is a list's page bounds. Absent for a schema the server
+	// registered without a resource, whose lists it does not bound.
+	List *ListSchema `json:"list,omitempty"`
+}
+
+// ExpandPerItem is the most rows of relation each item of p's page carries
+// when p expands it: the relation's ExpandLimit, or the item's share of
+// the page's expanded rows where that is smaller, the share the server
+// gives it (MaxExpandRows shared evenly among p.Expand, over the page's
+// rows). A page too large to carry one row of each expansion per item is
+// the server's E2067 on page_size, an *Error without a Status. Zero, with
+// no error, for a relation p does not expand or one the schema does not
+// bound, a schema without List, or a negative page size, which the server
+// refuses on its own.
+func (s *Schema) ExpandPerItem(relation string, p ListParams) (int, error) {
+	expanded := listNames(p.Expand)
+	if s.List == nil || p.PageSize < 0 || len(expanded) == 0 {
+		return 0, nil
+	}
+	page := s.List.DefaultPageSize
+	if p.PageSize > 0 {
+		page = min(p.PageSize, s.List.MaxPageSize)
+	}
+	share := s.List.MaxExpandRows / len(expanded)
+	perItem := share / page
+	if perItem == 0 {
+		refused := &Error{
+			Code: CodeInvalidListParam,
+			Message: fmt.Sprintf("a page expanding %d relations holds at most %d rows, its share of the %d related rows a page expands; got page_size %d",
+				len(expanded), share, s.List.MaxExpandRows, page),
+			Details: map[string]any{"parameter": paramPageSize},
+		}
+		return 0, refused
+	}
+	if s.Filter == nil || !slices.Contains(expanded, relation) {
+		return 0, nil
+	}
+	field, ok := s.Filter.Fields[relation]
+	if !ok || field.ExpandLimit == 0 {
+		return 0, nil
+	}
+	return min(field.ExpandLimit, perItem), nil
+}
+
+// listNames are the names a list parameter lists, as the server reads
+// them: each trimmed, blank and repeated ones dropped.
+func listNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ListSchema is a resource's list bounds: the page sizes and the related
+// rows its expansions share (ListParams.PageSize, ListParams.Expand).
+type ListSchema struct {
+	// DefaultPageSize is the rows of a page that names no page size.
+	DefaultPageSize int `json:"default_page_size"`
+	// MaxPageSize is the most rows of a page; a larger page size is
+	// clamped to it.
+	MaxPageSize int `json:"max_page_size"`
+	// MaxExpandRows is the most related rows one page's expansions carry
+	// together, shared evenly among them (ExpandPerItem); a page too large
+	// to carry one row of each per item is E2067 on page_size.
+	MaxExpandRows int `json:"max_expand_rows"`
 }
 
 // UnmarshalJSON decodes a schema document, refusing a version other than
@@ -82,17 +153,21 @@ type FilterFieldSchema struct {
 	Wire string `json:"wire,omitempty"`
 	// Operators are the operators the server takes on the field, without
 	// their $.
-	Operators  []string         `json:"operators"`
-	Indexed    bool             `json:"indexed,omitempty"`
-	Immutable  bool             `json:"immutable,omitempty"`
-	EnumValues []string         `json:"enum_values,omitempty"`
-	Facetable  bool             `json:"facetable,omitempty"`
-	Searchable bool             `json:"searchable,omitempty"`
-	Includable bool             `json:"includable,omitempty"`
-	Expandable bool             `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
-	Group      string           `json:"group,omitempty"`
-	Order      int              `json:"order,omitempty"`
-	GeoConfig  *GeoConfigSchema `json:"geo_config,omitempty"`
+	Operators  []string `json:"operators"`
+	Indexed    bool     `json:"indexed,omitempty"`
+	Immutable  bool     `json:"immutable,omitempty"`
+	EnumValues []string `json:"enum_values,omitempty"`
+	Facetable  bool     `json:"facetable,omitempty"`
+	Searchable bool     `json:"searchable,omitempty"`
+	Includable bool     `json:"includable,omitempty"`
+	Expandable bool     `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
+	// ExpandLimit is the most rows of an expandable relation an expansion
+	// carries per item; fewer where the page's share is smaller
+	// (Schema.ExpandPerItem).
+	ExpandLimit int              `json:"expand_limit,omitempty"`
+	Group       string           `json:"group,omitempty"`
+	Order       int              `json:"order,omitempty"`
+	GeoConfig   *GeoConfigSchema `json:"geo_config,omitempty"`
 	// Relation is a relation field's kind and target resource.
 	Relation *RelationSchema `json:"relation,omitempty"`
 	// Elements are a JSON array's element paths, which Some and None

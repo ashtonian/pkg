@@ -1066,6 +1066,7 @@
                 ],
                 "indexed": true,
                 "expandable": true,
+                "expand_limit": 2,
                 "relation": {
                   "kind": "has_many",
                   "target": "wire_parts"
@@ -1140,6 +1141,11 @@
               "name",
               "unit/si~v"
             ]
+          },
+          "list": {
+            "default_page_size": 50,
+            "max_page_size": 1000,
+            "max_expand_rows": 500
           }
         }
       }
@@ -1239,6 +1245,7 @@
                     ],
                     "indexed": true,
                     "expandable": true,
+                    "expand_limit": 2,
                     "relation": {
                       "kind": "has_many",
                       "target": "wire_parts"
@@ -1313,6 +1320,11 @@
                   "name",
                   "unit/si~v"
                 ]
+              },
+              "list": {
+                "default_page_size": 50,
+                "max_page_size": 1000,
+                "max_expand_rows": 500
               }
             },
             {
@@ -1379,6 +1391,11 @@
                   "item_id",
                   "state"
                 ]
+              },
+              "list": {
+                "default_page_size": 50,
+                "max_page_size": 1000,
+                "max_expand_rows": 500
               }
             },
             {
@@ -1437,6 +1454,11 @@
                   "sku",
                   "warehouse_id"
                 ]
+              },
+              "list": {
+                "default_page_size": 50,
+                "max_page_size": 1000,
+                "max_expand_rows": 500
               }
             }
           ]

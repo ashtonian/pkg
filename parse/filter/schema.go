@@ -219,6 +219,9 @@ type FieldSchema struct {
 	// carry beside their keys (`?expand=<field>`, Page.Expanded). Valid
 	// only when Relation is non-nil.
 	Expandable bool
+	// ExpandLimit is the most related rows an expansion of an Expandable
+	// relation carries per owner; fewer where the page's share is smaller.
+	ExpandLimit int
 
 	FacetSchema *FacetSchema    // Parsed facet configuration (from `facet` tag).
 	GeoConfig   *GeoFieldConfig // Geo-spatial metadata (from `geo` tag). Non-nil when DataType == FieldTypeGeo.

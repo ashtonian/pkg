@@ -337,6 +337,7 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 		Includable:       rel.includable,
 		Facetable:        rel.facetable,
 		Expandable:       rel.expandable,
+		ExpandLimit:      rel.limitOfExpansion(),
 		Label:            rel.label,
 		Description:      rel.description,
 		Relation:         rs,
