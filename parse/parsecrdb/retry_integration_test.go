@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,14 +150,53 @@ func accounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option) *parse
 	return parse.MustResource[account](p, "accounts")
 }
 
-// labelledAccounts is accounts with their labels, a writable relation over
-// the account_labels pairs.
+// labelledAccounts is accounts with their labels, a writable, includable
+// relation over the account_labels pairs.
 func labelledAccounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option) *parse.Resource[account] {
 	t.Helper()
 	r := accounts(t, pool, opts...)
 	labels := parse.MustResource[label](r.Provider(), "labels")
-	r.MustRelate("labels", parse.ManyToMany(labels, parse.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, parse.Writable()))
+	r.MustRelate("labels", parse.ManyToMany(labels, parse.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, parse.Writable(), parse.Includable()))
 	return r
+}
+
+// trail is an observer that keeps each stage as it ends, in the order the
+// stages end. ended, when set, runs first, on the request's goroutine.
+type trail struct {
+	ended  func(ctx context.Context, s parse.Stage, end parse.StageEnd)
+	mu     sync.Mutex
+	stages []trailed
+}
+
+// trailed is a stage as it ended.
+type trailed struct {
+	parse.Stage
+	parse.StageEnd
+}
+
+func (*trail) StageStart(ctx context.Context, _ parse.Stage) context.Context { return ctx }
+
+func (tr *trail) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd) {
+	if tr.ended != nil {
+		tr.ended(ctx, s, end)
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.stages = append(tr.stages, trailed{Stage: s, StageEnd: end})
+}
+
+// take is every stage kept since the last take, each as its attempt and
+// its statement ("2 include labels"), and the stages themselves.
+func (tr *trail) take() ([]string, []trailed) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	stages := tr.stages
+	tr.stages = nil
+	steps := make([]string, len(stages))
+	for i, s := range stages {
+		steps[i] = strconv.Itoa(s.Attempt) + " " + s.Statement()
+	}
+	return steps, stages
 }
 
 func balancePatch(t *testing.T, r *parse.Resource[account], balance int64) parse.RowUpdate {
@@ -250,6 +290,56 @@ func TestUpdateBatch_RetriesSerializationFailuresToSuccess(t *testing.T) {
 				balance, version := l.balance(t, id)
 				assert.Equal(t, want, balance)
 				assert.Equal(t, int64(2), version)
+			}
+		})
+	}
+}
+
+// An observer sees each attempt of a retried update under its number, from
+// its acquire to its end: the aborted attempt's stages end with its
+// failure, parse.ErrSerialization, and the next attempt's start afresh on a
+// connection and in a transaction of its own.
+func TestUpdate_RetriesReportEachAttemptsStages(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting string
+		steps         []string
+		failed        string
+	}{
+		{
+			name:    "at a statement",
+			setting: "inject_retry_errors_enabled",
+			steps:   []string{"1 acquire", "1 begin", "1 owner", "1 rollback", "2 acquire", "2 begin", "2 owner", "2 commit"},
+			failed:  "1 owner",
+		},
+		{
+			name:    "at the commit",
+			setting: "inject_retry_errors_on_commit_enabled",
+			steps:   []string{"1 acquire", "1 begin", "1 owner", "1 commit", "2 acquire", "2 begin", "2 owner", "2 commit"},
+			failed:  "1 commit",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLedger(t)
+			pool, injected := l.injecting(t, tc.setting)
+			tr := &trail{}
+			r := accounts(t, pool, retries(2), parsecrdb.Observer(tr))
+			injected.arm(1)
+
+			res, err := r.Update(t.Context(), balancePatch(t, r, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
+			require.NoError(t, err)
+			assert.Equal(t, []account{{ID: "a", Balance: 5, Version: 2}}, res.Changed)
+			steps, stages := tr.take()
+			assert.Equal(t, tc.steps, steps)
+			for i, s := range stages {
+				assert.Equal(t, parse.OperationUpdate, s.Operation)
+				assert.Equal(t, "accounts", s.Table)
+				if steps[i] != tc.failed {
+					require.NoError(t, s.Err, "stage %s", steps[i])
+					continue
+				}
+				require.ErrorIs(t, s.Err, parse.ErrSerialization)
+				_, named := errors.AsType[*parse.StatementError](s.Err)
+				assert.False(t, named, "a stage's end is its cause")
 			}
 		})
 	}
