@@ -105,6 +105,14 @@ class ReleaseCommitCI(unittest.TestCase):
         self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", sums)
         self.assertIn('        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"\n', sums)
 
+    def test_a_push_publishes_the_sdk_only_after_the_release_commits_ci_passed(self):
+        self.assertEqual(needs(RELEASE, "publish"), ["release-please", "ci"])
+        self.assertEqual(
+            gate(RELEASE, "publish"),
+            "${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || "
+            "(needs.release-please.result == 'success' && needs.ci.result == 'success' && needs.release-please.outputs.parse_tag != '')) }}",
+        )
+
     def test_the_release_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. In the release run it is
         # the path every module of the repository's workspace is below, and

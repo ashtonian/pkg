@@ -127,9 +127,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
         run: node tools/release-please/run.mjs --skip-github-release
 
+  # A push publishes the Parse release its release commit tagged once that
+  # commit's ci has passed; a dispatch, which runs neither job, publishes a
+  # tag already released.
   publish:
-    needs: release-please
-    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.parse_tag != '') }}
+    needs: [release-please, ci]
+    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || (needs.release-please.result == 'success' && needs.ci.result == 'success' && needs.release-please.outputs.parse_tag != '')) }}
     concurrency:
       group: parse-sdk-${{ inputs.tag || needs.release-please.outputs.parse_tag }}
       cancel-in-progress: false
