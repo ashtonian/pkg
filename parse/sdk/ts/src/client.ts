@@ -726,7 +726,7 @@ export function createClient(cfg: ClientConfig): Client {
     }
     const masks = expandMasks(opts);
     if (opts.expand || masks.length > 0) {
-      v.validateExpand(opts.expand ?? [], masks.map(([relation]) => relation));
+      v.validateExpand(opts.expand ?? [], masks.map(([relation]) => relation), opts.pageSize ?? 0);
       // A mask names the target's response fields, in the target's schema.
       await Promise.all(masks.map(async ([relation, fields]) => {
         const target = v.relationTarget(relation);

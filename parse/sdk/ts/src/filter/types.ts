@@ -138,6 +138,8 @@ export interface FilterFieldSchema {
   includable?: boolean;
   /** A relation field whose rows a list can return beside its items (`expand`), each a row of `relation.target`. */
   expandable?: boolean;
+  /** The most rows of an expandable relation an expansion carries per item (the relation's `ExpandLimit`); fewer where the page's share of `max_expand_rows` is smaller. */
+  expand_limit?: number;
   group?: string;
   order?: number;
   geo_config?: { storage_type: string; srid: number };

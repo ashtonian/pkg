@@ -163,6 +163,44 @@ describe("expansion validation", () => {
     expect(() => { children.validateExpandFields("children", ["state", " id ", ""]); }).not.toThrow();
     expect(() => { children.validateExpandFields("children", ["note"]); }).toThrow("response field 'note' of relation 'children' does not exist");
   });
+
+  describe("a page's share of the expanded rows", () => {
+    const bounded = new SchemaValidator({
+      version: SCHEMA_VERSION, resource: "owners",
+      list: { default_page_size: 50, max_page_size: 200, max_expand_rows: 500 },
+      filter: { fields: {
+        children: { ...relation("has_many", "children"), expandable: true, expand_limit: 20 },
+        parent: { ...relation("belongs_to", "owners"), expandable: true, expand_limit: 1 },
+        tags: { ...relation("many_to_many", "tags"), expandable: true, expand_limit: 20 },
+      } },
+    });
+
+    it("refuses a page too large to carry one row per item, as the server reads the page size", () => {
+      expect(() => { bounded.validateExpand(["children"], [], 200); }).not.toThrow();
+      expect(() => { bounded.validateExpand(["children", "parent"], [], 200); }).not.toThrow();
+      expect(() => { bounded.validateExpand(["children", "parent", "tags"], [], 200); })
+        .toThrow("a page expanding 3 relations holds at most 166 rows, its share of the 500 related rows a page expands; got page_size 200");
+      expectCode(() => { bounded.validateExpand(["children", "parent", "tags"], [], 167); }, "E2067");
+      expect(() => { bounded.validateExpand(["children", "parent", "tags"], [], 166); }).not.toThrow();
+      // A larger page is clamped to the maximum, and none takes the default.
+      expect(() => { bounded.validateExpand(["children", "parent"], [], 1000); }).not.toThrow();
+      expect(() => { bounded.validateExpand(["children", "parent", "tags"], [], 1000); }).toThrow("got page_size 200");
+      expect(() => { bounded.validateExpand(["children", "parent", "tags"]); }).not.toThrow();
+    });
+
+    it("names each relation's rows an item carries", () => {
+      expect(bounded.expandPerItem("children", ["children"])).toBe(10);
+      expect(bounded.expandPerItem("children", ["children"], 10)).toBe(20);
+      expect(bounded.expandPerItem("children", ["children", "tags"], 50)).toBe(5);
+      expect(bounded.expandPerItem("parent", ["children", "parent"], 10)).toBe(1);
+      expect(bounded.expandPerItem("tags", ["children"])).toBeUndefined();
+      expect(owners.expandPerItem("children", ["children"])).toBeUndefined();
+    });
+
+    it("bounds no page without the schema's list bounds", () => {
+      expect(() => { owners.validateExpand(["children", "parent"], [], 100000); }).not.toThrow();
+    });
+  });
 });
 
 describe("filter builder", () => {
