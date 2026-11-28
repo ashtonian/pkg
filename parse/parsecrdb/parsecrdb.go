@@ -16,11 +16,18 @@
 // 40001, parse.ErrSerialization), which READ COMMITTED makes rare by
 // retrying the statement itself. An update in a transaction of its own runs
 // again from its start on 40001 alone, under a bounded, jittered backoff
-// (RetryPolicy), until it commits, fails otherwise or runs out of attempts.
-// An update in a caller's transaction is never run again: once the
-// transaction has read or written, CockroachDB aborts it whole, which no
-// savepoint recovers, so the error reaches the caller to roll back and run
-// its transaction again.
+// (RetryPolicy), until it commits, fails otherwise or runs out of attempts;
+// a COMMIT whose outcome is unknown (parse.ErrCommitUnknown) is never run
+// again, as the update may have been applied. A list that reads one
+// snapshot in a transaction of its own (parse.OneSnapshot) runs again under
+// the same policy on 40001 at any of its statements, its COMMIT included,
+// and on a COMMIT whose outcome is unknown: a SERIALIZABLE read holds only
+// once its COMMIT succeeds, and a read-only transaction has nothing to
+// apply twice, so each attempt's rows are discarded and the next reads
+// afresh. A transaction of the caller's is never run again: once it has
+// read or written, CockroachDB aborts it whole, which no savepoint
+// recovers, so the error reaches the caller to roll back and run its
+// transaction again.
 package parsecrdb
 
 import (
@@ -53,16 +60,17 @@ const (
 	DefaultRetryBackoffMax = time.Second
 )
 
-// RetryPolicy bounds how an update in a transaction of its own runs again
-// after CockroachDB aborted its transaction to keep transactions
-// serializable (parse.ErrSerialization). Before the second attempt it waits
-// a random time from zero to Backoff, and each later bound doubles up to
-// MaxBackoff (full jitter), so updates that conflicted spread out instead of
-// meeting again. An update whose context has ended runs no further attempt,
-// and a wait ends early when the context does.
+// RetryPolicy bounds how a transaction of the provider's own, an update's
+// or a one-snapshot list's, runs again after CockroachDB aborted it to keep
+// transactions serializable (parse.ErrSerialization), or, for a list, after
+// a COMMIT whose outcome is unknown. Before the second attempt it waits a
+// random time from zero to Backoff, and each later bound doubles up to
+// MaxBackoff (full jitter), so transactions that conflicted spread out
+// instead of meeting again. A request whose context has ended runs no
+// further attempt, and a wait ends early when the context does.
 type RetryPolicy struct {
-	// MaxAttempts is the most times an update runs, its first included: 1
-	// never runs it again.
+	// MaxAttempts is the most times a transaction runs, its first included:
+	// 1 never runs it again.
 	MaxAttempts int
 	// Backoff bounds the first wait and MaxBackoff every wait; both
 	// positive, MaxBackoff at least Backoff.
@@ -91,17 +99,17 @@ func (p RetryPolicy) check() error {
 }
 
 // run runs attempt, a transaction of the provider's own, until it
-// succeeds, fails with an error it does not retry (retried), or has run
-// MaxAttempts times, waiting out the backoff between attempts (pause)
-// (pgxconn.Retry). Each attempt is op's copy with its number as Attempt,
-// so its stages report it and the executor discards what the aborted one
-// kept. A run that ran out of attempts, or whose context ended before
-// another, says how many attempts ran.
-func (p RetryPolicy) run(ctx context.Context, op backend.Request, attempt func(backend.Request) error) error {
+// succeeds, fails in a way the transport says another attempt cannot mend
+// (pgxconn.Attempt), or has run MaxAttempts times, waiting out the backoff
+// between attempts (pause) (pgxconn.Retry). Each attempt is op's copy with
+// its number as Attempt, so its stages report it and the executor discards
+// what the aborted one kept. A run that ran out of attempts, or whose
+// context ended before another, says how many attempts ran.
+func (p RetryPolicy) run(ctx context.Context, op backend.Request, attempt pgxconn.Attempt) error {
 	for n := 1; ; n++ {
 		op.Attempt = n
-		err := attempt(op)
-		if !retried(err) {
+		again, err := attempt(op)
+		if !again {
 			return err
 		}
 		if n >= p.MaxAttempts {
@@ -115,13 +123,6 @@ func (p RetryPolicy) run(ctx context.Context, op backend.Request, attempt func(b
 			return fmt.Errorf("parsecrdb: waiting to retry after attempt %d: %w: %w", n, paused, err)
 		}
 	}
-}
-
-// retried reports whether an attempt that failed with err runs again: on a
-// serialization failure alone. A commit whose outcome is unknown never
-// does, whatever it wraps, since the attempt may have been applied.
-func retried(err error) bool {
-	return errors.Is(err, parse.ErrSerialization) && !errors.Is(err, parse.ErrCommitUnknown)
 }
 
 // pause waits after attempt n for a time Jitter picks within its bound
@@ -201,7 +202,8 @@ func SettleTimeout(d time.Duration) Option {
 }
 
 // Retries sets how an update, or a one-snapshot list, in a transaction of
-// its own runs again after a serialization failure. The default is
+// its own runs again after a serialization failure, and a list after a
+// COMMIT whose outcome is unknown too (RetryPolicy). The default is
 // DefaultMaxAttempts attempts, backing off from DefaultRetryBackoff to
 // DefaultRetryBackoffMax.
 func Retries(p RetryPolicy) Option {

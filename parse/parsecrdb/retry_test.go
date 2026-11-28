@@ -54,41 +54,45 @@ func firstAttempt() backend.Request {
 	return (*backend.Observing)(nil).Request("accounts", core.OperationUpdate)
 }
 
-// An update runs again after a serialization failure alone, up to its
-// attempts, each retry the request with its attempt's number; never after
-// another failure, nor after a commit whose outcome is unknown, even one
-// that carries a serialization failure too.
-func TestRetryPolicy_RunsAgainAfterSerializationFailures(t *testing.T) {
+// outcome is an attempt's result as the transport reports it
+// (pgxconn.Attempt).
+type outcome struct {
+	again bool
+	err   error
+}
+
+// A transaction runs again after each attempt the transport says may run
+// again, up to its attempts, each retry the request with its attempt's
+// number; never after one it says may not, a serialization failure
+// included, as an update's commit whose outcome is unknown carries.
+func TestRetryPolicy_RunsAgainWhileTheTransportSaysItMay(t *testing.T) {
 	serialization := serializationFailure()
 	refused := errors.New("parse: accounts: owner: check violation")
-	// A 40003 at COMMIT: the update may have been applied, so running it
-	// again could apply it twice.
-	unknown := fmt.Errorf("parse: accounts: commit: %w: result is ambiguous", parse.ErrCommitUnknown)
 	unknownSerialization := fmt.Errorf("parse: accounts: commit: %w: %w", parse.ErrCommitUnknown, serialization)
 	for _, tc := range []struct {
 		name     string
-		results  []error
+		results  []outcome
 		want     error
 		wantText string
 	}{
-		{"the first attempt succeeding", []error{nil}, nil, ""},
-		{"an attempt after two failures succeeding", []error{serialization, serialization, nil}, nil, ""},
-		{"another failure", []error{serialization, refused}, refused, refused.Error()},
-		{"a commit whose outcome is unknown", []error{serialization, unknown}, unknown, unknown.Error()},
-		{"a commit whose outcome is unknown after a serialization failure", []error{unknownSerialization}, unknownSerialization, unknownSerialization.Error()},
-		{"every attempt failing", []error{serialization, serialization, serialization}, serialization, "parsecrdb: 3 attempts: " + serialization.Error()},
+		{"the first attempt succeeding", []outcome{{false, nil}}, nil, ""},
+		{"an attempt after two failures succeeding", []outcome{{true, serialization}, {true, serialization}, {false, nil}}, nil, ""},
+		{"a failure that may not run again", []outcome{{true, serialization}, {false, refused}}, refused, refused.Error()},
+		{"a serialization failure that may not run again", []outcome{{false, unknownSerialization}}, unknownSerialization, unknownSerialization.Error()},
+		{"every attempt failing", []outcome{{true, serialization}, {true, serialization}, {true, serialization}}, serialization, "parsecrdb: 3 attempts: " + serialization.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &clock{pick: longest}
 			policy := c.on(RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
 			attempts := 0
 			op := firstAttempt()
-			err := policy.run(t.Context(), op, func(attempt backend.Request) error {
+			err := policy.run(t.Context(), op, func(attempt backend.Request) (bool, error) {
 				attempts++
 				want := op
 				want.Attempt = attempts
 				assert.Equal(t, want, attempt, "each attempt is the request, numbered")
-				return tc.results[attempts-1]
+				result := tc.results[attempts-1]
+				return result.again, result.err
 			})
 			assert.Equal(t, len(tc.results), attempts)
 			assert.Len(t, c.slept, attempts-1, "a wait before each retry")
@@ -107,9 +111,9 @@ func TestRetryPolicy_OneAttemptRetriesNothing(t *testing.T) {
 	serialization := serializationFailure()
 	c := &clock{pick: longest}
 	attempts := 0
-	err := c.on(RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour}).run(t.Context(), firstAttempt(), func(backend.Request) error {
+	err := c.on(RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour}).run(t.Context(), firstAttempt(), func(backend.Request) (bool, error) {
 		attempts++
-		return serialization
+		return true, serialization
 	})
 	assert.Same(t, serialization, err)
 	assert.Equal(t, 1, attempts)
@@ -137,9 +141,9 @@ func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
 			c := &clock{pick: tc.pick}
 			policy := c.on(RetryPolicy{MaxAttempts: 6, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond})
 			attempts := 0
-			err := policy.run(t.Context(), firstAttempt(), func(backend.Request) error {
+			err := policy.run(t.Context(), firstAttempt(), func(backend.Request) (bool, error) {
 				attempts++
-				return serializationFailure()
+				return true, serializationFailure()
 			})
 			require.ErrorIs(t, err, parse.ErrSerialization)
 			assert.Equal(t, 6, attempts)
@@ -158,9 +162,9 @@ func TestRetryPolicy_AnEndedContextStartsNoAttempt(t *testing.T) {
 	cancel(errors.New("shutting down"))
 	c := &clock{pick: func(time.Duration) time.Duration { return 0 }}
 	attempts := 0
-	err := c.on(RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}).run(ctx, firstAttempt(), func(backend.Request) error {
+	err := c.on(RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}).run(ctx, firstAttempt(), func(backend.Request) (bool, error) {
 		attempts++
-		return serialization
+		return true, serialization
 	})
 	require.ErrorIs(t, err, parse.ErrSerialization)
 	require.EqualError(t, err, "parsecrdb: waiting to retry after attempt 1: shutting down: "+serialization.Error())
@@ -187,9 +191,9 @@ func TestRetryPolicy_WaitEndsWithTheContext(t *testing.T) {
 		},
 	}
 	attempts := 0
-	err := policy.run(ctx, firstAttempt(), func(backend.Request) error {
+	err := policy.run(ctx, firstAttempt(), func(backend.Request) (bool, error) {
 		attempts++
-		return serialization
+		return true, serialization
 	})
 	require.EqualError(t, err, "parsecrdb: waiting to retry after attempt 2: shutting down: "+serialization.Error())
 	assert.Equal(t, 2, attempts)

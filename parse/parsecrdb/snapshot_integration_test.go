@@ -316,3 +316,44 @@ func TestList_OneSnapshotRetriesSerializationFailures(t *testing.T) {
 		})
 	}
 }
+
+// A one-snapshot list whose every attempt CockroachDB aborts, at a
+// statement or at its COMMIT, fails after its last attempt with
+// parse.ErrSerialization and returns no page: each attempt's stages carry
+// its number, and each ends at its own injected failure.
+func TestList_OneSnapshotStopsAtItsAttempts(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting string
+		attempt       []string
+		failed        string
+	}{
+		{"at a statement", "inject_retry_errors_enabled", []string{"acquire", "begin", "page", "count", "rollback"}, "page"},
+		{"at the commit", "inject_retry_errors_on_commit_enabled", []string{"acquire", "begin", "page", "count", "include labels", "commit"}, "commit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLedger(t)
+			pool, injected := l.injecting(t, tc.setting)
+			tr := &trail{}
+			r := labelledAccounts(t, pool, retries(2), parsecrdb.Observer(tr))
+			injected.arm(1000)
+
+			page, err := r.List(crdbtest.Context(t), labelsList(t, r), parse.Scope{}, parse.OneSnapshot())
+			requireExhausted(t, err, 2)
+			assert.Nil(t, page)
+			steps, stages := tr.take()
+			var want, failed []string
+			for _, n := range []string{"1", "2"} {
+				for _, stage := range tc.attempt {
+					want = append(want, n+" "+stage)
+				}
+			}
+			for i, s := range stages {
+				if errors.Is(s.Err, parse.ErrSerialization) {
+					failed = append(failed, steps[i])
+				}
+			}
+			assert.Equal(t, want, steps)
+			assert.Equal(t, []string{"1 " + tc.failed, "2 " + tc.failed}, failed, "each attempt ends at its own failure")
+		})
+	}
+}

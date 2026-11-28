@@ -74,11 +74,17 @@ var ErrUpdateScope = errors.New("an update reaches only its tenant's live rows")
 // ErrUpdateBatchTargets means the locked preimages do not match every named key.
 var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
 
-// ErrCommitUnknown is an update whose COMMIT was sent and never answered:
-// the connection failed, or the settle timeout ran out, while the database
-// was committing. The update may have been applied. Every other error from
+// ErrCommitUnknown is a COMMIT that was sent and never answered: the
+// connection failed, or the settle timeout ran out, while the database was
+// committing, or CockroachDB answered that the result is ambiguous. After
+// an update, the update may have been applied. Every other error from
 // Update or UpdateBatch means nothing the update wrote is kept; after this
-// one, read the rows back before retrying a write that is not idempotent.
+// one, read the rows back before retrying a write that is not idempotent,
+// and a provider that retries never runs the update again itself. A
+// one-snapshot list (OneSnapshot) in a transaction of its own wrote
+// nothing, so its unknown COMMIT leaves only its reads unconfirmed: a
+// provider that retries runs it again, as after ErrSerialization, and one
+// that does not returns this, which the caller may retry the same way.
 // errors.Is matches it; the commit's own error is under it.
 var ErrCommitUnknown = errors.New("commit outcome unknown")
 
@@ -87,7 +93,8 @@ var ErrCommitUnknown = errors.New("commit outcome unknown")
 // abort to break a deadlock (40P01). An update, or a one-snapshot list
 // (OneSnapshot), in a transaction of its own keeps nothing, and running it
 // again may succeed: a provider that retries does so within its bound
-// before it returns this (parsecrdb). In a
+// before it returns this (parsecrdb). A one-snapshot list's reads hold only
+// once its COMMIT succeeds, so this at its COMMIT discards them too. In a
 // caller's transaction (Resource.In) it is returned at once, never
 // retried. The update's savepoint undoes its own writes and the
 // transaction keeps what it wrote before, and stays usable, but for

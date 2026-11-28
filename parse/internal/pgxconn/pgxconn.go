@@ -53,13 +53,22 @@ type Config struct {
 	Retry Retry
 }
 
-// Retry runs attempt, a transaction from its acquire to its end, until it
-// decides to stop, and returns the last attempt's error, or one that says
-// why it stopped. It calls attempt with op first and, for each retry, with
-// a copy of op whose Attempt counts it, so each attempt's stages report
-// which they are and the executor knows to discard what an earlier one
-// kept.
-type Retry func(ctx context.Context, op backend.Request, attempt func(op backend.Request) error) error
+// Retry runs attempt, a transaction from its acquire to its end, until
+// attempt succeeds, fails in a way it says another run cannot mend, or the
+// policy decides to stop, and returns the last attempt's error, or one that
+// says why it stopped. It calls attempt with op first and, for each retry,
+// with a copy of op whose Attempt counts it, so each attempt's stages
+// report which they are and the executor knows to discard what an earlier
+// one kept.
+type Retry func(ctx context.Context, op backend.Request, attempt Attempt) error
+
+// Attempt runs a transaction of the database's own once, as op, and
+// reports its failure and whether running the whole transaction again is
+// sound: whether the failure kept nothing and another run may pass. Which
+// failures those are is the transport's to say, as it knows what the
+// transaction does (updateAgain, snapshotAgain); how often and how soon to
+// run again is the Retry's.
+type Attempt func(op backend.Request) (again bool, err error)
 
 // DB is a pgx pool as a SQL provider's database (sqlexec.DB). A request
 // takes one of its connections as its acquire stage (acquire), the one
@@ -114,12 +123,33 @@ func (d DB) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step)
 	return send(ctx, op, conn, steps)
 }
 
-// attempts runs attempt as the database's retry says, or once.
-func (d DB) attempts(ctx context.Context, op backend.Request, attempt func(backend.Request) error) error {
+// attempts runs attempt as the database's retry says, or once; again says
+// which of its failures may be run again.
+func (d DB) attempts(ctx context.Context, op backend.Request, again func(error) bool, attempt func(backend.Request) error) error {
 	if d.cfg.Retry == nil {
 		return attempt(op)
 	}
-	return d.cfg.Retry(ctx, op, attempt)
+	return d.cfg.Retry(ctx, op, func(op backend.Request) (bool, error) {
+		err := attempt(op)
+		return err != nil && again(err), err
+	})
+}
+
+// updateAgain reports whether an update's attempt that failed with err may
+// run again: after a serialization failure alone, which kept nothing. A
+// commit whose outcome is unknown never does, whatever it wraps, since the
+// update may have been applied.
+func updateAgain(err error) bool {
+	return errors.Is(err, parse.ErrSerialization) && !errors.Is(err, parse.ErrCommitUnknown)
+}
+
+// snapshotAgain reports whether a one-snapshot read's attempt that failed
+// with err may run again: after a serialization failure at any of its
+// statements, its COMMIT included, or a COMMIT whose outcome is unknown.
+// Its reads hold only once its COMMIT has succeeded, and it wrote nothing
+// another run could apply twice, unlike an update.
+func snapshotAgain(err error) bool {
+	return errors.Is(err, parse.ErrSerialization) || errors.Is(err, parse.ErrCommitUnknown)
 }
 
 // Transact runs apply in a transaction of its own on a connection it takes
@@ -132,11 +162,11 @@ func (d DB) attempts(ctx context.Context, op backend.Request, attempt func(backe
 // A panic, in apply or in the observer at any stage, rolls the
 // transaction back on its way out, and a connection still in it (a
 // rollback that failed) goes back to the pool, which discards it, so no
-// transaction stays open. Each attempt the retry runs (Config.Retry) takes
-// a connection and a transaction of its own, and releases them before the
-// next.
+// transaction stays open. The retry (Config.Retry) runs apply again after a
+// serialization failure alone (updateAgain), each attempt on a connection
+// and in a transaction of its own, released before the next.
 func (d DB) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
-	return d.attempts(ctx, op, func(op backend.Request) error { return d.transact(ctx, op, settle, apply) })
+	return d.attempts(ctx, op, updateAgain, func(op backend.Request) error { return d.transact(ctx, op, settle, apply) })
 }
 
 func (d DB) transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
@@ -202,10 +232,13 @@ const beginSnapshot = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 // PgBouncer in statement pooling mode is refused before anything is sent
 // (statementPooled). The connection is taken before the first batch, as
 // the list's acquire stage (acquire), and its BEGIN is a stage of that
-// batch. Each attempt the retry runs (Config.Retry) reads on a connection
-// and in a transaction of its own.
+// batch. The retry (Config.Retry) runs the read again after a
+// serialization failure at any of its statements, its COMMIT included, or
+// a COMMIT whose outcome is unknown (snapshotAgain), each attempt on a
+// connection and in a transaction of its own; the executor discards what
+// an earlier attempt read.
 func (d DB) Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
-	return d.attempts(ctx, op, func(op backend.Request) error { return d.snapshot(ctx, op, settle, read) })
+	return d.attempts(ctx, op, snapshotAgain, func(op backend.Request) error { return d.snapshot(ctx, op, settle, read) })
 }
 
 func (d DB) snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) (err error) {
@@ -485,10 +518,11 @@ type batcher interface {
 
 // send sends steps in one batch and reads every result through its step,
 // stopping at the first that fails, its failure named as the step and
-// marked as classify marks it. Each step is a stage of op that starts as
-// the batch is sent and ends as its result is read; a batch of one step is
-// sent under its stage's context, as a statement sent alone is
-// (core.Observer), and a batch of several under ctx. A failure ends the
+// marked as classify marks it, or a COMMIT's as commitOutcome does (mark).
+// Each step is a stage of op that starts as the batch is sent and ends as
+// its result is read; a batch of one step is sent under its stage's
+// context, as a statement sent alone is (core.Observer), and a batch of
+// several under ctx. A failure ends the
 // failed step's stage with its cause and every other stage not yet ended
 // with parse.ErrStageNotRun, its result never read (failedAt). A panic
 // leaves the rest of the batch unread and the connection busy; the rest is
@@ -525,10 +559,10 @@ func send(ctx context.Context, op backend.Request, db batcher, steps []sqlexec.S
 	// A step's read names its own failure, marked; a failure the batch
 	// reports on Close is marked here.
 	_, named := errors.AsType[*parse.StatementError](err)
-	if !named {
-		err = classify(err)
-	}
 	failed := failedAt(steps, r.done, err)
+	if !named {
+		err = mark(steps, failed, err)
+	}
 	r.endSpans(failed, err, parse.ErrStageNotRun)
 	if named || failed >= len(steps) {
 		return err
@@ -656,6 +690,19 @@ func startSpans(ctx context.Context, op backend.Request, steps []sqlexec.Step, s
 		}
 	}
 	return sendCtx
+}
+
+// mark marks err, the failure the batch reported on Close at step failed,
+// as that step's outcome: a COMMIT the batch sent as commitOutcome says, so
+// one in flight as the connection was lost is parse.ErrCommitUnknown, and
+// any other step, or a COMMIT pgx refused before sending the batch
+// (pgx.ErrPreprocessingBatch), as classify does.
+func mark(steps []sqlexec.Step, failed int, err error) error {
+	_, unsent := errors.AsType[pgx.ErrPreprocessingBatch](err)
+	if failed < len(steps) && steps[failed].Name == core.StageCommit && !unsent {
+		return commitOutcome(err)
+	}
+	return classify(err)
 }
 
 // failedAt is the step a failure the batch reported on Close stopped at:
