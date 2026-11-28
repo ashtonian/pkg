@@ -3,6 +3,7 @@
 package parse_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -301,6 +302,33 @@ func ExampleResource_BuildList() {
 	// Output:
 	// SELECT "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status" FROM "devices" WHERE (("devices"."name" <> $1 AND "devices"."status" = $2) AND "devices"."tenant_id" = $3) ORDER BY "devices"."name" COLLATE pg_c_utf8 ASC, "devices"."id" COLLATE pg_c_utf8 ASC LIMIT 11
 	// [spare active t1]
+}
+
+// A plan describes the stages a provider runs for it, in their order, each
+// with the Go types of the values it binds and never the values or the
+// SQL: a log line's or a trace attribute's view of a request.
+func ExampleListPlan_Describe() {
+	devices := parse.MustResource[Device](onPostgres, "devices", parse.TenantColumn("tenant_id"))
+
+	q, _ := url.ParseQuery(`status=active&include_total=true&page_size=10`)
+	req, err := devices.ParseList(q)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	plan, err := devices.BuildList(req, parse.Scope{Tenant: "t1"})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	described, err := json.Marshal(plan.Describe())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(string(described))
+	// Output:
+	// {"operation":"list","table":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
 }
 
 // A merge patch applied to one device, compiled for PostgreSQL under the

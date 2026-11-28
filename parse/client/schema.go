@@ -42,6 +42,10 @@ type Schema struct {
 	Patch  *PatchSchema  `json:"patch,omitempty"`
 	Sort   *SortSchema   `json:"sort,omitempty"`
 	Search *SearchSchema `json:"search,omitempty"`
+	// Mask is what a list's field mask (ListParams.Fields) may name.
+	// Absent for a schema the server registered without a resource, whose
+	// mask it does not know.
+	Mask *MaskSchema `json:"mask,omitempty"`
 }
 
 // UnmarshalJSON decodes a schema document, refusing a version other than
@@ -92,6 +96,7 @@ type FilterFieldSchema struct {
 	Facetable  bool             `json:"facetable,omitempty"`
 	Searchable bool             `json:"searchable,omitempty"`
 	Includable bool             `json:"includable,omitempty"`
+	Expandable bool             `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
 	Group      string           `json:"group,omitempty"`
 	Order      int              `json:"order,omitempty"`
 	GeoConfig  *GeoConfigSchema `json:"geo_config,omitempty"`
@@ -198,4 +203,10 @@ type SearchSchema struct {
 	Param string `json:"param"`
 	// Member is the list body member a POST list takes the search in.
 	Member string `json:"member"`
+}
+
+// MaskSchema is a resource's field mask.
+type MaskSchema struct {
+	// Fields are the names a field mask may name, sorted.
+	Fields []string `json:"fields"`
 }

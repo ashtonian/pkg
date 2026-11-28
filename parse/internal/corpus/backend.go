@@ -57,10 +57,10 @@ type Engine struct {
 	// transaction is rolled back after fn unless fn settled it, and fn's
 	// error is returned.
 	CallerTx func(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error
-	// OpenStore opens a fresh Memory database for one case: the provider
-	// resources run on there, and the database's own tables, which the
-	// case's fixtures are written to.
-	OpenStore func(t *testing.T) (*parse.Provider, Store)
+	// OpenStore opens a fresh Memory database for one case, as v asks: the
+	// provider resources run on there, and the database's own tables, which
+	// the case's fixtures are written to.
+	OpenStore func(t *testing.T, v Variant) (*parse.Provider, Store)
 }
 
 // Variant is what one case asks of the database an Engine opens.
@@ -80,6 +80,13 @@ type Variant struct {
 	// SessionParams are PostgreSQL runtime parameters, such as TimeZone,
 	// every connection starts with.
 	SessionParams map[string]string
+	// Observer is told of every stage the provider runs (parsesql.Observer,
+	// parsepgx.Observer, parsememory.Observer); nil for none.
+	Observer parse.Observer
+	// MaxConns caps the PostgreSQL provider's pool at that many
+	// connections; 0 for the pool's default. SQLite's in-memory database
+	// is one connection whatever it says.
+	MaxConns int32
 }
 
 // sqlStateError is a database error that carries its SQLSTATE code, as
@@ -150,7 +157,7 @@ func (b sqlBackend) openSettling(t *testing.T, settle time.Duration) (*parse.Pro
 	t.Helper()
 	if b.engine == Memory {
 		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0, "the memory engine has no PostGIS server or session parameters")
-		p, store := b.opener.OpenStore(t)
+		p, store := b.opener.OpenStore(t, b.variant)
 		return p, storeDB(t, store)
 	}
 	v := b.variant
@@ -226,6 +233,18 @@ func sessionParams(params map[string]string) sqlBackendOption {
 		}
 		maps.Copy(b.variant.SessionParams, params)
 	})
+}
+
+// observing reports every stage of the provider b opens to o.
+func observing(o parse.Observer) sqlBackendOption {
+	return func(b *sqlBackend) { b.variant.Observer = o }
+}
+
+// oneConnection opens PostgreSQL's pool with one connection, as SQLite's
+// in-memory database has, so a connection a request keeps from the pool
+// wedges the next request.
+func oneConnection() sqlBackendOption {
+	return on(Postgres, func(b *sqlBackend) { b.variant.MaxConns = 1 })
 }
 
 // hooked opens SQLite through the driver that reports each statement to the

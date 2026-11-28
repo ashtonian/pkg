@@ -14,49 +14,75 @@ import (
 )
 
 // List reads the page, the count and the facets in one pass over the
-// table's rows, from one snapshot, then, once the page's keys are known
-// (backend.ListSink.Keys), the includes from the same snapshot. A failure
-// names the part that failed, as the SQL providers name their statements:
-// page, facets, or include <field>.
+// table's rows, from one snapshot, the page's rows holding the columns the
+// list reads (backend.ListRequest.Columns), then, once the page's keys are known
+// (backend.ListSink.Keys), the includes and the expansions from the same
+// snapshot. A failure names the part that failed, as the SQL providers name
+// their statements: page, facets, include <field> or expand <field>; each
+// part is a stage of the list.
 func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	defer e.hold()()
 	l, err := e.lister(req.Resource.Table, queryOf(req.List), true)
 	if err != nil {
 		return err
 	}
-	res, err := l.pass(ctx)
+	op := e.request(l.table, core.OperationList)
+	var res passResult
+	err = runStage(ctx, op, core.StagePage, "", func(ctx context.Context, span backend.StageSpan) error {
+		var err error
+		res, err = l.pass(ctx)
+		if err != nil {
+			return err
+		}
+		columns := req.Columns
+		if columns == nil {
+			columns = req.Resource.Columns
+		}
+		page, err := newRows(l.def, columns, res.page)
+		if err != nil {
+			return err
+		}
+		return sink.Page(span.Rows(page))
+	})
 	if err != nil {
 		return err
-	}
-	page, err := newRows(l.def, req.Resource.Columns, res.page)
-	if err == nil {
-		err = sink.Page(page)
-	}
-	if err != nil {
-		return parse.StatementFailed(l.table, "page", err)
 	}
 	if req.List.Count() {
 		sink.Count(res.count)
 	}
 	if len(l.facets) > 0 {
-		results, err := l.facetResults(ctx, res)
+		err = runStage(ctx, op, core.StageFacets, "", func(ctx context.Context, _ backend.StageSpan) error {
+			results, err := l.facetResults(ctx, res)
+			if err != nil {
+				return err
+			}
+			sink.Facets(results)
+			return nil
+		})
 		if err != nil {
-			return parse.StatementFailed(l.table, "facets", err)
+			return err
 		}
-		sink.Facets(results)
 	}
-	if len(req.Include) == 0 {
+	if len(req.Include) == 0 && len(req.Expand) == 0 {
 		return nil
 	}
 	owners, err := sink.Keys()
 	if err != nil || len(owners) == 0 {
 		return err
 	}
-	return l.includes(ctx, req.Include, owners, res.page, sink)
+	groups, err := l.ownerGroups(owners, res.page)
+	if err != nil {
+		return err
+	}
+	err = l.includes(ctx, op, req.Include, groups, sink)
+	if err != nil {
+		return err
+	}
+	return l.expansions(ctx, op, req.Expand, groups, sink)
 }
 
 // Facets counts the population by the request's facets in one pass, as
-// List does; a request naming no facets reads nothing.
+// List does, the facets stage; a request naming no facets reads nothing.
 func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter.FacetResult, error) {
 	defer e.hold()()
 	if len(req.List.Facets()) == 0 {
@@ -66,13 +92,17 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 	if err != nil {
 		return nil, err
 	}
-	res, err := l.pass(ctx)
+	var results []filter.FacetResult
+	err = runStage(ctx, e.request(l.table, core.OperationFacets), core.StageFacets, "", func(ctx context.Context, _ backend.StageSpan) error {
+		res, err := l.pass(ctx)
+		if err != nil {
+			return err
+		}
+		results, err = l.facetResults(ctx, res)
+		return err
+	})
 	if err != nil {
 		return nil, err
-	}
-	results, err := l.facetResults(ctx, res)
-	if err != nil {
-		return nil, parse.StatementFailed(l.table, "facets", err)
 	}
 	return results, nil
 }
@@ -210,6 +240,10 @@ type passResult struct {
 	population map[tenantGroup][]*record
 	// tenants are the row tenants population groups, by group.
 	tenants map[tenantGroup]any
+	// facetErr is the first value a facet could not count. The facets
+	// fail at their own stage, which follows the page's (facetResults), as
+	// the SQL providers' facets statement fails after their page.
+	facetErr error
 }
 
 // pass reads the table's rows once: each the filter selects is counted and
@@ -222,7 +256,7 @@ type passResult struct {
 func (l *lister) pass(ctx context.Context) (passResult, error) {
 	err := ctx.Err()
 	if err != nil {
-		return passResult{}, parse.StatementFailed(l.table, l.part(), err)
+		return passResult{}, err
 	}
 	err = l.resolve(ctx)
 	if err != nil {
@@ -245,7 +279,7 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	visit := func(rec *record) bool {
 		n++
 		if n%checkEvery == 0 && ctx.Err() != nil {
-			passErr = parse.StatementFailed(l.table, l.part(), ctx.Err())
+			passErr = ctx.Err()
 			return false
 		}
 		passErr = l.offer(ctx, rec, &res, top)
@@ -262,18 +296,9 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	}
 	res.page = top.sorted()
 	if top.err != nil {
-		return passResult{}, parse.StatementFailed(l.table, "page", top.err)
+		return passResult{}, top.err
 	}
 	return res, nil
-}
-
-// part names the list's part as the SQL providers name its statement: a
-// list's page, or a facets request's facets.
-func (l *lister) part() string {
-	if l.paged {
-		return "page"
-	}
-	return "facets"
 }
 
 // keyOrdered reports a page whose rows the table's tree holds in walk
@@ -333,13 +358,10 @@ func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *t
 	}
 	res.count++
 	for i, f := range l.facets {
-		if f.Relation {
+		if f.Relation || res.facetErr != nil {
 			continue
 		}
-		err = f.Add(rec.value(l.facetAt[i]))
-		if err != nil {
-			return parse.StatementFailed(l.table, "facets", err)
-		}
+		res.facetErr = f.Add(rec.value(l.facetAt[i]))
 	}
 	if res.population != nil {
 		res.population[group] = append(res.population[group], rec)
@@ -350,12 +372,12 @@ func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *t
 	}
 	values, err := l.sortKeys(rec)
 	if err != nil {
-		return parse.StatementFailed(l.table, "page", err)
+		return err
 	}
 	if l.cursor != nil {
 		past, err := l.past(values)
 		if err != nil {
-			return parse.StatementFailed(l.table, "page", err)
+			return err
 		}
 		if !past {
 			return nil
@@ -376,20 +398,20 @@ func (l *lister) resolve(ctx context.Context) error {
 	}
 	err := checkEvaluable(l.table, ast.Root)
 	if err != nil {
-		return err
+		return refuse(err)
 	}
 	scope := l.q.scope
 	if scope.RowTenant == "" {
 		resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(l.q.schema, ast), l.lookup, filter.ResolveRelationScope(scope))
 		if err != nil {
-			return parse.StatementFailed(l.table, "page", err)
+			return err
 		}
 		l.where = resolved.AST()
 		return nil
 	}
 	at, ok := l.def.index[scope.RowTenant]
 	if !ok {
-		return fmt.Errorf("parsememory: row tenant column %q is no column of table %q", scope.RowTenant, l.table)
+		return refuse(fmt.Errorf("parsememory: row tenant column %q is no column of table %q", scope.RowTenant, l.table))
 	}
 	l.tenantAt = at
 	l.open = &filter.FilterAST{Root: unresolved(ast.Root)}
@@ -403,17 +425,17 @@ func (l *lister) selects(ctx context.Context, rec *record) (bool, tenantGroup, a
 	if l.tenantAt < 0 {
 		ok, err := l.reader.evaluate(l.where, rec)
 		if err != nil {
-			return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+			return false, tenantGroup{}, nil, err
 		}
 		return ok, tenantGroup{}, l.q.scope.Tenant, nil
 	}
 	group, tenant, err := l.rowTenant(rec)
 	if err != nil {
-		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+		return false, tenantGroup{}, nil, err
 	}
 	truth, err := filter.Evaluate(l.open.Root, l.reader.of(rec))
 	if err != nil {
-		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+		return false, tenantGroup{}, nil, err
 	}
 	if truth != filter.Unknown {
 		return truth == filter.True, group, tenant, nil
@@ -424,7 +446,7 @@ func (l *lister) selects(ctx context.Context, rec *record) (bool, tenantGroup, a
 	}
 	ok, err := l.reader.evaluate(where, rec)
 	if err != nil {
-		return false, tenantGroup{}, nil, parse.StatementFailed(l.table, "page", err)
+		return false, tenantGroup{}, nil, err
 	}
 	return ok, group, tenant, nil
 }
@@ -458,7 +480,7 @@ func (l *lister) tenantFilter(ctx context.Context, group tenantGroup, tenant any
 	}
 	resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(l.q.schema, l.q.filter), l.lookup, filter.ResolveRelationScope(tenantScope(l.q.scope, tenant)))
 	if err != nil {
-		return nil, parse.StatementFailed(l.table, "page", err)
+		return nil, err
 	}
 	where = resolved.AST()
 	l.byTenant[group] = where
@@ -610,6 +632,9 @@ func (l *lister) ownerKey(rec *record) (core.Key, error) {
 // tenant for a governed list. A facet without a bucket is left out, as a
 // SQL facet statement returns no row for it.
 func (l *lister) facetResults(ctx context.Context, res passResult) ([]filter.FacetResult, error) {
+	if res.facetErr != nil {
+		return nil, res.facetErr
+	}
 	results := make([]filter.FacetResult, 0, len(l.facets))
 	for _, f := range l.facets {
 		if f.Relation {
@@ -681,37 +706,147 @@ func compareGroups(a, b tenantGroup) int {
 	return 0
 }
 
-// includes reads each included relation's related keys for owners, the
-// page's keys (backend.ListSink.Keys), from the list's snapshot, per tenant
-// for a governed list, whose owners' tenants the page's rows hold.
-func (l *lister) includes(ctx context.Context, fields []string, owners []core.Key, page []*record, sink backend.ListSink) error {
+// owners are a page's keys (backend.ListSink.Keys) grouped by the tenant
+// their relations resolve under: one group under the list's tenant, or
+// for a governed list a group per tenant the page's rows hold.
+type owners struct {
+	groups  []tenantGroup
+	byGroup map[tenantGroup][]core.Key
+	tenants map[tenantGroup]any
+}
+
+// ownerGroups groups keys, the keys of page's rows, by the tenant their
+// relations resolve under (owners).
+func (l *lister) ownerGroups(keys []core.Key, page []*record) (owners, error) {
 	scope := l.q.scope
-	groups := []tenantGroup{{}}
-	byGroup := map[tenantGroup][]core.Key{{}: owners}
-	tenants := map[tenantGroup]any{{}: scope.Tenant}
-	if scope.RowTenant != "" {
-		var err error
-		groups, byGroup, tenants, err = l.ownersByTenant(owners, page)
+	if scope.RowTenant == "" {
+		o := owners{groups: []tenantGroup{{}}, byGroup: map[tenantGroup][]core.Key{{}: keys}, tenants: map[tenantGroup]any{{}: scope.Tenant}}
+		return o, nil
+	}
+	groups, byGroup, tenants, err := l.ownersByTenant(keys, page)
+	if err != nil {
+		return owners{}, err
+	}
+	o := owners{groups: groups, byGroup: byGroup, tenants: tenants}
+	return o, nil
+}
+
+// related resolves fields's related keys for each group of o under its
+// tenant, with opts, through resolve: ResolveInclude's keys merged, and
+// the related keys kept, each once.
+func (l *lister) related(ctx context.Context, field *filter.FieldSchema, o owners, resolve func(context.Context, *filter.FieldSchema, []core.Key, filter.IncludeLookup, ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error), opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
+	out := filter.IncludeRows{IDs: map[string][]string{}}
+	var kept []core.Key
+	for _, group := range o.groups {
+		groupOpts := append([]filter.IncludeQueryOption{filter.WithIncludeRelationScope(tenantScope(l.q.scope, o.tenants[group]))}, opts...)
+		rows, keys, err := resolve(ctx, field, o.byGroup[group], l.lookup, groupOpts...)
+		if err != nil {
+			return filter.IncludeRows{}, nil, err
+		}
+		maps.Copy(out.IDs, rows.IDs)
+		out.Truncated = append(out.Truncated, rows.Truncated...)
+		kept = append(kept, keys...)
+	}
+	slices.Sort(out.Truncated)
+	return out, kept, nil
+}
+
+// includes reads each included relation's related keys for the page's
+// owners from the list's snapshot, per tenant for a governed list, whose
+// owners' tenants the page's rows hold.
+func (l *lister) includes(ctx context.Context, op backend.Request, fields []string, o owners, sink backend.ListSink) error {
+	resolve := func(ctx context.Context, field *filter.FieldSchema, keys []core.Key, lookup filter.IncludeLookup, opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
+		rows, err := filter.ResolveInclude(ctx, field, keys, lookup, opts...)
+		return rows, nil, err
+	}
+	for _, name := range fields {
+		err := runStage(ctx, op, core.StageInclude, name, func(ctx context.Context, span backend.StageSpan) error {
+			rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve)
+			if err != nil {
+				return err
+			}
+			if span.Observed() {
+				span.SetRows(pairCount(rows))
+			}
+			sink.Include(name, rows)
+			return nil
+		})
 		if err != nil {
 			return err
 		}
 	}
-	schema := l.q.schema
-	for _, name := range fields {
-		out := filter.IncludeRows{IDs: map[string][]string{}}
-		for _, group := range groups {
-			rows, err := filter.ResolveInclude(ctx, schema.Fields[name], byGroup[group], l.lookup,
-				filter.WithIncludeRelationScope(tenantScope(scope, tenants[group])))
+	return nil
+}
+
+// pairCount is how many related keys rows holds over every owner.
+func pairCount(rows filter.IncludeRows) int64 {
+	var n int64
+	for _, ids := range rows.IDs {
+		n += int64(len(ids))
+	}
+	return n
+}
+
+// expansions reads each expansion's related keys for the page's owners, as
+// includes reads an include's at the expansion's per-owner cap, then the
+// rows of its target those keys name, of the expansion's columns, all from
+// the list's snapshot.
+func (l *lister) expansions(ctx context.Context, op backend.Request, expand []backend.Expansion, o owners, sink backend.ListSink) error {
+	for _, x := range expand {
+		name := x.Relation.ExternalName
+		err := runStage(ctx, op, core.StageExpand, name, func(ctx context.Context, span backend.StageSpan) error {
+			rows, kept, err := l.related(ctx, x.Relation, o, filter.ResolveExpansion, filter.WithMaxIncludePerRelation(x.PerOwner))
 			if err != nil {
-				return parse.StatementFailed(l.table, "include "+name, err)
+				return err
 			}
-			maps.Copy(out.IDs, rows.IDs)
-			out.Truncated = append(out.Truncated, rows.Truncated...)
+			sink.Include(name, rows)
+			related, err := l.relatedRows(x, kept)
+			if err != nil {
+				return err
+			}
+			return sink.Expanded(name, span.Rows(related))
+		})
+		if err != nil {
+			return err
 		}
-		slices.Sort(out.Truncated)
-		sink.Include(name, out)
 	}
 	return nil
+}
+
+// relatedRows are the rows of x's target keyed by keys, each found in
+// O(log n) and read once, of x's columns.
+func (l *lister) relatedRows(x backend.Expansion, keys []core.Key) (*rows, error) {
+	def, ok := l.lookup.catalog.table(x.Target.Table)
+	if !ok {
+		return nil, fmt.Errorf("parsememory: table %q: no resource declares it", x.Target.Table)
+	}
+	t := l.lookup.view.rows(x.Target.Table)
+	types := def.keyTypes()
+	seen := make(map[string]bool, len(keys))
+	records := make([]*record, 0, len(keys))
+	for _, key := range keys {
+		text, err := core.KeyTextOf(types, key)
+		if err != nil {
+			return nil, err
+		}
+		if seen[text] || t == nil {
+			continue
+		}
+		seen[text] = true
+		r, err := def.prefixRange(key)
+		if err != nil {
+			return nil, err
+		}
+		def.eachInRange(t, r, func(rec *record) bool {
+			records = append(records, rec)
+			return true
+		})
+	}
+	columns := x.Columns
+	if columns == nil {
+		columns = x.Target.Columns
+	}
+	return newRows(def, columns, records)
 }
 
 // ownersByTenant groups owners by the tenant of the page row each names.
@@ -721,11 +856,11 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 	for _, rec := range page {
 		key, err := l.ownerKey(rec)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		text, err := core.KeyTextOf(keyTypes, key)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		ofOwner[text] = rec
 	}
@@ -734,7 +869,7 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 	for _, owner := range owners {
 		text, err := core.KeyTextOf(keyTypes, owner)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		rec, ok := ofOwner[text]
 		if !ok {
@@ -742,7 +877,7 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 		}
 		group, tenant, err := l.rowTenant(rec)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, "page", err)
+			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
 		}
 		byGroup[group] = append(byGroup[group], owner)
 		tenants[group] = tenant

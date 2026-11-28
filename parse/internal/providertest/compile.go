@@ -30,7 +30,7 @@ var ErrNoDatabase = errors.New("providertest: a compile-only provider has no dat
 // transaction of that name, with none under it, runs as its database
 // does.
 func Compile(d filter.Dialect) *parse.Provider {
-	p := sqlexec.Provider(d.Name(), d, noDatabase{}, parse.DefaultSettleTimeout)
+	p := sqlexec.Provider(d.Name(), d, noDatabase{}, parse.DefaultSettleTimeout, nil)
 	p.DB = compiling{DB: p.DB}
 	return parse.NewProvider(p)
 }
@@ -45,13 +45,21 @@ func (c compiling) Join(backend.Tx) (backend.Executor, error) { return c.DB, nil
 
 type noDatabase struct{}
 
-func (noDatabase) Send(context.Context, string, ...sqlexec.Step) error { return ErrNoDatabase }
-
-func (noDatabase) Transact(context.Context, string, time.Duration, func(sqlexec.Conn) error) error {
+func (noDatabase) Send(context.Context, backend.Request, ...sqlexec.Step) error {
 	return ErrNoDatabase
 }
 
-func (noDatabase) Begin(context.Context) (sqlexec.Tx, error) { return nil, ErrNoDatabase }
+func (noDatabase) Transact(context.Context, backend.Request, time.Duration, func(sqlexec.Conn, backend.Request) error) error {
+	return ErrNoDatabase
+}
+
+func (noDatabase) Snapshot(context.Context, backend.Request, time.Duration, func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
+	return ErrNoDatabase
+}
+
+func (noDatabase) Begin(context.Context, backend.Request) (sqlexec.Tx, error) {
+	return nil, ErrNoDatabase
+}
 
 // Bare is a provider named name that compiles no SQL (a nil dialect) and
 // supports none of the operations a provider may lack

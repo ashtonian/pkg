@@ -44,6 +44,7 @@ func listingPage() *filter.Page[listing] {
 		PageInfo:  filter.PageInfo{HasNextPage: true, HasPrevPage: true, StartCursor: "s", EndCursor: "e", TotalCount: &total},
 		Relations: map[string]map[string][]string{"tags": {"1": {"red"}}},
 		Truncated: map[string][]string{"tags": {"1"}},
+		Expanded:  map[string]map[string]any{"tags": {"red": map[string]string{"id": "red"}}},
 		Facets:    map[string][]filter.FacetBucket{"note": {{Key: "kept", Count: 1}}},
 	}
 	return page
@@ -126,9 +127,11 @@ func TestMaskPage_EmptyAndNonObjectItems(t *testing.T) {
 	}
 
 	_, err := parsehttp.MaskPage(&filter.Page[int]{Items: []int{1}}, []string{"id"})
-	require.ErrorContains(t, err, "masking list item 0: it encodes as number, not an object")
+	require.ErrorContains(t, err, "parsehttp: list item 0: masking: it encodes as number, not an object")
 	_, err = parsehttp.MaskPage(&filter.Page[*listing]{Items: []*listing{{ID: 1}, nil}}, []string{"id"})
-	require.ErrorContains(t, err, "masking list item 1: it encodes as null, not an object")
+	require.ErrorContains(t, err, "parsehttp: list item 1: masking: it encodes as null, not an object")
+	_, err = parsehttp.MaskPage(&filter.Page[map[string]any]{Items: []map[string]any{{"id": 1}, {"id": func() {}}}}, []string{"id"})
+	require.ErrorContains(t, err, "parsehttp: list item 1: encoding: ")
 }
 
 // WriteList answers the request's mask; without one it writes the page

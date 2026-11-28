@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 1,
       "resource": "conf_bare",
-      "revision": "53ab590f3a6bd5cd9e039c1258d5156d",
+      "revision": "2fd787d64bd21d14931fad56739d31f6",
       "key": [
         "id"
       ],
@@ -28,12 +28,17 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "mask": {
+        "fields": [
+          "id"
+        ]
       }
     },
     "conf_entities": {
       "version": 1,
       "resource": "conf_entities",
-      "revision": "f2361a51935e2277c8acb71cd5fbc1cb",
+      "revision": "0b0f957f3f656d41519d5f16d2b899c6",
       "key": [
         "id"
       ],
@@ -477,12 +482,42 @@
           "name": {}
         },
         "max_fields": 3
+      },
+      "mask": {
+        "fields": [
+          "active",
+          "addr",
+          "at",
+          "big",
+          "blob",
+          "count",
+          "created",
+          "day",
+          "dims",
+          "id",
+          "key",
+          "lines",
+          "live",
+          "mac",
+          "meta",
+          "name",
+          "note",
+          "price",
+          "ratio",
+          "score",
+          "serial",
+          "span",
+          "spot",
+          "status",
+          "subnet",
+          "tags"
+        ]
       }
     },
     "owners": {
       "version": 1,
       "resource": "owners",
-      "revision": "850832d15d277972e67581219e288e6e",
+      "revision": "800ab29ebe64ed05a39823a9371be2cd",
       "key": [
         "id"
       ],
@@ -510,12 +545,18 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "mask": {
+        "fields": [
+          "id",
+          "name"
+        ]
       }
     },
     "parts": {
       "version": 1,
       "resource": "parts",
-      "revision": "6a662281638cc1d1bf77aca3434cd591",
+      "revision": "9d2d278caee44d43aede52af5ba9c0ba",
       "key": [
         "id"
       ],
@@ -547,6 +588,12 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "mask": {
+        "fields": [
+          "id",
+          "state"
+        ]
       }
     }
   },
@@ -3252,6 +3299,15 @@
       "valid": true
     },
     {
+      "name": "fields_blank_slots",
+      "input": {
+        "fields": [
+          "id,,name, "
+        ]
+      },
+      "valid": true
+    },
+    {
       "name": "err_fields_unknown",
       "input": {
         "fields": [
@@ -3259,8 +3315,17 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071",
-      "tsApplicable": false
+      "errorCode": "E2071"
+    },
+    {
+      "name": "err_fields_a_hidden_field",
+      "input": {
+        "fields": [
+          "owner_id"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2071"
     },
     {
       "name": "err_include_total_word",

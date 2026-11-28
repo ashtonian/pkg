@@ -35,3 +35,20 @@ export function fromWire(type: FieldType, value: unknown): string | number | boo
       return undefined;
   }
 }
+
+// Go's unicode.IsSpace, every one of whose characters is in the BMP. It is
+// String.prototype.trim's set less U+FEFF, plus U+0085 (NEL).
+function isGoSpace(c: number): boolean {
+  return (c >= 0x09 && c <= 0x0d) || c === 0x20 || c === 0x85 || c === 0xa0 || c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000;
+}
+
+/** text trimmed as the server's Go strings.TrimSpace trims a name or a
+ *  search: of the characters unicode.IsSpace reports. */
+export function trimSpace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isGoSpace(text.charCodeAt(start))) start++;
+  while (end > start && isGoSpace(text.charCodeAt(end - 1))) end--;
+  return text.slice(start, end);
+}

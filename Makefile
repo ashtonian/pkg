@@ -156,20 +156,33 @@ PARSE_PG_NAME ?= parse-postgres
 PARSE_PG_PORT ?= 55432
 PARSE_PG_READY_SECONDS ?= 180
 PARSE_PG_DSN = postgres://parse:parse@127.0.0.1:$(PARSE_PG_PORT)/parse?sslmode=disable
+# PgBouncer in front of it in transaction and statement pool mode, as in CI.
+PARSE_PGBOUNCER_IMAGE ?= edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+PARSE_PGBOUNCER_TRANSACTION_PORT ?= 56432
+PARSE_PGBOUNCER_STATEMENT_PORT ?= 56433
+PARSE_PGBOUNCER_DSN = postgres://parse:parse@127.0.0.1:$(1)/parse?sslmode=disable
 
-## parse-postgres-up: start the PostgreSQL integration server and print the
-## exports that point the parse tests at it: eval "$(make -s parse-postgres-up)".
-## A server that stops while starting, or is not ready in time, is removed
+## parse-postgres-up: start the PostgreSQL integration server and the
+## PgBouncer servers in front of it, and print the exports that point the
+## parse tests at them: eval "$(make -s parse-postgres-up)". A server that
+## stops while starting, or is not ready in time, is removed with the others
 ## after its log is printed (tools/postgres-up.sh).
 parse-postgres-up:
 	@bash tools/postgres-up.sh --name '$(PARSE_PG_NAME)' --image '$(PARSE_PG_IMAGE)' --platform linux/amd64 \
-		--port '$(PARSE_PG_PORT)' --user parse --ready-seconds '$(PARSE_PG_READY_SECONDS)'
+		--port '$(PARSE_PG_PORT)' --user parse --ready-seconds '$(PARSE_PG_READY_SECONDS)' \
+		--pgbouncer-image '$(PARSE_PGBOUNCER_IMAGE)' \
+		--pgbouncer '$(PARSE_PG_NAME)-pgbouncer-transaction:$(PARSE_PGBOUNCER_TRANSACTION_PORT):transaction' \
+		--pgbouncer '$(PARSE_PG_NAME)-pgbouncer-statement:$(PARSE_PGBOUNCER_STATEMENT_PORT):statement'
 	@echo "export PARSE_POSTGRES_DSN='$(PARSE_PG_DSN)'"
 	@echo "export PARSE_POSTGIS_DSN='$(PARSE_PG_DSN)'"
+	@echo "export PARSE_PGBOUNCER_TRANSACTION_DSN='$(call PARSE_PGBOUNCER_DSN,$(PARSE_PGBOUNCER_TRANSACTION_PORT))'"
+	@echo "export PARSE_PGBOUNCER_STATEMENT_DSN='$(call PARSE_PGBOUNCER_DSN,$(PARSE_PGBOUNCER_STATEMENT_PORT))'"
 
-## parse-postgres-down: stop and remove the PostgreSQL integration server.
+## parse-postgres-down: stop and remove the PostgreSQL integration server,
+## its PgBouncer servers and their network.
 parse-postgres-down:
-	docker rm -f $(PARSE_PG_NAME)
+	docker rm -f $(PARSE_PG_NAME) $(PARSE_PG_NAME)-pgbouncer-transaction $(PARSE_PG_NAME)-pgbouncer-statement
+	if docker network inspect $(PARSE_PG_NAME)-net >/dev/null 2>&1; then docker network rm $(PARSE_PG_NAME)-net; fi
 
 ## test-parse-client: parse/client's and parse/client/resource's unit tests,
 ## race detector on, against parse's recorded wire and corpora (parse/testdata).

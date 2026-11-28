@@ -320,22 +320,27 @@ func executorContract(t *testing.T, engine Engine) {
 	runOn(t, engine, runExecutorContract, hooked())
 }
 
+// openExec opens a fresh database of b holding execFixture, and the
+// contract's resource on its provider.
+func openExec(t *testing.T, b sqlBackend) (*parse.Resource[parsetest.ExecItem], *sql.DB) {
+	t.Helper()
+	p, db := b.open(t)
+	if b.engine == Memory {
+		r := parsetest.ExecItems(p)
+		loadExecRows(t, db)
+		return r, db
+	}
+	dbtest.Exec(t, db, execFixture(b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp}))...)
+	return parsetest.ExecItems(p), db
+}
+
 // runExecutorContract runs every case on a fresh database of b.
 func runExecutorContract(t *testing.T, b sqlBackend) {
 	d := b.dialect
 	timestamp := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
-	// setup opens a fresh database of b holding execFixture, and the
-	// contract's resource on its provider.
 	setup := func(t *testing.T) (*parse.Resource[parsetest.ExecItem], *sql.DB) {
 		t.Helper()
-		p, db := b.open(t)
-		if b.engine == Memory {
-			r := parsetest.ExecItems(p)
-			loadExecRows(t, db)
-			return r, db
-		}
-		dbtest.Exec(t, db, execFixture(timestamp)...)
-		return parsetest.ExecItems(p), db
+		return openExec(t, b)
 	}
 	parsed := func(t *testing.T, r *parse.Resource[parsetest.ExecItem], body string) *patch.ParsedPatch {
 		t.Helper()
@@ -432,7 +437,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	})
 
 	// The resource on a missing table fails at its first statement, and a
-	// list's include over a missing junction table once the page has read.
+	// list's include over a missing junction table, or its expansion of a
+	// missing table's rows, once the page has read.
 	t.Run("a statement that fails is named", func(t *testing.T) {
 		b.sqlOnly(t, "fails statements on tables no fixture created, where a memory resource declares its own")
 		r, _ := setup(t)
@@ -443,6 +449,10 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		rename, err := missing.ParseMergePatch([]byte(`{"name":"x"}`))
 		require.NoError(t, err)
 		include, err := orphans.ParseList(url.Values{filter.ParamInclude: {"tags"}})
+		require.NoError(t, err)
+		expanding := on("exec_items")
+		expanding.MustRelate("missing", parse.HasMany(missing, "name", parse.Expandable()))
+		expand, err := expanding.ParseList(url.Values{filter.ParamExpand: {"missing"}})
 		require.NoError(t, err)
 		facets, err := missing.ParseFacets(url.Values{filter.ParamFacets: {"name"}})
 		require.NoError(t, err)
@@ -460,6 +470,10 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 			}},
 			{"a list's include", "include tags", func(ctx context.Context) error {
 				_, err := orphans.List(ctx, include, execScope())
+				return err
+			}},
+			{"a list's expansion", "expand missing", func(ctx context.Context) error {
+				_, err := expanding.List(ctx, expand, execScope())
 				return err
 			}},
 			{"a facets request's count", "facets", func(ctx context.Context) error {

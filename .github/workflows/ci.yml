@@ -104,7 +104,7 @@ jobs:
               "parse-postgres": {"go": ["./parse/...", "./parse/parsepgx/...", "./parse/parsesql/...", "./parse/parsememory/..."]},
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "parse-sdk": ["parse/sdk/**", "parse/testdata/**", "parse/examples/server/README.md", "tools/check-parse-sdk-*", "tools/check-pnpm.mjs"],
-              "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsehttp", "./parse/parsememory"]},
+              "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsehttp", "./parse/parsememory", "./parse/parsesql"]},
               "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./gitx/..."]},
               "modules": ["**"],
               "lint": {"paths": [".golangci.yml", "tools/gorules/**"], "go": ["./..."]}
@@ -305,6 +305,36 @@ jobs:
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U parse -d parse"
           --health-interval 5s --health-timeout 5s --health-retries 20
+      # PgBouncer in front of the server, in the two pool modes whose
+      # behaviour parsepgx documents: transaction mode runs every path,
+      # statement mode refuses a transaction. Each serves every database of
+      # the server under its own name, which the PgBouncer tests create.
+      pgbouncer-transaction:
+        image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+        env:
+          DB_HOST: postgres
+          DB_USER: parse
+          DB_PASSWORD: parse
+          AUTH_TYPE: scram-sha-256
+          POOL_MODE: transaction
+        ports:
+          - 6432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U parse -d parse"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      pgbouncer-statement:
+        image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+        env:
+          DB_HOST: postgres
+          DB_USER: parse
+          DB_PASSWORD: parse
+          AUTH_TYPE: scram-sha-256
+          POOL_MODE: statement
+        ports:
+          - 6433:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U parse -d parse"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -317,8 +347,11 @@ jobs:
         env:
           PARSE_POSTGRES_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
           PARSE_POSTGIS_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
+          PARSE_PGBOUNCER_TRANSACTION_DSN: postgres://parse:parse@localhost:6432/parse?sslmode=disable
+          PARSE_PGBOUNCER_STATEMENT_DSN: postgres://parse:parse@localhost:6433/parse?sslmode=disable
           # A missing DSN fails the fixture's tests here instead of skipping them.
           PARSE_REQUIRE_PG: '1'
+          PARSE_REQUIRE_PGBOUNCER: '1'
         run: make test-parse-integration
   # The settings-store recipe documents PostgreSQL's behaviour (the lock row
   # under READ COMMITTED, ON CONFLICT, the octet_length size query); this runs

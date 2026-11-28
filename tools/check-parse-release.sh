@@ -24,8 +24,9 @@ export GOMODCACHE="$scratch/modcache" GOPROXY="file://$scratch/proxy,https://pro
 # the provider modules beneath parse's path.
 export GOENV=off GOPRIVATE='' GONOPROXY='' GONOSUMDB="$parse_module"
 # Real PostgreSQL/PostGIS parity is a separate, explicitly provisioned matrix;
-# here every PostgreSQL test skips.
+# here every PostgreSQL and PgBouncer test skips.
 export PARSE_POSTGRES_DSN='' PARSE_POSTGIS_DSN='' PARSE_REQUIRE_PG=''
+export PARSE_PGBOUNCER_TRANSACTION_DSN='' PARSE_PGBOUNCER_STATEMENT_DSN='' PARSE_REQUIRE_PGBOUNCER=''
 
 # The archives describe the working tree, so their sums differ from a
 # published release's; a provider module's go.sum carries none for parse,

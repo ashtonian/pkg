@@ -56,7 +56,7 @@ There is no schema to create: building the products resource declares its table 
 
 | Route | SDK call | Served by |
 |---|---|---|
-| `GET /api/products` | `list` | `parsehttp.ParseList`, `Resource.List`, `parsehttp.WriteList`: the page, with the count and facets when asked, each product narrowed to the members `fields` names ([field mask](../../docs/queries.md#field-mask)) |
+| `GET /api/products` | `list` | `parsehttp.ParseList`, `Resource.ListPartial`, `parsehttp.WriteJSON`: the page, with the count and facets when asked; under a `fields` mask it selects only the masked columns and the page's own, and each product carries the masked members ([field mask](../../docs/queries.md#field-mask)) |
 | `POST /api/products` | `list` over the body transport | The same handler |
 | `OPTIONS /api/products?facets=…` | `facets` | `parsehttp.ParseFacets`, `Resource.Facets`: `{"facets": {…}}`, `{}` when nothing matches; a page parameter (`cursor`, `sort`, `page_size`, …) is 422 `E2067` |
 | `PATCH /api/products/{id}` | `patch` | The pattern is the collection's path, a slash and `parsehttp.ItemPattern(products)`, a wildcard per key column; `parsehttp.ItemKey` reads the key, `parsehttp.ParsePatch` the patch, then `Resource.Update(…, parse.ByKey(key), …)`: a `parsehttp.PatchAnswer`, `{"updated": [product]}`, or 404 `E4004` for a key that names no product, one its columns cannot hold included |
@@ -178,7 +178,7 @@ The unit checks cover explicit flags over environment values, omitted-flag prece
 | `main.go` | Configuration and its reloads (the `db` settings name the provider and hold `parsesql.Config`, `parsepgx.Config` and `parsememory.Config`), the live log level, HTTP lifecycle, and the database: `openDB` opens it through `parseprovider.Open` and builds the products resource on it, and the seed creates and fills the products table in the opened provider's SQL, or puts the products through `parsememory.Database.Put` |
 | `log.go` | The JSON logger: the TRACE level, the request ID on every entry, entries written past the level |
 | `request_log.go` | The request ID and the one entry per request, with its detail by level |
-| `server.go` | The products resource (`newProducts`), routes (the item route from the key, `parsehttp.ItemPattern`), list (GET and POST, written under its field mask by `parsehttp.WriteList`), facet, schema, single (key read by `parsehttp.ItemKey`) and batch patch handlers, the readiness probe, the example's error codes |
+| `server.go` | The products resource (`newProducts`), routes (the item route from the key, `parsehttp.ItemPattern`), list (GET and POST, read and written under its field mask by `Resource.ListPartial`), facet, schema, single (key read by `parsehttp.ItemKey`) and batch patch handlers, the readiness probe, the example's error codes |
 | `settings_test.go` | Configuration source precedence, bounded shutdown, the log level, its live change, the database settings and the startup entry |
 | `server_test.go` | The request timeout on every request's context, the request log, listening and shutdown |
 | `server_integration_test.go` | Requests against the HTTP server, one per row of the Routes table, on each database |

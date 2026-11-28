@@ -163,6 +163,9 @@ func updating() bool {
 // so the first owner's include is cut and named in _truncated.
 const wireTagsPerOwner = filter.DefaultMaxIncludePerRelation + 1
 
+// wirePartsPerOwner is the most parts an expansion carries for an item.
+const wirePartsPerOwner = 2
+
 // wireDB is the provider on b the fixture's server runs on, its database
 // seeded.
 func wireDB(t *testing.T, b sqlBackend) *parse.Provider {
@@ -174,7 +177,10 @@ func wireDB(t *testing.T, b sqlBackend) *parse.Provider {
 		items = append(items, []any{string(rune('a' + i)), name, "{}", nil})
 	}
 	b.load(t, db, sqlTable{name: "wire_items", key: []string{"id"}, columns: []sqlColumn{text("id"), text("name"), column[map[string]any]("labels").required(), column[string]("unit")}}, items)
-	b.create(t, db, sqlTable{name: "wire_parts", key: []string{"id"}, columns: []sqlColumn{text("id"), text("item_id"), text("state")}})
+	// Item b (alpha) has one more part than an expansion carries for an
+	// owner, so its expansion is cut and named in _truncated.
+	b.load(t, db, sqlTable{name: "wire_parts", key: []string{"id"}, columns: []sqlColumn{text("id"), text("item_id"), text("state")}},
+		[][]any{{"p1", "b", "ok"}, {"p2", "b", "worn"}, {"p3", "b", "ok"}, {"p4", "d", "worn"}, {"p5", "a", "ok"}})
 	var tags [][]any
 	for i := range wireTagsPerOwner {
 		tags = append(tags, []any{"b", fmt.Sprintf("t%03d", i+1)})
@@ -198,7 +204,7 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 	t.Helper()
 	items := parse.MustResource[wireItem](p, "wire_items")
 	parts := parse.MustResource[wirePart](p, "wire_parts")
-	items.MustRelate("parts", parse.HasMany(parts, "item_id", parse.Indexed()))
+	items.MustRelate("parts", parse.HasMany(parts, "item_id", parse.Indexed(), parse.Expandable(), parse.ExpandLimit(wirePartsPerOwner)))
 	stock := parse.MustResource[wireStock](p, "wire_stock", parse.PrimaryKey("warehouse_id", "sku"))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	view := func(ctx context.Context) (*parse.Resource[wireItem], error) {
@@ -235,11 +241,11 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 		if err != nil {
 			return err
 		}
-		page, err := res.List(r.Context(), req, parse.Scope{})
+		page, err := res.ListPartial(r.Context(), req, parse.Scope{})
 		if err != nil {
 			return err
 		}
-		return parsehttp.WriteList(w, r, req, page)
+		return parsehttp.WriteJSON(w, r, http.StatusOK, page)
 	})
 	mux.Handle("GET /wire_items", list)
 	mux.Handle("POST /wire_items", list)
@@ -389,6 +395,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 			"ParamPageSize": filter.ParamPageSize, "ParamIncludeTotal": filter.ParamIncludeTotal,
 			"ParamIncludeDeleted": filter.ParamIncludeDeleted, "ParamSearch": filter.ParamSearch,
 			"ParamFacets": filter.ParamFacets, "ParamFields": filter.ParamFields, "ParamInclude": filter.ParamInclude,
+			"ParamExpand": filter.ParamExpand,
 		},
 		PageSize:  2,
 		Sort:      "name",
@@ -439,6 +446,27 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 	for _, item := range maskedPage.Items {
 		require.Equal(t, []string{"name"}, slices.Sorted(maps.Keys(item)))
 	}
+
+	// The first page with each item's parts, by GET and by POST: the parts'
+	// keys in _relations, the rows under their own mask in _expanded, and
+	// the item with more parts than the expansion carries in _truncated.
+	expanded := url.Values{
+		filter.ParamSort: {wire.Sort}, filter.ParamPageSize: {pageSize},
+		filter.ParamExpand: {"parts"}, filter.ExpandFieldsParam("parts"): {"state"},
+	}
+	wire.Exchanges["list_expanded"] = record(t, h, listGET(expanded))
+	expandedBody := json.RawMessage(`{"sort":"` + wire.Sort + `","page_size":` + pageSize + `,"expand":["parts"],"` + filter.ExpandFieldsParam("parts") + `":["state"]}`)
+	wire.Exchanges["list_expanded_post"] = record(t, h, wireRequest{Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json", Body: expandedBody})
+	require.JSONEq(t, string(wire.Exchanges["list_expanded"].Response.Body), string(wire.Exchanges["list_expanded_post"].Response.Body))
+	var expandedPage struct {
+		Relations map[string]map[string][]string `json:"_relations"`
+		Truncated map[string][]string            `json:"_truncated"`
+		Expanded  map[string]map[string]wirePart `json:"_expanded"`
+	}
+	require.NoError(t, json.Unmarshal(wire.Exchanges["list_expanded"].Response.Body, &expandedPage))
+	require.Equal(t, map[string]map[string][]string{"parts": {"b": {"p1", "p2"}, "d": {"p4"}}}, expandedPage.Relations)
+	require.Equal(t, map[string][]string{"parts": {"b"}}, expandedPage.Truncated)
+	require.Equal(t, map[string]wirePart{"p1": {State: "ok"}, "p2": {State: "worn"}, "p4": {State: "worn"}}, expandedPage.Expanded["parts"])
 
 	// A list that matches nothing: items [], with its total and facets.
 	none := url.Values{
@@ -497,7 +525,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 		}
 		require.Equal(t, wantStatus, call.Response.Status, "%s: %s", name, call.Response.Body)
 	}
-	require.Equal(t, []string{"error", "facets", "list_backward", "list_empty", "list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "schema", "schema_not_found", "schema_not_modified", "schema_view", "schemas"},
+	require.Equal(t, []string{"error", "facets", "list_backward", "list_empty", "list_expanded", "list_expanded_post", "list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "schema", "schema_not_found", "schema_not_modified", "schema_view", "schemas"},
 		slices.Sorted(maps.Keys(wire.Exchanges)))
 	var stocked parsehttp.PatchAnswer[wireStock]
 	require.NoError(t, json.Unmarshal(wire.Exchanges["patch_composite_key"].Response.Body, &stocked))

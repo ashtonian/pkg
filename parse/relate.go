@@ -33,6 +33,9 @@ type RelatedResource interface {
 	isView() bool
 	tenantGraph() *tenantNode
 	admits(column string, need columnAccess) error
+	// relatedRows is the target as an expansion reads its rows
+	// (Expandable).
+	relatedRows() expandTarget
 }
 
 func (r *resourceCore) liveFilterSchema() *filter.ResourceSchema { return r.filterSchema }
@@ -65,6 +68,10 @@ type Relation struct {
 	includable bool
 	facetable  bool
 	writable   bool
+	expandable bool
+	// expandLimit is the most related rows an expansion carries per owner
+	// (ExpandLimit); nil is DefaultExpandLimit.
+	expandLimit *int
 	// label and description are the relation field's discovery metadata,
 	// as the label and description tags are a column's.
 	label, description string
@@ -165,6 +172,28 @@ func Includable() RelationOption { return func(r *Relation) { r.includable = tru
 // its foreign-key column.
 func Facetable() RelationOption { return func(r *Relation) { r.facetable = true } }
 
+// DefaultExpandLimit is the most related rows an expansion of a relation
+// carries per owner (ExpandLimit overrides it): fewer than an include's
+// DefaultMaxIncludePerRelation keys, as a row weighs more than its key.
+const DefaultExpandLimit = 20
+
+// Expandable lets a list carry the related rows beside their keys
+// (`expand=name`, ListRequest.Expand): a has-many's children, a
+// many-to-many's targets or a belongs-to's target, as visible to the
+// request, each the target resource's row under the relation's own field
+// mask (`fields[name]=…`). The page's _relations name each owner's related
+// keys, a belongs-to's included, capped at ExpandLimit an owner and at the
+// owner's share of the rows a page expands (MaxExpandRows), and _expanded
+// holds the rows they name, once each. An expansion is one hop: the rows
+// carry no includes or expansions of their own. A belongs-to expands
+// through its target's key, which its foreign key must reference.
+func Expandable() RelationOption { return func(r *Relation) { r.expandable = true } }
+
+// ExpandLimit caps the related rows an Expandable relation's expansion
+// carries per owner at n, which is positive; the default is
+// DefaultExpandLimit.
+func ExpandLimit(n int) RelationOption { return func(r *Relation) { r.expandLimit = &n } }
+
 // Writable lets a patch change a many-to-many's membership (replace, add,
 // remove of target keys): pairs are made only with targets the request may
 // relate, and removed only from them. The pair table must hold nothing but
@@ -263,6 +292,10 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	if rel.facetable && (rel.kind == core.BelongsTo || !slices.Equal(rs.OwnerColumns(), r.pk)) {
 		return fmt.Errorf("parse: %s: relation %q: a facet counts owners per key of a relation on the owner's key; facet a belongs-to by its foreign-key column", r.table, name)
 	}
+	err = r.checkExpandable(name, rel, rs)
+	if err != nil {
+		return err
+	}
 	if rel.writable {
 		if rel.kind != core.ManyToMany {
 			return fmt.Errorf("parse: %s: relation %q: only a many-to-many's membership is written through its owner; a belongs-to writes its foreign-key column", r.table, name)
@@ -292,7 +325,8 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 			return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
 		}
 	}
-	if err := r.checkRelation(name, rs, rel.target, rel.includable || rel.facetable); err != nil {
+	err = r.checkRelation(name, rs, rel.target, rel.includable || rel.facetable || rel.expandable)
+	if err != nil {
 		return err
 	}
 	t := rel.target
@@ -302,6 +336,7 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 		Indexed:          rel.indexed || rel.kind == core.BelongsTo,
 		Includable:       rel.includable,
 		Facetable:        rel.facetable,
+		Expandable:       rel.expandable,
 		Label:            rel.label,
 		Description:      rel.description,
 		Relation:         rs,
@@ -339,6 +374,9 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	}
 	addEdge()
 	fs.Fields[name] = field
+	if rel.expandable {
+		r.expansions[name] = r.newExpansion(field, rel)
+	}
 	// Deferred past the membership paths, so a document built at the new
 	// count holds them too.
 	defer r.doc.changed()

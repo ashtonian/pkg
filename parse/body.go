@@ -83,7 +83,8 @@ func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]by
 // parameters (filter.Param*): filter is the filter document itself, an
 // object; sort, cursor and search are strings in their grammars; page_size
 // is a positive integer; include_total and include_deleted are booleans;
-// facets, include and fields are arrays of names. It is validated as
+// facets, include, fields, expand and each expanded relation's
+// fields[relation] are arrays of names. It is validated as
 // ParseListInput validates, with the same limits and error codes. The
 // search is the member search whatever query parameter the search schema
 // advertises (core.WithSearchParam); the schema document states both.
@@ -171,6 +172,20 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 		return decode(&in.Include, "an array of field names")
 	case filter.ParamFields:
 		return decode(&in.Fields, "an array of field names")
+	case filter.ParamExpand:
+		return decode(&in.Expand, "an array of field names")
+	}
+	relation, masks := filter.ExpandFieldsRelation(name)
+	if masks {
+		var fields []string
+		err := decode(&fields, "an array of field names")
+		if err != nil {
+			return err
+		}
+		if in.ExpandFields == nil {
+			in.ExpandFields = map[string][]string{}
+		}
+		in.ExpandFields[relation] = fields
 	}
 	return nil
 }

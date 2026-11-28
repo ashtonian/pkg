@@ -37,6 +37,10 @@ type registryEntry struct {
 	search *filter.SearchSchema
 	doc    *documentCache
 	view   func(context.Context) (registryEntry, error)
+	// mask maps the names a registered resource's field mask may name to
+	// their fields (Resource.maskable); nil for a schema registered without
+	// one (Register).
+	mask map[string]maskField
 }
 
 func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema, doc *documentCache) registryEntry {
@@ -51,7 +55,9 @@ func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss 
 // live as the resource: the registry holds its schemas, not copies, and
 // shares its document.
 func resourceEntry(r *resourceCore) registryEntry {
-	return newEntry(r.table, r.filterSchema, r.patchSchema, r.sortSchema, r.searchSchema, r.doc)
+	e := newEntry(r.table, r.filterSchema, r.patchSchema, r.sortSchema, r.searchSchema, r.doc)
+	e.mask = r.maskable
+	return e
 }
 
 // NewSchemaRegistry creates a registry; opts configure the generator
@@ -282,6 +288,18 @@ type SchemaResponse struct {
 	Patch  *PatchSchemaResponse  `json:"patch,omitempty"`
 	Sort   *SortSchemaResponse   `json:"sort,omitempty"`
 	Search *SearchSchemaResponse `json:"search,omitempty"`
+	// Mask is what a list's field mask may name. Absent for a schema
+	// registered without a resource (Register), whose mask it does not
+	// know.
+	Mask *MaskSchemaResponse `json:"mask,omitempty"`
+}
+
+// MaskSchemaResponse is the JSON representation of a resource's field
+// mask.
+type MaskSchemaResponse struct {
+	// Fields are the names a list's field mask (fields) may name, sorted:
+	// the fields a response carries (ListRequest.Fields).
+	Fields []string `json:"fields"`
 }
 
 // FilterSchemaResponse is the JSON representation of a filter schema.
@@ -312,6 +330,11 @@ type FilterFieldResponse struct {
 	Facetable  bool                    `json:"facetable,omitempty"`
 	Searchable bool                    `json:"searchable,omitempty"`
 	Includable bool                    `json:"includable,omitempty"`
+	// Expandable reports a relation whose related rows a list may carry
+	// beside their keys (`expand`), each the row of the relation's target
+	// resource (Relation.Target), whose schema lists the names the
+	// relation's field mask (`fields[name]`) may hold.
+	Expandable bool                    `json:"expandable,omitempty"`
 	Group      string                  `json:"group,omitempty"`
 	Order      int                     `json:"order,omitempty"`
 	GeoConfig  *GeoFieldConfigResponse `json:"geo_config,omitempty"`
@@ -539,6 +562,10 @@ func (e registryEntry) encoded() *builtDocument {
 // response builds the entry's schema document without its revision.
 func (e registryEntry) response() *SchemaResponse {
 	resp := &SchemaResponse{Version: SchemaVersion, Resource: e.name}
+	fields := slices.Sorted(maps.Keys(e.mask))
+	if fields != nil {
+		resp.Mask = &MaskSchemaResponse{Fields: fields}
+	}
 	if e.filter != nil {
 		resp.Filter = filterSchemaToResponse(e.filter)
 		resp.Key = slices.Clone(e.filter.PrimaryKey)
@@ -579,7 +606,7 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 		Name: f.ExternalName, Label: f.Label, Description: f.Description,
 		DataType: f.DataType, Wire: f.Wire, Operators: f.EffectiveOperators(), Indexed: f.Indexed,
 		Immutable: f.Immutable, EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
-		Searchable: f.Searchable, Includable: f.Includable, Group: f.Group, Order: f.Order,
+		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, Group: f.Group, Order: f.Order,
 	}
 	if f.GeoConfig != nil {
 		resp.GeoConfig = &GeoFieldConfigResponse{

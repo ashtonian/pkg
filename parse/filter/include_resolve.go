@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -42,12 +43,27 @@ type IncludeLookup interface {
 // resolve per tenant, each with its RelationScope.Tenant: a RowTenant is
 // refused.
 func ResolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, opts ...IncludeQueryOption) (IncludeRows, error) {
+	rows, _, err := resolveInclude(ctx, field, ownerKeys, lookup, opts...)
+	return rows, err
+}
+
+// ResolveExpansion answers an expansion outside SQL: ResolveInclude's
+// related keys, and the keys it keeps for some owner, each once and in key
+// order, normalized as the relation's target types (core.NormalizeKey):
+// the keys of the rows BuildExpandQuery's statement joins.
+func ResolveExpansion(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, opts ...IncludeQueryOption) (IncludeRows, []core.Key, error) {
+	return resolveInclude(ctx, field, ownerKeys, lookup, opts...)
+}
+
+// resolveInclude is ResolveInclude and the distinct keys it keeps
+// (ResolveExpansion).
+func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, opts ...IncludeQueryOption) (IncludeRows, []core.Key, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
-		return IncludeRows{}, fmt.Errorf("resolving include: %w", err)
+		return IncludeRows{}, nil, fmt.Errorf("resolving include: %w", err)
 	}
 	if cfg.scope.row.column != "" {
-		return IncludeRows{}, fmt.Errorf("resolving include %s: a lookup reads one tenant's rows; resolve each tenant's owners with RelationScope.Tenant instead of RowTenant", field.ExternalName)
+		return IncludeRows{}, nil, fmt.Errorf("resolving include %s: a lookup reads one tenant's rows; resolve each tenant's owners with RelationScope.Tenant instead of RowTenant", field.ExternalName)
 	}
 	rel := field.Relation
 	// Column by column, as the statement ranks a key of several. Targets
@@ -87,9 +103,10 @@ func ResolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 	}
 	err = relationPairs(ctx, field, ownerKeys, lookup, resolveConfig{scope: cfg.scope, related: cfg.related}, visit)
 	if err != nil {
-		return IncludeRows{}, fmt.Errorf("resolving include %s: %w", field.ExternalName, err)
+		return IncludeRows{}, nil, fmt.Errorf("resolving include %s: %w", field.ExternalName, err)
 	}
 	out := IncludeRows{IDs: map[string][]string{}}
+	kept := map[string]core.Key{}
 	for owner, keys := range byOwner {
 		if len(keys) > cfg.maxPerOwner {
 			out.Truncated = append(out.Truncated, owner)
@@ -99,13 +116,18 @@ func ResolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 		for i, k := range keys {
 			ids[i], err = core.KeyTextOf(rel.TargetTypes, k)
 			if err != nil {
-				return IncludeRows{}, fmt.Errorf("resolving include %s target: %w", field.ExternalName, err)
+				return IncludeRows{}, nil, fmt.Errorf("resolving include %s target: %w", field.ExternalName, err)
 			}
+			kept[ids[i]] = k
 		}
 		out.IDs[owner] = ids
 	}
 	slices.Sort(out.Truncated)
-	return out, nil
+	targets := slices.SortedFunc(maps.Values(kept), compare)
+	if orderErr != nil {
+		return IncludeRows{}, nil, fmt.Errorf("resolving include %s target: %w", field.ExternalName, orderErr)
+	}
+	return out, targets, nil
 }
 
 // ResolveRelationFacet answers a relation facet of BuildFacetQuery outside

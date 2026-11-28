@@ -349,6 +349,21 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		err = items.Do(ctx, http.MethodGet, nil, Call{Query: wire.Exchanges["error"].Request.Query}, &page)
 		checkErrorIs(t, err, client.CodeUnknownField)
 
+		// The parse/client release this module requires has no expansion
+		// members (ListParams.Expand, Page.Expanded), so List cannot ask for
+		// one and Do sends the recorded expansions.
+		for _, exchange := range []string{"list_expanded", "list_expanded_post"} {
+			recorded := wire.Exchanges[exchange].Request
+			call := Call{Query: recorded.Query}
+			method := http.MethodGet
+			if len(recorded.Body) > 0 {
+				call.Body, method = recorded.Body, http.MethodPost
+			}
+			var expanded json.RawMessage
+			must(t, items.Do(ctx, method, nil, call, &expanded))
+			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), string(expanded), exchange)
+		}
+
 		var doc client.Schema
 		err = api.Do(ctx, http.MethodGet, Call{Path: "gadgets/schema"}, &doc)
 		checkErrorIs(t, err, client.CodeSchemaNotFound)

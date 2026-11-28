@@ -32,8 +32,10 @@ commands.MustRelate("device", parse.BelongsTo(devices, "device_id"))
 |---|---|
 | `Indexed()` | An index leads with the correlation columns (the foreign key, or the pair table's owner columns): the relation costs 8 instead of 80 against `MaxCost` (default 50). A belongs-to correlates on the target's key and is always indexed. |
 | `PolicyScoped()` | The related rows are those the server's policy for the target table admits (`Scope.Related[<table>]`), not the request's tenant: rows another tenant shares, such as platform device types. A list using the relation without that policy fails with `filter.ErrRelatedPolicyRequired`. |
-| `References(columns...)` | The columns a foreign key holds when they are not the referenced resource's key, paired with the foreign key's columns by position. An includable or facetable has-many correlates on the owner's key, so it takes no `References` |
+| `References(columns...)` | The columns a foreign key holds when they are not the referenced resource's key, paired with the foreign key's columns by position. An includable, facetable or expandable has-many correlates on the owner's key, and an expandable belongs-to on the target's key, so neither takes `References` |
 | `Includable()` | A list may include the related rows' keys (`include=<name>`): a has-many's children, a many-to-many's targets, as visible to the request ([include related keys](#include-related-keys)). A belongs-to's key is the owner's own foreign-key column |
+| `Expandable()` | A list may return the related rows beside its own (`expand=<name>`), each under its own field mask (`fields[<name>]`): a has-many's children, a belongs-to's parent, a many-to-many's targets, as visible to the request ([expand related rows](#expand-related-rows)) |
+| `ExpandLimit(n)` | The most rows of the relation an expansion carries per owner (`parse.DefaultExpandLimit`, 20); only beside `Expandable()` |
 | `Facetable()` | A list may count its rows per related key (`facets=<name>`): distinct owners per visible child or target ([facet by related keys](#facet-by-related-keys)). A belongs-to facets through its foreign-key column |
 | `Writable()` | A patch may change a many-to-many's membership with target keys ([change membership](#change-membership)). The pair table must hold nothing but the pairs and their tenant |
 | `Describe(label, description)` | The label and description schema discovery serves for the relation field, as the `label` and `description` tags do for a column |
@@ -149,6 +151,39 @@ A lookup reads one tenant's related rows, and a [governed list](#governed-lists)
 ### Include related keys
 
 Declare `Includable()` on a has-many or many-to-many and a list may ask for its related keys: `include=commands,tags` puts each page row's visible related keys in the page's `_relations` — a has-many's live children in the tenant, a many-to-many's pairs whose target is live and in the tenant (or, policy-scoped, admitted by `Scope.Related`). A list includes at most `filter.MaxIncludes` (3) relations (E2083 beyond). A belongs-to's key is the row's own foreign-key column, so it has nothing to include. `_relations` groups related keys by the owner's key, so an includable relation correlates on that key, not on `References` columns; owner and related keys of several columns are named by their text ([keys of several columns](#keys-of-several-columns)).
+
+### Expand related rows
+
+Declare `Expandable()` on a relation and a list may ask for the related rows one hop away: `expand=commands,type` puts each page row's related keys in `_relations`, as an include does, and each related row once in the page's `_expanded`, under its relation and its key's text, however many page rows name it. The rows are the relation's target resource's rows as visible to the request: a has-many's live children in the tenant, a belongs-to's parent, a many-to-many's live targets in the tenant, and for a policy-scoped relation those `Scope.Related` admits. A governed list's rows expand their own tenant's related rows. A has-many or many-to-many expands on the owner's key and a belongs-to by the target's key, so neither takes `References` (`Relate` refuses it); a pair-table tag (`relation:"…"`) names no target resource and has no rows to expand. A relation of the target is not expanded: a second hop (`expand=commands.receipts`) is E2071.
+
+```go
+devices.MustRelate("commands", parse.HasMany(commands, "device_id", parse.Expandable(), parse.ExpandLimit(10)))
+devices.MustRelate("type", parse.BelongsTo(types, "type_id", parse.PolicyScoped(), parse.Expandable()))
+```
+
+```
+GET /devices?expand=commands,type&fields[commands]=status,attempts&page_size=20
+```
+
+```json
+{
+  "items": [{"id": "d1", "type_id": "pt"}],
+  "page_info": {"has_next_page": false, "has_prev_page": false},
+  "_relations": {"commands": {"d1": ["c1", "c2"]}, "type": {"d1": ["pt"]}},
+  "_expanded": {
+    "commands": {"c1": {"status": "pending", "attempts": 1}, "c2": {"status": "failed", "attempts": 5}},
+    "type": {"pt": {"id": "pt", "name": "pump-type"}}
+  }
+}
+```
+
+`fields[<relation>]` is the expanded rows' field mask: names of the target's response fields ([field mask](queries.md#field-mask)), E2071 naming the parameter for any other name, and E2067 for a relation the list does not expand. The rows read the columns the mask names and the target's key, which names each row; a relation without a mask carries every field. The list's own `fields` masks its items alone, and the two are given together: `fields=name&fields[commands]=status` on a query, `{"fields": ["name"], "fields[commands]": ["status"]}` in a body. The bracket names a relation of the list's resource, not a type as JSON:API's sparse fieldsets (`fields[articles]`) do: two relations to one target take a mask each.
+
+Each expansion is bounded twice. An owner carries at most the relation's `ExpandLimit` (20 by default) rows, the first in key order as an include ranks them, and an owner cut there is named in `_truncated`. A page carries at most `MaxExpandRows(n)` related rows (`parse.DefaultMaxExpandRows`, 500), a resource option, shared evenly among the list's expansions: each owner carries at most its relation's share over the page size (`MaxExpandRows / len(expand) / page_size`), and a page too large to carry one row per owner is E2067 on `page_size`. At the default page size of 50 rows, one expansion carries up to 10 rows an owner, two up to 5 each and three up to 3 each; one expansion takes pages of up to 500 rows, three of up to 166. An expansion counts against `filter.MaxIncludes` (3) with the includes (E2083 beyond); a relation both included and expanded counts once and reads its keys under the expansion's cap. An unknown relation is E2071, and a field that is no expandable relation E2083.
+
+Go reads the rows with `parse.ExpandedRows[Command](page, "commands")`: a `map[string]parse.Partial[Command]` by the key text `_relations` names, each carrying the fields of the relation's mask (`Has`, `Fields`), from `List` and `ListPartial` alike. `BuildList` refuses a request that expands: its plan holds no statement for the rows. `BuildFacets` reads no expansion.
+
+On a SQL provider an expansion is one statement after the page (`expand <name>` in a statement error): the relation's pairs, ranked once as its include ranks them, joined by key to the target's rows, so the keys `_relations` names for an expanded relation and the rows `_expanded` carries come from one snapshot without `OneSnapshot()`, and every key has its row. The statement also reads the row of the key one past an owner's cap, which tells a cut list; the page drops it. It returns at most the page's owners times one past the cap, whatever the relation holds: each kept pair joins the one row its key names. A target row several owners name (a many-to-many's shared target, a belongs-to's parent) comes back once per owner and is carried once, all within the page's `MaxExpandRows`. The memory provider resolves the include as `ResolveInclude` does and reads each kept key's row by key.
 
 ### Facet by related keys
 

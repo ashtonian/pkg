@@ -31,4 +31,15 @@ export interface ResourceSchema {
   patch?: PatchSchema;
   sort?: SortSchema;
   search?: SearchSchema;
+  /**
+   * What a list's field mask (`fields`) may name. Absent for a schema the
+   * server registered without a resource, whose mask the client does not check.
+   */
+  mask?: MaskSchema;
+}
+
+/** A resource's field mask (mirrors Go parse.MaskSchemaResponse). */
+export interface MaskSchema {
+  /** The names a field mask may name, sorted: the fields a response carries. */
+  fields: string[];
 }

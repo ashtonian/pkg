@@ -215,6 +215,10 @@ type FieldSchema struct {
 	// Includable opts a relation field into the `?_include=<field>`
 	// projection. Valid only when Relation is non-nil.
 	Includable bool
+	// Expandable reports a relation field whose related rows a list may
+	// carry beside their keys (`?expand=<field>`, Page.Expanded). Valid
+	// only when Relation is non-nil.
+	Expandable bool
 
 	FacetSchema *FacetSchema    // Parsed facet configuration (from `facet` tag).
 	GeoConfig   *GeoFieldConfig // Geo-spatial metadata (from `geo` tag). Non-nil when DataType == FieldTypeGeo.
