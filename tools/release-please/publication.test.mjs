@@ -119,11 +119,29 @@ test('releases of other paths, and of paths below it, are not the path\'s', t =>
   assert.deepEqual([...releaseTagsByCommit(work, 'parse/sdk')], [[core, ['parse/sdk/v1.0.0']]]);
 });
 
-test('an annotated tag counts at the commit it names, and a prerelease is a release', t => {
+test('an annotated tag counts at the commit it names', t => {
   const { git, work, base, release } = scratch(t);
-  const head = release({ parse: '0.2.0-rc.1' }, { tag: false });
-  git('tag', '-a', '-m', 'release', 'parse/v0.2.0-rc.1', head);
-  assert.equal(publication(work, { path: 'parse', before: base, after: head }).tag, 'parse/v0.2.0-rc.1');
+  const head = release({ parse: '0.2.0' }, { tag: false });
+  git('tag', '-a', '-m', 'release', 'parse/v0.2.0', head);
+  assert.equal(publication(work, { path: 'parse', before: base, after: head }).tag, 'parse/v0.2.0');
+});
+
+test('a pre-release is refused as stable-only, at the head, in the push and before it', t => {
+  const { git, work, base, release, commit } = scratch(t);
+  const first = release({ parse: '0.2.0-rc.1' });
+  const earlier = release({ parse: '0.2.0-rc.2' }, { tag: false });
+  git('tag', '-a', '-m', 'release', 'parse/v0.2.0-rc.2', earlier);
+  const head = release({ parse: '0.2.0-rc.3' });
+  assert.deepEqual(publication(work, { path: 'parse', before: base, after: head }), {
+    head, tag: '', refused: [{ tag: 'parse/v0.2.0-rc.1', commit: first }, { tag: 'parse/v0.2.0-rc.2', commit: earlier }, { tag: 'parse/v0.2.0-rc.3', commit: head }], ...NONE,
+  });
+  // One this run tagged before the push asks no run: none publishes a pre-release.
+  const later = commit('feat(parse): next');
+  assert.deepEqual(publication(work, { path: 'parse', before: head, after: later, tagged: [earlier] }), {
+    head: later, tag: '', refused: [{ tag: 'parse/v0.2.0-rc.2', commit: earlier }], ...NONE,
+  });
+  assert.equal(refusal({ tag: 'parse/v0.2.0-rc.3', commit: head }, { path: 'parse', repository: REPOSITORY, head }),
+    `parse/v0.2.0-rc.3 is not published: publication is stable-only, and parse/v0.2.0-rc.3 at ${head} is a pre-release. Delete its tag and GitHub release, or release a stable version`);
 });
 
 test('a release commit tagged twice for one path is refused outright', t => {
@@ -138,7 +156,7 @@ test('the refusal names the runs that check and publish the release from its tag
   const head = 'b'.repeat(40);
   const checks = `Check it with gh workflow run ci.yml -R ${REPOSITORY} --ref parse/v0.2.0, then publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true`;
   assert.equal(
-    refusal(at, { repository: REPOSITORY, head }),
+    refusal(at, { path: 'parse', repository: REPOSITORY, head }),
     `parse/v0.2.0 is not published: npm provenance attests a run's own commit, and this push brought ${at.commit} before its head ${head}, so no run publishes it. ${checks}`,
   );
 });
@@ -263,7 +281,7 @@ test('the command writes the selection as step outputs, from a shallow clone too
   const run = await cli(clone('--depth=1', '--no-tags'), ['--path', 'parse', '--pushed', `${base}..${head}`]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.equal(run.outputs.tag, 'parse/v0.3.0');
-  assert.equal(run.outputs.refusals, refusal({ tag: 'parse/v0.2.0', commit: first }, { repository: REPOSITORY, head }));
+  assert.equal(run.outputs.refusals, refusal({ tag: 'parse/v0.2.0', commit: first }, { path: 'parse', repository: REPOSITORY, head }));
   assert.equal(run.stdout, `parse: ${head} is tagged parse/v0.3.0; publish follows the push's ci\n`
     + `parse: parse/v0.2.0, tagged at ${first} before the push's head, has no run of its own; unpublished fails naming it\n`);
 

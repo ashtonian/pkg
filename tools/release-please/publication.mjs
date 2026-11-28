@@ -40,14 +40,20 @@ function isAncestor(repoDir, commit, before) {
   throw new Error(`git merge-base --is-ancestor ${commit} ${before}: ${stderr.trim() || `exit ${status}`}`);
 }
 
-// publication returns what a push's run publishes of path: tag, the release
-// tagged at after ('' for none); refused, the {tag, commit} of each release
-// tagged at a release commit the push brought before after, oldest first;
+// isPrerelease says whether a release tag of path names a pre-release, which
+// is never published: publication is stable-only.
+export const isPrerelease = (path, tag) => tag.slice(releaseTag({ path, version: '' }).length).includes('-');
+
+// publication returns what a push's run publishes of path: tag, the stable
+// release tagged at after ('' for none); refused, the {tag, commit} of each
+// release tagged at a release commit the push brought before after, oldest
+// first, then a pre-release tagged at after, or before the push by this run;
 // and of the commits tagged (the run's release_shas), earlier, the {tag,
-// commit} of each release at a commit before the push, whose own push's run
-// may still publish it, and later, those at a commit after the push, whose
-// own push's run is to come. The clone needs the push's history and the tags
-// release-please created; a shallow one fetches both (pushedReleaseCommits).
+// commit} of each stable release at a commit before the push, whose own
+// push's run may still publish it, and later, those at a commit after the
+// push, whose own push's run is to come. The clone needs the push's history
+// and the tags release-please created; a shallow one fetches both
+// (pushedReleaseCommits).
 export function publication(repoDir, { path, remote = 'origin', before, after, tagged = [] }) {
   const commits = pushedReleaseCommits(repoDir, { remote, before, after });
   const head = gitIn(repoDir)('rev-parse', '--verify', `${after}^{commit}`).trim();
@@ -61,13 +67,19 @@ export function publication(repoDir, { path, remote = 'origin', before, after, t
     const tag = tagAt(commit);
     return tag === undefined ? [] : [{ tag, commit }];
   };
-  const refused = commits.filter(commit => commit !== head).flatMap(released);
+  const stable = release => !isPrerelease(path, release.tag);
+  const atHead = released(head);
   const outside = [...new Set(tagged)].filter(commit => commit !== head && !commits.includes(commit)).flatMap(released);
+  const beforePush = outside.filter(release => isAncestor(repoDir, release.commit, before));
   return {
     head,
-    tag: tagAt(head) ?? '',
-    refused,
-    earlier: outside.filter(release => isAncestor(repoDir, release.commit, before)),
+    tag: atHead.filter(stable)[0]?.tag ?? '',
+    refused: [
+      ...commits.filter(commit => commit !== head).flatMap(released),
+      ...atHead.filter(release => !stable(release)),
+      ...beforePush.filter(release => !stable(release)),
+    ],
+    earlier: beforePush.filter(stable),
     later: outside.filter(release => !isAncestor(repoDir, release.commit, before)),
   };
 }
@@ -94,8 +106,12 @@ export const unpublishedEarlier = settled => settled.filter(release => release.e
 const howToPublish = (tag, repository) => `Check it with gh workflow run ci.yml -R ${repository} --ref ${tag}, `
   + `then publish it with gh workflow run release-please.yml -R ${repository} --ref ${tag} -f tag=${tag} -f publish=true`;
 
-// refusal says why a refused release is not published and how to publish it.
-export function refusal({ tag, commit }, { repository, head }) {
+// refusal says why a refused release is not published and how to publish it;
+// a pre-release, never published, says so instead.
+export function refusal({ tag, commit }, { path, repository, head }) {
+  if (isPrerelease(path, tag)) {
+    return `${tag} is not published: publication is stable-only, and ${tag} at ${commit} is a pre-release. Delete its tag and GitHub release, or release a stable version`;
+  }
   return `${tag} is not published: npm provenance attests a run's own commit, and this push brought ${commit} before its head ${head}, so no run publishes it. ${howToPublish(tag, repository)}`;
 }
 

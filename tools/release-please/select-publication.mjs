@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { Output } from './outputs.mjs';
-import { earlierPublication, earlierRefusal, publication, refusal, unpublishedEarlier } from './publication.mjs';
+import { earlierPublication, earlierRefusal, isPrerelease, publication, refusal, unpublishedEarlier } from './publication.mjs';
 import { PushOutsideHistory, parsePushed, parseReleaseShas } from './release-sums.mjs';
 import { actionsRuns } from './runs.mjs';
 
@@ -52,7 +52,10 @@ async function main() {
   }
   const { head, tag, refused, earlier, later } = selected;
   console.log(tag === '' ? `${args.path}: no release is tagged at ${head}; nothing to publish` : `${args.path}: ${head} is tagged ${tag}; publish follows the push's ci`);
-  for (const { tag: other, commit } of refused) console.log(`${args.path}: ${other}, tagged at ${commit} before the push's head, has no run of its own; unpublished fails naming it`);
+  for (const { tag: other, commit } of refused) {
+    const why = isPrerelease(args.path, other) ? ', is a pre-release, and publication is stable-only' : " before the push's head, has no run of its own";
+    console.log(`${args.path}: ${other}, tagged at ${commit}${why}; unpublished fails naming it`);
+  }
   for (const { tag: other, commit } of later) console.log(`${args.path}: ${other}, tagged by this run at ${commit} after the push's head, is its own push's run's to publish`);
 
   const runsOf = actionsRuns({
@@ -69,7 +72,7 @@ async function main() {
   const unpublished = unpublishedEarlier(settled);
   for (const release of unpublished) console.log(`${args.path}: ${release.tag}, tagged by this run at ${release.commit} before the push, has no run that publishes it; unpublished fails naming it`);
   const refusals = [
-    ...refused.map(release => refusal(release, { repository: args.repo, head })),
+    ...refused.map(release => refusal(release, { path: args.path, repository: args.repo, head })),
     ...unpublished.map(release => earlierRefusal(release, { repository: args.repo, workflow: args.workflow })),
   ];
 
