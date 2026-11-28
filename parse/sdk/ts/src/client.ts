@@ -10,6 +10,7 @@ import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValid
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
 import type { ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions } from "./core/types.js";
+import { trimSpace } from "./core/wire.js";
 import type { FacetOptions, FacetResult, FilterSchema, ListOptions, ListResult, SortField } from "./filter/types.js";
 import type { RelatedSchemas } from "./filter/validate.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
@@ -734,7 +735,7 @@ export function createClient(cfg: ClientConfig): Client {
         }
       }));
     }
-    if (opts.search?.trim() && !v.isSearchEnabled()) {
+    if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
       throw new SchemaValidationError("search", "E2067", "this resource has no search fields");
     }
   }

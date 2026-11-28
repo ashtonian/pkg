@@ -13,6 +13,7 @@
  */
 
 import { SchemaValidationError } from "./core/errors.js";
+import { trimSpace } from "./core/wire.js";
 import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from "./filter/types.js";
 import { type RelatedSchemas, relatedTargets, validateFilter } from "./filter/validate.js";
 import { validateSort as validateSortImpl } from "./filter/validate.js";
@@ -35,12 +36,12 @@ const noPatch: PatchSchema = { paths: {}, max_operations: 0 };
 const noSort: SortSchema = { fields: {}, max_fields: 0 };
 
 /** The names a list parameter (`include`, `expand`, a `fields` mask)
- *  lists, as the server reads them: each trimmed, blank and repeated ones
- *  skipped. */
+ *  lists, as the server reads them: each trimmed as Go trims it, blank and
+ *  repeated ones skipped. */
 function listNames(names: readonly string[]): string[] {
   const out = new Set<string>();
   for (const raw of names) {
-    const name = raw.trim();
+    const name = trimSpace(raw);
     if (name !== "") {
       out.add(name);
     }

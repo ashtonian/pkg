@@ -314,6 +314,7 @@ Credentials go in `headers` (`Authorization`), sent with every request to `baseU
 | `src/core/errors.ts` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError` |
 | `src/core/json.ts` | `encodeJSON`, the one encoder of every JSON payload the client sends, refusing every value it would write as `null` that is not `null`; RFC 6901 pointer tokens |
 | `src/core/problem.ts` | RFC 9457 `Problem` and `FieldError`: recognition and normalization |
+| `src/core/wire.ts` | `Wire` and `fromWire`, a string-wire operand's value as Go's `core.FromWire` reads it; `trimSpace`, text trimmed as the server's `strings.TrimSpace` trims an include, expand or fields name and a search (U+0085 trimmed, U+FEFF kept, unlike `String.prototype.trim`) |
 | `src/core/types.ts` | Shared types: `ErrorBody`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions` and `ResourceSendOptions` (a `request`'s query, body and response) |
 | `docs/generated-sdks.md` | What a generated SDK keeps and what it takes from this package |
 

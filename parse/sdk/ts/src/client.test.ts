@@ -1243,6 +1243,9 @@ describe("validation before sending", () => {
     await expect(items.list({ search: "drill" })).rejects.toMatchObject({ code: "E2067", field: "search" });
     await expect(items.facets(["name"], { search: "drill" })).rejects.toMatchObject({ code: "E2067" });
     await expect(items.list({ search: "  " })).resolves.toBeDefined();
+    // The server trims a search as Go's strings.TrimSpace does: U+0085 is blank, U+FEFF a search.
+    await expect(items.list({ search: "\u0085" })).resolves.toBeDefined();
+    await expect(items.list({ search: "﻿" })).rejects.toMatchObject({ code: "E2067", field: "search" });
   });
 });
 

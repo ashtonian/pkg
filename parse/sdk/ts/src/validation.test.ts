@@ -154,6 +154,9 @@ describe("expansion validation", () => {
     expect(() => { owners.validateInclude([" kids "]); }).toThrow("include field 'kids' does not exist");
     expect(() => { owners.validateExpand([" children ", "", "  "], ["children"]); }).not.toThrow();
     expect(() => { owners.validateExpand([" kids "]); }).toThrow("expand field 'kids' does not exist");
+    // Go's strings.TrimSpace trims U+0085 and keeps U+FEFF; String.prototype.trim does the reverse.
+    expect(() => { owners.validateInclude(["\u0085children\u0085"]); }).not.toThrow();
+    expect(() => { owners.validateInclude(["﻿children"]); }).toThrow("does not exist");
   });
 
   it("checks a mask against the target's names", () => {
