@@ -280,8 +280,9 @@ func TestCompositeKey_UpdateTargets(t *testing.T) {
 
 	plan, err = r.BuildUpdate(p, parse.ByKeys(parse.Key{"w1", "a"}, parse.Key{"w2", "b"}), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `("stock_rows"."warehouse_id", "stock_rows"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM jsonb_populate_recordset(NULL::"stock_rows", $3) AS "k")`)
-	assert.Len(t, plan.Owner.Args, 3, "the set binds one parameter however many keys it holds")
+	assert.Contains(t, plan.Owner.SQL, `("stock_rows"."warehouse_id", "stock_rows"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM `+
+		`unnest(COALESCE($3, ARRAY[(NULL::"stock_rows")."warehouse_id"]), COALESCE($4, ARRAY[(NULL::"stock_rows")."sku"])) AS "k"("warehouse_id", "sku"))`)
+	assert.Len(t, plan.Owner.Args, 4, "the set binds a parameter per key column however many keys it holds")
 
 	for _, tc := range []struct {
 		name   string

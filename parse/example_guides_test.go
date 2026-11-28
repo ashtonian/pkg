@@ -416,8 +416,8 @@ func Example_include() {
 	fmt.Println(q.SQL)
 	fmt.Println(q.Args)
 	// Output:
-	// SELECT CAST("owners__"."product_id" AS TEXT), CAST(include__.parse__target AS TEXT) FROM jsonb_populate_recordset(NULL::"product_collections", $1) AS "owners__" CROSS JOIN LATERAL (SELECT DISTINCT ON (parse__target) "j"."collection_id" AS parse__target FROM "product_collections" j WHERE "j"."product_id" = "owners__"."product_id" ORDER BY parse__target LIMIT 101) include__ ORDER BY "owners__"."product_id", include__.parse__target
-	// [[{"product_id":"0190f3c2-0000-7000-8000-000000000011"},{"product_id":"0190f3c2-0000-7000-8000-000000000012"}]]
+	// SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT) FROM unnest(COALESCE($1, ARRAY[(NULL::"product_collections")."product_id"])) AS "owners__"("parse__owner") CROSS JOIN LATERAL (SELECT DISTINCT ON (parse__target) "j"."collection_id" AS parse__target FROM "product_collections" j WHERE "j"."product_id" = "owners__"."parse__owner" ORDER BY parse__target LIMIT 101) include__ ORDER BY "owners__"."parse__owner", include__.parse__target
+	// [[0190f3c2-0000-7000-8000-000000000011 0190f3c2-0000-7000-8000-000000000012]]
 }
 
 // Example_jsonDocuments: a JSON column is compared or contained as a whole

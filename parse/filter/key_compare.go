@@ -158,12 +158,12 @@ func (s keySetOn) position(i int) []any {
 
 // KeyIn renders the key columns of table, each qualified by alias and
 // typed by types, as a row IN keys — NOT IN when member is false — the
-// keys bound as one parameter whatever their number. A column and each
-// key's value compare as a filter compares the column's type (keyOperand):
-// a decimal by value, a date by its calendar day. One column compares
-// `= ANY` its typed array, as `$in` does; several read the keys back as
-// rows of table's own row type (jsonb_populate_recordset), so each
-// position takes its column's type and the key index serves the semi-join.
+// keys bound as one parameter per column whatever their number. A column
+// and each key's value compare as a filter compares the column's type
+// (keyOperand): a decimal by value, a date by its calendar day. One column
+// compares `= ANY` its typed array, as `$in` does; several read the keys
+// back as rows of their columns alone (keySetOn.pgRows), so each position
+// takes its column's type and the key index serves the semi-join.
 func (d PostgresDialect) KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
 	return d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
 }
@@ -185,34 +185,38 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 		}
 		return s.row(d) + " <> ALL(" + param + ")", nil
 	}
-	records, err := s.records(columns)
+	rows, err := s.pgRows(d, "k", columns, bind)
 	if err != nil {
 		return "", err
 	}
 	selected := make([]string, len(s.fields))
 	for i, f := range s.fields {
-		selected[i] = keyOperand(d, keyField(f.ExternalName, qualified(d, "k", f.ExternalName), core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}))
+		selected[i] = keyOperand(d, keyField(f.ExternalName, qualified(d, "k", f.ExternalName), types[i]))
 	}
-	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM jsonb_populate_recordset(NULL::" + quoteTable(d, table) +
-		", " + bind(records) + ") AS " + d.QuoteIdent("k") + ")", nil
+	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM " + rows + ")", nil
 }
 
-// records is the set's keys as the JSON array of objects PostgreSQL reads
-// back as rows of the set's table (jsonb_populate_recordset), each key's
-// value under its column's name, so each takes its column's type.
-func (s keySetOn) records(columns []string) (string, error) {
-	doc := make([]map[string]any, len(s.keys))
-	for i, key := range s.keys {
-		doc[i] = make(map[string]any, len(columns))
-		for j, c := range columns {
-			doc[i][c] = key[j]
+// pgRows reads the set's keys back as rows of alias holding a column per
+// key column, under names: one array parameter per column (pgSetParam),
+// unnested in step. A parameter takes its column's own array type, which
+// PostgreSQL infers from a NULL of the column (`(NULL::<table>).<column>`)
+// as `= ANY` infers it from the column, and a decimal's binds as numeric.
+// No other column of the table is read back, so no other column's type
+// constraint (a NOT NULL domain) applies and no other column reaches the
+// statement's scope.
+func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any) string) (string, error) {
+	arrays, quoted := make([]string, len(s.fields)), make([]string, len(s.fields))
+	for i, f := range s.fields {
+		param, err := pgSetParam(f, s.position(i), bind)
+		if err != nil {
+			return "", fmt.Errorf("key set on %s: %w", s.table, err)
 		}
+		if f.DataType != core.FieldTypeDecimal {
+			param = "COALESCE(" + param + ", ARRAY[(NULL::" + quoteTable(d, s.table) + ")." + d.QuoteIdent(f.ExternalName) + "])"
+		}
+		arrays[i], quoted[i] = param, d.QuoteIdent(names[i])
 	}
-	arr, err := json.Marshal(doc)
-	if err != nil {
-		return "", fmt.Errorf("key set on %s: %w", s.table, err)
-	}
-	return string(arr), nil
+	return "unnest(" + strings.Join(arrays, ", ") + ") AS " + d.QuoteIdent(alias) + "(" + strings.Join(quoted, ", ") + ")", nil
 }
 
 // pgSetParam binds a set's members as the array `= ANY` compares f with:

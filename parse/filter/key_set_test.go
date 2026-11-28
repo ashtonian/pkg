@@ -4,6 +4,7 @@ package filter_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,8 +56,9 @@ func TestKeyConstraint_SQL(t *testing.T) {
 		{"$eq", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpEq, Value: core.Key{"w1", "a"}},
 			`("stock_items"."warehouse_id" = $1 AND "stock_items"."sku" = $2)`, []any{"w1", "a"}},
 		{"postgres $in", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}, {"w2", "b"}}},
-			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM jsonb_populate_recordset(NULL::"stock_items", $1) AS "k")`,
-			[]any{`[{"sku":"a","warehouse_id":"w1"},{"sku":"b","warehouse_id":"w2"}]`}},
+			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($1, ARRAY[(NULL::"stock_items")."warehouse_id"]), ` +
+				`COALESCE($2, ARRAY[(NULL::"stock_items")."sku"])) AS "k"("warehouse_id", "sku"))`,
+			[]any{[]string{"w1", "w2"}, []string{"a", "b"}}},
 		{"sqlite $in", filter.SQLiteDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}, {"w2", "b"}}},
 			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?1))`,
 			[]any{`[["w1","a"],["w2","b"]]`}},
@@ -107,8 +109,9 @@ func TestKeyIn_TypedColumns(t *testing.T) {
 		{
 			name: "postgres device and instant", dialect: filter.PostgresDialect{}, columns: []string{"device_id", "at"}, types: []core.TypeInfo{str, at},
 			keys: []core.Key{{"d1", "2026-01-02T04:04:05+01:00"}}, member: true,
-			sql:  `("p"."device_id", "p"."at") IN (SELECT "k"."device_id", "k"."at" FROM jsonb_populate_recordset(NULL::"readings", $1) AS "k")`,
-			args: []any{`[{"at":"2026-01-02T03:04:05.000000000Z","device_id":"d1"}]`},
+			sql: `("p"."device_id", "p"."at") IN (SELECT "k"."device_id", "k"."at" FROM unnest(COALESCE($1, ARRAY[(NULL::"readings")."device_id"]), ` +
+				`COALESCE($2, ARRAY[(NULL::"readings")."at"])) AS "k"("device_id", "at"))`,
+			args: []any{[]string{"d1"}, []time.Time{time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)}},
 		},
 		{
 			name: "sqlite device and instant", dialect: filter.SQLiteDialect{}, columns: []string{"device_id", "at"}, types: []core.TypeInfo{str, at},

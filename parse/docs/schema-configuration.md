@@ -102,11 +102,11 @@ SELECT "stock"."warehouse_id", "stock"."sku", "stock"."qty" FROM "stock" WHERE "
 [0]
 UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id" = $2 AND "stock"."sku" = $3) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
 [7 w1 a]
-UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM jsonb_populate_recordset(NULL::"stock", $2) AS "k") RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
-[7 [{"sku":"a","warehouse_id":"w1"},{"sku":"a","warehouse_id":"w2"}]]
+UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
+[7 [w1 w2] [a a]]
 ```
 
-The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as one parameter. PostgreSQL reads the set as rows of the table's own type (`jsonb_populate_recordset`), which types each value as its column; SQLite reads it with `json_each`, each column by position (`json_extract(value, '$[0]')`).
+The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as a parameter per key column, however many keys it holds. PostgreSQL reads the set as rows of the key columns alone (`unnest`), each array typed as its column (`ARRAY[(NULL::"stock")."sku"]`), so a key of a uuid, enum or domain column compares as that column, and no other column of the table is read; a decimal column's array binds as `numeric[]` from each key's canonical text. SQLite reads the set as one JSON parameter with `json_each`, each column by position (`json_extract(value, '$[0]')`).
 
 ## Parser and generator options
 

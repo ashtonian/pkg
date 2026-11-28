@@ -14,7 +14,7 @@ import (
 // together, equal one of Keys, each holding a canonical value per field in
 // field order. Table is the table the fields are columns of: a statement
 // may read them under an alias, but PostgreSQL types the bound set by the
-// table's own row type.
+// table's own columns, an array per field.
 type KeySet struct {
 	Table  string
 	Fields []*FieldSchema
@@ -25,8 +25,8 @@ type KeySet struct {
 // compiles exactly as a constraint on Field does, an empty set as an empty
 // `$in`; a key of several columns is an AND of equalities under OpEq and a
 // KeySet under OpIn, over stored columns only: a computed column
-// (ResourceSchema.Computed) has no place in the table's row type the set is
-// typed by, and reading the stored column beneath it would test another
+// (ResourceSchema.Computed) is no column of the table the set is typed by,
+// and reading the stored column beneath it would test another
 // value than a constraint on the field alone does.
 func keyNode(norm *FilterParser, schema *ResourceSchema, c *PolicyConstraint) (*FilterNode, error) {
 	if c.Field != "" || c.Member != nil {

@@ -17,6 +17,46 @@ import (
 	"github.com/ashtonian/pkg/parse/internal/dbtest"
 )
 
+// pairField is an includable relation field over rel, its owner
+// correlated on ownerTable's id.
+func pairField(ownerTable string, rel *core.RelationSchema) *filter.FieldSchema {
+	field := &filter.FieldSchema{
+		ExternalName: "related", DataType: core.FieldTypeString, Includable: true, Relation: rel,
+		RelatedBy: []*filter.FieldSchema{{ExternalName: "id", Table: ownerTable, Column: "id", DataType: core.FieldTypeString}},
+	}
+	return field
+}
+
+// hasManyOf is a has-many of table's rows, keyed by id, by their owner_id.
+func hasManyOf(table string) *core.RelationSchema {
+	rel := &core.RelationSchema{
+		Kind: core.HasMany, JoinTable: table, SourceColumns: []string{"owner_id"}, TargetColumns: []string{"id"},
+		SourceTypes: textKey(), TargetTypes: textKey(),
+	}
+	return rel
+}
+
+// manyToManyOf pairs owners with target's rows, keyed by id, through
+// pairs' owner_id and target_id.
+func manyToManyOf(pairs, target string) *core.RelationSchema {
+	rel := &core.RelationSchema{
+		Kind: core.ManyToMany, JoinTable: pairs, SourceColumns: []string{"owner_id"}, TargetColumns: []string{"target_id"},
+		SourceTypes: textKey(), TargetTypes: textKey(), TargetTable: target, TargetKeys: []string{"id"},
+	}
+	return rel
+}
+
+// belongsToOf is a belongs-to of child's rows to parent's by their
+// owner_id, as parse reads its expansion: a many-to-many through the
+// child's own table, from its id to the parent's key its owner_id holds.
+func belongsToOf(child, parent string) *core.RelationSchema {
+	rel := &core.RelationSchema{
+		Kind: core.ManyToMany, JoinTable: child, SourceColumns: []string{"id"}, OwnerKey: []string{"id"}, TargetColumns: []string{"owner_id"},
+		SourceTypes: textKey(), TargetTypes: textKey(), TargetTable: parent, TargetKeys: []string{"id"},
+	}
+	return rel
+}
+
 // An include and an expansion read each owner's pairs only to the cap and
 // one past it, however many the owner has, where the junction's index on
 // the owner and then the related key in code-point order orders them: an
@@ -43,14 +83,7 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "pair_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id"), text("state")}}, children)
 		dbtest.Exec(t, db, "CREATE INDEX pair_children_owner ON pair_children (owner_id, "+b.dialect.CodePointOrder("id")+")", "ANALYZE")
 
-		field := &filter.FieldSchema{
-			ExternalName: "children", DataType: core.FieldTypeString, Includable: true,
-			Relation: &core.RelationSchema{
-				Kind: core.HasMany, JoinTable: "pair_children", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"id"},
-				SourceTypes: textKey(), TargetTypes: textKey(),
-			},
-			RelatedBy: []*filter.FieldSchema{{ExternalName: "id", Table: "pair_owners", Column: "id", DataType: core.FieldTypeString}},
-		}
+		field := pairField("pair_owners", hasManyOf("pair_children"))
 		want := filter.IncludeRows{
 			IDs: map[string][]string{
 				"big": {"c0000", "c0001", "c0002"},
@@ -58,100 +91,222 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 			},
 			Truncated: []string{"big"},
 		}
-		cap := filter.WithMaxIncludePerRelation(perOwner)
-		readsAtMost := len(owners) * (perOwner + 1)
+		capped := filter.WithMaxIncludePerRelation(perOwner)
+		readsAtMost := float64(len(owners) * (perOwner + 1))
 
-		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, cap)
+		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, capped)
 		require.NoError(t, err)
 		assert.Equal(t, want, includeRows(t, db, include))
 
-		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, cap)
+		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "state", Term: `"pair_children"."state"`}}, capped)
 		require.NoError(t, err)
-		statement := expand.SQL(`"pair_children"."state"`)
-		expanded, states, err := expandedPairs(t, db, statement, expand)
-		require.NoError(t, err, statement)
+		expanded, states, err := expandedPairs(t, db, expand, 1)
+		require.NoError(t, err, expand.SQL)
 		assert.Equal(t, want, expanded)
 		assert.Len(t, states, perOwner+2*(len(owners)-1), "no row past the cap")
 
 		switch b.engine {
 		case Postgres:
-			assert.LessOrEqual(t, pgRowsRead(t, db, include.SQL, include.Args, "j"), float64(readsAtMost), include.SQL)
-			assert.LessOrEqual(t, pgRowsRead(t, db, statement, expand.Args, "j"), float64(readsAtMost), statement)
+			assert.LessOrEqual(t, pgRowsRead(t, db, include.SQL, include.Args, "j"), readsAtMost, include.SQL)
+			assert.LessOrEqual(t, pgRowsRead(t, db, expand.SQL, expand.Args, "pair_children"), readsAtMost, expand.SQL)
 		case SQLite:
 			for _, query := range []struct {
 				sql  string
 				args []any
-			}{{include.SQL, include.Args}, {statement, expand.Args}} {
+			}{{include.SQL, include.Args}, {expand.SQL, expand.Args}} {
 				searchesEachOwnersFirstPairs(t, sqlitePlan(t, db, query.sql, query.args), "pair_children_owner")
 			}
 		}
 	})
 }
 
+// An expansion's columns read the related table as the target's own
+// statements do, whichever relation reaches it: a computed column naming
+// the table's columns bare reads the related row's, though the owner's
+// table, the junction and the target share those names, and on
+// PostgreSQL a system column (xmin) and the whole row (to_jsonb) read the
+// table itself, the whole row holding the table's columns alone. A row
+// tenant's owner row, joined to read its tenant, leaves the names alone
+// too.
+func expandReadsTermsReadTheTableAlone(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		text := func(name string) sqlColumn { return column[string](name).required() }
+		shared := func(name string, columns ...sqlColumn) sqlTable {
+			table := sqlTable{name: name, key: []string{"id"}, columns: append([]sqlColumn{text("id"), text("tenant_id"), text("title")}, columns...)}
+			return table
+		}
+		b.load(t, db, shared("bare_owners"), [][]any{{"o1", "t1", "Owner One"}, {"o2", "t1", "Owner Two"}})
+		b.load(t, db, shared("bare_children", text("owner_id")),
+			[][]any{{"c1", "t1", "Child One", "o1"}, {"c2", "t1", "Child Two", "o1"}, {"c3", "t1", "Child Three", "o2"}})
+		b.load(t, db, shared("bare_targets"), [][]any{{"k1", "t1", "Target One"}, {"k2", "t1", "Target Two"}})
+		b.load(t, db, sqlTable{name: "bare_pairs", columns: []sqlColumn{text("owner_id"), text("target_id"), text("tenant_id"), text("title")}},
+			[][]any{{"o1", "k1", "t1", "Pair"}, {"o1", "k2", "t1", "Pair"}, {"o2", "k1", "t1", "Pair"}})
+
+		// terms are the columns read of table: its key, its title lowered
+		// through a bare column name, and on PostgreSQL whether xmin reads
+		// and how many columns the whole row holds.
+		terms := func(table string) []filter.ExpandColumn {
+			columns := []filter.ExpandColumn{{Name: "id", Term: `"` + table + `"."id"`}, {Name: "label", Term: `lower(title) AS "label"`}}
+			if b.engine == Postgres {
+				columns = append(columns,
+					filter.ExpandColumn{Name: "versioned", Term: `CAST(CAST("` + table + `".xmin AS TEXT) IS NOT NULL AS TEXT) AS "versioned"`},
+					filter.ExpandColumn{Name: "width", Term: `CAST((SELECT count(*) FROM jsonb_object_keys(to_jsonb("` + table + `"))) AS TEXT) AS "width"`})
+			}
+			return columns
+		}
+		// read is the expansion's rows' columns after the key, by key.
+		read := func(t *testing.T, field *filter.FieldSchema, owners []core.Key, table string, opts ...filter.IncludeQueryOption) map[string][]string {
+			t.Helper()
+			columns := terms(table)
+			q, err := filter.BuildExpandQuery(field, b.dialect, owners, columns, opts...)
+			require.NoError(t, err)
+			_, values, err := expandedPairs(t, db, q, len(columns))
+			require.NoError(t, err, q.SQL)
+			out := make(map[string][]string, len(values))
+			for _, row := range values {
+				out[row[0]] = row[1:]
+			}
+			return out
+		}
+		row := func(label string, width int) []string {
+			values := []string{label}
+			if b.engine == Postgres {
+				values = append(values, "true", fmt.Sprint(width))
+			}
+			return values
+		}
+		children := map[string][]string{"c1": row("child one", 4), "c2": row("child two", 4), "c3": row("child three", 4)}
+		targets := map[string][]string{"k1": row("target one", 3), "k2": row("target two", 3)}
+		parents := map[string][]string{"o1": row("owner one", 3), "o2": row("owner two", 3)}
+		owners := []core.Key{{"o1"}, {"o2"}}
+
+		assert.Equal(t, children, read(t, pairField("bare_owners", hasManyOf("bare_children")), owners, "bare_children"), "a has-many")
+		assert.Equal(t, targets, read(t, pairField("bare_owners", manyToManyOf("bare_pairs", "bare_targets")), owners, "bare_targets"), "a many-to-many")
+		assert.Equal(t, parents, read(t, pairField("bare_children", belongsToOf("bare_children", "bare_owners")), []core.Key{{"c1"}, {"c2"}, {"c3"}}, "bare_owners"),
+			"a belongs-to")
+
+		owner := &filter.ResourceSchema{Name: "bare_owners", Fields: map[string]*filter.FieldSchema{
+			"id":        {ExternalName: "id", Column: "id", DataType: core.FieldTypeString},
+			"tenant_id": {ExternalName: "tenant_id", Column: "tenant_id", DataType: core.FieldTypeString},
+		}}
+		rowTenant := []filter.IncludeQueryOption{filter.WithIncludeRelationScope(filter.RelationScope{RowTenant: "tenant_id"}), filter.WithIncludeOwner(owner)}
+		hasMany := hasManyOf("bare_children")
+		hasMany.TenantColumn, hasMany.OwnerKey = "tenant_id", []string{"id"}
+		assert.Equal(t, children, read(t, pairField("bare_owners", hasMany), owners, "bare_children", rowTenant...), "a has-many in the owner row's tenant")
+		manyToMany := manyToManyOf("bare_pairs", "bare_targets")
+		manyToMany.TenantColumn, manyToMany.OwnerKey = "tenant_id", []string{"id"}
+		assert.Equal(t, targets, read(t, pairField("bare_owners", manyToMany), owners, "bare_targets", rowTenant...), "a many-to-many in the owner row's tenant")
+	})
+}
+
 // A table column named as a column an expansion's statement computes never
-// reads as either: a has-many's expansion on PostgreSQL reads the related
-// rows beside its computed columns, under the table's name, so the
-// statement fails as an ambiguous column reference; SQLite's computed
-// columns are on the owners' rows, so its statement reads the table's own
-// column and the pairs it computes. An include computes its columns apart
-// from the junction's on both.
-func expandReadsNoComputedColumnFromTheTable(t *testing.T, engine Engine) {
+// reads as either: an expansion refuses to read a column of such a name,
+// and the table's own columns of those names, unread, leave its pairs and
+// rows alone.
+func expandReadsTableColumnsOfComputedNames(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
 		text := func(name string) sqlColumn { return column[string](name).required() }
 		b.load(t, db, sqlTable{name: "clash_children", key: []string{"id"}, columns: []sqlColumn{
-			text("id"), text("owner_id"), text("parse__rank"), text("parse__more"),
+			text("id"), text("owner_id"), text("state"), text("parse__target"), text("parse__rank"), text("parse__more"),
 		}}, [][]any{
-			{"a1", "a", "table rank", "table more"}, {"a2", "a", "table rank", "table more"}, {"a3", "a", "table rank", "table more"},
-			{"b1", "b", "table rank", "table more"},
+			{"a1", "a", "on", "x", "x", "x"}, {"a2", "a", "off", "x", "x", "x"}, {"a3", "a", "on", "x", "x", "x"},
+			{"b1", "b", "off", "x", "x", "x"},
 		})
-		field := &filter.FieldSchema{
-			ExternalName: "children", DataType: core.FieldTypeString, Includable: true,
-			Relation: &core.RelationSchema{
-				Kind: core.HasMany, JoinTable: "clash_children", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"id"},
-				SourceTypes: textKey(), TargetTypes: textKey(),
-			},
-			RelatedBy: []*filter.FieldSchema{{ExternalName: "id", Table: "clash_owners", Column: "id", DataType: core.FieldTypeString}},
-		}
+		field := pairField("clash_owners", hasManyOf("clash_children"))
 		owners := []core.Key{{"a"}, {"b"}}
-		cap := filter.WithMaxIncludePerRelation(2)
+		capped := filter.WithMaxIncludePerRelation(2)
 		want := filter.IncludeRows{IDs: map[string][]string{"a": {"a1", "a2"}, "b": {"b1"}}, Truncated: []string{"a"}}
 
-		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, cap)
+		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, capped)
 		require.NoError(t, err)
 		assert.Equal(t, want, includeRows(t, db, include))
 
-		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, cap)
+		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "state", Term: `"clash_children"."state"`}}, capped)
 		require.NoError(t, err)
-		statement := expand.SQL(`"clash_children"."parse__more"`)
-		expanded, values, err := expandedPairs(t, db, statement, expand)
-		switch b.engine {
-		case SQLite:
-			require.NoError(t, err, statement)
-			assert.Equal(t, want, expanded)
-			assert.Equal(t, []string{"table more", "table more", "table more"}, values, "the table's own column")
-		default:
-			require.ErrorContains(t, err, `column reference "parse__more" is ambiguous`, statement)
-		}
+		expanded, values, err := expandedPairs(t, db, expand, 1)
+		require.NoError(t, err, expand.SQL)
+		assert.Equal(t, want, expanded)
+		assert.Equal(t, [][]string{{"on"}, {"off"}, {"off"}}, values, "the table's own column")
+
+		_, err = filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "parse__more", Term: `"clash_children"."parse__more"`}}, capped)
+		require.ErrorContains(t, err, "begins with parse__")
 	})
 }
 
-// expandedPairs reads statement, q's on db with one related column: the
-// include its pairs name (filter.ExpandPairs) and the column's value in
-// each row, or the error the statement fails with.
-func expandedPairs(t *testing.T, db *sql.DB, statement string, q filter.ExpandQuery) (filter.IncludeRows, []string, error) {
+// On PostgreSQL the owners bind as their key columns alone, each of its
+// column's own type: a junction holding a NOT NULL domain column the key
+// does not name, which a row of the junction's whole type would fail,
+// includes and expands, and so does a key column of a domain type, which
+// pgx binds by text. A key set of several columns binds the same way.
+func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		dbtest.Exec(t, db, "CREATE DOMAIN key_code AS text NOT NULL", "CREATE DOMAIN key_note AS text NOT NULL")
+		code := func(name string) sqlColumn { return column[string](name).holding(Postgres, "key_code") }
+		note := column[string]("note").holding(Postgres, "key_note")
+		text := func(name string) sqlColumn { return column[string](name).required() }
+		b.load(t, db, sqlTable{name: "key_children", key: []string{"id"}, columns: []sqlColumn{text("id"), code("owner_id"), note}},
+			[][]any{{"a1", "a", "n"}, {"a2", "a", "n"}, {"b1", "b", "n"}})
+		b.load(t, db, sqlTable{name: "key_targets", key: []string{"id"}, columns: []sqlColumn{text("id"), note}}, [][]any{{"k1", "n"}, {"k2", "n"}})
+		b.load(t, db, sqlTable{name: "key_pairs", columns: []sqlColumn{code("owner_id"), text("target_id"), note}},
+			[][]any{{"a", "k1", "n"}, {"b", "k1", "n"}, {"b", "k2", "n"}})
+		owners := []core.Key{{"a"}, {"b"}}
+		for _, tc := range []struct {
+			name    string
+			field   *filter.FieldSchema
+			columns []filter.ExpandColumn
+			want    map[string][]string
+		}{
+			{"has-many", pairField("key_owners", hasManyOf("key_children")), []filter.ExpandColumn{{Name: "note", Term: `"key_children"."note"`}},
+				map[string][]string{"a": {"a1", "a2"}, "b": {"b1"}}},
+			{"many-to-many", pairField("key_owners", manyToManyOf("key_pairs", "key_targets")), []filter.ExpandColumn{{Name: "note", Term: `"key_targets"."note"`}},
+				map[string][]string{"a": {"k1"}, "b": {"k1", "k2"}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				include, err := filter.BuildIncludeQuery(tc.field, b.dialect, owners)
+				require.NoError(t, err)
+				assert.Equal(t, filter.IncludeRows{IDs: tc.want}, includeRows(t, db, include))
+				expand, err := filter.BuildExpandQuery(tc.field, b.dialect, owners, tc.columns)
+				require.NoError(t, err)
+				expanded, _, err := expandedPairs(t, db, expand, 1)
+				require.NoError(t, err, expand.SQL)
+				assert.Equal(t, filter.IncludeRows{IDs: tc.want}, expanded)
+			})
+		}
+		t.Run("a key set of several columns", func(t *testing.T) {
+			var args []any
+			bind := func(v any) string { args = append(args, v); return b.dialect.Placeholder(len(args)) }
+			in, err := b.dialect.KeyIn("key_pairs", "key_pairs", []string{"owner_id", "target_id"}, []core.TypeInfo{{Type: core.FieldTypeString}, {Type: core.FieldTypeString}},
+				[]core.Key{{"b", "k2"}, {"a", "k1"}}, true, bind)
+			require.NoError(t, err)
+			got := dbtest.QueryRows[[]any](t, db, `SELECT owner_id, target_id FROM key_pairs WHERE `+in+` ORDER BY owner_id, target_id`, args...)
+			assert.Equal(t, [][]any{{"a", "k1"}, {"b", "k2"}}, got)
+		})
+	})
+}
+
+// expandedPairs reads q's statement on db, each row's n columns read as
+// text: the include its pairs name (filter.ExpandPairs) and each row's
+// columns, or the error the statement fails with.
+func expandedPairs(t *testing.T, db *sql.DB, q filter.ExpandQuery, n int) (filter.IncludeRows, [][]string, error) {
 	t.Helper()
-	rows, err := db.QueryContext(t.Context(), statement, q.Args...)
+	rows, err := db.QueryContext(t.Context(), q.SQL, q.Args...)
 	if err != nil {
 		return filter.IncludeRows{}, nil, err
 	}
 	defer func() { require.NoError(t, rows.Close()) }()
 	pairs := q.Pairs()
-	var values []string
+	var values [][]string
 	for rows.Next() {
-		var value string
-		require.NoError(t, pairs.Scan(rows, &value), statement)
-		values = append(values, value)
+		row := make([]string, n)
+		dest := make([]any, n)
+		for i := range row {
+			dest[i] = &row[i]
+		}
+		require.NoError(t, pairs.Scan(rows, dest...), q.SQL)
+		values = append(values, row)
 	}
 	return pairs.Include(), values, rows.Err()
 }

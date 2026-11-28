@@ -22,14 +22,12 @@ const DefaultMaxIncludePerRelation = 100
 const MaxIncludes = 3
 
 // ComputedColumnPrefix begins the name of every column an include's or an
-// expansion's statement computes beside the rows it reads, and no table
-// column a relation reads may begin with it. On PostgreSQL an expansion of
-// a has-many or belongs-to reads the related rows in the subquery that
-// computes its columns, under the related table's own name, so the table's
-// columns and the computed ones share one namespace: a table column of a
-// computed column's name makes the statement fail as ambiguous (SQLSTATE
-// 42702) instead of reading either. parse.NewResource refuses a declared
-// column beginning with it, in any case.
+// expansion's statement computes beside the rows it reads, and no column
+// an expansion reads (ExpandColumn) may begin with it: on PostgreSQL a
+// has-many's expansion reads its columns in the subquery that computes the
+// pairs', where a column of a computed column's name would be two columns
+// of one name. BuildExpandQuery refuses such a column, and
+// parse.NewResource a declared column beginning with it, in any case.
 const ComputedColumnPrefix = "parse__"
 
 // IncludeQuery is a single batched read of related IDs: one SQL statement
@@ -134,14 +132,14 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 // form items carry, whatever the column type and driver (a native UUID
 // scanned into any is a byte array). On PostgreSQL:
 //
-//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.parse__target AS TEXT)
-//	FROM jsonb_populate_recordset(NULL::<junction>, $1) AS "owners__"
+//	SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT)
+//	FROM unnest(COALESCE($1, ARRAY[(NULL::<junction>).<source>])) AS "owners__"("parse__owner")
 //	CROSS JOIN LATERAL (
 //	  SELECT DISTINCT ON (parse__target) j.<target> COLLATE pg_c_utf8 AS parse__target FROM <junction> j
 //	  [JOIN <target> target__ ON target__.<key> = j.<target>]
-//	  WHERE j.<source> = "owners__"."<source>" [AND <scope>]
+//	  WHERE j.<source> = "owners__"."parse__owner" [AND <scope>]
 //	  ORDER BY parse__target LIMIT <cap+1>) include__
-//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.parse__target
+//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target
 //
 // Each owner reads its own pairs, stopping one past the cap, so an owner
 // with a million pairs costs what one with the cap does where an index
@@ -150,10 +148,11 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 // (`CREATE INDEX … (<source>, <target> COLLATE pg_c_utf8)`), on SQLite
 // BINARY, its default. SQLite, which has no LATERAL, reads each owner's
 // first pairs as a correlated list and the junction's rows by them
-// (Dialect). The owner keys bind as one JSON parameter, read back as the
-// junction's source columns' types, so the statement's text does not vary
-// with the page; each distinct owner is read once and named by its key as
-// bound.
+// (Dialect). The owner keys bind as one parameter per source column on
+// PostgreSQL, each of its column's own type (PostgresDialect.KeyIn), and
+// as one JSON parameter on SQLite, so the statement's text does not vary
+// with the page; the owners' rows hold their keys alone, and each distinct
+// owner is read once and named by its key as bound.
 //
 // A key of several columns projects a column per key column
 // (parse__target, parse__target_1, …), orders by all of them and comes
@@ -201,39 +200,26 @@ func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key
 type ExpandQuery struct {
 	// Field is the relation field's name on the wire.
 	Field string
-	// Table is the related rows' table, which the projection names them
-	// by: a has-many's or belongs-to's join table, a many-to-many's target
-	// table. The statement reads the table under its own name, or on
-	// PostgreSQL a has-many's or belongs-to's subquery reading its rows
-	// under that name (BuildExpandQuery).
+	// Table is the related rows' table, which the expansion's columns read
+	// them over (ExpandColumn): a has-many's join table, the target table
+	// of a relation with one.
 	Table string
+	// SQL is the parameterized SELECT; empty for no owners, which need none.
+	SQL string
 	// Args are the bound values: owner keys first, then the scope's.
 	Args []any
 	// Limit is the per-owner cap: an owner with more related rows gets the
 	// first Limit and is reported truncated.
 	Limit int
-	// with is what the statement defines before its SELECT, pairs the
-	// select list of each row's pair and from the rest of the statement
-	// (expandSQL); pairs and from are empty for no owners.
-	with, pairs, from string
 }
 
-// expandSQL is an expansion's statement around its projection, as
-// Dialect.expandSQL renders it: what it defines before its SELECT (a CTE,
-// or nothing), the select list of each row's pair (ExpandPairs.Scan), and
-// the rest of the statement, which reads the related rows under their
-// table's name (ExpandQuery.Table).
-type expandSQL struct {
-	with, pairs, from string
-}
-
-// SQL is q's statement reading projection, terms over q.Table, after each
-// row's pair (ExpandPairs.Scan); empty for no owners, which need none.
-func (q ExpandQuery) SQL(projection string) string {
-	if q.from == "" {
-		return ""
-	}
-	return q.with + "SELECT " + q.pairs + ", " + projection + q.from
+// ExpandColumn is a column an expansion reads of each related row: Term
+// reads it over the related table under its own name (ExpandQuery.Table),
+// as the column itself or as "<expr> AS <Name>", Name being the name it
+// reads under. A term may name the table's columns bare, as the target's
+// own statements do.
+type ExpandColumn struct {
+	Name, Term string
 }
 
 // Pairs gathers the pairs of q's rows as a scan of its related rows reads
@@ -243,51 +229,56 @@ func (q ExpandQuery) Pairs() *ExpandPairs {
 	return p
 }
 
-// BuildExpandQuery emits the read of field's expansion for ownerKeys: the
-// pairs an include of field under the same options keeps (BuildIncludeQuery),
-// each owner's read as the include reads them, with the related rows they
-// name. On PostgreSQL a has-many's or belongs-to's pairs are rows of the
-// related table itself, which the subquery reading them passes through
-// under the table's name:
+// BuildExpandQuery emits the read of field's expansion for ownerKeys, each
+// row reading columns of the related row after its pair
+// (ExpandPairs.Scan): the pairs an include of field under the same options
+// keeps (BuildIncludeQuery), each owner's read as the include reads them,
+// with the related rows they name. On PostgreSQL a has-many's pairs are
+// rows of the related table itself, which the subquery ranking them reads
+// with columns, from the table alone under its own name, so a term's bare
+// column names, system columns (xmin) and whole-row reference read the
+// table as the target's own statements read it:
 //
-//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(<table>.<key> AS TEXT), <table>.parse__more, <projection>
-//	FROM <the include's owners> CROSS JOIN LATERAL (
+//	SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, include__.<name>, …
+//	FROM <the include's owners> [JOIN <owner> owner__ ON <the owner's key>] CROSS JOIN LATERAL (
 //	  SELECT pairs__.*, ROW_NUMBER() OVER w AS parse__rank,
 //	         (ROW_NUMBER() OVER w = <cap> AND LEAD(1) OVER w IS NOT NULL) AS parse__more
-//	  FROM (SELECT DISTINCT ON (<key order>) j.* FROM <table> j
-//	        WHERE <the include's correlation and scope> ORDER BY <key order> LIMIT <cap+1>) pairs__
-//	  WINDOW w AS (ORDER BY <key order>)) <table>
-//	WHERE <table>.parse__rank <= <cap>
-//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, <table>.<key order>
+//	  FROM (SELECT DISTINCT ON (parse__target_o) <the include's pair columns>, <term>, … FROM <table>
+//	        WHERE <the include's correlation and scope> ORDER BY parse__target_o LIMIT <cap+1>) pairs__
+//	  WINDOW w AS (ORDER BY parse__target_o)) include__
+//	WHERE include__.parse__rank <= <cap>
+//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target_o
 //
-// A many-to-many's pairs join the target's rows they name by key, compared
-// as a relation join compares it:
+// A row tenant's owner row (RelationScope.RowTenant) joins the owners there,
+// once an owner, outside the subquery reading the terms. A relation with a
+// target table — a many-to-many, and a belongs-to, which parse reads as a
+// many-to-many through the owner's own table — joins the target's rows its
+// pairs name by key, compared as a relation join compares it, and reads
+// columns over them:
 //
-//	SELECT CAST("owners__"."<source>" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, <projection>
+//	SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, <term>, …
 //	FROM <the include's owners> CROSS JOIN LATERAL (
 //	  SELECT parse__target, parse__target_o, <the rank and the flag, as above>
 //	  FROM (<the include's distinct pairs of the owner, to cap+1>) pairs__
 //	  WINDOW w AS (ORDER BY parse__target_o)) include__
 //	JOIN <target> ON <target>.<key> = include__.parse__target
 //	WHERE include__.parse__rank <= <cap>
-//	ORDER BY "owners__"."<source>" COLLATE pg_c_utf8, include__.parse__target_o
+//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target_o
 //
 // Each related row is read once, and the rows are at most the owners times
 // the cap: the pair one past the cap only flags its owner, read from the
 // junction's index for a many-to-many and as the one row more for a
-// has-many or belongs-to. The projection names the related rows by
-// ExpandQuery.Table either way, and a has-many's or belongs-to's carry
-// every column of the table beside the computed ones, which is why no
-// table column may begin with ComputedColumnPrefix. SQLite reads each
-// owner's first pairs as a correlated list, the related rows by key in it,
-// and whether the owner has more from the pairs alone (Dialect); its
-// computed columns are on the owners' rows, never beside the table's. The
-// rows come in the include's order, each owner's together and in key
-// order, each row leading with its owner's text, its key's and whether the
-// owner has pairs past the cap. A key of several columns joins on each
-// column and comes back as its text (core.KeyText). A relation that pairs
-// keys alone, with no target table, has no rows to read.
-func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, opts ...IncludeQueryOption) (ExpandQuery, error) {
+// has-many, whose terms it computes too. No column's name may begin with
+// ComputedColumnPrefix. SQLite reads each owner's first pairs as a
+// correlated list, the related rows by key in it, and whether the owner
+// has more from the pairs alone (Dialect), and reads columns over the
+// related rows beside the owners' computed columns. The rows come in the
+// include's order, each owner's together and in key order, each row
+// leading with its owner's text, its key's and whether the owner has pairs
+// past the cap. A key of several columns joins on each column and comes
+// back as its text (core.KeyText). A relation that pairs keys alone, with
+// no target table, has no rows to read.
+func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, columns []ExpandColumn, opts ...IncludeQueryOption) (ExpandQuery, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
 		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: %w", err)
@@ -300,19 +291,39 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 	case rel.Kind == core.ManyToMany || rel.Kind == "":
 		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q pairs keys alone, through %s: it names no target table to read rows of", field.ExternalName, rel.JoinTable)
 	}
+	err = checkExpandColumns(columns)
+	if err != nil {
+		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
+	}
 	q := ExpandQuery{Field: field.ExternalName, Table: table, Limit: cfg.maxPerOwner}
 	if len(ownerKeys) == 0 {
 		return q, nil
 	}
 	s := &buildState{args: make([]any, 0, 3)}
-	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, true), owners: ownerKeys, limit: cfg.maxPerOwner, table: table, keys: keys}
-	x, err := dialect.expandSQL(read)
+	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, true), owners: ownerKeys, limit: cfg.maxPerOwner, table: table, keys: keys, columns: columns}
+	q.SQL, err = dialect.expandSQL(read)
 	if err != nil {
 		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
 	}
 	q.Args = s.args
-	q.with, q.pairs, q.from = x.with, x.pairs, x.from
 	return q, nil
+}
+
+// checkExpandColumns refuses no columns, and a column without a name or a
+// term or named under ComputedColumnPrefix in any case.
+func checkExpandColumns(columns []ExpandColumn) error {
+	if len(columns) == 0 {
+		return fmt.Errorf("an expansion reads at least one column of its rows")
+	}
+	for _, c := range columns {
+		switch {
+		case c.Name == "" || c.Term == "":
+			return fmt.Errorf("expansion column %q (term %q) needs a name and a term", c.Name, c.Term)
+		case strings.HasPrefix(strings.ToLower(c.Name), ComputedColumnPrefix):
+			return fmt.Errorf("expansion column %q begins with %s, which names the columns the statement computes", c.Name, ComputedColumnPrefix)
+		}
+	}
+	return nil
 }
 
 // ExpandPairs are the pairs an expansion's rows lead with (ExpandQuery.SQL),
@@ -372,9 +383,11 @@ type pairRead struct {
 	// an owner with more instead of reading a row for it.
 	limit int
 	// table and keys are an expansion's related rows' table and its key
-	// columns, paired with the relation's target columns.
-	table string
-	keys  []string
+	// columns, paired with the relation's target columns, and columns what
+	// the expansion reads of each row.
+	table   string
+	keys    []string
+	columns []ExpandColumn
 }
 
 // sources is r's owner keys as a key set on the junction's source columns,
@@ -410,7 +423,7 @@ func (r *pairRead) tableKeys() []relatedKey {
 }
 
 // ownerRows are a statement's owners, one row each, as the dialect reads
-// them back from the one parameter they bind as: the FROM item, and each
+// them back from the parameters they bind as: the FROM item, and each
 // source column's value as its column's type holds it and as a join
 // compares it (keyOperand).
 type ownerRows struct {
@@ -567,38 +580,72 @@ func (p ownerPairs) columns(alias string) []string {
 // correlate holds the junction under alias to one owner: each source
 // column's operand equal to the owner's (ownerRows.operands).
 func (p ownerPairs) correlate(alias string, owners []string) string {
-	rel := p.field.Relation
-	terms := make([]string, len(rel.SourceColumns))
-	for i, c := range rel.SourceColumns {
-		terms[i] = keyOperand(p.dialect, keyField(c, qualified(p.dialect, alias, c), rel.SourceTypes[i])) + " = " + owners[i]
+	sources := p.sources(alias)
+	terms := make([]string, len(sources))
+	for i, s := range sources {
+		terms[i] = s + " = " + owners[i]
 	}
 	return strings.Join(terms, " AND ")
 }
 
-// body is the FROM and WHERE of one owner's pairs: the junction (alias j)
-// held to the owner by owner (correlate), joined to the target where the
-// relation has one and to the owner's row for a row tenant, and scoped to
-// the visible related rows. Each call binds the scope's values anew, so a
-// statement reading the pairs twice renders the body twice.
-func (p ownerPairs) body(owner string) (string, error) {
+// sources are the junction's source columns under alias as a join
+// compares them (keyOperand).
+func (p ownerPairs) sources(alias string) []string {
+	rel := p.field.Relation
+	out := make([]string, len(rel.SourceColumns))
+	for i, c := range rel.SourceColumns {
+		out[i] = keyOperand(p.dialect, keyField(c, qualified(p.dialect, alias, c), rel.SourceTypes[i]))
+	}
+	return out
+}
+
+// body is the FROM and WHERE of one owner's pairs: the junction under
+// alias, or under its own name where alias is it, held to the owner by
+// owner (correlate), joined to the target where the relation has one and,
+// for a row tenant, to the owner's row (ownerRow) unless the statement
+// joins it beside its owners (ownerRowJoined), and scoped to the visible
+// related rows. Each call binds the scope's values anew, so a statement
+// reading the pairs twice renders the body twice.
+func (p ownerPairs) body(alias, owner string, ownerRowJoined bool) (string, error) {
 	rel, d := p.field.Relation, p.dialect
 	bind := p.s.binder(d)
 	var b strings.Builder
-	b.WriteString(" FROM " + d.QuoteIdent(rel.JoinTable) + " " + junctionAlias)
-	b.WriteString(relatedJoin(d, rel, junctionAlias, targetAlias))
+	b.WriteString(" FROM " + d.QuoteIdent(rel.JoinTable))
+	if alias != rel.JoinTable {
+		b.WriteString(" " + alias)
+	}
+	b.WriteString(relatedJoin(d, rel, alias, targetAlias))
 	scope := p.cfg.scope
 	if scope.row.column != "" {
-		b.WriteString(" JOIN " + d.QuoteIdent(p.cfg.owner.Name) + " " + includeOwnerAlias + " ON " + correlation(d, includeOwnerAlias, rel.OwnerColumns(), junctionAlias, rel.SourceColumns, rel.SourceTypes))
+		if !ownerRowJoined {
+			b.WriteString(p.ownerRow(p.sources(alias)))
+		}
 		scope = scope.over(d, p.cfg.owner)
 		scope.row.expr = qualified(d, includeOwnerAlias, scope.row.column)
 	}
 	b.WriteString(" WHERE " + owner)
-	relScope, err := relatedScope(p.field, d, scope, p.cfg.related, p.s, bind, junctionAlias, targetAlias)
+	relScope, err := relatedScope(p.field, d, scope, p.cfg.related, p.s, bind, alias, targetAlias)
 	if err != nil {
 		return "", err
 	}
 	b.WriteString(relScope)
 	return b.String(), nil
+}
+
+// ownerRow is the JOIN of the owner's row a row tenant reads
+// (RelationScope.RowTenant), under includeOwnerAlias, on its key equal to
+// keys, each key column compared as a join compares it (keyOperand);
+// empty without a row tenant.
+func (p ownerPairs) ownerRow(keys []string) string {
+	if p.cfg.scope.row.column == "" {
+		return ""
+	}
+	rel, d := p.field.Relation, p.dialect
+	terms := make([]string, len(keys))
+	for i, c := range rel.OwnerColumns() {
+		terms[i] = keyOperand(d, keyField(c, qualified(d, includeOwnerAlias, c), rel.SourceTypes[i])) + " = " + keys[i]
+	}
+	return " JOIN " + d.QuoteIdent(p.cfg.owner.Name) + " " + includeOwnerAlias + " ON " + strings.Join(terms, " AND ")
 }
 
 // includeColumns are the aliases an include projects a key of n columns

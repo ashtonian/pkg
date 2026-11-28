@@ -171,7 +171,7 @@ String ordering uses PostgreSQL's `pg_c_utf8` collation (PostgreSQL 17+; `filter
 
 Construct a resource once and share it. Its schemas are fixed when `NewResource` returns: customize them with `parse.CustomizeSchemas`; the schema accessors hand out copies.
 
-Column names beginning with `parse__` (`filter.ComputedColumnPrefix`), in any case, are reserved: the include and expansion statements name the columns they compute with it. `NewResource` refuses a field whose column begins with it, naming the field and the column, and a table column no field declares must not begin with it either: on PostgreSQL an expansion over such a table fails as an ambiguous column ([reserved column names](docs/providers.md#reserved-column-names)).
+Column names beginning with `parse__` (`filter.ComputedColumnPrefix`), in any case, are reserved: the include and expansion statements name the columns they compute with it. `NewResource` refuses a field whose column begins with it, naming the field and the column, and a table column no field declares should not begin with it either: a computed column reading such a column by its bare name in an expansion is ambiguous ([reserved column names](docs/providers.md#reserved-column-names)).
 
 | Option | Type | Default | Description |
 |---|---|---|---|

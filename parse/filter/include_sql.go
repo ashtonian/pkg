@@ -20,9 +20,8 @@ const (
 
 // The columns an include's and an expansion's statements compute, each
 // under ComputedColumnPrefix: the related key, a column per key column
-// (includeColumns), the owner where SQLite reads it back from a subquery,
-// and an expansion's rank of each pair within its owner and whether the
-// owner has pairs past the cap.
+// (includeColumns), the owner's key, and an expansion's rank of each pair
+// within its owner and whether the owner has pairs past the cap.
 const (
 	targetColumn = ComputedColumnPrefix + "target"
 	ownerColumn  = ComputedColumnPrefix + "owner"
@@ -34,29 +33,27 @@ const (
 func (d PostgresDialect) includeSQL(r *pairRead) (string, error) { return pgInclude(d, r) }
 
 // expandSQL renders an expansion as pgExpand does.
-func (d PostgresDialect) expandSQL(r *pairRead) (expandSQL, error) { return pgExpand(d, r) }
+func (d PostgresDialect) expandSQL(r *pairRead) (string, error) { return pgExpand(d, r) }
 
-// pgOwners are r's owners as rows of the junction's own row type, read
-// from one JSON parameter (jsonb_populate_recordset), so each source
-// column's value takes its column's type and the key index serves the
-// correlation. The rows are not numbered: WITH ORDINALITY's column would
-// collide with a junction column of its name, and ordering by the owners'
-// values costs less (ownerRows.order).
+// pgOwners are r's owners, a row each holding the owner's key alone (a
+// column per source column, includeColumns), bound as one parameter per
+// column (keySetOn.pgRows): each value takes its column's type, so the
+// key index serves the correlation, and no other column of the junction
+// reaches the statement. The rows are not numbered: ordering by the
+// owners' values costs less (ownerRows.order).
 func pgOwners(d Dialect, r *pairRead) (ownerRows, error) {
 	set, err := r.sources()
 	if err != nil {
 		return ownerRows{}, err
 	}
 	rel := r.pairs.field.Relation
-	records, err := set.records(rel.SourceColumns)
+	columns := includeColumns(ownerColumn, len(rel.SourceColumns))
+	from, err := set.pgRows(d, ownersAlias, columns, r.pairs.s.binder(d))
 	if err != nil {
 		return ownerRows{}, fmt.Errorf("owner keys: %w", err)
 	}
-	rows := ownerRows{
-		from:   "jsonb_populate_recordset(NULL::" + quoteTable(d, rel.JoinTable) + ", " + r.pairs.s.binder(d)(records) + ") AS " + d.QuoteIdent(ownersAlias),
-		fields: set.fields,
-	}
-	for i, c := range rel.SourceColumns {
+	rows := ownerRows{from: from, fields: set.fields}
+	for i, c := range columns {
 		value := qualified(d, ownersAlias, c)
 		rows.values = append(rows.values, value)
 		rows.operands = append(rows.operands, keyOperand(d, keyField(c, value, rel.SourceTypes[i])))
@@ -74,7 +71,7 @@ func pgInclude(d Dialect, r *pairRead) (string, error) {
 		return "", err
 	}
 	p := r.pairs
-	body, err := p.body(p.correlate(junctionAlias, owners.operands))
+	body, err := p.body(junctionAlias, p.correlate(junctionAlias, owners.operands), false)
 	if err != nil {
 		return "", err
 	}
@@ -90,74 +87,57 @@ func pgInclude(d Dialect, r *pairRead) (string, error) {
 // pgExpand reads each owner's first pairs as pgInclude does, one past the
 // cap, and ranks them in the LATERAL subquery, which orders no partition:
 // the pair past the cap only flags the owner (moreColumn, on the pair at
-// the cap). A relation whose junction is the related table (pgExpandRows)
-// reads the related rows in that subquery; any other joins the related
-// rows of the pairs within the cap.
-func pgExpand(d Dialect, r *pairRead) (expandSQL, error) {
+// the cap). A has-many's pairs are its related rows, so the subquery reads
+// the expansion's columns with them, from the table alone under its own
+// name, and the owner's row a row tenant reads joins the owners instead;
+// joining the rows back by key would read each a second time, through the
+// key's index. Any other relation joins the related rows of the pairs
+// within the cap and reads the columns over them.
+func pgExpand(d Dialect, r *pairRead) (string, error) {
 	owners, err := pgOwners(d, r)
 	if err != nil {
-		return expandSQL{}, err
+		return "", err
 	}
 	p := r.pairs
-	body, err := p.body(p.correlate(junctionAlias, owners.operands))
-	if err != nil {
-		return expandSQL{}, err
+	rows := p.field.Relation.TargetTable == ""
+	alias, passed := junctionAlias, strings.Join(p.passed, ", ")
+	if rows {
+		alias, passed = r.table, pairsAlias+".*"
 	}
-	if p.field.Relation.TargetTable == "" {
-		return pgExpandRows(d, r, owners, body), nil
+	body, err := p.body(alias, p.correlate(alias, owners.operands), rows)
+	if err != nil {
+		return "", err
+	}
+	read, projected := p.columns(alias), make([]string, len(r.columns))
+	for i, c := range r.columns {
+		projected[i] = c.Term
+		if rows {
+			read = append(read, c.Term)
+			projected[i] = "include__." + d.QuoteIdent(c.Name)
+		}
 	}
 	orders := strings.Join(p.orders, ", ")
 	limit := strconv.Itoa(r.limit)
 	var b strings.Builder
-	b.WriteString(" FROM " + owners.from + " CROSS JOIN LATERAL (SELECT " + strings.Join(p.passed, ", ") + ", " + pgRanked(limit))
-	b.WriteString(" FROM (SELECT DISTINCT ON (" + orders + ") " + strings.Join(p.columns(junctionAlias), ", ") + body +
+	b.WriteString("SELECT " + includeText(d, owners.texts(d)) + ", " + includeText(d, prefixed("include__.", p.texts)) + ", include__." + moreColumn + ", " + strings.Join(projected, ", "))
+	b.WriteString(" FROM " + owners.from)
+	if rows {
+		b.WriteString(p.ownerRow(owners.operands))
+	}
+	b.WriteString(" CROSS JOIN LATERAL (SELECT " + passed + ", " + pgRanked(limit))
+	b.WriteString(" FROM (SELECT DISTINCT ON (" + orders + ") " + strings.Join(read, ", ") + body +
 		" ORDER BY " + orders + " LIMIT " + strconv.Itoa(r.limit+1) + ") " + pairsAlias + " WINDOW w AS (ORDER BY " + orders + ")) include__")
-	keys := r.tableKeys()
-	on := make([]string, len(keys))
-	for i, k := range keys {
-		on[i] = k.operand + " = include__." + p.targets[i]
+	if !rows {
+		keys := r.tableKeys()
+		on := make([]string, len(keys))
+		for i, k := range keys {
+			on[i] = k.operand + " = include__." + p.targets[i]
+		}
+		b.WriteString(" JOIN " + d.QuoteIdent(r.table) + " ON " + strings.Join(on, " AND "))
 	}
-	b.WriteString(" JOIN " + d.QuoteIdent(r.table) + " ON " + strings.Join(on, " AND ") + " WHERE include__." + rankColumn + " <= " + limit)
+	b.WriteString(" WHERE include__." + rankColumn + " <= " + limit)
 	b.WriteString(" ORDER BY " + strings.Join(append(owners.order(d, owners.values), prefixed("include__.", p.orders)...), ", "))
-	x := expandSQL{
-		pairs: includeText(d, owners.texts(d)) + ", " + includeText(d, prefixed("include__.", p.texts)) + ", include__." + moreColumn,
-		from:  b.String(),
-	}
-	return x, nil
-}
-
-// pgExpandRows is the expansion of a has-many or belongs-to, whose
-// junction is the related table: each owner's first pairs are its first
-// related rows, so the LATERAL subquery reads the rows themselves, under
-// the table's name, and the projection reads them there. Joining them back
-// by key would read each row a second time, through the key's index.
-// Every column of the table passes through beside the computed ones, which
-// is what reserves ComputedColumnPrefix: a table column sharing a computed
-// column's name is two columns of one name, which PostgreSQL refuses as
-// ambiguous.
-func pgExpandRows(d Dialect, r *pairRead, owners ownerRows, body string) expandSQL {
-	p := r.pairs
-	limit := strconv.Itoa(r.limit)
-	read, ranked, rows := p.keys(junctionAlias), p.keys(pairsAlias), r.tableKeys()
-	readOrder, rankOrder := make([]string, len(read)), make([]string, len(ranked))
-	texts, rowOrder := make([]string, len(rows)), make([]string, len(rows))
-	for i := range read {
-		readOrder[i], rankOrder[i] = read[i].order, ranked[i].order
-		texts[i], rowOrder[i] = rows[i].value, rows[i].order
-	}
-	orders, rank := strings.Join(readOrder, ", "), strings.Join(rankOrder, ", ")
-	table := d.QuoteIdent(r.table)
-	var b strings.Builder
-	b.WriteString(" FROM " + owners.from + " CROSS JOIN LATERAL (SELECT " + pairsAlias + ".*, " + pgRanked(limit))
-	b.WriteString(" FROM (SELECT DISTINCT ON (" + orders + ") " + d.QuoteIdent(junctionAlias) + ".*" + body +
-		" ORDER BY " + orders + " LIMIT " + strconv.Itoa(r.limit+1) + ") " + pairsAlias + " WINDOW w AS (ORDER BY " + rank + ")) " + table)
-	b.WriteString(" WHERE " + table + "." + rankColumn + " <= " + limit)
-	b.WriteString(" ORDER BY " + strings.Join(append(owners.order(d, owners.values), rowOrder...), ", "))
-	x := expandSQL{
-		pairs: includeText(d, owners.texts(d)) + ", " + includeText(d, texts) + ", " + table + "." + moreColumn,
-		from:  b.String(),
-	}
-	return x
+	return b.String(), nil
 }
 
 // pgRanked are the computed columns of an expansion's pairs, window w
@@ -202,7 +182,7 @@ func sqliteOwnerOperands(d SQLiteDialect, o ownerRows) []string {
 // correlated list is how a statement reads each owner's first pairs, and
 // the index serving the order stops the read at the limit.
 func sqliteFirstPairs(p ownerPairs, owners []string, limit string) (string, error) {
-	body, err := p.body(p.correlate(junctionAlias, owners))
+	body, err := p.body(junctionAlias, p.correlate(junctionAlias, owners), false)
 	if err != nil {
 		return "", err
 	}
@@ -263,45 +243,46 @@ func (d SQLiteDialect) includeSQL(r *pairRead) (string, error) {
 // per owner yields no duplicate row and no row past the cap. Whether the
 // owner has more is a second list of its pairs alone, one past the cap,
 // read once per owner in a materialized CTE. The computed columns stay on
-// the owners' rows, never beside the related rows as pgExpandRows puts
-// them: SQLite resolves a name two columns of a subquery share to the
-// first of them, without an error, so a table column of a computed
-// column's name would be read in its place.
-func (d SQLiteDialect) expandSQL(r *pairRead) (expandSQL, error) {
+// the owners' rows, never beside the related rows: SQLite resolves a name
+// two columns of a subquery share to the first of them, without an error,
+// so a table column of a computed column's name would be read in its
+// place.
+func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 	owners, err := sqliteOwners(d, r)
 	if err != nil {
-		return expandSQL{}, err
+		return "", err
 	}
 	p := r.pairs
 	limit := strconv.Itoa(r.limit)
 	more, err := sqliteFirstPairs(p, owners.operands, "LIMIT 1 OFFSET "+limit)
 	if err != nil {
-		return expandSQL{}, err
+		return "", err
 	}
 	columns := includeColumns(ownerColumn, len(owners.values))
 	defined := make([]string, len(columns))
 	for i, v := range owners.values {
 		defined[i] = v + " AS " + columns[i]
 	}
-	with := "WITH " + ownersAlias + " AS MATERIALIZED (SELECT " + strings.Join(defined, ", ") +
-		", EXISTS (SELECT 1 FROM (" + more + ")) AS " + moreColumn + " FROM " + owners.from + ") "
-
 	outer := ownerRows{values: prefixed(ownersAlias+".", columns), fields: owners.fields}
 	outer.operands = sqliteOwnerOperands(d, outer)
 	first, err := sqliteFirstPairs(p, outer.operands, "LIMIT "+limit)
 	if err != nil {
-		return expandSQL{}, err
+		return "", err
 	}
 	keys := r.tableKeys()
 	texts, orders := make([]string, len(keys)), make([]string, len(keys))
 	for i, k := range keys {
 		texts[i], orders[i] = k.value, k.order
 	}
-	x := expandSQL{
-		with:  with,
-		pairs: includeText(d, outer.texts(d)) + ", " + includeText(d, texts) + ", " + ownersAlias + "." + moreColumn,
-		from: " FROM " + ownersAlias + " JOIN " + d.QuoteIdent(r.table) + " ON " + inList(keys, first) +
-			" ORDER BY " + strings.Join(append(outer.order(d, outer.values), orders...), ", "),
+	terms := make([]string, len(r.columns))
+	for i, c := range r.columns {
+		terms[i] = c.Term
 	}
-	return x, nil
+	var b strings.Builder
+	b.WriteString("WITH " + ownersAlias + " AS MATERIALIZED (SELECT " + strings.Join(defined, ", ") +
+		", EXISTS (SELECT 1 FROM (" + more + ")) AS " + moreColumn + " FROM " + owners.from + ") ")
+	b.WriteString("SELECT " + includeText(d, outer.texts(d)) + ", " + includeText(d, texts) + ", " + ownersAlias + "." + moreColumn + ", " + strings.Join(terms, ", "))
+	b.WriteString(" FROM " + ownersAlias + " JOIN " + d.QuoteIdent(r.table) + " ON " + inList(keys, first))
+	b.WriteString(" ORDER BY " + strings.Join(append(outer.order(d, outer.values), orders...), ", "))
+	return b.String(), nil
 }

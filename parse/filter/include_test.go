@@ -70,13 +70,13 @@ func TestBuildIncludeQuery_Postgres_TenantScoped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	require.Equal(t, `SELECT CAST("owners__"."widget_id" AS TEXT), CAST(include__.parse__target AS TEXT) `+
-		`FROM jsonb_populate_recordset(NULL::"widget_tags", $1) AS "owners__" `+
+	require.Equal(t, `SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT) `+
+		`FROM unnest(COALESCE($1, ARRAY[(NULL::"widget_tags")."widget_id"])) AS "owners__"("parse__owner") `+
 		`CROSS JOIN LATERAL (SELECT DISTINCT ON (parse__target) "j"."tag_id" COLLATE pg_c_utf8 AS parse__target FROM "widget_tags" j `+
-		`WHERE "j"."widget_id" = "owners__"."widget_id" AND "j"."tenant_id" = $2 ORDER BY parse__target LIMIT 101) include__ `+
-		`ORDER BY "owners__"."widget_id" COLLATE pg_c_utf8, include__.parse__target`, q.SQL,
+		`WHERE "j"."widget_id" = "owners__"."parse__owner" AND "j"."tenant_id" = $2 ORDER BY parse__target LIMIT 101) include__ `+
+		`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target`, q.SQL,
 		"each owner's pairs to the default cap and one past it, in the tenant")
-	require.Equal(t, []any{`[{"widget_id":"w1"},{"widget_id":"w2"}]`, "tenant-A"}, q.Args, "one owner set and the tenant")
+	require.Equal(t, []any{[]string{"w1", "w2"}, "tenant-A"}, q.Args, "one owner set and the tenant")
 }
 
 // A tenant-scoped include with no tenant bound fails closed; the predicate
