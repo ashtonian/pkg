@@ -76,15 +76,17 @@ const afterRelease = path => released.get(path) ?? read(path);
 
 const goModPaths = execFileSync('git', ['ls-files', '--', 'go.mod', '**/go.mod'], { cwd: root, encoding: 'utf8' })
   .split('\n').filter(path => path !== '');
-const inRepo = new Set(goModPaths.map(path => goMod(read(path)).module));
+const inRepo = new Set(goModPaths.map(path => goMod(read(path), path).module));
+// The modules a go.mod replaces with a directory, by that directory.
+const localReplacements = mod => mod.replaces.filter(r => r.dir !== undefined).map(r => [r.path, r.dir]);
 
-for (const path of goModPaths.filter(path => goMod(read(path)).replaces.size > 0)) {
+for (const path of goModPaths.filter(path => localReplacements(goMod(read(path), path)).length > 0)) {
   test(`${path} requires what the working trees it replaces require, after a release too`, () => {
     for (const [label, readMod] of [['now', read], ['after a release', afterRelease]]) {
-      const mod = goMod(readMod(path));
-      for (const [module, local] of mod.replaces) {
+      const mod = goMod(readMod(path), path);
+      for (const [module, local] of localReplacements(mod)) {
         const target = posix.join(posix.dirname(path), local, 'go.mod');
-        for (const [required, version] of goMod(readMod(target)).requires) {
+        for (const [required, version] of goMod(readMod(target), target).requires) {
           if (!inRepo.has(required)) continue;
           const own = mod.requires.get(required);
           assert.ok(own !== undefined && compareSemver(own, version) >= 0,

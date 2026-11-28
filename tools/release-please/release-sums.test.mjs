@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { goModSum } from './gomod.mjs';
-import { checkReleaseCommit, checkReleasePullRequest, corrections, releasesBetween } from './release-sums.mjs';
+import { checkReleaseCommit, checkReleasePullRequest, corrections, releasesBetween, requiredSums } from './release-sums.mjs';
 
 const CLI = fileURLToPath(new URL('check-release-sums.mjs', import.meta.url));
 const TITLE = 'chore: release main';
@@ -169,6 +169,68 @@ test('a release commit merged from a current release PR holds its lines', async 
   const run = cli(git('rev-parse', '--show-toplevel'), '--release-commit', git('rev-parse', 'HEAD'));
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /holds the 1 go\.mod checksum its release of 2 modules requires\n$/);
+});
+
+// The lines a workspace requires of a release of example.com/w/a at 0.2.0,
+// through its replacements, as the go command loads them.
+const A = 'module example.com/w/a\n';
+const requiring = (module, requires, replaces = '') => `module example.com/w/${module}\n\nrequire ${requires}\n${replaces}`;
+const sumsOf = (files, releases = [{ path: 'a', version: '0.2.0' }]) =>
+  requiredSums(async file => files[file], releases).then(sums => sums.map(({ path, version }) => `${path} ${version}`));
+
+test("a version replaced with a directory needs no line; one replaced with a released module version needs that module's", async () => {
+  const work = (uses, replaces = '') => `go 1.27.0\n\nuse (\n${uses.map(dir => `\t${dir}\n`).join('')})\n${replaces}`;
+  const base = { 'a/go.mod': A };
+  const cases = [
+    ['no replacement', { 'go.work': work(['./a', './b']), 'b/go.mod': requiring('b', 'example.com/w/a v0.2.0') }, ['example.com/w/a v0.2.0/go.mod']],
+    ["a workspace module's directory", { 'go.work': work(['./a', './b']), 'b/go.mod': requiring('b', 'example.com/w/a v0.2.0', 'replace example.com/w/a => ../a\n') }, []],
+    ["another module's directory, for every workspace module", {
+      'go.work': work(['./a', './b', './c']),
+      'b/go.mod': requiring('b', 'example.com/w/a v0.2.0'),
+      'c/go.mod': requiring('c', 'example.com/z v1.0.0', 'replace example.com/w/a v0.2.0 => ../a\n'),
+    }, []],
+    ["a directory for another version", { 'go.work': work(['./a', './b']), 'b/go.mod': requiring('b', 'example.com/w/a v0.2.0', 'replace example.com/w/a v0.1.0 => ../a\n') }, ['example.com/w/a v0.2.0/go.mod']],
+    ["go.work's directory, over a module's module version", {
+      'go.work': work(['./a', './b'], 'replace example.com/w/a => ./a\n'),
+      'b/go.mod': requiring('b', 'example.com/w/a v0.2.0', 'replace example.com/w/a => example.com/w/a v0.2.0\n'),
+    }, []],
+    ['the released module version a fork is replaced with', {
+      'go.work': work(['./a', './b']),
+      'b/go.mod': requiring('b', 'example.com/fork v1.0.0', 'replace example.com/fork v1.0.0 => example.com/w/a v0.2.0\n'),
+    }, ['example.com/w/a v0.2.0/go.mod']],
+    ['a released version replaced with another', {
+      'go.work': work(['./a', './b'], 'replace example.com/w/a v0.2.0 => example.com/w/a v0.1.0\n'),
+      'b/go.mod': requiring('b', 'example.com/w/a v0.2.0'),
+    }, []],
+    ['a replacement for the version before one for every version', {
+      'go.work': work(['./a', './b']),
+      'b/go.mod': requiring('b', 'example.com/fork v1.0.0', 'replace example.com/fork => ../fork\nreplace example.com/fork v1.0.0 => example.com/w/a v0.2.0\n'),
+    }, ['example.com/w/a v0.2.0/go.mod']],
+    ["modules replacing differently what go.work replaces", {
+      'go.work': work(['./a', './b', './c'], 'replace example.com/w/a => ./a\n'),
+      'b/go.mod': requiring('b', 'example.com/w/a v0.2.0', 'replace example.com/w/a => ../a\n'),
+      'c/go.mod': requiring('c', 'example.com/w/a v0.2.0', 'replace example.com/w/a => example.com/w/a v0.1.0\n'),
+    }, []],
+    ['one directory two modules name differently', {
+      'go.work': work(['./a', './b', './c/d']),
+      'b/go.mod': requiring('b', 'example.com/w/a v0.2.0', 'replace example.com/w/a => ../a\n'),
+      'c/d/go.mod': requiring('d', 'example.com/w/a v0.2.0', 'replace example.com/w/a => ../../a\n'),
+    }, []],
+  ];
+  for (const [name, files, want] of cases) assert.deepEqual(await sumsOf({ ...base, ...files }), want, name);
+});
+
+test('a workspace the go command cannot load throws', async () => {
+  const b = requiring('b', 'example.com/w/a v0.2.0');
+  const refused = [
+    [{ 'go.work': 'use ./a\nuse ./missing\n' }, /go\.work: use \.\/missing has no go\.mod/],
+    [{ 'go.work': 'use ../outside\n' }, /go\.work: use \.\.\/outside is outside the repository/],
+    [{ 'go.work': 'use /abs\n' }, /go\.work: use \/abs is outside the repository/],
+    [{ 'go.work': 'use ./b\n', 'b/go.mod': 'require example.com/w/a v0.2.0\n' }, /b\/go\.mod: no module statement/],
+    [{ 'go.work': 'use ./a\nuse ./b\nuse ./c\n', 'b/go.mod': requiring('b', 'example.com/w/a v0.2.0', 'replace example.com/w/a => ../a\n'), 'c/go.mod': requiring('c', 'example.com/w/a v0.2.0', 'replace example.com/w/a => example.com/w/a v0.1.0\n') },
+      /conflicting replacements for example\.com\/w\/a: a \(b\/go\.mod\) and example\.com\/w\/a v0\.1\.0 \(c\/go\.mod\); replace it in go\.work/],
+  ];
+  for (const [files, error] of refused) await assert.rejects(sumsOf({ 'a/go.mod': A, 'b/go.mod': b, ...files }), error, JSON.stringify(files));
 });
 
 test('the release is what the manifest changed', () => {

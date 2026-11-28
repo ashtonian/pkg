@@ -28,11 +28,72 @@ test('go.mod directives in lines and blocks, with comments and quotes', () => {
     ['example.com/three', 'v0.0.0-20240101000000-abcdefabcdef'],
     ['example.com/four', 'v4.0.0+incompatible'],
   ]);
-  assert.deepEqual([...mod.replaces], [['example.com/two', '../two'], ['example.com/three', './three']]);
+  assert.deepEqual(mod.replaces, [
+    { path: 'example.com/two', version: undefined, dir: '../two' },
+    { path: 'example.com/three', version: 'v0.0.0-20240101000000-abcdefabcdef', dir: './three' },
+    { path: 'example.com/one', version: undefined, target: { path: 'example.com/fork', version: 'v1.0.1' } },
+  ]);
 });
 
-test("go.work's use directives", () => {
-  assert.deepEqual(parseGoWork('go 1.27.0\n\nuse ./single\nuse (\n\t./a // first\n\t"./b c"\n\t.\n)\n// use ./commented\n'), ['./single', './a', './b c', '.']);
+test("go.work's use and replace directives", () => {
+  const work = parseGoWork([
+    'go 1.27.0',
+    '',
+    'use ./single',
+    'use (',
+    '\t./a // first',
+    '\t"./b c"',
+    '\t`./raw (dir)`',
+    '\t.',
+    ')',
+    '// use ./commented',
+    'replace example.com/x v1.0.0 => /abs/x',
+    'replace "example.com/y" => example.com/z v0.3.0',
+  ].join('\n'));
+  assert.deepEqual(work.uses, ['./single', './a', './b c', './raw (dir)', '.']);
+  assert.deepEqual(work.replaces, [
+    { path: 'example.com/x', version: 'v1.0.0', dir: '/abs/x' },
+    { path: 'example.com/y', version: undefined, target: { path: 'example.com/z', version: 'v0.3.0' } },
+  ]);
+});
+
+// The go command reads a carriage return as space, and a comment as running
+// to the end of the line, past one.
+test('go.mod and go.work with CRLF line endings', () => {
+  const mod = parseGoMod('module example.com/m // the module\r\n\r\ngo 1.27.0\r\nrequire (\r\n\texample.com/a v1.0.0 // a\rcomment\r\n)\r\nreplace example.com/a => ../a\r\n');
+  assert.equal(mod.module, 'example.com/m');
+  assert.deepEqual([...mod.requires], [['example.com/a', 'v1.0.0']]);
+  assert.deepEqual(mod.replaces, [{ path: 'example.com/a', version: undefined, dir: '../a' }]);
+  assert.deepEqual(parseGoWork('go 1.27.0\r\nuse (\r\n\t./a // first\r\n\t"./b c"\r\n)\r\n').uses, ['./a', './b c']);
+});
+
+test("a go.mod or go.work the go command refuses throws, naming file and line", () => {
+  const refused = [
+    ['module example.com/m\nrequire "example.com/a v1.0.0\n', /: go\.mod:2: unterminated string$/],
+    ['module example.com/m\nrequire (\n\texample.com/a v1.0.0\n', /: go\.mod:2: the require block has no closing parenthesis$/],
+    ['module example.com/m\nrequire (\n\texample.com/a (v1.0.0)\n)\n', /: go\.mod:3: unexpected parenthesis in the require block$/],
+    ['module example.com/m\nrequire example.com/a ( v1.0.0\n', /: go\.mod:2: unexpected parenthesis$/],
+    ['go 1.27.0\nrequire example.com/a v1.0.0\n', /: go\.mod: no module statement$/],
+    ['module example.com/m\nmodule example.com/n\n', /: go\.mod:2: repeated module statement$/],
+    ['module example.com/m\nrequire example.com/a\n', /: go\.mod:2: usage: require module\/path v1\.2\.3$/],
+    ['module example.com/m\nrequire example.com/a v1\n', /: go\.mod:2: usage: require/],
+    ['module example.com/m\nrequire example.com/a "v1.0.0\\q"\n', /: go\.mod:2: invalid quoted string/],
+    ['module example.com/m\nreplace example.com/a ../a\n', /: go\.mod:2: usage: replace/],
+    ['module example.com/m\nreplace example.com/a => a\n', /: go\.mod:2: usage: replace/],
+    ['module example.com/m\nreplace example.com/a => example.com/b\n', /: go\.mod:2: usage: replace/],
+    ['module example.com/m\nreplace example.com/a v1 => ../a\n', /: go\.mod:2: usage: replace/],
+  ];
+  for (const [text, error] of refused) assert.throws(() => parseGoMod(text), error, JSON.stringify(text));
+  assert.throws(() => parseGoMod('module a b\n', 'x/go.mod'), /: x\/go\.mod:1: usage: module module\/path$/);
+  assert.throws(() => parseGoWork('use ./a ./b\n'), /: go\.work:1: usage: use local\/dir$/);
+  assert.throws(() => parseGoWork('use (\n\t./a\n'), /: go\.work:1: the use block has no closing parenthesis$/);
+});
+
+// Directives nothing here reads (go, toolchain, tool, exclude, retract and
+// those a later go adds) hold nothing the lines depend on.
+test('directives nothing here reads are skipped', () => {
+  const mod = parseGoMod('module example.com/m\ngo 1.27.0\ntoolchain go1.27.4\ntool example.com/t\nexclude example.com/a v0.9.0\nretract [v0.1.0, v0.2.0]\nfuture directive\n');
+  assert.deepEqual([mod.module, [...mod.requires], mod.replaces], ['example.com/m', [], []]);
 });
 
 // x/mod/semver.Compare's order (golang.org/x/mod v0.43.0).

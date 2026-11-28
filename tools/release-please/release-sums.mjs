@@ -13,32 +13,78 @@ export const WORKSPACE_SUMS = 'go.work.sum';
 const MANIFEST = '.release-please-manifest.json';
 
 // requiredSums returns a go.work.sum entry, {path, version, sum}, for each
-// released module version that a workspace module's go.mod requires: the
-// go.mod checksums the go command checks in workspace mode once the release
-// is tagged. read(path) resolves to a file's content as the release leaves
-// it, or undefined; releases are {path, version}, a release path and the
-// version it is tagged at, without the v.
+// released module version whose go.mod the go command checks in workspace
+// mode once the release is tagged: each version a workspace module's go.mod
+// requires, through the workspace's replacements (workspaceReplacement), that
+// the release tags. read(path) resolves to a file's content as the release
+// leaves it, or undefined; releases are {path, version}, a release path and
+// the version it is tagged at, without the v. A go.work use the go command
+// could not load (a directory outside the repository, without a go.mod, or
+// whose go.mod it refuses) throws.
 export async function requiredSums(read, releases) {
   const workspace = await read(WORKSPACE);
   if (workspace === undefined) return [];
+  const work = parseGoWork(workspace, WORKSPACE);
   const released = new Map();
   for (const { path, version } of releases) {
-    const goMod = await read(posix.join(path, 'go.mod'));
+    const file = posix.join(path, 'go.mod');
+    const goMod = await read(file);
     if (goMod === undefined) continue;
-    released.set(parseGoMod(goMod).module, { version: `v${version}`, sum: goModSum(goMod) });
+    released.set(parseGoMod(goMod, file).module, { version: `v${version}`, sum: goModSum(goMod) });
   }
+  const modules = [];
+  for (const dir of work.uses) {
+    const file = posix.join(dir, 'go.mod');
+    if (posix.isAbsolute(dir) || file.startsWith('../')) throw new Error(`${WORKSPACE}: use ${dir} is outside the repository`);
+    const goMod = await read(file);
+    if (goMod === undefined) throw new Error(`${WORKSPACE}: use ${dir} has no go.mod`);
+    modules.push({ file, ...parseGoMod(goMod, file) });
+  }
+  const replace = workspaceReplacement(work.replaces, modules);
   const sums = new Map();
-  for (const dir of parseGoWork(workspace)) {
-    const path = posix.join(dir, 'go.mod');
-    if (path.startsWith('../') || posix.isAbsolute(path)) continue;
-    const goMod = await read(path);
-    if (goMod === undefined) continue;
-    for (const [module, version] of parseGoMod(goMod).requires) {
-      const release = released.get(module);
-      if (release?.version === version) sums.set(module, { path: module, version: `${version}/go.mod`, sum: release.sum });
+  for (const { requires } of modules) {
+    for (const [module, version] of requires) {
+      const loaded = replace(module, version);
+      if (loaded === null) continue;
+      const release = released.get(loaded.path);
+      if (release === undefined || release.version !== loaded.version) continue;
+      sums.set(`${loaded.path} ${loaded.version}`, { path: loaded.path, version: `${loaded.version}/go.mod`, sum: release.sum });
     }
   }
   return [...sums.values()];
+}
+
+// workspaceReplacement returns what the go command loads for module@version
+// in workspace mode: the module version {path, version} it checks the go.mod
+// checksum of, or null for a directory, which has none. go.work's replacement
+// comes first; then the workspace modules' go.mod files', except for a module
+// go.work replaces at any version. Each takes a replacement for the version
+// before one for every version. As cmd/go/internal/modload's makeMainModules
+// does, two modules replacing the same module version with different modules
+// or directories (each relative to its go.mod) is an error.
+export function workspaceReplacement(workReplaces, modules) {
+  const keyOf = (path, version) => (version === undefined ? path : `${path} ${version}`);
+  const work = new Map(workReplaces.map(r => [keyOf(r.path, r.version), r]));
+  const workPaths = new Set(workReplaces.map(r => r.path));
+  const own = new Map();
+  for (const { file, replaces } of modules) {
+    for (const r of replaces) {
+      if (workPaths.has(r.path)) continue;
+      const key = keyOf(r.path, r.version);
+      const loads = r.dir === undefined ? `${r.target.path} ${r.target.version}` : posix.join(posix.dirname(file), r.dir);
+      const prev = own.get(key);
+      if (prev !== undefined && prev.loads !== loads) {
+        throw new Error(`conflicting replacements for ${key}: ${prev.loads} (${prev.file}) and ${loads} (${file}); replace it in go.work`);
+      }
+      own.set(key, { ...r, file, loads });
+    }
+  }
+  const lookup = (byKey, path, version) => byKey.get(keyOf(path, version)) ?? byKey.get(path);
+  return (path, version) => {
+    const found = lookup(work, path, version) ?? lookup(own, path, version);
+    if (found === undefined) return { path, version };
+    return found.dir === undefined ? found.target : null;
+  };
 }
 
 // releasesBetween returns the release paths whose version two manifests'
