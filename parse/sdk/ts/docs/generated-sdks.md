@@ -98,4 +98,4 @@ A retry wrapper is a `fetch` too. It decides which requests are safe to repeat: 
 
 ## A generated Go SDK
 
-A generated Go SDK builds on [`parse/client`](../../../client/README.md), this package's Go counterpart. What such an SDK keeps and what it takes from there is in that README's [For generated SDKs](../../../client/README.md#for-generated-sdks).
+A generated Go SDK builds on [`parse/client`](../../../client/README.md), this package's Go counterpart for the requests and answers, and [`parse/client/resource`](../../../client/resource/README.md), its counterpart for the client and `request`. What such an SDK keeps and what it takes from there is in those READMEs' [For generated SDKs](../../../client/README.md#for-generated-sdks) sections ([resource client](../../../client/resource/README.md#for-generated-sdks)).

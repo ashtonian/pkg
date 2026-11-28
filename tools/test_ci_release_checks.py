@@ -90,9 +90,14 @@ class ReleaseChecks(unittest.TestCase):
             ("parse/internal/dialect/dialect.go",): ["parse-release-check", "parse-example-check", "docs-check"],
             ("parse/sdk/ts/src/client.ts", "parse/README.md"): ["parse-release-check", "parse-example-check", "docs-check"],
             # parse/client is a module of its own; parse's tests read the
-            # requests it records in parse's testdata.
-            ("parse/client/page.go",): ["parse-client-release-check", "docs-check"],
+            # requests it records in parse's testdata. The example replaces
+            # it, and the resource client, with the working tree.
+            ("parse/client/page.go",): ["parse-client-release-check", "parse-example-check", "docs-check"],
             ("tools/check-parse-client-release.sh",): ["parse-client-release-check"],
+            # The resource client is a module of its own, nested in the
+            # client's, requiring the client's release.
+            ("parse/client/resource/client.go",): ["parse-client-resource-release-check", "parse-example-check", "docs-check"],
+            ("tools/check-parse-client-resource-release.sh",): ["parse-client-resource-release-check"],
             ("parse/testdata/client_requests.json",): ["parse-release-check", "parse-example-check", "docs-check"],
             ("httpx/codec/proto/codec.go",): ["httpx-release-check", "docs-check"],
             ("tools/check-httpx-release.sh",): ["httpx-release-check"],

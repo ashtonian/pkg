@@ -155,7 +155,7 @@ A generator emits, per resource, from its schema document (`Schema`):
 - **A merge-patch struct** of `Nullable` members tagged `omitzero`, one per `patch.paths` entry; `Relation[K].Add`, `Remove` and `Replace` for membership paths (`relation: true`), with `Quoted` keys where `key` or `wire` says `string`.
 - **The key**: `ItemPath` takes a value per `key` column, in order.
 
-The routes are the server application's (the TypeScript SDK's [server contract](../sdk/ts/README.md#server-contract) lists the ones parse serves): send `ListParams.Values` on a GET of the collection's path, or `ListParams.Body` as a POST when the URL would be too long; the facets as an OPTIONS with the same parameters; a patch as a PATCH of the collection's path, a slash and `ItemPath`. Decode a 2xx answer into its type and any other with `DecodeError`. The generated code then imports this module and the standard library alone, re-declares no wire type and imports no parse server package.
+The routes are the server application's (the TypeScript SDK's [server contract](../sdk/ts/README.md#server-contract) lists the ones parse serves): send `ListParams.Values` on a GET of the collection's path, or `ListParams.Body` as a POST when the URL would be too long; the facets as an OPTIONS with the same parameters; a patch as a PATCH of the collection's path, a slash and `ItemPath`. Decode a 2xx answer into its type and any other with `DecodeError`. [`parse/client/resource`](resource/README.md) does all of that over an httpx client, so a generated SDK binds each resource to a `resource.Client` instead of sending requests itself ([its generator notes](resource/README.md#for-generated-sdks)). The generated code then re-declares no wire type and imports no parse server package.
 
 The module versions apart from parse. What holds them together is the wire, which both sides' tests pin to the exchanges parse records, and the schema document's `version`: regenerate when it changes.
 
@@ -212,7 +212,7 @@ parse imports nothing of this module, and this module imports nothing of parse: 
 
 ## Operations
 
-The module builds requests and decodes answers, and sends nothing: the caller's `http.Client` carries the timeouts, retries and connection limits, so give it a `Timeout` or each request a context deadline. A request the server refuses answers its E-code ([error catalog](../docs/http-errors.md#error-codes)); `DecodeError` reads it. When the client and a server disagree:
+The module builds requests and decodes answers, and sends nothing ([`parse/client/resource`](resource/README.md) sends them): the caller's `http.Client` carries the timeouts, retries and connection limits, so give it a `Timeout` or each request a context deadline. A request the server refuses answers its E-code ([error catalog](../docs/http-errors.md#error-codes)); `DecodeError` reads it. When the client and a server disagree:
 
 - A request the server refuses that it should take: compare the request the client built with `testdata/sdk_wire.json`'s record of the same request.
 - An answer that fails to decode: a `*SchemaVersionError` means the server serves another schema document version (upgrade the client); a JSON type error names the member whose shape changed, so compare the answer with the recorded one.

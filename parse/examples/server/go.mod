@@ -6,7 +6,9 @@ require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/ashtonian/pkg/config v0.14.0
 	github.com/ashtonian/pkg/config/kongprovider v0.6.0
-	github.com/ashtonian/pkg/parse v0.18.0
+	github.com/ashtonian/pkg/parse v0.19.0
+	github.com/ashtonian/pkg/parse/client v0.1.0
+	github.com/ashtonian/pkg/parse/client/resource v0.0.0-00010101000000-000000000000
 	github.com/ashtonian/pkg/parse/parsememory v0.18.0
 	github.com/ashtonian/pkg/parse/parsepgx v0.18.0
 	github.com/ashtonian/pkg/parse/parsesql v0.18.0
@@ -16,6 +18,7 @@ require (
 
 require (
 	github.com/ashtonian/pkg/gowalker v0.10.0 // indirect
+	github.com/ashtonian/pkg/httpx v0.6.0 // indirect
 	github.com/ashtonian/pkg/jsonvalue v0.1.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
@@ -39,6 +42,7 @@ require (
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/sony/gobreaker/v2 v2.4.0 // indirect
 	github.com/tidwall/btree v1.8.2 // indirect
 	github.com/vmihailenco/msgpack/v5 v5.4.1 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
@@ -47,15 +51,19 @@ require (
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/time v0.16.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.62.0 // indirect
 )
 
-// The example runs against the Parse working tree it sits in.
+// The example runs against the Parse working tree it sits in, and its Go
+// client's.
 replace (
 	github.com/ashtonian/pkg/parse => ../..
+	github.com/ashtonian/pkg/parse/client => ../../client
+	github.com/ashtonian/pkg/parse/client/resource => ../../client/resource
 	github.com/ashtonian/pkg/parse/parsememory => ../../parsememory
 	github.com/ashtonian/pkg/parse/parsepgx => ../../parsepgx
 	github.com/ashtonian/pkg/parse/parsesql => ../../parsesql

@@ -138,6 +138,17 @@ Patches are a struct of `client.Nullable` members with the `omitzero` option (a 
 
 The answers decode into the client's types, generic over the row type: `client.Page[Product]` for a list, `client.FacetsAnswer` for its facets, `client.PatchAnswer[Product]` for a patch of one row or a batch, `client.Schema` for the schema document. A refused request reads with `client.DecodeError(status, body)`, an `*client.Error` matched with `errors.As` whose code is an `errors.Is` target (`client.CodeUnknownField`). The client's tests decode every answer this package's handlers recorded on every engine (`testdata/sdk_wire.json`, regenerated with `go test -tags=integration -run 'TestCorpus/SDKWire' ./parsesql -update`) and encode it back unchanged. The client README's [For generated SDKs](../client/README.md#for-generated-sdks) says what a generator emits per resource.
 
+[`parse/client/resource`](../client/resource/README.md) sends those requests and decodes the answers (`go get github.com/ashtonian/pkg/parse/client/resource@latest`), over an `*http.Client` built with [`httpx`](../../httpx/README.md), which carries the credentials, retries and deadlines. A `resource.Client[Product, ProductPatch]` is one collection: `List` (a GET, or the same request as a POST body once the URL passes `resource.Config`'s `MaxURLLength`), `Pages` (an iterator that follows the cursors), `Facets`, `Patch`, `PatchOps`, `PatchMany`, `PatchManyOps` and `Schema`, and `Do` for the routes the application serves beside parse's, as the TypeScript client's `request` is. `resource.Config` carries `pkg/config` tags, so the base URL and the bounds load with the application's settings. A refused request is the same `*client.Error`; a 2xx answer that is not parse's is a `*resource.ResponseError`. The example server's tests drive it on every provider.
+
+```go
+api, err := resource.NewAPI(resource.Config{BaseURL: "https://api.example.com/api"}, httpClient)
+products, err := resource.NewClient[Product, ProductPatch](api, "products")
+for page, err := range products.Pages(ctx, client.ListParams{Filter: Products.Price.Lt(20), PageSize: 25}) {
+	// page.Items are []Product.
+}
+answer, err := products.Patch(ctx, resource.Key{"p01"}, ProductPatch{Price: client.Set(19.99)})
+```
+
 ## Custom schemas and SQL expressions
 
 Use `core.WithGeneratorOptions` to change table/column conventions or supply a `core.SQLColumnMapper`. For lower-level control, build `filter.ResourceSchema`, sort/search schemas, and patch paths explicitly. SQL expressions supplied by your mapper are trusted application code, never request text.
