@@ -12,6 +12,7 @@ import posixpath
 import re
 import unittest
 
+from ci_expressions import evaluate
 from ci_workflows import job, jobs, needs
 from test_ci_release_checks import scope_input
 
@@ -65,14 +66,13 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("  push:\n    branches: [main]\n", RELEASE)
 
     def test_every_push_runs_ci_once_its_releases_are_tagged(self):
-        self.assertEqual(job(RELEASE, "ci").split("\n    if: ", 1)[1].split("\n", 1)[0], "github.actor_id == '4212452' && github.event_name == 'push'")
         # The release job creates the tags; a go.work.sum release-sums finds
         # wrong would fail every build on its checksum; sdk-release says
-        # whether publish waits for this run.
+        # whether publish waits for this run. test_ci_job_gates.py runs the
+        # gate and the publishes input.
         self.assertEqual(needs(RELEASE, "ci"), ["release-please", "release-sums", "sdk-release"])
         ci = job(RELEASE, "ci")
         self.assertIn("    uses: ./.github/workflows/ci.yml\n", ci)
-        self.assertIn("      publishes: ${{ needs.sdk-release.outputs.tag != '' }}\n", ci)
         self.assertEqual(permissions(ci), permissions(CI))
         declared = re.findall(r"^      ([A-Z_]+):\n        required: true$", CI, re.M)
         self.assertTrue(declared)
@@ -124,7 +124,6 @@ class OnePushPipeline(unittest.TestCase):
         # whatever release-please's result: on every push, by what the push
         # changed rather than its subject, and on what release-please tagged.
         sums = job(RELEASE, "release-sums")
-        self.assertIn("    if: ${{ !cancelled() && github.actor_id == '4212452' && github.event_name == 'push' }}\n", sums)
         self.assertEqual(needs(RELEASE, "release-sums"), ["release-please"])
         self.assertEqual(permissions(sums), {"contents": "read"})
         self.assertIn("      release_shas: ${{ steps.release.outputs.release_shas }}\n", job(RELEASE, "release-please"))
@@ -139,7 +138,6 @@ class OnePushPipeline(unittest.TestCase):
 
     def test_a_push_selects_the_parse_release_tagged_at_its_commit(self):
         release = job(RELEASE, "sdk-release")
-        self.assertIn("    if: github.actor_id == '4212452' && github.event_name == 'push'\n", release)
         self.assertEqual(needs(RELEASE, "sdk-release"), ["release-please"])
         # actions: read for the runs on the commits of releases an earlier
         # push brought, which the run's release-please job tagged.
@@ -160,33 +158,53 @@ class OnePushPipeline(unittest.TestCase):
 
     def test_the_run_state_lookup_reads_this_workflows_jobs_by_their_api_names(self):
         # runs.mjs finds a run's jobs by the names the jobs API gives them:
-        # the job's id when it sets no name, and "ci / <job>" for the jobs
-        # of the workflow the ci job calls.
+        # the job's id when it sets no name.
         names = dict(re.findall(r"(\w+): '([a-z-]+)'", re.search(r"^export const JOBS = \{(.+)\};$", RUNS, re.M)[1]))
-        self.assertEqual(names, {"release": "release-please", "select": "sdk-release", "ci": "ci", "publish": "publish"})
+        self.assertEqual(names, {"release": "release-please", "sums": "release-sums", "select": "sdk-release", "publish": "publish"})
         for name in names.values():
             with self.subTest(job=name):
                 self.assertIn(name, jobs(RELEASE))
                 self.assertNotRegex(job(RELEASE, name), r"(?m)^    name:")
-        self.assertIn("    uses: ./.github/workflows/ci.yml\n", job(RELEASE, "ci"))
-        self.assertIn("needs.sdk-release.outputs.tag != ''", job(RELEASE, "publish"))
+        # And whether sdk-release selected a release by its marker step,
+        # which runs after the selection exactly when it output a tag.
+        marker = re.search(r"^export const SELECTED_STEP = '(.+)';$", RUNS, re.M)[1]
+        release = job(RELEASE, "sdk-release")
+        steps = re.split(r"\n      - ", release.split("\n    steps:\n", 1)[1])
+        named = [index for index, text in enumerate(steps) if re.match(rf"(- )?name: {re.escape(marker)}\n", text)]
+        self.assertEqual(len(named), 1, marker)
+        self.assertEqual(named[0], len(steps) - 1)
+        self.assertRegex(steps[named[0] - 1], r"^id: select\n")
+        condition = re.search(r"^        if: (.+)$", steps[named[0]], re.M)[1]
+        for tag, want in (("parse/v1.2.3", True), ("", False)):
+            with self.subTest(tag=tag):
+                self.assertIs(evaluate(condition, {"steps": {"select": {"outputs": {"tag": tag}}}}), want)
 
     def test_a_parse_release_no_run_publishes_fails_the_push(self):
         refused = job(RELEASE, "unpublished")
         self.assertEqual(needs(RELEASE, "unpublished"), ["sdk-release"])
-        self.assertIn("    if: github.actor_id == '4212452' && github.event_name == 'push' && needs.sdk-release.outputs.refusals != ''\n", refused)
         self.assertIn("          REFUSALS: ${{ needs.sdk-release.outputs.refusals }}\n", refused)
         self.assertIn("          exit 1\n", refused)
 
     def test_a_push_publishes_the_sdk_only_after_its_ci_passed(self):
         self.assertEqual(needs(RELEASE, "publish"), ["sdk-release", "ci"])
-        self.assertIn(
-            "    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || "
-            "(needs.sdk-release.result == 'success' && needs.ci.result == 'success' && needs.sdk-release.outputs.tag != '')) }}\n",
-            job(RELEASE, "publish"),
-        )
         self.assertIn("      RELEASE_TAG: ${{ inputs.tag || needs.sdk-release.outputs.tag }}\n", job(RELEASE, "publish"))
-        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "sdk-release", "ci", "release-pr", "publish", "unpublished"})
+        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "sdk-release", "ci", "release-pr", "publish", "unpublished", "published"})
+
+    def test_every_push_checks_the_release_at_its_commit_is_published(self):
+        published = job(RELEASE, "published")
+        self.assertEqual(permissions(published), {"contents": "read"})
+        # The tooling at the push's commit and Node.js alone: the tags come
+        # from the remote, the version from the registry.
+        self.assertNotIn("fetch-depth", published)
+        self.assertNotIn("release-please-tool", published)
+        self.assertIn("      - uses: actions/setup-node@", published)
+        self.assertIn("          PUBLISH_RESULT: ${{ needs.publish.result }}\n", published)
+        command = re.search(r"^        run: (node tools/release-please/check-published\.mjs .+)$", published, re.M)[1]
+        self.assertEqual(command, 'node tools/release-please/check-published.mjs --path parse --package @ashtonian/parse '
+                                  '--commit "$GITHUB_SHA" --publish-result "$PUBLISH_RESULT"')
+        # The package publish checks its identity against.
+        identity = re.search(r"assert\.equal\(pkg\.name, '(.+)'\);", job(RELEASE, "publish"))[1]
+        self.assertIn(f" --package {identity} ", command)
 
     def test_publications_run_one_at_a_time_each_under_the_dist_tag_it_chose(self):
         # Each publication chooses its dist-tag from the registry's latest, so

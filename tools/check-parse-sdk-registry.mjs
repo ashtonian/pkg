@@ -6,7 +6,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-const PUBLIC_REGISTRY = 'https://registry.npmjs.org/';
+export const PUBLIC_REGISTRY = 'https://registry.npmjs.org/';
 const PACKAGE = '@ashtonian/parse';
 const REGISTRY_SPEC = /^(@ashtonian\/parse)@(\d+\.\d+\.\d+)$/;
 const USAGE = 'usage: node tools/check-parse-sdk-registry.mjs needs-publish|dist-tag|wait pack.json\n'
@@ -31,23 +31,36 @@ export function boundMs(env, { name, fallback }) {
   return Number(value) * 1000;
 }
 
-// npm's version document: the registry's own record of one version's bytes.
-export async function registryHasPackage(packed, { registry = PUBLIC_REGISTRY, fetchImpl = fetch } = {}) {
-  const url = new URL(`${encodeURIComponent(packed.name)}/${encodeURIComponent(packed.version)}`, registry).href;
+// npm's version document: the registry's own record of one version's bytes,
+// or null when the registry has no such version.
+async function versionDocument({ name, version }, { registry, fetchImpl }) {
+  const url = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry).href;
   const response = await fetchImpl(url, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(30_000),
   });
   if (response.status === 404) {
     await response.body?.cancel();
-    return false;
+    return null;
   }
   assert.ok(response.ok, `registry returned HTTP ${response.status} for ${url}`);
   const published = await response.json();
-  assert.equal(published.name, packed.name, 'registry package name differs');
-  assert.equal(published.version, packed.version, 'registry package version differs');
+  assert.equal(published.name, name, 'registry package name differs');
+  assert.equal(published.version, version, 'registry package version differs');
+  return published;
+}
+
+// Whether the registry holds the packed package's version, with its bytes.
+export async function registryHasPackage(packed, { registry = PUBLIC_REGISTRY, fetchImpl = fetch } = {}) {
+  const published = await versionDocument(packed, { registry, fetchImpl });
+  if (published === null) return false;
   assert.equal(published.dist?.integrity, packed.integrity, 'published version has different bytes');
   return true;
+}
+
+// Whether the registry holds name@version, whatever published it.
+export async function registryHasVersion({ name, version }, { registry = PUBLIC_REGISTRY, fetchImpl = fetch } = {}) {
+  return (await versionDocument({ name, version }, { registry, fetchImpl })) !== null;
 }
 
 // npm's semver: MAJOR.MINOR.PATCH with an optional pre-release and build

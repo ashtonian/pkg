@@ -1,10 +1,11 @@
-// A GitHub Actions API on a local port for the tests of runs.mjs and
-// select-publication.mjs: answer(request URL) gives a status and a JSON
-// body (a string is sent as is), or 'hang' leaves the request unanswered.
-// It records each request's URL and headers, and closes when the test ends.
+// A JSON API on a local port, GitHub's Actions API or npm's registry, for the
+// tests of the tools that read them: answer(request URL) gives a status and
+// a JSON body (a string is sent as is), or 'hang' leaves the request
+// unanswered. It records each request's URL and headers, and closes when the
+// test ends.
 import http from 'node:http';
 
-export async function fakeActionsApi(t, answer) {
+export async function fakeApi(t, answer) {
   const requests = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');

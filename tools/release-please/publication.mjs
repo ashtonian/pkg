@@ -16,21 +16,45 @@ const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const gitIn = repoDir => (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 });
 
-// releaseTagsByCommit maps each commit to the tags of path's releases that
-// name it, an annotated tag by the commit it peels to. Tags of other paths,
-// including those below path (parse/sdk/v1.0.0 for parse), are left out.
-export function releaseTagsByCommit(repoDir, path) {
-  const prefix = releaseTag({ path, version: '' });
-  const pattern = new RegExp(`^${escapeRegExp(prefix)}${VERSION}$`);
-  const refs = gitIn(repoDir)('for-each-ref', '--format=%(refname:strip=2)%00%(objectname)%00%(*objectname)', `refs/tags/${path === '.' ? '' : `${path}/`}`);
-  const byCommit = new Map();
-  for (const line of refs.split('\n').filter(Boolean)) {
-    const [tag, object, peeled] = line.split('\0');
+// The tags of path's releases, <path>/v<semver>: tags of other paths,
+// including those below path (parse/sdk/v1.0.0 for parse), are not.
+const releaseTagPattern = path => new RegExp(`^${escapeRegExp(releaseTag({ path, version: '' }))}${VERSION}$`);
+const tagRefs = path => `refs/tags/${path === '.' ? '' : `${path}/`}`;
+
+// byCommit maps each commit to the release tags of path that name it, from
+// [tag, object, peeled] triples: an annotated tag by the commit it peels to.
+function byCommit(path, refs) {
+  const pattern = releaseTagPattern(path);
+  const map = new Map();
+  for (const [tag, object, peeled] of refs) {
     if (!pattern.test(tag)) continue;
     const commit = peeled || object;
-    byCommit.set(commit, [...(byCommit.get(commit) ?? []), tag]);
+    map.set(commit, [...(map.get(commit) ?? []), tag]);
   }
-  return byCommit;
+  return map;
+}
+
+// releaseTagsByCommit maps each commit to the tags of path's releases that
+// name it, as the clone's tags are.
+export function releaseTagsByCommit(repoDir, path) {
+  const refs = gitIn(repoDir)('for-each-ref', '--format=%(refname:strip=2)%00%(objectname)%00%(*objectname)', tagRefs(path));
+  return byCommit(path, refs.split('\n').filter(Boolean).map(line => line.split('\0')));
+}
+
+// remoteReleaseTags maps each commit to the tags of path's releases that name
+// it, as remote has them now, whatever the clone fetched: git ls-remote lists
+// an annotated tag twice, the second time peeled (<tag>^{}).
+export function remoteReleaseTags(repoDir, { path, remote = 'origin' }) {
+  const listed = gitIn(repoDir)('ls-remote', '--tags', remote, `${tagRefs(path)}*`);
+  const objects = new Map();
+  const peeled = new Map();
+  for (const line of listed.split('\n').filter(Boolean)) {
+    const [object, ref] = line.split('\t');
+    const tag = ref.slice('refs/tags/'.length);
+    if (tag.endsWith('^{}')) peeled.set(tag.slice(0, -'^{}'.length), object);
+    else objects.set(tag, object);
+  }
+  return byCommit(path, [...objects].map(([tag, object]) => [tag, object, peeled.get(tag)]));
 }
 
 // isAncestor says whether commit is before's or one of its ancestors.
@@ -40,9 +64,20 @@ function isAncestor(repoDir, commit, before) {
   throw new Error(`git merge-base --is-ancestor ${commit} ${before}: ${stderr.trim() || `exit ${status}`}`);
 }
 
+const versionOf = (path, tag) => tag.slice(releaseTag({ path, version: '' }).length);
+
 // isPrerelease says whether a release tag of path names a pre-release, which
 // is never published: publication is stable-only.
-export const isPrerelease = (path, tag) => tag.slice(releaseTag({ path, version: '' }).length).includes('-');
+export const isPrerelease = (path, tag) => versionOf(path, tag).includes('-');
+
+// releaseAt is the {tag, commit} of path's release tagged at commit, in
+// tags (releaseTagsByCommit's or remoteReleaseTags'), as a list of none or
+// one; a commit tagged twice throws.
+function releaseAt(tags, path, commit) {
+  const found = tags.get(commit) ?? [];
+  if (found.length > 1) throw new Error(`${commit} is tagged ${found.join(' and ')}: a release commit releases one version of ${path}`);
+  return found.map(tag => ({ tag, commit }));
+}
 
 // publication returns what a push's run publishes of path: tag, the stable
 // release tagged at after ('' for none); refused, the {tag, commit} of each
@@ -58,15 +93,7 @@ export function publication(repoDir, { path, remote = 'origin', before, after, t
   const commits = pushedReleaseCommits(repoDir, { remote, before, after });
   const head = gitIn(repoDir)('rev-parse', '--verify', `${after}^{commit}`).trim();
   const tags = releaseTagsByCommit(repoDir, path);
-  const tagAt = commit => {
-    const found = tags.get(commit) ?? [];
-    if (found.length > 1) throw new Error(`${commit} is tagged ${found.join(' and ')}: a release commit releases one version of ${path}`);
-    return found[0];
-  };
-  const released = commit => {
-    const tag = tagAt(commit);
-    return tag === undefined ? [] : [{ tag, commit }];
-  };
+  const released = commit => releaseAt(tags, path, commit);
   const stable = release => !isPrerelease(path, release.tag);
   const atHead = released(head);
   const outside = [...new Set(tagged)].filter(commit => commit !== head && !commits.includes(commit)).flatMap(released);
@@ -123,4 +150,32 @@ export function earlierRefusal({ tag, commit, runs, error }, { repository, workf
     : runs.length === 0 ? `it has no push run of ${workflow}`
       : `no push run of ${workflow} on it publishes it (${runs.map(run => `run ${run.id}: ${run.state}`).join('; ')})`;
   return `${tag} is not published: this run's release-please job tagged it at ${commit}, which an earlier push brought, and ${reason}. ${howToPublish(tag, repository)}`;
+}
+
+// What a run's publish job's result says it did, for the line below.
+const PUBLISH_RESULTS = { failure: 'failed', cancelled: 'was cancelled', skipped: 'was skipped', '': 'did not run' };
+
+// checkPublished is a push's last word on the release of path tagged at its
+// commit, from tags as the remote has them now (remoteReleaseTags), so a
+// release another run tagged after this run's selection counts too. It is
+// published when this run's publish job succeeded (publishResult) or the
+// registry holds its version (hasVersion): a dispatch, an earlier attempt,
+// or this publish job before a later step failed published it. It returns
+// {tag, ok, message}; a pre-release is never published, and a registry it
+// cannot read leaves the release unpublished.
+export async function checkPublished({ path, commit, tags, publishResult, hasVersion, repository }) {
+  const [release] = releaseAt(tags, path, commit);
+  if (release === undefined) return { tag: '', ok: true, message: `${path}: no release is tagged at ${commit}; nothing to publish` };
+  const { tag } = release;
+  if (isPrerelease(path, tag)) return { tag, ok: false, message: refusal(release, { path, repository, head: commit }) };
+  if (publishResult === 'success') return { tag, ok: true, message: `${path}: ${tag} at ${commit} is published by this run` };
+  const outcome = `this run's publish job ${PUBLISH_RESULTS[publishResult] ?? `concluded ${publishResult}`}`;
+  let held;
+  try {
+    held = await hasVersion(versionOf(path, tag));
+  } catch (error) {
+    return { tag, ok: false, message: `${tag} at ${commit} is not known to be published: ${outcome}, and the registry could not be read (${error.message}). ${howToPublish(tag, repository)}` };
+  }
+  if (held) return { tag, ok: true, message: `${path}: ${tag} at ${commit} is on the registry (${outcome})` };
+  return { tag, ok: false, message: `${tag} at ${commit} is not published: ${outcome}. ${howToPublish(tag, repository)}` };
 }

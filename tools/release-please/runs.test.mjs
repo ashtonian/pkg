@@ -1,38 +1,53 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fakeActionsApi as api } from './fake-actions-api.mjs';
-import { actionsRuns, runPublishes } from './runs.mjs';
+import { fakeApi as api } from './fake-api.mjs';
+import { actionsRuns, runPublishes, SELECTED_STEP } from './runs.mjs';
 
 const SHA = 'c'.repeat(40);
 const WORKFLOW_PATH = '.github/workflows/release-please.yml';
 
-const done = (name, conclusion) => ({ name, status: 'completed', conclusion });
+const done = (name, conclusion, steps) => ({ name, status: 'completed', conclusion, ...(steps && { steps }) });
+const running = name => ({ name, status: 'in_progress', conclusion: null });
 const run = (status, conclusion = null) => ({ status, conclusion });
+const step = (name, conclusion) => ({ name, status: 'completed', conclusion });
+// sdk-release once it selected a release, and once it selected none.
+const selected = done('sdk-release', 'success', [step('Run tools/release-please/select-publication.mjs', 'success'), step(SELECTED_STEP, 'success')]);
+const selectedNone = done('sdk-release', 'success', [step('Run tools/release-please/select-publication.mjs', 'success'), step(SELECTED_STEP, 'skipped')]);
+const tagged = [done('release-please', 'success'), done('release-sums', 'success')];
 
 test('a run publishes the release at its commit while it can still select it', () => {
   const cases = [
-    { name: 'published', run: run('completed', 'cancelled'), jobs: [done('release-please', 'success'), done('sdk-release', 'success'), done('ci / scope', 'success'), done('publish', 'success')], want: { publishes: true, state: 'published it' } },
+    { name: 'published', run: run('completed', 'cancelled'), jobs: [...tagged, selected, done('ci / scope', 'success'), done('publish', 'success')], want: { publishes: true, state: 'published it' } },
     { name: 'queued, no job yet', run: run('queued'), jobs: [], want: { publishes: true, state: 'queued' } },
     { name: 'release-please waiting for the group', run: run('in_progress'), jobs: [{ name: 'release-please', status: 'waiting', conclusion: null }], want: { publishes: true, state: 'in progress' } },
-    { name: 'sdk-release to come', run: run('in_progress'), jobs: [done('release-please', 'success'), done('release-sums', 'success')], want: { publishes: true, state: 'in progress' } },
-    { name: 'publish to come', run: run('in_progress'), jobs: [done('release-please', 'success'), done('sdk-release', 'success'), { name: 'ci / scope', status: 'in_progress', conclusion: null }], want: { publishes: true, state: 'in progress' } },
+    { name: 'sdk-release to come', run: run('in_progress'), jobs: [...tagged], want: { publishes: true, state: 'in progress' } },
+    { name: 'sdk-release selecting', run: run('in_progress'), jobs: [...tagged, running('sdk-release')], want: { publishes: true, state: 'in progress' } },
+    { name: 'selected, publish to come', run: run('in_progress'), jobs: [...tagged, selected, running('ci / scope')], want: { publishes: true, state: 'in progress' } },
     // Its own failure is the signal; rerunning its failed jobs selects and publishes the release.
-    { name: 'sdk-release failed', run: run('completed', 'failure'), jobs: [done('release-please', 'success'), done('sdk-release', 'failure'), done('ci', 'skipped'), done('publish', 'skipped')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
-    { name: 'ci failed', run: run('completed', 'failure'), jobs: [done('release-please', 'success'), done('sdk-release', 'success'), done('ci / scope', 'failure'), done('publish', 'skipped')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
+    { name: 'sdk-release failed', run: run('completed', 'failure'), jobs: [...tagged, done('sdk-release', 'failure', [step('Run tools/release-please/select-publication.mjs', 'failure'), step(SELECTED_STEP, 'skipped')]), done('ci / scope', 'success'), done('publish', 'skipped')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
+    { name: 'ci failed', run: run('completed', 'failure'), jobs: [...tagged, selected, done('ci / scope', 'failure'), done('publish', 'skipped')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
+    { name: 'publish failed', run: run('completed', 'failure'), jobs: [...tagged, selected, done('ci / scope', 'success'), done('publish', 'failure')], want: { publishes: true, state: 'failed after its release-please job; rerunning its failed jobs publishes it' } },
   ];
   for (const tc of cases) assert.deepEqual(runPublishes(tc.run, tc.jobs), tc.want, tc.name);
 });
 
-test('a run cancelled, failed before sdk-release or past its selection does not publish it', () => {
+test('a run cancelled, failed before its selection or past it does not publish it', () => {
   const cases = [
     // Cancelled while waiting for release-please-tags: the job lists as completed, cancelled.
     { name: 'release-please cancelled', run: run('completed', 'cancelled'), jobs: [done('release-please', 'cancelled')], want: 'its release-please job concluded cancelled' },
-    { name: 'release-please failed, run still going', run: run('in_progress'), jobs: [done('release-please', 'failure'), { name: 'release-sums', status: 'in_progress', conclusion: null }], want: 'its release-please job concluded failure' },
+    { name: 'release-please failed, run still going', run: run('in_progress'), jobs: [done('release-please', 'failure'), running('release-sums')], want: 'its release-please job concluded failure' },
     { name: 'release-please skipped', run: run('completed', 'success'), jobs: [done('release-please', 'skipped'), done('sdk-release', 'skipped'), done('ci', 'skipped'), done('publish', 'skipped')], want: 'its release-please job concluded skipped' },
-    // publish skipped once ci passed: sdk-release read the tags before this one existed.
-    { name: 'selected nothing', run: run('completed', 'success'), jobs: [done('release-please', 'success'), done('sdk-release', 'success'), done('ci / scope', 'success'), done('ci / proxy', 'skipped'), done('publish', 'skipped')], want: 'its sdk-release job selected no release' },
-    { name: 'selected nothing, run still going', run: run('in_progress'), jobs: [done('release-please', 'success'), done('sdk-release', 'success'), done('ci / scope', 'success'), done('publish', 'skipped')], want: 'its sdk-release job selected no release' },
-    { name: 'cancelled after release-please', run: run('completed', 'cancelled'), jobs: [done('release-please', 'success'), done('sdk-release', 'success'), done('ci / scope', 'cancelled'), done('publish', 'skipped')], want: 'cancelled without publishing it' },
+    // ci and publish need release-sums, which fails again on a rerun.
+    { name: 'release-sums failed', run: run('completed', 'failure'), jobs: [done('release-please', 'success'), done('release-sums', 'failure'), selected, done('ci', 'skipped'), done('publish', 'skipped')], want: 'its release-sums job failed, which a rerun repeats' },
+    { name: 'release-sums failed, run still going', run: run('in_progress'), jobs: [done('release-please', 'success'), done('release-sums', 'failure'), running('sdk-release')], want: 'its release-sums job failed, which a rerun repeats' },
+    // sdk-release read the tags before this one existed; the run's later jobs change nothing.
+    { name: 'selected nothing', run: run('completed', 'success'), jobs: [...tagged, selectedNone, done('ci / scope', 'success'), done('ci / proxy', 'skipped'), done('publish', 'skipped')], want: 'its sdk-release job selected no release' },
+    { name: 'selected nothing, ci still running', run: run('in_progress'), jobs: [...tagged, selectedNone, running('ci / scope')], want: 'its sdk-release job selected no release' },
+    { name: 'selected nothing, ci failed', run: run('completed', 'failure'), jobs: [...tagged, selectedNone, done('ci / scope', 'failure'), done('publish', 'skipped')], want: 'its sdk-release job selected no release' },
+    { name: 'selected nothing, ci replaced', run: run('completed', 'cancelled'), jobs: [...tagged, selectedNone, done('ci / scope', 'cancelled'), done('publish', 'skipped')], want: 'its sdk-release job selected no release' },
+    // A run of a workflow without the step selected nothing it records.
+    { name: 'no selection step', run: run('in_progress'), jobs: [...tagged, done('sdk-release', 'success', [step('Run tools/release-please/select-publication.mjs', 'success')])], want: 'its sdk-release job selected no release' },
+    { name: 'cancelled after its selection', run: run('completed', 'cancelled'), jobs: [...tagged, selected, done('ci / scope', 'cancelled'), done('publish', 'skipped')], want: 'cancelled without publishing it' },
     { name: 'cancelled before any job', run: run('completed', 'cancelled'), jobs: [], want: 'cancelled without publishing it' },
     { name: 'startup failure', run: run('completed', 'startup_failure'), jobs: [], want: 'startup_failure without publishing it' },
   ];
@@ -76,7 +91,7 @@ test('the lookup reads every page, below an API path prefix too', async t => {
   const { apiUrl, requests } = await api(t, url => {
     if (url.pathname === `/api/v3${RUNS}`) return { body: { total_count: 1, workflow_runs: [workflowRun(7, { conclusion: 'success' })] } };
     const page = Number(url.searchParams.get('page'));
-    return { body: { total_count: all.length + 2, jobs: page === 1 ? [done('release-please', 'success'), ...all.slice(0, 99)] : [...all.slice(99), done('publish', 'skipped')] } };
+    return { body: { total_count: all.length + 2, jobs: page === 1 ? [done('release-please', 'success'), ...all.slice(0, 99)] : [...all.slice(99), selectedNone] } };
   });
   const runsOf = actionsRuns({ apiUrl: `${apiUrl}/api/v3/`, token: 'secret', repository: 'owner/repo', workflow: 'release-please.yml' });
   assert.deepEqual(await runsOf(SHA), [{ id: 7, url: 'https://github.com/owner/repo/actions/runs/7', publishes: false, state: 'its sdk-release job selected no release' }]);

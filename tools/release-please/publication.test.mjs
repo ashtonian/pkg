@@ -5,10 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fakeActionsApi } from './fake-actions-api.mjs';
-import { earlierPublication, earlierRefusal, publication, refusal, releaseTagsByCommit, unpublishedEarlier } from './publication.mjs';
+import { fakeApi } from './fake-api.mjs';
+import { checkPublished, earlierPublication, earlierRefusal, publication, refusal, releaseTagsByCommit, remoteReleaseTags, unpublishedEarlier } from './publication.mjs';
 
 const CLI = fileURLToPath(new URL('select-publication.mjs', import.meta.url));
+const PUBLISHED = fileURLToPath(new URL('check-published.mjs', import.meta.url));
 const REPOSITORY = 'owner/repo';
 const done = (name, conclusion) => ({ name, status: 'completed', conclusion });
 // No release the run's release-please job tagged outside the push.
@@ -55,11 +56,11 @@ function scratch(t) {
     gitAt(dir)('clone', '-q', ...flags, `file://${remote}`, into);
     return into;
   };
-  // Asynchronous, so a fake Actions API in this process answers the command.
-  const cli = async (repo, args, extraEnv = {}) => {
+  // Asynchronous, so a fake API in this process answers the command.
+  const cli = async (repo, args, extraEnv = {}, script = CLI) => {
     const output = path.join(dir, `output-${Math.random().toString(36).slice(2)}`);
     fs.writeFileSync(output, '');
-    const child = spawn('node', [CLI, '--checkout', repo, ...args], { env: { ...env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: REPOSITORY, ...extraEnv } });
+    const child = spawn('node', [script, '--checkout', repo, ...args], { env: { ...env, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: REPOSITORY, ...extraEnv } });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
@@ -217,7 +218,7 @@ test("the command refuses an earlier release by its commit's runs, read from the
   const repo = clone();
   const jobs = { 1: [done('release-please', 'cancelled')], 2: [{ name: 'release-please', status: 'waiting', conclusion: null }] };
   let runs = [];
-  const { apiUrl, requests } = await fakeActionsApi(t, url => {
+  const { apiUrl, requests } = await fakeApi(t, url => {
     if (url.pathname === `/repos/${REPOSITORY}/actions/workflows/release-please.yml/runs` && url.searchParams.get('head_sha') === earlier) {
       return { body: { total_count: runs.length, workflow_runs: runs } };
     }
@@ -262,7 +263,7 @@ test("the command asks nothing of the Actions API for releases at or after the p
   push();
   const after = release({ parse: '0.3.0' });
   push();
-  const { apiUrl, requests } = await fakeActionsApi(t, () => ({ status: 500, body: {} }));
+  const { apiUrl, requests } = await fakeApi(t, () => ({ status: 500, body: {} }));
   const run = await cli(clone(), ['--path', 'parse', '--pushed', `${before}..${head}`, '--release-shas', JSON.stringify([head, after]), '--workflow', 'release-please.yml'],
     { GITHUB_API_URL: apiUrl, GITHUB_TOKEN: 'secret' });
   assert.equal(run.status, 0, run.stdout + run.stderr);
@@ -316,6 +317,99 @@ test('the command refuses incomplete arguments and a push outside the history', 
   const unnamed = spawnSync('node', [CLI, '--checkout', repo, '--path', 'parse', '--pushed', `${base}..${base}`], { encoding: 'utf8', env });
   assert.equal(unnamed.status, 2);
   assert.match(unnamed.stderr, /give --repo owner\/name, or run under GitHub Actions/);
+});
+
+test("the remote's release tags are read as it has them now, an annotated one at the commit it names", t => {
+  const { git, release, push, clone } = scratch(t);
+  const first = release({ parse: '0.2.0', core: '0.2.0' });
+  push();
+  const repo = clone('--depth=1', '--no-tags');
+  const second = release({ parse: '0.3.0' }, { tag: false });
+  git('tag', '-a', '-m', 'release', 'parse/v0.3.0', second);
+  git('tag', 'parse/sdk/v1.0.0', second);
+  push();
+  // The clone holds no tag; the remote holds both releases, and others' tags beside them.
+  assert.deepEqual([...releaseTagsByCommit(repo, 'parse')], []);
+  assert.deepEqual(new Map(remoteReleaseTags(repo, { path: 'parse' })), new Map([[first, ['parse/v0.2.0']], [second, ['parse/v0.3.0']]]));
+  assert.deepEqual([...remoteReleaseTags(repo, { path: 'parse/sdk' })], [[second, ['parse/sdk/v1.0.0']]]);
+});
+
+test("a push's release is published by its own publish job or on the registry already, and otherwise names its dispatch", async () => {
+  const commit = 'a'.repeat(40);
+  const tags = new Map([[commit, ['parse/v0.2.0']], ['b'.repeat(40), ['parse/v0.3.0-rc.1']], ['d'.repeat(40), ['parse/v0.4.0', 'parse/v0.4.1']]]);
+  const dispatch = `Publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true, which runs the SDK checks at the tag before it publishes`;
+  const asked = [];
+  const registry = held => async version => {
+    asked.push(version);
+    if (held instanceof Error) throw held;
+    return held;
+  };
+  const check = overrides => checkPublished({ path: 'parse', commit, tags, publishResult: 'skipped', hasVersion: registry(false), repository: REPOSITORY, ...overrides });
+
+  assert.deepEqual(await check({ commit: 'c'.repeat(40) }), { tag: '', ok: true, message: `parse: no release is tagged at ${'c'.repeat(40)}; nothing to publish` });
+  assert.deepEqual(await check({ publishResult: 'success' }), { tag: 'parse/v0.2.0', ok: true, message: `parse: parse/v0.2.0 at ${commit} is published by this run` });
+  assert.deepEqual(asked, []);
+  assert.deepEqual(await check({ hasVersion: registry(true) }), { tag: 'parse/v0.2.0', ok: true, message: `parse: parse/v0.2.0 at ${commit} is on the registry (this run's publish job was skipped)` });
+  assert.deepEqual(asked, ['0.2.0']);
+  const outcomes = { skipped: 'was skipped', failure: 'failed', cancelled: 'was cancelled', '': 'did not run' };
+  for (const [publishResult, words] of Object.entries(outcomes)) {
+    assert.deepEqual(await check({ publishResult }), { tag: 'parse/v0.2.0', ok: false, message: `parse/v0.2.0 at ${commit} is not published: this run's publish job ${words}. ${dispatch}` }, publishResult);
+  }
+  assert.deepEqual(await check({ hasVersion: registry(new Error('registry returned HTTP 500 for https://registry.npmjs.org/x')) }), {
+    tag: 'parse/v0.2.0', ok: false,
+    message: `parse/v0.2.0 at ${commit} is not known to be published: this run's publish job was skipped, and the registry could not be read (registry returned HTTP 500 for https://registry.npmjs.org/x). ${dispatch}`,
+  });
+  // A pre-release is never published, whatever the registry holds.
+  asked.length = 0;
+  assert.deepEqual(await check({ commit: 'b'.repeat(40), hasVersion: registry(true) }), {
+    tag: 'parse/v0.3.0-rc.1', ok: false, message: refusal({ tag: 'parse/v0.3.0-rc.1', commit: 'b'.repeat(40) }, { path: 'parse', repository: REPOSITORY, head: 'b'.repeat(40) }),
+  });
+  assert.deepEqual(asked, []);
+  await assert.rejects(check({ commit: 'd'.repeat(40) }), /is tagged parse\/v0\.4\.0 and parse\/v0\.4\.1: a release commit releases one version of parse$/);
+});
+
+test('the published check reads the tags from the remote and the version from the registry', async t => {
+  const { release, push, clone, cli } = scratch(t);
+  const before = push();
+  // Cloned before the release was tagged, as a run that selected nothing.
+  const repo = clone('--depth=1');
+  const head = release({ parse: '0.2.0' });
+  push();
+  let held = false;
+  const { apiUrl: registry, requests } = await fakeApi(t, url => {
+    if (url.pathname !== '/%40ashtonian%2Fparse/0.2.0') return { status: 500, body: {} };
+    return held ? { body: { name: '@ashtonian/parse', version: '0.2.0' } } : { status: 404, body: {} };
+  });
+  const check = (commit, result, extraEnv) => cli(repo, ['--path', 'parse', '--package', '@ashtonian/parse', '--commit', commit, '--publish-result', result, '--registry', `${registry}/`], extraEnv, PUBLISHED);
+  const dispatch = `Publish it with gh workflow run release-please.yml -R ${REPOSITORY} --ref parse/v0.2.0 -f tag=parse/v0.2.0 -f publish=true, which runs the SDK checks at the tag before it publishes`;
+
+  let run = await check(head, 'skipped');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, `error: parse/v0.2.0 at ${head} is not published: this run's publish job was skipped. ${dispatch}\n`);
+  run = await check(head, 'skipped', { GITHUB_ACTIONS: 'true' });
+  assert.equal(run.stdout, `::error title=Parse release not published::parse/v0.2.0 at ${head} is not published: this run's publish job was skipped. ${dispatch}\n`);
+  held = true;
+  run = await check(head, 'skipped');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, `parse: parse/v0.2.0 at ${head} is on the registry (this run's publish job was skipped)\n`);
+  const asked = requests.length;
+  for (const [commit, result, stdout] of [[head, 'success', `parse: parse/v0.2.0 at ${head} is published by this run\n`], [before, '', `parse: no release is tagged at ${before}; nothing to publish\n`]]) {
+    run = await check(commit, result);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(run.stdout, stdout);
+  }
+  assert.equal(requests.length, asked);
+
+  const cases = [
+    [['--path', 'parse', '--commit', head, '--publish-result', 'success'], /^check-published failed: give --path <release path>, --package <npm package>, --commit <sha> and --publish-result <the publish job's result>\n$/],
+    [['--path', 'parse', '--package', '@ashtonian/parse', '--commit', 'HEAD', '--publish-result', 'success'], /--commit takes a full commit SHA, not "HEAD"/],
+    [['--path', 'parse', '--package', '@ashtonian/parse', '--commit', head, '--publish-result', 'neutral'], /--publish-result takes success, failure, cancelled, skipped or empty, not "neutral"/],
+  ];
+  for (const [args, message] of cases) {
+    run = await cli(repo, args, {}, PUBLISHED);
+    assert.equal(run.status, 2, args.join(' '));
+    assert.match(run.stderr, message, args.join(' '));
+  }
 });
 
 // The sdk-release job installs no dependency: the command runs from the

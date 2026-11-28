@@ -6,6 +6,7 @@
 //   node tools/release-please/check-release-sums.mjs --pull-request [--remote origin] [--branch main]
 //   node tools/release-please/check-release-sums.mjs [--pushed <before>..<after> [--release-shas <json>]] [--release-commit <sha>…]
 import { parseArgs } from 'node:util';
+import { annotation } from './outputs.mjs';
 import { PushOutsideHistory, checkReleaseCommit, checkReleasePullRequest, parsePushed, parseReleaseShas, pushedReleaseCommits, releaseTag } from './release-sums.mjs';
 
 const USAGE = 'give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>';
@@ -35,9 +36,8 @@ function parseOptions() {
 
 async function main() {
   const args = parseOptions();
-  const annotate = process.env.GITHUB_ACTIONS === 'true';
   const fail = text => {
-    console.log(annotate ? `::error title=go.work.sum::${escapeData(text)}` : `error: ${text}`);
+    console.log(annotation('error', 'go.work.sum', text));
     process.exitCode = 1;
   };
   // The lines go.work.sum must hold: a workspace go.sum holds the rest.
@@ -95,9 +95,6 @@ function pushedCommits(args) {
     throw err;
   }
 }
-
-// A workflow command's message ends at its line; GitHub decodes these.
-const escapeData = text => text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
 
 main().catch(err => {
   console.error(`check-release-sums failed: ${err.message ?? err}`);

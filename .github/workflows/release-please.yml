@@ -133,16 +133,25 @@ jobs:
           RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED" --release-shas "$RELEASE_SHAS" --workflow release-please.yml
+      # The Actions API shows a job's steps but not its outputs: this step's
+      # conclusion, success or skipped, tells a later push's sdk-release
+      # whether this run selected a release (tools/release-please/runs.mjs).
+      - name: Selected a release to publish
+        if: steps.select.outputs.tag != ''
+        env:
+          TAG: ${{ steps.select.outputs.tag }}
+        run: echo "$TAG is this run's to publish once its ci passes"
 
   # Every push's CI, once release-please has tagged what the push released:
   # its go.mod files may require those versions. A go.work.sum that
   # release-sums finds wrong would fail every job on its checksum, so ci
   # waits for it. A run that publishes keeps its ci (publishes: true); any
   # other push's ci waiting behind another is replaced by the next
-  # (ci.yml's concurrency).
+  # (ci.yml's concurrency). A failed sdk-release selected nothing, and its
+  # push's ci runs as one that publishes nothing.
   ci:
     needs: [release-please, release-sums, sdk-release]
-    if: github.actor_id == '4212452' && github.event_name == 'push'
+    if: ${{ !cancelled() && github.actor_id == '4212452' && github.event_name == 'push' && needs.release-please.result == 'success' && needs.release-sums.result == 'success' }}
     permissions:
       id-token: write
       contents: read
@@ -291,9 +300,11 @@ jobs:
 
   # A Parse release no run publishes fails the push's run, one error per
   # release, each naming the runs that check and publish it from its tag.
+  # always(): a cancelled job elsewhere in the run, ci replaced by a newer
+  # push's among them, never hides a refusal.
   unpublished:
     needs: sdk-release
-    if: github.actor_id == '4212452' && github.event_name == 'push' && needs.sdk-release.outputs.refusals != ''
+    if: ${{ always() && github.actor_id == '4212452' && github.event_name == 'push' && needs.sdk-release.result == 'success' && needs.sdk-release.outputs.refusals != '' }}
     permissions:
       contents: read
     runs-on: arc-pkg
@@ -306,3 +317,31 @@ jobs:
             echo "::error title=Parse release not published::$refusal"
           done <<<"$REFUSALS"
           exit 1
+
+  # Every push's last word on the Parse release tagged at its commit,
+  # whichever run tagged it and whenever: it reads the remote's tags as they
+  # are now, so a release another push's release-please job tagged after this
+  # run's selection counts too. It passes when nothing is tagged there, when
+  # this run's publish job succeeded, or when the registry holds the version
+  # already, and otherwise fails naming the dispatch that publishes it
+  # (tools/release-please/check-published.mjs). always(): a run cancelled,
+  # or one whose other jobs failed or were skipped, reports its release too.
+  published:
+    needs: [release-sums, sdk-release, ci, publish]
+    if: ${{ always() && github.actor_id == '4212452' && github.event_name == 'push' }}
+    permissions:
+      contents: read
+    runs-on: arc-pkg
+    timeout-minutes: 5
+    steps:
+      # The tooling alone; git ls-remote reads the tags. npm provenance needs
+      # a public repository, so that read takes no credentials.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 'lts/*'
+      - env:
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: node tools/release-please/check-published.mjs --path parse --package @ashtonian/parse --commit "$GITHUB_SHA" --publish-result "$PUBLISH_RESULT"

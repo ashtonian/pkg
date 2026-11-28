@@ -1,35 +1,42 @@
 // Whether a push's run of the release-please workflow publishes the Parse
 // release tagged at its commit, read from GitHub's Actions API. A run's
 // sdk-release job selects the release from the tags, so a run whose
-// release-please job has yet to finish, or whose later jobs are still to
-// come, publishes a release another run tagged; one cancelled, or whose
-// release-please job did not succeed, never does (CONTRIBUTING.md, "Parse
-// SDK publication").
+// selection is still to come publishes a release another run tagged; one
+// cancelled, whose release-please or release-sums job did not pass, or
+// whose sdk-release job selected nothing, never does (CONTRIBUTING.md,
+// "Parse SDK publication").
 
 // The release-please workflow's jobs this reads, by the names the API gives
-// them: each job's id, since none sets a name, and `<caller> / <job>` for the
-// jobs of the workflow ci calls.
-export const JOBS = { release: 'release-please', select: 'sdk-release', ci: 'ci', publish: 'publish' };
+// them: each job's id, since none sets a name.
+export const JOBS = { release: 'release-please', sums: 'release-sums', select: 'sdk-release', publish: 'publish' };
+
+// The step of sdk-release that runs only when it selected a release: the API
+// shows a job's steps, not its outputs.
+export const SELECTED_STEP = 'Selected a release to publish';
 
 const PER_PAGE = 100;
 
 // runPublishes says whether a run publishes the release at its commit, and
-// its state in words. A run that failed once its release-please job had
-// succeeded fails on its own, and rerunning its failed jobs selects and
-// publishes the release, so it counts as publishing.
+// its state in words. A run that failed otherwise fails on its own, and
+// rerunning its failed jobs selects and publishes the release, so it counts
+// as publishing; its published job names the release too.
 export function runPublishes(run, jobs) {
   const named = name => jobs.find(job => job.name === name);
+  const done = job => job?.status === 'completed';
   const release = named(JOBS.release);
+  const sums = named(JOBS.sums);
+  const select = named(JOBS.select);
   const publish = named(JOBS.publish);
   if (publish?.conclusion === 'success') return { publishes: true, state: 'published it' };
-  if (release?.status === 'completed' && release.conclusion !== 'success') {
+  if (done(release) && release.conclusion !== 'success') {
     return { publishes: false, state: `its ${JOBS.release} job concluded ${release.conclusion}` };
   }
-  // ci needs sdk-release; publish skipped after ci passed means sdk-release
-  // selected no release: it read the tags before the tag existed.
-  const ci = jobs.filter(job => job.name.startsWith(`${JOBS.ci} / `));
-  const ciPassed = ci.length > 0 && ci.every(job => job.status === 'completed' && ['success', 'skipped'].includes(job.conclusion));
-  if (publish?.conclusion === 'skipped' && ciPassed) {
+  // ci and publish need it, and a rerun checks the same go.work.sum.
+  if (done(sums) && sums.conclusion === 'failure') {
+    return { publishes: false, state: `its ${JOBS.sums} job failed, which a rerun repeats` };
+  }
+  // It read the tags before this one existed, and a rerun keeps its outputs.
+  if (done(select) && select.conclusion === 'success' && !select.steps?.some(step => step.name === SELECTED_STEP && step.conclusion === 'success')) {
     return { publishes: false, state: `its ${JOBS.select} job selected no release` };
   }
   if (run.status !== 'completed') return { publishes: true, state: run.status.replaceAll('_', ' ') };

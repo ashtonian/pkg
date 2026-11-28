@@ -7,7 +7,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  boundMs, distTag, installFromRegistry, pnpmRunner, registryDistTags, registryHasPackage, RETRY_SECONDS, WAIT_SECONDS, waitForPackage,
+  boundMs, distTag, installFromRegistry, pnpmRunner, registryDistTags, registryHasPackage, registryHasVersion, RETRY_SECONDS, WAIT_SECONDS, waitForPackage,
 } from './check-parse-sdk-registry.mjs';
 
 const CHECK = fileURLToPath(new URL('./check-parse-sdk-registry.mjs', import.meta.url));
@@ -65,6 +65,17 @@ test('the publish decision reads the version document', async () => {
   assert.equal(calls[0].url, 'https://registry.npmjs.org/%40ashtonian%2Fparse/0.10.1');
   assert.equal(calls[0].headers.Accept, 'application/json');
   assert.ok(calls[0].signal instanceof AbortSignal);
+});
+
+test('whether the registry holds a version reads its version document, whatever its bytes', async () => {
+  const { fetchImpl, calls } = responses([new Response(null, { status: 404 }), Response.json({ ...version, dist: { integrity: 'sha512-other' } })]);
+  assert.equal(await registryHasVersion(packed, { fetchImpl }), false);
+  assert.equal(await registryHasVersion(packed, { fetchImpl }), true);
+  assert.equal(calls[0].url, 'https://registry.npmjs.org/%40ashtonian%2Fparse/0.10.1');
+  for (const [response, want] of [[new Response(null, { status: 500 }), /HTTP 500/], [Response.json({ ...version, version: '0.10.2' }), /version differs/]]) {
+    const { fetchImpl: one } = responses([response]);
+    await assert.rejects(registryHasVersion(packed, { fetchImpl: one }), want);
+  }
 });
 
 test('the version document fails on other bytes, HTTP errors and malformed metadata', async () => {
