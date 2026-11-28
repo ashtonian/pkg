@@ -139,14 +139,14 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	page, err := s.products.List(r.Context(), req, parse.Scope{})
+	// The list selects the columns the request's field mask names and the
+	// ones its page needs; each item carries the masked members alone.
+	page, err := s.products.ListPartial(r.Context(), req, parse.Scope{})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	// The list reads whole rows; the answer carries the members the
-	// request's field mask names.
-	err = parsehttp.WriteList(w, r, req, page, s.report)
+	err = parsehttp.WriteJSON(w, r, http.StatusOK, page, s.report)
 	if err != nil {
 		s.encodingFailed(w, r, err)
 	}

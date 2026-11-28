@@ -99,6 +99,26 @@ describe("schema introspection", () => {
   });
 });
 
+describe("field mask validation", () => {
+  const validator = new SchemaValidator({ version: SCHEMA_VERSION, resource: "items", mask: { fields: ["id", "name", "tags"] } });
+
+  it("accepts the names the schema lists, trimmed, and skips blank slots as the server does", () => {
+    expect(() => { validator.validateFields(["id", " name ", "", "  "]); }).not.toThrow();
+    expect(validator.maskableFields()).toEqual(["id", "name", "tags"]);
+  });
+
+  it("refuses a name the schema does not list with the server's code and message", () => {
+    expectCode(() => { validator.validateFields(["id", "owner_id"]); }, "E2071");
+    expect(() => { validator.validateFields(["__proto__"]); }).toThrow("response field '__proto__' does not exist");
+  });
+
+  it("leaves a mask to the server when the schema lists no names", () => {
+    const unlisted = new SchemaValidator({ version: SCHEMA_VERSION, resource: "items" });
+    expect(() => { unlisted.validateFields(["anything"]); }).not.toThrow();
+    expect(unlisted.maskableFields()).toEqual([]);
+  });
+});
+
 describe("filter builder", () => {
   it("preserves a field called __proto__ on the JSON wire", () => {
     const result = filter<Record<string, unknown>>().where("__proto__", { $eq: "value" }).build();

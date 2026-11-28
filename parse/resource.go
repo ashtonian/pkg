@@ -88,9 +88,9 @@ type resourceCore struct {
 	// access is what a request may learn of each column of T (ReadColumns,
 	// QueryOnlyColumns).
 	access map[string]columnAccess
-	// maskable maps the names a list's field mask may name to the JSON
-	// members their fields encode as (maskableFields).
-	maskable map[string]string
+	// maskable maps the names a list's field mask may name to their
+	// fields' JSON members and columns (maskableFields).
+	maskable map[string]maskField
 	// readExprs are the computed columns (ReadExpr); nil without any.
 	readExprs *computedColumns
 	// view marks a WithPaths view or a resource scoped to a transaction
@@ -539,15 +539,22 @@ func columnAccesses(columns map[string]reflect.Type, read, queryOnly map[string]
 	return out
 }
 
-// maskableFields maps the names a list's field mask may name to the JSON
-// member each field encodes as. The names are T's fields under the
-// field-name tag whose values a response can carry: a field whose column the
-// resource reads, or a field with no column, which only the service fills (a
-// relation's keys, a derived value). A field whose column the resource does
-// not read is zero in every response. Under a field-name tag other than
-// json, the member is the name encoding/json gives the same struct field,
-// and "" for a field it writes no member for.
-func maskableFields(gen *core.SchemaGenerator, walk *core.StructFields, byColumn map[string]*core.Field, access map[string]columnAccess) (map[string]string, error) {
+// maskField is a field a list's field mask may name: the JSON member it
+// encodes as, and the column it reads, "" for a field with no column.
+type maskField struct {
+	member string
+	column string
+}
+
+// maskableFields maps the names a list's field mask may name to their
+// fields. The names are T's fields under the field-name tag whose values a
+// response can carry: a field whose column the resource reads, or a field
+// with no column, which only the service fills (a relation's keys, a
+// derived value). A field whose column the resource does not read is zero
+// in every response. Under a field-name tag other than json, the member is
+// the name encoding/json gives the same struct field, and "" for a field it
+// writes no member for.
+func maskableFields(gen *core.SchemaGenerator, walk *core.StructFields, byColumn map[string]*core.Field, access map[string]columnAccess) (map[string]maskField, error) {
 	member, err := jsonMembers(gen, walk)
 	if err != nil {
 		return nil, err
@@ -556,13 +563,13 @@ func maskableFields(gen *core.SchemaGenerator, walk *core.StructFields, byColumn
 	for column, f := range byColumn {
 		columnOf[f] = column
 	}
-	out := make(map[string]string, walk.Len())
+	out := make(map[string]maskField, walk.Len())
 	for f := range walk.Fields() {
 		column, isColumn := columnOf[f]
 		if f.Hidden() || (isColumn && access[column] != columnRead) {
 			continue
 		}
-		out[f.External()] = member(f)
+		out[f.External()] = maskField{member: member(f), column: column}
 	}
 	return out, nil
 }
@@ -796,7 +803,8 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Computed:       r.readExprs != nil,
 	}
 	if r.dialect != nil {
-		desc.SQL = &backend.SQLResource{Projection: strings.Join(r.Columns(), ", ")}
+		terms := r.Columns()
+		desc.SQL = &backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms}
 	}
 	return desc
 }

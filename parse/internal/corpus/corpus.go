@@ -169,6 +169,7 @@ func sqlCases() []sqlCase {
 		{name: "RelationAlgebra", run: relationAlgebra},
 
 		{name: "List_NamesAScanFailureOnce", run: listNamesAScanFailureOnce},
+		{name: "ListPartial_ReadsTheMaskAndWhatThePageNeeds", run: listPartialReadsTheMaskAndWhatThePageNeeds},
 		{name: "RowScanner_EmbeddedStructs", run: rowScannerEmbeddedStructs},
 		{name: "RowScanner_RefusesWhatTheRowCannotHold", run: rowScannerRefusesWhatTheRowCannotHold},
 		{name: "RowScanner_Storage", run: rowScannerStorage},

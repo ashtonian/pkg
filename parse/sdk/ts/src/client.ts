@@ -700,6 +700,9 @@ export function createClient(cfg: ClientConfig): Client {
     if (opts.facets) {
       v.validateFacets(opts.facets);
     }
+    if (opts.fields) {
+      v.validateFields(opts.fields);
+    }
     if (opts.search?.trim() && !v.isSearchEnabled()) {
       throw new SchemaValidationError("search", "E2067", "this resource has no search fields");
     }

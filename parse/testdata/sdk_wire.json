@@ -985,6 +985,14 @@
               "name": {}
             },
             "max_fields": 3
+          },
+          "mask": {
+            "fields": [
+              "id",
+              "labels",
+              "name",
+              "unit/si~v"
+            ]
           }
         }
       }
@@ -1149,6 +1157,14 @@
                   "name": {}
                 },
                 "max_fields": 3
+              },
+              "mask": {
+                "fields": [
+                  "id",
+                  "labels",
+                  "name",
+                  "unit/si~v"
+                ]
               }
             },
             {
@@ -1208,6 +1224,13 @@
                 "paths": {},
                 "max_operations": 50,
                 "max_relation_values": 1000
+              },
+              "mask": {
+                "fields": [
+                  "id",
+                  "item_id",
+                  "state"
+                ]
               }
             },
             {
@@ -1259,6 +1282,13 @@
                 },
                 "max_operations": 50,
                 "max_relation_values": 1000
+              },
+              "mask": {
+                "fields": [
+                  "qty",
+                  "sku",
+                  "warehouse_id"
+                ]
               }
             }
           ]

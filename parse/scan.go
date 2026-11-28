@@ -105,6 +105,12 @@ func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
 // errors without the table, which the failure of the statement whose rows
 // it scans names (StatementError).
 func (r *resourceCore) rowRules(opts ...ScanOption) (rowRules, error) {
+	return r.rowRulesOver(r.read, opts...)
+}
+
+// rowRulesOver are the rules of a scan of rows over columns, a subsequence
+// of the columns the resource reads (backend.ListRequest.Columns).
+func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRules, error) {
 	d := r.provider.storage
 	var cfg scanConfig
 	for _, opt := range opts {
@@ -119,8 +125,8 @@ func (r *resourceCore) rowRules(opts ...ScanOption) (rowRules, error) {
 			return rowRules{}, fmt.Errorf("ScanJSON names %q: %w", name, err)
 		}
 	}
-	rules := rowRules{table: r.table, columns: make([]rowColumn, len(r.read))}
-	for i, name := range r.read {
+	rules := rowRules{table: r.table, columns: make([]rowColumn, len(columns))}
+	for i, name := range columns {
 		f := r.columnFields[name]
 		storage, declared := r.sqlTypes[name]
 		decode, err := rowDecodeOf(f.Type(), declared && storage.IsJSON() || slices.Contains(cfg.json, name), d)

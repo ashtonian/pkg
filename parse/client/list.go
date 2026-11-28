@@ -47,8 +47,11 @@ type ListParams struct {
 	// Include names the relations to return with each row.
 	Include []string
 	// Fields names the members each row returns, the response field mask. A
-	// name that is no field of the response is E2071. The server applies
-	// the mask to the rows it writes; its query reads every column either way.
+	// name that is no field of the response is E2071; the schema document
+	// lists the names it takes (Schema.Mask). A server that lists with
+	// parse's ListPartial selects only the columns the mask and the page
+	// need; one that lists with List reads every column and narrows the
+	// rows it writes.
 	Fields []string
 }
 

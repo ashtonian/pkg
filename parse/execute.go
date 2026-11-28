@@ -104,8 +104,39 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 		return nil, err
 	}
 	listOptions(&list, opts)
+	return r.list(ctx, list)
+}
+
+// ListPartial reads the page as List does under the request's field mask
+// (ListRequest.Fields), and selects only the columns its items need: the
+// columns of the fields the mask names, and the ones the page reads its
+// cursors and includes from, its key and its sort's columns. Each item
+// says which fields it carries (Partial) and encodes as those alone, as
+// parsehttp.MaskPage narrows a List page. Without a mask it reads every
+// column, and each item carries every field.
+func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
+	list, err := r.composeList(req, s)
+	if err != nil {
+		return nil, err
+	}
+	listOptions(&list, opts)
+	var mask *fieldMask
+	if req != nil && len(req.fields) > 0 {
+		mask = newFieldMask(req)
+		list.Columns = r.maskColumns(req.fields, list.List.Plan())
+	}
+	page, err := r.list(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	return partialPage(page, mask), nil
+}
+
+// list runs the composed list on the resource's executor and builds its
+// page.
+func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest) (*filter.Page[T], error) {
 	sink := &listSink[T]{r: r, list: list}
-	err = r.exec.List(ctx, list, sink)
+	err := r.exec.List(ctx, list, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -198,10 +229,16 @@ func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope
 }
 
 // scanRows scans rows, a result's over Columns, through the row contract.
-// A provider that reports which of the result's columns are documents
+func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
+	return r.scanRowsOver(rows, nil)
+}
+
+// scanRowsOver scans rows, a result's over columns, a subsequence of the
+// columns the resource reads, or over every one when columns is nil. A
+// provider that reports which of the result's columns are documents
 // (backend.Rows.Documents) does so once the first row is read; they decode
 // as stored documents, so their rules are built then.
-func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
+func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, error) {
 	var (
 		out   []T
 		rules *rowRules
@@ -209,7 +246,7 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 	for rows.Next() {
 		if rules == nil {
 			var err error
-			rules, err = r.rulesFor(rows.Documents())
+			rules, err = r.rulesFor(columns, rows.Documents())
 			if err != nil {
 				return nil, err
 			}
@@ -227,14 +264,18 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 	return out, nil
 }
 
-// rulesFor are the scan rules for a result whose documents columns the
-// database reports as JSON documents: the resource's own when there are
-// none. Its errors, as a scan's, are a statement's, which name the table.
-func (r *resourceCore) rulesFor(documents []string) (*rowRules, error) {
-	if len(documents) == 0 {
+// rulesFor are the scan rules for a result over columns (every column the
+// resource reads when nil) whose documents columns the database reports as
+// JSON documents: the resource's own for every column and no such report.
+// Its errors, as a scan's, are a statement's, which name the table.
+func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) {
+	if columns == nil && len(documents) == 0 {
 		return &r.scanRules, nil
 	}
-	rules, err := r.rowRules(ScanJSON(documents...))
+	if columns == nil {
+		columns = r.read
+	}
+	rules, err := r.rowRulesOver(columns, ScanJSON(documents...))
 	if err != nil {
 		return nil, err
 	}

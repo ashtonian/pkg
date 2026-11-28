@@ -185,6 +185,9 @@ type SQLResource struct {
 	// Projection selects Columns, each table-qualified and quoted, a
 	// computed column through its expression, each under its own name.
 	Projection string
+	// Terms are Projection's terms, one per Columns entry in its order,
+	// for a list that reads some of the columns (ListRequest.Columns).
+	Terms []string
 }
 
 // ListRequest is a composed list or facets request.
@@ -200,6 +203,11 @@ type ListRequest struct {
 	// Snapshot asks for every part of a list (page, count, facets and
 	// includes) to read one snapshot of the database (parse.OneSnapshot).
 	Snapshot bool
+	// Columns are the columns the page's rows hold, a subsequence of
+	// Resource.Columns, for a list read under a field mask
+	// (parse.Resource.ListPartial): the mask's columns and the ones the
+	// page needs, its key and keyset columns. Nil holds every column.
+	Columns []string
 }
 
 // QueryRequest is a statement of the application's own over the resource's

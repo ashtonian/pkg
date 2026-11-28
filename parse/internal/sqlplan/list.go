@@ -1,6 +1,8 @@
 package sqlplan
 
 import (
+	"strings"
+
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
@@ -34,7 +36,7 @@ func CompileList(d filter.Dialect, req backend.ListRequest) (*List, error) {
 		return nil, err
 	}
 	list := &List{
-		Page:     Statement{SQL: "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment, Args: res.Args},
+		Page:     Statement{SQL: "SELECT " + projection(req, sql) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment, Args: res.Args},
 		Fragment: res.Fragment,
 		Facets:   res.Facets,
 	}
@@ -42,6 +44,24 @@ func CompileList(d filter.Dialect, req backend.ListRequest) (*List, error) {
 		list.Count = &Statement{SQL: res.CountSQL, Args: res.CountArgs}
 	}
 	return list, nil
+}
+
+// projection is what the page selects: every column, or the terms of the
+// columns the list reads (backend.ListRequest.Columns), which follow
+// Resource.Columns' order.
+func projection(req backend.ListRequest, sql *backend.SQLResource) string {
+	if req.Columns == nil {
+		return sql.Projection
+	}
+	terms := make([]string, 0, len(req.Columns))
+	next := 0
+	for i, column := range req.Resource.Columns {
+		if next < len(req.Columns) && req.Columns[next] == column {
+			terms = append(terms, sql.Terms[i])
+			next++
+		}
+	}
+	return strings.Join(terms, ", ")
 }
 
 // Includes are the statements reading, for each relation field req

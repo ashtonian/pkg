@@ -92,6 +92,28 @@ export class SchemaValidator {
     }
   }
 
+  /** Validate a `fields` mask. Throws unless each name is a field the
+   *  response carries (E2071, as the server); a blank name is skipped, as
+   *  the server skips it. A schema without a `mask` checks nothing. */
+  validateFields(fields: readonly string[]): void {
+    const known = this.schema.mask?.fields;
+    if (!known) {
+      return;
+    }
+    for (const raw of fields) {
+      const field = raw.trim();
+      if (field !== "" && !known.includes(field)) {
+        throw new SchemaValidationError(field, "E2071", `response field '${field}' does not exist`);
+      }
+    }
+  }
+
+  /** Returns the names a `fields` mask may name; empty for a schema that
+   *  lists none. */
+  maskableFields(): string[] {
+    return [...(this.schema.mask?.fields ?? [])];
+  }
+
   /** Returns the key columns, in key order: a value per column names one
    *  row. Empty for a schema registered without a key. */
   keyColumns(): string[] {

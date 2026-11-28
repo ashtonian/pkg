@@ -205,11 +205,11 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 		if err != nil {
 			return err
 		}
-		page, err := items.List(r.Context(), req, parse.Scope{})
+		page, err := items.ListPartial(r.Context(), req, parse.Scope{})
 		if err != nil {
 			return err
 		}
-		return parsehttp.WriteList(w, r, req, page)
+		return parsehttp.WriteJSON(w, r, http.StatusOK, page)
 	})
 	mux.Handle("GET /wire_items", list)
 	mux.Handle("POST /wire_items", list)

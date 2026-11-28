@@ -119,7 +119,7 @@ With `New`, the pool, its limits and its connections' settings (`MaxConns`, `Max
 
 ## Execution modes
 
-The plans' arguments are typed (`[]string`, `[]uuid.UUID`, `float64`, …), so every pgx `QueryExecMode` runs them; `TestEveryExecMode` runs a list walk and an update in each.
+The plans' arguments are typed (`[]string`, `[]uuid.UUID`, `float64`, …), so every pgx `QueryExecMode` runs them; `TestEveryExecMode` runs a list walk and an update in each, and `TestListPartial_WalksInEveryExecMode` a list under a field mask. A list under a field mask (`ListPartial`) selects the columns that mask needs, so each set of masked columns is a statement text of its own: under the two caching modes each is one more prepared statement or description in the connection's cache, which pgx bounds by `StatementCacheCapacity` and `DescriptionCacheCapacity` (512 by default), evicting the least recently used.
 
 | `ConnConfig.DefaultQueryExecMode` | Use |
 |---|---|
@@ -132,7 +132,7 @@ What each path needs of the connection, and so of a pooler between the provider 
 
 | Path | Runs as | Needs | PgBouncer statement mode |
 |---|---|---|---|
-| `List`, `Facets`, `Query` | One batch, or two for a list with includes; no transaction | Nothing: each statement reads its own snapshot | Runs |
+| `List`, `ListPartial`, `Facets`, `Query` | One batch, or two for a list with includes; no transaction | Nothing: each statement reads its own snapshot | Runs |
 | `List` with `parse.OneSnapshot()` | `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` leading the first batch, `COMMIT` ending the last | One server connection for the transaction | Refused at `begin` |
 | `Update`, `UpdateBatch` | `BEGIN`, its batches, `COMMIT` | One server connection for the transaction: `Current`'s row locks hold every target through its later sends, which keeps the changed and unchanged split exact | Refused at `begin` |
 
@@ -193,6 +193,7 @@ From this module's directory (the repository's `go.work` builds it against the w
 ```bash
 go test -tags=unit ./...                                                     # without a database
 PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...     # TestCorpus and every pgx execution mode, against PostgreSQL
+PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -run '^$' -bench BenchmarkListPartial -benchmem .   # a wide row's page, whole and under a field mask
 ```
 
 `make test-parse-unit` and `make test-parse-integration` run them with parse's other modules.
@@ -221,6 +222,8 @@ PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...     #
 | `open_test.go`, `open_integration_test.go` | `Config`'s defaults against the provider's, every refusal of `Open` naming its setting, `Choice`; a pool `Open` opens on the test server with the configured limits, running a resource |
 | `internal/pgtest` | The test servers' fresh schemas (`PARSE_POSTGRES_DSN`, `PARSE_POSTGIS_DSN`, `PARSE_REQUIRE_PG`, `PARSE_TEST_TIMEOUT`), and the provider on one |
 | `plans_integration_test.go` | The plans PostgreSQL gives the set renderings the builder chooses, custom and generic: a GIN index or the column's index serves them |
+| `partial_integration_test.go` | A list under a field mask (`ListPartial`) selecting only the mask's columns and the page's own, read off a pgx tracer, in every exec mode, and its partial items |
+| `bench_integration_test.go` | `BenchmarkListPartial`: a 100-row page of wide rows through `List` and `ListPartial`, whole and under a two-field mask, encoded ([field mask](../docs/queries.md#field-mask)) |
 | `include_integration_test.go` | An include of a native UUID key reads it back as its canonical text |
 | `commit_test.go` | Which failed `COMMIT`s are `parse.ErrCommitUnknown`, and the table they name |
 | `json_integration_test.go` | Typed JSON lists/updates, nulls, projections and failure isolation in every execution mode |

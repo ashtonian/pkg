@@ -36,7 +36,7 @@ type pageInclude struct {
 }
 
 func (s *listSink[T]) Page(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, s.list.Columns)
 	s.items = items
 	return err
 }

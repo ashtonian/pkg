@@ -200,9 +200,9 @@ export interface ListOptions<T> {
   /** `facets` — facetable fields whose counts over the matched rows the page carries in `facets`. */
   facets?: readonly string[];
   /** `fields` — the response field mask: the members each item carries.
-   *  The server refuses a name that is no field of its response (E2071).
-   *  The schema document lists no maskable names, so `validateBeforeSend`
-   *  does not check the mask. */
+   *  The server refuses a name that is no field of its response (E2071);
+   *  `validateBeforeSend` checks each against the schema document's
+   *  `mask.fields`, when it has a mask. */
   fields?: readonly string[];
 }
 

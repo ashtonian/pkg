@@ -14,7 +14,8 @@ import (
 )
 
 // List reads the page, the count and the facets in one pass over the
-// table's rows, from one snapshot, then, once the page's keys are known
+// table's rows, from one snapshot, the page's rows holding the columns the
+// list reads (backend.ListRequest.Columns), then, once the page's keys are known
 // (backend.ListSink.Keys), the includes from the same snapshot. A failure
 // names the part that failed, as the SQL providers name their statements:
 // page, facets, or include <field>.
@@ -28,7 +29,11 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	page, err := newRows(l.def, req.Resource.Columns, res.page)
+	columns := req.Columns
+	if columns == nil {
+		columns = req.Resource.Columns
+	}
+	page, err := newRows(l.def, columns, res.page)
 	if err == nil {
 		err = sink.Page(page)
 	}

@@ -1,0 +1,42 @@
+//go:build integration
+
+package parsepgx_test
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/internal/parsetest"
+	"github.com/ashtonian/pkg/parse/parsepgx"
+	"github.com/ashtonian/pkg/parse/parsepgx/internal/pgtest"
+)
+
+// BenchmarkListPartial lists a page of wide rows from the PostgreSQL test
+// server, whole and under a field mask, through List and ListPartial
+// (parsetest.BenchWideLists): the columns a list reads cross the network
+// and are decoded and scanned.
+func BenchmarkListPartial(b *testing.B) {
+	pool := pgtest.PostgresPool(b)
+	ctx := pgtest.Context(b)
+	_, err := pool.Exec(ctx, parsetest.WideTable("JSONB"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	insert := parsetest.WideInsert(func(n int) string { return "$" + strconv.Itoa(n) })
+	batch := &pgx.Batch{}
+	for i := range 1000 {
+		batch.Queue(insert, parsetest.WideValues(b, i)...)
+	}
+	err = pool.SendBatch(ctx, batch).Close()
+	if err != nil {
+		b.Fatal(err)
+	}
+	p, err := parsepgx.New(ctx, pool)
+	if err != nil {
+		b.Fatal(err)
+	}
+	parsetest.BenchWideLists(b, parse.MustResource[parsetest.WideRow](p, "wide_rows", parse.PageSize(100, 100)))
+}

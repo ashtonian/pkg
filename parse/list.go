@@ -97,9 +97,10 @@ func (req *ListRequest) Include() []string { return slices.Clone(req.include) }
 // Fields is the response field mask: the fields each item returns, by name
 // under the field-name tag; empty is every field. Each is a field a
 // response carries, one whose column the resource reads or one with no
-// column, which the service fills. The service applies the mask to the
-// items it writes; the page's SELECT reads every read column whatever the
-// mask names.
+// column, which the service fills. ListPartial reads only the columns the
+// mask and the page need, and its items carry the masked fields alone;
+// List reads every column whatever the mask names, and the service applies
+// the mask to the items it writes (parsehttp.WriteList).
 func (req *ListRequest) Fields() []string { return slices.Clone(req.fields) }
 
 // FieldMembers is the field mask as the JSON members its fields encode as,
@@ -183,7 +184,7 @@ func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 		return nil, err
 	}
 	for _, name := range req.fields {
-		member := r.maskable[name]
+		member := r.maskable[name].member
 		if member != "" {
 			req.members = append(req.members, member)
 		}

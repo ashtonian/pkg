@@ -30,6 +30,9 @@ type registryEntry struct {
 	patch  *patch.PatchSchema
 	sort   *filter.SortSchema
 	search *filter.SearchSchema
+	// fields are the names a registered resource's field mask may name,
+	// sorted; nil for a schema registered without one (Register).
+	fields []string
 }
 
 // NewSchemaRegistry creates a registry; opts configure the generator
@@ -72,7 +75,7 @@ func Register[T any](r *SchemaRegistry) error {
 	if err != nil {
 		return fmt.Errorf("parse: registering %s: search schema: %w", gowalker.TypeText(t), err)
 	}
-	return r.add(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema)
+	return r.add(filterSchema.Name, registryEntry{filter: filterSchema, patch: patchSchema, sort: sortSchema, search: searchSchema})
 }
 
 // RegisterResource registers res's schemas under its table: its filter
@@ -89,19 +92,23 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 	if res.view {
 		return fmt.Errorf("parse: %s: a view (WithPaths, In) is a value for one request and is not registered", res.table)
 	}
-	return r.add(res.table, res.filterSchema, res.patchSchema, res.sortSchema, res.searchSchema)
+	entry := registryEntry{
+		filter: res.filterSchema, patch: res.patchSchema, sort: res.sortSchema, search: res.searchSchema,
+		fields: slices.Sorted(maps.Keys(res.maskable)),
+	}
+	return r.add(res.table, entry)
 }
 
-func (r *SchemaRegistry) add(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema) error {
-	if ss != nil && len(ss.Fields) == 0 {
-		ss = nil
+func (r *SchemaRegistry) add(name string, e registryEntry) error {
+	if e.sort != nil && len(e.sort.Fields) == 0 {
+		e.sort = nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, taken := r.entries[name]; taken {
 		return fmt.Errorf("parse: %s: %w", name, ErrRegistered)
 	}
-	r.entries[name] = registryEntry{filter: fs, patch: ps, sort: ss, search: search}
+	r.entries[name] = e
 	return nil
 }
 
@@ -187,6 +194,18 @@ type SchemaResponse struct {
 	Patch  *PatchSchemaResponse  `json:"patch,omitempty"`
 	Sort   *SortSchemaResponse   `json:"sort,omitempty"`
 	Search *SearchSchemaResponse `json:"search,omitempty"`
+	// Mask is what a list's field mask may name. Absent for a schema
+	// registered without a resource (Register), whose mask it does not
+	// know.
+	Mask *MaskSchemaResponse `json:"mask,omitempty"`
+}
+
+// MaskSchemaResponse is the JSON representation of a resource's field
+// mask.
+type MaskSchemaResponse struct {
+	// Fields are the names a list's field mask (fields) may name, sorted:
+	// the fields a response carries (ListRequest.Fields).
+	Fields []string `json:"fields"`
 }
 
 // FilterSchemaResponse is the JSON representation of a filter schema.
@@ -343,6 +362,9 @@ func (r *SchemaRegistry) SchemaFor(resource string) *SchemaResponse {
 		return nil
 	}
 	resp := &SchemaResponse{Version: SchemaVersion, Resource: resource}
+	if e.fields != nil {
+		resp.Mask = &MaskSchemaResponse{Fields: slices.Clone(e.fields)}
+	}
 	if e.filter != nil {
 		resp.Filter = filterSchemaToResponse(e.filter)
 		resp.Key = slices.Clone(e.filter.PrimaryKey)

@@ -122,7 +122,7 @@ The answer types mirror the JSON the server writes, member for member, so each d
 | `FacetsAnswer` | the facets of a list (OPTIONS of the collection) | `Facets`: a `[]FacetBucket` (`Key`, `Count`) by field |
 | `PatchAnswer[T]` | a patch of one row or of a batch | `Updated` (the rows as the update left them; none means not found), `Failed` (`[]PatchFailure`: `ID`, `Code`, `Error` of each batch key that updated no row) |
 | `Error` | a refused request (`DecodeError`) | `Status`, `Code`, `Message`, `Path`, `Index` (a JSON Patch operation's position), `Details` |
-| `Schema`, `SchemaList` | the schema routes | the document's `Key`, `Filter` (`FilterSchema`, `FilterFieldSchema`, `RelationSchema`, `GeoConfigSchema`), `Patch` (`PatchSchema`, `PatchPathSchema`, `RelationKeySchema`), `Sort` (`SortSchema`, `SortFieldSchema`) and `Search` (`SearchSchema`) sections |
+| `Schema`, `SchemaList` | the schema routes | the document's `Key`, `Filter` (`FilterSchema`, `FilterFieldSchema`, `RelationSchema`, `GeoConfigSchema`), `Patch` (`PatchSchema`, `PatchPathSchema`, `RelationKeySchema`), `Sort` (`SortSchema`, `SortFieldSchema`), `Search` (`SearchSchema`) and `Mask` (`MaskSchema`: the names a field mask may name) sections |
 
 `T` is the caller's row type: a narrower struct for a field mask (`ListParams.Fields`), whose items hold the masked members only, or `json.RawMessage` to keep each item as sent. `Page`, `PatchAnswer` and `FacetsAnswer` encode a nil `Items`, `Updated` or `Facets` as `[]` or `{}`, as the server does, so a test server built on them answers what a real one does.
 
