@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/ashtonian/pkg/httpx v0.6.0
-	github.com/ashtonian/pkg/parse/client v0.1.0
+	github.com/ashtonian/pkg/parse/client v0.2.0
 )
 
 require (

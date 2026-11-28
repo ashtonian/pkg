@@ -261,6 +261,30 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		}
 	})
 
+	t.Run("a list's expansions", func(t *testing.T) {
+		expanded := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
+		q, err := expanded.Values()
+		must(t, err)
+		getURL := srv.URL + "/wire_items?" + q.Encode()
+		type partState struct {
+			State string `json:"state"`
+		}
+		for limit, exchange := range map[int]string{len(getURL) - 1: "list_expanded_post", len(getURL): "list_expanded"} {
+			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
+			before := served.count(exchange)
+			page, err := newClient[wireItem, wireItemPatch](t, bounded, "wire_items").List(ctx, expanded)
+			must(t, err)
+			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
+			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), encode(t, page), exchange)
+
+			checkDeep(t, []string{"p1", "p2"}, page.Relations["parts"]["b"], exchange)
+			checkDeep(t, []string{"b"}, page.Truncated["parts"], exchange, "the first owner's parts are cut at the relation's cap")
+			parts, err := client.ExpandedRows[partState](page, "parts")
+			must(t, err)
+			checkDeep(t, map[string]partState{"p1": {"ok"}, "p2": {"worn"}, "p4": {"worn"}}, parts, exchange)
+		}
+	})
+
 	t.Run("facets", func(t *testing.T) {
 		counts, err := items.Facets(ctx, FacetParams{Filter: name.Ne("echo"), Facets: []string{"name"}})
 		must(t, err)
@@ -348,21 +372,6 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 
 		err = items.Do(ctx, http.MethodGet, nil, Call{Query: wire.Exchanges["error"].Request.Query}, &page)
 		checkErrorIs(t, err, client.CodeUnknownField)
-
-		// The parse/client release this module requires has no expansion
-		// members (ListParams.Expand, Page.Expanded), so List cannot ask for
-		// one and Do sends the recorded expansions.
-		for _, exchange := range []string{"list_expanded", "list_expanded_post"} {
-			recorded := wire.Exchanges[exchange].Request
-			call := Call{Query: recorded.Query}
-			method := http.MethodGet
-			if len(recorded.Body) > 0 {
-				call.Body, method = recorded.Body, http.MethodPost
-			}
-			var expanded json.RawMessage
-			must(t, items.Do(ctx, method, nil, call, &expanded))
-			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), string(expanded), exchange)
-		}
 
 		var doc client.Schema
 		err = api.Do(ctx, http.MethodGet, Call{Path: "gadgets/schema"}, &doc)
