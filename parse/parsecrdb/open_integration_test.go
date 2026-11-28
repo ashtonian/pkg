@@ -5,6 +5,7 @@ package parsecrdb_test
 import (
 	"errors"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/internal/pgxconn"
+	"github.com/ashtonian/pkg/parse/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/parse/internal/providertest"
 	"github.com/ashtonian/pkg/parse/parsecrdb"
 	"github.com/ashtonian/pkg/parse/parsecrdb/internal/crdbtest"
@@ -62,6 +64,7 @@ func TestOpen_PoolRunsResources(t *testing.T) {
 	assert.Equal(t, int32(3), pool.Config().MaxConns)
 	assert.Equal(t, time.Minute, pool.Config().MaxConnIdleTime)
 	assert.Equal(t, cfg.ConnectTimeout, pool.Config().ConnConfig.ConnectTimeout)
+	assert.Equal(t, cfg.MaxConnLifetimeJitter, pool.Config().MaxConnLifetimeJitter)
 	require.NoError(t, opened.Ping(t.Context()))
 
 	r := parse.MustResource[account](opened.Provider(), "accounts")
@@ -81,6 +84,22 @@ func TestServerProduct_IsCockroachDB(t *testing.T) {
 	product, err := pgxconn.ServerProduct(crdbtest.Context(t), crdbtest.Pool(t))
 	require.NoError(t, err)
 	assert.Equal(t, pgxconn.ProductCockroachDB, product)
+}
+
+// postgres is the PostgreSQL test server, which the provider refuses.
+var postgres = pgxtest.NewServer(pgxtest.PostgresDSNEnv, pgxtest.RequirePostgresEnv, nil) //nolint:gochecknoglobals // one setup per test process for the server
+
+// New, and Open through it, refuse a PostgreSQL server, which answers the
+// same protocol and would run the provider's SQL with other results,
+// naming the provider that opens it. The test runs where both servers are
+// set (make test-parse-cross-server).
+func TestNew_RefusesAPostgreSQLServer(t *testing.T) {
+	const refusal = "parsecrdb: the server is PostgreSQL, not CockroachDB; open it with parsepgx"
+	_, err := parsecrdb.New(crdbtest.Context(t), postgres.Pool(t))
+	require.EqualError(t, err, refusal)
+	opened, err := parsecrdb.Open(crdbtest.Context(t), configOn(t, os.Getenv(pgxtest.PostgresDSNEnv)))
+	require.EqualError(t, err, refusal)
+	assert.Nil(t, opened)
 }
 
 // A follower read reads one snapshot, taken staleness before it began: a

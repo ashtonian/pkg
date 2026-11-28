@@ -15,16 +15,48 @@ import (
 	"github.com/ashtonian/pkg/parse"
 )
 
+// clock is a RetryPolicy's jitter and sleep under a test's control: the
+// jitter answers pick of each bound it is given, and the sleep records the
+// waits without waiting.
+type clock struct {
+	pick   func(bound time.Duration) time.Duration
+	bounds []time.Duration
+	slept  []time.Duration
+}
+
+func (c *clock) jitter(bound time.Duration) time.Duration {
+	c.bounds = append(c.bounds, bound)
+	return c.pick(bound)
+}
+
+func (c *clock) sleep(_ context.Context, d time.Duration) error {
+	c.slept = append(c.slept, d)
+	return nil
+}
+
+// on is p waiting on c.
+func (c *clock) on(p RetryPolicy) RetryPolicy {
+	p.Jitter, p.Sleep = c.jitter, c.sleep
+	return p
+}
+
+func longest(bound time.Duration) time.Duration { return bound }
+
+func serializationFailure() error {
+	return fmt.Errorf("parse: accounts: owner: %w: restart transaction", parse.ErrSerialization)
+}
+
 // An update runs again after a serialization failure alone, up to its
 // attempts, each retry first discarding what the aborted attempt kept;
-// never after another failure, a commit whose outcome is unknown included.
+// never after another failure, nor after a commit whose outcome is unknown,
+// even one that carries a serialization failure too.
 func TestRetryPolicy_RunsAgainAfterSerializationFailures(t *testing.T) {
-	serialization := fmt.Errorf("parse: accounts: owner: %w: restart transaction", parse.ErrSerialization)
+	serialization := serializationFailure()
 	refused := errors.New("parse: accounts: owner: check violation")
 	// A 40003 at COMMIT: the update may have been applied, so running it
 	// again could apply it twice.
 	unknown := fmt.Errorf("parse: accounts: commit: %w: result is ambiguous", parse.ErrCommitUnknown)
-	policy := RetryPolicy{MaxAttempts: 3, Backoff: time.Nanosecond, MaxBackoff: time.Nanosecond}
+	unknownSerialization := fmt.Errorf("parse: accounts: commit: %w: %w", parse.ErrCommitUnknown, serialization)
 	for _, tc := range []struct {
 		name     string
 		results  []error
@@ -35,9 +67,12 @@ func TestRetryPolicy_RunsAgainAfterSerializationFailures(t *testing.T) {
 		{"an attempt after two failures succeeding", []error{serialization, serialization, nil}, nil, ""},
 		{"another failure", []error{serialization, refused}, refused, refused.Error()},
 		{"a commit whose outcome is unknown", []error{serialization, unknown}, unknown, unknown.Error()},
+		{"a commit whose outcome is unknown after a serialization failure", []error{unknownSerialization}, unknownSerialization, unknownSerialization.Error()},
 		{"every attempt failing", []error{serialization, serialization, serialization}, serialization, "parsecrdb: 3 attempts: " + serialization.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			c := &clock{pick: longest}
+			policy := c.on(RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
 			attempts, retries := 0, 0
 			err := policy.run(t.Context(), func() { retries++ }, func() error {
 				attempts++
@@ -45,6 +80,7 @@ func TestRetryPolicy_RunsAgainAfterSerializationFailures(t *testing.T) {
 			})
 			assert.Equal(t, len(tc.results), attempts)
 			assert.Equal(t, attempts-1, retries, "a retry before each attempt after the first")
+			assert.Len(t, c.slept, retries, "a wait before each retry")
 			if tc.want == nil {
 				require.NoError(t, err)
 				return
@@ -57,41 +93,115 @@ func TestRetryPolicy_RunsAgainAfterSerializationFailures(t *testing.T) {
 
 // A single attempt is never run again: its failure is returned as it is.
 func TestRetryPolicy_OneAttemptRetriesNothing(t *testing.T) {
-	serialization := fmt.Errorf("%w: restart transaction", parse.ErrSerialization)
+	serialization := serializationFailure()
+	c := &clock{pick: longest}
 	attempts := 0
-	err := RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour}.run(t.Context(), func() {}, func() error {
+	err := c.on(RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour}).run(t.Context(), func() {}, func() error {
 		attempts++
 		return serialization
 	})
 	assert.Same(t, serialization, err)
 	assert.Equal(t, 1, attempts)
+	assert.Empty(t, c.bounds)
 }
 
-// A context that ends during a wait ends the update at once, saying why,
-// with the failure it was to retry under it.
-func TestRetryPolicy_WaitEndsWithTheContext(t *testing.T) {
-	serialization := fmt.Errorf("%w: restart transaction", parse.ErrSerialization)
+// Each wait is the jitter's pick within that attempt's bound, which starts
+// at Backoff and doubles up to MaxBackoff: a pick of the bound waits exactly
+// the bound, a pick of zero waits not at all, and a pick outside the range
+// is held to it.
+func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
+	bounds := []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond}
+	for _, tc := range []struct {
+		name  string
+		pick  func(time.Duration) time.Duration
+		slept []time.Duration
+	}{
+		{"the bound", longest, bounds},
+		{"zero", func(time.Duration) time.Duration { return 0 }, nil},
+		{"a quarter of the bound", func(b time.Duration) time.Duration { return b / 4 }, []time.Duration{2500 * time.Microsecond, 5 * time.Millisecond, 10 * time.Millisecond, 12500 * time.Microsecond, 12500 * time.Microsecond}},
+		{"past the bound", func(b time.Duration) time.Duration { return 2 * b }, bounds},
+		{"below zero", func(time.Duration) time.Duration { return -time.Second }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &clock{pick: tc.pick}
+			policy := c.on(RetryPolicy{MaxAttempts: 6, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond})
+			attempts := 0
+			err := policy.run(t.Context(), func() {}, func() error {
+				attempts++
+				return serializationFailure()
+			})
+			require.ErrorIs(t, err, parse.ErrSerialization)
+			assert.Equal(t, 6, attempts)
+			assert.Equal(t, bounds, c.bounds, "each attempt's bound")
+			assert.Equal(t, tc.slept, c.slept)
+		})
+	}
+}
+
+// An update whose context has ended runs no further attempt: the run
+// refuses to wait, saying why, with the failure it was to retry under it,
+// and neither picks nor sleeps a wait.
+func TestRetryPolicy_AnEndedContextStartsNoAttempt(t *testing.T) {
+	serialization := serializationFailure()
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(errors.New("shutting down"))
+	c := &clock{pick: func(time.Duration) time.Duration { return 0 }}
 	attempts := 0
-	err := RetryPolicy{MaxAttempts: 5, Backoff: time.Hour, MaxBackoff: time.Hour}.run(ctx, func() {}, func() error {
+	err := c.on(RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}).run(ctx, func() {}, func() error {
 		attempts++
 		return serialization
 	})
 	require.ErrorIs(t, err, parse.ErrSerialization)
 	require.EqualError(t, err, "parsecrdb: waiting to retry after attempt 1: shutting down: "+serialization.Error())
 	assert.Equal(t, 1, attempts)
+	assert.Empty(t, c.bounds, "no wait is picked")
+	assert.Empty(t, c.slept)
+}
+
+// A context that ends during a wait ends the update there: the sleep's
+// error is the run's, after the attempts that ran.
+func TestRetryPolicy_WaitEndsWithTheContext(t *testing.T) {
+	serialization := serializationFailure()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	sleeps := 0
+	policy := RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond,
+		Jitter: func(bound time.Duration) time.Duration { return bound },
+		Sleep: func(ctx context.Context, _ time.Duration) error {
+			sleeps++
+			if sleeps < 2 {
+				return nil
+			}
+			cancel(errors.New("shutting down"))
+			return context.Cause(ctx)
+		},
+	}
+	attempts := 0
+	err := policy.run(ctx, func() {}, func() error {
+		attempts++
+		return serialization
+	})
+	require.EqualError(t, err, "parsecrdb: waiting to retry after attempt 2: shutting down: "+serialization.Error())
+	assert.Equal(t, 2, attempts)
+}
+
+// The default sleep ends with the context, saying why, and otherwise once
+// the wait has passed.
+func TestSleepOnTimer_EndsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("shutting down"))
+	require.EqualError(t, sleepOnTimer(ctx, time.Hour), "shutting down")
+	require.NoError(t, sleepOnTimer(t.Context(), time.Nanosecond))
 }
 
 // The bound on each wait starts at Backoff and doubles up to MaxBackoff,
 // however many attempts the policy allows.
-func TestRetryPolicy_WaitDoublesToItsBound(t *testing.T) {
+func TestRetryPolicy_BoundDoublesToItsMaximum(t *testing.T) {
 	policy := RetryPolicy{MaxAttempts: 1000, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond}
 	for attempt, want := range map[int]time.Duration{1: 10 * time.Millisecond, 2: 20 * time.Millisecond, 3: 40 * time.Millisecond, 4: 50 * time.Millisecond, 999: 50 * time.Millisecond} {
-		assert.Equal(t, want, policy.wait(attempt), "after attempt %d", attempt)
+		assert.Equal(t, want, policy.bound(attempt), "after attempt %d", attempt)
 	}
-	longest := RetryPolicy{MaxAttempts: 100, Backoff: time.Nanosecond, MaxBackoff: time.Duration(1<<63 - 1)}
-	assert.Equal(t, longest.MaxBackoff, longest.wait(99), "no bound overflows")
+	widest := RetryPolicy{MaxAttempts: 100, Backoff: time.Nanosecond, MaxBackoff: time.Duration(1<<63 - 1)}
+	assert.Equal(t, widest.MaxBackoff, widest.bound(99), "no bound overflows")
 }
 
 // A policy out of range is refused, naming its field.

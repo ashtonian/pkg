@@ -79,6 +79,7 @@ func TestSettings_DatabaseDefaultsToInMemorySQLite(t *testing.T) {
 	assert.Equal(t, int32(4), settings.DB.Postgres.MaxConns)
 	assert.Equal(t, "C", settings.DB.Postgres.Collation)
 	assert.Equal(t, time.Hour, settings.DB.Postgres.MaxConnLifetime)
+	assert.Equal(t, 5*time.Minute, settings.DB.Postgres.MaxConnLifetimeJitter)
 	assert.Equal(t, 100_000, settings.DB.Memory.MaxRows)
 
 	t.Setenv("PARSE_SERVER_DB_PROVIDER", "memory")

@@ -102,6 +102,15 @@ func check(ctx context.Context, root, allowPath string) ([]finding, error) {
 		m.allow = allow[dir]
 		modules = append(modules, m)
 	}
+	repo := map[string]*packageAPI{}
+	for _, m := range modules {
+		for _, p := range m.api.all() {
+			repo[p.path] = p
+		}
+	}
+	for _, m := range modules {
+		m.api.repo = repo
+	}
 	// An option named on its own may be another module's: a provider's
 	// README names the options of the module it plugs into.
 	option := func(name string) bool {
@@ -252,7 +261,15 @@ func loadModule(root, dir string, roots map[string]bool, docs *docCache) (*modul
 	if err != nil {
 		return nil, fmt.Errorf("reading module %s: %w", dir, err)
 	}
-	if m.api, err = loadAPI(root, m.dirs); err != nil {
+	gomod, err := os.ReadFile(filepath.Join(root, dir, "go.mod"))
+	if err != nil {
+		return nil, fmt.Errorf("reading module %s: %w", dir, err)
+	}
+	modPath, ok := modulePath(string(gomod))
+	if !ok {
+		return nil, fmt.Errorf("reading module %s: its go.mod declares no module path", dir)
+	}
+	if m.api, err = loadAPI(root, dir, modPath, m.dirs); err != nil {
 		return nil, err
 	}
 	return m, nil

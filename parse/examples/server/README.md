@@ -248,7 +248,7 @@ Suppliers have no list route: they are registered for schema discovery, so a cli
 
 ## Authentication and authorization
 
-The mechanism is an example of the seam, not a product: a service verifies its identity provider's credentials (OIDC tokens, mTLS, API keys) where `authenticate` verifies these, and keeps the rest.
+The token is the example's own minimal scheme, there to show how an authenticated identity becomes parse's `Scope`: the seam, not a product. A real service uses its own authentication, verifying its identity provider's credentials (OIDC tokens, mTLS, API keys) where `authenticate` verifies these, and keeps the rest.
 
 - **The token** is `v1.<claims>.<mac>`: the claims `{"tenant", "sub", "role", "exp"}` as base64url JSON, and the HMAC-SHA256 of `v1.<claims>` under `auth.signing_key`, compared in constant time (`hmac.Equal`). A token is at most 1 KiB; its claims are read strictly, an unknown claim refused; the tenant and user are 1 to 64 of `a-z`, `0-9`, `-` and `_`; it is refused from its `exp` on. `token` prints one, valid for `--ttl` (an hour by default).
 - **The tenant** is the token's alone, never the request's: every handler runs with the verified principal (`authenticated`), and every list, facet and patch runs under `parse.Scope{Tenant: …}`, the tenant floor of both resources (`parse.TenantColumn("tenant_id")`), the `supplier` relation's included. Another tenant's product is not found, and no request names a tenant.
@@ -320,6 +320,7 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.postgres.max_conns` | `PARSE_SERVER_DB_POSTGRES_MAX_CONNS` | int, at least 1 | `10` | Most connections the pool opens |
 | `db.postgres.min_conns` | `PARSE_SERVER_DB_POSTGRES_MIN_CONNS` | int, 0 to `max_conns` | `0` | Connections the pool keeps open while idle |
 | `db.postgres.max_conn_lifetime` | `PARSE_SERVER_DB_POSTGRES_MAX_CONN_LIFETIME` | duration, positive | `1h` | Age at which the pool closes a connection once it is released |
+| `db.postgres.max_conn_lifetime_jitter` | `PARSE_SERVER_DB_POSTGRES_MAX_CONN_LIFETIME_JITTER` | duration, not negative | `5m` | Most time the pool adds at random to each connection's age limit, so connections opened together do not all reconnect at once |
 | `db.postgres.max_conn_idle_time` | `PARSE_SERVER_DB_POSTGRES_MAX_CONN_IDLE_TIME` | duration, positive | `30m` | Idle time after which the pool closes a connection |
 | `db.postgres.health_check_period` | `PARSE_SERVER_DB_POSTGRES_HEALTH_CHECK_PERIOD` | duration, positive | `1m` | How often the pool checks idle connections |
 | `db.postgres.connect_timeout` | `PARSE_SERVER_DB_POSTGRES_CONNECT_TIMEOUT` | duration, positive | `5s` | Bound on opening one connection, TLS and authentication included |
@@ -333,6 +334,7 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.cockroachdb.max_conns` | `PARSE_SERVER_DB_COCKROACHDB_MAX_CONNS` | int, at least 1 | `10` | Most connections the pool opens |
 | `db.cockroachdb.min_conns` | `PARSE_SERVER_DB_COCKROACHDB_MIN_CONNS` | int, 0 to `max_conns` | `0` | Connections the pool keeps open while idle |
 | `db.cockroachdb.max_conn_lifetime` | `PARSE_SERVER_DB_COCKROACHDB_MAX_CONN_LIFETIME` | duration, positive | `1h` | Age at which the pool closes a connection once it is released; keep it below the load balancer's idle timeout |
+| `db.cockroachdb.max_conn_lifetime_jitter` | `PARSE_SERVER_DB_COCKROACHDB_MAX_CONN_LIFETIME_JITTER` | duration, not negative | `5m` | Most time the pool adds at random to each connection's age limit, so connections opened together, as after a rolling restart, do not all reconnect at once |
 | `db.cockroachdb.max_conn_idle_time` | `PARSE_SERVER_DB_COCKROACHDB_MAX_CONN_IDLE_TIME` | duration, positive | `30m` | Idle time after which the pool closes a connection |
 | `db.cockroachdb.health_check_period` | `PARSE_SERVER_DB_COCKROACHDB_HEALTH_CHECK_PERIOD` | duration, positive | `1m` | How often the pool checks idle connections |
 | `db.cockroachdb.connect_timeout` | `PARSE_SERVER_DB_COCKROACHDB_CONNECT_TIMEOUT` | duration, positive | `5s` | Bound on opening one connection, TLS and authentication included |

@@ -25,12 +25,6 @@ const (
 	requireEnv = "PARSE_DBTEST_REQUIRE"
 )
 
-// The PostgreSQL test server, which the tests of the helpers run on.
-const (
-	postgresDSNEnv     = "PARSE_POSTGRES_DSN"
-	requirePostgresEnv = "PARSE_REQUIRE_PG"
-)
-
 // stopped ends a recordingTB's test the way FailNow and SkipNow end a real one.
 type stopped struct{}
 
@@ -113,8 +107,8 @@ func TestTimeout(t *testing.T) {
 // Every connection a test opens is on a schema of its own, with public after
 // it, whichever form the server's DSN takes and however the test connects.
 func TestSchemaSearchPath(t *testing.T) {
-	NewServer(postgresDSNEnv, requirePostgresEnv, nil).RequireSet(t)
-	base, err := pgx.ParseConfig(os.Getenv(postgresDSNEnv))
+	NewServer(PostgresDSNEnv, RequirePostgresEnv, nil).RequireSet(t)
+	base, err := pgx.ParseConfig(os.Getenv(PostgresDSNEnv))
 	require.NoError(t, err)
 	urlForm, keywordForm := dsnForms(base)
 	forms := []struct{ name, dsn string }{

@@ -23,6 +23,20 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
+// The test servers' variables, each a DSN pgx reads, as `make
+// parse-postgres-up` and `make parse-cockroach-up` print them: PostgreSQL
+// (PostgresDSNEnv), PostgreSQL with PostGIS (PostGISDSNEnv, one server in
+// CI serving both) and CockroachDB (CockroachDSNEnv). A test that asks for
+// a server whose variable is unset skips, unless its require variable is 1
+// (NewServer).
+const (
+	PostgresDSNEnv      = "PARSE_POSTGRES_DSN"
+	PostGISDSNEnv       = "PARSE_POSTGIS_DSN"
+	RequirePostgresEnv  = "PARSE_REQUIRE_PG"
+	CockroachDSNEnv     = "PARSE_COCKROACH_DSN"
+	RequireCockroachEnv = "PARSE_REQUIRE_COCKROACH"
+)
+
 // TimeoutEnv names the deadline of a database test, a Go duration (default
 // 30s): each statement the fixture runs, connection included, and the
 // context Context returns. It is bounded so an unreachable server fails the

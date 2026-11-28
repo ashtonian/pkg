@@ -34,12 +34,11 @@ func NewDB(db DB, d filter.Dialect, settle time.Duration) backend.DB {
 }
 
 // NewTx is tx, a transaction of the application's own a provider package
-// wraps (parsesql.Tx, parsepgx.Tx), as a backend.Tx: its requests compile
-// for d, and each statement that settles an update in it is bounded by
-// settle. A resource runs in it through its provider's database
-// (backend.DB.Join), as that database is configured.
-func NewTx(tx Tx, d filter.Dialect, settle time.Duration) backend.Tx {
-	wrapped := transaction{executor: executor{conn: tx, dialect: d, settle: settle}, tx: tx}
+// wraps (parsesql.Tx, parsepgx.Tx), as a backend.Tx. A resource runs in it
+// through its provider's database (backend.DB.Join), under that database's
+// dialect and settle timeout.
+func NewTx(tx Tx) backend.Tx {
+	wrapped := transaction{tx: tx}
 	return wrapped
 }
 
@@ -62,8 +61,7 @@ func (d database) Begin(ctx context.Context) (backend.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	begun := transaction{executor: executor{conn: tx, dialect: d.dialect, settle: d.settle}, tx: tx}
-	return begun, nil
+	return NewTx(tx), nil
 }
 
 // Join runs requests in tx, a transaction of a SQL provider (Begin, NewTx),
@@ -85,7 +83,6 @@ var errNotJoinable = errors.New("not a SQL provider's transaction")
 
 // transaction is a SQL provider's transaction as a backend.Tx.
 type transaction struct {
-	executor
 	tx Tx
 }
 

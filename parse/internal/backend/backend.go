@@ -345,7 +345,9 @@ type BatchSink interface {
 // update or a batch runs in one transaction, or under a savepoint of the
 // transaction the executor runs in, settled only once every row has
 // scanned: an error means nothing it wrote is kept, unless
-// errors.Is(err, parse.ErrCommitUnknown).
+// errors.Is(err, parse.ErrCommitUnknown). Under a savepoint the
+// transaction keeps what it wrote before, unless the database aborted it
+// whole, as CockroachDB's 40001 does once it has read or written.
 type Executor interface {
 	List(ctx context.Context, req ListRequest, sink ListSink) error
 	// Facets counts the rows the request matches by each facet it names;
@@ -370,10 +372,11 @@ type DB interface {
 	Join(tx Tx) (Executor, error)
 }
 
-// Tx is a transaction a caller holds and settles. Rollback of a
-// transaction already settled does nothing and returns nil.
+// Tx is a transaction a caller holds and settles. Requests run in it
+// through the executor its provider's database joins to it (DB.Join),
+// configured as that database is. Rollback of a transaction already
+// settled does nothing and returns nil.
 type Tx interface {
-	Executor
 	Commit(ctx context.Context) error
 	Rollback(ctx context.Context) error
 }

@@ -19,19 +19,14 @@ import (
 	"github.com/ashtonian/pkg/parse/parsecrdb"
 )
 
-// CockroachDSNEnv names the server the helpers use, a DSN pgx reads: a
-// postgresql:// URL (postgresql://root@host:26257/parse?sslmode=disable) or
-// keyword/value pairs. A test that asks for it while it is unset skips,
-// unless RequireCockroachEnv is 1. `make parse-cockroach-up` starts a
-// single-node server and prints the export.
-const CockroachDSNEnv = "PARSE_COCKROACH_DSN"
-
-// RequireCockroachEnv set to 1 makes an unset CockroachDSNEnv fail the test
-// that asks for the server instead of skipping it: a CI job whose coverage
-// is the CockroachDB run cannot pass with no statement executed.
-const RequireCockroachEnv = "PARSE_REQUIRE_COCKROACH"
-
-var server = pgxtest.NewServer(CockroachDSNEnv, RequireCockroachEnv, nil) //nolint:gochecknoglobals // one setup per test process for the server the tests share
+// The helpers use the server pgxtest.CockroachDSNEnv names, a DSN pgx
+// reads: a postgresql:// URL
+// (postgresql://root@host:26257/parse?sslmode=disable) or keyword/value
+// pairs. A test that asks for it while it is unset skips, unless
+// pgxtest.RequireCockroachEnv is 1, so a CI job whose coverage is the
+// CockroachDB run cannot pass with no statement executed. `make
+// parse-cockroach-up` starts a single-node server and prints the export.
+var server = pgxtest.NewServer(pgxtest.CockroachDSNEnv, pgxtest.RequireCockroachEnv, nil) //nolint:gochecknoglobals // one setup per test process for the server the tests share
 
 // Context is a context with the test's deadline (pgxtest.TimeoutEnv), for a
 // test that runs statements of its own; a cleanup can use it too.

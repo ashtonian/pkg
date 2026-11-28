@@ -312,8 +312,9 @@ class Scope(unittest.TestCase):
         example = job("parse-example")
         self.assertIn("PARSE_REQUIRE_PG: '1'", example)
         self.assertIn("PARSE_REQUIRE_COCKROACH: '1'", example)
+        # Both servers are up here alone, so the tests that need both run here.
         self.assertIn('eval "$(make -s parse-postgres-up)"\n          eval "$(make -s parse-cockroach-up)"\n'
-                      "          make parse-example-check\n", example)
+                      "          make parse-example-check\n          make test-parse-cross-server\n", example)
         self.assertIn("if: always()\n        run: make parse-postgres-down", example)
         self.assertIn("if: always()\n        run: make parse-cockroach-down", example)
         self.assertNotIn("services:", example)

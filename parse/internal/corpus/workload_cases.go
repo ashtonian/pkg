@@ -59,22 +59,44 @@ func wlBatch() []int64 {
 // wlCases are the workload's requests, each a page, facets or update a
 // catalog API serves.
 func wlCases() []wlCase {
-	recent := "WHERE tenant_id = {1} AND status = {2} ORDER BY created_at DESC, id DESC"
+	recent := func(q wlSQL) (string, []any) {
+		args := []any{wlReader, "active"}
+		return "WHERE tenant_id = {1} AND status = {2} ORDER BY created_at DESC, id DESC", args
+	}
+	byName := func(q wlSQL) (string, []any) {
+		args := []any{wlReader}
+		return "WHERE tenant_id = {1} ORDER BY name" + q.codePoints() + ", id", args
+	}
 	cases := []wlCase{
-		wlListCase("list/recent-active", "status=active&sort=-created_at",
-			func(q wlSQL) (string, []any) {
-				args := []any{wlReader, "active"}
-				return recent, args
+		wlListCase("list/recent-active", "status=active&sort=-created_at", recent,
+			map[Kind]map[string]wlBudget{
+				SQLite:   {"page": {indexes: []string{"wl_products_status_created"}}},
+				Postgres: {"page": {indexes: []string{"wl_products_status_created"}, rows: 30}},
+			}),
+		// A seek past the first page is an index span, not a filter over
+		// the rows before it: the second page reads as few rows as the first.
+		wlNextPageCase("list/recent-active-next", "status=active&sort=-created_at", recent,
+			func(q wlSQL, last wlRow) (string, []any) {
+				args := []any{wlReader, "active", last.created, last.ID}
+				return "WHERE tenant_id = {1} AND status = {2} AND (created_at, id) < ({3}, {4}) ORDER BY created_at DESC, id DESC", args
 			},
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_status_created"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_status_created"}, rows: 30}},
 			}),
-		wlNextPageCase(),
-		wlListCase("list/name", "sort=name",
-			func(q wlSQL) (string, []any) {
-				args := []any{wlReader}
-				return "WHERE tenant_id = {1} ORDER BY name" + q.codePoints() + ", id", args
+		wlListCase("list/name", "sort=name", byName,
+			map[Kind]map[string]wlBudget{
+				SQLite:   {"page": {indexes: []string{"wl_products_name"}}},
+				Postgres: {"page": {indexes: []string{"wl_products_name"}, rows: 30}},
+			}),
+		// A string key's seek compares in code-point order, as its sort
+		// does (a collation on PostgreSQL, a plain STRING on CockroachDB),
+		// so the index that serves the sort serves the seek as a span.
+		wlNextPageCase("list/name-next", "sort=name", byName,
+			func(q wlSQL, last wlRow) (string, []any) {
+				args := []any{wlReader, last.Name, last.ID}
+				name := "name" + q.codePoints()
+				return "WHERE tenant_id = {1} AND (" + name + ", id) > ({2}, {3}) ORDER BY " + name + ", id", args
 			},
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_name"}}},
@@ -228,11 +250,11 @@ func wlDocCase(name, member string, element bool, values []string, budgets map[K
 		budgets)
 }
 
-// wlNextPageCase is the second page of list/recent-active: parse's request
-// carries the first page's end cursor, the hand-written statement seeks
-// past the first page's last row.
-func wlNextPageCase() wlCase {
-	const query = "status=active&sort=-created_at"
+// wlNextPageCase is the second page of a list: parse's request is query
+// with the first page's end cursor, the hand-written statement seeks past
+// the last row of the page first selects, by the WHERE … ORDER BY … that
+// seek writes for q's engine.
+func wlNextPageCase(name, query string, first func(q wlSQL) (string, []any), seek func(q wlSQL, last wlRow) (string, []any), budgets map[Kind]map[string]wlBudget) wlCase {
 	next := func(t testing.TB, c wlCatalog) url.Values {
 		t.Helper()
 		q := wlQuery(t, query)
@@ -245,26 +267,24 @@ func wlNextPageCase() wlCase {
 		return q
 	}
 	c := wlCase{
-		name: "list/recent-active-next",
+		name: name,
 		parse: func(t testing.TB, c wlCatalog) wlRun {
 			q := next(t, c)
 			return func(ctx context.Context) (wlAnswer, error) { return wlList(ctx, c, q) }
 		},
 		hand: func(t testing.TB, q wlSQL) wlRun {
-			first, _, err := q.page(t.Context(), "WHERE tenant_id = {1} AND status = {2} ORDER BY created_at DESC, id DESC", wlReader, "active")
+			clause, args := first(q)
+			rows, _, err := q.page(t.Context(), clause, args...)
 			require.NoError(t, err)
-			last := first[wlPageLen-1]
+			require.Len(t, rows, wlPageLen, "%s's first page is full", name)
+			clause, args = seek(q, rows[wlPageLen-1])
 			return func(ctx context.Context) (wlAnswer, error) {
-				_, answer, err := q.page(ctx, "WHERE tenant_id = {1} AND status = {2} AND (created_at, id) < ({3}, {4}) ORDER BY created_at DESC, id DESC",
-					wlReader, "active", last.created, last.ID)
+				_, answer, err := q.page(ctx, clause, args...)
 				return answer, err
 			}
 		},
 		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement { return wlListStatements(t, c, next(t, c)) },
-		budgets: map[Kind]map[string]wlBudget{
-			SQLite:   {"page": {indexes: []string{"wl_products_status_created"}}},
-			Postgres: {"page": {indexes: []string{"wl_products_status_created"}, rows: 30}},
-		},
+		budgets:    budgets,
 	}
 	return c
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ashtonian/pkg/parse"
-	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 	"github.com/ashtonian/pkg/parse/internal/pgxconn"
 	"github.com/ashtonian/pkg/parse/internal/sqlexec"
@@ -48,7 +47,7 @@ func FollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Durati
 	if err != nil {
 		return nil, fmt.Errorf("parsecrdb: follower read: %w", err)
 	}
-	follower := followerTx{Tx: sqlexec.NewTx(tx, filter.CockroachDialect{}, parse.DefaultSettleTimeout)}
+	follower := followerTx{Tx: sqlexec.NewTx(tx)}
 	return parse.NewTx(backend.Transaction{Provider: Name, Tx: follower}), nil
 }
 
@@ -58,16 +57,8 @@ type followerTx struct {
 	backend.Tx
 }
 
-func (followerTx) Update(context.Context, backend.UpdateRequest, backend.UpdateSink) error {
-	return refused("")
-}
-
-func (followerTx) UpdateBatch(context.Context, backend.UpdateBatchRequest, backend.BatchSink) error {
-	return refused("")
-}
-
 // readOnly is the executor of a follower read: its reads run, its writes
-// are refused.
+// are refused before anything is sent.
 type readOnly struct {
 	backend.Executor
 }
@@ -80,12 +71,9 @@ func (readOnly) UpdateBatch(_ context.Context, req backend.UpdateBatchRequest, _
 	return refused(req.Resource.Table)
 }
 
-// refused is a write in a follower read, refused as the capability it
-// lacks, for table's resource ("" for none).
+// refused is a write in a follower read to table's resource, refused as the
+// capability the read lacks.
 func refused(table string) error {
 	unsupported := &parse.UnsupportedError{Provider: Name, Capability: followerReadCapability}
-	if table == "" {
-		return unsupported
-	}
 	return fmt.Errorf("parse: %s: %w", table, unsupported)
 }

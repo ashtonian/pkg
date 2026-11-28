@@ -36,7 +36,10 @@ type Conn interface {
 	// returned. On a database it begins one of its own and commits or
 	// rolls it back; in a transaction it takes a savepoint, released or
 	// rolled back to, so the caller's transaction keeps nothing apply wrote
-	// when it fails and stays usable. Every settling statement runs under
+	// when it fails and stays usable, unless the database aborted the whole
+	// transaction and refuses the rollback to the savepoint (CockroachDB's
+	// 40001 once the transaction has read or written), whose failure the
+	// error joins. Every settling statement runs under
 	// Settle with the settle timeout. An error means nothing apply wrote is
 	// kept, unless errors.Is(err, parse.ErrCommitUnknown). apply's error is
 	// returned as it is, joined with the failure of the statements that

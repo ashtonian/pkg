@@ -74,7 +74,7 @@ sequenceDiagram
 - Rows scan through the resource's row contract (`parse.RowScanner`): each column into the field the resource compiled it from — the column tag `core.WithColumnTag` names (default `db`), else the column convention over the field's JSON name, with embedded structs promoted as encoding/json promotes them and nil embedded pointers allocated. Columns omitted by `parse.ReadColumns` stay zero; a `parse.ReadExpr` column scans its expression's value under its column name; declared JSON storage and the columns PostgreSQL types json or jsonb (`parse.ScanJSON`, from the result's type OIDs) use the checked JSON decoder described below. A `timestamptz`, which pgx reads in the process's local zone, lands in UTC ([timestamps](../docs/schema-configuration.md#timestamps)).
 
 **Failure modes**
-- `Open`: a setting out of its range, an empty DSN, one of another database (a `cockroach://`, `cockroachdb://` or `crdb://` URL is refused naming [`parsecrdb`](../parsecrdb/README.md), CockroachDB's provider), one pgx does not read, and one that sets the pool's limits (`pool_*`) are refused before connecting, naming the setting and never quoting the DSN: `parsepgx: dsn: empty`, `parsepgx: max_conns: 0: must be at least 1`; then whatever `New` refuses, with the pool closed.
+- `Open`: a setting out of its range, an empty DSN, one of another database (a `cockroach://`, `cockroachdb://` or `crdb://` URL is refused naming [`parsecrdb`](../parsecrdb/README.md), CockroachDB's provider), one pgx does not read, and one that sets the pool's limits (`pool_*`) are refused before connecting, naming the setting and never quoting the DSN: `parsepgx: dsn: empty`, `parsepgx: max_conns: 0: must be at least 1`. A pool configuration pgx refuses is `parsepgx: opening the pool: …`, which the checks before it leave for a rule a later pgx adds; pgx opens connections lazily, so an unreachable server is `New`'s. Then whatever `New` refuses, with the pool closed.
 - `New`: a nil pool, a settle timeout that is not positive or a collation that is no `filter.PostgresCollation` is refused before any statement; a CockroachDB server, which answers PostgreSQL's protocol and would run the provider's SQL with other results, is `parsepgx: the server is CockroachDB, not PostgreSQL; open it with parsecrdb`; a server without the collation is `parsepgx: collation pg_c_utf8: …; on PostgreSQL 14 to 16 open the provider with Collation(filter.CollationC)`, and an unreachable one `parsepgx: reading the server's version: …`.
 - A statement error: a `*parse.StatementError` naming the table and the statement (`page`, `count`, `facets`, `include <field>`, `query`, `current`, `conflict`, `lock`, `owner`, `relations`, `reread`, or the transaction's `begin`, `savepoint`, `release savepoint`, `rollback to savepoint`, `rollback`, `commit`): `parse: devices: owner: …`; `errors.As` reaches it and the pgx/PostgreSQL error under it (`*pgconn.PgError`). In pgx's default mode a batch prepares every statement first, so a bad column fails there.
 - Invalid or lossy stored JSON: the decoding or key-validation error, inside the statement's `StatementError` with the column it names. No partial page or returned row slice is exposed, and an update whose returned row fails to scan is rolled back: an update's error means nothing it wrote is kept, unless it is `parse.ErrCommitUnknown`. A `json` or `text` column holding text that is not JSON also fails an update's change predicate (`SkipUnchanged`), which reads the column as `jsonb`, with `invalid input syntax for type json` (`22P02`), and so does a merge or member write into it; an update that writes the document whole without skipping unchanged rows replaces it. A document number outside `numeric`'s range in such a column, stored or written (`1e200000`), fails the same way with `value overflows numeric format` (`22003`).
@@ -91,7 +91,7 @@ sequenceDiagram
 
 ## Configuration
 
-`Config` is what `Open` opens, loaded through [`github.com/ashtonian/pkg/config`](../../config/README.md) (its `koanf` names and defaults) or built in code. `Open` checks every setting whichever way it was built, and refuses one out of range naming it; its errors never quote the DSN.
+`Config` is what `Open` opens, loaded through [`github.com/ashtonian/pkg/config`](../../config/README.md) (its `koanf` names and defaults) or built in code. `Open` checks every setting whichever way it was built, and refuses one out of range naming it; its errors never quote the DSN. The pool settings, `max_conns` to `connect_timeout`, are fields of an embedded struct both pgx providers share: configuration reads them as keys of `Config` itself, as below, and code sets them by assignment (`cfg.MaxConns = 20`), since a composite literal outside parse cannot name the embedded type.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -102,6 +102,7 @@ sequenceDiagram
 | `max_conns` | int | `10` | Most connections the pool opens; at least 1 |
 | `min_conns` | int | `0` | Connections the pool keeps open while idle; 0 to `max_conns` |
 | `max_conn_lifetime` | duration | `1h` | Age at which the pool closes a connection once it is released; positive |
+| `max_conn_lifetime_jitter` | duration | `5m` | Most time past `max_conn_lifetime` the pool adds at random to each connection's age limit, in whole seconds, so connections opened together, as after a restart or failover, do not all close and reconnect at once; `0` adds none. Not negative |
 | `max_conn_idle_time` | duration | `30m` | Idle time after which the pool closes a connection; positive |
 | `health_check_period` | duration | `1m` | How often the pool checks idle connections and closes expired ones; positive |
 | `connect_timeout` | duration | `5s` | Bound on opening one connection, TLS and authentication included; positive |
@@ -186,14 +187,14 @@ go test -tags=unit ./...                                                     # w
 PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...     # TestCorpus and every pgx execution mode, against PostgreSQL
 ```
 
-`make test-parse-unit` and `make test-parse-integration` run them with parse's other modules.
+`make test-parse-unit` and `make test-parse-integration` run them with parse's other modules. `TestNew_RefusesACockroachDBServer` needs a CockroachDB server too (`PARSE_COCKROACH_DSN`, `make parse-cockroach-up`) and skips without it unless `PARSE_REQUIRE_COCKROACH=1`; `make test-parse-cross-server` runs it with parsecrdb's counterpart, as CI's `parse-example` job does with both servers up.
 
 `make parse-postgres-up` starts the PostGIS server the integration suite uses ([verification](../docs/operations.md#verification)). Each PostgreSQL test's deadline is `PARSE_TEST_TIMEOUT`, a Go duration (default `30s`); raise it on a contended host.
 
 ## API Reference
 
 - `Open(ctx, cfg Config) (*Database, error)` — checks `cfg`, opens a pool on `cfg.DSN` with its limits, and the provider on it (`New`) under `ctx`; a failure closes the pool.
-- `Database` — `Provider()` (the provider to build resources on), `Pool()` (the `*pgxpool.Pool`, for the application's schema, its own statements and a transaction it shares with parse), `Ping(ctx)` (a readiness probe), `Close()`.
+- `Database` — `Provider()` (the provider to build resources on), `Pool()` (the `*pgxpool.Pool`, for the application's schema, its own statements and a transaction it shares with parse), `Ping(ctx)` (a readiness probe), `Close()`: the pgx transport's, the same on `parsecrdb.Database`.
 - `Choice(cfg Config) parseprovider.Choice` — this provider by its name, opened from `cfg`, for `parseprovider.Open` to choose among the providers a binary links.
 - `New(ctx, pool *pgxpool.Pool, opts ...Option) (*parse.Provider, error)` — the PostgreSQL provider over pool, which stays the application's to close.
 - `Tx(tx pgx.Tx) *parse.Tx` — the application's own transaction on the provider's pool, for `Resource.In`; commit or roll back tx itself, or through the returned `Tx`.
@@ -209,8 +210,8 @@ PARSE_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...     #
 | `parsepgx.go` | `New` and its server and collation checks, `Option`s, `Tx`, over the pgx transport ([`internal/pgxconn`](../internal/pgxconn/README.md)) |
 | `corpus_integration_test.go` | `TestCorpus`: parse's database corpus (`internal/corpus`) on PostgreSQL, as `parsesql`'s runs it on SQLite |
 | `workload_integration_test.go` | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on PostgreSQL, its plans, custom and from the plan cache, held to their budgets ([database workload](../docs/operations.md#database-workload)) |
-| `new_test.go`, `server_test.go` | What `New` refuses before any statement; the product check that refuses CockroachDB |
-| `open_test.go`, `open_integration_test.go` | `Config`'s defaults against the provider's, every refusal of `Open` naming its setting, `Choice`; a pool `Open` opens on the test server with the configured limits, running a resource; the server's product |
+| `new_test.go` | What `New` refuses before any statement |
+| `open_test.go`, `open_integration_test.go` | `Config`'s defaults against the provider's, every refusal of `Open` naming its setting, `Choice`; a pool `Open` opens on the test server with the configured limits, running a resource; `New` and `Open` refusing a CockroachDB server (`make test-parse-cross-server`) |
 | `internal/pgtest` | The test servers' fresh schemas (`PARSE_POSTGRES_DSN`, `PARSE_POSTGIS_DSN`, `PARSE_REQUIRE_PG`, `PARSE_TEST_TIMEOUT`), and the provider on one |
 | `plans_integration_test.go` | The plans PostgreSQL gives the set renderings the builder chooses, custom and generic: a GIN index or the column's index serves them |
 | `include_integration_test.go` | An include of a native UUID key reads it back as its canonical text |

@@ -4,6 +4,7 @@ package parsepgx_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,6 +39,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"no connection", func(c *parsepgx.Config) { c.MaxConns = 0 }, "parsepgx: max_conns: 0: must be at least 1"},
 		{"more idle connections than the pool holds", func(c *parsepgx.Config) { c.MinConns = 11 }, "parsepgx: min_conns: 11: must be from 0 to max_conns (10)"},
 		{"connections that never expire", func(c *parsepgx.Config) { c.MaxConnLifetime = 0 }, "parsepgx: max_conn_lifetime: 0s: must be positive"},
+		{"a lifetime jitter that shortens it", func(c *parsepgx.Config) { c.MaxConnLifetimeJitter = -time.Second }, "parsepgx: max_conn_lifetime_jitter: -1s: must not be negative"},
 		{"connections never idle out", func(c *parsepgx.Config) { c.MaxConnIdleTime = 0 }, "parsepgx: max_conn_idle_time: 0s: must be positive"},
 		{"no health check", func(c *parsepgx.Config) { c.HealthCheckPeriod = 0 }, "parsepgx: health_check_period: 0s: must be positive"},
 		{"no connect timeout", func(c *parsepgx.Config) { c.ConnectTimeout = 0 }, "parsepgx: connect_timeout: 0s: must be positive"},

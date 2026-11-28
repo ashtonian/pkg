@@ -15,6 +15,8 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make test-httpx-unit` / `make test-httpx-integration` | httpx unit or real HTTP integration lane |
 | `make test-parse-unit` / `make test-parse-race` / `make test-parse-race-all` | Parse unit tests without the race detector / under it, only the tests that run parse code on several goroutines (files tagged `concurrency`) / every unit test under it |
 | `make test-parse-integration` | Parse integration race tests; SQLite always runs, PostgreSQL/PostGIS through explicit DSNs |
+| `make test-parse-cockroach` | The CockroachDB provider's integration race tests, its corpus and workload among them, on the server `PARSE_COCKROACH_DSN` names (`make parse-cockroach-up` starts one) |
+| `make test-parse-cross-server` | The pgx providers' tests that need both servers, each provider's `New` refusing the other's, on `PARSE_POSTGRES_DSN` and `PARSE_COCKROACH_DSN` |
 | `make test-parse-sdk` | The repository's pnpm contract, then TypeScript checks, lint, shared corpora and production build |
 | `make parse-release-check` | Fresh module-archive consumer, tagged tests, README program and dependency audit |
 | `make test-parse-client` / `make parse-client-release-check` | parse/client race tests against parse's recorded wire and corpora / fresh module-archive consumer whose module graph holds the client alone, standard-library imports and no `net/http`, and the README program |
@@ -105,12 +107,18 @@ client's changes. The documentation check reads every module, in the workspace o
   keeps generic methods in declaration order; on earlier ones its facts about methods are
   misattributed (golang/go#82106). httpx and gitx run their tests on Go 1.26, their floor.
 - Parse's SQLite integration runs beside PostgreSQL 17 and 18.
+- The CockroachDB provider's integration tests, its corpus and workload among them, run in
+  their own job (`parse-cockroach`) under the race detector, on the single node
+  `make parse-cockroach-up` starts from the release the Makefile pins by digest, with
+  `PARSE_REQUIRE_COCKROACH=1`.
 - The settings-store recipe's database tests run on SQLite and PostgreSQL 19, in their own
   job (`cookbook-postgres`), so the recipe's PostgreSQL behaviour runs on a real server
   without a service container in the modules job, which runs on every change.
 - The Parse server example's checks run in their own job (`parse-example`), on PostgreSQL
   and CockroachDB servers the Makefile's up targets start, with `PARSE_REQUIRE_PG=1` and
-  `PARSE_REQUIRE_COCKROACH=1`, so its README's walkthrough runs on all four providers.
+  `PARSE_REQUIRE_COCKROACH=1`, so its README's walkthrough runs on all four providers. With
+  both servers up, the job also runs `make test-parse-cross-server`, which the
+  single-server jobs skip.
 - The SDK runs every check on its Node.js floor, then only its runtime tests and packed
   consumer on the newest LTS.
 - Unit tests replay passing results across runs and runners: setup gives every tracked file

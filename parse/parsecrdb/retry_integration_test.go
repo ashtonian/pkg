@@ -28,8 +28,14 @@ type account struct {
 	Version int64  `json:"version" db:"version"`
 }
 
-// ledger is an accounts table on a fresh schema: a pool for the test's own
-// statements, and the config a pool of the provider's takes a copy of.
+type label struct {
+	ID   string `json:"id"   db:"id"   parse:"filter,sort"`
+	Name string `json:"name" db:"name" parse:"filter"`
+}
+
+// ledger is an accounts table on a fresh schema, and the labels its
+// accounts may carry: a pool for the test's own statements, and the config
+// a pool of the provider's takes a copy of.
 type ledger struct {
 	config *pgxpool.Config
 	pool   *pgxpool.Pool
@@ -41,50 +47,78 @@ func newLedger(t *testing.T) *ledger {
 	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config.Copy())
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	_, err = pool.Exec(crdbtest.Context(t), `CREATE TABLE accounts (id STRING PRIMARY KEY, balance INT8 NOT NULL, version INT8 NOT NULL DEFAULT 1)`)
-	require.NoError(t, err)
-	_, err = pool.Exec(crdbtest.Context(t), `INSERT INTO accounts (id, balance) VALUES ('a', 10), ('b', 20)`)
-	require.NoError(t, err)
+	for _, stmt := range []string{
+		`CREATE TABLE accounts (id STRING PRIMARY KEY, balance INT8 NOT NULL, version INT8 NOT NULL DEFAULT 1)`,
+		`INSERT INTO accounts (id, balance) VALUES ('a', 10), ('b', 20)`,
+		`CREATE TABLE labels (id STRING PRIMARY KEY, name STRING NOT NULL)`,
+		`INSERT INTO labels VALUES ('red', 'Red'), ('blue', 'Blue')`,
+		`CREATE TABLE account_labels (account_id STRING NOT NULL, label_id STRING NOT NULL, PRIMARY KEY (account_id, label_id))`,
+		`INSERT INTO account_labels VALUES ('a', 'red')`,
+	} {
+		_, err = pool.Exec(crdbtest.Context(t), stmt)
+		require.NoError(t, err)
+	}
 	l := &ledger{config: config, pool: pool}
 	return l
 }
 
+// statements counts the BEGIN and SAVEPOINT statements sent on its pool:
+// one BEGIN per attempt of an update in a transaction of its own, one
+// SAVEPOINT per run of an update in a caller's.
+type statements struct{ begins, savepoints atomic.Int64 }
+
+func (s *statements) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	sql := strings.ToUpper(data.SQL)
+	switch {
+	case strings.HasPrefix(sql, "BEGIN"):
+		s.begins.Add(1)
+	case strings.HasPrefix(sql, "SAVEPOINT "):
+		s.savepoints.Add(1)
+	}
+	return ctx
+}
+
+func (*statements) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// reset counts from zero.
+func (s *statements) reset() {
+	s.begins.Store(0)
+	s.savepoints.Store(0)
+}
+
 // injector sets one of CockroachDB's retry-error injections on each
-// connection its pool hands out, while armed for the next failing
-// acquisitions, and clears it on every other, counting the acquisitions it
-// armed for and after. An update in a transaction of its own acquires a
-// connection once per attempt.
+// connection its pool hands out while armed for the next failing
+// acquisitions, and clears it on every other. An update in a transaction
+// of its own acquires a connection once per attempt.
 type injector struct {
 	setting   string
 	armed     atomic.Bool
 	remaining atomic.Int64
-	acquired  atomic.Int64
+	sent      *statements
 }
 
-// arm injects into the next failing acquisitions, and counts acquisitions
+// arm injects into the next failing acquisitions, and counts statements
 // from zero.
 func (i *injector) arm(failing int64) {
 	i.remaining.Store(failing)
-	i.acquired.Store(0)
+	i.sent.reset()
 	i.armed.Store(true)
 }
 
 func (i *injector) prepare(ctx context.Context, conn *pgx.Conn) (bool, error) {
-	inject := false
-	if i.armed.Load() {
-		i.acquired.Add(1)
-		inject = i.remaining.Add(-1) >= 0
-	}
+	inject := i.armed.Load() && i.remaining.Add(-1) >= 0
 	_, err := conn.Exec(ctx, "SET "+i.setting+" = "+strconv.FormatBool(inject))
 	return err == nil, err
 }
 
-// injecting is a pool on l's schema whose connections inj prepares.
+// injecting is a pool on l's schema whose connections inj prepares, and
+// whose statements it counts.
 func (l *ledger) injecting(t *testing.T, setting string) (*pgxpool.Pool, *injector) {
 	t.Helper()
-	inj := &injector{setting: setting}
+	inj := &injector{setting: setting, sent: &statements{}}
 	config := l.config.Copy()
 	config.PrepareConn = inj.prepare
+	config.ConnConfig.Tracer = inj.sent
 	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
@@ -98,11 +132,31 @@ func (l *ledger) balance(t *testing.T, id string) (balance, version int64) {
 	return balance, version
 }
 
+// labelsOf are the labels account id carries, in key order.
+func (l *ledger) labelsOf(t *testing.T, id string) []string {
+	t.Helper()
+	rows, err := l.pool.Query(crdbtest.Context(t), `SELECT label_id FROM account_labels WHERE account_id = $1 ORDER BY label_id`, id)
+	require.NoError(t, err)
+	labels, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return labels
+}
+
 func accounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option) *parse.Resource[account] {
 	t.Helper()
 	p, err := parsecrdb.New(crdbtest.Context(t), pool, opts...)
 	require.NoError(t, err)
 	return parse.MustResource[account](p, "accounts")
+}
+
+// labelledAccounts is accounts with their labels, a writable relation over
+// the account_labels pairs.
+func labelledAccounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option) *parse.Resource[account] {
+	t.Helper()
+	r := accounts(t, pool, opts...)
+	labels := parse.MustResource[label](r.Provider(), "labels")
+	r.MustRelate("labels", parse.ManyToMany(labels, parse.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, parse.Writable()))
+	return r
 }
 
 func balancePatch(t *testing.T, r *parse.Resource[account], balance int64) parse.RowUpdate {
@@ -111,6 +165,11 @@ func balancePatch(t *testing.T, r *parse.Resource[account], balance int64) parse
 	require.NoError(t, err)
 	update := parse.RowUpdate{Patch: p}
 	return update
+}
+
+// retries is a policy of attempts attempts that waits a millisecond at most.
+func retries(attempts int) parsecrdb.Option {
+	return parsecrdb.Retries(parsecrdb.RetryPolicy{MaxAttempts: attempts, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
 }
 
 // injections are the two places CockroachDB reports 40001 to an update in
@@ -132,17 +191,42 @@ func TestUpdate_RetriesSerializationFailuresToSuccess(t *testing.T) {
 		t.Run(inj.name, func(t *testing.T) {
 			l := newLedger(t)
 			pool, injected := l.injecting(t, inj.setting)
-			r := accounts(t, pool, parsecrdb.Retries(parsecrdb.RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}))
+			r := accounts(t, pool, retries(3))
 			injected.arm(2)
 
 			res, err := r.Update(t.Context(), balancePatch(t, r, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
 			assert.Equal(t, account{ID: "a", Balance: 5, Version: 2}, res.Changed[0], "the result is the attempt that committed")
-			assert.Equal(t, int64(3), injected.acquired.Load(), "two aborted attempts, then the one that committed")
+			assert.Equal(t, int64(3), injected.sent.begins.Load(), "two aborted attempts, then the one that committed")
 			balance, version := l.balance(t, "a")
 			assert.Equal(t, int64(5), balance)
 			assert.Equal(t, int64(2), version, "the aborted attempts kept nothing")
+		})
+	}
+}
+
+// An update that changes relation memberships runs again from its start
+// too: the pairs are the committed attempt's alone, and RelationRows counts
+// that attempt's deletes and inserts, not the aborted attempts'.
+func TestUpdate_RetriesRelationMembershipPatches(t *testing.T) {
+	for _, inj := range injections() {
+		t.Run(inj.name, func(t *testing.T) {
+			l := newLedger(t)
+			pool, injected := l.injecting(t, inj.setting)
+			r := labelledAccounts(t, pool, retries(3))
+			p, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/balance","value":7},{"op":"replace","path":"/labels","value":["blue"]}]`))
+			require.NoError(t, err)
+			injected.arm(2)
+
+			res, err := r.Update(t.Context(), p, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
+			require.NoError(t, err)
+			assert.Equal(t, int64(3), injected.sent.begins.Load(), "two aborted attempts, then the one that committed")
+			assert.Equal(t, []account{{ID: "a", Balance: 7, Version: 2}}, res.Changed)
+			assert.Equal(t, int64(2), res.RelationRows, "the committed attempt's delete of red and insert of blue")
+			assert.Equal(t, []string{"blue"}, l.labelsOf(t, "a"))
+			_, version := l.balance(t, "a")
+			assert.Equal(t, int64(2), version)
 		})
 	}
 }
@@ -153,7 +237,7 @@ func TestUpdateBatch_RetriesSerializationFailuresToSuccess(t *testing.T) {
 		t.Run(inj.name, func(t *testing.T) {
 			l := newLedger(t)
 			pool, injected := l.injecting(t, inj.setting)
-			r := accounts(t, pool, parsecrdb.Retries(parsecrdb.RetryPolicy{MaxAttempts: 2, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}))
+			r := accounts(t, pool, retries(2))
 			a, b := balancePatch(t, r, 1), balancePatch(t, r, 2)
 			a.Key, b.Key = parse.Key{"a"}, parse.Key{"b"}
 			injected.arm(1)
@@ -161,7 +245,7 @@ func TestUpdateBatch_RetriesSerializationFailuresToSuccess(t *testing.T) {
 			res, err := r.UpdateBatch(t.Context(), []parse.RowUpdate{a, b}, parse.Scope{}, parse.UpdateBatchLimits{}, parse.Increment("version"))
 			require.NoError(t, err)
 			assert.Len(t, res.Changed, 2)
-			assert.Equal(t, int64(2), injected.acquired.Load(), "an aborted attempt, then the one that committed")
+			assert.Equal(t, int64(2), injected.sent.begins.Load(), "an aborted attempt, then the one that committed")
 			for id, want := range map[string]int64{"a": 1, "b": 2} {
 				balance, version := l.balance(t, id)
 				assert.Equal(t, want, balance)
@@ -171,50 +255,65 @@ func TestUpdateBatch_RetriesSerializationFailuresToSuccess(t *testing.T) {
 	}
 }
 
-// An update whose every attempt CockroachDB aborts fails after its last
-// attempt with parse.ErrSerialization, saying how many ran, and writes
-// nothing.
-func TestUpdate_StopsAtItsAttempts(t *testing.T) {
-	l := newLedger(t)
-	pool, injected := l.injecting(t, "inject_retry_errors_enabled")
-	r := accounts(t, pool, parsecrdb.Retries(parsecrdb.RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}))
-	injected.arm(1000)
-
-	_, err := r.Update(t.Context(), balancePatch(t, r, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
+// requireExhausted checks err is the last of attempts aborted attempts:
+// parse.ErrSerialization, saying how many ran, CockroachDB's 40001 under
+// it.
+func requireExhausted(t *testing.T, err error, attempts int) {
+	t.Helper()
 	require.ErrorIs(t, err, parse.ErrSerialization)
-	require.ErrorContains(t, err, "parsecrdb: 3 attempts: parse: accounts: ")
+	require.ErrorContains(t, err, "parsecrdb: "+strconv.Itoa(attempts)+" attempts: parse: accounts: ")
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	require.True(t, ok, "the database's error is under the sentinel: %v", err)
 	assert.Equal(t, "40001", pgErr.Code)
-	assert.Equal(t, int64(3), injected.acquired.Load())
+}
+
+// An update whose every attempt CockroachDB aborts fails after its last
+// attempt, and writes nothing.
+func TestUpdate_StopsAtItsAttempts(t *testing.T) {
+	l := newLedger(t)
+	pool, injected := l.injecting(t, "inject_retry_errors_enabled")
+	r := accounts(t, pool, retries(3))
+	injected.arm(1000)
+
+	_, err := r.Update(t.Context(), balancePatch(t, r, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
+	requireExhausted(t, err, 3)
+	assert.Equal(t, int64(3), injected.sent.begins.Load())
 	balance, version := l.balance(t, "a")
 	assert.Equal(t, int64(10), balance)
 	assert.Equal(t, int64(1), version)
 }
 
-// savepoints counts the SAVEPOINT statements sent on its pool: one per
-// update run in a caller's transaction.
-type savepoints struct{ n atomic.Int64 }
+// An update batch whose every attempt CockroachDB aborts fails as an
+// update does, and writes none of its rows.
+func TestUpdateBatch_StopsAtItsAttempts(t *testing.T) {
+	l := newLedger(t)
+	pool, injected := l.injecting(t, "inject_retry_errors_on_commit_enabled")
+	r := accounts(t, pool, retries(2))
+	a, b := balancePatch(t, r, 1), balancePatch(t, r, 2)
+	a.Key, b.Key = parse.Key{"a"}, parse.Key{"b"}
+	injected.arm(1000)
 
-func (s *savepoints) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.HasPrefix(data.SQL, "SAVEPOINT ") {
-		s.n.Add(1)
+	_, err := r.UpdateBatch(t.Context(), []parse.RowUpdate{a, b}, parse.Scope{}, parse.UpdateBatchLimits{}, parse.Increment("version"))
+	requireExhausted(t, err, 2)
+	assert.Equal(t, int64(2), injected.sent.begins.Load())
+	for id, want := range map[string]int64{"a": 10, "b": 20} {
+		balance, version := l.balance(t, id)
+		assert.Equal(t, want, balance)
+		assert.Equal(t, int64(1), version)
 	}
-	return ctx
 }
 
-func (*savepoints) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-// An update in a caller's transaction that CockroachDB aborts with 40001
-// is run once and returns parse.ErrSerialization. The savepoint recovers
-// nothing: CockroachDB refuses ROLLBACK TO SAVEPOINT after a transaction
-// restart, the error says so, and the transaction is aborted, its COMMIT a
-// rollback. The caller runs the whole transaction again, which succeeds.
+// An update in a caller's transaction that has already read, which
+// CockroachDB aborts with 40001, is run once and returns
+// parse.ErrSerialization. The savepoint recovers nothing: CockroachDB
+// refuses ROLLBACK TO SAVEPOINT after a transaction restart, the error says
+// so, and the transaction is aborted, its COMMIT a rollback. The caller
+// runs the whole transaction again, which succeeds.
 func TestUpdate_InTheCallersTransactionReturnsTheSentinel(t *testing.T) {
 	l := newLedger(t)
 	config := l.config.Copy()
-	traced := &savepoints{}
-	config.ConnConfig.Tracer = traced
+	sent := &statements{}
+	config.ConnConfig.Tracer = sent
 	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
@@ -242,7 +341,7 @@ func TestUpdate_InTheCallersTransactionReturnsTheSentinel(t *testing.T) {
 	require.ErrorIs(t, err, parse.ErrSerialization)
 	require.ErrorContains(t, err, "parse: accounts: rollback to savepoint: ")
 	require.ErrorContains(t, err, "cannot rollback to savepoint after a transaction restart")
-	assert.Equal(t, int64(1), traced.n.Load(), "the update ran once")
+	assert.Equal(t, int64(1), sent.savepoints.Load(), "the update ran once")
 	_, err = tx.Exec(ctx, `SELECT 1`)
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	require.True(t, ok, "%v", err)
@@ -255,5 +354,42 @@ func TestUpdate_InTheCallersTransactionReturnsTheSentinel(t *testing.T) {
 	require.Len(t, res.Changed, 1)
 	balance, version := l.balance(t, "a")
 	assert.Equal(t, int64(100), balance, "the run again read the other transaction's write")
+	assert.Equal(t, int64(2), version)
+}
+
+// An update that is the first statement of a caller's transaction, which
+// CockroachDB aborts with 40001, is run once and returns
+// parse.ErrSerialization, but the savepoint it took before anything was
+// read or written recovers the transaction: CockroachDB restarts it there,
+// the rollback to the savepoint succeeds, the error joins no refusal, and
+// the transaction stays usable. The caller may run the update again in it,
+// and commit.
+func TestUpdate_FirstInTheCallersTransactionRecoversAtItsSavepoint(t *testing.T) {
+	l := newLedger(t)
+	pool, injected := l.injecting(t, "inject_retry_errors_enabled")
+	r := accounts(t, pool)
+	ctx := crdbtest.Context(t)
+	injected.arm(1)
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	scoped, err := r.In(parsecrdb.Tx(tx))
+	require.NoError(t, err)
+
+	_, err = scoped.Update(ctx, balancePatch(t, scoped, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
+	require.ErrorIs(t, err, parse.ErrSerialization)
+	assert.NotContains(t, err.Error(), "rollback to savepoint", "the rollback to the savepoint succeeded")
+	assert.Equal(t, int64(1), injected.sent.savepoints.Load(), "the update ran once")
+
+	// The injection is the session's, so the transaction turns it off before
+	// it runs anything else.
+	_, err = tx.Exec(ctx, `SET inject_retry_errors_enabled = false`)
+	require.NoError(t, err)
+	res, err := scoped.Update(ctx, balancePatch(t, scoped, 6).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
+	require.NoError(t, err, "the transaction is usable")
+	assert.Equal(t, []account{{ID: "a", Balance: 6, Version: 2}}, res.Changed, "the aborted run kept nothing")
+	require.NoError(t, tx.Commit(ctx))
+	balance, version := l.balance(t, "a")
+	assert.Equal(t, int64(6), balance)
 	assert.Equal(t, int64(2), version)
 }

@@ -4,6 +4,7 @@ package parsepgx_test
 
 import (
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/internal/pgxconn"
+	"github.com/ashtonian/pkg/parse/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/parse/parsepgx"
 	"github.com/ashtonian/pkg/parse/parsepgx/internal/pgtest"
 	"github.com/ashtonian/pkg/parse/parseprovider"
@@ -53,6 +55,7 @@ func TestOpen_PoolRunsResources(t *testing.T) {
 	assert.Equal(t, int32(3), pool.Config().MaxConns)
 	assert.Equal(t, time.Minute, pool.Config().MaxConnIdleTime)
 	assert.Equal(t, cfg.ConnectTimeout, pool.Config().ConnConfig.ConnectTimeout)
+	assert.Equal(t, cfg.MaxConnLifetimeJitter, pool.Config().MaxConnLifetimeJitter)
 	require.NoError(t, opened.Ping(t.Context()))
 
 	_, err = pool.Exec(t.Context(), `CREATE TABLE notes (id text PRIMARY KEY, body text NOT NULL)`)
@@ -80,4 +83,20 @@ func TestServerProduct_IsPostgreSQL(t *testing.T) {
 	product, err := pgxconn.ServerProduct(pgtest.Context(t), pool)
 	require.NoError(t, err)
 	assert.Equal(t, pgxconn.ProductPostgreSQL, product)
+}
+
+// cockroach is the CockroachDB test server, which the provider refuses.
+var cockroach = pgxtest.NewServer(pgxtest.CockroachDSNEnv, pgxtest.RequireCockroachEnv, nil) //nolint:gochecknoglobals // one setup per test process for the server
+
+// New, and Open through it, refuse a CockroachDB server, which answers
+// PostgreSQL's protocol and would run the provider's SQL with other
+// results, naming the provider that opens it. The test runs where both
+// servers are set (make test-parse-cross-server).
+func TestNew_RefusesACockroachDBServer(t *testing.T) {
+	const refusal = "parsepgx: the server is CockroachDB, not PostgreSQL; open it with parsecrdb"
+	_, err := parsepgx.New(pgtest.Context(t), cockroach.Pool(t))
+	require.EqualError(t, err, refusal)
+	opened, err := parsepgx.Open(pgtest.Context(t), configOn(t, os.Getenv(pgxtest.CockroachDSNEnv)))
+	require.EqualError(t, err, refusal)
+	assert.Nil(t, opened)
 }

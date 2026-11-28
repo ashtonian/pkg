@@ -85,7 +85,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	case cfg.dialect.Collation != filter.CollationPgCUTF8 && cfg.dialect.Collation != filter.CollationC:
 		return nil, fmt.Errorf("parsepgx: collation %d: no such collation", cfg.dialect.Collation)
 	}
-	err := checkServer(ctx, pool)
+	// A product parse does not know is left to the collation check.
+	_, err := pgxconn.CheckServer(ctx, pool, "parsepgx", pgxconn.ProductPostgreSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -95,27 +96,6 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	}
 	p := parse.NewProvider(sqlexec.Provider(Name, cfg.dialect, pgxconn.NewDB(pool, savepoint), cfg.settle))
 	return p, nil
-}
-
-// checkServer refuses a CockroachDB server, which answers PostgreSQL's
-// protocol and would run the provider's SQL with other results
-// (pgxconn.ServerProduct): parsecrdb compiles for it.
-func checkServer(ctx context.Context, pool *pgxpool.Pool) error {
-	product, err := pgxconn.ServerProduct(ctx, pool)
-	if err != nil {
-		return fmt.Errorf("parsepgx: %w", err)
-	}
-	return checkProduct(product)
-}
-
-// checkProduct refuses CockroachDB, the one server parse knows answers
-// PostgreSQL's protocol and runs its SQL with other results. Any other
-// product is left to the collation check.
-func checkProduct(product string) error {
-	if product == pgxconn.ProductCockroachDB {
-		return errors.New("parsepgx: the server is CockroachDB, not PostgreSQL; open it with parsecrdb")
-	}
-	return nil
 }
 
 // checkCollation refuses a collation the database cannot compare its
@@ -141,7 +121,7 @@ func checkCollation(ctx context.Context, pool *pgxpool.Pool, c filter.PostgresCo
 // statements and parse's commit together. An update in it runs under a
 // savepoint. Commit or roll back tx itself, or through the returned Tx.
 func Tx(tx pgx.Tx) *parse.Tx {
-	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint), filter.PostgresDialect{}, parse.DefaultSettleTimeout)
+	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint))
 	wrapped := parse.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
 	return wrapped
 }

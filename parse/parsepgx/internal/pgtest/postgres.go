@@ -5,6 +5,14 @@
 // enabled), as pgx configs, and the provider on a pool. Each test gets a
 // schema of its own on a shared server, dropped at cleanup
 // (internal/pgxconn/pgxtest).
+//
+// Each variable holds a DSN pgx reads: a URL
+// (postgres://user:password@host:port/db?sslmode=disable) or keyword/value
+// pairs (host=… port=… user=… dbname=…). A test that asks for a server
+// whose variable is unset skips, unless PARSE_REQUIRE_PG is 1, so a CI job
+// whose coverage is the PostgreSQL run cannot pass with no statement
+// executed. `make parse-postgres-up` starts one PostGIS server that serves
+// both and prints the exports.
 package pgtest
 
 import (
@@ -19,29 +27,13 @@ import (
 	"github.com/ashtonian/pkg/parse/internal/pgxconn/pgxtest"
 )
 
-// PostgresDSNEnv and PostGISDSNEnv name the servers the helpers use, each a
-// DSN pgx reads: a URL (postgres://user:password@host:port/db?sslmode=disable)
-// or keyword/value pairs (host=… port=… user=… dbname=…). A test that asks
-// for a server whose variable is unset skips, unless RequirePostgresEnv is 1.
-// `make parse-postgres-up` starts one PostGIS server that serves both and
-// prints the exports.
-const (
-	PostgresDSNEnv = "PARSE_POSTGRES_DSN"
-	PostGISDSNEnv  = "PARSE_POSTGIS_DSN"
-)
-
-// RequirePostgresEnv set to 1 makes an unset DSN variable fail the test that
-// asks for its server instead of skipping it: a CI job whose coverage is the
-// PostgreSQL run cannot pass with no statement executed.
-const RequirePostgresEnv = "PARSE_REQUIRE_PG"
-
 // postgisLockKey serializes CREATE EXTENSION across test processes that share
 // a server: concurrent first creations collide on the catalog's unique index.
 const postgisLockKey = 0x7061727365676973
 
 var (
-	postgresServer = pgxtest.NewServer(PostgresDSNEnv, RequirePostgresEnv, nil)          //nolint:gochecknoglobals // one setup per test process for each server the tests share
-	postgisServer  = pgxtest.NewServer(PostGISDSNEnv, RequirePostgresEnv, enablePostGIS) //nolint:gochecknoglobals // one setup per test process for each server the tests share
+	postgresServer = pgxtest.NewServer(pgxtest.PostgresDSNEnv, pgxtest.RequirePostgresEnv, nil)          //nolint:gochecknoglobals // one setup per test process for each server the tests share
+	postgisServer  = pgxtest.NewServer(pgxtest.PostGISDSNEnv, pgxtest.RequirePostgresEnv, enablePostGIS) //nolint:gochecknoglobals // one setup per test process for each server the tests share
 )
 
 func enablePostGIS(ctx context.Context, conn *pgx.Conn) error {

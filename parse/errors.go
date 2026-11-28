@@ -81,13 +81,17 @@ var ErrCommitUnknown = errors.New("commit outcome unknown")
 
 // ErrSerialization is a transaction the database aborted to keep
 // concurrent transactions serializable (SQLSTATE 40001), or one it chose to
-// abort to break a deadlock (40P01): nothing the transaction wrote is kept,
-// and running the whole transaction again may succeed. A provider that
-// retries runs an update in a transaction of its own again, within its
-// bound, before it returns this (parsecrdb). In a caller's transaction
-// (Resource.In) it is returned at once: roll the transaction back and run
-// it again from its start. errors.Is matches it; the database's error is
-// under it.
+// abort to break a deadlock (40P01). An update in a transaction of its own
+// keeps nothing, and running it again may succeed: a provider that retries
+// does so within its bound before it returns this (parsecrdb). In a
+// caller's transaction (Resource.In) it is returned at once, never
+// retried. The update's savepoint undoes its own writes and the
+// transaction keeps what it wrote before, and stays usable, but for
+// CockroachDB once the transaction has read or written: it aborted the
+// whole transaction, and the error joins its refusal to roll back to the
+// savepoint. The retry that holds either way is the caller's: roll the
+// transaction back and run it again from its start, its reads included.
+// errors.Is matches it; the database's error is under it.
 var ErrSerialization = errors.New("transaction aborted to keep transactions serializable")
 
 // ErrProviderMismatch is a resource given a transaction of another

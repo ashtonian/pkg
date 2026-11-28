@@ -83,7 +83,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -157,6 +157,14 @@ test-parse-integration:
 ## (parse-cockroach-up). They skip without it, unless PARSE_REQUIRE_COCKROACH=1.
 test-parse-cockroach:
 	$(call scoped,go test $(RACE) -count=1 -timeout=20m,$(PARSE_COCKROACH_MODULES),integration)
+
+## test-parse-cross-server: the pgx providers' tests that need both servers,
+## each provider's New refusing the other's, on PARSE_POSTGRES_DSN and
+## PARSE_COCKROACH_DSN. Each skips without its other server, as the
+## single-server suites run it, unless PARSE_REQUIRE_PG=1 and
+## PARSE_REQUIRE_COCKROACH=1, as CI's parse-example job runs it.
+test-parse-cross-server:
+	$(call scoped,go test $(RACE) -count=1 -timeout=5m -run '^TestNew_RefusesA(PostgreSQL|CockroachDB)Server$$',parse/parsepgx parse/parsecrdb,integration)
 
 # The PostgreSQL integration server: one PostGIS server serves both DSN
 # variables, as in CI. postgis/postgis publishes amd64 images only, so arm64

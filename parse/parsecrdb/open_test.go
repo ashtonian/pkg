@@ -53,6 +53,7 @@ func TestConfig_ReadsCockroachDBsSchemes(t *testing.T) {
 			assert.Equal(t, "app", pool.ConnConfig.User)
 			assert.Equal(t, "shop", pool.ConnConfig.Database)
 			assert.Equal(t, int32(10), pool.MaxConns, "the pool's limits are the settings'")
+			assert.Equal(t, 5*time.Minute, pool.MaxConnLifetimeJitter, "connections opened together close apart")
 		})
 	}
 }
@@ -79,6 +80,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"no connection", func(c *Config) { c.MaxConns = 0 }, "parsecrdb: max_conns: 0: must be at least 1"},
 		{"more idle connections than the pool holds", func(c *Config) { c.MinConns = 11 }, "parsecrdb: min_conns: 11: must be from 0 to max_conns (10)"},
 		{"connections that never expire", func(c *Config) { c.MaxConnLifetime = 0 }, "parsecrdb: max_conn_lifetime: 0s: must be positive"},
+		{"a lifetime jitter that shortens it", func(c *Config) { c.MaxConnLifetimeJitter = -time.Second }, "parsecrdb: max_conn_lifetime_jitter: -1s: must not be negative"},
 		{"connections never idle out", func(c *Config) { c.MaxConnIdleTime = 0 }, "parsecrdb: max_conn_idle_time: 0s: must be positive"},
 		{"no health check", func(c *Config) { c.HealthCheckPeriod = 0 }, "parsecrdb: health_check_period: 0s: must be positive"},
 		{"no connect timeout", func(c *Config) { c.ConnectTimeout = 0 }, "parsecrdb: connect_timeout: 0s: must be positive"},
@@ -120,10 +122,9 @@ func TestChoice_RefusesAnotherName(t *testing.T) {
 	require.EqualError(t, err, `parseprovider: provider: "postgres": this binary links cockroachdb`)
 }
 
-// The provider runs on CockroachDB alone: PostgreSQL answers the same
-// protocol and would run its SQL with other results.
-func TestCheckProduct_RefusesAnotherServer(t *testing.T) {
-	require.NoError(t, checkProduct("CockroachDB"))
-	require.EqualError(t, checkProduct("PostgreSQL"), "parsecrdb: the server is PostgreSQL, not CockroachDB; open it with parsepgx")
-	require.EqualError(t, checkProduct("MySQL"), `parsecrdb: the server is "MySQL", not CockroachDB`)
+// The provider runs on CockroachDB alone: a product parse does not know is
+// refused too (pgxconn.CheckServer refuses PostgreSQL).
+func TestOnlyCockroachDB_RefusesAnotherProduct(t *testing.T) {
+	require.NoError(t, onlyCockroachDB("CockroachDB"))
+	require.EqualError(t, onlyCockroachDB("MySQL"), `parsecrdb: the server is "MySQL", not CockroachDB`)
 }

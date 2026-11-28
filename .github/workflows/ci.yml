@@ -360,10 +360,11 @@ jobs:
   # Makefile starts from the images it pins. The example replaces Parse and
   # its providers with this working tree, so a change to any file of theirs
   # runs it; its databases stay out of the modules job, which runs on every
-  # change.
+  # change. With both servers up, it runs the pgx providers' tests that need
+  # both too (test-parse-cross-server), which the single-server jobs skip.
   parse-example:
     needs: scope
-    name: parse server example (SQLite, memory, PostgreSQL, CockroachDB)
+    name: parse server example and cross-server checks (SQLite, memory, PostgreSQL, CockroachDB)
     if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"parse-example"')
     permissions:
       contents: read
@@ -378,7 +379,7 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
-      - name: Parse server example checks on every provider, with race detection
+      - name: Parse server example checks on every provider, and the cross-server checks, with race detection
         env:
           # A missing DSN fails the PostgreSQL and CockroachDB legs here instead of skipping them.
           PARSE_REQUIRE_PG: '1'
@@ -387,6 +388,7 @@ jobs:
           eval "$(make -s parse-postgres-up)"
           eval "$(make -s parse-cockroach-up)"
           make parse-example-check
+          make test-parse-cross-server
       - name: Stop PostgreSQL
         if: always()
         run: make parse-postgres-down

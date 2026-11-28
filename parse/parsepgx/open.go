@@ -20,48 +20,27 @@ import (
 // takes its default. The DSN has none and no validate tag, so an
 // application that links this provider beside another loads without one
 // when configuration chooses the other; Open refuses it empty. The pool's
-// limits are these settings, so the DSN sets no pool_* parameter. Open
-// checks every setting whichever way the Config was built.
+// limits are the embedded pool settings (max_conns, min_conns,
+// max_conn_lifetime and the rest), keys of this Config's own in
+// configuration and set by assignment in code (cfg.MaxConns = 20), so the
+// DSN sets no pool_* parameter. Open checks every setting whichever way the
+// Config was built.
 type Config struct {
 	DSN                  string        `koanf:"dsn" sensitive:"true" desc:"PostgreSQL connection string: a postgres:// URL or a keyword/value string; required when the application runs on PostgreSQL"`
 	SettleTimeout        time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles an update's transaction (commit, rollback, savepoint release)"`
 	Collation            string        `koanf:"collation" default:"pg_c_utf8" validate:"oneof=pg_c_utf8 C" desc:"Code-point collation string sorts and ranges compile under: pg_c_utf8 (PostgreSQL 17+) or C (PostgreSQL 14 to 16)"`
 	ContainmentMaxValues int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a jsonb path compares by containment; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
-	MaxConns             int32         `koanf:"max_conns" default:"10" validate:"min=1" desc:"Most connections the pool opens"`
-	MinConns             int32         `koanf:"min_conns" default:"0" validate:"min=0" desc:"Connections the pool keeps open while idle; at most max_conns"`
-	MaxConnLifetime      time.Duration `koanf:"max_conn_lifetime" default:"1h" validate:"gt=0" desc:"Age at which the pool closes a connection once it is released"`
-	MaxConnIdleTime      time.Duration `koanf:"max_conn_idle_time" default:"30m" validate:"gt=0" desc:"Idle time after which the pool closes a connection"`
-	HealthCheckPeriod    time.Duration `koanf:"health_check_period" default:"1m" validate:"gt=0" desc:"How often the pool checks idle connections and closes expired ones"`
-	ConnectTimeout       time.Duration `koanf:"connect_timeout" default:"5s" validate:"gt=0" desc:"Bound on opening one connection, its TLS and authentication included"`
+	pgxconn.PoolSettings `koanf:",squash"`
 }
 
-// Database is the provider Open opened and the pool under it.
+// Database is the provider Open opened and the pool under it: Provider, the
+// provider to build resources on (parse.NewResource); Pool, for the
+// application's own SQL on it (its schema, its own statements, a
+// transaction it shares with parse through Tx); Ping, a readiness probe;
+// and Close, which closes the pool once the work on it is done, waiting for
+// every connection in use to be released.
 type Database struct {
-	provider *parse.Provider
-	pool     *pgxpool.Pool
-}
-
-// Provider is the provider to build resources on (parse.NewResource).
-func (d *Database) Provider() *parse.Provider { return d.provider }
-
-// Pool is the pool, for the application's own SQL on it: its schema, its
-// own statements, a transaction it shares with parse (Tx).
-func (d *Database) Pool() *pgxpool.Pool { return d.pool }
-
-// Ping checks that the database answers, for a readiness probe.
-func (d *Database) Ping(ctx context.Context) error {
-	err := d.pool.Ping(ctx)
-	if err != nil {
-		return fmt.Errorf("parsepgx: pinging the database: %w", err)
-	}
-	return nil
-}
-
-// Close closes the pool once the work on it is done; it waits for every
-// connection in use to be released.
-func (d *Database) Close() error {
-	d.pool.Close()
-	return nil
+	pgxconn.Database
 }
 
 // Choice is the PostgreSQL provider opened from cfg, for parseprovider.Open
@@ -91,19 +70,16 @@ func Open(ctx context.Context, cfg Config) (*Database, error) {
 	if err != nil {
 		return nil, err
 	}
-	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+	db, err := pgxconn.Open(ctx, "parsepgx", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*parse.Provider, error) {
+		return New(ctx, pool,
+			Collation(collation),
+			ContainmentMaxValues(cfg.ContainmentMaxValues),
+			SettleTimeout(cfg.SettleTimeout))
+	})
 	if err != nil {
-		return nil, fmt.Errorf("parsepgx: opening the pool: %w", err)
-	}
-	p, err := New(ctx, pool,
-		Collation(collation),
-		ContainmentMaxValues(cfg.ContainmentMaxValues),
-		SettleTimeout(cfg.SettleTimeout))
-	if err != nil {
-		pool.Close()
 		return nil, err
 	}
-	opened := &Database{provider: p, pool: pool}
+	opened := &Database{Database: db}
 	return opened, nil
 }
 
@@ -140,14 +116,7 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 	if isURL && kindErr != nil {
 		return nil, fmt.Errorf("parsepgx: dsn: %w", kindErr)
 	}
-	poolConfig, err := pgxconn.PoolConfig(cfg.DSN, pgxconn.Limits{
-		MaxConns:          cfg.MaxConns,
-		MinConns:          cfg.MinConns,
-		MaxConnLifetime:   cfg.MaxConnLifetime,
-		MaxConnIdleTime:   cfg.MaxConnIdleTime,
-		HealthCheckPeriod: cfg.HealthCheckPeriod,
-		ConnectTimeout:    cfg.ConnectTimeout,
-	})
+	poolConfig, err := pgxconn.PoolConfig(cfg.DSN, cfg.PoolSettings)
 	if err != nil {
 		return nil, fmt.Errorf("parsepgx: %w", err)
 	}

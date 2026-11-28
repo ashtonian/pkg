@@ -8,13 +8,19 @@
 // reads a consistent snapshot a little in the past, which the replicas
 // nearest the client can serve.
 //
-// CockroachDB runs every transaction SERIALIZABLE and aborts one that
-// conflicts with another (SQLSTATE 40001, parse.ErrSerialization). An update
-// in a transaction of its own runs again from its start, under a bounded,
-// jittered backoff (RetryPolicy), until it commits, fails otherwise or runs
-// out of attempts. An update in a caller's transaction is never run again:
-// CockroachDB aborts the whole transaction, which no savepoint recovers, so
-// the error reaches the caller to roll back and run its transaction again.
+// The provider's transactions run at the session's isolation level
+// (default_transaction_isolation), as parsepgx's do on PostgreSQL:
+// SERIALIZABLE unless the application sets READ COMMITTED, under which an
+// update keeps its guarantees too, its targets locked as it reads them.
+// CockroachDB aborts a transaction that conflicts with another (SQLSTATE
+// 40001, parse.ErrSerialization), which READ COMMITTED makes rare by
+// retrying the statement itself. An update in a transaction of its own runs
+// again from its start on 40001 alone, under a bounded, jittered backoff
+// (RetryPolicy), until it commits, fails otherwise or runs out of attempts.
+// An update in a caller's transaction is never run again: once the
+// transaction has read or written, CockroachDB aborts it whole, which no
+// savepoint recovers, so the error reaches the caller to roll back and run
+// its transaction again.
 package parsecrdb
 
 import (
@@ -52,7 +58,8 @@ const (
 // serializable (parse.ErrSerialization). Before the second attempt it waits
 // a random time from zero to Backoff, and each later bound doubles up to
 // MaxBackoff (full jitter), so updates that conflicted spread out instead of
-// meeting again; a wait ends early when the update's context does.
+// meeting again. An update whose context has ended runs no further attempt,
+// and a wait ends early when the context does.
 type RetryPolicy struct {
 	// MaxAttempts is the most times an update runs, its first included: 1
 	// never runs it again.
@@ -61,6 +68,13 @@ type RetryPolicy struct {
 	// positive, MaxBackoff at least Backoff.
 	Backoff    time.Duration
 	MaxBackoff time.Duration
+	// Jitter picks each wait from zero to the bound it is given; nil is
+	// math/rand/v2's N, uniform. A wait outside that range is held to it.
+	// Concurrent updates call it at once.
+	Jitter func(bound time.Duration) time.Duration
+	// Sleep waits d, positive, or until ctx ends, returning ctx's cause; nil
+	// waits on a timer. A wait of zero sleeps not at all.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // check refuses a policy out of range, naming the field.
@@ -76,16 +90,16 @@ func (p RetryPolicy) check() error {
 	return nil
 }
 
-// run runs attempt until it succeeds, fails with an error other than
-// parse.ErrSerialization, or has run MaxAttempts times, waiting out the
-// backoff between attempts. retry is called before each attempt after the
+// run runs attempt until it succeeds, fails with an error it does not
+// retry (retried), or has run MaxAttempts times, waiting out the backoff
+// between attempts (pause). retry is called before each attempt after the
 // first, to discard what the aborted one kept. A run that ran out of
-// attempts or whose context ended during a wait says how many attempts
+// attempts, or whose context ended before another, says how many attempts
 // ran.
 func (p RetryPolicy) run(ctx context.Context, retry func(), attempt func() error) error {
 	for n := 1; ; n++ {
 		err := attempt()
-		if err == nil || !errors.Is(err, parse.ErrSerialization) {
+		if !retried(err) {
 			return err
 		}
 		if n >= p.MaxAttempts {
@@ -94,21 +108,60 @@ func (p RetryPolicy) run(ctx context.Context, retry func(), attempt func() error
 			}
 			return fmt.Errorf("parsecrdb: %d attempts: %w", n, err)
 		}
-		timer := time.NewTimer(rand.N(p.wait(n)))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return fmt.Errorf("parsecrdb: waiting to retry after attempt %d: %w: %w", n, context.Cause(ctx), err)
-		case <-timer.C:
+		paused := p.pause(ctx, n)
+		if paused != nil {
+			return fmt.Errorf("parsecrdb: waiting to retry after attempt %d: %w: %w", n, paused, err)
 		}
 		retry()
 	}
 }
 
-// wait bounds the random wait after attempt n: Backoff after the first,
+// retried reports whether an attempt that failed with err runs again: on a
+// serialization failure alone. A commit whose outcome is unknown never
+// does, whatever it wraps, since the attempt may have been applied.
+func retried(err error) bool {
+	return errors.Is(err, parse.ErrSerialization) && !errors.Is(err, parse.ErrCommitUnknown)
+}
+
+// pause waits after attempt n for a time Jitter picks within its bound
+// (bound), and refuses to wait, with ctx's cause, once ctx has ended, so no
+// attempt starts on an ended context.
+func (p RetryPolicy) pause(ctx context.Context, n int) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	limit := p.bound(n)
+	jitter := p.Jitter
+	if jitter == nil {
+		jitter = rand.N[time.Duration]
+	}
+	d := min(max(jitter(limit), 0), limit)
+	if d == 0 {
+		return nil
+	}
+	sleep := p.Sleep
+	if sleep == nil {
+		sleep = sleepOnTimer
+	}
+	return sleep(ctx, d)
+}
+
+// sleepOnTimer waits d, or until ctx ends, returning ctx's cause.
+func sleepOnTimer(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-timer.C:
+		return nil
+	}
+}
+
+// bound bounds the random wait after attempt n: Backoff after the first,
 // doubled after each one since, at most MaxBackoff. The doubling stops at
 // MaxBackoff, so no bound overflows.
-func (p RetryPolicy) wait(n int) time.Duration {
+func (p RetryPolicy) bound(n int) time.Duration {
 	bound := p.Backoff
 	for range n - 1 {
 		if bound >= p.MaxBackoff/2 {
@@ -174,7 +227,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	if err != nil {
 		return nil, err
 	}
-	err = checkServer(ctx, pool)
+	product, err := pgxconn.CheckServer(ctx, pool, "parsecrdb", pgxconn.ProductCockroachDB)
+	if err != nil {
+		return nil, err
+	}
+	err = onlyCockroachDB(product)
 	if err != nil {
 		return nil, err
 	}
@@ -183,24 +240,12 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	return parse.NewProvider(p), nil
 }
 
-// checkServer refuses a server that is not CockroachDB: PostgreSQL answers
-// the same protocol, and the provider's SQL would run there with other
-// results (pgxconn.ServerProduct).
-func checkServer(ctx context.Context, pool *pgxpool.Pool) error {
-	product, err := pgxconn.ServerProduct(ctx, pool)
-	if err != nil {
-		return fmt.Errorf("parsecrdb: %w", err)
-	}
-	return checkProduct(product)
-}
-
-// checkProduct refuses a server product other than CockroachDB.
-func checkProduct(product string) error {
-	switch product {
-	case pgxconn.ProductCockroachDB:
+// onlyCockroachDB refuses a server product other than CockroachDB, beyond
+// the PostgreSQL pgxconn.CheckServer refuses: the provider's SQL gives
+// CockroachDB's results on CockroachDB alone.
+func onlyCockroachDB(product string) error {
+	if product == pgxconn.ProductCockroachDB {
 		return nil
-	case pgxconn.ProductPostgreSQL:
-		return errors.New("parsecrdb: the server is PostgreSQL, not CockroachDB; open it with parsepgx")
 	}
 	return fmt.Errorf("parsecrdb: the server is %q, not CockroachDB", product)
 }
@@ -209,10 +254,12 @@ func checkProduct(product string) error {
 // one a resource runs in (parse.Resource.In), so that the application's
 // statements and parse's commit together. An update in it runs under a
 // savepoint and is never retried: when it fails with parse.ErrSerialization
-// CockroachDB has aborted tx, which must be rolled back and run again from
-// its start. Commit or roll back tx itself, or through the returned Tx.
+// after tx has read or written, CockroachDB has aborted tx, which must be
+// rolled back and run again from its start; when it was tx's first
+// statement, the savepoint recovers tx, which stays usable. Commit or roll
+// back tx itself, or through the returned Tx.
 func Tx(tx pgx.Tx) *parse.Tx {
-	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint), filter.CockroachDialect{}, parse.DefaultSettleTimeout)
+	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint))
 	wrapped := parse.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
 	return wrapped
 }
