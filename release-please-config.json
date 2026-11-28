@@ -6,6 +6,7 @@
   "tag-separator": "/",
   "bump-minor-pre-major": true,
   "separate-pull-requests": false,
+  "always-update": true,
   "plugins": [
     "first-parent",
     {

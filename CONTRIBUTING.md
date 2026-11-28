@@ -352,11 +352,13 @@ A pull request's `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block, which re
 The `release notes` workflow checks this on every pull request, and again when its description changes. It reads, with release-please's own parser, each commit the pull request brings and the override, and fails naming each commit or override entry whose type, notes or references release-please would lose. A merge carries no release note of its own, so merges are not read; nor are a commit and its revert on the same branch, which count for nothing. With an override, a commit's problems only warn: release-please reads the override in its place. Run the check before pushing: `pnpm -C tools/release-please install --frozen-lockfile`, then `node tools/release-please/check-commits.mjs --base origin/main`. On main, the release job warns naming each merge whose entry lacks what release-please could not read of one of its branch commits; before the release PR merges, give that pull request's description an override stating its whole change. Once the release is published, repair it by hand: add what release-please would have written (the entry under its type's section, the `BREAKING CHANGE` note, the references) to that version's section of the module's `CHANGELOG.md`, in a `docs` commit of a feature pull request, which releases nothing, never in a release commit, and edit the GitHub release's notes to match the section.
 
 Merge a release PR with a signed merge commit whose diff includes every
-released module, and only after `make release-please-check` passes on its
-head. There the check also fetches `origin/main` and fails, `release PR is
-behind main: wait for release-please to rebuild it`, unless the head contains
-it, and fails unless the head's `go.work.sum` holds the lines (below) its
-`go.mod` files require. If a changelog needs a follow-up edit, do not fast-forward
+released module, once the `release-pr` run for main's latest push has
+finished: that run rebuilds the release PR on main's head, so its `go.work.sum`
+lines (below) hold for the `go.mod` files it was built from.
+`make release-please-check` on its head enforces both: it fetches `origin/main`
+and fails, `release PR is behind main: wait for release-please to rebuild it`,
+unless the head contains it, and fails unless the head's `go.work.sum` holds
+the lines its `go.mod` files require. If a changelog needs a follow-up edit, do not fast-forward
 only that final commit onto main: release-please finds each module's boundary
 by the files changed in its release commit. A final commit that changes only
 one module can cause another module's old changes to appear unreleased.

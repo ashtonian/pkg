@@ -105,3 +105,17 @@ test('the runner builds one release PR whose go.work.sum holds the line its go.m
   assert.deepEqual([...was].filter(line => !now.includes(line)), []);
 });
 
+// A release PR's go.work.sum lines are computed from main's go.mod files as
+// it is built, and check-release-sums refuses one behind main. release-please
+// pushes an open release PR again only when its notes change, unless the
+// config sets always-update: a push that changes a go.mod without a release
+// note (a dependency bump) would leave it behind main for good.
+test('an open release PR whose notes are unchanged is rebuilt on the branch', async () => {
+  const { manifest, github } = await load();
+  const open = { ...RELEASE_PR, number: 7, labels: ['autorelease: pending'], body: 'the notes' };
+  const candidate = { headRefName: open.headBranchName, title: { toString: () => open.title }, body: { toString: () => open.body } };
+
+  await manifest.createOrUpdatePullRequest(candidate, [open], []);
+
+  assert.deepEqual(github.updated, [{ number: 7, title: 'chore: release main' }]);
+});
