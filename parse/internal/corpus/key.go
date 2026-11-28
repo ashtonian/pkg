@@ -578,6 +578,11 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 
 		ticks := crxPage(t, g.ticks, url.Values{filter.ParamInclude: {"tags"}, filter.ParamFacets: {"tags"}})
 		assert.Equal(t, map[string][]string{ktText(ktT0): {"red"}, ktText(ktT1): {"blue"}}, ticks.Relations["tags"])
+		// Every engine answers a timestamp in UTC, whatever location its
+		// driver reads one in: pgx reads a timestamptz in the process's.
+		for _, tick := range ticks.Items {
+			assert.Same(t, time.UTC, tick.At.Location(), "tick %s", ktText(tick.At))
+		}
 		assert.ElementsMatch(t, []filter.FacetBucket{{Key: "blue", Count: 1}, {Key: "red", Count: 1}}, ticks.Facets["tags"])
 
 		readings := crxPage(t, g.readings, url.Values{filter.ParamInclude: {"alerts,tags"}, filter.ParamFacets: {"tags,alerts"}})

@@ -84,6 +84,67 @@ func TestRowScanner_DecodesWhatTheDialectStoresAsText(t *testing.T) {
 	}
 }
 
+// A row answers its timestamps in UTC on every dialect, whatever location
+// the driver reads them in: pgx reads a timestamptz in the process's local
+// zone, into the field itself, and SQLite's driver hands its text, or a
+// time.Time for a DATETIME column, to the scan's decoder. A NULL stays nil.
+func TestRowScanner_AnswersTimestampsInUTC(t *testing.T) {
+	at := time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC)
+	elsewhere := at.In(time.FixedZone("CST", -6*60*60))
+	for _, tc := range []struct {
+		name string
+		p    *parse.Provider
+	}{{"sqlite", onSQLite}, {"postgres", onPostgres}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := parse.MustResource[storedRow](tc.p, "stored")
+			scanner, err := r.RowScanner()
+			require.NoError(t, err)
+			columns := r.ColumnNames()
+			for _, until := range []*time.Time{&elsewhere, nil} {
+				row, err := scanner.Scan(func(dest ...any) error {
+					for i, name := range columns {
+						var src any
+						switch name {
+						case "at":
+							src = elsewhere
+						case "until":
+							if until != nil {
+								src = *until
+							}
+						default:
+							continue
+						}
+						switch d := dest[i].(type) {
+						case sql.Scanner:
+							require.NoError(t, d.Scan(src))
+						case *time.Time:
+							*d = src.(time.Time)
+						case **time.Time:
+							if src != nil {
+								held := src.(time.Time)
+								*d = &held
+							}
+						default:
+							t.Fatalf("column %s: destination %T", name, dest[i])
+						}
+					}
+					return nil
+				})
+				require.NoError(t, err)
+				assert.Equal(t, at, row.At)
+				assert.Same(t, time.UTC, row.At.Location())
+				if until == nil {
+					assert.Nil(t, row.Until)
+					continue
+				}
+				require.NotNil(t, row.Until)
+				assert.Same(t, time.UTC, row.Until.Location())
+				assert.Equal(t, at, *row.Until)
+			}
+		})
+	}
+}
+
 // A row scan fills a fresh row, where an unexported embedded pointer is nil
 // and reflection cannot allocate it. A read column whose field is promoted
 // through one, or a stored document holding a member promoted so, is refused
