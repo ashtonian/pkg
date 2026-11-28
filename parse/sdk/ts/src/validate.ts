@@ -34,6 +34,20 @@ const noFilter: FilterSchema = { fields: {} };
 const noPatch: PatchSchema = { paths: {}, max_operations: 0 };
 const noSort: SortSchema = { fields: {}, max_fields: 0 };
 
+/** The names a list parameter (`include`, `expand`, a `fields` mask)
+ *  lists, as the server reads them: each trimmed, blank and repeated ones
+ *  skipped. */
+function listNames(names: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of names) {
+    const name = raw.trim();
+    if (name !== "") {
+      out.add(name);
+    }
+  }
+  return [...out];
+}
+
 /**
  * A pre-bound validator for a specific resource schema.
  * Provides both validation (throws on invalid input) and introspection
@@ -70,9 +84,9 @@ export class SchemaValidator {
     validateSortImpl(sortStr, this.schema.sort ?? noSort);
   }
 
-  /** Validate `include` fields. Throws unless each is an includable relation field (E2071 / E2083, as the server). */
+  /** Validate `include` fields. Throws unless each is an includable relation field (E2071 / E2083, as the server); names are read as the server reads them (`listNames`). */
   validateInclude(fields: readonly string[]): void {
-    for (const field of fields) {
+    for (const field of listNames(fields)) {
       const f = this.filterField(field);
       if (!f) {
         throw new SchemaValidationError(field, "E2071", `include field '${field}' does not exist`);
@@ -87,9 +101,11 @@ export class SchemaValidator {
    *  masks name. Throws unless each expanded field is an expandable
    *  relation field (E2071 / E2083) and each masked relation is expanded
    *  (E2067), as the server; the masks' names are the targets' to check
-   *  (`validateExpandFields`). */
+   *  (`validateExpandFields`). Expanded names are read as the server reads
+   *  them (`listNames`). */
   validateExpand(fields: readonly string[], masked: readonly string[] = []): void {
-    for (const field of fields) {
+    const expanded = listNames(fields);
+    for (const field of expanded) {
       const f = this.filterField(field);
       if (!f) {
         throw new SchemaValidationError(field, "E2071", `expand field '${field}' does not exist`);
@@ -99,7 +115,7 @@ export class SchemaValidator {
       }
     }
     for (const relation of masked) {
-      if (!fields.includes(relation)) {
+      if (!expanded.includes(relation)) {
         const param = `fields[${relation}]`;
         throw new SchemaValidationError(param, "E2067", `${param} masks the rows of a relation the list does not expand`);
       }
@@ -141,9 +157,8 @@ export class SchemaValidator {
     if (!known) {
       return;
     }
-    for (const raw of fields) {
-      const field = raw.trim();
-      if (field !== "" && !known.includes(field)) {
+    for (const field of listNames(fields)) {
+      if (!known.includes(field)) {
         throw new SchemaValidationError(field, "E2071", unknown(field));
       }
     }

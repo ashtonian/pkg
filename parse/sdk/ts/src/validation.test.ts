@@ -149,6 +149,13 @@ describe("expansion validation", () => {
     expectCode(() => { owners.validateExpand([], ["children"]); }, "E2067");
   });
 
+  it("reads include and expand names as the server does: trimmed, blank ones skipped", () => {
+    expect(() => { owners.validateInclude([" children ", "", "  "]); }).not.toThrow();
+    expect(() => { owners.validateInclude([" kids "]); }).toThrow("include field 'kids' does not exist");
+    expect(() => { owners.validateExpand([" children ", "", "  "], ["children"]); }).not.toThrow();
+    expect(() => { owners.validateExpand([" kids "]); }).toThrow("expand field 'kids' does not exist");
+  });
+
   it("checks a mask against the target's names", () => {
     expect(() => { children.validateExpandFields("children", ["state", " id ", ""]); }).not.toThrow();
     expect(() => { children.validateExpandFields("children", ["note"]); }).toThrow("response field 'note' of relation 'children' does not exist");
