@@ -71,8 +71,12 @@ func (p Precondition) condition(d SQLDialect, bind func(any) string) (string, er
 }
 
 // memberTokens are the tokens of op's path below the field its column
-// stores; none for an operation on the whole field.
+// stores; none for an operation on the whole field, and none for an add at
+// a native array's end, which appends to the field.
 func memberTokens(op *PatchOperation) []string {
+	if op.array != nil {
+		return nil
+	}
 	tokens, err := core.ParsePointer(op.Path)
 	if err != nil || len(tokens) < 2 {
 		return nil
@@ -86,9 +90,11 @@ func memberTokens(op *PatchOperation) []string {
 var indexLike = regexp.MustCompile(`^\s*[+-]?[0-9]+\s*$|^-$`)
 
 // checkMemberPath refuses an operation on a member that SQL could not tell
-// from an array element: a member of an array, which RFC 6902 inserts into
-// rather than sets, and a token that reads as an index under a parent whose
-// declared type does not make it an object. A member of a field schema
+// from an array element: an element of a native array other than the add
+// at its end the parser makes an append (memberTokens), a member of an
+// array, which RFC 6902 inserts into rather than sets, and a token that
+// reads as an index under a parent whose declared type does not make it an
+// object. A member of a field schema
 // declares neither is judged by its tokens alone. It also refuses a member
 // below a type that decodes itself, whose document only its decoder judges;
 // the parser holds a member of any other declared type to it
@@ -101,6 +107,9 @@ func checkMemberPath(schema *PatchSchema, op *PatchOperation) error {
 	var t reflect.Type
 	field, ok := schema.pathSet().resolve(core.FormatPointer(tokens[0]))
 	if ok {
+		if field.DataType == core.FieldTypeArray {
+			return notCompilable(op, fmt.Sprintf("%s writes an element of a native array, which compiles to SQL only as an add at its end (%s) or the whole array", op.Path, core.FormatPointer(tokens[0], "-")))
+		}
 		if !documentType(field.DataType) {
 			return notCompilable(op, fmt.Sprintf("%s is a member of a %s field, not of a JSON document", op.Path, field.DataType))
 		}

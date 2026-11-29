@@ -167,19 +167,15 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 	if opTakesValue(op) || (pathSchema.Relation != nil && op == PatchOpRemove) {
 		value = normalizeNilPointer(raw.Value)
 	}
-	value, failures := newValueChecker(p.schema, p.codec).check(pathSchema, op, value, depth, false)
+	checker := newValueChecker(p.schema, p.codec)
+	supplied := value
+	value, failures := checker.check(pathSchema, op, value, depth, false)
 	if len(failures) > 0 {
-		errs := make([]error, len(failures))
-		for j, f := range failures {
-			if f.code == ECodeOpNotAllowed {
-				errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s' at index %d", op, raw.Path, i),
-					core.WithPath(raw.Path), core.WithIndex(i))
-				continue
-			}
-			errs[j] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s' at index %d: %v", raw.Path, i, f.cause),
-				f.options(core.WithPath(raw.Path), core.WithIndex(i))...)
-		}
-		return nil, errors.Join(errs...)
+		return nil, operationFailures(failures, op, raw.Path, i)
+	}
+	array, element, failures := p.arrayEnd(checker, op, raw.Path, supplied)
+	if len(failures) > 0 {
+		return nil, operationFailures(failures, op, raw.Path, i)
 	}
 
 	if depth > 1 {
@@ -210,7 +206,49 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 		}
 		fromSchema = from
 	}
-	return &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema}, nil
+	parsed := &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema, array: array, element: element}
+	return parsed, nil
+}
+
+// operationFailures frames the failures of operation i, an op of path, as
+// the parser reports them.
+func operationFailures(failures []stepFailure, op PatchOp, path string, i int) error {
+	errs := make([]error, len(failures))
+	for j, f := range failures {
+		if f.code == ECodeOpNotAllowed {
+			errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s' at index %d", op, path, i),
+				core.WithPath(path), core.WithIndex(i))
+			continue
+		}
+		errs[j] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s' at index %d: %v", path, i, f.cause),
+			f.options(core.WithPath(path), core.WithIndex(i))...)
+	}
+	return errors.Join(errs...)
+}
+
+// arrayEnd is, for an add at the end of a native array field (RFC 6902's
+// "-": "/tags/-"), the field's path schema and the value as an array_append
+// of the field takes it: normalized as the field's element and held to the
+// field's validators. The add is that append, and compiles to it. The path
+// the add resolved to, the element's, allows it and validates it too, as
+// for any add. Nil for any other operation.
+func (p *Parser) arrayEnd(checker valueChecker, op PatchOp, path string, value any) (*PathSchema, any, []stepFailure) {
+	if op != PatchOpAdd {
+		return nil, nil, nil
+	}
+	tokens, err := core.ParsePointer(path)
+	if err != nil || len(tokens) != 2 || tokens[1] != "-" {
+		return nil, nil, nil
+	}
+	array, ok := p.schema.pathSet().resolve(core.FormatPointer(tokens[0]))
+	if !ok || array.Relation != nil || array.DataType != core.FieldTypeArray {
+		return nil, nil, nil
+	}
+	element, failures := checker.appendedElement(array, value)
+	if len(failures) > 0 {
+		return nil, nil, failures
+	}
+	return array, element, nil
 }
 
 // resolvePath validates a JSON Pointer (RFC 6901 syntax, valid UTF-8

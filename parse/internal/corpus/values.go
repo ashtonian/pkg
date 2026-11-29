@@ -855,7 +855,9 @@ func integersBeyondStorage(t *testing.T, engine Engine) {
 			column[int64]("id"), column[uint64]("count").required(), column[[]uint64]("counts").required(),
 		}}
 		b.load(t, db, table, [][]any{{int64(1), int64(7), []uint64{7}}})
-		r, err := parse.NewResource[wideCount](p, "wide_counts")
+		r, err := parse.NewResource[wideCount](p, "wide_counts", parse.CustomizeSchemas(func(s parse.Schemas) error {
+			return s.Patch.AddPath("/counts/*", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd}, DataType: core.FieldTypeAny})
+		}))
 		require.NoError(t, err)
 		for name, body := range map[string]string{
 			"eq": `{"count": 9223372036854775808}`,
@@ -880,6 +882,12 @@ func integersBeyondStorage(t *testing.T, engine Engine) {
 			},
 			"append": func() (*patch.ParsedPatch, error) {
 				return r.ParsePatch([]byte(`[{"op":"array_append","path":"/counts","value":9223372036854775808}]`))
+			},
+			"add at the end": func() (*patch.ParsedPatch, error) {
+				return r.ParsePatch([]byte(`[{"op":"add","path":"/counts/-","value":9223372036854775808}]`))
+			},
+			"add at the end of a replaced array": func() (*patch.ParsedPatch, error) {
+				return r.ParsePatch([]byte(`[{"op":"replace","path":"/counts","value":[8]},{"op":"add","path":"/counts/-","value":9223372036854775808}]`))
 			},
 		} {
 			t.Run(name, func(t *testing.T) {

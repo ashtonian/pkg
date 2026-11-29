@@ -281,6 +281,17 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a boolean appended", body: `[{"op":"array_append","path":"/flags","value":true}]`, changed: true},
 		{name: "a float appended", body: `[{"op":"array_append","path":"/ratios","value":1.25}]`, changed: true},
 		{name: "a UUID appended", body: `[{"op":"array_append","path":"/refs","value":"` + uuid.Nil.String() + `"}]`, changed: true},
+		// An add at a native array's end is the append of its element.
+		{name: "an add at a NULL array's end", seed: func(r *storedPatchRow) { r.Tags, r.Counts = nil, nil },
+			body: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"add","path":"/counts/-","value":7}]`, changed: true},
+		{name: "an integer added at an array's end", body: `[{"op":"add","path":"/counts/-","value":9007199254740993}]`, changed: true},
+		{name: "a timestamp added at an array's end", body: `[{"op":"add","path":"/times/-","value":"2026-10-01T02:00:00+02:00"}]`, changed: true},
+		{name: "a boolean added at an array's end", body: `[{"op":"add","path":"/flags/-","value":true}]`, changed: true},
+		{name: "a float added at an array's end in another form", body: `[{"op":"add","path":"/ratios/-","value":1e2}]`, changed: true},
+		{name: "a UUID added at an array's end in upper case", body: `[{"op":"add","path":"/refs/-","value":"0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8D"}]`, changed: true},
+		{name: "the value types added at their arrays' ends in other spellings", body: `[{"op":"add","path":"/days/-","value":"2028-02-29"},` +
+			`{"op":"add","path":"/clocks/-","value":"10:30:00.500"},{"op":"add","path":"/spans/-","value":"PT90M"},{"op":"add","path":"/addrs/-","value":"2001:0DB8::0001"},` +
+			`{"op":"add","path":"/subnets/-","value":"2001:DB8::/32"},{"op":"add","path":"/macs/-","value":"08-00-2B-01-02-04"}]`, changed: true},
 		{name: "an array's float zero of the other sign", seed: func(r *storedPatchRow) { r.Ratios = []float64{math.Copysign(0, -1)} }, body: `{"ratios":[0]}`, changed: true},
 		{name: "an array's float in another form", seed: func(r *storedPatchRow) { r.Ratios = []float64{100} }, body: `{"ratios":[1e2]}`},
 		{name: "a UUID array in upper case", body: `{"refs":["0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8C"]}`},
@@ -313,6 +324,11 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a patched stamp column assigned once", body: `[{"op":"replace","path":"/updated_at","value":"2001-01-01T00:00:00Z"},{"op":"replace","path":"/name","value":"n"}]`, changed: true},
 		{name: "a counter moves one past what it holds, once", body: `[{"op":"replace","path":"/version","value":99},{"op":"replace","path":"/name","value":"n"}]`, changed: true},
 		{name: "a patch writing only server columns writes nothing", body: `[{"op":"replace","path":"/version","value":99},{"op":"replace","path":"/updated_at","value":"2001-01-01T00:00:00Z"}]`},
+		{name: "an add at the end appends", body: `[{"op":"add","path":"/tags/-","value":"one"}]`, changed: true},
+		{name: "an add at the end and an append keep both", body: `[{"op":"add","path":"/tags/-","value":"one"},{"op":"array_append","path":"/tags","value":"two"}]`, changed: true},
+		{name: "replace then an add at the end", body: `[{"op":"replace","path":"/tags","value":["a"]},{"op":"add","path":"/tags/-","value":"b"}]`, changed: true},
+		{name: "an add at the end then replace discards the add", body: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"replace","path":"/tags","value":["a"]}]`, changed: true},
+		{name: "remove then an add at the end starts empty", body: `[{"op":"remove","path":"/tags"},{"op":"add","path":"/tags/-","value":"b"}]`, changed: true},
 
 		// The applier cases (Applier_AgreesWithTheDatabase).
 		{name: "merge scalars", body: `{"name":"new","rank":5}`, changed: true},
@@ -354,6 +370,13 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a move", body: `[{"op":"move","from":"/note","path":"/note"}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an array element of a document", body: `[{"op":"replace","path":"/doc/e/0","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "the end of a document's array", body: `[{"op":"add","path":"/doc/e/-","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "the end of a slice of decimals, a document", body: `[{"op":"add","path":"/prices/-","value":"2.5"}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element inserted at its start", body: `[{"op":"add","path":"/counts/0","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element inserted past its end", body: `[{"op":"add","path":"/counts/3","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element replaced", body: `[{"op":"replace","path":"/counts/0","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element removed", body: `[{"op":"remove","path":"/tags/0"}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element inserted after an add at its end", body: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"add","path":"/tags/0","value":"y"}]`,
+			refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an append below a field", body: `[{"op":"array_append","path":"/meta/list","value":1}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an append to a document", seed: storedDocumentSeed("doc", `[1]`), body: `[{"op":"array_append","path":"/doc","value":2}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an identity column counted", body: `{"rank":2}`, increments: []string{"id"}, refused: "identity"},
@@ -521,6 +544,14 @@ func newStoredPatchFixture(t *testing.T, b sqlBackend) *storedPatchFixture {
 		}
 		for path, column := range map[string]string{"/dims/*": "dims", "/labels/*": "labels"} {
 			err := s.Patch.AddPath(path, &patch.PathSchema{AllowedOps: members, DataType: core.FieldTypeAny, SQLColumn: column})
+			if err != nil {
+				return err
+			}
+		}
+		// The arrays' elements: an add at a native array's end is its
+		// append, and any other element write is refused.
+		for _, field := range []string{"tags", "counts", "times", "flags", "ratios", "refs", "days", "clocks", "spans", "addrs", "subnets", "macs", "prices"} {
+			err := s.Patch.AddPath(core.FormatPointer(field, "*"), &patch.PathSchema{AllowedOps: members, DataType: core.FieldTypeAny})
 			if err != nil {
 				return err
 			}

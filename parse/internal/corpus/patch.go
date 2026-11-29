@@ -298,6 +298,17 @@ func foldCases() []foldCase {
 			wantTags: []string{"zero"}, wantName: "y", wantArgs: 1},
 		{name: "interleaved columns", ops: `[{"op":"array_append","path":"/tags","value":"t1"},{"op":"replace","path":"/name","value":"n"},{"op":"array_append","path":"/tags","value":"t2"}]`,
 			wantTags: []string{"zero", "t1", "t2"}, wantName: "n", wantArgs: 3},
+		// An add at the array's end is an append.
+		{name: "an add at the end appends", ops: `[{"op":"add","path":"/tags/-","value":"one"}]`,
+			wantTags: []string{"zero", "one"}, wantName: "orig", wantArgs: 1},
+		{name: "an add at the end and an append keep both", ops: `[{"op":"add","path":"/tags/-","value":"one"},{"op":"array_append","path":"/tags","value":"two"}]`,
+			wantTags: []string{"zero", "one", "two"}, wantName: "orig", wantArgs: 2},
+		{name: "replace then an add at the end", ops: `[{"op":"replace","path":"/tags","value":["a"]},{"op":"add","path":"/tags/-","value":"b"}]`,
+			wantTags: []string{"a", "b"}, wantName: "orig", wantArgs: 1},
+		{name: "an add at the end then replace discards the add", ops: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"replace","path":"/tags","value":["a"]}]`,
+			wantTags: []string{"a"}, wantName: "orig", wantArgs: 1},
+		{name: "remove then an add at the end starts empty", ops: `[{"op":"remove","path":"/tags"},{"op":"add","path":"/tags/-","value":"b"}]`,
+			wantTags: []string{"b"}, wantName: "orig", wantArgs: 1},
 	}
 	return cases
 }
