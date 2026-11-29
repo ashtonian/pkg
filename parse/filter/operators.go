@@ -194,8 +194,8 @@ func OperatorsFor(dt core.FieldType, relation bool) []FilterOperator {
 
 // KeyOperators returns the operators a key column of type dt takes in a
 // request filter: equality, the range operators and $in, those of them dt
-// takes (OperatorsFor). A type without an order, such as an inet or an
-// interval, takes no range on its key either.
+// takes (OperatorsFor). A type without an order, such as an inet, takes no
+// range on its key either.
 func KeyOperators(dt core.FieldType) []FilterOperator {
 	// The operators a key column offers, in the order a key field lists them.
 	keyOperators := [...]FilterOperator{OpEq, OpGt, OpLt, OpGte, OpLte, OpIn}

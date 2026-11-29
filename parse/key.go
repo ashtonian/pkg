@@ -164,8 +164,9 @@ func (kc keyColumns) compare(a, b Key) (int, error) {
 }
 
 // checkKeyColumns refuses a key of no column, a key column listed twice,
-// one that is no column of model, and one of no scalar type
-// (core.IsKeyType), whose values have no equality to identify a row by.
+// one that is no column of model, one of no scalar type (core.IsKeyType),
+// whose values have no equality to identify a row by, and an interval,
+// whose equality the backends do not share (core.ErrIntervalKey).
 func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflect.Type) error {
 	if len(key) == 0 {
 		return errors.New("the key names no column; PrimaryKey takes one or more")
@@ -181,6 +182,9 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 		info := core.TypeOf(t)
 		if !core.IsKeyType(info.Type) {
 			return fmt.Errorf("key column %q is %s; a key column is a scalar", column, info.Type)
+		}
+		if info.Type == core.FieldTypeInterval {
+			return fmt.Errorf("key column %q is interval: %w; key the resource by another column", column, core.ErrIntervalKey)
 		}
 	}
 	return nil

@@ -33,7 +33,8 @@ type ListQuery struct {
 // among the rows, which ends every keyset so pages neither skip nor repeat
 // rows. Each key column must name a typed column through sortSchema, the
 // schema's Fields or its SystemFields; a schema without a key, or with a
-// key column that is repeated, computed, untyped or no field, is an error.
+// key column that is repeated, computed, untyped, an interval
+// (core.ErrIntervalKey) or no field, is an error.
 func NewListQuery(filterSchema *ResourceSchema, sortSchema *SortSchema, dialect Dialect) (*ListQuery, error) {
 	if filterSchema == nil {
 		return nil, errors.New("filter: a list query needs a filter schema")
@@ -93,6 +94,9 @@ func listKey(fs *ResourceSchema, ss *SortSchema, name string) (CursorKey, error)
 	}
 	if key.DataType == "" {
 		return CursorKey{}, fmt.Errorf("key %q declares no type", name)
+	}
+	if key.DataType == core.FieldTypeInterval {
+		return CursorKey{}, fmt.Errorf("key %q is interval: %w", name, core.ErrIntervalKey)
 	}
 	if key.Column == "" || fs.computes(key.Column) {
 		return CursorKey{}, fmt.Errorf("key %q is computed; a keyset reads its key from a column", name)

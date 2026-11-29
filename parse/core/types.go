@@ -1,6 +1,9 @@
 package core
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // FieldType represents the data type of a field in filter and patch schemas.
 type FieldType string
@@ -26,10 +29,20 @@ const (
 	FieldTypeGeo       FieldType = "geo"
 )
 
-// IsKeyType reports a type a key column may have, and a relation, a key
-// set or a membership may compare by: a scalar, whose equality tells rows
-// apart. A document, an array, a geometry or an opaque value has none to
-// identify a row by.
+// ErrIntervalKey is why an interval is no key column, which a list's
+// keyset and a resource refuse it as: PostgreSQL and CockroachDB compare
+// an interval as months of 30 days and days of 24 hours, so a PostgreSQL
+// primary key holds one of 1 mon and 30 days, and CockroachDB's index
+// holds both, finding one through the index where a scan finds both,
+// while the canonical text Go and the memory provider tell keys apart by
+// (KeyTextOf) holds both.
+var ErrIntervalKey = errors.New("PostgreSQL and CockroachDB compare 1 mon and 30 days as one interval, " +
+	"which parse's canonical text tells apart, so an interval does not name one row on every backend")
+
+// IsKeyType reports a type a relation, a key set or a membership may
+// compare by, and a key column may have but for an interval
+// (ErrIntervalKey): a scalar, whose equality tells rows apart. A document,
+// an array, a geometry or an opaque value has none to identify a row by.
 func IsKeyType(t FieldType) bool {
 	switch t {
 	case FieldTypeString, FieldTypeUUID, FieldTypeInt, FieldTypeFloat, FieldTypeDecimal, FieldTypeBool,
