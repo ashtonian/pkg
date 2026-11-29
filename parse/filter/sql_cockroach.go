@@ -223,6 +223,25 @@ func (CockroachDialect) checkTermsFacet(f *FieldSchema) error {
 	return nil
 }
 
+// checkKeyType refuses an inet or cidr key. CockroachDB orders an INET by
+// its family, prefix length and address, not by its network address
+// first, as PostgreSQL and core.NetworkKey do: 11.0.0.0/8 before
+// 9.255.0.0/16, and 9.9.9.9 after 10.0.0.3/31. It has no network function
+// to render that order from, and no index would serve the expression, so
+// a walk of the key would disagree with the other providers' and with the
+// cursor's.
+func (CockroachDialect) checkKeyType(t core.FieldType) error {
+	if core.IsNetworkType(t) {
+		return fmt.Errorf("%s values have no key order cockroachdb renders as the other providers do: %w", t, ErrUnsupportedDialect)
+	}
+	return nil
+}
+
+// networkOrder is expr as CockroachDB orders an INET, which is not
+// core.NetworkKey's order: no key reaches it, since checkKeyType refuses
+// a network key.
+func (CockroachDialect) networkOrder(expr string, _ core.FieldType) string { return expr }
+
 // ReadColumn reads network and interval values as text, as
 // PostgresDialect.ReadColumn does, an interval through intervalText.
 func (d CockroachDialect) ReadColumn(column string, t core.SQLType) string {

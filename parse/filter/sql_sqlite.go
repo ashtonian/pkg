@@ -501,6 +501,16 @@ func (SQLiteDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema {
 // checkTermsFacet keys every terms facet.
 func (SQLiteDialect) checkTermsFacet(*FieldSchema) error { return nil }
 
+// checkKeyType orders every key type.
+func (SQLiteDialect) checkKeyType(core.FieldType) error { return nil }
+
+// networkOrder reads expr, a network value's text, through
+// parse_network_key (parsesql): core.NetworkKey as a BLOB, which SQLite
+// orders bytewise, so an index on the expression serves the order.
+func (SQLiteDialect) networkOrder(expr string, _ core.FieldType) string {
+	return dialect.SQLiteNetworkKeyFunc + "(" + expr + ")"
+}
+
 // nanLast is expr: SQLite stores a float's NaN as NULL, and a decimal
 // column holds no NaN (readsAsNull).
 func (SQLiteDialect) nanLast(expr string, _ core.FieldType) string { return expr }

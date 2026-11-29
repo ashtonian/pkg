@@ -880,6 +880,18 @@ func pgTimestampKey(expr string) string {
 // checkTermsFacet keys every terms facet.
 func (PostgresDialect) checkTermsFacet(*FieldSchema) error { return nil }
 
+// checkKeyType orders every key type.
+func (PostgresDialect) checkKeyType(core.FieldType) error { return nil }
+
+// networkOrder is expr read as its type, inet or cidr, which PostgreSQL
+// orders as core.NetworkKey does (network_cmp). On a column of that type
+// the cast is no expression at all, so the column's index, the primary
+// key's included, serves the order; a text column holding the values is
+// read as the type.
+func (PostgresDialect) networkOrder(expr string, t core.FieldType) string {
+	return "(" + expr + ")::" + string(t)
+}
+
 // numberMember is pgNumberMember: jsonb writes a number plain.
 func (PostgresDialect) numberMember(kind, text string) string { return pgNumberMember(kind, text) }
 

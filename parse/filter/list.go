@@ -34,17 +34,47 @@ type ListQuery struct {
 // rows. Each key column must name a typed column through sortSchema, the
 // schema's Fields or its SystemFields; a schema without a key, or with a
 // key column that is repeated, computed, untyped, an interval
-// (core.ErrIntervalKey) or no field, is an error.
+// (core.ErrIntervalKey), of a type dialect does not order as the other
+// dialects do (CheckKeys, ErrUnsupportedDialect) or no field, is an error.
 func NewListQuery(filterSchema *ResourceSchema, sortSchema *SortSchema, dialect Dialect) (*ListQuery, error) {
 	if filterSchema == nil {
 		return nil, errors.New("filter: a list query needs a filter schema")
 	}
 	keys, err := listKeys(filterSchema, sortSchema)
+	if err == nil && dialect != nil {
+		err = checkKeyTypes(dialect, keys)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("filter: list of %s: %w", filterSchema.Name, err)
 	}
 	query := &ListQuery{filterSchema: filterSchema, sortSchema: sortSchema, dialect: dialect, keys: keys}
 	return query, nil
+}
+
+// CheckKeys refuses schema's key (PrimaryKey) when d does not order one of
+// its columns' values as the other dialects do (Dialect.checkKeyType),
+// naming the column and wrapping ErrUnsupportedDialect, as well as a key
+// NewListQuery refuses for any dialect: a resource checks its key when it
+// is built, so a provider's refusal comes before any request. NewListQuery
+// refuses the same keys.
+func CheckKeys(schema *ResourceSchema, d Dialect) error {
+	keys, err := listKeys(schema, nil)
+	if err != nil {
+		return err
+	}
+	return checkKeyTypes(d, keys)
+}
+
+// checkKeyTypes refuses the first of keys whose type d does not order as
+// the other dialects do.
+func checkKeyTypes(d Dialect, keys []CursorKey) error {
+	for _, k := range keys {
+		err := d.checkKeyType(k.DataType)
+		if err != nil {
+			return fmt.Errorf("key column %q: %w", k.Name, err)
+		}
+	}
+	return nil
 }
 
 // listKeys resolves the schema's key columns to the typed cursor keys that

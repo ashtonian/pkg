@@ -25,13 +25,15 @@ import (
 //     finite values at float32 precision, as its column holds them, so
 //     0.1 and float32(0.1) are equal there;
 //   - string: by code point;
-//   - uuid, timestamp, date, time, interval, inet, cidr, macaddr: as
-//     their canonical texts (NormalizeScalar) order, a UUID by its bytes
-//     and a timestamp by its instant, which order alike (the text is
-//     lower-case hexadecimal, and TimestampLayout fixed width), a date by
-//     its day and a time of day by its time; an interval or network value,
-//     which no sort orders, by its text, as a key of one locks
-//     (filter.KeyOrder);
+//   - uuid, timestamp, date, time, interval, macaddr: as their canonical
+//     texts (NormalizeScalar) order, a UUID by its bytes and a timestamp
+//     by its instant, which order alike (the text is lower-case
+//     hexadecimal, and TimestampLayout fixed width), a date by its day, a
+//     time of day by its time and a MAC address by its bytes; an
+//     interval, which no sort orders and no key holds, by its text;
+//   - inet, cidr: by NetworkKey, PostgreSQL's order of the values: the
+//     family, the network address, the prefix length, then the address,
+//     as a key of one walks and locks (filter.KeyOrder);
 //   - bool: false before true;
 //   - object, or a key that declares no type (""): as the scalar both
 //     values reduce to, numbers by value, text by code point, false before
@@ -138,15 +140,18 @@ func CanonicalValue(t TypeInfo, v any) (any, error) {
 // CompareCanonicalTexts orders a and b, two canonical texts (CanonicalText)
 // of values of type t, as CompareCanonical orders the values: a number's
 // text, which is a decimal's, by value, PostgreSQL's NaN and infinities
-// among them (NonFinite), and any other type's by code point, which is its
-// values' order, since each type's canonical text is chosen to order as
-// they do (a UUID's lower-case hexadecimal, a timestamp's fixed width).
-// Text that names no value of a number type, and a type of no scalar, are
-// errors. A terms facet orders its keys by it.
+// among them (NonFinite); an inet's or cidr's by its NetworkKey; and any
+// other type's by code point, which is its values' order, since each
+// type's canonical text is chosen to order as they do (a UUID's lower-case
+// hexadecimal, a timestamp's fixed width). Text that names no value of a
+// number or network type, and a type of no scalar, are errors. A terms
+// facet orders its keys by it.
 func CompareCanonicalTexts(t TypeInfo, a, b string) (int, error) {
 	switch {
 	case TextOrdered(t.Type):
 		return strings.Compare(a, b), nil
+	case IsNetworkType(t.Type):
+		return CompareCanonical(t, a, b)
 	case IsKeyType(t.Type):
 		return CompareCanonical(TypeInfo{Type: FieldTypeDecimal}, a, b)
 	}
@@ -155,10 +160,11 @@ func CompareCanonicalTexts(t TypeInfo, a, b string) (int, error) {
 
 // TextOrdered reports whether the canonical texts (CanonicalText) of values
 // of type t order by code point as CompareCanonical orders the values:
-// every key type's but a number's, whose text is a decimal's.
+// every key type's but a number's, whose text is a decimal's, and a
+// network value's, which orders by its NetworkKey.
 func TextOrdered(t FieldType) bool {
 	switch t {
-	case FieldTypeInt, FieldTypeFloat, FieldTypeDecimal:
+	case FieldTypeInt, FieldTypeFloat, FieldTypeDecimal, FieldTypeInet, FieldTypeCIDR:
 		return false
 	}
 	return IsKeyType(t)

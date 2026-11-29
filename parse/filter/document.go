@@ -76,6 +76,10 @@ const (
 	// element type ColumnValue normalizes it to, rather than JSON's reading
 	// of the element.
 	columnElements
+	// networkText marks a string element of an array column of inet or
+	// cidr values, which compares as a network Scalar (core.NetworkScalar)
+	// rather than as text.
+	networkText
 )
 
 // node is one JSON value of a Document.

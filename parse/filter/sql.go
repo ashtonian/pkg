@@ -185,6 +185,15 @@ type Dialect interface {
 	// cannot render as FacetKeys gives them, wrapping
 	// ErrUnsupportedDialect; nil for any facet it keys.
 	checkTermsFacet(f *FieldSchema) error
+	// checkKeyType refuses a key column of type t whose values the dialect
+	// cannot order as CompareKeyValues orders them, wrapping
+	// ErrUnsupportedDialect; nil for any key it orders.
+	checkKeyType(t core.FieldType) error
+	// networkOrder renders expr, an inet or cidr value of type t (a key
+	// column or a bound of one), as what orders it as core.NetworkKey
+	// does: the family, the network address, the prefix length, then the
+	// address.
+	networkOrder(expr string, t core.FieldType) string
 	// numberKey renders an int, float or decimal field's value as its
 	// terms facet key: the canonical decimal text (core.DecimalText)
 	// FacetKeys gives the same value.

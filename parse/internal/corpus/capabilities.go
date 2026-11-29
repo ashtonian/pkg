@@ -51,6 +51,8 @@ const (
 	JSONPaths       Capability = "Declared JSON paths"
 	SortsAndPages   Capability = "Sorts and keyset pages, both ways"
 	CompositeKeys   Capability = "Composite primary keys"
+	NetworkKeys     Capability = "Primary keys of inet or cidr values"
+	IntervalKeys    Capability = "Primary keys of interval values"
 	Totals          Capability = "Totals (`include_total`)"
 	Search          Capability = "Full-text search (`search`)"
 	Facets          Capability = "Terms and range facets"
@@ -147,6 +149,11 @@ func capabilityTables() []capabilityTable {
 			{capability: JSONPaths},
 			{capability: SortsAndPages},
 			{capability: CompositeKeys},
+			// CockroachDB orders an INET by its prefix length before its
+			// network (filter.CockroachDialect); no backend shares an
+			// interval's equality (core.ErrIntervalKey).
+			{capability: NetworkKeys, support: refusedBy(Cockroach)},
+			{capability: IntervalKeys, support: refusedBy(kinds()...)},
 			{capability: Totals},
 			{capability: Search, needs: backend.Search, support: refusedBy(Memory)},
 			{capability: Facets},

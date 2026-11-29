@@ -78,7 +78,7 @@ func TestFunctions(t *testing.T) {
 		names = append(names, fn.Name)
 	}
 	assert.Equal(t, []string{
-		parsesql.DecimalFunc, parsesql.DecimalKeyFunc, parsesql.DecimalFloat32Func,
+		parsesql.DecimalFunc, parsesql.DecimalKeyFunc, parsesql.DecimalFloat32Func, parsesql.NetworkKeyFunc,
 		parsesql.GeoNearFunc, parsesql.GeoInBoxFunc, parsesql.GeoCoveredByFunc, parsesql.CanonicalFunc,
 	}, names)
 
@@ -230,6 +230,35 @@ func TestDecimalKeyOrdersExactly(t *testing.T) {
 			var holds bool
 			require.NoError(t, d.db.QueryRow("SELECT "+expr).Scan(&holds), d.name, expr)
 			assert.True(t, holds, d.name, expr)
+		}
+	}
+}
+
+// parse_network_key orders network values as PostgreSQL does, equal for
+// two spellings of one value, NULL for NULL, and fails a statement that
+// keys anything else; the corpus holds its order to PostgreSQL's on every
+// value of ordertest's cases.
+func TestNetworkKey(t *testing.T) {
+	for _, expr := range []string{
+		"parse_network_key('9.255.0.0/16') < parse_network_key('10.0.0.0/7')",
+		"parse_network_key('10.0.0.128/24') < parse_network_key('10.0.0.1')",
+		"parse_network_key('255.255.255.255') < parse_network_key('::/0')",
+		"parse_network_key('::ffff:10.0.0.1') > parse_network_key('10.0.0.1')",
+		"parse_network_key('10.0.0.1/32') = parse_network_key('10.0.0.1')",
+		"parse_network_key('2001:DB8::/32') = parse_network_key('2001:db8::/32')",
+		"parse_network_key(NULL) IS NULL",
+	} {
+		for _, d := range databases(t) {
+			var holds bool
+			require.NoError(t, d.db.QueryRowContext(t.Context(), "SELECT "+expr).Scan(&holds), d.name, expr)
+			assert.True(t, holds, d.name, expr)
+		}
+	}
+	for _, expr := range []string{"parse_network_key('ten')", "parse_network_key(x'0a000001')", "parse_network_key(10)"} {
+		for _, d := range databases(t) {
+			var got any
+			err := d.db.QueryRowContext(t.Context(), "SELECT "+expr).Scan(&got)
+			assert.ErrorContains(t, err, parsesql.NetworkKeyFunc, d.name, expr)
 		}
 	}
 }

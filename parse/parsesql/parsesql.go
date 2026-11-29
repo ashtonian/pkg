@@ -52,6 +52,14 @@
 // or a member missing, null or no number. An operand of the wrong type is
 // an error on every row, one whose point is NULL included.
 //
+// Nor has it a network type, and an inet's or cidr's text does not order
+// as PostgreSQL orders the values:
+//
+//   - parse_network_key(x) is a BLOB that orders bytewise as PostgreSQL
+//     orders the inet or cidr value whose text x is (core.NetworkKey), or
+//     NULL for NULL: a network key column's ORDER BY and keyset seeks
+//     compare it. Anything else is an error, which fails the statement.
+//
 // SQLite stores what another writer wrote as it was written, where
 // PostgreSQL's typed columns hold one text per value, so an update that
 // skips unchanged rows compares a column whose text can spell one value

@@ -439,8 +439,9 @@ func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 
 // keyExpr is a key's ordering expression: text keys (codePointKey) order
 // by code point, as filters and the memory backend compare; decimals order
-// through Dialect.DecimalOrder; and a float or decimal column's NaN after
-// +Infinity (Dialect.nanLast).
+// through Dialect.DecimalOrder; network values as core.NetworkKey orders
+// them (networkKey); and a float or decimal column's NaN after +Infinity
+// (Dialect.nanLast).
 func keyExpr(d Dialect, k CursorKey) string {
 	if codePointKey(k) {
 		return valueOrder(d, k)
@@ -449,16 +450,25 @@ func keyExpr(d Dialect, k CursorKey) string {
 }
 
 // valueOrder is what orders a key's values but NaN: text by code point,
-// decimals through Dialect.DecimalOrder, any other value as it is. A
-// segment that holds no NaN orders by it (sortSplit).
+// decimals through Dialect.DecimalOrder, network values through
+// Dialect.networkOrder, any other value as it is. A segment that holds no
+// NaN orders by it (sortSplit).
 func valueOrder(d Dialect, k CursorKey) string {
 	switch {
 	case codePointKey(k):
 		return d.CodePointOrder(keyValue(d, k))
 	case k.DataType == core.FieldTypeDecimal:
 		return d.DecimalOrder(keyDecimal(d, k))
+	case networkKey(k):
+		return d.networkOrder(keyValue(d, k), k.DataType)
 	}
 	return keyValue(d, k)
+}
+
+// networkKey reports whether k is a column of inet or cidr values, which
+// order as core.NetworkKey orders them on every dialect.
+func networkKey(k CursorKey) bool {
+	return k.Path == nil && core.IsNetworkType(k.DataType)
 }
 
 // nanLast is expr, k's value or a bound of it, ordered as Dialect.nanLast
@@ -492,10 +502,11 @@ func codePointKey(k CursorKey) bool {
 // OrderByKeys renders the ORDER BY clause that walks keys forwards, or
 // backwards when reverse is set, in the keyset's order: NULL greatest on
 // nullable keys, text by code point, decimals through
-// Dialect.DecimalOrder. It is "" for no keys. ListQuery orders its pages
-// with it; a statement ListQuery does not build, such as one that also
-// orders by a computed key (a CursorKey whose Expr is the expression),
-// pages the same way with OrderByKeys and SeekPredicate.
+// Dialect.DecimalOrder, network values as core.NetworkKey orders them. It
+// is "" for no keys. ListQuery orders its pages with it; a statement
+// ListQuery does not build, such as one that also orders by a computed key
+// (a CursorKey whose Expr is the expression), pages the same way with
+// OrderByKeys and SeekPredicate.
 func OrderByKeys(d Dialect, keys []CursorKey, reverse bool) string {
 	if len(keys) == 0 {
 		return ""
@@ -557,8 +568,8 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 // predicate that seeks from it (seekFrom, sortSplit.seek): each key's value,
 // nil where the database reads it as NULL (readsAsNull), and each non-null
 // value's placeholder as the key's values compare, a decimal's through
-// Dialect.DecimalOrder and a number path's as pathNumberBound reads it,
-// NaN not ordered last.
+// Dialect.DecimalOrder, a network value's through Dialect.networkOrder and
+// a number path's as pathNumberBound reads it, NaN not ordered last.
 type seekBounds struct {
 	values []any
 	bounds []string
@@ -581,6 +592,8 @@ func bindSeek(d Dialect, keys []CursorKey, token *PageToken, bind func(any) stri
 		switch {
 		case k.DataType == core.FieldTypeDecimal:
 			ph = d.DecimalOrder(DecimalParam(ph))
+		case networkKey(k):
+			ph = d.networkOrder(ph, k.DataType)
 		case k.numberPath():
 			ph = d.pathNumberBound(ph)
 		}

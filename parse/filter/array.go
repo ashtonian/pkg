@@ -133,6 +133,9 @@ func (b *arrayBuilder) element(elem core.TypeInfo, e any) (node, error) {
 		return node{}, err
 	}
 	n := node{kind: nodeString}
+	if core.IsNetworkType(elem.Type) {
+		n.flags = networkText
+	}
 	n.at, n.n = b.span(s.Text())
 	return n, nil
 }
@@ -219,6 +222,9 @@ func (d *Document) columnScalar(n *node) core.Scalar {
 	case nodeFalse:
 		return core.BoolScalar(false)
 	case nodeString:
+		if n.flags&networkText != 0 {
+			return core.NetworkScalar(d.str(n))
+		}
 		return core.TextScalar(d.str(n))
 	}
 	switch {

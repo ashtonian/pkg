@@ -67,6 +67,14 @@ func runCanonicalOrderSQL(t *testing.T, db *sql.DB, d filter.Dialect, cases []or
 		t.Run(c.Name, func(t *testing.T) {
 			ctx := t.Context()
 			table := "ordered_" + c.Name
+			if refusesNetworkKeys(d, c.Type) {
+				field := &filter.FieldSchema{ExternalName: "v", Table: table, Column: "v", DataType: c.Type.Type}
+				schema := &filter.ResourceSchema{Name: table, PrimaryKey: []string{"v"}, Fields: map[string]*filter.FieldSchema{"v": field}}
+				require.ErrorIs(t, filter.CheckKeys(schema, d), filter.ErrUnsupportedDialect)
+				_, err := filter.NewListQuery(schema, nil, d)
+				require.ErrorIs(t, err, filter.ErrUnsupportedDialect)
+				return
+			}
 			_, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id INTEGER NOT NULL, v "+columnType(c)+")")
 			require.NoError(t, err)
 			insert := "INSERT INTO " + table + " (id, v) VALUES (" + d.Placeholder(1) + ", " + d.Placeholder(2) + ")"
@@ -148,6 +156,14 @@ func refusesFloat32Terms(d filter.Dialect, t core.TypeInfo) bool {
 		elem = t.Elem
 	}
 	return cockroach && elem == core.FieldTypeFloat && t.NumberKind == reflect.Float32
+}
+
+// refusesNetworkKeys reports whether d refuses a key of type t's values:
+// CockroachDB, which orders an INET by its prefix length before its
+// network (filter.CockroachDialect), refuses an inet or cidr key.
+func refusesNetworkKeys(d filter.Dialect, t core.TypeInfo) bool {
+	_, cockroach := d.(filter.CockroachDialect)
+	return cockroach && core.IsNetworkType(t.Type)
 }
 
 // runCanonicalOrderMemory holds the Memory engine to each case's order as

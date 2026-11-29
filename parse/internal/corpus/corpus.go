@@ -137,6 +137,7 @@ func sqlCases() []sqlCase {
 		{name: "CompositeKeyPaging", covers: []Capability{CompositeKeys}, run: compositeKeyPaging},
 		{name: "CompositeKeyUpdates", covers: []Capability{CompositeKeys}, run: compositeKeyUpdates},
 		{name: "KeyTypes", run: keyTypes},
+		{name: "KeyTypeWalks", covers: []Capability{NetworkKeys, IntervalKeys}, run: keyTypeWalks},
 		{name: "UUIDKeyRanges", run: uuidKeyRangesCase},
 		{name: "ValuerKeys", run: valuerKeys},
 
@@ -183,6 +184,7 @@ func sqlCases() []sqlCase {
 
 		// SQLite's query plans (EXPLAIN QUERY PLAN).
 		{name: "KeysetSeek_SQLiteDecimalKeySearchesItsIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteDecimalKeySearchesItsIndex},
+		{name: "KeysetSeek_SQLiteNetworkKeySearchesItsIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteNetworkKeySearchesItsIndex},
 		{name: "KeysetSeek_SQLiteSearchesTheSortIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteSearchesTheSortIndex},
 		{name: "RequestViewPaths", run: requestViewPaths},
 		{name: "WidgetLists", covers: []Capability{Search, SoftDeletes}, run: widgetLists},
