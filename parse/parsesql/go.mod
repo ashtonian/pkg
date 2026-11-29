@@ -9,7 +9,7 @@ require (
 	github.com/ashtonian/pkg/parse v0.20.0 // x-release-please-version
 	github.com/shopspring/decimal v1.6.0
 	github.com/stretchr/testify v1.12.1
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.63.0
 )
 
 require (
