@@ -61,7 +61,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/release-please-tool
-      # release-pr.yml's token: this job creates the releases and labels each
+      # release-pr.yml's token and its account, the RELEASE_PLEASE_AUTHOR
+      # repository variable: this job creates the releases and labels each
       # merged release PR tagged.
       - id: release
         env:

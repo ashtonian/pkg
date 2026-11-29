@@ -54,6 +54,8 @@ RACE := -race -gcflags='modernc.org/...=-race=false -d=checkptr=0'
 # Every published module's release check; CI passes only the changed ones.
 RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check parse-release-check parse-client-release-check parse-client-resource-release-check
 MODULE_PATH := github.com/ashtonian/pkg
+# The GitHub repository, owner/name, that the release tools read GitHub's API for.
+GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
 # The packages the test and lint targets cover: "all", or the import paths CI's
 # change scope reaches (go-ci-actions scope's go-args).
 PACKAGES ?= all
@@ -334,12 +336,14 @@ release-please-check:
 	cd tools/release-please && pnpm install --frozen-lockfile && node --test
 
 ## release-pr-check: the open release PR's merge into main, as origin has both branches now
-## (tools/release-please/check-release-sums.mjs): it is release-please's build on main's current head, releases
-## something, and its go.work.sum holds the go.mod checksums that release requires. Run it immediately before merging
-## the release PR, with gh pr merge --match-head-commit set to the head it prints.
+## (tools/release-please/check-release-sums.mjs): it is release-please's build on main's current head, its commits
+## made by GitHub for release-please's account, releases something, and its go.work.sum holds the go.mod checksums
+## that release requires. Run it immediately before merging the release PR, with gh pr merge --match-head-commit set
+## to the head it prints. It reads GitHub's API with GITHUB_TOKEN, else gh auth token's.
 release-pr-check:
 	node tools/check-pnpm.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && node check-release-sums.mjs --pull-request
+	cd tools/release-please && pnpm install --frozen-lockfile && \
+		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
 
 ## ci: everything CI runs
 ci: lint lint-cookbook test release-check parse-sdk-release-check parse-sdk-registry-check cookbook-check parse-example-check tool-check release-please-check docs-check

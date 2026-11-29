@@ -4,123 +4,53 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { TagName } from 'release-please/build/src/util/tag-name.js';
 import { Version } from 'release-please/build/src/version.js';
 import { goModSum } from './gomod.mjs';
-import { RELEASE_PLEASE_AUTHOR, RELEASE_PLEASE_COMMITTER, checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releaseTag, releasesBetween, requiredSums } from './release-sums.mjs';
+import { BY_HAND, CHECK_CLI as CLI, CORE, RELEASE_BRANCH, RELEASE_PLEASE, REPOSITORY, TITLE, env, line, made, provider, scratch } from './release-fixture.mjs';
+import {
+  DEFAULT_RELEASE_PLEASE_AUTHOR, WEB_FLOW, checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releaseBranchProvenance,
+  releaseTag, releasesBetween, requiredSums,
+} from './release-sums.mjs';
 
-const CLI = fileURLToPath(new URL('check-release-sums.mjs', import.meta.url));
-const TITLE = 'chore: release main';
-const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GITHUB_ACTIONS: '' };
-
-// A workspace as this repository's: a core module released with a provider
-// whose go.mod pins it, on main in a remote, and a clone.
-const CORE = 'module example.com/r/core\n\ngo 1.27.0\n';
-const provider = version => `module example.com/r/provider\n\ngo 1.27.0\n\nrequire example.com/r/core v${version} // x-release-please-version\n`;
-const line = (version, goMod) => `example.com/r/core v${version}/go.mod ${goModSum(goMod)}\n`;
-const manifest = version => `${JSON.stringify({ core: version, provider: version })}\n`;
-
-// The git environment that makes a commit as role ('AUTHOR' or 'COMMITTER')
-// with identity, 'name <email>'.
-const as = (role, identity) => {
-  const [, name, email] = /^(.*) <(.*)>$/.exec(identity);
-  return { [`GIT_${role}_NAME`]: name, [`GIT_${role}_EMAIL`]: email };
-};
-// release-please's commits, as GitHub makes them for it.
-const RELEASE_PLEASE = { ...as('AUTHOR', RELEASE_PLEASE_AUTHOR), ...as('COMMITTER', RELEASE_PLEASE_COMMITTER) };
-
-function scratch(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-sums-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const gitAt = (repo, identity = {}) => (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', env: { ...env, ...identity } }).trim();
-  const work = path.join(dir, 'work');
-  fs.mkdirSync(work);
-  const git = gitAt(work);
-  git('init', '-q', '-b', 'main');
-  // Commits files with message, as t unless identity says otherwise.
-  const commit = (files, message, identity = {}) => {
-    for (const [name, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(work, name)), { recursive: true });
-      fs.writeFileSync(path.join(work, name), content);
-      git('add', name);
-    }
-    gitAt(work, identity)('commit', '-q', '-m', message);
-    return git('rev-parse', 'HEAD');
-  };
-  const base = commit({
-    'go.work': 'go 1.27.0\n\nuse (\n\t./core\n\t./provider\n)\n',
-    'go.work.sum': line('0.1.0', CORE),
-    'core/go.mod': CORE,
-    'provider/go.mod': provider('0.1.0'),
-    '.release-please-manifest.json': manifest('0.1.0'),
-    'release-please-config.json': '{"separate-pull-requests": false, "packages": {"core": {}, "provider": {}}}\n',
-  }, 'feat(core): first');
-  const remote = path.join(dir, 'remote.git');
-  gitAt(dir)('clone', '-q', '--bare', work, remote);
-  git('remote', 'add', 'origin', remote);
-
-  // The release PR release-please builds on main's head and pushes: the
-  // next version, the provider's pin, and go.work.sum's line for it (sum: its
-  // checksum). files replace or add to what it changes.
-  const releasePullRequest = ({ sum = goModSum(CORE), files = {} } = {}) => {
-    git('switch', '-q', '-C', RELEASE_BRANCH, 'main');
-    const head = commit({
-      '.release-please-manifest.json': manifest('0.2.0'),
-      'provider/go.mod': provider('0.2.0'),
-      'go.work.sum': `${line('0.1.0', CORE)}example.com/r/core v0.2.0/go.mod ${sum}\n`,
-      ...files,
-    }, TITLE, RELEASE_PLEASE);
-    git('push', '-q', '--force', 'origin', RELEASE_BRANCH);
-    git('switch', '-q', 'main');
-    return head;
-  };
-  // A push to main of files.
-  const push = (files, message) => {
-    const sha = commit(files, message);
-    git('push', '-q', 'origin', 'main');
-    return sha;
-  };
-  // A push to main that changes the core module's go.mod.
-  const CHANGED = `${CORE}\nrequire example.com/x v1.0.0\n`;
-  const changeCore = () => push({ 'core/go.mod': CHANGED }, 'fix(core): require x');
-  let clones = 0;
-  const clone = (...flags) => {
-    const into = path.join(dir, `clone-${clones++}`);
-    gitAt(dir)('clone', '-q', ...flags, `file://${remote}`, into);
-    return into;
-  };
-  const cli = (repo, ...args) => spawnSync('node', [CLI, '--checkout', repo, ...args], { encoding: 'utf8', env });
-  return { git, commit, base, releasePullRequest, push, changeCore, CHANGED, clone, cli, remote };
-}
-
-// release-please's branch for main's release PR.
-const RELEASE_BRANCH = 'release-please--branches--main';
-const check = repo => checkReleasePullRequest(repo, { releaseBranch: RELEASE_BRANCH });
+// The release PR check called directly, its commits' provenance read from
+// the fixture's API in memory.
+const check = (fixture, repo, author = DEFAULT_RELEASE_PLEASE_AUTHOR) => checkReleasePullRequest(repo, {
+  releaseBranch: RELEASE_BRANCH,
+  provenance: commits => releaseBranchProvenance(fixture.api, REPOSITORY, commits, author),
+});
 const okLine = (head, target) =>
   `go.work.sum: ${RELEASE_BRANCH} at ${head}, merged into origin/main at ${target}, holds the 1 go.mod checksum its release of 2 modules requires; merge it with --match-head-commit ${head}\n`;
+const notBuild = (problem, head, target) =>
+  `error: release PR is not release-please's build: ${problem} (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${target}). Rebuild it: push to main, or rerun the release-pr workflow\n`;
 
 test("a current release PR's merge holds the go.work.sum line its release requires", async t => {
-  const { git, releasePullRequest, clone, cli } = scratch(t);
+  const fixture = scratch(t);
+  const { git, releasePullRequest, clone, prCheck } = fixture;
   const head = releasePullRequest();
   const repo = clone();
 
-  const result = await check(repo);
+  const result = await check(fixture, repo);
   assert.deepEqual([result.base, result.stale], [git('rev-parse', 'main'), false]);
   assert.deepEqual(result.releases, [{ path: 'core', version: '0.2.0' }, { path: 'provider', version: '0.2.0' }]);
   assert.deepEqual(result.sums, [{ path: 'example.com/r/core', version: 'v0.2.0/go.mod', sum: goModSum(CORE), heldIn: undefined }]);
   assert.deepEqual([result.add, result.remove], [[], []]);
 
-  const run = cli(repo, '--pull-request');
+  const run = await prCheck(repo);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.equal(run.stdout, okLine(head, git('rev-parse', 'main')));
+  // What release-pr runs once it has built the release PR.
+  const built = await prCheck(repo, ['--build-only']);
+  assert.equal(built.status, 0, built.stdout + built.stderr);
+  assert.equal(built.stdout, `release PR: ${RELEASE_BRANCH} at ${head} is release-please's build on ${git('rev-parse', 'main')}\n`);
 });
 
 // release-pr rebuilds the release PR only once the release-please run of
 // main's newest push has finished; until then the release PR is built from
 // an earlier head, whatever the push changed.
 test('a release PR built from an earlier main is refused until release-pr rebuilds it', async t => {
-  const { git, releasePullRequest, push, changeCore, CHANGED, clone, cli } = scratch(t);
+  const fixture = scratch(t);
+  const { git, releasePullRequest, push, changeCore, CHANGED, clone, prCheck } = fixture;
   const built = git('rev-parse', 'main');
   const head = releasePullRequest();
   // Whatever the push changed: nothing released, a released go.mod, or a
@@ -132,29 +62,32 @@ test('a release PR built from an earlier main is refused until release-pr rebuil
   ];
   for (const pushTo of pushes) {
     const pushed = pushTo();
-    assert.deepEqual(await check(clone()), { head, target: pushed, base: built, stale: true });
-    const run = cli(clone(), '--pull-request');
+    assert.deepEqual(await check(fixture, clone()), { head, target: pushed, base: built, stale: true });
+    const run = await prCheck(clone());
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.equal(run.stdout, `error: release PR built from ${built}, main is at ${pushed}; wait for release-pr to rebuild it (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${pushed})\n`);
+    // Still release-please's build: release-pr's own check passes it.
+    assert.equal((await prCheck(clone(), ['--build-only'])).status, 0);
   }
 
   // Rebuilt on main's head, it is checked: here against core's changed go.mod.
   const rebuilt = releasePullRequest();
-  const result = await check(clone());
+  const result = await check(fixture, clone());
   assert.deepEqual([result.head, result.base, result.stale], [rebuilt, git('rev-parse', 'main'), false]);
   assert.deepEqual(result.add, [line('0.2.0', CHANGED).trim()]);
   assert.deepEqual(result.remove, [line('0.2.0', CORE).trim()]);
 });
 
 test("a release PR whose go.work.sum line is not its go.mod's checksum fails with the line to hold", async t => {
-  const { git, releasePullRequest, clone, cli } = scratch(t);
+  const fixture = scratch(t);
+  const { git, releasePullRequest, clone, prCheck } = fixture;
   const head = releasePullRequest({ sum: 'h1:wrong=' });
   const repo = clone();
 
-  const result = await check(repo);
+  const result = await check(fixture, repo);
   assert.deepEqual(result.add, [line('0.2.0', CORE).trim()]);
   assert.deepEqual(result.remove, ['example.com/r/core v0.2.0/go.mod h1:wrong=']);
-  const run = cli(repo, '--pull-request');
+  const run = await prCheck(repo);
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.equal(run.stdout, [
     `error: release PR's merge does not hold in go.work.sum the go.mod checksums its release requires (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${git('rev-parse', 'main')}). Rebuild the release PR (push to main, or rerun the release-pr workflow) rather than editing it:`,
@@ -167,42 +100,60 @@ test("a release PR whose go.work.sum line is not its go.mod's checksum fails wit
 // The go command refuses a second checksum for a version, beside the right
 // one too.
 test('a release PR whose go.work.sum holds another checksum beside the right one fails', async t => {
-  const { releasePullRequest, clone, cli } = scratch(t);
+  const { releasePullRequest, clone, prCheck } = scratch(t);
   const right = line('0.2.0', CORE);
   releasePullRequest({ files: { 'go.work.sum': `${line('0.1.0', CORE)}${right}example.com/r/core v0.2.0/go.mod h1:other=\n` } });
 
-  const run = cli(clone(), '--pull-request');
+  const run = await prCheck(clone());
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /rather than editing it:\n- example\.com\/r\/core v0\.2\.0\/go\.mod h1:other=\n$/);
 });
 
 // code-suggester writes up to 100 files a commit, each commit on the last,
-// all with the release PR's title as their message.
-test("a release branch of several commits is release-please's build only as one chain of its one message", async t => {
-  const { git, commit, releasePullRequest, changeCore, clone, cli } = scratch(t);
+// all with the release PR's title as their message, and GitHub makes each
+// as release-please's account.
+test("a release branch is release-please's build only as one chain of its one message that GitHub made for it", async t => {
+  const fixture = scratch(t);
+  const { git, commit, madeBy, releasePullRequest, changeCore, clone, prCheck } = fixture;
   // Builds the release PR on main, then changes the branch with change and
-  // pushes it.
+  // pushes it: its head, and the commit the check names, the one change
+  // returns or else the head.
   const rebuild = change => {
     releasePullRequest();
     git('switch', '-q', RELEASE_BRANCH);
-    change();
+    const named = change();
     git('push', '-q', '--force', 'origin', RELEASE_BRANCH);
     const head = git('rev-parse', 'HEAD');
     git('switch', '-q', 'main');
-    return head;
+    return { head, named: typeof named === 'string' ? named : head };
   };
-  const split = rebuild(() => commit({ 'core/CHANGELOG.md': '# 0.2.0\n' }, TITLE, RELEASE_PLEASE));
-  const result = await check(clone());
+  const { head: split } = rebuild(() => { commit({ 'core/CHANGELOG.md': '# 0.2.0\n' }, TITLE, RELEASE_PLEASE); });
+  const result = await check(fixture, clone());
   assert.deepEqual([result.head, result.base, result.stale, result.add, result.remove], [split, git('rev-parse', 'main'), false, [], []]);
 
   const cases = [
-    // A commit pushed onto the build by hand, with the build's message too.
-    ['by hand', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE), head => `${head} authored by t <t@example.com>, where release-please's commits are authored by ${RELEASE_PLEASE_AUTHOR}`],
-    // GitHub's committer identity, without release-please's author.
-    ['committed as GitHub', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, as('COMMITTER', RELEASE_PLEASE_COMMITTER)), head => `${head} authored by t <t@example.com>, `],
-    // release-please's commit amended: its author kept, its committer not.
-    ['amended', () => git('commit', '-q', '--amend', '--no-edit'), head => `${head} committed by t <t@example.com>, where GitHub commits release-please's as ${RELEASE_PLEASE_COMMITTER}`],
-    // Another message, by the same identity.
+    // A commit with the build's message, pushed onto it from a clone.
+    ['by hand', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, BY_HAND), head => `${head} authored by owner, where release-please's commits are authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}`],
+    // One pushed from a clone under an email no GitHub account has.
+    ['no account', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, made(null, null)), head => `${head} authored by t <t@example.com> (no GitHub account), where `],
+    // One pushed from a clone under the identity GitHub gives release-please's.
+    ['claiming release-please', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, BY_HAND, { author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>' }), head => `${head} authored by owner, where `],
+    // One edited through GitHub's web interface: GitHub commits and signs it.
+    ['edited on GitHub', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, made('owner', WEB_FLOW)), head => `${head} authored by owner, where `],
+    // release-please's commit amended and pushed: its author kept, its committer not.
+    ['amended', () => {
+      git('commit', '-q', '--amend', '--no-edit');
+      madeBy(git('rev-parse', 'HEAD'), made(DEFAULT_RELEASE_PLEASE_AUTHOR, 'owner'));
+    }, head => `${head} committed by owner, where GitHub commits release-please's itself, as ${WEB_FLOW}`],
+    // A commit by hand beneath one of release-please's: every commit counts.
+    ['beneath', () => {
+      const hand = commit({ 'core/NOTES.md': 'n\n' }, TITLE, BY_HAND);
+      commit({ 'core/MORE.md': 'm\n' }, TITLE, RELEASE_PLEASE);
+      return hand;
+    }, named => `${named} authored by owner, where `],
+    // Committed as web-flow, with no signature GitHub verified.
+    ['unverified', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, made(DEFAULT_RELEASE_PLEASE_AUTHOR, WEB_FLOW, false)), head => `${head}'s signature is not one GitHub verified (unsigned), where GitHub signs release-please's commits`],
+    // Another message, made by release-please's account.
     ['edited', () => commit({ 'core/NOTES.md': 'n\n' }, 'docs: notes', RELEASE_PLEASE), head => `${head}'s message differs from `],
     // main merged into the branch.
     ['merged', () => {
@@ -213,63 +164,139 @@ test("a release branch of several commits is release-please's build only as one 
     }, head => `${head} has 2 parents, where each of its commits has one`],
   ];
   for (const [name, change, want] of cases) {
-    const head = rebuild(change);
+    const { head, named } = rebuild(change);
     const target = git('rev-parse', 'main');
-    const refused = await check(clone());
+    const refused = await check(fixture, clone());
     assert.equal(refused.head, head, name);
-    assert.ok(refused.problem?.startsWith(want(head)), `${name}: ${refused.problem}`);
-    const run = cli(clone(), '--pull-request');
-    assert.equal(run.status, 1, run.stdout + run.stderr);
-    assert.equal(run.stdout, `error: release PR is not release-please's build: ${refused.problem} (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${target}). Rebuild it: push to main, or rerun the release-pr workflow\n`, name);
+    assert.ok(refused.problem?.startsWith(want(named)), `${name}: ${refused.problem}`);
+    for (const args of [[], ['--build-only']]) {
+      const run = await prCheck(clone(), args);
+      assert.equal(run.status, 1, run.stdout + run.stderr);
+      assert.equal(run.stdout, notBuild(refused.problem, head, target), `${name} ${args}`);
+    }
   }
 
   // A branch with no history in common with main.
   git('switch', '-q', '--orphan', 'unrelated');
-  const root = commit({ 'core/go.mod': CORE }, TITLE);
+  const root = commit({ 'core/go.mod': CORE }, TITLE, RELEASE_PLEASE);
   git('push', '-q', '--force', 'origin', `unrelated:${RELEASE_BRANCH}`);
   git('switch', '-q', 'main');
-  assert.equal((await check(clone())).problem, `${root} has no parent, where each of its commits has one`);
+  assert.equal((await check(fixture, clone())).problem, `${root} has no parent, where each of its commits has one`);
+});
+
+// A RELEASE_PLEASE_TOKEN secret makes another account the author, which the
+// RELEASE_PLEASE_AUTHOR repository variable names: a workflow passes it in
+// the environment, empty when unset; elsewhere the check reads it from the API.
+test("the account release-please's commits are authored by is the RELEASE_PLEASE_AUTHOR variable's", async t => {
+  const fixture = scratch(t);
+  const { git, github, releasePullRequest, clone, prCheck } = fixture;
+  const head = releasePullRequest({ view: made('release-app[bot]', WEB_FLOW) });
+  const target = git('rev-parse', 'main');
+  const authored = `${head} authored by release-app[bot], where release-please's commits are authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}`;
+
+  assert.equal((await prCheck(clone())).stdout, notBuild(authored, head, target));
+  assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: '' })).stdout, notBuild(authored, head, target));
+  // As the release-pr workflow's step fails on it.
+  const annotated = await prCheck(clone(), ['--build-only'], { RELEASE_PLEASE_AUTHOR: '', GITHUB_ACTIONS: 'true' });
+  assert.equal(annotated.status, 1, annotated.stdout + annotated.stderr);
+  assert.ok(annotated.stdout.startsWith(`::error title=release PR::release PR is not release-please's build: ${authored} (`), annotated.stdout);
+  assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: 'release-app[bot]' })).stdout, okLine(head, target));
+  github.variable = 'release-app[bot]';
+  assert.equal((await prCheck(clone())).stdout, okLine(head, target));
+  // The workflow's value is the variable's, as the workflow read it.
+  assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: '' })).stdout, notBuild(authored, head, target));
+
+  // Its commits by github-actions[bot] are then another account's.
+  const bot = releasePullRequest();
+  const run = await prCheck(clone());
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.stdout, notBuild(`${bot} authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}, where release-please's commits are authored by release-app[bot]`, bot, target));
+});
+
+test("the release PR check fails closed when GitHub's answers cannot be read", async t => {
+  const fixture = scratch(t);
+  const { github, releasePullRequest, clone, prCheck, api } = fixture;
+  const head = releasePullRequest();
+  const repo = clone();
+
+  github.status = 500;
+  let run = await prCheck(repo, [], { RELEASE_PLEASE_AUTHOR: '' });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, new RegExp(`^check-release-sums failed: GET http://127\\.0\\.0\\.1:\\d+/repos/${REPOSITORY}/commits/${head}: HTTP 500\\n$`));
+  // The variable needs a token that can read it.
+  github.status = 401;
+  run = await prCheck(repo);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /^check-release-sums failed: reading the RELEASE_PLEASE_AUTHOR repository variable, which needs a token that can \(GITHUB_TOKEN, such as gh auth token's\): GET .+: HTTP 401\n$/);
+  run = await prCheck(repo, [], { GITHUB_REPOSITORY: '' });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /give --repo owner\/name, or set GITHUB_REPOSITORY/);
+
+  // An answer for another commit is no answer.
+  const other = { get: async () => ({ sha: 'f'.repeat(40) }) };
+  await assert.rejects(releaseBranchProvenance(other, REPOSITORY, [head], DEFAULT_RELEASE_PLEASE_AUTHOR), /the answer is not that commit/);
+  github.status = undefined;
+  assert.equal(await releaseBranchProvenance(api, REPOSITORY, [head], DEFAULT_RELEASE_PLEASE_AUTHOR), undefined);
+});
+
+// release-pr's check is of who built the release PR, on whatever head: the
+// release it makes is the merge check's to read.
+test('the build check reads nothing of the release', async t => {
+  const { git, releasePullRequest, clone, prCheck } = scratch(t);
+  const head = releasePullRequest({ files: { 'provider/go.mod': 'module example.com/r/provider\n\nrequire (\n' } });
+
+  const merge = await prCheck(clone());
+  assert.equal(merge.status, 2, merge.stdout + merge.stderr);
+  assert.match(merge.stderr, /^check-release-sums failed: provider\/go\.mod:/);
+  const build = await prCheck(clone(), ['--build-only']);
+  assert.equal(build.status, 0, build.stdout + build.stderr);
+  assert.equal(build.stdout, `release PR: ${RELEASE_BRANCH} at ${head} is release-please's build on ${git('rev-parse', 'main')}\n`);
 });
 
 test('a shallow clone fetches the history the check walks', async t => {
-  const { git, releasePullRequest, push, clone, cli } = scratch(t);
+  const { git, releasePullRequest, push, clone, prCheck } = scratch(t);
   push({ 'core/a.go': 'package core\n' }, 'feat(core): a');
   push({ 'core/b.go': 'package core\n' }, 'feat(core): b');
   const head = releasePullRequest();
   const repo = clone('--depth=1');
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', '--is-shallow-repository'], { encoding: 'utf8', env }).trim(), 'true');
 
-  const run = cli(repo, '--pull-request');
+  const run = await prCheck(repo);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.equal(run.stdout, okLine(head, git('rev-parse', 'main')));
 });
 
 test('the check fails closed on what it cannot resolve', async t => {
-  const { git, commit, clone, cli, remote } = scratch(t);
+  const { git, commit, clone, prCheck, cli, remote } = scratch(t);
   const repo = clone();
 
-  let run = cli(repo, '--pull-request');
+  let run = await prCheck(repo);
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.equal(run.stderr, `check-release-sums failed: fetching ${RELEASE_BRANCH} from origin: no such branch\n`);
+  run = cli(repo, '--build-only');
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.equal(run.stderr, 'check-release-sums failed: give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>\n');
+  run = cli(repo, '--build-only', '--release-commit', 'HEAD');
+  assert.equal(run.stderr, 'check-release-sums failed: --build-only checks the release PR: give it with --pull-request\n');
 
   // A release branch with nothing main lacks: merged already, or never built.
   const main = git('rev-parse', 'main');
   git('push', '-q', 'origin', `main:refs/heads/${RELEASE_BRANCH}`);
-  run = cli(repo, '--pull-request');
+  run = await prCheck(repo);
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.equal(run.stdout, `error: release PR is not release-please's build: it has no commit ${main} lacks (${RELEASE_BRANCH} at ${main}, merged into origin/main at ${main}). Rebuild it: push to main, or rerun the release-pr workflow\n`);
+  assert.equal(run.stdout, notBuild(`it has no commit ${main} lacks`, main, main));
 
   // A release branch whose merge changes no version.
   git('switch', '-q', '-C', RELEASE_BRANCH);
   const head = commit({ 'core/x.go': 'package core\n' }, TITLE, RELEASE_PLEASE);
   git('push', '-q', '--force', 'origin', RELEASE_BRANCH);
   git('switch', '-q', 'main');
-  run = cli(repo, '--pull-request');
+  run = await prCheck(repo);
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.equal(run.stdout, `error: release PR releases nothing: the merge changes no version in .release-please-manifest.json (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${main})\n`);
 
   execFileSync('git', ['-C', repo, 'remote', 'set-url', 'origin', `${remote}.missing`], { env });
-  run = cli(repo, '--pull-request');
+  run = await prCheck(repo);
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /^check-release-sums failed: fetching main from origin: fatal: .+ does not appear to be a git repository\n/);
 });
@@ -319,11 +346,12 @@ test('a release commit merged from a current release PR holds its lines', async 
 // The go command keeps no go.work.sum line for a version a workspace
 // module's go.sum holds, and refuses another checksum one holds for it.
 test("a version a workspace module's go.sum holds needs no go.work.sum line, and may have none", async t => {
-  const { git, releasePullRequest, cli } = scratch(t);
+  const fixture = scratch(t);
+  const { git, releasePullRequest, cli } = fixture;
   const repo = git('rev-parse', '--show-toplevel');
   const held = line('0.2.0', CORE);
   const head = releasePullRequest({ files: { 'provider/go.sum': held, 'go.work.sum': line('0.1.0', CORE) } });
-  const pr = await check(repo);
+  const pr = await check(fixture, repo);
   assert.deepEqual({ add: pr.add, remove: pr.remove }, { add: [], remove: [] });
   assert.deepEqual(pr.sums.map(sum => sum.heldIn), ['provider/go.sum']);
   git('merge', '-q', '--no-ff', '-m', `${TITLE} (#1)`, head);
@@ -514,7 +542,7 @@ test('the release commit checks need no installed dependency', async t => {
   let run = copy('--pushed', `${base}..${merge}`, '--release-shas', JSON.stringify([merge]), '--release-commit', merge);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.equal(run.stdout, `go.work.sum at ${merge} holds the 1 go.mod checksum its release of 2 modules requires\n`);
-  run = copy('--pull-request');
+  run = copy('--pull-request', '--repo', REPOSITORY);
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /^check-release-sums failed: Cannot find package 'release-please'/);
 });

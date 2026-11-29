@@ -38,8 +38,19 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/release-please-tool
       # A release PR opened with GITHUB_TOKEN does not trigger CI; the
-      # RELEASE_PLEASE_TOKEN secret (a fine-grained token with contents and
-      # pull-request write) does.
-      - env:
+      # RELEASE_PLEASE_TOKEN secret, a token with contents and pull-request
+      # write, does (CONTRIBUTING.md, Releases, says which kind). Its account
+      # then authors the release PR's commits: name it in the
+      # RELEASE_PLEASE_AUTHOR repository variable, which the next step and
+      # make release-pr-check read.
+      - id: release
+        env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
         run: node tools/release-please/run.mjs --skip-github-release
+      # The release PR this run built must be release-please's build, as the
+      # merge check requires: fail here rather than at the merge.
+      - if: steps.release.outputs.prs_created == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_PLEASE_AUTHOR: ${{ vars.RELEASE_PLEASE_AUTHOR }}
+        run: node tools/release-please/check-release-sums.mjs --pull-request --build-only

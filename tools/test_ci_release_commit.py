@@ -86,7 +86,20 @@ class OnePushPipeline(unittest.TestCase):
         self.assertEqual(concurrency(release_pr), {"group": "release-please-pr", "cancel-in-progress": "false"})
         self.assertIn("          fetch-depth: 0\n", release_pr)
         self.assertIn("      - uses: ./.github/actions/release-please-tool\n", release_pr)
-        self.assertIn("        run: node tools/release-please/run.mjs --skip-github-release\n", release_pr)
+        # It builds the release PR, then checks the build is release-please's
+        # whenever it built one, with a token that reads and the account
+        # release-please's commits are authored by.
+        steps = re.split(r"\n      - ", release_pr.split("\n    steps:\n", 1)[1])
+        build, check = steps[-2:]
+        self.assertRegex(build, r"^id: release\n")
+        self.assertIn("        run: node tools/release-please/run.mjs --skip-github-release\n", build)
+        condition = re.search(r"^if: (.+)$", check, re.M)[1]
+        for created, want in (("true", True), ("false", False), ("", False)):
+            with self.subTest(prs_created=created):
+                self.assertIs(evaluate(condition, {"steps": {"release": {"outputs": {"prs_created": created}}}}), want)
+        self.assertIn("          GITHUB_TOKEN: ${{ github.token }}\n", check)
+        self.assertIn("          RELEASE_PLEASE_AUTHOR: ${{ vars.RELEASE_PLEASE_AUTHOR }}\n", check)
+        self.assertRegex(check, r"\n        run: node tools/release-please/check-release-sums\.mjs --pull-request --build-only\n?$")
         # The pipeline only tags.
         self.assertEqual(re.findall(r"run\.mjs (--\S+)", RELEASE), ["--skip-github-pull-request"])
 

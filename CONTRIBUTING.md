@@ -29,7 +29,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make tool-check` | Module archive tooling tests and static analysis |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)); and parse's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
-| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: clean, releasing something, and holding the `go.work.sum` lines its release requires. Run it immediately before merging the release PR ([Releases](#releases)) |
+| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. Run it immediately before merging the release PR ([Releases](#releases)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
 | `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race |
@@ -375,22 +375,50 @@ builds the branch on the target branch's head as one chain of commits, each
 with the release PR's title as its message, up to 100 files a commit
 (code-suggester's `getBranchHead` and `commitAndPush`, which release-please
 vendors under `build/src/util/code-suggester`), so the chain's base is the
-head of main it was built from. GitHub makes each of those commits as the
-token's identity and commits it itself: `github-actions[bot]`, committed by
-`GitHub <noreply@github.com>`, as `RELEASE_PLEASE_AUTHOR` and
-`RELEASE_PLEASE_COMMITTER` in `tools/release-please/release-sums.mjs` name
-them. A release PR built from an earlier head fails,
+head of main it was built from. release-please passes no author, committer or
+signature, so GitHub authors each of those commits as the token's account,
+commits it itself as `web-flow` and signs it. The check asks GitHub's API who
+made each commit, rather than trusting the names git records, and requires
+the author to be the account the `RELEASE_PLEASE_AUTHOR` repository variable
+names (`github-actions[bot]`, the `GITHUB_TOKEN`'s, while it is unset), the
+committer `web-flow`, and the signature one GitHub verified; an answer it
+cannot read fails the check. The `release-pr` workflow runs the same check of
+the build on the release PR it has just built (`--build-only`), so a build the
+merge check would refuse fails that run. A release PR built from an earlier head fails,
 `release PR built from <X>, main is at <Y>; wait for release-pr to rebuild it`:
 the `release-pr` workflow rebuilds it only once the `release-please` run of
 main's newest push has finished, CI included. A branch that is no such chain
-(a merge of main into it, a commit pushed or amended by hand, whatever its
-message) fails as `not release-please's build`. On a current build the merge commit gets the
+(a merge of main into it, a commit pushed, amended or edited on GitHub by
+hand, whatever its message or the identity it claims) fails as
+`not release-please's build`.
+
+On a current build the merge commit gets the
 branch's tree, so that tree is what the check reads. It ends by printing the
 head it checked: merge that head and no other, `gh pr merge <N> --merge
 --match-head-commit <head>`. A push to main after the check makes the release
 PR stale, and the rebuild it gets then (`always-update`) makes the merge refuse
 the head the check printed; one merged before that rebuild is caught after
-tagging by `release-sums` (below). If a changelog needs a follow-up edit, do not fast-forward
+tagging by `release-sums` (below).
+
+The check leaves one gap: a commit made through GitHub's API or web
+interface by the account `RELEASE_PLEASE_AUTHOR` names is committed and signed
+by `web-flow` too, and passes. While the variable is unset that account is
+`github-actions[bot]`, which no one signs in as, but every workflow job holding
+`contents: write` can commit as it through the API: today the `release-please`
+and `release-pr` jobs, and any job a workflow change adds, on runs only the
+repository's owner starts. A `RELEASE_PLEASE_TOKEN` secret moves the gap to
+whatever holds that token. Give release-please a GitHub App's token rather
+than a user's: the App's account (`<app-slug>[bot]`) is no one's to sign in as
+either, and GitHub signs the commits a bot makes through its API. A user's personal access
+token leaves the gap open to that user, and GitHub documents signing API
+commits only for bots ("Signature verification for bots" in its commit
+signature verification docs), so its commits may fail the check outright. An
+installation token lasts an hour, so a secret cannot hold one: the
+`release-pr` and `release-please` jobs would mint it from the App's key
+(`actions/create-github-app-token`) in place of the secret. Set
+`RELEASE_PLEASE_AUTHOR` to the App's account in the same change.
+
+If a changelog needs a follow-up edit, do not fast-forward
 only that final commit onto main: release-please finds each module's boundary
 by the files changed in its release commit. A final commit that changes only
 one module can cause another module's old changes to appear unreleased.
@@ -476,7 +504,10 @@ last push writes the release PR last, and it is a workflow of its own so that a 
 never cancels the `release-please` run later pushes are measured from (below). `workflow_run`
 names `release-please` by the workflow's `name:`, which `tools/test_ci_release_commit.py`
 holds equal, and runs only the default branch's copy of `release-pr.yml`: a change to it takes
-effect, and can be seen working, only once it is on main.
+effect, and can be seen working, only once it is on main. Whenever it built a release PR, its
+last step checks the build is release-please's (`check-release-sums.mjs --pull-request
+--build-only`, with the job's token and `${{ vars.RELEASE_PLEASE_AUTHOR }}`) and fails the run
+otherwise.
 
 The `release-please` job runs one run's job at a time and never cancels one
 (`concurrency: release-please-tags`, `cancel-in-progress: false`, `queue: max`). Up to 100
@@ -525,7 +556,7 @@ scheduled runs.
 `tools/test_ci_release_commit.py` holds the triggers, the call, the concurrency groups of
 `release-please`, `ci` and `publish` and that a newer push replaces no other job, the actionlint ignore, the dist-tag `publish` passes,
 the job and step names `tools/release-please/runs.mjs` reads, the `release-sums`,
-`sdk-release` and `published` jobs, `release-pr.yml`'s trigger and job, the `GOPRIVATE` value and that no workflow or action
+`sdk-release` and `published` jobs, `release-pr.yml`'s trigger and job and its check of the build it made, the `GOPRIVATE` value and that no workflow or action
 sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or `GOFLAGS`
 besides, and that no workflow reads a commit's subject; `tools/test_ci_job_gates.py` holds
 when each job runs, and what `ci` passes as `publishes`;

@@ -6,6 +6,8 @@
 // job selected nothing, or that completed without publishing never does
 // (tools/release-please/README.md, "Operations").
 
+import { githubApi } from './github-api.mjs';
+
 // The release-please workflow's jobs this reads, by the names the API gives
 // them: each job's id, since none sets a name.
 export const JOBS = { release: 'release-please', sums: 'release-sums', select: 'sdk-release', publish: 'publish' };
@@ -50,41 +52,24 @@ export function runPublishes(run, jobs) {
 // Any HTTP error, timeout or malformed answer throws, and the caller refuses.
 export function actionsRuns({ apiUrl, token, repository, workflow, fetchImpl = fetch, timeoutMs = 30_000 }) {
   const path = `.github/workflows/${workflow}`;
-  const get = async url => {
-    if (!token) throw new Error('no GITHUB_TOKEN to read the Actions API with');
-    const response = await fetchImpl(url, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${token}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'release-please-tools',
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`GET ${url}: HTTP ${response.status}`);
-    }
-    return response.json();
-  };
+  const api = githubApi({ apiUrl, token, fetchImpl, timeoutMs });
   // Every page of a list endpoint, bounded by the total_count its first page gives.
-  const list = async (endpoint, key) => {
+  const list = async (endpoint, params, key) => {
+    if (!token) throw new Error('no GITHUB_TOKEN to read the Actions API with');
     const items = [];
     for (let page = 1; ; page++) {
-      const url = new URL(endpoint, apiUrl.endsWith('/') ? apiUrl : `${apiUrl}/`);
-      url.searchParams.set('per_page', PER_PAGE);
-      url.searchParams.set('page', page);
-      const body = await get(url.href);
-      if (!Array.isArray(body?.[key]) || !Number.isInteger(body.total_count)) throw new Error(`GET ${url.href}: no ${key} list`);
+      const query = { ...params, per_page: PER_PAGE, page };
+      const body = await api.get(endpoint, query);
+      if (!Array.isArray(body?.[key]) || !Number.isInteger(body.total_count)) throw new Error(`GET ${api.url(endpoint, query)}: no ${key} list`);
       items.push(...body[key]);
       if (body[key].length < PER_PAGE || items.length >= body.total_count) return items;
     }
   };
   return async commit => {
-    const endpoint = `repos/${repository}/actions/workflows/${encodeURIComponent(workflow)}/runs?event=push&head_sha=${commit}`;
-    const runs = (await list(endpoint, 'workflow_runs')).filter(run => run.path === path && run.head_sha === commit);
+    const endpoint = `repos/${repository}/actions/workflows/${encodeURIComponent(workflow)}/runs`;
+    const runs = (await list(endpoint, { event: 'push', head_sha: commit }, 'workflow_runs')).filter(run => run.path === path && run.head_sha === commit);
     return Promise.all(runs.map(async run => {
-      const jobs = await list(`repos/${repository}/actions/runs/${run.id}/jobs?filter=latest`, 'jobs');
+      const jobs = await list(`repos/${repository}/actions/runs/${run.id}/jobs`, { filter: 'latest' }, 'jobs');
       return { id: run.id, url: run.html_url, ...runPublishes(run, jobs) };
     }));
   };
