@@ -4,6 +4,7 @@
 // the release commit checks run with Node.js and git alone.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { posix } from 'node:path';
+import { HttpError } from './github-api.mjs';
 import { goModSum, parseGoMod, parseGoWork, readGoSum } from './gomod.mjs';
 
 const WORKSPACE = 'go.work';
@@ -232,8 +233,9 @@ export const DEFAULT_RELEASE_PLEASE_AUTHOR = 'github-actions[bot]';
 // PR's files onto it, up to 100 a commit, each commit the next one's only
 // parent and every one with the same message (github/commit-and-push.js,
 // commitAndPush; github/create-commit.js), and force-updates the branch to
-// the last. It returns {base, commits}, the commit the branch was built on
-// and the branch's commits from it, oldest first, or {problem} when the
+// the last. It returns {base, commits, title}, the commit the branch was
+// built on, the branch's commits from it, oldest first, and the first line of
+// their message, the release PR's title when it was built, or {problem} when the
 // commits head has and target lacks are not such a chain: none at all, a
 // merge, a root, or a message that differs from the rest. Commits of one
 // parent each, all that head has and target lacks, are one chain. Who made
@@ -251,7 +253,7 @@ export function releaseBranchBuild(repoDir, target, head) {
     if (parents.length !== 1) return { problem: `${sha} has ${parents.length === 0 ? 'no parent' : `${parents.length} parents`}, where each of its commits has one` };
     if (message !== commits[0].message) return { problem: `${sha}'s message differs from ${commits[0].sha}'s, where every one of its commits has the release PR's one message` };
   }
-  return { base: commits[0].parents[0], commits: commits.map(commit => commit.sha) };
+  return { base: commits[0].parents[0], commits: commits.map(commit => commit.sha), title: commits[0].message.split('\n')[0].trim() };
 }
 
 // releaseBranchProvenance asks GitHub (api, github-api.mjs) who made each of
@@ -279,6 +281,23 @@ export async function releaseBranchProvenance(api, repository, commits, author) 
 // are authored by, beside the RELEASE_PLEASE_TOKEN secret whose account it is.
 export const RELEASE_PLEASE_AUTHOR_VARIABLE = 'RELEASE_PLEASE_AUTHOR';
 
+// releasePullRequestOptions returns what checkReleaseBranchBuild and
+// checkReleasePullRequest take to check the release PR of branch in
+// repository, its commits' provenance read through api (github-api.mjs) for
+// the account releasePleaseAuthor names from env. Only it loads
+// release-please, which names the one release PR of a manifest by its target
+// branch.
+export async function releasePullRequestOptions({ api, repository, remote = 'origin', branch = 'main', env }) {
+  const { BranchName } = await import('release-please/build/src/util/branch-name.js');
+  const author = await releasePleaseAuthor(api, repository, env);
+  return {
+    remote,
+    branch,
+    releaseBranch: BranchName.ofTargetBranch(branch).toString(),
+    provenance: commits => releaseBranchProvenance(api, repository, commits, author),
+  };
+}
+
 // releasePleaseAuthor returns the account release-please's commits are
 // authored by: the RELEASE_PLEASE_AUTHOR repository variable, or
 // DEFAULT_RELEASE_PLEASE_AUTHOR while it is unset. A workflow passes the
@@ -291,7 +310,8 @@ export async function releasePleaseAuthor(api, repository, env) {
   try {
     return (await api.find(`repos/${repository}/actions/variables/${name}`))?.value || DEFAULT_RELEASE_PLEASE_AUTHOR;
   } catch (err) {
-    throw new Error(`reading the ${name} repository variable, which needs a token that can (GITHUB_TOKEN, such as gh auth token's): ${err.message}`);
+    const denied = err instanceof HttpError && (err.status === 401 || err.status === 403);
+    throw new Error(`reading the ${name} repository variable${denied ? ", which needs a token that can (GITHUB_TOKEN, such as gh auth token's)" : ''}: ${err.message}`);
   }
 }
 
@@ -299,15 +319,16 @@ export async function releasePleaseAuthor(api, repository, env) {
 // remote has it now, is release-please's build: a chain of its commits
 // (releaseBranchBuild) that GitHub says it made (provenance, a function of
 // the chain's commits that answers as releaseBranchProvenance does). It
-// returns {head, target} with problem for one that is not, or with base,
-// the commit it was built on. A branch or history it cannot fetch throws.
+// returns {head, target} with problem for one that is not, or with base, the
+// commit it was built on, and title, its release PR's title then. A branch
+// or history it cannot fetch throws.
 export async function checkReleaseBranchBuild(repoDir, { remote = 'origin', branch = 'main', releaseBranch, provenance }) {
   const [target, head] = fetchBranches(repoDir, remote, [branch, releaseBranch]);
   const build = releaseBranchBuild(repoDir, target, head);
   if (build.problem !== undefined) return { head, target, problem: build.problem };
   const problem = await provenance(build.commits);
   if (problem !== undefined) return { head, target, problem };
-  return { head, target, base: build.base };
+  return { head, target, base: build.base, title: build.title };
 }
 
 // checkReleasePullRequest checks the release PR on releaseBranch before it

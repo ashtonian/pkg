@@ -10,7 +10,7 @@ import { GITHUB_API_URL, githubApi } from './github-api.mjs';
 import { annotation } from './outputs.mjs';
 import {
   PushOutsideHistory, checkReleaseBranchBuild, checkReleaseCommit, checkReleasePullRequest, heldSums, parsePushed, parseReleaseShas,
-  pushedReleaseCommits, releaseBranchProvenance, releasePleaseAuthor, releasePullRequestVerdict, releaseTag, sumLines,
+  pushedReleaseCommits, releasePullRequestOptions, releasePullRequestVerdict, releaseTag, sumLines,
 } from './release-sums.mjs';
 
 const USAGE = 'give --pull-request, or the release commits to check: --pushed <before>..<after>, --release-shas <json>, --release-commit <sha>';
@@ -50,18 +50,9 @@ async function main() {
   };
 
   if (args['pull-request']) {
-    // release-please names the one release PR of a manifest by its target
-    // branch; only this check needs release-please itself.
-    const { BranchName } = await import('release-please/build/src/util/branch-name.js');
-    const releaseBranch = BranchName.ofTargetBranch(args.branch).toString();
+    // Only this check needs release-please itself.
     const api = githubApi({ apiUrl: process.env.GITHUB_API_URL || GITHUB_API_URL, token: process.env.GITHUB_TOKEN });
-    const author = await releasePleaseAuthor(api, args.repo, process.env);
-    const options = {
-      remote: args.remote,
-      branch: args.branch,
-      releaseBranch,
-      provenance: commits => releaseBranchProvenance(api, args.repo, commits, author),
-    };
+    const options = await releasePullRequestOptions({ api, repository: args.repo, remote: args.remote, branch: args.branch, env: process.env });
     const check = args['build-only'] ? checkReleaseBranchBuild : checkReleasePullRequest;
     const verdict = releasePullRequestVerdict(await check(args.checkout, options), { ...options, buildOnly: args['build-only'] });
     if (verdict.ok) console.log(verdict.text);

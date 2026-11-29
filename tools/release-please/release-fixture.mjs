@@ -36,6 +36,10 @@ export const BY_HAND = made('owner', 'owner');
 // token's account, commits it itself and signs it.
 export const RELEASE_PLEASE = made(DEFAULT_RELEASE_PLEASE_AUTHOR, WEB_FLOW);
 
+// The open release PR the pulls API lists at head.
+export const PULL_NUMBER = 7;
+export const pullRequest = (head, number = PULL_NUMBER) => ({ number, title: TITLE, head: { ref: RELEASE_BRANCH, sha: head }, base: { ref: 'main' } });
+
 export function scratch(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-sums-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -47,10 +51,11 @@ export function scratch(t) {
 
   // GitHub's view of each commit, by its SHA; a commit not in it is one
   // pushed by hand. variable is the RELEASE_PLEASE_AUTHOR repository
-  // variable, unset when undefined, and status, when set, answers every
-  // request with it.
+  // variable, unset when undefined; pulls, when set, the open release PRs
+  // the pulls API lists, else PULL_NUMBER at the remote's release branch
+  // while it has one; and status, when set, answers every request with it.
   const views = new Map();
-  const github = { variable: undefined, status: undefined };
+  const github = { variable: undefined, pulls: undefined, status: undefined };
   const madeBy = (sha, view) => views.set(sha, view);
   const answer = url => {
     if (github.status !== undefined) return { status: github.status, body: {} };
@@ -72,6 +77,14 @@ export function scratch(t) {
           },
         },
       };
+    }
+    if (url.pathname === `/repos/${REPOSITORY}/pulls`) {
+      const query = Object.fromEntries(url.searchParams);
+      const owner = REPOSITORY.split('/')[0];
+      if (query.state !== 'open' || query.head !== `${owner}:${RELEASE_BRANCH}` || query.base !== 'main') return { body: [] };
+      if (github.pulls !== undefined) return { body: github.pulls };
+      const head = gitAt(dir)('--git-dir', remote, 'for-each-ref', '--format=%(objectname)', `refs/heads/${RELEASE_BRANCH}`);
+      return { body: head === '' ? [] : [pullRequest(head)] };
     }
     if (url.pathname === `/repos/${REPOSITORY}/actions/variables/${RELEASE_PLEASE_AUTHOR_VARIABLE}` && github.variable !== undefined) {
       return { body: { name: RELEASE_PLEASE_AUTHOR_VARIABLE, value: github.variable } };

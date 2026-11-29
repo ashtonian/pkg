@@ -62,7 +62,7 @@ test('a release PR built from an earlier main is refused until release-pr rebuil
   ];
   for (const pushTo of pushes) {
     const pushed = pushTo();
-    assert.deepEqual(await check(fixture, clone()), { head, target: pushed, base: built, stale: true });
+    assert.deepEqual(await check(fixture, clone()), { head, target: pushed, base: built, title: TITLE, stale: true });
     const run = await prCheck(clone());
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.equal(run.stdout, `error: release PR built from ${built}, main is at ${pushed}; wait for release-pr to rebuild it (${RELEASE_BRANCH} at ${head}, merged into origin/main at ${pushed})\n`);

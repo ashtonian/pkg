@@ -29,7 +29,8 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make tool-check` | Module archive tooling tests and static analysis |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)); and parse's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
-| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. Run it immediately before merging the release PR ([Releases](#releases)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
+| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Releases](#releases)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
+| `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then `gh pr merge --merge --match-head-commit` at the head it passed, once GitHub shows the release PR at that head ([Releases](#releases)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
 | `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race |
@@ -40,6 +41,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `PACKAGES` | `all` | The packages the `test-*` and `lint` targets cover: `all`, or space-separated import paths, as CI passes the packages a change reaches. `make test-parse-unit PACKAGES='github.com/ashtonian/pkg/parse github.com/ashtonian/pkg/parse/filter'` tests those two packages; each target takes its own modules' paths, and one with none runs nothing |
 | `RELEASE_CHECKS` | every module's release check | The checks `make release-check` runs |
 | `LINT_ALL` | empty | Empty: golangci-lint in `make lint` reports only the issues on lines changed since the merge base with `origin/main`. `1`: every issue |
+| `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `gh pr merge` command instead |
 | `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-jsonvalue`, `test-gowalker`, `test-config`, `test-httpx-unit`, `test-parse-unit`, `test-parse-race` and `test-parse-race-all`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
 
 GitHub Actions runs workflows here only for the repository owner. Pull requests opened by a bot, such as Dependabot updates or a release PR opened without the `RELEASE_PLEASE_TOKEN` secret, therefore get no checks: run CI on the branch with `gh workflow run ci.yml -R ashtonian/pkg --ref <branch>`, and the pull request shows the results. [Dependency updates](#dependency-updates) gives the procedure for Dependabot's.
@@ -363,10 +365,10 @@ A pull request's `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block, which re
 
 The `release notes` workflow checks this on every pull request, and again when its description changes. It reads, with release-please's own parser, each commit the pull request brings and the override, and fails naming each commit or override entry whose type, notes or references release-please would lose. A merge carries no release note of its own, so merges are not read; nor are a commit and its revert on the same branch, which count for nothing. With an override, a commit's problems only warn: release-please reads the override in its place. Run the check before pushing: `pnpm -C tools/release-please install --frozen-lockfile`, then `node tools/release-please/check-commits.mjs --base origin/main`. On main, the release job warns naming each merge whose entry lacks what release-please could not read of one of its branch commits; before the release PR merges, give that pull request's description an override stating its whole change. Once the release is published, repair it by hand: add what release-please would have written (the entry under its type's section, the `BREAKING CHANGE` note, the references) to that version's section of the module's `CHANGELOG.md`, in a `docs` commit of a feature pull request, which releases nothing, never in a release commit, and edit the GitHub release's notes to match the section.
 
-Merge a release PR with a signed merge commit whose diff includes every
-released module, immediately after `make release-pr-check` passes. The release
-PR runs no CI (its author is release-please's token), so this local check is
-its gate. It fetches main and the release PR's branch,
+Merge a release PR with `make release-merge`, never by hand. The release PR
+runs no CI (its author is release-please's token), so its check is the gate,
+and `make release-merge` merges only the head that check passed. The check
+fetches main and the release PR's branch,
 `release-please--branches--main`, from `origin` as they are now, and fails
 unless the branch is release-please's build on main's current head, changes a
 version in `.release-please-manifest.json`, and holds in `go.work.sum` the
@@ -393,12 +395,18 @@ hand, whatever its message or the identity it claims) fails as
 `not release-please's build`.
 
 On a current build the merge commit gets the
-branch's tree, so that tree is what the check reads. It ends by printing the
-head it checked: merge that head and no other, `gh pr merge <N> --merge
---match-head-commit <head>`. A push to main after the check makes the release
-PR stale, and the rebuild it gets then (`always-update`) makes the merge refuse
-the head the check printed; one merged before that rebuild is caught after
-tagging by `release-sums` (below).
+branch's tree, so that tree is what the check reads. `make release-merge` then
+lists the open release PR through GitHub's API, refuses unless GitHub shows it
+at the head the check read, and merges that head and no other, as a merge
+commit GitHub makes and signs: `gh pr merge <N> --merge --match-head-commit
+<head> --subject "<title> (#<N>)" --body ""`, the title being the one
+release-please gave the build. `RELEASE_MERGE_DRY_RUN=1` prints that command
+instead, and `make release-pr-check` runs the check alone. A push to main
+after the check makes the release PR stale, and the rebuild it gets then
+(`always-update`) moves its head, so `--match-head-commit` refuses the merge;
+one merged before that rebuild starts is caught after tagging by
+`release-sums` (below). Where main's ruleset requires a pull request's branch
+to be up to date before merging, GitHub refuses that merge itself.
 
 The check leaves one gap: a commit made through GitHub's API or web
 interface by the account `RELEASE_PLEASE_AUTHOR` names is committed and signed
@@ -410,9 +418,13 @@ repository's owner starts. A `RELEASE_PLEASE_TOKEN` secret moves the gap to
 whatever holds that token. Give release-please a GitHub App's token rather
 than a user's: the App's account (`<app-slug>[bot]`) is no one's to sign in as
 either, and GitHub signs the commits a bot makes through its API. A user's personal access
-token leaves the gap open to that user, and GitHub documents signing API
-commits only for bots ("Signature verification for bots" in its commit
-signature verification docs), so its commits may fail the check outright. An
+token leaves the gap open to that user. GitHub's commit signature
+verification docs describe its signing of commits made in its web interface
+and, under "Signature verification for bots", of API requests authenticated
+as a GitHub App or bot; they say nothing of API commits made with a user's
+token. Whatever the token, the `release-pr` run that first builds the release
+PR with it checks that build (`--build-only`), so a token whose commits GitHub
+does not commit as `web-flow` and verify fails that run. An
 installation token lasts an hour, so a secret cannot hold one: the
 `release-pr` and `release-please` jobs would mint it from the App's key
 (`actions/create-github-app-token`) in place of the secret. Set
