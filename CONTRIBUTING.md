@@ -379,12 +379,16 @@ with the release PR's title as its message, up to 100 files a commit
 vendors under `build/src/util/code-suggester`), so the chain's base is the
 head of main it was built from. release-please passes no author, committer or
 signature, so GitHub authors each of those commits as the token's account,
-commits it itself as `web-flow` and signs it. The check asks GitHub's API who
-made each commit, rather than trusting the names git records, and requires
-the author to be the account the `RELEASE_PLEASE_AUTHOR` repository variable
-names (`github-actions[bot]`, the `GITHUB_TOKEN`'s, while it is unset), the
-committer `web-flow`, and the signature one GitHub verified; an answer it
-cannot read fails the check. The `release-pr` workflow runs the same check of
+commits it itself as `web-flow` and signs it. The check reads each commit from
+GitHub's API and requires the author to be the account the
+`RELEASE_PLEASE_AUTHOR` repository variable names (`github-actions[bot]`, the
+`GITHUB_TOKEN`'s, while it is unset), the committer `web-flow`, and a
+signature GitHub verified; an answer it cannot read fails the check. GitHub
+reports the author and committer accounts by the emails git recorded, so a
+commit pushed from a clone under release-please's and GitHub's identities
+reads as both: the evidence is the signature, which only a commit GitHub made
+carries, and on a commit GitHub made as `web-flow` the author names the
+account it made the commit for. The `release-pr` workflow runs the same check of
 the build on the release PR it has just built (`--build-only`), so a build the
 merge check would refuse fails that run. A release PR built from an earlier head fails,
 `release PR built from <X>, main is at <Y>; wait for release-pr to rebuild it`:
@@ -397,7 +401,8 @@ hand, whatever its message or the identity it claims) fails as
 On a current build the merge commit gets the
 branch's tree, so that tree is what the check reads. `make release-merge` then
 lists the open release PR through GitHub's API, refuses unless GitHub shows it
-at the head the check read, and merges that head and no other, as a merge
+at the head the check read and it has the `autorelease: pending` label
+release-please finds a merged release PR by to tag it, and merges that head and no other, as a merge
 commit GitHub makes and signs: `gh pr merge <N> --merge --match-head-commit
 <head> --subject "<title> (#<N>)" --body ""`, the title being the one
 release-please gave the build. `RELEASE_MERGE_DRY_RUN=1` prints that command
@@ -405,8 +410,14 @@ instead, and `make release-pr-check` runs the check alone. A push to main
 after the check makes the release PR stale, and the rebuild it gets then
 (`always-update`) moves its head, so `--match-head-commit` refuses the merge;
 one merged before that rebuild starts is caught after tagging by
-`release-sums` (below). Where main's ruleset requires a pull request's branch
-to be up to date before merging, GitHub refuses that merge itself.
+`release-sums` (below). GitHub's merge takes no precondition on main, so a
+push to main in the seconds between the check's fetch and the merge is merged
+under the release PR, and the versions it releases then hold those commits
+without a release note naming them. `make release-merge` reads the merge
+back and fails (make's `Error 3`) listing them; the [release-please
+README](tools/release-please/README.md#operations) says how to add them to
+the release notes, or retract a version they don't fit. Merge nothing else to
+main while it runs.
 
 The check leaves one gap: a commit made through GitHub's API or web
 interface by the account `RELEASE_PLEASE_AUTHOR` names is committed and signed

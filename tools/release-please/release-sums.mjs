@@ -256,20 +256,22 @@ export function releaseBranchBuild(repoDir, target, head) {
   return { base: commits[0].parents[0], commits: commits.map(commit => commit.sha), title: commits[0].message.split('\n')[0].trim() };
 }
 
-// releaseBranchProvenance asks GitHub (api, github-api.mjs) who made each of
-// the release branch's commits, and returns why one is not release-please's,
-// or undefined: each must be authored by author's account and committed by
-// web-flow under a signature GitHub verified, which a commit pushed from a
-// clone, or made through the web interface by another account, is not. The
-// git author and committer a client writes are not evidence; GitHub's
-// accounts and verification are. An answer it cannot read throws.
-export async function releaseBranchProvenance(api, repository, commits, author) {
+// releaseBranchProvenance asks GitHub (api, github-api.mjs) about each of the
+// release branch's commits, and returns why one is not release-please's, or
+// undefined: each must be authored by author's account and committed by
+// web-flow under a signature GitHub verified. GitHub reports the author and
+// committer accounts by the emails git recorded, which a clone writes as it
+// likes, so they alone prove nothing: the evidence is GitHub's signature,
+// which only a commit GitHub made has, and a commit GitHub made as web-flow
+// names in its author the account it made it for. source, when given, says
+// where author came from. An answer it cannot read throws.
+export async function releaseBranchProvenance(api, repository, commits, author, source) {
   const account = (user, identity) => user?.login ?? `${identity?.name} <${identity?.email}> (no GitHub account)`;
   for (const sha of commits) {
     const endpoint = `repos/${repository}/commits/${sha}`;
     const answer = await api.get(endpoint);
     if (answer?.sha !== sha) throw new Error(`GET ${endpoint}: the answer is not that commit`);
-    if (answer.author?.login !== author) return `${sha} authored by ${account(answer.author, answer.commit?.author)}, where release-please's commits are authored by ${author}`;
+    if (answer.author?.login !== author) return `${sha} authored by ${account(answer.author, answer.commit?.author)}, where release-please's commits are authored by ${author}${source ? ` (${source})` : ''}`;
     if (answer.committer?.login !== WEB_FLOW) return `${sha} committed by ${account(answer.committer, answer.commit?.committer)}, where GitHub commits release-please's itself, as ${WEB_FLOW}`;
     const verification = answer.commit?.verification;
     if (verification?.verified !== true) return `${sha}'s signature is not one GitHub verified (${verification?.reason ?? 'no verification'}), where GitHub signs release-please's commits`;
@@ -289,26 +291,35 @@ export const RELEASE_PLEASE_AUTHOR_VARIABLE = 'RELEASE_PLEASE_AUTHOR';
 // branch.
 export async function releasePullRequestOptions({ api, repository, remote = 'origin', branch = 'main', env }) {
   const { BranchName } = await import('release-please/build/src/util/branch-name.js');
-  const author = await releasePleaseAuthor(api, repository, env);
+  const { account, source } = await releasePleaseAuthor(api, repository, env);
   return {
     remote,
     branch,
     releaseBranch: BranchName.ofTargetBranch(branch).toString(),
-    provenance: commits => releaseBranchProvenance(api, repository, commits, author),
+    provenance: commits => releaseBranchProvenance(api, repository, commits, account, source),
   };
 }
 
-// releasePleaseAuthor returns the account release-please's commits are
-// authored by: the RELEASE_PLEASE_AUTHOR repository variable, or
-// DEFAULT_RELEASE_PLEASE_AUTHOR while it is unset. A workflow passes the
-// variable in env (empty when unset), since its GITHUB_TOKEN cannot read
-// variables; elsewhere it is read through api, and an answer other than the
-// variable or a 404 throws.
+// releasePleaseAuthor returns {account, source}: the account release-please's
+// commits are authored by, the RELEASE_PLEASE_AUTHOR repository variable or
+// DEFAULT_RELEASE_PLEASE_AUTHOR while it is unset, and where it came from. A
+// workflow passes the variable in env (empty when unset), since its
+// GITHUB_TOKEN cannot read variables, and env overrides it anywhere; elsewhere
+// it is read through api, and an answer other than the variable or a 404
+// (which GitHub also gives a token that cannot see it) throws.
 export async function releasePleaseAuthor(api, repository, env) {
   const name = RELEASE_PLEASE_AUTHOR_VARIABLE;
-  if (name in env) return env[name] || DEFAULT_RELEASE_PLEASE_AUTHOR;
+  if (name in env) {
+    return env[name]
+      ? { account: env[name], source: `${name} in the environment` }
+      : { account: DEFAULT_RELEASE_PLEASE_AUTHOR, source: `the default: ${name} is empty in the environment` };
+  }
   try {
-    return (await api.find(`repos/${repository}/actions/variables/${name}`))?.value || DEFAULT_RELEASE_PLEASE_AUTHOR;
+    const variable = await api.find(`repos/${repository}/actions/variables/${name}`);
+    if (variable === undefined) return { account: DEFAULT_RELEASE_PLEASE_AUTHOR, source: `the default: GitHub reports no ${name} repository variable` };
+    return variable.value
+      ? { account: variable.value, source: `the ${name} repository variable` }
+      : { account: DEFAULT_RELEASE_PLEASE_AUTHOR, source: `the default: the ${name} repository variable is empty` };
   } catch (err) {
     const denied = err instanceof HttpError && (err.status === 401 || err.status === 403);
     throw new Error(`reading the ${name} repository variable${denied ? ", which needs a token that can (GITHUB_TOKEN, such as gh auth token's)" : ''}: ${err.message}`);

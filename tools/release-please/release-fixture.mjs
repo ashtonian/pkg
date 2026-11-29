@@ -27,49 +27,77 @@ export const provider = version => `module example.com/r/provider\n\ngo 1.27.0\n
 export const line = (version, goMod) => `example.com/r/core v${version}/go.mod ${goModSum(goMod)}\n`;
 export const manifest = version => `${JSON.stringify({ core: version, provider: version })}\n`;
 
-// Who GitHub says made a commit: its author's and committer's accounts (null
-// for none), and whether it verified the commit's signature.
-export const made = (author, committer, verified = committer === WEB_FLOW) => ({ author, committer, verified });
+// Identities git records. GitHub's API reports a commit's author and
+// committer accounts by the emails recorded, whoever wrote them, so a clone
+// can claim any account's; only the signature GitHub verified tells who made it.
+export const OWNER = { name: 'owner', email: 'owner@example.com' };
+export const NO_ACCOUNT = { name: 't', email: 't@example.com' };
+export const RELEASE_PLEASE_IDENTITY = { name: DEFAULT_RELEASE_PLEASE_AUTHOR, email: '41898282+github-actions[bot]@users.noreply.github.com' };
+export const GITHUB = { name: 'GitHub', email: 'noreply@github.com' };
+export const APP = { name: 'release-app[bot]', email: '1+release-app[bot]@users.noreply.github.com' };
+// The account GitHub links each email to; one not here has none.
+const ACCOUNTS = new Map([
+  [OWNER.email, 'owner'],
+  [RELEASE_PLEASE_IDENTITY.email, DEFAULT_RELEASE_PLEASE_AUTHOR],
+  [GITHUB.email, WEB_FLOW],
+  [APP.email, APP.name],
+]);
+
+// How a commit was made, as the author and committer git records and
+// whether GitHub signed it: a clone writes any identities and signs none, and
+// GitHub commits what it makes itself, as web-flow, and signs it.
+export const byClone = (author, committer) => ({ author, committer, byGitHub: false });
+export const byGitHub = author => ({ author, committer: GITHUB, byGitHub: true });
 // A commit the repository's owner pushed from a clone.
-export const BY_HAND = made('owner', 'owner');
+export const BY_HAND = byClone(OWNER, OWNER);
 // release-please's, through the GITHUB_TOKEN: GitHub authors it as the
 // token's account, commits it itself and signs it.
-export const RELEASE_PLEASE = made(DEFAULT_RELEASE_PLEASE_AUTHOR, WEB_FLOW);
+export const RELEASE_PLEASE = byGitHub(RELEASE_PLEASE_IDENTITY);
 
-// The open release PR the pulls API lists at head.
+// The open release PR the pulls API lists at head, with release-please's label.
 export const PULL_NUMBER = 7;
-export const pullRequest = (head, number = PULL_NUMBER) => ({ number, title: TITLE, head: { ref: RELEASE_BRANCH, sha: head }, base: { ref: 'main' } });
+export const RELEASE_LABEL = 'autorelease: pending';
+export const pullRequest = (head, { number = PULL_NUMBER, labels = [RELEASE_LABEL] } = {}) => ({
+  number,
+  title: TITLE,
+  head: { ref: RELEASE_BRANCH, sha: head },
+  base: { ref: 'main' },
+  labels: labels.map(name => ({ name })),
+});
 
 export function scratch(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-sums-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const gitAt = repo => (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', env }).trim();
+  const gitAt = repo => (...args) => execFileSync('git', ['-C', repo, '-c', `user.name=${OWNER.name}`, '-c', `user.email=${OWNER.email}`, ...args], { encoding: 'utf8', env }).trim();
   const work = path.join(dir, 'work');
   fs.mkdirSync(work);
   const git = gitAt(work);
   git('init', '-q', '-b', 'main');
 
-  // GitHub's view of each commit, by its SHA; a commit not in it is one
-  // pushed by hand. variable is the RELEASE_PLEASE_AUTHOR repository
+  // The commits GitHub made, by SHA; any other was pushed from a clone.
+  const madeByGitHub = new Set();
+  // What GitHub answers: variable is the RELEASE_PLEASE_AUTHOR repository
   // variable, unset when undefined; pulls, when set, the open release PRs
   // the pulls API lists, else PULL_NUMBER at the remote's release branch
-  // while it has one; and status, when set, answers every request with it.
-  const views = new Map();
-  const github = { variable: undefined, pulls: undefined, status: undefined };
-  const madeBy = (sha, view) => views.set(sha, view);
-  const answer = url => {
+  // while it has one; status, when set, answers every request with it; and
+  // rewrite, when set, takes each request's URL and {status, body} and
+  // returns the answer given instead.
+  const github = { variable: undefined, pulls: undefined, status: undefined, rewrite: undefined };
+  const answer = url => (github.rewrite ? github.rewrite(url, githubAnswer(url)) : githubAnswer(url));
+  const githubAnswer = url => {
     if (github.status !== undefined) return { status: github.status, body: {} };
     const commit = new RegExp(`^/repos/${REPOSITORY}/commits/([0-9a-f]{40})$`).exec(url.pathname);
     if (commit) {
-      const { author, committer, verified } = views.get(commit[1]) ?? BY_HAND;
+      const verified = madeByGitHub.has(commit[1]);
       // The names and emails git recorded, as whoever made the commit wrote them.
-      const [authorName, authorEmail, committerName, committerEmail] = git('log', '-1', '--format=%an%x00%ae%x00%cn%x00%ce', commit[1]).split('\0');
+      const [authorName, authorEmail, committerName, committerEmail, parents] = remoteGit('log', '-1', '--format=%an%x00%ae%x00%cn%x00%ce%x00%P', commit[1]).split('\0');
+      const account = email => (ACCOUNTS.has(email) ? { login: ACCOUNTS.get(email) } : null);
       return {
         body: {
           sha: commit[1],
-          // null for an email no GitHub account has.
-          author: author && { login: author },
-          committer: committer && { login: committer },
+          parents: parents.split(' ').filter(Boolean).map(sha => ({ sha })),
+          author: account(authorEmail),
+          committer: account(committerEmail),
           commit: {
             author: { name: authorName, email: authorEmail },
             committer: { name: committerName, email: committerEmail },
@@ -78,12 +106,22 @@ export function scratch(t) {
         },
       };
     }
+    const merged = new RegExp(`^/repos/${REPOSITORY}/pulls/(\\d+)$`).exec(url.pathname);
+    if (merged) {
+      // Merged once main's first-parent chain has a merge of the release
+      // branch's head, the commit GitHub reports it merged as. An open pull
+      // request's merge_commit_sha is GitHub's test merge, never on main.
+      const head = remoteGit('rev-parse', RELEASE_BRANCH);
+      const merge = remoteGit('rev-list', '--first-parent', '--merges', '--parents', 'main').split('\n')
+        .map(line => line.split(' ')).find(([, , second]) => second === head)?.[0];
+      return { body: { number: Number(merged[1]), head: { sha: head }, merged: merge !== undefined, merge_commit_sha: merge ?? 'f'.repeat(40) } };
+    }
     if (url.pathname === `/repos/${REPOSITORY}/pulls`) {
       const query = Object.fromEntries(url.searchParams);
       const owner = REPOSITORY.split('/')[0];
       if (query.state !== 'open' || query.head !== `${owner}:${RELEASE_BRANCH}` || query.base !== 'main') return { body: [] };
       if (github.pulls !== undefined) return { body: github.pulls };
-      const head = gitAt(dir)('--git-dir', remote, 'for-each-ref', '--format=%(objectname)', `refs/heads/${RELEASE_BRANCH}`);
+      const head = remoteGit('for-each-ref', '--format=%(objectname)', `refs/heads/${RELEASE_BRANCH}`);
       return { body: head === '' ? [] : [pullRequest(head)] };
     }
     if (url.pathname === `/repos/${REPOSITORY}/actions/variables/${RELEASE_PLEASE_AUTHOR_VARIABLE}` && github.variable !== undefined) {
@@ -100,17 +138,24 @@ export function scratch(t) {
     },
   });
 
-  // Commits files with message, made as view says; author, 'name <email>',
-  // is the identity git records, t's unless given.
-  const commit = (files, message, view = BY_HAND, { author } = {}) => {
+  // Commits files with message, made as view says.
+  const commit = (files, message, view = BY_HAND) => {
     for (const [name, content] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(work, name)), { recursive: true });
       fs.writeFileSync(path.join(work, name), content);
       git('add', name);
     }
-    git('commit', '-q', '-m', message, ...(author ? [`--author=${author}`] : []));
+    execFileSync('git', ['-C', work, 'commit', '-q', '-m', message], {
+      env: {
+        ...env,
+        GIT_AUTHOR_NAME: view.author.name,
+        GIT_AUTHOR_EMAIL: view.author.email,
+        GIT_COMMITTER_NAME: view.committer.name,
+        GIT_COMMITTER_EMAIL: view.committer.email,
+      },
+    });
     const sha = git('rev-parse', 'HEAD');
-    madeBy(sha, view);
+    if (view.byGitHub) madeByGitHub.add(sha);
     return sha;
   };
   const base = commit({
@@ -122,6 +167,7 @@ export function scratch(t) {
     'release-please-config.json': '{"separate-pull-requests": false, "packages": {"core": {}, "provider": {}}}\n',
   }, 'feat(core): first');
   const remote = path.join(dir, 'remote.git');
+  const remoteGit = (...args) => gitAt(dir)('--git-dir', remote, ...args);
   gitAt(dir)('clone', '-q', '--bare', work, remote);
   git('remote', 'add', 'origin', remote);
 
@@ -173,5 +219,5 @@ export function scratch(t) {
   };
   // make release-pr-check's check of the release PR from a clone.
   const prCheck = (repo, args = [], extra = {}) => run(CHECK_CLI, ['--checkout', repo, '--pull-request', ...args], extra);
-  return { git, commit, madeBy, github, api, base, releasePullRequest, push, changeCore, CHANGED, clone, cli, run, prCheck, remote, work };
+  return { git, commit, github, api, base, releasePullRequest, push, changeCore, CHANGED, clone, cli, run, prCheck, remote, work };
 }

@@ -7,17 +7,21 @@ import test from 'node:test';
 import { TagName } from 'release-please/build/src/util/tag-name.js';
 import { Version } from 'release-please/build/src/version.js';
 import { goModSum } from './gomod.mjs';
-import { BY_HAND, CHECK_CLI as CLI, CORE, RELEASE_BRANCH, RELEASE_PLEASE, REPOSITORY, TITLE, env, line, made, provider, scratch } from './release-fixture.mjs';
+import { APP, BY_HAND, CHECK_CLI as CLI, CORE, GITHUB, NO_ACCOUNT, OWNER, RELEASE_BRANCH, RELEASE_PLEASE, RELEASE_PLEASE_IDENTITY, REPOSITORY, TITLE, byClone, byGitHub, env, line, provider, scratch } from './release-fixture.mjs';
 import {
   DEFAULT_RELEASE_PLEASE_AUTHOR, WEB_FLOW, checkReleaseCommit, checkReleasePullRequest, corrections, pushedReleaseCommits, releaseBranchProvenance,
   releaseTag, releasesBetween, requiredSums,
 } from './release-sums.mjs';
 
+// Where the check says release-please's account came from.
+const NO_VARIABLE = 'the default: GitHub reports no RELEASE_PLEASE_AUTHOR repository variable';
+const EMPTY_IN_ENV = 'the default: RELEASE_PLEASE_AUTHOR is empty in the environment';
 // The release PR check called directly, its commits' provenance read from
-// the fixture's API in memory.
-const check = (fixture, repo, author = DEFAULT_RELEASE_PLEASE_AUTHOR) => checkReleasePullRequest(repo, {
+// the fixture's API in memory, the account from where the command, with no
+// variable set, takes it.
+const check = (fixture, repo, author = DEFAULT_RELEASE_PLEASE_AUTHOR, source = NO_VARIABLE) => checkReleasePullRequest(repo, {
   releaseBranch: RELEASE_BRANCH,
-  provenance: commits => releaseBranchProvenance(fixture.api, REPOSITORY, commits, author),
+  provenance: commits => releaseBranchProvenance(fixture.api, REPOSITORY, commits, author, source),
 });
 const okLine = (head, target) =>
   `go.work.sum: ${RELEASE_BRANCH} at ${head}, merged into origin/main at ${target}, holds the 1 go.mod checksum its release of 2 modules requires; merge it with --match-head-commit ${head}\n`;
@@ -114,7 +118,7 @@ test('a release PR whose go.work.sum holds another checksum beside the right one
 // as release-please's account.
 test("a release branch is release-please's build only as one chain of its one message that GitHub made for it", async t => {
   const fixture = scratch(t);
-  const { git, commit, madeBy, releasePullRequest, changeCore, clone, prCheck } = fixture;
+  const { git, commit, releasePullRequest, changeCore, clone, prCheck } = fixture;
   // Builds the release PR on main, then changes the branch with change and
   // pushes it: its head, and the commit the check names, the one change
   // returns or else the head.
@@ -135,15 +139,18 @@ test("a release branch is release-please's build only as one chain of its one me
     // A commit with the build's message, pushed onto it from a clone.
     ['by hand', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, BY_HAND), head => `${head} authored by owner, where release-please's commits are authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}`],
     // One pushed from a clone under an email no GitHub account has.
-    ['no account', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, made(null, null)), head => `${head} authored by t <t@example.com> (no GitHub account), where `],
-    // One pushed from a clone under the identity GitHub gives release-please's.
-    ['claiming release-please', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, BY_HAND, { author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>' }), head => `${head} authored by owner, where `],
+    ['no account', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, byClone(NO_ACCOUNT, NO_ACCOUNT)), head => `${head} authored by t <t@example.com> (no GitHub account), where `],
+    // One pushed from a clone under release-please's author identity: GitHub
+    // reports its author as release-please's account, by the email.
+    ['claiming release-please', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, byClone(RELEASE_PLEASE_IDENTITY, OWNER)), head => `${head} committed by owner, where GitHub commits release-please's itself, as ${WEB_FLOW}`],
+    // One pushed from a clone under release-please's and GitHub's identities:
+    // both accounts read as release-please's build, and only the signature refuses it.
+    ['claiming release-please and GitHub', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, byClone(RELEASE_PLEASE_IDENTITY, GITHUB)), head => `${head}'s signature is not one GitHub verified (unsigned), where GitHub signs release-please's commits`],
     // One edited through GitHub's web interface: GitHub commits and signs it.
-    ['edited on GitHub', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, made('owner', WEB_FLOW)), head => `${head} authored by owner, where `],
+    ['edited on GitHub', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, byGitHub(OWNER)), head => `${head} authored by owner, where `],
     // release-please's commit amended and pushed: its author kept, its committer not.
     ['amended', () => {
       git('commit', '-q', '--amend', '--no-edit');
-      madeBy(git('rev-parse', 'HEAD'), made(DEFAULT_RELEASE_PLEASE_AUTHOR, 'owner'));
     }, head => `${head} committed by owner, where GitHub commits release-please's itself, as ${WEB_FLOW}`],
     // A commit by hand beneath one of release-please's: every commit counts.
     ['beneath', () => {
@@ -151,8 +158,6 @@ test("a release branch is release-please's build only as one chain of its one me
       commit({ 'core/MORE.md': 'm\n' }, TITLE, RELEASE_PLEASE);
       return hand;
     }, named => `${named} authored by owner, where `],
-    // Committed as web-flow, with no signature GitHub verified.
-    ['unverified', () => commit({ 'core/NOTES.md': 'n\n' }, TITLE, made(DEFAULT_RELEASE_PLEASE_AUTHOR, WEB_FLOW, false)), head => `${head}'s signature is not one GitHub verified (unsigned), where GitHub signs release-please's commits`],
     // Another message, made by release-please's account.
     ['edited', () => commit({ 'core/NOTES.md': 'n\n' }, 'docs: notes', RELEASE_PLEASE), head => `${head}'s message differs from `],
     // main merged into the branch.
@@ -190,27 +195,31 @@ test("a release branch is release-please's build only as one chain of its one me
 test("the account release-please's commits are authored by is the RELEASE_PLEASE_AUTHOR variable's", async t => {
   const fixture = scratch(t);
   const { git, github, releasePullRequest, clone, prCheck } = fixture;
-  const head = releasePullRequest({ view: made('release-app[bot]', WEB_FLOW) });
+  const head = releasePullRequest({ view: byGitHub(APP) });
   const target = git('rev-parse', 'main');
-  const authored = `${head} authored by release-app[bot], where release-please's commits are authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}`;
+  // The refusal names where the account came from: a stray value in a shell
+  // overrides the variable.
+  const authored = source => `${head} authored by release-app[bot], where release-please's commits are authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR} (${source})`;
 
-  assert.equal((await prCheck(clone())).stdout, notBuild(authored, head, target));
-  assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: '' })).stdout, notBuild(authored, head, target));
+  assert.equal((await prCheck(clone())).stdout, notBuild(authored(NO_VARIABLE), head, target));
+  assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: '' })).stdout, notBuild(authored(EMPTY_IN_ENV), head, target));
   // As the release-pr workflow's step fails on it.
   const annotated = await prCheck(clone(), ['--build-only'], { RELEASE_PLEASE_AUTHOR: '', GITHUB_ACTIONS: 'true' });
   assert.equal(annotated.status, 1, annotated.stdout + annotated.stderr);
-  assert.ok(annotated.stdout.startsWith(`::error title=release PR::release PR is not release-please's build: ${authored} (`), annotated.stdout);
+  assert.ok(annotated.stdout.startsWith(`::error title=release PR::release PR is not release-please's build: ${authored(EMPTY_IN_ENV)} (`), annotated.stdout);
   assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: 'release-app[bot]' })).stdout, okLine(head, target));
   github.variable = 'release-app[bot]';
   assert.equal((await prCheck(clone())).stdout, okLine(head, target));
   // The workflow's value is the variable's, as the workflow read it.
-  assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: '' })).stdout, notBuild(authored, head, target));
+  assert.equal((await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: '' })).stdout, notBuild(authored(EMPTY_IN_ENV), head, target));
 
   // Its commits by github-actions[bot] are then another account's.
   const bot = releasePullRequest();
   const run = await prCheck(clone());
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.equal(run.stdout, notBuild(`${bot} authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}, where release-please's commits are authored by release-app[bot]`, bot, target));
+  assert.equal(run.stdout, notBuild(`${bot} authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}, where release-please's commits are authored by release-app[bot] (the RELEASE_PLEASE_AUTHOR repository variable)`, bot, target));
+  const overridden = await prCheck(clone(), [], { RELEASE_PLEASE_AUTHOR: 'other[bot]' });
+  assert.equal(overridden.stdout, notBuild(`${bot} authored by ${DEFAULT_RELEASE_PLEASE_AUTHOR}, where release-please's commits are authored by other[bot] (RELEASE_PLEASE_AUTHOR in the environment)`, bot, target));
 });
 
 test("the release PR check fails closed when GitHub's answers cannot be read", async t => {
