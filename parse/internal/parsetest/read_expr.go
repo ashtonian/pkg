@@ -119,7 +119,8 @@ func NewComputedResources(p *parse.Provider) (*parse.Resource[AccessGroup], *par
 
 // NewAccessGroups declares access_groups on p, without relations.
 func NewAccessGroups(p *parse.Provider) *parse.Resource[AccessGroup] {
-	return parse.MustResource[AccessGroup](p, "access_groups", parse.TenantColumn("tenant_id"), parse.ReadExpr("size", parse.SQL(GroupSizeExpr)))
+	accessGroups := parse.MustResource[AccessGroup](p, "access_groups", parse.TenantColumn("tenant_id"), parse.ReadExpr("size", parse.SQL(GroupSizeExpr)))
+	return accessGroups
 }
 
 // NewComputedAccounts declares accounts on its groups' provider, its group
@@ -141,11 +142,12 @@ func NewAccountTenants(accounts *parse.Resource[ComputedAccount]) *parse.Resourc
 // ComputedAccountOptions declares accounts and its computed columns, its
 // group keys read through groupIDs.
 func ComputedAccountOptions(groupIDs parse.ColumnExpr, opts ...parse.ResourceOption) []parse.ResourceOption {
-	return append([]parse.ResourceOption{
+	computedAccountOptions := append([]parse.ResourceOption{
 		parse.TenantColumn("tenant_id"), parse.PageSize(2, 10),
 		parse.ReadExpr("member_count", parse.SQL(MemberCountExpr)),
 		parse.ReadExpr("email", emailExpr),
 		parse.ReadExpr("group_ids", groupIDs),
 		parse.ReadExpr("contact", contactExpr),
 	}, opts...)
+	return computedAccountOptions
 }

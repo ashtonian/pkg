@@ -30,30 +30,36 @@ type pathPattern struct {
 // so it is refused rather than left to match silently.
 func parsePattern(text string) (pathPattern, error) {
 	if text == "" {
-		return pathPattern{}, fmt.Errorf("pattern %q names no path", text)
+		err := fmt.Errorf("pattern %q names no path", text)
+		return pathPattern{}, err
 	}
 	// Request paths are pointers, looked up by their text: a key without
 	// the slash would never match, and a policy would hold two keys for one
 	// path.
 	if !strings.HasPrefix(text, "/") {
-		return pathPattern{}, fmt.Errorf("pattern %q is not a JSON Pointer: it must begin with /", text)
+		err := fmt.Errorf("pattern %q is not a JSON Pointer: it must begin with /", text)
+		return pathPattern{}, err
 	}
 	_, err := core.ParsePointer(text)
 	if err != nil {
-		return pathPattern{}, fmt.Errorf("pattern %q: %w", text, err)
+		err = fmt.Errorf("pattern %q: %w", text, err)
+		return pathPattern{}, err
 	}
 	tokens := pointerTokens(text)
 	for _, tok := range tokens {
 		if strings.Contains(tok, wildcardOne) && !isWildcardToken(tok) {
-			return pathPattern{}, fmt.Errorf("pattern %q: token %q is neither a literal nor * (one token) nor ** (any number); a token cannot hold * among other characters", text, tok)
+			err = fmt.Errorf("pattern %q: token %q is neither a literal nor * (one token) nor ** (any number); a token cannot hold * among other characters", text, tok)
+			return pathPattern{}, err
 		}
 	}
-	return pathPattern{text: text, tokens: tokens}, nil
+	pattern := pathPattern{text: text, tokens: tokens}
+	return pattern, nil
 }
 
 // matches reports whether the pattern matches path's tokens.
 func (p pathPattern) matches(path []string) bool {
-	return slices.Contains(p.states(path), len(p.tokens))
+	matches := slices.Contains(p.states(path), len(p.tokens))
+	return matches
 }
 
 // matchesBelow reports whether the pattern matches a path strictly below
@@ -69,7 +75,10 @@ func (p pathPattern) matchesBelow(path []string) bool {
 }
 
 // reaches reports whether the pattern matches path or a path below it.
-func (p pathPattern) reaches(path []string) bool { return len(p.states(path)) > 0 }
+func (p pathPattern) reaches(path []string) bool {
+	reaches := len(p.states(path)) > 0
+	return reaches
+}
 
 // remainders are the patterns a path below path must still match, one per
 // way the pattern can have matched path's tokens: suffixes of the pattern.
@@ -133,27 +142,34 @@ func (p pathPattern) close(reached []bool) {
 // literal tokens, then fewer `**`, then fewer `*`, then more tokens, then by
 // text, so selection among overlapping patterns never depends on map order.
 func compareSpecificity(a, b pathPattern) int {
-	if c := cmp.Compare(b.literalPrefix(), a.literalPrefix()); c != 0 {
+	c := cmp.Compare(b.literalPrefix(), a.literalPrefix())
+	if c != 0 {
 		return c
 	}
-	if c := cmp.Compare(a.count(wildcardAny), b.count(wildcardAny)); c != 0 {
+	c = cmp.Compare(a.count(wildcardAny), b.count(wildcardAny))
+	if c != 0 {
 		return c
 	}
-	if c := cmp.Compare(a.count(wildcardOne), b.count(wildcardOne)); c != 0 {
+	c = cmp.Compare(a.count(wildcardOne), b.count(wildcardOne))
+	if c != 0 {
 		return c
 	}
-	if c := cmp.Compare(len(b.tokens), len(a.tokens)); c != 0 {
+	c = cmp.Compare(len(b.tokens), len(a.tokens))
+	if c != 0 {
 		return c
 	}
-	return strings.Compare(a.text, b.text)
+	specificity := strings.Compare(a.text, b.text)
+	return specificity
 }
 
 // literalPrefix is the number of literal tokens before the first wildcard.
 func (p pathPattern) literalPrefix() int {
-	if i := slices.IndexFunc(p.tokens, isWildcardToken); i >= 0 {
+	i := slices.IndexFunc(p.tokens, isWildcardToken)
+	if i >= 0 {
 		return i
 	}
-	return len(p.tokens)
+	literalPrefix := len(p.tokens)
+	return literalPrefix
 }
 
 func (p pathPattern) count(wildcard string) int {
@@ -168,9 +184,15 @@ func (p pathPattern) count(wildcard string) int {
 
 // isWildcard reports a pattern with a wildcard token, which matches by
 // pattern rather than by its own text.
-func (p pathPattern) isWildcard() bool { return slices.ContainsFunc(p.tokens, isWildcardToken) }
+func (p pathPattern) isWildcard() bool {
+	isWildcard := slices.ContainsFunc(p.tokens, isWildcardToken)
+	return isWildcard
+}
 
-func isWildcardToken(t string) bool { return t == wildcardOne || t == wildcardAny }
+func isWildcardToken(t string) bool {
+	ok := t == wildcardOne || t == wildcardAny
+	return ok
+}
 
 // pointerTokens are a JSON Pointer's or pattern's reference tokens, still
 // escaped: "" (the whole document) has none, "/" one empty token, and "/a//b"
@@ -179,7 +201,8 @@ func pointerTokens(s string) []string {
 	if s == "" {
 		return nil
 	}
-	return strings.Split(strings.TrimPrefix(s, "/"), "/")
+	tokens := strings.Split(strings.TrimPrefix(s, "/"), "/")
+	return tokens
 }
 
 // joinPointer is the JSON Pointer of escaped tokens.
@@ -187,5 +210,6 @@ func joinPointer(tokens []string) string {
 	if len(tokens) == 0 {
 		return ""
 	}
-	return "/" + strings.Join(tokens, "/")
+	pointer := "/" + strings.Join(tokens, "/")
+	return pointer
 }

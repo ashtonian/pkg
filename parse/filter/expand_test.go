@@ -206,7 +206,10 @@ type pairRow struct {
 	state         string
 }
 
-func (r *pairRows) Next() bool { return r.i < len(r.rows) }
+func (r *pairRows) Next() bool {
+	ok := r.i < len(r.rows)
+	return ok
+}
 func (r *pairRows) Err() error { return nil }
 func (r *pairRows) Scan(dest ...any) error {
 	row := r.rows[r.i]

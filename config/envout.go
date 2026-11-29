@@ -25,11 +25,13 @@ func PrintEnv(cfg any, envPrefix string, opts ...PrintOption) error {
 	}
 	prefixes := po.envPrefixes(envPrefix)
 	if len(prefixes) == 0 {
-		return errors.New("config: PrintEnv needs an environment prefix")
+		err := errors.New("config: PrintEnv needs an environment prefix")
+		return err
 	}
 	t := reflect.TypeOf(cfg)
 	if t == nil {
-		return errors.New("config: PrintEnv needs a config")
+		err := errors.New("config: PrintEnv needs a config")
+		return err
 	}
 	t = derefType(t)
 	root, err := rootSchema(t)
@@ -74,7 +76,8 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 	case n.kind == outNull:
 		e.ew.printf("# %s is null; no variable sets that\n", p)
 	case n.redacted:
-		if name, ok := e.name(p); ok {
+		name, ok := e.name(p)
+		if ok {
 			e.ew.printf("# %s is sensitive and not shown\n# export %s=\n", p, name)
 			return
 		}
@@ -94,8 +97,10 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 		e.mapping(p, s, n)
 	case n.kind == outList && s.kind == nodeList && s.elem.kind != nodeBranch && scalarItems(n):
 		sep := ","
-		if c, _, err := e.root.walkTo(cursor{}, p); err == nil {
-			if tagged, ok := c.owner.Tag.Lookup("sep"); ok {
+		c, _, err := e.root.walkTo(cursor{}, p)
+		if err == nil {
+			tagged, ok := c.owner.Tag.Lookup("sep")
+			if ok {
 				sep = tagged
 			}
 		}
@@ -104,8 +109,9 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 			items[i] = scalarText(item.scalar)
 			// Splitting trims elements and drops empty ones (ListElements), so
 			// such an element would not survive the variable.
-			if sep != "none" && (strings.Contains(items[i], sep) || strings.TrimSpace(items[i]) != items[i] || items[i] == "") ||
-				len(n.items) == 1 && items[i] == "" || sep == "none" && len(n.items) > 1 {
+			matched := sep != "none" && (strings.Contains(items[i], sep) || strings.TrimSpace(items[i]) != items[i] || items[i] == "") ||
+				len(n.items) == 1 && items[i] == "" || sep == "none" && len(n.items) > 1
+			if matched {
 				e.ew.printf("# %s: its list cannot be represented by a variable; set it in a config file\n", p)
 				return
 			}
@@ -124,7 +130,8 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 // jsonField reports a format:"json" field at p, whose variable holds JSON.
 func (e *envWriter) jsonField(p keyPath) bool {
 	c, _, err := e.root.walkTo(cursor{}, p)
-	return err == nil && len(p) > 0 && p[len(p)-1].kind == segField && jsonFormat(c.owner.Tag)
+	jsonField := err == nil && len(p) > 0 && p[len(p)-1].kind == segField && jsonFormat(c.owner.Tag)
+	return jsonField
 }
 
 func holdsRedacted(n *outNode) bool {
@@ -136,7 +143,8 @@ func holdsRedacted(n *outNode) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(n.items, holdsRedacted)
+	containsFunc := slices.ContainsFunc(n.items, holdsRedacted)
+	return containsFunc
 }
 
 func scalarItems(n *outNode) bool {
@@ -176,7 +184,8 @@ func (e *envWriter) name(p keyPath) (string, bool) {
 	}
 	name := strings.Join(parts, "_")
 	readings := e.schema.readings(name)
-	if len(readings) != 1 || readings[0].key != p.String() {
+	matched := len(readings) != 1 || readings[0].key != p.String()
+	if matched {
 		return "", false
 	}
 	return name, true

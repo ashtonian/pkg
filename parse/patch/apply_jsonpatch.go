@@ -40,11 +40,13 @@ func (r *jsonPatchRun) apply(doc map[string]any, ops []map[string]any, indexes [
 		}
 		encoded, err := r.codec.Encode(value)
 		if err != nil {
-			return nil, fmt.Errorf("patch: encoding copy source: %w", err)
+			err = fmt.Errorf("patch: encoding copy source: %w", err)
+			return nil, err
 		}
 		r.copied += int64(len(encoded))
 		if r.copyBudget > 0 && r.copied > r.copyBudget {
-			return nil, copyBudgetError(indexes[k], r.copyBudget)
+			err = copyBudgetError(indexes[k], r.copyBudget)
+			return nil, err
 		}
 	}
 	doc, ops, restore, err := r.escapeEmptyKeys(doc, ops)
@@ -53,27 +55,34 @@ func (r *jsonPatchRun) apply(doc map[string]any, ops []map[string]any, indexes [
 	}
 	patchJSON, err := r.codec.Encode(ops)
 	if err != nil {
-		return nil, fmt.Errorf("patch: encoding patch operations: %w", err)
+		err = fmt.Errorf("patch: encoding patch operations: %w", err)
+		return nil, err
 	}
 	decoded, err := jsonpatch.DecodePatch(patchJSON)
 	if err != nil {
-		return nil, fmt.Errorf("patch: decoding patch operations: %w", err)
+		err = fmt.Errorf("patch: decoding patch operations: %w", err)
+		return nil, err
 	}
 	docJSON, err := r.codec.Encode(doc)
 	if err != nil {
-		return nil, fmt.Errorf("patch: encoding document: %w", err)
+		err = fmt.Errorf("patch: encoding document: %w", err)
+		return nil, err
 	}
 	opts := jsonpatch.NewApplyOptions()
 	opts.SupportNegativeIndices = false // RFC 6901: array indices are non-negative
 	patched, err := decoded.ApplyWithOptions(docJSON, opts)
 	if err != nil {
-		return nil, r.failedOperation(decoded, docJSON, opts, indexes, err)
+		err = r.failedOperation(decoded, docJSON, opts, indexes, err)
+		return nil, err
 	}
 	var out map[string]any
-	if err := r.codec.Decode(patched, &out); err != nil {
-		return nil, fmt.Errorf("patch: decoding patched document: %w", err)
+	err = r.codec.Decode(patched, &out)
+	if err != nil {
+		err = fmt.Errorf("patch: decoding patched document: %w", err)
+		return nil, err
 	}
-	return restore(out), nil
+	entries := restore(out)
+	return entries, nil
 }
 
 // failedOperation is the error of the run's first operation that fails,
@@ -97,8 +106,9 @@ func (r *jsonPatchRun) failedOperation(ops jsonpatch.Patch, doc []byte, opts *js
 }
 
 func copyBudgetError(offset int, budget int64) error {
-	return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("operation %d: copy operations exceed the %d-byte budget", offset, budget),
+	err := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("operation %d: copy operations exceed the %d-byte budget", offset, budget),
 		core.WithIndex(offset))
+	return err
 }
 
 // escapeEmptyKeys isolates json-patch's special treatment of an empty object
@@ -113,7 +123,8 @@ func (r *jsonPatchRun) escapeEmptyKeys(doc map[string]any, ops []map[string]any)
 	used := make(map[string]bool)
 	for _, op := range ops {
 		for _, key := range []string{memberPath, memberFrom} {
-			if pointer, ok := op[key].(string); ok {
+			pointer, ok := op[key].(string)
+			if ok {
 				tokens, err := core.ParsePointer(pointer)
 				if err != nil {
 					return nil, nil, nil, err
@@ -132,10 +143,12 @@ func (r *jsonPatchRun) escapeEmptyKeys(doc map[string]any, ops []map[string]any)
 	// inside them.
 	encoded, err := r.codec.Encode(ops)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("patch: encoding patch operations: %w", err)
+		err = fmt.Errorf("patch: encoding patch operations: %w", err)
+		return nil, nil, nil, err
 	}
 	var wire []map[string]any
-	if err := r.codec.Decode(encoded, &wire); err != nil {
+	err = r.codec.Decode(encoded, &wire)
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	var collect func(any)
@@ -180,8 +193,12 @@ func (r *jsonPatchRun) escapeEmptyKeys(doc map[string]any, ops []map[string]any)
 			op[memberValue] = renameKey(value, "", sentinel)
 		}
 	}
-	restore := func(v map[string]any) map[string]any { return renameMapKey(v, sentinel, "") }
-	return renameMapKey(doc, "", sentinel), wire, restore, nil
+	restore := func(v map[string]any) map[string]any {
+		restore := renameMapKey(v, sentinel, "")
+		return restore
+	}
+	mapKey := renameMapKey(doc, "", sentinel)
+	return mapKey, wire, restore, nil
 }
 
 func renameMapKey(m map[string]any, from, to string) map[string]any {
@@ -198,7 +215,8 @@ func renameMapKey(m map[string]any, from, to string) map[string]any {
 func renameKey(value any, from, to string) any {
 	switch v := value.(type) {
 	case map[string]any:
-		return renameMapKey(v, from, to)
+		key := renameMapKey(v, from, to)
+		return key
 	case []any:
 		out := make([]any, len(v))
 		for i, child := range v {

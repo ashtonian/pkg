@@ -11,7 +11,8 @@ type Order struct {
 // String is the order as the sort parameter spells it: field, or -field.
 func (o Order) String() string {
 	if o.desc {
-		return "-" + o.field
+		s := "-" + o.field
+		return s
 	}
 	return o.field
 }
@@ -25,5 +26,6 @@ func (s Sort) String() string {
 	for i, o := range s {
 		parts[i] = o.String()
 	}
-	return strings.Join(parts, ",")
+	joined := strings.Join(parts, ",")
+	return joined
 }

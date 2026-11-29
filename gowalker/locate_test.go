@@ -49,14 +49,16 @@ func TestLocate(t *testing.T) {
 	x := locator(t, reflect.TypeFor[Outer](), path.Field("x"))
 	var row Outer
 	root := reflect.ValueOf(&row).Elem()
-	if _, err := x.Locate(root); !errors.Is(err, gowalker.ErrNil) || row.LocateInnerExported != nil {
+	_, err := x.Locate(root)
+	if !errors.Is(err, gowalker.ErrNil) || row.LocateInnerExported != nil {
 		t.Fatalf("without allocation: %v, %+v", err, row)
 	}
 	location, err := x.Locate(root, gowalker.WithPointerAllocation())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.LocateInnerExported == nil || location.Addr().Interface() != &row.X {
+	unexpected := row.LocateInnerExported == nil || location.Addr().Interface() != &row.X
+	if unexpected {
 		t.Fatalf("location %v is not row.X", location)
 	}
 	location.SetInt(7)
@@ -64,13 +66,17 @@ func TestLocate(t *testing.T) {
 		t.Fatalf("row.X = %d", row.X)
 	}
 	y := locator(t, reflect.TypeFor[Outer](), path.Field("y"))
-	if location, err := y.Locate(root); err != nil || location.Addr().Interface() != &row.Y {
+	location, err = y.Locate(root)
+	unexpected = err != nil || location.Addr().Interface() != &row.Y
+	if unexpected {
 		t.Fatalf("y: %v, %v", location, err)
 	}
-	if _, err := y.Locate(reflect.ValueOf(row)); !errors.Is(err, gowalker.ErrAccess) {
+	_, err = y.Locate(reflect.ValueOf(row))
+	if !errors.Is(err, gowalker.ErrAccess) {
 		t.Errorf("an unsettable root: %v", err)
 	}
-	if _, err := y.Locate(reflect.ValueOf(&row)); !errors.Is(err, gowalker.ErrType) {
+	_, err = y.Locate(reflect.ValueOf(&row))
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Errorf("a pointer root: %v", err)
 	}
 }
@@ -94,7 +100,8 @@ func TestLocate_Refusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			row := tc.row
 			before := row
-			if _, err := locator(t, typ, tc.steps...).Locate(reflect.ValueOf(&row).Elem(), allocate...); !errors.Is(err, tc.want) {
+			_, err := locator(t, typ, tc.steps...).Locate(reflect.ValueOf(&row).Elem(), allocate...)
+			if !errors.Is(err, tc.want) {
 				t.Fatalf("%v, want %v", err, tc.want)
 			}
 			if !reflect.DeepEqual(row, before) {
@@ -105,7 +112,8 @@ func TestLocate_Refusals(t *testing.T) {
 	// SetValue still writes the struct held in a map back.
 	row := locateRow{}
 	byval := locator(t, typ, path.Field("byval"), path.Key("a"), path.Field("x"))
-	if err := byval.SetValue(reflect.ValueOf(&row).Elem(), reflect.ValueOf(3), allocate...); err != nil || row.Byval["a"].X != 3 {
+	err := byval.SetValue(reflect.ValueOf(&row).Elem(), reflect.ValueOf(3), allocate...)
+	if err != nil || row.Byval["a"].X != 3 {
 		t.Fatalf("SetValue: %v, %+v", err, row)
 	}
 }
@@ -115,7 +123,8 @@ func TestLocate_Refusals(t *testing.T) {
 func TestLocate_AllocatesThroughMaps(t *testing.T) {
 	var row locateRow
 	x := locator(t, reflect.TypeFor[locateRow](), path.Field("byref"), path.Key("a"), path.Field("x"))
-	if _, err := x.Locate(reflect.ValueOf(&row).Elem(), gowalker.WithPointerAllocation()); !errors.Is(err, gowalker.ErrNil) || row.Byref != nil {
+	_, err := x.Locate(reflect.ValueOf(&row).Elem(), gowalker.WithPointerAllocation())
+	if !errors.Is(err, gowalker.ErrNil) || row.Byref != nil {
 		t.Fatalf("without map allocation: %v, %+v", err, row)
 	}
 	location, err := x.Locate(reflect.ValueOf(&row).Elem(), gowalker.WithPointerAllocation(), gowalker.WithMapAllocation())
@@ -130,7 +139,9 @@ func TestLocate_AllocatesThroughMaps(t *testing.T) {
 	inner := &locateInner{}
 	row.Any = inner
 	viaAny := locator(t, reflect.TypeFor[locateRow](), path.Field("any"), path.Deref(), path.Deref(), path.Field("x"))
-	if location, err := viaAny.Locate(reflect.ValueOf(&row).Elem()); err != nil || location.Addr().Interface() != &inner.X {
+	location, err = viaAny.Locate(reflect.ValueOf(&row).Elem())
+	unexpected := err != nil || location.Addr().Interface() != &inner.X
+	if unexpected {
 		t.Fatalf("through an interface: %v, %v", location, err)
 	}
 }

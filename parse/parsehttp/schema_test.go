@@ -205,11 +205,13 @@ func tenantServer(t *testing.T, hook *errorRecorder, viewErr error) (*httptest.S
 		case "failing":
 			return nil, viewErr
 		case "missing":
-			return nil, core.NewError(parse.ECodeSchemaNotFound, "no tenant missing")
+			newErrorErr := core.NewError(parse.ECodeSchemaNotFound, "no tenant missing")
+			return nil, newErrorErr
 		case "other":
 			return others, nil
 		}
-		return gizmos.WithPaths(decls[tenant])
+		view, withPathsErr := gizmos.WithPaths(decls[tenant])
+		return view, withPathsErr
 	}
 	reg := parse.NewSchemaRegistry()
 	require.NoError(t, parse.RegisterResourceViews(reg, gizmos, view))

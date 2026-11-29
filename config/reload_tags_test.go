@@ -49,7 +49,11 @@ func TestReloadTags_MetadataAndRouting(t *testing.T) {
 			if enabled {
 				opts = append(opts, WithReloadTagChecks())
 			}
-			r, err := NewReloaderFunc(t.Context(), func(context.Context) (*reloadConfig, error) { copy := value; return &copy, nil }, opts...)
+			r, err := NewReloaderFunc(t.Context(), func(context.Context) (*reloadConfig, error) {
+				copy := value
+				config := &copy
+				return config, nil
+			}, opts...)
 			require.NoError(t, err)
 			stopReloader(t, r)
 			require.Len(t, events, 1)
@@ -78,7 +82,10 @@ func TestReloadTags_UntaggedSchemaKeepsPrefixRouting(t *testing.T) {
 		Count int `koanf:"count"`
 	}
 	value, calls := 1, 0
-	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { return &cfg{Count: value}, nil }, WithReloadTagChecks(),
+	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) {
+		p := &cfg{Count: value}
+		return p, nil
+	}, WithReloadTagChecks(),
 		WithApplier(Applier[cfg]{Name: "count", Prefixes: []string{"count"}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { calls++; return ApplyResult{}, nil }}))
 	require.NoError(t, err)
 	stopReloader(t, r)
@@ -94,7 +101,10 @@ func TestReloadTags_RestartWithoutAppliers(t *testing.T) {
 		Count int `koanf:"count" reload:"restart"`
 	}
 	value := 1
-	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { return &cfg{Count: value}, nil }, WithReloadTags())
+	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) {
+		p := &cfg{Count: value}
+		return p, nil
+	}, WithReloadTags())
 	require.NoError(t, err)
 	stopReloader(t, r)
 	value++
@@ -156,7 +166,11 @@ func TestReloadTags_OwnershipChecks(t *testing.T) {
 					Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { return ApplyResult{}, nil }}))
 			}
 			loaded := false
-			r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { loaded = true; return &cfg{}, nil }, opts...)
+			r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) {
+				loaded = true
+				p := &cfg{}
+				return p, nil
+			}, opts...)
 			if tt.want != "" {
 				require.ErrorIs(t, err, ErrSchema)
 				assert.Contains(t, err.Error(), tt.want)
@@ -175,7 +189,11 @@ func TestReloadTags_MixedStructuralChangeWaitsForRestart(t *testing.T) {
 	}
 	value := cfg{}
 	calls := 0
-	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { copy := value; return &copy, nil }, WithReloadTagChecks(),
+	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) {
+		copy := value
+		p := &copy
+		return p, nil
+	}, WithReloadTagChecks(),
 		WithApplier(Applier[cfg]{Name: "section", Prefixes: []string{"section"}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { calls++; return ApplyResult{}, nil }}))
 	require.NoError(t, err)
 	stopReloader(t, r)
@@ -229,7 +247,10 @@ func TestReloadTags_FixedArrayOwnership(t *testing.T) {
 	for _, key := range []string{"values[0]", "values[1]"} {
 		opts = append(opts, WithApplier(Applier[cfg]{Name: key, Prefixes: []string{key}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { return ApplyResult{}, nil }}))
 	}
-	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { return &cfg{}, nil }, opts...)
+	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) {
+		p := &cfg{}
+		return p, nil
+	}, opts...)
 	require.NoError(t, err)
 	stopReloader(t, r)
 }
@@ -240,7 +261,11 @@ func TestReloadTags_EmptyObjectHasLivePresence(t *testing.T) {
 	}
 	value := cfg{}
 	var keys []string
-	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { copy := value; return &copy, nil }, WithReloadTagChecks(),
+	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) {
+		copy := value
+		p := &copy
+		return p, nil
+	}, WithReloadTagChecks(),
 		WithApplier(Applier[cfg]{Name: "switch", Prefixes: []string{"switch"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
 			keys = keysOf(ev.Changes)
 			return ApplyResult{}, nil
@@ -262,7 +287,11 @@ func TestReloadTags_RecursiveObjectHasLivePresence(t *testing.T) {
 	}
 	value := cfg{Root: &node{}}
 	var keys []string
-	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { copy := value; return &copy, nil }, WithReloadTagChecks(),
+	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) {
+		copy := value
+		p := &copy
+		return p, nil
+	}, WithReloadTagChecks(),
 		WithApplier(Applier[cfg]{Name: "root", Prefixes: []string{"root"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
 			keys = keysOf(ev.Changes)
 			return ApplyResult{}, nil

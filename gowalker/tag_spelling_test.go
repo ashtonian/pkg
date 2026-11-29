@@ -111,7 +111,8 @@ func TestMisspeltTagKey_OneEdit(t *testing.T) {
 		{"abc", "bac"}, {"abc", "acb"}, {"ab", "ba"}, {"", "a"},
 	} {
 		for _, p := range [][2]string{pair, {pair[1], pair[0]}} {
-			if meant, ok := gowalker.MisspeltTagKey(p[0], []string{p[1]}); !ok || meant != p[1] {
+			meant, ok := gowalker.MisspeltTagKey(p[0], []string{p[1]})
+			if !ok || meant != p[1] {
 				t.Errorf("%q is not one edit from %q", p[0], p[1])
 			}
 		}

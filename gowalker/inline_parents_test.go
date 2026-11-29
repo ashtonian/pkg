@@ -109,7 +109,8 @@ func TestUnallocatableParentMatchesWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return a.Set(row, 1, gowalker.WithPointerAllocation())
+		err = a.Set(row, 1, gowalker.WithPointerAllocation())
+		return err
 	}
 
 	var fresh allocRow

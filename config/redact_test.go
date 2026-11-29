@@ -13,7 +13,7 @@ import (
 type credentialExample struct{ name, input, secret, keep string }
 
 func credentialExamples() []credentialExample {
-	return []credentialExample{
+	examples := []credentialExample{
 		{"URL", "postgres://alice:example-password@db.test/app?sslmode=require", "example-password", "alice:"},
 		{"URL context", "connect postgres://alice:example-password@db.test/app next", "example-password", "db.test/app next"},
 		{"URL token", "https://example-token@api.test/path", "example-token", "api.test/path"},
@@ -30,6 +30,7 @@ func credentialExamples() []credentialExample {
 		{"truncated PEM", "-----BEGIN PRIVATE KEY-----\nexample-key", "example-key", redactedValue},
 		{"JWT", "value=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl", "eyJzdWIiOiJhbGljZSJ9", "value="},
 	}
+	return examples
 }
 
 func TestRedactText(t *testing.T) {

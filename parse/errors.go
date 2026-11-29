@@ -30,7 +30,10 @@ const (
 // Codes returns every code parse and its packages answer, in order, each
 // with one status and message. filter.Codes and patch.Codes are the codes of
 // their grammars; a limit both enforce has one code.
-func Codes() []Code { return core.Codes() }
+func Codes() []Code {
+	codes := core.Codes()
+	return codes
+}
 
 // ErrNoSuchKey is ParseKey's refusal of a key's text: text a key column
 // cannot hold, such as letters for an integer column, or text holding
@@ -121,7 +124,8 @@ type UnsupportedError struct {
 }
 
 func (e *UnsupportedError) Error() string {
-	return "the " + e.Provider + " provider does not support " + e.Capability
+	msg := "the " + e.Provider + " provider does not support " + e.Capability
+	return msg
 }
 
 func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
@@ -146,9 +150,11 @@ type StatementError struct {
 
 func (e *StatementError) Error() string {
 	if e.Table == "" {
-		return e.Statement + ": " + e.Err.Error()
+		msg := e.Statement + ": " + e.Err.Error()
+		return msg
 	}
-	return "parse: " + e.Table + ": " + e.Statement + ": " + e.Err.Error()
+	msg := "parse: " + e.Table + ": " + e.Statement + ": " + e.Err.Error()
+	return msg
 }
 
 func (e *StatementError) Unwrap() error { return e.Err }
@@ -180,7 +186,8 @@ type BodyReadError struct {
 }
 
 func (e *BodyReadError) Error() string {
-	return fmt.Sprintf("parse: %s: reading %s body: %v", e.Table, e.Request, e.Err)
+	msg := fmt.Sprintf("parse: %s: reading %s body: %v", e.Table, e.Request, e.Err)
+	return msg
 }
 
 func (e *BodyReadError) Unwrap() error { return e.Err }

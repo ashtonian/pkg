@@ -26,11 +26,13 @@ var ErrInvalidText = errors.New("invalid text")
 // match differently on another. Request values are checked where they are
 // read; values the server stored are not.
 func CheckText(s string) error {
-	if strings.IndexByte(s, 0) >= 0 {
-		return fmt.Errorf("%w: it holds U+0000, which no backend compares as written", ErrInvalidText)
+	if strings.Contains(s, "\x00") {
+		err := fmt.Errorf("%w: it holds U+0000, which no backend compares as written", ErrInvalidText)
+		return err
 	}
 	if !utf8.ValidString(s) {
-		return fmt.Errorf("%w: it is not valid UTF-8", ErrInvalidText)
+		err := fmt.Errorf("%w: it is not valid UTF-8", ErrInvalidText)
+		return err
 	}
 	return nil
 }
@@ -43,20 +45,25 @@ func CheckText(s string) error {
 func CheckValueText(v any) error {
 	switch x := v.(type) {
 	case string:
-		return CheckText(x)
+		err := CheckText(x)
+		return err
 	case []any:
-		return checkElementsText(x)
+		err := checkElementsText(x)
+		return err
 	case Key:
-		return checkElementsText(x)
+		err := checkElementsText(x)
+		return err
 	case map[string]any:
 		for k, e := range x {
 			err := CheckText(k)
 			if err != nil {
-				return fmt.Errorf("member name %q: %w", k, err)
+				err = fmt.Errorf("member name %q: %w", k, err)
+				return err
 			}
 			err = CheckValueText(e)
 			if err != nil {
-				return fmt.Errorf("%s: %w", k, err)
+				err = fmt.Errorf("%s: %w", k, err)
+				return err
 			}
 		}
 	}
@@ -67,7 +74,8 @@ func checkElementsText(elements []any) error {
 	for i, e := range elements {
 		err := CheckValueText(e)
 		if err != nil {
-			return fmt.Errorf("[%d]: %w", i, err)
+			err = fmt.Errorf("[%d]: %w", i, err)
+			return err
 		}
 	}
 	return nil
@@ -107,32 +115,39 @@ func NormalizeScalar(dt FieldType, kind reflect.Kind, v any) (any, error) {
 		return v, nil
 	}
 	if v == nil {
-		return nil, fmt.Errorf("expected %s, got null", dt)
+		err = fmt.Errorf("expected %s, got null", dt)
+		return nil, err
 	}
 	switch dt {
 	case FieldTypeInt:
 		if isUnsignedKind(kind) {
 			n, err := NormalizeUint(v, kind)
-			return heldInteger(v, n, err)
+			scalar, err := heldInteger(v, n, err)
+			return scalar, err
 		}
 		n, err := NormalizeInt(v, kind)
-		return heldInteger(v, n, err)
+		scalar, err := heldInteger(v, n, err)
+		return scalar, err
 	case FieldTypeFloat:
 		f, err := NormalizeFloat(v, kind)
 		if err != nil {
 			return nil, err
 		}
 		held, ok := v.(float64)
-		if ok && math.Float64bits(held) == math.Float64bits(f) {
+		matched := ok && math.Float64bits(held) == math.Float64bits(f)
+		if matched {
 			return v, nil // boxing f again would allocate
 		}
 		return f, nil
 	case FieldTypeDecimal:
-		return DecimalText(plainString(v))
+		var scalar string
+		scalar, err = DecimalText(plainString(v))
+		return scalar, err
 	case FieldTypeBool:
 		b, ok := boolean(v)
 		if !ok {
-			return nil, fmt.Errorf("expected boolean, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			err = fmt.Errorf("expected boolean, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			return nil, err
 		}
 		return b, nil
 	}
@@ -171,7 +186,8 @@ func canonicalText(dt FieldType, v any) (string, error) {
 	case FieldTypeString:
 		s, ok := text(v)
 		if !ok {
-			return "", fmt.Errorf("expected string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			err := fmt.Errorf("expected string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			return "", err
 		}
 		return s, nil
 	case FieldTypeUUID:
@@ -179,18 +195,23 @@ func canonicalText(dt FieldType, v any) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return id.String(), nil // canonical: lowercase, hyphenated
+		idString := id.String() // canonical: lowercase, hyphenated
+		return idString, nil
 	case FieldTypeDate:
-		if text, ok := v.(string); ok {
-			date, err := ParseDate(text)
-			return string(date), err
+		vText, ok := v.(string)
+		if ok {
+			date, err := ParseDate(vText)
+			s := string(date)
+			return s, err
 		}
 		t, ok := v.(time.Time)
 		if ok {
 			date, err := dateOf(t)
-			return string(date), err
+			s := string(date)
+			return s, err
 		}
-		return "", fmt.Errorf("expected civil date string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("expected civil date string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return "", err
 	case FieldTypeTimestamp:
 		text, isText := v.(string)
 		if isText && canonicalTimestamp(text) {
@@ -200,19 +221,26 @@ func canonicalText(dt FieldType, v any) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return FormatTimestamp(t), nil
+		timestamp := FormatTimestamp(t)
+		return timestamp, nil
 	case FieldTypeTime:
-		return normalizeLocalTime(v)
+		localTime, err := normalizeLocalTime(v)
+		return localTime, err
 	case FieldTypeInterval:
-		return normalizeInterval(v)
+		interval, err := normalizeInterval(v)
+		return interval, err
 	case FieldTypeInet:
-		return normalizeInet(v)
+		inet, err := normalizeInet(v)
+		return inet, err
 	case FieldTypeCIDR:
-		return normalizeCIDR(v)
+		cidr, err := normalizeCIDR(v)
+		return cidr, err
 	case FieldTypeMACAddr:
-		return normalizeMACAddr(v)
+		macAddr, err := normalizeMACAddr(v)
+		return macAddr, err
 	}
-	return "", fmt.Errorf("a %s value has no canonical text", dt)
+	err := fmt.Errorf("a %s value has no canonical text", dt)
+	return "", err
 }
 
 // uuidOf is the UUID v spells, as canonicalText reads a UUID: a UUID
@@ -224,11 +252,13 @@ func uuidOf(v any) (uuid.UUID, error) {
 	}
 	s, ok := text(v)
 	if !ok {
-		return uuid.UUID{}, fmt.Errorf("expected UUID string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("expected UUID string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return uuid.UUID{}, err
 	}
 	id, err := uuid.Parse(s)
 	if err != nil {
-		return uuid.UUID{}, fmt.Errorf("invalid UUID %q", s)
+		err = fmt.Errorf("invalid UUID %q", s)
+		return uuid.UUID{}, err
 	}
 	return id, nil
 }
@@ -245,7 +275,8 @@ func timestampOf(v any) (time.Time, error) {
 	utc := t.UTC()
 	year := utc.Year()
 	if year < minTimestampYear || year > maxTimestampYear {
-		return time.Time{}, fmt.Errorf("timestamp %s is outside the years 0001 to 9999 in UTC", t.Format(time.RFC3339Nano))
+		err = fmt.Errorf("timestamp %s is outside the years 0001 to 9999 in UTC", t.Format(time.RFC3339Nano))
+		return time.Time{}, err
 	}
 	return utc, nil
 }
@@ -261,10 +292,12 @@ func plainString(v any) any {
 		return v // already plain; returning rv.String() would box it again
 	}
 	rv := reflect.ValueOf(v)
-	if rv.Kind() != reflect.String {
+	kind := rv.Kind()
+	if kind != reflect.String {
 		return v
 	}
-	return rv.String()
+	rvString := rv.String()
+	return rvString
 }
 
 // NormalizeStored is NormalizeScalar for v, a value a column of type dt
@@ -286,28 +319,36 @@ func NormalizeStored(dt FieldType, kind reflect.Kind, v any) (any, error) {
 	rv := reflect.ValueOf(held)
 	switch {
 	case dt == FieldTypeFloat && NonFinite(dt, held):
-		return rv.Float(), nil
+		stored := rv.Float()
+		return stored, nil
 	case dt == FieldTypeDecimal && NonFinite(dt, held):
-		return rv.String(), nil
+		stored := rv.String()
+		return stored, nil
 	case dt == FieldTypeBool:
 		b, ok := storedBool(rv)
 		if ok {
 			return b, nil
 		}
 	}
-	return NormalizeScalar(dt, kind, v)
+	stored, err := NormalizeScalar(dt, kind, v)
+	return stored, err
 }
 
 // storedBool is the boolean an integer 0 or 1 stores; ok is false for any
 // other value.
 func storedBool(rv reflect.Value) (bool, bool) {
-	switch rv.Kind() {
+	kind := rv.Kind()
+	switch kind {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n := rv.Int()
-		return n == 1, n == 0 || n == 1
+		ok := n == 1
+		matched := n == 0 || n == 1
+		return ok, matched
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		n := rv.Uint()
-		return n == 1, n == 0 || n == 1
+		ok := n == 1
+		matched := n == 0 || n == 1
+		return ok, matched
 	}
 	return false, false
 }
@@ -326,7 +367,8 @@ func StoredScalar(dt FieldType, kind reflect.Kind, v any) (any, bool, error) {
 		return nil, false, err
 	}
 	rv := reflect.ValueOf(held)
-	if rv.Kind() == reflect.String && (dt == FieldTypeInt || dt == FieldTypeFloat) {
+	rvKind := rv.Kind()
+	if rvKind == reflect.String && (dt == FieldTypeInt || dt == FieldTypeFloat) {
 		held = json.Number(rv.String())
 	}
 	scalar, err := NormalizeStored(dt, kind, held)
@@ -354,7 +396,8 @@ const (
 // (TimestampLayout). Its width is fixed for a UTC year of 0001 to 9999,
 // the instants NormalizeScalar accepts.
 func FormatTimestamp(t time.Time) string {
-	return t.UTC().Format(TimestampLayout)
+	timestamp := t.UTC().Format(TimestampLayout)
+	return timestamp
 }
 
 // MicrosecondTimestamp is text, a timestamp's canonical text
@@ -365,27 +408,33 @@ func FormatTimestamp(t time.Time) string {
 // have one text.
 func MicrosecondTimestamp(text string) (string, error) {
 	at, err := time.Parse(time.RFC3339Nano, text)
-	if err != nil || FormatTimestamp(at) != text {
-		return "", fmt.Errorf("timestamp %q is not canonical text", text)
+	failed := err != nil || FormatTimestamp(at) != text
+	if failed {
+		err = fmt.Errorf("timestamp %q is not canonical text", text)
+		return "", err
 	}
 	const seconds = len("2006-01-02T15:04:05")
 	f, err := strconv.ParseFloat(text[seconds:len(text)-1], 64)
 	if err != nil {
-		return "", fmt.Errorf("timestamp %q fraction: %w", text, err)
+		err = fmt.Errorf("timestamp %q fraction: %w", text, err)
+		return "", err
 	}
 	micros := time.Duration(math.RoundToEven(f*1e6)) * time.Microsecond
-	return FormatTimestamp(at.Truncate(time.Second).Add(micros)), nil
+	microsecondTimestamp := FormatTimestamp(at.Truncate(time.Second).Add(micros))
+	return microsecondTimestamp, nil
 }
 
 // AnySlice returns v as []any when it is the decoder's []any or any typed
 // slice or array ([]string, []int64, []uuid.UUID). Byte slices are not
 // treated as lists.
 func AnySlice(v any) ([]any, bool) {
-	if arr, ok := v.([]any); ok {
+	arr, ok := v.([]any)
+	if ok {
 		return arr, true
 	}
 	rv := reflect.ValueOf(v)
-	if !rv.IsValid() || (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) || rv.Type().Elem().Kind() == reflect.Uint8 {
+	matched := !rv.IsValid() || (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) || rv.Type().Elem().Kind() == reflect.Uint8
+	if matched {
 		return nil, false
 	}
 	out := make([]any, rv.Len())
@@ -409,7 +458,8 @@ func toTime(v any) (time.Time, error) {
 		}
 		return parsed, nil
 	}
-	return time.Time{}, fmt.Errorf("expected timestamp string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	err := fmt.Errorf("expected timestamp string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	return time.Time{}, err
 }
 
 var errInvalidTimestamp = errors.New("invalid timestamp, expected RFC 3339")
@@ -432,11 +482,13 @@ func canonicalTimestamp(s string) bool {
 	if year < minTimestampYear || month < 1 || month > 12 || day < 1 {
 		return false
 	}
-	if day > daysIn(year, month) {
+	n := daysIn(year, month)
+	if day > n {
 		return false
 	}
 	hour, minute, second := digitsValue(s[11:13]), digitsValue(s[14:16]), digitsValue(s[17:19])
-	return hour <= 23 && minute <= 59 && second <= 59
+	ok := hour <= 23 && minute <= 59 && second <= 59
+	return ok
 }
 
 // daysIn is the number of days in month (1 to 12) of year in the
@@ -493,9 +545,10 @@ func rfc3339Text(s string) bool {
 	if rest == "Z" {
 		return true
 	}
-	return len(rest) == 6 && (rest[0] == '+' || rest[0] == '-') && rest[3] == ':' &&
+	ok := len(rest) == 6 && (rest[0] == '+' || rest[0] == '-') && rest[3] == ':' &&
 		isDigit(rest[1]) && isDigit(rest[2]) && isDigit(rest[4]) && isDigit(rest[5]) &&
 		rest[1:3] <= "23" && rest[4:6] <= "59"
+	return ok
 }
 
 // text returns v as a string when it is one (including named string types),
@@ -515,11 +568,14 @@ func text(v any) (string, bool) {
 		if err != nil {
 			return "", false
 		}
-		return string(b), true
+		s := string(b)
+		return s, true
 	}
 	rv := reflect.ValueOf(v)
-	if rv.IsValid() && rv.Kind() == reflect.String {
-		return rv.String(), true
+	matched := rv.IsValid() && rv.Kind() == reflect.String
+	if matched {
+		rvString := rv.String()
+		return rvString, true
 	}
 	return "", false
 }
@@ -532,8 +588,10 @@ func boolean(v any) (bool, bool) {
 		return b, true
 	}
 	rv := reflect.ValueOf(v)
-	if rv.IsValid() && rv.Kind() == reflect.Bool {
-		return rv.Bool(), true
+	matched := rv.IsValid() && rv.Kind() == reflect.Bool
+	if matched {
+		b = rv.Bool()
+		return b, true
 	}
 	return false, false
 }

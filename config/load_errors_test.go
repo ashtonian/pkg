@@ -32,7 +32,8 @@ func TestGetConfig_MalformedOptionalFileFails(t *testing.T) {
 	if errors.Is(err, ErrFileRead) {
 		t.Error("a YAML syntax error must not read as ErrFileRead")
 	}
-	if !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "line") {
+	unexpected := !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "line")
+	if unexpected {
 		t.Errorf("err = %q, want the path and the parser's line position", err)
 	}
 }
@@ -59,17 +60,20 @@ func TestReload_MalformedOptionalFileKeepsLastConfig(t *testing.T) {
 		t.Fatalf("NewReloader: %v", err)
 	}
 
-	if err := os.WriteFile(path, []byte("port: [unterminated\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: [unterminated\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = r.Reload(t.Context())
 	if !errors.Is(err, ErrReload) || !errors.Is(err, ErrFileParse) {
 		t.Fatalf("err = %v, want ErrReload wrapping ErrFileParse", err)
 	}
-	if got := r.Config().Port; got != 9000 {
+	got := r.Config().Port
+	if got != 9000 {
 		t.Errorf("Port = %d, want 9000 (the last good config)", got)
 	}
-	if s := r.Stats(); s.Successes != 0 || s.Failures != 1 {
+	s := r.Stats()
+	if s.Successes != 0 || s.Failures != 1 {
 		t.Errorf("stats = %+v, want 0 successes / 1 failure", s)
 	}
 }
@@ -83,14 +87,16 @@ func TestReload_OptionalFileRemovedAfterLoadFails(t *testing.T) {
 		t.Fatalf("NewReloader: %v", err)
 	}
 
-	if err := os.Remove(path); err != nil {
+	err = os.Remove(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = r.Reload(t.Context())
 	if !errors.Is(err, ErrReload) || !errors.Is(err, ErrFileRead) || !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("err = %v, want ErrReload wrapping ErrFileRead and fs.ErrNotExist", err)
 	}
-	if got := r.Config().Port; got != 9000 {
+	got := r.Config().Port
+	if got != 9000 {
 		t.Errorf("Port = %d, want 9000", got)
 	}
 }
@@ -101,24 +107,30 @@ func TestReload_OptionalFileCreatedLaterIsLoadedThenRequired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewReloader with the optional file absent: %v", err)
 	}
-	if got := r.Config().Port; got != 8080 {
+	got := r.Config().Port
+	if got != 8080 {
 		t.Fatalf("Port = %d, want the 8080 default", got)
 	}
 
-	if err := os.WriteFile(path, []byte("port: 9100\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 9100\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Reload(t.Context()); err != nil {
+	_, err = r.Reload(t.Context())
+	if err != nil {
 		t.Fatalf("Reload after the file appeared: %v", err)
 	}
-	if got := r.Config().Port; got != 9100 {
+	got = r.Config().Port
+	if got != 9100 {
 		t.Fatalf("Port = %d, want 9100", got)
 	}
 
-	if err := os.Remove(path); err != nil {
+	err = os.Remove(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Reload(t.Context()); !errors.Is(err, fs.ErrNotExist) {
+	_, err = r.Reload(t.Context())
+	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("err = %v, want fs.ErrNotExist once the loaded file is gone", err)
 	}
 }
@@ -152,23 +164,29 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			name: "required file removed",
 			setup: func(t *testing.T) breakage {
 				path := writeYAML(t, "port: 1\n")
-				return breakage{
+				setup := breakage{
 					opts:    []Option{WithRequiredFile(path)},
 					breakIt: func() { _ = os.Remove(path) },
 				}
+				return setup
 			},
 			category: ErrFileRead,
 			causes:   []error{fs.ErrNotExist},
-			as:       func(err error) bool { var pe *fs.PathError; return errors.As(err, &pe) },
+			as: func(err error) bool {
+				var pe *fs.PathError
+				ok := errors.As(err, &pe)
+				return ok
+			},
 		},
 		{
 			name: "file stops parsing",
 			setup: func(t *testing.T) breakage {
 				path := writeYAML(t, "port: 1\n")
-				return breakage{
+				setup := breakage{
 					opts:    []Option{WithRequiredFile(path)},
 					breakIt: func() { _ = os.WriteFile(path, []byte("port: [\n"), 0o644) },
 				}
+				return setup
 			},
 			category: ErrFileParse,
 		},
@@ -176,7 +194,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			name: "secret backend fails",
 			setup: func(t *testing.T) breakage {
 				var broken bool
-				return breakage{
+				setup := breakage{
 					opts: []Option{WithSecretPopulator(func(context.Context, any) error {
 						if broken {
 							return errSecretBackend
@@ -185,6 +203,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 					})},
 					breakIt: func() { broken = true },
 				}
+				return setup
 			},
 			category: ErrSecretProvider,
 			causes:   []error{errSecretBackend},
@@ -193,7 +212,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			name: "secret backend times out",
 			setup: func(t *testing.T) breakage {
 				var broken bool
-				return breakage{
+				setup := breakage{
 					opts: []Option{WithSecretPopulator(func(context.Context, any) error {
 						if broken {
 							return context.DeadlineExceeded
@@ -202,6 +221,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 					})},
 					breakIt: func() { broken = true },
 				}
+				return setup
 			},
 			category: ErrSecretProvider,
 			causes:   []error{context.DeadlineExceeded},
@@ -210,7 +230,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			name: "post-load hook rejects",
 			setup: func(t *testing.T) breakage {
 				var broken bool
-				return breakage{
+				setup := breakage{
 					opts: []Option{WithPostLoad(func(context.Context, *causeCfg) error {
 						if broken {
 							return errHook
@@ -219,6 +239,7 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 					})},
 					breakIt: func() { broken = true },
 				}
+				return setup
 			},
 			category: ErrPostLoad,
 			causes:   []error{errHook},
@@ -227,13 +248,18 @@ func TestErrorCauses_SurviveLoadAndReload(t *testing.T) {
 			name: "validation fails",
 			setup: func(t *testing.T) breakage {
 				t.Setenv("CAUSE_PORT", "1")
-				return breakage{
+				setup := breakage{
 					opts:    []Option{WithEnvPrefix("CAUSE")},
 					breakIt: func() { t.Setenv("CAUSE_PORT", "0") },
 				}
+				return setup
 			},
 			category: ErrValidation,
-			as:       func(err error) bool { var ve validator.ValidationErrors; return errors.As(err, &ve) },
+			as: func(err error) bool {
+				var ve validator.ValidationErrors
+				ok := errors.As(err, &ve)
+				return ok
+			},
 		},
 	}
 
@@ -289,10 +315,12 @@ func TestGetConfig_ValidationFailureDoesNotLogValues(t *testing.T) {
 	if !errors.Is(err, ErrValidation) {
 		t.Fatalf("err = %v, want ErrValidation", err)
 	}
-	if strings.Contains(logs.String(), "SECRET_LOG") {
+	logsString := logs.String()
+	if strings.Contains(logsString, "SECRET_LOG") {
 		t.Errorf("the failing value reached the log:\n%s", logs.String())
 	}
-	if strings.Contains(err.Error(), "SECRET_LOG") {
+	msg := err.Error()
+	if strings.Contains(msg, "SECRET_LOG") {
 		t.Errorf("the failing value reached the error: %v", err)
 	}
 }
@@ -301,10 +329,12 @@ func TestGetConfig_UsesInjectedLogger(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	if _, err := Load[portCfg](t.Context(), WithLogger(logger)); err != nil {
+	_, err := Load[portCfg](t.Context(), WithLogger(logger))
+	if err != nil {
 		t.Fatalf("GetConfig: %v", err)
 	}
-	if !strings.Contains(logs.String(), "config sources loaded") {
+	logsString := logs.String()
+	if !strings.Contains(logsString, "config sources loaded") {
 		t.Errorf("loader diagnostics did not reach the injected logger:\n%s", logs.String())
 	}
 }
@@ -334,7 +364,8 @@ func TestWithDefaults_Merges(t *testing.T) {
 type ctxRecordingValidator struct{ got context.Context }
 
 func (v *ctxRecordingValidator) Struct(any) error {
-	return errors.New("Struct called instead of StructCtx")
+	err := errors.New("Struct called instead of StructCtx")
+	return err
 }
 func (v *ctxRecordingValidator) StructCtx(ctx context.Context, _ any) error {
 	v.got = ctx
@@ -346,10 +377,12 @@ type ctxKey struct{}
 func TestGetConfig_PassesCtxToContextAwareValidator(t *testing.T) {
 	v := &ctxRecordingValidator{}
 	ctx := context.WithValue(t.Context(), ctxKey{}, "load")
-	if _, err := Load[portCfg](ctx, WithValidator(v)); err != nil {
+	_, err := Load[portCfg](ctx, WithValidator(v))
+	if err != nil {
 		t.Fatalf("GetConfig: %v", err)
 	}
-	if v.got == nil || v.got.Value(ctxKey{}) != "load" {
+	unexpected := v.got == nil || v.got.Value(ctxKey{}) != "load"
+	if unexpected {
 		t.Error("StructCtx did not receive the load's ctx")
 	}
 }
@@ -361,7 +394,8 @@ func TestGetConfig_UndecodableValueIsAValidationError(t *testing.T) {
 	if !errors.Is(err, ErrValidation) {
 		t.Fatalf("err = %v, want ErrValidation", err)
 	}
-	if !strings.Contains(err.Error(), "port") {
+	msg := err.Error()
+	if !strings.Contains(msg, "port") {
 		t.Errorf("err = %q, want the key named", err)
 	}
 }
@@ -381,7 +415,8 @@ func TestGetConfig_ValidationNamesFieldsByKey(t *testing.T) {
 		t.Fatalf("err = %v, want ErrValidation", err)
 	}
 	for _, want := range []string{"db.max_conns(min=1)", "region(required)"} {
-		if !strings.Contains(err.Error(), want) {
+		msg := err.Error()
+		if !strings.Contains(msg, want) {
 			t.Errorf("err = %q, want it to contain %q", err, want)
 		}
 	}
@@ -402,7 +437,8 @@ func TestFieldName(t *testing.T) {
 		"Skipped":  "Skipped",
 	} {
 		f, _ := typ.FieldByName(field)
-		if got := FieldName(f); got != want {
+		got := FieldName(f)
+		if got != want {
 			t.Errorf("FieldName(%s) = %q, want %q", field, got, want)
 		}
 	}

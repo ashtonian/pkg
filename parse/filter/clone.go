@@ -12,7 +12,8 @@ import (
 // reached twice (a relation back to its owner), is one value in the copy as
 // in s.
 func (s *ResourceSchema) Clone() *ResourceSchema {
-	return newSchemaCloner().schema(s)
+	schema := newSchemaCloner().schema(s)
+	return schema
 }
 
 // Clone returns a deep copy of the sort schema.
@@ -27,7 +28,8 @@ func (s *SortSchema) Clone() *SortSchema {
 			out.Fields[name] = f.clone()
 		}
 	}
-	return &out
+	sortSchema := &out
+	return sortSchema
 }
 
 func (f *SortFieldSchema) clone() *SortFieldSchema {
@@ -36,7 +38,8 @@ func (f *SortFieldSchema) clone() *SortFieldSchema {
 	}
 	out := *f
 	out.Path = f.Path.clone()
-	return &out
+	sortFieldSchema := &out
+	return sortFieldSchema
 }
 
 // Clone returns a copy of the search schema.
@@ -46,7 +49,8 @@ func (s *SearchSchema) Clone() *SearchSchema {
 	}
 	out := *s
 	out.Fields = slices.Clone(s.Fields)
-	return &out
+	searchSchema := &out
+	return searchSchema
 }
 
 func (p *JSONPath) clone() *JSONPath {
@@ -55,7 +59,8 @@ func (p *JSONPath) clone() *JSONPath {
 	}
 	out := *p
 	out.Segments = slices.Clone(p.Segments)
-	return &out
+	jsonPath := &out
+	return jsonPath
 }
 
 func (s *FacetSchema) clone() *FacetSchema {
@@ -67,7 +72,8 @@ func (s *FacetSchema) clone() *FacetSchema {
 	for i, r := range out.Ranges {
 		out.Ranges[i].Min, out.Ranges[i].Max = cloneFloat(r.Min), cloneFloat(r.Max)
 	}
-	return &out
+	facetSchema := &out
+	return facetSchema
 }
 
 func cloneFloat(p *float64) *float64 {
@@ -75,7 +81,8 @@ func cloneFloat(p *float64) *float64 {
 		return nil
 	}
 	v := *p
-	return &v
+	float := &v
+	return float
 }
 
 // schemaCloner copies a schema graph once per node, so shared and cyclic
@@ -86,17 +93,19 @@ type schemaCloner struct {
 }
 
 func newSchemaCloner() *schemaCloner {
-	return &schemaCloner{schemas: map[*ResourceSchema]*ResourceSchema{}, fields: map[*FieldSchema]*FieldSchema{}}
+	cloner := &schemaCloner{schemas: map[*ResourceSchema]*ResourceSchema{}, fields: map[*FieldSchema]*FieldSchema{}}
+	return cloner
 }
 
 func (c *schemaCloner) schema(s *ResourceSchema) *ResourceSchema {
 	if s == nil {
 		return nil
 	}
-	if out, ok := c.schemas[s]; ok {
+	out, ok := c.schemas[s]
+	if ok {
 		return out
 	}
-	out := new(ResourceSchema)
+	out = new(ResourceSchema)
 	*out = *s
 	c.schemas[s] = out
 	out.PrimaryKey = slices.Clone(s.PrimaryKey)
@@ -123,10 +132,11 @@ func (c *schemaCloner) field(f *FieldSchema) *FieldSchema {
 	if f == nil {
 		return nil
 	}
-	if out, ok := c.fields[f]; ok {
+	out, ok := c.fields[f]
+	if ok {
 		return out
 	}
-	out := new(FieldSchema)
+	out = new(FieldSchema)
 	*out = *f
 	c.fields[f] = out
 	out.AllowedOperators = slices.Clone(f.AllowedOperators)

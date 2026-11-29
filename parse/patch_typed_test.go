@@ -50,7 +50,8 @@ type promotedPatchRow struct {
 // promotedReadColumns reads every column of promotedPatchRow but
 // patchPrivate's.
 func promotedReadColumns() parse.ResourceOption {
-	return parse.ReadColumns("id", "version", "name", "label", "note", "rank")
+	readColumns := parse.ReadColumns("id", "version", "name", "label", "note", "rank")
+	return readColumns
 }
 
 // The rows a patch starts from: parents allocated, the middle or the parent
@@ -212,7 +213,8 @@ func TestPatchSchema_RefusesAFieldBehindAnUnexportedEmbeddedPointer(t *testing.T
 		{
 			name: "schema registry",
 			build: func() error {
-				return parse.Register[privatePatchedRow](parse.NewSchemaRegistry(core.WithSQLTableName("rows")))
+				err := parse.Register[privatePatchedRow](parse.NewSchemaRegistry(core.WithSQLTableName("rows")))
+				return err
 			},
 			field: "Extra", embedded: "*parse_test.privatePatched",
 		},
@@ -281,33 +283,51 @@ func TestNewResource_RefusesACustomizedPathBehindAnUnexportedEmbeddedPointer(t *
 		wantPath, wantField string
 	}{
 		{
-			name:      "exact path",
-			customize: func(s parse.Schemas) error { return s.Patch.AddPath("/extra", replace("extra")) },
-			wantPath:  "/extra", wantField: "Extra",
+			name: "exact path",
+			customize: func(s parse.Schemas) error {
+				err := s.Patch.AddPath("/extra", replace("extra"))
+				return err
+			},
+			wantPath: "/extra", wantField: "Extra",
 		},
 		{
-			name:      "document member pattern",
-			customize: func(s parse.Schemas) error { return s.Patch.AddPath("/attrs/*", replace("attrs")) },
-			wantPath:  "/attrs/*", wantField: "Attrs",
+			name: "document member pattern",
+			customize: func(s parse.Schemas) error {
+				err := s.Patch.AddPath("/attrs/*", replace("attrs"))
+				return err
+			},
+			wantPath: "/attrs/*", wantField: "Attrs",
 		},
 		{
-			name:      "top-level wildcard",
-			customize: func(s parse.Schemas) error { return s.Patch.AddPath("/*", replace("")) },
-			wantPath:  "/*", wantField: "Attrs",
+			name: "top-level wildcard",
+			customize: func(s parse.Schemas) error {
+				err := s.Patch.AddPath("/*", replace(""))
+				return err
+			},
+			wantPath: "/*", wantField: "Attrs",
 		},
 		{
-			name:      "any-depth wildcard",
-			customize: func(s parse.Schemas) error { return s.Patch.AddPath("/**", replace("")) },
-			wantPath:  "/**", wantField: "Attrs",
+			name: "any-depth wildcard",
+			customize: func(s parse.Schemas) error {
+				err := s.Patch.AddPath("/**", replace(""))
+				return err
+			},
+			wantPath: "/**", wantField: "Attrs",
 		},
 		{
-			name:      "server patch schema",
-			customize: func(s parse.Schemas) error { return s.ServerPatch.AddPath("/extra", replace("extra")) },
-			wantPath:  "/extra", wantField: "Extra",
+			name: "server patch schema",
+			customize: func(s parse.Schemas) error {
+				err := s.ServerPatch.AddPath("/extra", replace("extra"))
+				return err
+			},
+			wantPath: "/extra", wantField: "Extra",
 		},
 		{
-			name:      "a pattern reaching only writable fields",
-			customize: func(s parse.Schemas) error { return s.Patch.AddPath("/label/*", replace("label")) },
+			name: "a pattern reaching only writable fields",
+			customize: func(s parse.Schemas) error {
+				err := s.Patch.AddPath("/label/*", replace("label"))
+				return err
+			},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -495,7 +515,8 @@ func TestNumericCoercionGuards(t *testing.T) {
 		if err == nil {
 			t.Fatal("-1 accepted into uint; want an error")
 		}
-		if !strings.Contains(err.Error(), "E2077") && !strings.Contains(strings.ToLower(err.Error()), "negative") {
+		matched := !strings.Contains(err.Error(), "E2077") && !strings.Contains(strings.ToLower(err.Error()), "negative")
+		if matched {
 			t.Logf("error text: %v", err)
 		}
 	})
@@ -742,7 +763,8 @@ type customDocument struct {
 
 func (c *customDocument) UnmarshalJSON(data []byte) error {
 	type plain customDocument
-	return json.Unmarshal(data, (*plain)(c))
+	err := json.Unmarshal(data, (*plain)(c))
+	return err
 }
 
 func TestTypedDocumentMergeFailsClosedForCustom(t *testing.T) {

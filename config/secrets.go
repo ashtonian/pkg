@@ -58,10 +58,12 @@ var ErrSecretNotFound = errors.New("secret not found")
 // section no source configured — is left alone. A secret tag inside a map or
 // list cannot name one ref for every entry, and fails the load.
 func SecretsFrom(fetch func(ctx context.Context, ref string) (string, error)) SecretPopulator {
-	return func(ctx context.Context, target any) error {
+	secretsFrom := func(ctx context.Context, target any) error {
 		v := reflect.ValueOf(target)
-		if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-			return fmt.Errorf("config: SecretsFrom needs a pointer to a config struct, got %s", gowalker.TypeText(reflect.TypeOf(target)))
+		matched := v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct
+		if matched {
+			err := fmt.Errorf("config: SecretsFrom needs a pointer to a config struct, got %s", gowalker.TypeText(reflect.TypeOf(target)))
+			return err
 		}
 		root, err := rootSchema(v.Elem().Type())
 		if err != nil {
@@ -71,6 +73,7 @@ func SecretsFrom(fetch func(ctx context.Context, ref string) (string, error)) Se
 		s.branch(ctx, nil, root, v.Elem())
 		return s.err
 	}
+	return secretsFrom
 }
 
 type secretSetter struct {
@@ -110,8 +113,10 @@ func (s *secretSetter) branch(ctx context.Context, p keyPath, n *schemaNode, v r
 			return
 		}
 		key := p.field(f.key)
-		if tag, ok := parseSecretTag(f.sf.Tag.Get("secret")); ok {
-			if fv, err := f.value(v); err == nil {
+		tag, ok := parseSecretTag(f.sf.Tag.Get("secret"))
+		if ok {
+			fv, err := f.value(v)
+			if err == nil {
 				s.set(ctx, key, tag, fv)
 			}
 			continue
@@ -122,11 +127,14 @@ func (s *secretSetter) branch(ctx context.Context, p keyPath, n *schemaNode, v r
 			if err != nil {
 				continue // behind a nil pointer: a section no source configured
 			}
-			if fv = derefValue(fv); fv.Kind() == reflect.Struct {
+			fv = derefValue(fv)
+			kind := fv.Kind()
+			if kind == reflect.Struct {
 				s.branch(ctx, key, f.node, fv)
 			}
 		case nodeMap, nodeList:
-			if at, ref, ok := secretBeneath(key.any(), f.node.elem, map[*schemaNode]bool{}); ok {
+			at, ref, secretBeneathOK := secretBeneath(key.any(), f.node.elem, map[*schemaNode]bool{})
+			if secretBeneathOK {
 				s.err = fmt.Errorf("config: %s has secret:%q inside a map or list, where one ref cannot name every entry", at, ref)
 			}
 		}
@@ -142,15 +150,19 @@ func secretBeneath(p keyPath, n *schemaNode, seen map[*schemaNode]bool) (keyPath
 	switch n.kind {
 	case nodeBranch:
 		for _, f := range n.fields {
-			if tag, ok := parseSecretTag(f.sf.Tag.Get("secret")); ok {
-				return p.field(f.key), tag.ref, true
+			tag, ok := parseSecretTag(f.sf.Tag.Get("secret"))
+			if ok {
+				field := p.field(f.key)
+				return field, tag.ref, true
 			}
-			if at, ref, ok := secretBeneath(p.field(f.key), f.node, seen); ok {
+			at, ref, ok := secretBeneath(p.field(f.key), f.node, seen)
+			if ok {
 				return at, ref, true
 			}
 		}
 	case nodeMap, nodeList:
-		return secretBeneath(p.any(), n.elem, seen)
+		path, s, ok := secretBeneath(p.any(), n.elem, seen)
+		return path, s, ok
 	}
 	return nil, "", false
 }
@@ -180,7 +192,8 @@ func (s *secretSetter) set(ctx context.Context, key keyPath, tag secretTag, fiel
 	value := got.value
 	if tag.field != "" {
 		if got.members == nil {
-			if err := json.Unmarshal([]byte(got.value), &got.members); err != nil || got.members == nil {
+			err := json.Unmarshal([]byte(got.value), &got.members)
+			if err != nil || got.members == nil {
 				fail(errors.New("the secret is not a JSON object, so #" + tag.field + " names nothing in it"))
 				return
 			}
@@ -213,9 +226,11 @@ func (s *secretSetter) set(ctx context.Context, key keyPath, tag secretTag, fiel
 // memberText is a JSON member as the text a field decodes from: a string as
 // itself, anything else as its JSON.
 func memberText(v any) string {
-	if s, ok := v.(string); ok {
+	s, ok := v.(string)
+	if ok {
 		return s
 	}
 	b, _ := json.Marshal(v)
-	return string(b)
+	text := string(b)
+	return text
 }

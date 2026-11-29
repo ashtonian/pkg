@@ -17,14 +17,18 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	roundTrip, err := f(r)
+	return roundTrip, err
+}
 
 func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 	calls, rotations := 0, 0
 	storageErr := errors.New("private persistence error")
 	client, err := httpx.NewClient(httpx.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if err := r.ParseForm(); err != nil {
+		err := r.ParseForm()
+		if err != nil {
 			t.Error(err)
 			return nil, err
 		}
@@ -32,10 +36,12 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 		if calls == 2 {
 			want = "refresh-new"
 		}
-		if r.Form.Get("refresh_token") != want || r.Form.Get("grant_type") != "refresh_token" {
+		unexpected := r.Form.Get("refresh_token") != want || r.Form.Get("grant_type") != "refresh_token"
+		if unexpected {
 			t.Error("refresh grant not using newest credential")
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"access-new","refresh_token":"refresh-new","token_type":"Bearer","expires_in":3600}`))}, nil
+		response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"access-new","refresh_token":"refresh-new","token_type":"Bearer","expires_in":3600}`))}
+		return response, nil
 	})))
 	if err != nil {
 		t.Fatal(err)
@@ -59,17 +65,21 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer source.Close()
-	if token, _, err := source.Token(ctx); err != nil || token != "access-old" || calls != 0 {
+	token, _, err := source.Token(ctx)
+	if err != nil || token != "access-old" || calls != 0 {
 		t.Fatal(token, err, calls)
 	}
 	_, _, err = source.Refresh(ctx, "access-old")
-	if !errors.Is(err, storageErr) || !errors.Is(err, httpx.ErrAuthRefresh) || strings.Contains(err.Error(), "private") {
+	unexpected := !errors.Is(err, storageErr) || !errors.Is(err, httpx.ErrAuthRefresh) || strings.Contains(err.Error(), "private")
+	if unexpected {
 		t.Fatal(err)
 	}
-	if token, _, err := source.Token(ctx); err != nil || token != "access-new" || calls != 1 || rotations != 1 {
+	token, _, err = source.Token(ctx)
+	if err != nil || token != "access-new" || calls != 1 || rotations != 1 {
 		t.Fatal(token, err, calls, rotations)
 	}
-	if _, _, err := source.Refresh(ctx, "access-new"); err != nil || calls != 2 {
+	_, _, err = source.Refresh(ctx, "access-new")
+	if err != nil || calls != 2 {
 		t.Fatal(err, calls)
 	}
 	if tok.AccessToken != "access-old" || tok.RefreshToken != "refresh-old" {
@@ -79,25 +89,34 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 
 type grantFunc func() (*xoauth2.Token, error)
 
-func (f grantFunc) Token() (*xoauth2.Token, error) { return f() }
+func (f grantFunc) Token() (*xoauth2.Token, error) {
+	token, err := f()
+	return token, err
+}
 
 func TestReacquireRebuildsGrantWithCurrentContext(t *testing.T) {
 	type key struct{}
 	values := []string{}
 	source, err := Reacquire(func(ctx context.Context) xoauth2.TokenSource {
 		values = append(values, ctx.Value(key{}).(string))
-		return grantFunc(func() (*xoauth2.Token, error) { return &xoauth2.Token{AccessToken: ctx.Value(key{}).(string)}, nil })
+		source := grantFunc(func() (*xoauth2.Token, error) {
+			token := &xoauth2.Token{AccessToken: ctx.Value(key{}).(string)}
+			return token, nil
+		})
+		return source
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer source.Close()
 	ctx := context.WithValue(t.Context(), key{}, "first")
-	if token, _, err := source.Token(ctx); err != nil || token != "first" {
+	token, _, err := source.Token(ctx)
+	if err != nil || token != "first" {
 		t.Fatal(token, err)
 	}
 	ctx = context.WithValue(t.Context(), key{}, "second")
-	if token, _, err := source.Refresh(ctx, "first"); err != nil || token != "second" {
+	token, _, err = source.Refresh(ctx, "first")
+	if err != nil || token != "second" {
 		t.Fatal(token, err)
 	}
 	if len(values) != 2 {
@@ -106,10 +125,12 @@ func TestReacquireRebuildsGrantWithCurrentContext(t *testing.T) {
 }
 
 func TestInvalidSourceConfiguration(t *testing.T) {
-	if _, err := Source(nil, nil, nil); !errors.Is(err, httpx.ErrInvalidConfig) {
+	_, err := Source(nil, nil, nil)
+	if !errors.Is(err, httpx.ErrInvalidConfig) {
 		t.Fatal(err)
 	}
-	if _, err := Reacquire(nil); !errors.Is(err, httpx.ErrInvalidConfig) {
+	_, err = Reacquire(nil)
+	if !errors.Is(err, httpx.ErrInvalidConfig) {
 		t.Fatal(err)
 	}
 }

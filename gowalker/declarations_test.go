@@ -61,12 +61,14 @@ func TestDeclarations(t *testing.T) {
 		{gowalker.Skipped, "internal", []int{4}},
 	}
 	if !slices.EqualFunc(got, want, func(a, b listed) bool {
-		return a.state == b.state && a.goName == b.goName && slices.Equal(a.index, b.index)
+		eq := a.state == b.state && a.goName == b.goName && slices.Equal(a.index, b.index)
+		return eq
 	}) {
 		t.Fatalf("declarations\n got %v\nwant %v", got, want)
 	}
 	for _, d := range schema.Root().Declarations() {
-		if d.GoField.Name == "Notes" && (d.DeclaringType != reflect.TypeFor[declBase]() || len(d.InlineParents) != 1 || d.InlineParents[0].Name != "declBase") {
+		unexpected := d.GoField.Name == "Notes" && (d.DeclaringType != reflect.TypeFor[declBase]() || len(d.InlineParents) != 1 || d.InlineParents[0].Name != "declBase")
+		if unexpected {
 			t.Errorf("Notes: declared by %v through %v", d.DeclaringType, d.InlineParents)
 		}
 	}
@@ -87,7 +89,8 @@ func TestUnnamedFields(t *testing.T) {
 	for _, f := range schema.Root().Fields() {
 		names = append(names, f.Name())
 	}
-	if want := []string{"id", "name"}; !slices.Equal(names, want) {
+	want := []string{"id", "name"}
+	if !slices.Equal(names, want) {
 		t.Fatalf("Fields %q, want %q", names, want)
 	}
 	var password *gowalker.Field
@@ -96,11 +99,13 @@ func TestUnnamedFields(t *testing.T) {
 			password = d.Field
 		}
 	}
-	if password.Name() != "" {
+	passwordName := password.Name()
+	if passwordName != "" {
 		t.Fatalf("an unnamed field is named %q", password.Name())
 	}
 	for _, name := range []string{"", "Password", "password_hash"} {
-		if _, ok := schema.Root().Lookup(name); ok {
+		_, ok := schema.Root().Lookup(name)
+		if ok {
 			t.Errorf("Lookup(%q) found an unnamed field", name)
 		}
 	}
@@ -109,13 +114,16 @@ func TestUnnamedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := declRow{Password: "hash"}
-	if got, err := a.GetAs[string](&row); err != nil || got != "hash" {
+	got, err := a.GetAs[string](&row)
+	if err != nil || got != "hash" {
 		t.Fatalf("read %q, %v", got, err)
 	}
-	if err := a.Set(&row, "next"); err != nil || row.Password != "next" {
+	err = a.Set(&row, "next")
+	if err != nil || row.Password != "next" {
 		t.Fatalf("wrote %q, %v", row.Password, err)
 	}
-	if again, err := schema.AccessField(password); err != nil || again != a {
+	again, err := schema.AccessField(password)
+	if err != nil || again != a {
 		t.Errorf("accessor not reused: %v", err)
 	}
 	var visited []string
@@ -139,7 +147,8 @@ func TestUnnamedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := na.Set(&row, "kept"); err != nil || row.Notes != "kept" {
+	err = na.Set(&row, "kept")
+	if err != nil || row.Notes != "kept" {
 		t.Fatalf("wrote %q, %v", row.Notes, err)
 	}
 	// A nested section lists its own declarations; an unnamed field is a
@@ -150,16 +159,19 @@ func TestUnnamedFields(t *testing.T) {
 	}
 	nested := schemaFor[holder](t, engine(t, gowalker.WithJSONFields("json", gowalker.KeepHidden(), gowalker.NestedFields())))
 	ds := nested.Root().Declarations()
-	if len(ds) != 2 || ds[1].State != gowalker.Unnamed || len(ds[1].Field.Shape().Declarations()) != 0 {
+	unexpected := len(ds) != 2 || ds[1].State != gowalker.Unnamed || len(ds[1].Field.Shape().Declarations()) != 0
+	if unexpected {
 		t.Fatalf("holder declarations %v", ds)
 	}
-	if got := len(ds[0].Field.Shape().Declarations()); got != 9 {
-		t.Errorf("row lists %d declarations, want 9", got)
+	gotLen := len(ds[0].Field.Shape().Declarations())
+	if gotLen != 9 {
+		t.Errorf("row lists %d declarations, want 9", gotLen)
 	}
 	// A shadowed field's handle reaches no accessor.
 	for _, d := range schema.Root().Declarations() {
 		if d.State == gowalker.Shadowed {
-			if _, err := schema.AccessField(d.Field); !errors.Is(err, gowalker.ErrPath) {
+			_, err = schema.AccessField(d.Field)
+			if !errors.Is(err, gowalker.ErrPath) {
 				t.Errorf("shadowed %s: %v", d.GoField.Name, err)
 			}
 		}
@@ -192,15 +204,18 @@ func TestFieldRule_UnnamedRefusesNames(t *testing.T) {
 		"inline": {Unnamed: true, Inline: true},
 	} {
 		e := engine(t, gowalker.WithFieldResolver(func(reflect.StructField) (gowalker.FieldRule, error) { return rule, nil }))
-		if _, err := e.Compile[struct{ declBase }](); !errors.Is(err, gowalker.ErrSchema) {
+		_, err := e.Compile[struct{ declBase }]()
+		if !errors.Is(err, gowalker.ErrSchema) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// Skip still takes precedence.
 	e := engine(t, gowalker.WithFieldResolver(func(reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{Unnamed: true, Name: "x", Skip: true}, nil
+		resolver := gowalker.FieldRule{Unnamed: true, Name: "x", Skip: true}
+		return resolver, nil
 	}))
-	if _, err := e.Compile[declBase](); err != nil {
+	_, err := e.Compile[declBase]()
+	if err != nil {
 		t.Error(err)
 	}
 }

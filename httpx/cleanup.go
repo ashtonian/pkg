@@ -57,7 +57,8 @@ func DrainAndClose(ctx context.Context, body io.ReadCloser, maxDrainBytes int64)
 	buffer := make([]byte, min(maxDrainBytes, 32<<10))
 	emptyReads := 0
 	for result.BytesDrained < maxDrainBytes {
-		if err := ctx.Err(); err != nil {
+		err := ctx.Err()
+		if err != nil {
 			result.DrainErr = err
 			return result
 		}
@@ -92,9 +93,11 @@ func isNil(value any) bool {
 		return true
 	}
 	reflected := reflect.ValueOf(value)
-	switch reflected.Kind() {
+	kind := reflected.Kind()
+	switch kind {
 	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return reflected.IsNil()
+		ok := reflected.IsNil()
+		return ok
 	default:
 		return false
 	}

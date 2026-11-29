@@ -45,7 +45,8 @@ type edit struct {
 func resolveKey(schema *schemaNode, key string) (keyPath, *schemaNode, []string, *KeyError) {
 	p, err := parseKeyPath(key)
 	if err != nil {
-		return nil, nil, nil, unparsedKeyError(key, err)
+		keyError := unparsedKeyError(key, err)
+		return nil, nil, nil, keyError
 	}
 	parent, aliased, ke := resolveSchemaPath(schema, p)
 	return p, parent, aliased, ke
@@ -61,19 +62,25 @@ func resolveKey(schema *schemaNode, key string) (keyPath, *schemaNode, []string,
 // walkTo resolves it (see schemaNode.collects).
 func resolveSchemaPath(schema *schemaNode, p keyPath) (parent *schemaNode, aliased []string, ke *KeyError) {
 	if len(p) == 0 {
-		return nil, nil, newKeyError(schema, p, true, notRead(p, "a key names one value, not the whole config"))
+		ke = newKeyError(schema, p, true, notRead(p, "a key names one value, not the whole config"))
+		return nil, nil, ke
 	}
-	unknown := func(err error) *KeyError { return newKeyError(schema, p, true, err) }
+	unknown := func(err error) *KeyError {
+		unknown := newKeyError(schema, p, true, err)
+		return unknown
+	}
 	n := schema
 	for i := range p {
 		s := &p[i]
 		if s.kind == segAny {
-			return nil, nil, unknown(notConcrete(p))
+			ke = unknown(notConcrete(p))
+			return nil, nil, ke
 		}
 		parent = n
 		former, err := spellSegment(n, p, i)
 		if err != nil {
-			return nil, nil, unknown(err)
+			ke = unknown(err)
+			return nil, nil, ke
 		}
 		if former != "" {
 			aliased = append(aliased, aliasNote(schema, p[:i].field(former), p[:i+1]))
@@ -88,7 +95,8 @@ func resolveSchemaPath(schema *schemaNode, p keyPath) (parent *schemaNode, alias
 					f.suggestion = p[:i].field(closest)
 				}
 			}
-			return nil, nil, unknown(err)
+			ke = unknown(err)
+			return nil, nil, ke
 		}
 		n = next
 	}
@@ -122,7 +130,8 @@ func spellSegment(n *schemaNode, p keyPath, i int) (former string, err error) {
 	case n.kind == nodeMap && s.kind == segKey:
 		text, err := n.keys.canonical(s.name)
 		if err != nil {
-			return "", notRead(p, "%s is keyed by %s, which the entry's key does not decode into", p[:i], typeText{n.typ.Key()})
+			err = notRead(p, "%s is keyed by %s, which the entry's key does not decode into", p[:i], typeText{n.typ.Key()})
+			return "", err
 		}
 		s.name = text
 	}
@@ -134,16 +143,19 @@ func spellSegment(n *schemaNode, p keyPath, i int) (former string, err error) {
 func aliasNote(schema *schemaNode, written, now keyPath) string {
 	safe := diagnosticPath(schema, now)
 	if len(safe) < len(now) {
-		return safe.String() + " (sensitive contents)"
+		note := safe.String() + " (sensitive contents)"
+		return note
 	}
-	return fmt.Sprintf("%s (now %s)", written, now)
+	note := fmt.Sprintf("%s (now %s)", written, now)
+	return note
 }
 
 func copyInput(v any) any {
 	if v == nil {
 		return nil
 	}
-	return deepcopy.Value(reflect.ValueOf(v)).Interface()
+	input := deepcopy.Value(reflect.ValueOf(v)).Interface()
+	return input
 }
 
 // prepareEdits resolves, rewrites and checks every entry of entries and
@@ -164,7 +176,10 @@ func prepareEdits(schema *schemaNode, entries map[string]any) (edits []edit, ref
 		}
 		edits = append(edits, edit{path: p, parent: parent, value: copyInput(entries[key]), safe: shownKey(schema, p), aliased: aliased})
 	}
-	slices.SortStableFunc(edits, func(a, b edit) int { return comparePaths(a.path, b.path) })
+	slices.SortStableFunc(edits, func(a, b edit) int {
+		paths := comparePaths(a.path, b.path)
+		return paths
+	})
 	kept := edits[:0]
 	for i := 0; i < len(edits); {
 		same := i + 1
@@ -180,7 +195,8 @@ func prepareEdits(schema *schemaNode, entries map[string]any) (edits []edit, ref
 	}
 	edits, failed := rewriteEdits(schema, kept)
 	edits, unset := unsettable(schema, edits)
-	return edits, sortKeyErrors(slices.Concat(refused, failed, unset))
+	refused = sortKeyErrors(slices.Concat(refused, failed, unset))
+	return edits, refused
 }
 
 // rewriteEdits rewrites each edit's value (see rewrite), refusing those that
@@ -240,9 +256,11 @@ func canSelect(value any, s segment) bool {
 		return false
 	}
 	if s.kind == segIndex {
-		return isList(v)
+		ok := isList(v)
+		return ok
 	}
-	return v.Kind() == reflect.Map
+	ok := v.Kind() == reflect.Map
+	return ok
 }
 
 func selects(s segment) string {
@@ -255,7 +273,8 @@ func selects(s segment) string {
 // holds reports whether key a holds key b: b begins with a and goes beneath
 // it.
 func holds(a, b keyPath) bool {
-	return len(a) < len(b) && commonPrefix(a, b) == len(a)
+	ok := len(a) < len(b) && commonPrefix(a, b) == len(a)
+	return ok
 }
 
 // commonPrefix is how many leading segments a and b share, as comparePaths
@@ -290,7 +309,8 @@ func comparePaths(a, b keyPath) int {
 			return c
 		}
 	}
-	return cmp.Compare(len(a), len(b))
+	paths := cmp.Compare(len(a), len(b))
+	return paths
 }
 
 // sortKeyErrors orders errs by key, in place, as comparePaths orders keys:
@@ -310,14 +330,16 @@ func sortKeyErrors(errs []*KeyError) []*KeyError {
 	slices.SortStableFunc(items, func(a, b sortable) int {
 		switch {
 		case a.parsed && b.parsed:
-			return comparePaths(a.path, b.path)
+			paths := comparePaths(a.path, b.path)
+			return paths
 		case a.parsed != b.parsed:
 			if a.parsed {
 				return -1
 			}
 			return 1
 		}
-		return strings.Compare(a.err.Key, b.err.Key)
+		n := strings.Compare(a.err.Key, b.err.Key)
+		return n
 	})
 	for i, it := range items {
 		errs[i] = it.err
@@ -329,13 +351,15 @@ func sortKeyErrors(errs []*KeyError) []*KeyError {
 func joinKeyErrors(errs []*KeyError) error {
 	sortKeyErrors(errs)
 	if len(errs) == 1 {
-		return errs[0]
+		err := errs[0]
+		return err
 	}
 	joined := make([]error, len(errs))
 	for i, e := range errs {
 		joined[i] = e
 	}
-	return errors.Join(joined...)
+	err := errors.Join(joined...)
+	return err
 }
 
 // rewrite gives e's value the shape a source's value has at e's key: keys
@@ -365,11 +389,14 @@ func (e *edit) rewrite(schema *schemaNode) error {
 	e.value, e.unknown, e.unkeyed = value, w.unknown, w.unkeyed
 	switch {
 	case len(w.twice) > 0:
-		return refuse("keys spelled two ways set one key: %s", shownText(strings.Join(w.twice, ", ")))
+		err := refuse("keys spelled two ways set one key: %s", shownText(strings.Join(w.twice, ", ")))
+		return err
 	case len(w.notJSON) > 0:
-		return refuse("format:\"json\" values that are not JSON: %s", shownText(strings.Join(w.notJSON, ", ")))
+		err := refuse("format:\"json\" values that are not JSON: %s", shownText(strings.Join(w.notJSON, ", ")))
+		return err
 	case len(w.noText) > 0:
-		return refuse("values that do not marshal to text: %s", shownText(keyList(w.noText)))
+		err := refuse("values that do not marshal to text: %s", shownText(keyList(w.noText)))
+		return err
 	}
 	return nil
 }
@@ -437,11 +464,13 @@ func (t *editTree) set(e *edit) error {
 // the tree below holds at e.path[:i]. On failure tree is as it was.
 func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 	if i == len(e.path) {
-		return within(tree, copyInput(e.value)), nil
+		v := within(tree, copyInput(e.value))
+		return v, nil
 	}
 	s := e.path[i]
 	if s.kind == segIndex {
-		return e.setElement(tree, beneath, i)
+		setElement, err := e.setElement(tree, beneath, i)
+		return setElement, err
 	}
 	var m map[string]any
 	whole := true // what is here replaces what lies below, so nothing below is read
@@ -454,12 +483,18 @@ func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 		m = t
 	default:
 		typed := reflect.ValueOf(tree)
-		if typed.Kind() == reflect.Map {
-			return e.setEntry(typed, i)
+		kind := typed.Kind()
+		if kind == reflect.Map {
+			setEntry, err := e.setEntry(typed, i)
+			return setEntry, err
 		}
-		return nil, refuse("keys beneath %s select both its elements and its keys", e.path[:i])
+		err := refuse("keys beneath %s select both its elements and its keys", e.path[:i])
+		return nil, err
 	}
-	below := func() any { return entryOf(beneath(), s.name) }
+	below := func() any {
+		below := entryOf(beneath(), s.name)
+		return below
+	}
 	if whole {
 		below = func() any { return nil }
 	}
@@ -469,7 +504,8 @@ func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 	}
 	m[s.name] = child
 	if whole {
-		return wholeMap(m), nil
+		entries := wholeMap(m)
+		return entries, nil
 	}
 	return m, nil
 }
@@ -480,11 +516,13 @@ func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 func (e *edit) setEntry(typed reflect.Value, i int) (any, error) {
 	c := keyCodecOf(typed.Type().Key())
 	if c == nil {
-		return nil, refuse("%s is keyed by %s, which has no text to select an entry by", e.path[:i], typeText{typed.Type().Key()})
+		err := refuse("%s is keyed by %s, which has no text to select an entry by", e.path[:i], typeText{typed.Type().Key()})
+		return nil, err
 	}
 	k, err := c.parse(e.path[i].name)
 	if err != nil {
-		return nil, refuse("%s is keyed by %s, which the entry's key does not decode into", e.path[:i], typeText{typed.Type().Key()})
+		err = refuse("%s is keyed by %s, which the entry's key does not decode into", e.path[:i], typeText{typed.Type().Key()})
+		return nil, err
 	}
 	var at any
 	cur := typed.MapIndex(k)
@@ -495,7 +533,8 @@ func (e *edit) setEntry(typed reflect.Value, i int) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return setMapValue(typed, k, reflect.ValueOf(&child).Elem()).Interface(), nil
+	setEntry := setMapValue(typed, k, reflect.ValueOf(&child).Elem()).Interface()
+	return setEntry, nil
 }
 
 // within is value set where the edit tree holds tree, what an earlier edit
@@ -505,7 +544,8 @@ func (e *edit) setEntry(typed reflect.Value, i int) (any, error) {
 // set whole stays whole.
 func within(tree, value any) any {
 	into, overMap := mergedMap(tree)
-	if mergeStepOf(overMap, value) != stepKeys {
+	step := mergeStepOf(overMap, value)
+	if step != stepKeys {
 		return value
 	}
 	for k, v := range value.(map[string]any) {
@@ -520,12 +560,15 @@ func (e *edit) setElement(tree any, beneath func() any, i int) (any, error) {
 	s := e.path[i]
 	edits, editing := tree.(listEdit)
 	if tree != nil && !editing {
-		if !isList(reflect.ValueOf(tree)) {
-			return nil, refuse("keys beneath %s select both its elements and its keys", e.path[:i])
+		rv := reflect.ValueOf(tree)
+		if !isList(rv) {
+			err := refuse("keys beneath %s select both its elements and its keys", e.path[:i])
+			return nil, err
 		}
 		list := elementsOf(tree)
 		if s.index > len(list) {
-			return nil, refuse("the list index is beyond the next element")
+			err := refuse("the list index is beyond the next element")
+			return nil, err
 		}
 		if s.index == len(list) {
 			list = append(list, nil)
@@ -545,9 +588,13 @@ func (e *edit) setElement(tree any, beneath func() any, i int) (any, error) {
 		}
 	}
 	if s.index > next {
-		return nil, refuse("the list index is beyond the next element")
+		err := refuse("the list index is beyond the next element")
+		return nil, err
 	}
-	elem, err := e.set(edits[s.index], func() any { return inputElem(beneath(), s.index) }, i+1)
+	elem, err := e.set(edits[s.index], func() any {
+		elem := inputElem(beneath(), s.index)
+		return elem
+	}, i+1)
 	if err != nil {
 		return nil, err
 	}
@@ -564,7 +611,8 @@ func (e *edit) setElement(tree any, beneath func() any, i int) (any, error) {
 func entryOf(v any, key string) any {
 	m, ok := v.(map[string]any)
 	if ok {
-		return m[key]
+		value := m[key]
+		return value
 	}
 	return nil
 }
@@ -572,10 +620,12 @@ func entryOf(v any, key string) any {
 // inputElem is v's element at index i, when v is a list that long.
 func inputElem(v any, i int) any {
 	l := reflect.ValueOf(v)
-	if !l.IsValid() || !isList(l) || i >= l.Len() {
+	matched := !l.IsValid() || !isList(l) || i >= l.Len()
+	if matched {
 		return nil
 	}
-	return l.Index(i).Interface()
+	elem := l.Index(i).Interface()
+	return elem
 }
 
 // inputLen is v's length, when v is a list.
@@ -584,7 +634,8 @@ func inputLen(v any) int {
 	if !l.IsValid() || !isList(l) {
 		return 0
 	}
-	return l.Len()
+	lLen := l.Len()
+	return lLen
 }
 
 // elementsOf is a fresh list of v's elements, when v is a list.

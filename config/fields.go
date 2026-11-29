@@ -63,7 +63,8 @@ type Field struct {
 // ambiguous, has no fields. Use [FieldsChecked] to distinguish an empty
 // catalog from an invalid schema.
 func Fields[T any]() []Field {
-	return fieldsOf(reflect.TypeFor[T]())
+	fields := fieldsOf(reflect.TypeFor[T]())
+	return fields
 }
 
 // FieldsChecked returns the same catalog as [Fields], or ErrSchema for a
@@ -73,9 +74,11 @@ func Fields[T any]() []Field {
 func FieldsChecked[T any]() ([]Field, error) {
 	t := derefType(reflect.TypeFor[T]())
 	if !isBranch(t) {
-		return nil, fmt.Errorf("%w: %s is not a config struct", ErrSchema, gowalker.TypeText(t))
+		err := fmt.Errorf("%w: %s is not a config struct", ErrSchema, gowalker.TypeText(t))
+		return nil, err
 	}
-	return catalogFieldsChecked(t, false)
+	fieldsChecked, err := catalogFieldsChecked(t, false)
+	return fieldsChecked, err
 }
 
 // FieldName returns the config key segment struct field f is known by: its
@@ -85,11 +88,13 @@ func FieldsChecked[T any]() ([]Field, error) {
 // operator wrote, rather than DB.MaxConns. A field tagged koanf:"-" keeps its
 // Go name, because "-" tells the validator to skip the field.
 func FieldName(f reflect.StructField) string {
-	switch name := koanfTag(f).Name; name {
+	name := koanfTag(f).Name
+	switch name {
 	case "-":
 		return f.Name
 	case "":
-		return strings.ToLower(f.Name)
+		lower := strings.ToLower(f.Name)
+		return lower
 	default:
 		return name
 	}
@@ -109,7 +114,8 @@ func koanfTag(f reflect.StructField) gowalker.Tag {
 // unexportedSquashedPointer).
 func fieldKey(f reflect.StructField) (key string, skip bool) {
 	tag := koanfTag(f)
-	if !f.IsExported() && !(f.Anonymous && f.Type.Kind() == reflect.Struct && tag.Has("squash")) {
+	promoted := f.Anonymous && f.Type.Kind() == reflect.Struct && tag.Has("squash")
+	if !f.IsExported() && !promoted {
 		return "", true
 	}
 	switch {
@@ -118,7 +124,8 @@ func fieldKey(f reflect.StructField) (key string, skip bool) {
 	case tag.Has("squash"):
 		return "", false
 	case tag.Name == "":
-		return strings.ToLower(f.Name), false
+		key = strings.ToLower(f.Name)
+		return key, false
 	}
 	return tag.Name, false
 }
@@ -127,14 +134,16 @@ func fieldKey(f reflect.StructField) (key string, skip bool) {
 // struct tagged to squash, which nothing can allocate: reflection cannot set
 // an unexported field.
 func unexportedSquashedPointer(f reflect.StructField) bool {
-	return !f.IsExported() && f.Anonymous && f.Type.Kind() == reflect.Pointer && koanfTag(f).Has("squash")
+	ok := !f.IsExported() && f.Anonymous && f.Type.Kind() == reflect.Pointer && koanfTag(f).Has("squash")
+	return ok
 }
 
 // isBranch reports whether t is a struct whose fields are keys of their own,
 // as opposed to a leaf value decoded whole: a struct that decodes itself, from
 // text or from a map, is one value.
 func isBranch(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct && !opaque(t)
+	ok := t.Kind() == reflect.Struct && !opaque(t)
+	return ok
 }
 
 // derefType follows pointer types to the type they point at. A chain that
@@ -147,11 +156,13 @@ func derefType(t reflect.Type) reflect.Type {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 		for range 2 {
-			if ahead.Kind() == reflect.Pointer {
+			kind := ahead.Kind()
+			if kind == reflect.Pointer {
 				ahead = ahead.Elem()
 			}
 		}
-		if t == ahead && t.Kind() == reflect.Pointer {
+		matched := t == ahead && t.Kind() == reflect.Pointer
+		if matched {
 			return t
 		}
 	}
@@ -167,7 +178,8 @@ const maxPointerDepth = 32
 // can set whole — which Fields descends rather than lists — in declaration
 // order: every key the environment reads.
 func variableFields(t reflect.Type) []Field {
-	return catalogFields(t, true)
+	fields := catalogFields(t, true)
+	return fields
 }
 
 // catalogFields returns a copy of the cached catalog. Collections remain leaves;
@@ -248,7 +260,8 @@ func catalogFieldsChecked(t reflect.Type, includeSections bool) ([]Field, error)
 //	config.DefaultsFromTags[AppConfig]()
 //	// {"server.host": "localhost", "server.port": "8080", "debug": "false"}
 func DefaultsFromTags[T any]() map[string]any {
-	return defaultsFrom(Fields[T]())
+	defaultsFromTags := defaultsFrom(Fields[T]())
+	return defaultsFromTags
 }
 
 func defaultsFrom(fields []Field) map[string]any {
@@ -259,16 +272,20 @@ func defaultsFrom(fields []Field) map[string]any {
 			continue
 		}
 		out[f.Path] = v
-		if _, sep := f.Tag.Lookup("sep"); sep || jsonFormat(f.Tag) {
-			if in, err := tagText(f.Tag, v); err == nil { // a schema refuses one that is not
+		_, sep := f.Tag.Lookup("sep")
+		if sep || jsonFormat(f.Tag) {
+			in, err := tagText(f.Tag, v) // a schema refuses one that is not
+			if err == nil {
 				out[f.Path] = in
 			}
 			continue
 		}
 		// A map's default is its entries, so a source that sets one entry
 		// merges with the rest rather than replacing them.
-		if textMap(derefType(f.Type)) {
-			if m, err := parseMapEntries(v); err == nil {
+		value := derefType(f.Type)
+		if textMap(value) {
+			m, err := parseMapEntries(v)
+			if err == nil {
 				out[f.Path] = m
 			}
 		}
@@ -278,5 +295,6 @@ func defaultsFrom(fields []Field) map[string]any {
 
 // fieldsOf is Fields for a type known only at run time.
 func fieldsOf(t reflect.Type) []Field {
-	return catalogFields(t, false)
+	fields := catalogFields(t, false)
+	return fields
 }

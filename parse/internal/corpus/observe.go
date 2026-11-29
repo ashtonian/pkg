@@ -50,7 +50,8 @@ func (r *stageRecorder) StageStart(ctx context.Context, s parse.Stage) context.C
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stages = append(r.stages, recordedStage{Stage: s})
-	return context.WithValue(ctx, recordedKey{}, len(r.stages)-1)
+	stageStart := context.WithValue(ctx, recordedKey{}, len(r.stages)-1)
+	return stageStart
 }
 
 func (r *stageRecorder) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd) {
@@ -121,7 +122,8 @@ func (p *panickingObserver) StageStart(ctx context.Context, s parse.Stage) conte
 	if p.fires(i, false) {
 		panic(observerPanicked)
 	}
-	return p.stageRecorder.StageStart(ctx, s)
+	stageStart := p.stageRecorder.StageStart(ctx, s)
+	return stageStart
 }
 
 func (p *panickingObserver) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd) {
@@ -173,19 +175,22 @@ func stageNamed(t *testing.T, stages []observedStage, name string) observedStage
 	t.Helper()
 	var found []observedStage
 	for _, s := range stages {
-		if s.Statement() == name {
+		statement := s.Statement()
+		if statement == name {
 			found = append(found, s)
 		}
 	}
 	require.Len(t, found, 1, "one %q stage", name)
-	return found[0]
+	named := found[0]
+	return named
 }
 
 // stageRows are the rows the stages named name read or changed together.
 func stageRows(stages []observedStage, name string) int64 {
 	var n int64
 	for _, s := range stages {
-		if s.Statement() == name {
+		statement := s.Statement()
+		if statement == name {
 			n += s.Rows
 		}
 	}
@@ -279,7 +284,10 @@ func runObserver(t *testing.T, b sqlBackend) {
 		assert.Equal(t, "exec_items", described.Table)
 		// A plan describes its statements; the wait for a connection to
 		// send them on is the provider's.
-		statements := slices.DeleteFunc(slices.Clone(stages), func(s observedStage) bool { return s.Name == parse.StageAcquire })
+		statements := slices.DeleteFunc(slices.Clone(stages), func(s observedStage) bool {
+			del := s.Name == parse.StageAcquire
+			return del
+		})
 		require.Len(t, described.Stages, len(statements))
 		for i, s := range described.Stages {
 			assert.Equal(t, statements[i].Name, s.Name)

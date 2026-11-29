@@ -28,19 +28,21 @@ type originEntry[V any] struct {
 }
 
 func newOriginStates[V any](max int, create func(Origin) V, onEvict func(Origin, V)) *originStates[V] {
-	return &originStates[V]{
+	states := &originStates[V]{
 		max:     max,
 		create:  create,
 		onEvict: onEvict,
 		order:   list.New(),
 		items:   make(map[Origin]*list.Element),
 	}
+	return states
 }
 
 // get returns the state for o, creating it when absent.
 func (s *originStates[V]) get(o Origin) V {
 	s.mu.Lock()
-	if el, ok := s.items[o]; ok {
+	el, ok := s.items[o]
+	if ok {
 		s.order.MoveToFront(el)
 		v := el.Value.(*originEntry[V]).value
 		s.mu.Unlock()
@@ -49,7 +51,8 @@ func (s *originStates[V]) get(o Origin) V {
 	v := s.create(o)
 	s.items[o] = s.order.PushFront(&originEntry[V]{origin: o, value: v})
 	var evicted *originEntry[V]
-	if s.order.Len() > s.max {
+	order := s.order.Len()
+	if order > s.max {
 		evicted = s.order.Remove(s.order.Back()).(*originEntry[V])
 		delete(s.items, evicted.origin)
 	}
@@ -69,7 +72,8 @@ func (s *originStates[V]) peek(o Origin) (V, bool) {
 		var zero V
 		return zero, false
 	}
-	return el.Value.(*originEntry[V]).value, true
+	v := el.Value.(*originEntry[V]).value
+	return v, true
 }
 
 // replace swaps o's state for a fresh one and returns the previous state,

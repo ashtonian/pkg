@@ -87,7 +87,8 @@ func TestSubqueryRelation_AppendsTenantPredicate(t *testing.T) {
 	}
 	hasTenantArg := false
 	for _, a := range res.Args {
-		if s, ok := a.(string); ok && s == "tenant-A" {
+		s, aOK := a.(string)
+		if aOK && s == "tenant-A" {
 			hasTenantArg = true
 		}
 	}
@@ -108,7 +109,9 @@ func TestRelation_NoTenantBound_FailsClosed(t *testing.T) {
 	}
 	ast := &filter.FilterAST{Root: &filter.FilterNode{Field: schema.Fields["tags"], Op: filter.OpIn, Value: []any{"t1"}}}
 
-	if _, buildErr := filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(ast); buildErr == nil || !strings.Contains(buildErr.Error(), "tenant-scoped") {
+	_, buildErr := filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(ast)
+	unexpected := buildErr == nil || !strings.Contains(buildErr.Error(), "tenant-scoped")
+	if unexpected {
 		t.Fatalf("build without a tenant: buildErr = %v, want tenant-scoped error", buildErr)
 	}
 	res, err := filter.NewSQLBuilder(schema, filter.PostgresDialect{}, filter.WithRelationScope(filter.RelationScope{Unscoped: true})).Build(ast)

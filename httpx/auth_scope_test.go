@@ -46,7 +46,8 @@ func newCredentialRecorder(t *testing.T, handler func(w http.ResponseWriter, r *
 func (r *credentialRecorder) requests() []seenRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]seenRequest(nil), r.seen...)
+	requests := append([]seenRequest(nil), r.seen...)
+	return requests
 }
 
 func ok(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
@@ -57,10 +58,22 @@ func TestAuthCredentialsStayOnTheirOrigin(t *testing.T) {
 		provider AuthProvider
 		leaked   func(seenRequest) bool
 	}{
-		{"bearer", NewBearerTokenProvider("secret"), func(s seenRequest) bool { return s.authorization != "" }},
-		{"basic", NewBasicAuthProvider("user", "secret"), func(s seenRequest) bool { return s.authorization != "" }},
-		{"api key", NewAPIKeyProvider("secret"), func(s seenRequest) bool { return s.apiKey != "" }},
-		{"query param", NewQueryParamAuthProvider("token", "secret"), func(s seenRequest) bool { return s.queryToken != "" }},
+		{"bearer", NewBearerTokenProvider("secret"), func(s seenRequest) bool {
+			matched := s.authorization != ""
+			return matched
+		}},
+		{"basic", NewBasicAuthProvider("user", "secret"), func(s seenRequest) bool {
+			matched := s.authorization != ""
+			return matched
+		}},
+		{"api key", NewAPIKeyProvider("secret"), func(s seenRequest) bool {
+			matched := s.apiKey != ""
+			return matched
+		}},
+		{"query param", NewQueryParamAuthProvider("token", "secret"), func(s seenRequest) bool {
+			matched := s.queryToken != ""
+			return matched
+		}},
 	}
 
 	for _, p := range providers {
@@ -77,7 +90,8 @@ func TestAuthCredentialsStayOnTheirOrigin(t *testing.T) {
 			}
 			resp.Body.Close()
 
-			if got := bound.requests(); len(got) != 1 || !p.leaked(got[0]) {
+			got := bound.requests()
+			if len(got) != 1 || !p.leaked(got[0]) {
 				t.Fatalf("bound origin should receive the credential once, got %+v", got)
 			}
 			for _, s := range other.requests() {
@@ -85,7 +99,8 @@ func TestAuthCredentialsStayOnTheirOrigin(t *testing.T) {
 					t.Fatalf("credential forwarded to another origin: %+v", s)
 				}
 			}
-			if len(other.requests()) != 1 {
+			requests := other.requests()
+			if len(requests) != 1 {
 				t.Fatalf("redirect target should be reached once, got %d", len(other.requests()))
 			}
 		})
@@ -123,7 +138,8 @@ func TestAuthCredentialsStayOnTheirOrigin(t *testing.T) {
 			}
 			resp.Body.Close()
 
-			if s := other.requests(); len(s) != 1 || p.leaked(s[0]) {
+			s := other.requests()
+			if len(s) != 1 || p.leaked(s[0]) {
 				t.Fatalf("unbound origin must not receive the credential, got %+v", s)
 			}
 		})
@@ -146,10 +162,12 @@ func TestAuthBindsEachOriginToItsOwnProvider(t *testing.T) {
 		resp.Body.Close()
 	}
 
-	if got := a.requests()[0].authorization; got != "Bearer token-a" {
+	got := a.requests()[0].authorization
+	if got != "Bearer token-a" {
 		t.Errorf("origin a got %q", got)
 	}
-	if got := b.requests()[0].authorization; got != "Bearer token-b" {
+	got = b.requests()[0].authorization
+	if got != "Bearer token-b" {
 		t.Errorf("origin b got %q", got)
 	}
 }

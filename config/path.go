@@ -71,7 +71,8 @@ func (p keyPath) String() string {
 			b.WriteString("[*]")
 		}
 	}
-	return b.String()
+	bString := b.String()
+	return bString
 }
 
 // orRoot is p's text, or "$" for the root, so a message never names an empty
@@ -80,17 +81,20 @@ func (p keyPath) orRoot() string {
 	if len(p) == 0 {
 		return "$"
 	}
-	return p.String()
+	orRoot := p.String()
+	return orRoot
 }
 
 // field, key, index and any return p extended by one segment; p's backing
 // array is never shared.
 func (p keyPath) field(name string) keyPath {
-	return append(slices.Clip(p), segment{kind: segField, name: name})
+	field := append(slices.Clip(p), segment{kind: segField, name: name})
+	return field
 }
 
 func (p keyPath) key(k string) keyPath {
-	return append(slices.Clip(p), segment{kind: segKey, name: k})
+	key := append(slices.Clip(p), segment{kind: segKey, name: k})
+	return key
 }
 
 // member is p extended by a member: a key no schema types, so neither a
@@ -99,7 +103,8 @@ func (p keyPath) key(k string) keyPath {
 // wherever its name can be one and a quoted map key otherwise, so data
 // beneath an interface reads as a file writes it: extra.x, extra["a.b"].
 func (p keyPath) member(name string) keyPath {
-	return append(slices.Clip(p), memberSegment(name))
+	path := append(slices.Clip(p), memberSegment(name))
+	return path
 }
 
 func memberSegment(name string) segment {
@@ -115,18 +120,21 @@ func memberSegment(name string) segment {
 // the quoted key a schema's map declares.
 func entrySegment(name string, beneathInterface bool) segment {
 	if beneathInterface {
-		return memberSegment(name)
+		s := memberSegment(name)
+		return s
 	}
 	entry := segment{kind: segKey, name: name}
 	return entry
 }
 
 func (p keyPath) entry(name string, beneathInterface bool) keyPath {
-	return append(slices.Clip(p), entrySegment(name, beneathInterface))
+	entry := append(slices.Clip(p), entrySegment(name, beneathInterface))
+	return entry
 }
 
 func (p keyPath) index(i int) keyPath {
-	return append(slices.Clip(p), segment{kind: segIndex, index: i})
+	index := append(slices.Clip(p), segment{kind: segIndex, index: i})
+	return index
 }
 
 // raw is p as a merged tree keys it: a field or map key by its name, an
@@ -144,16 +152,22 @@ func (p keyPath) raw() []string {
 }
 
 func (p keyPath) child(s segment) keyPath {
-	return append(slices.Clip(p), s)
+	child := append(slices.Clip(p), s)
+	return child
 }
 
 func (p keyPath) any() keyPath {
-	return append(slices.Clip(p), segment{kind: segAny})
+	path := append(slices.Clip(p), segment{kind: segAny})
+	return path
 }
 
 // isPattern reports whether p holds [*], so names no one key.
 func (p keyPath) isPattern() bool {
-	return slices.ContainsFunc(p, func(s segment) bool { return s.kind == segAny })
+	isPattern := slices.ContainsFunc(p, func(s segment) bool {
+		ok := s.kind == segAny
+		return ok
+	})
+	return isPattern
 }
 
 // keyList is keys for a message: in key order, each once, joined by ", ".
@@ -164,7 +178,8 @@ func keyList(keys []keyPath) string {
 	for _, p := range sorted {
 		names = append(names, p.orRoot())
 	}
-	return strings.Join(slices.Compact(names), ", ")
+	joined := strings.Join(slices.Compact(names), ", ")
+	return joined
 }
 
 // keySyntaxError is why text does not parse as a key. It matches ErrKey.
@@ -173,7 +188,10 @@ type keySyntaxError struct {
 	reason string // what in text breaks the grammar, quoting parts of it
 }
 
-func (e *keySyntaxError) Error() string { return fmt.Sprintf("%s %q: %s", ErrKey, e.text, e.reason) }
+func (e *keySyntaxError) Error() string {
+	msg := fmt.Sprintf("%s %q: %s", ErrKey, e.text, e.reason)
+	return msg
+}
 
 func (e *keySyntaxError) Unwrap() error { return ErrKey }
 
@@ -192,19 +210,23 @@ func parseKeyPath(s string) (keyPath, error) {
 		if rest[0] == '[' {
 			switch {
 			case len(p) == 0 && !strings.HasPrefix(rest, `["`):
-				return nil, malformed("a key begins with a field or a quoted map key")
+				err := malformed("a key begins with a field or a quoted map key")
+				return nil, err
 			case len(p) > 0 && wantField:
-				return nil, malformed("a selector must follow a field")
+				err := malformed("a selector must follow a field")
+				return nil, err
 			}
 			seg, n, err := parseSelector(rest)
 			if err != nil {
-				return nil, malformed("%s", err)
+				err = malformed("%s", err)
+				return nil, err
 			}
 			p = append(p, seg)
 			rest, wantField = rest[n:], false
 		} else {
 			if !wantField {
-				return nil, malformed("expected \".\" or \"[\" after %q", p.String())
+				err := malformed("expected \".\" or \"[\" after %q", p.String())
+				return nil, err
 			}
 			end := strings.IndexAny(rest, ".[")
 			if end < 0 {
@@ -213,21 +235,25 @@ func parseKeyPath(s string) (keyPath, error) {
 			name := rest[:end]
 			problem := fieldKeyProblem(name)
 			if problem != "" {
-				return nil, malformed("%q is not a field key: %s", name, problem)
+				err := malformed("%q is not a field key: %s", name, problem)
+				return nil, err
 			}
 			p = append(p, segment{kind: segField, name: name})
 			rest = rest[end:]
 			wantField = false
 		}
-		if next, ok := strings.CutPrefix(rest, "."); ok {
+		next, ok := strings.CutPrefix(rest, ".")
+		if ok {
 			if next == "" {
-				return nil, malformed("ends with \".\"")
+				err := malformed("ends with \".\"")
+				return nil, err
 			}
 			rest, wantField = next, true
 		}
 	}
 	if len(p) == 0 {
-		return nil, malformed("it is empty")
+		err := malformed("it is empty")
+		return nil, err
 	}
 	return p, nil
 }
@@ -237,11 +263,13 @@ func parseKeyPath(s string) (keyPath, error) {
 func parseSelector(s string) (segment, int, error) {
 	switch {
 	case strings.HasPrefix(s, "[*]"):
-		return segment{kind: segAny}, 3, nil
+		wildcard := segment{kind: segAny}
+		return wildcard, 3, nil
 	case strings.HasPrefix(s, `["`):
 		quoted, err := strconv.QuotedPrefix(s[1:])
 		if err != nil {
-			return segment{}, 0, fmt.Errorf("unterminated map key")
+			err = fmt.Errorf("unterminated map key")
+			return segment{}, 0, err
 		}
 		name, err := strconv.Unquote(quoted)
 		if err != nil {
@@ -249,24 +277,35 @@ func parseSelector(s string) (segment, int, error) {
 		}
 		n := 1 + len(quoted)
 		if n >= len(s) || s[n] != ']' {
-			return segment{}, 0, fmt.Errorf("map key %s is not followed by \"]\"", quoted)
+			err = fmt.Errorf("map key %s is not followed by \"]\"", quoted)
+			return segment{}, 0, err
 		}
-		return segment{kind: segKey, name: name}, n + 1, nil
+		key := segment{kind: segKey, name: name}
+		consumed := n + 1
+		return key, consumed, nil
 	}
 	end := strings.IndexByte(s, ']')
 	if end < 0 {
-		return segment{}, 0, fmt.Errorf("unterminated selector")
+		err := fmt.Errorf("unterminated selector")
+		return segment{}, 0, err
 	}
 	digits := s[1:end]
 	i, err := strconv.Atoi(digits)
-	if err != nil || i < 0 || digits != strconv.Itoa(i) {
-		return segment{}, 0, fmt.Errorf("selector [%s] is neither an index, a quoted map key nor [*]", digits)
+	failed := err != nil || i < 0 || digits != strconv.Itoa(i)
+	if failed {
+		err = fmt.Errorf("selector [%s] is neither an index, a quoted map key nor [*]", digits)
+		return segment{}, 0, err
 	}
-	return segment{kind: segIndex, index: i}, end + 1, nil
+	index := segment{kind: segIndex, index: i}
+	consumed := end + 1
+	return index, consumed, nil
 }
 
 // validFieldKey reports whether name can be a struct field's key segment.
-func validFieldKey(name string) bool { return fieldKeyProblem(name) == "" }
+func validFieldKey(name string) bool {
+	ok := fieldKeyProblem(name) == ""
+	return ok
+}
 
 // fieldKeyProblem is why name cannot be a struct field's key segment, or ""
 // when it can: it is empty, is $, the name every message gives the root,
@@ -281,7 +320,8 @@ func fieldKeyProblem(name string) string {
 	for _, r := range name {
 		switch {
 		case r == '.', r == '[', r == ']', r == '\\', r == '*', r == '"':
-			return fmt.Sprintf("it holds %q, which keys use for structure", r)
+			problem := fmt.Sprintf("it holds %q, which keys use for structure", r)
+			return problem
 		case unicode.IsControl(r):
 			return "it holds a control character"
 		}

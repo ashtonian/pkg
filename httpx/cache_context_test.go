@@ -28,14 +28,16 @@ func TestCachePreservesCallerContextErrors(t *testing.T) {
 							if duringRevalidation {
 								cc = "max-age=0, stale-if-error=60"
 							}
-							return reply(200, "cached", "Cache-Control", cc, "ETag", `"v1"`), nil
+							response := reply(200, "cached", "Cache-Control", cc, "ETag", `"v1"`)
+							return response, nil
 						}
 						if deadline {
 							<-req.Context().Done()
 						} else {
 							cancel()
 						}
-						return nil, fmt.Errorf("upstream: %w", req.Context().Err())
+						err := fmt.Errorf("upstream: %w", req.Context().Err())
+						return nil, err
 					})
 					cache := must(NewCacheTransport(base, nil))
 					defer cache.Close()
@@ -89,7 +91,8 @@ func TestCacheStaleFallbackForLocalRefusal(t *testing.T) {
 			base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
 				calls++
 				if calls == 1 {
-					return reply(200, "cached", "Cache-Control", "max-age=0, stale-if-error=60", "ETag", `"v1"`), nil
+					response := reply(200, "cached", "Cache-Control", "max-age=0, stale-if-error=60", "ETag", `"v1"`)
+					return response, nil
 				}
 				return nil, refusal
 			})
@@ -97,7 +100,8 @@ func TestCacheStaleFallbackForLocalRefusal(t *testing.T) {
 			defer cache.Close()
 			get(t, cache, itemsURL)
 			status, body, headers := get(t, cache, itemsURL)
-			if status != 200 || body != "cached" || headers.Get("Cache-Status") != "httpx; hit; detail=stale-if-error" {
+			unexpected := status != 200 || body != "cached" || headers.Get("Cache-Status") != "httpx; hit; detail=stale-if-error"
+			if unexpected {
 				t.Fatalf("fallback: status=%d body=%q headers=%v", status, body, headers)
 			}
 		})

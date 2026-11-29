@@ -35,7 +35,10 @@ func TestFilterCorpus_CoversEveryOperatorAndType(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &corpus))
 	entities := corpus.Schemas["conf_entities"].Filter
 	require.NotNil(t, entities)
-	targets := func(name string) *corpusSchema { return corpus.Schemas[name].Filter }
+	targets := func(name string) *corpusSchema {
+		targets := corpus.Schemas[name].Filter
+		return targets
+	}
 
 	verdict := func(valid bool) string {
 		if valid {
@@ -94,12 +97,14 @@ type coverageWalk struct {
 
 func (w coverageWalk) filter(s *corpusSchema, doc map[string]any) {
 	for key, v := range doc {
-		if op, ok := strings.CutPrefix(key, "$"); ok {
+		op, ok := strings.CutPrefix(key, "$")
+		if ok {
 			w.ops[FilterOperator(op)] = true
 			w.logical(FilterOperator(op), v, func(sub map[string]any) { w.filter(s, sub) })
 			continue
 		}
-		if f := s.Fields[key]; f != nil {
+		f := s.Fields[key]
+		if f != nil {
 			w.field(f, v)
 		}
 	}
@@ -109,15 +114,18 @@ func (w coverageWalk) filter(s *corpusSchema, doc map[string]any) {
 func (w coverageWalk) logical(op FilterOperator, v any, walk func(map[string]any)) {
 	switch op {
 	case OpAnd, OpOr:
-		if list, ok := v.([]any); ok {
+		list, ok := v.([]any)
+		if ok {
 			for _, el := range list {
-				if sub, ok := el.(map[string]any); ok {
+				sub, elOK := el.(map[string]any)
+				if elOK {
 					walk(sub)
 				}
 			}
 		}
 	case OpNot:
-		if sub, ok := v.(map[string]any); ok {
+		sub, ok := v.(map[string]any)
+		if ok {
 			walk(sub)
 		}
 	}
@@ -139,7 +147,8 @@ func (w coverageWalk) field(f *corpusField, v any) {
 			switch {
 			case !ok:
 			case f.Relation != nil:
-				if target := w.targets(f.Relation.Target); target != nil {
+				target := w.targets(f.Relation.Target)
+				if target != nil {
 					w.filter(target, sub)
 				}
 			case f.Elements != nil:
@@ -169,5 +178,6 @@ func operatorObject(obj map[string]any) bool {
 			return false
 		}
 	}
-	return len(obj) > 0
+	ok := len(obj) > 0
+	return ok
 }

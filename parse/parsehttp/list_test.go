@@ -28,7 +28,10 @@ type gadget struct {
 // a list request records the instant its relative times resolve at.
 func gadgets(t *testing.T) *parse.Resource[gadget] {
 	t.Helper()
-	clock := func() time.Time { return time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC) }
+	clock := func() time.Time {
+		clock := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
+		return clock
+	}
 	r, err := parse.NewResource[gadget](onSQLite, "gadgets", parse.AcceptParams("tenant"), parse.ParserOptions(core.WithClock(clock)))
 	require.NoError(t, err)
 	return r

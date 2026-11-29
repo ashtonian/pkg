@@ -79,7 +79,8 @@ func TestKeyError_ErrWithholdsWhatKeyWithholds(t *testing.T) {
 	ctx := t.Context()
 	typedEntry := map[string]any{`opaque.prod_db`: map[int]string{1: "abc"}, `opaque.prod_db["x"]`: "abc"}
 	entries := func(m map[string]any) func(context.Context) (map[string]any, error) {
-		return func(context.Context) (map[string]any, error) { return m, nil }
+		entries := func(context.Context) (map[string]any, error) { return m, nil }
+		return entries
 	}
 	tests := []struct {
 		name     string
@@ -90,14 +91,16 @@ func TestKeyError_ErrWithholdsWhatKeyWithholds(t *testing.T) {
 		says     string // what Err does say
 	}{
 		{"CheckKey: an entry a sensitive map's key type cannot read", func() error {
-			return CheckKey[withheldCfg](ctx, `secrets["prod_db_key"]`, "x")
+			err := CheckKey[withheldCfg](ctx, `secrets["prod_db_key"]`, "x")
+			return err
 		}, "prod", "secrets", true, "invalid configuration key secrets: secrets is keyed by int"},
 		{"CanonicalKey: a key beneath that entry", func() error {
 			_, err := CanonicalKey[withheldCfg](`secrets["prod_db_key"].x`)
 			return err
 		}, "prod", "secrets", true, "invalid configuration key secrets: secrets is keyed by int"},
 		{"CheckKey: an entry of a map within a sensitive map", func() error {
-			return CheckKey[withheldCfg](ctx, `nested["prod_db"]["x"]`, "x")
+			err := CheckKey[withheldCfg](ctx, `nested["prod_db"]["x"]`, "x")
+			return err
 		}, "prod", "nested", true, "invalid configuration key nested: the reason names sensitive contents, which are not shown"},
 		{"DecodeKey: a field no element of a sensitive map has", func() error {
 			_, err := DecodeKey[withheldCfg](ctx, `items["prod_db"].prot`, 1)
@@ -213,7 +216,8 @@ func TestKeyError_APatternIsNotConcrete(t *testing.T) {
 			return err
 		}, "nested", "config: key nested holds [*] within its sensitive contents, so it is not concrete"},
 		{"CheckKey", func() error {
-			return CheckKey[withheldCfg](ctx, "plain[*].port", 1)
+			err := CheckKey[withheldCfg](ctx, "plain[*].port", 1)
+			return err
 		}, "plain[*].port", "config: key plain[*].port is not concrete"},
 		{"DecodeEdits", func() error {
 			_, err := DecodeEdits[withheldCfg](ctx, nil, map[string]any{"plain[*].port": 1, "port": 2})
@@ -268,10 +272,11 @@ func TestKeyError_APatternIsNotConcrete(t *testing.T) {
 func TestKeyError_TextThatDoesNotParseIsNoKey(t *testing.T) {
 	ctx := t.Context()
 	stored := func(key string) func(context.Context) (map[string]any, error) {
-		return func(context.Context) (map[string]any, error) {
+		stored := func(context.Context) (map[string]any, error) {
 			entries := map[string]any{key: 1, "primary.port": 2}
 			return entries, nil
 		}
+		return stored
 	}
 	var claimed []UnknownKey
 	claim := WithUnknownEntries(func(_ context.Context, unknown []UnknownKey) error {
@@ -290,7 +295,8 @@ func TestKeyError_TextThatDoesNotParseIsNoKey(t *testing.T) {
 			return err
 		}, "pool[x]", "config: " + selector},
 		{"CheckKey", func() error {
-			return CheckKey[editConfig](ctx, "pool[x]", 1)
+			err := CheckKey[editConfig](ctx, "pool[x]", 1)
+			return err
 		}, "pool[x]", "config: " + selector},
 		{"DecodeKey: an empty key", func() error {
 			_, err := DecodeKey[editConfig](ctx, "", 1)

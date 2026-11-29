@@ -56,14 +56,18 @@ func ByKeys(ks ...Key) Target {
 }
 
 // ByFilter targets the rows a filter matches.
-func ByFilter(f *filter.ParsedFilter) Target { return Target{filter: f} }
+func ByFilter(f *filter.ParsedFilter) Target {
+	target := Target{filter: f}
+	return target
+}
 
 func (t Target) empty() bool {
 	if len(t.keys) > 0 {
 		return false
 	}
 	ast := t.filter.AST()
-	return ast == nil || ast.Root == nil
+	empty := ast == nil || ast.Root == nil
+	return empty
 }
 
 // UpdateOption configures BuildUpdate.
@@ -79,13 +83,15 @@ type updateConfig struct {
 // Stamp sets column to at on every update that writes a column. An update
 // has one stamp: a later Stamp or StampSQL replaces it.
 func Stamp(column string, at time.Time) UpdateOption {
-	return func(c *updateConfig) { c.stampColumn, c.stampValue, c.stampSQL = column, at, "" }
+	stamp := func(c *updateConfig) { c.stampColumn, c.stampValue, c.stampSQL = column, at, "" }
+	return stamp
 }
 
 // StampSQL sets column to expr — the database's clock, such as NOW() — on
 // every update that writes a column. expr is trusted server SQL.
 func StampSQL(column, expr string) UpdateOption {
-	return func(c *updateConfig) { c.stampColumn, c.stampSQL = column, expr }
+	stampSQL := func(c *updateConfig) { c.stampColumn, c.stampSQL = column, expr }
+	return stampSQL
 }
 
 // Increment sets column, an integer column, to one more than it holds on
@@ -93,7 +99,8 @@ func StampSQL(column, expr string) UpdateOption {
 // the patch says. The statement's RETURNING reports the moved value. Each
 // Increment adds a column; it composes with the stamp.
 func Increment(column string) UpdateOption {
-	return func(c *updateConfig) { c.increments = append(c.increments, column) }
+	increment := func(c *updateConfig) { c.increments = append(c.increments, column) }
+	return increment
 }
 
 // SkipUnchanged updates only the target rows the patch's columns change: the
@@ -103,7 +110,8 @@ func Increment(column string) UpdateOption {
 // first, reads every target row, changed or not. A patch that assigns no
 // column is unaffected: its Owner returns every target row already.
 func SkipUnchanged() UpdateOption {
-	return func(c *updateConfig) { c.skipUnchanged = true }
+	skipUnchanged := func(c *updateConfig) { c.skipUnchanged = true }
+	return skipUnchanged
 }
 
 // UpdatePlan is a patch compiled for its resource's provider
@@ -164,11 +172,17 @@ type UpdatePlan struct {
 // conflictError is the failure of an update whose Conflict statement
 // returned op: that operation's E2077, as ApplyValidatedPatch reports an
 // operation that does not apply.
-func (p *UpdatePlan) conflictError(op int64) error { return p.compiled.ConflictError(op) }
+func (p *UpdatePlan) conflictError(op int64) error {
+	err := p.compiled.ConflictError(op)
+	return err
+}
 
 // HasRelations reports whether the patch changes relation memberships,
 // which Update changes after Owner, in the same transaction.
-func (p *UpdatePlan) HasRelations() bool { return p.compiled != nil && p.compiled.HasRelations() }
+func (p *UpdatePlan) HasRelations() bool {
+	hasRelations := p.compiled != nil && p.compiled.HasRelations()
+	return hasRelations
+}
 
 // BuildUpdate compiles a patch into the statement that applies it to target
 // under scope s: the patch's SET clause, then a WHERE of the floor a list in
@@ -221,10 +235,12 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 		return backend.UpdateRequest{}, err
 	}
 	if target.filter != nil && !target.filter.ParsedFor(r.filterSchema) {
-		return backend.UpdateRequest{}, fmt.Errorf("parse: %s: target filter: %w", r.table, ErrForeign)
+		err = fmt.Errorf("parse: %s: target filter: %w", r.table, ErrForeign)
+		return backend.UpdateRequest{}, err
 	}
 	if target.empty() {
-		return backend.UpdateRequest{}, fmt.Errorf("parse: %s: %w", r.table, ErrNoTarget)
+		err = fmt.Errorf("parse: %s: %w", r.table, ErrNoTarget)
+		return backend.UpdateRequest{}, err
 	}
 	keys, err := r.targetKeys(target.keys)
 	if err != nil {
@@ -286,7 +302,8 @@ func (r *Resource[T]) unchangedRows(changed, current []T) ([]T, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := written[k]; !ok {
+		_, ok := written[k]
+		if !ok {
 			out = append(out, row)
 		}
 	}
@@ -305,9 +322,11 @@ func (r *resourceCore) targetKeys(keys []Key) ([]Key, error) {
 		v, err := r.keyColumns().requested(key)
 		if err != nil {
 			if len(keys) == 1 {
-				return nil, fmt.Errorf("parse: %s: target key: %w", r.table, err)
+				err = fmt.Errorf("parse: %s: target key: %w", r.table, err)
+				return nil, err
 			}
-			return nil, fmt.Errorf("parse: %s: target key %d: %w", r.table, i, err)
+			err = fmt.Errorf("parse: %s: target key %d: %w", r.table, i, err)
+			return nil, err
 		}
 		out[i] = v
 	}
@@ -326,15 +345,18 @@ func (r *resourceCore) rowKey(row any) (any, error) {
 	for i, v := range k {
 		_, null, err := core.StoredValue(v)
 		if err != nil {
-			return nil, fmt.Errorf("parse: %s: row key: key column %s: %w", r.table, r.pk[i], err)
+			err = fmt.Errorf("parse: %s: row key: key column %s: %w", r.table, r.pk[i], err)
+			return nil, err
 		}
 		if null {
-			return nil, fmt.Errorf("parse: %s: a row has no key: key column %s holds no value", r.table, r.pk[i])
+			err = fmt.Errorf("parse: %s: a row has no key: key column %s holds no value", r.table, r.pk[i])
+			return nil, err
 		}
 	}
 	id, err := r.keyColumns().identity(k)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: row key: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: row key: %w", r.table, err)
+		return nil, err
 	}
 	return id, nil
 }
@@ -364,7 +386,8 @@ func (s updateScope) relations() filter.RelationScope {
 // rows in each.
 func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
 	if s.Governance != nil || s.IncludeDeleted {
-		return updateScope{}, fmt.Errorf("parse: %s: %w", r.table, ErrUpdateScope)
+		err := fmt.Errorf("parse: %s: %w", r.table, ErrUpdateScope)
+		return updateScope{}, err
 	}
 	tenant, err := r.bindTenant(s.Tenant)
 	if err != nil {
@@ -393,7 +416,8 @@ func (r *resourceCore) updateFilter(keys []Key, targetFilter *filter.FilterAST, 
 		// caller's policy tree.
 		pc.And = append(pc.And, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{key}})
 	}
-	return filter.ApplyPolicyConstraintsAt(r.filterSchema, targetFilter, pc, s.now)
+	updateFilter, err := filter.ApplyPolicyConstraintsAt(r.filterSchema, targetFilter, pc, s.now)
+	return updateFilter, err
 }
 
 // updateOptions are opts as an update request carries them, each column
@@ -406,14 +430,18 @@ func (r *resourceCore) updateOptions(opts []UpdateOption) (backend.UpdateOptions
 	}
 	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged}
 	if cfg.stampColumn != "" {
-		if _, ok := r.tableColumns[cfg.stampColumn]; !ok || !core.IsIdentifier(cfg.stampColumn) {
-			return backend.UpdateOptions{}, fmt.Errorf("parse: %s: stamp column %q is not a column of the resource", r.table, cfg.stampColumn)
+		_, ok := r.tableColumns[cfg.stampColumn]
+		if !ok || !core.IsIdentifier(cfg.stampColumn) {
+			err := fmt.Errorf("parse: %s: stamp column %q is not a column of the resource", r.table, cfg.stampColumn)
+			return backend.UpdateOptions{}, err
 		}
 		if r.computed(cfg.stampColumn) {
-			return backend.UpdateOptions{}, r.readExprs.writeError(cfg.stampColumn, "is stamped")
+			err := r.readExprs.writeError(cfg.stampColumn, "is stamped")
+			return backend.UpdateOptions{}, err
 		}
 		if cfg.stampSQL == "" && cfg.stampValue.IsZero() {
-			return backend.UpdateOptions{}, fmt.Errorf("parse: %s: stamp column %q has no time", r.table, cfg.stampColumn)
+			err := fmt.Errorf("parse: %s: stamp column %q has no time", r.table, cfg.stampColumn)
+			return backend.UpdateOptions{}, err
 		}
 		if cfg.stampSQL != "" {
 			err := r.provider.supports(r.table, backend.StampSQL)
@@ -426,13 +454,17 @@ func (r *resourceCore) updateOptions(opts []UpdateOption) (backend.UpdateOptions
 	for _, col := range cfg.increments {
 		t, ok := r.tableColumns[col]
 		if !ok || !core.IsIdentifier(col) {
-			return backend.UpdateOptions{}, fmt.Errorf("parse: %s: increment column %q is not a column of the resource", r.table, col)
+			err := fmt.Errorf("parse: %s: increment column %q is not a column of the resource", r.table, col)
+			return backend.UpdateOptions{}, err
 		}
 		if r.computed(col) {
-			return backend.UpdateOptions{}, r.readExprs.writeError(col, "is incremented")
+			err := r.readExprs.writeError(col, "is incremented")
+			return backend.UpdateOptions{}, err
 		}
-		if core.TypeOf(t).Type != core.FieldTypeInt {
-			return backend.UpdateOptions{}, fmt.Errorf("parse: %s: increment column %q is not an integer column", r.table, col)
+		typeOf := core.TypeOf(t)
+		if typeOf.Type != core.FieldTypeInt {
+			err := fmt.Errorf("parse: %s: increment column %q is not an integer column", r.table, col)
+			return backend.UpdateOptions{}, err
 		}
 		options.Increments = append(options.Increments, col)
 	}
@@ -474,7 +506,10 @@ type UpdateBatchChunk struct {
 
 // checkCurrent verifies the keys of the rows Current returned (Key) against
 // the chunk's Keys (keyColumns.checkTargets).
-func (c UpdateBatchChunk) checkCurrent(keys []Key) error { return c.key.checkTargets(c.Keys, keys) }
+func (c UpdateBatchChunk) checkCurrent(keys []Key) error {
+	err := c.key.checkTargets(c.Keys, keys)
+	return err
+}
 
 // checkTargets verifies keys, those of the rows a batch part read as its
 // targets (Key): each is one of want, the part's keys, and each of those is
@@ -544,7 +579,8 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, limits Update
 		return backend.UpdateBatchRequest{}, err
 	}
 	if len(rows) > limits.MaxRows {
-		return backend.UpdateBatchRequest{}, fmt.Errorf("parse: %s: update batch exceeds %d rows", r.table, limits.MaxRows)
+		err = fmt.Errorf("parse: %s: update batch exceeds %d rows", r.table, limits.MaxRows)
+		return backend.UpdateBatchRequest{}, err
 	}
 	options, err := r.updateOptions(opts)
 	if err != nil {
@@ -565,14 +601,17 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, limits Update
 			normalized, err = key.stored(r.dialect, normalized)
 		}
 		if err != nil {
-			return backend.UpdateBatchRequest{}, fmt.Errorf("parse: %s: update batch row %d key: %w", r.table, i, err)
+			err = fmt.Errorf("parse: %s: update batch row %d key: %w", r.table, i, err)
+			return backend.UpdateBatchRequest{}, err
 		}
 		id, err := key.identity(normalized)
 		if err != nil {
-			return backend.UpdateBatchRequest{}, fmt.Errorf("parse: %s: update batch row %d key: %w", r.table, i, err)
+			err = fmt.Errorf("parse: %s: update batch row %d key: %w", r.table, i, err)
+			return backend.UpdateBatchRequest{}, err
 		}
 		if seen[id] {
-			return backend.UpdateBatchRequest{}, fmt.Errorf("parse: %s: update batch row %d key: duplicate key", r.table, i)
+			err = fmt.Errorf("parse: %s: update batch row %d key: duplicate key", r.table, i)
+			return backend.UpdateBatchRequest{}, err
 		}
 		seen[id], row.Key = true, normalized
 		ordered[i] = row
@@ -590,7 +629,8 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, limits Update
 		return c
 	})
 	if orderErr != nil {
-		return backend.UpdateBatchRequest{}, fmt.Errorf("parse: %s: update batch: %w", r.table, orderErr)
+		parseErr := fmt.Errorf("parse: %s: update batch: %w", r.table, orderErr)
+		return backend.UpdateBatchRequest{}, parseErr
 	}
 	batch := make([]backend.BatchRow, len(ordered))
 	for i, row := range ordered {
@@ -621,7 +661,8 @@ func updateRowPolicy(common, row *filter.PolicyConstraints) *filter.PolicyConstr
 // a zero MaxParameters is the executor's own budget.
 func updateBatchLimits(limits UpdateBatchLimits) (UpdateBatchLimits, error) {
 	if limits.MaxRows < 0 || limits.MaxParameters < 0 {
-		return limits, errors.New("parse: update batch limits must not be negative")
+		err := errors.New("parse: update batch limits must not be negative")
+		return limits, err
 	}
 	if limits.MaxRows == 0 {
 		limits.MaxRows = 500

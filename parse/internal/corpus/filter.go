@@ -222,7 +222,8 @@ func runMembershipMatrix(t *testing.T, b sqlBackend) {
 			if err != nil {
 				return nil, err
 			}
-			return selected(t, resolved)
+			backend, err := selected(t, resolved)
+			return backend, err
 		})
 	})
 }
@@ -289,7 +290,8 @@ func runPolicyMatrix(t *testing.T, b sqlBackend) {
 			if err != nil {
 				return nil, err
 			}
-			return selected(t, filter.NewParsedFilter(ast))
+			backend, err := selected(t, filter.NewParsedFilter(ast))
+			return backend, err
 		})
 		return
 	}
@@ -316,7 +318,8 @@ func runPolicyMatrix(t *testing.T, b sqlBackend) {
 				page = append(page, policyRecord{ID: id})
 			}
 			p, err := filter.NewPage(page, res.Limit, res.Cursor, func(r policyRecord, col string) (any, error) {
-				return filter.CursorValueByTag(r, "db", col)
+				cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(r, "db", col)
+				return cursorValueByTag, cursorValueByTagErr
 			})
 			require.NoError(t, err)
 			for _, r := range p.Items {
@@ -511,7 +514,8 @@ func hasKeyAnswers(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Resour
 	if b.engine != Memory {
 		res, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
 		require.NoError(t, err)
-		return dbtest.QueryRows[sql.NullBool](t, db, "SELECT ("+res.Where+") FROM has_key_docs ORDER BY id", res.Args...)
+		keyAnswers := dbtest.QueryRows[sql.NullBool](t, db, "SELECT ("+res.Where+") FROM has_key_docs ORDER BY id", res.Args...)
+		return keyAnswers
 	}
 	selected := b.filterIDs(db, schema)
 	holds, err := selected(t, filter.NewParsedFilter(ast))
@@ -625,13 +629,15 @@ func withStorage(t *testing.T, s *filter.ResourceSchema, storage filter.JSONStor
 		}
 		out.Fields[n] = &c
 	}
-	return &out
+	resourceSchema := &out
+	return resourceSchema
 }
 
 func textOf(v any) any {
 	b, ok := v.([]byte)
 	if ok {
-		return string(b)
+		s := string(b)
+		return s
 	}
 	return v
 }
@@ -643,24 +649,29 @@ func textOf(v any) any {
 // json_extract rounds it to.
 func sameValue(got, want any) bool {
 	if got == nil || want == nil {
-		return got == nil && want == nil
+		ok := got == nil && want == nil
+		return ok
 	}
 	n, ok := want.(json.Number)
 	if ok {
 		g, isFloat := got.(float64)
 		if isFloat {
 			wf, _ := strconv.ParseFloat(string(n), 64) // ±Inf beyond float64's range, as SQLite reads it
-			return g == wf
+			matched := g == wf
+			return matched
 		}
-		return sameDecimal(got, string(n))
+		matched := sameDecimal(got, string(n))
+		return matched
 	}
 	switch w := want.(type) {
 	case bool:
 		switch g := got.(type) {
 		case bool:
-			return g == w
+			matched := g == w
+			return matched
 		case int64:
-			return (g == 1) == w
+			matched := (g == 1) == w
+			return matched
 		}
 		return false
 	case int64, float64:
@@ -669,41 +680,50 @@ func sameValue(got, want any) bool {
 		wi, wInt := w.(int64)
 		gi, gInt := got.(int64)
 		if gInt && wInt {
-			return gi == wi
+			matched := gi == wi
+			return matched
 		}
 		s, gText := got.(string)
 		if gText && wInt {
-			return s == fmt.Sprint(wi)
+			matched := s == fmt.Sprint(wi)
+			return matched
 		}
-		return ok && g == wf
+		matched := ok && g == wf
+		return matched
 	}
-	return reflect.DeepEqual(textOf(got), want)
+	deepEqual := reflect.DeepEqual(textOf(got), want)
+	return deepEqual
 }
 
 // sameDecimal compares a decimal path's SQL value — a number, or numeric
 // text keeping its scale — with PathValue's canonical text by value.
 func sameDecimal(got, want any) bool {
 	if got == nil || want == nil {
-		return got == nil && want == nil
+		ok := got == nil && want == nil
+		return ok
 	}
 	c, ok := core.CompareDecimals(textOf(got), want)
-	return ok && c == 0
+	matched := ok && c == 0
+	return matched
 }
 
 func numberOf(v any) (float64, bool) {
 	switch x := v.(type) {
 	case int64:
-		return float64(x), true
+		f := float64(x)
+		return f, true
 	case float64:
 		return x, true
 	case []byte:
 		var f float64
 		_, err := fmt.Sscan(string(x), &f)
-		return f, err == nil
+		ok := err == nil
+		return f, ok
 	case string:
 		var f float64
 		_, err := fmt.Sscan(x, &f)
-		return f, err == nil
+		ok := err == nil
+		return f, ok
 	}
 	return 0, false
 }
@@ -754,7 +774,8 @@ func runNullOperands(t *testing.T, b sqlBackend) {
 			field := &filter.FieldSchema{ExternalName: "v", Table: table, Column: "v", DataType: c.field}
 			schema := &filter.ResourceSchema{Name: table, Fields: map[string]*filter.FieldSchema{"v": field}}
 			row := filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
-				return c.held, column == filter.ColumnRef{Table: table, Column: "v"}
+				ok := column == filter.ColumnRef{Table: table, Column: "v"}
+				return c.held, ok
 			})
 
 			for _, tc := range nullOperandCases(field, c) {
@@ -780,7 +801,8 @@ func nullOperandAnswer(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Re
 		require.NoError(t, err, "$%s %#v", n.Op, n.Value)
 		answer := dbtest.QueryRows[string](t, db, "SELECT CASE WHEN ("+res.Where+") THEN 'true' WHEN NOT ("+res.Where+") THEN 'false' ELSE 'unknown' END FROM "+schema.Name, res.Args...)
 		require.Len(t, answer, 1)
-		return answer[0]
+		operandAnswer := answer[0]
+		return operandAnswer
 	}
 	selected := b.filterIDs(db, schema)
 	holds, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: n}))
@@ -789,11 +811,14 @@ func nullOperandAnswer(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Re
 	require.NoError(t, err)
 	switch {
 	case len(holds) > 0:
-		return filter.True.String()
+		operandAnswer := filter.True.String()
+		return operandAnswer
 	case len(fails) > 0:
-		return filter.False.String()
+		operandAnswer := filter.False.String()
+		return operandAnswer
 	}
-	return filter.Unknown.String()
+	operandAnswer := filter.Unknown.String()
+	return operandAnswer
 }
 
 type nullOperandCase struct {

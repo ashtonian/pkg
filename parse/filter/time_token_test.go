@@ -136,7 +136,8 @@ func TestFilterParser_ResolvesRelativeTokens(t *testing.T) {
 	t.Run("overflowing token rejected, never passed through", func(t *testing.T) {
 		_, err := p.Parse(`{"created_at": {"$gte": "now+99999999999999999999s"}}`)
 		var pe *core.ParseError
-		if !errors.As(err, &pe) || pe.Code != filter.ECodeValueTypeMismatch.String() {
+		unexpected := !errors.As(err, &pe) || pe.Code != filter.ECodeValueTypeMismatch.String()
+		if unexpected {
 			t.Fatalf("err = %v, want %s", err, filter.ECodeValueTypeMismatch.String())
 		}
 	})
@@ -146,7 +147,8 @@ func TestFilterParser_ResolvesRelativeTokens(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for non-token non-RFC3339 string")
 		}
-		if !strings.Contains(err.Error(), "RFC 3339 or a relative token") {
+		msg := err.Error()
+		if !strings.Contains(msg, "RFC 3339 or a relative token") {
 			t.Errorf("error message should mention relative token; got: %v", err)
 		}
 	})
@@ -196,7 +198,8 @@ func findValue(t *testing.T, n *filter.FilterNode) string {
 		return s
 	}
 	for _, c := range n.Children {
-		if v := findValue(t, c); v != "" {
+		v := findValue(t, c)
+		if v != "" {
 			return v
 		}
 	}

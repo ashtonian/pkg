@@ -17,7 +17,8 @@ import (
 // promoted embedded structs, "-," as a name, collisions settled by depth.
 func jsonNaming(t testing.TB) *gowalker.Engine {
 	t.Helper()
-	return engine(t, gowalker.WithJSONFields("json"))
+	naming := engine(t, gowalker.WithJSONFields("json"))
+	return naming
 }
 
 // The four options WithJSONFields fixes still compose to the same names for
@@ -33,7 +34,8 @@ func TestJSONNaming_ComposedOptions(t *testing.T) {
 		reflect.TypeFor[jsonPointer](), reflect.TypeFor[jsonUnexported](), reflect.TypeFor[jsonTaggedWins](),
 		reflect.TypeFor[jsonDash](), reflect.TypeFor[jsonDashOptions](),
 	} {
-		if got, want := fieldNames(t, composed, typ), fieldNames(t, jsonNaming(t), typ); !slices.Equal(got, want) {
+		got, want := fieldNames(t, composed, typ), fieldNames(t, jsonNaming(t), typ)
+		if !slices.Equal(got, want) {
 			t.Errorf("%v: composed options name %q, WithJSONFields %q", typ, got, want)
 		}
 	}
@@ -145,7 +147,8 @@ func TestJSONNaming_TheMembersJSONWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			var members map[string]json.RawMessage
-			if err := json.Unmarshal(data, &members); err != nil {
+			err = json.Unmarshal(data, &members)
+			if err != nil {
 				t.Fatal(err)
 			}
 			schema, err := e.CompileType(reflect.TypeOf(value))
@@ -167,12 +170,14 @@ func TestJSONNaming_TheMembersJSONWrites(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if string(encoded) != string(members[f.Name()]) {
+				name := f.Name()
+				if string(encoded) != string(members[name]) {
 					t.Errorf("%s reads %s; encoding/json writes %s", f.Name(), encoded, members[f.Name()])
 				}
 			}
 			slices.Sort(names)
-			if want := slices.Sorted(maps.Keys(members)); !slices.Equal(names, want) {
+			want := slices.Sorted(maps.Keys(members))
+			if !slices.Equal(names, want) {
 				t.Errorf("fields %v; encoding/json writes %v", names, want)
 			}
 		})
@@ -223,7 +228,8 @@ func TestJSONNaming_TiesFail(t *testing.T) {
 			t.Fatalf("%s: %v", tc.typ, err)
 		}
 		want := fmt.Sprintf("fields %s and %s of %s both use the name %q", tc.first, tc.second, tc.typ, tc.name)
-		if conflict.Error() != want {
+		got := conflict.Error()
+		if got != want {
 			t.Errorf("%s: %q, want %q", tc.typ, conflict.Error(), want)
 		}
 	}
@@ -251,11 +257,13 @@ func TestJSONNaming_InlinedInsideItself(t *testing.T) {
 
 	strict := engine(t, gowalker.WithTaggedFields("json", gowalker.PromoteEmbedded()))
 	_, err := strict.Compile[jsonSelf]()
-	if !errors.Is(err, gowalker.ErrSchema) || !strings.Contains(err.Error(), "field jsonSelf: gowalker_test.jsonSelf is inlined inside itself") {
+	unexpected := !errors.Is(err, gowalker.ErrSchema) || !strings.Contains(err.Error(), "field jsonSelf: gowalker_test.jsonSelf is inlined inside itself")
+	if unexpected {
 		t.Errorf("strict naming: %v", err)
 	}
 	byDepth := engine(t, gowalker.WithTaggedFields("json", gowalker.PromoteEmbedded()), gowalker.ResolveByDepth())
-	if got := fieldNames(t, byDepth, reflect.TypeFor[jsonSelf]()); !slices.Equal(got, []string{"name"}) {
+	got = fieldNames(t, byDepth, reflect.TypeFor[jsonSelf]())
+	if !slices.Equal(got, []string{"name"}) {
 		t.Errorf("ResolveByDepth names %q", got)
 	}
 }
@@ -264,7 +272,8 @@ func TestJSONNaming_InlinedInsideItself(t *testing.T) {
 func TestJSONNaming_ShadowedFieldStaysDeclared(t *testing.T) {
 	schema := schemaFor[jsonShadow](t, jsonNaming(t))
 	name, _ := schema.Root().Lookup("name")
-	if name == nil || name.GoField().Name != "Name" || len(name.Index()) != 1 {
+	unexpected := name == nil || name.GoField().Name != "Name" || len(name.Index()) != 1
+	if unexpected {
 		t.Fatalf("name is %v", name)
 	}
 	var inner bool
@@ -288,10 +297,12 @@ func TestJSONNaming_OptionsAreOptIn(t *testing.T) {
 		gowalker.PromoteEmbedded(),
 	))
 	dash := schemaFor[jsonDash](t, plain)
-	if got := len(dash.Root().Fields()); got != 1 {
+	got := len(dash.Root().Fields())
+	if got != 1 {
 		t.Errorf("%d fields; only Untouched is selected", got)
 	}
-	if _, err := plain.CompileType(reflect.TypeFor[jsonShadow]()); !errors.Is(err, gowalker.ErrSchema) {
+	_, err := plain.CompileType(reflect.TypeFor[jsonShadow]())
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Errorf("a promoted collision compiled: %v", err)
 	}
 }
@@ -300,7 +311,8 @@ func TestJSONNaming_InvalidOptions(t *testing.T) {
 	for name, options := range map[string][]gowalker.TagOption{
 		"nil name check": {gowalker.ValidName(nil)},
 	} {
-		if _, err := gowalker.New(gowalker.WithTaggedFields("json", options...)); !errors.Is(err, gowalker.ErrSchema) {
+		_, err := gowalker.New(gowalker.WithTaggedFields("json", options...))
+		if !errors.Is(err, gowalker.ErrSchema) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -326,7 +338,8 @@ func TestValidName_RefusesATagName(t *testing.T) {
 	if !errors.Is(err, gowalker.ErrSchema) || !errors.Is(err, errQuoted) {
 		t.Fatalf("compiled with a refused name: %v", err)
 	}
-	if _, err := e.CompileType(reflect.TypeFor[jsonBase]()); err != nil {
+	_, err = e.CompileType(reflect.TypeFor[jsonBase]())
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -336,13 +349,16 @@ func TestValidName_RefusesATagName(t *testing.T) {
 func resolverField(sf reflect.StructField) (gowalker.FieldRule, error) {
 	name, tagged := sf.Tag.Lookup("name")
 	if !tagged && sf.Anonymous {
-		return gowalker.FieldRule{Inline: true}, nil
+		field := gowalker.FieldRule{Inline: true}
+		return field, nil
 	}
 	var aliases []string
-	if alias, ok := sf.Tag.Lookup("alias"); ok {
+	alias, ok := sf.Tag.Lookup("alias")
+	if ok {
 		aliases = []string{alias}
 	}
-	return gowalker.FieldRule{Name: name, Aliases: aliases, Explicit: tagged, Atomic: true}, nil
+	field := gowalker.FieldRule{Name: name, Aliases: aliases, Explicit: tagged, Atomic: true}
+	return field, nil
 }
 
 type ResolverBase struct {
@@ -367,19 +383,22 @@ func TestResolveByDepth_FieldResolver(t *testing.T) {
 	e := engine(t, gowalker.WithFieldResolver(resolverField), gowalker.ResolveByDepth())
 	schema := schemaFor[resolverShadow](t, e)
 	id, _ := schema.Root().Lookup("id")
-	if id == nil || len(id.Index()) != 1 {
+	unexpected := id == nil || len(id.Index()) != 1
+	if unexpected {
 		t.Fatalf("id is %v", id)
 	}
-	if _, err := schema.AccessName("key"); !errors.Is(err, gowalker.ErrPath) {
+	_, err := schema.AccessName("key")
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("the shadowed field's alias still resolves: %v", err)
 	}
 	label, _ := schema.Root().Lookup("Label")
-	if label == nil || len(label.Index()) != 1 {
+	unexpected = label == nil || len(label.Index()) != 1
+	if unexpected {
 		t.Fatalf("Label is %v", label)
 	}
 
 	// The kept field's alias meets a shallower field's name: aliases stay unique.
-	_, err := e.CompileType(reflect.TypeFor[resolverAliasClash]())
+	_, err = e.CompileType(reflect.TypeFor[resolverAliasClash]())
 	conflict, ok := errors.AsType[*gowalker.NameConflict](err)
 	if !ok || conflict.Name != "key" {
 		t.Fatalf("an alias claimed twice compiled: %v", err)
@@ -409,11 +428,13 @@ func TestResolveByDepth_ExplicitBeatsDerived(t *testing.T) {
 	}
 	schema := schemaFor[explicitBeatsDerived](t, engine(t, gowalker.WithFieldResolver(derived), gowalker.ResolveByDepth()))
 	v, _ := schema.Root().Lookup("v")
-	if v == nil || v.Index()[0] != 0 {
+	unexpected := v == nil || v.Index()[0] != 0
+	if unexpected {
 		t.Errorf("v is %v, want ExplicitA.V", v)
 	}
 	strict := engine(t, gowalker.WithFieldResolver(derived))
-	if _, err := strict.CompileType(reflect.TypeFor[explicitBeatsDerived]()); !errors.Is(err, gowalker.ErrSchema) {
+	_, err := strict.CompileType(reflect.TypeFor[explicitBeatsDerived]())
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Errorf("without ResolveByDepth the collision compiled: %v", err)
 	}
 }
@@ -423,13 +444,19 @@ func TestResolveByDepth_ExplicitBeatsDerived(t *testing.T) {
 // it by its fields and promotes theirs.
 type LeafCodedA struct{ X int }
 
-func (LeafCodedA) MarshalJSON() ([]byte, error) { return []byte(`"a"`), nil }
+func (LeafCodedA) MarshalJSON() ([]byte, error) {
+	data := []byte(`"a"`)
+	return data, nil
+}
 
 type LeafCodedB struct {
 	Y int `json:"y"`
 }
 
-func (LeafCodedB) MarshalJSON() ([]byte, error) { return []byte(`"b"`), nil }
+func (LeafCodedB) MarshalJSON() ([]byte, error) {
+	data := []byte(`"b"`)
+	return data, nil
+}
 
 type jsonLeafEmbeds struct {
 	LeafCodedA
@@ -467,19 +494,31 @@ type jsonPriceTagged struct {
 // cannot call a method through an unexported field, drops both members.
 type leafStampA struct{ At int }
 
-func (leafStampA) MarshalJSON() ([]byte, error) { return []byte(`"a"`), nil }
+func (leafStampA) MarshalJSON() ([]byte, error) {
+	data := []byte(`"a"`)
+	return data, nil
+}
 
 type leafStampB struct{ At int }
 
-func (leafStampB) MarshalJSON() ([]byte, error) { return []byte(`"b"`), nil }
+func (leafStampB) MarshalJSON() ([]byte, error) {
+	data := []byte(`"b"`)
+	return data, nil
+}
 
 type textStampA struct{ At int }
 
-func (textStampA) AppendText(b []byte) ([]byte, error) { return append(b, 'a'), nil }
+func (textStampA) AppendText(b []byte) ([]byte, error) {
+	b = append(b, 'a')
+	return b, nil
+}
 
 type textStampB struct{ At int }
 
-func (textStampB) AppendText(b []byte) ([]byte, error) { return append(b, 'b'), nil }
+func (textStampB) AppendText(b []byte) ([]byte, error) {
+	b = append(b, 'b')
+	return b, nil
+}
 
 type jsonStampedPrivately struct {
 	leafStampA `json:"a"`
@@ -536,11 +575,15 @@ type jsonMisnamedPrivately struct {
 // write themselves, and jsonMoney, are leaves.
 func leafJSONNaming(t testing.TB, options ...gowalker.TagOption) *gowalker.Engine {
 	t.Helper()
-	return engine(t,
+	naming := engine(t,
 		gowalker.WithJSONFields("json", options...),
 		gowalker.WithAtomicImplementers(reflect.TypeFor[json.Marshaler]()),
-		gowalker.WithAtomicType(func(t reflect.Type) bool { return t == reflect.TypeFor[jsonMoney]() }),
+		gowalker.WithAtomicType(func(t reflect.Type) bool {
+			classify := t == reflect.TypeFor[jsonMoney]()
+			return classify
+		}),
 	)
+	return naming
 }
 
 // Leaf rules decide where paths and walks stop, not which members
@@ -593,7 +636,8 @@ func checkJSONMembers(t *testing.T, e *gowalker.Engine, label string, values ...
 			var names []string
 			for _, f := range schema.Root().Fields() {
 				names = append(names, f.Name())
-				if !f.GoField().IsExported() {
+				goField := f.GoField()
+				if !goField.IsExported() {
 					continue // reflection reads no unexported value whole
 				}
 				accessor, err := schema.AccessName(f.Name())
@@ -608,7 +652,8 @@ func checkJSONMembers(t *testing.T, e *gowalker.Engine, label string, values ...
 				if err != nil {
 					t.Fatal(err)
 				}
-				if string(encoded) != string(members[f.Name()]) {
+				name := f.Name()
+				if string(encoded) != string(members[name]) {
 					t.Errorf("%s reads %s; encoding/json writes %s", f.Name(), encoded, members[f.Name()])
 				}
 			}

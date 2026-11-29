@@ -25,13 +25,14 @@ type redactContainers struct {
 }
 
 func newRedactContainers() redactContainers {
-	return redactContainers{
+	containers := redactContainers{
 		Block:  redactInner{Value: "SECRET_STRUCT"},
 		Ptr:    &redactInner{Value: "SECRET_PTR"},
 		Blocks: []redactInner{{Value: "SECRET_SLICE"}},
 		ByName: map[string]redactInner{"a": {Value: "SECRET_MAP"}},
 		Plain:  redactInner{Value: "visible"},
 	}
+	return containers
 }
 
 // Sensitive:"true" on a struct, slice or
@@ -52,10 +53,12 @@ func TestRedaction_SensitiveContainerTag(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithWriter(&buf), WithFormat(FormatJSON)); err != nil {
+	err := PrintRedacted(cfg, WithWriter(&buf), WithFormat(FormatJSON))
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
-	if strings.Contains(buf.String(), "SECRET_") {
+	bufString := buf.String()
+	if strings.Contains(bufString, "SECRET_") {
 		t.Errorf("a secret reached PrintRedacted output:\n%s", buf.String())
 	}
 }
@@ -114,7 +117,8 @@ func TestPrintRedacted_ReturnsWriterError(t *testing.T) {
 			if desc {
 				opts = append(opts, WithIncludeDescriptions())
 			}
-			if err := PrintRedacted(cfg, opts...); !errors.Is(err, errWriteFailed) {
+			err := PrintRedacted(cfg, opts...)
+			if !errors.Is(err, errWriteFailed) {
 				t.Errorf("format %s, descriptions %v: err = %v, want the writer's error", format, desc, err)
 			}
 		}
@@ -124,10 +128,12 @@ func TestPrintRedacted_ReturnsWriterError(t *testing.T) {
 func TestPrintRedacted_UnknownFormat(t *testing.T) {
 	var buf bytes.Buffer
 	err := PrintRedacted(struct{}{}, WithWriter(&buf), WithFormat(FormatEnv))
-	if err == nil || !strings.Contains(err.Error(), `"env"`) {
+	unexpected := err == nil || !strings.Contains(err.Error(), `"env"`)
+	if unexpected {
 		t.Errorf("err = %v, want an unknown-format error naming env", err)
 	}
-	if buf.Len() != 0 {
+	bufLen := buf.Len()
+	if bufLen != 0 {
 		t.Errorf("wrote %q for an unknown format", buf.String())
 	}
 }
@@ -158,7 +164,8 @@ func TestRedaction_DynamicMapKeys(t *testing.T) {
 			t.Errorf("RedactedMap[%s] = %v, want %v", key, m[key], value)
 		}
 	}
-	if strings.Contains(fmt.Sprint(m), "SECRET_") {
+	s := fmt.Sprint(m)
+	if strings.Contains(s, "SECRET_") {
 		t.Errorf("a secret survived redaction: %v", m)
 	}
 }

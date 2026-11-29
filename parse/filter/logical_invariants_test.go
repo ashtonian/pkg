@@ -40,7 +40,8 @@ func TestEmptyLogicalOperatorsRejected(t *testing.T) {
 			if !errors.As(err, &pe) {
 				t.Fatalf("Parse(%s) error = %T (%v); want *core.ParseError", tc.input, err, err)
 			}
-			if pe.Code != filter.ECodeInvalidJSON.String() {
+			eCodeInvalidJSON := filter.ECodeInvalidJSON.String()
+			if pe.Code != eCodeInvalidJSON {
 				t.Errorf("Parse(%s) code = %s; want %s", tc.input, pe.Code, filter.ECodeInvalidJSON.String())
 			}
 		})
@@ -52,7 +53,8 @@ func TestEmptyLogicalOperatorsRejected(t *testing.T) {
 func TestBuildNodeNilGuard(t *testing.T) {
 	ast := &filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpNot, Children: []*filter.FilterNode{nil}}}
 	b := filter.NewSQLBuilder(testSchema(), filter.PostgresDialect{})
-	if _, err := b.Build(ast); err == nil {
+	_, err := b.Build(ast)
+	if err == nil {
 		t.Fatal("Build with nil child succeeded; want error")
 	}
 }
@@ -68,7 +70,8 @@ func TestEmptyLogicalNodeErrors(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Build(empty %s) = %q; want error", op, res.Where)
 		}
-		if strings.Contains(err.Error(), "()") {
+		msg := err.Error()
+		if strings.Contains(msg, "()") {
 			t.Errorf("error mentions empty parens; want a descriptive message: %v", err)
 		}
 	}
@@ -89,7 +92,8 @@ func TestEmptyNestedPolicyGroupSkipped(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ApplyPolicyConstraints: %v", err)
 		}
-		if _, err := filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(ast); err != nil {
+		_, err = filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(ast)
+		if err != nil {
 			t.Fatalf("Build after empty nested group: %v", err)
 		}
 	})

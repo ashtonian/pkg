@@ -161,10 +161,12 @@ func TestApplyPatch_DirectPathCoercesRFC3339Timestamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.RevokedAt == nil || !updated.RevokedAt.Equal(time.Date(2026, 7, 9, 12, 34, 56, 789_000_000, time.UTC)) {
+	unexpected := updated.RevokedAt == nil || !updated.RevokedAt.Equal(time.Date(2026, 7, 9, 12, 34, 56, 789_000_000, time.UTC))
+	if unexpected {
 		t.Errorf("RevokedAt not coerced: %v", updated.RevokedAt)
 	}
-	if !updated.SeenAt.Equal(time.Date(2026, 7, 9, 1, 2, 3, 0, time.UTC)) {
+	date := time.Date(2026, 7, 9, 1, 2, 3, 0, time.UTC)
+	if !updated.SeenAt.Equal(date) {
 		t.Errorf("SeenAt not coerced: %v", updated.SeenAt)
 	}
 
@@ -172,7 +174,8 @@ func TestApplyPatch_DirectPathCoercesRFC3339Timestamps(t *testing.T) {
 	// any backend sees it.
 	_, err = tp.ParseMergePatch([]byte(`{"revoked_at":"not-a-time"}`))
 	var pe *core.ParseError
-	if !errors.As(err, &pe) || pe.Code != patch.ECodePatchValueInvalid.String() {
+	unexpected = !errors.As(err, &pe) || pe.Code != patch.ECodePatchValueInvalid.String()
+	if unexpected {
 		t.Errorf("non-RFC3339 string: err = %v, want %s", err, patch.ECodePatchValueInvalid.String())
 	}
 }
@@ -346,7 +349,8 @@ func docMetaOps() []patch.PatchOp {
 
 func docParser(t *testing.T, opts ...core.Option) *parse.Resource[docEntity] {
 	t.Helper()
-	return docResource(t, docMetaOps(), opts...)
+	parser := docResource(t, docMetaOps(), opts...)
+	return parser
 }
 
 // docResource declares /meta/* with metaOps.
@@ -354,10 +358,11 @@ func docResource(t *testing.T, metaOps []patch.PatchOp, opts ...core.Option) *pa
 	t.Helper()
 	p, err := parse.NewResource[docEntity](onSQLite, "doc_entities", parse.ParserOptions(opts...), parse.CustomizeSchemas(func(s parse.Schemas) error {
 		// Nested members are reachable only through explicit wildcard paths.
-		return errors.Join(
+		err := errors.Join(
 			s.Patch.AddPath("/meta/*", &patch.PathSchema{AllowedOps: slices.Clone(metaOps), DataType: core.FieldTypeAny}),
 			s.Patch.AddPath("/tags/*", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd}, DataType: core.FieldTypeString}),
 		)
+		return err
 	}))
 	require.NoError(t, err)
 	return p
@@ -369,7 +374,8 @@ func apply(t *testing.T, p *parse.Resource[docEntity], body string, target docEn
 	if err != nil {
 		return docEntity{}, err
 	}
-	return p.ApplyValidatedPatch(parsed, target)
+	applyValidatedPatch, err := p.ApplyValidatedPatch(parsed, target)
+	return applyValidatedPatch, err
 }
 
 func TestPatchSemantics_Apply(t *testing.T) {
@@ -503,7 +509,8 @@ func TestSchemaIsolation_DefaultOperatorSlices(t *testing.T) {
 	}
 	a, err := parse.NewResource[entity](onSQLite, "entities", parse.CustomizeSchemas(func(s parse.Schemas) error {
 		s.Filter.Fields["name"].AllowedOperators[0] = filter.OpGt
-		return s.Patch.UpdatePath("/attrs", func(ps *patch.PathSchema) { ps.AllowedOps[0] = patch.PatchOpTest })
+		err := s.Patch.UpdatePath("/attrs", func(ps *patch.PathSchema) { ps.AllowedOps[0] = patch.PatchOpTest })
+		return err
 	}))
 	require.NoError(t, err)
 	b, err := parse.NewResource[entity](onSQLite, "entities")
@@ -609,7 +616,8 @@ func applyShape(t *testing.T, p *parse.Resource[shapeEntity], body string, targe
 	if err != nil {
 		return shapeEntity{}, err
 	}
-	return p.ApplyValidatedPatch(parsed, target)
+	shape, err := p.ApplyValidatedPatch(parsed, target)
+	return shape, err
 }
 
 // A fixed-size array takes exactly its length: anything else would be cut
@@ -843,7 +851,7 @@ func TestPatchTransferDestinationValidation(t *testing.T) {
 func TestPatchTransferUsesCurrentValueAndCustomValidator(t *testing.T) {
 	sentinel := errors.New("destination validator")
 	p, err := parse.NewResource[transferRow](onSQLite, "transfer_rows", parse.CustomizeSchemas(func(s parse.Schemas) error {
-		return s.Patch.UpdatePath("/status", func(status *patch.PathSchema) {
+		err := s.Patch.UpdatePath("/status", func(status *patch.PathSchema) {
 			status.Validators = append(status.Validators, func(value any) error {
 				if value == "offline" {
 					return sentinel
@@ -851,6 +859,7 @@ func TestPatchTransferUsesCurrentValueAndCustomValidator(t *testing.T) {
 				return nil
 			})
 		})
+		return err
 	}))
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -881,7 +890,8 @@ type emptyKeyRow struct {
 func emptyKeyParser(t *testing.T, opts ...core.Option) *parse.Resource[emptyKeyRow] {
 	t.Helper()
 	p, err := parse.NewResource[emptyKeyRow](onSQLite, "empty_key_rows", parse.ParserOptions(opts...), parse.CustomizeSchemas(func(s parse.Schemas) error {
-		return s.Patch.AddPath("/meta/**", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove, patch.PatchOpCopy, patch.PatchOpMove, patch.PatchOpTest}})
+		err := s.Patch.AddPath("/meta/**", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove, patch.PatchOpCopy, patch.PatchOpMove, patch.PatchOpTest}})
+		return err
 	}))
 	require.NoError(t, err)
 	return p
@@ -1293,7 +1303,7 @@ func TestPatchRejectsNullDocument(t *testing.T) {
 func TestMergeNullRunsDestinationValidators(t *testing.T) {
 	rejected := errors.New("clearing optional")
 	p, err := parse.NewResource[productionPatchRow](onSQLite, "production_patch_rows", parse.CustomizeSchemas(func(s parse.Schemas) error {
-		return s.Patch.UpdatePath("/optional", func(ps *patch.PathSchema) {
+		err := s.Patch.UpdatePath("/optional", func(ps *patch.PathSchema) {
 			ps.Validators = []patch.Validator{func(value any) error {
 				if value == nil {
 					return rejected
@@ -1301,6 +1311,7 @@ func TestMergeNullRunsDestinationValidators(t *testing.T) {
 				return nil
 			}}
 		})
+		return err
 	}))
 	require.NoError(t, err)
 	_, err = p.ParsePatch([]byte(`[{"op":"replace","path":"/optional","value":null}]`))

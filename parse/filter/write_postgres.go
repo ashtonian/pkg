@@ -20,12 +20,14 @@ func (PostgresDialect) ChangedCondition(column, expr string, t core.TypeInfo) (s
 	kind, byForm := canonical.KindOf(t)
 	switch {
 	case byForm && kind == canonical.Document:
-		return pgDocumentChanged(column, expr), nil
+		changedCondition := pgDocumentChanged(column, expr)
+		return changedCondition, nil
 	case t.Type == core.FieldTypeDecimal:
 		// A decimal's value has no scale (core.DecimalText binds 1.50 as
 		// 1.5), and a numeric(p,s) column pads every value to s: its text
 		// would differ from the bound value's on every write.
-		return column + " IS DISTINCT FROM " + expr, nil
+		changedCondition := column + " IS DISTINCT FROM " + expr
+		return changedCondition, nil
 	}
 	// A type's equality can be coarser than the text a read returns — an
 	// interval's units, a float's zero sign, citext, a nondeterministic
@@ -35,14 +37,16 @@ func (PostgresDialect) ChangedCondition(column, expr string, t core.TypeInfo) (s
 	// placeholder at its first use and the WHERE precedes the SET clause: it
 	// types the placeholder as the column (an enum, a domain), where a first
 	// use as text would not.
-	return column + " IS DISTINCT FROM " + expr + " OR " + column + `::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::text", nil
+	changedCondition := column + " IS DISTINCT FROM " + expr + " OR " + column + `::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::text"
+	return changedCondition, nil
 }
 
 // ChangedDocumentCondition compares the column and the jsonb document the
 // member methods built by their canonical jsonb text, whatever type the
 // column has.
 func (PostgresDialect) ChangedDocumentCondition(column, doc string) (string, error) {
-	return pgDocumentChanged(column, doc), nil
+	changedDocumentCondition := pgDocumentChanged(column, doc)
+	return changedDocumentCondition, nil
 }
 
 // pgDocumentChanged compares a document column with expr as documents, the
@@ -53,7 +57,8 @@ func (PostgresDialect) ChangedDocumentCondition(column, doc string) (string, err
 // json types a placeholder as json, which assigns to a jsonb, json or text
 // column.
 func pgDocumentChanged(column, expr string) string {
-	return column + `::jsonb::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::json::jsonb::text"
+	documentChanged := column + `::jsonb::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::json::jsonb::text"
+	return documentChanged
 }
 
 // MergePatch compiles the merge level by level over jsonb (pgMerge):
@@ -67,7 +72,8 @@ func (d PostgresDialect) MergePatch(doc string, patch map[string]any, bind func(
 		return "", err
 	}
 	levels := 0
-	return pgMerge(doc, patch, bind, &levels)
+	merge, err := pgMerge(doc, patch, bind, &levels)
+	return merge, err
 }
 
 // pgMerge compiles the merge of patch into the document target: the target
@@ -114,7 +120,8 @@ func pgMerge(target string, patch map[string]any, bind func(any) string, levels 
 	if len(members) > 0 {
 		doc, err := json.Marshal(members)
 		if err != nil {
-			return "", fmt.Errorf("merge members: %w", err)
+			err = fmt.Errorf("merge members: %w", err)
+			return "", err
 		}
 		expr.WriteString(" || ")
 		expr.WriteString(bind(string(doc)))
@@ -125,9 +132,11 @@ func pgMerge(target string, patch map[string]any, bind func(any) string, levels 
 		expr.WriteString(n)
 	}
 	if alias == "" {
-		return "(" + expr.String() + ")", nil
+		merge := "(" + expr.String() + ")"
+		return merge, nil
 	}
-	return "(SELECT " + expr.String() + " FROM (SELECT " + target + " AS doc) AS " + alias + ")", nil
+	merge := "(SELECT " + expr.String() + " FROM (SELECT " + target + " AS doc) AS " + alias + ")"
+	return merge, nil
 }
 
 func hasNestedObject(patch map[string]any) bool {
@@ -151,28 +160,35 @@ func (d PostgresDialect) ArrayAppend(array string, element any, t core.TypeInfo,
 	if err != nil {
 		return "", err
 	}
-	return "array_append(COALESCE(" + array + ", '{}'), " + bind(value) + ")", nil
+	arrayAppend := "array_append(COALESCE(" + array + ", '{}'), " + bind(value) + ")"
+	return arrayAppend, nil
 }
 
 // MemberDocument reads expr as jsonb, whatever type its column has (jsonb,
 // json or text): jsonb_set, #- and #> take jsonb.
-func (PostgresDialect) MemberDocument(expr string) (string, error) { return expr + "::jsonb", nil }
+func (PostgresDialect) MemberDocument(expr string) (string, error) {
+	memberDocument := expr + "::jsonb"
+	return memberDocument, nil
+}
 
 // SetMember is jsonb_set, which creates a missing last member: the
 // member's path bound as text[], its value as jsonb.
 func (PostgresDialect) SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error) {
 	path := pgMemberPath(member, bind)
-	return "jsonb_set(" + doc + ", " + path + ", " + bind(string(value)) + "::jsonb, true)", nil
+	setMember := "jsonb_set(" + doc + ", " + path + ", " + bind(string(value)) + "::jsonb, true)"
+	return setMember, nil
 }
 
 // RemoveMember is #-, the member's path bound as text[].
 func (PostgresDialect) RemoveMember(doc string, member []string, bind func(any) string) (string, error) {
-	return "(" + doc + " #- " + pgMemberPath(member, bind) + ")", nil
+	removeMember := "(" + doc + " #- " + pgMemberPath(member, bind) + ")"
+	return removeMember, nil
 }
 
 // HasMember reads the member with #>, NULL where it is missing.
 func (PostgresDialect) HasMember(doc string, member []string, bind func(any) string) (string, error) {
-	return "((" + doc + " #> " + pgMemberPath(member, bind) + ") IS NOT NULL)", nil
+	s := "((" + doc + " #> " + pgMemberPath(member, bind) + ") IS NOT NULL)"
+	return s, nil
 }
 
 // IsObject is jsonb_typeof of the member, read with #>.
@@ -180,14 +196,16 @@ func (PostgresDialect) IsObject(doc string, member []string, bind func(any) stri
 	if len(member) > 0 {
 		doc = "(" + doc + " #> " + pgMemberPath(member, bind) + ")"
 	}
-	return "COALESCE(jsonb_typeof(" + doc + ") = 'object', FALSE)", nil
+	isObject := "COALESCE(jsonb_typeof(" + doc + ") = 'object', FALSE)"
+	return isObject, nil
 }
 
 // pgMemberPath binds member as the text[] path #>, #- and jsonb_set take.
 // No token holds U+0000, which a text element cannot: patch refuses one
 // where it parses the path.
 func pgMemberPath(member []string, bind func(any) string) string {
-	return bind(slices.Clone(member)) + "::text[]"
+	memberPath := bind(slices.Clone(member)) + "::text[]"
+	return memberPath
 }
 
 // RelationRows reads the owners and the values back as rows of their key
@@ -201,19 +219,23 @@ func (d PostgresDialect) RelationRows(rel *core.RelationSchema, owners, values [
 	read := aliasColumns(d, "")
 	ownerSet, err := newKeySet(rel.JoinTable, read, rel.SourceColumns, rel.SourceTypes, owners)
 	if err != nil {
-		return core.PairRows{}, fmt.Errorf("owners: %w", err)
+		err = fmt.Errorf("owners: %w", err)
+		return core.PairRows{}, err
 	}
 	valueSet, err := newKeySet(rel.JoinTable, read, rel.TargetColumns, rel.TargetTypes, values)
 	if err != nil {
-		return core.PairRows{}, fmt.Errorf("values: %w", err)
+		err = fmt.Errorf("values: %w", err)
+		return core.PairRows{}, err
 	}
 	ownerRows, err := ownerSet.pgRows(d, "o", rel.SourceColumns, bind)
 	if err != nil {
-		return core.PairRows{}, fmt.Errorf("owners: %w", err)
+		err = fmt.Errorf("owners: %w", err)
+		return core.PairRows{}, err
 	}
 	valueRows, err := valueSet.pgRows(d, "v", rel.TargetColumns, bind)
 	if err != nil {
-		return core.PairRows{}, fmt.Errorf("values: %w", err)
+		err = fmt.Errorf("values: %w", err)
+		return core.PairRows{}, err
 	}
 	rows := core.PairRows{
 		Sources: make([]string, len(rel.SourceColumns)),
@@ -232,7 +254,8 @@ func (d PostgresDialect) RelationRows(rel *core.RelationSchema, owners, values [
 			var err error
 			value, err = d.param(core.TypeOf(reflect.TypeOf(value)), value)
 			if err != nil {
-				return core.PairRows{}, fmt.Errorf("tenant: %w", err)
+				err = fmt.Errorf("tenant: %w", err)
+				return core.PairRows{}, err
 			}
 		}
 		rows.Tenant = pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)

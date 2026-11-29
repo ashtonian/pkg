@@ -30,7 +30,6 @@ updates:
       - /process
       - /state
       - /tools/doccheck
-      - /tools/gorules
       - /tools/modarchive
     schedule:
       interval: weekly
@@ -39,10 +38,7 @@ updates:
     groups:
       go:
         patterns: ["*"]
-    # The ruleguard rules take this version from the shared lint baseline
-    # (CONTRIBUTING.md § Lint baseline), never on their own.
     ignore:
-      - dependency-name: github.com/quasilyte/go-ruleguard/dsl
       # parse's provider modules require parse at their own release, which
       # release-please writes as it releases them together.
       - dependency-name: github.com/ashtonian/pkg/parse

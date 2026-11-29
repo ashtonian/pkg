@@ -116,7 +116,8 @@ func (r *RelationSchema) Clone() *RelationSchema {
 	out.TargetKeys = slices.Clone(r.TargetKeys)
 	out.SourceTypes = slices.Clone(r.SourceTypes)
 	out.TargetTypes = slices.Clone(r.TargetTypes)
-	return &out
+	relationSchema := &out
+	return relationSchema
 }
 
 // RelatedTable is the table whose rows a relation's nested predicates test:
@@ -147,11 +148,13 @@ func (r *RelationSchema) Check() error {
 	}{{"source", r.SourceColumns, r.SourceTypes}, {"target", r.TargetColumns, r.TargetTypes}}
 	for _, l := range types {
 		if len(l.types) != len(l.columns) {
-			return fmt.Errorf("relation %s types %d of its %d %s columns (%s)", r.JoinTable, len(l.types), len(l.columns), l.name, strings.Join(l.columns, ", "))
+			err = fmt.Errorf("relation %s types %d of its %d %s columns (%s)", r.JoinTable, len(l.types), len(l.columns), l.name, strings.Join(l.columns, ", "))
+			return err
 		}
 		for i, t := range l.types {
 			if !IsKeyType(t.Type) {
-				return fmt.Errorf("relation %s: %s column %s is %s; a relation correlates on scalar keys", r.JoinTable, l.name, l.columns[i], t.Type)
+				err = fmt.Errorf("relation %s: %s column %s is %s; a relation correlates on scalar keys", r.JoinTable, l.name, l.columns[i], t.Type)
+				return err
 			}
 		}
 	}
@@ -161,7 +164,8 @@ func (r *RelationSchema) Check() error {
 // checkColumns is Check of the column lists alone.
 func (r *RelationSchema) checkColumns() error {
 	if !IsIdentifier(r.JoinTable) {
-		return fmt.Errorf("relation table %q is not a SQL identifier", r.JoinTable)
+		err := fmt.Errorf("relation table %q is not a SQL identifier", r.JoinTable)
+		return err
 	}
 	lists := []struct {
 		name    string
@@ -170,22 +174,27 @@ func (r *RelationSchema) checkColumns() error {
 	for _, l := range lists {
 		for i, c := range l.columns {
 			if !IsIdentifier(c) {
-				return fmt.Errorf("relation %s: %s column %q is not a SQL identifier", r.JoinTable, l.name, c)
+				err := fmt.Errorf("relation %s: %s column %q is not a SQL identifier", r.JoinTable, l.name, c)
+				return err
 			}
 			if slices.Contains(l.columns[:i], c) {
-				return fmt.Errorf("relation %s: %s columns name %q twice", r.JoinTable, l.name, c)
+				err := fmt.Errorf("relation %s: %s columns name %q twice", r.JoinTable, l.name, c)
+				return err
 			}
 		}
 	}
 	switch {
 	case len(r.SourceColumns) == 0 || len(r.TargetColumns) == 0:
-		return fmt.Errorf("relation %s names no source or no target column", r.JoinTable)
+		err := fmt.Errorf("relation %s names no source or no target column", r.JoinTable)
+		return err
 	case len(r.SourceColumns) != len(r.OwnerColumns()):
-		return fmt.Errorf("relation %s: source columns (%s) do not pair with the owner key (%s)",
+		err := fmt.Errorf("relation %s: source columns (%s) do not pair with the owner key (%s)",
 			r.JoinTable, strings.Join(r.SourceColumns, ", "), strings.Join(r.OwnerColumns(), ", "))
+		return err
 	case r.TargetTable != "" && len(r.TargetKeys) != len(r.TargetColumns):
-		return fmt.Errorf("relation %s: target columns (%s) do not pair with %s's key (%s)",
+		err := fmt.Errorf("relation %s: target columns (%s) do not pair with %s's key (%s)",
 			r.JoinTable, strings.Join(r.TargetColumns, ", "), r.TargetTable, strings.Join(r.TargetKeys, ", "))
+		return err
 	}
 	return nil
 }
@@ -246,10 +255,12 @@ func ParseRelationTag(tag string) (*RelationSchema, error) {
 		parts[i] = strings.TrimSpace(parts[i])
 	}
 	if len(parts) < 3 {
-		return nil, fmt.Errorf("relation tag requires at least 3 parts: join_table,source_column,target_column")
+		err := fmt.Errorf("relation tag requires at least 3 parts: join_table,source_column,target_column")
+		return nil, err
 	}
 	if len(parts) > 5 {
-		return nil, fmt.Errorf("relation tag has %d parts; expected at most 5 (<junction>,<src>,<tgt>[,<pk>[,<tenant_col>]])", len(parts))
+		err := fmt.Errorf("relation tag has %d parts; expected at most 5 (<junction>,<src>,<tgt>[,<pk>[,<tenant_col>]])", len(parts))
+		return nil, err
 	}
 	columns := func(part string) []string {
 		names := strings.Split(part, "+")
@@ -273,7 +284,8 @@ func ParseRelationTag(tag string) (*RelationSchema, error) {
 	// In the tag's own order, so a tag with several bad parts always reports
 	// the first.
 	if !IsIdentifier(rel.JoinTable) {
-		return nil, fmt.Errorf("relation tag junction %q is not a SQL identifier", rel.JoinTable)
+		err := fmt.Errorf("relation tag junction %q is not a SQL identifier", rel.JoinTable)
+		return nil, err
 	}
 	for _, part := range []struct {
 		name    string
@@ -281,21 +293,25 @@ func ParseRelationTag(tag string) (*RelationSchema, error) {
 	}{{"source column", rel.SourceColumns}, {"target column", rel.TargetColumns}, {"primary key", rel.OwnerKey}} {
 		for _, c := range part.columns {
 			if !IsIdentifier(c) {
-				return nil, fmt.Errorf("relation tag %s %q is not a SQL identifier", part.name, c)
+				err := fmt.Errorf("relation tag %s %q is not a SQL identifier", part.name, c)
+				return nil, err
 			}
 		}
 	}
 	if rel.TenantColumn != "" && !IsIdentifier(rel.TenantColumn) {
-		return nil, fmt.Errorf("relation tag tenant column %q is not a SQL identifier", rel.TenantColumn)
+		err := fmt.Errorf("relation tag tenant column %q is not a SQL identifier", rel.TenantColumn)
+		return nil, err
 	}
 	if len(rel.SourceColumns) != len(rel.OwnerKey) {
-		return nil, fmt.Errorf("relation tag source columns %s do not pair with primary key %s: %d and %d columns",
+		err := fmt.Errorf("relation tag source columns %s do not pair with primary key %s: %d and %d columns",
 			parts[1], strings.Join(rel.OwnerKey, "+"), len(rel.SourceColumns), len(rel.OwnerKey))
+		return nil, err
 	}
 	// The struct the tag is on types the columns (SchemaGenerator.RelationTag).
 	err := rel.checkColumns()
 	if err != nil {
-		return nil, fmt.Errorf("relation tag: %w", err)
+		err = fmt.Errorf("relation tag: %w", err)
+		return nil, err
 	}
 	return rel, nil
 }
@@ -316,14 +332,17 @@ func (g *SchemaGenerator) RelationTag(fields *StructFields, field *Field) (*Rela
 	for i, column := range rel.OwnerColumns() {
 		owner, ok, err := g.columnField(fields, column)
 		if err != nil {
-			return nil, fmt.Errorf("relation tag primary key %s: %w", column, err)
+			err = fmt.Errorf("relation tag primary key %s: %w", column, err)
+			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("relation tag primary key %s is no column of %s; the field holding it types the key", column, gowalker.TypeText(fields.typ))
+			err = fmt.Errorf("relation tag primary key %s is no column of %s; the field holding it types the key", column, gowalker.TypeText(fields.typ))
+			return nil, err
 		}
 		rel.SourceTypes[i], err = g.FieldType(owner)
 		if err != nil {
-			return nil, fmt.Errorf("relation tag primary key %s: %w", column, err)
+			err = fmt.Errorf("relation tag primary key %s: %w", column, err)
+			return nil, err
 		}
 	}
 	elem, err := relationElem(field)
@@ -341,13 +360,15 @@ func (g *SchemaGenerator) RelationTag(fields *StructFields, field *Field) (*Rela
 		for i, target := range targets {
 			rel.TargetTypes[i], err = g.FieldType(target)
 			if err != nil {
-				return nil, fmt.Errorf("relation tag target column %s: %w", rel.TargetColumns[i], err)
+				err = fmt.Errorf("relation tag target column %s: %w", rel.TargetColumns[i], err)
+				return nil, err
 			}
 		}
 	}
 	err = rel.Check()
 	if err != nil {
-		return nil, fmt.Errorf("relation tag: %w", err)
+		err = fmt.Errorf("relation tag: %w", err)
+		return nil, err
 	}
 	return rel, nil
 }
@@ -367,21 +388,26 @@ func (g *SchemaGenerator) RelationTargetFields(field *Field, rel *RelationSchema
 		return nil, err
 	}
 	key := strings.Join(rel.TargetColumns, "+")
-	if elem.Kind() != reflect.Struct || IsKeyType(TypeOf(elem).Type) {
-		return nil, fmt.Errorf("relation tag target key %s has %d columns; the field holds %s, not a struct holding a field per column", key, len(rel.TargetColumns), gowalker.TypeText(elem))
+	matched := elem.Kind() != reflect.Struct || IsKeyType(TypeOf(elem).Type)
+	if matched {
+		err = fmt.Errorf("relation tag target key %s has %d columns; the field holds %s, not a struct holding a field per column", key, len(rel.TargetColumns), gowalker.TypeText(elem))
+		return nil, err
 	}
 	walk, err := g.StructFields(elem)
 	if err != nil {
-		return nil, fmt.Errorf("relation tag target key %s: %w", key, err)
+		err = fmt.Errorf("relation tag target key %s: %w", key, err)
+		return nil, err
 	}
 	out := make([]*Field, len(rel.TargetColumns))
 	for i, column := range rel.TargetColumns {
 		target, ok, err := g.columnField(walk, column)
 		if err != nil {
-			return nil, fmt.Errorf("relation tag target column %s: %w", column, err)
+			err = fmt.Errorf("relation tag target column %s: %w", column, err)
+			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("relation tag target column %s is no column of %s; the field holding it types the column", column, gowalker.TypeText(elem))
+			err = fmt.Errorf("relation tag target column %s is no column of %s; the field holding it types the column", column, gowalker.TypeText(elem))
+			return nil, err
 		}
 		out[i] = target
 	}
@@ -395,10 +421,13 @@ func relationElem(field *Field) (reflect.Type, error) {
 	for keys.Kind() == reflect.Pointer {
 		keys = keys.Elem()
 	}
-	if keys.Kind() != reflect.Slice || keys.Elem().Kind() == reflect.Uint8 {
-		return nil, fmt.Errorf("relation tag: the field is %s; a relation's field is a slice of target keys", gowalker.TypeText(field.typ))
+	matched := keys.Kind() != reflect.Slice || keys.Elem().Kind() == reflect.Uint8
+	if matched {
+		err := fmt.Errorf("relation tag: the field is %s; a relation's field is a slice of target keys", gowalker.TypeText(field.typ))
+		return nil, err
 	}
-	return keys.Elem(), nil
+	elem := keys.Elem()
+	return elem, nil
 }
 
 // columnField is the field of fields holding column, a relation's field

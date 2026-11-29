@@ -83,7 +83,8 @@ func facetCounts(t *testing.T, db *sql.DB, dialect filter.Dialect, schema *filte
 	for i, f := range fields {
 		reqs[i] = filter.FacetRequest{Field: f}
 	}
-	return bucketCounts(facetQuery(t, db, dialect, schema, reqs))
+	counts := bucketCounts(facetQuery(t, db, dialect, schema, reqs))
+	return counts
 }
 
 // facetQuery runs reqs over schema's whole table on db in one facet query:
@@ -98,7 +99,8 @@ func facetQuery(t *testing.T, db *sql.DB, dialect filter.Dialect, schema *filter
 	}
 	q, err := filter.BuildFacetQuery(schema, dialect, "1=1", nil, reqs)
 	require.NoError(t, err)
-	return queryFacets(t, db, q.SQL, q.Args...)
+	query := queryFacets(t, db, q.SQL, q.Args...)
+	return query
 }
 
 // queryFacets runs a facet query on db and reads its facets.
@@ -177,7 +179,10 @@ func pathFacets(t *testing.T, engine Engine) {
 }
 
 // facetOwner is the owner_id of owner n of facetDB's items, a UUID.
-func facetOwner(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+func facetOwner(n int) string {
+	owner := fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+	return owner
+}
 
 // facetDB is a fresh database of b holding parsetest.FacetSchema's items:
 // tenant t1's five rows, three active and two pending, and tenant t2's one.
@@ -212,7 +217,8 @@ func facetDB(t *testing.T, b sqlBackend, inStock bool) *sql.DB {
 // tenantFacets runs reqs over tenant t1's items on db.
 func tenantFacets(t *testing.T, b sqlBackend, db *sql.DB, reqs ...filter.FacetRequest) []filter.FacetResult {
 	t.Helper()
-	return facetsOfTenant(t, b, db, parsetest.FacetSchema(), "t1", filter.RelationScope{}, reqs...)
+	facets := facetsOfTenant(t, b, db, parsetest.FacetSchema(), "t1", filter.RelationScope{}, reqs...)
+	return facets
 }
 
 // facetsOfTenant runs reqs over the rows of schema's table on db whose
@@ -230,7 +236,8 @@ func facetsOfTenant(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Resou
 	q, err := filter.BuildFacetQuery(schema, b.dialect, schema.Name+".tenant_id = "+b.dialect.Placeholder(1), []any{tenant}, reqs,
 		filter.WithFacetRelationScope(scope))
 	require.NoError(t, err)
-	return queryFacets(t, db, q.SQL, q.Args...)
+	ofTenant := queryFacets(t, db, q.SQL, q.Args...)
+	return ofTenant
 }
 
 // A facet query counts the rows its filter selects: tenant t1's, never
@@ -456,11 +463,13 @@ func relationFacetKeysByCodePoint(t *testing.T, b sqlBackend, tagType func(*test
 func relationFacets(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, reqs []filter.FacetRequest) []filter.FacetResult {
 	t.Helper()
 	if b.engine == Memory {
-		return facetQuery(t, db, b.dialect, schema, reqs)
+		facets := facetQuery(t, db, b.dialect, schema, reqs)
+		return facets
 	}
 	q, err := filter.BuildFacetQuery(schema, b.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
 	require.NoError(t, err)
-	return queryFacets(t, db, q.SQL, q.Args...)
+	facets := queryFacets(t, db, q.SQL, q.Args...)
+	return facets
 }
 
 // Relation facets whose relations join different owner keys each join on
@@ -485,7 +494,10 @@ func buildFacetQueryRelationFacetsOwnKeyEach(t *testing.T, engine Engine) {
 			},
 		}
 		db := b.db(t)
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		// d1's code is d2's id: joined on the wrong column, labels would
 		// count d2's label under d1.
 		b.load(t, db, sqlTable{name: "docs", key: []string{"id"}, columns: []sqlColumn{text("id"), text("code")}}, [][]any{{"d1", "d2"}, {"d2", "c2"}})
@@ -526,8 +538,9 @@ func buildFacetQueryRelationFacetTargetKeyOfSeveralColumns(t *testing.T, engine 
 			},
 		}
 		build := func(d filter.Dialect) (filter.FacetQuery, error) {
-			return filter.BuildFacetQuery(schema, d, "1=1", nil, []filter.FacetRequest{{Field: "stock"}},
+			query, err := filter.BuildFacetQuery(schema, d, "1=1", nil, []filter.FacetRequest{{Field: "stock"}},
 				filter.WithFacetRelationScope(filter.RelationScope{}))
+			return query, err
 		}
 		for _, tt := range []struct {
 			name    string

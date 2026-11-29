@@ -73,7 +73,8 @@ func newEnvSchema(fields []Field, prefixes []string) envSchema {
 		var leaves []envLeaf
 		entries := envEntryMap(f.Type)
 		if entries {
-			if elem := derefType(derefType(f.Type).Elem()); isBranch(elem) {
+			elem := derefType(derefType(f.Type).Elem())
+			if isBranch(elem) {
 				for _, leaf := range fieldsOf(elem) {
 					leaves = append(leaves, envLeaf{suffix: envName("", leaf.Path), path: leaf.Path})
 				}
@@ -97,7 +98,8 @@ func newEnvSchema(fields []Field, prefixes []string) envSchema {
 // map keyed by strings, which a variable name can spell.
 func envEntryMap(t reflect.Type) bool {
 	t = derefType(t)
-	return t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+	ok := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+	return ok
 }
 
 // envPrefixList is prefixes as the environment layer reads them: in order,
@@ -138,7 +140,8 @@ func (s envSchema) readings(name string) []envReading {
 			continue
 		}
 		for _, leaf := range m.leaves {
-			if key, ok := strings.CutSuffix(rest, leaf.suffix); ok && key != "" {
+			key, cutSuffixOK := strings.CutSuffix(rest, leaf.suffix)
+			if cutSuffixOK && key != "" {
 				key = strings.ToLower(key)
 				out = append(out, envReading{
 					flat: m.path + "." + key + "." + leaf.path,
@@ -149,9 +152,14 @@ func (s envSchema) readings(name string) []envReading {
 		}
 	}
 	slices.SortFunc(out, func(a, b envReading) int {
-		return cmp.Or(strings.Compare(a.key, b.key), cmp.Compare(a.rank, b.rank))
+		n := cmp.Or(strings.Compare(a.key, b.key), cmp.Compare(a.rank, b.rank))
+		return n
 	})
-	return slices.CompactFunc(out, func(a, b envReading) bool { return a.key == b.key })
+	readings := slices.CompactFunc(out, func(a, b envReading) bool {
+		eq := a.key == b.key
+		return eq
+	})
+	return readings
 }
 
 // prefix is the prefix a reading of the given rank is under, without its
@@ -160,17 +168,23 @@ func (s envSchema) prefix(rank int) string {
 	if rank >= len(s.prefixes) {
 		return ""
 	}
-	return strings.TrimSuffix(s.prefixes[rank], "_")
+	prefix := strings.TrimSuffix(s.prefixes[rank], "_")
+	return prefix
 }
 
 // underPrefix reports a variable named under one of the prefixes.
 func (s envSchema) underPrefix(name string) bool {
-	return slices.ContainsFunc(s.prefixes, func(p string) bool { return strings.HasPrefix(name, p) })
+	underPrefix := slices.ContainsFunc(s.prefixes, func(p string) bool {
+		hasPrefix := strings.HasPrefix(name, p)
+		return hasPrefix
+	})
+	return underPrefix
 }
 
 // pattern names the layer's variables for messages: "APP_WORKER_*, APP_*".
 func (s envSchema) pattern() string {
-	return strings.Join(s.prefixes, "*, ") + "*"
+	pattern := strings.Join(s.prefixes, "*, ") + "*"
+	return pattern
 }
 
 // describe is a reading as an ambiguity message names it. With more than
@@ -180,9 +194,11 @@ func (s envSchema) describe(r envReading) string {
 	case len(s.prefixes) < 2:
 		return r.key
 	case r.rank < len(s.prefixes):
-		return r.key + " under " + s.prefix(r.rank)
+		text := r.key + " under " + s.prefix(r.rank)
+		return text
 	default:
-		return r.key + " by its env tag"
+		text := r.key + " by its env tag"
+		return text
 	}
 }
 
@@ -197,7 +213,8 @@ func dotPath(path string) keyPath {
 
 // closest is the variable of a field that name most likely misspells, or "".
 func (s envSchema) closest(name string) string {
-	return closest(name, maps.Keys(s.named))
+	text := closest(name, maps.Keys(s.named))
+	return text
 }
 
 // envVariable is the variable a value of the environment layer came from,
@@ -222,12 +239,14 @@ func (s envSchema) read(environ []string) (values map[string]any, from map[strin
 		if !ok || !s.underPrefix(name) && len(s.named[name]) == 0 {
 			continue
 		}
-		switch readings := s.readings(name); len(readings) {
+		readings := s.readings(name)
+		switch len(readings) {
 		case 0:
 			unmatched = append(unmatched, name)
 		case 1:
 			r := readings[0]
-			if rank, set := ranks[r.flat]; set && rank <= r.rank {
+			rank, set := ranks[r.flat]
+			if set && rank <= r.rank {
 				continue
 			}
 			values[r.flat], ranks[r.flat] = value, r.rank
@@ -241,8 +260,9 @@ func (s envSchema) read(environ []string) (values map[string]any, from map[strin
 		}
 	}
 	if len(ambiguous) > 0 {
-		return nil, nil, nil, fmt.Errorf("ambiguous environment variables: %s; rename a map key or field so only one reading fits",
+		err = fmt.Errorf("ambiguous environment variables: %s; rename a map key or field so only one reading fits",
 			strings.Join(ambiguous, "; "))
+		return nil, nil, nil, err
 	}
 	// A whole map or format:"json" section and a key beneath it cannot both
 	// be set, whichever prefixes set them: no merge of the two is the one an
@@ -251,8 +271,10 @@ func (s envSchema) read(environ []string) (values map[string]any, from map[strin
 		segs := strings.Split(key, ".")
 		for i := 1; i < len(segs); i++ {
 			parent := strings.Join(segs[:i], ".")
-			if _, ok := values[parent]; ok {
-				return nil, nil, nil, fmt.Errorf("environment variables %s and %s set both a value and keys beneath it", from[parent].name, from[key].name)
+			_, ok := values[parent]
+			if ok {
+				err = fmt.Errorf("environment variables %s and %s set both a value and keys beneath it", from[parent].name, from[key].name)
+				return nil, nil, nil, err
 			}
 		}
 	}
@@ -273,19 +295,22 @@ type envNames struct {
 // rootEnvNames are the names at the root of a schema under prefixes, an
 // envPrefixList.
 func rootEnvNames(prefixes []string) envNames {
-	return envNames{names: slices.Clone(prefixes)}
+	names := envNames{names: slices.Clone(prefixes)}
+	return names
 }
 
 // field is the names of the key segment key beneath e.
 func (e envNames) field(key string) envNames {
-	return e.extend(envName("", key))
+	field := e.extend(envName("", key))
+	return field
 }
 
 // entries is the names of the entries of a map of type t at e: a <KEY>
 // placeholder for the entry's key.
 func (e envNames) entries(t reflect.Type) envNames {
 	if e.inEntry || !envEntryMap(t) {
-		return envNames{inEntry: true}
+		entries := envNames{inEntry: true}
+		return entries
 	}
 	next := e.extend("_<KEY>")
 	next.inEntry = true
@@ -294,7 +319,8 @@ func (e envNames) entries(t reflect.Type) envNames {
 
 func (e envNames) extend(suffix string) envNames {
 	if len(e.names) == 0 {
-		return envNames{inEntry: e.inEntry}
+		extend := envNames{inEntry: e.inEntry}
+		return extend
 	}
 	out := envNames{names: make([]string, len(e.names)), inEntry: e.inEntry}
 	for i, n := range e.names {
@@ -311,7 +337,8 @@ func (e envNames) set(tag reflect.StructTag, t reflect.Type) []string {
 	if len(e.names) == 0 || !variableSetsField(tag, t) {
 		return nil
 	}
-	return append(slices.Clone(e.names), envTagNames(tag)...)
+	values := append(slices.Clone(e.names), envTagNames(tag)...)
+	return values
 }
 
 // envTagNames returns the variables a field's env tag lists, in order.
@@ -320,7 +347,8 @@ func envTagNames(tag reflect.StructTag) []string {
 	if !ok {
 		return nil
 	}
-	return strings.Split(v, ",")
+	tagNames := strings.Split(v, ",")
+	return tagNames
 }
 
 // envVarName matches what a POSIX shell accepts as a variable's name.
@@ -329,5 +357,6 @@ var envVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // envName is the variable name for path under prefix; an empty prefix yields
 // the "_"-led suffix form used to match a map element's leaves.
 func envName(prefix, path string) string {
-	return prefix + "_" + strings.ToUpper(strings.ReplaceAll(path, ".", "_"))
+	name := prefix + "_" + strings.ToUpper(strings.ReplaceAll(path, ".", "_"))
+	return name
 }

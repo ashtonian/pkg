@@ -18,7 +18,10 @@ func (n *pointerCursorNumber) Value() (driver.Value, error) { return n.n, nil }
 
 type pointerCursorText struct{ s string }
 
-func (s *pointerCursorText) MarshalText() ([]byte, error) { return []byte(s.s), nil }
+func (s *pointerCursorText) MarshalText() ([]byte, error) {
+	text := []byte(s.s)
+	return text, nil
+}
 
 func TestCursorValuePointerMethods(t *testing.T) {
 	for _, tc := range []struct {
@@ -52,7 +55,10 @@ func TestGeneratedPointerMethodSortCanCreateCursor(t *testing.T) {
 	require.NoError(t, err)
 	plan := filter.CursorPlan{Keys: filter.Keyset(sort, filter.CursorKey{})}
 	value := row{ID: pointerCursorNumber{42}, Name: &pointerCursorText{"key"}}
-	token, err := plan.Token(false, func(col string) (any, error) { return filter.CursorValueByTag(value, "db", col) })
+	token, err := plan.Token(false, func(col string) (any, error) {
+		cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(value, "db", col)
+		return cursorValueByTag, cursorValueByTagErr
+	})
 	require.NoError(t, err)
 	require.Equal(t, "key", token.Fields[0].Value)
 	require.Equal(t, int64(42), token.Fields[1].Value)

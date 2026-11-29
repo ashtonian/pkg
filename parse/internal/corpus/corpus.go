@@ -41,11 +41,17 @@ type sqlCase struct {
 
 // listedOn reports whether the case is a subtest of Run on an engine of
 // kind k: every case but one for another engine alone (only).
-func (c sqlCase) listedOn(k Kind) bool { return c.only == "" || c.only == k }
+func (c sqlCase) listedOn(k Kind) bool {
+	listedOn := c.only == "" || c.only == k
+	return listedOn
+}
 
 // runsOn reports whether the case runs on an engine of kind k: listed
 // there, and not skipped for needing SQL the Memory engine has none of.
-func (c sqlCase) runsOn(k Kind) bool { return c.listedOn(k) && (k != Memory || c.sqlOnly == "") }
+func (c sqlCase) runsOn(k Kind) bool {
+	runsOn := c.listedOn(k) && (k != Memory || c.sqlOnly == "")
+	return runsOn
+}
 
 // filtersOn is the capabilities of filtering fields of each type in types.
 func filtersOn(types ...core.FieldType) []Capability {

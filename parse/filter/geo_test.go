@@ -114,7 +114,7 @@ func TestValidateGeoPolygon(t *testing.T) {
 // --- Geo Schema ---
 
 func geoTestSchema() *filter.ResourceSchema {
-	return &filter.ResourceSchema{
+	schema := &filter.ResourceSchema{
 		Name: "devices",
 		Fields: map[string]*filter.FieldSchema{
 			"location": {
@@ -131,6 +131,7 @@ func geoTestSchema() *filter.ResourceSchema {
 			},
 		},
 	}
+	return schema
 }
 
 // --- FilterParser: Geo $near ---

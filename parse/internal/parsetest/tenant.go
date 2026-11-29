@@ -47,7 +47,8 @@ type UntenantedTag struct {
 const DepthTwoFilter = `{"commands":{"$some":{"logs":{"$some":{"level":"error"}}}}}`
 
 func Tenanted[T any](p *parse.Provider, table string) *parse.Resource[T] {
-	return parse.MustResource[T](p, table, parse.TenantColumn("tenant_id"))
+	tenanted := parse.MustResource[T](p, table, parse.TenantColumn("tenant_id"))
+	return tenanted
 }
 
 // TenantKeyCommand is a device's command in a tenant keyed by an integer.

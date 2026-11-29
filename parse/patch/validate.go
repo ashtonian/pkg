@@ -29,14 +29,16 @@ type ConstraintError struct {
 // NewConstraintError is a constraint's failure with detail, the
 // value-specific diagnostic, as its text.
 func NewConstraintError(constraint, limit, detail string) *ConstraintError {
-	return &ConstraintError{Constraint: constraint, Limit: limit, detail: detail}
+	constraintError := &ConstraintError{Constraint: constraint, Limit: limit, detail: detail}
+	return constraintError
 }
 
 func (e *ConstraintError) Error() string {
 	if e.detail != "" {
 		return e.detail
 	}
-	return e.Constraint + " constraint: " + e.Limit
+	msg := e.Constraint + " constraint: " + e.Limit
+	return msg
 }
 
 // The Details keys of E2119, a relation operation naming more values than
@@ -69,7 +71,8 @@ type stepFailure struct {
 // options are the options framing f: at, which places the operation, then
 // f's cause and details.
 func (f stepFailure) options(at ...core.ErrorOption) []core.ErrorOption {
-	return slices.Concat(at, []core.ErrorOption{core.WithCause(f.cause)}, f.details)
+	options := slices.Concat(at, []core.ErrorOption{core.WithCause(f.cause)}, f.details)
+	return options
 }
 
 // valueChecker is what checks values against a schema's paths: the codec
@@ -80,7 +83,8 @@ type valueChecker struct {
 }
 
 func newValueChecker(schema *PatchSchema, codec core.Codec) valueChecker {
-	return valueChecker{codec: codec, maxRelationValues: schema.MaxRelationValues}
+	checker := valueChecker{codec: codec, maxRelationValues: schema.MaxRelationValues}
+	return checker
 }
 
 // check is the check both wire formats run on one operation's value: the
@@ -97,8 +101,10 @@ func newValueChecker(schema *PatchSchema, codec core.Codec) valueChecker {
 func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, merge bool) (any, []stepFailure) {
 	notAllowed := []stepFailure{{code: ECodeOpNotAllowed}}
 	if merge {
-		if err := checkNullability(ps, op, value, depth); err != nil {
-			return nil, invalidValue(err)
+		err := checkNullability(ps, op, value, depth)
+		if err != nil {
+			stepFailures := invalidValue(err)
+			return nil, stepFailures
 		}
 		if !ps.AllowsOp(op) {
 			return nil, notAllowed
@@ -107,11 +113,14 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 		if !ps.AllowsOp(op) {
 			return nil, notAllowed
 		}
-		if err := checkNullability(ps, op, value, depth); err != nil {
-			return nil, invalidValue(err)
+		err := checkNullability(ps, op, value, depth)
+		if err != nil {
+			stepFailures := invalidValue(err)
+			return nil, stepFailures
 		}
 	}
-	return c.checkValue(ps, op, value, depth, merge)
+	checkValue, cCheckValue := c.checkValue(ps, op, value, depth, merge)
+	return checkValue, cCheckValue
 }
 
 // appendedElement is the check an array_append of the native array ps
@@ -119,7 +128,8 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 // the array's element and ps's validators pass. An append clears nothing
 // and sets no element count, so this is check past the permission.
 func (c valueChecker) appendedElement(ps *PathSchema, value any) (any, []stepFailure) {
-	return c.checkValue(ps, PatchOpArrayAppend, value, 1, false)
+	checkValue, cCheckValue := c.checkValue(ps, PatchOpArrayAppend, value, 1, false)
+	return checkValue, cCheckValue
 }
 
 // invalidValue is the failure of a value err refuses: E2077.
@@ -134,8 +144,10 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 	relation := ps.Relation != nil
 	if relation {
 		var refused *stepFailure
-		if value, refused = relationValue(op, value); refused != nil {
-			return nil, []stepFailure{*refused}
+		value, refused = relationValue(op, value)
+		if refused != nil {
+			stepFailures := []stepFailure{*refused}
+			return nil, stepFailures
 		}
 	}
 	switch {
@@ -157,30 +169,37 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 			err = core.CheckValueText(normalized)
 		}
 		if err != nil {
-			return nil, invalidValue(err)
+			stepFailures := invalidValue(err)
+			return nil, stepFailures
 		}
 		if relation {
 			var tooMany *stepFailure
-			if normalized, tooMany = c.relationValues(normalized); tooMany != nil {
-				return nil, []stepFailure{*tooMany}
+			normalized, tooMany = c.relationValues(normalized)
+			if tooMany != nil {
+				stepFailures := []stepFailure{*tooMany}
+				return nil, stepFailures
 			}
 		}
 		checked := normalized
 		if op == PatchOpTest {
 			// A test keeps the document it compares; validators judge the
 			// value as a replace normalizes it.
-			if checked, err = normalizeOpValue(ps, PatchOpReplace, value, depth, c.codec); err != nil {
-				return nil, invalidValue(err)
+			checked, err = normalizeOpValue(ps, PatchOpReplace, value, depth, c.codec)
+			if err != nil {
+				stepFailures := invalidValue(err)
+				return nil, stepFailures
 			}
 		}
 		value = normalized
 		failures = validate(ps, checked)
 	}
-	if err := checkItems(ps, op, value, depth); err != nil {
+	err := checkItems(ps, op, value, depth)
+	if err != nil {
 		failures = append(failures, splitFailures(err)...)
 	}
 	if len(failures) > 0 {
-		return nil, boundFailures(failures)
+		stepFailures := boundFailures(failures)
+		return nil, stepFailures
 	}
 	return value, nil
 }
@@ -203,24 +222,29 @@ func boundFailures(failures []stepFailure) []stepFailure {
 // member is the membership); an add or remove names at least one key.
 func relationValue(op PatchOp, value any) (any, *stepFailure) {
 	refuse := func(format string, args ...any) *stepFailure {
-		return &stepFailure{code: ECodeRelationValueInvalid, cause: fmt.Errorf(format, args...)}
+		refuse := &stepFailure{code: ECodeRelationValueInvalid, cause: fmt.Errorf(format, args...)}
+		return refuse
 	}
 	if value == nil {
 		if op == PatchOpReplace {
 			return []any{}, nil
 		}
-		return nil, refuse("%s names the keys it changes; it needs at least one", op)
+		failure := refuse("%s names the keys it changes; it needs at least one", op)
+		return nil, failure
 	}
 	items, ok := core.AnySlice(value)
 	if !ok {
 		return value, nil // not a list: normalization refuses it (E2077)
 	}
 	if len(items) == 0 && op != PatchOpReplace {
-		return nil, refuse("%s names the keys it changes; it needs at least one", op)
+		failure := refuse("%s names the keys it changes; it needs at least one", op)
+		return nil, failure
 	}
 	for i, item := range items {
-		if normalizeNilPointer(item) == nil {
-			return nil, refuse("element %d is null; a key is never null", i)
+		nilPointer := normalizeNilPointer(item)
+		if nilPointer == nil {
+			failure := refuse("element %d is null; a key is never null", i)
+			return nil, failure
 		}
 	}
 	return value, nil
@@ -243,7 +267,8 @@ func (c valueChecker) relationValues(value any) (any, *stepFailure) {
 			// A normalized key of several columns repeats when its text does.
 			id = core.KeyText(key)
 		}
-		if id != nil && reflect.TypeOf(id).Comparable() {
+		matched := id != nil && reflect.TypeOf(id).Comparable()
+		if matched {
 			_, repeated := seen[id]
 			if repeated {
 				continue
@@ -253,11 +278,12 @@ func (c valueChecker) relationValues(value any) (any, *stepFailure) {
 		unique = append(unique, v)
 	}
 	if c.maxRelationValues > 0 && len(unique) > c.maxRelationValues {
-		return nil, &stepFailure{
+		failure := &stepFailure{
 			code:    ECodeRelationPatchTooLarge,
 			cause:   fmt.Errorf("%d values exceed the maximum %d", len(unique), c.maxRelationValues),
 			details: []core.ErrorOption{core.WithDetail(DetailValueCount, len(unique)), core.WithDetail(DetailValueLimit, c.maxRelationValues)},
 		}
+		return nil, failure
 	}
 	return unique, nil
 }
@@ -266,7 +292,8 @@ func (c valueChecker) relationValues(value any) (any, *stepFailure) {
 func validate(ps *PathSchema, value any) []stepFailure {
 	var failures []stepFailure
 	for _, validator := range ps.Validators {
-		if err := validator(value); err != nil {
+		err := validator(value)
+		if err != nil {
 			failures = append(failures, splitFailures(err)...)
 		}
 	}
@@ -277,12 +304,14 @@ func validate(ps *PathSchema, value any) []stepFailure {
 // validator checked several array elements or several declared constraints
 // and joined them.
 func splitFailures(cause error) []stepFailure {
-	if joined, ok := cause.(interface{ Unwrap() []error }); ok {
+	joined, ok := cause.(interface{ Unwrap() []error })
+	if ok {
 		var failures []stepFailure
 		for _, child := range joined.Unwrap() {
 			failures = append(failures, splitFailures(child)...)
 		}
 		return failures
 	}
-	return []stepFailure{{code: ECodePatchValueInvalid, cause: cause}}
+	failures := []stepFailure{{code: ECodePatchValueInvalid, cause: cause}}
+	return failures
 }

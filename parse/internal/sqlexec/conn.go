@@ -82,7 +82,8 @@ type Conn interface {
 // in one snapshot where s already holds one, or in a statement's own
 // snapshot each.
 func ReadThrough(ctx context.Context, s Sender, op backend.Request, read func(Sender, backend.Request) ([]Step, error)) error {
-	return ReadBetween(ctx, s, op, nil, nil, read)
+	err := ReadBetween(ctx, s, op, nil, nil, read)
+	return err
 }
 
 // ReadBetween runs read through s with lead sent ahead of the first
@@ -100,7 +101,8 @@ func ReadBetween(ctx context.Context, s Sender, op backend.Request, lead, tail [
 	if len(last) == 0 && !l.sent {
 		return nil
 	}
-	return l.Send(ctx, op, slices.Concat(last, tail)...)
+	err = l.Send(ctx, op, slices.Concat(last, tail)...)
+	return err
 }
 
 // leading is a Sender that sends lead ahead of the first statements sent
@@ -119,7 +121,8 @@ func (l *leading) Send(ctx context.Context, op backend.Request, steps ...Step) e
 	if len(steps) == 0 {
 		return nil
 	}
-	return l.s.Send(ctx, op, steps...)
+	err := l.s.Send(ctx, op, steps...)
+	return err
 }
 
 // ReadOne reads a statement's single row into dest.
@@ -131,7 +134,8 @@ func ReadOne(rows backend.Rows, dest ...any) error {
 		}
 		return errNoRow
 	}
-	return rows.Scan(dest...)
+	err := rows.Scan(dest...)
+	return err
 }
 
 // errNoRow is a statement that returns one row returning none.
@@ -169,5 +173,6 @@ type Tx interface {
 func Settle(ctx context.Context, timeout time.Duration, call func(context.Context) error) error {
 	settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	return call(settle)
+	err := call(settle)
+	return err
 }

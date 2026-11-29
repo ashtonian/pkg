@@ -139,9 +139,11 @@ func TestSource_FormatsTypesThroughTypeText(t *testing.T) {
 	imports := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
 		export, ok := exports[path]
 		if !ok {
-			return nil, fmt.Errorf("no export data for %s", path)
+			err := fmt.Errorf("no export data for %s", path)
+			return nil, err
 		}
-		return os.Open(export)
+		file, err := os.Open(export)
+		return file, err
 	})
 	var violations []string
 	for _, pkg := range packages {
@@ -243,25 +245,32 @@ func typeFormatting(n ast.Node, info *types.Info) string {
 	switch n := n.(type) {
 	case *ast.CallExpr:
 		fn := calledFunc(n, info)
-		if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "fmt" {
+		matched := fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "fmt"
+		if matched {
 			return ""
 		}
 		sig, _ := fn.Type().(*types.Signature)
 		for i, arg := range n.Args {
-			if isReflectType(info.TypeOf(arg)) {
-				return fmt.Sprintf("fmt.%s formats a reflect.Type", fn.Name())
+			typeOf := info.TypeOf(arg)
+			if isReflectType(typeOf) {
+				formatting := fmt.Sprintf("fmt.%s formats a reflect.Type", fn.Name())
+				return formatting
 			}
-			if sig == nil || i >= sig.Params().Len() || sig.Params().At(i).Name() != "format" {
+			matched = sig == nil || i >= sig.Params().Len() || sig.Params().At(i).Name() != "format"
+			if matched {
 				continue
 			}
 			value := info.Types[arg].Value
-			if value != nil && value.Kind() == constant.String && hasTypeVerb(constant.StringVal(value)) {
-				return fmt.Sprintf("fmt.%s formats with %%T", fn.Name())
+			matched = value != nil && value.Kind() == constant.String && hasTypeVerb(constant.StringVal(value))
+			if matched {
+				formatting := fmt.Sprintf("fmt.%s formats with %%T", fn.Name())
+				return formatting
 			}
 		}
 	case *ast.SelectorExpr:
 		sel := info.Selections[n]
-		if sel != nil && sel.Kind() != types.FieldVal && sel.Obj().Name() == "String" && isReflectType(sel.Recv()) {
+		matched := sel != nil && sel.Kind() != types.FieldVal && sel.Obj().Name() == "String" && isReflectType(sel.Recv())
+		if matched {
 			return "reflect.Type.String"
 		}
 	}
@@ -288,7 +297,8 @@ func isReflectType(t types.Type) bool {
 		return false
 	}
 	obj := named.Obj()
-	return obj.Pkg() != nil && obj.Pkg().Path() == "reflect" && obj.Name() == "Type"
+	matched := obj.Pkg() != nil && obj.Pkg().Path() == "reflect" && obj.Name() == "Type"
+	return matched
 }
 
 // hasTypeVerb reports a %T verb in a fmt format.

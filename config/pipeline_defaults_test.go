@@ -23,13 +23,15 @@ type safeBuffer struct {
 func (b *safeBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	buf, err := b.buf.Write(p)
+	return buf, err
 }
 
 func (b *safeBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.String()
+	buf := b.buf.String()
+	return buf
 }
 
 // captureDefault installs a slog default writing to a buffer for the test.
@@ -39,7 +41,8 @@ func captureDefault(t *testing.T) *safeBuffer {
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	return &buf
+	buffer := &buf
+	return buffer
 }
 
 // Without a logger, lines go to slog.Default() as it is when they are
@@ -199,7 +202,8 @@ func TestNewMapProvider(t *testing.T) {
 	}
 
 	nested, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-		return map[string]any{"db": map[string]any{"port": 5}}, nil
+		entries := map[string]any{"db": map[string]any{"port": 5}}
+		return entries, nil
 	}, "")
 	require.NoError(t, err)
 	got, err = Load[cfg](t.Context(), WithBaseProvider(nested, nil))
@@ -211,7 +215,10 @@ func TestNewMapProvider(t *testing.T) {
 	_, err = Load[cfg](t.Context(), WithBaseProvider(empty, nil))
 	require.NoError(t, err)
 
-	failing, err := NewMapProvider(func(context.Context) (map[string]any, error) { return nil, errors.New("store down") }, ".")
+	failing, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+		storeDownErr := errors.New("store down")
+		return nil, storeDownErr
+	}, ".")
 	require.NoError(t, err)
 	_, err = Load[cfg](t.Context(), WithBaseProvider(failing, nil))
 	require.ErrorIs(t, err, ErrSource)
@@ -227,7 +234,8 @@ func TestNewMapProvider(t *testing.T) {
 func TestNewMapProvider_CopiesWhatReadReturns(t *testing.T) {
 	tags := []any{"a"}
 	src, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-		return map[string]any{"tags": tags}, nil
+		tagses := map[string]any{"tags": tags}
+		return tagses, nil
 	}, "")
 	require.NoError(t, err)
 	m, err := src.ReadContext(t.Context())

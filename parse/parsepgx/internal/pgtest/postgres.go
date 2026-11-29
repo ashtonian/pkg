@@ -83,7 +83,8 @@ func newServer(dsnEnv string, setup func(context.Context, *pgx.Conn) error) *ser
 		defer cancel()
 		conn, err := pgx.ConnectConfig(ctx, config.ConnConfig)
 		if err != nil {
-			return nil, fmt.Errorf("reaching the server: %w", err)
+			err = fmt.Errorf("reaching the server: %w", err)
+			return nil, err
 		}
 		defer func() { _ = conn.Close(ctx) }()
 		if setup != nil {
@@ -98,17 +99,20 @@ func newServer(dsnEnv string, setup func(context.Context, *pgx.Conn) error) *ser
 }
 
 func enablePostGIS(ctx context.Context, conn *pgx.Conn) error {
-	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(postgisLockKey))
 		if err != nil {
-			return fmt.Errorf("locking extension setup: %w", err)
+			err = fmt.Errorf("locking extension setup: %w", err)
+			return err
 		}
 		_, err = tx.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public")
 		if err != nil {
-			return fmt.Errorf("enabling postgis: %w", err)
+			err = fmt.Errorf("enabling postgis: %w", err)
+			return err
 		}
 		return nil
 	})
+	return err
 }
 
 // timeout is TimeoutEnv's duration, or its default when it is unset.
@@ -119,7 +123,8 @@ func timeout() (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("%s=%q is no positive duration", TimeoutEnv, v)
+		err = fmt.Errorf("%s=%q is no positive duration", TimeoutEnv, v)
+		return 0, err
 	}
 	return d, nil
 }
@@ -151,14 +156,16 @@ func Context(t testing.TB) context.Context {
 // server that is set and unavailable fails the test.
 func Postgres(t testing.TB) *sql.DB {
 	t.Helper()
-	return postgresServer.open(t)
+	postgres := postgresServer.open(t)
+	return postgres
 }
 
 // PostGIS is Postgres on the PARSE_POSTGIS_DSN server, with the PostGIS
 // extension enabled in its public schema, for geo predicates.
 func PostGIS(t testing.TB) *sql.DB {
 	t.Helper()
-	return postgisServer.open(t)
+	postGIS := postgisServer.open(t)
+	return postGIS
 }
 
 // PostgresConfig is the connection config of a fresh schema on the Postgres
@@ -166,33 +173,38 @@ func PostGIS(t testing.TB) *sql.DB {
 // stdlib.OpenDB after setting runtime parameters of its own.
 func PostgresConfig(t testing.TB) *pgx.ConnConfig {
 	t.Helper()
-	return postgresServer.poolConfig(t).ConnConfig
+	postgresConfig := postgresServer.poolConfig(t).ConnConfig
+	return postgresConfig
 }
 
 // PostgresPoolConfig is PostgresConfig for a test that opens pgxpool pools.
 // Each pool on the schema takes a Copy of it.
 func PostgresPoolConfig(t testing.TB) *pgxpool.Config {
 	t.Helper()
-	return postgresServer.poolConfig(t)
+	postgresPoolConfig := postgresServer.poolConfig(t)
+	return postgresPoolConfig
 }
 
 // PostGISPoolConfig is PostgresPoolConfig on the PostGIS server.
 func PostGISPoolConfig(t testing.TB) *pgxpool.Config {
 	t.Helper()
-	return postgisServer.poolConfig(t)
+	postGISPoolConfig := postgisServer.poolConfig(t)
+	return postGISPoolConfig
 }
 
 // PostgresPool is a pgx pool on a fresh schema of the Postgres server,
 // closed at cleanup.
 func PostgresPool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	return postgresServer.pool(t)
+	postgresPool := postgresServer.pool(t)
+	return postgresPool
 }
 
 // PostGISPool is PostgresPool on the PostGIS server.
 func PostGISPool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	return postgisServer.pool(t)
+	postGISPool := postgisServer.pool(t)
+	return postGISPool
 }
 
 func (s *server) pool(t testing.TB) *pgxpool.Pool {
@@ -254,10 +266,12 @@ func (s *server) poolConfig(t testing.TB) *pgxpool.Config {
 // when RequirePostgresEnv is 1.
 func (s *server) requireSet(t testing.TB) {
 	t.Helper()
-	if os.Getenv(s.dsnEnv) != "" {
+	getenv := os.Getenv(s.dsnEnv)
+	if getenv != "" {
 		return
 	}
-	if os.Getenv(RequirePostgresEnv) == "1" {
+	text := os.Getenv(RequirePostgresEnv)
+	if text == "1" {
 		t.Fatalf("pgtest: %s is unset and %s=1 requires PostgreSQL", s.dsnEnv, RequirePostgresEnv)
 	}
 	t.Skipf("pgtest: set %s to run PostgreSQL tests", s.dsnEnv)

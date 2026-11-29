@@ -31,11 +31,13 @@ func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
 		t.Fatal(again, err)
 	}
 	variables := variableFields(reflect.TypeFor[cfg]())
-	if !slices.Equal(fieldPaths(variables), []string{"db", "db.port", "db.host", "enabled"}) {
+	paths := fieldPaths(variables)
+	if !slices.Equal(paths, []string{"db", "db.port", "db.host", "enabled"}) {
 		t.Fatal(variables)
 	}
 	variables[0].Index[0] = 99
-	if got := variableFields(reflect.TypeFor[cfg]()); got[0].Index[0] != 0 {
+	got := variableFields(reflect.TypeFor[cfg]())
+	if got[0].Index[0] != 0 {
 		t.Fatal(got)
 	}
 }
@@ -56,7 +58,8 @@ func TestMatchFieldsAnnotationsTargetsAndPointerChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if matches[0].Path != "child.value" || !matches[0].Sensitive || matches[0].Tag.Get("example") != "example" {
+	unexpected := matches[0].Path != "child.value" || !matches[0].Sensitive || matches[0].Tag.Get("example") != "example"
+	if unexpected {
 		t.Fatal(matches)
 	}
 	for _, i := range []int{2, 3, 4} {
@@ -68,13 +71,16 @@ func TestMatchFieldsAnnotationsTargetsAndPointerChanges(t *testing.T) {
 	if matches[1].Index[0] != 0 {
 		t.Fatal("returned indexes alias")
 	}
-	if _, err := KeyOf(&c, &c.Child.Value); err != nil {
+	_, err = KeyOf(&c, &c.Child.Value)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FieldFor[cfg]("child.value"); err != nil {
+	_, err = FieldFor[cfg]("child.value")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := inspectionDecodeCalls.Load() - before; got != 0 {
+	got := inspectionDecodeCalls.Load() - before
+	if got != 0 {
 		t.Fatalf("inspection decoded examples %d times", got)
 	}
 	c.Child = &child{Value: "new"}
@@ -89,17 +95,21 @@ func TestMatchFieldsRejectsAmbiguityAndInvalidSchemas(t *testing.T) {
 	c := struct{ First, Second *child }{}
 	c.First = &child{}
 	c.Second = c.First
-	if _, err := MatchFields(&c, []reflect.Value{reflect.ValueOf(&c.First.Port).Elem()}); !errors.Is(err, ErrKey) {
+	_, err := MatchFields(&c, []reflect.Value{reflect.ValueOf(&c.First.Port).Elem()})
+	if !errors.Is(err, ErrKey) {
 		t.Fatal(err)
 	}
-	if _, err := MatchFields[child](nil, nil); !errors.Is(err, ErrKey) {
+	_, err = MatchFields[child](nil, nil)
+	if !errors.Is(err, ErrKey) {
 		t.Fatal(err)
 	}
-	if _, err := MatchFields(&conflictingInspection{}, nil); !errors.Is(err, ErrSchema) {
+	_, err = MatchFields(&conflictingInspection{}, nil)
+	if !errors.Is(err, ErrSchema) {
 		t.Fatal(err)
 	}
 	i := 1
-	if _, err := MatchFields(&i, nil); !errors.Is(err, ErrSchema) {
+	_, err = MatchFields(&i, nil)
+	if !errors.Is(err, ErrSchema) {
 		t.Fatal(err)
 	}
 }
@@ -110,12 +120,14 @@ func BenchmarkFieldsChecked(b *testing.B) {
 		Label string
 		Debug bool
 	}
-	if _, err := FieldsChecked[settings](); err != nil {
+	_, err := FieldsChecked[settings]()
+	if err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := FieldsChecked[settings](); err != nil {
+		_, err = FieldsChecked[settings]()
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -128,14 +140,16 @@ func BenchmarkMatchFields(b *testing.B) {
 	for i := range targets {
 		targets[i] = root.Field(i)
 	}
-	if _, err := MatchFields(&cfg, targets); err != nil {
+	_, err := MatchFields(&cfg, targets)
+	if err != nil {
 		b.Fatal(err)
 	}
 	b.Run("batch", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := MatchFields(&cfg, targets); err != nil {
-				b.Fatal(err)
+			_, matchFieldsErr := MatchFields(&cfg, targets)
+			if matchFieldsErr != nil {
+				b.Fatal(matchFieldsErr)
 			}
 		}
 	})
@@ -143,8 +157,9 @@ func BenchmarkMatchFields(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			for _, target := range targets {
-				if _, err := KeyOfValue(&cfg, target); err != nil {
-					b.Fatal(err)
+				_, keyOfValueErr := KeyOfValue(&cfg, target)
+				if keyOfValueErr != nil {
+					b.Fatal(keyOfValueErr)
 				}
 			}
 		}
@@ -172,7 +187,8 @@ func TestSchema_CompilesOnlyTheRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if compiled := configView.CacheStats().Entries - before; compiled != 1 {
+	compiled := configView.CacheStats().Entries - before
+	if compiled != 1 {
 		t.Errorf("building the schema compiled %d types", compiled)
 	}
 	items := root.byKey["items"].node.elem
@@ -180,7 +196,8 @@ func TestSchema_CompilesOnlyTheRoot(t *testing.T) {
 		t.Error("one element type has several nodes")
 	}
 	name, err := items.byKey["name"].value(reflect.ValueOf(entry{Name: "x"}))
-	if err != nil || name.Interface() != "x" {
+	unexpected := err != nil || name.Interface() != "x"
+	if unexpected {
 		t.Errorf("an element's field reads %v, %v", name, err)
 	}
 }

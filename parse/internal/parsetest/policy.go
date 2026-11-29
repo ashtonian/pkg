@@ -30,14 +30,16 @@ func ServerFieldDocuments(t *testing.T, p *parse.Provider) *parse.Resource[Serve
 }
 
 func PolicyOn(constraints ...*filter.PolicyConstraint) parse.Scope {
-	return parse.Scope{Policy: &filter.PolicyConstraints{Constraints: constraints}}
+	policyOn := parse.Scope{Policy: &filter.PolicyConstraints{Constraints: constraints}}
+	return policyOn
 }
 
 // OwnerEUPolicy holds documents to owner 7's in the eu region, through a
 // hidden column and a column without the filter capability.
 func OwnerEUPolicy() parse.Scope {
-	return PolicyOn(
+	ownerEUPolicy := PolicyOn(
 		&filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpEq, Value: 7},
 		&filter.PolicyConstraint{Field: "region", Operator: filter.OpEq, Value: "eu"},
 	)
+	return ownerEUPolicy
 }

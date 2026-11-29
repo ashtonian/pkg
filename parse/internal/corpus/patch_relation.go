@@ -106,7 +106,8 @@ func relationOp(tenant, guarded bool, verb patch.RelationVerb, values []any) (pa
 		rel.TargetTable, rel.TargetKeys, rel.TargetTenant = "tags", []string{"id"}, "tenant_id"
 		opts.Owner = patch.RelationOwner{Table: "widgets", Key: []string{"id"}, Tenant: "tenant_id"}
 		opts.TargetVisible = func(alias string, bind func(any) string) (string, error) {
-			return " AND " + alias + ".tenant_id = " + bind(tenant1) + " AND " + alias + ".deleted_at IS NULL", nil
+			s := " AND " + alias + ".tenant_id = " + bind(tenant1) + " AND " + alias + ".deleted_at IS NULL"
+			return s, nil
 		}
 	}
 	op := patch.RelationPatchOp{Field: "tags", Schema: rel, Verb: verb, Values: values}

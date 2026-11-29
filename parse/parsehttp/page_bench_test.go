@@ -31,10 +31,16 @@ type benchDevice struct {
 // (io.StringWriter).
 type discard struct{ header http.Header }
 
-func (d *discard) Header() http.Header               { return d.header }
-func (d *discard) Write(p []byte) (int, error)       { return len(p), nil }
-func (d *discard) WriteString(s string) (int, error) { return len(s), nil }
-func (d *discard) WriteHeader(int)                   {}
+func (d *discard) Header() http.Header { return d.header }
+func (d *discard) Write(p []byte) (int, error) {
+	n := len(p)
+	return n, nil
+}
+func (d *discard) WriteString(s string) (int, error) {
+	writeString := len(s)
+	return writeString, nil
+}
+func (d *discard) WriteHeader(int) {}
 
 // BenchmarkWriteList writes a 100-item page as a list answers it: whole,
 // and narrowed to two of its eight members.

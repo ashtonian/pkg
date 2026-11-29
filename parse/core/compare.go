@@ -65,37 +65,58 @@ func CompareCanonical(t TypeInfo, a, b any) (int, error) {
 	}
 	switch t.Type {
 	case FieldTypeInt:
-		return compareNumbers(t.Type, x, y)
+		var compareCanonical int
+		compareCanonical, err = compareNumbers(t.Type, x, y)
+		return compareCanonical, err
 	case FieldTypeFloat:
-		return compareFloatValues(t.NumberKind, x, y)
+		var compareCanonical int
+		compareCanonical, err = compareFloatValues(t.NumberKind, x, y)
+		return compareCanonical, err
 	case FieldTypeDecimal:
-		return compareDecimalValues(x, y)
+		var compareCanonical int
+		compareCanonical, err = compareDecimalValues(x, y)
+		return compareCanonical, err
 	case FieldTypeUUID:
-		return compareRead(x, y, uuidOf, uuid.UUID.Compare)
+		var compareCanonical int
+		compareCanonical, err = compareRead(x, y, uuidOf, uuid.UUID.Compare)
+		return compareCanonical, err
 	case FieldTypeTimestamp:
-		return compareRead(x, y, timestampOf, time.Time.Compare)
+		var compareCanonical int
+		compareCanonical, err = compareRead(x, y, timestampOf, time.Time.Compare)
+		return compareCanonical, err
 	case FieldTypeString, FieldTypeDate, FieldTypeTime,
 		FieldTypeInterval, FieldTypeInet, FieldTypeCIDR, FieldTypeMACAddr:
-		textOf := func(v any) (string, error) { return canonicalText(t.Type, v) }
-		return compareRead(x, y, textOf, strings.Compare)
+		textOf := func(v any) (string, error) {
+			textOf, canonicalTextErr := canonicalText(t.Type, v)
+			return textOf, canonicalTextErr
+		}
+		var compareCanonical int
+		compareCanonical, err = compareRead(x, y, textOf, strings.Compare)
+		return compareCanonical, err
 	case FieldTypeBool:
 		xb, xok := boolean(x)
 		yb, yok := boolean(y)
 		if !xok || !yok {
-			return 0, incomparable(t.Type, x, y)
+			err = incomparable(t.Type, x, y)
+			return 0, err
 		}
-		return compareBools(xb, yb), nil
+		compareCanonical := compareBools(xb, yb)
+		return compareCanonical, nil
 	case FieldTypeObject, "":
-		return compareScalars(t.Type, x, y)
+		var compareCanonical int
+		compareCanonical, err = compareScalars(t.Type, x, y)
+		return compareCanonical, err
 	}
-	return 0, fmt.Errorf("a %s value has no order", t.Type)
+	err = fmt.Errorf("a %s value has no order", t.Type)
+	return 0, err
 }
 
 // compareNumbers orders two numbers of a column of type t by value.
 func compareNumbers(t FieldType, x, y any) (int, error) {
 	c, ok := CompareNumbers(x, y)
 	if !ok {
-		return 0, incomparable(t, x, y)
+		err := incomparable(t, x, y)
+		return 0, err
 	}
 	return c, nil
 }
@@ -119,7 +140,8 @@ func compareFloatValues(kind reflect.Kind, x, y any) (int, error) {
 	}
 	xnan, ynan := isNaN(x), isNaN(y)
 	if !xnan && !ynan {
-		return compareNumbers(FieldTypeFloat, x, y)
+		floatValues, err := compareNumbers(FieldTypeFloat, x, y)
+		return floatValues, err
 	}
 	if xnan && ynan {
 		return 0, nil
@@ -130,7 +152,8 @@ func compareFloatValues(kind reflect.Kind, x, y any) (int, error) {
 	}
 	_, ok := numberOperand(number)
 	if !ok {
-		return 0, incomparable(FieldTypeFloat, x, y)
+		err := incomparable(FieldTypeFloat, x, y)
+		return 0, err
 	}
 	if xnan {
 		return 1, nil
@@ -147,7 +170,8 @@ func compareDecimalValues(x, y any) (int, error) {
 	if xrank == 0 && yrank == 0 {
 		c, ok := CompareDecimals(x, y)
 		if !ok {
-			return 0, incomparable(FieldTypeDecimal, x, y)
+			err := incomparable(FieldTypeDecimal, x, y)
+			return 0, err
 		}
 		return c, nil
 	}
@@ -158,10 +182,12 @@ func compareDecimalValues(x, y any) (int, error) {
 	if xrank == 0 || yrank == 0 {
 		_, err := DecimalText(finite)
 		if err != nil {
-			return 0, incomparable(FieldTypeDecimal, x, y)
+			err = incomparable(FieldTypeDecimal, x, y)
+			return 0, err
 		}
 	}
-	return cmp.Compare(xrank, yrank), nil
+	decimalValues := cmp.Compare(xrank, yrank)
+	return decimalValues, nil
 }
 
 // float32Precision is v as a float32 column holds it: a finite number
@@ -172,19 +198,22 @@ func float32Precision(v any) (any, error) {
 	if !IsNumber(v) || isNaN(v) || isInf(v) {
 		return v, nil
 	}
-	return NormalizeFloat(v, reflect.Float32)
+	precision, err := NormalizeFloat(v, reflect.Float32)
+	return precision, err
 }
 
 func isInf(v any) bool {
 	rv := reflect.ValueOf(v)
 	kind := rv.Kind()
-	return (kind == reflect.Float32 || kind == reflect.Float64) && math.IsInf(rv.Float(), 0)
+	ok := (kind == reflect.Float32 || kind == reflect.Float64) && math.IsInf(rv.Float(), 0)
+	return ok
 }
 
 func isNaN(v any) bool {
 	rv := reflect.ValueOf(v)
 	kind := rv.Kind()
-	return (kind == reflect.Float32 || kind == reflect.Float64) && math.IsNaN(rv.Float())
+	ok := (kind == reflect.Float32 || kind == reflect.Float64) && math.IsNaN(rv.Float())
+	return ok
 }
 
 // compareRead orders x and y, two stored values of a type whose canonical
@@ -201,26 +230,31 @@ func compareRead[T any](x, y any, read func(any) (T, error), compare func(T, T) 
 	if err != nil {
 		return 0, err
 	}
-	return compare(xv, yv), nil
+	n := compare(xv, yv)
+	return n, nil
 }
 
 // compareScalars orders two values of a column whose type names no scalar
 // by the scalars they are: both numbers, both text or both booleans.
 func compareScalars(t FieldType, x, y any) (int, error) {
 	if IsNumber(x) && IsNumber(y) {
-		return compareNumbers(t, x, y)
+		scalars, err := compareNumbers(t, x, y)
+		return scalars, err
 	}
 	xs, xok := text(x)
 	ys, yok := text(y)
 	if xok && yok {
-		return strings.Compare(xs, ys), nil
+		scalars := strings.Compare(xs, ys)
+		return scalars, nil
 	}
 	xb, xok := boolean(x)
 	yb, yok := boolean(y)
 	if xok && yok {
-		return compareBools(xb, yb), nil
+		scalars := compareBools(xb, yb)
+		return scalars, nil
 	}
-	return 0, incomparable(t, x, y)
+	err := incomparable(t, x, y)
+	return 0, err
 }
 
 func compareBools(a, b bool) int {
@@ -235,9 +269,11 @@ func compareBools(a, b bool) int {
 
 func incomparable(t FieldType, x, y any) error {
 	if t == "" {
-		return fmt.Errorf("%s and %s are incomparable", gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+		err := fmt.Errorf("%s and %s are incomparable", gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+		return err
 	}
-	return fmt.Errorf("%s values %s and %s are incomparable", t, gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+	err := fmt.Errorf("%s values %s and %s are incomparable", t, gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+	return err
 }
 
 // CanonicalText is the canonical text of v, a value of a column of type t,
@@ -257,7 +293,8 @@ func CanonicalText(t TypeInfo, v any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return normalizedText(t, n)
+	s, err := normalizedText(t, n)
+	return s, err
 }
 
 // CompareCanonicalTexts orders a and b, two canonical texts (CanonicalText)
@@ -271,11 +308,14 @@ func CanonicalText(t TypeInfo, v any) (string, error) {
 func CompareCanonicalTexts(t TypeInfo, a, b string) (int, error) {
 	switch {
 	case TextOrdered(t.Type):
-		return strings.Compare(a, b), nil
+		compareCanonicalTexts := strings.Compare(a, b)
+		return compareCanonicalTexts, nil
 	case IsKeyType(t.Type):
-		return CompareCanonical(TypeInfo{Type: FieldTypeDecimal}, a, b)
+		compareCanonicalTexts, err := CompareCanonical(TypeInfo{Type: FieldTypeDecimal}, a, b)
+		return compareCanonicalTexts, err
 	}
-	return 0, fmt.Errorf("a %s value has no canonical text", t.Type)
+	err := fmt.Errorf("a %s value has no canonical text", t.Type)
+	return 0, err
 }
 
 // TextOrdered reports whether the canonical texts (CanonicalText) of values
@@ -286,5 +326,6 @@ func TextOrdered(t FieldType) bool {
 	case FieldTypeInt, FieldTypeFloat, FieldTypeDecimal:
 		return false
 	}
-	return IsKeyType(t)
+	textOrdered := IsKeyType(t)
+	return textOrdered
 }

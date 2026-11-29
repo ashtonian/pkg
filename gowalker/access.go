@@ -29,7 +29,8 @@ func (s State) String() string {
 	case Nil:
 		return "Nil"
 	}
-	return "State(" + strconv.Itoa(int(s)) + ")"
+	text := "State(" + strconv.Itoa(int(s)) + ")"
+	return text
 }
 
 // Value is a read result. Type is the declared terminal type when known;
@@ -55,7 +56,8 @@ func (v Value) Interface() any {
 	if !v.value.IsValid() {
 		return nil
 	}
-	return v.value.Interface()
+	valueInterface := v.value.Interface()
+	return valueInterface
 }
 
 // Get reads a text path using exported Go names and the [Default] engine.
@@ -68,7 +70,8 @@ func Get(root any, text string) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	return a.Get(root)
+	v, err := a.Get(root)
+	return v, err
 }
 
 func defaultAccessor(root any, text string) (*Accessor, error) {
@@ -76,7 +79,8 @@ func defaultAccessor(root any, text string) (*Accessor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return schema.ResolveText(text)
+	accessor, err := schema.ResolveText(text)
+	return accessor, err
 }
 
 // GetAs reads an assignable terminal value without decoding or numeric coercion.
@@ -87,7 +91,8 @@ func GetAs[T any](root any, text string) (T, error) {
 		var zero T
 		return zero, err
 	}
-	return a.GetAs[T](root)
+	v, err := a.GetAs[T](root)
+	return v, err
 }
 
 // GetAs reads through a reusable accessor and returns an assignable T without
@@ -102,18 +107,23 @@ func (a *Accessor) GetAs[T any](root any) (T, error) {
 		return result, err
 	}
 	if v.State == Missing {
-		return result, failure("get", ErrMissing, v.Type, a.path, v.Reached.Len(), nil)
+		err = failure("get", ErrMissing, v.Type, a.path, v.Reached.Len(), nil)
+		return result, err
 	}
 	target := reflect.TypeFor[T]()
-	if !v.value.Type().AssignableTo(target) {
-		return result, failure("get", ErrType, v.Type, v.Reached, v.Reached.Len()-1, nil)
+	valueType := v.value.Type()
+	if !valueType.AssignableTo(target) {
+		err = failure("get", ErrType, v.Type, v.Reached, v.Reached.Len()-1, nil)
+		return result, err
 	}
-	if v.value.Type() == target {
+	valueType = v.value.Type()
+	if valueType == target {
 		value := v.value.Interface()
 		if value == nil {
 			return result, nil // a reached nil interface has the zero value of T
 		}
-		return value.(T), nil
+		t := value.(T)
+		return t, nil
 	}
 	// Distinct named/unnamed assignable types still require Go assignment;
 	// a type assertion alone would reject those valid assignments.
@@ -131,7 +141,8 @@ func (a *Accessor) Get(root any) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	return a.GetValue(v)
+	value, err := a.GetValue(v)
+	return value, err
 }
 
 func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, error) {
@@ -139,14 +150,17 @@ func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, erro
 	t := s.Type()
 	switch {
 	case !v.IsValid():
-		if t.Kind() != reflect.Interface {
-			return reflect.Value{}, failure(op, ErrType, t, p, -1, nil)
+		kind := t.Kind()
+		if kind != reflect.Interface {
+			err := failure(op, ErrType, t, p, -1, nil)
+			return reflect.Value{}, err
 		}
 		v = reflect.Zero(t)
 	case v.Type() == t:
 	case v.Type() == reflect.PointerTo(t):
 		if v.IsNil() {
-			return reflect.Value{}, failure(op, ErrType, t, p, -1, nil)
+			err := failure(op, ErrType, t, p, -1, nil)
+			return reflect.Value{}, err
 		}
 		v = v.Elem()
 	case t.Kind() == reflect.Interface && v.Type().AssignableTo(t):
@@ -154,7 +168,8 @@ func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, erro
 		boxed.Set(v)
 		v = boxed
 	default:
-		return reflect.Value{}, failure(op, ErrType, t, p, -1, nil)
+		err := failure(op, ErrType, t, p, -1, nil)
+		return reflect.Value{}, err
 	}
 	return v, nil
 }
@@ -162,43 +177,55 @@ func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, erro
 // GetValue accepts the exact declared root value directly, without interpreting
 // a pointer as an implicit reference to the root. An invalid or differently typed value is an error.
 func (a *Accessor) GetValue(root reflect.Value) (Value, error) {
-	if !root.IsValid() || root.Type() != a.schema.Type() {
-		return Value{}, failure("get", ErrType, a.schema.Type(), a.path, -1, nil)
+	matched := !root.IsValid() || root.Type() != a.schema.Type()
+	if matched {
+		err := failure("get", ErrType, a.schema.Type(), a.path, -1, nil)
+		return Value{}, err
 	}
 	if a.route != nil {
-		return a.getStatic(root)
+		static, err := a.getStatic(root)
+		return static, err
 	}
 	v, shape := root, a.schema.root
 	for i, compiled := range a.steps {
 		var missing bool
 		var err error
-		if compiled.step.Kind() != path.DerefKind {
+		kind := compiled.step.Kind()
+		if kind != path.DerefKind {
 			v, shape, missing, err = a.follow(v, shape, false)
 			if err != nil {
-				return Value{}, failure("get", err, nil, a.path, i, nil)
+				err = failure("get", err, nil, a.path, i, nil)
+				return Value{}, err
 			}
 			if missing {
-				return a.missing(i), nil
+				aMissing := a.missing(i)
+				return aMissing, nil
 			}
 		}
 		if shape.atomic {
-			return Value{}, failure("get", ErrPath, shape.typ, a.path, i, nil)
+			err = failure("get", ErrPath, shape.typ, a.path, i, nil)
+			return Value{}, err
 		}
-		if compiled.field == nil && !compiled.key.IsValid() && compiled.step.Kind() != path.DerefKind {
+		matched = compiled.field == nil && !compiled.key.IsValid() && compiled.step.Kind() != path.DerefKind
+		if matched {
 			_, compiled, err = compileStep(shape, compiled.step)
 			if err != nil {
-				return Value{}, failure("get", err, shape.typ, a.path, i, nil)
+				err = failure("get", err, shape.typ, a.path, i, nil)
+				return Value{}, err
 			}
 		}
-		switch compiled.step.Kind() {
+		kind = compiled.step.Kind()
+		switch kind {
 		case path.FieldKind:
 			for _, index := range compiled.field.index {
 				v, shape, missing, err = a.follow(v, shape, true)
 				if err != nil {
-					return Value{}, failure("get", err, nil, a.path, i, nil)
+					err = failure("get", err, nil, a.path, i, nil)
+					return Value{}, err
 				}
 				if missing {
-					return a.missing(i), nil
+					aMissing := a.missing(i)
+					return aMissing, nil
 				}
 				v = v.Field(index)
 				shape = shape.declared[index].shape
@@ -214,40 +241,51 @@ func (a *Accessor) GetValue(root reflect.Value) (Value, error) {
 				return result, nil
 			}
 		case path.IndexKind:
-			if compiled.step.Index() >= v.Len() {
-				return Value{}, failure("get", ErrIndex, shape.typ, a.path, i, nil)
+			index := compiled.step.Index()
+			vLen := v.Len()
+			if index >= vLen {
+				err = failure("get", ErrIndex, shape.typ, a.path, i, nil)
+				return Value{}, err
 			}
 			v = v.Index(compiled.step.Index())
 			shape = shape.elem
 		case path.DerefKind:
-			if v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface {
-				return Value{}, failure("get", ErrPath, shape.typ, a.path, i, nil)
+			matched = v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface
+			if matched {
+				err = failure("get", ErrPath, shape.typ, a.path, i, nil)
+				return Value{}, err
 			}
 			if v.IsNil() {
-				return a.missing(i), nil
+				aMissing := a.missing(i)
+				return aMissing, nil
 			}
 			v = v.Elem()
 			shape, err = a.elementShape(shape, v)
 			if err != nil {
-				return Value{}, failure("get", err, v.Type(), a.path, i, nil)
+				err = failure("get", err, v.Type(), a.path, i, nil)
+				return Value{}, err
 			}
 		}
 	}
 	if !v.CanInterface() {
-		return Value{}, failure("get", ErrAccess, v.Type(), a.path, len(a.steps)-1, nil)
+		err := failure("get", ErrAccess, v.Type(), a.path, len(a.steps)-1, nil)
+		return Value{}, err
 	}
-	return reachedValue(v, a.path), nil
+	reached := reachedValue(v, a.path)
+	return reached, nil
 }
 
 func reachedValue(v reflect.Value, p path.Path) Value {
 	result := Value{State: Present, Type: v.Type(), DynamicType: v.Type(), Reached: p, value: v}
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
 		if v.IsNil() {
 			result.State = Nil
 		}
 	}
-	if v.Kind() == reflect.Interface {
+	kind = v.Kind()
+	if kind == reflect.Interface {
 		result.DynamicType = nil
 		if !v.IsNil() {
 			result.DynamicType = v.Elem().Type()
@@ -267,7 +305,8 @@ func (a *Accessor) missing(consumed int) Value {
 	for i := range steps {
 		steps[i] = a.steps[i].step
 	}
-	return Value{State: Missing, Type: a.typ, Reached: path.Of(steps...)}
+	missing := Value{State: Missing, Type: a.typ, Reached: path.Of(steps...)}
+	return missing
 }
 
 type pointerID struct {
@@ -291,7 +330,8 @@ func (a *Accessor) follow(v reflect.Value, shape *Shape, inlined bool) (reflect.
 		if v.IsNil() {
 			return reflect.Value{}, nil, true, nil
 		}
-		if v.Kind() == reflect.Pointer {
+		kind := v.Kind()
+		if kind == reflect.Pointer {
 			id := pointerID{v.Type(), v.Pointer()}
 			if slices.Contains(seen, id) {
 				return reflect.Value{}, nil, false, ErrPath
@@ -309,7 +349,8 @@ func (a *Accessor) follow(v reflect.Value, shape *Shape, inlined bool) (reflect.
 }
 
 func (a *Accessor) elementShape(shape *Shape, v reflect.Value) (*Shape, error) {
-	if shape.Kind() != reflect.Interface {
+	kind := shape.Kind()
+	if kind != reflect.Interface {
 		return shape.elem, nil
 	}
 	schema, err := a.schema.engine.CompileType(v.Type())

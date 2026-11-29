@@ -42,7 +42,8 @@ func (s *prefixSource) load(context.Context) (*prefixCfg, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := deepcopy.Value(reflect.ValueOf(s.cfg)).Interface().(prefixCfg)
-	return &c, nil
+	cfg := &c
+	return cfg, nil
 }
 
 // An applier's prefix is spelled as CanonicalKey spells a key, so it owns

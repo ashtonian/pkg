@@ -19,8 +19,11 @@ type QuotedRecord struct {
 
 // QuotedRecords is the fixture data; f's N is NULL.
 func QuotedRecords() []QuotedRecord {
-	n := func(v int64) *int64 { return &v }
-	return []QuotedRecord{
+	n := func(v int64) *int64 {
+		p := &v
+		return p
+	}
+	quotedRecords := []QuotedRecord{
 		{ID: "a", N: n(math.MaxInt64)},
 		{ID: "b", N: n(-math.MaxInt64)},
 		{ID: "c", N: n(9007199254740993)},
@@ -29,12 +32,14 @@ func QuotedRecords() []QuotedRecord {
 		{ID: "f"},
 		{ID: "g", N: n(math.MinInt64)},
 	}
+	return quotedRecords
 }
 
 // QuotedCases are filters on QuotedRecords' N, each operand decimal text,
 // and the rows each matches.
 func QuotedCases() []Case {
-	return slices.Clone(quotedCases)
+	cases := slices.Clone(quotedCases)
+	return cases
 }
 
 var quotedCases = []Case{
@@ -57,7 +62,8 @@ var quotedCases = []Case{
 
 // QuotedSchema returns QuotedRecord's generated filter schema.
 func QuotedSchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[QuotedRecord](core.NewSchemaGenerator())
+	quotedSchema, err := filter.GenerateFilterSchema[QuotedRecord](core.NewSchemaGenerator())
+	return quotedSchema, err
 }
 
 // RunQuoted evaluates every QuotedCases case on backend, which evaluates

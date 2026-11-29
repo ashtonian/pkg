@@ -13,7 +13,8 @@ import (
 type fixtureRunner struct{}
 
 func (fixtureRunner) Run(context.Context, process.Command) (process.Result, error) {
-	return process.Result{Stdout: []byte(`[{"id":"item","title":"example","vault":{"id":"vault"}}]`)}, nil
+	r := process.Result{Stdout: []byte(`[{"id":"item","title":"example","vault":{"id":"vault"}}]`)}
+	return r, nil
 }
 
 func ExampleClient_List() {

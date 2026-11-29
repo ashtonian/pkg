@@ -62,14 +62,16 @@ type options struct {
 // findsShadowed reports a load that finds shadowed inputs: one whose
 // snapshot lists them, a reloader's, or one a handler judges them for.
 func (o *options) findsShadowed() bool {
-	return o.provenance || o.inputDigests != nil || o.shadowedInputs != nil
+	findsShadowed := o.provenance || o.inputDigests != nil || o.shadowedInputs != nil
+	return findsShadowed
 }
 
 // claimsUnknown reports a load with a source under WithUnknownEntries,
 // whose claims need the defaults the sources merge over.
 func (o *options) claimsUnknown() bool {
 	claims := func(p providerSource) bool { return p.claimsUnknown }
-	return slices.ContainsFunc(o.base, claims) || slices.ContainsFunc(o.overrides, claims)
+	claimsUnknown := slices.ContainsFunc(o.base, claims) || slices.ContainsFunc(o.overrides, claims)
+	return claimsUnknown
 }
 
 type fileSource struct {
@@ -112,7 +114,8 @@ func buildOptions(opts []Option) *options {
 		o.fileParsers = make(map[string]koanf.Parser, len(builtinFileParsers))
 	}
 	for suffix, p := range builtinFileParsers {
-		if _, set := o.fileParsers[suffix]; !set {
+		_, set := o.fileParsers[suffix]
+		if !set {
 			o.fileParsers[suffix] = p
 		}
 	}
@@ -140,7 +143,8 @@ func (o *options) fileParser(path string) koanf.Parser {
 		}
 	}
 	if best == nil {
-		return builtinFileParsers[""]
+		fileParser := builtinFileParsers[""]
+		return fileParser
 	}
 	return best
 }
@@ -150,7 +154,8 @@ func (o *options) fileParser(path string) koanf.Parser {
 // reload.
 func (o *options) requireFiles(loaded fileDigests) {
 	for i := range o.files {
-		if _, ok := loaded[o.files[i].path]; ok {
+		_, ok := loaded[o.files[i].path]
+		if ok {
 			o.files[i].required = true
 		}
 	}
@@ -173,9 +178,10 @@ func (o *options) filePaths() []string {
 // reload that finds it gone fails and keeps the previous config rather than
 // quietly reverting its keys to lower-precedence values.
 func WithFile(path string) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.files = append(o.files, fileSource{path: path})
 	}
+	return option
 }
 
 // WithFiles adds several optional config files, merged in order. Each
@@ -183,22 +189,25 @@ func WithFile(path string) Option {
 // called, so reusing the caller's slice changes neither what a load reads
 // nor what a [Reloader] built from the option reads and watches.
 func WithFiles(paths ...string) Option {
-	return withFiles(paths, false)
+	option := withFiles(paths, false)
+	return option
 }
 
 // WithRequiredFile adds a config file that must exist: a missing or
 // unreadable file fails the load with [ErrFileRead], one the file parser
 // rejects with [ErrFileParse].
 func WithRequiredFile(path string) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.files = append(o.files, fileSource{path: path, required: true})
 	}
+	return option
 }
 
 // WithRequiredFiles adds several required config files, merged in order,
 // copying the paths as [WithFiles] does.
 func WithRequiredFiles(paths ...string) Option {
-	return withFiles(paths, true)
+	option := withFiles(paths, true)
+	return option
 }
 
 // withFiles owns its files from the call on: a Reloader replays the option
@@ -208,9 +217,10 @@ func withFiles(paths []string, required bool) Option {
 	for _, p := range paths {
 		files = append(files, fileSource{path: p, required: required})
 	}
-	return func(o *options) {
+	option := func(o *options) {
 		o.files = append(o.files, files...)
 	}
+	return option
 }
 
 // WithFileParser parses the config files whose names end in suffix with p,
@@ -229,12 +239,13 @@ func WithFileParser(suffix string, p koanf.Parser) Option {
 	if suffix != "" && !strings.HasPrefix(suffix, ".") {
 		suffix = "." + suffix
 	}
-	return func(o *options) {
+	option := func(o *options) {
 		if o.fileParsers == nil {
 			o.fileParsers = map[string]koanf.Parser{}
 		}
 		o.fileParsers[suffix] = p
 	}
+	return option
 }
 
 // WithEnvPrefix enables environment variables named PREFIX_<KEY>, the key
@@ -242,7 +253,8 @@ func WithFileParser(suffix string, p koanf.Parser) Option {
 // environment is not read without a prefix. WithEnvPrefix(p) is
 // WithEnvPrefixes(p).
 func WithEnvPrefix(prefix string) Option {
-	return WithEnvPrefixes(prefix)
+	option := WithEnvPrefixes(prefix)
+	return option
 }
 
 // WithEnvPrefixes enables environment variables under each prefix, most
@@ -266,9 +278,10 @@ func WithEnvPrefix(prefix string) Option {
 // read with [WithVariableFilter] or [WithKnownVariables].
 func WithEnvPrefixes(prefixes ...string) Option {
 	list := envPrefixList(prefixes)
-	return func(o *options) {
+	option := func(o *options) {
 		o.envPrefixes = list
 	}
+	return option
 }
 
 // WithEnviron sets where environment variables are read from: a function
@@ -276,9 +289,10 @@ func WithEnvPrefixes(prefixes ...string) Option {
 // and reload. The default is os.Environ. Tests and examples pass a fixed list;
 // a deployment adapter can pass variables gathered elsewhere.
 func WithEnviron(environ func() []string) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.environ = environ
 	}
+	return option
 }
 
 // WithDefaults adds programmatic default values keyed by koanf dot-path
@@ -293,12 +307,13 @@ func WithEnviron(environ func() []string) Option {
 // the merge cannot copy is read through its MarshalText, as from any source.
 func WithDefaults(defaults map[string]any) Option {
 	snapshot := deepcopy.Value(reflect.ValueOf(defaults)).Interface().(map[string]any)
-	return func(o *options) {
+	option := func(o *options) {
 		if o.defaults == nil {
 			o.defaults = make(map[string]any, len(snapshot))
 		}
 		maps.Copy(o.defaults, snapshot)
 	}
+	return option
 }
 
 // WithBaseProvider adds a koanf provider loaded above the defaults and below
@@ -315,9 +330,10 @@ func WithBaseProvider(p koanf.Provider, parser koanf.Parser, opts ...SourceOptio
 	for _, opt := range opts {
 		opt(&s)
 	}
-	return func(o *options) {
+	option := func(o *options) {
 		o.base = append(o.base, s)
 	}
+	return option
 }
 
 // WithOverrideProvider adds a koanf provider loaded above the environment,
@@ -330,9 +346,10 @@ func WithOverrideProvider(p koanf.Provider, parser koanf.Parser, opts ...SourceO
 	for _, opt := range opts {
 		opt(&s)
 	}
-	return func(o *options) {
+	option := func(o *options) {
 		o.overrides = append(o.overrides, s)
 	}
+	return option
 }
 
 // WithDecodeHook adds a mapstructure decode hook. Hooks run in the order
@@ -341,9 +358,10 @@ func WithOverrideProvider(p koanf.Provider, parser koanf.Parser, opts ...SourceO
 // conversion the built-ins would otherwise make — splitting a slice on ";",
 // say, or decoding a custom type from a map.
 func WithDecodeHook(hook mapstructure.DecodeHookFunc) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.decodeHooks = append(o.decodeHooks, hook)
 	}
+	return option
 }
 
 // WithUnknownKeys decides what a load does with input no field reads: keys a
@@ -378,16 +396,18 @@ func WithDecodeHook(hook mapstructure.DecodeHookFunc) Option {
 // [WithUnknownEntries] claims go to that source's report, and handle sees
 // only the rest.
 func WithUnknownKeys(handle func(ctx context.Context, unknown *UnknownKeysError) error) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.unknownKeys = handle
 	}
+	return option
 }
 
 // WithAllowUnknownKeys lets a load succeed when a source sets a key no field
 // decodes — for a file shared with another program — by accepting every one
 // silently. Use [WithUnknownKeys] to accept them and still report them.
 func WithAllowUnknownKeys() Option {
-	return WithUnknownKeys(acceptUnknown)
+	option := WithUnknownKeys(acceptUnknown)
+	return option
 }
 
 func acceptUnknown(context.Context, *UnknownKeysError) error { return nil }
@@ -410,14 +430,18 @@ func (o *options) unknownInput(ctx context.Context, root reflect.Type, schema *s
 	for _, name := range variables {
 		unknown.Variables = append(unknown.Variables, UnknownKey{Key: name, Suggestion: env.closest(name)})
 	}
-	byKey := func(a, b UnknownKey) int { return strings.Compare(a.Key, b.Key) }
+	byKey := func(a, b UnknownKey) int {
+		n := strings.Compare(a.Key, b.Key)
+		return n
+	}
 	slices.SortFunc(unknown.Keys, byKey)
 	unknown.Keys = slices.Compact(unknown.Keys)
 	slices.SortFunc(unknown.Variables, byKey)
 	if o.unknownKeys == nil {
 		return nil, unknown
 	}
-	if err := o.unknownKeys(ctx, unknown.clone()); err != nil {
+	err := o.unknownKeys(ctx, unknown.clone())
+	if err != nil {
 		return nil, err
 	}
 	return unknown, nil
@@ -427,9 +451,10 @@ func (o *options) unknownInput(ctx context.Context, root reflect.Type, schema *s
 // the load's context and a pointer to the decoded config; its error fails the
 // load with [ErrSecretProvider].
 func WithSecretPopulator(p SecretPopulator) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.secrets = p
 	}
+	return option
 }
 
 // WithPostLoad registers a hook that runs after decoding and secret
@@ -450,29 +475,35 @@ func WithSecretPopulator(p SecretPopulator) Option {
 func WithPostLoad[T any](fn func(ctx context.Context, cfg *T) error) Option {
 	hook := postLoadHook{
 		target: reflect.TypeFor[*T](),
-		run:    func(ctx context.Context, cfg any) error { return fn(ctx, cfg.(*T)) },
+		run: func(ctx context.Context, cfg any) error {
+			err := fn(ctx, cfg.(*T))
+			return err
+		},
 	}
-	return func(o *options) {
+	option := func(o *options) {
 		o.postLoad = append(o.postLoad, hook)
 	}
+	return option
 }
 
 // WithValidator sets the validator. nil restores the default: a
 // go-playground validator that names fields by config key. Register
 // [FieldName] on a custom go-playground validator to get the same naming.
 func WithValidator(v Validator) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.validator = v
 	}
+	return option
 }
 
 // WithSkipValidation disables validation — the validator, validate:"required"
 // included, and a root Validate method (see [Validatable]). Unknown keys still
 // fail the load; [WithUnknownKeys] decides those separately.
 func WithSkipValidation() Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.skipValid = true
 	}
+	return option
 }
 
 // WithLogger sets the logger for load diagnostics (the sources loaded, and
@@ -482,9 +513,10 @@ func WithSkipValidation() Option {
 // written, so a logger configured after construction — from the config just
 // loaded, say — takes effect.
 func WithLogger(logger *slog.Logger) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.logger = logger
 	}
+	return option
 }
 
 // log is the logger for one line: WithLogger's, or slog.Default() now.
@@ -492,7 +524,8 @@ func (o *options) log() *slog.Logger {
 	if o.logger != nil {
 		return o.logger
 	}
-	return slog.Default()
+	log := slog.Default()
+	return log
 }
 
 // decodeHook composes the caller's decode hooks, first, with the built-in
@@ -516,7 +549,8 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 		mapstructure.TextUnmarshallerHookFunc(),
 		mapstructure.DecodeHookFuncValue(setTyped),
 	)
-	return mapstructure.ComposeDecodeHookFunc(hooks...)
+	hook := mapstructure.ComposeDecodeHookFunc(hooks...)
+	return hook
 }
 
 // setTyped sets data that is already a value of its target's type, or a
@@ -527,15 +561,21 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 // a baseline config would reach it too. mapstructure already sets a value
 // of any other type as it is.
 func setTyped(from, to reflect.Value) (any, error) {
-	if !from.IsValid() || !to.CanSet() || !decodesInput(to.Type()) {
-		return from.Interface(), nil
+	matched := !from.IsValid() || !to.CanSet() || !decodesInput(to.Type())
+	if matched {
+		typed := from.Interface()
+		return typed, nil
 	}
 	v := from
-	if v.Type() != to.Type() && v.Kind() == reflect.Pointer && v.Type().Elem() == to.Type() && !v.IsNil() {
+	matched = v.Type() != to.Type() && v.Kind() == reflect.Pointer && v.Type().Elem() == to.Type() && !v.IsNil()
+	if matched {
 		v = v.Elem()
 	}
-	if v.Type() != to.Type() {
-		return from.Interface(), nil
+	vType := v.Type()
+	toType := to.Type()
+	if vType != toType {
+		typed := from.Interface()
+		return typed, nil
 	}
 	to.Set(deepcopy.Value(v))
 	return nil, nil // nothing left to decode
@@ -544,14 +584,16 @@ func setTyped(from, to reflect.Value) (any, error) {
 // decodesInput reports a type whose value, or pointer, reads its decode
 // input itself (mapstructure.Unmarshaler).
 func decodesInput(t reflect.Type) bool {
-	return t.Implements(mapstructureUnmarshaler) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	ok := t.Implements(mapstructureUnmarshaler) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	return ok
 }
 
 // checkHookTypes reports a post-load hook written for a type other than cfg.
 func (o *options) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.postLoad {
 		if h.target != cfg {
-			return fmt.Errorf("%w: hook %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			err := fmt.Errorf("%w: hook %d is for %s, the load produces %s", ErrPostLoad, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			return err
 		}
 	}
 	return nil

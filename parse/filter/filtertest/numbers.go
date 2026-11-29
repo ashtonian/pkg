@@ -22,7 +22,8 @@ type NumberKeyRecord struct {
 
 // NumberKeySchema returns NumberKeyRecord's generated filter schema.
 func NumberKeySchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[NumberKeyRecord](core.NewSchemaGenerator())
+	numberKeySchema, err := filter.GenerateFilterSchema[NumberKeyRecord](core.NewSchemaGenerator())
+	return numberKeySchema, err
 }
 
 // NumberKeyRecords is the fixture data. One value is written as 7, 7.0 and
@@ -33,7 +34,7 @@ func NumberKeySchema() (*filter.ResourceSchema, error) {
 // 16777217 (16777216 as a float32), which a REAL holds as the double of the
 // float32.
 func NumberKeyRecords() []NumberKeyRecord {
-	return []NumberKeyRecord{
+	numberKeyRecords := []NumberKeyRecord{
 		{ID: "a", Attrs: json.RawMessage(`{"n":7,"r":1.5,"ns":[7,7.0,1]}`), F64: 0.30000000000000004, F32: 0.1, I: 7, Ratios: []float32{0.1, 0.1, 2}},
 		{ID: "b", Attrs: json.RawMessage(`{"n":7.0,"r":1.50,"ns":[7e0]}`), F64: 1e21, F32: 2, I: 0, Ratios: []float32{2}},
 		{ID: "c", Attrs: json.RawMessage(`{"n":7e0,"r":15e-1,"ns":[]}`), F64: math.Copysign(0, -1), F32: 1.5e-7, I: 9007199254740993, Ratios: []float32{}},
@@ -42,6 +43,7 @@ func NumberKeyRecords() []NumberKeyRecord {
 		{ID: "f", Attrs: json.RawMessage(`{"n":"7","r":true}`), F64: 2.5, F32: 0.5, I: 1},
 		{ID: "g"},
 	}
+	return numberKeyRecords
 }
 
 // NumberKeyFacets are the buckets every facet of NumberKeyRecords counts,

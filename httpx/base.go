@@ -39,16 +39,19 @@ func NewBaseTransport(opts ...BaseOption) (*http.Transport, error) {
 		opt(cfg)
 	}
 	if cfg.dialer == nil {
-		return nil, invalidConfig("base transport: WithDialer requires a non-nil dialer")
+		err := invalidConfig("base transport: WithDialer requires a non-nil dialer")
+		return nil, err
 	}
 	if cfg.egressSet && cfg.egress == nil {
-		return nil, invalidConfig("base transport: WithEgressPolicy requires a non-nil policy")
+		err := invalidConfig("base transport: WithEgressPolicy requires a non-nil policy")
+		return nil, err
 	}
 	if cfg.configErr != nil {
 		return nil, cfg.configErr
 	}
 	if cfg.egress != nil && (cfg.DialContext != nil || cfg.DialTLSContext != nil || cfg.DialTLS != nil) {
-		return nil, invalidConfig("base transport: egress policy requires WithDialer, not custom transport dial functions")
+		err := invalidConfig("base transport: egress policy requires WithDialer, not custom transport dial functions")
+		return nil, err
 	}
 	dialer := *cfg.dialer
 	if cfg.egress != nil {
@@ -58,14 +61,15 @@ func NewBaseTransport(opts ...BaseOption) (*http.Transport, error) {
 	if cfg.DialContext == nil {
 		cfg.DialContext = dialer.DialContext
 	}
-	if err := validateBaseTransport(cfg.Transport); err != nil {
+	err := validateBaseTransport(cfg.Transport)
+	if err != nil {
 		return nil, err
 	}
 	return cfg.Transport, nil
 }
 
 func defaultBaseConfig() *baseConfig {
-	return &baseConfig{dialer: &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, Transport: &http.Transport{
+	config := &baseConfig{dialer: &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   10,
@@ -76,6 +80,7 @@ func defaultBaseConfig() *baseConfig {
 		ForceAttemptHTTP2:     true,
 		DisableCompression:    true, // We handle compression ourselves
 	}}
+	return config
 }
 
 func validateBaseTransport(t *http.Transport) error {
@@ -110,110 +115,125 @@ func validateBaseTransport(t *http.Transport) error {
 			errs = append(errs, invalidConfig("base transport: %s must be >= 0, got %s", c.name, c.d))
 		}
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // WithMaxIdleConns sets the maximum number of idle connections across all hosts.
 func WithMaxIdleConns(n int) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.MaxIdleConns = n
 	}
+	return baseOption
 }
 
 // WithMaxIdleConnsPerHost sets the maximum number of idle connections per host.
 func WithMaxIdleConnsPerHost(n int) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.MaxIdleConnsPerHost = n
 	}
+	return baseOption
 }
 
 // WithIdleConnTimeout sets how long idle connections remain open.
 func WithIdleConnTimeout(d time.Duration) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.IdleConnTimeout = d
 	}
+	return baseOption
 }
 
 // WithTLSHandshakeTimeout sets the TLS handshake timeout.
 func WithTLSHandshakeTimeout(d time.Duration) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.TLSHandshakeTimeout = d
 	}
+	return baseOption
 }
 
 // WithHTTP2 enables HTTP/2 (this is the default).
 func WithHTTP2() BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.ForceAttemptHTTP2 = true
 	}
+	return baseOption
 }
 
 // WithDisableHTTP2 disables HTTP/2, forcing HTTP/1.1.
 func WithDisableHTTP2() BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.ForceAttemptHTTP2 = false
 	}
+	return baseOption
 }
 
 // WithDialer sets a custom dialer for establishing connections.
 func WithDialer(d *net.Dialer) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.dialer = d
 		t.DialContext = nil
 	}
+	return baseOption
 }
 
 // WithTLSConfig sets a custom TLS configuration.
 func WithTLSConfig(cfg *tls.Config) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.TLSClientConfig = cfg
 	}
+	return baseOption
 }
 
 // WithDisableKeepAlives disables HTTP keep-alives.
 // This forces a new connection for each request.
 func WithDisableKeepAlives() BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.DisableKeepAlives = true
 	}
+	return baseOption
 }
 
 // WithMaxConnsPerHost limits the total number of connections per host.
 // This includes dialing, active, and idle connections.
 func WithMaxConnsPerHost(n int) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.MaxConnsPerHost = n
 	}
+	return baseOption
 }
 
 // WithResponseHeaderTimeout sets the timeout for reading response headers.
 func WithResponseHeaderTimeout(d time.Duration) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.ResponseHeaderTimeout = d
 	}
+	return baseOption
 }
 
 // WithExpectContinueTimeout sets how long the transport waits for a server's
 // first response after sending request headers when the request had an
 // "Expect: 100-continue" header (default: 1s).
 func WithExpectContinueTimeout(d time.Duration) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.ExpectContinueTimeout = d
 	}
+	return baseOption
 }
 
 // WithWriteBufferSize sets the write buffer size for connections.
 func WithWriteBufferSize(size int) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.WriteBufferSize = size
 	}
+	return baseOption
 }
 
 // WithReadBufferSize sets the read buffer size for connections.
 func WithReadBufferSize(size int) BaseOption {
-	return func(t *baseConfig) {
+	baseOption := func(t *baseConfig) {
 		t.ReadBufferSize = size
 	}
+	return baseOption
 }
 
 // WithTransportSettings configures standard transport fields not covered by a
@@ -221,11 +241,12 @@ func WithReadBufferSize(size int) BaseOption {
 // and rejects custom DialContext/DialTLS/DialTLSContext functions; use WithDialer
 // to compose a resolver or control hook with policy enforcement.
 func WithTransportSettings(fn func(*http.Transport)) BaseOption {
-	return func(cfg *baseConfig) {
+	baseOption := func(cfg *baseConfig) {
 		if fn == nil {
 			cfg.configErr = invalidConfig("base transport: settings callback is nil")
 			return
 		}
 		fn(cfg.Transport)
 	}
+	return baseOption
 }

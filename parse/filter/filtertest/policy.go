@@ -44,19 +44,22 @@ type PolicyBackend func(t *testing.T, q PolicyQuery) ([]string, error)
 
 // SearchSchema is the free-text search a policy case's Search runs: name.
 func SearchSchema() *filter.SearchSchema {
-	return &filter.SearchSchema{Fields: []filter.SearchField{{Name: "name", Table: "records", Column: "name"}}, Param: filter.ParamSearch}
+	searchSchema := &filter.SearchSchema{Fields: []filter.SearchField{{Name: "name", Table: "records", Column: "name"}}, Param: filter.ParamSearch}
+	return searchSchema
 }
 
 func constraint(field string, op filter.FilterOperator, value any) *filter.PolicyConstraints {
-	return &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Operator: op, Value: value}}}
+	policyConstraints := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Operator: op, Value: value}}}
+	return policyConstraints
 }
 
 // rawCountOrBeta is a raw fragment whose top level is an OR: count above
 // two (c, e, h) or the name beta (b).
 func rawCountOrBeta() *filter.PolicyConstraints {
-	return &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{
+	countOrBeta := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{
 		RawSQL: "records.count > $1 OR records.name = $2", RawArgs: []any{int64(2), "beta"},
 	}}}
+	return countOrBeta
 }
 
 // PolicyCases are the policy semantics every backend shares: raw fragments
@@ -65,17 +68,19 @@ func rawCountOrBeta() *filter.PolicyConstraints {
 func PolicyCases() []PolicyCase {
 	// labels selects beta and c: b's name and c's id.
 	labels := func() *filter.Lookup {
-		return &filter.Lookup{Table: "record_labels", Project: "label", Where: filter.WhereEq("kind", "x")}
+		labels := &filter.Lookup{Table: "record_labels", Project: "label", Where: filter.WhereEq("kind", "x")}
+		return labels
 	}
 	shared := labels()
 	sharedBy := func(negate bool) *filter.PolicyConstraints {
-		return &filter.PolicyConstraints{Or: []*filter.PolicyConstraints{
+		sharedBy := &filter.PolicyConstraints{Or: []*filter.PolicyConstraints{
 			{Constraints: []*filter.PolicyConstraint{{Field: "id", Member: shared, Negate: negate}}},
 			{Constraints: []*filter.PolicyConstraint{{Field: "name", Member: shared, Negate: negate}}},
 		}}
+		return sharedBy
 	}
 	beta := constraint("name", filter.OpEq, "beta")
-	return []PolicyCase{
+	policyCases := []PolicyCase{
 		{Name: "raw OR fragment ANDed with a request filter", Filter: `{"active":true}`, Policy: rawCountOrBeta(), Want: ids("ch"), SQLOnly: true},
 		{Name: "raw OR fragment under OR", Policy: &filter.PolicyConstraints{Or: []*filter.PolicyConstraints{
 			rawCountOrBeta(), constraint("name", filter.OpEq, "Alpha"),
@@ -122,6 +127,7 @@ func PolicyCases() []PolicyCase {
 		{Name: "$null with a value that is no boolean", Policy: constraint("name", filter.OpNull, "yes"), Err: filter.ErrPolicyInvalid},
 		{Name: "$exists without a value", Policy: constraint("name", filter.OpExists, nil), Err: filter.ErrPolicyInvalid},
 	}
+	return policyCases
 }
 
 // RunPolicy evaluates every policy case on backend. A memory backend (sql
@@ -147,7 +153,8 @@ func RunPolicy(t *testing.T, sql bool, backend PolicyBackend) {
 				if !errors.Is(err, c.Err) {
 					t.Fatalf("err = %v (ids %v), want %v", err, got, c.Err)
 				}
-				if _, ok := errors.AsType[*core.ParseError](err); ok {
+				_, ok := errors.AsType[*core.ParseError](err)
+				if ok {
 					t.Fatalf("err = %v is a ParseError; a policy is the server's, not the request's", err)
 				}
 				return
@@ -155,7 +162,8 @@ func RunPolicy(t *testing.T, sql bool, backend PolicyBackend) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := sameIDs(got, c.Want); err != nil {
+			err = sameIDs(got, c.Want)
+			if err != nil {
 				t.Fatal(err)
 			}
 		})

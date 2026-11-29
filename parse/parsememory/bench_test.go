@@ -163,7 +163,8 @@ func BenchmarkStages(b *testing.B) {
 	b.Run("observed", func(b *testing.B) {
 		counter := &parsetest.StageCounter{}
 		parsetest.BenchStages(b, openStageOwners(b, parsememory.Observer(counter)))
-		if counter.Ended() == 0 {
+		ended := counter.Ended()
+		if ended == 0 {
 			b.Fatal("no stage was observed")
 		}
 	})

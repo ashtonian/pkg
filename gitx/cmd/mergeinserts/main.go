@@ -83,7 +83,8 @@ func conflictStyle() mergeinserts.Style {
 	if err != nil {
 		return mergeinserts.StyleMerge
 	}
-	switch strings.TrimSpace(string(out)) {
+	trimmed := strings.TrimSpace(string(out))
+	switch trimmed {
 	case "diff3", "zdiff3":
 		return mergeinserts.StyleDiff3
 	}

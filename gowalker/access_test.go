@@ -53,7 +53,8 @@ func TestReadStatesAndPointers(t *testing.T) {
 	} {
 		t.Run(test.text, func(t *testing.T) {
 			v, err := accessor(t, s, test.text).Get(&row)
-			if err != nil || v.State != test.state || !reflect.DeepEqual(v.Interface(), test.value) {
+			unexpected := err != nil || v.State != test.state || !reflect.DeepEqual(v.Interface(), test.value)
+			if unexpected {
 				t.Fatalf("got %#v (%#v), %v", v, v.Interface(), err)
 			}
 			reached, _ := v.Reached.MarshalText()
@@ -67,7 +68,8 @@ func TestReadStatesAndPointers(t *testing.T) {
 	}
 	row.Child = &child{N: 9}
 	v, err := accessor(t, s, "Child").Get(row)
-	if err != nil || v.Interface() != row.Child || v.Type != reflect.TypeFor[*child]() {
+	unexpected := err != nil || v.Interface() != row.Child || v.Type != reflect.TypeFor[*child]()
+	if unexpected {
 		t.Fatalf("pointer terminal changed: %v, %v", v, err)
 	}
 	deref, err := s.Resolve(path.Of(path.Field("Child"), path.Deref()))
@@ -75,7 +77,8 @@ func TestReadStatesAndPointers(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err = deref.Get(row)
-	if err != nil || v.Interface() != *row.Child || v.Type != reflect.TypeFor[child]() {
+	unexpected = err != nil || v.Interface() != *row.Child || v.Type != reflect.TypeFor[child]()
+	if unexpected {
 		t.Fatalf("pointee: %v, %v", v, err)
 	}
 }
@@ -86,14 +89,16 @@ func TestRootBinding(t *testing.T) {
 	ptr := &row
 	for _, root := range []any{row, &row} {
 		v, err := accessor(t, schemaFor[child](t, e), "N").Get(root)
-		if err != nil || v.Interface() != 5 {
+		unexpected := err != nil || v.Interface() != 5
+		if unexpected {
 			t.Fatalf("value binding: %v, %v", v, err)
 		}
 	}
 	p := schemaFor[*child](t, e)
 	for _, root := range []any{ptr, &ptr} {
 		v, err := accessor(t, p, "").Get(root)
-		if err != nil || v.Interface() != ptr {
+		unexpected := err != nil || v.Interface() != ptr
+		if unexpected {
 			t.Fatalf("pointer binding: %v, %v", v, err)
 		}
 	}
@@ -102,22 +107,28 @@ func TestRootBinding(t *testing.T) {
 	if err != nil || v.State != gowalker.Nil {
 		t.Fatal(v, err)
 	}
-	if _, err := accessor(t, schemaFor[child](t, e), "N").Get(nilPointer); !errors.Is(err, gowalker.ErrType) {
+	_, err = accessor(t, schemaFor[child](t, e), "N").Get(nilPointer)
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
 	for _, root := range []any{nil, 1, new(int)} {
-		if _, err := accessor(t, p, "N").Get(root); !errors.Is(err, gowalker.ErrType) {
+		_, err = accessor(t, p, "N").Get(root)
+		if !errors.Is(err, gowalker.ErrType) {
 			t.Fatal(err)
 		}
 	}
 	a := accessor(t, schemaFor[child](t, e), "N")
-	if _, err := a.GetValue(reflect.ValueOf(&row)); !errors.Is(err, gowalker.ErrType) {
+	_, err = a.GetValue(reflect.ValueOf(&row))
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if _, err := a.GetValue(reflect.Value{}); !errors.Is(err, gowalker.ErrType) {
+	_, err = a.GetValue(reflect.Value{})
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if v, err := a.GetValue(reflect.ValueOf(row)); err != nil || v.Interface() != 5 {
+	v, err = a.GetValue(reflect.ValueOf(row))
+	unexpected := err != nil || v.Interface() != 5
+	if unexpected {
 		t.Fatal(v, err)
 	}
 
@@ -125,15 +136,18 @@ func TestRootBinding(t *testing.T) {
 	boxed := any(row)
 	for _, root := range []any{row, &boxed} {
 		v, err := accessor(t, iface, "").Get(root)
-		if err != nil || v.Type != reflect.TypeFor[any]() || v.DynamicType != reflect.TypeFor[child]() {
+		unexpected = err != nil || v.Type != reflect.TypeFor[any]() || v.DynamicType != reflect.TypeFor[child]()
+		if unexpected {
 			t.Fatal(v, err)
 		}
 		v, err = accessor(t, iface, "N").Get(root)
-		if err != nil || v.Interface() != 5 {
+		unexpected = err != nil || v.Interface() != 5
+		if unexpected {
 			t.Fatal(v, err)
 		}
 	}
-	if v, err := accessor(t, iface, "").Get(nil); err != nil || v.State != gowalker.Nil || v.DynamicType != nil {
+	v, err = accessor(t, iface, "").Get(nil)
+	if err != nil || v.State != gowalker.Nil || v.DynamicType != nil {
 		t.Fatal(v, err)
 	}
 }
@@ -141,31 +155,38 @@ func TestRootBinding(t *testing.T) {
 func TestDynamicInterfacesAndCycles(t *testing.T) {
 	s := schemaFor[accessRoot](t, engine(t))
 	a := accessor(t, s, "Dynamic.N")
-	if a.Type() != nil {
+	aType := a.Type()
+	if aType != nil {
 		t.Fatal("dynamic type invented")
 	}
 	for _, dynamic := range []any{child{N: 6}, &child{N: 6}} {
 		v, err := a.Get(accessRoot{Dynamic: dynamic})
-		if err != nil || v.Interface() != 6 {
+		unexpected := err != nil || v.Interface() != 6
+		if unexpected {
 			t.Fatal(v, err)
 		}
 	}
-	if _, err := a.Get(accessRoot{Dynamic: 6}); !errors.Is(err, gowalker.ErrPath) {
+	_, err := a.Get(accessRoot{Dynamic: 6})
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
-	if v, err := a.Get(accessRoot{}); err != nil || v.State != gowalker.Missing {
+	v, err := a.Get(accessRoot{})
+	if err != nil || v.State != gowalker.Missing {
 		t.Fatal(v, err)
 	}
 	var cycle any
 	cycle = &cycle
-	if _, err := a.Get(accessRoot{Dynamic: cycle}); !errors.Is(err, gowalker.ErrPath) {
+	_, err = a.Get(accessRoot{Dynamic: cycle})
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatalf("dynamic cycle: %v", err)
 	}
 	deref, err := s.Resolve(path.Of(path.Field("Dynamic"), path.Deref()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := deref.Get(accessRoot{Dynamic: child{N: 6}}); err != nil || v.Interface() != (child{N: 6}) {
+	v, err = deref.Get(accessRoot{Dynamic: child{N: 6}})
+	unexpected := err != nil || v.Interface() != (child{N: 6})
+	if unexpected {
 		t.Fatal(v, err)
 	}
 }
@@ -177,11 +198,17 @@ func TestTypedKeysAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := a.Get(map[named]int{"key": 7}); err != nil || v.Interface() != 7 {
-		t.Fatal(v, err)
-	}
-	if _, err := s.ResolveText("[\"key\"]"); !errors.Is(err, gowalker.ErrKey) {
+	resolved, err := a.Get(map[named]int{"key": 7})
+	if err != nil {
 		t.Fatal(err)
+	}
+	value := resolved.Interface()
+	if value != 7 {
+		t.Fatal(value)
+	}
+	_, resolveTextErr := s.ResolveText("[\"key\"]")
+	if !errors.Is(resolveTextErr, gowalker.ErrKey) {
+		t.Fatal(resolveTextErr)
 	}
 	for _, key := range []any{math.NaN(), struct{ F float64 }{math.NaN()}, []int{1}, map[string]int{"key": 1}} {
 		_, err := schemaFor[map[any]int](t, engine(t)).Resolve(path.Of(path.Key(key)))
@@ -196,67 +223,82 @@ func TestTypedKeysAndBounds(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, err := a.Get(map[any]int{key: 9})
-		if err != nil || v.Interface() != 9 {
+		unexpected := err != nil || v.Interface() != 9
+		if unexpected {
 			t.Fatal(v, err)
 		}
 	}
 	array := schemaFor[[2]int](t, engine(t))
-	if _, err := array.ResolveText("[2]"); !errors.Is(err, gowalker.ErrIndex) {
-		t.Fatal(err)
+	_, e := array.ResolveText("[2]")
+	if !errors.Is(e, gowalker.ErrIndex) {
+		t.Fatal(e)
 	}
 	slice := schemaFor[[]int](t, engine(t))
-	if _, err := accessor(t, slice, "[1]").Get([]int{0}); !errors.Is(err, gowalker.ErrIndex) {
-		t.Fatal(err)
+	_, getErr := accessor(t, slice, "[1]").Get([]int{0})
+	if !errors.Is(getErr, gowalker.ErrIndex) {
+		t.Fatal(getErr)
 	}
-	if _, err := slice.Resolve(path.Of(path.Index(-1))); !errors.Is(err, gowalker.ErrIndex) {
-		t.Fatal(err)
+	_, resolveErr := slice.Resolve(path.Of(path.Index(-1)))
+	if !errors.Is(resolveErr, gowalker.ErrIndex) {
+		t.Fatal(resolveErr)
 	}
-	if _, err := slice.Resolve(path.Of(path.Step{})); !errors.Is(err, gowalker.ErrPath) {
+	_, err = slice.Resolve(path.Of(path.Step{}))
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
 }
 
 func TestPrivateFieldsAndSafeDiagnostics(t *testing.T) {
 	s := schemaFor[accessRoot](t, engine(t))
-	if _, err := s.ResolveText("hidden"); !errors.Is(err, gowalker.ErrPath) {
+	_, err := s.ResolveText("hidden")
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
 	private := reflect.ValueOf(accessRoot{}).FieldByName("hidden")
 	a := accessor(t, schemaFor[*int](t, engine(t)), "")
-	if _, err := a.GetValue(private); !errors.Is(err, gowalker.ErrAccess) {
+	_, err = a.GetValue(private)
+	if !errors.Is(err, gowalker.ErrAccess) {
 		t.Fatal(err)
 	}
 	secret := "secret-api-token"
-	_, err := schemaFor[map[string]child](t, engine(t)).Resolve(path.Of(path.Key(secret), path.Field("Password")))
-	if !errors.Is(err, gowalker.ErrPath) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "Password") {
+	_, err = schemaFor[map[string]child](t, engine(t)).Resolve(path.Of(path.Key(secret), path.Field("Password")))
+	unexpected := !errors.Is(err, gowalker.ErrPath) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "Password")
+	if unexpected {
 		t.Fatal(err)
 	}
 	var operation *gowalker.Error
-	if !errors.As(err, &operation) || operation.Step != 1 || operation.Path.Steps()[0].Key() != secret {
+	unexpected = !errors.As(err, &operation) || operation.Step != 1 || operation.Path.Steps()[0].Key() != secret
+	if unexpected {
 		t.Fatal("structured error lost location")
 	}
 }
 
 func TestGetAsPreservesTypes(t *testing.T) {
 	row := accessRoot{Child: &child{N: 7}}
-	if n, err := gowalker.GetAs[int](row, "Child.N"); err != nil || n != 7 {
+	n, err := gowalker.GetAs[int](row, "Child.N")
+	if err != nil || n != 7 {
 		t.Fatal(n, err)
 	}
-	if _, err := gowalker.GetAs[int64](row, "Child.N"); !errors.Is(err, gowalker.ErrType) {
+	_, err = gowalker.GetAs[int64](row, "Child.N")
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if _, err := gowalker.GetAs[int](accessRoot{}, "Child.N"); !errors.Is(err, gowalker.ErrMissing) {
+	_, err = gowalker.GetAs[int](accessRoot{}, "Child.N")
+	if !errors.Is(err, gowalker.ErrMissing) {
 		t.Fatal(err)
 	}
 	_, missing := gowalker.GetAs[int](accessRoot{}, "Child.N")
 	var detail *gowalker.Error
-	if !errors.As(missing, &detail) || detail.Path.Len() != 2 || detail.Step != 1 {
+	unexpected := !errors.As(missing, &detail) || detail.Path.Len() != 2 || detail.Step != 1
+	if unexpected {
 		t.Fatal(missing)
 	}
-	if p, err := gowalker.GetAs[*child](accessRoot{}, "Child"); err != nil || p != nil {
+	p, err := gowalker.GetAs[*child](accessRoot{}, "Child")
+	if err != nil || p != nil {
 		t.Fatal(p, err)
 	}
-	if _, err := gowalker.Get(nil, ""); !errors.Is(err, gowalker.ErrType) {
+	_, err = gowalker.Get(nil, "")
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
 }
@@ -274,29 +316,37 @@ func TestAccessorGetAs(t *testing.T) {
 	}
 	a := accessor(t, schema, "Count")
 	var readCount func(any) (count, error) = a.GetAs
-	if got, err := readCount(row{Count: 7}); err != nil || got != 7 {
+	got, err := readCount(row{Count: 7})
+	if err != nil || got != 7 {
 		t.Fatal(got, err)
 	}
-	if _, err := a.GetAs[int](row{}); !errors.Is(err, gowalker.ErrType) {
+	_, err = a.GetAs[int](row{})
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if got, err := a.GetAs[any](row{Count: 7}); err != nil || got != count(7) {
-		t.Fatal(got, err)
+	gotA, err := a.GetAs[any](row{Count: 7})
+	if err != nil || gotA != count(7) {
+		t.Fatal(gotA, err)
 	}
-	if got, err := accessor(t, schema, "Optional").GetAs[*int](row{}); err != nil || got != nil {
-		t.Fatal(got, err)
+	gotAccessor, err := accessor(t, schema, "Optional").GetAs[*int](row{})
+	if err != nil || gotAccessor != nil {
+		t.Fatal(gotAccessor, err)
 	}
-	if got, err := accessor(t, schema, "Dynamic").GetAs[any](row{}); err != nil || got != nil {
-		t.Fatal(got, err)
+	v, err := accessor(t, schema, "Dynamic").GetAs[any](row{})
+	if err != nil || v != nil {
+		t.Fatal(v, err)
 	}
-	if _, err := accessor(t, schema, "Dynamic").GetAs[int](row{Dynamic: 7}); !errors.Is(err, gowalker.ErrType) {
+	_, err = accessor(t, schema, "Dynamic").GetAs[int](row{Dynamic: 7})
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal("terminal interface was implicitly unboxed", err)
 	}
 	missing := accessor(t, schemaFor[accessRoot](t, engine(t)), "Child.N")
-	if _, err := missing.GetAs[int](accessRoot{}); !errors.Is(err, gowalker.ErrMissing) {
+	_, err = missing.GetAs[int](accessRoot{})
+	if !errors.Is(err, gowalker.ErrMissing) {
 		t.Fatal(err)
 	}
-	if _, err := a.GetAs[count](struct{}{}); !errors.Is(err, gowalker.ErrType) {
+	_, err = a.GetAs[count](struct{}{})
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
 }
@@ -305,18 +355,21 @@ func TestReadLimitsAndConcurrency(t *testing.T) {
 	limits := gowalker.DefaultLimits()
 	limits.MaxPathSteps = 1
 	s := schemaFor[accessRoot](t, engine(t, gowalker.WithLimits(limits)))
-	if _, err := s.ResolveText("Child.N"); !errors.Is(err, gowalker.ErrLimit) {
-		t.Fatal(err)
+	_, resolveTextErr := s.ResolveText("Child.N")
+	if !errors.Is(resolveTextErr, gowalker.ErrLimit) {
+		t.Fatal(resolveTextErr)
 	}
-	if _, err := s.ResolveText(strings.Repeat("x", path.MaxTextBytes+1)); !errors.Is(err, gowalker.ErrLimit) || !errors.Is(err, path.ErrLimit) {
-		t.Fatal(err)
+	_, e := s.ResolveText(strings.Repeat("x", path.MaxTextBytes+1))
+	if !errors.Is(e, gowalker.ErrLimit) || !errors.Is(e, path.ErrLimit) {
+		t.Fatal(e)
 	}
 	a := accessor(t, schemaFor[accessRoot](t, engine(t)), "Dynamic.N")
 	var group sync.WaitGroup
 	for i := range 32 {
 		group.Go(func() {
 			v, err := a.Get(accessRoot{Dynamic: &child{N: i}})
-			if err != nil || v.Interface() != i {
+			unexpected := err != nil || v.Interface() != i
+			if unexpected {
 				t.Errorf("got %v, %v", v, err)
 			}
 		})
@@ -328,12 +381,14 @@ func TestDynamicFailureCausesAndMissingType(t *testing.T) {
 	cause := errors.New("consumer schema failure")
 	e := engine(t, gowalker.WithFieldResolver(func(reflect.StructField) (gowalker.FieldRule, error) { return gowalker.FieldRule{}, cause }))
 	a := accessor(t, schemaFor[any](t, e), "N")
-	if _, err := a.Get(child{}); !errors.Is(err, gowalker.ErrSchema) || !errors.Is(err, cause) {
+	_, err := a.Get(child{})
+	if !errors.Is(err, gowalker.ErrSchema) || !errors.Is(err, cause) {
 		t.Fatalf("dynamic schema cause lost: %v", err)
 	}
 	s := schemaFor[any](t, engine(t))
 	v, err := accessor(t, s, "[\"absent\"]").Get(map[string]int{})
-	if err != nil || v.State != gowalker.Missing || v.Type != reflect.TypeFor[int]() {
+	unexpected := err != nil || v.State != gowalker.Missing || v.Type != reflect.TypeFor[int]()
+	if unexpected {
 		t.Fatal(v, err)
 	}
 	limits := gowalker.DefaultLimits()
@@ -342,11 +397,16 @@ func TestDynamicFailureCausesAndMissingType(t *testing.T) {
 	x := any(child{N: 1})
 	y := any(&x)
 	z := any(&y)
-	if _, err := a.Get(z); !errors.Is(err, gowalker.ErrLimit) {
+	_, err = a.Get(z)
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatalf("indirection limit: %v", err)
 	}
-	e = engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool { return typ == reflect.TypeFor[child]() }))
-	if _, err := accessor(t, schemaFor[any](t, e), "N").Get(child{}); !errors.Is(err, gowalker.ErrPath) {
+	e = engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool {
+		classify := typ == reflect.TypeFor[child]()
+		return classify
+	}))
+	_, err = accessor(t, schemaFor[any](t, e), "N").Get(child{})
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
 }
@@ -358,16 +418,20 @@ func TestInlineNilAndMultiplePointers(t *testing.T) {
 	s := schemaFor[row](t, engine(t, gowalker.WithFieldResolver(tagged("db"))))
 	a := accessor(t, s, "Value")
 	input := row{}
-	if v, err := a.Get(&input); err != nil || v.State != gowalker.Missing || input.EmbeddedPointer != nil {
+	v, err := a.Get(&input)
+	if err != nil || v.State != gowalker.Missing || input.EmbeddedPointer != nil {
 		t.Fatal(v, err)
 	}
 	input.EmbeddedPointer = &EmbeddedPointer{Value: 3}
-	if v, err := a.Get(input); err != nil || v.Interface() != 3 {
+	v, err = a.Get(input)
+	unexpected := err != nil || v.Interface() != 3
+	if unexpected {
 		t.Fatal(v, err)
 	}
 	p := &input
 	pp := &p
-	if n, err := gowalker.GetAs[int](&pp, "EmbeddedPointer.Value"); err != nil || n != 3 {
+	n, err := gowalker.GetAs[int](&pp, "EmbeddedPointer.Value")
+	if err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
 }
@@ -400,7 +464,8 @@ func TestMissingLongPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := a.Get(&root)
-	if err != nil || got.State != gowalker.Missing || got.Reached.Len() != 10 {
+	unexpected := err != nil || got.State != gowalker.Missing || got.Reached.Len() != 10
+	if unexpected {
 		t.Fatal(got, err)
 	}
 }

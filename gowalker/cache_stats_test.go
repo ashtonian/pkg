@@ -49,7 +49,8 @@ func TestCacheStats(t *testing.T) {
 					if tc.want.Unbounded && first != again {
 						t.Fatalf("%v compiled twice", typ)
 					}
-					if _, err := cache.Get(typ); err != nil {
+					_, err = cache.Get(typ)
+					if err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -57,11 +58,13 @@ func TestCacheStats(t *testing.T) {
 			overflow := uint64(len(types) - tc.kept)
 			want := tc.want
 			want.Entries, want.Uncached = tc.kept, rounds*compiles*overflow
-			if got := e.CacheStats(); got != want {
+			got := e.CacheStats()
+			if got != want {
 				t.Errorf("engine %+v, want %+v", got, want)
 			}
 			want.Uncached = rounds * overflow
-			if got := cache.CacheStats(); got != want {
+			got = cache.CacheStats()
+			if got != want {
 				t.Errorf("type cache %+v, want %+v", got, want)
 			}
 		})

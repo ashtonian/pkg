@@ -82,7 +82,10 @@ func tvWriteOf(n int) tvWrite {
 }
 
 // tvCountOf is the integer row n's count column holds as text.
-func tvCountOf(n int) int64 { return 40 + int64(n) }
+func tvCountOf(n int) int64 {
+	countOf := 40 + int64(n)
+	return countOf
+}
 
 // Every value binds as its canonical text, which the column's own input
 // reads, in every execution mode: an update writes a value of each type, a
@@ -207,7 +210,8 @@ func TestTypedValues_EveryExecMode(t *testing.T) {
 						if backward {
 							slices.Reverse(pages)
 						}
-						return slices.Concat(pages...), lastStart
+						concat := slices.Concat(pages...)
+						return concat, lastStart
 					}
 					cursor = string(next)
 				}

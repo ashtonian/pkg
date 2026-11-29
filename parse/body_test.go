@@ -72,7 +72,10 @@ func TestParsePatchRequest_TheMediaTypeNamesTheGrammar(t *testing.T) {
 // body too large without reading the rest; with MaxInputSize unlimited, no
 // further than 1 MiB, as a list body.
 func TestParsePatchRequest_TheBodyIsBoundedByTheInputSize(t *testing.T) {
-	body := func(n int) string { return `{"name":"` + strings.Repeat("x", n-len(`{"name":""}`)) + `"}` }
+	body := func(n int) string {
+		body := `{"name":"` + strings.Repeat("x", n-len(`{"name":""}`)) + `"}`
+		return body
+	}
 
 	docs := limitedDocs(t, core.WithMaxInputSize(64))
 	_, err := docs.ParsePatchRequest(parse.MediaTypeMergePatch, strings.NewReader(body(64)))
@@ -112,7 +115,10 @@ func TestParsePatchRequest_AReadThatFails(t *testing.T) {
 
 type readerFunc func([]byte) (int, error)
 
-func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+func (f readerFunc) Read(p []byte) (int, error) {
+	n, err := f(p)
+	return n, err
+}
 
 // a request document that names a member twice, or holds
 // invalid UTF-8, is refused, so a request cannot have one of two values win.
@@ -384,12 +390,14 @@ func limitedWidgets(t *testing.T, opts ...core.Option) *parse.Resource[widget] {
 
 // nameFilter is a filter document of size bytes: {"name":"xx…"}.
 func nameFilter(size int) string {
-	return `{"name":"` + strings.Repeat("x", size-len(`{"name":""}`)) + `"}`
+	s := `{"name":"` + strings.Repeat("x", size-len(`{"name":""}`)) + `"}`
+	return s
 }
 
 // searchBody is a list body of size bytes: {"search":"xx…"}.
 func searchBody(size int) string {
-	return `{"search":"` + strings.Repeat("x", size-len(`{"search":""}`)) + `"}`
+	body := `{"search":"` + strings.Repeat("x", size-len(`{"search":""}`)) + `"}`
+	return body
 }
 
 type countingReader struct {

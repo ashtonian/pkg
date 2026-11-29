@@ -23,7 +23,8 @@ func TestCircuitEvictionCallbacksPrecedeReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := OriginOf(req.URL)
-	if err := send(t, ct, originA); err != nil {
+	err = send(t, ct, originA)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -41,10 +42,12 @@ func TestCircuitEvictionCallbacksPrecedeReplacement(t *testing.T) {
 	<-evicting
 	replaced := circuitAttempt(t.Context(), ct, originA)
 	releaseCircuitTransition(t, release, replaced)
-	if err := <-evicted; err != nil {
+	err = <-evicted
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := State(gauge.Load()), ct.State(o); got != want || want != StateOpen {
+	got, want := State(gauge.Load()), ct.State(o)
+	if got != want || want != StateOpen {
 		t.Fatalf("last callback = %s, retained breaker = %s; want open", got, want)
 	}
 }
@@ -59,7 +62,8 @@ func TestCircuitResetCallbacksPrecedeReplacement(t *testing.T) {
 		}
 		gauge.Store(int32(to))
 	})
-	if err := send(t, ct, originA); err != nil {
+	err := send(t, ct, originA)
+	if err != nil {
 		t.Fatal(err)
 	}
 	o, err := ParseOrigin(originA)
@@ -75,20 +79,23 @@ func TestCircuitResetCallbacksPrecedeReplacement(t *testing.T) {
 	replaced := circuitAttempt(t.Context(), ct, originA)
 	releaseCircuitTransition(t, release, replaced)
 	<-reset
-	if got, want := State(gauge.Load()), ct.State(o); got != want || want != StateOpen {
+	got, want := State(gauge.Load()), ct.State(o)
+	if got != want || want != StateOpen {
 		t.Fatalf("last callback = %s, retained breaker = %s; want open", got, want)
 	}
 }
 
 func callbackCircuit(t *testing.T, hook func(Origin, State, State)) *CircuitTransport {
 	t.Helper()
-	return must(NewCircuitTransport(stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+	circuit := must(NewCircuitTransport(stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 		status := http.StatusOK
 		if r.URL.Host == "a.example.com" {
 			status = http.StatusServiceUnavailable
 		}
-		return &http.Response{StatusCode: status, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: status, Body: http.NoBody, Request: r}
+		return response, nil
 	}), WithFailureThreshold(1), WithMaxBreakers(1), WithOnStateChange(hook)))
+	return circuit
 }
 
 func circuitAttempt(ctx context.Context, ct *CircuitTransport, target string) <-chan error {
@@ -123,7 +130,8 @@ func releaseCircuitTransition(t *testing.T, release chan<- struct{}, attempt <-c
 		}
 	case <-timer.C:
 		close(release)
-		if err := <-attempt; err != nil {
+		err := <-attempt
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -133,7 +141,8 @@ func TestCircuitCallbacksMatchStateAfterConcurrentChurn(t *testing.T) {
 	var mu sync.Mutex
 	states := make(map[Origin]State)
 	ct := must(NewCircuitTransport(stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}
+		return response, nil
 	}), WithMaxBreakers(2), WithFailureThreshold(1), WithOnStateChange(func(o Origin, _, to State) {
 		mu.Lock()
 		states[o] = to
@@ -152,7 +161,8 @@ func TestCircuitCallbacksMatchStateAfterConcurrentChurn(t *testing.T) {
 				ct.Reset(o)
 				resp, err := ct.RoundTrip(must(http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)))
 				if resp != nil {
-					if closeErr := resp.Body.Close(); closeErr != nil {
+					closeErr := resp.Body.Close()
+					if closeErr != nil {
 						t.Error(closeErr)
 					}
 				}
@@ -165,7 +175,8 @@ func TestCircuitCallbacksMatchStateAfterConcurrentChurn(t *testing.T) {
 	wg.Wait()
 	for _, target := range origins {
 		o := must(ParseOrigin(target))
-		if got, want := states[o], ct.State(o); got != want {
+		got, want := states[o], ct.State(o)
+		if got != want {
 			t.Errorf("%s: last callback = %s, retained breaker = %s", o, got, want)
 		}
 	}

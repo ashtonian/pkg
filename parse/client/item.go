@@ -32,21 +32,25 @@ var ErrKeyValue = errors.New("client: a key value no path segment carries")
 // pass the value it points to.
 func ItemPath(key ...any) (string, error) {
 	if len(key) == 0 {
-		return "", fmt.Errorf("%w: a key has a value per key column", ErrKeyValue)
+		err := fmt.Errorf("%w: a key has a value per key column", ErrKeyValue)
+		return "", err
 	}
 	segments := make([]string, len(key))
 	for i, v := range key {
 		text, err := keyText(v)
 		if err != nil {
-			return "", fmt.Errorf("key value %d: %w", i, err)
+			err = fmt.Errorf("key value %d: %w", i, err)
+			return "", err
 		}
 		switch text {
 		case "", ".", "..":
-			return "", fmt.Errorf("key value %d: %w: %q", i, ErrKeyValue, text)
+			err = fmt.Errorf("key value %d: %w: %q", i, ErrKeyValue, text)
+			return "", err
 		}
 		segments[i] = url.PathEscape(text)
 	}
-	return strings.Join(segments, "/"), nil
+	itemPath := strings.Join(segments, "/")
+	return itemPath, nil
 }
 
 // quoted is a Quoted of any scalar type.
@@ -57,43 +61,57 @@ func (q Quoted[T]) quotedValue() any { return q.Value }
 func keyText(v any) (string, error) {
 	// Before the interface cases: a nil pointer's value MarshalText method
 	// panics, and a pointer is refused whatever it points to.
-	if reflect.ValueOf(v).Kind() == reflect.Pointer {
-		return "", fmt.Errorf("%w: a pointer has no key text; pass the value it points to", ErrKeyValue)
+	kind := reflect.ValueOf(v).Kind()
+	if kind == reflect.Pointer {
+		err := fmt.Errorf("%w: a pointer has no key text; pass the value it points to", ErrKeyValue)
+		return "", err
 	}
 	switch v := v.(type) {
 	case quoted:
-		return keyText(v.quotedValue())
+		text, err := keyText(v.quotedValue())
+		return text, err
 	case encoding.TextMarshaler:
 		text, err := v.MarshalText()
 		if err != nil {
-			return "", fmt.Errorf("%w: %w", ErrKeyValue, err)
+			err = fmt.Errorf("%w: %w", ErrKeyValue, err)
+			return "", err
 		}
-		return string(text), nil
+		s := string(text)
+		return s, nil
 	}
 	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
+	rvKind := rv.Kind()
+	switch rvKind {
 	case reflect.String:
-		return rv.String(), nil
+		text := rv.String()
+		return text, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return strconv.FormatInt(rv.Int(), 10), nil
+		text := strconv.FormatInt(rv.Int(), 10)
+		return text, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return strconv.FormatUint(rv.Uint(), 10), nil
+		text := strconv.FormatUint(rv.Uint(), 10)
+		return text, nil
 	case reflect.Float32, reflect.Float64:
 		// encoding/json writes the shortest text at the value's own
 		// precision and refuses NaN and the infinities.
 		text, err := json.Marshal(v)
 		if err != nil {
-			return "", fmt.Errorf("%w: %w", ErrKeyValue, err)
+			err = fmt.Errorf("%w: %w", ErrKeyValue, err)
+			return "", err
 		}
-		return string(text), nil
+		s := string(text)
+		return s, nil
 	case reflect.Bool:
-		return strconv.FormatBool(rv.Bool()), nil
+		text := strconv.FormatBool(rv.Bool())
+		return text, nil
 	}
 	if !rv.IsValid() {
-		return "", fmt.Errorf("%w: nil has no key text", ErrKeyValue)
+		err := fmt.Errorf("%w: nil has no key text", ErrKeyValue)
+		return "", err
 	}
 	// The kind, not the type: an unnamed struct type's text holds its tags,
 	// and this package, importing only the standard library, has no
 	// gowalker.TypeText to leave them out.
-	return "", fmt.Errorf("%w: a %s value has no key text", ErrKeyValue, rv.Kind())
+	err := fmt.Errorf("%w: a %s value has no key text", ErrKeyValue, rv.Kind())
+	return "", err
 }

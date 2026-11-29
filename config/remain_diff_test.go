@@ -122,7 +122,8 @@ func (s *remainSource) load(context.Context) (*remainDiffCfg, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := deepcopy.Value(reflect.ValueOf(s.cfg)).Interface().(remainDiffCfg)
-	return &c, nil
+	diffCfg := &c
+	return diffCfg, nil
 }
 
 // remainRecorder is an applier that records its events and answers with
@@ -138,7 +139,8 @@ func (r *remainRecorder) apply(_ context.Context, ev ApplyEvent[remainDiffCfg]) 
 	defer r.mu.Unlock()
 	r.events = append(r.events, ev)
 	if r.result != nil {
-		return r.result(ev)
+		applyResult, err := r.result(ev)
+		return applyResult, err
 	}
 	return ApplyResult{}, nil
 }
@@ -146,11 +148,13 @@ func (r *remainRecorder) apply(_ context.Context, ev ApplyEvent[remainDiffCfg]) 
 func (r *remainRecorder) calls() []ApplyEvent[remainDiffCfg] {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]ApplyEvent[remainDiffCfg](nil), r.events...)
+	calls := append([]ApplyEvent[remainDiffCfg](nil), r.events...)
+	return calls
 }
 
 func (r *remainRecorder) applier(name string, prefixes ...string) ReloadOption {
-	return WithApplier(Applier[remainDiffCfg]{Name: name, Prefixes: prefixes, Apply: r.apply})
+	applier := WithApplier(Applier[remainDiffCfg]{Name: name, Prefixes: prefixes, Apply: r.apply})
+	return applier
 }
 
 func newRemainReloader(t *testing.T, src *remainSource, opts ...ReloadOption) *Reloader[remainDiffCfg] {

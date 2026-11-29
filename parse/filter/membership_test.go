@@ -18,13 +18,14 @@ import (
 )
 
 func memberSchema() *ResourceSchema {
-	return &ResourceSchema{Name: "docs", Fields: map[string]*FieldSchema{
+	schema := &ResourceSchema{Name: "docs", Fields: map[string]*FieldSchema{
 		"id":        {ExternalName: "id", Table: "docs", Column: "id", DataType: core.FieldTypeString},
 		"parent_id": {ExternalName: "parent_id", Table: "docs", Column: "parent_id", DataType: core.FieldTypeUUID},
 		"count":     {ExternalName: "count", Table: "docs", Column: "count", DataType: core.FieldTypeInt},
 		"at":        {ExternalName: "at", Table: "docs", Column: "at", DataType: core.FieldTypeTimestamp},
 		"doc":       {ExternalName: "doc", Table: "docs", Column: "doc", DataType: core.FieldTypeJSON},
 	}}
+	return schema
 }
 
 func memberAST(t *testing.T, field string, l *Lookup, negate bool) *FilterAST {
@@ -236,7 +237,8 @@ func (r *recordingLookup) LookupValues(ctx context.Context, l *Lookup) ([]any, e
 	if r.err != nil {
 		return nil, r.err
 	}
-	return r.values[l.Table], nil
+	values := r.values[l.Table]
+	return values, nil
 }
 
 func TestResolveMemberships_RewritesToTheEquivalentIn(t *testing.T) {

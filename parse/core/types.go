@@ -69,7 +69,13 @@ func (t SQLType) Valid() bool {
 }
 
 // IsArray reports a declared native SQL array storage role.
-func (t SQLType) IsArray() bool { return strings.HasSuffix(string(t), "[]") }
+func (t SQLType) IsArray() bool {
+	isArray := strings.HasSuffix(string(t), "[]")
+	return isArray
+}
 
 // IsJSON reports a declared JSON document storage role, including scalar JSON.
-func (t SQLType) IsJSON() bool { return t == SQLJSON || t == SQLJSONB }
+func (t SQLType) IsJSON() bool {
+	isJSON := t == SQLJSON || t == SQLJSONB
+	return isJSON
+}

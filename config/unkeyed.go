@@ -159,7 +159,8 @@ func replaces(tree map[string]any, u unkeyedFields) bool {
 		at = next
 	}
 	_, merges := at.(map[string]any)
-	return !merges
+	ok := !merges
+	return ok
 }
 
 // apply sets each kept section's unkeyed fields on cfg, the decoded config
@@ -185,12 +186,14 @@ func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keyPath) {
 		v = v.Elem()
 	}
 	if len(p) == 0 {
-		if v.Type() == u.section {
+		vType := v.Type()
+		if vType == u.section {
 			u.setOn(v)
 		}
 		return
 	}
-	switch seg := p[0]; {
+	seg := p[0]
+	switch {
 	case n.kind == nodeBranch:
 		m, ok := n.memberAt(seg)
 		if !ok {
@@ -215,7 +218,8 @@ func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keyPath) {
 		u.setAt(e, n.elem, p[1:])
 		v.SetMapIndex(k, e)
 	case seg.kind == segIndex && (v.Kind() == reflect.Slice || v.Kind() == reflect.Array) && n.elem != nil:
-		if seg.index < v.Len() {
+		vLen := v.Len()
+		if seg.index < vLen {
 			u.setAt(v.Index(seg.index), n.elem, p[1:])
 		}
 	}
@@ -238,7 +242,8 @@ func (u unkeyedFields) setOn(v reflect.Value) {
 // in the way and alloc is not set, or it cannot be allocated.
 func fieldForSet(v reflect.Value, index []int, alloc bool) (reflect.Value, bool) {
 	for i, x := range index {
-		if i > 0 && v.Kind() == reflect.Pointer {
+		matched := i > 0 && v.Kind() == reflect.Pointer
+		if matched {
 			if v.IsNil() {
 				if !alloc || !v.CanSet() {
 					return reflect.Value{}, false
@@ -249,5 +254,6 @@ func fieldForSet(v reflect.Value, index []int, alloc bool) (reflect.Value, bool)
 		}
 		v = v.Field(x)
 	}
-	return v, v.CanSet()
+	canSet := v.CanSet()
+	return v, canSet
 }

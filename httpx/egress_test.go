@@ -19,28 +19,33 @@ func TestEgressAddressClasses(t *testing.T) {
 		if p.Permits(addr) {
 			t.Errorf("permitted %s", addr)
 		}
-		if addr.Is4() && p.Permits(netip.AddrFrom16(addr.As16())) {
+		unexpected := addr.Is4() && p.Permits(netip.AddrFrom16(addr.As16()))
+		if unexpected {
 			t.Errorf("permitted mapped %s", addr)
 		}
 	}
 	for _, raw := range []string{"8.8.8.8", "100.128.0.1", "172.32.0.1", "2001:4860:4860::8888"} {
-		if !p.Permits(netip.MustParseAddr(raw)) {
+		parseAddr := netip.MustParseAddr(raw)
+		if !p.Permits(parseAddr) {
 			t.Errorf("refused public %s", raw)
 		}
 	}
 	trusted := NewEgressPolicy(netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("::ffff:192.168.1.0/120"))
-	if !trusted.Permits(netip.MustParseAddr("::ffff:10.1.2.3")) || !trusted.Permits(netip.MustParseAddr("192.168.1.1")) || trusted.Permits(netip.MustParseAddr("192.168.2.1")) {
+	unexpected := !trusted.Permits(netip.MustParseAddr("::ffff:10.1.2.3")) || !trusted.Permits(netip.MustParseAddr("192.168.1.1")) || trusted.Permits(netip.MustParseAddr("192.168.2.1"))
+	if unexpected {
 		t.Fatal("trusted prefix normalization")
 	}
 	if p.Permits(netip.Addr{}) {
 		t.Fatal("invalid address allowed")
 	}
 	for _, raw := range []string{"https://127.0.0.1/private?secret=token", "https://[::ffff:10.0.0.1]", "file:///private", "https://[invalid]", "https://user:secret@example.test"} {
-		if !errors.Is(p.CheckURL(raw), ErrDestinationRefused) {
+		err := p.CheckURL(raw)
+		if !errors.Is(err, ErrDestinationRefused) {
 			t.Errorf("CheckURL accepted %q", raw)
 		}
 	}
-	if err := p.CheckURL("https://public.example/items"); err != nil {
+	err := p.CheckURL("https://public.example/items")
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -73,10 +78,12 @@ func TestEgressPolicyComposesWithDialer(t *testing.T) {
 			t.Fatal("mutated caller dialer")
 		}
 	}
-	if _, err := NewBaseTransport(WithEgressPolicy(nil)); !errors.Is(err, ErrInvalidConfig) {
+	_, err := NewBaseTransport(WithEgressPolicy(nil))
+	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatal(err)
 	}
-	if _, err := NewClient(WithTransport(http.DefaultTransport), WithBaseTransport(WithEgressPolicy(NewEgressPolicy()))); !errors.Is(err, ErrInvalidConfig) {
+	_, err = NewClient(WithTransport(http.DefaultTransport), WithBaseTransport(WithEgressPolicy(NewEgressPolicy())))
+	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("ignored egress: %v", err)
 	}
 }
@@ -88,7 +95,8 @@ func TestEgressRefusalNeverRetriesOrTripsCircuit(t *testing.T) {
 	retry := must(NewRetryTransport(breaker, WithRetryIf(func(*http.Response, error) bool { return true })))
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example/items", nil)
 	_, err := retry.RoundTrip(req)
-	if !errors.Is(err, ErrDestinationRefused) || calls != 1 || breaker.State(OriginOf(req.URL)) != StateClosed {
+	unexpected := !errors.Is(err, ErrDestinationRefused) || calls != 1 || breaker.State(OriginOf(req.URL)) != StateClosed
+	if unexpected {
 		t.Fatalf("error=%v calls=%d state=%v", err, calls, breaker.State(OriginOf(req.URL)))
 	}
 }
@@ -106,7 +114,8 @@ func TestEgressRejectsAlternateDialPaths(t *testing.T) {
 			tr.DialTLS = func(string, string) (net.Conn, error) { return nil, nil }
 		},
 	} {
-		if _, err := NewBaseTransport(WithTransportSettings(set), WithEgressPolicy(NewEgressPolicy())); !errors.Is(err, ErrInvalidConfig) {
+		_, err := NewBaseTransport(WithTransportSettings(set), WithEgressPolicy(NewEgressPolicy()))
+		if !errors.Is(err, ErrInvalidConfig) {
 			t.Fatalf("custom dial bypass accepted: %v", err)
 		}
 	}

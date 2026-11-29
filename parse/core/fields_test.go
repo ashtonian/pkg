@@ -188,7 +188,8 @@ func shadowing() (shadows map[string]reflect.Type, tie reflect.Type) {
 	base := reflect.TypeFor[ShadowBase]()
 	other := reflect.StructOf([]reflect.StructField{{Name: "B1", Type: reflect.TypeFor[int](), Tag: `json:"b1"`}})
 	embed := func(t reflect.Type) reflect.StructField {
-		return reflect.StructField{Name: t.Name(), Type: t, Anonymous: true}
+		embed := reflect.StructField{Name: t.Name(), Type: t, Anonymous: true}
+		return embed
 	}
 	shadows = map[string]reflect.Type{
 		"a shallower field shadows a promoted one": reflect.StructOf([]reflect.StructField{
@@ -405,7 +406,8 @@ func TestStructFields_CacheEveryType(t *testing.T) {
 func BenchmarkStructFields(b *testing.B) {
 	types := registryTypes(1100)
 	for _, typ := range types {
-		if _, err := core.StructFieldsOf(typ, "json", "bench"); err != nil {
+		_, err := core.StructFieldsOf(typ, "json", "bench")
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -413,7 +415,8 @@ func BenchmarkStructFields(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := core.StructFieldsOf(typ, "json", "bench"); err != nil {
+				_, err := core.StructFieldsOf(typ, "json", "bench")
+				if err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -467,7 +470,8 @@ func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 func TestStructFields_ErrorsLeaveTagValuesOut(t *testing.T) {
 	const marker = "SECRET-MARKER"
 	field := func(name, tag string) reflect.StructField {
-		return reflect.StructField{Name: name, Type: reflect.TypeFor[string](), Tag: reflect.StructTag(tag)}
+		field := reflect.StructField{Name: name, Type: reflect.TypeFor[string](), Tag: reflect.StructTag(tag)}
+		return field
 	}
 	cases := map[string]struct {
 		typ  reflect.Type
@@ -541,7 +545,8 @@ func TestTags_HoldsNoReference(t *testing.T) {
 	var refs []string
 	var visit func(typ reflect.Type, path string)
 	visit = func(typ reflect.Type, path string) {
-		switch typ.Kind() {
+		kind := typ.Kind()
+		switch kind {
 		case reflect.Struct:
 			for i := range typ.NumField() {
 				f := typ.Field(i)

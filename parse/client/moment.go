@@ -23,16 +23,28 @@ type Moment struct {
 }
 
 // At is the absolute time t.
-func At(t time.Time) Moment { return Moment{at: t} }
+func At(t time.Time) Moment {
+	moment := Moment{at: t}
+	return moment
+}
 
 // Now is the server's current time.
-func Now() Moment { return Moment{relative: true} }
+func Now() Moment {
+	now := Moment{relative: true}
+	return now
+}
 
 // Ago is d before the server's current time.
-func Ago(d time.Duration) Moment { return Moment{offset: -d, relative: true} }
+func Ago(d time.Duration) Moment {
+	ago := Moment{offset: -d, relative: true}
+	return ago
+}
 
 // FromNow is d after the server's current time.
-func FromNow(d time.Duration) Moment { return Moment{offset: d, relative: true} }
+func FromNow(d time.Duration) Moment {
+	moment := Moment{offset: d, relative: true}
+	return moment
+}
 
 // relativeUnits are the server's relative-time units, largest first. Its
 // month unit is left out: the server counts a month as 30 days, which a
@@ -56,13 +68,16 @@ const relativeNow = "now"
 // offset exactly (now-7d is now-1w).
 func (m Moment) MarshalJSON() ([]byte, error) {
 	if !m.relative {
-		return json.Marshal(m.at)
+		data, err := json.Marshal(m.at)
+		return data, err
 	}
 	if m.offset == 0 {
-		return json.Marshal(relativeNow)
+		data, err := json.Marshal(relativeNow)
+		return data, err
 	}
 	if m.offset%time.Second != 0 {
-		return nil, fmt.Errorf("%w: %v", ErrSubSecond, m.offset)
+		err := fmt.Errorf("%w: %v", ErrSubSecond, m.offset)
+		return nil, err
 	}
 	sign, offset := "+", m.offset
 	if offset < 0 {
@@ -70,7 +85,8 @@ func (m Moment) MarshalJSON() ([]byte, error) {
 	}
 	for _, u := range relativeUnits {
 		if offset%u.unit == 0 {
-			return json.Marshal(relativeNow + sign + strconv.FormatInt(int64(offset/u.unit), 10) + u.suffix)
+			data, err := json.Marshal(relativeNow + sign + strconv.FormatInt(int64(offset/u.unit), 10) + u.suffix)
+			return data, err
 		}
 	}
 	panic("unreachable: a whole number of seconds")

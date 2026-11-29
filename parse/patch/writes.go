@@ -48,24 +48,31 @@ func (op *PatchOperation) writes() []write {
 	case op.Op == PatchOpTest:
 		return nil
 	case op.Merge:
-		return []write{{path: op.Path, value: op.Value, kind: writeMerge, schema: op.Schema}}
+		writes := []write{{path: op.Path, value: op.Value, kind: writeMerge, schema: op.Schema}}
+		return writes
 	case op.Op == PatchOpMove:
-		return []write{
+		writes := []write{
 			{path: op.From, kind: writeClear, schema: op.fromSchema},
 			{path: op.Path, kind: writeCopy, schema: op.Schema},
 		}
+		return writes
 	case op.Op == PatchOpCopy:
-		return []write{{path: op.Path, kind: writeCopy, schema: op.Schema}}
+		writes := []write{{path: op.Path, kind: writeCopy, schema: op.Schema}}
+		return writes
 	case op.Op == PatchOpArrayAppend:
-		return []write{{path: op.Path, value: []any{op.Value}, kind: writeElements, schema: op.Schema}}
+		writes := []write{{path: op.Path, value: []any{op.Value}, kind: writeElements, schema: op.Schema}}
+		return writes
 	case op.Schema != nil && op.Schema.Relation != nil && op.Op != PatchOpReplace && op.Value != nil:
 		// A membership add or remove names elements of the set.
 		values, _ := core.AnySlice(op.Value)
-		return []write{{path: op.Path, value: values, kind: writeElements, schema: op.Schema}}
+		writes := []write{{path: op.Path, value: values, kind: writeElements, schema: op.Schema}}
+		return writes
 	case op.Op == PatchOpRemove || op.Value == nil:
-		return []write{{path: op.Path, kind: writeClear, schema: op.Schema}}
+		writes := []write{{path: op.Path, kind: writeClear, schema: op.Schema}}
+		return writes
 	}
-	return []write{{path: op.Path, value: op.Value, kind: writeSet, schema: op.Schema}}
+	writes := []write{{path: op.Path, value: op.Value, kind: writeSet, schema: op.Schema}}
+	return writes
 }
 
 // reads are the paths op reads from the document: a move's or copy's
@@ -73,9 +80,11 @@ func (op *PatchOperation) writes() []write {
 func (op *PatchOperation) reads() []string {
 	switch op.Op {
 	case PatchOpMove, PatchOpCopy:
-		return []string{op.From}
+		reads := []string{op.From}
+		return reads
 	case PatchOpTest:
-		return []string{op.Path}
+		reads := []string{op.Path}
+		return reads
 	}
 	return nil
 }
@@ -110,7 +119,8 @@ func affectedPaths(ops []*PatchOperation) []string {
 			seen[w.path] = struct{}{}
 		}
 	}
-	return slices.Sorted(maps.Keys(seen))
+	paths := slices.Sorted(maps.Keys(seen))
+	return paths
 }
 
 // absentPaths are the paths below base that pattern names by literal tokens
@@ -153,7 +163,8 @@ func collectAbsent(rest []string, value any, present bool, path string, out *[]s
 				return
 			}
 		}
-		if _, array := asDocument(value).([]any); present && array {
+		_, array := asDocument(value).([]any)
+		if present && array {
 			return
 		}
 		if !slices.ContainsFunc(rest, isWildcardToken) {

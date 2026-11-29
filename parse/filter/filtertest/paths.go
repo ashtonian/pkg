@@ -43,7 +43,7 @@ type PathRecord struct {
 // object keys like any other, and b's tags is an array, which has no
 // members: a member's name is never an array index or a NULL.
 func PathRecords() []PathRecord {
-	return []PathRecord{
+	pathRecords := []PathRecord{
 		{ID: "a", Attrs: json.RawMessage(`{"color":"red","size":3,"ratio":1.5,"price":10.25,"on":true,"seen":"2026-01-02T03:04:05Z","owner":"0198a3c2-7a1e-7c00-8000-000000000001","dims":{"w":2.5},"null":"n","n":{"null":"deep"},"tags":{"0":"y0"}}`),
 			Settings: &Settings{Mode: "auto", Level: 2, Window: &Window{From: Base}}},
 		{ID: "b", Attrs: json.RawMessage(`{"color":"blue","size":10,"ratio":2,"price":"9.50","on":false,"seen":"2026-01-02T03:04:06.000000000Z","owner":"0198a3c2-7a1e-7c00-8000-000000000002","dims":{"w":10},"tags":["x","y"]}`),
@@ -56,6 +56,7 @@ func PathRecords() []PathRecord {
 			Settings: &Settings{Mode: "auto", Level: 7, Window: &Window{From: Base.Add(time.Hour)}}},
 		{ID: "h", Attrs: json.RawMessage(`["color","size"]`)},
 	}
+	return pathRecords
 }
 
 // PathOrders are the presentation orders path sorts give PathRecords: an
@@ -98,7 +99,7 @@ var PathFacetOrders = map[string]FacetOrder{
 // PathCases are the path filters and the rows each matches. An absent
 // member is NULL: no comparison but the NULL tests matches it.
 func PathCases() []Case {
-	return []Case{
+	pathCases := []Case{
 		{Name: "path string eq", Filter: `{"attrs.color":"red"}`, Want: ids("a")},
 		{Name: "path string eq is case-sensitive", Filter: `{"attrs.color":"RED"}`, Want: ids("")},
 		{Name: "path string ne excludes absent", Filter: `{"attrs.color":{"$ne":"red"}}`, Want: ids("bg")},
@@ -194,6 +195,7 @@ func PathCases() []Case {
 		{Name: "has_key: not excludes a NULL document", Filter: `{"$not":{"attrs":{"$has_key":"color"}}}`, Want: ids("f")},
 		{Name: "has_key requires a string", Filter: `{"attrs":{"$has_key":3}}`, ParseErr: filter.ECodeValueTypeMismatch.String()},
 	}
+	return pathCases
 }
 
 // PathParser returns a filter parser over schema — PathSchema, or a copy
@@ -201,12 +203,14 @@ func PathCases() []Case {
 func PathParser(schema *filter.ResourceSchema) *filter.FilterParser {
 	cfg := core.DefaultConfig()
 	cfg.Clock = Now
-	return filter.NewFilterParser(schema, cfg)
+	pathParser := filter.NewFilterParser(schema, cfg)
+	return pathParser
 }
 
 // PathSchema returns PathRecord's generated filter schema.
 func PathSchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[PathRecord](core.NewSchemaGenerator())
+	pathSchema, err := filter.GenerateFilterSchema[PathRecord](core.NewSchemaGenerator())
+	return pathSchema, err
 }
 
 // RunPaths evaluates every path case, parsed against schema (PathSchema or a

@@ -29,10 +29,13 @@ func StoredInteger(v any) error {
 		}
 		rv = rv.Elem()
 	}
-	switch rv.Kind() {
+	kind := rv.Kind()
+	switch kind {
 	case reflect.Uint, reflect.Uint64, reflect.Uintptr:
-		if rv.Uint() > math.MaxInt64 {
-			return fmt.Errorf("%w: %d", ErrIntegerBeyondStorage, rv.Uint())
+		rvUint := rv.Uint()
+		if rvUint > math.MaxInt64 {
+			err := fmt.Errorf("%w: %d", ErrIntegerBeyondStorage, rv.Uint())
+			return err
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range rv.Len() {
@@ -86,7 +89,8 @@ func StorageValue(t TypeInfo, v any) (driver.Value, error) {
 	}
 	_, valuer := v.(driver.Valuer)
 	if valuer && !t.SQLType.IsJSON() {
-		return driver.DefaultParameterConverter.ConvertValue(v)
+		storageValue, err := driver.DefaultParameterConverter.ConvertValue(v)
+		return storageValue, err
 	}
 	switch t.Type {
 	case FieldTypeJSON, FieldTypeArray, FieldTypeObject, FieldTypeGeo:
@@ -107,15 +111,18 @@ func StorageValue(t TypeInfo, v any) (driver.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		return string(text), nil
+		storageValue := string(text)
+		return storageValue, nil
 	}
-	return driver.DefaultParameterConverter.ConvertValue(v)
+	storageValue, err := driver.DefaultParameterConverter.ConvertValue(v)
+	return storageValue, err
 }
 
 // nilSlice reports a nil slice.
 func nilSlice(v any) bool {
 	rv := reflect.ValueOf(v)
-	return rv.Kind() == reflect.Slice && rv.IsNil()
+	ok := rv.Kind() == reflect.Slice && rv.IsNil()
+	return ok
 }
 
 // timestampTexts is a list of timestamps, or a pointer to one, with each
@@ -135,7 +142,8 @@ func timestampTexts(value any) (any, error) {
 	for i, item := range items {
 		text, _, err := StoredScalar(FieldTypeTimestamp, reflect.Invalid, item)
 		if err != nil {
-			return nil, fmt.Errorf("timestamp element %d: %w", i, err)
+			err = fmt.Errorf("timestamp element %d: %w", i, err)
+			return nil, err
 		}
 		out[i] = text
 	}

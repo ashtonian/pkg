@@ -35,12 +35,30 @@ func TestKeyOf(t *testing.T) {
 		key string
 		got func() (string, error)
 	}{
-		{"db", func() (string, error) { return KeyOf(&c, &c.DB) }},
-		{"db.port", func() (string, error) { return KeyOf(&c, &c.DB.Port) }},
-		{"region", func() (string, error) { return KeyOf(&c, &c.Region) }},
-		{"opt", func() (string, error) { return KeyOf(&c, &c.Opt) }},
-		{"limits", func() (string, error) { return KeyOf(&c, &c.Limits) }},
-		{"items", func() (string, error) { return KeyOf(&c, &c.Items) }},
+		{"db", func() (string, error) {
+			keyOf, err := KeyOf(&c, &c.DB)
+			return keyOf, err
+		}},
+		{"db.port", func() (string, error) {
+			keyOf, err := KeyOf(&c, &c.DB.Port)
+			return keyOf, err
+		}},
+		{"region", func() (string, error) {
+			keyOf, err := KeyOf(&c, &c.Region)
+			return keyOf, err
+		}},
+		{"opt", func() (string, error) {
+			keyOf, err := KeyOf(&c, &c.Opt)
+			return keyOf, err
+		}},
+		{"limits", func() (string, error) {
+			keyOf, err := KeyOf(&c, &c.Limits)
+			return keyOf, err
+		}},
+		{"items", func() (string, error) {
+			keyOf, err := KeyOf(&c, &c.Items)
+			return keyOf, err
+		}},
 	} {
 		got, err := tt.got()
 		require.NoError(t, err, tt.key)

@@ -102,7 +102,8 @@ func TestBuildFacetQuery_RejectsNonFacetable(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for non-facetable field")
 	}
-	if !strings.Contains(err.Error(), "not facetable") || !errors.Is(err, filter.ECodeUnknownField) {
+	msg := err.Error()
+	if !strings.Contains(msg, "not facetable") || !errors.Is(err, filter.ECodeUnknownField) {
 		t.Errorf("error %q should be E2071 naming the field not facetable", err)
 	}
 }
@@ -148,12 +149,14 @@ func TestBuildFacetQuery_DefaultLimit(t *testing.T) {
 // the SQL facet query returns.
 func TestFacetBuckets_OrderAsTheQueryDoes(t *testing.T) {
 	got := filter.FacetBuckets(parsetest.FacetSchema().Fields["price"], map[string]int64{"100+": 2, "0-50": 2, "50-100": 1, "unused": 0}, 0)
-	if want := []filter.FacetBucket{{Key: "0-50", Count: 2}, {Key: "50-100", Count: 1}, {Key: "100+", Count: 2}}; !reflect.DeepEqual(got, want) {
+	want := []filter.FacetBucket{{Key: "0-50", Count: 2}, {Key: "50-100", Count: 1}, {Key: "100+", Count: 2}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ranges = %+v, want %+v", got, want)
 	}
 	counts := map[string]int64{"u3": 1, "u1": 3, "u2": 1, "Z": 1, "zero": 0}
 	got = filter.FacetBuckets(nil, counts, 3)
-	if want := []filter.FacetBucket{{Key: "u1", Count: 3}, {Key: "Z", Count: 1}, {Key: "u2", Count: 1}}; !reflect.DeepEqual(got, want) {
+	want = []filter.FacetBucket{{Key: "u1", Count: 3}, {Key: "Z", Count: 1}, {Key: "u2", Count: 1}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("terms = %+v, want %+v", got, want)
 	}
 }
@@ -169,7 +172,8 @@ func TestFacetBuckets_NumbersTieByValue(t *testing.T) {
 		return out
 	}
 	field := func(t, elem core.FieldType) *filter.FieldSchema {
-		return &filter.FieldSchema{ExternalName: "n", DataType: t, Elem: elem, Facetable: true}
+		field := &filter.FieldSchema{ExternalName: "n", DataType: t, Elem: elem, Facetable: true}
+		return field
 	}
 	ones := func(ks ...string) map[string]int64 {
 		m := map[string]int64{}
@@ -194,7 +198,8 @@ func TestFacetBuckets_NumbersTieByValue(t *testing.T) {
 		{"array elements", field(core.FieldTypeArray, core.FieldTypeInt), ones("10", "9"), 1, []string{"9"}},
 		{"strings by code point", field(core.FieldTypeString, ""), ones("9", "10"), 1, []string{"10"}},
 	} {
-		if got := keys(tc.field, tc.counts, tc.limit); !reflect.DeepEqual(got, tc.want) {
+		got := keys(tc.field, tc.counts, tc.limit)
+		if !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: keys = %v, want %v", tc.name, got, tc.want)
 		}
 	}

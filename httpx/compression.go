@@ -19,10 +19,12 @@ import (
 func init() {
 	// Register stdlib compressors by default
 	RegisterCompressor(EncodingGzip, func() Compressor {
-		return newGzipCompressor(gzip.DefaultCompression)
+		factory := newGzipCompressor(gzip.DefaultCompression)
+		return factory
 	})
 	RegisterCompressor(EncodingDeflate, func() Compressor {
-		return newDeflateCompressor(flate.DefaultCompression)
+		factory := newDeflateCompressor(flate.DefaultCompression)
+		return factory
 	})
 }
 
@@ -95,7 +97,8 @@ type CompressionOption func(*CompressionTransport)
 //	import _ "github.com/ashtonian/pkg/httpx/compress/brotli"
 func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) (*CompressionTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("compression: base transport is nil")
+		err := invalidConfig("compression: base transport is nil")
+		return nil, err
 	}
 
 	t := &CompressionTransport{base: base, Pool: defaultPool}
@@ -121,7 +124,8 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 		t.compressors = make(map[string]Compressor, len(encodings))
 	}
 	for _, enc := range encodings {
-		if _, ok := t.compressors[enc]; ok {
+		_, ok := t.compressors[enc]
+		if ok {
 			continue
 		}
 		c, ok := GetCompressor(enc)
@@ -132,7 +136,8 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 		t.compressors[enc] = c
 	}
 	t.Encodings = encodings
-	if err := errors.Join(o.errs...); err != nil {
+	err := errors.Join(o.errs...)
+	if err != nil {
 		return nil, err
 	}
 	t.options = compressionOptions{}
@@ -142,7 +147,8 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 // contentCoding returns encoding as the transport compares it: content
 // codings are case-insensitive (RFC 9110 §8.4.1).
 func contentCoding(encoding string) string {
-	return strings.ToLower(strings.TrimSpace(encoding))
+	coding := strings.ToLower(strings.TrimSpace(encoding))
+	return coding
 }
 
 // WithEncodings sets the advertised encoding list, in this order and
@@ -152,7 +158,7 @@ func contentCoding(encoding string) string {
 // or a level option, wherever that option appears, or construction fails.
 // Encodings compare case-insensitively; naming one twice is an error.
 func WithEncodings(encodings ...string) CompressionOption {
-	return func(t *CompressionTransport) {
+	compressionOption := func(t *CompressionTransport) {
 		o := &t.options
 		o.selected = true
 		o.encodings = o.encodings[:0:0]
@@ -168,6 +174,7 @@ func WithEncodings(encodings ...string) CompressionOption {
 			}
 		}
 	}
+	return compressionOption
 }
 
 // WithCompressor gives this transport its own implementation of an
@@ -176,7 +183,7 @@ func WithEncodings(encodings ...string) CompressionOption {
 // is advertised ahead of the registered defaults; with it, list the encoding
 // there to advertise it. Either way the transport decodes responses in it.
 func WithCompressor(encoding string, c Compressor) CompressionOption {
-	return func(t *CompressionTransport) {
+	compressionOption := func(t *CompressionTransport) {
 		o := &t.options
 		encoding = contentCoding(encoding)
 		if encoding == "" || c == nil {
@@ -188,6 +195,7 @@ func WithCompressor(encoding string, c Compressor) CompressionOption {
 			o.added = append(o.added, encoding)
 		}
 	}
+	return compressionOption
 }
 
 // WithBrotliLevel sets the brotli compression level (0-11). It is this
@@ -195,7 +203,7 @@ func WithCompressor(encoding string, c Compressor) CompressionOption {
 // the two wins. Requires brotli to be registered via
 // import _ "github.com/ashtonian/pkg/httpx/compress/brotli".
 func WithBrotliLevel(level int) CompressionOption {
-	return func(t *CompressionTransport) {
+	compressionOption := func(t *CompressionTransport) {
 		o := &t.options
 		if level < 0 || level > 11 {
 			o.errs = append(o.errs, invalidConfig("compression: WithBrotliLevel must be within [0, 11], got %d", level))
@@ -213,19 +221,21 @@ func WithBrotliLevel(level int) CompressionOption {
 		}
 		o.override(EncodingBrotli, lc.WithLevel(level))
 	}
+	return compressionOption
 }
 
 // WithGzipLevel sets the gzip compression level: gzip.HuffmanOnly (-2),
 // gzip.DefaultCompression (-1), or 0 through 9. It is this transport's gzip
 // implementation, like WithCompressor for gzip: the last of the two wins.
 func WithGzipLevel(level int) CompressionOption {
-	return func(t *CompressionTransport) {
+	compressionOption := func(t *CompressionTransport) {
 		if !validDeflateLevel(level) {
 			t.options.errs = append(t.options.errs, invalidConfig("compression: WithGzipLevel must be within [%d, %d], got %d", gzip.HuffmanOnly, gzip.BestCompression, level))
 			return
 		}
 		t.options.override(EncodingGzip, newGzipCompressor(level))
 	}
+	return compressionOption
 }
 
 // WithDeflateLevel sets the deflate compression level: flate.HuffmanOnly
@@ -233,26 +243,29 @@ func WithGzipLevel(level int) CompressionOption {
 // transport's deflate implementation, like WithCompressor for deflate: the
 // last of the two wins.
 func WithDeflateLevel(level int) CompressionOption {
-	return func(t *CompressionTransport) {
+	compressionOption := func(t *CompressionTransport) {
 		if !validDeflateLevel(level) {
 			t.options.errs = append(t.options.errs, invalidConfig("compression: WithDeflateLevel must be within [%d, %d], got %d", flate.HuffmanOnly, flate.BestCompression, level))
 			return
 		}
 		t.options.override(EncodingDeflate, newDeflateCompressor(level))
 	}
+	return compressionOption
 }
 
 // validDeflateLevel reports whether level is accepted by compress/flate
 // (and therefore by gzip and zlib, which share its level range).
 func validDeflateLevel(level int) bool {
-	return level >= flate.HuffmanOnly && level <= flate.BestCompression
+	ok := level >= flate.HuffmanOnly && level <= flate.BestCompression
+	return ok
 }
 
 // WithCompressionPool sets the buffer pool.
 func WithCompressionPool(pool *BufferPool) CompressionOption {
-	return func(t *CompressionTransport) {
+	compressionOption := func(t *CompressionTransport) {
 		t.Pool = pool
 	}
+	return compressionOption
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -262,7 +275,8 @@ func (t *CompressionTransport) RoundTrip(req *http.Request) (*http.Response, err
 	// Negotiate complete representations only; range offsets refer to the
 	// encoded bytes, and HEAD carries no body to decode.
 	negotiate := clone.Method != http.MethodHead && len(headerValuesFold(clone.Header, "Range")) == 0
-	if negotiate && clone.Header.Get("Accept-Encoding") == "" && len(t.Encodings) > 0 {
+	matched := negotiate && clone.Header.Get("Accept-Encoding") == "" && len(t.Encodings) > 0
+	if matched {
 		clone.Header.Set("Accept-Encoding", strings.Join(t.Encodings, ", "))
 	}
 
@@ -274,7 +288,8 @@ func (t *CompressionTransport) RoundTrip(req *http.Request) (*http.Response, err
 	if bodiless(clone, resp) {
 		return resp, nil
 	}
-	if resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != "" {
+	matched = resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != ""
+	if matched {
 		return resp, nil // byte ranges refer to the encoded representation
 	}
 	encoding := contentCoding(resp.Header.Get("Content-Encoding"))
@@ -304,7 +319,8 @@ func bodiless(req *http.Request, resp *http.Response) bool {
 	case resp.StatusCode == http.StatusNoContent, resp.StatusCode == http.StatusResetContent, resp.StatusCode == http.StatusNotModified:
 		return true
 	}
-	return resp.StatusCode >= 100 && resp.StatusCode < 200
+	ok := resp.StatusCode >= 100 && resp.StatusCode < 200
+	return ok
 }
 
 // Compress compresses data using the specified encoding, compared
@@ -312,7 +328,8 @@ func bodiless(req *http.Request, resp *http.Response) bool {
 func (t *CompressionTransport) Compress(data []byte, encoding string) ([]byte, error) {
 	c, ok := t.compressors[contentCoding(encoding)]
 	if !ok {
-		return nil, fmt.Errorf("httpx: unsupported encoding: %s", encoding)
+		err := fmt.Errorf("httpx: unsupported encoding: %s", encoding)
+		return nil, err
 	}
 
 	buf := t.Pool.Get()
@@ -356,14 +373,16 @@ func (d *decompressReader) Read(p []byte) (int, error) {
 	if d.err != nil {
 		return 0, d.err
 	}
-	return d.r.Read(p)
+	r, err := d.r.Read(p)
+	return r, err
 }
 
 func (d *decompressReader) Close() error {
 	err := d.body.Close()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if c, ok := d.r.(io.Closer); ok {
+	c, ok := d.r.(io.Closer)
+	if ok {
 		// Releases decoder resources; stream integrity was already reported by Read.
 		_ = c.Close()
 	}
@@ -377,29 +396,35 @@ type gzipCompressor struct {
 }
 
 func newGzipCompressor(level int) *gzipCompressor {
-	return &gzipCompressor{level: level}
+	compressor := &gzipCompressor{level: level}
+	return compressor
 }
 
 func (c *gzipCompressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, error) {
 	w := c.getWriter(buf)
 	defer c.putWriter(w)
 
-	if _, err := w.Write(data); err != nil {
+	_, err := w.Write(data)
+	if err != nil {
 		return nil, err
 	}
-	if err := w.Close(); err != nil {
+	err = w.Close()
+	if err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	compress := buf.Bytes()
+	return compress, nil
 }
 
 func (c *gzipCompressor) Decompress(r io.Reader) (io.Reader, error) {
-	return gzip.NewReader(r)
+	decompress, err := gzip.NewReader(r)
+	return decompress, err
 }
 
 func (c *gzipCompressor) getWriter(buf *bytes.Buffer) *gzip.Writer {
-	if w := c.pool.Get(); w != nil {
-		gw := w.(*gzip.Writer)
+	pool := c.pool.Get()
+	if pool != nil {
+		gw := pool.(*gzip.Writer)
 		gw.Reset(buf)
 		return gw
 	}
@@ -419,20 +444,24 @@ type deflateCompressor struct {
 }
 
 func newDeflateCompressor(level int) *deflateCompressor {
-	return &deflateCompressor{level: level}
+	compressor := &deflateCompressor{level: level}
+	return compressor
 }
 
 func (c *deflateCompressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, error) {
 	w := c.getWriter(buf)
 	defer c.putWriter(w)
 
-	if _, err := w.Write(data); err != nil {
+	_, err := w.Write(data)
+	if err != nil {
 		return nil, err
 	}
-	if err := w.Close(); err != nil {
+	err = w.Close()
+	if err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	compress := buf.Bytes()
+	return compress, nil
 }
 
 // Decompress reads the zlib format. A body without a zlib header is read as
@@ -440,21 +469,27 @@ func (c *deflateCompressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, er
 // accept both.
 func (c *deflateCompressor) Decompress(r io.Reader) (io.Reader, error) {
 	br := bufio.NewReader(r)
-	if header, err := br.Peek(2); err == nil && isZlibHeader(header) {
-		return zlib.NewReader(br)
+	header, err := br.Peek(2)
+	if err == nil && isZlibHeader(header) {
+		var decompress io.ReadCloser
+		decompress, err = zlib.NewReader(br)
+		return decompress, err
 	}
-	return flate.NewReader(br), nil
+	decompress := flate.NewReader(br)
+	return decompress, nil
 }
 
 // isZlibHeader reports whether h starts a zlib stream: compression method 8
 // and a header checksum that is a multiple of 31 (RFC 1950 §2.2).
 func isZlibHeader(h []byte) bool {
-	return h[0]&0x0f == 8 && (uint16(h[0])<<8|uint16(h[1]))%31 == 0
+	ok := h[0]&0x0f == 8 && (uint16(h[0])<<8|uint16(h[1]))%31 == 0
+	return ok
 }
 
 func (c *deflateCompressor) getWriter(buf *bytes.Buffer) *zlib.Writer {
-	if w := c.pool.Get(); w != nil {
-		zw := w.(*zlib.Writer)
+	pool := c.pool.Get()
+	if pool != nil {
+		zw := pool.(*zlib.Writer)
 		zw.Reset(buf)
 		return zw
 	}

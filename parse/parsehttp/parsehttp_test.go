@@ -68,9 +68,11 @@ type flaky struct {
 func (f flaky) MarshalJSON() ([]byte, error) {
 	*f.calls++
 	if f.fail[*f.calls] {
-		return nil, errors.New("flaky marshal")
+		err := errors.New("flaky marshal")
+		return nil, err
 	}
-	return []byte(`"ok"`), nil
+	data := []byte(`"ok"`)
+	return data, nil
 }
 
 // A value that fails only sometimes still leaves a report that names a cause,

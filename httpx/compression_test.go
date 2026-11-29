@@ -91,7 +91,8 @@ func TestCompressionTransport_GzipDecompression(t *testing.T) {
 	}
 
 	// Content-Encoding should be removed after decompression
-	if resp.Header.Get("Content-Encoding") != "" {
+	contentEncoding := resp.Header.Get("Content-Encoding")
+	if contentEncoding != "" {
 		t.Error("Content-Encoding header should be removed after decompression")
 	}
 }

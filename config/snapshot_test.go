@@ -202,7 +202,8 @@ func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 	var port atomic.Int64
 	port.Store(1)
 	source, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-		return map[string]any{"port": port.Load()}, nil
+		entries := map[string]any{"port": port.Load()}
+		return entries, nil
 	}, ".")
 	require.NoError(t, err)
 	var logs safeBuffer
@@ -215,7 +216,8 @@ func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 		defer r.release()
 		before := len(logs.String())
 		r.reloadAndLog(t.Context(), TriggerPoll)
-		return logs.String()[before:]
+		poll := logs.String()[before:]
+		return poll
 	}
 	unchanged := poll()
 	assert.Contains(t, unchanged, "level=DEBUG")

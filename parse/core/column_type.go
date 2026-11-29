@@ -10,7 +10,8 @@ import (
 // WithColumnTypes supplies physical storage declarations keyed by column name.
 // The generator owns a copy of the map.
 func WithColumnTypes(types map[string]SQLType) GeneratorOption {
-	return func(o *GeneratorOptions) { o.ColumnTypes = maps.Clone(types) }
+	generatorOption := func(o *GeneratorOptions) { o.ColumnTypes = maps.Clone(types) }
+	return generatorOption
 }
 
 // FieldType combines a field's Go representation with its declared storage.
@@ -33,16 +34,20 @@ func (g *SchemaGenerator) FieldType(field *Field) (TypeInfo, error) {
 		return info, nil
 	}
 	if !storage.Valid() {
-		return TypeInfo{}, fmt.Errorf("column %q declares type %q, which has no read rule", column, storage)
+		err = fmt.Errorf("column %q declares type %q, which has no read rule", column, storage)
+		return TypeInfo{}, err
 	}
 	if storage == SQLDate && info.Type != FieldTypeDate {
-		return TypeInfo{}, fmt.Errorf("column %q declares a civil date; use core.Date, not %s", column, gowalker.TypeText(field.typ))
+		err = fmt.Errorf("column %q declares a civil date; use core.Date, not %s", column, gowalker.TypeText(field.typ))
+		return TypeInfo{}, err
 	}
-	if err := CheckValueStorage(column, info, storage); err != nil {
+	err = CheckValueStorage(column, info, storage)
+	if err != nil {
 		return TypeInfo{}, err
 	}
 	if storage.IsJSON() && !IsDocument(info.Type) {
-		return TypeInfo{Type: FieldTypeJSON, SQLType: storage}, nil
+		fieldType := TypeInfo{Type: FieldTypeJSON, SQLType: storage}
+		return fieldType, nil
 	}
 	info.SQLType = storage
 	return info, nil
@@ -90,9 +95,11 @@ func CheckValueStorage(column string, info TypeInfo, storage SQLType) error {
 	case storage == want:
 		return nil
 	case want == "":
-		return fmt.Errorf("column %q declares %s, which %s does not use; declare none, or a JSON type", column, storage, held)
+		err := fmt.Errorf("column %q declares %s, which %s does not use; declare none, or a JSON type", column, storage, held)
+		return err
 	}
-	return fmt.Errorf("column %q declares %s; %s is stored as %s", column, storage, held, want)
+	err := fmt.Errorf("column %q declares %s; %s is stored as %s", column, storage, held, want)
+	return err
 }
 
 // ImpliedSQLType is the declaration a column of a value type takes when it

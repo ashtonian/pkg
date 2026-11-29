@@ -22,7 +22,8 @@ type Tag struct {
 // ParseTag splits value at its first comma. Whitespace is preserved.
 func ParseTag(value string) Tag {
 	name, options, _ := strings.Cut(value, ",")
-	return Tag{Name: name, Options: options}
+	tag := Tag{Name: name, Options: options}
+	return tag
 }
 
 // LookupTag parses key's value from tag. ok is false when the key is absent,
@@ -32,7 +33,8 @@ func LookupTag(tag reflect.StructTag, key string) (Tag, bool) {
 	if !ok {
 		return Tag{}, false
 	}
-	return ParseTag(value), true
+	t := ParseTag(value)
+	return t, true
 }
 
 // TagKeys returns the keys of tag in order. It returns a *TagError when tag
@@ -59,7 +61,8 @@ func TagKeys(tag reflect.StructTag) ([]string, error) {
 			i++
 		}
 		if i == 0 || i+1 >= len(text) || text[i] != ':' || text[i+1] != '"' {
-			return keys, &TagError{Tag: tag, Offset: offset}
+			err := &TagError{Tag: tag, Offset: offset}
+			return keys, err
 		}
 		key, start := text[:i], offset
 		text, offset = text[i+1:], offset+i+1
@@ -71,13 +74,17 @@ func TagKeys(tag reflect.StructTag) ([]string, error) {
 			i++
 		}
 		if i >= len(text) {
-			return keys, &TagError{Tag: tag, Offset: offset}
+			err := &TagError{Tag: tag, Offset: offset}
+			return keys, err
 		}
-		if _, err := strconv.Unquote(text[:i+1]); err != nil {
-			return keys, &TagError{Tag: tag, Offset: offset}
+		_, err := strconv.Unquote(text[:i+1])
+		if err != nil {
+			err = &TagError{Tag: tag, Offset: offset}
+			return keys, err
 		}
 		if slices.Contains(keys, key) {
-			return keys, &TagError{Tag: tag, Offset: start, Key: key}
+			err = &TagError{Tag: tag, Offset: start, Key: key}
+			return keys, err
 		}
 		keys = append(keys, key)
 		text, offset = text[i+1:], offset+i+1
@@ -96,9 +103,11 @@ type TagError struct {
 
 func (e *TagError) Error() string {
 	if e.Key != "" {
-		return fmt.Sprintf("struct tag repeats the key %q at byte %d", e.Key, e.Offset)
+		msg := fmt.Sprintf("struct tag repeats the key %q at byte %d", e.Key, e.Offset)
+		return msg
 	}
-	return fmt.Sprintf("struct tag is malformed at byte %d: want key:\"value\" pairs separated by spaces", e.Offset)
+	msg := fmt.Sprintf("struct tag is malformed at byte %d: want key:\"value\" pairs separated by spaces", e.Offset)
+	return msg
 }
 
 // Has reports whether option is one of t's comma-separated options. The
@@ -143,7 +152,7 @@ type TagOption func(*tagNaming) error
 // excludes the field. [WithJSONFields] refuses it: untagged fields keep their
 // Go names there.
 func UntaggedName(name func(goName string) string) TagOption {
-	return func(n *tagNaming) error {
+	untaggedName := func(n *tagNaming) error {
 		if n.json {
 			return errJSONConvention
 		}
@@ -153,6 +162,7 @@ func UntaggedName(name func(goName string) string) TagOption {
 		n.untagged = name
 		return nil
 	}
+	return untaggedName
 }
 
 // PromoteEmbedded exposes the fields of an embedded struct, or pointer to one,
@@ -161,13 +171,14 @@ func UntaggedName(name func(goName string) string) TagOption {
 // An embedded field with an explicit tag name, or of a leaf type, stays one field.
 // [WithJSONFields] refuses it as already applied.
 func PromoteEmbedded() TagOption {
-	return func(n *tagNaming) error {
+	promoteEmbedded := func(n *tagNaming) error {
 		if n.json {
 			return errJSONConvention
 		}
 		n.promote = true
 		return nil
 	}
+	return promoteEmbedded
 }
 
 // DashCommaName excludes a field only when its tag value is exactly "-", and
@@ -176,13 +187,14 @@ func PromoteEmbedded() TagOption {
 // By default any tag whose name is "-" excludes the field. [WithJSONFields]
 // refuses it as already applied.
 func DashCommaName() TagOption {
-	return func(n *tagNaming) error {
+	dashCommaName := func(n *tagNaming) error {
 		if n.json {
 			return errJSONConvention
 		}
 		n.dashComma = true
 		return nil
 	}
+	return dashCommaName
 }
 
 // KeepHidden keeps an exported field the tag hides with "-" as an unnamed
@@ -191,7 +203,8 @@ func DashCommaName() TagOption {
 // library that reads such fields under another tag, as a column list reads
 // the columns of json:"-" fields. A private field stays excluded.
 func KeepHidden() TagOption {
-	return func(n *tagNaming) error { n.keepHidden = true; return nil }
+	keepHidden := func(n *tagNaming) error { n.keepHidden = true; return nil }
+	return keepHidden
 }
 
 // ValidName checks each name a tag gives a selected field; an error fails
@@ -200,20 +213,22 @@ func KeepHidden() TagOption {
 // such as a name holding a path separator. Names from [UntaggedName] are not
 // checked.
 func ValidName(valid func(name string) error) TagOption {
-	return func(n *tagNaming) error {
+	validName := func(n *tagNaming) error {
 		if valid == nil {
 			return ErrSchema
 		}
 		n.valid = valid
 		return nil
 	}
+	return validName
 }
 
 // NestedFields lets paths and walks descend into selected struct, map and
 // collection fields, so ResolveText("server.port") works with tag names.
 // By default each selected field is a whole value.
 func NestedFields() TagOption {
-	return func(n *tagNaming) error { n.nested = true; return nil }
+	nestedFields := func(n *tagNaming) error { n.nested = true; return nil }
+	return nestedFields
 }
 
 // WithTaggedFields names fields by a "name,options" tag such as db:"id" or
@@ -230,7 +245,8 @@ func NestedFields() TagOption {
 // option-driven inlining or validation. To read annotations without renaming
 // fields, use [Field.Tag] with the default engine instead.
 func WithTaggedFields(key string, options ...TagOption) Option {
-	return taggedFields(tagNaming{key: key}, options)
+	fields := taggedFields(tagNaming{key: key}, options)
+	return fields
 }
 
 // WithJSONFields names fields as encoding/json names the members it writes,
@@ -275,7 +291,8 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 // PromoteEmbedded and DashCommaName are refused: they would change what this
 // option fixes.
 func WithJSONFields(key string, options ...TagOption) Option {
-	return taggedFields(tagNaming{key: key, json: true, untagged: goName, promote: true, dashComma: true}, options)
+	fields := taggedFields(tagNaming{key: key, json: true, untagged: goName, promote: true, dashComma: true}, options)
+	return fields
 }
 
 func goName(name string) string { return name }
@@ -284,7 +301,7 @@ func goName(name string) string { return name }
 // holds no reference to the caller's slice and can be reused concurrently.
 func taggedFields(naming tagNaming, options []TagOption) Option {
 	configured, err := configureTags(naming, options)
-	return func(s *settings) error {
+	fields := func(s *settings) error {
 		if err != nil {
 			return err
 		}
@@ -292,6 +309,7 @@ func taggedFields(naming tagNaming, options []TagOption) Option {
 		s.resolver, s.tagged = nil, configured
 		return nil
 	}
+	return fields
 }
 
 func configureTags(naming tagNaming, options []TagOption) (*tagNaming, error) {
@@ -307,18 +325,21 @@ func configureTags(naming tagNaming, options []TagOption) (*tagNaming, error) {
 		if option == nil {
 			return nil, ErrSchema
 		}
-		if err := option(&naming); err != nil {
+		err := option(&naming)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return &naming, nil
+	tags := &naming
+	return tags, nil
 }
 
 func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool) (FieldRule, error) {
 	raw, _ := sf.Tag.Lookup(n.key)
 	name, explicit := n.tagName(raw)
 	if raw == "-" || name == "-" && !n.dashComma {
-		return FieldRule{Unnamed: n.keepHidden, Skip: !n.keepHidden || !sf.IsExported()}, nil
+		rule := FieldRule{Unnamed: n.keepHidden, Skip: !n.keepHidden || !sf.IsExported()}
+		return rule, nil
 	}
 	if n.json {
 		// encoding/json names members by its own rules alone, so a leaf
@@ -335,24 +356,28 @@ func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool)
 		return dropped, nil
 	}
 	if explicit && n.valid != nil && (sf.IsExported() || privateEmbed) {
-		if err := n.valid(name); err != nil {
+		err := n.valid(name)
+		if err != nil {
 			return FieldRule{}, err
 		}
 	}
 	caseStrict := n.json && jsonCaseStrict(raw)
 	if privateEmbed {
-		return FieldRule{Name: name, Atomic: !n.nested, Explicit: true, privateEmbed: true, caseStrict: caseStrict}, nil
+		rule := FieldRule{Name: name, Atomic: !n.nested, Explicit: true, privateEmbed: true, caseStrict: caseStrict}
+		return rule, nil
 	}
 	if !explicit && n.untagged != nil && sf.IsExported() {
 		name = n.untagged(sf.Name)
 	}
-	return FieldRule{Name: name, Skip: name == "" || !sf.IsExported(), Atomic: !n.nested, Explicit: explicit, caseStrict: caseStrict}, nil
+	rule := FieldRule{Name: name, Skip: name == "" || !sf.IsExported(), Atomic: !n.nested, Explicit: explicit, caseStrict: caseStrict}
+	return rule, nil
 }
 
 // jsonCaseStrict reports a json tag's case:strict option, with which
 // encoding/json matches the field only by its exact name.
 func jsonCaseStrict(tag string) bool {
-	return jsonTagOption(tag, "case:strict")
+	ok := jsonTagOption(tag, "case:strict")
+	return ok
 }
 
 // jsonTagOption reports a json tag giving option. Options follow the name's
@@ -373,10 +398,12 @@ func jsonTagOption(tag, option string) bool {
 // tagName is the name a tag value gives a field, and whether it gives one.
 func (n *tagNaming) tagName(tag string) (string, bool) {
 	if n.json {
-		return jsonTagName(tag)
+		tagName, name := jsonTagName(tag)
+		return tagName, name
 	}
 	name := ParseTag(tag).Name
-	return name, name != ""
+	ok := name != ""
+	return name, ok
 }
 
 // jsonTagName reads a tag's name as encoding/json does (parseFieldOptions in
@@ -389,7 +416,8 @@ func jsonTagName(tag string) (name string, ok bool) {
 		return "", false
 	}
 	n := len(tag) - len(strings.TrimLeftFunc(tag, func(r rune) bool {
-		return !strings.ContainsRune(",\\'\"`", r)
+		matched := !strings.ContainsRune(",\\'\"`", r)
+		return matched
 	}))
 	name = tag[:n]
 	if !strings.HasPrefix(tag[n:], ",") && len(name) != len(tag) {
@@ -398,7 +426,8 @@ func jsonTagName(tag string) (name string, ok bool) {
 			return "", false
 		}
 		m := len(tag) - len(strings.TrimLeftFunc(tag, func(r rune) bool {
-			return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+			matched := r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+			return matched
 		}))
 		name = tag[:m]
 	}
@@ -414,11 +443,13 @@ func promotable(t reflect.Type, atomic func(reflect.Type) bool) bool {
 	if atomic(t) {
 		return false
 	}
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 		if atomic(t) {
 			return false
 		}
 	}
-	return t.Kind() == reflect.Struct
+	ok := t.Kind() == reflect.Struct
+	return ok
 }

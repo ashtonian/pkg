@@ -41,7 +41,8 @@ func (n *outNode) hasRedaction() bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(n.items, (*outNode).hasRedaction)
+	hasRedaction := slices.ContainsFunc(n.items, (*outNode).hasRedaction)
+	return hasRedaction
 }
 
 type outKind uint8
@@ -63,9 +64,15 @@ type outEntry struct {
 	commented bool
 }
 
-func scalarNode(v any) *outNode { return &outNode{kind: outScalar, scalar: v} }
+func scalarNode(v any) *outNode {
+	node := &outNode{kind: outScalar, scalar: v}
+	return node
+}
 
-func redactedNode() *outNode { return &outNode{kind: outScalar, scalar: redactedValue, redacted: true} }
+func redactedNode() *outNode {
+	node := &outNode{kind: outScalar, scalar: redactedValue, redacted: true}
+	return node
+}
 
 // valueTree shares key and scalar projection across raw and redacted output.
 // Sensitive containers stay whole so policies can also withhold their keys.
@@ -84,13 +91,15 @@ func (w *valueTree) root(cfg any) *outNode {
 	v := reflect.ValueOf(cfg)
 	// Judged by type first: a pointer chain that never reaches a struct can
 	// hold its own address, and following its values would never end.
-	if !v.IsValid() || !isBranch(derefType(v.Type())) {
+	matched := !v.IsValid() || !isBranch(derefType(v.Type()))
+	if matched {
 		empty := &outNode{kind: outMap}
 		return empty
 	}
 	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
-			return &outNode{kind: outMap}
+			root := &outNode{kind: outMap}
+			return root
 		}
 		v = v.Elem()
 	}
@@ -142,7 +151,8 @@ func (w *valueTree) fields(n *outNode, val reflect.Value, c cursor) {
 // field of the struct reads is no key the remain field could hold.
 func (w *valueTree) spliceCollected(n *outNode, schema *schemaNode, path keyPath, collected map[string]any) {
 	for _, name := range slices.Sorted(maps.Keys(collected)) {
-		if !schema.collects(memberSegment(name)) {
+		s := memberSegment(name)
+		if !schema.collects(s) {
 			w.err = fmt.Errorf("config: the policy's result for %s sets %s, which a field reads, not its remain field", path.any(), path.member(name))
 			return
 		}
@@ -152,7 +162,8 @@ func (w *valueTree) spliceCollected(n *outNode, schema *schemaNode, path keyPath
 
 func (w *valueTree) value(v reflect.Value, s site) *outNode {
 	c := cursor{tagged: s.sensitive, covered: s.named, owner: Field{Type: v.Type()}}
-	return w.atValue(v, c)
+	atValue := w.atValue(v, c)
+	return atValue
 }
 
 func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
@@ -161,11 +172,14 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 	for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Interface {
 		interfaceValue = interfaceValue || elem.Kind() == reflect.Interface
 		if elem.IsNil() {
-			return w.project(c, &outNode{kind: outNull})
+			atValue := w.project(c, &outNode{kind: outNull})
+			return atValue
 		}
-		if elem.Kind() == reflect.Pointer {
+		kind := elem.Kind()
+		if kind == reflect.Pointer {
 			if !w.enter(elem) {
-				return w.project(c, scalarNode(cycleValue))
+				atValue := w.project(c, scalarNode(cycleValue))
+				return atValue
 			}
 			defer delete(w.visiting, visitOf(elem))
 		}
@@ -181,36 +195,45 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		// Pointer guards are already held; descend from the dereferenced value.
 		n := inner.atValue(elem, c)
 		w.err = inner.err
-		return w.project(c, n)
+		atValue := w.project(c, n)
+		return atValue
 	}
 	switch {
 	case isBranch(elem.Type()):
 		if !w.raw && sensitive && interfaceValue {
-			return redactedNode()
+			atValue := redactedNode()
+			return atValue
 		}
 		n := &outNode{kind: outMap}
 		w.fields(n, elem, c)
 		return n
 	case expandable(elem.Type()):
-		if (elem.Kind() == reflect.Map || elem.Kind() == reflect.Slice) && elem.IsNil() {
-			return w.project(c, &outNode{kind: outNull})
+		matched := (elem.Kind() == reflect.Map || elem.Kind() == reflect.Slice) && elem.IsNil()
+		if matched {
+			atValue := w.project(c, &outNode{kind: outNull})
+			return atValue
 		}
 		if !w.raw && sensitive {
-			return redactedNode()
+			atValue := redactedNode()
+			return atValue
 		}
-		if elem.Kind() != reflect.Array {
+		kind := elem.Kind()
+		if kind != reflect.Array {
 			if !w.enter(elem) {
-				return w.project(c, scalarNode(cycleValue))
+				atValue := w.project(c, scalarNode(cycleValue))
+				return atValue
 			}
 			defer delete(w.visiting, visitOf(elem))
 		}
-		if elem.Kind() == reflect.Map {
+		kind = elem.Kind()
+		if kind == reflect.Map {
 			n := &outNode{kind: outMap}
 			for _, e := range sortedEntries(elem) {
 				n.entries = append(n.entries, outEntry{key: e.name, node: w.atValue(e.value, c.intoEntry(segment{kind: segKey, name: e.name}, elem.Type().Elem()))})
 			}
 			if len(n.entries) == 0 {
-				return w.project(c, n)
+				atValue := w.project(c, n)
+				return atValue
 			}
 			return n
 		}
@@ -219,7 +242,8 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 			n.items = append(n.items, w.atValue(elem.Index(i), c.intoEntry(segment{kind: segIndex, index: i}, elem.Type().Elem())))
 		}
 		if len(n.items) == 0 {
-			return w.project(c, n)
+			atValue := w.project(c, n)
+			return atValue
 		}
 		return n
 	}
@@ -227,24 +251,30 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		c.owner.Sensitive = true
 	}
 	if !w.raw && c.sensitive() {
-		return redactedNode()
+		atValue := redactedNode()
+		return atValue
 	}
 	if !w.raw {
-		if masked, changed := redactByteText(elem); changed {
-			return w.project(c, &outNode{kind: outScalar, scalar: masked, redacted: true})
+		masked, changed := redactByteText(elem)
+		if changed {
+			atValue := w.project(c, &outNode{kind: outScalar, scalar: masked, redacted: true})
+			return atValue
 		}
 	}
 	value, err := scalarOf(elem)
 	if err != nil {
 		w.err = fmt.Errorf("config: projecting %s: %w", c.path.orRoot(), err)
-		return &outNode{kind: outNull}
+		atValue := &outNode{kind: outNull}
+		return atValue
 	}
-	return w.project(c, scalarNode(value))
+	atValue := w.project(c, scalarNode(value))
+	return atValue
 }
 
 func (w *valueTree) project(c cursor, n *outNode) *outNode {
 	if !w.raw && n.kind == outScalar {
-		if text, ok := n.scalar.(string); ok {
+		text, ok := n.scalar.(string)
+		if ok {
 			masked := RedactText(text)
 			n.scalar, n.redacted = masked, n.redacted || masked != text
 		}
@@ -254,7 +284,8 @@ func (w *valueTree) project(c cursor, n *outNode) *outNode {
 	}
 	field := cloneField(c.owner)
 	field.Sensitive = c.sensitive()
-	return scalarNode(w.leaf(c.path.String(), field, n.plain()))
+	project := scalarNode(w.leaf(c.path.String(), field, n.plain()))
+	return project
 }
 
 func (w *valueTree) enter(v reflect.Value) bool {
@@ -272,11 +303,14 @@ func expandable(t reflect.Type) bool {
 	if opaque(t) {
 		return false
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Map:
-		return keyCodecOf(t.Key()) != nil
+		ok := keyCodecOf(t.Key()) != nil
+		return ok
 	case reflect.Slice, reflect.Array:
-		return t.Elem().Kind() != reflect.Uint8
+		ok := t.Elem().Kind() != reflect.Uint8
+		return ok
 	}
 	return false
 }
@@ -286,33 +320,46 @@ var durationType = reflect.TypeFor[time.Duration]()
 // scalarOf uses the decoder's scalar forms; custom decoders must accept their
 // text marshaler's representation.
 func scalarOf(v reflect.Value) (any, error) {
-	if v.Type() == durationType {
-		return time.Duration(v.Int()).String(), nil
+	vType := v.Type()
+	if vType == durationType {
+		duration := time.Duration(v.Int()).String()
+		return duration, nil
 	}
-	if m, ok := textMarshaler(v); ok {
+	m, ok := textMarshaler(v)
+	if ok {
 		b, err := m.MarshalText()
-		return string(b), err
+		s := string(b)
+		return s, err
 	}
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Bool:
-		return v.Bool(), nil
+		matched := v.Bool()
+		return matched, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return v.Int(), nil
+		vInt := v.Int()
+		return vInt, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return v.Uint(), nil
+		vUint := v.Uint()
+		return vUint, nil
 	case reflect.Float32, reflect.Float64:
-		return v.Float(), nil
+		float := v.Float()
+		return float, nil
 	case reflect.String:
-		return v.String(), nil
+		vString := v.String()
+		return vString, nil
 	case reflect.Slice:
-		if v.Type().Elem().Kind() == reflect.Uint8 {
+		elem := v.Type().Elem().Kind()
+		if elem == reflect.Uint8 {
 			if v.IsNil() {
 				return nil, nil
 			}
-			return string(v.Bytes()), nil
+			s := string(v.Bytes())
+			return s, nil
 		}
 	case reflect.Array:
-		if v.Type().Elem().Kind() == reflect.Uint8 {
+		elem := v.Type().Elem().Kind()
+		if elem == reflect.Uint8 {
 			values := make([]any, v.Len())
 			for i := range v.Len() {
 				values[i] = v.Index(i).Uint()
@@ -320,18 +367,23 @@ func scalarOf(v reflect.Value) (any, error) {
 			return values, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %s has no scalar representation; implement encoding.TextMarshaler", ErrSchema, gowalker.TypeText(v.Type()))
+	err := fmt.Errorf("%w: %s has no scalar representation; implement encoding.TextMarshaler", ErrSchema, gowalker.TypeText(v.Type()))
+	return nil, err
 }
 
 func textMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
-	if m, ok := v.Interface().(encoding.TextMarshaler); ok {
+	m, ok := v.Interface().(encoding.TextMarshaler)
+	if ok {
 		return m, true
 	}
-	if reflect.PointerTo(v.Type()).Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+	pointerTo := reflect.PointerTo(v.Type())
+	typeFor := reflect.TypeFor[encoding.TextMarshaler]()
+	if pointerTo.Implements(typeFor) {
 		// Map values are not addressable; use a copy for pointer-receiver methods.
 		p := reflect.New(v.Type())
 		p.Elem().Set(deepcopy.Value(v))
-		return p.Interface().(encoding.TextMarshaler), true
+		marshaler := p.Interface().(encoding.TextMarshaler)
+		return marshaler, true
 	}
 	return nil, false
 }
@@ -380,7 +432,8 @@ func RedactedTree(cfg any) map[string]any {
 // representation, or its text marshaler fails. No partial tree is returned.
 // It does not decode default or example tags.
 func RedactedTreeChecked(cfg any) (map[string]any, error) {
-	return (&valueTree{visiting: map[visit]bool{}}).tree(cfg)
+	redactedTreeChecked, err := (&valueTree{visiting: map[visit]bool{}}).tree(cfg)
+	return redactedTreeChecked, err
 }
 
 // Tree returns cfg as nested maps, lists and decoder-compatible scalars,
@@ -391,7 +444,10 @@ func RedactedTreeChecked(cfg any) (map[string]any, error) {
 // Like [Fields], it checks only that a type's structure is sound, so it can
 // export a type whose tags are wrong. Each key a koanf:",remain" field
 // collects is a key of its section, sensitive or not.
-func Tree(cfg any) (map[string]any, error) { return TreeFunc(cfg, nil) }
+func Tree(cfg any) (map[string]any, error) {
+	tree, err := TreeFunc(cfg, nil)
+	return tree, err
+}
 
 // TreeFunc projects cfg into a tree, replacing each leaf with leaf's result.
 // The key uses the package's grammar; Field carries the declared metadata.
@@ -410,7 +466,8 @@ func Tree(cfg any) (map[string]any, error) { return TreeFunc(cfg, nil) }
 // its Field would not say what the tag meant.
 func TreeFunc(cfg any, leaf func(key string, f Field, v any) any) (map[string]any, error) {
 	w := &valueTree{visiting: map[visit]bool{}, raw: true, structural: leaf == nil, leaf: leaf}
-	return w.tree(cfg)
+	treeFunc, err := w.tree(cfg)
+	return treeFunc, err
 }
 
 func (w *valueTree) tree(cfg any) (map[string]any, error) {
@@ -496,7 +553,8 @@ func (y *yamlWriter) sequence(n *outNode, indent int, commented bool, commentInd
 func yamlInline(n *outNode) string {
 	switch n.kind {
 	case outScalar:
-		return yamlScalar(n.scalar)
+		inline := yamlScalar(n.scalar)
+		return inline
 	case outMap:
 		return "{}"
 	case outList:
@@ -513,7 +571,8 @@ func yamlScalar(v any) string {
 	text := strings.TrimSuffix(string(b), "\n")
 	if err != nil || strings.Contains(text, "\n") {
 		j, _ := json.Marshal(v)
-		return string(j)
+		scalar := string(j)
+		return scalar
 	}
 	return text
 }
@@ -586,13 +645,18 @@ func scalarText(v any) string {
 	case string:
 		return s
 	case bool:
-		return strconv.FormatBool(s)
+		text := strconv.FormatBool(s)
+		return text
 	case int64:
-		return strconv.FormatInt(s, 10)
+		text := strconv.FormatInt(s, 10)
+		return text
 	case uint64:
-		return strconv.FormatUint(s, 10)
+		text := strconv.FormatUint(s, 10)
+		return text
 	case float64:
-		return strconv.FormatFloat(s, 'g', -1, 64)
+		text := strconv.FormatFloat(s, 'g', -1, 64)
+		return text
 	}
-	return fmt.Sprint(v)
+	text := fmt.Sprint(v)
+	return text
 }

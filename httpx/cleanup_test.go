@@ -82,7 +82,10 @@ func TestDrainAndClosePreservesReadAndCloseErrorsAndEOFProof(t *testing.T) {
 		{name: "joined EOF does not hide another error", err: errors.Join(io.EOF, readErr)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			body := &cleanupBody{read: func(buffer []byte) (int, error) { return copy(buffer, "abc"), test.err }, closeErr: closeErr}
+			body := &cleanupBody{read: func(buffer []byte) (int, error) {
+				n := copy(buffer, "abc")
+				return n, test.err
+			}, closeErr: closeErr}
 			result := DrainAndClose(t.Context(), body, 3)
 			if result.BytesDrained != 3 || result.EOF != test.eof || result.CloseErr != closeErr || body.reads != 1 || body.closes != 1 {
 				t.Fatalf("result=%+v reads=%d closes=%d", result, body.reads, body.closes)
@@ -136,7 +139,11 @@ func TestDrainAndCloseAlwaysClosesOnInvalidBudgetAndCancellation(t *testing.T) {
 			case "between reads":
 				wantReads = 1
 			}
-			body := &cleanupBody{read: func(buffer []byte) (int, error) { cancel(); return copy(buffer, "a"), nil }, closeErr: closeErr}
+			body := &cleanupBody{read: func(buffer []byte) (int, error) {
+				cancel()
+				n := copy(buffer, "a")
+				return n, nil
+			}, closeErr: closeErr}
 			result := DrainAndClose(ctx, body, budget)
 			if !errors.Is(result.DrainErr, wantErr) || result.CloseErr != closeErr || body.reads != wantReads || body.closes != 1 || result.EOF {
 				t.Fatalf("result=%+v reads=%d closes=%d", result, body.reads, body.closes)
@@ -157,7 +164,12 @@ func TestDrainAndCloseCannotInterruptAnUncooperativeReader(t *testing.T) {
 	reading, unblock := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
 	defer release()
-	body := &cleanupBody{read: func(buffer []byte) (int, error) { close(reading); <-unblock; return copy(buffer, "a"), nil }}
+	body := &cleanupBody{read: func(buffer []byte) (int, error) {
+		close(reading)
+		<-unblock
+		n := copy(buffer, "a")
+		return n, nil
+	}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan CleanupResult, 1)
@@ -182,7 +194,8 @@ type cleanupTransport struct {
 }
 
 func (transport *cleanupTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{"Content-Type": {ContentTypeJSON}}, Body: transport.body, Request: request}, nil
+	roundTrip := &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{"Content-Type": {ContentTypeJSON}}, Body: transport.body, Request: request}
+	return roundTrip, nil
 }
 
 func (transport *cleanupTransport) CloseIdleConnections() { transport.idleCloses++ }
@@ -203,7 +216,8 @@ func TestDrainAndCloseLeavesProtocolDecisionAndTransportOwnershipWithCaller(t *t
 		t.Fatalf("response=%v error=%v reads=%d closes=%d", response, err, body.reads, body.closes)
 	}
 	result := DrainAndClose(ctx, response.Body, 3)
-	if result.BytesDrained != 3 || result.EOF || result.DrainErr != nil || result.CloseErr != nil || body.closes != 1 || transport.idleCloses != 0 || ctx.Err() != nil || response.StatusCode != http.StatusBadRequest {
+	unexpected := result.BytesDrained != 3 || result.EOF || result.DrainErr != nil || result.CloseErr != nil || body.closes != 1 || transport.idleCloses != 0 || ctx.Err() != nil || response.StatusCode != http.StatusBadRequest
+	if unexpected {
 		t.Fatalf("result=%+v bodyCloses=%d transportCloses=%d context=%v status=%d", result, body.closes, transport.idleCloses, ctx.Err(), response.StatusCode)
 	}
 }

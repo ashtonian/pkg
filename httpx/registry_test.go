@@ -10,7 +10,10 @@ import (
 
 type namedCodec string
 
-func (c namedCodec) ContentType() string        { return string(c) }
+func (c namedCodec) ContentType() string {
+	contentType := string(c)
+	return contentType
+}
 func (namedCodec) Encode(any) ([]byte, error)   { return nil, nil }
 func (namedCodec) Decode(_ []byte, _ any) error { return nil }
 
@@ -41,11 +44,13 @@ func TestRegisteredCodecsAreOrderedByContentType(t *testing.T) {
 	}
 	first := codecs.acceptValue()
 	for range 20 {
-		if got := codecs.acceptValue(); got != first {
+		got := codecs.acceptValue()
+		if got != first {
 			t.Fatalf("Accept changed between requests: %q vs %q", first, got)
 		}
 	}
-	if !slices.IsSorted(RegisteredEncodings()) {
+	registeredEncodings := RegisteredEncodings()
+	if !slices.IsSorted(registeredEncodings) {
 		t.Fatalf("encodings = %v, want sorted", RegisteredEncodings())
 	}
 }
@@ -57,7 +62,8 @@ func TestRegisterRejectsNil(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
+				r := recover()
+				if r == nil {
 					t.Fatal("a nil registration must panic at init time")
 				}
 			}()

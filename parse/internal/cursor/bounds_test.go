@@ -26,7 +26,8 @@ func checkMsgpackBounds(data []byte) error {
 	if err != nil {
 		return err
 	}
-	return w.end()
+	err = w.end()
+	return err
 }
 
 func TestCheckMsgpackBounds_AcceptsEncodedEnvelopes(t *testing.T) {

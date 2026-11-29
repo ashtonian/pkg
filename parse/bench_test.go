@@ -65,7 +65,8 @@ func BenchmarkResourcePage(b *testing.B) {
 		b.Fatalf("page: %+v, %v", page, err)
 	}
 	for b.Loop() {
-		if _, err := r.Page(rows, plan); err != nil {
+		_, err = r.Page(rows, plan)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -80,7 +81,8 @@ func BenchmarkResourceKey(b *testing.B) {
 		b.Fatalf("key: %v, %v", k, err)
 	}
 	for b.Loop() {
-		if _, err := r.Key(row); err != nil {
+		_, err = r.Key(row)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -97,11 +99,14 @@ func BenchmarkParseList(b *testing.B) {
 		"page_size":     {"25"},
 		"include_total": {"true"},
 	}
-	if req, err := r.ParseList(q); err != nil || req.Filter() == nil {
+	req, err := r.ParseList(q)
+	unexpected := err != nil || req.Filter() == nil
+	if unexpected {
 		b.Fatalf("parse: %+v, %v", req, err)
 	}
 	for b.Loop() {
-		if _, err := r.ParseList(q); err != nil {
+		_, err = r.ParseList(q)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -111,11 +116,13 @@ func BenchmarkParseList(b *testing.B) {
 func BenchmarkParseMergePatch(b *testing.B) {
 	r := benchWidgetResource(b)
 	body := []byte(`{"name":"pump","status":"inactive","rank":7}`)
-	if p, err := r.ParseMergePatch(body); err != nil || len(p.Operations) != 3 {
+	p, err := r.ParseMergePatch(body)
+	if err != nil || len(p.Operations) != 3 {
 		b.Fatalf("parse: %+v, %v", p, err)
 	}
 	for b.Loop() {
-		if _, err := r.ParseMergePatch(body); err != nil {
+		_, err = r.ParseMergePatch(body)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -125,11 +132,13 @@ func BenchmarkParseMergePatch(b *testing.B) {
 func BenchmarkParseJSONPatch(b *testing.B) {
 	r := benchWidgetResource(b)
 	body := []byte(`[{"op":"replace","path":"/name","value":"pump"},{"op":"replace","path":"/rank","value":7}]`)
-	if p, err := r.ParsePatch(body); err != nil || len(p.Operations) != 2 {
+	p, err := r.ParsePatch(body)
+	if err != nil || len(p.Operations) != 2 {
 		b.Fatalf("parse: %+v, %v", p, err)
 	}
 	for b.Loop() {
-		if _, err := r.ParsePatch(body); err != nil {
+		_, err = r.ParsePatch(body)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}

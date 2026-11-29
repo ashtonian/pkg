@@ -34,7 +34,8 @@ func WalkValue(root any, fn ValueVisitor, options ...WalkOption) error {
 	if err != nil {
 		return err
 	}
-	return s.WalkValue(root, fn, options...)
+	err = s.WalkValue(root, fn, options...)
+	return err
 }
 
 // WalkValue uses the same root binding as Accessor.Get. Nil values are visited as
@@ -45,25 +46,31 @@ func (s *Schema) WalkValue(root any, fn ValueVisitor, options ...WalkOption) err
 	if err != nil {
 		return err
 	}
-	return s.WalkValueReflect(v, fn, options...)
+	err = s.WalkValueReflect(v, fn, options...)
+	return err
 }
 
 // WalkValueReflect takes the exact declared root with no implicit pointer
 // unwrapping at the root.
 // Returned values are borrowed. Functions/channels/unsafe pointers are leaves.
 func (s *Schema) WalkValueReflect(root reflect.Value, fn ValueVisitor, options ...WalkOption) error {
-	if !root.IsValid() || root.Type() != s.Type() {
-		return failure("walkvalue", ErrType, s.Type(), emptyPath, -1, nil)
+	matched := !root.IsValid() || root.Type() != s.Type()
+	if matched {
+		err := failure("walkvalue", ErrType, s.Type(), emptyPath, -1, nil)
+		return err
 	}
 	settings, err := walkOptions(options)
 	if err != nil {
-		return failure("walkvalue", err, s.Type(), emptyPath, -1, nil)
+		err = failure("walkvalue", err, s.Type(), emptyPath, -1, nil)
+		return err
 	}
 	if settings.declared {
-		return failure("walkvalue", ErrType, s.Type(), emptyPath, -1, errDeclaredValueWalk)
+		err = failure("walkvalue", ErrType, s.Type(), emptyPath, -1, errDeclaredValueWalk)
+		return err
 	}
 	if fn == nil {
-		return failure("walkvalue", ErrType, s.Type(), emptyPath, -1, nil)
+		err = failure("walkvalue", ErrType, s.Type(), emptyPath, -1, nil)
+		return err
 	}
 	w := valueWalk{schema: s, settings: settings, fn: fn, active: make(map[valueID]bool)}
 	err = w.visit(root, s.root, nil, emptyPath, 0)
@@ -82,14 +89,18 @@ type valueID struct {
 }
 
 func referenceID(v reflect.Value) (valueID, bool) {
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Pointer, reflect.Map:
 		if !v.IsNil() {
-			return valueID{typ: v.Type(), pointer: v.Pointer()}, true
+			id := valueID{typ: v.Type(), pointer: v.Pointer()}
+			return id, true
 		}
 	case reflect.Slice:
-		if v.Len() > 0 {
-			return valueID{typ: v.Type(), pointer: v.Pointer(), length: v.Len(), capacity: v.Cap()}, true
+		vLen := v.Len()
+		if vLen > 0 {
+			id := valueID{typ: v.Type(), pointer: v.Pointer(), length: v.Len(), capacity: v.Cap()}
+			return id, true
 		}
 	}
 	return valueID{}, false
@@ -106,24 +117,30 @@ type valueWalk struct {
 func (w *valueWalk) emit(v reflect.Value, shape *Shape, field *Field, p path.Path, depth int, kind VisitKind) (Control, error) {
 	control, err := w.fn(ValueVisit{Shape: shape, Field: field, Value: reachedValue(v, p), Path: p, Kind: kind, Depth: depth})
 	if err != nil {
-		return control, failure("walkvalue", ErrCallback, shape.typ, p, p.Len()-1, err)
+		err = failure("walkvalue", ErrCallback, shape.typ, p, p.Len()-1, err)
+		return control, err
 	}
-	if err := controlError(control); err != nil {
+	err = controlError(control)
+	if err != nil {
 		if err == errWalkStopped {
 			return control, err
 		}
-		return control, failure("walkvalue", err, shape.typ, p, p.Len()-1, nil)
+		err = failure("walkvalue", err, shape.typ, p, p.Len()-1, nil)
+		return control, err
 	}
 	return control, nil
 }
 
 func (w *valueWalk) visit(v reflect.Value, shape *Shape, field *Field, p path.Path, depth int) error {
 	w.nodes++
-	if depth > w.settings.limits.MaxDepth || w.nodes > w.settings.limits.MaxNodes || p.Len() > w.schema.engine.settings.limits.MaxPathSteps {
-		return failure("walkvalue", ErrLimit, shape.typ, p, p.Len()-1, nil)
+	matched := depth > w.settings.limits.MaxDepth || w.nodes > w.settings.limits.MaxNodes || p.Len() > w.schema.engine.settings.limits.MaxPathSteps
+	if matched {
+		err := failure("walkvalue", ErrLimit, shape.typ, p, p.Len()-1, nil)
+		return err
 	}
 	if !v.CanInterface() {
-		return failure("walkvalue", ErrAccess, v.Type(), p, p.Len()-1, nil)
+		err := failure("walkvalue", ErrAccess, v.Type(), p, p.Len()-1, nil)
+		return err
 	}
 	id, reference := referenceID(v)
 	if reference && !shape.atomic && w.active[id] {
@@ -139,8 +156,9 @@ func (w *valueWalk) visit(v reflect.Value, shape *Shape, field *Field, p path.Pa
 		defer delete(w.active, id)
 	}
 	if control != SkipChildren && !shape.atomic {
-		if err := w.children(v, shape, p, depth); err != nil {
-			return err
+		childrenErr := w.children(v, shape, p, depth)
+		if childrenErr != nil {
+			return childrenErr
 		}
 	}
 	if w.settings.leave {
@@ -150,7 +168,8 @@ func (w *valueWalk) visit(v reflect.Value, shape *Shape, field *Field, p path.Pa
 }
 
 func (w *valueWalk) children(v reflect.Value, shape *Shape, p path.Path, depth int) error {
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Pointer, reflect.Interface:
 		if v.IsNil() {
 			return nil
@@ -158,30 +177,36 @@ func (w *valueWalk) children(v reflect.Value, shape *Shape, p path.Path, depth i
 		a := Accessor{schema: w.schema}
 		child, err := a.elementShape(shape, v.Elem())
 		if err != nil {
-			return failure("walkvalue", err, v.Elem().Type(), p, p.Len()-1, nil)
+			err = failure("walkvalue", err, v.Elem().Type(), p, p.Len()-1, nil)
+			return err
 		}
-		return w.visit(v.Elem(), child, nil, p.Append(path.Deref()), depth+1)
+		err = w.visit(v.Elem(), child, nil, p.Append(path.Deref()), depth+1)
+		return err
 	case reflect.Struct:
 		for _, field := range shape.fields {
 			value, missing, err := w.fieldValue(v, shape, field)
 			if err != nil {
-				return failure("walkvalue", err, field.shape.typ, p.Append(path.Field(field.name)), p.Len(), nil)
+				err = failure("walkvalue", err, field.shape.typ, p.Append(path.Field(field.name)), p.Len(), nil)
+				return err
 			}
 			if missing {
 				continue
 			}
-			if err := w.visit(value, field.shape, field, p.Append(path.Field(field.name)), depth+1); err != nil {
+			err = w.visit(value, field.shape, field, p.Append(path.Field(field.name)), depth+1)
+			if err != nil {
 				return err
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < v.Len(); i++ {
-			if err := w.visit(v.Index(i), shape.elem, nil, p.Append(path.Index(i)), depth+1); err != nil {
+			err := w.visit(v.Index(i), shape.elem, nil, p.Append(path.Index(i)), depth+1)
+			if err != nil {
 				return err
 			}
 		}
 	case reflect.Map:
-		return w.mapValues(v, shape, p, depth)
+		err := w.mapValues(v, shape, p, depth)
+		return err
 	}
 	return nil
 }
@@ -202,23 +227,28 @@ func (w *valueWalk) fieldValue(v reflect.Value, shape *Shape, field *Field) (ref
 }
 
 func (w *valueWalk) mapValues(v reflect.Value, shape *Shape, p path.Path, depth int) error {
-	if v.Len() == 0 {
+	vLen := v.Len()
+	if vLen == 0 {
 		return nil
 	}
 	stringKeys := v.Type().Key().Kind() == reflect.String
 	if !stringKeys && w.settings.less == nil && !w.settings.unordered {
-		return failure("walkvalue", ErrKey, shape.typ, p, p.Len()-1, nil)
+		err := failure("walkvalue", ErrKey, shape.typ, p, p.Len()-1, nil)
+		return err
 	}
 	visitEntry := func(key, value reflect.Value) error {
 		if !key.Comparable() || !key.Equal(key) {
-			return failure("walkvalue", ErrKey, shape.typ, p, p.Len()-1, nil)
+			err := failure("walkvalue", ErrKey, shape.typ, p, p.Len()-1, nil)
+			return err
 		}
-		return w.visit(value, shape.elem, nil, p.Append(path.Key(key.Interface())), depth+1)
+		err := w.visit(value, shape.elem, nil, p.Append(path.Key(key.Interface())), depth+1)
+		return err
 	}
 	if !stringKeys && w.settings.unordered {
 		iterator := v.MapRange()
 		for iterator.Next() {
-			if err := visitEntry(iterator.Key(), iterator.Value()); err != nil {
+			err := visitEntry(iterator.Key(), iterator.Value())
+			if err != nil {
 				return err
 			}
 		}
@@ -226,17 +256,26 @@ func (w *valueWalk) mapValues(v reflect.Value, shape *Shape, p path.Path, depth 
 	}
 	// Bound materialized keys before allocating/sorting them. A caller can prune
 	// the map node to inspect a large map without traversing its entries.
-	if v.Len() > w.settings.limits.MaxNodes-w.nodes {
-		return failure("walkvalue", ErrLimit, shape.typ, p, p.Len()-1, nil)
+	vLen = v.Len()
+	if vLen > w.settings.limits.MaxNodes-w.nodes {
+		err := failure("walkvalue", ErrLimit, shape.typ, p, p.Len()-1, nil)
+		return err
 	}
 	keys := v.MapKeys()
 	if stringKeys {
-		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+		sort.Slice(keys, func(i, j int) bool {
+			less := keys[i].String() < keys[j].String()
+			return less
+		})
 	} else {
-		sort.SliceStable(keys, func(i, j int) bool { return w.settings.less(keys[i], keys[j]) })
+		sort.SliceStable(keys, func(i, j int) bool {
+			less := w.settings.less(keys[i], keys[j])
+			return less
+		})
 	}
 	for _, key := range keys {
-		if err := visitEntry(key, v.MapIndex(key)); err != nil {
+		err := visitEntry(key, v.MapIndex(key))
+		if err != nil {
 			return err
 		}
 	}

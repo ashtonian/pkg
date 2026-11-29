@@ -54,7 +54,10 @@ func ckStockDB(t *testing.T, b sqlBackend, db *sql.DB) {
 			i++
 		}
 	}
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	b.load(t, db, sqlTable{name: "ck_stock", key: []string{"warehouse_id", "sku"}, columns: []sqlColumn{text("warehouse_id"), text("sku"), column[int64]("qty").required(), text("name")}}, rows)
 }
 
@@ -80,9 +83,13 @@ func testCompositeKeyPaging(t *testing.T, b sqlBackend) {
 		}
 		req, err := r.ParseList(q)
 		require.NoError(t, err)
-		return listPage(t, r, req, parse.Scope{})
+		page := listPage(t, r, req, parse.Scope{})
+		return page
 	}
-	keyOf := func(s ckStock) string { return s.WarehouseID + "/" + s.SKU }
+	keyOf := func(s ckStock) string {
+		keyOf := s.WarehouseID + "/" + s.SKU
+		return keyOf
+	}
 	for _, field := range []string{"", "warehouse_id", "sku", "qty", "name"} {
 		for _, sort := range []string{field, "-" + field} {
 			if sort == "-" {
@@ -203,7 +210,10 @@ func testCompositeKeyUpdates(t *testing.T, b sqlBackend) {
 // writes Value(), upper-cased, and scans the text back as it is.
 type skuCode string
 
-func (c skuCode) Value() (driver.Value, error) { return strings.ToUpper(string(c)), nil }
+func (c skuCode) Value() (driver.Value, error) {
+	upper := strings.ToUpper(string(c))
+	return upper, nil
+}
 
 type skuItem struct {
 	ID   skuCode  `json:"id"   db:"id"  parse:"filter,sort"`
@@ -334,7 +344,8 @@ func runUUIDKeyRanges(t *testing.T, b sqlBackend) {
 			var evaluated []uuid.UUID
 			for _, id := range keys {
 				row := filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
-					return id, column.Column == "id"
+					ok := column.Column == "id"
+					return id, ok
 				})
 				truth, err := filter.Evaluate(req.Filter().AST().Root, row)
 				require.NoError(t, err)
@@ -354,7 +365,10 @@ func runUUIDKeyRanges(t *testing.T, b sqlBackend) {
 			}
 			selected := parsetest.ItemIDs(page, func(k uuidKeyed) uuid.UUID { return k.ID })
 			assert.Equal(t, want, selected, provider.Name())
-			assert.True(t, slices.IsSortedFunc(selected, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }), "sorted by id")
+			assert.True(t, slices.IsSortedFunc(selected, func(a, b uuid.UUID) int {
+				cmp := strings.Compare(a.String(), b.String())
+				return cmp
+			}), "sorted by id")
 		})
 	}
 }
@@ -434,15 +448,21 @@ func ktResources(t *testing.T, p *parse.Provider) ktGraph {
 // PostgreSQL's precision, after t0, and t2 a second after it.
 func ktInstants() (t0, t1, t2 time.Time) {
 	t0 = time.Date(2026, time.January, 2, 3, 4, 5, 123456000, time.UTC)
-	return t0, t0.Add(time.Microsecond), t0.Add(time.Second)
+	t1 = t0.Add(time.Microsecond)
+	t2 = t0.Add(time.Second)
+	return t0, t1, t2
 }
 
 // ktText is a timestamp as a key's text names it (core.KeyTextOf).
-func ktText(at time.Time) string { return core.FormatTimestamp(at) }
+func ktText(at time.Time) string {
+	text := core.FormatTimestamp(at)
+	return text
+}
 
 // ktReadingText is a reading's key as a key's text names it.
 func ktReadingText(device string, at time.Time) string {
-	return `["` + device + `","` + ktText(at) + `"]`
+	readingText := `["` + device + `","` + ktText(at) + `"]`
+	return readingText
 }
 
 // ktFixture stores decimals under other spellings than their canonical
@@ -455,9 +475,18 @@ func ktFixture(t *testing.T, db *sql.DB, b sqlBackend) {
 	t.Helper()
 	ktT0, ktT1, ktT2 := ktInstants()
 	price := column[decimal.Decimal]("id").required().holding(Postgres, "NUMERIC(30,2)")
-	scaled := func(name string) sqlColumn { return column[decimal.Decimal](name).required() }
-	text := func(name string) sqlColumn { return column[string](name).required() }
-	at := func(name string) sqlColumn { return column[time.Time](name).required() }
+	scaled := func(name string) sqlColumn {
+		scaled := column[decimal.Decimal](name).required()
+		return scaled
+	}
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
+	at := func(name string) sqlColumn {
+		required := column[time.Time](name).required()
+		return required
+	}
 	for _, f := range []struct {
 		table sqlTable
 		rows  [][]any
@@ -623,7 +652,10 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		prices := crxPage(t, g.prices, url.Values{filter.ParamExpand: {"notes,tags"}})
 		assert.Equal(t, map[string][]string{"1.5": {"n1", "n3"}, "12345678901234567890": {"n2"}, "12345678901234567891": {"n4"}}, prices.Relations["notes"])
 		assert.Equal(t, map[string]string{"n1": "1.5", "n2": "12345678901234567890", "n3": "1.5", "n4": "12345678901234567891"},
-			ktExpanded(t, prices, "notes", func(n ktNote) string { return n.PriceID.String() }))
+			ktExpanded(t, prices, "notes", func(n ktNote) string {
+				priceID := n.PriceID.String()
+				return priceID
+			}))
 		assert.Equal(t, []string{"blue", "green", "red"}, slices.Sorted(maps.Keys(ktExpanded(t, prices, "tags", crxTagKeyOf))))
 
 		notes := crxPage(t, g.notes, url.Values{filter.ParamExpand: {"price"}})
@@ -659,7 +691,10 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		}, ktPriceKey)
 		assert.Equal(t, []string{"1.5", "12345678901234567890"}, prices)
 		assert.Equal(t, []string{"1.5=a", "2=two", "12345678901234567890=b", "12345678901234567891=bigger"},
-			ktNames(t, g.prices, func(p ktPrice) string { return ktPriceKey(p) + "=" + p.Name }))
+			ktNames(t, g.prices, func(p ktPrice) string {
+				name := ktPriceKey(p) + "=" + p.Name
+				return name
+			}))
 
 		readings := ktBatch(t, g.readings, []parse.RowUpdate{
 			{Key: parse.Key{"d2", ktT0}, Patch: ktPatch(t, g.readings, `{"value":8}`)},
@@ -667,7 +702,10 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		}, ktReadingKey)
 		assert.Equal(t, []string{"d1/" + ktText(ktT1), "d2/" + ktText(ktT0)}, readings)
 		assert.Equal(t, []string{"d1/" + ktText(ktT0) + "=1", "d1/" + ktText(ktT1) + "=7", "d2/" + ktText(ktT0) + "=8"},
-			ktNames(t, g.readings, func(r ktReading) string { return ktReadingKey(r) + "=" + fmt.Sprint(r.Value) }))
+			ktNames(t, g.readings, func(r ktReading) string {
+				name := ktReadingKey(r) + "=" + fmt.Sprint(r.Value)
+				return name
+			}))
 
 		ticks := ktBatch(t, g.ticks, []parse.RowUpdate{
 			{Key: parse.Key{ktT2.In(time.FixedZone("", 7200))}, Patch: ktPatch(t, g.ticks, `{"name":"deux"}`)},
@@ -726,10 +764,16 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		_, g := setup(t)
 		crxUpdate(t, g.readings, `{"value":9}`, parse.ByKeys(parse.Key{"d1", t1Elsewhere}, parse.Key{"d2", ktT0}))
 		assert.Equal(t, []string{"d1/" + ktText(ktT0) + "=1", "d1/" + ktText(ktT1) + "=9", "d2/" + ktText(ktT0) + "=9"},
-			ktNames(t, g.readings, func(r ktReading) string { return ktReadingKey(r) + "=" + fmt.Sprint(r.Value) }))
+			ktNames(t, g.readings, func(r ktReading) string {
+				name := ktReadingKey(r) + "=" + fmt.Sprint(r.Value)
+				return name
+			}))
 		crxUpdate(t, g.prices, `{"name":"x"}`, parse.ByKeys(parse.Key{"1.500"}, parse.Key{"12345678901234567891"}))
 		assert.Equal(t, []string{"1.5=x", "2=two", "12345678901234567890=big", "12345678901234567891=x"},
-			ktNames(t, g.prices, func(p ktPrice) string { return ktPriceKey(p) + "=" + p.Name }))
+			ktNames(t, g.prices, func(p ktPrice) string {
+				name := ktPriceKey(p) + "=" + p.Name
+				return name
+			}))
 	})
 
 	t.Run("relation writes", func(t *testing.T) {
@@ -803,13 +847,22 @@ func ktExpanded[U, T any, V any](t *testing.T, page *filter.Page[T], relation st
 	return out
 }
 
-func ktPriceKey(p ktPrice) string { return p.ID.String() }
+func ktPriceKey(p ktPrice) string {
+	priceKey := p.ID.String()
+	return priceKey
+}
 
 func ktNoteKey(n ktNote) string { return n.ID }
 
-func ktTickKey(k ktTick) string { return ktText(k.At) }
+func ktTickKey(k ktTick) string {
+	tickKey := ktText(k.At)
+	return tickKey
+}
 
-func ktReadingKey(r ktReading) string { return r.DeviceID + "/" + ktText(r.At) }
+func ktReadingKey(r ktReading) string {
+	readingKey := r.DeviceID + "/" + ktText(r.At)
+	return readingKey
+}
 
 func ktAlertKey(a ktAlert) string { return a.ID }
 
@@ -830,7 +883,8 @@ func ktKeys[T any](t *testing.T, r *parse.Resource[T], scope parse.Scope, key fu
 // ktNames lists every row of r, each as name writes it, in key order.
 func ktNames[T any](t *testing.T, r *parse.Resource[T], name func(T) string) []string {
 	t.Helper()
-	return ktKeys(t, r, parse.Scope{}, name)
+	names := ktKeys(t, r, parse.Scope{}, name)
+	return names
 }
 
 func ktPatch[T any](t *testing.T, r *parse.Resource[T], raw string) *patch.ParsedPatch {
@@ -895,25 +949,29 @@ func ktJoin(t *testing.T, values []any) string {
 		}
 		text.WriteString(ktPairValue(t, v))
 	}
-	return text.String()
+	textString := text.String()
+	return textString
 }
 
 func ktPairValue(t *testing.T, v any) string {
 	t.Helper()
 	switch x := v.(type) {
 	case time.Time:
-		return ktText(x)
+		pairValue := ktText(x)
+		return pairValue
 	case []byte:
 		v = string(x)
 	}
 	s := fmt.Sprint(v)
 	d, err := decimal.NewFromString(s)
 	if err == nil {
-		return d.String()
+		pairValue := d.String()
+		return pairValue
 	}
 	at, err := time.Parse(time.RFC3339Nano, s)
 	if err == nil {
-		return ktText(at)
+		pairValue := ktText(at)
+		return pairValue
 	}
 	return s
 }

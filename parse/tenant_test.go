@@ -57,30 +57,59 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 		}{
 			{"integer owner, string at depth two", func(ownerFirst bool) error {
 				devices, commands, logs := parsetest.Tenanted[parsetest.GraphDevice[int]](onPostgres, "devices"), parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphLog[string]](onPostgres, "logs")
-				return relateInOrder(ownerFirst,
-					func() error { return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed())) },
-					func() error { return commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed())) })
+				err := relateInOrder(ownerFirst,
+					func() error {
+						err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
+						return err
+					},
+					func() error {
+						err := commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed()))
+						return err
+					})
+				return err
 			}},
 			{"string owner, integer at depth two", func(ownerFirst bool) error {
 				devices, commands, logs := parsetest.Tenanted[parsetest.GraphDevice[string]](onPostgres, "devices"), parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphLog[int]](onPostgres, "logs")
-				return relateInOrder(ownerFirst,
-					func() error { return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed())) },
-					func() error { return commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed())) })
+				err := relateInOrder(ownerFirst,
+					func() error {
+						err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
+						return err
+					},
+					func() error {
+						err := commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed()))
+						return err
+					})
+				return err
 			}},
 			{"through a policy-scoped target's relations", func(ownerFirst bool) error {
 				devices, commands, logs := parsetest.Tenanted[parsetest.GraphDevice[int]](onPostgres, "devices"), parsetest.Tenanted[parsetest.GraphCommand[string]](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphLog[string]](onPostgres, "logs")
-				return relateInOrder(ownerFirst,
+				err := relateInOrder(ownerFirst,
 					func() error {
-						return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.PolicyScoped(), parse.Indexed()))
+						err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.PolicyScoped(), parse.Indexed()))
+						return err
 					},
-					func() error { return commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed())) })
+					func() error {
+						err := commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed()))
+						return err
+					})
+				return err
 			}},
 			{"through a cycle", func(ownerFirst bool) error {
 				devices, commands, logs := parsetest.Tenanted[parsetest.GraphDevice[int]](onPostgres, "devices"), parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphLog[string]](onPostgres, "logs")
-				return relateInOrder(ownerFirst,
-					func() error { return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed())) },
-					func() error { return commands.Relate("device", parse.BelongsTo(devices, "device_id")) },
-					func() error { return commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed())) })
+				err := relateInOrder(ownerFirst,
+					func() error {
+						err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
+						return err
+					},
+					func() error {
+						err := commands.Relate("device", parse.BelongsTo(devices, "device_id"))
+						return err
+					},
+					func() error {
+						err := commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed()))
+						return err
+					})
+				return err
 			}},
 		}
 		for _, tt := range tests {
@@ -112,8 +141,14 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 		declarationOrders(t, func(t *testing.T, ownerFirst bool) {
 			devices, commands, logs := parse.MustResource[parsetest.UntenantedDevice](onPostgres, "devices"), parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphLog[int]](onPostgres, "logs")
 			require.NoError(t, relateInOrder(ownerFirst,
-				func() error { return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed())) },
-				func() error { return commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed())) }))
+				func() error {
+					err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
+					return err
+				},
+				func() error {
+					err := commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed()))
+					return err
+				}))
 
 			args, err := listArgs(t, devices, parsetest.DepthTwoFilter, "44")
 			require.NoError(t, err)
@@ -137,9 +172,11 @@ func TestTenantKey_IntegersAreRangeCheckedAgainstEveryColumn(t *testing.T) {
 			declare: func(ownerFirst bool) (func(*testing.T, string) ([]any, error), error) {
 				devices, commands := parsetest.Tenanted[parsetest.GraphDevice[int64]](onPostgres, "devices"), parsetest.Tenanted[parsetest.GraphCommand[int32]](onPostgres, "commands")
 				err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
-				return func(t *testing.T, tenant string) ([]any, error) {
-					return listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
-				}, err
+				declare := func(t *testing.T, tenant string) ([]any, error) {
+					declare, listArgsErr := listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
+					return declare, listArgsErr
+				}
+				return declare, err
 			},
 			refused: []string{"3000000000", "-2147483649"},
 		},
@@ -149,11 +186,19 @@ func TestTenantKey_IntegersAreRangeCheckedAgainstEveryColumn(t *testing.T) {
 				devices := parse.MustResource[parsetest.UntenantedDevice](onPostgres, "devices")
 				narrow, wide := parsetest.Tenanted[parsetest.GraphCommand[int32]](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphCommand[int64]](onPostgres, "jobs")
 				err := relateInOrder(ownerFirst,
-					func() error { return devices.Relate("commands", parse.HasMany(narrow, "device_id", parse.Indexed())) },
-					func() error { return devices.Relate("jobs", parse.HasMany(wide, "device_id", parse.Indexed())) })
-				return func(t *testing.T, tenant string) ([]any, error) {
-					return listArgs(t, devices, `{"jobs":{"$some":{"status":"sent"}}}`, tenant)
-				}, err
+					func() error {
+						err := devices.Relate("commands", parse.HasMany(narrow, "device_id", parse.Indexed()))
+						return err
+					},
+					func() error {
+						err := devices.Relate("jobs", parse.HasMany(wide, "device_id", parse.Indexed()))
+						return err
+					})
+				declare := func(t *testing.T, tenant string) ([]any, error) {
+					declare, listArgsErr := listArgs(t, devices, `{"jobs":{"$some":{"status":"sent"}}}`, tenant)
+					return declare, listArgsErr
+				}
+				return declare, err
 			},
 			refused: []string{"3000000000"},
 		},
@@ -162,11 +207,19 @@ func TestTenantKey_IntegersAreRangeCheckedAgainstEveryColumn(t *testing.T) {
 			declare: func(ownerFirst bool) (func(*testing.T, string) ([]any, error), error) {
 				devices, commands, logs := parsetest.Tenanted[parsetest.GraphDevice[int64]](onPostgres, "devices"), parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphLog[int32]](onPostgres, "logs")
 				err := relateInOrder(ownerFirst,
-					func() error { return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed())) },
-					func() error { return commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed())) })
-				return func(t *testing.T, tenant string) ([]any, error) {
-					return listArgs(t, devices, parsetest.DepthTwoFilter, tenant)
-				}, err
+					func() error {
+						err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
+						return err
+					},
+					func() error {
+						err := commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed()))
+						return err
+					})
+				declare := func(t *testing.T, tenant string) ([]any, error) {
+					declare, listArgsErr := listArgs(t, devices, parsetest.DepthTwoFilter, tenant)
+					return declare, listArgsErr
+				}
+				return declare, err
 			},
 			refused: []string{"3000000000"},
 		},
@@ -175,9 +228,11 @@ func TestTenantKey_IntegersAreRangeCheckedAgainstEveryColumn(t *testing.T) {
 			declare: func(ownerFirst bool) (func(*testing.T, string) ([]any, error), error) {
 				devices, commands := parsetest.Tenanted[parsetest.GraphDevice[uint64]](onPostgres, "devices"), parsetest.Tenanted[parsetest.GraphCommand[int32]](onPostgres, "commands")
 				err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
-				return func(t *testing.T, tenant string) ([]any, error) {
-					return listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
-				}, err
+				declare := func(t *testing.T, tenant string) ([]any, error) {
+					declare, listArgsErr := listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
+					return declare, listArgsErr
+				}
+				return declare, err
 			},
 			refused: []string{"-1", "3000000000", "+44"},
 		},
@@ -208,25 +263,37 @@ func TestTenantKey_StringBesideUUIDBindsTheCanonicalUUID(t *testing.T) {
 		{"uuid owner, string target", func(bool) (func(*testing.T, string) ([]any, error), error) {
 			devices, commands := parsetest.Tenanted[parsetest.GraphDevice[uuid.UUID]](onPostgres, "devices"), parsetest.Tenanted[parsetest.GraphCommand[string]](onPostgres, "commands")
 			err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
-			return func(t *testing.T, tenant string) ([]any, error) {
-				return listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
-			}, err
+			fn := func(t *testing.T, tenant string) ([]any, error) {
+				args, listArgsErr := listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
+				return args, listArgsErr
+			}
+			return fn, err
 		}},
 		{"string owner, uuid target", func(bool) (func(*testing.T, string) ([]any, error), error) {
 			devices, commands := parsetest.Tenanted[parsetest.GraphDevice[string]](onPostgres, "devices"), parsetest.Tenanted[parsetest.GraphCommand[uuid.UUID]](onPostgres, "commands")
 			err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
-			return func(t *testing.T, tenant string) ([]any, error) {
-				return listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
-			}, err
+			fn := func(t *testing.T, tenant string) ([]any, error) {
+				args, listArgsErr := listArgs(t, devices, `{"commands":{"$some":{"status":"sent"}}}`, tenant)
+				return args, listArgsErr
+			}
+			return fn, err
 		}},
 		{"string owner, uuid at depth two", func(ownerFirst bool) (func(*testing.T, string) ([]any, error), error) {
 			devices, commands, logs := parsetest.Tenanted[parsetest.GraphDevice[string]](onPostgres, "devices"), parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands"), parsetest.Tenanted[parsetest.GraphLog[uuid.UUID]](onPostgres, "logs")
 			err := relateInOrder(ownerFirst,
-				func() error { return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed())) },
-				func() error { return commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed())) })
-			return func(t *testing.T, tenant string) ([]any, error) {
-				return listArgs(t, devices, parsetest.DepthTwoFilter, tenant)
-			}, err
+				func() error {
+					err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
+					return err
+				},
+				func() error {
+					err := commands.Relate("logs", parse.HasMany(logs, "command_id", parse.Indexed()))
+					return err
+				})
+			fn := func(t *testing.T, tenant string) ([]any, error) {
+				args, listArgsErr := listArgs(t, devices, parsetest.DepthTwoFilter, tenant)
+				return args, listArgsErr
+			}
+			return fn, err
 		}},
 	}
 	for _, tt := range tests {
@@ -259,14 +326,20 @@ func TestTenantKey_PairTablesBindTheResourceKey(t *testing.T) {
 			typed func(devices *parse.Resource[parsetest.UntenantedDevice]) func() error
 		}{
 			{"a typed target", func(devices *parse.Resource[parsetest.UntenantedDevice]) func() error {
-				return func() error {
-					return devices.Relate("commands", parse.HasMany(parsetest.Tenanted[parsetest.GraphCommand[int]](onPostgres, "commands"), "device_id", parse.Indexed()))
+				fn := func() error {
+					err := devices.Relate("commands", parse.HasMany(parsetest.Tenanted[parsetest.GraphCommand[int]](onPostgres, "commands"), "device_id", parse.Indexed()))
+					return err
 				}
+				return fn
 			}},
 			{"a typed column at depth two", func(devices *parse.Resource[parsetest.UntenantedDevice]) func() error {
 				commands := parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands")
 				commands.MustRelate("logs", parse.HasMany(parsetest.Tenanted[parsetest.GraphLog[int]](onPostgres, "logs"), "command_id", parse.Indexed()))
-				return func() error { return devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed())) }
+				fn := func() error {
+					err := devices.Relate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
+					return err
+				}
+				return fn
 			}},
 		}
 		for _, tt := range tests {
@@ -276,7 +349,10 @@ func TestTenantKey_PairTablesBindTheResourceKey(t *testing.T) {
 					tags := parse.MustResource[parsetest.UntenantedTag](onPostgres, "tags")
 					require.NoError(t, relateInOrder(ownerFirst,
 						tt.typed(devices),
-						func() error { return devices.Relate("tags", parse.ManyToMany(tags, pairs, parse.Indexed())) }))
+						func() error {
+							err := devices.Relate("tags", parse.ManyToMany(tags, pairs, parse.Indexed()))
+							return err
+						}))
 
 					args, err := listArgs(t, devices, `{"tags":20}`, "44")
 					require.NoError(t, err)
@@ -368,7 +444,8 @@ func TestTenantKey_ErrorsNameEachPartOnce(t *testing.T) {
 			name: "a target of another type",
 			err: func() error {
 				devices := parsetest.Tenanted[parsetest.GraphDevice[int]](onPostgres, "devices")
-				return devices.Relate("commands", parse.HasMany(parsetest.Tenanted[parsetest.GraphCommand[string]](onPostgres, "commands"), "device_id", parse.Indexed()))
+				err := devices.Relate("commands", parse.HasMany(parsetest.Tenanted[parsetest.GraphCommand[string]](onPostgres, "commands"), "device_id", parse.Indexed()))
+				return err
 			},
 			want: `parse: devices: relation "commands": tenant columns tenant_id (int) and commands.tenant_id (string) hold different types, but one request binds its tenant to both`,
 		},
@@ -377,7 +454,8 @@ func TestTenantKey_ErrorsNameEachPartOnce(t *testing.T) {
 			err: func() error {
 				devices, commands := parsetest.Tenanted[parsetest.GraphDevice[int]](onPostgres, "devices"), parse.MustResource[parsetest.UntenantedCommand](onPostgres, "commands")
 				devices.MustRelate("commands", parse.HasMany(commands, "device_id", parse.Indexed()))
-				return commands.Relate("logs", parse.HasMany(parsetest.Tenanted[parsetest.GraphLog[string]](onPostgres, "logs"), "command_id", parse.Indexed()))
+				err := commands.Relate("logs", parse.HasMany(parsetest.Tenanted[parsetest.GraphLog[string]](onPostgres, "logs"), "command_id", parse.Indexed()))
+				return err
 			},
 			want: `parse: commands: relation "logs": devices binds one request's tenant to tenant columns devices.tenant_id (int) and logs.tenant_id (string), which hold different types`,
 		},

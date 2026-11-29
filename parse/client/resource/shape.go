@@ -22,7 +22,10 @@ func (k *kind) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (k kind) isBool() bool { return k == 't' || k == 'f' }
+func (k kind) isBool() bool {
+	isBool := k == 't' || k == 'f'
+	return isBool
+}
 
 // pageShape is a list's answer: an items array and a page_info whose
 // has_next_page is a boolean and whose end_cursor, when set, a string.

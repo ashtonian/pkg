@@ -64,29 +64,34 @@ type TokenOption func(*RefreshingTokenSource)
 // Token joins an active refresh, but otherwise returns empty without acquiring.
 // Once a token is installed, its normal expiry and refresh rules apply.
 func WithDeferredAcquisition() TokenOption {
-	return func(s *RefreshingTokenSource) { s.deferAcquisition = true }
+	tokenOption := func(s *RefreshingTokenSource) { s.deferAcquisition = true }
+	return tokenOption
 }
 
 // WithRefreshMargin sets the proactive margin, capped at 10% of the remaining
 // token lifetime when installed. Zero refreshes only at expiry or after a 401.
 func WithRefreshMargin(d time.Duration) TokenOption {
-	return func(s *RefreshingTokenSource) { s.margin = d }
+	tokenOption := func(s *RefreshingTokenSource) { s.margin = d }
+	return tokenOption
 }
 
 // WithRefreshTimeout bounds a shared refresh independently of individual waits.
 func WithRefreshTimeout(d time.Duration) TokenOption {
-	return func(s *RefreshingTokenSource) { s.timeout = d }
+	tokenOption := func(s *RefreshingTokenSource) { s.timeout = d }
+	return tokenOption
 }
 
 // WithTokenClock sets the clock used to evaluate token expiry.
 func WithTokenClock(now func() time.Time) TokenOption {
-	return func(s *RefreshingTokenSource) { s.now = now }
+	tokenOption := func(s *RefreshingTokenSource) { s.now = now }
+	return tokenOption
 }
 
 // WithOnRefresh observes each completed callback before waiters resume. fn must
 // be quick and must not call this source. The error text is redacted; errors.Is/As retain its cause.
 func WithOnRefresh(fn func(context.Context, error)) TokenOption {
-	return func(s *RefreshingTokenSource) { s.onRefresh = fn }
+	tokenOption := func(s *RefreshingTokenSource) { s.onRefresh = fn }
+	return tokenOption
 }
 
 // NewTokenSource owns a serialized refresh callback and an optional initial
@@ -98,7 +103,8 @@ func NewTokenSource(token string, expiry time.Time, refresh RefreshFunc, opts ..
 		opt(s)
 	}
 	if refresh == nil || s.now == nil || s.margin < 0 || s.timeout <= 0 {
-		return nil, invalidConfig("token source: refresh and clock are required, margin must be nonnegative and timeout positive")
+		err := invalidConfig("token source: refresh and clock are required, margin must be nonnegative and timeout positive")
+		return nil, err
 	}
 	s.install(token, expiry)
 	return s, nil
@@ -115,18 +121,21 @@ func (s *RefreshingTokenSource) install(token string, expiry time.Time) {
 
 // Token returns a usable token, refreshing before expiry when necessary.
 func (s *RefreshingTokenSource) Token(ctx context.Context) (string, time.Time, error) {
-	return s.get(ctx, "", false)
+	text, t, err := s.get(ctx, "", false)
+	return text, t, err
 }
 
 // Refresh replaces stale after rejection, or returns a newer usable token
 // already installed by another caller.
 func (s *RefreshingTokenSource) Refresh(ctx context.Context, stale string) (string, time.Time, error) {
-	return s.get(ctx, stale, true)
+	text, t, err := s.get(ctx, stale, true)
+	return text, t, err
 }
 
 func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force bool) (string, time.Time, error) {
 	for {
-		if err := ctx.Err(); err != nil {
+		err := ctx.Err()
+		if err != nil {
 			return "", time.Time{}, err
 		}
 		s.mu.Lock()
@@ -138,7 +147,8 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			s.mu.Unlock()
 			return "", time.Time{}, nil
 		}
-		if s.flight == nil && s.token != "" && (!force || s.token != stale) && (s.expiry.IsZero() || s.now().Before(s.refreshAt)) {
+		matched := s.flight == nil && s.token != "" && (!force || s.token != stale) && (s.expiry.IsZero() || s.now().Before(s.refreshAt))
+		if matched {
 			token, expiry := s.token, s.expiry
 			s.mu.Unlock()
 			return token, expiry, nil
@@ -148,7 +158,8 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			s.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return "", time.Time{}, ctx.Err()
+				err = ctx.Err()
+				return "", time.Time{}, err
 			case <-f.done:
 				continue
 			}
@@ -170,9 +181,11 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 				f.cancel()
 			}
 			s.mu.Unlock()
-			return "", time.Time{}, ctx.Err()
+			err = ctx.Err()
+			return "", time.Time{}, err
 		case <-f.done:
-			if err := ctx.Err(); err != nil {
+			err = ctx.Err()
+			if err != nil {
 				return "", time.Time{}, err
 			}
 			return f.token, f.expiry, f.err
@@ -223,6 +236,12 @@ func (s *RefreshingTokenSource) Close() error {
 
 type tokenRefreshError struct{ cause error }
 
-func (e *tokenRefreshError) Error() string        { return ErrAuthRefresh.Error() }
-func (e *tokenRefreshError) Unwrap() error        { return e.cause }
-func (e *tokenRefreshError) Is(target error) bool { return target == ErrAuthRefresh }
+func (e *tokenRefreshError) Error() string {
+	msg := ErrAuthRefresh.Error()
+	return msg
+}
+func (e *tokenRefreshError) Unwrap() error { return e.cause }
+func (e *tokenRefreshError) Is(target error) bool {
+	ok := target == ErrAuthRefresh
+	return ok
+}

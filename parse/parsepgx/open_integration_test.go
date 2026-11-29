@@ -32,7 +32,8 @@ func serverDSN(t *testing.T) string {
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
-	return dsn + sep + "search_path=" + url.QueryEscape(config.ConnConfig.RuntimeParams["search_path"])
+	s := dsn + sep + "search_path=" + url.QueryEscape(config.ConnConfig.RuntimeParams["search_path"])
+	return s
 }
 
 // Open opens a pool with the configured limits, which resources run on, and

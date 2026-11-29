@@ -21,7 +21,10 @@ import (
 // upper is a codec whose stored value is not its Go value.
 type upper string
 
-func (u upper) Value() (driver.Value, error) { return "UP:" + string(u), nil }
+func (u upper) Value() (driver.Value, error) {
+	s := "UP:" + string(u)
+	return s, nil
+}
 
 // pointerCodec has its Valuer on the pointer, as sort schema generation
 // admits.
@@ -41,7 +44,10 @@ func (l looping) Value() (driver.Value, error) { return l, nil }
 
 type failing struct{}
 
-func (failing) Value() (driver.Value, error) { return nil, errors.New("boom") }
+func (failing) Value() (driver.Value, error) {
+	err := errors.New("boom")
+	return nil, err
+}
 
 func TestStoredValue(t *testing.T) {
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)

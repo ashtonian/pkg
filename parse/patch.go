@@ -12,7 +12,8 @@ func (r *resourceCore) ParsePatch(body []byte, opts ...PatchOption) (*patch.Pars
 	if err != nil {
 		return nil, err
 	}
-	return applyPatchOptions(parsed, opts)
+	patchOptions, err := applyPatchOptions(parsed, opts)
+	return patchOptions, err
 }
 
 // ParseMergePatch validates and parses a JSON Merge Patch (RFC 7396) body.
@@ -21,7 +22,8 @@ func (r *resourceCore) ParseMergePatch(body []byte, opts ...PatchOption) (*patch
 	if err != nil {
 		return nil, err
 	}
-	return applyPatchOptions(parsed, opts)
+	mergePatch, err := applyPatchOptions(parsed, opts)
+	return mergePatch, err
 }
 
 // MergePatchMap validates a JSON Merge Patch given as a map — decoded
@@ -33,13 +35,15 @@ func (r *resourceCore) MergePatchMap(m map[string]any, opts ...PatchOption) (*pa
 	if err != nil {
 		return nil, err
 	}
-	return applyPatchOptions(parsed, opts)
+	patchMap, err := applyPatchOptions(parsed, opts)
+	return patchMap, err
 }
 
 // ServerMergePatchMap is MergePatchMap for a write the server makes, which
 // may also set the `parse:"server"` fields (ParseServerMergePatch).
 func (r *resourceCore) ServerMergePatchMap(m map[string]any) (*patch.ParsedPatch, error) {
-	return patch.ParseMergePatchMap(m, r.serverPatchSchema, r.cfg)
+	serverMergePatchMap, err := patch.ParseMergePatchMap(m, r.serverPatchSchema, r.cfg)
+	return serverMergePatchMap, err
 }
 
 // ValidateOperations validates JSON Patch operations built in code against
@@ -50,13 +54,15 @@ func (r *resourceCore) ValidateOperations(ops []patch.RawPatchOp, opts ...PatchO
 	if err != nil {
 		return nil, err
 	}
-	return applyPatchOptions(parsed, opts)
+	validateOperations, err := applyPatchOptions(parsed, opts)
+	return validateOperations, err
 }
 
 // ValidateServerOperations is ValidateOperations for a write the server
 // makes, against the server patch schema.
 func (r *resourceCore) ValidateServerOperations(ops []patch.RawPatchOp) (*patch.ParsedPatch, error) {
-	return patch.NewParser(r.serverPatchSchema, r.cfg).ParseOps(ops)
+	validateServerOperations, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseOps(ops)
+	return validateServerOperations, err
 }
 
 func applyPatchOptions(parsed *patch.ParsedPatch, opts []PatchOption) (*patch.ParsedPatch, error) {
@@ -77,7 +83,8 @@ func applyPatchOptions(parsed *patch.ParsedPatch, opts []PatchOption) (*patch.Pa
 // body; ParseMergePatch is the request path. The result applies through the
 // same repositories, ApplyValidatedPatch included.
 func (r *resourceCore) ParseServerMergePatch(body []byte) (*patch.ParsedPatch, error) {
-	return patch.ParseMergePatch(body, r.serverPatchSchema, r.cfg)
+	serverMergePatch, err := patch.ParseMergePatch(body, r.serverPatchSchema, r.cfg)
+	return serverMergePatch, err
 }
 
 // ApplyValidatedPatch applies an already-parsed patch to target and returns
@@ -89,7 +96,8 @@ func (r *Resource[T]) ApplyValidatedPatch(parsed *patch.ParsedPatch, target T) (
 		var zero T
 		return zero, err
 	}
-	return r.applier.Apply(parsed, target)
+	applyValidatedPatch, err := r.applier.Apply(parsed, target)
+	return applyValidatedPatch, err
 }
 
 // ownsPatch refuses a patch neither of the resource's patch schemas
@@ -99,7 +107,8 @@ func (r *resourceCore) ownsPatch(p *patch.ParsedPatch, role string) error {
 	if p.ParsedFor(r.patchSchema) || p.ParsedFor(r.serverPatchSchema) {
 		return nil
 	}
-	return fmt.Errorf("parse: %s: %s: %w", r.table, role, ErrForeign)
+	err := fmt.Errorf("parse: %s: %s: %w", r.table, role, ErrForeign)
+	return err
 }
 
 // ApplyPatch validates a JSON Patch document and applies it to a struct.
@@ -109,7 +118,8 @@ func (r *Resource[T]) ApplyPatch(body []byte, target T, opts ...PatchOption) (T,
 	if err != nil {
 		return zero, err
 	}
-	return r.ApplyValidatedPatch(parsed, target)
+	applyPatch, err := r.ApplyValidatedPatch(parsed, target)
+	return applyPatch, err
 }
 
 // PatchOption configures optional behavior for patch parsing.
@@ -122,5 +132,6 @@ type patchOptConfig struct {
 
 // WithPatchPolicy sets policy constraints for patch validation.
 func WithPatchPolicy(pc *patch.PatchPolicyConstraints, subject *patch.PolicySubject) PatchOption {
-	return func(c *patchOptConfig) { c.policy = pc; c.subject = subject }
+	patchOption := func(c *patchOptConfig) { c.policy = pc; c.subject = subject }
+	return patchOption
 }

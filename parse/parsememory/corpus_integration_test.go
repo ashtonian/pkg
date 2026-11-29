@@ -34,7 +34,8 @@ func openCorpusStore(t *testing.T, v corpus.Variant) (*parse.Provider, corpus.St
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	store := &corpusStore{db: db, rowKeyed: map[string]int64{}}
-	return db.Provider(), store
+	provider := db.Provider()
+	return provider, store
 }
 
 // corpusRow is the key column of a fixture table that declares no key, as
@@ -71,7 +72,8 @@ func (s *corpusStore) Declare(table string, columns []corpus.StoreColumn, key []
 }
 
 func (s *corpusStore) Put(ctx context.Context, table string, rows ...map[string]any) error {
-	return s.db.Put(ctx, table, s.numbered(table, rows)...)
+	err := s.db.Put(ctx, table, s.numbered(table, rows)...)
+	return err
 }
 
 // numbered are rows as table holds them: numbered when it is keyless.
@@ -95,23 +97,28 @@ func (s *corpusStore) numbered(table string, rows []map[string]any) []parsememor
 }
 
 func (s *corpusStore) Select(ctx context.Context, schema *filter.ResourceSchema, f *filter.ParsedFilter, scope filter.RelationScope, column string) ([]string, error) {
-	return s.db.Select(ctx, schema, f, scope, column)
+	db, err := s.db.Select(ctx, schema, f, scope, column)
+	return db, err
 }
 
 func (s *corpusStore) Facets(ctx context.Context, schema *filter.ResourceSchema, f *filter.ParsedFilter, reqs []filter.FacetRequest, scope filter.RelationScope) ([]filter.FacetResult, error) {
-	return s.db.FacetsOf(ctx, schema, f, reqs, scope)
+	facets, err := s.db.FacetsOf(ctx, schema, f, reqs, scope)
+	return facets, err
 }
 
 func (s *corpusStore) Walk(ctx context.Context, schema *filter.ResourceSchema, f *filter.ParsedFilter, keys []filter.CursorKey, token *filter.PageToken) ([]string, error) {
-	return s.db.Walk(ctx, schema, f, keys, token)
+	walk, err := s.db.Walk(ctx, schema, f, keys, token)
+	return walk, err
 }
 
 func (s *corpusStore) Rows(_ context.Context, table string) ([]map[string]any, error) {
-	return s.db.RowsOf(table)
+	rows, err := s.db.RowsOf(table)
+	return rows, err
 }
 
 func (s *corpusStore) Include(ctx context.Context, field *filter.FieldSchema, owners []core.Key, opts ...filter.IncludeQueryOption) (filter.IncludeRows, error) {
-	return s.db.IncludeOf(ctx, field, owners, opts...)
+	include, err := s.db.IncludeOf(ctx, field, owners, opts...)
+	return include, err
 }
 
 func (s *corpusStore) Begin(ctx context.Context) (corpus.StoreTx, error) {
@@ -130,12 +137,17 @@ type corpusTx struct {
 	txn   *parsememory.Txn
 }
 
-func (c corpusTx) Tx() *parse.Tx { return parsememory.Tx(c.txn) }
+func (c corpusTx) Tx() *parse.Tx {
+	tx := parsememory.Tx(c.txn)
+	return tx
+}
 
 func (c corpusTx) Put(ctx context.Context, table string, rows ...map[string]any) error {
-	return c.txn.Put(ctx, table, c.store.numbered(table, rows)...)
+	err := c.txn.Put(ctx, table, c.store.numbered(table, rows)...)
+	return err
 }
 
 func (c corpusTx) Rows(_ context.Context, table string) ([]map[string]any, error) {
-	return c.txn.RowsOf(table)
+	rows, err := c.txn.RowsOf(table)
+	return rows, err
 }

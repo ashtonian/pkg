@@ -53,7 +53,8 @@ type AppConfig struct {
 // file, APP_* and the typed flags, never Kong's defaults alone.
 func (c *AppConfig) Validate() error {
 	if c.DB.MaxConns > 100 && c.Timeout < time.Second {
-		return errors.New("a pool of more than 100 connections needs a timeout of at least 1s")
+		err := errors.New("a pool of more than 100 connections needs a timeout of at least 1s")
+		return err
 	}
 	return nil
 }
@@ -74,17 +75,24 @@ type PrintCmd struct {
 }
 
 func (c *PrintCmd) Run() error {
-	return config.PrintRedacted(&c.AppConfig, config.WithFormat(config.FormatYAML), config.WithWriter(os.Stdout))
+	err := config.PrintRedacted(&c.AppConfig, config.WithFormat(config.FormatYAML), config.WithWriter(os.Stdout))
+	return err
 }
 
 // UsageCmd and TemplateCmd hold no config, so they run without one.
 type UsageCmd struct{}
 
-func (UsageCmd) Run() error { return config.PrintUsage[AppConfig](envPrefix) }
+func (UsageCmd) Run() error {
+	err := config.PrintUsage[AppConfig](envPrefix)
+	return err
+}
 
 type TemplateCmd struct{}
 
-func (TemplateCmd) Run() error { return config.PrintTemplate[AppConfig](envPrefix) }
+func (TemplateCmd) Run() error {
+	err := config.PrintTemplate[AppConfig](envPrefix)
+	return err
+}
 
 // CLI adds what is the CLI's own: the config file's path and the commands.
 type CLI struct {
@@ -102,7 +110,8 @@ func main() {
 	// Called during Parse, once the command line is parsed: cli.Config holds
 	// --config.
 	files := func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithFile(cli.Config)}, nil
+		files := []config.Option{config.WithFile(cli.Config)}
+		return files, nil
 	}
 	kctx := kong.Parse(&cli,
 		kongprovider.Load(ctx, &cli.Serve.AppConfig, []string{envPrefix}, files),
@@ -185,11 +194,13 @@ type ServeCmd struct {
 func (c *ServeCmd) Run(r *config.Reloader[AppConfig]) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := r.Arm(ctx); err != nil {
-		return err // a config directory that cannot be watched
+	armErr := r.Arm(ctx)
+	if armErr != nil {
+		return armErr // a config directory that cannot be watched
 	}
 	go func() {
-		if err := r.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		err := r.Run(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.ErrorContext(ctx, "config reloader ended", "error", err)
 		}
 	}()
@@ -210,7 +221,8 @@ func (c *ServeCmd) Run(r *config.Reloader[AppConfig]) error {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.ShutdownTimeout)
 	defer cancel()
-	return errors.Join(err, server.Shutdown(shutdownCtx), r.Stop(shutdownCtx))
+	err = errors.Join(err, server.Shutdown(shutdownCtx), r.Stop(shutdownCtx))
+	return err
 }
 
 type CLI struct {
@@ -221,7 +233,8 @@ type CLI struct {
 func main() {
 	var cli CLI
 	files := func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithFile(cli.Config)}, nil
+		files := []config.Option{config.WithFile(cli.Config)}
+		return files, nil
 	}
 	kctx := kong.Parse(&cli,
 		kongprovider.LoadReloader(context.Background(), &cli.Serve.AppConfig, []string{"APP"}, files,
@@ -229,7 +242,8 @@ func main() {
 			config.WithSignalReload(syscall.SIGHUP),
 		),
 	)
-	if err := kctx.Run(); err != nil {
+	err := kctx.Run()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err) // names the failing key, never a secret's value
 		os.Exit(1)
 	}

@@ -78,7 +78,8 @@ func decodeAndValidate(t *testing.T, doc string, target reflect.Type) error {
 	t.Helper()
 	fresh := reflect.New(target)
 	require.NoError(t, json.Unmarshal([]byte(doc), fresh.Interface()))
-	return Validate([]byte(doc), fresh.Interface())
+	err := Validate([]byte(doc), fresh.Interface())
+	return err
 }
 
 func TestValidate(t *testing.T) {
@@ -159,7 +160,10 @@ func TestValidate_RefusesBadInput(t *testing.T) {
 
 type textKey string
 
-func (k textKey) MarshalText() ([]byte, error) { return []byte(k), nil }
+func (k textKey) MarshalText() ([]byte, error) {
+	text := []byte(k)
+	return text, nil
+}
 
 func (k *textKey) UnmarshalText(b []byte) error {
 	*k = textKey("k:" + string(b))
@@ -245,7 +249,8 @@ func BenchmarkValidate(b *testing.B) {
 	b.SetBytes(int64(len(raw)))
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := Validate(raw, &decoded); err != nil {
+		err := Validate(raw, &decoded)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -262,7 +267,8 @@ func TestValidate_AllocatesNothingPerKey(t *testing.T) {
 		var decoded benchDoc
 		require.NoError(t, json.Unmarshal(raw, &decoded))
 		require.NoError(t, Validate(raw, &decoded))
-		return testing.AllocsPerRun(50, func() { _ = Validate(raw, &decoded) })
+		allocs := testing.AllocsPerRun(50, func() { _ = Validate(raw, &decoded) })
+		return allocs
 	}
 	small, large := allocs(10), allocs(100)
 	assert.Equal(t, small, large, "allocations grow with the document")
@@ -286,7 +292,8 @@ func TestValidate_UnknownMembersAllocateNothing(t *testing.T) {
 		var decoded keyDoc
 		require.NoError(t, json.Unmarshal(raw, &decoded))
 		require.NoError(t, Validate(raw, &decoded))
-		return testing.AllocsPerRun(50, func() { _ = Validate(raw, &decoded) })
+		allocs := testing.AllocsPerRun(50, func() { _ = Validate(raw, &decoded) })
+		return allocs
 	}
 	small, large := allocs(10), allocs(100)
 	assert.Equal(t, small, large, "allocations grow with the unknown members")

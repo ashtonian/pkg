@@ -27,7 +27,10 @@ const (
 
 // expandFieldsParam is the parameter naming the field mask of an expanded
 // relation's rows (parse/filter's ExpandFieldsParam).
-func expandFieldsParam(relation string) string { return paramFields + "[" + relation + "]" }
+func expandFieldsParam(relation string) string {
+	fieldsParam := paramFields + "[" + relation + "]"
+	return fieldsParam
+}
 
 // ListParams is one list request: what parse's Resource.ParseList reads from
 // a query string. Zero members are left out, so the server applies its
@@ -79,7 +82,8 @@ func (p ListParams) Values() (url.Values, error) {
 	if !p.Filter.IsZero() {
 		doc, err := json.Marshal(p.Filter)
 		if err != nil {
-			return nil, fmt.Errorf("client: encode filter: %w", err)
+			err = fmt.Errorf("client: encode filter: %w", err)
+			return nil, err
 		}
 		q.Set(paramFilter, string(doc))
 	}
@@ -128,7 +132,8 @@ func (p ListParams) Body() ([]byte, error) {
 	if !p.Filter.IsZero() {
 		doc, err := json.Marshal(p.Filter)
 		if err != nil {
-			return nil, fmt.Errorf("client: encode filter: %w", err)
+			err = fmt.Errorf("client: encode filter: %w", err)
+			return nil, err
 		}
 		b.Filter = doc
 	}
@@ -143,7 +148,8 @@ func (p ListParams) Body() ([]byte, error) {
 	members := map[string]json.RawMessage{}
 	err = json.Unmarshal(doc, &members)
 	if err != nil {
-		return nil, fmt.Errorf("client: encode list body: %w", err)
+		err = fmt.Errorf("client: encode list body: %w", err)
+		return nil, err
 	}
 	for relation, fields := range p.ExpandFields {
 		if len(fields) == 0 {
@@ -151,11 +157,13 @@ func (p ListParams) Body() ([]byte, error) {
 		}
 		mask, err := json.Marshal(fields)
 		if err != nil {
-			return nil, fmt.Errorf("client: encode fields of %s: %w", relation, err)
+			err = fmt.Errorf("client: encode fields of %s: %w", relation, err)
+			return nil, err
 		}
 		members[expandFieldsParam(relation)] = mask
 	}
-	return json.Marshal(members)
+	body, marshalErr := json.Marshal(members)
+	return body, marshalErr
 }
 
 func setNonEmpty(q url.Values, name, value string) {

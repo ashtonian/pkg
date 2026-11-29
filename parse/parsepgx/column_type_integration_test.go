@@ -64,7 +64,8 @@ func TestColumnType_ReadsNetworkAndIntervalColumns(t *testing.T) {
 		t.Helper()
 		req, err := r.ParseList(url.Values{"sort": {"id"}})
 		require.NoError(t, err)
-		return r.List(ctx, req, parse.Scope{})
+		page, err := r.List(ctx, req, parse.Scope{})
+		return page, err
 	}
 
 	onSetup := provider(t, ctx, setup)

@@ -37,7 +37,8 @@ func TestCachePartitionsNonCanonicalWireAuthorization(t *testing.T) {
 			t.Fatalf("request %q received %q: %v", identity, body, err)
 		}
 	}
-	if calls.Load() != 2 {
+	callCount := calls.Load()
+	if callCount != 2 {
 		t.Fatalf("origin calls=%d, want one per identity", calls.Load())
 	}
 }

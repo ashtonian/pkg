@@ -72,7 +72,9 @@ func TestRowScanner_DecodesWhatTheDialectStoresAsText(t *testing.T) {
 			var decoded []string
 			_, err = scanner.Scan(func(dest ...any) error {
 				for i, name := range r.ColumnNames() {
-					if reflect.TypeOf(dest[i]) != reflect.PointerTo(fields[name]) {
+					typeOf := reflect.TypeOf(dest[i])
+					pointerTo := reflect.PointerTo(fields[name])
+					if typeOf != pointerTo {
 						decoded = append(decoded, name)
 					}
 				}
@@ -263,7 +265,10 @@ func TestRowScanner_RefusesScanJSONOfAColumnItDoesNotRead(t *testing.T) {
 // admits: a row's copy of it is not addressable.
 type sealedCode struct{ code string }
 
-func (c *sealedCode) Value() (driver.Value, error) { return "code-" + c.code, nil }
+func (c *sealedCode) Value() (driver.Value, error) {
+	s := "code-" + c.code
+	return s, nil
+}
 
 // A value is read as the database holds it (core.StoredValue) by facets,
 // cursors and relation binds alike: each of the types parse keeps as they
@@ -664,7 +669,8 @@ func boundText(args []any) []string {
 		case string:
 			out = append(out, v)
 			var items []string
-			if json.Unmarshal([]byte(v), &items) == nil {
+			err := json.Unmarshal([]byte(v), &items)
+			if err == nil {
 				out = append(out, items...)
 			}
 		case []string:

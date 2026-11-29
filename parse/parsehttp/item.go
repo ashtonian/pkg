@@ -34,16 +34,19 @@ var ErrNoKeyValue = errors.New("no path value")
 func ItemPattern(res Keyed) (string, error) {
 	columns := res.PrimaryKeyColumns()
 	if len(columns) == 0 {
-		return "", errors.New("parsehttp: item pattern: the resource has no key column")
+		err := errors.New("parsehttp: item pattern: the resource has no key column")
+		return "", err
 	}
 	wildcards := make([]string, len(columns))
 	for i, column := range columns {
 		if !core.IsIdentifier(column) {
-			return "", fmt.Errorf("parsehttp: item pattern: key column %q is no ServeMux wildcard name", column)
+			err := fmt.Errorf("parsehttp: item pattern: key column %q is no ServeMux wildcard name", column)
+			return "", err
 		}
 		wildcards[i] = "{" + column + "}"
 	}
-	return strings.Join(wildcards, "/"), nil
+	itemPattern := strings.Join(wildcards, "/")
+	return itemPattern, nil
 }
 
 // ItemKey reads the key of the row r's item route names: the path value of
@@ -59,8 +62,10 @@ func ItemKey(r *http.Request, res Keyed) (parse.Key, error) {
 	for i, column := range columns {
 		texts[i] = r.PathValue(column)
 		if texts[i] == "" {
-			return nil, fmt.Errorf("parsehttp: item key column %s: %w", column, ErrNoKeyValue)
+			err := fmt.Errorf("parsehttp: item key column %s: %w", column, ErrNoKeyValue)
+			return nil, err
 		}
 	}
-	return res.ParseKey(texts...)
+	itemKey, err := res.ParseKey(texts...)
+	return itemKey, err
 }

@@ -49,7 +49,8 @@ func WideTable(documentType string) string {
 		columns = append(columns, fmt.Sprintf("t%02d TEXT NOT NULL", i+1))
 	}
 	columns = append(columns, "attrs "+documentType+" NOT NULL")
-	return "CREATE TABLE wide_rows (" + strings.Join(columns, ", ") + ")"
+	wideTable := "CREATE TABLE wide_rows (" + strings.Join(columns, ", ") + ")"
+	return wideTable
 }
 
 // WideInsert is the INSERT of one wide_rows row, its parameters written by
@@ -59,7 +60,8 @@ func WideInsert(placeholder func(n int) string) string {
 	for i := range params {
 		params[i] = placeholder(i + 1)
 	}
-	return "INSERT INTO wide_rows VALUES (" + strings.Join(params, ", ") + ")"
+	wideInsert := "INSERT INTO wide_rows VALUES (" + strings.Join(params, ", ") + ")"
+	return wideInsert
 }
 
 // WideValues are row i's values in wide_rows' column order, its document
@@ -79,7 +81,8 @@ func WideValues(tb testing.TB, i int) []any {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return append(values, string(doc))
+	values = append(values, string(doc))
+	return values
 }
 
 // BenchWideLists benchmarks lists of r, a resource over wide_rows holding at
@@ -95,16 +98,23 @@ func BenchWideLists(b *testing.B, r *parse.Resource[WideRow]) {
 	masked := wideRequest(b, r, "id,name")
 	type read func() (any, error)
 	list := func(req *parse.ListRequest) read {
-		return func() (any, error) {
+		fn := func() (any, error) {
 			page, err := r.List(ctx, req, parse.Scope{})
-			if err != nil || len(req.Fields()) == 0 {
+			failed := err != nil || len(req.Fields()) == 0
+			if failed {
 				return page, err
 			}
-			return parsehttp.MaskPage(page, req.FieldMembers())
+			maskPage, err := parsehttp.MaskPage(page, req.FieldMembers())
+			return maskPage, err
 		}
+		return fn
 	}
 	partial := func(req *parse.ListRequest) read {
-		return func() (any, error) { return r.ListPartial(ctx, req, parse.Scope{}) }
+		partial := func() (any, error) {
+			partial, err := r.ListPartial(ctx, req, parse.Scope{})
+			return partial, err
+		}
+		return partial
 	}
 	for _, bb := range []struct {
 		name string

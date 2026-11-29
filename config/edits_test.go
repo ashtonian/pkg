@@ -23,7 +23,8 @@ type rangeConfig struct {
 
 func (c *rangeConfig) Validate() error {
 	if c.Min > c.Max {
-		return errors.New("min exceeds max")
+		err := errors.New("min exceeds max")
+		return err
 	}
 	return nil
 }
@@ -113,7 +114,8 @@ func TestDecodeEdits_RefusesKeysThatCannotAllApply(t *testing.T) {
 			assert.True(t, slices.IsSortedFunc(order, func(a, b string) int {
 				pa, _ := parseKeyPath(a)
 				pb, _ := parseKeyPath(b)
-				return comparePaths(pa, pb)
+				cmp := comparePaths(pa, pb)
+				return cmp
 			}), "in key order: %v", order)
 			assert.Equal(t, unknown, errors.Is(err, ErrKey))
 			assert.Equal(t, invalid, errors.Is(err, ErrValidation))
@@ -320,7 +322,10 @@ func TestDecodeEdits_MapBeneathAnEarlierEditsValueMergesIntoIt(t *testing.T) {
 		assert.Equal(t, want.Pool, got.Pool)
 		assert.Equal(t, want.Extra, got.Extra)
 	}
-	read := func(context.Context) (map[string]any, error) { return deepCopyMap(edits), nil }
+	read := func(context.Context) (map[string]any, error) {
+		copyMap := deepCopyMap(edits)
+		return copyMap, nil
+	}
 	t.Run("DecodeEdits", func(t *testing.T) {
 		got, err := DecodeEdits[editConfig](t.Context(), nil, deepCopyMap(edits))
 		require.NoError(t, err)
@@ -352,7 +357,8 @@ func TestDecodeEdits_MapBeneathAnEarlierEditsValueMergesIntoIt(t *testing.T) {
 // applied; its failures name keys and never values.
 func TestDecodeEdits_OneEditIsDecodeKey(t *testing.T) {
 	nine := WithDecodeHook(mapstructure.DecodeHookFuncType(func(from, to reflect.Type, v any) (any, error) {
-		if from.Kind() == reflect.String && to.Kind() == reflect.Int && v == "nine" {
+		matched := from.Kind() == reflect.String && to.Kind() == reflect.Int && v == "nine"
+		if matched {
 			return 9, nil
 		}
 		return v, nil

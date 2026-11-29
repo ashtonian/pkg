@@ -115,7 +115,8 @@ func normalizeSpaces(s string) string {
 	for line := range strings.Lines(s) {
 		lines = append(lines, strings.Join(strings.Fields(line), " "))
 	}
-	return strings.Join(lines, "\n")
+	spaces := strings.Join(lines, "\n")
+	return spaces
 }
 
 // A default whose type can hold sensitive entries — a map, here — is
@@ -262,8 +263,14 @@ type usageColumnsCfg struct {
 // both the table and Markdown; Markdown's Bounds cell shows allowed values,
 // then bounds, durations as durations.
 func TestPrintUsage_Columns(t *testing.T) {
-	flag := func(e UsageEntry) string { return "--" + e.Key }
-	second := func(e UsageEntry) string { return strings.ToUpper(e.Key[:1]) }
+	flag := func(e UsageEntry) string {
+		flag := "--" + e.Key
+		return flag
+	}
+	second := func(e UsageEntry) string {
+		upper := strings.ToUpper(e.Key[:1])
+		return upper
+	}
 	tests := []struct {
 		name   string
 		prefix string

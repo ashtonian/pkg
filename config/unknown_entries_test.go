@@ -34,10 +34,11 @@ type unknownEntriesConfig struct {
 // unknownReport is a WithUnknownEntries report recording what it receives
 // in got, and failing with err.
 func unknownReport(got *[]UnknownKey, err error) SourceOption {
-	return WithUnknownEntries(func(_ context.Context, keys []UnknownKey) error {
+	report := WithUnknownEntries(func(_ context.Context, keys []UnknownKey) error {
 		*got = keys
 		return err
 	})
+	return report
 }
 
 // Keys a source under WithUnknownEntries sets that no field reads go to its
@@ -119,7 +120,10 @@ func TestUnknownEntries_AKeyIsClaimedOnlyWhenEverySetterClaims(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, file, "port: 5\nbogus: 1\n")
 	var reported []UnknownKey
-	claiming := func(data mapSource) Option { return WithOverrideProvider(data, nil, unknownReport(&reported, nil)) }
+	claiming := func(data mapSource) Option {
+		claiming := WithOverrideProvider(data, nil, unknownReport(&reported, nil))
+		return claiming
+	}
 	for name, opts := range map[string][]Option{
 		"a lower file sets it": {WithFile(file), claiming(mapSource{"bogus": 2})},
 		"a lower source sets it": {

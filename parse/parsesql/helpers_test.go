@@ -54,5 +54,6 @@ func storedName(t *testing.T, items *parse.Resource[tagged]) string {
 	page, err := items.List(t.Context(), nil, parse.Scope{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
-	return page.Items[0].Name
+	name := page.Items[0].Name
+	return name
 }

@@ -13,8 +13,10 @@ import (
 // the projected column compare as a filter compares the field's type
 // (keyOperand): a decimal stored as "1.50" is a member where 1.5 is.
 func (b *SQLBuilder) buildMember(s *buildState, node *FilterNode) (string, error) {
-	if node.Field == nil || FieldExpr(b.dialect, node.Field) == "" || node.Member == nil {
-		return "", invalidLookup("membership node has no field expression or lookup")
+	matched := node.Field == nil || FieldExpr(b.dialect, node.Field) == "" || node.Member == nil
+	if matched {
+		err := invalidLookup("membership node has no field expression or lookup")
+		return "", err
 	}
 	node = b.computed(node)
 	l := node.Member
@@ -24,12 +26,14 @@ func (b *SQLBuilder) buildMember(s *buildState, node *FilterNode) (string, error
 	}
 	t := core.TypeInfo{Type: node.Field.DataType, NumberKind: node.Field.NumberKind}
 	sub, err := b.lookupSQL(s, l, func(_ int, project string) string {
-		return keyOperand(b.dialect, keyField(l.Project, project, t))
+		operand := keyOperand(b.dialect, keyField(l.Project, project, t))
+		return operand
 	})
 	if err != nil {
 		return "", err
 	}
-	return keyOperand(b.dialect, node.Field) + " IN " + sub, nil
+	member := keyOperand(b.dialect, node.Field) + " IN " + sub
+	return member, nil
 }
 
 // lookupSQL renders a lookup as the subquery `(SELECT project FROM table
@@ -58,7 +62,10 @@ func (b *SQLBuilder) lookupSQL(s *buildState, l *Lookup, project func(i int, col
 	}
 	if l.Filter != nil && l.Filter.ast != nil && l.Filter.ast.Root != nil {
 		fb := &SQLBuilder{schema: &ResourceSchema{Name: l.Table}, dialect: b.dialect, scope: b.scope, related: b.related}
-		cond, err := s.selecting(func() (string, error) { return fb.buildNode(s, l.Filter.ast.Root) })
+		cond, err := s.selecting(func() (string, error) {
+			node, err := fb.buildNode(s, l.Filter.ast.Root)
+			return node, err
+		})
 		if err != nil {
 			return "", err
 		}
@@ -69,7 +76,8 @@ func (b *SQLBuilder) lookupSQL(s *buildState, l *Lookup, project func(i int, col
 		sb.WriteString(strings.Join(where, " AND "))
 	}
 	sb.WriteByte(')')
-	return sb.String(), nil
+	sql := sb.String()
+	return sql, nil
 }
 
 // lookupCondSQL renders c on the columns of the lookup table, which may
@@ -77,7 +85,10 @@ func (b *SQLBuilder) lookupSQL(s *buildState, l *Lookup, project func(i int, col
 func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable string) (string, error) {
 	bind := s.binder(b.dialect)
 	table := quoteTable(b.dialect, lookupTable)
-	q := func(column string) string { return table + "." + b.dialect.QuoteIdent(column) }
+	q := func(column string) string {
+		text := table + "." + b.dialect.QuoteIdent(column)
+		return text
+	}
 	join := func(children []*LookupCond, sep string) (string, error) {
 		parts := make([]string, len(children))
 		for i, child := range children {
@@ -87,13 +98,16 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 			}
 			parts[i] = part
 		}
-		return "(" + strings.Join(parts, sep) + ")", nil
+		text := "(" + strings.Join(parts, sep) + ")"
+		return text, nil
 	}
 	switch {
 	case len(c.And) > 0:
-		return join(c.And, " AND ")
+		condSQL, err := join(c.And, " AND ")
+		return condSQL, err
 	case len(c.Or) > 0:
-		return join(c.Or, " OR ")
+		condSQL, err := join(c.Or, " OR ")
+		return condSQL, err
 	}
 	switch c.Op {
 	case LookupOpEq:
@@ -101,9 +115,11 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		if err != nil {
 			return "", err
 		}
-		if c.Types == nil && !core.IsKeyType(core.TypeOf(reflect.TypeOf(stored)).Type) {
+		matched := c.Types == nil && !core.IsKeyType(core.TypeOf(reflect.TypeOf(stored)).Type)
+		if matched {
 			// A value of no scalar type binds as the driver encodes it.
-			return q(c.Column) + " = " + bind(c.Value), nil
+			condSQL := q(c.Column) + " = " + bind(c.Value)
+			return condSQL, nil
 		}
 		// As `$eq` compares its type: a decimal by value, a timestamp as
 		// its canonical text.
@@ -113,7 +129,8 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		}
 		sql, err := b.dialect.Condition(column, OpEq, values[0], bind)
 		if err != nil {
-			return "", invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			err = invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			return "", err
 		}
 		return sql, nil
 	case LookupOpIn:
@@ -127,13 +144,16 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		sql, err := b.dialect.memberSet(column, members, true, bind)
 		if err != nil {
 			// The lookup is the server's: its values are no request's fault.
-			return "", invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			err = invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			return "", err
 		}
 		return sql, nil
 	case LookupOpNotNull:
-		return q(c.Column) + " IS NOT NULL", nil
+		condSQL := q(c.Column) + " IS NOT NULL"
+		return condSQL, nil
 	case LookupOpMember, LookupOpKeyMember:
-		return b.lookupMemberSQL(s, c, q)
+		condSQL, err := b.lookupMemberSQL(s, c, q)
+		return condSQL, err
 	case LookupOpKeyIn:
 		if len(c.Keys) == 0 {
 			return "1=0", nil
@@ -144,11 +164,13 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		}
 		sql, err := b.dialect.keyIn(lookupTable, q, c.Columns, types, keys, true, bind)
 		if err != nil {
-			return "", invalidLookup(fmt.Sprintf("lookup key (%s): %v", strings.Join(c.Columns, ", "), err))
+			err = invalidLookup(fmt.Sprintf("lookup key (%s): %v", strings.Join(c.Columns, ", "), err))
+			return "", err
 		}
 		return sql, nil
 	}
-	return q(c.Column) + " IS NULL", nil
+	condSQL := q(c.Column) + " IS NULL"
+	return condSQL, nil
 }
 
 // lookupMemberSQL renders a member condition: its column, or the row of
@@ -164,11 +186,13 @@ func (b *SQLBuilder) lookupMemberSQL(s *buildState, c *LookupCond, q func(column
 		if c.Types == nil {
 			return expr
 		}
-		return keyOperand(b.dialect, keyField(name, expr, c.Types[i]))
+		operand := keyOperand(b.dialect, keyField(name, expr, c.Types[i]))
+		return operand
 	}
 	projected := c.Lookup.projected()
 	sub, err := b.lookupSQL(s, c.Lookup, func(i int, project string) string {
-		return operand(i, projected[i], project)
+		text := operand(i, projected[i], project)
+		return text
 	})
 	if err != nil {
 		return "", err
@@ -178,9 +202,11 @@ func (b *SQLBuilder) lookupMemberSQL(s *buildState, c *LookupCond, q func(column
 		operands[i] = operand(i, column, q(column))
 	}
 	if len(operands) == 1 {
-		return operands[0] + " IN " + sub, nil
+		memberSQL := operands[0] + " IN " + sub
+		return memberSQL, nil
 	}
-	return "(" + strings.Join(operands, ", ") + ") IN " + sub, nil
+	memberSQL := "(" + strings.Join(operands, ", ") + ") IN " + sub
+	return memberSQL, nil
 }
 
 // lookupKeys are a WhereKeyIn's types and keys as the set Dialect.KeyIn
@@ -227,7 +253,8 @@ func lookupSet(c *LookupCond, expr string) (*FieldSchema, []any, error) {
 			return nil, nil, err
 		}
 		if s == nil {
-			return nil, nil, invalidLookup(fmt.Sprintf("lookup column %q lists NULL; use WhereNull", c.Column))
+			err = invalidLookup(fmt.Sprintf("lookup column %q lists NULL; use WhereNull", c.Column))
+			return nil, nil, err
 		}
 		stored[i] = s
 	}
@@ -237,31 +264,37 @@ func lookupSet(c *LookupCond, expr string) (*FieldSchema, []any, error) {
 		for i, v := range stored {
 			m, err := core.NormalizeScalar(t.Type, t.NumberKind, projectedValue(v))
 			if err != nil {
-				return nil, nil, invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+				err = invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+				return nil, nil, err
 			}
 			members[i] = m
 		}
-		return keyField(c.Column, expr, t), members, nil
+		field := keyField(c.Column, expr, t)
+		return field, members, nil
 	}
 	var typ core.FieldType
 	members := make([]any, len(stored))
 	for i, v := range stored {
 		info := core.TypeOf(reflect.TypeOf(v))
 		if !core.IsKeyType(info.Type) {
-			return nil, nil, invalidLookup(fmt.Sprintf("lookup column %q lists a %s, no scalar value", c.Column, gowalker.TypeText(reflect.TypeOf(v))))
+			err := invalidLookup(fmt.Sprintf("lookup column %q lists a %s, no scalar value", c.Column, gowalker.TypeText(reflect.TypeOf(v))))
+			return nil, nil, err
 		}
 		if typ == "" {
 			typ = info.Type
 		} else if info.Type != typ {
-			return nil, nil, invalidLookup(fmt.Sprintf("lookup column %q lists %s and %s values; a set holds one type", c.Column, typ, info.Type))
+			err := invalidLookup(fmt.Sprintf("lookup column %q lists %s and %s values; a set holds one type", c.Column, typ, info.Type))
+			return nil, nil, err
 		}
 		m, err := core.NormalizeScalar(typ, info.NumberKind, v)
 		if err != nil {
-			return nil, nil, invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			err = invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			return nil, nil, err
 		}
 		members[i] = m
 	}
-	return lookupColumn(c.Column, expr, typ), members, nil
+	column := lookupColumn(c.Column, expr, typ)
+	return column, members, nil
 }
 
 // lookupColumn is a lookup column, read as expr, as a field of the type its
@@ -276,5 +309,6 @@ func lookupColumn(name, expr string, typ core.FieldType) *FieldSchema {
 // type is a decimal (core.TypeOf): the column it is compared with is read
 // as a decimal and compared by value, so a stored "1.50" equals 1.5.
 func isLookupDecimal(stored any) bool {
-	return stored != nil && core.TypeOf(reflect.TypeOf(stored)).Type == core.FieldTypeDecimal
+	ok := stored != nil && core.TypeOf(reflect.TypeOf(stored)).Type == core.FieldTypeDecimal
+	return ok
 }

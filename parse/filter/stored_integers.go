@@ -14,7 +14,8 @@ func storesIntegers(f *FieldSchema) bool {
 	if f == nil || f.Path != nil {
 		return false
 	}
-	return f.DataType == core.FieldTypeInt || f.DataType == core.FieldTypeArray && f.Elem == core.FieldTypeInt
+	ok := f.DataType == core.FieldTypeInt || f.DataType == core.FieldTypeArray && f.Elem == core.FieldTypeInt
+	return ok
 }
 
 // storedIntegers is E2073, the request's, for an operand of field above
@@ -27,7 +28,8 @@ func storedIntegers(field *FieldSchema, value any) error {
 	}
 	err := core.StoredInteger(value)
 	if err != nil {
-		return valueMismatch(field, err)
+		err = valueMismatch(field, err)
+		return err
 	}
 	return nil
 }
@@ -62,5 +64,6 @@ func CheckStoredOperand(n *FilterNode) error {
 		// its own.
 		return nil
 	}
-	return storedIntegers(n.Field, n.Value)
+	err := storedIntegers(n.Field, n.Value)
+	return err
 }

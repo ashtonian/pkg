@@ -28,7 +28,8 @@ func parseCacheControl(h http.Header) cacheDirectives {
 		for part := range strings.SplitSeq(field, ",") {
 			name, value, _ := strings.Cut(strings.TrimSpace(part), "=")
 			value = strings.Trim(strings.TrimSpace(value), `"`)
-			switch strings.ToLower(strings.TrimSpace(name)) {
+			lower := strings.ToLower(strings.TrimSpace(name))
+			switch lower {
 			case "no-store":
 				d.noStore = true
 			case "no-cache":
@@ -91,7 +92,8 @@ func deltaSeconds(s string) time.Duration {
 	case n > int64(math.MaxInt64/time.Second):
 		return time.Duration(math.MaxInt64)
 	}
-	return time.Duration(n) * time.Second
+	seconds := time.Duration(n) * time.Second
+	return seconds
 }
 
 // freshness is a stored response's freshness at one instant.
@@ -100,16 +102,23 @@ type freshness struct {
 	age      time.Duration // current age (§4.2.3)
 }
 
-func (f freshness) fresh() bool { return f.lifetime > f.age }
+func (f freshness) fresh() bool {
+	fresh := f.lifetime > f.age
+	return fresh
+}
 
 // staleness is how long the response has been stale; zero while fresh.
-func (f freshness) staleness() time.Duration { return max(f.age-f.lifetime, 0) }
+func (f freshness) staleness() time.Duration {
+	staleness := max(f.age-f.lifetime, 0)
+	return staleness
+}
 
 // computeFreshness evaluates entry at now as a private cache: s-maxage is
 // ignored and there is no heuristic freshness.
 func computeFreshness(entry *CachedResponse, cc cacheDirectives, now time.Time) freshness {
 	date := entry.ResponseTime
-	if d, err := http.ParseTime(entry.Header.Get("Date")); err == nil {
+	d, err := http.ParseTime(entry.Header.Get("Date"))
+	if err == nil {
 		date = d
 	}
 
@@ -126,11 +135,13 @@ func computeFreshness(entry *CachedResponse, cc cacheDirectives, now time.Time) 
 	case cc.maxAge >= 0:
 		lifetime = cc.maxAge
 	default:
-		if exp, err := http.ParseTime(entry.Header.Get("Expires")); err == nil {
+		exp, parseTimeErr := http.ParseTime(entry.Header.Get("Expires"))
+		if parseTimeErr == nil {
 			lifetime = max(exp.Sub(date), 0)
 		}
 	}
-	return freshness{lifetime: lifetime, age: age}
+	f := freshness{lifetime: lifetime, age: age}
+	return f
 }
 
 // addAge adds two non-negative ages, saturating: an Age near the largest
@@ -139,7 +150,8 @@ func addAge(a, b time.Duration) time.Duration {
 	if a > time.Duration(math.MaxInt64)-b {
 		return time.Duration(math.MaxInt64)
 	}
-	return a + b
+	age := a + b
+	return age
 }
 
 // reusePath is how a stored response would reach the caller.
@@ -174,7 +186,8 @@ type reusePolicy struct {
 
 // freshness evaluates the stored response at now.
 func (p reusePolicy) freshness(now time.Time) freshness {
-	return computeFreshness(p.entry, p.resp, now)
+	f := computeFreshness(p.entry, p.resp, now)
+	return f
 }
 
 // allows reports whether path may serve the stored response at freshness f.
@@ -186,7 +199,8 @@ func (p reusePolicy) allows(path reusePath, f freshness) bool {
 		return false
 	}
 	if p.req.minFresh >= 0 {
-		return f.fresh() && f.lifetime-f.age >= p.req.minFresh
+		allows := f.fresh() && f.lifetime-f.age >= p.req.minFresh
+		return allows
 	}
 	if f.fresh() {
 		return true
@@ -194,7 +208,8 @@ func (p reusePolicy) allows(path reusePath, f freshness) bool {
 	if p.resp.mustRevalidate {
 		return false
 	}
-	if p.req.maxStaleAny || (p.req.maxStale >= 0 && f.staleness() <= p.req.maxStale) {
+	matched := p.req.maxStaleAny || (p.req.maxStale >= 0 && f.staleness() <= p.req.maxStale)
+	if matched {
 		return true
 	}
 	var window time.Duration
@@ -204,11 +219,13 @@ func (p reusePolicy) allows(path reusePath, f freshness) bool {
 	case reuseOnError:
 		window = max(p.resp.staleIfError, p.staleIfError)
 	}
-	return window > 0 && f.staleness() <= window
+	allows := window > 0 && f.staleness() <= window
+	return allows
 }
 
 // hasValidator reports whether h carries a validator a conditional request
 // can use.
 func hasValidator(h http.Header) bool {
-	return h.Get("ETag") != "" || h.Get("Last-Modified") != ""
+	ok := h.Get("ETag") != "" || h.Get("Last-Modified") != ""
+	return ok
 }

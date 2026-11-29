@@ -64,12 +64,14 @@ func productPage(t *testing.T, products *parse.Resource[product], in parse.ListI
 	t.Helper()
 	req, err := products.ParseListInput(in)
 	require.NoError(t, err)
-	return listPage(t, products, req, s)
+	page := listPage(t, products, req, s)
+	return page
 }
 
 // productNames is the names of page's products, in order.
 func productNames(page *filter.Page[product]) []string {
-	return parsetest.ItemIDs(page.Items, func(p product) string { return p.Name })
+	names := parsetest.ItemIDs(page.Items, func(p product) string { return p.Name })
+	return names
 }
 
 func productSchema() *filter.ResourceSchema {
@@ -107,14 +109,16 @@ func filteredProducts(t *testing.T, b sqlBackend, input string) []string {
 	t.Helper()
 	products, db := productsDB(t, b)
 	if b.engine == Memory {
-		return productNames(productPage(t, products, parse.ListInput{Filter: input, PageSize: 100}, parse.Scope{}))
+		names := productNames(productPage(t, products, parse.ListInput{Filter: input, PageSize: 100}, parse.Scope{}))
+		return names
 	}
 	schema := productSchema()
 	ast, err := filter.NewFilterParser(schema, nil).Parse(input)
 	require.NoError(t, err)
 	result, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
 	require.NoError(t, err)
-	return dbtest.QueryRows[string](t, db, "SELECT name FROM products WHERE "+result.Where, result.Args...)
+	rows := dbtest.QueryRows[string](t, db, "SELECT name FROM products WHERE "+result.Where, result.Args...)
+	return rows
 }
 
 func integrationSimpleEq(t *testing.T, engine Engine) {

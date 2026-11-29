@@ -34,7 +34,10 @@ func TestUnexportedSquash_IsPromoted(t *testing.T) {
 	writeFile(t, file, "name: x\nport: 1\n")
 	fetch := func(context.Context, string) (string, error) { return `{"password":"s3cret"}`, nil }
 	opts := []Option{WithFile(file), WithEnvPrefix("APP"), WithSkipValidation(),
-		WithEnviron(func() []string { return []string{"APP_ORDER=7"} }),
+		WithEnviron(func() []string {
+			values := []string{"APP_ORDER=7"}
+			return values
+		}),
 		WithSecretPopulator(SecretsFrom(fetch))}
 
 	got, err := Load[withShared](t.Context(), opts...)
@@ -109,7 +112,8 @@ func TestUnexportedSquash_Reloads(t *testing.T) {
 	src, err := NewMapProvider(func(context.Context) (map[string]any, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return maps.Clone(settings), nil
+		entries := maps.Clone(settings)
+		return entries, nil
 	}, "")
 	require.NoError(t, err)
 	var applied []int

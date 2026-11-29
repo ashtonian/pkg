@@ -129,9 +129,11 @@ func NewReloader[T any](ctx context.Context, loadOpts []Option, opts ...ReloadOp
 		o.requireFiles(r.loaded)
 		o.provenance = ro.provenance
 		o.inputDigests = r.inputKey
-		return load[T](ctx, o)
+		l, loadErr := load[T](ctx, o)
+		return l, loadErr
 	}
-	if err := r.loadInitial(ctx); err != nil {
+	err = r.loadInitial(ctx)
+	if err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -157,10 +159,12 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 		if err == nil && cfg == nil {
 			err = errors.New("config: the loader returned a nil config")
 		}
-		return loaded[T]{cfg: cfg}, err
+		l := loaded[T]{cfg: cfg}
+		return l, err
 	}
-	if err := r.loadInitial(ctx); err != nil {
-		return nil, err
+	loadInitialErr := r.loadInitial(ctx)
+	if loadInitialErr != nil {
+		return nil, loadInitialErr
 	}
 	return r, nil
 }
@@ -170,26 +174,30 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles []string) (*Reloader[T], error) {
 	root, err := rootSchema(reflect.TypeFor[T]())
 	if err != nil {
-		return nil, fmt.Errorf("config: a reloader compares the configs it publishes: %w", err)
+		err = fmt.Errorf("config: a reloader compares the configs it publishes: %w", err)
+		return nil, err
 	}
 	logger := inherited
 	if ro.loggerSet {
 		logger = ro.logger
 	}
-	if err := ro.checkHookTypes(reflect.TypeFor[*T]()); err != nil {
-		return nil, err
+	checkHookTypesErr := ro.checkHookTypes(reflect.TypeFor[*T]())
+	if checkHookTypesErr != nil {
+		return nil, checkHookTypesErr
 	}
 	var app *application
 	policy := ro.reloadTags && hasReloadTags(root)
 	if len(ro.appliers) > 0 || policy {
-		if app, err = newApplication(root, ro.appliers); err != nil {
+		app, err = newApplication(root, ro.appliers)
+		if err != nil {
 			return nil, err
 		}
 	}
 	if app != nil {
 		app.reloadTags = policy
 		if policy && ro.reloadTagChecks {
-			if err := app.checkReloadOwnership(); err != nil {
+			err = app.checkReloadOwnership()
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -203,9 +211,10 @@ func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles [
 		}
 	}
 	if ro.fileWatch && len(paths) == 0 {
-		return nil, errors.New("config: WithFileWatch has no files to watch; name them with WithFile or WithWatchedFiles")
+		err = errors.New("config: WithFileWatch has no files to watch; name them with WithFile or WithWatchedFiles")
+		return nil, err
 	}
-	return &Reloader[T]{
+	reloader := &Reloader[T]{
 		root:         root,
 		app:          app,
 		logger:       logger,
@@ -224,7 +233,8 @@ func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles [
 		changed:      make(chan struct{}, 1),
 		quiesced:     make(chan struct{}),
 		disarmed:     make(chan struct{}),
-	}, nil
+	}
+	return reloader, nil
 }
 
 // loadInitial runs the first load, applies it with the ApplyInitial
@@ -235,15 +245,18 @@ func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles [
 func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	err := ended(ctx)
 	if err != nil {
-		return fmt.Errorf("config initial load abandoned: %w", err)
+		err = fmt.Errorf("config initial load abandoned: %w", err)
+		return err
 	}
 	l, err := r.runLoad(ctx)
 	ctxErr := ended(ctx)
 	if ctxErr != nil {
-		if err != nil && !errors.Is(err, ctx.Err()) {
+		matched := err != nil && !errors.Is(err, ctx.Err())
+		if matched {
 			ctxErr = errors.Join(ctxErr, err)
 		}
-		return fmt.Errorf("config initial load abandoned: %w", ctxErr)
+		err = fmt.Errorf("config initial load abandoned: %w", ctxErr)
+		return err
 	}
 	if err != nil {
 		return err
@@ -274,7 +287,8 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	}
 	err = ended(ctx)
 	if err != nil {
-		return abandonedInitial(applied, err)
+		err = abandonedInitial(applied, err)
+		return err
 	}
 	r.loaded = files
 	if l.inputs != nil {
@@ -306,7 +320,8 @@ func (r *Reloader[T]) runLoad(ctx context.Context) (loaded[T], error) {
 func digestFiles(paths []string) fileDigests {
 	out := make(fileDigests, len(paths))
 	for _, p := range paths {
-		if data, err := os.ReadFile(p); err == nil {
+		data, err := os.ReadFile(p)
+		if err == nil {
 			out[p] = sha256.Sum256(data)
 		}
 	}
@@ -316,13 +331,15 @@ func digestFiles(paths []string) fileDigests {
 // Config returns the current configuration. This is an atomic load
 // and safe to call from any goroutine without locking.
 func (r *Reloader[T]) Config() *T {
-	return r.state.Load().Config
+	config := r.state.Load().Config
+	return config
 }
 
 // Snapshot returns the published config with its generation and the reload
 // stats, all from one moment. Safe to call from any goroutine.
 func (r *Reloader[T]) Snapshot() Snapshot[T] {
-	return r.state.Load().clone()
+	snapshot := r.state.Load().clone()
+	return snapshot
 }
 
 // Reload triggers an immediate config reload and returns what it published:
@@ -339,11 +356,13 @@ func (r *Reloader[T]) Snapshot() Snapshot[T] {
 // abandoned: the error carries ctx.Err(), not ErrReload, and nothing is
 // recorded. Callers that alert on breakage check ErrReload alone.
 func (r *Reloader[T]) Reload(ctx context.Context) (*ReloadResult[T], error) {
-	if err := r.acquire(ctx, TriggerManual, false); err != nil {
+	err := r.acquire(ctx, TriggerManual, false)
+	if err != nil {
 		return nil, err
 	}
 	defer r.release()
-	return r.reloadHeld(ctx, TriggerManual)
+	reload, err := r.reloadHeld(ctx, TriggerManual)
+	return reload, err
 }
 
 // SourceChanged requests a reload because a source changed that the reloader
@@ -366,7 +385,8 @@ func (r *Reloader[T]) SourceChanged() {
 // Stats returns this reloader's reload history. Safe to call from any
 // goroutine; every field describes the same moment.
 func (r *Reloader[T]) Stats() ReloadStats {
-	return r.state.Load().Stats.clone()
+	stats := r.state.Load().Stats.clone()
+	return stats
 }
 
 // acquire takes the single-flight slot for trigger. With wait false it fails
@@ -391,7 +411,8 @@ func (r *Reloader[T]) acquire(ctx context.Context, trigger string, wait bool) er
 		case <-r.stopCh:
 			return ErrReloaderStopped
 		case <-ctx.Done():
-			return ctx.Err()
+			err := ctx.Err()
+			return err
 		}
 	}
 
@@ -419,17 +440,20 @@ func (r *Reloader[T]) release() { <-r.slot }
 func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadResult[T], error) {
 	err := ended(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("config reload abandoned: %w", err)
+		err = fmt.Errorf("config reload abandoned: %w", err)
+		return nil, err
 	}
 	l, err := r.runLoad(ctx)
 	cfg, files := l.cfg, l.files
 	ctxErr := ended(ctx)
 	if ctxErr != nil {
 		// Say nothing about the sources, which may be fine.
-		if err != nil && !errors.Is(err, ctx.Err()) {
+		matched := err != nil && !errors.Is(err, ctx.Err())
+		if matched {
 			ctxErr = errors.Join(ctxErr, err)
 		}
-		return nil, fmt.Errorf("config reload abandoned: %w", ctxErr)
+		err = fmt.Errorf("config reload abandoned: %w", ctxErr)
+		return nil, err
 	}
 	prev := r.state.Load()
 	var changes []Change
@@ -458,7 +482,8 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 	ctxErr = ended(ctx)
 	if ctxErr != nil {
 		// Ended while the configs were compared: still nothing published.
-		return nil, fmt.Errorf("config reload abandoned: %w", ctxErr)
+		err = fmt.Errorf("config reload abandoned: %w", ctxErr)
+		return nil, err
 	}
 
 	r.loaded = files
@@ -480,7 +505,10 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 		r.app.commit(acks)
 		plan = r.app.plan(rootValue(cfg), false)
 		next.Appliers, next.PendingRestart = r.app.account(plan)
-		next.Applying = slices.ContainsFunc(plan.events, func(e []owed) bool { return len(e) > 0 })
+		next.Applying = slices.ContainsFunc(plan.events, func(e []owed) bool {
+			ok := len(e) > 0
+			return ok
+		})
 	}
 	r.state.Store(next)
 	for _, s := range shadowed {
@@ -504,9 +532,11 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 	out := result.clone()
 	if len(failures) > 0 {
 		applyErr := &ApplyError{Failures: failures, Applied: appliedBy(result.Applied)}
-		return &out, applyErr
+		reloadHeld := &out
+		return reloadHeld, applyErr
 	}
-	return &out, nil
+	reloadHeld := &out
+	return reloadHeld, nil
 }
 
 // publishFailure records a rejected reload; the config and generation stay.
@@ -551,7 +581,8 @@ func (r *Reloader[T]) publishFailure(prev *Snapshot[T], trigger string, err erro
 // Stop, Arm must not be called from a WithOnReloadSuccess or WithOnReloadError
 // callback.
 func (r *Reloader[T]) Arm(ctx context.Context) error {
-	if err := r.lockArm(ctx); err != nil {
+	err := r.lockArm(ctx)
+	if err != nil {
 		return err
 	}
 	defer r.unlockArm()
@@ -572,15 +603,18 @@ func (r *Reloader[T]) Arm(ctx context.Context) error {
 // lockArm takes armSem, or returns ctx's error if ctx ends first — including
 // when it has already ended, so an expired caller never proceeds.
 func (r *Reloader[T]) lockArm(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return err
 	}
 	select {
 	case r.armSem <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
+		return err
 	}
-	if err := ctx.Err(); err != nil {
+	err = ctx.Err()
+	if err != nil {
 		r.unlockArm()
 		return err
 	}
@@ -603,7 +637,8 @@ func (t *triggers) close() error {
 		signal.Stop(t.signals)
 	}
 	if t.watch != nil {
-		return t.watch.close()
+		err := t.watch.close()
+		return err
 	}
 	return nil
 }
@@ -616,10 +651,13 @@ func (r *Reloader[T]) arm(ctx context.Context) (*triggers, error) {
 	if r.fileWatch {
 		watch, err := newFileWatch(r.paths, cmp.Or(max(r.debounce, 0), DefaultFileWatchDebounce), r.clock, r.log)
 		if err != nil {
-			return nil, fmt.Errorf("setting up file watch: %w", err)
+			err = fmt.Errorf("setting up file watch: %w", err)
+			return nil, err
 		}
-		if err := r.acquire(ctx, TriggerFileChange, true); err != nil {
-			return nil, errors.Join(err, watch.close())
+		err = r.acquire(ctx, TriggerFileChange, true)
+		if err != nil {
+			err = errors.Join(err, watch.close())
+			return nil, err
 		}
 		_, t.stale = r.changedSinceLoad()
 		r.release()
@@ -635,8 +673,9 @@ func (r *Reloader[T]) arm(ctx context.Context) (*triggers, error) {
 // serve hands Run the triggers Arm set up, or arms them, unless another Run
 // is serving: a second set of triggers would reload every change twice.
 func (r *Reloader[T]) serve(ctx context.Context) (*triggers, error) {
-	if err := r.lockArm(ctx); err != nil {
-		return nil, err
+	lockArmErr := r.lockArm(ctx)
+	if lockArmErr != nil {
+		return nil, lockArmErr
 	}
 	defer r.unlockArm()
 	if r.stopped() {
@@ -649,7 +688,8 @@ func (r *Reloader[T]) serve(ctx context.Context) (*triggers, error) {
 	r.armed = nil
 	if t == nil {
 		var err error
-		if t, err = r.arm(ctx); err != nil {
+		t, err = r.arm(ctx)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -660,7 +700,8 @@ func (r *Reloader[T]) serve(ctx context.Context) (*triggers, error) {
 // unserve releases the triggers a returning Run served.
 func (r *Reloader[T]) unserve(ctx context.Context, t *triggers) {
 	r.running.Store(false)
-	if err := t.close(); err != nil {
+	err := t.close()
+	if err != nil {
 		r.log().WarnContext(ctx, "closing config file watcher", "error", err)
 	}
 }
@@ -708,8 +749,10 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 
 	t, err := r.serve(runCtx)
 	if err != nil {
-		if runCtx.Err() != nil || errors.Is(err, ErrReloaderStopped) {
-			return r.exit(ctx)
+		runCtxErr := runCtx.Err()
+		if runCtxErr != nil || errors.Is(err, ErrReloaderStopped) {
+			err = r.exit(ctx)
+			return err
 		}
 		return err
 	}
@@ -747,7 +790,8 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-runCtx.Done():
-			return r.exit(ctx)
+			err = r.exit(ctx)
+			return err
 
 		case <-tickCh:
 			r.autoReload(runCtx, TriggerPoll)
@@ -786,7 +830,7 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 // fileChanged acts on a file watch's verdict: reloads when something the
 // reloader reads changed, and logs a directory it can no longer watch.
 func (r *Reloader[T]) fileChanged(ctx, runCtx context.Context) func(path string, changed bool, err error) {
-	return func(path string, changed bool, err error) {
+	fileChanged := func(path string, changed bool, err error) {
 		if err != nil {
 			r.log().ErrorContext(ctx, "config file watch is missing directories; changes there will not reload", "error", err)
 		}
@@ -794,6 +838,7 @@ func (r *Reloader[T]) fileChanged(ctx, runCtx context.Context) func(path string,
 			r.autoReload(runCtx, TriggerFileChange, "path", path)
 		}
 	}
+	return fileChanged
 }
 
 // exit is Run's return once its run context has ended: nil after Stop,
@@ -804,13 +849,15 @@ func (r *Reloader[T]) exit(ctx context.Context) error {
 		return nil
 	}
 	r.log().InfoContext(ctx, "config reloader context cancelled")
-	return ctx.Err()
+	err := ctx.Err()
+	return err
 }
 
 // autoReload runs one watcher-driven reload, waiting for any reload already in
 // flight so the change that triggered this one is read after it lands.
 func (r *Reloader[T]) autoReload(ctx context.Context, trigger string, attrs ...any) {
-	if err := r.acquire(ctx, trigger, true); err != nil {
+	err := r.acquire(ctx, trigger, true)
+	if err != nil {
 		return // stopping: Stop or ctx ended, and Run's loop exits next
 	}
 	defer r.release()
@@ -820,11 +867,13 @@ func (r *Reloader[T]) autoReload(ctx context.Context, trigger string, attrs ...a
 // catchUp reloads if a config file still differs from what the last load
 // read; a reload since arming may already have read it.
 func (r *Reloader[T]) catchUp(ctx context.Context) {
-	if err := r.acquire(ctx, TriggerFileChange, true); err != nil {
+	err := r.acquire(ctx, TriggerFileChange, true)
+	if err != nil {
 		return
 	}
 	defer r.release()
-	if path, changed := r.changedSinceLoad(); changed {
+	path, changed := r.changedSinceLoad()
+	if changed {
 		r.reloadAndLog(ctx, TriggerFileChange, "path", path, "changed", "before the watch started")
 	}
 }
@@ -851,7 +900,8 @@ func (r *Reloader[T]) reloadAndLog(ctx context.Context, trigger string, attrs ..
 	args := append([]any{"trigger", trigger}, attrs...)
 	res, err := r.reloadHeld(ctx, trigger)
 	if res == nil {
-		if ctx.Err() != nil {
+		ctxErr := ctx.Err()
+		if ctxErr != nil {
 			return
 		}
 		r.log().ErrorContext(ctx, "config reload failed", append(args, "error", err)...)
@@ -866,9 +916,10 @@ func (r *Reloader[T]) reloadAndLog(ctx context.Context, trigger string, attrs ..
 		level = slog.LevelDebug // a poll reloads on every tick; Info would flood
 	}
 	args = append(args, "generation", res.Snapshot.Generation, "changed_keys", keys)
-	if pending := res.Snapshot.PendingRestart; len(pending) > 0 {
-		waiting := make([]string, len(pending))
-		for i, ch := range pending {
+	pendingRestart := res.Snapshot.PendingRestart
+	if len(pendingRestart) > 0 {
+		waiting := make([]string, len(pendingRestart))
+		for i, ch := range pendingRestart {
 			waiting[i] = ch.Key
 		}
 		args = append(args, "pending_restart", waiting)
@@ -910,7 +961,8 @@ func (r *Reloader[T]) Stop(ctx context.Context) error {
 			// returns; none sets triggers up after this.
 			r.armSem <- struct{}{}
 			if r.armed != nil {
-				if err := r.armed.close(); err != nil {
+				err := r.armed.close()
+				if err != nil {
 					r.log().WarnContext(logCtx, "closing config file watcher", "error", err)
 				}
 				r.armed = nil
@@ -923,7 +975,8 @@ func (r *Reloader[T]) Stop(ctx context.Context) error {
 		select {
 		case <-done:
 		case <-ctx.Done():
-			return fmt.Errorf("stopping config reloader: waiting for the reload in flight: %w", ctx.Err())
+			err := fmt.Errorf("stopping config reloader: waiting for the reload in flight: %w", ctx.Err())
+			return err
 		}
 	}
 	return nil
@@ -939,7 +992,8 @@ func (r *Reloader[T]) notifySuccess(ctx context.Context, ev ReloadEvent[T]) {
 		ev.Result = result.clone()
 		func() {
 			defer func() {
-				if p := recover(); p != nil {
+				p := recover()
+				if p != nil {
 					r.log().ErrorContext(ctx, "config reload success callback panicked", "panic", p)
 				}
 			}()
@@ -954,7 +1008,8 @@ func (r *Reloader[T]) notifyReloadError(ctx context.Context, trigger string, err
 	for _, fn := range r.onError {
 		func() {
 			defer func() {
-				if p := recover(); p != nil {
+				p := recover()
+				if p != nil {
 					r.log().ErrorContext(ctx, "config reload error callback panicked", "panic", p)
 				}
 			}()
@@ -968,5 +1023,6 @@ func (r *Reloader[T]) log() *slog.Logger {
 	if r.logger != nil {
 		return r.logger
 	}
-	return slog.Default()
+	log := slog.Default()
+	return log
 }

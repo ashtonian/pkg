@@ -40,6 +40,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 |---|---|---|
 | `PACKAGES` | `all` | The packages the `test-*` and `lint` targets cover: `all`, or space-separated import paths, as CI passes the packages a change reaches. `make test-parse-unit PACKAGES='github.com/ashtonian/pkg/parse github.com/ashtonian/pkg/parse/filter'` tests those two packages; each target takes its own modules' paths, and one with none runs nothing |
 | `RELEASE_CHECKS` | every module's release check | The checks `make release-check` runs |
+| `LINT_TOOLCHAIN` | `$(CURDIR)/tools/lint-toolchain` | Path to the launcher that verifies the pinned release and composes the lint configuration |
 | `LINT_ALL` | empty | Empty: golangci-lint in `make lint` reports only the issues on lines changed since the merge base with `origin/main`. `1`: every issue |
 | `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `gh pr merge` command instead |
 | `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-jsonvalue`, `test-gowalker`, `test-config`, `test-httpx-unit`, `test-parse-unit`, `test-parse-race` and `test-parse-race-all`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
@@ -74,10 +75,9 @@ unvalidated. The scope lists the workspace's packages with
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, the root `README.md`,
 changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs` (parse's
 are read by parse's tests, which render their tables from the code), the SDK, the release-please manifest and configuration, the release, SDK and
-benchmark scripts, the local PostgreSQL script (`tools/postgres-up.sh`, which `tools/test_ci_postgres_up.py` checks), golangci-lint's `.golangci.yml`, and the modules outside the workspace (the cookbook, the Gin example, httpx's
-benchmarks, the Parse server example, the ruleguard rules, the archive, documentation and release tooling), whose own checks read them. A change to
-`.golangci.yml` runs lint over every package and nothing else; a change to `tools/gorules/`, a module the
-documentation check reads, runs that check too. A module manifest
+benchmark scripts, the local PostgreSQL script (`tools/postgres-up.sh`, which `tools/test_ci_postgres_up.py` checks), the lint toolchain's inputs, and the modules outside the workspace (the cookbook, the Gin example, httpx's
+benchmarks, the Parse server example, and the archive, documentation and release tooling), whose own checks read them.
+Changes to the lint overlay, release pin or installer run lint over every package. A module manifest
 (`go.mod`, `go.sum`), `go.work`, `go.work.sum` or any other file no package owns reaches
 every package; workflows, the Makefile and the CI scripts run every job. So do explicit
 workflow dispatch, the `full-ci` label on a pull request (it applies from the next push or
@@ -252,8 +252,7 @@ for releases at least seven days old:
 | npm | The pnpm projects: the parse TypeScript SDK and the release-please runner. A `package.json` range is raised, never widened | `chore(deps)`, or `chore(deps-dev)` for development dependencies |
 | GitHub Actions | The workflows, and each composite action under `.github/actions`. The owner's own actions skip the cooldown | `ci` |
 
-`github.com/quasilyte/go-ruleguard/dsl` is left out: its version is the lint baseline's
-([Lint baseline](#lint-baseline)). The configuration names every directory, and
+The configuration names every directory, and
 `tools/test_ci_dependabot.py`, which the change-scope job runs, derives each list from the
 tracked tree: it fails when a module, pnpm project or composite action is missing, or when a
 listed directory holds none. A change that adds one adds its directory there.
@@ -280,38 +279,22 @@ A new push to the branch, from a rebase or Dependabot's next update, needs a new
 
 ### Lint baseline
 
-golangci-lint runs the lint baseline the owner's Go repositories share. Two files are
-copies from the owner's private lint-baseline repository at commit `45fcf98f43fb`:
+CI and `make lint` use the native lint release pinned by version and manifest SHA-256 in
+`.lint-toolchain.lock.json`. The release includes stmtlint, ruleguard and the shared
+configuration. Repository options live in `.lint-overlay.json`. Inspect the composed
+policy with `tools/lint-toolchain effective-config`.
 
-| Source | Copy here | Changed in the copy |
-|---|---|---|
-| `lint/golangci.yml` | `.golangci.yml` | The header comment, the ruleguard rules' path, and `issues.new-from-merge-base` |
-| `lint/rules.go` | `tools/gorules/rules.go` | The comment naming where it comes from |
+The filter conformance package keeps its assignable `Now` clock and memoizes its two
+100,000-operand test corpora. The overlay exempts those three declarations from
+`gochecknoglobals`. HTTP log redaction walks every branch of an error tree and checks each node directly
+for a URL. Config redaction checks a decoder’s immediate cause before including its
+message. The overlay exempts those two type assertions from the wrapping check.
+Map key validation checks reflexivity to reject NaN and composite keys containing NaN.
+The overlay exempts its self-comparison from go-critic’s duplicate-operand check.
 
-`tools/gorules` is a module of its own, outside `go.work`, whose `go.mod` requires
-`github.com/quasilyte/go-ruleguard/dsl` at the version the baseline's header names. gocritic
-type-checks the rules through `go/build`, which resolves that import only in a workspace
-holding a module that requires it, and `go.work` holds the published modules alone. So
-`make lint` writes `.lint.work` (ignored): `go.work` and `go.work.sum` copied, with
-`tools/gorules` added. golangci-lint runs under it on Go 1.27.4, over the same packages and
-tags as `go vet` and staticcheck; `GOLANGCI_LINT_VERSION` in the Makefile pins the release
-(v2.15.0).
-
-Only issues on lines changed since the merge base with `origin/main` fail
-(`issues.new-from-merge-base`), so the baseline's linters judge new code while the findings
-that predate it are fixed; `make lint LINT_ALL=1` lists them all, and once it reports none
-the setting goes. CI's lint job checks out main's history for the merge base.
-
-To take a newer baseline, copy both files again from that commit, keep the changes the table
-lists, raise the dsl requirement in `tools/gorules/go.mod` if the header names a newer
-version, update the commit here, and run `golangci-lint cache clean`: golangci-lint's cache
-does not track the rules file.
-
-| Failure | Cause | Fix |
-|---|---|---|
-| `ruleguard init error … could not import github.com/quasilyte/go-ruleguard/dsl` | golangci-lint ran outside `.lint.work`, or `tools/gorules/go.mod` lost the requirement | Run it through `make lint`; restore the `require` |
-| `… origin/main …: unknown revision` or a merge-base error | The checkout has no `origin/main` or a shallow history | `git fetch origin main`; in CI, the lint job's checkout keeps `fetch-depth: 0` |
-| ruleguard results don't change after the rules did | golangci-lint's cache | `golangci-lint cache clean` |
+The lint target uses the same packages and build tags as vet and staticcheck. It reports
+findings introduced since the merge base with `origin/main`. Run `make lint LINT_ALL=1`
+to include existing findings. CI fetches full history for this comparison.
 
 ### gofmt and go fix
 

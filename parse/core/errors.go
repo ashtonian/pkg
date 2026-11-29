@@ -41,38 +41,49 @@ func NewError(code Code, message string, opts ...ErrorOption) *ParseError {
 // whose first token is not valid text (CheckText), names no field; neither
 // does the whole document.
 func WithPath(pointer string) ErrorOption {
-	return func(e *ParseError) {
+	errorOption := func(e *ParseError) {
 		e.Path = pointer
 		tokens, err := ParsePointer(pointer)
-		if err != nil || len(tokens) == 0 || CheckText(tokens[0]) != nil {
+		failed := err != nil || len(tokens) == 0 || CheckText(tokens[0]) != nil
+		if failed {
 			return
 		}
 		e.setDetail(DetailField, tokens[0])
 	}
+	return errorOption
 }
 
 // WithIndex sets Index, the position of the JSON Patch operation the error
 // is about.
 func WithIndex(index int) ErrorOption {
-	return func(e *ParseError) { e.Index = &index }
+	errorOption := func(e *ParseError) { e.Index = &index }
+	return errorOption
 }
 
 // WithField sets Details[DetailField], the request field the error is
 // about, as the request named it.
-func WithField(name string) ErrorOption { return WithDetail(DetailField, name) }
+func WithField(name string) ErrorOption {
+	errorOption := WithDetail(DetailField, name)
+	return errorOption
+}
 
 // WithParameter sets Details[DetailParameter], the list parameter the error
 // is about.
-func WithParameter(name string) ErrorOption { return WithDetail(DetailParameter, name) }
+func WithParameter(name string) ErrorOption {
+	errorOption := WithDetail(DetailParameter, name)
+	return errorOption
+}
 
 // WithDetail sets Details[key].
 func WithDetail(key string, value any) ErrorOption {
-	return func(e *ParseError) { e.setDetail(key, value) }
+	errorOption := func(e *ParseError) { e.setDetail(key, value) }
+	return errorOption
 }
 
 // WithCause sets Cause, the error Unwrap returns.
 func WithCause(err error) ErrorOption {
-	return func(e *ParseError) { e.Cause = err }
+	errorOption := func(e *ParseError) { e.Cause = err }
+	return errorOption
 }
 
 // setDetail sets Details[key], allocating the map for the first entry so an
@@ -86,7 +97,8 @@ func (e *ParseError) setDetail(key string, value any) {
 
 // Error implements the error interface.
 func (e *ParseError) Error() string {
-	return fmt.Sprintf("[%s] %s", e.Code, e.Message)
+	msg := fmt.Sprintf("[%s] %s", e.Code, e.Message)
+	return msg
 }
 
 // Unwrap returns the underlying cause for errors.Is/As compatibility.
@@ -100,7 +112,8 @@ func (e *ParseError) Unwrap() error {
 // stays reachable through Unwrap.
 func (e *ParseError) Is(target error) bool {
 	c, ok := target.(interface{ ErrorCode() string })
-	return ok && e.Code != "" && c.ErrorCode() == e.Code
+	matched := ok && e.Code != "" && c.ErrorCode() == e.Code
+	return matched
 }
 
 // ErrorCode returns the E-code string for middleware introspection.
@@ -110,10 +123,16 @@ func (e *ParseError) ErrorCode() string { return e.Code }
 func (e *ParseError) ErrorMessage() string { return e.Message }
 
 // ErrorHTTPStatus returns the code's status, or 422 for unknown codes.
-func (e *ParseError) ErrorHTTPStatus() int { return Code(e.Code).ErrorHTTPStatus() }
+func (e *ParseError) ErrorHTTPStatus() int {
+	errorHTTPStatus := Code(e.Code).ErrorHTTPStatus()
+	return errorHTTPStatus
+}
 
 // IsErrorUserFacing reports whether the message is safe to show the caller,
 // as its code's catalog row says: parse raises a ParseError only for what
 // the request did, so its message describes the request, never the
 // database. A code outside the catalog vouches for nothing.
-func (e *ParseError) IsErrorUserFacing() bool { return Code(e.Code).IsErrorUserFacing() }
+func (e *ParseError) IsErrorUserFacing() bool {
+	isErrorUserFacing := Code(e.Code).IsErrorUserFacing()
+	return isErrorUserFacing
+}

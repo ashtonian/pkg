@@ -49,7 +49,10 @@ func TestSep_Sources(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, file, "routes:\n  - methods: GET POST\n  - methods: [PUT, DELETE]\n")
 	got, err := Load[cfg](t.Context(), WithFile(file), WithEnvPrefix("APP"),
-		WithEnviron(func() []string { return []string{"GREETINGS=hello, world;bye"} }), WithSkipValidation())
+		WithEnviron(func() []string {
+			values := []string{"GREETINGS=hello, world;bye"}
+			return values
+		}), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"hello, world", "bye"}, got.Greetings)
 	require.Len(t, got.Routes, 2)

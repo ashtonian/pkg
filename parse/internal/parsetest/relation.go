@@ -113,10 +113,11 @@ func RelationResources(t *testing.T, p *parse.Provider) RelResources {
 // RelationScopeT1 is t1's scope: device types it may see are its own and
 // the platform's.
 func RelationScopeT1() parse.Scope {
-	return parse.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{
+	relationScopeT1 := parse.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{
 		"device_types": {Or: []*filter.PolicyConstraints{
 			{Constraints: []*filter.PolicyConstraint{{Field: "tenant_id", Operator: filter.OpEq, Value: "t1"}}},
 			{Constraints: []*filter.PolicyConstraint{{Field: "tenant_id", Operator: filter.OpNull}}},
 		}},
 	}}
+	return relationScopeT1
 }

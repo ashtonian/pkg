@@ -28,7 +28,8 @@ func NumericKind(t reflect.Type) reflect.Kind {
 	if t == nil {
 		return reflect.Invalid
 	}
-	if k := t.Kind(); isNumericKind(k) {
+	k := t.Kind()
+	if isNumericKind(k) {
 		return k
 	}
 	return reflect.Invalid
@@ -55,9 +56,11 @@ type exactInt struct {
 
 func (x exactInt) String() string {
 	if x.isUint {
-		return strconv.FormatUint(x.u, 10)
+		s := strconv.FormatUint(x.u, 10)
+		return s
 	}
-	return strconv.FormatInt(x.i, 10)
+	s := strconv.FormatInt(x.i, 10)
+	return s
 }
 
 // value is x as the Go integer NormalizeJSON gives it: int64, or uint64
@@ -77,7 +80,8 @@ func (x exactInt) value() any {
 // out-of-range values are errors, as is an unsigned kind (NormalizeUint).
 func NormalizeInt(v any, kind reflect.Kind) (int64, error) {
 	if isUnsignedKind(kind) {
-		return 0, fmt.Errorf("NormalizeInt: %s is unsigned; use NormalizeUint", kind)
+		err := fmt.Errorf("NormalizeInt: %s is unsigned; use NormalizeUint", kind)
+		return 0, err
 	}
 	x, err := toExactInt(v)
 	if err != nil {
@@ -85,7 +89,8 @@ func NormalizeInt(v any, kind reflect.Kind) (int64, error) {
 	}
 	lo, hi := intRange(kind)
 	if x.isUint || x.i < lo || x.i > hi {
-		return 0, fmt.Errorf("%s overflows %s", x, domainName(kind, "int64"))
+		err = fmt.Errorf("%s overflows %s", x, domainName(kind, "int64"))
+		return 0, err
 	}
 	return x.i, nil
 }
@@ -94,21 +99,25 @@ func NormalizeInt(v any, kind reflect.Kind) (int64, error) {
 // uint64 domain): a negative value is an error.
 func NormalizeUint(v any, kind reflect.Kind) (uint64, error) {
 	if kind != reflect.Invalid && !isUnsignedKind(kind) {
-		return 0, fmt.Errorf("NormalizeUint: %s is signed; use NormalizeInt", kind)
+		err := fmt.Errorf("NormalizeUint: %s is signed; use NormalizeInt", kind)
+		return 0, err
 	}
 	x, err := toExactInt(v)
 	if err != nil {
 		return 0, err
 	}
 	if !x.isUint && x.i < 0 {
-		return 0, fmt.Errorf("%s is negative; %s is unsigned", x, domainName(kind, "uint64"))
+		err = fmt.Errorf("%s is negative; %s is unsigned", x, domainName(kind, "uint64"))
+		return 0, err
 	}
 	u := x.u
 	if !x.isUint {
 		u = uint64(x.i)
 	}
-	if u > maxUint(kind) {
-		return 0, fmt.Errorf("%s overflows %s", x, domainName(kind, "uint64"))
+	n := maxUint(kind)
+	if u > n {
+		err = fmt.Errorf("%s overflows %s", x, domainName(kind, "uint64"))
+		return 0, err
 	}
 	return u, nil
 }
@@ -121,8 +130,10 @@ func NormalizeFloat(v any, kind reflect.Kind) (float64, error) {
 	var f float64
 	switch n := v.(type) {
 	case json.Number:
-		if _, ok := scanNumber(string(n)); !ok {
-			return 0, errNotNumber(string(n))
+		_, ok := scanNumber(string(n))
+		if !ok {
+			err := errNotNumber(string(n))
+			return 0, err
 		}
 		bits := 64
 		if kind == reflect.Float32 {
@@ -130,7 +141,8 @@ func NormalizeFloat(v any, kind reflect.Kind) (float64, error) {
 		}
 		parsed, err := strconv.ParseFloat(string(n), bits)
 		if err != nil {
-			return 0, fmt.Errorf("%s is not a representable number", n)
+			err = fmt.Errorf("%s is not a representable number", n)
+			return 0, err
 		}
 		f = parsed
 	case float64:
@@ -138,7 +150,9 @@ func NormalizeFloat(v any, kind reflect.Kind) (float64, error) {
 	case float32:
 		f = float64(n)
 	default:
-		if rv := reflect.ValueOf(v); rv.IsValid() && (rv.Kind() == reflect.Float32 || rv.Kind() == reflect.Float64) {
+		rv := reflect.ValueOf(v)
+		matched := rv.IsValid() && (rv.Kind() == reflect.Float32 || rv.Kind() == reflect.Float64)
+		if matched {
 			f = rv.Float()
 			break
 		}
@@ -159,12 +173,14 @@ func NormalizeFloat(v any, kind reflect.Kind) (float64, error) {
 		}
 	}
 	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, errors.New("number must be finite")
+		err := errors.New("number must be finite")
+		return 0, err
 	}
 	if kind == reflect.Float32 {
 		rounded := float64(float32(f))
 		if math.IsInf(rounded, 0) {
-			return 0, fmt.Errorf("%v overflows float32", f)
+			err := fmt.Errorf("%v overflows float32", f)
+			return 0, err
 		}
 		f = rounded
 	}
@@ -181,7 +197,8 @@ func IsNumber(v any) bool {
 	case nil:
 		return false
 	}
-	return isNumericKind(reflect.TypeOf(v).Kind())
+	isNumber := isNumericKind(reflect.TypeOf(v).Kind())
+	return isNumber
 }
 
 // CompareNumbers compares two numbers by value, returning -1, 0 or +1. An
@@ -203,13 +220,17 @@ func CompareNumbers(a, b any) (cmp int, ok bool) {
 	}
 	switch {
 	case x.kind == operandFloat && y.kind == operandFloat:
-		return compareFloats(x.float(), y.float()), true
+		cmp = compareFloats(x.float(), y.float())
+		return cmp, true
 	case x.kind == operandFloat:
-		return -compareIntFloat(y, x.float()), true
+		cmp = -compareIntFloat(y, x.float())
+		return cmp, true
 	case y.kind == operandFloat:
-		return compareIntFloat(x, y.float()), true
+		cmp = compareIntFloat(x, y.float())
+		return cmp, true
 	}
-	return compareInts(x, y), true
+	cmp = compareInts(x, y)
+	return cmp, true
 }
 
 // operand is a number reduced for comparison: an int64, a uint64 above
@@ -228,41 +249,59 @@ const (
 	operandFloat
 )
 
-func signedOperand(i int64) operand { return operand{bits: uint64(i), kind: operandSigned} }
+func signedOperand(i int64) operand {
+	o := operand{bits: uint64(i), kind: operandSigned}
+	return o
+}
 
 func exactOperand(x exactInt) operand {
 	if x.isUint {
-		return operand{bits: x.u, kind: operandUnsigned}
+		o := operand{bits: x.u, kind: operandUnsigned}
+		return o
 	}
-	return signedOperand(x.i)
+	o := signedOperand(x.i)
+	return o
 }
 
 func floatOperand(f float64) (operand, bool) {
 	if math.IsNaN(f) {
 		return operand{}, false
 	}
-	return operand{bits: math.Float64bits(f), kind: operandFloat}, true
+	o := operand{bits: math.Float64bits(f), kind: operandFloat}
+	return o, true
 }
 
-func (o operand) float() float64 { return math.Float64frombits(o.bits) }
+func (o operand) float() float64 {
+	float := math.Float64frombits(o.bits)
+	return float
+}
 
 // numberOperand reduces v as CompareNumbers reads it.
 func numberOperand(v any) (operand, bool) {
 	switch n := v.(type) {
 	case float64:
-		return floatOperand(n)
+		o, ok := floatOperand(n)
+		return o, ok
 	case int64:
-		return signedOperand(n), true
+		o := signedOperand(n)
+		return o, true
 	case json.Number:
-		return literalOperand(string(n))
+		o, ok := literalOperand(string(n))
+		return o, ok
 	case string, bool, nil:
 		return operand{}, false
 	}
-	if x, ok := nativeInt(v); ok {
-		return exactOperand(x), true
+	x, ok := nativeInt(v)
+	if ok {
+		o := exactOperand(x)
+		return o, true
 	}
-	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Float32 || rv.Kind() == reflect.Float64 {
-		return floatOperand(rv.Float())
+	rv := reflect.ValueOf(v)
+	matched := rv.Kind() == reflect.Float32 || rv.Kind() == reflect.Float64
+	if matched {
+		number := rv.Float()
+		converted, valid := floatOperand(number)
+		return converted, valid
 	}
 	return operand{}, false
 }
@@ -275,14 +314,17 @@ func literalOperand(s string) (operand, bool) {
 	if !ok {
 		return operand{}, false
 	}
-	if x, r := lit.exactInteger(); r == integerExact {
-		return exactOperand(x), true
+	x, r := lit.exactInteger()
+	if r == integerExact {
+		o := exactOperand(x)
+		return o, true
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil { // beyond float64's range
 		return operand{}, false
 	}
-	return floatOperand(f)
+	o, matched := floatOperand(f)
+	return o, matched
 }
 
 // compareFloats orders two float64s other than NaN.
@@ -300,13 +342,15 @@ func compareFloats(a, b float64) int {
 func compareInts(a, b operand) int {
 	switch {
 	case a.kind == operandUnsigned && b.kind == operandUnsigned:
-		return cmp.Compare(a.bits, b.bits)
+		ints := cmp.Compare(a.bits, b.bits)
+		return ints
 	case a.kind == operandUnsigned: // a > MaxInt64 ≥ b
 		return 1
 	case b.kind == operandUnsigned:
 		return -1
 	}
-	return cmp.Compare(int64(a.bits), int64(b.bits))
+	ints := cmp.Compare(int64(a.bits), int64(b.bits))
+	return ints
 }
 
 // two63 is 2^63, exactly a float64.
@@ -323,7 +367,8 @@ func compareIntFloat(x operand, f float64) int {
 		case f >= 2*two63:
 			return -1
 		}
-		return cmp.Compare(x.bits, uint64(f)) // f ≥ 2^53 is an integer
+		intFloat := cmp.Compare(x.bits, uint64(f)) // f ≥ 2^53 is an integer
+		return intFloat
 	}
 	switch {
 	case f >= two63:
@@ -332,10 +377,12 @@ func compareIntFloat(x operand, f float64) int {
 		return 1
 	}
 	whole := math.Trunc(f)
-	if c := cmp.Compare(int64(x.bits), int64(whole)); c != 0 {
+	c := cmp.Compare(int64(x.bits), int64(whole))
+	if c != 0 {
 		return c
 	}
-	return cmp.Compare(whole, f)
+	intFloat := cmp.Compare(whole, f)
+	return intFloat
 }
 
 // toExactInt reduces v to an exact integer, accepting json.Number, Go
@@ -343,17 +390,22 @@ func compareIntFloat(x operand, f float64) int {
 func toExactInt(v any) (exactInt, error) {
 	switch n := v.(type) {
 	case json.Number:
-		return parseIntLiteral(string(n))
+		intLiteral, err := parseIntLiteral(string(n))
+		return intLiteral, err
 	case float64:
-		return floatToExactInt(n)
+		e, err := floatToExactInt(n)
+		return e, err
 	case float32:
-		return floatToExactInt(float64(n))
+		e, err := floatToExactInt(float64(n))
+		return e, err
 	case nil:
-		return exactInt{}, errors.New("expected a number, got null")
+		err := errors.New("expected a number, got null")
+		return exactInt{}, err
 	}
 	x, ok := nativeInt(v)
 	if !ok {
-		return exactInt{}, fmt.Errorf("expected a number, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("expected a number, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return exactInt{}, err
 	}
 	return x, nil
 }
@@ -363,53 +415,72 @@ func toExactInt(v any) (exactInt, error) {
 func nativeInt(v any) (exactInt, bool) {
 	switch n := v.(type) {
 	case int:
-		return exactInt{i: int64(n)}, true
+		e := exactInt{i: int64(n)}
+		return e, true
 	case int8:
-		return exactInt{i: int64(n)}, true
+		e := exactInt{i: int64(n)}
+		return e, true
 	case int16:
-		return exactInt{i: int64(n)}, true
+		e := exactInt{i: int64(n)}
+		return e, true
 	case int32:
-		return exactInt{i: int64(n)}, true
+		e := exactInt{i: int64(n)}
+		return e, true
 	case int64:
-		return exactInt{i: n}, true
+		e := exactInt{i: n}
+		return e, true
 	case uint:
-		return uintToExactInt(uint64(n)), true
+		e := uintToExactInt(uint64(n))
+		return e, true
 	case uint8:
-		return uintToExactInt(uint64(n)), true
+		e := uintToExactInt(uint64(n))
+		return e, true
 	case uint16:
-		return uintToExactInt(uint64(n)), true
+		e := uintToExactInt(uint64(n))
+		return e, true
 	case uint32:
-		return uintToExactInt(uint64(n)), true
+		e := uintToExactInt(uint64(n))
+		return e, true
 	case uint64:
-		return uintToExactInt(n), true
+		e := uintToExactInt(n)
+		return e, true
 	}
 	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
+	kind := rv.Kind()
+	switch kind {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return exactInt{i: rv.Int()}, true
+		e := exactInt{i: rv.Int()}
+		return e, true
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return uintToExactInt(rv.Uint()), true
+		e := uintToExactInt(rv.Uint())
+		return e, true
 	}
 	return exactInt{}, false
 }
 
 func uintToExactInt(u uint64) exactInt {
 	if u <= math.MaxInt64 {
-		return exactInt{i: int64(u)}
+		e := exactInt{i: int64(u)}
+		return e
 	}
-	return exactInt{u: u, isUint: true}
+	e := exactInt{u: u, isUint: true}
+	return e
 }
 
 func floatToExactInt(f float64) (exactInt, error) {
 	switch {
 	case math.IsNaN(f) || math.IsInf(f, 0):
-		return exactInt{}, errors.New("number must be finite")
+		err := errors.New("number must be finite")
+		return exactInt{}, err
 	case f != math.Trunc(f):
-		return exactInt{}, fmt.Errorf("expected an integer, got %v", f)
+		err := fmt.Errorf("expected an integer, got %v", f)
+		return exactInt{}, err
 	case math.Abs(f) > maxExactFloatInt:
-		return exactInt{}, fmt.Errorf("integer %v arrived as a float beyond ±2^53 and has already lost precision; decode request bodies with a number-preserving codec", f)
+		err := fmt.Errorf("integer %v arrived as a float beyond ±2^53 and has already lost precision; decode request bodies with a number-preserving codec", f)
+		return exactInt{}, err
 	}
-	return exactInt{i: int64(f)}, nil
+	e := exactInt{i: int64(f)}
+	return e, nil
 }
 
 // parseIntLiteral reads a JSON number literal as an exact integer: "1e3" and
@@ -417,19 +488,24 @@ func floatToExactInt(f float64) (exactInt, error) {
 func parseIntLiteral(s string) (exactInt, error) {
 	lit, ok := scanNumber(s)
 	if !ok {
-		return exactInt{}, errNotNumber(s)
+		err := errNotNumber(s)
+		return exactInt{}, err
 	}
 	if !lit.exponentFitsInt32() {
-		return exactInt{}, errExponentBeyondInt32(s)
+		err := errExponentBeyondInt32(s)
+		return exactInt{}, err
 	}
 	x, r := lit.exactInteger()
 	switch {
 	case r == integerFraction:
-		return exactInt{}, fmt.Errorf("expected an integer, got %s", s)
+		err := fmt.Errorf("expected an integer, got %s", s)
+		return exactInt{}, err
 	case r == integerOverflow && lit.neg:
-		return exactInt{}, fmt.Errorf("%s overflows int64", s)
+		err := fmt.Errorf("%s overflows int64", s)
+		return exactInt{}, err
 	case r == integerOverflow:
-		return exactInt{}, fmt.Errorf("%s overflows 64-bit integers", s)
+		err := fmt.Errorf("%s overflows 64-bit integers", s)
+		return exactInt{}, err
 	}
 	return x, nil
 }
@@ -474,7 +550,8 @@ func domainName(k reflect.Kind, fallback string) string {
 	if k == reflect.Invalid {
 		return fallback
 	}
-	return k.String()
+	name := k.String()
+	return name
 }
 
 // maxPortableLiteralLen bounds a decimal literal PortableDecimal inspects; a
@@ -495,7 +572,8 @@ func PortableDecimal(s string) bool {
 		return false
 	}
 	lit, ok := scanNumber(s)
-	if e := lit.exponent(); !ok || e > maxPortableExp || e < -maxPortableExp {
+	e := lit.exponent()
+	if !ok || e > maxPortableExp || e < -maxPortableExp {
 		return false
 	}
 	f, err := strconv.ParseFloat(s, 64)
@@ -507,7 +585,8 @@ func PortableDecimal(s string) bool {
 		return false
 	}
 	got, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
-	return got != nil && want.Cmp(got) == 0
+	portableDecimal := got != nil && want.Cmp(got) == 0
+	return portableDecimal
 }
 
 // NonFinite reports v, a value a column of type t holds, is NaN or an
@@ -516,7 +595,8 @@ func PortableDecimal(s string) bool {
 // stored value may be (NormalizeStored), and none has a canonical text
 // (CanonicalText), so no facet or key names one.
 func NonFinite(t FieldType, v any) bool {
-	return nonFiniteRank(t, v) != 0
+	nonFinite := nonFiniteRank(t, v) != 0
+	return nonFinite
 }
 
 // nonFiniteRank is v's place among the values of a column of type t as
@@ -536,7 +616,8 @@ func nonFiniteRank(t FieldType, v any) int {
 			return -1
 		}
 	case t == FieldTypeDecimal && rv.Kind() == reflect.String:
-		switch rv.String() {
+		rvString := rv.String()
+		switch rvString {
 		case "NaN":
 			return 2
 		case "Infinity":

@@ -94,7 +94,8 @@ const relationTarget = "target__"
 // value its column's type cannot hold.
 func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Key, opts RenderRelationOpOptions) ([]RenderedRelationStatement, error) {
 	if op.Schema == nil {
-		return nil, errors.New("patch: relation patch op has nil schema")
+		err := errors.New("patch: relation patch op has nil schema")
+		return nil, err
 	}
 	if len(ownerKeys) == 0 {
 		return nil, nil
@@ -105,20 +106,24 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 	}
 	rel := op.Schema
 	if rel.TenantColumn != "" && opts.TenantValue == nil && !opts.Unscoped {
-		return nil, fmt.Errorf("relation junction %s is tenant-scoped (%s): set TenantValue or Unscoped", rel.JoinTable, rel.TenantColumn)
+		err = fmt.Errorf("relation junction %s is tenant-scoped (%s): set TenantValue or Unscoped", rel.JoinTable, rel.TenantColumn)
+		return nil, err
 	}
 	if rel.TargetTable != "" {
 		if opts.Owner.Table == "" || len(opts.Owner.Key) == 0 || opts.TargetVisible == nil {
-			return nil, fmt.Errorf("relation %s: a membership change through a target needs the owner table and the target's visibility", op.Field)
+			err = fmt.Errorf("relation %s: a membership change through a target needs the owner table and the target's visibility", op.Field)
+			return nil, err
 		}
 		if len(opts.Owner.Key) != len(rel.SourceColumns) {
-			return nil, fmt.Errorf("relation %s: the owner key (%s) does not pair with the source columns (%s)",
+			err = fmt.Errorf("relation %s: the owner key (%s) does not pair with the source columns (%s)",
 				op.Field, strings.Join(opts.Owner.Key, ", "), strings.Join(rel.SourceColumns, ", "))
+			return nil, err
 		}
 	}
 	owners, err := relationKeys(ownerKeys, rel.SourceColumns, rel.SourceTypes)
 	if err != nil {
-		return nil, fmt.Errorf("patch: relation %s: owner keys: %w", op.Field, err)
+		err = fmt.Errorf("patch: relation %s: owner keys: %w", op.Field, err)
+		return nil, err
 	}
 	values, err := op.TargetKeys()
 	if err != nil {
@@ -133,14 +138,16 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 	if op.Verb != RelationVerbAdd {
 		st, err := r.delete(op.Verb == RelationVerbReplace)
 		if err != nil {
-			return nil, fmt.Errorf("relation %s: %w", op.Field, err)
+			err = fmt.Errorf("relation %s: %w", op.Field, err)
+			return nil, err
 		}
 		stmts = append(stmts, st)
 	}
 	if op.Verb != RelationVerbRemove && len(values) > 0 {
 		st, err := r.insert()
 		if err != nil {
-			return nil, fmt.Errorf("relation %s: %w", op.Field, err)
+			err = fmt.Errorf("relation %s: %w", op.Field, err)
+			return nil, err
 		}
 		stmts = append(stmts, st)
 	}
@@ -153,20 +160,24 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 // that writes pairs itself holds its changes to the same rule.
 func (op RelationPatchOp) Check() error {
 	if op.Schema == nil {
-		return errors.New("patch: relation patch op has nil schema")
+		err := errors.New("patch: relation patch op has nil schema")
+		return err
 	}
 	err := op.Schema.Check()
 	if err != nil {
-		return fmt.Errorf("patch: relation %s: %w", op.Field, err)
+		err = fmt.Errorf("patch: relation %s: %w", op.Field, err)
+		return err
 	}
 	switch op.Verb {
 	case RelationVerbReplace:
 	case RelationVerbAdd, RelationVerbRemove:
 		if len(op.Values) == 0 {
-			return fmt.Errorf("patch: relation %s: %s needs at least one value", op.Field, op.Verb)
+			err = fmt.Errorf("patch: relation %s: %s needs at least one value", op.Field, op.Verb)
+			return err
 		}
 	default:
-		return fmt.Errorf("patch: relation %s: unknown relation verb %q", op.Field, op.Verb)
+		err = fmt.Errorf("patch: relation %s: unknown relation verb %q", op.Field, op.Verb)
+		return err
 	}
 	return nil
 }
@@ -176,11 +187,13 @@ func (op RelationPatchOp) Check() error {
 // replace or an add pairs, and a remove unpairs.
 func (op RelationPatchOp) TargetKeys() ([]core.Key, error) {
 	if op.Schema == nil {
-		return nil, errors.New("patch: relation patch op has nil schema")
+		err := errors.New("patch: relation patch op has nil schema")
+		return nil, err
 	}
 	keys, err := relationValueKeys(op.Values, op.Schema.TargetColumns, op.Schema.TargetTypes)
 	if err != nil {
-		return nil, fmt.Errorf("patch: relation %s: values: %w", op.Field, err)
+		err = fmt.Errorf("patch: relation %s: values: %w", op.Field, err)
+		return nil, err
 	}
 	return keys, nil
 }
@@ -198,12 +211,14 @@ func relationValueKeys(values []any, columns []string, types []core.TypeInfo) ([
 			keys[i] = k
 		default:
 			if len(columns) != 1 {
-				return nil, fmt.Errorf("value %d is %s; a target key of %d columns is a core.Key", i, gowalker.TypeText(reflect.TypeOf(v)), len(columns))
+				err := fmt.Errorf("value %d is %s; a target key of %d columns is a core.Key", i, gowalker.TypeText(reflect.TypeOf(v)), len(columns))
+				return nil, err
 			}
 			keys[i] = core.Key{v}
 		}
 	}
-	return relationKeys(keys, columns, types)
+	valueKeys, err := relationKeys(keys, columns, types)
+	return valueKeys, err
 }
 
 // relationKeys are keys as one parameter binds them: each in its columns'
@@ -218,11 +233,14 @@ func relationKeys(keys []core.Key, columns []string, types []core.TypeInfo) ([]c
 			valueErr, ok := errors.AsType[*core.KeyValueError](err)
 			switch {
 			case !ok:
-				return nil, fmt.Errorf("key %d: %w", i, err)
+				err = fmt.Errorf("key %d: %w", i, err)
+				return nil, err
 			case len(columns) == 1:
-				return nil, fmt.Errorf("key %d: %w", i, valueErr.Err)
+				err = fmt.Errorf("key %d: %w", i, valueErr.Err)
+				return nil, err
 			}
-			return nil, fmt.Errorf("key %d: column %s: %w", i, columns[valueErr.Index], valueErr.Err)
+			err = fmt.Errorf("key %d: column %s: %w", i, columns[valueErr.Index], valueErr.Err)
+			return nil, err
 		}
 		out[i] = normalized
 	}
@@ -272,7 +290,8 @@ type statement struct {
 
 func (s *statement) bind(v any) string {
 	s.args = append(s.args, v)
-	return s.d.Placeholder(len(s.args))
+	bind := s.d.Placeholder(len(s.args))
+	return bind
 }
 
 // tenant binds tenant, the value every pair's tenant column holds, as the
@@ -280,19 +299,23 @@ func (s *statement) bind(v any) string {
 // on PostgreSQL its text, which the column's type reads.
 func (s *statement) tenant(tenant any) (string, error) {
 	if tenant == nil {
-		return s.bind(nil), nil
+		bind := s.bind(nil)
+		return bind, nil
 	}
 	value, err := s.d.MarshalValue(tenant, core.TypeOf(reflect.TypeOf(tenant)))
 	if err != nil {
-		return "", fmt.Errorf("relation tenant: %w", err)
+		err = fmt.Errorf("relation tenant: %w", err)
+		return "", err
 	}
-	return s.bind(value), nil
+	bind := s.bind(value)
+	return bind, nil
 }
 
 // in is the membership of columns of table, each qualified by alias and
 // typed by types, in keys, bound as one parameter (RelationDialect.KeyIn).
 func (s *statement) in(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool) (string, error) {
-	return s.d.KeyIn(table, alias, columns, types, keys, member, s.bind)
+	keyIn, err := s.d.KeyIn(table, alias, columns, types, keys, member, s.bind)
+	return keyIn, err
 }
 
 // keyOperands are the columns, each qualified by column, as they compare
@@ -311,7 +334,8 @@ func columnList(column func(string) string, columns []string) string {
 	for i, c := range columns {
 		out[i] = column(c)
 	}
-	return strings.Join(out, ", ")
+	joined := strings.Join(out, ", ")
+	return joined
 }
 
 // delete removes the owners' pairs, the tenant's when the pair table holds
@@ -326,7 +350,10 @@ func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 	rel := r.rel
 	s := &statement{d: r.d}
 	pairs := r.d.QuoteIdent(rel.JoinTable)
-	column := func(name string) string { return pairs + "." + r.d.QuoteIdent(name) }
+	column := func(name string) string {
+		column := pairs + "." + r.d.QuoteIdent(name)
+		return column
+	}
 	var sb strings.Builder
 	owners, err := s.in(rel.JoinTable, rel.JoinTable, rel.SourceColumns, rel.SourceTypes, r.owners, true)
 	if err != nil {
@@ -353,7 +380,8 @@ func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 		}
 		sb.WriteString(" AND " + targets)
 	}
-	return RenderedRelationStatement{SQL: sb.String(), Args: s.args}, nil
+	renderedRelationStatement := RenderedRelationStatement{SQL: sb.String(), Args: s.args}
+	return renderedRelationStatement, nil
 }
 
 // joinedTargets holds a pair, its columns read by column, to a visible
@@ -371,7 +399,10 @@ func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 //	EXISTS (SELECT 1 FROM target target__ WHERE <target__.key = pair> <visible> [AND <target__.key [NOT] IN values>])
 func (r relationRenderer) joinedTargets(s *statement, column func(string) string, keep bool) (string, error) {
 	rel := r.rel
-	target := func(name string) string { return r.qualified(relationTarget, name) }
+	target := func(name string) string {
+		target := r.qualified(relationTarget, name)
+		return target
+	}
 	keys := keyOperands(r.d, target, rel.TargetKeys, rel.TargetTypes)
 	pair := keyOperands(r.d, column, rel.TargetColumns, rel.TargetTypes)
 	joins := make([]string, len(keys))
@@ -392,7 +423,8 @@ func (r relationRenderer) joinedTargets(s *statement, column func(string) string
 		sb.WriteString(" AND " + named)
 	}
 	sb.WriteByte(')')
-	return sb.String(), nil
+	joinedTargets := sb.String()
+	return joinedTargets, nil
 }
 
 // relationOwner is the alias the guarded insert reads owner rows by.
@@ -439,11 +471,18 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 			sb.WriteString(" WHERE " + strings.Join(where, " AND "))
 		}
 		sb.WriteString(" ON CONFLICT DO NOTHING")
-		return RenderedRelationStatement{SQL: sb.String(), Args: s.args}, nil
+		renderedRelationStatement := RenderedRelationStatement{SQL: sb.String(), Args: s.args}
+		return renderedRelationStatement, nil
 	}
 
-	owner := func(name string) string { return r.qualified(relationOwner, name) }
-	target := func(name string) string { return r.qualified(relationTarget, name) }
+	owner := func(name string) string {
+		owner := r.qualified(relationOwner, name)
+		return owner
+	}
+	target := func(name string) string {
+		target := r.qualified(relationTarget, name)
+		return target
+	}
 	pair := newPair{sources: make([]string, len(r.opts.Owner.Key)), targets: make([]string, len(rel.TargetKeys))}
 	for i, c := range r.opts.Owner.Key {
 		pair.sources[i] = owner(c)
@@ -458,7 +497,8 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 		case rel.TargetTenant != "":
 			pair.tenant = target(rel.TargetTenant)
 		default:
-			return RenderedRelationStatement{}, fmt.Errorf("relation junction %s is tenant-scoped, but neither its owners nor its targets hold a tenant", rel.JoinTable)
+			err := fmt.Errorf("relation junction %s is tenant-scoped, but neither its owners nor its targets hold a tenant", rel.JoinTable)
+			return RenderedRelationStatement{}, err
 		}
 	}
 	sb.WriteString(pair.selectList())
@@ -490,7 +530,8 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 		sb.WriteString(" AND NOT " + held)
 	}
 	sb.WriteString(" ON CONFLICT DO NOTHING")
-	return RenderedRelationStatement{SQL: sb.String(), Args: s.args}, nil
+	renderedRelationStatement := RenderedRelationStatement{SQL: sb.String(), Args: s.args}
+	return renderedRelationStatement, nil
 }
 
 // newPair is what an insert's select list writes a pair's columns from.
@@ -518,13 +559,17 @@ func (p newPair) selectList() string {
 func (r relationRenderer) held(pair newPair) string {
 	rel := r.rel
 	const alias = "held__"
-	column := func(name string) string { return r.qualified(alias, name) }
+	column := func(name string) string {
+		column := r.qualified(alias, name)
+		return column
+	}
 	var conds []string
 	spelled := false
 	compare := func(columns, exprs []string, types []core.TypeInfo) {
 		for i, c := range columns {
 			stored := r.d.KeyOperand(column(c), types[i])
-			if stored != column(c) {
+			s := column(c)
+			if stored != s {
 				spelled = true
 			}
 			conds = append(conds, stored+" = "+r.d.KeyOperand(exprs[i], types[i]))
@@ -538,10 +583,12 @@ func (r relationRenderer) held(pair newPair) string {
 	if r.hasTenant {
 		conds = append(conds, column(rel.TenantColumn)+" = "+pair.tenant)
 	}
-	return "EXISTS (SELECT 1 FROM " + r.d.QuoteIdent(rel.JoinTable) + " " + r.d.QuoteIdent(alias) + " WHERE " + strings.Join(conds, " AND ") + ")"
+	held := "EXISTS (SELECT 1 FROM " + r.d.QuoteIdent(rel.JoinTable) + " " + r.d.QuoteIdent(alias) + " WHERE " + strings.Join(conds, " AND ") + ")"
+	return held
 }
 
 // qualified is column of alias, a FROM item of the statement, both quoted.
 func (r relationRenderer) qualified(alias, column string) string {
-	return r.d.QuoteIdent(alias) + "." + r.d.QuoteIdent(column)
+	qualified := r.d.QuoteIdent(alias) + "." + r.d.QuoteIdent(column)
+	return qualified
 }

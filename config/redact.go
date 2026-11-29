@@ -10,7 +10,8 @@ import (
 )
 
 func redactByteText(v reflect.Value) (string, bool) {
-	if !v.IsValid() || (v.Kind() != reflect.Slice && v.Kind() != reflect.Array) || v.Type().Elem().Kind() != reflect.Uint8 {
+	matched := !v.IsValid() || (v.Kind() != reflect.Slice && v.Kind() != reflect.Array) || v.Type().Elem().Kind() != reflect.Uint8
+	if matched {
 		return "", false
 	}
 	data := make([]byte, v.Len())
@@ -19,7 +20,8 @@ func redactByteText(v reflect.Value) (string, bool) {
 	}
 	text := string(data)
 	masked := RedactText(text)
-	return masked, masked != text
+	ok := masked != text
+	return masked, ok
 }
 
 var (
@@ -48,13 +50,14 @@ func RedactText(text string) string {
 			return token
 		}
 		var fields map[string]json.RawMessage
-		if json.Unmarshal(decoded, &fields) != nil || fields["alg"] == nil {
+		err = json.Unmarshal(decoded, &fields)
+		if err != nil || fields["alg"] == nil {
 			return token
 		}
 		return redactedValue
 	})
 	text = credentialAuth.ReplaceAllString(text, "${1}${2}"+redactedValue)
-	return credentialPair.ReplaceAllStringFunc(text, func(pair string) string {
+	redactText := credentialPair.ReplaceAllStringFunc(text, func(pair string) string {
 		parts := credentialPair.FindStringSubmatch(pair)
 		value := parts[4]
 		if strings.EqualFold(parts[2], "authorization") || strings.EqualFold(parts[2], "proxy-authorization") {
@@ -69,8 +72,10 @@ func RedactText(text string) string {
 		if value[0] == '\'' || value[0] == '"' {
 			masked = value[:1] + masked + value[len(value)-1:]
 		}
-		return parts[1] + parts[2] + parts[3] + masked
+		repl := parts[1] + parts[2] + parts[3] + masked
+		return repl
 	})
+	return redactText
 }
 
 func redactURL(text string) string {
@@ -82,25 +87,31 @@ func redactURL(text string) string {
 		// Set as a password, the marker's brackets would be percent-escaped:
 		// splice it into the rendered URL instead.
 		masked := redactedValue
-		if _, hasPassword := u.User.Password(); hasPassword {
+		_, hasPassword := u.User.Password()
+		if hasPassword {
 			masked = url.User(u.User.Username()).String() + ":" + redactedValue
 		}
 		rendered := u.String()
-		if rest, ok := strings.CutPrefix(rendered, u.Scheme+"://"+u.User.String()+"@"); ok {
-			return u.Scheme + "://" + masked + "@" + rest
+		rest, ok := strings.CutPrefix(rendered, u.Scheme+"://"+u.User.String()+"@")
+		if ok {
+			s := u.Scheme + "://" + masked + "@" + rest
+			return s
 		}
 		u.User = url.User(redactedValue)
-		return u.String()
+		uString := u.String()
+		return uString
 	}
 	// An unescaped password can make URL parsing fail. Withhold the entire
 	// apparent userinfo rather than echoing it in a diagnostic — unless it is
 	// already redacted, which URL parsing also refuses for its brackets.
 	scheme, rest, ok := strings.Cut(text, "://")
-	if at := strings.LastIndexByte(rest, '@'); ok && at >= 0 {
+	at := strings.LastIndexByte(rest, '@')
+	if ok && at >= 0 {
 		if redactedUserinfo(rest[:at]) {
 			return text
 		}
-		return scheme + "://" + redactedValue + "@" + rest[at+1:]
+		s := scheme + "://" + redactedValue + "@" + rest[at+1:]
+		return s
 	}
 	return text
 }
@@ -112,5 +123,6 @@ func redactedUserinfo(userinfo string) bool {
 		return true
 	}
 	user, password, found := strings.Cut(userinfo, ":")
-	return found && password == redactedValue && !strings.ContainsAny(user, "/?#[]@")
+	ok := found && password == redactedValue && !strings.ContainsAny(user, "/?#[]@")
+	return ok
 }

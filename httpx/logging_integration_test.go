@@ -45,13 +45,16 @@ func TestLoggingTransportThroughClient(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 
-	if gotAuth != "Bearer secret" || string(body) != "hello" || resp.Header.Get("Set-Cookie") == "" {
+	unexpected := gotAuth != "Bearer secret" || string(body) != "hello" || resp.Header.Get("Set-Cookie") == ""
+	if unexpected {
 		t.Fatalf("the wire exchange must be unaffected: auth=%q body=%q", gotAuth, body)
 	}
-	if hook.req.Header.Get("Cookie") != Redacted || hook.req.URL.Query().Get("access_token") != Redacted {
+	unexpected = hook.req.Header.Get("Cookie") != Redacted || hook.req.URL.Query().Get("access_token") != Redacted
+	if unexpected {
 		t.Errorf("request snapshot not redacted: %v %s", hook.req.Header, hook.req.URL)
 	}
-	if hook.resp.Header.Get("Set-Cookie") != Redacted {
+	setCookie := hook.resp.Header.Get("Set-Cookie")
+	if setCookie != Redacted {
 		t.Errorf("response snapshot not redacted: %v", hook.resp.Header)
 	}
 }
@@ -60,7 +63,18 @@ func TestLoggingTransportReportsDialErrors(t *testing.T) {
 	hook := &capturingLogHook{}
 	client := must(NewClient(WithLogging(hook), WithTimeout(time.Second)))
 
-	if _, err := client.Get("http://127.0.0.1:1"); err == nil {
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if resp != nil {
+		closeErr := resp.Body.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
+	}
+	if err == nil {
 		t.Fatal("expected a dial error")
 	}
 	if hook.resp != nil || hook.err == nil {

@@ -15,7 +15,7 @@ import (
 // replace is intentionally NOT allowed to prove AllowsOp gates the
 // new verb correctly).
 func arrayAppendSchema() *patch.PatchSchema {
-	return newSchema("work_orders", 10, map[string]*patch.PathSchema{
+	appendSchema := newSchema("work_orders", 10, map[string]*patch.PathSchema{
 		"/photo_blob_keys": {
 			AllowedOps: []patch.PatchOp{patch.PatchOpArrayAppend},
 			DataType:   core.FieldTypeString,
@@ -27,6 +27,7 @@ func arrayAppendSchema() *patch.PatchSchema {
 			SQLColumn:  "title",
 		},
 	})
+	return appendSchema
 }
 
 // TestParser_AcceptsArrayAppend exercises the wire-level path: a
@@ -64,7 +65,8 @@ func TestParser_RejectsArrayAppend_WhenNotAllowed(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "not allowed on path") {
+	msg := err.Error()
+	if !strings.Contains(msg, "not allowed on path") {
 		t.Errorf("expected 'not allowed on path' error, got %v", err)
 	}
 }
@@ -81,7 +83,8 @@ func TestParser_RejectsUnknownPatchOp(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown op")
 	}
-	if !strings.Contains(err.Error(), "invalid operation") {
+	msg := err.Error()
+	if !strings.Contains(msg, "invalid operation") {
 		t.Errorf("expected 'invalid operation' error, got %v", err)
 	}
 }
@@ -114,7 +117,8 @@ func TestParser_ArrayAppend_ValidatorFires(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected validator error")
 	}
-	if !strings.Contains(err.Error(), "must start with tenants/") {
+	msg := err.Error()
+	if !strings.Contains(msg, "must start with tenants/") {
 		t.Errorf("expected validator message, got %v", err)
 	}
 }

@@ -27,10 +27,12 @@ type HedgingOption func(*HedgingTransport)
 // By default, up to 2 concurrent requests are allowed.
 func NewHedgingTransport(base http.RoundTripper, delay time.Duration, opts ...HedgingOption) (*HedgingTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("hedging: base transport is nil")
+		err := invalidConfig("hedging: base transport is nil")
+		return nil, err
 	}
 	if delay <= 0 {
-		return nil, invalidConfig("hedging: delay must be > 0, got %s", delay)
+		err := invalidConfig("hedging: delay must be > 0, got %s", delay)
+		return nil, err
 	}
 
 	t := &HedgingTransport{
@@ -41,13 +43,15 @@ func NewHedgingTransport(base http.RoundTripper, delay time.Duration, opts ...He
 
 	// Default: only hedge GET requests
 	t.hedgeIf = func(req *http.Request) bool {
-		return req.Method == http.MethodGet
+		ok := req.Method == http.MethodGet
+		return ok
 	}
 
 	for _, opt := range opts {
 		opt(t)
 	}
-	if err := t.validate(); err != nil {
+	err := t.validate()
+	if err != nil {
 		return nil, err
 	}
 
@@ -62,21 +66,24 @@ func (t *HedgingTransport) validate() error {
 	if t.hedgeIf == nil {
 		errs = append(errs, invalidConfig("hedging: WithHedgeIf requires a non-nil function"))
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // WithMaxHedgedRequests sets the maximum number of concurrent requests.
 func WithMaxHedgedRequests(n int) HedgingOption {
-	return func(t *HedgingTransport) {
+	hedgingOption := func(t *HedgingTransport) {
 		t.max = n
 	}
+	return hedgingOption
 }
 
 // WithHedgeIf sets a function to determine whether to hedge a request.
 func WithHedgeIf(fn func(*http.Request) bool) HedgingOption {
-	return func(t *HedgingTransport) {
+	hedgingOption := func(t *HedgingTransport) {
 		t.hedgeIf = fn
 	}
+	return hedgingOption
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -88,9 +95,11 @@ func WithHedgeIf(fn func(*http.Request) bool) HedgingOption {
 // body stays readable.
 func (t *HedgingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.eligible(req) {
-		return t.base.RoundTrip(req)
+		roundTrip, err := t.base.RoundTrip(req)
+		return roundTrip, err
 	}
-	return t.hedge(req, t.delay)
+	roundTrip, err := t.hedge(req, t.delay)
+	return roundTrip, err
 }
 
 // eligible reports whether req is hedged: the predicate selects it and its
@@ -101,7 +110,8 @@ func (t *HedgingTransport) eligible(req *http.Request) bool {
 	if !t.hedgeIf(req) {
 		return false
 	}
-	return req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	eligible := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	return eligible
 }
 
 // hedge sends an eligible req, launching a further attempt each delay
@@ -136,7 +146,8 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 		}
 		go func() {
 			for range pending {
-				if r := <-results; r.resp != nil {
+				r := <-results
+				if r.resp != nil {
 					drainAndClose(r.resp)
 				}
 			}
@@ -154,7 +165,8 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 			pending--
 			if r.err == nil {
 				abandon(r.attempt, pending)
-				return releaseWhenBodyDone(r.resp, cancels[r.attempt]), nil
+				hedge := releaseWhenBodyDone(r.resp, cancels[r.attempt])
+				return hedge, nil
 			}
 			cancels[r.attempt]()
 			if pending == 0 {
@@ -178,7 +190,8 @@ func (t *HedgingTransport) hedge(req *http.Request, delay time.Duration) (*http.
 
 		case <-req.Context().Done():
 			abandon(-1, pending)
-			return nil, req.Context().Err()
+			err := req.Context().Err()
+			return nil, err
 		}
 	}
 }
@@ -209,23 +222,26 @@ const (
 // counted.
 func NewAdaptiveHedgingTransport(base http.RoundTripper, percentile float64, opts ...HedgingOption) (*AdaptiveHedgingTransport, error) {
 	if !(percentile > 0 && percentile <= 1) {
-		return nil, invalidConfig("adaptive hedging: percentile must be within (0, 1], got %v", percentile)
+		err := invalidConfig("adaptive hedging: percentile must be within (0, 1], got %v", percentile)
+		return nil, err
 	}
 	inner, err := NewHedgingTransport(base, adaptiveInitialDelay, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return &AdaptiveHedgingTransport{
+	adaptiveHedgingTransport := &AdaptiveHedgingTransport{
 		HedgingTransport: inner,
 		window:           newLatencyWindow(percentile, adaptiveWindow, adaptiveInitialDelay),
-	}, nil
+	}
+	return adaptiveHedgingTransport, nil
 }
 
 // RoundTrip implements http.RoundTripper with adaptive delay.
 func (t *AdaptiveHedgingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// The delay controls only eligible requests, so only they train it.
 	if !t.eligible(req) {
-		return t.base.RoundTrip(req)
+		roundTrip, err := t.base.RoundTrip(req)
+		return roundTrip, err
 	}
 	start := time.Now()
 	resp, err := t.hedge(req, t.window.delay())
@@ -267,7 +283,8 @@ func newLatencyWindow(percentile float64, size int, initial time.Duration) *late
 }
 
 func (w *latencyWindow) delay() time.Duration {
-	return time.Duration(w.published.Load())
+	delay := time.Duration(w.published.Load())
+	return delay
 }
 
 func (w *latencyWindow) record(d time.Duration) {
@@ -299,7 +316,8 @@ func (w *latencyWindow) recompute() {
 		// A slot claimed but not yet written still reads negative or its
 		// previous value; either is at most one in-flight sample per
 		// concurrent recording.
-		if v := w.samples[i].Load(); v >= 0 {
+		v := w.samples[i].Load()
+		if v >= 0 {
 			w.scratch = append(w.scratch, time.Duration(v))
 		}
 	}

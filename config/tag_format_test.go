@@ -29,7 +29,8 @@ type formatDB struct {
 
 func loadFormat(t *testing.T, environ ...string) (*formatCfg, error) {
 	t.Helper()
-	return Load[formatCfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return environ }), WithSkipValidation())
+	cfg, err := Load[formatCfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return environ }), WithSkipValidation())
+	return cfg, err
 }
 
 // A JSON string set for a format:"json" field is parsed before decoding, so
@@ -93,7 +94,10 @@ func TestFormatJSON_SectionAndNull(t *testing.T) {
 // element by element.
 func TestFormatJSON_ProvenanceAndDiff(t *testing.T) {
 	snap, err := LoadSnapshot[formatCfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation(),
-		WithEnviron(func() []string { return []string{`APP_ROUTES=[{"path":"/a"}]`} }))
+		WithEnviron(func() []string {
+			values := []string{`APP_ROUTES=[{"path":"/a"}]`}
+			return values
+		}))
 	require.NoError(t, err)
 	assert.Equal(t, Source{Kind: SourceEnv, Name: "APP_ROUTES", Prefix: "APP"}, snap.Provenance["routes[0].path"].Input)
 	assert.Equal(t, SourceTag, snap.Provenance["routes[0].timeout"].Input.Kind)
@@ -143,7 +147,10 @@ func TestFormatJSON_Outputs(t *testing.T) {
 		} `koanf:"routes" format:"json"`
 	}
 	sec, err := Load[secretRoutes](t.Context(), WithEnvPrefix("APP"), WithSkipValidation(),
-		WithEnviron(func() []string { return []string{`APP_ROUTES=[{"token":"hunter2"}]`} }))
+		WithEnviron(func() []string {
+			values := []string{`APP_ROUTES=[{"token":"hunter2"}]`}
+			return values
+		}))
 	require.NoError(t, err)
 	env.Reset()
 	require.NoError(t, PrintEnv(sec, "APP", WithWriter(&env)))

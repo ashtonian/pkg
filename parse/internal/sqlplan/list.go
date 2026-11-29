@@ -48,7 +48,8 @@ func CompileList(d filter.Dialect, req backend.ListRequest) (*List, error) {
 
 // projection is what the page selects (projectionOf).
 func projection(req backend.ListRequest, sql *backend.SQLResource) string {
-	return projectionOf(req.Resource, sql, req.Columns)
+	s := projectionOf(req.Resource, sql, req.Columns)
+	return s
 }
 
 // projectionOf is what a statement over res selects: every column, or the
@@ -62,7 +63,8 @@ func projectionOf(res *backend.Resource, sql *backend.SQLResource, columns []str
 	for i, at := range read {
 		terms[i] = sql.Terms[at]
 	}
-	return strings.Join(terms, ", ")
+	joined := strings.Join(terms, ", ")
+	return joined
 }
 
 // expandColumns are the columns an expansion reads of res's rows: every

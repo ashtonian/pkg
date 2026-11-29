@@ -32,7 +32,8 @@ type keyConfig struct {
 
 func (c *keyConfig) Validate() error {
 	if c.Port < c.Floor {
-		return errors.New("port is below floor")
+		err := errors.New("port is below floor")
+		return err
 	}
 	return nil
 }
@@ -75,7 +76,8 @@ func TestCheckKeyMatchesSchemaAndDoesNoSourceIO(t *testing.T) {
 	}
 	require.NoError(t, CheckKey[keyConfig](t.Context(), "floor", 10, WithDefaults(map[string]any{"port": 20})))
 	require.NoError(t, CheckKey[keyConfig](t.Context(), "port", "nine", WithDecodeHook(mapstructure.DecodeHookFuncType(func(from, to reflect.Type, v any) (any, error) {
-		if from.Kind() == reflect.String && to.Kind() == reflect.Int && v == "nine" {
+		matched := from.Kind() == reflect.String && to.Kind() == reflect.Int && v == "nine"
+		if matched {
 			return 9, nil
 		}
 		return v, nil
@@ -125,7 +127,11 @@ func TestWithInvalidEntriesJSONAndStrictUnknowns(t *testing.T) {
 
 func TestWithInvalidEntriesFailureBoundaries(t *testing.T) {
 	called := false
-	p, err := NewMapProvider(func(context.Context) (map[string]any, error) { called = true; return map[string]any{"port": 9}, nil }, "")
+	p, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+		called = true
+		entries := map[string]any{"port": 9}
+		return entries, nil
+	}, "")
 	require.NoError(t, err)
 	got, err := Load[keyConfig](t.Context(), WithDefaults(map[string]any{"port": 0}), WithBaseProvider(p, nil, WithInvalidEntries(nil)))
 	require.NoError(t, err, "an entry repairing defaults that fail is kept")
@@ -178,7 +184,8 @@ func (c *editConfig) Validate() error {
 	for _, name := range slices.Sorted(maps.Keys(c.Addresses)) {
 		other, ok := seen[c.Addresses[name].Port]
 		if ok {
-			return fmt.Errorf("addresses %s and %s share a port", other, name)
+			err := fmt.Errorf("addresses %s and %s share a port", other, name)
+			return err
 		}
 		seen[c.Addresses[name].Port] = name
 	}
@@ -221,7 +228,8 @@ func TestDecodeKey_EditsTypedDefaultsAsTheirMapShape(t *testing.T) {
 		extra     = "{x: 0, y: 2}"
 	)
 	doc := func(addresses, primary, pool, route, extra string) string {
-		return "addresses: " + addresses + "\nprimary: " + primary + "\npool: " + pool + "\nroute: " + route + "\nextra: " + extra + "\n"
+		doc := "addresses: " + addresses + "\nprimary: " + primary + "\npool: " + pool + "\nroute: " + route + "\nextra: " + extra + "\n"
+		return doc
 	}
 	for _, tc := range []struct {
 		name  string
@@ -597,7 +605,8 @@ func TestKeyChecks_ValidatorDeclarationErrorsAreSchemaErrors(t *testing.T) {
 
 	brokenInside := WithDecodeHook(func(_, to reflect.Type, data any) (any, error) {
 		m, ok := data.(map[string]any)
-		if ok && to.Kind() == reflect.Interface && m["broken"] != nil {
+		matched := ok && to.Kind() == reflect.Interface && m["broken"] != nil
+		if matched {
 			return undivable{}, nil
 		}
 		return data, nil
@@ -621,7 +630,8 @@ type limitedConfig struct {
 // Validate reads the unkeyed Limit, which only a typed section sets.
 func (c *limitedConfig) Validate() error {
 	if c.Section.Port > c.Section.Limit {
-		return fmt.Errorf("port %d is over the limit %d", c.Section.Port, c.Section.Limit)
+		err := fmt.Errorf("port %d is over the limit %d", c.Section.Port, c.Section.Limit)
+		return err
 	}
 	return nil
 }

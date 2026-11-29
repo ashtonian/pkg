@@ -23,23 +23,29 @@ const (
 // reload tags retains prefix-based routing. Metadata is available without this
 // option; opting in separates declarations from existing caller-owned policy.
 func WithReloadTags() ReloadOption {
-	return func(o *reloadOptions) { o.reloadTags = true }
+	reloadOption := func(o *reloadOptions) { o.reloadTags = true }
+	return reloadOption
 }
 
 // WithReloadTagChecks enables WithReloadTags and rejects live keys with no
 // applier, and appliers that own no live keys, with ErrSchema. It checks the
 // whole schema, including collection patterns, before reading any sources.
 func WithReloadTagChecks() ReloadOption {
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.reloadTags = true
 		o.reloadTagChecks = true
 	}
+	return reloadOption
 }
 
 // RestartChanges returns caller-owned changes whose resolved class is restart.
 // It is an offline declaration check, independent of runtime applier ownership.
 func RestartChanges(changes []Change) []Change {
-	return cloneChanges(slices.DeleteFunc(slices.Clone(changes), func(c Change) bool { return c.Field.Reload != ReloadRestart }))
+	restartChanges := cloneChanges(slices.DeleteFunc(slices.Clone(changes), func(c Change) bool {
+		del := c.Field.Reload != ReloadRestart
+		return del
+	}))
+	return restartChanges
 }
 
 // fieldReload is the reload class of a field declared sf, reached through
@@ -73,8 +79,10 @@ func checkReloadTags(view *gowalker.Schema) error {
 				return nil
 			}
 			own = true
-			if value == "" || len(strings.Fields(value)) != 1 || strings.TrimSpace(value) != value {
-				return fmt.Errorf("%w: %s field %s has invalid reload class %q", ErrSchema, p.orRoot(), f.Name, value)
+			matched := value == "" || len(strings.Fields(value)) != 1 || strings.TrimSpace(value) != value
+			if matched {
+				err := fmt.Errorf("%w: %s field %s has invalid reload class %q", ErrSchema, p.orRoot(), f.Name, value)
+				return err
 			}
 			return nil
 		}
@@ -87,15 +95,19 @@ func checkReloadTags(view *gowalker.Schema) error {
 		// The declared view skips a remain field, whose class the keys it
 		// collects take.
 		for _, d := range shape.Declarations() {
-			if len(d.InlineParents) == 0 && koanfTag(d.GoField).Has("remain") {
+			matched := len(d.InlineParents) == 0 && koanfTag(d.GoField).Has("remain")
+			if matched {
 				err := tagged(d.GoField)
 				if err != nil {
 					return err
 				}
 			}
 		}
-		if other, ok := paths[shape.Type()]; ok && own && other != p.orRoot() {
-			return fmt.Errorf("%w: %s declares reload tags and is shared by %s and %s; put the tags on the owning fields", ErrSchema, gowalker.TypeText(shape.Type()), other, p.orRoot())
+		other, ok := paths[shape.Type()]
+		matched := ok && own && other != p.orRoot()
+		if matched {
+			err := fmt.Errorf("%w: %s declares reload tags and is shared by %s and %s; put the tags on the owning fields", ErrSchema, gowalker.TypeText(shape.Type()), other, p.orRoot())
+			return err
 		}
 		paths[shape.Type()] = p.orRoot()
 		return nil
@@ -107,16 +119,19 @@ func checkReloadTags(view *gowalker.Schema) error {
 			// section included: the section is reached again at this key.
 			shape = shapeBase(shape)
 		}
-		if shape.Kind() != reflect.Struct || shape.Atomic() {
+		kind := shape.Kind()
+		if kind != reflect.Struct || shape.Atomic() {
 			return gowalker.Continue, nil
 		}
-		if failed = check(shape, routeKey(v.Route)); failed != nil {
+		failed = check(shape, routeKey(v.Route))
+		if failed != nil {
 			return gowalker.Stop, nil
 		}
 		return gowalker.Continue, nil
 	}, gowalker.WithDeclaredView())
 	if err != nil {
-		return fmt.Errorf("%w: checking reload tags of %s: %w", ErrSchema, gowalker.TypeText(view.Type()), err)
+		err = fmt.Errorf("%w: checking reload tags of %s: %w", ErrSchema, gowalker.TypeText(view.Type()), err)
+		return err
 	}
 	return failed
 }
@@ -159,9 +174,11 @@ func hasReloadTags(root *schemaNode) bool {
 				return true
 			}
 		}
-		return walk(n.elem)
+		ok := walk(n.elem)
+		return ok
 	}
-	return walk(root)
+	ok := walk(root)
+	return ok
 }
 
 // owner is the applier that owns key p, whose declared field — its
@@ -171,7 +188,8 @@ func (a *application) owner(p keyPath, f Field) int {
 	if a.reloadTags && f.Reload == ReloadRestart {
 		return -1
 	}
-	return a.owners.of(p)
+	owner := a.owners.of(p)
+	return owner
 }
 
 func (a *application) checkReloadOwnership() error {
@@ -188,7 +206,8 @@ func (a *application) checkReloadOwnership() error {
 			case nodeBranch:
 				if len(n.fields) > 0 || n.remain != nil {
 					for _, f := range n.fields {
-						if err := walk(f.node, c.intoField(f)); err != nil {
+						err := walk(f.node, c.intoField(f))
+						if err != nil {
 							return err
 						}
 					}
@@ -197,21 +216,27 @@ func (a *application) checkReloadOwnership() error {
 					}
 					m := n.remainMember(c.sensitive())
 					if m.kind == memberRemain {
-						return claim(m.cursor(c)) // compared whole, at section[*]
+						err := claim(m.cursor(c)) // compared whole, at section[*]
+						return err
 					}
 					elem, err := m.node(metadataOf)
 					if err != nil {
 						return err
 					}
-					return walk(elem, m.cursor(c))
+					err = walk(elem, m.cursor(c))
+					return err
 				}
 			case nodeMap, nodeList:
-				if n.typ.Kind() != reflect.Array {
-					return walk(n.elem, c.intoEntry(segment{kind: segAny}, n.typ.Elem()))
+				kind := n.typ.Kind()
+				if kind != reflect.Array {
+					err := walk(n.elem, c.intoEntry(segment{kind: segAny}, n.typ.Elem()))
+					return err
 				}
-				if n.typ.Len() > 0 {
+				typ := n.typ.Len()
+				if typ > 0 {
 					for i := range n.typ.Len() {
-						if err := walk(n.elem, c.intoEntry(segment{kind: segIndex, index: i}, n.typ.Elem())); err != nil {
+						err := walk(n.elem, c.intoEntry(segment{kind: segIndex, index: i}, n.typ.Elem()))
+						if err != nil {
 							return err
 						}
 					}
@@ -219,21 +244,24 @@ func (a *application) checkReloadOwnership() error {
 				}
 			}
 		}
-		return claim(c)
+		err := claim(c)
+		return err
 	}
 	claim = func(c cursor) error {
-		if cmp.Or(c.owner.Reload, ReloadRestart) == ReloadRestart {
+		s := cmp.Or(c.owner.Reload, ReloadRestart)
+		if s == ReloadRestart {
 			return nil
 		}
 		representative, err := a.representative(c.path)
 		if err != nil {
 			return err
 		}
-		if i := a.owners.of(representative); i >= 0 {
-			claimed[i] = true
-		} else {
-			return fmt.Errorf("%w: live key %s has no applier", ErrSchema, c.path)
+		owners := a.owners.of(representative)
+		if owners < 0 {
+			err = fmt.Errorf("%w: live key %s has no applier", ErrSchema, c.path)
+			return err
 		}
+		claimed[owners] = true
 		for _, prefix := range a.owners {
 			candidate, ok := instanceOf(prefix.path, c.path, representative)
 			if ok {
@@ -245,12 +273,14 @@ func (a *application) checkReloadOwnership() error {
 		}
 		return nil
 	}
-	if err := walk(a.root, cursor{}); err != nil {
+	err := walk(a.root, cursor{})
+	if err != nil {
 		return err
 	}
 	for i, live := range claimed {
 		if !live {
-			return fmt.Errorf("%w: applier %q owns no live key", ErrSchema, a.appliers[i].hook.name)
+			err = fmt.Errorf("%w: applier %q owns no live key", ErrSchema, a.appliers[i].hook.name)
+			return err
 		}
 	}
 	return nil
@@ -297,10 +327,12 @@ func (a *application) representative(pattern keyPath) (keyPath, error) {
 		}
 		c, n, err := a.root.walkTo(cursor{}, p[:i])
 		if err != nil {
-			return nil, fmt.Errorf("%w: checking reload ownership: %w", ErrSchema, err)
+			err = fmt.Errorf("%w: checking reload ownership: %w", ErrSchema, err)
+			return nil, err
 		}
 		if n.kind == nodeMap || n.kind == nodeBranch {
-			if n.kind == nodeBranch && n.remainMember(c.sensitive()).kind == memberRemain {
+			matched := n.kind == nodeBranch && n.remainMember(c.sensitive()).kind == memberRemain
+			if matched {
 				continue
 			}
 			name := ""
@@ -312,7 +344,8 @@ func (a *application) representative(pattern keyPath) (keyPath, error) {
 						break
 					}
 				}
-				if !collision && (n.kind == nodeMap || n.collects(memberSegment(name))) {
+				matched = !collision && (n.kind == nodeMap || n.collects(memberSegment(name)))
+				if matched {
 					break
 				}
 				name += "_"

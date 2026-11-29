@@ -28,9 +28,11 @@ func (u *slowUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	select {
 	case <-time.After(u.latency):
-		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		roundTrip := &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}
+		return roundTrip, nil
 	case <-r.Context().Done():
-		return nil, r.Context().Err()
+		err := r.Context().Err()
+		return nil, err
 	}
 }
 
@@ -45,7 +47,8 @@ func limitedGet(ctx context.Context, rt http.RoundTripper) error {
 
 func TestLimiterReportsItsSlots(t *testing.T) {
 	lt := must(NewLimiterTransport(http.DefaultTransport, 5))
-	if lt.Capacity() != 5 || lt.Available() != 5 || lt.InFlight() != 0 {
+	unexpected := lt.Capacity() != 5 || lt.Available() != 5 || lt.InFlight() != 0
+	if unexpected {
 		t.Fatalf("capacity %d, available %d, in flight %d; want 5, 5, 0", lt.Capacity(), lt.Available(), lt.InFlight())
 	}
 }
@@ -62,20 +65,24 @@ func TestLimiterRunsAtMostItsCapacity(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 10 {
 			wg.Go(func() {
-				if err := limitedGet(context.Background(), lt); err != nil {
+				err := limitedGet(context.Background(), lt)
+				if err != nil {
 					t.Error(err)
 				}
 			})
 		}
 		wg.Wait()
 
-		if p := up.peak.Load(); p != 3 {
+		p := up.peak.Load()
+		if p != 3 {
 			t.Errorf("peak concurrency %d, want 3", p)
 		}
-		if took := time.Since(start); took != 200*time.Millisecond {
+		took := time.Since(start)
+		if took != 200*time.Millisecond {
 			t.Errorf("ten requests took %v, want four 50ms rounds", took)
 		}
-		if n := blocked.Load(); n != 7 {
+		n := blocked.Load()
+		if n != 7 {
 			t.Errorf("%d waits for a slot reported, want 7", n)
 		}
 	})
@@ -110,10 +117,12 @@ func TestLimiterWaitEnds(t *testing.T) {
 					defer cancel()
 				}
 				start := time.Now()
-				if err := limitedGet(ctx, lt); !errors.Is(err, tt.want) {
+				err := limitedGet(ctx, lt)
+				if !errors.Is(err, tt.want) {
 					t.Errorf("err = %v, want %v", err, tt.want)
 				}
-				if took := time.Since(start); took != 50*time.Millisecond {
+				took := time.Since(start)
+				if took != 50*time.Millisecond {
 					t.Errorf("gave up after %v, want 50ms", took)
 				}
 				release()

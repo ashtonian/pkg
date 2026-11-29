@@ -170,7 +170,8 @@ func listLedger(t *testing.T, resource *parse.Resource[parsetest.LedgerLine], q 
 	t.Helper()
 	req, err := resource.ParseList(q)
 	require.NoError(t, err)
-	return strings.Join(sortedIDs(listPage(t, resource, req, parse.Scope{}).Items, ledgerLineID), "")
+	ledger := strings.Join(sortedIDs(listPage(t, resource, req, parse.Scope{}).Items, ledgerLineID), "")
+	return ledger
 }
 
 func float32FilterAndPatchSQLiteParity(t *testing.T, engine Engine) {
@@ -347,15 +348,18 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			query, err := resource.ParseList(url.Values{"filter": {filterJSON}, "sort": {sort}})
 			require.NoError(t, err)
 			if b.engine == Memory {
-				return listPage(t, resource, query, parse.Scope{}).Items
+				items := listPage(t, resource, query, parse.Scope{}).Items
+				return items
 			}
 			plan, err := resource.BuildList(query, parse.Scope{})
 			require.NoError(t, err)
-			return parsetest.ResourceRows(t, resource, plan.Page)
+			resourceRows := parsetest.ResourceRows(t, resource, plan.Page)
+			return resourceRows
 		}
 		ids := func(filterJSON string) []string {
 			t.Helper()
-			return parsetest.ItemIDs(list(filterJSON, "id"), func(e parsetest.NetworkEvent) string { return e.ID })
+			ids := parsetest.ItemIDs(list(filterJSON, "id"), func(e parsetest.NetworkEvent) string { return e.ID })
+			return ids
 		}
 
 		for _, tt := range []struct {
@@ -455,7 +459,8 @@ func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
 			t.Helper()
 			query, err := resource.ParseList(url.Values{"filter": {filterJSON}, "sort": {"id"}})
 			require.NoError(t, err)
-			return parsetest.ItemIDs(listPage(t, resource, query, parse.Scope{}).Items, func(r heldText) string { return r.ID })
+			ids := parsetest.ItemIDs(listPage(t, resource, query, parse.Scope{}).Items, func(r heldText) string { return r.ID })
+			return ids
 		}
 		nums := parse.MustResource[heldNum](provider, "held_text")
 		numIDs := func(filterJSON string) []string {
@@ -491,7 +496,11 @@ func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
 		} {
 			for member, want := range map[bool][]string{true: {"a"}, false: {"b"}} {
 				var args []any
-				bind := func(v any) string { args = append(args, v); return b.dialect.Placeholder(len(args)) }
+				bind := func(v any) string {
+					args = append(args, v)
+					bind := b.dialect.Placeholder(len(args))
+					return bind
+				}
 				in, err := b.dialect.KeyIn("held_text", "held_text", []string{tc.column}, []core.TypeInfo{tc.key}, []core.Key{{tc.value}}, member, bind)
 				require.NoError(t, err)
 				assert.Equal(t, want, dbtest.QueryRows[string](t, db, "SELECT id FROM held_text WHERE "+in+" ORDER BY id", args...), "%s, member %t", tc.column, member)
@@ -579,13 +588,20 @@ func setsMatchAsEqualityMatchesUnderAffinity(t *testing.T, engine Engine) {
 				equal := ids(`{"` + field + `":` + member + `}`)
 				assert.Equal(t, []string{id}, equal, "%s: $eq %s", field, member)
 				assert.Equal(t, equal, ids(`{"`+field+`":{"$in":[`+member+`]}}`), "%s: $in [%s] selects what $eq selects", field, member)
-				rest := slices.DeleteFunc(slices.Clone(rows), func(r string) bool { return r == id })
+				rest := slices.DeleteFunc(slices.Clone(rows), func(r string) bool {
+					del := r == id
+					return del
+				})
 				assert.Equal(t, rest, ids(`{"`+field+`":{"$nin":[`+member+`]}}`), "%s: $nin [%s] selects the rest", field, member)
 			}
 		}
 		for member, want := range map[bool][]string{true: {"a"}, false: {"b", "c"}} {
 			var args []any
-			bind := func(v any) string { args = append(args, v); return b.dialect.Placeholder(len(args)) }
+			bind := func(v any) string {
+				args = append(args, v)
+				bind := b.dialect.Placeholder(len(args))
+				return bind
+			}
 			in, err := b.dialect.KeyIn("held_affinity", "held_affinity", []string{"n_text"},
 				[]core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int64}}, []core.Key{{int64(7)}}, member, bind)
 			require.NoError(t, err)
@@ -754,7 +770,10 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 	setup := func(t *testing.T) (*parse.Resource[numericEntity], *sql.DB) {
 		t.Helper()
 		p, db := b.open(t)
-		integer := func(name string) sqlColumn { return column[int64](name).required() }
+		integer := func(name string) sqlColumn {
+			integer := column[int64](name).required()
+			return integer
+		}
 		b.load(t, db, sqlTable{name: "numeric_entities", key: []string{"id"}, columns: []sqlColumn{
 			integer("id"), integer("small"), integer("u8"), integer("big"), column[float32]("ratio").required(),
 		}}, [][]any{{1, 0, 0, int64(9007199254740992), 0}, {2, 0, 0, int64(9007199254740993), 0}, {3, 0, 0, int64(9007199254740994), 0}})
@@ -798,28 +817,32 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 			if err != nil {
 				return nil, err
 			}
-			return f.AST(), nil
+			ast := f.AST()
+			return ast, nil
 		},
 		"json in": func() (*filter.FilterAST, error) {
 			f, err := r.ParseFilter(`{"big": {"$in": [9007199254740993]}}`)
 			if err != nil {
 				return nil, err
 			}
-			return f.AST(), nil
+			ast := f.AST()
+			return ast, nil
 		},
 		"typed map": func() (*filter.FilterAST, error) {
 			f, err := r.ParseFilterMap(map[string]any{"big": map[string]any{"$in": []int64{9007199254740993}}})
 			if err != nil {
 				return nil, err
 			}
-			return f.AST(), nil
+			ast := f.AST()
+			return ast, nil
 		},
 		"query params": func() (*filter.FilterAST, error) {
 			qp, err := filter.NewQueryParamParser(r.FilterSchema())
 			if err != nil {
 				return nil, err
 			}
-			return qp.Parse(map[string][]string{"big": {"9007199254740993"}})
+			filterAST, err := qp.Parse(map[string][]string{"big": {"9007199254740993"}})
+			return filterAST, err
 		},
 	}
 	for name, parseFn := range ingresses {
@@ -856,7 +879,8 @@ func integersBeyondStorage(t *testing.T, engine Engine) {
 		}}
 		b.load(t, db, table, [][]any{{int64(1), int64(7), []uint64{7}}})
 		r, err := parse.NewResource[wideCount](p, "wide_counts", parse.CustomizeSchemas(func(s parse.Schemas) error {
-			return s.Patch.AddPath("/counts/*", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd}, DataType: core.FieldTypeAny})
+			err := s.Patch.AddPath("/counts/*", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd}, DataType: core.FieldTypeAny})
+			return err
 		}))
 		require.NoError(t, err)
 		for name, body := range map[string]string{
@@ -876,18 +900,25 @@ func integersBeyondStorage(t *testing.T, engine Engine) {
 			requireParseCode(t, err, filter.ECodeValueTypeMismatch)
 		})
 		for name, write := range map[string]func() (*patch.ParsedPatch, error){
-			"write": func() (*patch.ParsedPatch, error) { return r.ParseMergePatch([]byte(`{"count": 9223372036854775808}`)) },
+			"write": func() (*patch.ParsedPatch, error) {
+				mergePatch, parseMergePatchErr := r.ParseMergePatch([]byte(`{"count": 9223372036854775808}`))
+				return mergePatch, parseMergePatchErr
+			},
 			"array": func() (*patch.ParsedPatch, error) {
-				return r.ParseMergePatch([]byte(`{"counts": [7, 9223372036854775808]}`))
+				mergePatch, parseMergePatchErr := r.ParseMergePatch([]byte(`{"counts": [7, 9223372036854775808]}`))
+				return mergePatch, parseMergePatchErr
 			},
 			"append": func() (*patch.ParsedPatch, error) {
-				return r.ParsePatch([]byte(`[{"op":"array_append","path":"/counts","value":9223372036854775808}]`))
+				rPatch, parsePatchErr := r.ParsePatch([]byte(`[{"op":"array_append","path":"/counts","value":9223372036854775808}]`))
+				return rPatch, parsePatchErr
 			},
 			"add at the end": func() (*patch.ParsedPatch, error) {
-				return r.ParsePatch([]byte(`[{"op":"add","path":"/counts/-","value":9223372036854775808}]`))
+				rPatch, parsePatchErr := r.ParsePatch([]byte(`[{"op":"add","path":"/counts/-","value":9223372036854775808}]`))
+				return rPatch, parsePatchErr
 			},
 			"add at the end of a replaced array": func() (*patch.ParsedPatch, error) {
-				return r.ParsePatch([]byte(`[{"op":"replace","path":"/counts","value":[8]},{"op":"add","path":"/counts/-","value":9223372036854775808}]`))
+				rPatch, parsePatchErr := r.ParsePatch([]byte(`[{"op":"replace","path":"/counts","value":[8]},{"op":"add","path":"/counts/-","value":9223372036854775808}]`))
+				return rPatch, parsePatchErr
 			},
 		} {
 			t.Run(name, func(t *testing.T) {

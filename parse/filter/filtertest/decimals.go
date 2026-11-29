@@ -28,7 +28,7 @@ type DecimalRecord struct {
 // a boolean, k's a string with an exponent, l's JSON null and m's absent,
 // so those four hold no price.
 func DecimalRecords() []DecimalRecord {
-	return []DecimalRecord{
+	decimalRecords := []DecimalRecord{
 		decimalRecord("a", "9007199254740992", `{"price":9007199254740992.5}`),
 		decimalRecord("b", "9007199254740993", `{"price":"9007199254740993.5"}`),
 		decimalRecord("c", "9223372036854775807", `{"price":9223372036854775807}`),
@@ -44,10 +44,12 @@ func DecimalRecords() []DecimalRecord {
 		decimalRecord("m", "0", `{}`),
 		decimalRecord("n", "10.5", `{"price":"10.500"}`),
 	}
+	return decimalRecords
 }
 
 func decimalRecord(id, amount, doc string) DecimalRecord {
-	return DecimalRecord{ID: id, Amount: new(decimal.RequireFromString(amount)), Doc: json.RawMessage(doc)}
+	record := DecimalRecord{ID: id, Amount: new(decimal.RequireFromString(amount)), Doc: json.RawMessage(doc)}
+	return record
 }
 
 // DecimalOrders are the presentation orders decimal sorts give
@@ -79,7 +81,8 @@ var DecimalFacetOrders = map[string]FacetOrder{
 // DecimalCases are filters on DecimalRecords' amount column and price
 // member that a double would answer wrongly, and the rows each matches.
 func DecimalCases() []Case {
-	return slices.Clone(decimalCases)
+	cases := slices.Clone(decimalCases)
+	return cases
 }
 
 var decimalCases = []Case{
@@ -111,7 +114,8 @@ var decimalCases = []Case{
 
 // DecimalSchema returns DecimalRecord's generated filter schema.
 func DecimalSchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[DecimalRecord](core.NewSchemaGenerator())
+	decimalSchema, err := filter.GenerateFilterSchema[DecimalRecord](core.NewSchemaGenerator())
+	return decimalSchema, err
 }
 
 // RunDecimals evaluates every DecimalCases case, parsed against schema

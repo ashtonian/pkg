@@ -44,7 +44,8 @@ func nestedMergePatch(levels int) string {
 	for range levels - 1 {
 		v = `{"k":` + v + `}`
 	}
-	return `{"doc":` + v + `}`
+	mergePatch := `{"doc":` + v + `}`
+	return mergePatch
 }
 
 // conditions is a filter of n leaf conditions.
@@ -53,7 +54,8 @@ func conditions(n int) string {
 	for i := range parts {
 		parts[i] = fmt.Sprintf(`{"name":"v%d"}`, i)
 	}
-	return `{"$or":[` + strings.Join(parts, ",") + `]}`
+	s := `{"$or":[` + strings.Join(parts, ",") + `]}`
+	return s
 }
 
 func inSet(n int) string {
@@ -61,7 +63,8 @@ func inSet(n int) string {
 	for i := range values {
 		values[i] = fmt.Sprintf(`"v%d"`, i)
 	}
-	return `{"name":{"$in":[` + strings.Join(values, ",") + `]}}`
+	s := `{"name":{"$in":[` + strings.Join(values, ",") + `]}}`
+	return s
 }
 
 // The parser limits mean one thing for filters and patches alike: zero is
@@ -183,11 +186,15 @@ type countingCodec struct {
 	unmarshals *int
 }
 
-func (c countingCodec) Encode(v any) ([]byte, error) { return json.Marshal(v) }
+func (c countingCodec) Encode(v any) ([]byte, error) {
+	data, err := json.Marshal(v)
+	return data, err
+}
 
 func (c countingCodec) Decode(data []byte, v any) error {
 	*c.unmarshals++
-	return json.Unmarshal(data, v)
+	err := json.Unmarshal(data, v)
+	return err
 }
 
 // TestLimitsThreadThroughResource asserts every core.WithX limit passed
@@ -203,7 +210,8 @@ func TestLimitsThreadThroughResource(t *testing.T) {
 		if err == nil {
 			t.Fatal("3-condition filter accepted with WithMaxConditions(1)")
 		}
-		if !strings.Contains(err.Error(), "condition") {
+		msg := err.Error()
+		if !strings.Contains(msg, "condition") {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})
@@ -535,7 +543,7 @@ type session struct {
 
 func sessionResource(t *testing.T, p *parse.Provider, opts ...parse.ResourceOption) (*parse.Resource[session], error) {
 	t.Helper()
-	return parse.NewResource[session](p, "sessions", append([]parse.ResourceOption{
+	resource, err := parse.NewResource[session](p, "sessions", append([]parse.ResourceOption{
 		parse.ColumnType("addr", core.SQLInet),
 		parse.ColumnType("net", core.SQLCIDR),
 		parse.ColumnType("every", core.SQLInterval),
@@ -543,6 +551,7 @@ func sessionResource(t *testing.T, p *parse.Provider, opts ...parse.ResourceOpti
 		parse.ColumnType("nets", core.SQLCIDRArray),
 		parse.ColumnType("spans", core.SQLIntervalArray),
 	}, opts...)...)
+	return resource, err
 }
 
 // A declared column is read as the dialect reads its type, under its own
@@ -645,10 +654,14 @@ func TestColumnType_RefusesWhatItCannotRead(t *testing.T) {
 
 type columnStorageAmount struct{ Text string }
 
-func (a columnStorageAmount) MarshalJSON() ([]byte, error) { return json.Marshal(a.Text) }
+func (a columnStorageAmount) MarshalJSON() ([]byte, error) {
+	data, err := json.Marshal(a.Text)
+	return data, err
+}
 
 func (a *columnStorageAmount) UnmarshalJSON(raw []byte) error {
-	return json.Unmarshal(raw, &a.Text)
+	err := json.Unmarshal(raw, &a.Text)
+	return err
 }
 
 func (a columnStorageAmount) Value() (driver.Value, error) { return a.Text, nil }

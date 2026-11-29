@@ -77,11 +77,21 @@ func TestDuplicatePatchNamesFailConstruction(t *testing.T) {
 		Second string `api:"name" parse:"patch"`
 	}
 	for name, generate := range map[string]func() (*patch.PatchSchema, error){
-		"relation_first": func() (*patch.PatchSchema, error) { return patch.GeneratePatchSchema[relationFirst](g) },
-		"scalar_first":   func() (*patch.PatchSchema, error) { return patch.GeneratePatchSchema[scalarFirst](g) },
-		"relations":      func() (*patch.PatchSchema, error) { return patch.GeneratePatchSchema[relations](g) },
+		"relation_first": func() (*patch.PatchSchema, error) {
+			patchSchema, err := patch.GeneratePatchSchema[relationFirst](g)
+			return patchSchema, err
+		},
+		"scalar_first": func() (*patch.PatchSchema, error) {
+			patchSchema, err := patch.GeneratePatchSchema[scalarFirst](g)
+			return patchSchema, err
+		},
+		"relations": func() (*patch.PatchSchema, error) {
+			patchSchema, err := patch.GeneratePatchSchema[relations](g)
+			return patchSchema, err
+		},
 		"scalars": func() (*patch.PatchSchema, error) {
-			return patch.GeneratePatchSchema[scalars](core.NewSchemaGenerator(core.WithFieldNameTag("api")))
+			patchSchema, err := patch.GeneratePatchSchema[scalars](core.NewSchemaGenerator(core.WithFieldNameTag("api")))
+			return patchSchema, err
 		},
 	} {
 		want := "duplicate patch path"

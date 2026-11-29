@@ -29,42 +29,54 @@ type AuthBinding struct {
 // required; origins must be distinct.
 func NewAuthTransport(base http.RoundTripper, bindings ...AuthBinding) (*AuthTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("auth: base transport is nil")
+		err := invalidConfig("auth: base transport is nil")
+		return nil, err
 	}
 	if len(bindings) == 0 {
-		return nil, invalidConfig("auth: at least one origin binding is required")
+		err := invalidConfig("auth: at least one origin binding is required")
+		return nil, err
 	}
 	providers := make(map[Origin]AuthProvider, len(bindings))
 	for _, b := range bindings {
 		if b.Provider == nil {
-			return nil, invalidConfig("auth: provider is nil")
+			err := invalidConfig("auth: provider is nil")
+			return nil, err
 		}
 		o, err := ParseOrigin(b.URL)
 		if err != nil {
-			return nil, invalidConfig("auth: %v", err)
+			err = invalidConfig("auth: %v", err)
+			return nil, err
 		}
-		if _, dup := providers[o]; dup {
-			return nil, invalidConfig("auth: origin %s is bound twice", o)
+		_, dup := providers[o]
+		if dup {
+			err = invalidConfig("auth: origin %s is bound twice", o)
+			return nil, err
 		}
 		providers[o] = b.Provider
 	}
-	return &AuthTransport{base: base, providers: providers}, nil
+	authTransport := &AuthTransport{base: base, providers: providers}
+	return authTransport, nil
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t *AuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	o := OriginOf(req.URL)
 	p, ok := t.providers[o]
-	if !ok || requestAuthorityOrigin(req) != o {
-		return t.base.RoundTrip(req)
+	matched := !ok || requestAuthorityOrigin(req) != o
+	if matched {
+		roundTrip, err := t.base.RoundTrip(req)
+		return roundTrip, err
 	}
 
 	clone := cloneRequest(req)
-	if err := p.AddAuth(clone); err != nil {
+	err := p.AddAuth(clone)
+	if err != nil {
 		closeRequestBody(req)
-		return nil, fmt.Errorf("httpx: auth for %s: %w", o, err)
+		err = fmt.Errorf("httpx: auth for %s: %w", o, err)
+		return nil, err
 	}
-	return t.base.RoundTrip(clone)
+	roundTrip, err := t.base.RoundTrip(clone)
+	return roundTrip, err
 }
 
 // requestAuthorityOrigin accounts for virtual-host routing: URL.Host is the
@@ -78,7 +90,8 @@ func requestAuthorityOrigin(req *http.Request) Origin {
 	if req.Host != "" {
 		u.Host = req.Host
 	}
-	return OriginOf(&u)
+	authorityOrigin := OriginOf(&u)
+	return authorityOrigin
 }
 
 // BearerTokenProvider adds a Bearer token to requests.
@@ -90,7 +103,8 @@ type BearerTokenProvider struct {
 
 // NewBearerTokenProvider creates a new bearer token provider.
 func NewBearerTokenProvider(token string) *BearerTokenProvider {
-	return &BearerTokenProvider{token: token}
+	bearerTokenProvider := &BearerTokenProvider{token: token}
+	return bearerTokenProvider
 }
 
 // NewRefreshableBearerTokenProvider creates a bearer token provider with a
@@ -98,10 +112,11 @@ func NewBearerTokenProvider(token string) *BearerTokenProvider {
 // SetToken to replace the token directly. Requests and HTTP 401 responses
 // do not trigger either operation automatically.
 func NewRefreshableBearerTokenProvider(token string, refresh func() (string, error)) *BearerTokenProvider {
-	return &BearerTokenProvider{
+	refreshableBearerTokenProvider := &BearerTokenProvider{
 		token:       token,
 		RefreshFunc: refresh,
 	}
+	return refreshableBearerTokenProvider
 }
 
 // AddAuth implements AuthProvider.
@@ -144,10 +159,11 @@ type BasicAuthProvider struct {
 
 // NewBasicAuthProvider creates a new basic auth provider.
 func NewBasicAuthProvider(username, password string) *BasicAuthProvider {
-	return &BasicAuthProvider{
+	basicAuthProvider := &BasicAuthProvider{
 		Username: username,
 		Password: password,
 	}
+	return basicAuthProvider
 }
 
 // AddAuth implements AuthProvider.
@@ -166,18 +182,20 @@ type APIKeyProvider struct {
 
 // NewAPIKeyProvider creates a new API key provider.
 func NewAPIKeyProvider(key string) *APIKeyProvider {
-	return &APIKeyProvider{
+	apiKeyProvider := &APIKeyProvider{
 		Key:    key,
 		Header: "X-API-Key",
 	}
+	return apiKeyProvider
 }
 
 // NewAPIKeyProviderWithHeader creates an API key provider with a custom header.
 func NewAPIKeyProviderWithHeader(key, header string) *APIKeyProvider {
-	return &APIKeyProvider{
+	apiKeyProviderWithHeader := &APIKeyProvider{
 		Key:    key,
 		Header: header,
 	}
+	return apiKeyProviderWithHeader
 }
 
 // AddAuth implements AuthProvider.
@@ -198,10 +216,11 @@ type QueryParamAuthProvider struct {
 
 // NewQueryParamAuthProvider creates a new query parameter auth provider.
 func NewQueryParamAuthProvider(key, value string) *QueryParamAuthProvider {
-	return &QueryParamAuthProvider{
+	queryParamAuthProvider := &QueryParamAuthProvider{
 		Key:   key,
 		Value: value,
 	}
+	return queryParamAuthProvider
 }
 
 // AddAuth implements AuthProvider.
@@ -219,13 +238,15 @@ type ChainAuthProvider struct {
 
 // NewChainAuthProvider creates a new chain of auth providers.
 func NewChainAuthProvider(providers ...AuthProvider) *ChainAuthProvider {
-	return &ChainAuthProvider{Providers: providers}
+	chainAuthProvider := &ChainAuthProvider{Providers: providers}
+	return chainAuthProvider
 }
 
 // AddAuth implements AuthProvider by calling all providers in order.
 func (p *ChainAuthProvider) AddAuth(req *http.Request) error {
 	for _, provider := range p.Providers {
-		if err := provider.AddAuth(req); err != nil {
+		err := provider.AddAuth(req)
+		if err != nil {
 			return err
 		}
 	}
@@ -237,7 +258,8 @@ type FuncAuthProvider func(*http.Request) error
 
 // AddAuth implements AuthProvider.
 func (f FuncAuthProvider) AddAuth(req *http.Request) error {
-	return f(req)
+	err := f(req)
+	return err
 }
 
 // CloseIdleConnections forwards to the wrapped transport.

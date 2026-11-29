@@ -27,7 +27,9 @@ func TestREADMEQuickStartIsTheExample(t *testing.T) {
 	if !ok {
 		t.Fatal("unterminated Quick Start block")
 	}
-	if strings.TrimSpace(block) != strings.TrimSpace(string(example)) {
+	trimmed := strings.TrimSpace(block)
+	s := strings.TrimSpace(string(example))
+	if trimmed != s {
 		t.Fatal("README Quick Start differs from example_test.go; copy the file into the README")
 	}
 }

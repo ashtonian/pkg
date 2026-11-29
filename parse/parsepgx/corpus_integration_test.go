@@ -57,9 +57,10 @@ func openCorpusDB(t *testing.T, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	pool, err := pgxpool.NewWithConfig(pgtest.Context(t), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { closePool(t, pool) })
-	return pgtest.ProviderOn(t, pool,
+	providerOn, db := pgtest.ProviderOn(t, pool,
 		parsepgx.Collation(v.Collation), parsepgx.ContainmentMaxValues(v.ContainmentMaxValues), parsepgx.SettleTimeout(v.Settle),
 		parsepgx.Observer(v.Observer))
+	return providerOn, db
 }
 
 // closePool closes pool as a case ends. Close waits for every connection a
@@ -82,10 +83,11 @@ func closePool(t *testing.T, pool *pgxpool.Pool) {
 // parsepgx.Tx, and rolls it back unless fn settled it. The transaction
 // reports each statement it sends to dbtest.OnStatement's hook (announced).
 func callerTx(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error {
-	return conn.Raw(func(driverConn any) (err error) {
+	err := conn.Raw(func(driverConn any) (err error) {
 		c, ok := driverConn.(*stdlib.Conn)
 		if !ok {
-			return fmt.Errorf("conn is no pgx stdlib connection: %T", driverConn)
+			err = fmt.Errorf("conn is no pgx stdlib connection: %T", driverConn)
+			return err
 		}
 		pgxTx, err := c.Conn().Begin(ctx)
 		if err != nil {
@@ -93,14 +95,17 @@ func callerTx(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query f
 		}
 		tx := parsepgx.Tx(announced{Tx: pgxTx})
 		defer func() { err = errors.Join(err, tx.Rollback(context.WithoutCancel(ctx))) }()
-		return fn(tx, func(stmt string) ([]string, error) {
+		err = fn(tx, func(stmt string) ([]string, error) {
 			rows, err := pgxTx.Query(ctx, stmt)
 			if err != nil {
 				return nil, err
 			}
-			return pgx.CollectRows(rows, pgx.RowTo[string])
+			query, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			return query, err
 		})
+		return err
 	})
+	return err
 }
 
 // announced is a caller's pgx.Tx that reports each statement it sends to
@@ -115,7 +120,8 @@ func (c announced) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
 		// pgx refuses the batch itself once a hook has ended ctx.
 		_ = dbtest.Announce(ctx, q.SQL)
 	}
-	return c.Tx.SendBatch(ctx, b)
+	sendBatch := c.Tx.SendBatch(ctx, b)
+	return sendBatch
 }
 
 func (c announced) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -123,5 +129,6 @@ func (c announced) Exec(ctx context.Context, query string, args ...any) (pgconn.
 	if err != nil {
 		return pgconn.CommandTag{}, err
 	}
-	return c.Tx.Exec(ctx, query, args...)
+	tx, err := c.Tx.Exec(ctx, query, args...)
+	return tx, err
 }

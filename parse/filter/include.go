@@ -108,20 +108,23 @@ type includeQueryConfig struct {
 // ResolveInclude refuses a RowTenant: resolve each tenant's owners with
 // its Tenant.
 func WithIncludeRelationScope(s RelationScope) IncludeQueryOption {
-	return func(c *includeQueryConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	includeQueryOption := func(c *includeQueryConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	return includeQueryOption
 }
 
 // WithIncludeOwner names the owner's schema, whose table a RowTenant reads
 // (WithIncludeRelationScope).
 func WithIncludeOwner(owner *ResourceSchema) IncludeQueryOption {
-	return func(c *includeQueryConfig) { c.owner = owner }
+	includeQueryOption := func(c *includeQueryConfig) { c.owner = owner }
+	return includeQueryOption
 }
 
 // WithMaxIncludePerRelation overrides DefaultMaxIncludePerRelation for
 // this call; n <= 0 keeps the default. The cap must leave room for one
 // extra row that detects truncation.
 func WithMaxIncludePerRelation(n int) IncludeQueryOption {
-	return func(c *includeQueryConfig) { c.maxPerOwner = n }
+	includeQueryOption := func(c *includeQueryConfig) { c.maxPerOwner = n }
+	return includeQueryOption
 }
 
 // BuildIncludeQuery emits the batched read of one relation field's related
@@ -192,11 +195,13 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, opts ...IncludeQueryOption) (IncludeQuery, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
-		return IncludeQuery{}, fmt.Errorf("BuildIncludeQuery: %w", err)
+		err = fmt.Errorf("BuildIncludeQuery: %w", err)
+		return IncludeQuery{}, err
 	}
 	rel := field.Relation
 	if len(ownerKeys) == 0 {
-		return IncludeQuery{Field: field.ExternalName, Schema: rel, Limit: cfg.maxPerOwner}, nil
+		includeQuery := IncludeQuery{Field: field.ExternalName, Schema: rel, Limit: cfg.maxPerOwner}
+		return includeQuery, nil
 	}
 
 	s := &buildState{args: make([]any, 0, 2)}
@@ -206,7 +211,8 @@ func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key
 	}
 	sql, err := dialect.includeSQL(read)
 	if err != nil {
-		return IncludeQuery{}, fmt.Errorf("BuildIncludeQuery: field %q: %w", field.ExternalName, err)
+		err = fmt.Errorf("BuildIncludeQuery: field %q: %w", field.ExternalName, err)
+		return IncludeQuery{}, err
 	}
 	q := IncludeQuery{
 		Field:  field.ExternalName,
@@ -314,7 +320,8 @@ func (q ExpandQuery) Pairs() *ExpandPairs {
 func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, columns []ExpandColumn, opts ...IncludeQueryOption) (ExpandQuery, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
-		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: %w", err)
+		err = fmt.Errorf("BuildExpandQuery: %w", err)
+		return ExpandQuery{}, err
 	}
 	rel := field.Relation
 	table, keys := rel.JoinTable, rel.TargetColumns
@@ -322,11 +329,13 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 	case rel.TargetTable != "":
 		table, keys = rel.TargetTable, rel.TargetKeys
 	case rel.Kind == core.ManyToMany || rel.Kind == "":
-		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q pairs keys alone, through %s: it names no target table to read rows of", field.ExternalName, rel.JoinTable)
+		err = fmt.Errorf("BuildExpandQuery: field %q pairs keys alone, through %s: it names no target table to read rows of", field.ExternalName, rel.JoinTable)
+		return ExpandQuery{}, err
 	}
 	err = checkExpandColumns(columns)
 	if err != nil {
-		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
+		err = fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
+		return ExpandQuery{}, err
 	}
 	q := ExpandQuery{Field: field.ExternalName, Table: table, Limit: cfg.maxPerOwner}
 	if len(ownerKeys) == 0 {
@@ -336,7 +345,8 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, true), owners: ownerKeys, limit: cfg.maxPerOwner, table: table, keys: keys, columns: columns}
 	q.SQL, err = dialect.expandSQL(read)
 	if err != nil {
-		return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
+		err = fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
+		return ExpandQuery{}, err
 	}
 	q.Args = s.args
 	return q, nil
@@ -346,14 +356,17 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 // term or named under ComputedColumnPrefix in any case.
 func checkExpandColumns(columns []ExpandColumn) error {
 	if len(columns) == 0 {
-		return fmt.Errorf("an expansion reads at least one column of its rows")
+		err := fmt.Errorf("an expansion reads at least one column of its rows")
+		return err
 	}
 	for _, c := range columns {
 		switch {
 		case c.Name == "" || c.Term == "":
-			return fmt.Errorf("expansion column %q (term %q) needs a name and a term", c.Name, c.Term)
+			err := fmt.Errorf("expansion column %q (term %q) needs a name and a term", c.Name, c.Term)
+			return err
 		case strings.HasPrefix(strings.ToLower(c.Name), ComputedColumnPrefix):
-			return fmt.Errorf("expansion column %q begins with %s, which names the columns the statement computes", c.Name, ComputedColumnPrefix)
+			err := fmt.Errorf("expansion column %q begins with %s, which names the columns the statement computes", c.Name, ComputedColumnPrefix)
+			return err
 		}
 	}
 	return nil
@@ -401,7 +414,8 @@ func appendNamed(keys []string, key string) []string {
 	if n > 0 && keys[n-1] == key {
 		return keys
 	}
-	return append(keys, key)
+	keys = append(keys, key)
+	return keys
 }
 
 // Include is the include the scanned pairs name, as IncludeQuery.Scan reads
@@ -445,7 +459,8 @@ func (r *pairRead) sources() (keySetOn, error) {
 	rel := r.pairs.field.Relation
 	set, err := newKeySet(rel.JoinTable, aliasColumns(r.pairs.dialect, ""), rel.SourceColumns, rel.SourceTypes, r.owners)
 	if err != nil {
-		return keySetOn{}, fmt.Errorf("owner keys: %w", err)
+		err = fmt.Errorf("owner keys: %w", err)
+		return keySetOn{}, err
 	}
 	seen := make(map[string]bool, len(set.keys))
 	set.keys = slices.DeleteFunc(set.keys, func(k core.Key) bool {
@@ -540,7 +555,8 @@ func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig,
 	p := ownerPairs{field: field, dialect: dialect, cfg: cfg, s: s, operands: operands,
 		targets: targets, orders: slices.Clone(targets), texts: slices.Clone(targets), passed: slices.Clone(targets)}
 	for i, k := range p.keys(junctionAlias) {
-		if k.order != p.projected(k) {
+		projected := p.projected(k)
+		if k.order != projected {
 			p.orders[i] = targets[i] + "_o"
 			p.passed = append(p.passed, p.orders[i])
 		}
@@ -613,7 +629,8 @@ func (p ownerPairs) keys(alias string) []relatedKey {
 	for i, c := range rel.TargetColumns {
 		junction[i] = qualified(p.dialect, alias, c)
 	}
-	return p.pairKeys(junction, targetAlias)
+	keys := p.pairKeys(junction, targetAlias)
+	return keys
 }
 
 // pairKeys are the related key columns of pairs whose junction holds key
@@ -665,7 +682,8 @@ func (p ownerPairs) projected(k relatedKey) string {
 // columns are the pairs' columns over the junction under alias, each
 // "<expr> AS <alias>", in passed's order.
 func (p ownerPairs) columns(alias string) []string {
-	return p.columnsOf(p.keys(alias))
+	columns := p.columnsOf(p.keys(alias))
+	return columns
 }
 
 // columnsOf are the pairs' columns over keys, as columns projects them.
@@ -704,10 +722,14 @@ func (p ownerPairs) columnsOf(keys []relatedKey) []string {
 // dialect reading spellingsNamed.
 func (p ownerPairs) firstSpelling(alias string, owners []string, scope relationScope, bind func(any) string) (string, error) {
 	rel, d := p.field.Relation, p.dialect
-	if d.pairSpelling() != spellingsFirst || rel.TargetTable == "" {
+	spelling := d.pairSpelling()
+	if spelling != spellingsFirst || rel.TargetTable == "" {
 		return "", nil
 	}
-	if !slices.ContainsFunc(rel.TargetTypes, func(t core.TypeInfo) bool { return t.Type == core.FieldTypeString }) {
+	if !slices.ContainsFunc(rel.TargetTypes, func(t core.TypeInfo) bool {
+		ok := t.Type == core.FieldTypeString
+		return ok
+	}) {
 		return "", nil
 	}
 	var verbatim, spelled, others, below []string
@@ -734,22 +756,26 @@ func (p ownerPairs) firstSpelling(alias string, owners []string, scope relationS
 	if len(verbatim) > 1 {
 		spelledVerbatim = "(" + spelledVerbatim + ")"
 	}
-	return " AND (" + spelledVerbatim + " OR (" + verbatimOther + " AND " + lowerOther + "))", nil
+	firstSpelling := " AND (" + spelledVerbatim + " OR (" + verbatimOther + " AND " + lowerOther + "))"
+	return firstSpelling, nil
 }
 
 // sameText is whether the text columns a and b hold the same bytes, which
 // a comparison under their own collation may equate with other bytes.
 func sameText(d Dialect, a, b string) string {
-	return d.CodePointOrder(d.textKey(a)) + " = " + d.CodePointOrder(d.textKey(b))
+	text := d.CodePointOrder(d.textKey(a)) + " = " + d.CodePointOrder(d.textKey(b))
+	return text
 }
 
 // rowValue is exprs as one operand of a comparison: one expression itself,
 // several a row value, which compares column by column.
 func rowValue(exprs []string) string {
 	if len(exprs) == 1 {
-		return exprs[0]
+		expr := exprs[0]
+		return expr
 	}
-	return "(" + strings.Join(exprs, ", ") + ")"
+	s := "(" + strings.Join(exprs, ", ") + ")"
+	return s
 }
 
 // junctionScope is the predicate holding the junction under alias to the
@@ -776,7 +802,8 @@ func (p ownerPairs) correlate(alias string, owners []string) string {
 	for i, s := range sources {
 		terms[i] = s + " = " + owners[i]
 	}
-	return strings.Join(terms, " AND ")
+	correlate := strings.Join(terms, " AND ")
+	return correlate
 }
 
 // sources are the junction's source columns under alias as a join
@@ -826,7 +853,8 @@ func (p ownerPairs) body(alias string, owners []string, ownerRowJoined bool) (st
 		return "", err
 	}
 	b.WriteString(spelling)
-	return b.String(), nil
+	body := b.String()
+	return body, nil
 }
 
 // targetBody is the FROM and WHERE of one owner's pairs through a target
@@ -870,7 +898,9 @@ func (p ownerPairs) targetBody(table string, owners []string) (string, []related
 	b.WriteString(" FROM (SELECT " + strings.Join(passed, ", ") + " FROM " + d.QuoteIdent(rel.JoinTable) + " " + junctionAlias +
 		" WHERE " + p.correlate(junctionAlias, owners) + live + ") " + junctionAlias)
 	b.WriteString(" JOIN " + d.QuoteIdent(table) + " ON " + correlation(d, table, rel.TargetKeys, junctionAlias, pairs, rel.TargetTypes) + visible + policy)
-	return b.String(), p.pairKeys(junction, table), nil
+	bString := b.String()
+	pairKeys := p.pairKeys(junction, table)
+	return bString, pairKeys, nil
 }
 
 // ownerRow is the JOIN of the owner's row a row tenant reads
@@ -886,7 +916,8 @@ func (p ownerPairs) ownerRow(keys []string) string {
 	for i, c := range rel.OwnerColumns() {
 		terms[i] = keyOperand(d, keyField(c, qualified(d, includeOwnerAlias, c), rel.SourceTypes[i])) + " = " + keys[i]
 	}
-	return " JOIN " + d.QuoteIdent(p.cfg.owner.Name) + " " + includeOwnerAlias + " ON " + strings.Join(terms, " AND ")
+	ownerRow := " JOIN " + d.QuoteIdent(p.cfg.owner.Name) + " " + includeOwnerAlias + " ON " + strings.Join(terms, " AND ")
+	return ownerRow
 }
 
 // includeColumns are the aliases an include projects a key of n columns
@@ -909,16 +940,19 @@ func includeKey(dialect Dialect, column string, t core.TypeInfo) string {
 	if storedCanonical(t.Type) {
 		return column
 	}
-	return keyValueText(dialect, column, t)
+	key := keyValueText(dialect, column, t)
+	return key
 }
 
 // includeText is the text an include names a key by, its columns' values
 // being exprs: one column's own text, several columns' core.KeyText.
 func includeText(dialect Dialect, exprs []string) string {
 	if len(exprs) == 1 {
-		return "CAST(" + exprs[0] + " AS TEXT)"
+		text := "CAST(" + exprs[0] + " AS TEXT)"
+		return text
 	}
-	return dialect.keyText(exprs)
+	text := dialect.keyText(exprs)
+	return text
 }
 
 // prefixed is each of names qualified by prefix.
@@ -932,40 +966,49 @@ func prefixed(prefix string, names []string) []string {
 
 func includeConfig(field *FieldSchema, opts ...IncludeQueryOption) (*includeQueryConfig, error) {
 	if field == nil {
-		return nil, fmt.Errorf("field is required")
+		err := fmt.Errorf("field is required")
+		return nil, err
 	}
 	if field.Relation == nil {
-		return nil, fmt.Errorf("field %q has no relation; only relation fields are includable", field.ExternalName)
+		err := fmt.Errorf("field %q has no relation; only relation fields are includable", field.ExternalName)
+		return nil, err
 	}
 	if !field.Includable {
-		return nil, fmt.Errorf("field %q is not opted into include via parse:\"include\"", field.ExternalName)
+		err := fmt.Errorf("field %q is not opted into include via parse:\"include\"", field.ExternalName)
+		return nil, err
 	}
 	if field.Relation.Policy && field.Related == nil {
-		return nil, unresolvableRelation(field, "is policy-scoped without a target schema to hold its policy")
+		err := unresolvableRelation(field, "is policy-scoped without a target schema to hold its policy")
+		return nil, err
 	}
 	err := field.Relation.Check()
 	if err != nil {
-		return nil, fmt.Errorf("field %q: %w", field.ExternalName, err)
+		err = fmt.Errorf("field %q: %w", field.ExternalName, err)
+		return nil, err
 	}
 	if len(field.RelatedBy) != len(field.Relation.SourceColumns) {
-		return nil, fmt.Errorf("field %q has %d owner correlation fields (FieldSchema.RelatedBy) to type the keys of %d columns", field.ExternalName, len(field.RelatedBy), len(field.Relation.SourceColumns))
+		err = fmt.Errorf("field %q has %d owner correlation fields (FieldSchema.RelatedBy) to type the keys of %d columns", field.ExternalName, len(field.RelatedBy), len(field.Relation.SourceColumns))
+		return nil, err
 	}
 	cfg := &includeQueryConfig{}
 	for _, opt := range opts {
 		opt(cfg)
 	}
 	cfg.related = cfg.related.at(time.Now().UTC())
-	if err := cfg.scope.check(); err != nil {
+	err = cfg.scope.check()
+	if err != nil {
 		return nil, err
 	}
 	if cfg.scope.row.column != "" && cfg.owner == nil {
-		return nil, fmt.Errorf("a row tenant needs the owner's schema (WithIncludeOwner)")
+		err = fmt.Errorf("a row tenant needs the owner's schema (WithIncludeOwner)")
+		return nil, err
 	}
 	if cfg.maxPerOwner <= 0 {
 		cfg.maxPerOwner = DefaultMaxIncludePerRelation
 	}
 	if cfg.maxPerOwner == math.MaxInt {
-		return nil, fmt.Errorf("include cap %d leaves no room for the truncation sentinel", cfg.maxPerOwner)
+		err = fmt.Errorf("include cap %d leaves no room for the truncation sentinel", cfg.maxPerOwner)
+		return nil, err
 	}
 	return cfg, nil
 }
@@ -1002,7 +1045,8 @@ func relatedScope(field *FieldSchema, dialect Dialect, scope relationScope, rela
 		return "", err
 	}
 	b.WriteString(pc)
-	return b.String(), nil
+	bString := b.String()
+	return bString, nil
 }
 
 // targetExprs are a declared relation's target's computed columns: a
@@ -1011,7 +1055,8 @@ func targetExprs(field *FieldSchema) columnExprs {
 	if field.Related == nil {
 		return nil
 	}
-	return field.Related.ComputedSQL()
+	exprs := field.Related.ComputedSQL()
+	return exprs
 }
 
 // targetScope is a many-to-many target's tenant and live-row predicate on
@@ -1027,7 +1072,8 @@ func targetScope(field *FieldSchema, dialect Dialect, scope relationScope, bindT
 	if rel.TargetDeleted != "" {
 		b.WriteString(" AND " + qualified(dialect, alias, rel.TargetDeleted) + " IS NULL")
 	}
-	return b.String(), nil
+	bString := b.String()
+	return bString, nil
 }
 
 // policyScope is a policy-scoped relation's target policy on alias, ""
@@ -1038,7 +1084,8 @@ func policyScope(field *FieldSchema, exprs columnExprs, dialect Dialect, scope r
 		return "", nil
 	}
 	if field.Related == nil {
-		return "", unresolvableRelation(field, "is policy-scoped without a target schema to hold its policy")
+		err := unresolvableRelation(field, "is policy-scoped without a target schema to hold its policy")
+		return "", err
 	}
 	root, err := related.on(field, nil)
 	if err != nil || root == nil {
@@ -1053,7 +1100,8 @@ func policyScope(field *FieldSchema, exprs columnExprs, dialect Dialect, scope r
 	if err != nil {
 		return "", err
 	}
-	return " AND " + cond, nil
+	text := " AND " + cond
+	return text, nil
 }
 
 // VisibleRelated is the predicate holding a declared many-to-many's target
@@ -1066,7 +1114,8 @@ func policyScope(field *FieldSchema, exprs columnExprs, dialect Dialect, scope r
 // against (the wall clock when zero).
 func VisibleRelated(field *FieldSchema, dialect Dialect, alias string, scope RelationScope, bind func(any) string) (string, error) {
 	if field == nil || field.Relation == nil || field.Relation.TargetTable == "" {
-		return "", fmt.Errorf("VisibleRelated: field is not a many-to-many with a target")
+		err := fmt.Errorf("VisibleRelated: field is not a many-to-many with a target")
+		return "", err
 	}
 	exprs := targetExprs(field)
 	tenancy := relationScope{tenant: scope.Tenant}
@@ -1083,7 +1132,8 @@ func VisibleRelated(field *FieldSchema, dialect Dialect, alias string, scope Rel
 	if err != nil {
 		return "", err
 	}
-	return tc + pc, nil
+	visibleRelated := tc + pc
+	return visibleRelated, nil
 }
 
 // Aliases the relation statements of includes and relation facets read
@@ -1104,7 +1154,8 @@ func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) strin
 	if rel.TargetTable == "" {
 		return ""
 	}
-	return " JOIN " + d.QuoteIdent(rel.TargetTable) + " " + target + " ON " + correlation(d, target, rel.TargetKeys, join, rel.TargetColumns, rel.TargetTypes)
+	s := " JOIN " + d.QuoteIdent(rel.TargetTable) + " " + target + " ON " + correlation(d, target, rel.TargetKeys, join, rel.TargetColumns, rel.TargetTypes)
+	return s
 }
 
 // Scan reads the (owner, related key) rows of q, grouped by owner key as
@@ -1119,8 +1170,10 @@ func (q IncludeQuery) Scan(rows Rows) (IncludeRows, error) {
 	read := make(map[string]int)
 	for rows.Next() {
 		var ownerPK, targetID any
-		if err := rows.Scan(&ownerPK, &targetID); err != nil {
-			return IncludeRows{}, fmt.Errorf("scanning include row: %w", err)
+		err := rows.Scan(&ownerPK, &targetID)
+		if err != nil {
+			err = fmt.Errorf("scanning include row: %w", err)
+			return IncludeRows{}, err
 		}
 		owner := core.KeyText(core.Key{ownerPK})
 		if q.Limit > 0 && read[owner] == q.Limit {
@@ -1130,7 +1183,8 @@ func (q IncludeQuery) Scan(rows Rows) (IncludeRows, error) {
 		read[owner]++
 		out.IDs[owner] = appendNamed(out.IDs[owner], core.KeyText(core.Key{targetID}))
 	}
-	if err := rows.Err(); err != nil {
+	err := rows.Err()
+	if err != nil {
 		return IncludeRows{}, err
 	}
 	for owner := range truncated {
@@ -1145,7 +1199,8 @@ func (q IncludeQuery) Scan(rows Rows) (IncludeRows, error) {
 // `_relations`, at most MaxIncludes. Each must be an includable relation
 // field; duplicates collapse and order is kept.
 func ParseIncludes(schema *ResourceSchema, param string) ([]string, error) {
-	return ParseIncludeNames(schema, strings.Split(param, ","))
+	includes, err := ParseIncludeNames(schema, strings.Split(param, ","))
+	return includes, err
 }
 
 // ParseIncludeNames is ParseIncludes over names already split: each is
@@ -1160,17 +1215,20 @@ func ParseIncludeNames(schema *ResourceSchema, names []string) ([]string, error)
 		}
 		f, ok := schema.RequestField(name)
 		if !ok {
-			return nil, core.NewError(ECodeUnknownField, fmt.Sprintf("include field '%s' does not exist", name), core.WithField(name))
+			err := core.NewError(ECodeUnknownField, fmt.Sprintf("include field '%s' does not exist", name), core.WithField(name))
+			return nil, err
 		}
 		if f.Relation == nil || !f.Includable {
-			return nil, core.NewError(ECodeInvalidRelation, fmt.Sprintf("field '%s' is not an includable relation", name),
+			err := core.NewError(ECodeInvalidRelation, fmt.Sprintf("field '%s' is not an includable relation", name),
 				core.WithField(name))
+			return nil, err
 		}
 		fields = append(fields, name)
 	}
 	if len(fields) > MaxIncludes {
-		return nil, core.NewError(ECodeInvalidRelation, fmt.Sprintf("a list includes at most %d relations, got %d", MaxIncludes, len(fields)),
+		err := core.NewError(ECodeInvalidRelation, fmt.Sprintf("a list includes at most %d relations, got %d", MaxIncludes, len(fields)),
 			core.WithParameter(ParamInclude))
+		return nil, err
 	}
 	return fields, nil
 }

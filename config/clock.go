@@ -29,15 +29,25 @@ type ticker interface {
 // testing/synctest bubble from ever going idle, so that time cannot be
 // virtual.
 func withClock(c clock) ReloadOption {
-	return func(o *reloadOptions) { o.clock = c }
+	reloadOption := func(o *reloadOptions) { o.clock = c }
+	return reloadOption
 }
 
 // systemClock is the time package's clock.
 type systemClock struct{}
 
-func (systemClock) Now() time.Time                   { return time.Now() }
-func (systemClock) NewTimer(d time.Duration) timer   { return systemTimer{time.NewTimer(d)} }
-func (systemClock) NewTicker(d time.Duration) ticker { return systemTicker{time.NewTicker(d)} }
+func (systemClock) Now() time.Time {
+	now := time.Now()
+	return now
+}
+func (systemClock) NewTimer(d time.Duration) timer {
+	v := systemTimer{time.NewTimer(d)}
+	return v
+}
+func (systemClock) NewTicker(d time.Duration) ticker {
+	v := systemTicker{time.NewTicker(d)}
+	return v
+}
 
 type systemTimer struct{ t *time.Timer }
 

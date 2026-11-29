@@ -85,8 +85,9 @@ func spellingTypes(t *testing.T, b sqlBackend, db *sql.DB) {
 func spellingPairs(t *testing.T, b sqlBackend, db *sql.DB, table, owner string) []string {
 	t.Helper()
 	q := b.dialect.QuoteIdent
-	return dbtest.QueryRows[string](t, db, "SELECT CAST("+q("tag_id")+" AS TEXT) FROM "+q(table)+
+	pairs := dbtest.QueryRows[string](t, db, "SELECT CAST("+q("tag_id")+" AS TEXT) FROM "+q(table)+
 		" WHERE "+q("owner_id")+" = "+b.dialect.Placeholder(1)+" ORDER BY "+b.dialect.CodePointOrder("CAST("+q("tag_id")+" AS TEXT)"), owner)
+	return pairs
 }
 
 // spellingPairRow is where the database holds owner's one pair spelled
@@ -103,7 +104,8 @@ func spellingPairRow(t *testing.T, b sqlBackend, db *sql.DB, table, owner, key s
 	rows := dbtest.QueryRows[string](t, db, "SELECT "+address+" FROM "+q(table)+" WHERE "+q("owner_id")+" = "+b.dialect.Placeholder(1)+
 		" AND "+b.dialect.CodePointOrder("CAST("+q("tag_id")+" AS TEXT)")+" = "+b.dialect.Placeholder(2), owner, key)
 	require.Len(t, rows, 1, "%s holds one pair of %s spelled %q", table, owner, key)
-	return rows[0]
+	pairRow := rows[0]
+	return pairRow
 }
 
 // A junction written outside parse, or by an older version, may spell a
@@ -121,7 +123,10 @@ func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
 			t.Run(s.name, func(t *testing.T) {
 				p, db := b.open(t)
 				spellingTypes(t, b, db)
-				text := func(name string) sqlColumn { return column[string](name).required() }
+				text := func(name string) sqlColumn {
+					text := column[string](name).required()
+					return text
+				}
 				b.load(t, db, sqlTable{name: "spelled_owners", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"o1"}, {"o2"}, {"o3"}})
 				b.load(t, db, sqlTable{name: "spelled_tags", key: []string{"id"}, columns: []sqlColumn{text("id").holding(b.engine, s.key)}}, [][]any{{"abc"}, {"def"}, {"ghi"}})
 				// No unique index: one comparing as the key does would refuse
@@ -159,7 +164,8 @@ func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
 					t.Helper()
 					req, err := owners.ParseList(values)
 					require.NoError(t, err)
-					return encodedExpansion(t, listPage(t, owners, req, parse.Scope{}))
+					expansion := encodedExpansion(t, listPage(t, owners, req, parse.Scope{}))
+					return expansion
 				}
 				got := list(url.Values{filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
 				assert.Equal(t, all, got.Relations["tags"], "the include names each row once, by its own key")
@@ -208,7 +214,10 @@ func relationWritesTargetKeySpelling(t *testing.T, engine Engine) {
 			t.Run(s.name, func(t *testing.T) {
 				p, db := b.open(t)
 				spellingTypes(t, b, db)
-				text := func(name string) sqlColumn { return column[string](name).required() }
+				text := func(name string) sqlColumn {
+					text := column[string](name).required()
+					return text
+				}
 				b.load(t, db, sqlTable{name: "spelled_owners", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"o1"}, {"o2"}, {"o3"}})
 				b.load(t, db, sqlTable{name: "spelled_tags", key: []string{"id"}, columns: []sqlColumn{text("id").holding(b.engine, s.key)}}, [][]any{{"abc"}, {"def"}, {"ghi"}})
 				b.load(t, db, sqlTable{name: "spelled_owner_tags", key: []string{"owner_id", "tag_id"},
@@ -232,7 +241,8 @@ func relationWritesTargetKeySpelling(t *testing.T, engine Engine) {
 				}
 				pairs := func(owner string) []string {
 					t.Helper()
-					return spellingPairs(t, b, db, "spelled_owner_tags", owner)
+					pairs := spellingPairs(t, b, db, "spelled_owner_tags", owner)
+					return pairs
 				}
 
 				apply("o2", `[{"op":"add","path":"/tags","value":["ABC"]}]`, false)

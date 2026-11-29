@@ -97,7 +97,8 @@ func (e *validationError) Error() string {
 }
 
 func (e *validationError) Unwrap() []error {
-	return []error{ErrValidation, e.cause}
+	errs := []error{ErrValidation, e.cause}
+	return errs
 }
 
 // UnknownKeysError reports the input a load's sources gave that no field
@@ -135,7 +136,8 @@ func (e *UnknownKeysError) clone() *UnknownKeysError {
 	if e == nil {
 		return nil
 	}
-	return &UnknownKeysError{Type: e.Type, Keys: slices.Clone(e.Keys), Variables: slices.Clone(e.Variables)}
+	unknownKeysError := &UnknownKeysError{Type: e.Type, Keys: slices.Clone(e.Keys), Variables: slices.Clone(e.Variables)}
+	return unknownKeysError
 }
 
 func (e *UnknownKeysError) Error() string {
@@ -145,13 +147,15 @@ func (e *UnknownKeysError) Error() string {
 		writeUnknown(&b, e.Keys)
 	}
 	if len(e.Variables) > 0 {
-		if b.Len() > 0 {
+		bLen := b.Len()
+		if bLen > 0 {
 			b.WriteString("; ")
 		}
 		fmt.Fprintf(&b, "environment variables no field of %s reads: ", gowalker.TypeText(e.Type))
 		writeUnknown(&b, e.Variables)
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
 func writeUnknown(b *strings.Builder, keys []UnknownKey) {

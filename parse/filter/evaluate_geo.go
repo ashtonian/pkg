@@ -20,9 +20,11 @@ func evaluateGeo(n *FilterNode, row Row) (Truth, error) {
 	if err != nil {
 		return False, err
 	}
-	if cfg := f.GeoConfig; cfg != nil && cfg.StorageType != GeoStorageJSONB {
-		return False, core.NewError(ECodeGeoNotSupported, fmt.Sprintf("geo operator '%s' on native %s storage is not supported by the reference evaluator", n.Op, cfg.StorageType),
+	cfg := f.GeoConfig
+	if cfg != nil && cfg.StorageType != GeoStorageJSONB {
+		err = core.NewError(ECodeGeoNotSupported, fmt.Sprintf("geo operator '%s' on native %s storage is not supported by the reference evaluator", n.Op, cfg.StorageType),
 			core.WithField(f.ExternalName))
+		return False, err
 	}
 	holds, err := geoPredicate(n.Op, n.Value)
 	if err != nil {
@@ -37,14 +39,16 @@ func evaluateGeo(n *FilterNode, row Row) (Truth, error) {
 	}
 	doc, err := decodeDocument(v)
 	if err != nil {
-		return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return False, err
 	}
 	latKey, lonKey := geoKeys(f)
 	p, ok := geo.ReadPoint(doc, latKey, lonKey)
 	if !ok {
 		return Unknown, nil
 	}
-	return truthOf(holds(p)), nil
+	truth := truthOf(holds(p))
+	return truth, nil
 }
 
 // geoPredicate is the test op makes of a stored point with value, its
@@ -61,27 +65,38 @@ func geoPredicate(op FilterOperator, value any) (func(geo.Point) bool, error) {
 			return nil, err
 		}
 		center := geo.Point{Lat: v.Lat, Lon: v.Lon}
-		return func(p geo.Point) bool { return geo.Near(p, center, meters) }, nil
+		predicate := func(p geo.Point) bool {
+			predicate := geo.Near(p, center, meters)
+			return predicate
+		}
+		return predicate, nil
 	case *GeoBoundingBox:
 		if op != OpWithin && op != OpIntersects {
 			break
 		}
-		return geoBox(v).Covers, nil
+		predicate := geoBox(v).Covers
+		return predicate, nil
 	case *GeoPolygon:
 		if op != OpWithin && op != OpIntersects {
 			break
 		}
 		ring := geoRing(v)
-		return func(p geo.Point) bool { return geo.CoveredBy(p, ring) }, nil
+		predicate := func(p geo.Point) bool {
+			predicate := geo.CoveredBy(p, ring)
+			return predicate
+		}
+		return predicate, nil
 	}
-	return nil, fmt.Errorf("geo operator %s does not take %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	err := fmt.Errorf("geo operator %s does not take %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	return nil, err
 }
 
 // geoKeys are the members a JSONB point holds its latitude and longitude
 // under: GeoFieldConfig's, a point's by default.
 func geoKeys(f *FieldSchema) (lat, lon string) {
 	lat, lon = geoMemberLat, geoMemberLon
-	if cfg := f.GeoConfig; cfg != nil {
+	cfg := f.GeoConfig
+	if cfg != nil {
 		if cfg.LatKey != "" {
 			lat = cfg.LatKey
 		}
@@ -94,7 +109,8 @@ func geoKeys(f *FieldSchema) (lat, lon string) {
 
 // geoBox is the envelope PostgresDialect builds for bb.
 func geoBox(bb *GeoBoundingBox) geo.Box {
-	return geo.Box{South: bb.BottomRight.Lat, North: bb.TopLeft.Lat, West: bb.TopLeft.Lon, East: bb.BottomRight.Lon}
+	box := geo.Box{South: bb.BottomRight.Lat, North: bb.TopLeft.Lat, West: bb.TopLeft.Lon, East: bb.BottomRight.Lon}
+	return box
 }
 
 func geoRing(p *GeoPolygon) []geo.Point {

@@ -28,24 +28,29 @@ import (
 // encoding/json writes for that key (gowalker's Shape.JSONKey).
 func CanonicalMapKey(t reflect.Type, name string) (reflect.Value, string, error) {
 	if t == nil {
-		return reflect.Value{}, "", invalidKeyType(t)
+		err := invalidKeyType(t)
+		return reflect.Value{}, "", err
 	}
 	shape, err := shapes.Document(t)
 	if err != nil {
 		return reflect.Value{}, "", err
 	}
-	if shape.CheckJSONKey() != nil {
-		return reflect.Value{}, "", invalidKeyType(t)
+	err = shape.CheckJSONKey()
+	if err != nil {
+		err = invalidKeyType(t)
+		return reflect.Value{}, "", err
 	}
 	key, canonical, ok := shape.JSONKey(name)
 	if !ok {
-		return reflect.Value{}, "", fmt.Errorf("JSON member %q is not a %s map key", name, gowalker.TypeText(t))
+		err = fmt.Errorf("JSON member %q is not a %s map key", name, gowalker.TypeText(t))
+		return reflect.Value{}, "", err
 	}
 	return key, canonical, nil
 }
 
 func invalidKeyType(t reflect.Type) error {
-	return fmt.Errorf("invalid JSON map key type %v", gowalker.TypeText(t))
+	err := fmt.Errorf("invalid JSON map key type %v", gowalker.TypeText(t))
+	return err
 }
 
 // Validate checks that raw, a document decoded into decoded (a non-nil
@@ -60,12 +65,15 @@ func invalidKeyType(t reflect.Type) error {
 // (shapes.Document), so validation is one pass over raw.
 func Validate(raw []byte, decoded any) error {
 	target := reflect.ValueOf(decoded)
-	if !target.IsValid() || target.Kind() != reflect.Pointer || target.IsNil() {
-		return fmt.Errorf("JSON key validation target must be a non-nil pointer, got %s", gowalker.TypeText(reflect.TypeOf(decoded)))
+	matched := !target.IsValid() || target.Kind() != reflect.Pointer || target.IsNil()
+	if matched {
+		err := fmt.Errorf("JSON key validation target must be a non-nil pointer, got %s", gowalker.TypeText(reflect.TypeOf(decoded)))
+		return err
 	}
 	shape, err := shapes.Document(target.Type().Elem())
 	if err != nil {
-		return fmt.Errorf("JSON key validation: %w", err)
+		err = fmt.Errorf("JSON key validation: %w", err)
+		return err
 	}
 	v, _ := keyValidators.Get().(*keyValidator)
 	defer v.release()
@@ -109,7 +117,8 @@ func decodedShape(shape *gowalker.Shape) *gowalker.Shape {
 	slow := shape
 	for shape.Kind() == reflect.Pointer && !shape.Atomic() {
 		shape = shape.Elem()
-		if shape.Kind() != reflect.Pointer || shape.Atomic() {
+		kind := shape.Kind()
+		if kind != reflect.Pointer || shape.Atomic() {
 			return shape
 		}
 		shape, slow = shape.Elem(), slow.Elem()
@@ -127,7 +136,8 @@ func decodedShape(shape *gowalker.Shape) *gowalker.Shape {
 // into a fresh value, where the pointer is nil, fails on it. Self-decoding
 // subtrees, UnmarshalText's included, are opaque, as Validate reads them.
 func CheckDecodable(t reflect.Type) error {
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Pointer:
 	default:
 		// A scalar or an interface holds no member: the common column
@@ -138,7 +148,8 @@ func CheckDecodable(t reflect.Type) error {
 	if err != nil {
 		return err
 	}
-	return checkDecodable(shape, map[*gowalker.Shape]bool{})
+	err = checkDecodable(shape, map[*gowalker.Shape]bool{})
+	return err
 }
 
 func checkDecodable(shape *gowalker.Shape, seen map[*gowalker.Shape]bool) error {
@@ -147,9 +158,11 @@ func checkDecodable(shape *gowalker.Shape, seen map[*gowalker.Shape]bool) error 
 		return nil
 	}
 	seen[shape] = true
-	switch shape.Kind() {
+	kind := shape.Kind()
+	switch kind {
 	case reflect.Map, reflect.Slice, reflect.Array:
-		return checkDecodable(shape.Elem(), seen)
+		err := checkDecodable(shape.Elem(), seen)
+		return err
 	case reflect.Struct:
 		for _, f := range shape.Fields() {
 			err := shapes.CheckWritable(f)
@@ -157,7 +170,8 @@ func checkDecodable(shape *gowalker.Shape, seen map[*gowalker.Shape]bool) error 
 				err = checkDecodable(f.Shape(), seen)
 			}
 			if err != nil {
-				return fmt.Errorf("%s: %w", gowalker.TypeText(shape.Type()), err)
+				err = fmt.Errorf("%s: %w", gowalker.TypeText(shape.Type()), err)
+				return err
 			}
 		}
 	}
@@ -225,20 +239,25 @@ func (v *keyValidator) clear() {
 func (v *keyValidator) value(shape *gowalker.Shape) error {
 	shape = decodedShape(shape)
 	if shape == nil || shape.Atomic() {
-		return v.skip()
+		err := v.skip()
+		return err
 	}
 	kind := v.dec.PeekKind()
-	switch shape.Kind() {
+	shapeKind := shape.Kind()
+	switch shapeKind {
 	case reflect.Struct, reflect.Map:
 		if kind == '{' {
-			return v.object(shape)
+			err := v.object(shape)
+			return err
 		}
 	case reflect.Slice, reflect.Array:
 		if kind == '[' {
-			return v.list(shape)
+			err := v.list(shape)
+			return err
 		}
 	}
-	return v.skip()
+	err := v.skip()
+	return err
 }
 
 // object reads an object bound for a struct or map shape.
@@ -292,7 +311,7 @@ func (v *keyValidator) memberName() ([]byte, error) {
 		return nil, errInvalidJSONDocument
 	}
 	quoted := raw[1 : len(raw)-1]
-	if bytes.IndexByte(quoted, '\\') < 0 && (v.strict || utf8.Valid(quoted)) {
+	if !bytes.Contains(quoted, []byte{'\\'}) && (v.strict || utf8.Valid(quoted)) {
 		return quoted, nil
 	}
 	// The decoder has read the name, so the only error left is invalid
@@ -308,27 +327,35 @@ func (v *keyValidator) structMember(shape *gowalker.Shape, seen []bool, name []b
 	field, match := shape.MatchBytes(name)
 	switch match {
 	case gowalker.NoMatch:
-		return v.skip() // not a member of the type
+		err := v.skip() // not a member of the type
+		return err
 	case gowalker.FoldedMatch:
 		// Decoding gives a member no field names exactly to a field its
 		// name matches by case.
-		return fmt.Errorf("JSON member %q is noncanonical for %s; use %q", v.dec.StackPointer(), gowalker.TypeText(shape.Type()), field.Name())
+		err := fmt.Errorf("JSON member %q is noncanonical for %s; use %q", v.dec.StackPointer(), gowalker.TypeText(shape.Type()), field.Name())
+		return err
 	}
-	if seen[field.Ordinal()] {
-		return fmt.Errorf("duplicate JSON member %q in %s", v.dec.StackPointer(), gowalker.TypeText(shape.Type()))
+	ordinal := field.Ordinal()
+	if seen[ordinal] {
+		err := fmt.Errorf("duplicate JSON member %q in %s", v.dec.StackPointer(), gowalker.TypeText(shape.Type()))
+		return err
 	}
 	seen[field.Ordinal()] = true
-	return v.value(field.Shape())
+	err := v.value(field.Shape())
+	return err
 }
 
 func (v *keyValidator) mapMember(shape *gowalker.Shape, name []byte) error {
-	if !shape.Key().IsCanonicalJSONKey(name) {
-		return fmt.Errorf("JSON map member %q does not preserve its decoded key spelling in %s; use canonical JSON member names", v.dec.StackPointer(), gowalker.TypeText(shape.Type()))
+	key := shape.Key()
+	if !key.IsCanonicalJSONKey(name) {
+		err := fmt.Errorf("JSON map member %q does not preserve its decoded key spelling in %s; use canonical JSON member names", v.dec.StackPointer(), gowalker.TypeText(shape.Type()))
+		return err
 	}
 	start := len(v.mapNames)
 	v.mapNames = append(v.mapNames, name...)
 	v.mapSpans = append(v.mapSpans, nameSpan{start, len(v.mapNames)})
-	return v.value(shape.Elem())
+	err := v.value(shape.Elem())
+	return err
 }
 
 // repeatedMapMember refuses a name a map object gave twice, at its end:
@@ -336,11 +363,15 @@ func (v *keyValidator) mapMember(shape *gowalker.Shape, name []byte) error {
 // names are equal.
 func (v *keyValidator) repeatedMapMember(shape *gowalker.Shape, spans []nameSpan) error {
 	names := v.mapNames
-	slices.SortFunc(spans, func(a, b nameSpan) int { return bytes.Compare(names[a.start:a.end], names[b.start:b.end]) })
+	slices.SortFunc(spans, func(a, b nameSpan) int {
+		cmp := bytes.Compare(names[a.start:a.end], names[b.start:b.end])
+		return cmp
+	})
 	for i := 1; i < len(spans); i++ {
 		name := names[spans[i].start:spans[i].end]
 		if bytes.Equal(name, names[spans[i-1].start:spans[i-1].end]) {
-			return fmt.Errorf("duplicate JSON map member %q in %s", string(v.dec.StackPointer())+"/"+core.EscapePointerToken(string(name)), gowalker.TypeText(shape.Type()))
+			err := fmt.Errorf("duplicate JSON map member %q in %s", string(v.dec.StackPointer())+"/"+core.EscapePointerToken(string(name)), gowalker.TypeText(shape.Type()))
+			return err
 		}
 	}
 	return nil
@@ -352,7 +383,8 @@ func (v *keyValidator) list(shape *gowalker.Shape) error {
 		return errInvalidJSONDocument
 	}
 	length := -1 // a slice's
-	if shape.Kind() == reflect.Array {
+	kind := shape.Kind()
+	if kind == reflect.Array {
 		length = shape.Type().Len()
 	}
 	for i := 0; v.dec.PeekKind() != ']'; i++ {

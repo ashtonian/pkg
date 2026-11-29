@@ -18,15 +18,19 @@ func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig
 	config = config.Effective()
 
 	if config.MaxInputSize > 0 && len(body) > config.MaxInputSize {
-		return nil, core.NewError(ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), config.MaxInputSize))
+		err := core.NewError(ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), config.MaxInputSize))
+		return nil, err
 	}
 
 	var raw map[string]any
 	codec := config.GetCodec()
-	if err := codec.Decode(body, &raw); err != nil {
-		return nil, core.NewError(ECodeInvalidJSON, "invalid JSON Merge Patch syntax", core.WithCause(err))
+	err := codec.Decode(body, &raw)
+	if err != nil {
+		err = core.NewError(ECodeInvalidJSON, "invalid JSON Merge Patch syntax", core.WithCause(err))
+		return nil, err
 	}
-	return ParseMergePatchMap(raw, schema, config)
+	mergePatch, err := ParseMergePatchMap(raw, schema, config)
+	return mergePatch, err
 }
 
 // ParseMergePatchMap is ParseMergePatch for a merge patch already decoded,
@@ -42,7 +46,8 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 	}
 	config = config.Effective()
 	if raw == nil {
-		return nil, core.NewError(ECodeInvalidJSON, "resource merge patch must be an object")
+		err := core.NewError(ECodeInvalidJSON, "resource merge patch must be an object")
+		return nil, err
 	}
 	raw, _, err := jsonNulls(raw, config.MaxDepth)
 	if err != nil {
@@ -60,10 +65,12 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 	// value however many there are.
 	ops, depth := mergeShape(raw, 1)
 	if depth > config.MaxDepth {
-		return nil, core.NewError(ECodePathTooDeep, fmt.Sprintf("merge patch nests %d levels deep; maximum is %d", depth, config.MaxDepth))
+		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("merge patch nests %d levels deep; maximum is %d", depth, config.MaxDepth))
+		return nil, err
 	}
 	if schema.MaxOperations > 0 && ops > schema.MaxOperations {
-		return nil, core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", ops, schema.MaxOperations))
+		err = core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", ops, schema.MaxOperations))
+		return nil, err
 	}
 
 	result := &ParsedPatch{Operations: make([]*PatchOperation, 0, len(raw)), schema: schema}
@@ -80,7 +87,8 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 		result.Operations = append(result.Operations, operation)
 	}
 	if len(failures) > 0 {
-		return nil, errors.Join(failures...)
+		joinedErr := errors.Join(failures...)
+		return nil, joinedErr
 	}
 
 	result.AffectedPaths = affectedPaths(result.Operations)
@@ -96,8 +104,9 @@ func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, valu
 		pathSchema, err = matchPath(schema, path)
 	}
 	if err != nil {
-		return nil, core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path '%s': %v", path, err),
+		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path '%s': %v", path, err),
 			core.WithPath(path), core.WithCause(err))
+		return nil, err
 	}
 	// RFC 7396: null removes the member, any other value replaces it, and
 	// only an object in the patch merges. A Go value normalizes to an object
@@ -117,9 +126,11 @@ func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, valu
 			}
 			errs[i] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s': %v", path, f.cause), f.options(core.WithPath(path))...)
 		}
-		return nil, errors.Join(errs...)
+		err = errors.Join(errs...)
+		return nil, err
 	}
-	return &PatchOperation{Op: op, Path: path, Value: value, Schema: pathSchema, Merge: merges}, nil
+	mergeMember := &PatchOperation{Op: op, Path: path, Value: value, Schema: pathSchema, Merge: merges}
+	return mergeMember, nil
 }
 
 // jsonNulls returns obj with each member encoding/json writes as null — a
@@ -151,7 +162,8 @@ func jsonNulls(obj map[string]any, limit int) (map[string]any, bool, error) {
 			}
 		default:
 			rv := reflect.ValueOf(v)
-			switch rv.Kind() {
+			kind := rv.Kind()
+			switch kind {
 			case reflect.Pointer, reflect.Map, reflect.Slice:
 				if !rv.IsNil() {
 					continue

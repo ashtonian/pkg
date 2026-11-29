@@ -23,31 +23,36 @@ import (
 // decimal's NaN or infinity has none.
 func FacetKeys(v any, f *FieldSchema) ([]string, error) {
 	if f.Path != nil {
-		return pathFacetKeys(v, f)
+		facetKeys, err := pathFacetKeys(v, f)
+		return facetKeys, err
 	}
 	if f.DataType != core.FieldTypeArray {
 		key, ok, err := columnFacetKey(v, f)
 		if err != nil || !ok {
 			return nil, err
 		}
-		return []string{key}, nil
+		facetKeys := []string{key}
+		return facetKeys, nil
 	}
 	v, err := core.Deref(v)
 	if err != nil {
-		return nil, facetKeyError(f, err)
+		err = facetKeyError(f, err)
+		return nil, err
 	}
 	if v == nil {
 		return nil, nil
 	}
 	items, ok := core.AnySlice(v)
 	if !ok {
-		return nil, fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		err = fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	var keys distinctKeys
 	for _, item := range items {
 		key, ok, err := valueFacetKey(item, f.Elem, f.NumberKind)
 		if err != nil {
-			return nil, facetKeyError(f, err)
+			err = facetKeyError(f, err)
+			return nil, err
 		}
 		if ok {
 			keys.add(key)
@@ -60,7 +65,8 @@ func FacetKeys(v any, f *FieldSchema) ([]string, error) {
 func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 	root, err := decodeDocument(doc)
 	if err != nil {
-		return nil, fmt.Errorf("facet %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("facet %s: %w", f.ExternalName, err)
+		return nil, err
 	}
 	member, ok := memberAt(root, f.Path.Segments)
 	if !ok {
@@ -69,9 +75,11 @@ func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 	if f.DataType != core.FieldTypeArray {
 		key, ok, err := memberFacetKey(member, f.DataType)
 		if err != nil || !ok {
-			return nil, facetKeyError(f, err)
+			err = facetKeyError(f, err)
+			return nil, err
 		}
-		return []string{key}, nil
+		facetKeys := []string{key}
+		return facetKeys, nil
 	}
 	items, ok := member.([]any)
 	if !ok {
@@ -81,7 +89,8 @@ func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 	for _, item := range items {
 		key, ok, err := memberFacetKey(item, f.Elem)
 		if err != nil {
-			return nil, facetKeyError(f, err)
+			err = facetKeyError(f, err)
+			return nil, err
 		}
 		if ok {
 			keys.add(key)
@@ -113,7 +122,8 @@ func memberFacetKey(v any, t core.FieldType) (string, bool, error) {
 // (core.NonFinite) have none.
 func valueFacetKey(v any, t core.FieldType, kind reflect.Kind) (string, bool, error) {
 	if !facetKeyTypes[t] {
-		return "", false, fmt.Errorf("%s values have no facet key every backend reads alike", t)
+		err := fmt.Errorf("%s values have no facet key every backend reads alike", t)
+		return "", false, err
 	}
 	stored, present, err := core.StoredScalar(t, kind, v)
 	if err != nil || !present || core.NonFinite(t, stored) {
@@ -130,14 +140,16 @@ func valueFacetKey(v any, t core.FieldType, kind reflect.Kind) (string, bool, er
 // scalar type, and false for none (NULL, or a non-finite number).
 func columnFacetKey(v any, f *FieldSchema) (string, bool, error) {
 	key, ok, err := valueFacetKey(v, f.DataType, f.NumberKind)
-	return key, ok, facetKeyError(f, err)
+	err = facetKeyError(f, err)
+	return key, ok, err
 }
 
 func facetKeyError(f *FieldSchema, err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("facet %s: %w", f.ExternalName, err)
+	err = fmt.Errorf("facet %s: %w", f.ExternalName, err)
+	return err
 }
 
 // distinctKeys collects keys in first-seen order, each once.

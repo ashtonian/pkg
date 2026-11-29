@@ -50,7 +50,8 @@ type facetConfig struct {
 // WithFacetRelationScope scopes the relation facets' related rows
 // (RelationScope). A RowTenant is a column of the schema's table.
 func WithFacetRelationScope(s RelationScope) BuildFacetQueryOption {
-	return func(c *facetConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	buildFacetQueryOption := func(c *facetConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	return buildFacetQueryOption
 }
 
 // WithFacetFrom reads the facets' base rows FROM from instead of the
@@ -59,7 +60,8 @@ func WithFacetRelationScope(s RelationScope) BuildFacetQueryOption {
 // primary key as schema.Name.<pk>, so from names the owner table
 // schema.Name.
 func WithFacetFrom(from string) BuildFacetQueryOption {
-	return func(c *facetConfig) { c.from = from }
+	buildFacetQueryOption := func(c *facetConfig) { c.from = from }
+	return buildFacetQueryOption
 }
 
 // BuildFacetQuery composes a single CTE + UNION ALL query covering every
@@ -109,24 +111,32 @@ func BuildFacetQuery(
 		opt(&cfg)
 	}
 	cfg.related = cfg.related.at(time.Now().UTC())
-	return buildFacetQuery(schema, dialect, filterWhere, filterArgs, facets, cfg)
+	facetQuery, err := buildFacetQuery(schema, dialect, filterWhere, filterArgs, facets, cfg)
+	return facetQuery, err
 }
 
 func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string, filterArgs []any, facets []FacetRequest, cfg facetConfig) (FacetQuery, error) {
 	if schema == nil {
-		return FacetQuery{}, fmt.Errorf("BuildFacetQuery: schema is required")
+		err := fmt.Errorf("BuildFacetQuery: schema is required")
+		return FacetQuery{}, err
 	}
 	if dialect == nil {
-		return FacetQuery{}, fmt.Errorf("BuildFacetQuery: dialect is required")
+		err := fmt.Errorf("BuildFacetQuery: dialect is required")
+		return FacetQuery{}, err
 	}
 	if len(facets) == 0 {
-		return FacetQuery{}, fmt.Errorf("BuildFacetQuery: at least one facet is required")
+		err := fmt.Errorf("BuildFacetQuery: at least one facet is required")
+		return FacetQuery{}, err
 	}
-	if err := cfg.scope.check(); err != nil {
-		return FacetQuery{}, fmt.Errorf("BuildFacetQuery: %w", err)
+	checkErr := cfg.scope.check()
+	if checkErr != nil {
+		err := fmt.Errorf("BuildFacetQuery: %w", checkErr)
+		return FacetQuery{}, err
 	}
-	if n := highestPlaceholder(dialect, filterWhere); n > len(filterArgs) {
-		return FacetQuery{}, fmt.Errorf("BuildFacetQuery: filterWhere names placeholder %d with %d arguments; number its placeholders from 1", n, len(filterArgs))
+	n := highestPlaceholder(dialect, filterWhere)
+	if n > len(filterArgs) {
+		err := fmt.Errorf("BuildFacetQuery: filterWhere names placeholder %d with %d arguments; number its placeholders from 1", n, len(filterArgs))
+		return FacetQuery{}, err
 	}
 	exprs := schema.ComputedSQL()
 
@@ -157,13 +167,17 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 			if coded {
 				return FacetQuery{}, err
 			}
-			return FacetQuery{}, fmt.Errorf("BuildFacetQuery: %w", err)
+			err = fmt.Errorf("BuildFacetQuery: %w", err)
+			return FacetQuery{}, err
 		}
 		f = columnExprs(exprs).field(f)
 		var owner []string
 		if f.Relation != nil {
 			key := f.Relation.OwnerColumns()
-			i := slices.IndexFunc(ownerKeys, func(k []string) bool { return slices.Equal(k, key) })
+			i := slices.IndexFunc(ownerKeys, func(k []string) bool {
+				equal := slices.Equal(k, key)
+				return equal
+			})
 			if i < 0 {
 				i = len(ownerKeys)
 				ownerKeys = append(ownerKeys, key)
@@ -332,50 +346,54 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 				in.WriteString(ord)
 				in.WriteString(" GROUP BY k")
 				key = "k"
-			} else if rel := m.field.Relation; rel != nil {
-				// Cast to TEXT so UNION ALL key columns line up with
-				// scalar terms facets that already cast.
-				key = relationKeyExpr(rel, dialect)
-				in.WriteString(key)
-				// Owners, not junction rows: two rows pairing one owner with
-				// one target (typed edges) count the owner once.
-				in.WriteString(" AS k, COUNT(DISTINCT " + facetOwnerCount(m.owner, dialect) + ") AS c")
-				order := relationValueOrder(rel, dialect)
-				ordered = order != ""
-				if ordered {
-					in.WriteString(", MIN(" + order + ") AS o")
-				}
-				in.WriteString(" FROM base INNER JOIN ")
-				in.WriteString(dialect.QuoteIdent(rel.JoinTable))
-				in.WriteString(" " + junctionAlias + " ON ")
-				for j, alias := range m.owner {
-					if j > 0 {
-						in.WriteString(" AND ")
-					}
-					t := rel.SourceTypes[j]
-					source := keyField(rel.SourceColumns[j], qualified(dialect, junctionAlias, rel.SourceColumns[j]), t)
-					in.WriteString(keyOperand(dialect, source) + " = " + keyOperand(dialect, keyField(alias, "base."+alias, t)))
-				}
-				in.WriteString(relatedJoin(dialect, rel, junctionAlias, targetAlias))
-				clause, err := relatedScope(m.field, dialect, scope, cfg.related, st, bindTenant, junctionAlias, targetAlias)
-				if err != nil {
-					return FacetQuery{}, fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
-				}
-				in.WriteString(clause)
-				in.WriteString(" GROUP BY " + strings.Join(relationKeyColumns(rel, dialect), ", "))
 			} else {
-				ordered = m.order != ""
-				in.WriteString(m.bucketCol)
-				in.WriteString(" AS k, COUNT(*) AS c")
-				if ordered {
-					in.WriteString(", MIN(")
+				rel := m.field.Relation
+				if rel != nil {
+					// Cast to TEXT so UNION ALL key columns line up with
+					// scalar terms facets that already cast.
+					key = relationKeyExpr(rel, dialect)
+					in.WriteString(key)
+					// Owners, not junction rows: two rows pairing one owner with
+					// one target (typed edges) count the owner once.
+					in.WriteString(" AS k, COUNT(DISTINCT " + facetOwnerCount(m.owner, dialect) + ") AS c")
+					order := relationValueOrder(rel, dialect)
+					ordered = order != ""
+					if ordered {
+						in.WriteString(", MIN(" + order + ") AS o")
+					}
+					in.WriteString(" FROM base INNER JOIN ")
+					in.WriteString(dialect.QuoteIdent(rel.JoinTable))
+					in.WriteString(" " + junctionAlias + " ON ")
+					for j, alias := range m.owner {
+						if j > 0 {
+							in.WriteString(" AND ")
+						}
+						t := rel.SourceTypes[j]
+						source := keyField(rel.SourceColumns[j], qualified(dialect, junctionAlias, rel.SourceColumns[j]), t)
+						in.WriteString(keyOperand(dialect, source) + " = " + keyOperand(dialect, keyField(alias, "base."+alias, t)))
+					}
+					in.WriteString(relatedJoin(dialect, rel, junctionAlias, targetAlias))
+					clause, err := relatedScope(m.field, dialect, scope, cfg.related, st, bindTenant, junctionAlias, targetAlias)
+					if err != nil {
+						err = fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
+						return FacetQuery{}, err
+					}
+					in.WriteString(clause)
+					in.WriteString(" GROUP BY " + strings.Join(relationKeyColumns(rel, dialect), ", "))
+				} else {
+					ordered = m.order != ""
 					in.WriteString(m.bucketCol)
-					in.WriteString("_o) AS o")
+					in.WriteString(" AS k, COUNT(*) AS c")
+					if ordered {
+						in.WriteString(", MIN(")
+						in.WriteString(m.bucketCol)
+						in.WriteString("_o) AS o")
+					}
+					in.WriteString(" FROM base WHERE ")
+					in.WriteString(m.bucketCol)
+					in.WriteString(" IS NOT NULL GROUP BY ")
+					in.WriteString(m.bucketCol)
 				}
-				in.WriteString(" FROM base WHERE ")
-				in.WriteString(m.bucketCol)
-				in.WriteString(" IS NOT NULL GROUP BY ")
-				in.WriteString(m.bucketCol)
 			}
 			tieOrder := ""
 			if ordered {
@@ -416,7 +434,8 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 	}
 	b.WriteString(") facets__ ORDER BY facet_ord, facet_rank")
 
-	return FacetQuery{SQL: b.String(), Args: st.args}, nil
+	facetQuery := FacetQuery{SQL: b.String(), Args: st.args}
+	return facetQuery, nil
 }
 
 // facetValueOrder renders what orders f's values as their type does
@@ -425,9 +444,11 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 func facetValueOrder(f *FieldSchema, dialect Dialect) string {
 	switch f.DataType {
 	case core.FieldTypeInt, core.FieldTypeFloat:
-		return FieldExpr(dialect, f)
+		valueOrder := FieldExpr(dialect, f)
+		return valueOrder
 	case core.FieldTypeDecimal:
-		return dialect.DecimalOrder(fieldDecimal(dialect, f))
+		valueOrder := dialect.DecimalOrder(fieldDecimal(dialect, f))
+		return valueOrder
 	}
 	return ""
 }
@@ -440,10 +461,12 @@ func listSource(f *FieldSchema, expr string) *FieldSchema {
 		p := *f.Path
 		p.Table, p.Column, p.Expr = "", "", expr
 		out.Path = &p
-		return &out
+		source := &out
+		return source
 	}
 	out.Table, out.Column, out.Expr = "", "", expr
-	return &out
+	source := &out
+	return source
 }
 
 // facetOwnerKey is the column of a facet query's base rows that holds each
@@ -479,9 +502,11 @@ func facetOwnerCount(owner []string, dialect Dialect) string {
 		columns[i] = "base." + alias
 	}
 	if len(columns) == 1 {
-		return columns[0]
+		ownerCount := columns[0]
+		return ownerCount
 	}
-	return dialect.keyText(columns)
+	ownerCount := dialect.keyText(columns)
+	return ownerCount
 }
 
 // relationKeyColumns are the junction's target key columns as a relation
@@ -518,7 +543,8 @@ func relationValueOrder(rel *core.RelationSchema, dialect Dialect) string {
 		return ""
 	}
 	column, t := rel.TargetColumns[0], rel.TargetTypes[0]
-	return facetValueOrder(keyField(column, qualified(dialect, junctionAlias, column), t), dialect)
+	valueOrder := facetValueOrder(keyField(column, qualified(dialect, junctionAlias, column), t), dialect)
+	return valueOrder
 }
 
 // relationKeyExpr renders the junction's target key as TEXT so the UNION
@@ -527,9 +553,11 @@ func relationValueOrder(rel *core.RelationSchema, dialect Dialect) string {
 func relationKeyExpr(rel *core.RelationSchema, dialect Dialect) string {
 	columns := relationKeyColumns(rel, dialect)
 	if len(columns) == 1 {
-		return dialect.textKey(columns[0])
+		expr := dialect.textKey(columns[0])
+		return expr
 	}
-	return dialect.keyText(columns)
+	expr := dialect.keyText(columns)
+	return expr
 }
 
 // termsKeyExpr renders a terms facet field's value as its key, the
@@ -542,20 +570,24 @@ func termsKeyExpr(field *FieldSchema, dialect Dialect) string {
 		return expr
 	case core.FieldTypeBool:
 		// The JSON literals: a text cast is "1" / "0" on SQLite.
-		return "CASE WHEN " + expr + " IS NULL THEN NULL WHEN " + expr + " THEN 'true' ELSE 'false' END"
+		s := "CASE WHEN " + expr + " IS NULL THEN NULL WHEN " + expr + " THEN 'true' ELSE 'false' END"
+		return s
 	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal:
-		return dialect.numberKey(field)
+		numberKey := dialect.numberKey(field)
+		return numberKey
 	case core.FieldTypeTimestamp:
 		if field.Path != nil {
 			return expr // PathExpr reads it as canonical text
 		}
-		return dialect.timestampKey(expr)
+		timestampKey := dialect.timestampKey(expr)
+		return timestampKey
 	case core.FieldTypeUUID:
 		if field.Path != nil {
 			return expr // PathExpr reads it as canonical text
 		}
 	}
-	return dialect.textKey(expr)
+	textKey := dialect.textKey(expr)
+	return textKey
 }
 
 // ScanFacetUnion reads (facet_field, facet_key, facet_count) rows produced
@@ -574,8 +606,10 @@ func ScanFacetUnion(rows Rows) ([]FacetResult, error) {
 	for rows.Next() {
 		var field, key sql.NullString
 		var count int64
-		if err := rows.Scan(&field, &key, &count); err != nil {
-			return nil, fmt.Errorf("scanning facet union row: %w", err)
+		err := rows.Scan(&field, &key, &count)
+		if err != nil {
+			err = fmt.Errorf("scanning facet union row: %w", err)
+			return nil, err
 		}
 		if !field.Valid || !key.Valid {
 			continue
@@ -591,7 +625,8 @@ func ScanFacetUnion(rows Rows) ([]FacetResult, error) {
 			Count: count,
 		})
 	}
-	if err := rows.Err(); err != nil {
+	err := rows.Err()
+	if err != nil {
 		return nil, err
 	}
 	return results, nil
@@ -612,7 +647,8 @@ func highestPlaceholder(d Dialect, where string) int {
 		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
 			j++
 		}
-		if n, err := strconv.Atoi(rest[:j]); err == nil && n > highest {
+		n, err := strconv.Atoi(rest[:j])
+		if err == nil && n > highest {
 			highest = n
 		}
 		rest = rest[j:]

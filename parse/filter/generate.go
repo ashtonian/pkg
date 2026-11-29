@@ -21,9 +21,11 @@ import (
 // field that is no column, since only the mapper's own SQL reads it.
 func rowColumn(g *core.SchemaGenerator, field *core.Field, name, expr string) (string, error) {
 	if expr == "" {
-		return g.ColumnName(name, field.Tags().Column)
+		column, err := g.ColumnName(name, field.Tags().Column)
+		return column, err
 	}
-	if column, ok, err := g.FieldColumn(field); err == nil && ok {
+	column, ok, err := g.FieldColumn(field)
+	if err == nil && ok {
 		return column, nil
 	}
 	return "", nil
@@ -32,15 +34,19 @@ func rowColumn(g *core.SchemaGenerator, field *core.Field, name, expr string) (s
 // GenerateFilterSchema generates a ResourceSchema from struct tags on type T.
 func GenerateFilterSchema[T any](g *core.SchemaGenerator) (*ResourceSchema, error) {
 	t := reflect.TypeFor[T]()
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
-	return generateFilterSchema(g, t)
+	filterSchema, err := generateFilterSchema(g, t)
+	return filterSchema, err
 }
 
 func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSchema, error) {
-	if t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected struct type, got %s", t.Kind())
+	kind := t.Kind()
+	if kind != reflect.Struct {
+		err := fmt.Errorf("expected struct type, got %s", t.Kind())
+		return nil, err
 	}
 
 	tableName, err := g.TableName(t)
@@ -60,8 +66,10 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 		tags := field.Tags()
 		enum := field.Enum()
 		if len(enum) > 0 {
-			if err := enumField(g, field); err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = enumField(g, field)
+			if err != nil {
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 		}
 		fieldName := field.External()
@@ -69,18 +77,22 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			fieldName = field.RelationName()
 		}
 		if !tags.Parse.Filter || fieldName == "" {
-			if c, ok := policyColumn(g, tableName, field); ok {
+			c, ok := policyColumn(g, tableName, field)
+			if ok {
 				candidates = append(candidates, c)
 			}
 			continue
 		}
-		if _, exists := fields[fieldName]; exists {
-			return nil, fmt.Errorf("field %s: duplicate filter field name %q", field.GoName(), fieldName)
+		_, exists := fields[fieldName]
+		if exists {
+			err = fmt.Errorf("field %s: duplicate filter field name %q", field.GoName(), fieldName)
+			return nil, err
 		}
 
 		info, err := g.FieldType(field)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		fieldType := info.Type
 
@@ -90,24 +102,30 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			fieldType = core.FieldTypeGeo
 			geoConfig, err = parseGeoTag(&tags)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 		}
 
 		expr, err := g.MappedExpr(tableName, fieldName, fieldType, tags.Column)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 
 		var allowedOps []FilterOperator
-		if opsTag := tags.FilterOps; opsTag != "" {
-			if allowedOps, err = parseOperatorList(strings.Split(opsTag, ",")); err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+		opsTag := tags.FilterOps
+		if opsTag != "" {
+			allowedOps, err = parseOperatorList(strings.Split(opsTag, ","))
+			if err != nil {
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 		} else {
 			defaults, err := defaultFilterOpsFor(g, fieldType)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 			allowedOps = defaults
 		}
@@ -133,26 +151,31 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 		}
 
 		if tags.Relation == "" {
-			if fs.Column, err = rowColumn(g, field, fieldName, expr); err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			fs.Column, err = rowColumn(g, field, fieldName, expr)
+			if err != nil {
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 		}
 
 		if tags.Order != "" {
 			n, err := strconv.Atoi(tags.Order)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: order:%q is not an integer", field.GoName(), tags.Order)
+				err = fmt.Errorf("field %s: order:%q is not an integer", field.GoName(), tags.Order)
+				return nil, err
 			}
 			fs.Order = n
 		}
 
 		if tags.Facet != "" {
 			if !fs.Facetable {
-				return nil, fmt.Errorf("field %s: facet:%q on a field without the facet capability", field.GoName(), tags.Facet)
+				err = fmt.Errorf("field %s: facet:%q on a field without the facet capability", field.GoName(), tags.Facet)
+				return nil, err
 			}
 			facetSchema, err := ParseFacetTag(tags.Facet)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: facet:%q: %w", field.GoName(), tags.Facet, err)
+				err = fmt.Errorf("field %s: facet:%q: %w", field.GoName(), tags.Facet, err)
+				return nil, err
 			}
 			facetSchema.Field = fieldName
 			fs.FacetSchema = facetSchema
@@ -161,7 +184,8 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 		if tags.Relation != "" {
 			rel, err := g.RelationTag(walk, field)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 			fs.Elem = ""
 			fs.Relation = rel
@@ -183,7 +207,8 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 				}
 				for _, op := range fs.AllowedOperators {
 					if !isNullTest(op) {
-						return nil, fmt.Errorf("field %s: relation target key %s has %d columns, which $%s cannot name; it takes $null", field.GoName(), strings.Join(rel.TargetColumns, "+"), len(rel.TargetColumns), op)
+						err = fmt.Errorf("field %s: relation target key %s has %d columns, which $%s cannot name; it takes $null", field.GoName(), strings.Join(rel.TargetColumns, "+"), len(rel.TargetColumns), op)
+						return nil, err
 					}
 				}
 			}
@@ -195,16 +220,20 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 
 		err = applyStorage(g, fs, field)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		err = CheckOperators(fs)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		// After storage, which can make a document field a scalar.
 		if fs.Facetable {
-			if err := checkFacet(fs, fs.facetConfig()); err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = checkFacet(fs, fs.facetConfig())
+			if err != nil {
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 		}
 		if isScalarArray(fs) {
@@ -215,44 +244,54 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 		if core.IsDocument(fs.DataType) {
 			paths, err := documentPathFields(g, field, fs)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 			for _, p := range paths {
-				if _, exists := fields[p.ExternalName]; exists {
-					return nil, fmt.Errorf("field %s: path %q collides with another field", field.GoName(), p.ExternalName)
+				_, exists = fields[p.ExternalName]
+				if exists {
+					err = fmt.Errorf("field %s: path %q collides with another field", field.GoName(), p.ExternalName)
+					return nil, err
 				}
 				fields[p.ExternalName] = p
 				candidates = append(candidates, policyCandidate{goName: field.GoName(), name: p.ExternalName, request: true, field: p})
 			}
 			elems, err := documentElements(g, field, fs)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 			if elems != nil {
 				fs.Elements = elems
 				fs.AllowedOperators = append(fs.AllowedOperators, OpSome, OpNone)
 			}
 		} else if tags.Paths != "" || tags.Elements != "" {
-			return nil, fmt.Errorf("field %s: paths are declared on json or object fields, not %s", field.GoName(), fs.DataType)
+			fieldErr := fmt.Errorf("field %s: paths are declared on json or object fields, not %s", field.GoName(), fs.DataType)
+			return nil, fieldErr
 		}
 	}
 
 	policyFields, refused := indexPolicyNames(candidates)
-	return &ResourceSchema{Name: tableName, Fields: fields, PolicyFields: policyFields, policyRefused: refused}, nil
+	filterSchema := &ResourceSchema{Name: tableName, Fields: fields, PolicyFields: policyFields, policyRefused: refused}
+	return filterSchema, nil
 }
 
 // GenerateSortSchema generates a SortSchema from struct tags on type T.
 func GenerateSortSchema[T any](g *core.SchemaGenerator) (*SortSchema, error) {
 	t := reflect.TypeFor[T]()
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
-	return generateSortSchema(g, t)
+	sortSchema, err := generateSortSchema(g, t)
+	return sortSchema, err
 }
 
 func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, error) {
-	if t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected struct type, got %s", t.Kind())
+	tKind := t.Kind()
+	if tKind != reflect.Struct {
+		err := fmt.Errorf("expected struct type, got %s", t.Kind())
+		return nil, err
 	}
 
 	tableName, err := g.TableName(t)
@@ -271,27 +310,33 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 		tags := field.Tags()
 		info, err := g.FieldType(field)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 
 		// One sort grammar: a scalar field is sortable when it opts in
 		// with parse:"…,sort".
 		if !tags.Parse.Excluded {
-			if dt := info.Type; core.IsDocument(dt) {
-				if err := addDocSortPaths(g, fields, tableName, field, dt); err != nil {
-					return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			dt := info.Type
+			if core.IsDocument(dt) {
+				addDocSortPathsErr := addDocSortPaths(g, fields, tableName, field, dt)
+				if addDocSortPathsErr != nil {
+					err = fmt.Errorf("field %s: %w", field.GoName(), addDocSortPathsErr)
+					return nil, err
 				}
 			}
 		}
 		if !tags.Parse.Sort {
 			if tags.SortDefault != "" {
-				return nil, fmt.Errorf("field %s: sort_default:%q on a field without the sort capability", field.GoName(), tags.SortDefault)
+				err = fmt.Errorf("field %s: sort_default:%q on a field without the sort capability", field.GoName(), tags.SortDefault)
+				return nil, err
 			}
 			continue
 		}
 		if tags.Relation != "" {
 			// A relation has no row column to sort or resume a cursor on.
-			return nil, fmt.Errorf("field %s: relation fields are not sortable", field.GoName())
+			err = fmt.Errorf("field %s: relation fields are not sortable", field.GoName())
+			return nil, err
 		}
 		fieldName := field.External()
 		if fieldName == "" {
@@ -304,7 +349,8 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 			// A cursor carries a scalar per key; a document, array or geo
 			// value has no portable order, and an interval or network
 			// value's text order is not its order.
-			return nil, fmt.Errorf("field %s: %s fields are not sortable", field.GoName(), fieldType)
+			err = fmt.Errorf("field %s: %s fields are not sortable", field.GoName(), fieldType)
+			return nil, err
 		}
 		if fieldType == core.FieldTypeObject {
 			// A struct orders as the scalar its column holds, as it filters
@@ -314,21 +360,25 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 			// cursor compares.
 			scalar, err := ScalarStorage(g, field)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 			if scalar.Type == "" {
-				return nil, fmt.Errorf("field %s: a struct sorts as the scalar its column holds: declare it with storage:\"scalar:<type>\" (<type> is %s)", field.GoName(), pathTypeNames)
+				err = fmt.Errorf("field %s: a struct sorts as the scalar its column holds: declare it with storage:\"scalar:<type>\" (<type> is %s)", field.GoName(), pathTypeNames)
+				return nil, err
 			}
 			fieldType, kind = scalar.Type, scalar.NumberKind
 		}
 		// A mapper sees the field's own type, as the filter schema's does.
 		expr, err := g.MappedExpr(tableName, fieldName, info.Type, tags.Column)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		column, err := g.ColumnName(fieldName, tags.Column)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		fields[fieldName] = &SortFieldSchema{
 			Table:      tableName,
@@ -340,15 +390,18 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 			Indexed:    tags.Indexed,
 		}
 
-		if defaultTag := tags.SortDefault; defaultTag != "" {
+		defaultTag := tags.SortDefault
+		if defaultTag != "" {
 			if defaultField != "" {
-				return nil, fmt.Errorf("field %s: sort_default:%q: %s already declares the default sort", field.GoName(), defaultTag, defaultField)
+				err = fmt.Errorf("field %s: sort_default:%q: %s already declares the default sort", field.GoName(), defaultTag, defaultField)
+				return nil, err
 			}
 			switch SortDirection(defaultTag) {
 			case SortAsc, SortDesc:
 				defaultField, defaultDir = fieldName, SortDirection(defaultTag)
 			default:
-				return nil, fmt.Errorf("field %s: sort_default:%q is neither %q nor %q", field.GoName(), defaultTag, SortAsc, SortDesc)
+				err = fmt.Errorf("field %s: sort_default:%q is neither %q nor %q", field.GoName(), defaultTag, SortAsc, SortDesc)
+				return nil, err
 			}
 		}
 	}
@@ -357,9 +410,10 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 	if maxFields <= 0 {
 		maxFields = 3 // default
 	}
-	return &SortSchema{
+	sortSchema := &SortSchema{
 		Fields: fields, DefaultField: defaultField, DefaultDir: defaultDir, MaxFields: maxFields,
-	}, nil
+	}
+	return sortSchema, nil
 }
 
 // --- Defaults ---
@@ -398,14 +452,17 @@ var defaultFilterOps = map[core.FieldType][]FilterOperator{
 // otherwise the package defaults. Every schema owns its slice, so
 // configuring one resource's operators cannot change another's.
 func defaultFilterOpsFor(g *core.SchemaGenerator, ft core.FieldType) ([]FilterOperator, error) {
-	if names, ok := g.DefaultFilterOps(ft); ok {
+	names, ok := g.DefaultFilterOps(ft)
+	if ok {
 		ops, err := parseOperatorList(names)
 		if err != nil {
-			return nil, fmt.Errorf("DefaultFilterOps[%s]: %w", ft, err)
+			err = fmt.Errorf("DefaultFilterOps[%s]: %w", ft, err)
+			return nil, err
 		}
 		return ops, nil
 	}
-	return slices.Clone(defaultFilterOps[ft]), nil
+	filterOpsFor := slices.Clone(defaultFilterOps[ft])
+	return filterOpsFor, nil
 }
 
 // DefaultFilterOps returns a defensive copy of the package's default
@@ -434,8 +491,9 @@ func sortable(t reflect.Type, ft core.FieldType) bool {
 			t = t.Elem()
 		}
 		pt := reflect.PointerTo(t)
-		return t.Implements(valuerType) || pt.Implements(valuerType) ||
+		ok := t.Implements(valuerType) || pt.Implements(valuerType) ||
 			t.Implements(textMarshalerType) || pt.Implements(textMarshalerType)
+		return ok
 	}
 	return false
 }
@@ -464,8 +522,10 @@ func addDocSortPaths(g *core.SchemaGenerator, fields map[string]*SortFieldSchema
 		return err
 	}
 	for n, k := range keys {
-		if _, dup := fields[n]; dup {
-			return fmt.Errorf("sort path %q collides with another sort field", n)
+		_, dup := fields[n]
+		if dup {
+			err = fmt.Errorf("sort path %q collides with another sort field", n)
+			return err
 		}
 		fields[n] = k
 	}
@@ -477,15 +537,18 @@ func addDocSortPaths(g *core.SchemaGenerator, fields map[string]*SortFieldSchema
 // array of strings, and on any other type it would be read and never
 // checked.
 func enumField(g *core.SchemaGenerator, field *core.Field) error {
-	if field.Tags().Geo != "" {
-		return errEnumType(core.FieldTypeGeo, "")
+	tags := field.Tags()
+	if tags.Geo != "" {
+		err := errEnumType(core.FieldTypeGeo, "")
+		return err
 	}
 	info, err := g.FieldType(field)
 	if err != nil {
 		return err
 	}
 	if !enumApplies(info.Type, info.Elem) {
-		return errEnumType(info.Type, info.Elem)
+		err = errEnumType(info.Type, info.Elem)
+		return err
 	}
 	return nil
 }
@@ -493,12 +556,14 @@ func enumField(g *core.SchemaGenerator, field *core.Field) error {
 // enumApplies reports whether an enum constrains values of t (elements of
 // elem for an array): string fields and arrays of strings.
 func enumApplies(t, elem core.FieldType) bool {
-	return t == core.FieldTypeString || t == core.FieldTypeArray && elem == core.FieldTypeString
+	ok := t == core.FieldTypeString || t == core.FieldTypeArray && elem == core.FieldTypeString
+	return ok
 }
 
 func errEnumType(t, elem core.FieldType) error {
 	if t == core.FieldTypeArray {
 		t = core.FieldType("array of " + string(elem))
 	}
-	return fmt.Errorf("enum on a %s field; enum takes string fields and arrays of strings", t)
+	err := fmt.Errorf("enum on a %s field; enum takes string fields and arrays of strings", t)
+	return err
 }

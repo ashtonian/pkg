@@ -24,7 +24,8 @@ type layeredCfg struct {
 }
 
 func environ(vars ...string) Option {
-	return WithEnviron(func() []string { return vars })
+	option := WithEnviron(func() []string { return vars })
+	return option
 }
 
 // Each key reads the most specific prefix that sets it, then its env tag's
@@ -108,7 +109,10 @@ func TestEnvPrefixes_UnknownVariables(t *testing.T) {
 	require.NoError(t, err, "APP_WORKER_DB_HOST is under APP too, and APP_WORKER's db.host reads it")
 
 	_, err = Load[layeredCfg](t.Context(), WithEnvPrefixes("APP_WORKER", "APP"), strict,
-		WithVariableFilter(func(name string) bool { return strings.HasPrefix(name, "APP_API_") }),
+		WithVariableFilter(func(name string) bool {
+			claimed := strings.HasPrefix(name, "APP_API_")
+			return claimed
+		}),
 		environ("APP_API_DB_HOST=api", "APP_WORKER_DB_HOTS=typo"))
 	require.ErrorIs(t, err, ErrValidation)
 	require.NotNil(t, reported)
@@ -169,7 +173,8 @@ func TestEnvPrefixes_Provenance(t *testing.T) {
 		environ("APP_WORKER_DB_HOST=w", "APP_DB_HOST=h", "APP_DB_PORT=1", "PORT=80", "APP_WORKER_LABELS_TEAM=core"))
 	require.NoError(t, err)
 	env := func(name, prefix string) Origin {
-		return Origin{Input: Source{Kind: SourceEnv, Name: name, Prefix: prefix}, Exact: true}
+		env := Origin{Input: Source{Kind: SourceEnv, Name: name, Prefix: prefix}, Exact: true}
+		return env
 	}
 	assert.Equal(t, env("APP_WORKER_DB_HOST", "APP_WORKER"), snap.Provenance["db.host"])
 	assert.Equal(t, env("APP_DB_PORT", "APP"), snap.Provenance["db.port"])

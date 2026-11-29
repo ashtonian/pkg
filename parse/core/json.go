@@ -26,7 +26,8 @@ func NormalizeJSON(v any) (any, error) {
 		for k, e := range x {
 			n, err := NormalizeJSON(e)
 			if err != nil {
-				return nil, fmt.Errorf("%s: %w", k, err)
+				err = fmt.Errorf("%s: %w", k, err)
+				return nil, err
 			}
 			out[k] = n
 		}
@@ -36,54 +37,70 @@ func NormalizeJSON(v any) (any, error) {
 		for i, e := range x {
 			n, err := NormalizeJSON(e)
 			if err != nil {
-				return nil, fmt.Errorf("[%d]: %w", i, err)
+				err = fmt.Errorf("[%d]: %w", i, err)
+				return nil, err
 			}
 			out[i] = n
 		}
 		return out, nil
 	}
 	if IsNumber(v) {
-		return jsonNumber(v)
+		number, err := jsonNumber(v)
+		return number, err
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, fmt.Errorf("value is not JSON: %w", err)
+		err = fmt.Errorf("value is not JSON: %w", err)
+		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var generic any
-	if err := dec.Decode(&generic); err != nil {
-		return nil, fmt.Errorf("value is not JSON: %w", err)
+	err = dec.Decode(&generic)
+	if err != nil {
+		err = fmt.Errorf("value is not JSON: %w", err)
+		return nil, err
 	}
-	return NormalizeJSON(generic)
+	value, err := NormalizeJSON(generic)
+	return value, err
 }
 
 func jsonNumber(v any) (any, error) {
 	n, isLiteral := v.(json.Number)
 	if !isLiteral {
-		if x, ok := nativeInt(v); ok {
-			return x.value(), nil
+		x, ok := nativeInt(v)
+		if ok {
+			number := x.value()
+			return number, nil
 		}
-		return NormalizeFloat(v, 0)
+		number, err := NormalizeFloat(v, 0)
+		return number, err
 	}
 	s := string(n)
 	lit, ok := scanNumber(s)
 	if !ok {
-		return nil, errNotNumber(s)
+		err := errNotNumber(s)
+		return nil, err
 	}
-	switch x, r := lit.exactInteger(); r {
+	x, r := lit.exactInteger()
+	switch r {
 	case integerExact:
-		return x.value(), nil
+		number := x.value()
+		return number, nil
 	case integerOverflow:
 		// An integer by value, however it is written (1e20, 1.0e20).
-		return nil, fmt.Errorf("integer %s exceeds 64 bits", s)
+		err := fmt.Errorf("integer %s exceeds 64 bits", s)
+		return nil, err
 	}
 	if !PortableDecimal(s) {
-		return nil, fmt.Errorf("%s cannot be represented without decimal rounding", s)
+		err := fmt.Errorf("%s cannot be represented without decimal rounding", s)
+		return nil, err
 	}
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.Trunc(f) == f {
-		return nil, fmt.Errorf("%s is not a representable number", s)
+	failed := err != nil || math.Trunc(f) == f
+	if failed {
+		err = fmt.Errorf("%s is not a representable number", s)
+		return nil, err
 	}
 	return f, nil
 }

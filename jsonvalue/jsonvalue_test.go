@@ -63,7 +63,8 @@ type customValue struct{ Value int }
 
 func (v *customValue) UnmarshalJSON(data []byte) error {
 	if v.Value != 0 {
-		return errors.New("receiver was not fresh")
+		err := errors.New("receiver was not fresh")
+		return err
 	}
 	v.Value = 42
 	if string(data) == `"reject"` {

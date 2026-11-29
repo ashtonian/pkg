@@ -20,14 +20,19 @@ import (
 
 type declaredLabel string
 
-func (v declaredLabel) MarshalJSON() ([]byte, error) { return json.Marshal("encoded:" + string(v)) }
+func (v declaredLabel) MarshalJSON() ([]byte, error) {
+	data, err := json.Marshal("encoded:" + string(v))
+	return data, err
+}
 func (v *declaredLabel) UnmarshalJSON(raw []byte) error {
 	var encoded string
-	if err := json.Unmarshal(raw, &encoded); err != nil {
+	err := json.Unmarshal(raw, &encoded)
+	if err != nil {
 		return err
 	}
 	if !strings.HasPrefix(encoded, "encoded:") {
-		return fmt.Errorf("missing encoded prefix")
+		err = fmt.Errorf("missing encoded prefix")
+		return err
 	}
 	*v = declaredLabel(strings.TrimPrefix(encoded, "encoded:"))
 	return nil
@@ -36,13 +41,15 @@ func (v *declaredLabel) UnmarshalJSON(raw []byte) error {
 type declaredItems []string
 
 func (v declaredItems) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string][]string{"items": v})
+	data, err := json.Marshal(map[string][]string{"items": v})
+	return data, err
 }
 func (v *declaredItems) UnmarshalJSON(raw []byte) error {
 	var wire struct {
 		Items []string `json:"items"`
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
+	err := json.Unmarshal(raw, &wire)
+	if err != nil {
 		return err
 	}
 	*v = wire.Items
@@ -52,19 +59,22 @@ func (v *declaredItems) UnmarshalJSON(raw []byte) error {
 type declaredPair [2]string
 
 func (v declaredPair) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string][2]string{"pair": v})
+	data, err := json.Marshal(map[string][2]string{"pair": v})
+	return data, err
 }
 
 type declaredObjectLabel string
 
 func (v declaredObjectLabel) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string]string{"label": string(v)})
+	data, err := json.Marshal(map[string]string{"label": string(v)})
+	return data, err
 }
 func (v *declaredObjectLabel) UnmarshalJSON(raw []byte) error {
 	var wire struct {
 		Label string `json:"label"`
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
+	err := json.Unmarshal(raw, &wire)
+	if err != nil {
 		return err
 	}
 	*v = declaredObjectLabel(wire.Label)
@@ -74,7 +84,8 @@ func (v *declaredPair) UnmarshalJSON(raw []byte) error {
 	var wire struct {
 		Pair [2]string `json:"pair"`
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
+	err := json.Unmarshal(raw, &wire)
+	if err != nil {
 		return err
 	}
 	*v = wire.Pair
@@ -88,11 +99,13 @@ func (v declaredWords) MarshalJSON() ([]byte, error) {
 	for i, word := range v {
 		wire[i] = "encoded:" + word
 	}
-	return json.Marshal(wire)
+	data, err := json.Marshal(wire)
+	return data, err
 }
 func (v *declaredWords) UnmarshalJSON(raw []byte) error {
 	var wire []declaredLabel
-	if err := json.Unmarshal(raw, &wire); err != nil {
+	err := json.Unmarshal(raw, &wire)
+	if err != nil {
 		return err
 	}
 	*v = make(declaredWords, len(wire))
@@ -118,13 +131,17 @@ func (v *declaredMapKey) UnmarshalText(raw []byte) error {
 	*v = declaredMapKey(strings.ToLower(string(raw)))
 	return nil
 }
-func (v declaredMapKey) MarshalText() ([]byte, error) { return []byte(v), nil }
+func (v declaredMapKey) MarshalText() ([]byte, error) {
+	text := []byte(v)
+	return text, nil
+}
 
 type declaredDecodedInt int
 
 func (v *declaredDecodedInt) UnmarshalJSON(raw []byte) error {
 	var decoded json.Number
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	err := json.Unmarshal(raw, &decoded)
+	if err != nil {
 		return err
 	}
 	number, err := decoded.Int64()
@@ -139,7 +156,8 @@ type declaredDecodedString string
 
 func (v *declaredDecodedString) UnmarshalJSON(raw []byte) error {
 	var decoded string
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	err := json.Unmarshal(raw, &decoded)
+	if err != nil {
 		return err
 	}
 	*v = declaredDecodedString(decoded)
@@ -148,7 +166,10 @@ func (v *declaredDecodedString) UnmarshalJSON(raw []byte) error {
 
 type declaredPointerMarshal int
 
-func (*declaredPointerMarshal) MarshalJSON() ([]byte, error) { return json.Marshal("custom") }
+func (*declaredPointerMarshal) MarshalJSON() ([]byte, error) {
+	data, err := json.Marshal("custom")
+	return data, err
+}
 
 func TestDeclaredJSONReplacementQuotedDefaults(t *testing.T) {
 	type row struct {
@@ -175,11 +196,13 @@ type declaredRejectZero string
 
 func (v *declaredRejectZero) UnmarshalJSON(raw []byte) error {
 	var decoded string
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	err := json.Unmarshal(raw, &decoded)
+	if err != nil {
 		return err
 	}
 	if decoded == "" {
-		return fmt.Errorf("empty custom value is not representable")
+		err = fmt.Errorf("empty custom value is not representable")
+		return err
 	}
 	*v = declaredRejectZero(decoded)
 	return nil
@@ -195,13 +218,15 @@ func TestDeclaredJSONReplacementRejectsMissingCodecZero(t *testing.T) {
 }
 
 func declaredJSONParser(typ reflect.Type) *patch.Parser {
-	return patch.NewParser(declaredJSONSchema(typ), nil)
+	jsonParser := patch.NewParser(declaredJSONSchema(typ), nil)
+	return jsonParser
 }
 
 func declaredJSONSchema(typ reflect.Type) *patch.PatchSchema {
-	return newSchema("", 0, map[string]*patch.PathSchema{
+	jsonSchema := newSchema("", 0, map[string]*patch.PathSchema{
 		"/value": {GoType: typ, SQLType: core.SQLJSONB, SQLColumn: "value", DataType: core.FieldTypeJSON, AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove}},
 	})
+	return jsonSchema
 }
 
 func TestDeclaredJSONReplacementPreservesCustomCodecs(t *testing.T) {
@@ -256,7 +281,8 @@ func TestDeclaredJSONReplacementNestedCanonicalShape(t *testing.T) {
 
 	for _, typ := range []reflect.Type{reflect.TypeFor[map[string]declaredNode](), reflect.TypeFor[[]declaredNode]()} {
 		body := `{"one":{"label":"encoded:x"}}`
-		if typ.Kind() == reflect.Slice {
+		kind := typ.Kind()
+		if kind == reflect.Slice {
 			body = `[{"label":"encoded:x"}]`
 		}
 		parsed, err := declaredJSONParser(typ).Parse([]byte(`[{"op":"replace","path":"/value","value":` + body + `}]`))

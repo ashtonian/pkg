@@ -27,12 +27,15 @@ func policyFault(field string, err error) error {
 	pe, ok := errors.AsType[*core.ParseError](err)
 	switch {
 	case !ok && errors.Is(err, ErrPolicyInvalid):
-		return fmt.Errorf("field %q: %w", field, err)
+		err = fmt.Errorf("field %q: %w", field, err)
+		return err
 	case !ok:
-		return fmt.Errorf("%w: field %q: %w", ErrPolicyInvalid, field, err)
+		err = fmt.Errorf("%w: field %q: %w", ErrPolicyInvalid, field, err)
+		return err
 	}
 	fault := &policyError{msg: fmt.Sprintf("%v: field %q: %s", ErrPolicyInvalid, field, pe.Message)}
-	if _, nested := errors.AsType[*core.ParseError](pe.Cause); !nested {
+	_, nested := errors.AsType[*core.ParseError](pe.Cause)
+	if !nested {
 		fault.cause = pe.Cause
 	}
 	return fault
@@ -50,9 +53,11 @@ func (e *policyError) Error() string { return e.msg }
 
 func (e *policyError) Unwrap() []error {
 	if e.cause == nil {
-		return []error{ErrPolicyInvalid}
+		errs := []error{ErrPolicyInvalid}
+		return errs
 	}
-	return []error{ErrPolicyInvalid, e.cause}
+	errs := []error{ErrPolicyInvalid, e.cause}
+	return errs
 }
 
 // PolicyConstraint represents a single policy-derived filter condition.
@@ -138,7 +143,8 @@ func (pc *PolicyConstraints) IsEmpty() bool {
 // long. Relative-time tokens resolve against one reading of the wall clock.
 // A policy that does not compile is an error wrapping ErrPolicyInvalid.
 func ApplyPolicyConstraints(schema *ResourceSchema, userAST *FilterAST, pc *PolicyConstraints) (*FilterAST, error) {
-	return applyPolicyConstraints(schema, userAST, pc, time.Now().UTC())
+	policyConstraints, err := applyPolicyConstraints(schema, userAST, pc, time.Now().UTC())
+	return policyConstraints, err
 }
 
 // ApplyPolicyConstraintsAt is ApplyPolicyConstraints with every
@@ -150,7 +156,8 @@ func ApplyPolicyConstraintsAt(schema *ResourceSchema, userAST *FilterAST, pc *Po
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	return applyPolicyConstraints(schema, userAST, pc, now)
+	applyPolicyConstraintsAt, err := applyPolicyConstraints(schema, userAST, pc, now)
+	return applyPolicyConstraintsAt, err
 }
 
 // applyPolicyConstraints is ApplyPolicyConstraints with every relative-time
@@ -160,7 +167,8 @@ func applyPolicyConstraints(schema *ResourceSchema, userAST *FilterAST, pc *Poli
 		return userAST, nil
 	}
 	if schema == nil {
-		return nil, fmt.Errorf("%w: no schema to apply it to", ErrPolicyInvalid)
+		err := fmt.Errorf("%w: no schema to apply it to", ErrPolicyInvalid)
+		return nil, err
 	}
 	norm := NewFilterParser(schema, &core.ParserConfig{MaxDepth: math.MaxInt, MaxArraySize: math.MaxInt}).At(now)
 	policyNode, err := constraintsToNode(norm, schema, pc)
@@ -171,14 +179,16 @@ func applyPolicyConstraints(schema *ResourceSchema, userAST *FilterAST, pc *Poli
 		return userAST, nil
 	}
 	if userAST == nil || userAST.Root == nil {
-		return &FilterAST{Root: policyNode}, nil
+		policyConstraints := &FilterAST{Root: policyNode}
+		return policyConstraints, nil
 	}
-	return &FilterAST{
+	policyConstraints := &FilterAST{
 		Root: &FilterNode{
 			Op:       OpAnd,
 			Children: []*FilterNode{userAST.Root, policyNode},
 		},
-	}, nil
+	}
+	return policyConstraints, nil
 }
 
 func constraintsToNode(norm *FilterParser, schema *ResourceSchema, pc *PolicyConstraints) (*FilterNode, error) {
@@ -189,7 +199,8 @@ func constraintsToNode(norm *FilterParser, schema *ResourceSchema, pc *PolicyCon
 
 	for _, c := range pc.Constraints {
 		if c == nil {
-			return nil, fmt.Errorf("%w: a nil constraint", ErrPolicyInvalid)
+			err := fmt.Errorf("%w: a nil constraint", ErrPolicyInvalid)
+			return nil, err
 		}
 		node, err := constraintToNode(norm, schema, c)
 		if err != nil {
@@ -230,7 +241,8 @@ func constraintsToNode(norm *FilterParser, schema *ResourceSchema, pc *PolicyCon
 		if pc.Not {
 			// An empty group admits every row; its negation admits none, which
 			// a caller states with a constraint rather than an empty group.
-			return nil, fmt.Errorf("%w: a negated group holds no constraint", ErrPolicyInvalid)
+			err := fmt.Errorf("%w: a negated group holds no constraint", ErrPolicyInvalid)
+			return nil, err
 		}
 		return nil, nil
 	case 1:
@@ -249,44 +261,54 @@ func constraintToNode(norm *FilterParser, schema *ResourceSchema, c *PolicyConst
 	if c.RawSQL != "" {
 		node := &FilterNode{Op: OpRawSQL, RawSQL: c.RawSQL, RawArgs: c.RawArgs}
 		if c.Negate {
-			return &FilterNode{Op: OpNot, Children: []*FilterNode{node}}, nil
+			toNode := &FilterNode{Op: OpNot, Children: []*FilterNode{node}}
+			return toNode, nil
 		}
 		return node, nil
 	}
 	if c.Operator == OpUnknown { // its own negation: NOT unknown is unknown
-		return unknownNode(), nil
+		toNode := unknownNode()
+		return toNode, nil
 	}
 	if len(c.Fields) > 0 {
-		return keyNode(norm, schema, c)
+		toNode, err := keyNode(norm, schema, c)
+		return toNode, err
 	}
 
 	field, ok, err := schema.PolicyField(c.Field)
 	if err != nil {
-		return nil, policyFault(c.Field, err)
+		err = policyFault(c.Field, err)
+		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: field %q is not a field of %s", ErrPolicyInvalid, c.Field, schema.Name)
+		err = fmt.Errorf("%w: field %q is not a field of %s", ErrPolicyInvalid, c.Field, schema.Name)
+		return nil, err
 	}
 	if c.Member != nil {
 		node, err := memberNode(field, c.Member)
 		if err != nil {
-			return nil, policyFault(c.Field, err)
+			err = policyFault(c.Field, err)
+			return nil, err
 		}
 		if c.Negate {
-			return &FilterNode{Op: OpNot, Children: []*FilterNode{node}}, nil
+			toNode := &FilterNode{Op: OpNot, Children: []*FilterNode{node}}
+			return toNode, nil
 		}
 		return node, nil
 	}
 	op, value, err := policyValue(norm, field, c.Operator, c.Value)
 	if err != nil && c.UnknownIfInvalid {
-		return unknownNode(), nil
+		toNode := unknownNode()
+		return toNode, nil
 	}
 	if err != nil {
-		return nil, policyFault(c.Field, err)
+		err = policyFault(c.Field, err)
+		return nil, err
 	}
 	node := &FilterNode{Field: field, Op: op, Value: value}
 	if c.Negate {
-		return &FilterNode{Op: OpNot, Children: []*FilterNode{node}}, nil
+		toNode := &FilterNode{Op: OpNot, Children: []*FilterNode{node}}
+		return toNode, nil
 	}
 	return node, nil
 }
@@ -299,11 +321,13 @@ const unknownSQL = "NULL"
 // admits no row; a negated group holding it still excludes the rows its
 // other constraints match.
 func UnknownConstraint() *PolicyConstraint {
-	return &PolicyConstraint{Operator: OpUnknown}
+	unknownConstraint := &PolicyConstraint{Operator: OpUnknown}
+	return unknownConstraint
 }
 
 func unknownNode() *FilterNode {
-	return &FilterNode{Op: OpUnknown}
+	node := &FilterNode{Op: OpUnknown}
+	return node
 }
 
 // policyValue returns the operator and canonical value a constraint compiles
@@ -321,8 +345,9 @@ func policyValue(norm *FilterParser, field *FieldSchema, op FilterOperator, valu
 		if value != nil || op == OpExists {
 			want, ok := value.(bool)
 			if !ok {
-				return "", nil, core.NewError(ECodeValueTypeMismatch, fmt.Sprintf("$%s requires a boolean value, got %s", op, gowalker.TypeText(reflect.TypeOf(value))),
+				err := core.NewError(ECodeValueTypeMismatch, fmt.Sprintf("$%s requires a boolean value, got %s", op, gowalker.TypeText(reflect.TypeOf(value))),
 					core.WithField(field.ExternalName))
+				return "", nil, err
 			}
 			if !want {
 				isNull = !isNull
@@ -333,13 +358,16 @@ func policyValue(norm *FilterParser, field *FieldSchema, op FilterOperator, valu
 		}
 		return OpNotNull, nil, nil
 	}
-	if field.DataType != "" && !slices.Contains(OperatorsFor(field.DataType, field.Relation != nil), op) {
-		return "", nil, core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' does not apply to %s field '%s'", op, field.DataType, field.ExternalName),
+	matched := field.DataType != "" && !slices.Contains(OperatorsFor(field.DataType, field.Relation != nil), op)
+	if matched {
+		err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' does not apply to %s field '%s'", op, field.DataType, field.ExternalName),
 			core.WithField(field.ExternalName))
+		return "", nil, err
 	}
 	switch value.(type) {
 	case *GeoDistance, *GeoBoundingBox, *GeoPolygon:
-		return op, value, validateGeoValue(field, value)
+		err := validateGeoValue(field, value)
+		return op, value, err
 	}
 	v, err := norm.normalizeValue(field, op, value)
 	return op, v, err

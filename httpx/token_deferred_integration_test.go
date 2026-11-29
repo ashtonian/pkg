@@ -18,22 +18,27 @@ func TestTokenChallengeAuthentication(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				n := requests.Add(1)
 				if mode != "eager" && n == 1 {
-					if r.Header.Get("Authorization") != "" {
+					authorization := r.Header.Get("Authorization")
+					if authorization != "" {
 						t.Error("acquired token before challenge")
 					}
 					wantKey := ""
 					if mode == "api-key-401" {
 						wantKey = "initial-key"
 					}
-					if r.Header.Get("X-API-Key") != wantKey {
+					xAPIKey := r.Header.Get("X-API-Key")
+					if xAPIKey != wantKey {
 						t.Error("incorrect initial credentials")
 					}
 					if mode != "anonymous-success" {
 						w.WriteHeader(http.StatusUnauthorized)
 						return
 					}
-				} else if r.Header.Get("Authorization") != "Bearer new" || r.Header.Get("X-API-Key") != "" {
-					t.Error("incorrect bearer credentials")
+				} else {
+					unexpected := r.Header.Get("Authorization") != "Bearer new" || r.Header.Get("X-API-Key") != ""
+					if unexpected {
+						t.Error("incorrect bearer credentials")
+					}
 				}
 				w.WriteHeader(http.StatusNoContent)
 			}))
@@ -48,7 +53,8 @@ func TestTokenChallengeAuthentication(t *testing.T) {
 				if mode == "eager" {
 					wantRequests = 0
 				}
-				if requests.Load() != wantRequests {
+				requestCount := requests.Load()
+				if requestCount != wantRequests {
 					t.Error("callback ran at the wrong stage")
 				}
 				return "new", time.Time{}, nil
@@ -57,8 +63,9 @@ func TestTokenChallengeAuthentication(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := source.Close(); err != nil {
-					t.Error(err)
+				closeErr := source.Close()
+				if closeErr != nil {
+					t.Error(closeErr)
 				}
 			})
 			binding := TokenBinding{URL: server.URL, Source: source}
@@ -83,7 +90,8 @@ func TestTokenChallengeAuthentication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := resp.Body.Close(); err != nil {
+			err = resp.Body.Close()
+			if err != nil {
 				t.Fatal(err)
 			}
 			wantRequests, wantRefreshes := int32(2), int32(1)
@@ -93,7 +101,8 @@ func TestTokenChallengeAuthentication(t *testing.T) {
 			case "eager":
 				wantRequests = 1
 			}
-			if resp.StatusCode != http.StatusNoContent || requests.Load() != wantRequests || refreshes.Load() != wantRefreshes {
+			unexpected := resp.StatusCode != http.StatusNoContent || requests.Load() != wantRequests || refreshes.Load() != wantRefreshes
+			if unexpected {
 				t.Fatalf("status=%d requests=%d refreshes=%d", resp.StatusCode, requests.Load(), refreshes.Load())
 			}
 		})

@@ -47,7 +47,8 @@ func PgBouncer(t testing.TB, dsnEnv string) PgBouncerDatabase {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
-		if os.Getenv(RequirePgBouncerEnv) == "1" {
+		getenv := os.Getenv(RequirePgBouncerEnv)
+		if getenv == "1" {
 			t.Fatalf("pgtest: %s is unset and %s=1 requires PgBouncer", dsnEnv, RequirePgBouncerEnv)
 		}
 		t.Skipf("pgtest: set %s to run PgBouncer tests", dsnEnv)

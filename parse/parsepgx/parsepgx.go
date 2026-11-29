@@ -49,7 +49,8 @@ type config struct {
 // default, filter.CollationPgCUTF8, needs PostgreSQL 17; filter.CollationC
 // serves PostgreSQL 14 to 16. New refuses a collation the server lacks.
 func Collation(c filter.PostgresCollation) Option {
-	return func(cfg *config) { cfg.dialect.Collation = c }
+	collation := func(cfg *config) { cfg.dialect.Collation = c }
+	return collation
 }
 
 // ContainmentMaxValues bounds the `$in` sets a jsonb path compares by
@@ -57,7 +58,8 @@ func Collation(c filter.PostgresCollation) Option {
 // default, is filter.DefaultContainmentMaxValues, and a negative value
 // compares no set by containment.
 func ContainmentMaxValues(n int) Option {
-	return func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
+	containmentMaxValues := func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
+	return containmentMaxValues
 }
 
 // SettleTimeout bounds each statement that settles a transaction past the
@@ -65,7 +67,8 @@ func ContainmentMaxValues(n int) Option {
 // and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
 // failed. It must be positive; the default is parse.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
-	return func(cfg *config) { cfg.settle = d }
+	settleTimeout := func(cfg *config) { cfg.settle = d }
+	return settleTimeout
 }
 
 // Observer reports every stage the provider runs to o: each statement of
@@ -78,7 +81,8 @@ func SettleTimeout(d time.Duration) Option {
 // the cost of one check a stage. A typed nil pointer is an observer, not
 // none (parse.Observer).
 func Observer(o parse.Observer) Option {
-	return func(cfg *config) { cfg.observer = o }
+	observer := func(cfg *config) { cfg.observer = o }
+	return observer
 }
 
 // New opens the PostgreSQL provider over pool: it checks under ctx that the
@@ -87,14 +91,16 @@ func Observer(o parse.Observer) Option {
 // provider runs every resource's statements on it.
 func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provider, error) {
 	if pool == nil {
-		return nil, errors.New("parsepgx: nil pool")
+		err := errors.New("parsepgx: nil pool")
+		return nil, err
 	}
 	cfg := config{settle: parse.DefaultSettleTimeout}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 	if cfg.settle <= 0 {
-		return nil, fmt.Errorf("parsepgx: settle timeout %s: must be positive", cfg.settle)
+		err := fmt.Errorf("parsepgx: settle timeout %s: must be positive", cfg.settle)
+		return nil, err
 	}
 	err := checkCollation(ctx, pool, cfg.dialect.Collation)
 	if err != nil {
@@ -112,17 +118,20 @@ func checkCollation(ctx context.Context, pool *pgxpool.Pool, c filter.PostgresCo
 	switch c {
 	case filter.CollationPgCUTF8, filter.CollationC:
 	default:
-		return fmt.Errorf("parsepgx: collation %d: no such collation", c)
+		err := fmt.Errorf("parsepgx: collation %d: no such collation", c)
+		return err
 	}
 	const undefinedObject = "42704"
 	var ok bool
 	err := pool.QueryRow(ctx, "SELECT 'a' COLLATE "+c.String()+" < 'b'").Scan(&ok)
 	pgErr, answered := errors.AsType[*pgconn.PgError](err)
 	if answered && pgErr.Code == undefinedObject {
-		return fmt.Errorf("parsepgx: collation %s: %s; on PostgreSQL 14 to 16 open the provider with Collation(filter.CollationC)", c, pgErr.Message)
+		err = fmt.Errorf("parsepgx: collation %s: %s; on PostgreSQL 14 to 16 open the provider with Collation(filter.CollationC)", c, pgErr.Message)
+		return err
 	}
 	if err != nil {
-		return fmt.Errorf("parsepgx: checking collation %s: %w", c, err)
+		err = fmt.Errorf("parsepgx: checking collation %s: %w", c, err)
+		return err
 	}
 	return nil
 }
@@ -152,7 +161,8 @@ type database struct {
 func (d database) acquire(ctx context.Context, op backend.Request) (*pgxpool.Conn, error) {
 	if !op.Observed() {
 		conn, err := d.pool.Acquire(ctx)
-		return conn, parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		err = parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		return conn, err
 	}
 	var conn *pgxpool.Conn
 	handed := false
@@ -167,7 +177,8 @@ func (d database) acquire(ctx context.Context, op backend.Request) (*pgxpool.Con
 		return err
 	})
 	if err != nil {
-		return nil, parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		err = parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		return nil, err
 	}
 	handed = true
 	return conn, nil
@@ -179,7 +190,8 @@ func (d database) Send(ctx context.Context, op backend.Request, steps ...sqlexec
 		return err
 	}
 	defer conn.Release()
-	return send(ctx, op, conn, steps)
+	err = send(ctx, op, conn, steps)
+	return err
 }
 
 // Transact runs apply in a transaction of its own on a connection it takes
@@ -203,7 +215,8 @@ func (d database) Transact(ctx context.Context, op backend.Request, settle time.
 	settled := false
 	rollback := func(ctx context.Context) error {
 		settled = true
-		return sqlexec.Settle(ctx, settle, tx.Rollback)
+		settleErr := sqlexec.Settle(ctx, settle, tx.Rollback)
+		return settleErr
 	}
 	defer func() {
 		if tx != nil && !settled {
@@ -218,7 +231,8 @@ func (d database) Transact(ctx context.Context, op backend.Request, settle time.
 		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, core.StageBegin, "", err)
+		err = parse.StatementFailed(op.Table, core.StageBegin, "", err)
+		return err
 	}
 	err = apply(transaction{tx: tx}, op)
 	if err != nil {
@@ -232,9 +246,11 @@ func (d database) Transact(ctx context.Context, op backend.Request, settle time.
 	}
 	commit := func(ctx context.Context) error {
 		settled = true
-		return commitOutcome(sqlexec.Settle(ctx, settle, tx.Commit))
+		commitOutcomeErr := commitOutcome(sqlexec.Settle(ctx, settle, tx.Commit))
+		return commitOutcomeErr
 	}
-	return parse.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, rollback))
+	err = parse.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, rollback))
+	return err
 }
 
 // beginSnapshot begins the transaction a list that asks for one snapshot
@@ -262,16 +278,19 @@ func (d database) Snapshot(ctx context.Context, op backend.Request, settle time.
 		return err
 	}
 	defer conn.Release()
-	if statementPooled(conn.Conn().PgConn()) {
+	pgConn := conn.Conn().PgConn()
+	if statementPooled(pgConn) {
 		unsupported := &parse.UnsupportedError{Provider: Name, Capability: "one snapshot (parse.OneSnapshot) behind PgBouncer in statement pooling mode"}
-		return fmt.Errorf("parse: %s: %w", op.Table, unsupported)
+		err = fmt.Errorf("parse: %s: %w", op.Table, unsupported)
+		return err
 	}
 	defer func() {
 		err = errors.Join(err, endSnapshot(ctx, op, settle, conn.Conn()))
 	}()
 	begin := []sqlexec.Step{{Name: core.StageBegin, SQL: beginSnapshot}}
 	commit := []sqlexec.Step{{Name: core.StageCommit, SQL: "COMMIT"}}
-	return sqlexec.ReadBetween(ctx, connection{conn: conn}, op, begin, commit, read)
+	err = sqlexec.ReadBetween(ctx, connection{conn: conn}, op, begin, commit, read)
+	return err
 }
 
 // statementPooled reports whether conn reaches the server through PgBouncer
@@ -281,7 +300,8 @@ func (d database) Snapshot(ctx context.Context, op backend.Request, settle time.
 // refused at its first, so both are refused up front. An older PgBouncer
 // reports no mode, and refuses only the second kind.
 func statementPooled(conn *pgconn.PgConn) bool {
-	return conn.ParameterStatus("pgbouncer.pool_mode") == "statement"
+	ok := conn.ParameterStatus("pgbouncer.pool_mode") == "statement"
+	return ok
 }
 
 // endSnapshot rolls back the snapshot's transaction where a failure left it
@@ -289,16 +309,19 @@ func statementPooled(conn *pgconn.PgConn) bool {
 // cancellation mid-statement closes one, holds no transaction, and the
 // pool discards it.
 func endSnapshot(ctx context.Context, op backend.Request, settle time.Duration, conn *pgx.Conn) error {
-	if conn.IsClosed() || conn.PgConn().TxStatus() == 'I' {
+	matched := conn.IsClosed() || conn.PgConn().TxStatus() == 'I'
+	if matched {
 		return nil
 	}
 	rollback := func(ctx context.Context) error {
-		return sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
+		err := sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
 			_, err := conn.Exec(ctx, "ROLLBACK")
 			return err
 		})
+		return err
 	}
-	return parse.StatementFailed(op.Table, core.StageRollback, "", op.Settle(ctx, core.StageRollback, rollback, rollback))
+	err := parse.StatementFailed(op.Table, core.StageRollback, "", op.Settle(ctx, core.StageRollback, rollback, rollback))
+	return err
 }
 
 // connection is a connection held from the pool for a snapshot's reads.
@@ -307,7 +330,8 @@ type connection struct {
 }
 
 func (c connection) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
-	return send(ctx, op, c.conn, steps)
+	err := send(ctx, op, c.conn, steps)
+	return err
 }
 
 // Begin begins a transaction that lasts until Commit or Rollback, on a
@@ -333,7 +357,8 @@ func (d database) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, er
 		return err
 	})
 	if err != nil {
-		return nil, parse.StatementFailed("", core.StageBegin, "", err)
+		err = parse.StatementFailed("", core.StageBegin, "", err)
+		return nil, err
 	}
 	handed = true
 	begun := transaction{tx: tx, conn: conn}
@@ -350,7 +375,8 @@ type transaction struct {
 }
 
 func (t transaction) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
-	return send(ctx, op, t.tx, steps)
+	err := send(ctx, op, t.tx, steps)
+	return err
 }
 
 // Transact runs apply in the transaction after a savepoint, released once
@@ -363,7 +389,8 @@ func (t transaction) Transact(ctx context.Context, op backend.Request, settle ti
 		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
+		err = parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
+		return err
 	}
 	returned := false
 	defer func() {
@@ -376,13 +403,16 @@ func (t transaction) Transact(ctx context.Context, op backend.Request, settle ti
 	err = apply(t, op)
 	returned = true
 	if err != nil {
-		return errors.Join(err, t.undoSavepoint(ctx, op, settle))
+		err = errors.Join(err, t.undoSavepoint(ctx, op, settle))
+		return err
 	}
 	err = op.Run(ctx, core.StageReleaseSavepoint, func(ctx context.Context) error {
-		return t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+savepoint)
+		settleExecErr := t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+savepoint)
+		return settleExecErr
 	})
 	if err != nil {
-		return errors.Join(parse.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), t.undoSavepoint(ctx, op, settle))
+		err = errors.Join(parse.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), t.undoSavepoint(ctx, op, settle))
+		return err
 	}
 	return nil
 }
@@ -394,7 +424,8 @@ func (t transaction) Transact(ctx context.Context, op backend.Request, settle ti
 // parse.ErrSnapshotIsolation before the batch's other rows reach a sink.
 func (t transaction) Snapshot(ctx context.Context, op backend.Request, _ time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
 	check := []sqlexec.Step{{Name: core.StageSnapshot, SQL: "SELECT current_setting('transaction_isolation')", Read: holdsOneSnapshot}}
-	return sqlexec.ReadBetween(ctx, t, op, check, nil, read)
+	err := sqlexec.ReadBetween(ctx, t, op, check, nil, read)
+	return err
 }
 
 // holdsOneSnapshot reads the transaction's isolation level and refuses one
@@ -409,7 +440,8 @@ func holdsOneSnapshot(rows backend.Rows) error {
 	case "repeatable read", "serializable":
 		return nil
 	}
-	return fmt.Errorf("%w (%s)", parse.ErrSnapshotIsolation, strings.ToUpper(level))
+	err = fmt.Errorf("%w (%s)", parse.ErrSnapshotIsolation, strings.ToUpper(level))
+	return err
 }
 
 // Commit commits the transaction, its failure the COMMIT's cause
@@ -417,7 +449,8 @@ func holdsOneSnapshot(rows backend.Rows) error {
 func (t transaction) Commit(ctx context.Context) error {
 	err := t.tx.Commit(ctx)
 	t.release()
-	return commitOutcome(err)
+	err = commitOutcome(err)
+	return err
 }
 
 func (t transaction) Rollback(ctx context.Context) error {
@@ -446,18 +479,21 @@ func (t transaction) undoSavepoint(ctx context.Context, op backend.Request, sett
 	err := op.Run(ctx, core.StageRollbackToSavepoint, func(ctx context.Context) error {
 		rollback := t.settleExec(ctx, settle, "ROLLBACK TO SAVEPOINT "+savepoint)
 		release := t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+savepoint)
-		return errors.Join(rollback, release)
+		err := errors.Join(rollback, release)
+		return err
 	})
-	return parse.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
+	err = parse.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
+	return err
 }
 
 // settleExec runs statement, one that settles the update, on the
 // transaction under a settle context of its own.
 func (t transaction) settleExec(ctx context.Context, settle time.Duration, statement string) error {
-	return sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
+	err := sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
 		_, err := t.tx.Exec(ctx, statement)
 		return err
 	})
+	return err
 }
 
 // commitOutcome is a failed COMMIT's cause, saying whether it may have
@@ -478,7 +514,8 @@ func commitOutcome(err error) error {
 	if refused || errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", parse.ErrCommitUnknown, err)
+	err = fmt.Errorf("%w: %w", parse.ErrCommitUnknown, err)
+	return err
 }
 
 // batcher sends statement batches: *pgxpool.Conn and pgx.Tx.
@@ -530,7 +567,8 @@ func send(ctx context.Context, op backend.Request, db batcher, steps []sqlexec.S
 	if named || failed >= len(steps) {
 		return err
 	}
-	return parse.StatementFailed(op.Table, steps[failed].Name, steps[failed].Relation, err)
+	err = parse.StatementFailed(op.Table, steps[failed].Name, steps[failed].Relation, err)
+	return err
 }
 
 // errUnwinding is what a step's callback returns, at once, as a panic
@@ -592,7 +630,8 @@ func (r *batchRead) queue(b *pgx.Batch, i int, step sqlexec.Step) {
 		err = errors.Join(err, rs.Err())
 		span.End(err)
 		if err != nil {
-			return parse.StatementFailed(r.table, name, relation, err)
+			err = parse.StatementFailed(r.table, name, relation, err)
+			return err
 		}
 		r.done++
 		return nil
@@ -604,7 +643,8 @@ func (r *batchRead) span(i int) backend.StageSpan {
 	if r.spans == nil {
 		return backend.StageSpan{}
 	}
-	return r.spans[i]
+	span := r.spans[i]
+	return span
 }
 
 // unwind closes results as a panic unwinds, so the rest of the batch is
@@ -666,7 +706,8 @@ func failedAt(steps []sqlexec.Step, done int, err error) int {
 		return done
 	}
 	for i := done; i < len(steps); i++ {
-		if steps[i].SQL == refused.SQL() {
+		sql := refused.SQL()
+		if steps[i].SQL == sql {
 			return i
 		}
 	}

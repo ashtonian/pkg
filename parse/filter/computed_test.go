@@ -29,7 +29,8 @@ func computedItems(countSQL string) (*filter.ResourceSchema, *filter.SortSchema,
 	}
 	ss := testSortSchema()
 	ss.Fields["count"] = &filter.SortFieldSchema{Table: "items", Column: "count", DataType: core.FieldTypeInt}
-	return fs, ss, testSearchSchema()
+	searchSchema := testSearchSchema()
+	return fs, ss, searchSchema
 }
 
 // A list reads a computed column through its expression: its filter, sort

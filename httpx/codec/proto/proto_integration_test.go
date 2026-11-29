@@ -21,7 +21,8 @@ import (
 
 func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Content-Type") != httpx.ContentTypeProtobuf {
+		contentType := r.Header.Get("Content-Type")
+		if contentType != httpx.ContentTypeProtobuf {
 			t.Error("request content type is not protobuf")
 		}
 		body, err := httpx.ReadAtMost(r.Body, 1<<20)
@@ -31,12 +32,14 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 			return
 		}
 		var input wrapperspb.StringValue
-		if err := wire.Unmarshal(body, &input); err != nil {
+		err = wire.Unmarshal(body, &input)
+		if err != nil {
 			t.Error(err)
 			http.Error(w, "decode request", 400)
 			return
 		}
-		if input.GetValue() != "Ada" {
+		s := input.GetValue()
+		if s != "Ada" {
 			t.Errorf("wire request = %q", input.GetValue())
 		}
 		output, err := wire.Marshal(wrapperspb.String("hello, " + input.GetValue()))
@@ -46,7 +49,8 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", httpx.ContentTypeProtobuf)
-		if _, err := w.Write(output); err != nil {
+		_, err = w.Write(output)
+		if err != nil {
 			t.Error(err)
 		}
 	}))
@@ -57,7 +61,8 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := httpx.EncodeRequest(req, proto.Codec, wrapperspb.String("Ada")); err != nil {
+	err = httpx.EncodeRequest(req, proto.Codec, wrapperspb.String("Ada"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	got, resp, err := httpx.Do[*wrapperspb.StringValue](srv.Client(), req)
@@ -67,7 +72,8 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != 200 || got.GetValue() != "hello, Ada" {
+	unexpected := resp.StatusCode != 200 || got.GetValue() != "hello, Ada"
+	if unexpected {
 		t.Fatalf("status=%d message=%v", resp.StatusCode, got)
 	}
 }
@@ -78,7 +84,8 @@ func TestProtocolBuffersHTTPInteroperability(t *testing.T) {
 // concurrently and through the same process registry.
 func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.Header.Get("Accept"), httpx.ContentTypeProtobuf) {
+		accept := r.Header.Get("Accept")
+		if strings.Contains(accept, httpx.ContentTypeProtobuf) {
 			output, err := wire.Marshal(wrapperspb.String("item"))
 			if err != nil {
 				t.Error(err)
@@ -120,7 +127,8 @@ func TestEndpointsSelectTheirResponseCodecs(t *testing.T) {
 		})
 		wg.Go(func() {
 			msg, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL)
-			if err == nil && msg.GetValue() != "item" {
+			matched := err == nil && msg.GetValue() != "item"
+			if matched {
 				err = fmt.Errorf("message %v", msg)
 			}
 			errs <- errors.Join(err, closeBody(resp))
@@ -141,5 +149,6 @@ func closeBody(resp *http.Response) error {
 	if resp == nil {
 		return nil
 	}
-	return resp.Body.Close()
+	err := resp.Body.Close()
+	return err
 }

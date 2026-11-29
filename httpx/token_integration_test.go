@@ -15,7 +15,8 @@ import (
 func TestTokenClientCacheAndRedirects(t *testing.T) {
 	var calls, refreshes atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "" {
 			t.Error("redirect leaked token")
 		}
 		w.WriteHeader(401)
@@ -27,7 +28,8 @@ func TestTokenClientCacheAndRedirects(t *testing.T) {
 			http.Redirect(w, r, other.URL, http.StatusFound)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer new" {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer new" {
 			w.WriteHeader(401)
 			return
 		}
@@ -50,7 +52,8 @@ func TestTokenClientCacheAndRedirects(t *testing.T) {
 	}
 	defer client.CloseIdleConnections()
 	for _, transport := range TransportStack(client) {
-		if cache, ok := transport.(*CacheTransport); ok {
+		cache, transportOK := transport.(*CacheTransport)
+		if transportOK {
 			defer cache.Close()
 		}
 	}
@@ -65,7 +68,8 @@ func TestTokenClientCacheAndRedirects(t *testing.T) {
 			t.Fatal(resp.StatusCode, string(body), err)
 		}
 	}
-	if calls.Load() != 2 || refreshes.Load() != 1 || store.Len() != 1 {
+	unexpected := calls.Load() != 2 || refreshes.Load() != 1 || store.Len() != 1
+	if unexpected {
 		t.Fatalf("calls=%d refreshes=%d entries=%d", calls.Load(), refreshes.Load(), store.Len())
 	}
 	resp, err := client.Get(server.URL + "/redirect")
@@ -73,7 +77,8 @@ func TestTokenClientCacheAndRedirects(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 401 || refreshes.Load() != 1 {
+	unexpected = resp.StatusCode != 401 || refreshes.Load() != 1
+	if unexpected {
 		t.Fatalf("foreign 401 triggered refresh: %d %d", resp.StatusCode, refreshes.Load())
 	}
 }
