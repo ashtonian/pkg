@@ -184,13 +184,15 @@ func TestNewClientNamesInvalidLayer(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	if got := err.Error(); got != "httpx: retry: httpx: invalid configuration: retry: WithMaxAttempts must be >= 1, got 0" {
+	got := err.Error()
+	if got != "httpx: retry: httpx: invalid configuration: retry: WithMaxAttempts must be >= 1, got 0" {
 		t.Errorf("unexpected error text: %q", got)
 	}
 }
 
 func TestDefaultsValidate(t *testing.T) {
-	if _, err := NewStandard(); err != nil {
+	_, err := NewStandard()
+	if err != nil {
 		t.Fatalf("NewStandard defaults: %v", err)
 	}
 	for name, c := range map[string]Chain{
@@ -198,7 +200,8 @@ func TestDefaultsValidate(t *testing.T) {
 		"resilient": ResilientChain(),
 		"api":       APIClientChain(),
 	} {
-		if _, err := c.Build(nil); err != nil {
+		_, err = c.Build(nil)
+		if err != nil {
 			t.Errorf("%s chain: %v", name, err)
 		}
 	}

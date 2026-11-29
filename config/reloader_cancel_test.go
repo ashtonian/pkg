@@ -18,7 +18,8 @@ import (
 func TestReload_CancelledContextPublishesNothing(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	write := func(port string) {
-		if err := os.WriteFile(file, []byte("port: "+port+"\n"), 0o644); err != nil {
+		err := os.WriteFile(file, []byte("port: "+port+"\n"), 0o644)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -43,21 +44,25 @@ func TestReload_CancelledContextPublishesNothing(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := r.Reload(cancelled); !errors.Is(err, context.Canceled) || errors.Is(err, ErrReload) {
+	_, err = r.Reload(cancelled)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrReload) {
 		t.Fatalf("Reload with a cancelled context = %v, want context.Canceled and not ErrReload", err)
 	}
 
 	hookCtx, cancel := context.WithCancel(context.Background())
 	cancelInHook = cancel
-	if _, err := r.Reload(hookCtx); !errors.Is(err, context.Canceled) {
+	_, err = r.Reload(hookCtx)
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Reload cancelled inside the post-load hook = %v, want context.Canceled", err)
 	}
 	cancelInHook = nil
 
-	if got := r.Config().Port; got != 9000 {
+	got := r.Config().Port
+	if got != 9000 {
 		t.Errorf("an abandoned reload published port %d", got)
 	}
-	if s := r.Stats(); s.Attempts != 0 || callbacks != 0 {
+	s := r.Stats()
+	if s.Attempts != 0 || callbacks != 0 {
 		t.Errorf("abandoned reloads counted %d attempts and fired %d callbacks", s.Attempts, callbacks)
 	}
 }
@@ -334,8 +339,12 @@ func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 		return cfg, nil
 	}
 	applier := func(name, prefix string, apply func() error) ReloadOption {
-		return WithApplier(Applier[keys]{Name: name, Prefixes: []string{prefix}, ApplyInitial: true,
-			Apply: func(context.Context, ApplyEvent[keys]) (ApplyResult, error) { return ApplyResult{}, apply() }})
+		applier := WithApplier(Applier[keys]{Name: name, Prefixes: []string{prefix}, ApplyInitial: true,
+			Apply: func(context.Context, ApplyEvent[keys]) (ApplyResult, error) {
+				err := apply()
+				return ApplyResult{}, err
+			}})
+		return applier
 	}
 	for _, tc := range []struct {
 		name    string
@@ -346,13 +355,20 @@ func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 		{"the last fails as it ends the context", "ports", "hosts", func(cancel context.CancelCauseFunc) []ReloadOption {
 			opts := []ReloadOption{
 				applier("ports", "port", func() error { return nil }),
-				applier("hosts", "host", func() error { cancel(errShutdown); return errors.New("host sink closed") }),
+				applier("hosts", "host", func() error {
+					cancel(errShutdown)
+					err := errors.New("host sink closed")
+					return err
+				}),
 			}
 			return opts
 		}},
 		{"an earlier one failed, the last ends the context", "hosts", "ports", func(cancel context.CancelCauseFunc) []ReloadOption {
 			opts := []ReloadOption{
-				applier("ports", "port", func() error { return errors.New("port sink closed") }),
+				applier("ports", "port", func() error {
+					err := errors.New("port sink closed")
+					return err
+				}),
 				applier("hosts", "host", func() error { cancel(errShutdown); return nil }),
 			}
 			return opts

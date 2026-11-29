@@ -18,19 +18,22 @@ import (
 type streamStampA struct{ At int }
 
 func (streamStampA) MarshalJSONTo(enc *jsontext.Encoder) error {
-	return enc.WriteToken(jsontext.String("a"))
+	err := enc.WriteToken(jsontext.String("a"))
+	return err
 }
 
 type streamStampB struct{ At int }
 
 func (streamStampB) MarshalJSONTo(enc *jsontext.Encoder) error {
-	return enc.WriteToken(jsontext.String("b"))
+	err := enc.WriteToken(jsontext.String("b"))
+	return err
 }
 
 type streamStampC struct{ At int }
 
 func (*streamStampC) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return dec.SkipValue()
+	err := dec.SkipValue()
+	return err
 }
 
 type jsonStreamedPrivately struct {

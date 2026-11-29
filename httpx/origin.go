@@ -28,14 +28,17 @@ func ParseOrigin(rawURL string) (Origin, error) {
 		if ok {
 			err = urlErr.Err // url.Error's text quotes the whole input
 		}
-		return Origin{}, fmt.Errorf("origin: not a valid URL: %w", err)
+		err = fmt.Errorf("origin: not a valid URL: %w", err)
+		return Origin{}, err
 	}
 	if u.User != nil {
-		return Origin{}, fmt.Errorf("origin %s://%s: userinfo is not allowed", u.Scheme, u.Host)
+		err = fmt.Errorf("origin %s://%s: userinfo is not allowed", u.Scheme, u.Host)
+		return Origin{}, err
 	}
 	o := OriginOf(u)
 	if o.IsZero() {
-		return Origin{}, fmt.Errorf("origin %s://%s: want an absolute http or https URL", u.Scheme, u.Host)
+		err = fmt.Errorf("origin %s://%s: want an absolute http or https URL", u.Scheme, u.Host)
+		return Origin{}, err
 	}
 	return o, nil
 }
@@ -64,16 +67,21 @@ func OriginOf(u *url.URL) Origin {
 	if hostname == "" {
 		return Origin{}
 	}
-	return Origin{scheme: scheme, host: net.JoinHostPort(hostname, port)}
+	originOf := Origin{scheme: scheme, host: net.JoinHostPort(hostname, port)}
+	return originOf
 }
 
 // IsZero reports whether o is the zero Origin.
-func (o Origin) IsZero() bool { return o == Origin{} }
+func (o Origin) IsZero() bool {
+	isZero := o == Origin{}
+	return isZero
+}
 
 // String returns the origin as scheme://host:port.
 func (o Origin) String() string {
 	if o.IsZero() {
 		return ""
 	}
-	return o.scheme + "://" + o.host
+	s := o.scheme + "://" + o.host
+	return s
 }

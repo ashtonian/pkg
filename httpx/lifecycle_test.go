@@ -17,14 +17,17 @@ import (
 // is served stale while a background refresh starts; every refresh is held
 // at the origin until its context ends.
 func refreshOrigin(finished *atomic.Int32) *origin {
-	return &origin{respond: func(n int, r *http.Request) *http.Response {
+	p := &origin{respond: func(n int, r *http.Request) *http.Response {
 		if n == 1 {
-			return reply(200, "v1", "Cache-Control", "max-age=1, stale-while-revalidate=600", "Age", "5", "ETag", `"v1"`)
+			respond := reply(200, "v1", "Cache-Control", "max-age=1, stale-while-revalidate=600", "Age", "5", "ETag", `"v1"`)
+			return respond
 		}
 		<-r.Context().Done()
 		finished.Add(1)
-		return reply(http.StatusServiceUnavailable, "")
+		respond := reply(http.StatusServiceUnavailable, "")
+		return respond
 	}}
+	return p
 }
 
 // builders construct a transport stack whose cache the build owns, over base.
@@ -47,7 +50,8 @@ var lifecycleBuilders = []struct {
 		return c.Transport, nil
 	}},
 	{"Chain.BuildWithLifecycle", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
-		return NewChain(WithRetryT(), WithCacheT(nil)).BuildWithLifecycle(l, base)
+		newChain, err := NewChain(WithRetryT(), WithCacheT(nil)).BuildWithLifecycle(l, base)
+		return newChain, err
 	}},
 	{"Chain.ClientWithLifecycle", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
 		c, err := NewChain(WithCacheT(nil)).ClientWithLifecycle(l, base, 0)
@@ -57,7 +61,8 @@ var lifecycleBuilders = []struct {
 		return c.Transport, nil
 	}},
 	{"ResilientChain", func(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
-		return ResilientChain().BuildWithLifecycle(l, base)
+		resilientChain, err := ResilientChain().BuildWithLifecycle(l, base)
+		return resilientChain, err
 	}},
 }
 
@@ -74,23 +79,29 @@ func TestLifecycleStopsBuilderCacheRefresh(t *testing.T) {
 				client := &http.Client{Transport: rt}
 
 				get(t, rt, itemsURL)
-				if _, body, h := get(t, rt, itemsURL); body != "v1" || h.Get("Cache-Status") != "httpx; hit; detail=stale-while-revalidate" {
+				_, body, h := get(t, rt, itemsURL)
+				unexpected := body != "v1" || h.Get("Cache-Status") != "httpx; hit; detail=stale-while-revalidate"
+				if unexpected {
 					t.Fatalf("second GET: %q, Cache-Status %q; want the stale v1 while refreshing", body, h.Get("Cache-Status"))
 				}
 				synctest.Wait()
 				client.CloseIdleConnections()
 				synctest.Wait()
-				if finished.Load() != 0 {
+				n := finished.Load()
+				if n != 0 {
 					t.Fatal("CloseIdleConnections stopped the background refresh")
 				}
 
-				if err := life.Close(); err != nil {
+				err := life.Close()
+				if err != nil {
 					t.Fatal(err)
 				}
-				if finished.Load() != 1 {
+				n = finished.Load()
+				if n != 1 {
 					t.Fatal("Close returned before the refresh finished")
 				}
-				if err := life.Close(); err != nil {
+				err = life.Close()
+				if err != nil {
 					t.Fatalf("second Close: %v", err)
 				}
 			})
@@ -112,16 +123,19 @@ func TestLifecycleConcurrentClose(t *testing.T) {
 		var early atomic.Int32
 		for range 8 {
 			wg.Go(func() {
-				if err := life.Close(); err != nil {
+				err := life.Close()
+				if err != nil {
 					t.Error(err)
 				}
-				if finished.Load() != 1 {
+				n := finished.Load()
+				if n != 1 {
 					early.Add(1)
 				}
 			})
 		}
 		wg.Wait()
-		if early.Load() != 0 {
+		n := early.Load()
+		if n != 0 {
 			t.Fatalf("%d Close calls returned before the refresh finished", early.Load())
 		}
 	})
@@ -151,7 +165,8 @@ func TestLifecycleLeavesSuppliedBase(t *testing.T) {
 				if withCache {
 					chain = chain.Append(WithCacheT(nil))
 				}
-				return chain.BuildWithLifecycle(l, base)
+				roundTripper, err := chain.BuildWithLifecycle(l, base)
+				return roundTripper, err
 			}},
 		} {
 			name := b.name
@@ -160,19 +175,23 @@ func TestLifecycleLeavesSuppliedBase(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				base := &idleCounter{RoundTripper: &origin{respond: func(int, *http.Request) *http.Response {
-					return reply(200, "ok", "Cache-Control", "max-age=60")
+					respond := reply(200, "ok", "Cache-Control", "max-age=60")
+					return respond
 				}}}
 				var life Lifecycle
 				rt := must(b.build(&life, base))
 				get(t, rt, itemsURL)
-				if err := life.Close(); err != nil {
+				err := life.Close()
+				if err != nil {
 					t.Fatal(err)
 				}
-				if base.closes.Load() != 0 {
+				closes := base.closes.Load()
+				if closes != 0 {
 					t.Fatal("Close closed the idle connections of a supplied base")
 				}
 				(&http.Client{Transport: rt}).CloseIdleConnections()
-				if base.closes.Load() != 1 {
+				closes = base.closes.Load()
+				if closes != 1 {
 					t.Fatalf("CloseIdleConnections reached the base %d times, want 1", base.closes.Load())
 				}
 			})
@@ -192,9 +211,13 @@ func (s *closingStore) Close() error { s.closed.Store(true); return nil }
 // caller's cache, store or token source, even where Unwrap reaches it.
 func TestLifecycleLeavesBorrowedResources(t *testing.T) {
 	ok := &origin{respond: func(int, *http.Request) *http.Response {
-		return reply(200, "ok", "Cache-Control", "max-age=60")
+		respond := reply(200, "ok", "Cache-Control", "max-age=60")
+		return respond
 	}}
-	open := func(c *CacheTransport) bool { return c.closeCtx.Err() == nil }
+	open := func(c *CacheTransport) bool {
+		matched := c.closeCtx.Err() == nil
+		return matched
+	}
 
 	t.Run("caller cache beneath a client", func(t *testing.T) {
 		shared := must(NewCacheTransport(ok, nil))
@@ -265,7 +288,8 @@ func TestLifecycleLeavesBorrowedResources(t *testing.T) {
 		if store.closed.Load() {
 			t.Error("closed the caller's store")
 		}
-		if _, _, err := source.Token(context.Background()); err != nil {
+		_, _, err := source.Token(context.Background())
+		if err != nil {
 			t.Errorf("token source after Close: %v", err)
 		}
 	})
@@ -274,7 +298,10 @@ func TestLifecycleLeavesBorrowedResources(t *testing.T) {
 // A nil or closed Lifecycle fails the build, and a failed build closes the
 // cache it had already constructed.
 func TestLifecycleRefusesBuilds(t *testing.T) {
-	ok := &origin{respond: func(int, *http.Request) *http.Response { return reply(200, "ok") }}
+	ok := &origin{respond: func(int, *http.Request) *http.Response {
+		respond := reply(200, "ok")
+		return respond
+	}}
 	var closed Lifecycle
 	must(0, closed.Close())
 
@@ -291,7 +318,8 @@ func TestLifecycleRefusesBuilds(t *testing.T) {
 		{"ClientWithLifecycle closed", func() error { _, err := NewChain().ClientWithLifecycle(&closed, ok, 0); return err }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.build(); !errors.Is(err, ErrInvalidConfig) {
+			err := tt.build()
+			if !errors.Is(err, ErrInvalidConfig) {
 				t.Fatalf("error %v, want ErrInvalidConfig", err)
 			}
 		})
@@ -314,10 +342,12 @@ func TestLifecycleRefusesBuilds(t *testing.T) {
 			if tt.after != nil {
 				chain = chain.Append(tt.after)
 			}
-			if _, err := chain.BuildWithLifecycle(tt.life, ok); err == nil {
+			_, err := chain.BuildWithLifecycle(tt.life, ok)
+			if err == nil {
 				t.Fatal("build succeeded")
 			}
-			if built.closeCtx.Err() == nil {
+			err = built.closeCtx.Err()
+			if err == nil {
 				t.Error("the failed build left its cache open")
 			}
 		})

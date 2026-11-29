@@ -29,7 +29,8 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 		expr = dialect.DecimalOrder(fieldDecimal(dialect, field))
 		bound = func(v float64, ph string) (any, string, error) {
 			text, err := core.DecimalText(v)
-			return text, dialect.DecimalOrder(DecimalParam(ph)), err
+			decimalOrder := dialect.DecimalOrder(DecimalParam(ph))
+			return text, decimalOrder, err
 		}
 	}
 	var b strings.Builder
@@ -37,7 +38,8 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 	compare := func(op string, v float64) error {
 		arg, operand, err := bound(v, dialect.Placeholder(paramIdx+1))
 		if err != nil {
-			return fmt.Errorf("facet %s: range bound: %w", field.ExternalName, err)
+			err = fmt.Errorf("facet %s: range bound: %w", field.ExternalName, err)
+			return err
 		}
 		paramIdx++
 		args = append(args, arg)
@@ -48,16 +50,18 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 	for _, r := range ranges {
 		b.WriteString(" WHEN ")
 		if r.Min != nil {
-			if err := compare(">=", *r.Min); err != nil {
-				return "", nil, 0, err
+			compareErr := compare(">=", *r.Min)
+			if compareErr != nil {
+				return "", nil, 0, compareErr
 			}
 		}
 		if r.Min != nil && r.Max != nil {
 			b.WriteString(" AND ")
 		}
 		if r.Max != nil {
-			if err := compare("<", *r.Max); err != nil {
-				return "", nil, 0, err
+			compareErr := compare("<", *r.Max)
+			if compareErr != nil {
+				return "", nil, 0, compareErr
 			}
 		}
 		b.WriteString(" THEN '")
@@ -65,7 +69,9 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 		b.WriteString("'")
 	}
 	b.WriteString(" END")
-	return b.String(), args, paramIdx - paramOffset, nil
+	caseSQL = b.String()
+	paramsConsumed = paramIdx - paramOffset
+	return caseSQL, args, paramsConsumed, nil
 }
 
 // rangeBound is the bound's exact decimal text read as numeric, which
@@ -75,7 +81,8 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 // index serves.
 func (PostgresDialect) rangeBound(bound float64, ph string) (any, string, error) {
 	text, err := core.DecimalText(bound)
-	return text, ph + "::numeric", err
+	s := ph + "::numeric"
+	return text, s, err
 }
 
 // rangeBound is the bound as a REAL, which SQLite compares with an INTEGER
@@ -95,5 +102,6 @@ func escapeSQLString(s string) string {
 	if !strings.ContainsRune(s, '\'') {
 		return s
 	}
-	return strings.ReplaceAll(s, "'", "''")
+	sqlString := strings.ReplaceAll(s, "'", "''")
+	return sqlString
 }

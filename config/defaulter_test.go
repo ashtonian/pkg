@@ -106,7 +106,10 @@ func TestSetDefaults_Precedence(t *testing.T) {
 	cfg, err := Load[workerConfig](t.Context(),
 		WithDefaults(map[string]any{"queue.channel": "programmatic"}),
 		WithFile(file),
-		WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"APP_BROKERS_PRIMARY_HOST=tcp://env:1883"} }),
+		WithEnvPrefix("APP"), WithEnviron(func() []string {
+			values := []string{"APP_BROKERS_PRIMARY_HOST=tcp://env:1883"}
+			return values
+		}),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "programmatic", cfg.Queue.Channel, "WithDefaults is above SetDefaults")
@@ -131,7 +134,10 @@ func TestSetDefaults_Elements(t *testing.T) {
 	}, cfg.Routes)
 	assert.Equal(t, []codeRoute{{Timeout: 5 * time.Second, Retries: 3, Mode: "code"}, {Timeout: 5 * time.Second, Retries: 7, Mode: "code"}}, cfg.Steps)
 
-	kind := func(key string) SourceKind { return snap.Provenance[key].Input.Kind }
+	kind := func(key string) SourceKind {
+		kind := snap.Provenance[key].Input.Kind
+		return kind
+	}
 	assert.Equal(t, SourceCodeDefaults, kind(`routes["b"].retries`))
 	assert.Equal(t, SourceTag, kind(`routes["b"].timeout`))
 	assert.Equal(t, SourceCodeDefaults, kind(`routes["b"].mode`), "an element's SetDefaults outranks its tag")
@@ -226,7 +232,8 @@ func (h *hookedConfig) SetDefaults() { h.Name = "hooked" }
 
 func TestSetDefaults_DecodesTagsWithTheLoadsHooks(t *testing.T) {
 	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, data any) (any, error) {
-		if to == reflect.TypeFor[hookedLevel]() && data == "loud" {
+		typeFor := reflect.TypeFor[hookedLevel]()
+		if to == typeFor && data == "loud" {
 			return hookedLevel(10), nil
 		}
 		return data, nil
@@ -297,7 +304,10 @@ func TestSetDefaults_Embedding(t *testing.T) {
 		func() error { _, err := Load[valueReceiver](t.Context()); return err },
 		func() error { _, err := Load[holdsValueReceiver](t.Context()); return err },
 		func() error { _, err := Usage[holdsValueReceiver](); return err },
-		func() error { return PrintTemplate[holdsValueReceiver]("", WithWriter(&bytes.Buffer{})) },
+		func() error {
+			printTemplateErr := PrintTemplate[holdsValueReceiver]("", WithWriter(&bytes.Buffer{}))
+			return printTemplateErr
+		},
 	} {
 		err := load()
 		require.ErrorIs(t, err, ErrSchema)
@@ -474,9 +484,11 @@ type failingText struct{ n int }
 
 func (f failingText) MarshalText() ([]byte, error) {
 	if f.n < 0 {
-		return nil, errors.New("negative")
+		err := errors.New("negative")
+		return nil, err
 	}
-	return []byte(strconv.Itoa(f.n)), nil
+	text := []byte(strconv.Itoa(f.n))
+	return text, nil
 }
 
 func (f *failingText) UnmarshalText(b []byte) error {
@@ -529,7 +541,8 @@ func (m *selfDecodingMap) UnmarshalMapstructure(v any) error {
 			(*m)[k] = fmt.Sprint(e)
 		}
 	default:
-		return fmt.Errorf("decoding %T", v)
+		err := fmt.Errorf("decoding %T", v)
+		return err
 	}
 	return nil
 }

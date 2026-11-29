@@ -39,13 +39,15 @@ var plainShape = regexp.MustCompile(PlainRegex)
 func Member(v any) (string, bool) {
 	s, ok := v.(string)
 	if !ok {
-		return Number(v)
+		number, matched := Number(v)
+		return number, matched
 	}
 	if len(s) > MaxMemberLength || !plainShape.MatchString(s) {
 		return "", false
 	}
 	text, err := core.DecimalText(v) // v, not s: boxing s again would allocate on every row a filter reads
-	return text, err == nil
+	matched := err == nil
+	return text, matched
 }
 
 // Number is the canonical text (core.DecimalText) of a decoded JSON document
@@ -84,10 +86,12 @@ func Value(v any) (string, bool) {
 	var s string
 	switch x := v.(type) {
 	case int64:
-		return strconv.FormatInt(x, 10), true
+		text := strconv.FormatInt(x, 10)
+		return text, true
 	case float64:
 		text, err := core.DecimalText(x)
-		return text, err == nil
+		ok := err == nil
+		return text, ok
 	case string:
 		s = x
 	default:
@@ -95,13 +99,16 @@ func Value(v any) (string, bool) {
 	}
 	if strings.HasPrefix(s, `"`) {
 		var member string
-		if err := json.Unmarshal([]byte(s), &member); err != nil {
+		err := json.Unmarshal([]byte(s), &member)
+		if err != nil {
 			return "", false
 		}
-		return Member(member)
+		text, ok := Member(member)
+		return text, ok
 	}
 	text, err := core.DecimalText(json.Number(s))
-	return text, err == nil
+	ok := err == nil
+	return text, ok
 }
 
 // Float32Value is the canonical text of a SQLite value read as a float32
@@ -122,7 +129,8 @@ func Float32Value(v any) (string, bool) {
 	case float64:
 		s = strconv.FormatFloat(x, 'g', -1, 64)
 	case string:
-		return float32Text(x)
+		text, ok := float32Text(x)
+		return text, ok
 	default:
 		return "", false
 	}
@@ -131,7 +139,8 @@ func Float32Value(v any) (string, bool) {
 		return "", false
 	}
 	text, err := core.DecimalText(float32(f))
-	return text, err == nil
+	ok := err == nil
+	return text, ok
 }
 
 // float32Text is a JSON number literal's float32, as Float32Value reads it.
@@ -144,7 +153,8 @@ func float32Text(s string) (string, bool) {
 		return "", false
 	}
 	text, err := core.DecimalText(float32(f))
-	return text, err == nil
+	ok := err == nil
+	return text, ok
 }
 
 // Key signs of a decimal key's first byte: negatives, zero and positives
@@ -171,7 +181,8 @@ const exponentBias = 1 << 15
 // follows, so a greater magnitude orders lower. text must be canonical.
 func Key(text string) []byte {
 	if text == "0" {
-		return []byte{keyZero}
+		key := []byte{keyZero}
+		return key
 	}
 	neg := strings.HasPrefix(text, "-")
 	if neg {
@@ -190,12 +201,14 @@ func Key(text string) []byte {
 	key := make([]byte, 0, len(digits)+4)
 	if !neg {
 		key = append(key, keyPositive, byte(biased>>8), byte(biased))
-		return append(key, digits...)
+		key = append(key, digits...)
+		return key
 	}
 	biased = ^biased
 	key = append(key, keyNegative, byte(biased>>8), byte(biased))
 	for i := range len(digits) {
 		key = append(key, '0'+'9'-digits[i])
 	}
-	return append(key, keyTerminator)
+	key = append(key, keyTerminator)
+	return key
 }

@@ -42,17 +42,21 @@ func RenderPreconditions(d SQLDialect, pre []Precondition, bind func(any) string
 	unmet.WriteString("CASE")
 	for i, p := range pre {
 		if len(p.Member) == 0 {
-			return "", "", fmt.Errorf("patch: precondition of operation %d (%s) names no member of column %s", p.Op, p.Path, p.Column)
+			err = fmt.Errorf("patch: precondition of operation %d (%s) names no member of column %s", p.Op, p.Path, p.Column)
+			return "", "", err
 		}
 		cond, err := p.condition(d, bind)
 		if err != nil {
-			return "", "", dialectError("precondition", p.Path, err)
+			err = dialectError("precondition", p.Path, err)
+			return "", "", err
 		}
 		conds[i] = cond
 		fmt.Fprintf(&unmet, " WHEN NOT %s THEN %d", cond, p.Op)
 	}
 	unmet.WriteString(" END")
-	return "(" + strings.Join(conds, " AND ") + ")", unmet.String(), nil
+	all = "(" + strings.Join(conds, " AND ") + ")"
+	firstUnmet = unmet.String()
+	return all, firstUnmet, nil
 }
 
 // condition is p as a condition on the stored row that is never NULL. A
@@ -65,9 +69,12 @@ func (p Precondition) condition(d SQLDialect, bind func(any) string) (string, er
 		return "", err
 	}
 	if p.Exists {
-		return d.HasMember(doc, p.Member, bind)
+		var condition string
+		condition, err = d.HasMember(doc, p.Member, bind)
+		return condition, err
 	}
-	return d.IsObject(doc, p.Member[:len(p.Member)-1], bind)
+	condition, err := d.IsObject(doc, p.Member[:len(p.Member)-1], bind)
+	return condition, err
 }
 
 // memberTokens are the tokens of op's path below the field its column
@@ -81,7 +88,8 @@ func memberTokens(op *PatchOperation) []string {
 	if err != nil || len(tokens) < 2 {
 		return nil
 	}
-	return tokens[1:]
+	values := tokens[1:]
+	return values
 }
 
 // indexLike matches a token PostgreSQL reads as an array index, which
@@ -108,24 +116,30 @@ func checkMemberPath(schema *PatchSchema, op *PatchOperation) error {
 	field, ok := schema.pathSet().resolve(core.FormatPointer(tokens[0]))
 	if ok {
 		if field.DataType == core.FieldTypeArray {
-			return notCompilable(op, fmt.Sprintf("%s writes an element of a native array, which compiles to SQL only as an add at its end (%s) or the whole array", op.Path, core.FormatPointer(tokens[0], "-")))
+			err = notCompilable(op, fmt.Sprintf("%s writes an element of a native array, which compiles to SQL only as an add at its end (%s) or the whole array", op.Path, core.FormatPointer(tokens[0], "-")))
+			return err
 		}
 		if !documentType(field.DataType) {
-			return notCompilable(op, fmt.Sprintf("%s is a member of a %s field, not of a JSON document", op.Path, field.DataType))
+			err = notCompilable(op, fmt.Sprintf("%s is a member of a %s field, not of a JSON document", op.Path, field.DataType))
+			return err
 		}
 		t = field.GoType
 	}
 	for _, token := range tokens[1:] {
 		declared := derefType(t)
 		if declared != nil && core.CustomJSON(declared) {
-			return notCompilable(op, fmt.Sprintf("%s is a member of %s, which decodes itself, so SQL cannot hold the stored document to it", op.Path, gowalker.TypeText(declared)))
+			err = notCompilable(op, fmt.Sprintf("%s is a member of %s, which decodes itself, so SQL cannot hold the stored document to it", op.Path, gowalker.TypeText(declared)))
+			return err
 		}
-		switch shapeOf(t) {
+		shape := shapeOf(t)
+		switch shape {
 		case shapeArray:
-			return notCompilable(op, fmt.Sprintf("%s writes an array element, which compiles to SQL only as the whole array", op.Path))
+			err = notCompilable(op, fmt.Sprintf("%s writes an array element, which compiles to SQL only as the whole array", op.Path))
+			return err
 		case shapeUnknown:
 			if indexLike.MatchString(token) {
-				return notCompilable(op, fmt.Sprintf("%s names member %q, which reads as an array index where the document's type does not make its parent an object", op.Path, token))
+				err = notCompilable(op, fmt.Sprintf("%s names member %q, which reads as an array index where the document's type does not make its parent an object", op.Path, token))
+				return err
 			}
 		}
 		t = memberType(t, token)
@@ -141,7 +155,8 @@ func derefType(t reflect.Type) reflect.Type {
 }
 
 func documentType(t core.FieldType) bool {
-	return t == "" || t == core.FieldTypeJSON || t == core.FieldTypeObject || t == core.FieldTypeAny
+	ok := t == "" || t == core.FieldTypeJSON || t == core.FieldTypeObject || t == core.FieldTypeAny
+	return ok
 }
 
 func notCompilable(op *PatchOperation, why string) error {
@@ -167,11 +182,13 @@ func shapeOf(t reflect.Type) memberShape {
 	if t == nil || untypedDocument(t) || core.CustomJSON(t) {
 		return shapeUnknown
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Struct, reflect.Map:
 		return shapeObject
 	case reflect.Slice, reflect.Array:
-		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+		matched := t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
+		if matched {
 			return shapeUnknown
 		}
 		return shapeArray
@@ -184,15 +201,19 @@ func memberType(t reflect.Type, name string) reflect.Type {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t == nil || shapeOf(t) != shapeObject {
+	matched := t == nil || shapeOf(t) != shapeObject
+	if matched {
 		return nil
 	}
-	if t.Kind() == reflect.Map {
-		return t.Elem()
+	kind := t.Kind()
+	if kind == reflect.Map {
+		elem := t.Elem()
+		return elem
 	}
 	f := jsonMember(t, name)
 	if f != nil {
-		return f.Type()
+		fType := f.Type()
+		return fType
 	}
 	return nil
 }

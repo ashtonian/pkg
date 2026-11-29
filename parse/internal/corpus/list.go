@@ -32,7 +32,10 @@ import (
 // governedTables are the fixture's tables, each with its rows: the memory
 // store's and the databases'.
 func governedTables() []govTable {
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	tables := []govTable{
 		{sqlTable{name: "documents", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), text("title")}}, [][]any{
 			{"a1", "A", "alpha"}, {"a2", "A", "beta"}, {"b1", "B", "gamma"}, {"b2", "B", "delta"},
@@ -73,7 +76,8 @@ type govTable struct {
 
 // govDeleted is a deleted_at value: a timestamp in each store.
 func govDeleted() time.Time {
-	return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	deleted := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	return deleted
 }
 
 // loadGoverned creates and fills the fixture's tables on a fresh database
@@ -84,7 +88,8 @@ func loadGoverned(t *testing.T, b sqlBackend) *parse.Resource[parsetest.GovDocum
 	for _, tb := range governedTables() {
 		b.load(t, db, tb.sqlTable, tb.rows)
 	}
-	return parsetest.GovernedDocuments(t, p)
+	governed := parsetest.GovernedDocuments(t, p)
+	return governed
 }
 
 // A governed list holds its rows and each row's relations to the row's
@@ -100,7 +105,8 @@ func governedListsMemory(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		r := loadGoverned(t, b)
 		runGovernedMemory(t, r, func(t *testing.T, filterJSON string) governedResult {
-			return listGoverned(t, b, r, filterJSON, parse.Scope{Governance: parsetest.GovernanceA()})
+			sqlResult := listGoverned(t, b, r, filterJSON, parse.Scope{Governance: parsetest.GovernanceA()})
+			return sqlResult
 		})
 	})
 }
@@ -155,7 +161,8 @@ func governedIncludes() []string {
 
 func listGoverned(t *testing.T, b sqlBackend, r *parse.Resource[parsetest.GovDocument], filterJSON string, scope parse.Scope) governedResult {
 	t.Helper()
-	return listRelated(t, b, r, filterJSON, scope, governedIncludes())
+	governed := listRelated(t, b, r, filterJSON, scope, governedIncludes())
+	return governed
 }
 
 // listRelated lists filterJSON under scope on r's provider, b's, including
@@ -298,7 +305,8 @@ func (m governedMemory) list(t *testing.T, r *parse.Resource[parsetest.GovDocume
 
 	byTenant := map[string][]map[string]any{}
 	for _, row := range m[r.Table()] {
-		if m.selects(t, policy, r.Table(), row) {
+		table := r.Table()
+		if m.selects(t, policy, table, row) {
 			tenant, ok := row[r.TenantColumnName()].(string)
 			require.True(t, ok)
 			byTenant[tenant] = append(byTenant[tenant], row)
@@ -313,7 +321,8 @@ func (m governedMemory) list(t *testing.T, r *parse.Resource[parsetest.GovDocume
 		}
 		var keys []core.Key
 		for _, row := range byTenant[tenant] {
-			if f == nil || m.selects(t, f.AST(), r.Table(), row) {
+			matched := f == nil || m.selects(t, f.AST(), r.Table(), row)
+			if matched {
 				id, ok := row["id"].(string)
 				require.True(t, ok)
 				res.ids = append(res.ids, id)
@@ -343,24 +352,27 @@ func (m governedMemory) selects(t *testing.T, ast *filter.FilterAST, table strin
 	}
 	truth, err := filter.Evaluate(ast.Root, governedRow(table, row))
 	require.NoError(t, err)
-	return truth == filter.True
+	selects := truth == filter.True
+	return selects
 }
 
 // governedRow reads a table's row by its qualified columns (table.column).
 func governedRow(table string, row map[string]any) filter.ColumnRow {
-	return func(column filter.ColumnRef) (any, bool) {
+	columnRow := func(column filter.ColumnRef) (any, bool) {
 		if column.Table != table {
 			return nil, false
 		}
 		v, ok := row[column.Column]
 		return v, ok
 	}
+	return columnRow
 }
 
 func (m governedMemory) selected(l *filter.Lookup) ([]map[string]any, error) {
 	rows, ok := m[l.Table]
 	if !ok {
-		return nil, fmt.Errorf("no table %q", l.Table)
+		err := fmt.Errorf("no table %q", l.Table)
+		return nil, err
 	}
 	var out []map[string]any
 	for _, row := range rows {
@@ -371,7 +383,8 @@ func (m governedMemory) selected(l *filter.Lookup) ([]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ok && l.Filter != nil && l.Filter.AST() != nil && l.Filter.AST().Root != nil {
+		matched := ok && l.Filter != nil && l.Filter.AST() != nil && l.Filter.AST().Root != nil
+		if matched {
 			truth, err := filter.Evaluate(l.Filter.AST().Root, governedRow(l.Table, row))
 			if err != nil {
 				return nil, err
@@ -401,7 +414,8 @@ func (m governedMemory) LookupValues(_ context.Context, l *filter.Lookup) ([]any
 }
 
 func (m governedMemory) LookupFilteredValues(ctx context.Context, l *filter.Lookup) ([]any, error) {
-	return m.LookupValues(ctx, l)
+	filteredValues, err := m.LookupValues(ctx, l)
+	return filteredValues, err
 }
 
 func (m governedMemory) LookupPairs(_ context.Context, l *filter.Lookup, owner []string) (iter.Seq2[filter.IncludePair, error], error) {
@@ -409,7 +423,7 @@ func (m governedMemory) LookupPairs(_ context.Context, l *filter.Lookup, owner [
 	if err != nil {
 		return nil, err
 	}
-	return func(yield func(filter.IncludePair, error) bool) {
+	pairs := func(yield func(filter.IncludePair, error) bool) {
 		for _, row := range rows {
 			o, err := governedProject(l.Table, row, owner)
 			if err != nil {
@@ -425,7 +439,8 @@ func (m governedMemory) LookupPairs(_ context.Context, l *filter.Lookup, owner [
 				return
 			}
 		}
-	}, nil
+	}
+	return pairs, nil
 }
 
 // lookupColumns are the columns l projects.
@@ -444,12 +459,14 @@ func governedProject(table string, row map[string]any, columns []string) (any, e
 	for i, c := range columns {
 		v, ok := row[c]
 		if !ok {
-			return nil, fmt.Errorf("table %s has no column %q", table, c)
+			err := fmt.Errorf("table %s has no column %q", table, c)
+			return nil, err
 		}
 		key[i] = v
 	}
 	if len(key) == 1 {
-		return key[0], nil
+		project := key[0]
+		return project, nil
 	}
 	return key, nil
 }
@@ -505,7 +522,10 @@ func mixedDevices[O, R any](p *parse.Provider, prefix string) *parse.Resource[mi
 // device.
 func loadMixed[O, R any](t *testing.T, b sqlBackend, db *sql.DB, prefix string) {
 	t.Helper()
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	owner, related := column[O]("tenant_id").required(), column[R]("tenant_id").required()
 	b.load(t, db, sqlTable{name: prefix + "devices", key: []string{"id"}, columns: []sqlColumn{text("id"), owner}},
 		[][]any{{"d1", mixU1}, {"d2", mixU2}, {"d3", mixU2}})
@@ -549,14 +569,16 @@ func runGovernedMixedTypes(t *testing.T, b sqlBackend) {
 		loadMixed[uuid.UUID, string](t, b, db, "u_")
 		r := mixedDevices[uuid.UUID, string](p, "u_")
 		check(t, func(f string) governedResult {
-			return listRelated(t, b, r, f, parse.Scope{Governance: governance}, mixRelations())
+			related := listRelated(t, b, r, f, parse.Scope{Governance: governance}, mixRelations())
+			return related
 		})
 	})
 	t.Run("string owner, uuid related tables", func(t *testing.T) {
 		loadMixed[string, uuid.UUID](t, b, db, "s_")
 		r := mixedDevices[string, uuid.UUID](p, "s_")
 		check(t, func(f string) governedResult {
-			return listRelated(t, b, r, f, parse.Scope{Governance: governance}, mixRelations())
+			related := listRelated(t, b, r, f, parse.Scope{Governance: governance}, mixRelations())
+			return related
 		})
 	})
 }
@@ -591,14 +613,16 @@ func runListBodyTransport(t *testing.T, b sqlBackend) {
 		t.Helper()
 		req, err := parsehttp.ParseList(r, gizmos)
 		require.NoError(t, err)
-		return listPage(t, gizmos, req, parse.Scope{})
+		page := listPage(t, gizmos, req, parse.Scope{})
+		return page
 	}
 	get := func(cursor string) *http.Request {
 		q := url.Values{filter.ParamFilter: {doc}, filter.ParamSort: {"name,-rank"}}
 		if cursor != "" {
 			q.Set(filter.ParamCursor, cursor)
 		}
-		return httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/gizmos?"+q.Encode(), nil)
+		requestWithContext := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/gizmos?"+q.Encode(), nil)
+		return requestWithContext
 	}
 	post := func(cursor string) *http.Request {
 		body := map[string]any{"filter": json.RawMessage(doc), "sort": "name,-rank"}
@@ -612,7 +636,8 @@ func runListBodyTransport(t *testing.T, b sqlBackend) {
 		return r
 	}
 	ids := func(p *filter.Page[gizmo]) []int {
-		return parsetest.ItemIDs(p.Items, func(g gizmo) int { return g.ID })
+		ids := parsetest.ItemIDs(p.Items, func(g gizmo) int { return g.ID })
+		return ids
 	}
 
 	first := page(get(""))

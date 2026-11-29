@@ -150,15 +150,20 @@ type fakeRows struct {
 	err  error
 }
 
-func (f *fakeRows) Next() bool { return f.i < len(f.rows) }
+func (f *fakeRows) Next() bool {
+	ok := f.i < len(f.rows)
+	return ok
+}
 func (f *fakeRows) Scan(dest ...any) error {
 	if len(dest) != 2 {
-		return errors.New("expected 2 dest columns")
+		err := errors.New("expected 2 dest columns")
+		return err
 	}
 	for i := range dest {
 		value, ok := dest[i].(*any)
 		if !ok {
-			return errors.New("expected *any destination")
+			err := errors.New("expected *any destination")
+			return err
 		}
 		*value = f.rows[f.i][i]
 	}
@@ -178,7 +183,8 @@ func TestIncludeQueryScan_GroupsByOwnerAndReportsTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if want := map[string][]string{"w1": {"t1", "t2"}, "w2": {"t1", "t3"}}; !reflect.DeepEqual(out.IDs, want) {
+	want := map[string][]string{"w1": {"t1", "t2"}, "w2": {"t1", "t3"}}
+	if !reflect.DeepEqual(out.IDs, want) {
 		t.Errorf("IDs = %v, want %v", out.IDs, want)
 	}
 	if !slices.Equal(out.Truncated, []string{"w2"}) {

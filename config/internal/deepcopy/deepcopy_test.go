@@ -9,7 +9,8 @@ import (
 )
 
 func copyOf[T any](v T) T {
-	return Value(reflect.ValueOf(v)).Interface().(T)
+	value := Value(reflect.ValueOf(v)).Interface().(T)
+	return value
 }
 
 // Sharing and cycles inside the original survive the copy without it

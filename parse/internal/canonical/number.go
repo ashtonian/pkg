@@ -41,9 +41,11 @@ func numberForm(literal json.Number) json.Number {
 	scale := exponent.add(-len(fraction)).negate()
 	if scale.positive() {
 		if coefficient == "" {
-			return json.Number("0e-" + scale.digits)
+			form := json.Number("0e-" + scale.digits)
+			return form
 		}
-		return json.Number(sign + coefficient + "e-" + scale.digits)
+		form := json.Number(sign + coefficient + "e-" + scale.digits)
+		return form
 	}
 	if coefficient == "" {
 		return "0"
@@ -53,9 +55,11 @@ func numberForm(literal json.Number) json.Number {
 	// length, so the value's exponent is not negative.
 	power := exponent.add(len(coefficient) - len(digits) - len(fraction))
 	if power.digits == "" {
-		return json.Number(sign + digits)
+		form := json.Number(sign + digits)
+		return form
 	}
-	return json.Number(sign + digits + "e" + power.digits)
+	form := json.Number(sign + digits + "e" + power.digits)
+	return form
 }
 
 // integer is an integer of any size: its sign and its decimal digits
@@ -120,7 +124,10 @@ func (n integer) negate() integer {
 	return negated
 }
 
-func (n integer) positive() bool { return !n.negative && n.digits != "" }
+func (n integer) positive() bool {
+	positive := !n.negative && n.digits != ""
+	return positive
+}
 
 // addDigits is the decimal digits of digits + k.
 func addDigits(digits string, k uint64) string {
@@ -132,9 +139,11 @@ func addDigits(digits string, k uint64) string {
 		carry = v / 10
 	}
 	if carry > 0 {
-		return strconv.FormatUint(carry, 10) + string(b)
+		s := strconv.FormatUint(carry, 10) + string(b)
+		return s
 	}
-	return string(b)
+	s := string(b)
+	return s
 }
 
 // subtractDigits is the decimal digits of digits - k, where digits is
@@ -153,5 +162,6 @@ func subtractDigits(digits string, k uint64) string {
 		}
 		b[i] = byte('0' + d - take)
 	}
-	return strings.TrimLeft(string(b), "0")
+	trimLeft := strings.TrimLeft(string(b), "0")
+	return trimLeft
 }

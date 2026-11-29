@@ -53,7 +53,8 @@ func (d *Database) Pool() *pgxpool.Pool { return d.pool }
 func (d *Database) Ping(ctx context.Context) error {
 	err := d.pool.Ping(ctx)
 	if err != nil {
-		return fmt.Errorf("parsepgx: pinging the database: %w", err)
+		err = fmt.Errorf("parsepgx: pinging the database: %w", err)
+		return err
 	}
 	return nil
 }
@@ -95,7 +96,8 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
-		return nil, fmt.Errorf("parsepgx: opening the pool: %w", err)
+		err = fmt.Errorf("parsepgx: opening the pool: %w", err)
+		return nil, err
 	}
 	configured := []Option{
 		Collation(collation),
@@ -119,7 +121,8 @@ func collationNamed(name string) (filter.PostgresCollation, error) {
 	case "C":
 		return filter.CollationC, nil
 	}
-	return 0, fmt.Errorf("parsepgx: collation: %q: want pg_c_utf8 or C", name)
+	err := fmt.Errorf("parsepgx: collation: %q: want pg_c_utf8 or C", name)
+	return 0, err
 }
 
 // pool is the pool configuration for cfg.DSN with cfg's limits. A DSN pgx
@@ -127,44 +130,57 @@ func collationNamed(name string) (filter.PostgresCollation, error) {
 func (cfg Config) pool() (*pgxpool.Config, error) {
 	switch {
 	case cfg.DSN == "":
-		return nil, errors.New("parsepgx: dsn: empty")
+		err := errors.New("parsepgx: dsn: empty")
+		return nil, err
 	case cfg.SettleTimeout <= 0:
-		return nil, fmt.Errorf("parsepgx: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		err := fmt.Errorf("parsepgx: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		return nil, err
 	case cfg.MaxConns < 1:
-		return nil, fmt.Errorf("parsepgx: max_conns: %d: must be at least 1", cfg.MaxConns)
+		err := fmt.Errorf("parsepgx: max_conns: %d: must be at least 1", cfg.MaxConns)
+		return nil, err
 	case cfg.MinConns < 0 || cfg.MinConns > cfg.MaxConns:
-		return nil, fmt.Errorf("parsepgx: min_conns: %d: must be from 0 to max_conns (%d)", cfg.MinConns, cfg.MaxConns)
+		err := fmt.Errorf("parsepgx: min_conns: %d: must be from 0 to max_conns (%d)", cfg.MinConns, cfg.MaxConns)
+		return nil, err
 	case cfg.MaxConnLifetime <= 0:
-		return nil, fmt.Errorf("parsepgx: max_conn_lifetime: %s: must be positive", cfg.MaxConnLifetime)
+		err := fmt.Errorf("parsepgx: max_conn_lifetime: %s: must be positive", cfg.MaxConnLifetime)
+		return nil, err
 	case cfg.MaxConnIdleTime <= 0:
-		return nil, fmt.Errorf("parsepgx: max_conn_idle_time: %s: must be positive", cfg.MaxConnIdleTime)
+		err := fmt.Errorf("parsepgx: max_conn_idle_time: %s: must be positive", cfg.MaxConnIdleTime)
+		return nil, err
 	case cfg.HealthCheckPeriod <= 0:
-		return nil, fmt.Errorf("parsepgx: health_check_period: %s: must be positive", cfg.HealthCheckPeriod)
+		err := fmt.Errorf("parsepgx: health_check_period: %s: must be positive", cfg.HealthCheckPeriod)
+		return nil, err
 	case cfg.ConnectTimeout <= 0:
-		return nil, fmt.Errorf("parsepgx: connect_timeout: %s: must be positive", cfg.ConnectTimeout)
+		err := fmt.Errorf("parsepgx: connect_timeout: %s: must be positive", cfg.ConnectTimeout)
+		return nil, err
 	}
 	kind, kindErr := dialect.KindOfDSN(cfg.DSN)
 	if kindErr == nil && kind != dialect.KindPostgres {
-		return nil, fmt.Errorf("parsepgx: dsn: a %s connection string", kind)
+		err := fmt.Errorf("parsepgx: dsn: a %s connection string", kind)
+		return nil, err
 	}
 	// A URL of another scheme is refused as KindOfDSN names it; pgx reads
 	// the keyword/value form, which KindOfDSN does not judge.
 	_, isURL := dialect.URLScheme(cfg.DSN)
 	if isURL && kindErr != nil {
-		return nil, fmt.Errorf("parsepgx: dsn: %w", kindErr)
+		err := fmt.Errorf("parsepgx: dsn: %w", kindErr)
+		return nil, err
 	}
 	connConfig, err := pgx.ParseConfig(cfg.DSN)
 	if err != nil {
-		return nil, errors.New("parsepgx: dsn: not a PostgreSQL connection string pgx reads")
+		err = errors.New("parsepgx: dsn: not a PostgreSQL connection string pgx reads")
+		return nil, err
 	}
 	for param := range connConfig.RuntimeParams {
 		if strings.HasPrefix(param, "pool_") {
-			return nil, fmt.Errorf("parsepgx: dsn: %s: the pool is set by the max_conns, min_conns and other pool settings", param)
+			err = fmt.Errorf("parsepgx: dsn: %s: the pool is set by the max_conns, min_conns and other pool settings", param)
+			return nil, err
 		}
 	}
 	poolConfig, err := pgxpool.ParseConfig(cfg.DSN)
 	if err != nil {
-		return nil, errors.New("parsepgx: dsn: not a PostgreSQL connection string pgx reads")
+		err = errors.New("parsepgx: dsn: not a PostgreSQL connection string pgx reads")
+		return nil, err
 	}
 	poolConfig.MaxConns = cfg.MaxConns
 	poolConfig.MinConns = cfg.MinConns

@@ -40,26 +40,39 @@ type Record struct {
 // relative tokens resolve against.
 var (
 	Base = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	Now  = func() time.Time { return Base.Add(3 * time.Second) }
+	Now  = func() time.Time {
+		now := Base.Add(3 * time.Second)
+		return now
+	}
 )
 
-func at(sec int) *time.Time { return new(Base.Add(time.Duration(sec) * time.Second)) }
+func at(sec int) *time.Time {
+	p := new(Base.Add(time.Duration(sec) * time.Second))
+	return p
+}
 
 func ref(n int) *uuid.UUID {
 	id := uuid.MustParse("0198a3c2-7a1e-7c00-8000-00000000000" + string(rune('0'+n)))
-	return &id
+	p := &id
+	return p
 }
 
-func loc(lat, lon float64) map[string]float64 { return map[string]float64{"lat": lat, "lon": lon} }
+func loc(lat, lon float64) map[string]float64 {
+	entries := map[string]float64{"lat": lat, "lon": lon}
+	return entries
+}
 
-func amount(s string) *decimal.Decimal { return new(decimal.RequireFromString(s)) }
+func amount(s string) *decimal.Decimal {
+	p := new(decimal.RequireFromString(s))
+	return p
+}
 
 // Records is the fixture data. Row d is NULL in every column but id; g's
 // document stores its integer as 1.0 with keys in a different order than
 // the cases name them. The amounts order differently as numbers than as
 // text (9.5 < 10 < 10.25), and h's is stored with a scale (10.00).
 func Records() []Record {
-	return []Record{
+	records := []Record{
 		{ID: "a", Name: new("Alpha"), Count: new(int64(1)), Score: new(1.5), Amount: amount("10.25"), Active: new(true), At: at(1), Ref: ref(1),
 			Doc: json.RawMessage(`{"env":"prod","n":1,"tags":["x","y"]}`), Tags: []string{"x", "y"}, Loc: loc(10, 10)},
 		{ID: "b", Name: new("beta"), Count: new(int64(2)), Score: new(2.5), Amount: amount("9.5"), Active: new(false), At: at(2), Ref: ref(2),
@@ -76,6 +89,7 @@ func Records() []Record {
 		{ID: "h", Name: new(`back\slash`), Count: new(int64(9007199254740992)), Score: new(2.5), Amount: amount("10.00"), Active: new(true),
 			Doc: json.RawMessage(`{}`), Tags: []string{"y", "z"}, Loc: loc(25, 25)},
 	}
+	return records
 }
 
 // Case is one filter and the IDs it matches, in ID order.
@@ -100,12 +114,14 @@ func Parser(t testing.TB) *filter.FilterParser {
 	}
 	cfg := core.DefaultConfig()
 	cfg.Clock = Now
-	return filter.NewFilterParser(schema, cfg)
+	parser := filter.NewFilterParser(schema, cfg)
+	return parser
 }
 
 // Schema returns Record's generated filter schema.
 func Schema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[Record](core.NewSchemaGenerator())
+	schema, err := filter.GenerateFilterSchema[Record](core.NewSchemaGenerator())
+	return schema, err
 }
 
 // Run evaluates every case on backend.
@@ -132,7 +148,8 @@ func run(t *testing.T, parser *filter.FilterParser, cases []Case, backend Backen
 			if err != nil {
 				t.Fatalf("%s: %v", c.Filter, err)
 			}
-			if err := sameIDs(got, c.Want); err != nil {
+			err = sameIDs(got, c.Want)
+			if err != nil {
 				t.Fatalf("%s: %v", c.Filter, err)
 			}
 		})
@@ -141,8 +158,10 @@ func run(t *testing.T, parser *filter.FilterParser, cases []Case, backend Backen
 
 // sameIDs fails unless got holds want's ids, in any order.
 func sameIDs(got, want []string) error {
-	if got = slices.Sorted(slices.Values(got)); !slices.Equal(got, want) {
-		return fmt.Errorf("got ids %v, want %v", got, want)
+	got = slices.Sorted(slices.Values(got))
+	if !slices.Equal(got, want) {
+		err := fmt.Errorf("got ids %v, want %v", got, want)
+		return err
 	}
 	return nil
 }

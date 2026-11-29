@@ -163,7 +163,8 @@ func applierFailingMemberOperationAgreesWithTheDatabase(t *testing.T, engine Eng
 		var args []any
 		_, firstUnmet, err := patch.RenderPreconditions(d, res.Preconditions, func(v any) string {
 			args = append(args, v)
-			return d.Placeholder(len(args))
+			bind := d.Placeholder(len(args))
+			return bind
 		})
 		require.NoError(t, err)
 		var unmet int

@@ -24,7 +24,8 @@ func TestParseOrigin(t *testing.T) {
 			t.Errorf("ParseOrigin(%q): %v", tt.raw, err)
 			continue
 		}
-		if got.String() != tt.want {
+		gotString := got.String()
+		if gotString != tt.want {
 			t.Errorf("ParseOrigin(%q) = %s, want %s", tt.raw, got, tt.want)
 		}
 	}
@@ -32,7 +33,8 @@ func TestParseOrigin(t *testing.T) {
 
 func TestParseOriginRejects(t *testing.T) {
 	for _, raw := range []string{"", "/relative", "api.example.com", "ftp://h", "https://", "https://user:pw@h", "://bad"} {
-		if o, err := ParseOrigin(raw); err == nil {
+		o, err := ParseOrigin(raw)
+		if err == nil {
 			t.Errorf("ParseOrigin(%q) = %s, want an error", raw, o)
 		}
 	}
@@ -44,7 +46,8 @@ func TestOriginEquality(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return OriginOf(u)
+		originOf := OriginOf(u)
+		return originOf
 	}
 	same := [][2]string{
 		{"https://h/a", "https://h:443/b"},
@@ -52,7 +55,8 @@ func TestOriginEquality(t *testing.T) {
 		{"http://h", "http://h:80"},
 	}
 	for _, p := range same {
-		if origin(p[0]) != origin(p[1]) {
+		o := origin(p[0])
+		if o != origin(p[1]) {
 			t.Errorf("%s and %s should be the same origin", p[0], p[1])
 		}
 	}
@@ -63,11 +67,13 @@ func TestOriginEquality(t *testing.T) {
 		{"https://h", "https://h.evil.example"},
 	}
 	for _, p := range different {
-		if origin(p[0]) == origin(p[1]) {
+		o := origin(p[0])
+		if o == origin(p[1]) {
 			t.Errorf("%s and %s should be different origins", p[0], p[1])
 		}
 	}
-	if !OriginOf(nil).IsZero() || !origin("mailto:a@b").IsZero() {
+	unexpected := !OriginOf(nil).IsZero() || !origin("mailto:a@b").IsZero()
+	if unexpected {
 		t.Error("nil and non-http URLs have the zero origin")
 	}
 }

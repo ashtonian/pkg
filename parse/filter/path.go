@@ -56,7 +56,8 @@ func (p *JSONPath) document(d dialect.Dialect) string {
 	if p.element {
 		return p.alias
 	}
-	return columnSQL(d, p.Table, p.Column, p.Expr)
+	document := columnSQL(d, p.Table, p.Column, p.Expr)
+	return document
 }
 
 // pathMemberChars are the characters a path member is made of.
@@ -78,32 +79,39 @@ const pathTypeNames = "string, int, float, decimal, bool, timestamp or uuid"
 // element type.
 func (p *JSONPath) validate(t, elem core.FieldType, maxDepth int) error {
 	if p.Column == "" && p.Expr == "" {
-		return fmt.Errorf("path has no document column")
+		err := fmt.Errorf("path has no document column")
+		return err
 	}
 	if len(p.Segments) == 0 {
-		return fmt.Errorf("path has no members")
+		err := fmt.Errorf("path has no members")
+		return err
 	}
 	if maxDepth > 0 && len(p.Segments) > maxDepth {
-		return fmt.Errorf("path %s is %d members deep, above the maximum %d", strings.Join(p.Segments, "."), len(p.Segments), maxDepth)
+		err := fmt.Errorf("path %s is %d members deep, above the maximum %d", strings.Join(p.Segments, "."), len(p.Segments), maxDepth)
+		return err
 	}
 	for _, s := range p.Segments {
 		if !pathSegment.MatchString(s) {
-			return fmt.Errorf("path member %q is not an identifier: 1 to %d of %s", s, MaxPathMemberLen, pathMemberChars)
+			err := fmt.Errorf("path member %q is not an identifier: 1 to %d of %s", s, MaxPathMemberLen, pathMemberChars)
+			return err
 		}
 	}
 	switch p.Storage {
 	case StorageJSONB, StorageJSON, StorageText:
 	default:
-		return fmt.Errorf("unknown JSON storage %q", p.Storage)
+		err := fmt.Errorf("unknown JSON storage %q", p.Storage)
+		return err
 	}
 	if t == core.FieldTypeArray {
 		if !pathTypes[elem] {
-			return fmt.Errorf("path %s is an array of %s; an array member holds %s elements", strings.Join(p.Segments, "."), elem, pathTypeNames)
+			err := fmt.Errorf("path %s is an array of %s; an array member holds %s elements", strings.Join(p.Segments, "."), elem, pathTypeNames)
+			return err
 		}
 		return nil
 	}
 	if !pathTypes[t] {
-		return fmt.Errorf("path %s has type %s; paths hold %s members, or arrays of them", strings.Join(p.Segments, "."), t, pathTypeNames)
+		err := fmt.Errorf("path %s has type %s; paths hold %s members, or arrays of them", strings.Join(p.Segments, "."), t, pathTypeNames)
+		return err
 	}
 	return nil
 }
@@ -144,18 +152,22 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 // string element is a JSON string rather than JSON text.
 func PathValue(doc any, f *FieldSchema) (any, bool, error) {
 	if f.Path == nil {
-		return nil, false, fmt.Errorf("field %s is not a JSON path", f.ExternalName)
+		err := fmt.Errorf("field %s is not a JSON path", f.ExternalName)
+		return nil, false, err
 	}
 	if isElementPath(f) {
-		return nil, false, fmt.Errorf("field %s is an element path: read it on an element with ElementRow", f.ExternalName)
+		err := fmt.Errorf("field %s is an element path: read it on an element with ElementRow", f.ExternalName)
+		return nil, false, err
 	}
 	root, err := decodeDocument(doc)
 	if err != nil {
-		return nil, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return nil, false, err
 	}
 	v, present, err := decodedPathValue(root, f.Path.Segments, f.DataType, f.Elem)
 	if err != nil {
-		return nil, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return nil, false, err
 	}
 	return v, present, nil
 }
@@ -169,9 +181,11 @@ func decodedPathValue(root any, segs []string, t, elem core.FieldType) (any, boo
 		return nil, false, nil
 	}
 	if t == core.FieldTypeArray {
-		return arrayMember(v, elem)
+		member, matched, err := arrayMember(v, elem)
+		return member, matched, err
 	}
-	return pathMember(v, t)
+	member, matched, err := pathMember(v, t)
+	return member, matched, err
 }
 
 // memberAt is the JSON value at segs below root, a decoded document; ok is
@@ -183,7 +197,8 @@ func memberAt(root any, segs []string) (any, bool) {
 		if !ok {
 			return nil, false
 		}
-		if v, ok = obj[seg]; !ok {
+		v, ok = obj[seg]
+		if !ok {
 			return nil, false
 		}
 	}
@@ -207,7 +222,8 @@ func arrayMember(v any, elem core.FieldType) (any, bool, error) {
 			out = append(out, e)
 		}
 	}
-	return out, len(out) > 0, nil
+	matched := len(out) > 0
+	return out, matched, nil
 }
 
 func decodeDocument(doc any) (any, error) {
@@ -231,18 +247,22 @@ func decodeDocument(doc any) (any, error) {
 	default:
 		b, err := json.Marshal(d)
 		if err != nil {
-			return nil, fmt.Errorf("encode document: %w", err)
+			err = fmt.Errorf("encode document: %w", err)
+			return nil, err
 		}
 		data = b
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
 		return nil, nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var out any
-	if err := dec.Decode(&out); err != nil {
-		return nil, fmt.Errorf("decode document: %w", err)
+	err := dec.Decode(&out)
+	if err != nil {
+		err = fmt.Errorf("decode document: %w", err)
+		return nil, err
 	}
 	return out, nil
 }
@@ -264,13 +284,15 @@ func pathMember(v any, t core.FieldType) (any, bool, error) {
 		if !ok {
 			return nil, false, nil
 		}
-		return heldAs[json.Number](v, text), true, nil
+		value := heldAs[json.Number](v, text)
+		return value, true, nil
 	case core.FieldTypeDecimal:
 		text, ok := decimals.Member(v)
 		if !ok {
 			return nil, false, nil
 		}
-		return heldAs[string](v, text), true, nil
+		value := heldAs[string](v, text)
+		return value, true, nil
 	case core.FieldTypeBool:
 		b, ok := v.(bool)
 		return b, ok, nil
@@ -279,7 +301,8 @@ func pathMember(v any, t core.FieldType) (any, bool, error) {
 		if !ok {
 			return nil, false, nil
 		}
-		return canonicalTimestamp(v, s)
+		timestamp, matched, err := canonicalTimestamp(v, s)
+		return timestamp, matched, err
 	case core.FieldTypeUUID:
 		s, ok := v.(string)
 		if !ok {
@@ -289,9 +312,11 @@ func pathMember(v any, t core.FieldType) (any, bool, error) {
 		if !uuidShape.MatchString(lower) {
 			return nil, false, nil
 		}
-		return heldAs[string](v, lower), true, nil
+		value := heldAs[string](v, lower)
+		return value, true, nil
 	}
-	return nil, false, fmt.Errorf("path type %s is not supported", t)
+	err := fmt.Errorf("path type %s is not supported", t)
+	return nil, false, err
 }
 
 // heldAs is v itself when it already holds text as a T, and text as a T
@@ -301,7 +326,8 @@ func heldAs[T ~string](v any, text string) any {
 	if ok && string(held) == text {
 		return v
 	}
-	return T(text)
+	t := T(text)
+	return t
 }
 
 // memberType is the type a member read as a path of type t reads it
@@ -328,7 +354,8 @@ func canonicalTimestamp(v any, s string) (any, bool, error) {
 	if m == nil {
 		return nil, false, nil
 	}
-	return m[1] + "." + (m[3] + "000000000")[:9] + "Z", true, nil
+	text := m[1] + "." + (m[3] + "000000000")[:9] + "Z"
+	return text, true, nil
 }
 
 // asciiLower folds ASCII letters only, as SQLite's lower() does.
@@ -342,7 +369,11 @@ func asciiLower(s string) string {
 			b[i] = c + ('a' - 'A')
 		}
 	}
-	return string(b)
+	lower := string(b)
+	return lower
 }
 
-func isASCIIUpper(r rune) bool { return 'A' <= r && r <= 'Z' }
+func isASCIIUpper(r rune) bool {
+	ok := 'A' <= r && r <= 'Z'
+	return ok
+}

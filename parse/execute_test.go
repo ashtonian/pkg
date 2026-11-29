@@ -132,22 +132,28 @@ func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 		sentinel error
 	}{
 		{"a policy-scoped relation built without the target's policy", func(t *testing.T) error {
-			return build(t, devices, `{"labels":{"$some":{"name":"x"}}}`, parse.Scope{Tenant: "t1"})
+			err := build(t, devices, `{"labels":{"$some":{"name":"x"}}}`, parse.Scope{Tenant: "t1"})
+			return err
 		}, filter.ErrRelatedPolicyRequired},
 		{"a tenant-scoped pair table on a resource built without a tenant", func(t *testing.T) error {
-			return build(t, boards, `{"labels":"l1"}`, parse.Scope{})
+			err := build(t, boards, `{"labels":"l1"}`, parse.Scope{})
+			return err
 		}, filter.ErrRelationTenantRequired},
 		{"a policy naming a field the resource lacks", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "owner_org", Operator: filter.OpEq, Value: "o"})})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "owner_org", Operator: filter.OpEq, Value: "o"})})
+			return err
 		}, filter.ErrPolicyInvalid},
 		{"a policy $in with a scalar", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "name", Operator: filter.OpIn, Value: "a"})})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "name", Operator: filter.OpIn, Value: "a"})})
+			return err
 		}, filter.ErrPolicyInvalid},
 		{"a policy operator the field's type does not take", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "id", Operator: filter.OpLike, Value: "a%"})})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "id", Operator: filter.OpLike, Value: "a%"})})
+			return err
 		}, filter.ErrPolicyInvalid},
 		{"a policy negating an empty group", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: &filter.PolicyConstraints{And: []*filter.PolicyConstraints{{Not: true}}}})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: &filter.PolicyConstraints{And: []*filter.PolicyConstraints{{Not: true}}}})
+			return err
 		}, filter.ErrPolicyInvalid},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

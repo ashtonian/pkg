@@ -27,7 +27,8 @@ func nestedMerge(depth int) string {
 	}
 	b.WriteString(`{}`)
 	b.WriteString(strings.Repeat("}", depth+1))
-	return b.String()
+	merge := b.String()
+	return merge
 }
 
 // A member nested d objects deep is a d-segment pointer, bounded like one.
@@ -51,7 +52,8 @@ func TestParseMergePatch_BoundsNestedObjects(t *testing.T) {
 		for i := range n {
 			members[i] = fmt.Sprintf(`"o%d":{"x":%d}`, i, i)
 		}
-		return `{"doc":{` + strings.Join(members, ",") + `}}`
+		objects := `{"doc":{` + strings.Join(members, ",") + `}}`
+		return objects
 	}
 	_, err := patch.ParseMergePatch([]byte(objects(9)), patchtest.MergeSchema(""), nil) // 1 + 9 = MaxOperations
 	require.NoError(t, err)

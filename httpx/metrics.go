@@ -17,12 +17,14 @@ type MetricsTransport struct {
 // NewMetricsTransport creates a new metrics transport.
 func NewMetricsTransport(base http.RoundTripper, hook MetricsHook) (*MetricsTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("metrics: base transport is nil")
+		err := invalidConfig("metrics: base transport is nil")
+		return nil, err
 	}
-	return &MetricsTransport{
+	metricsTransport := &MetricsTransport{
 		base: base,
 		hook: metricsHookOrNoop(hook),
-	}, nil
+	}
+	return metricsTransport, nil
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -91,9 +93,11 @@ type LatencyHook struct {
 // NewLatencyHook creates a LatencyHook keeping the last window samples.
 func NewLatencyHook(window int) (*LatencyHook, error) {
 	if window < 1 {
-		return nil, invalidConfig("latency hook: window must be >= 1, got %d", window)
+		err := invalidConfig("latency hook: window must be >= 1, got %d", window)
+		return nil, err
 	}
-	return &LatencyHook{window: make([]time.Duration, 0, window)}, nil
+	latencyHook := &LatencyHook{window: make([]time.Duration, 0, window)}
+	return latencyHook, nil
 }
 
 func (h *LatencyHook) OnRequest(*http.Request) {}
@@ -142,7 +146,8 @@ func (h *LatencyHook) Avg() time.Duration {
 	if h.count == 0 {
 		return 0
 	}
-	return h.sum / time.Duration(h.count)
+	avg := h.sum / time.Duration(h.count)
+	return avg
 }
 
 // Min returns the smallest recorded latency.
@@ -165,7 +170,8 @@ func (h *LatencyHook) Recent() []time.Duration {
 	defer h.mu.Unlock()
 	out := make([]time.Duration, 0, len(h.window))
 	out = append(out, h.window[h.next:]...)
-	return append(out, h.window[:h.next]...)
+	out = append(out, h.window[:h.next]...)
+	return out
 }
 
 // Reset clears the aggregates and the window.
@@ -214,7 +220,8 @@ func (h *MultiHook) OnRetry(req *http.Request, attempt int, err error) {
 // OnRetryCause forwards to the hooks that implement RetryCauseHook.
 func (h *MultiHook) OnRetryCause(req *http.Request, attempt int, cause RetryCause, err error) {
 	for _, hook := range h.hooks {
-		if c, ok := hook.(RetryCauseHook); ok {
+		c, ok := hook.(RetryCauseHook)
+		if ok {
 			c.OnRetryCause(req, attempt, cause, err)
 		}
 	}

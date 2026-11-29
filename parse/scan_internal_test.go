@@ -24,7 +24,8 @@ var errJSONDecode = errors.New("custom JSON decoder rejected value")
 
 func (v *decodedJSON) UnmarshalJSON(raw []byte) error {
 	v.Calls++
-	if err := json.Unmarshal(raw, &v.Value); err != nil {
+	err := json.Unmarshal(raw, &v.Value)
+	if err != nil {
 		return err
 	}
 	if v.Value == "reject" {
@@ -33,7 +34,10 @@ func (v *decodedJSON) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func columnOf(target any) jsonColumn { return jsonColumn{target: reflect.ValueOf(target).Elem()} }
+func columnOf(target any) jsonColumn {
+	column := jsonColumn{target: reflect.ValueOf(target).Elem()}
+	return column
+}
 
 func TestJSONColumn_ReplacesOnlyAfterDecodeAndKeyValidation(t *testing.T) {
 	value := map[int]string{9: "retained"}
@@ -79,7 +83,10 @@ type textStoring map[core.FieldType]bool
 
 func (textStoring) Name() string { return "texty" }
 
-func (s textStoring) StoresAsText(t core.FieldType) bool { return s[t] }
+func (s textStoring) StoresAsText(t core.FieldType) bool {
+	storesAsText := s[t]
+	return storesAsText
+}
 
 // TestRowDecodeOf_DecodesOnlyTheTextItReads: a scan decodes the text a
 // provider stores a timestamp, a document or an array as, leaves every

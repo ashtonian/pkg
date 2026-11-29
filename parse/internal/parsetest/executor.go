@@ -19,5 +19,6 @@ type ExecItem struct {
 
 // ExecItems is the contract's resource on p.
 func ExecItems(p *parse.Provider) *parse.Resource[ExecItem] {
-	return parse.MustResource[ExecItem](p, "exec_items", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+	execItems := parse.MustResource[ExecItem](p, "exec_items", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+	return execItems
 }

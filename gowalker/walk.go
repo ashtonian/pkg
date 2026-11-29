@@ -34,7 +34,10 @@ const (
 type WalkLimits struct{ MaxDepth, MaxNodes int }
 
 // DefaultWalkLimits returns a copy of the depth-128, 100000-node walk budget.
-func DefaultWalkLimits() WalkLimits { return WalkLimits{MaxDepth: 128, MaxNodes: 100000} }
+func DefaultWalkLimits() WalkLimits {
+	defaultWalkLimits := WalkLimits{MaxDepth: 128, MaxNodes: 100000}
+	return defaultWalkLimits
+}
 
 type walkSettings struct {
 	limits    WalkLimits
@@ -49,18 +52,22 @@ type WalkOption func(*walkSettings) error
 
 // WithWalkLimits replaces the complete depth/node budget for one traversal.
 func WithWalkLimits(limits WalkLimits) WalkOption {
-	return func(s *walkSettings) error {
+	walkOption := func(s *walkSettings) error {
 		if limits.MaxDepth < 0 || limits.MaxNodes < 1 {
 			return ErrLimit
 		}
 		s.limits = limits
 		return nil
 	}
+	return walkOption
 }
 
 // WithLeaveEvents adds Leave after ordinary entries, including pruned nodes.
 // References and cycles remain terminal events without a Leave.
-func WithLeaveEvents() WalkOption { return func(s *walkSettings) error { s.leave = true; return nil } }
+func WithLeaveEvents() WalkOption {
+	walkOption := func(s *walkSettings) error { s.leave = true; return nil }
+	return walkOption
+}
 
 // WithDeclaredView makes [Schema.WalkType] follow each struct's
 // [Shape.DeclaredView] instead of its Fields: a named field by a FieldEdge
@@ -73,38 +80,43 @@ func WithLeaveEvents() WalkOption { return func(s *walkSettings) error { s.leave
 // included, along the routes that reach them; a FieldEdge's name and an
 // ElementEdge are a route's logical path. [Schema.WalkValue] refuses it.
 func WithDeclaredView() WalkOption {
-	return func(s *walkSettings) error { s.declared = true; return nil }
+	walkOption := func(s *walkSettings) error { s.declared = true; return nil }
+	return walkOption
 }
 
 // WithUnorderedMaps permits MapRange order for non-string-keyed maps. String-keyed
 // maps remain sorted. This option and WithMapKeyOrder are mutually exclusive.
 func WithUnorderedMaps() WalkOption {
-	return func(s *walkSettings) error { s.unordered = true; return nil }
+	walkOption := func(s *walkSettings) error { s.unordered = true; return nil }
+	return walkOption
 }
 
 // WithMapKeyOrder supplies a strict weak ordering for non-string map keys. String
 // map keys use lexical order regardless of this option. The comparator must not
 // mutate traversed values. Panics/side effects in callbacks are caller behavior.
 func WithMapKeyOrder(less func(reflect.Value, reflect.Value) bool) WalkOption {
-	return func(s *walkSettings) error {
+	walkOption := func(s *walkSettings) error {
 		if less == nil {
 			return ErrKey
 		}
 		s.less = less
 		return nil
 	}
+	return walkOption
 }
 
 func walkOptions(options []WalkOption) (walkSettings, error) {
 	if len(options) == 0 {
-		return walkSettings{limits: DefaultWalkLimits()}, nil
+		w := walkSettings{limits: DefaultWalkLimits()}
+		return w, nil
 	}
 	s := walkSettings{limits: DefaultWalkLimits()}
 	for _, option := range options {
 		if option == nil {
 			return s, ErrType
 		}
-		if err := option(&s); err != nil {
+		err := option(&s)
+		if err != nil {
 			return s, err
 		}
 	}

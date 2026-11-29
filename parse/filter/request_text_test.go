@@ -60,7 +60,10 @@ func TestRequestText_Refused(t *testing.T) {
 		plan := filter.CursorPlan{Keys: filter.Keyset(sort, filter.CursorKey{})}
 		for _, name := range []string{"a\x00b", "a\xffb"} {
 			value := row{ID: "a", Name: name}
-			token, err := plan.Token(false, func(col string) (any, error) { return filter.CursorValueByTag(value, "db", col) })
+			token, err := plan.Token(false, func(col string) (any, error) {
+				cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(value, "db", col)
+				return cursorValueByTag, cursorValueByTagErr
+			})
 			require.NoError(t, err)
 			encoded, err := filter.EncodeCursor(token)
 			require.NoError(t, err)

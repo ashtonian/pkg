@@ -30,7 +30,9 @@ func (check) Equal(t testing.TB, want, got any, msg ...any) bool {
 
 func (check) Same(t testing.TB, want, got any, msg ...any) {
 	t.Helper()
-	if reflect.ValueOf(want).Pointer() != reflect.ValueOf(got).Pointer() {
+	pointer := reflect.ValueOf(want).Pointer()
+	valueOf := reflect.ValueOf(got).Pointer()
+	if pointer != valueOf {
 		t.Errorf("%v: got %p, want the same pointer %p", fmt.Sprint(msg...), got, want)
 	}
 }
@@ -76,7 +78,8 @@ func (check) ErrorAs(t testing.TB, err error, target any) bool {
 
 func (check) EqualError(t testing.TB, err error, want string) {
 	t.Helper()
-	if err == nil || err.Error() != want {
+	unexpected := err == nil || err.Error() != want
+	if unexpected {
 		t.Errorf("error = %v, want %q", err, want)
 	}
 }
@@ -84,7 +87,8 @@ func (check) EqualError(t testing.TB, err error, want string) {
 func (check) Panics(t testing.TB, fn func()) {
 	t.Helper()
 	defer func() {
-		if recover() == nil {
+		r := recover()
+		if r == nil {
 			t.Error("did not panic")
 		}
 	}()
@@ -181,33 +185,48 @@ func TestTaggedFieldsConventions(t *testing.T) {
 		{
 			name:    "explicit names only by default",
 			options: []gowalker.Option{gowalker.WithTaggedFields("json")},
-			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) { return e.Compile[document]() },
-			want:    []string{"named"},
-			paths:   map[string]error{"named": nil, "named.id": gowalker.ErrPath},
+			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) {
+				schema, err := e.Compile[document]()
+				return schema, err
+			},
+			want:  []string{"named"},
+			paths: map[string]error{"named": nil, "named.id": gowalker.ErrPath},
 		},
 		{
 			name: "json-style: untagged Go names and promoted embeds",
 			options: []gowalker.Option{
 				gowalker.WithTaggedFields("json", gowalker.UntaggedName(identity), gowalker.PromoteEmbedded()),
-				gowalker.WithAtomicType(func(t reflect.Type) bool { return t == reflect.TypeFor[window]() }),
+				gowalker.WithAtomicType(func(t reflect.Type) bool {
+					classify := t == reflect.TypeFor[window]()
+					return classify
+				}),
 			},
-			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) { return e.Compile[document]() },
-			want:    []string{"id", "by", "named", "Name", "Note"},
-			paths:   map[string]error{"id": nil, "by": nil, "window": gowalker.ErrPath, "Days": gowalker.ErrPath},
+			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) {
+				schema, err := e.Compile[document]()
+				return schema, err
+			},
+			want:  []string{"id", "by", "named", "Name", "Note"},
+			paths: map[string]error{"id": nil, "by": nil, "window": gowalker.ErrPath, "Days": gowalker.ErrPath},
 		},
 		{
 			name:    "koanf-style: lowercase untagged names, nested sections",
 			options: []gowalker.Option{gowalker.WithTaggedFields("koanf", gowalker.UntaggedName(strings.ToLower), gowalker.NestedFields())},
-			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) { return e.Compile[config]() },
-			want:    []string{"server", "label"},
-			paths:   map[string]error{"server.port": nil, "label": nil},
+			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) {
+				schema, err := e.Compile[config]()
+				return schema, err
+			},
+			want:  []string{"server", "label"},
+			paths: map[string]error{"server.port": nil, "label": nil},
 		},
 		{
 			name:    "sections are whole values without NestedFields",
 			options: []gowalker.Option{gowalker.WithTaggedFields("koanf", gowalker.UntaggedName(strings.ToLower))},
-			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) { return e.Compile[config]() },
-			want:    []string{"server", "label"},
-			paths:   map[string]error{"server": nil, "server.port": gowalker.ErrPath},
+			compile: func(e *gowalker.Engine) (*gowalker.Schema, error) {
+				schema, err := e.Compile[config]()
+				return schema, err
+			},
+			want:  []string{"server", "label"},
+			paths: map[string]error{"server": nil, "server.port": gowalker.ErrPath},
 		},
 	}
 	for _, tt := range tests {
@@ -263,7 +282,8 @@ func TestTaggedFieldsOptionValidationAndPrecedence(t *testing.T) {
 		ID int `db:"id"`
 	}
 	resolver := gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{Name: "resolved"}, nil
+		resolver := gowalker.FieldRule{Name: "resolved"}
+		return resolver, nil
 	})
 	last := schemaFor[row](t, engine(t, gowalker.WithTaggedFields("db"), resolver))
 	_, ok := last.Root().Lookup("resolved")
@@ -288,7 +308,10 @@ func TestAtomicImplementers(t *testing.T) {
 	}
 	e := engine(t,
 		gowalker.WithAtomicImplementers(reflect.TypeFor[encoding.TextUnmarshaler]()),
-		gowalker.WithAtomicType(func(t reflect.Type) bool { return t == reflect.TypeFor[window]() }),
+		gowalker.WithAtomicType(func(t reflect.Type) bool {
+			classify := t == reflect.TypeFor[window]()
+			return classify
+		}),
 	)
 	s := schemaFor[row](t, e)
 	for text, want := range map[string]error{
@@ -330,14 +353,14 @@ func TestOptionsAreSafeToReuse(t *testing.T) {
 			return err
 		}
 		for text, want := range map[string]error{"at": nil, "at.unix": gowalker.ErrPath, "label.text": nil, "untagged": nil} {
-			if _, err := s.ResolveText(text); !errors.Is(err, want) {
-				return fmt.Errorf("%s: %v, want %v", text, err, want)
-			}
+			_, err = s.ResolveText(text)
+			assert.ErrorIs(t, err, want, text)
 		}
 		return nil
 	}
-	if err := classify(engine(t, leaves, naming)); err != nil {
-		t.Fatal(err)
+	classifyErr := classify(engine(t, leaves, naming))
+	if classifyErr != nil {
+		t.Fatal(classifyErr)
 	}
 
 	var wg sync.WaitGroup
@@ -352,7 +375,8 @@ func TestOptionsAreSafeToReuse(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
+	err := errors.Join(errs...)
+	if err != nil {
 		t.Error(err)
 	}
 }
@@ -375,7 +399,8 @@ func TestTypeVisitInherited(t *testing.T) {
 		Limit    int
 	}
 	e := engine(t, gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{Inline: sf.Tag.Get("inline") == "true"}, nil
+		resolver := gowalker.FieldRule{Inline: sf.Tag.Get("inline") == "true"}
+		return resolver, nil
 	}))
 	got := map[string]string{}
 	err := schemaFor[root](t, e).WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
@@ -385,7 +410,8 @@ func TestTypeVisitInherited(t *testing.T) {
 				names = append(names, edge.Field.Name())
 			}
 		}
-		if class, ok := v.Inherited("reload"); ok {
+		class, ok := v.Inherited("reload")
+		if ok {
 			got[strings.Join(names, ".")] = class
 		}
 		return gowalker.Continue, nil
@@ -410,7 +436,8 @@ func TestTypeVisitInheritedFromInlineOwner(t *testing.T) {
 		Name        string
 	}
 	e := engine(t, gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{Inline: sf.Anonymous}, nil
+		resolver := gowalker.FieldRule{Inline: sf.Anonymous}
+		return resolver, nil
 	}))
 	got := map[string]bool{}
 	err := schemaFor[root](t, e).WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
@@ -436,7 +463,8 @@ func TestTypeCache_ConcurrentReadsAndInserts(t *testing.T) {
 	var builds atomic.Int64
 	e := engine(t, gowalker.WithCacheCapacity(capacity))
 	cache := gowalker.NewTypeCache(e, func(*gowalker.Schema) (int64, error) {
-		return builds.Add(1), nil
+		buildCount := builds.Add(1)
+		return buildCount, nil
 	})
 	seen := make([][]map[int64]int, workers)
 	done := make(chan struct{})
@@ -569,7 +597,8 @@ func TestDefaultEngine(t *testing.T) {
 func TestCompileErrorTextNamesTypeAndCause(t *testing.T) {
 	type row struct{ ID int }
 	e := engine(t, gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{}, errors.New("field ID: unsupported tag")
+		err := errors.New("field ID: unsupported tag")
+		return gowalker.FieldRule{}, err
 	}))
 	_, err := e.Compile[row]()
 	assert.ErrorIs(t, err, gowalker.ErrSchema)

@@ -72,7 +72,8 @@ type catalog struct {
 
 func newCatalog(t *testing.T) *catalog {
 	t.Helper()
-	return newCatalogOn(t, pgtest.PostgresPoolConfig(t))
+	catalogOn := newCatalogOn(t, pgtest.PostgresPoolConfig(t))
+	return catalogOn
 }
 
 // newCatalogOn creates the catalog where config connects.
@@ -138,7 +139,8 @@ func newCatalogOn(t *testing.T, config *pgxpool.Config) *catalog {
 // its settings first.
 func (c *catalog) open(t *testing.T, ctx context.Context, mode pgx.QueryExecMode, configure ...func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	return openPool(t, ctx, c.config, mode, configure...)
+	pool := openPool(t, ctx, c.config, mode, configure...)
+	return pool
 }
 
 // openPool opens a pool on a copy of config in mode; configure adjusts its
@@ -174,7 +176,8 @@ func (c *catalog) names(ids ...uuid.UUID) []string {
 
 func testContext(t *testing.T) context.Context {
 	t.Helper()
-	return pgtest.Context(t)
+	ctx := pgtest.Context(t)
+	return ctx
 }
 
 // listRequest is query, a list request's query string, parsed by r.
@@ -191,11 +194,13 @@ func listRequest[T any](t *testing.T, r *parse.Resource[T], query string) *parse
 // under s.
 func listProducts(t *testing.T, ctx context.Context, products *parse.Resource[product], query string, s parse.Scope) (*filter.Page[product], error) {
 	t.Helper()
-	return products.List(ctx, listRequest(t, products, query), s)
+	page, err := products.List(ctx, listRequest(t, products, query), s)
+	return page, err
 }
 
 func pageIDs(p *filter.Page[product]) []uuid.UUID {
-	return productIDs(p.Items)
+	iDs := productIDs(p.Items)
+	return iDs
 }
 
 func productIDs(products []product) []uuid.UUID {
@@ -483,7 +488,10 @@ func TestList_OneSnapshot(t *testing.T) {
 				faceted += b.Count
 			}
 			assert.Equal(t, tc.faceted, faceted, "the population the category facet counts")
-			green := slices.ContainsFunc(page.Facets["labels"], func(b filter.FacetBucket) bool { return b.Key == "green" })
+			green := slices.ContainsFunc(page.Facets["labels"], func(b filter.FacetBucket) bool {
+				ok := b.Key == "green"
+				return ok
+			})
 			assert.Equal(t, tc.green, green, "the labels facet counts green")
 			assert.Equal(t, tc.aLabels, page.Relations["labels"][c.ids["a"].String()])
 		})
@@ -504,13 +512,16 @@ func TestList_OneSnapshotInATransaction(t *testing.T) {
 		refused string
 	}{
 		{name: "repeatable read", begin: func(t *testing.T) *parse.Tx {
-			return parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}))
+			begin := parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}))
+			return begin
 		}},
 		{name: "serializable", begin: func(t *testing.T) *parse.Tx {
-			return parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: pgx.ReadOnly}))
+			begin := parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: pgx.ReadOnly}))
+			return begin
 		}},
 		{name: "read committed", refused: "READ COMMITTED", begin: func(t *testing.T) *parse.Tx {
-			return parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{}))
+			begin := parsepgx.Tx(beginTx(t, ctx, c, pgx.TxOptions{}))
+			return begin
 		}},
 		{name: "begun by the provider", refused: "READ COMMITTED", begin: func(t *testing.T) *parse.Tx {
 			tx, err := c.provider.Begin(ctx)
@@ -780,7 +791,8 @@ func TestUpdate_SkipUnchanged(t *testing.T) {
 				ctx := testContext(t)
 				_, err := c.pool.Exec(ctx, `ALTER TABLE products ADD COLUMN version bigint NOT NULL DEFAULT 1, ADD COLUMN updated_at timestamptz`)
 				require.NoError(t, err)
-				return c, ctx, versionedProducts(c.provider)
+				products := versionedProducts(c.provider)
+				return c, ctx, products
 			}
 			// guarded is a SkipUnchanged update of body, whose plan reads
 			// every target before it writes.
@@ -790,7 +802,8 @@ func TestUpdate_SkipUnchanged(t *testing.T) {
 				plan, err := r.BuildUpdate(p, target, c.scopeA, guardedOpts...)
 				require.NoError(t, err)
 				require.NotNil(t, plan.Current)
-				return updateIn(t, ctx, c.pool, inTx, r, p, target, c.scopeA, guardedOpts...)
+				guarded := updateIn(t, ctx, c.pool, inTx, r, p, target, c.scopeA, guardedOpts...)
+				return guarded
 			}
 
 			t.Run("columns and relations", func(t *testing.T) {

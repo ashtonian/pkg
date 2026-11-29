@@ -24,7 +24,10 @@ func checkTree(t *testing.T, tree fstest.MapFS, read func(string) bool) Result {
 	return res
 }
 
-func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+func file(s string) *fstest.MapFile {
+	mapFile := &fstest.MapFile{Data: []byte(s)}
+	return mapFile
+}
 
 func lines(fs []Finding) []string {
 	var out []string
@@ -57,7 +60,8 @@ func TestCheckReportsEachMarkerKind(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := checkTree(t, fstest.MapFS{"a.md": file(tc.text)}, all)
-			if got := lines(res.Findings); !reflect.DeepEqual(got, tc.want) {
+			got := lines(res.Findings)
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
 			}
 		})
@@ -91,7 +95,8 @@ func TestCheckReadsWhatThePredicateAdmits(t *testing.T) {
 		"testdata/fixture.bin":    {Data: []byte("\x00" + marked)},
 	}
 	handEdited := func(p string) bool {
-		return !strings.HasPrefix(p, "records/") || strings.HasSuffix(p, ".md")
+		handEdited := !strings.HasPrefix(p, "records/") || strings.HasSuffix(p, ".md")
+		return handEdited
 	}
 	res := checkTree(t, tree, handEdited)
 	want := []string{
@@ -100,7 +105,8 @@ func TestCheckReadsWhatThePredicateAdmits(t *testing.T) {
 		"records/run-1/README.md:1: conflict separator",
 		"scripts/run.sh:1: conflict separator",
 	}
-	if got := lines(res.Findings); !reflect.DeepEqual(got, want) {
+	got := lines(res.Findings)
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if res.Files != 4 {

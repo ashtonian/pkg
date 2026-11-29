@@ -102,11 +102,17 @@ var fieldOperators = func() []FilterOperator {
 // Operators returns every operator a field may declare, in the order the
 // vocabulary is documented: those some field type takes (OperatorsFor).
 // Which a given field may declare depends on its type.
-func Operators() []FilterOperator { return slices.Clone(fieldOperators) }
+func Operators() []FilterOperator {
+	operators := slices.Clone(fieldOperators)
+	return operators
+}
 
 // IsValidOperator reports whether op is an operator a field may declare
 // (Operators); whether it applies to a given field depends on its type.
-func IsValidOperator(op FilterOperator) bool { return slices.Contains(fieldOperators, op) }
+func IsValidOperator(op FilterOperator) bool {
+	isValidOperator := slices.Contains(fieldOperators, op)
+	return isValidOperator
+}
 
 // querySuffixes are the flat query-parameter suffixes, longest first, so a
 // suffix that ends another (`_null`, `_not_null`) is tried after it.
@@ -117,7 +123,10 @@ var querySuffixes = func() []operatorDef {
 			out = append(out, d)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b operatorDef) int { return cmp.Compare(len(b.suffix), len(a.suffix)) })
+	slices.SortStableFunc(out, func(a, b operatorDef) int {
+		compare := cmp.Compare(len(b.suffix), len(a.suffix))
+		return compare
+	})
 	return out
 }()
 
@@ -132,7 +141,8 @@ func parseOperatorList(names []string) ([]FilterOperator, error) {
 		}
 		op := FilterOperator(name)
 		if !IsValidOperator(op) {
-			return nil, fmt.Errorf("unknown filter operator %q", name)
+			err := fmt.Errorf("unknown filter operator %q", name)
+			return nil, err
 		}
 		ops = append(ops, op)
 	}
@@ -142,13 +152,15 @@ func parseOperatorList(names []string) ([]FilterOperator, error) {
 // isLogical reports `$and`, `$or` and `$not`.
 func isLogical(op FilterOperator) bool {
 	d, ok := operatorDefs[op]
-	return ok && d.kind == kindLogical
+	matched := ok && d.kind == kindLogical
+	return matched
 }
 
 // isRelationPredicate reports `$some`, `$none`, `$is` and `$is_not`.
 func isRelationPredicate(op FilterOperator) bool {
 	d, ok := operatorDefs[op]
-	return ok && d.kind == kindRelation
+	matched := ok && d.kind == kindRelation
+	return matched
 }
 
 // typeOperators is every operator a data type can be filtered with — the set
@@ -187,7 +199,10 @@ var typeOperators = map[core.FieldType][]FilterOperator{
 func OperatorsFor(dt core.FieldType, relation bool) []FilterOperator {
 	ops := slices.Clone(typeOperators[dt])
 	if relation {
-		ops = slices.DeleteFunc(ops, func(op FilterOperator) bool { return op == OpContains })
+		ops = slices.DeleteFunc(ops, func(op FilterOperator) bool {
+			del := op == OpContains
+			return del
+		})
 	}
 	return ops
 }
@@ -221,7 +236,8 @@ func CheckOperators(fs *FieldSchema) error {
 			if fs.Relation != nil {
 				kind = "relation (" + kind + " target)"
 			}
-			return fmt.Errorf("operator %q does not apply to %s fields (allowed: %v)", op, kind, allowed)
+			err := fmt.Errorf("operator %q does not apply to %s fields (allowed: %v)", op, kind, allowed)
+			return err
 		}
 	}
 	return nil
@@ -233,7 +249,8 @@ func CheckOperators(fs *FieldSchema) error {
 // another kind are left out of the array, and `$some` / `$none` with no
 // condition ask whether the array has an element.
 func elementOperators(elem core.FieldType) []FilterOperator {
-	return slices.DeleteFunc(slices.Clone(typeOperators[elem]), isNullTest)
+	operators := slices.DeleteFunc(slices.Clone(typeOperators[elem]), isNullTest)
+	return operators
 }
 
 // elementRole is what a field of an element condition stands for until it
@@ -252,7 +269,7 @@ const (
 
 // newElement is the element field of array, a scalar array.
 func newElement(array *FieldSchema) *FieldSchema {
-	return &FieldSchema{
+	element := &FieldSchema{
 		ExternalName:     array.ExternalName,
 		Expr:             elementColumn,
 		DataType:         array.Elem,
@@ -261,12 +278,14 @@ func newElement(array *FieldSchema) *FieldSchema {
 		EnumValues:       slices.Clone(array.EnumValues),
 		role:             roleElement,
 	}
+	return element
 }
 
 // isScalarArray reports an array of scalars, an array column or an array
 // path: its elements take `$some` / `$none` conditions (elementOf).
 func isScalarArray(f *FieldSchema) bool {
-	return f.DataType == core.FieldTypeArray && f.Relation == nil && f.Elem != ""
+	ok := f.DataType == core.FieldTypeArray && f.Relation == nil && f.Elem != ""
+	return ok
 }
 
 // elementOf is a scalar array's element field: its Element, or the element
@@ -275,22 +294,30 @@ func isScalarArray(f *FieldSchema) bool {
 func elementOf(array *FieldSchema) *FieldSchema {
 	e := array.Element
 	if e == nil {
-		return newElement(array)
+		element := newElement(array)
+		return element
 	}
 	if e.role != roleElement {
 		c := *e
 		c.role = roleElement
-		return &c
+		fieldSchema := &c
+		return fieldSchema
 	}
 	return e
 }
 
 // isElement reports the element field of a scalar array (newElement).
-func isElement(f *FieldSchema) bool { return f.role == roleElement }
+func isElement(f *FieldSchema) bool {
+	ok := f.role == roleElement
+	return ok
+}
 
 // isElementPath reports an element path of a JSON array document
 // (documentElements), which reads one element rather than a column.
-func isElementPath(f *FieldSchema) bool { return f.role == roleElementPath }
+func isElementPath(f *FieldSchema) bool {
+	ok := f.role == roleElementPath
+	return ok
+}
 
 // bound is f, an element field or element path, bound to an element the SQL
 // reads by alias: a field read from a row again.

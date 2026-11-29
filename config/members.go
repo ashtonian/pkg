@@ -68,7 +68,8 @@ func (n *schemaNode) remainMember(sensitive bool) member {
 // has a remain field that is one value (remainField.whole) to a walk that
 // withholds sensitive values.
 func (n *schemaNode) remainWhole(sensitive bool) bool {
-	return n.remain != nil && n.remain.whole(sensitive)
+	remainWhole := n.remain != nil && n.remain.whole(sensitive)
+	return remainWhole
 }
 
 // members yields each member of n, a branch, that a or b, two of its
@@ -78,10 +79,11 @@ func (n *schemaNode) remainWhole(sensitive bool) bool {
 // member instead, there while it collects a key on either side; a walk that
 // withholds nothing, as a merge, passes false.
 func (n *schemaNode) members(a, b side, whole bool) iter.Seq2[member, [2]reflect.Value] {
-	return func(yield func(member, [2]reflect.Value) bool) {
+	members := func(yield func(member, [2]reflect.Value) bool) {
 		for i, f := range n.fields {
 			m := member{kind: memberField, seg: segment{kind: segField, name: f.key}, ord: ordSeg{n: i}, field: f}
-			if !yield(m, [2]reflect.Value{fieldOf(a, f), fieldOf(b, f)}) {
+			v := fieldOf(a, f)
+			if !yield(m, [2]reflect.Value{v, fieldOf(b, f)}) {
 				return
 			}
 		}
@@ -103,6 +105,7 @@ func (n *schemaNode) members(a, b side, whole bool) iter.Seq2[member, [2]reflect
 			}
 		}
 	}
+	return members
 }
 
 // collected is what the remain field of n, a branch, holds in s, a value
@@ -114,7 +117,10 @@ func (n *schemaNode) collected(s side) mapRead {
 		return mapRead{}
 	}
 	r := readMap(n.remain.keys, held)
-	r.keys = slices.DeleteFunc(r.keys, func(k mapKey) bool { return !n.collects(memberSegment(k.name)) })
+	r.keys = slices.DeleteFunc(r.keys, func(k mapKey) bool {
+		del := !n.collects(memberSegment(k.name))
+		return del
+	})
 	return r
 }
 
@@ -139,7 +145,8 @@ func (n *schemaNode) remainIn(s side) reflect.Value {
 // not part of it.
 func (n *schemaNode) collectedMap(s side) reflect.Value {
 	held := resolve(n.remainIn(s))
-	if !held.v.IsValid() || held.isNil || held.v.Len() == 0 {
+	matched := !held.v.IsValid() || held.isNil || held.v.Len() == 0
+	if matched {
 		return reflect.Value{}
 	}
 	out := reflect.MakeMapWithSize(held.v.Type(), held.v.Len())
@@ -148,7 +155,8 @@ func (n *schemaNode) collectedMap(s side) reflect.Value {
 			out.SetMapIndex(it.Key(), it.Value())
 		}
 	}
-	if out.Len() == 0 {
+	outLen := out.Len()
+	if outLen == 0 {
 		return reflect.Value{}
 	}
 	return out
@@ -157,7 +165,7 @@ func (n *schemaNode) collectedMap(s side) reflect.Value {
 // joinEntries yields the entries of a and b, two maps read in key order, by
 // name, with the value each holds: invalid on a side without the entry.
 func joinEntries(a, b mapRead) iter.Seq2[string, [2]reflect.Value] {
-	return func(yield func(string, [2]reflect.Value) bool) {
+	entries := func(yield func(string, [2]reflect.Value) bool) {
 		i, j := 0, 0
 		for i < len(a.keys) || j < len(b.keys) {
 			var name string
@@ -179,6 +187,7 @@ func joinEntries(a, b mapRead) iter.Seq2[string, [2]reflect.Value] {
 			}
 		}
 	}
+	return entries
 }
 
 // in is m's value in s, a value of its branch's type: invalid when s holds
@@ -186,11 +195,14 @@ func joinEntries(a, b mapRead) iter.Seq2[string, [2]reflect.Value] {
 func (m member) in(s side) reflect.Value {
 	switch m.kind {
 	case memberField:
-		return fieldOf(s, m.field)
+		v := fieldOf(s, m.field)
+		return v
 	case memberCollected:
-		return entryOfSide(m.branch.remain.keys, resolve(m.branch.remainIn(s)), m.seg.name)
+		ofSide := entryOfSide(m.branch.remain.keys, resolve(m.branch.remainIn(s)), m.seg.name)
+		return ofSide
 	}
-	return m.branch.collectedMap(s)
+	collectedMap := m.branch.collectedMap(s)
+	return collectedMap
 }
 
 // slot is where m's value is set in v, an addressable value of its
@@ -200,7 +212,8 @@ func (m member) in(s side) reflect.Value {
 func (m member) slot(v reflect.Value) (slot reflect.Value, via keyPath, ok bool) {
 	if m.kind == memberField {
 		fv, err := m.field.value(v)
-		return fv, nil, err == nil
+		ok = err == nil
+		return fv, nil, ok
 	}
 	rv, err := v.FieldByIndexErr(m.branch.remain.index)
 	if err != nil {
@@ -219,7 +232,8 @@ func (m member) declared() reflect.Type {
 	case memberField:
 		return m.field.sf.Type
 	case memberCollected:
-		return m.branch.remain.sf.Type.Elem()
+		declared := m.branch.remain.sf.Type.Elem()
+		return declared
 	}
 	return m.branch.remain.sf.Type
 }
@@ -242,13 +256,15 @@ func (m member) slotNode(tier func(reflect.Type) (*schemaNode, error)) (*schemaN
 	if m.kind == memberField {
 		return m.field.node, nil
 	}
-	return m.branch.remain.node(tier)
+	slotNode, err := m.branch.remain.node(tier)
+	return slotNode, err
 }
 
 // frame is f, the frame at m's branch, stepped into m.
 func (m member) frame(f frame) frame {
 	if m.kind == memberField {
-		return f.field(m.field)
+		field := f.field(m.field)
+		return field
 	}
 	r := m.branch.remain
 	f.tagged = f.tagged || r.tagged
@@ -256,7 +272,8 @@ func (m member) frame(f frame) frame {
 	if m.seg.kind == segAny {
 		return f
 	}
-	return f.entry(m.seg.name, r.sf.Type.Elem())
+	entry := f.entry(m.seg.name, r.sf.Type.Elem())
+	return entry
 }
 
 // site is s, where m's branch sits, stepped into m: what a printed entry
@@ -298,5 +315,6 @@ func (m member) cursor(c cursor) cursor {
 		next.path = c.path.any()
 		return next
 	}
-	return c.intoRemain(r).intoCollected(m.seg.name, r.sf.Type.Elem())
+	intoRemain := c.intoRemain(r).intoCollected(m.seg.name, r.sf.Type.Elem())
+	return intoRemain
 }

@@ -58,7 +58,8 @@ type RetryOption func(*RetryTransport)
 // caller cancellation and deadline errors are excluded.
 func NewRetryTransport(base http.RoundTripper, opts ...RetryOption) (*RetryTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("retry: base transport is nil")
+		err := invalidConfig("retry: base transport is nil")
+		return nil, err
 	}
 
 	t := &RetryTransport{
@@ -75,7 +76,8 @@ func NewRetryTransport(base http.RoundTripper, opts ...RetryOption) (*RetryTrans
 	for _, opt := range opts {
 		opt(t)
 	}
-	if err := t.validate(); err != nil {
+	err := t.validate()
+	if err != nil {
 		return nil, err
 	}
 
@@ -107,33 +109,37 @@ func (t *RetryTransport) validate() error {
 		errs = append(errs, invalidConfig("retry: WithMaxReplayBytes must be >= 0, got %d", t.maxReplayBytes))
 	}
 	errs = append(errs, t.configErrs...)
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // WithMaxAttempts sets the maximum number of attempts.
 func WithMaxAttempts(n int) RetryOption {
-	return func(t *RetryTransport) { t.maxAttempts = n }
+	retryOption := func(t *RetryTransport) { t.maxAttempts = n }
+	return retryOption
 }
 
 // WithBackoff sets the backoff parameters. max also bounds a server's
 // Retry-After: a response asking for a longer pause is returned to the
 // caller instead of retried.
 func WithBackoff(initial, max time.Duration, multiplier float64) RetryOption {
-	return func(t *RetryTransport) {
+	retryOption := func(t *RetryTransport) {
 		t.initialWait = initial
 		t.maxWait = max
 		t.multiplier = multiplier
 	}
+	return retryOption
 }
 
 // WithJitter sets the jitter factor (0.0-1.0).
 func WithJitter(jitter float64) RetryOption {
-	return func(t *RetryTransport) { t.jitter = jitter }
+	retryOption := func(t *RetryTransport) { t.jitter = jitter }
+	return retryOption
 }
 
 // WithRetryOn sets the status codes that trigger a retry.
 func WithRetryOn(codes ...int) RetryOption {
-	return func(t *RetryTransport) {
+	retryOption := func(t *RetryTransport) {
 		codeSet := make(map[int]bool, len(codes))
 		for _, code := range codes {
 			if code < 100 || code > 599 {
@@ -144,16 +150,20 @@ func WithRetryOn(codes ...int) RetryOption {
 		}
 		t.retryIf = func(resp *http.Response, err error) bool {
 			if err != nil {
-				return t.isRetryableError(err)
+				isRetryableError := t.isRetryableError(err)
+				return isRetryableError
 			}
-			return codeSet[resp.StatusCode]
+			ok := codeSet[resp.StatusCode]
+			return ok
 		}
 	}
+	return retryOption
 }
 
 // WithRetryIf sets a custom retry condition.
 func WithRetryIf(fn func(*http.Response, error) bool) RetryOption {
-	return func(t *RetryTransport) { t.retryIf = fn }
+	retryOption := func(t *RetryTransport) { t.retryIf = fn }
+	return retryOption
 }
 
 // WithRetryNonIdempotent also replays non-idempotent requests (POST, PATCH,
@@ -161,25 +171,29 @@ func WithRetryIf(fn func(*http.Response, error) bool) RetryOption {
 // deduplicates repeated requests; otherwise an ambiguous failure can execute
 // the operation more than once.
 func WithRetryNonIdempotent() RetryOption {
-	return func(t *RetryTransport) { t.nonIdempotent = true }
+	retryOption := func(t *RetryTransport) { t.nonIdempotent = true }
+	return retryOption
 }
 
 // WithMaxReplayBytes caps how much of a request body without GetBody is
 // recorded, as the first attempt sends it, for replay. A larger body is sent
 // once.
 func WithMaxReplayBytes(n int64) RetryOption {
-	return func(t *RetryTransport) { t.maxReplayBytes = n }
+	retryOption := func(t *RetryTransport) { t.maxReplayBytes = n }
+	return retryOption
 }
 
 // WithRetryHook sets the metrics hook for retry events.
 func WithRetryHook(hook MetricsHook) RetryOption {
-	return func(t *RetryTransport) { t.hook = hook }
+	retryOption := func(t *RetryTransport) { t.hook = hook }
+	return retryOption
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.maxAttempts == 1 || !t.replaySafe(req) {
-		return t.base.RoundTrip(req)
+		roundTrip, err := t.base.RoundTrip(req)
+		return roundTrip, err
 	}
 
 	first := req.Clone(req.Context())
@@ -189,8 +203,10 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	for attempt := 1; ; attempt++ {
 		if attempt > 1 {
 			var err error
-			if attemptReq, err = body.next(req); err != nil {
-				return nil, fmt.Errorf("httpx: retry: %w", err)
+			attemptReq, err = body.next(req)
+			if err != nil {
+				err = fmt.Errorf("httpx: retry: %w", err)
+				return nil, err
 			}
 		}
 
@@ -198,7 +214,8 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if errors.Is(err, ErrDestinationRefused) || !t.retryIf(resp, err) {
 			return resp, err
 		}
-		if ctxErr := req.Context().Err(); ctxErr != nil {
+		ctxErr := req.Context().Err()
+		if ctxErr != nil {
 			if resp != nil {
 				drainAndClose(resp)
 			}
@@ -221,13 +238,15 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 
 		t.hook.OnRetry(req, attempt, err)
-		if causeHook, ok := t.hook.(RetryCauseHook); ok {
+		causeHook, ok := t.hook.(RetryCauseHook)
+		if ok {
 			causeHook.OnRetryCause(req, attempt, classifyRetryCause(resp, err), err)
 		}
 		if resp != nil {
 			drainAndClose(resp)
 		}
-		if err := sleep(req.Context(), wait); err != nil {
+		err = sleep(req.Context(), wait)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -235,12 +254,14 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // replaySafe reports whether req may be sent more than once.
 func (t *RetryTransport) replaySafe(req *http.Request) bool {
-	return t.nonIdempotent || isIdempotent(req.Method) || req.Header.Get(IdempotencyKeyHeader) != ""
+	replaySafe := t.nonIdempotent || isIdempotent(req.Method) || req.Header.Get(IdempotencyKeyHeader) != ""
+	return replaySafe
 }
 
 func (t *RetryTransport) defaultRetryIf(resp *http.Response, err error) bool {
 	if err != nil {
-		return t.isRetryableError(err)
+		defaultRetryIf := t.isRetryableError(err)
+		return defaultRetryIf
 	}
 	switch resp.StatusCode {
 	case http.StatusBadGateway, http.StatusServiceUnavailable,
@@ -272,7 +293,8 @@ func (t *RetryTransport) isRetryableError(err error) bool {
 
 	netErr, ok := errors.AsType[net.Error](err)
 	if ok {
-		return netErr.Timeout()
+		isRetryableError := netErr.Timeout()
+		return isRetryableError
 	}
 	return false
 }
@@ -282,13 +304,16 @@ func (t *RetryTransport) isRetryableError(err error) bool {
 // when the wait would outlast the request's deadline.
 func (t *RetryTransport) backoff(ctx context.Context, attempt int, resp *http.Response) (time.Duration, bool) {
 	wait := t.exponential(attempt)
-	if d, ok := retryAfter(resp); ok {
+	d, ok := retryAfter(resp)
+	if ok {
 		if d > t.maxWait {
 			return 0, false
 		}
 		wait = d
 	}
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait {
+	deadline, ok := ctx.Deadline()
+	matched := ok && time.Until(deadline) < wait
+	if matched {
 		return 0, false
 	}
 	return wait, true
@@ -312,7 +337,8 @@ func (t *RetryTransport) exponential(attempt int) time.Duration {
 		// Return the original integer cap before converting the delay.
 		return t.maxWait
 	}
-	return time.Duration(wait)
+	exponential := time.Duration(wait)
+	return exponential
 }
 
 // retryAfter parses a Retry-After header (delay-seconds or HTTP-date). A
@@ -336,10 +362,13 @@ func retryAfter(resp *http.Response) (time.Duration, bool) {
 		// a Duration can, which no retry budget allows.
 		return time.Duration(math.MaxInt64), true
 	case err == nil:
-		return time.Duration(seconds) * time.Second, true
+		duration := time.Duration(seconds) * time.Second
+		return duration, true
 	}
-	if at, err := http.ParseTime(v); err == nil {
-		return max(time.Until(at), 0), true
+	at, err := http.ParseTime(v)
+	if err == nil {
+		duration := max(time.Until(at), 0)
+		return duration, true
 	}
 	return 0, false
 }
@@ -388,7 +417,8 @@ func sleep(ctx context.Context, d time.Duration) error {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		err := ctx.Err()
+		return err
 	case <-timer.C:
 		return nil
 	}

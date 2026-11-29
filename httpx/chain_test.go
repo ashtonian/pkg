@@ -105,10 +105,12 @@ func TestChain_Integration(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
-		if r.Header.Get("Accept-Encoding") == "" {
+		acceptEncoding := r.Header.Get("Accept-Encoding")
+		if acceptEncoding == "" {
 			t.Error("expected Accept-Encoding header from compression")
 		}
-		if r.Header.Get("Authorization") != "Bearer token" {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer token" {
 			t.Error("expected Authorization header from auth")
 		}
 		w.WriteHeader(http.StatusOK)
@@ -225,11 +227,15 @@ func TestChain_RejectsALayerReturningNoTransport(t *testing.T) {
 	var baseCalls int
 	base := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 		baseCalls++
-		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}
+		return response, nil
 	})
 	passThrough := TransportFunc(func(rt http.RoundTripper) (http.RoundTripper, error) { return rt, nil })
 	returnsNil := TransportFunc(func(http.RoundTripper) (http.RoundTripper, error) { return nil, nil })
-	returnsTypedNil := TransportFunc(func(http.RoundTripper) (http.RoundTripper, error) { return (*RetryTransport)(nil), nil })
+	returnsTypedNil := TransportFunc(func(http.RoundTripper) (http.RoundTripper, error) {
+		retryTransport := (*RetryTransport)(nil)
+		return retryTransport, nil
+	})
 
 	for _, tt := range []struct {
 		name  string
@@ -241,7 +247,9 @@ func TestChain_RejectsALayerReturningNoTransport(t *testing.T) {
 		{"typed nil", NewChain(passThrough, returnsTypedNil), "layer 1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := tt.chain.Build(base); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), tt.index) {
+			_, err := tt.chain.Build(base)
+			unexpected := !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), tt.index)
+			if unexpected {
 				t.Fatalf("Build: %v, want ErrInvalidConfig naming %s", err, tt.index)
 			}
 			client, err := tt.chain.Client(base, time.Second)
@@ -267,10 +275,12 @@ func TestChain_RejectsALayerReturningNoTransport(t *testing.T) {
 		t.Fatalf("pass-through layers reached the base %d times, want 1", baseCalls)
 	}
 	for _, chain := range []Chain{nil, NewChain()} {
-		if rt, err := chain.Build(base); err != nil || rt == nil {
-			t.Fatalf("empty chain: %v, %v", rt, err)
+		rt, buildErr := chain.Build(base)
+		if buildErr != nil || rt == nil {
+			t.Fatalf("empty chain: %v, %v", rt, buildErr)
 		}
-		if rt, err := chain.Build(nil); err != nil || rt == nil {
+		rt, err = chain.Build(nil)
+		if err != nil || rt == nil {
 			t.Fatalf("empty chain on the default base: %v, %v", rt, err)
 		}
 	}

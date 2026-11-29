@@ -77,7 +77,7 @@ func TestBuildFacetQuery_RelationFacet_PostgresJoin(t *testing.T) {
 // predicate is omitted only on explicit opt-out.
 func TestBuildFacetQuery_RelationFacet_NoTenantBound_FailsClosed(t *testing.T) {
 	build := func(opts ...filter.BuildFacetQueryOption) (filter.FacetQuery, error) {
-		return filter.BuildFacetQuery(
+		facetQuery, err := filter.BuildFacetQuery(
 			facetSchemaWithRelation(),
 			filter.PostgresDialect{},
 			"items.tenant_id = $1",
@@ -85,8 +85,11 @@ func TestBuildFacetQuery_RelationFacet_NoTenantBound_FailsClosed(t *testing.T) {
 			[]filter.FacetRequest{{Field: "tags"}},
 			opts...,
 		)
+		return facetQuery, err
 	}
-	if _, err := build(); err == nil || !strings.Contains(err.Error(), "tenant-scoped") {
+	_, err := build()
+	unexpected := err == nil || !strings.Contains(err.Error(), "tenant-scoped")
+	if unexpected {
 		t.Fatalf("err = %v, want tenant-scoped error", err)
 	}
 	q, err := build(filter.WithFacetRelationScope(filter.RelationScope{Unscoped: true}))
@@ -141,7 +144,8 @@ func TestBuildFacetQuery_RelationFacet_RejectsRange(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error rejecting range facet on relation field")
 	}
-	if !strings.Contains(err.Error(), "relation") {
+	msg := err.Error()
+	if !strings.Contains(msg, "relation") {
 		t.Errorf("error should mention relation, got: %v", err)
 	}
 }

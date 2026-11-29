@@ -20,11 +20,15 @@ type (
 	codedV2 struct{ A int }
 )
 
-func (codedV1) MarshalJSON() ([]byte, error) { return []byte(`"coded"`), nil }
-func (*codedV1) UnmarshalJSON([]byte) error  { return nil }
+func (codedV1) MarshalJSON() ([]byte, error) {
+	json := []byte(`"coded"`)
+	return json, nil
+}
+func (*codedV1) UnmarshalJSON([]byte) error { return nil }
 
 func (codedV2) MarshalJSONTo(enc *jsontext.Encoder) error {
-	return enc.WriteToken(jsontext.String("coded"))
+	err := enc.WriteToken(jsontext.String("coded"))
+	return err
 }
 
 func (*codedV2) UnmarshalJSONFrom(dec *jsontext.Decoder) error {

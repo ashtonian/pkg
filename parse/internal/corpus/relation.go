@@ -124,7 +124,8 @@ func seedRelDB(t *testing.T, b sqlBackend, db *sql.DB) {
 }
 
 func tenantA() *filter.PolicyConstraints {
-	return filter.BuildBaseConstraints("tenant_id", "A", "", false)
+	a := filter.BuildBaseConstraints("tenant_id", "A", "", false)
+	return a
 }
 
 func runRelationAlgebra(t *testing.T, b sqlBackend) {
@@ -150,7 +151,9 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 			require.NoError(t, err)
 			page := listPage(t, p, req, scope)
 			require.NotNil(t, page.PageInfo.TotalCount)
-			return parsetest.ItemIDs(page.Items, func(w relWidget) string { return w.ID }), *page.PageInfo.TotalCount, pageCounts(page.Facets)
+			itemIDs := parsetest.ItemIDs(page.Items, func(w relWidget) string { return w.ID })
+			counts := pageCounts(page.Facets)
+			return itemIDs, *page.PageInfo.TotalCount, counts
 		}
 		res, err := lq.Build(
 			filter.ListFilter(doc), filter.ListPolicy(tenantA()), filter.ListRelationScope(filter.RelationScope{Tenant: "A"}),
@@ -196,7 +199,8 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 	t.Run("includes stay tenant-scoped and capped per owner", func(t *testing.T) {
 		field := p.FilterSchema().Fields["tags"]
 		read := func(opts ...filter.IncludeQueryOption) map[string][]string {
-			return b.includeOf(t, db, field, []core.Key{{"w1"}, {"w2"}, {"shared"}}, append(opts, filter.WithIncludeRelationScope(filter.RelationScope{Tenant: "A"}))...).IDs
+			iDs := b.includeOf(t, db, field, []core.Key{{"w1"}, {"w2"}, {"shared"}}, append(opts, filter.WithIncludeRelationScope(filter.RelationScope{Tenant: "A"}))...).IDs
+			return iDs
 		}
 		assert.Equal(t, map[string][]string{"w1": {"blue", "red"}, "w2": {"blue"}}, read(), "B's tag on 'shared' is not A's")
 		assert.Equal(t, map[string][]string{"w1": {"blue"}, "w2": {"blue"}}, read(filter.WithMaxIncludePerRelation(1)))
@@ -256,8 +260,14 @@ func crxResources(t *testing.T, p *parse.Provider) crxGraph {
 // does not exist.
 func loadCrx(t *testing.T, b sqlBackend, db *sql.DB) {
 	t.Helper()
-	id := func(name string) sqlColumn { return column[int64](name).required() }
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	id := func(name string) sqlColumn {
+		id := column[int64](name).required()
+		return id
+	}
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	b.load(t, db, sqlTable{name: "crx_bins", key: []string{"id"}, columns: []sqlColumn{id("id"), text("name")}},
 		[][]any{{1, "north"}, {2, "south"}, {3, "empty"}})
 	b.load(t, db, sqlTable{name: "crx_stock", key: []string{"warehouse_id", "sku"}, columns: []sqlColumn{id("warehouse_id"), text("sku"), text("name")}},
@@ -399,7 +409,8 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 	// stock row still pairs, as no target table is read.
 	t.Run("pair table tagged by key", func(t *testing.T) {
 		pairTags := func(p *parse.Provider) *parse.Resource[crxPairTag] {
-			return parse.MustResource[crxPairTag](p, "crx_tags")
+			pairTags := parse.MustResource[crxPairTag](p, "crx_tags")
+			return pairTags
 		}
 		tags := pairTags(p)
 		pairTagKey := func(p crxPairTag) string { return p.ID }
@@ -517,18 +528,27 @@ func crxPairs(t *testing.T, b sqlBackend, db *sql.DB) []string {
 	return pairs
 }
 
-func crxStockKey(s parsetest.CrStock) string { return fmt.Sprintf("%d/%s", s.WarehouseID, s.SKU) }
+func crxStockKey(s parsetest.CrStock) string {
+	stockKey := fmt.Sprintf("%d/%s", s.WarehouseID, s.SKU)
+	return stockKey
+}
 
-func crxMoveKey(m parsetest.CrMove) string { return fmt.Sprint(m.ID) }
+func crxMoveKey(m parsetest.CrMove) string {
+	moveKey := fmt.Sprint(m.ID)
+	return moveKey
+}
 
-func crxBinKey(b crxBin) string { return fmt.Sprint(b.ID) }
+func crxBinKey(b crxBin) string {
+	binKey := fmt.Sprint(b.ID)
+	return binKey
+}
 
 func crxTagKey(t parsetest.CrTag) string { return t.ID }
 
 // crxList lists r's rows a filter document admits, each as key names it,
 // in key order.
 func crxList[T any](r *parse.Resource[T], key func(T) string) func(t *testing.T, doc string) []string {
-	return func(t *testing.T, doc string) []string {
+	fn := func(t *testing.T, doc string) []string {
 		t.Helper()
 		var out []string
 		for _, item := range crxPage(t, r, url.Values{filter.ParamFilter: {doc}}).Items {
@@ -536,13 +556,15 @@ func crxList[T any](r *parse.Resource[T], key func(T) string) func(t *testing.T,
 		}
 		return out
 	}
+	return fn
 }
 
 func crxPage[T any](t *testing.T, r *parse.Resource[T], q url.Values) *filter.Page[T] {
 	t.Helper()
 	req, err := r.ParseList(q)
 	require.NoError(t, err)
-	return listPage(t, r, req, parse.Scope{})
+	page := listPage(t, r, req, parse.Scope{})
+	return page
 }
 
 // crxUpdate applies a merge patch to the target's rows.
@@ -615,7 +637,10 @@ func declaredRelationsWrites(t *testing.T, engine Engine) {
 func loadRelations(t *testing.T, b sqlBackend) (*parse.Provider, *sql.DB) {
 	t.Helper()
 	p, db := b.open(t)
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	nullable := column[string]
 	deletedAt := column[time.Time]("deleted_at")
 	deleted := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -704,11 +729,13 @@ func relationList[T any](t *testing.T, b sqlBackend, r *parse.Resource[T], db *s
 	req, err := r.ParseList(q)
 	require.NoError(t, err)
 	if b.engine == Memory {
-		return parsetest.ItemIDs(listPage(t, r, req, s).Items, id)
+		itemIDs := parsetest.ItemIDs(listPage(t, r, req, s).Items, id)
+		return itemIDs
 	}
 	plan, err := r.BuildList(req, s)
 	require.NoError(t, err)
-	return rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))
+	iDs := rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))
+	return iDs
 }
 
 // runRelationMemberships answers each case the way a memory backend does:
@@ -767,7 +794,8 @@ func relationFilter(t *testing.T, r parsetest.RelResources, f string) *filter.Pa
 	t.Helper()
 	req, err := r.Devices.ParseList(url.Values{filter.ParamFilter: {f}})
 	require.NoError(t, err)
-	return req.Filter()
+	parsedFilter := req.Filter()
+	return parsedFilter
 }
 
 // sqlMembershipLookup answers a lookup with the subquery SQL renders for
@@ -779,7 +807,8 @@ type sqlMembershipLookup struct {
 }
 
 func (l sqlMembershipLookup) LookupFilteredValues(ctx context.Context, lk *filter.Lookup) ([]any, error) {
-	return l.LookupValues(ctx, lk)
+	filteredValues, err := l.LookupValues(ctx, lk)
+	return filteredValues, err
 }
 
 // LookupValues runs the subquery a membership renders for lk; a lookup
@@ -839,7 +868,8 @@ func (l sqlMembershipLookup) LookupPairs(ctx context.Context, lk *filter.Lookup,
 	}
 	part := func(row core.Key, names []string) any {
 		if len(names) == 1 {
-			return row[slices.Index(columns, names[0])]
+			part := row[slices.Index(columns, names[0])]
+			return part
 		}
 		k := make(core.Key, len(names))
 		for i, c := range names {
@@ -847,7 +877,7 @@ func (l sqlMembershipLookup) LookupPairs(ctx context.Context, lk *filter.Lookup,
 		}
 		return k
 	}
-	return func(yield func(filter.IncludePair, error) bool) {
+	seq := func(yield func(filter.IncludePair, error) bool) {
 		for _, v := range rows {
 			row, ok := v.(core.Key)
 			if len(columns) == 1 {
@@ -857,11 +887,13 @@ func (l sqlMembershipLookup) LookupPairs(ctx context.Context, lk *filter.Lookup,
 				yield(filter.IncludePair{}, fmt.Errorf("pair row %T", v))
 				return
 			}
-			if !yield(filter.IncludePair{Owner: part(row, owner), Target: part(row, lookupColumns(lk))}, nil) {
+			value := part(row, owner)
+			if !yield(filter.IncludePair{Owner: value, Target: part(row, lookupColumns(lk))}, nil) {
 				return
 			}
 		}
-	}, nil
+	}
+	return seq, nil
 }
 
 // keysOnlyLookup answers unfiltered lookups only, as a store that predates
@@ -869,7 +901,8 @@ func (l sqlMembershipLookup) LookupPairs(ctx context.Context, lk *filter.Lookup,
 type keysOnlyLookup struct{ l sqlMembershipLookup }
 
 func (k keysOnlyLookup) LookupValues(ctx context.Context, lk *filter.Lookup) ([]any, error) {
-	return k.l.LookupValues(ctx, lk)
+	values, err := k.l.LookupValues(ctx, lk)
+	return values, err
 }
 
 // runRelationIncludes lists t1's devices including their commands, tags and
@@ -993,7 +1026,8 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 		return plan
 	}
 	ids := func(t *testing.T, sql string, args []any) []string {
-		return rowIDs(t, dbtest.QueryRows[[]any](t, db, sql, args...))
+		ids := rowIDs(t, dbtest.QueryRows[[]any](t, db, sql, args...))
+		return ids
 	}
 
 	t.Run("relation filter", func(t *testing.T) {
@@ -1009,7 +1043,8 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 		t.Helper()
 		req, err := r.Devices.ParseList(q)
 		require.NoError(t, err)
-		return listPage(t, r.Devices, req, unknown("device_types"))
+		page := listPage(t, r.Devices, req, unknown("device_types"))
+		return page
 	}
 	t.Run("include", func(t *testing.T) {
 		if b.engine == Memory {
@@ -1039,7 +1074,8 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 	t.Run("aliased relation filter", func(t *testing.T) {
 		if b.engine == Memory {
 			assetIDs := func(t *testing.T, s parse.Scope) []string {
-				return relationList(t, b, assets, db, url.Values{filter.ParamFilter: {`{"parent":{"$is":{}}}`}}, s, func(a parsetest.RelAsset) string { return a.ID })
+				assetIDs := relationList(t, b, assets, db, url.Values{filter.ParamFilter: {`{"parent":{"$is":{}}}`}}, s, func(a parsetest.RelAsset) string { return a.ID })
+				return assetIDs
 			}
 			assert.Equal(t, []string{"a2"}, assetIDs(t, parse.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{"assets": {}}}), "an empty policy admits every parent")
 			assert.Empty(t, assetIDs(t, unknown("assets")))

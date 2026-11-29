@@ -26,12 +26,13 @@ type FilterParser struct {
 // NewFilterParser creates a new FilterParser for the given schema and config.
 func NewFilterParser(schema *ResourceSchema, config *core.ParserConfig) *FilterParser {
 	config = config.Effective()
-	return &FilterParser{
+	filterParser := &FilterParser{
 		schema: schema,
 		config: config,
 		codec:  config.GetCodec(),
 		now:    config.Now,
 	}
+	return filterParser
 }
 
 // At returns a copy of p whose relative-time tokens (`now`, `now-1h`)
@@ -42,15 +43,18 @@ func NewFilterParser(schema *ResourceSchema, config *core.ParserConfig) *FilterP
 func (p *FilterParser) At(now time.Time) *FilterParser {
 	c := *p
 	c.now = func() time.Time { return now }
-	return &c
+	filterParser := &c
+	return filterParser
 }
 
 // Parse parses a JSON filter string into a FilterAST.
 func (p *FilterParser) Parse(queryParam string) (*FilterAST, error) {
 	if queryParam == "" {
-		return &FilterAST{}, nil
+		filterAST := &FilterAST{}
+		return filterAST, nil
 	}
-	return p.ParseBytes([]byte(queryParam))
+	bytes, err := p.ParseBytes([]byte(queryParam))
+	return bytes, err
 }
 
 // ParseMap parses a pre-decoded filter map into a FilterAST.
@@ -58,7 +62,8 @@ func (p *FilterParser) Parse(queryParam string) (*FilterAST, error) {
 // (protobuf, msgpack, YAML, form data, etc.).
 func (p *FilterParser) ParseMap(raw map[string]any) (*FilterAST, error) {
 	if len(raw) == 0 {
-		return &FilterAST{}, nil
+		filterAST := &FilterAST{}
+		return filterAST, nil
 	}
 	p = p.At(p.now())
 
@@ -68,30 +73,37 @@ func (p *FilterParser) ParseMap(raw map[string]any) (*FilterAST, error) {
 	}
 
 	if root == nil {
-		return &FilterAST{}, nil
+		filterAST := &FilterAST{}
+		return filterAST, nil
 	}
 
-	if err := p.validateAST(root); err != nil {
+	err = p.validateAST(root)
+	if err != nil {
 		return nil, err
 	}
 
-	return &FilterAST{Root: root}, nil
+	filterAST := &FilterAST{Root: root}
+	return filterAST, nil
 }
 
 // ParseBytes parses a JSON filter from raw bytes into a FilterAST.
 func (p *FilterParser) ParseBytes(data []byte) (*FilterAST, error) {
 	if len(data) == 0 {
-		return &FilterAST{}, nil
+		bytes := &FilterAST{}
+		return bytes, nil
 	}
 
 	if p.config.MaxInputSize > 0 && len(data) > p.config.MaxInputSize {
-		return nil, core.NewError(ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(data), p.config.MaxInputSize))
+		err := core.NewError(ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(data), p.config.MaxInputSize))
+		return nil, err
 	}
 
 	p = p.At(p.now())
 	var raw map[string]any
-	if err := p.codec.Decode(data, &raw); err != nil {
-		return nil, core.NewError(ECodeInvalidJSON, "invalid JSON syntax", core.WithCause(err))
+	err := p.codec.Decode(data, &raw)
+	if err != nil {
+		err = core.NewError(ECodeInvalidJSON, "invalid JSON syntax", core.WithCause(err))
+		return nil, err
 	}
 
 	root, err := p.parseNode(raw, 0)
@@ -100,14 +112,17 @@ func (p *FilterParser) ParseBytes(data []byte) (*FilterAST, error) {
 	}
 
 	if root == nil {
-		return &FilterAST{}, nil
+		bytes := &FilterAST{}
+		return bytes, nil
 	}
 
-	if err := p.validateAST(root); err != nil {
+	err = p.validateAST(root)
+	if err != nil {
 		return nil, err
 	}
 
-	return &FilterAST{Root: root}, nil
+	bytes := &FilterAST{Root: root}
+	return bytes, nil
 }
 
 // And combines filters parsed apart — a request's JSON filter and its flat
@@ -123,20 +138,25 @@ func (p *FilterParser) And(filters ...*FilterAST) (*FilterAST, error) {
 	}
 	switch len(roots) {
 	case 0:
-		return &FilterAST{}, nil
+		filterAST := &FilterAST{}
+		return filterAST, nil
 	case 1:
-		return &FilterAST{Root: roots[0]}, nil
+		filterAST := &FilterAST{Root: roots[0]}
+		return filterAST, nil
 	}
 	root := &FilterNode{Op: OpAnd, Children: roots}
-	if err := p.validateAST(root); err != nil {
+	err := p.validateAST(root)
+	if err != nil {
 		return nil, err
 	}
-	return &FilterAST{Root: root}, nil
+	filterAST := &FilterAST{Root: root}
+	return filterAST, nil
 }
 
 func (p *FilterParser) parseNode(raw map[string]any, depth int) (*FilterNode, error) {
 	if depth > p.config.MaxDepth {
-		return nil, core.NewError(ECodeDepthExceeded, fmt.Sprintf("filter depth exceeds maximum %d", p.config.MaxDepth))
+		err := core.NewError(ECodeDepthExceeded, fmt.Sprintf("filter depth exceeds maximum %d", p.config.MaxDepth))
+		return nil, err
 	}
 
 	var children []*FilterNode
@@ -145,7 +165,8 @@ func (p *FilterParser) parseNode(raw map[string]any, depth int) (*FilterNode, er
 	// statement caches and pg_stat_statements key on.
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		value := raw[key]
-		if op, ok := ParseOperator(key); ok && isLogical(op) {
+		op, ok := ParseOperator(key)
+		if ok && isLogical(op) {
 			node, err := p.parseLogical(op, value, depth)
 			if err != nil {
 				return nil, err
@@ -165,10 +186,12 @@ func (p *FilterParser) parseNode(raw map[string]any, depth int) (*FilterNode, er
 		return nil, nil
 	}
 	if len(children) == 1 {
-		return children[0], nil
+		node := children[0]
+		return node, nil
 	}
 
-	return &FilterNode{Op: OpAnd, Children: children}, nil
+	node := &FilterNode{Op: OpAnd, Children: children}
+	return node, nil
 }
 
 func (p *FilterParser) parseLogical(op FilterOperator, value any, depth int) (*FilterNode, error) {
@@ -176,27 +199,32 @@ func (p *FilterParser) parseLogical(op FilterOperator, value any, depth int) (*F
 	case OpNot:
 		obj, ok := value.(map[string]any)
 		if !ok {
-			return nil, core.NewError(ECodeInvalidJSON, "$not requires an object value")
+			err := core.NewError(ECodeInvalidJSON, "$not requires an object value")
+			return nil, err
 		}
 		child, err := p.parseNode(obj, depth+1)
 		if err != nil {
 			return nil, err
 		}
 		if child == nil { // empty {} yields a nil node — would SIGSEGV the SQL builder
-			return nil, core.NewError(ECodeInvalidJSON, "$not requires a non-empty object")
+			err = core.NewError(ECodeInvalidJSON, "$not requires a non-empty object")
+			return nil, err
 		}
-		return &FilterNode{Op: OpNot, Children: []*FilterNode{child}}, nil
+		logical := &FilterNode{Op: OpNot, Children: []*FilterNode{child}}
+		return logical, nil
 
 	case OpOr, OpAnd:
 		arr, ok := value.([]any)
 		if !ok {
-			return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires an array value", op))
+			err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires an array value", op))
+			return nil, err
 		}
 		var children []*FilterNode
 		for _, item := range arr {
 			obj, ok := item.(map[string]any)
 			if !ok {
-				return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s array items must be objects", op))
+				err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s array items must be objects", op))
+				return nil, err
 			}
 			child, err := p.parseNode(obj, depth+1)
 			if err != nil {
@@ -207,29 +235,35 @@ func (p *FilterParser) parseLogical(op FilterOperator, value any, depth int) (*F
 			}
 		}
 		if len(children) == 0 { // [] or [{}] — zero children builds `WHERE ()`
-			return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires at least one non-empty condition", op))
+			err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires at least one non-empty condition", op))
+			return nil, err
 		}
-		return &FilterNode{Op: op, Children: children}, nil
+		logical := &FilterNode{Op: op, Children: children}
+		return logical, nil
 	}
 
-	return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("unknown logical operator: %s", op))
+	err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("unknown logical operator: %s", op))
+	return nil, err
 }
 
 func (p *FilterParser) parseFieldCondition(fieldName string, value any, depth int) (*FilterNode, error) {
 	field, ok := p.schema.RequestField(fieldName)
 	if !ok {
-		return nil, core.NewError(ECodeUnknownField, fmt.Sprintf("field '%s' is not filterable", fieldName),
+		err := core.NewError(ECodeUnknownField, fmt.Sprintf("field '%s' is not filterable", fieldName),
 			core.WithField(fieldName))
+		return nil, err
 	}
 
 	obj, isObj := value.(map[string]any)
 	if isObj && hasOperatorKeys(obj) {
-		return p.parseOperatorObject(field, obj, depth)
+		fieldCondition, err := p.parseOperatorObject(field, obj, depth)
+		return fieldCondition, err
 	}
 
 	if !field.AllowsOperator(OpEq) {
-		return nil, core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator 'eq' not allowed on field '%s'", field.ExternalName),
+		err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator 'eq' not allowed on field '%s'", field.ExternalName),
 			core.WithField(field.ExternalName))
+		return nil, err
 	}
 	value, err := fromWire(field, OpEq, value)
 	if err != nil {
@@ -239,7 +273,8 @@ func (p *FilterParser) parseFieldCondition(fieldName string, value any, depth in
 	if err != nil {
 		return nil, err
 	}
-	return p.relatedShorthand(&FilterNode{Field: field, Op: OpEq, Value: normalized})
+	fieldCondition, err := p.relatedShorthand(&FilterNode{Field: field, Op: OpEq, Value: normalized})
+	return fieldCondition, err
 }
 
 func (p *FilterParser) parseOperatorObject(field *FieldSchema, obj map[string]any, depth int) (*FilterNode, error) {
@@ -248,17 +283,20 @@ func (p *FilterParser) parseOperatorObject(field *FieldSchema, obj map[string]an
 	for _, key := range slices.Sorted(maps.Keys(obj)) { // deterministic SQL text
 		val := obj[key]
 		if key == "" || key[0] != '$' {
-			return nil, core.NewError(ECodeInvalidOperator, fmt.Sprintf("unexpected key '%s' in operator object (keys must start with $)", key),
+			err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("unexpected key '%s' in operator object (keys must start with $)", key),
 				core.WithField(field.ExternalName))
+			return nil, err
 		}
 		op, ok := ParseOperator(key)
 		if !ok {
-			return nil, core.NewError(ECodeInvalidOperator, fmt.Sprintf("unknown operator '%s'", key),
+			err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("unknown operator '%s'", key),
 				core.WithField(field.ExternalName))
+			return nil, err
 		}
 		if !field.AllowsOperator(op) {
-			return nil, core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' not allowed on field '%s'", op, field.ExternalName),
+			err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' not allowed on field '%s'", op, field.ExternalName),
 				core.WithField(field.ExternalName))
+			return nil, err
 		}
 
 		if isRelationPredicate(op) {
@@ -275,7 +313,8 @@ func (p *FilterParser) parseOperatorObject(field *FieldSchema, obj map[string]an
 			// their opposites select non-NULL.
 			want, ok := val.(bool)
 			if !ok {
-				return nil, core.NewError(ECodeValueTypeMismatch, key+" requires a boolean value", core.WithField(field.ExternalName))
+				err := core.NewError(ECodeValueTypeMismatch, key+" requires a boolean value", core.WithField(field.ExternalName))
+				return nil, err
 			}
 			isNull := want
 			if op != OpNull {
@@ -309,9 +348,11 @@ func (p *FilterParser) parseOperatorObject(field *FieldSchema, obj map[string]an
 	}
 
 	if len(children) == 1 {
-		return children[0], nil
+		operatorObject := children[0]
+		return operatorObject, nil
 	}
-	return &FilterNode{Op: OpAnd, Children: children}, nil
+	operatorObject := &FilterNode{Op: OpAnd, Children: children}
+	return operatorObject, nil
 }
 
 // hasOperatorKeys reports whether a field's object value is an operator
@@ -325,7 +366,8 @@ func hasOperatorKeys(obj map[string]any) bool {
 	}
 	dollars := true
 	for key := range obj {
-		if _, ok := ParseOperator(key); ok {
+		_, ok := ParseOperator(key)
+		if ok {
 			return true
 		}
 		if !strings.HasPrefix(key, "$") {
@@ -339,7 +381,8 @@ func hasOperatorKeys(obj map[string]any) bool {
 // The filter is parsed for no schema (ParsedFor): an evaluator or a
 // membership resolver takes it, a resource's builders do not.
 func NewParsedFilter(ast *FilterAST) *ParsedFilter {
-	return NewParsedFilterFor(nil, ast)
+	parsedFilter := NewParsedFilterFor(nil, ast)
+	return parsedFilter
 }
 
 // NewParsedFilterFor wraps ast, which a parser built from schema, as a

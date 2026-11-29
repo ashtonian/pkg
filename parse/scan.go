@@ -85,7 +85,8 @@ type scanConfig struct {
 // which columns hold JSON where the resource declares none: parsepgx names
 // the columns PostgreSQL reports as json or jsonb.
 func ScanJSON(columns ...string) ScanOption {
-	return func(c *scanConfig) { c.json = append(c.json, columns...) }
+	scanJSON := func(c *scanConfig) { c.json = append(c.json, columns...) }
+	return scanJSON
 }
 
 var scannerType = reflect.TypeFor[sql.Scanner]()
@@ -95,7 +96,8 @@ var scannerType = reflect.TypeFor[sql.Scanner]()
 func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
 	rules, err := r.rowRules(opts...)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: %w", r.table, err)
+		return nil, err
 	}
 	scanner := &RowScanner[T]{rules: &rules}
 	return scanner, nil
@@ -105,7 +107,8 @@ func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
 // errors without the table, which the failure of the statement whose rows
 // it scans names (StatementError).
 func (r *resourceCore) rowRules(opts ...ScanOption) (rowRules, error) {
-	return r.rowRulesOver(r.read, opts...)
+	rules, err := r.rowRulesOver(r.read, opts...)
+	return rules, err
 }
 
 // rowRulesOver are the rules of a scan of rows over columns, a subsequence
@@ -118,11 +121,13 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 	}
 	for _, name := range cfg.json {
 		if !slices.Contains(r.read, name) {
-			return rowRules{}, fmt.Errorf("ScanJSON names %q, which the resource does not read", name)
+			err := fmt.Errorf("ScanJSON names %q, which the resource does not read", name)
+			return rowRules{}, err
 		}
 		err := r.undecodable[name]
 		if err != nil {
-			return rowRules{}, fmt.Errorf("ScanJSON names %q: %w", name, err)
+			err = fmt.Errorf("ScanJSON names %q: %w", name, err)
+			return rowRules{}, err
 		}
 	}
 	rules := rowRules{table: r.table, columns: make([]rowColumn, len(columns))}
@@ -131,7 +136,8 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 		storage, declared := r.sqlTypes[name]
 		decode, err := rowDecodeOf(f.Type(), declared && storage.IsJSON() || slices.Contains(cfg.json, name), d)
 		if err != nil {
-			return rowRules{}, fmt.Errorf("column %s: %w", name, err)
+			err = fmt.Errorf("column %s: %w", name, err)
+			return rowRules{}, err
 		}
 		c := rowColumn{name: name, field: f, decode: decode}
 		if c.decode == decodeJSON {
@@ -165,7 +171,8 @@ func rowDecodeOf(t reflect.Type, json bool, d backend.Storage) (rowDecode, error
 	case core.IsDocument(info.Type) || info.Type == core.FieldTypeArray:
 		return decodeJSON, nil
 	}
-	return 0, fmt.Errorf("provider %s stores %s values as text, which a row scan decodes only for timestamps, documents and arrays", d.Name(), info.Type)
+	err := fmt.Errorf("provider %s stores %s values as text, which a row scan decodes only for timestamps, documents and arrays", d.Name(), info.Type)
+	return 0, err
 }
 
 // checkScannable refuses a read column no row scan can fill, so that no
@@ -181,15 +188,18 @@ func (r *resourceCore) checkScannable() error {
 		f := r.columnFields[name]
 		err := f.CheckWritable()
 		if err != nil {
-			return fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+			err = fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+			return err
 		}
 		err = jsonkeys.CheckDecodable(f.Type())
 		if err == nil {
 			continue
 		}
 		storage, declared := r.sqlTypes[name]
-		if declared && storage.IsJSON() || !scans(f.Type()) {
-			return fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+		matched := declared && storage.IsJSON() || !scans(f.Type())
+		if matched {
+			err = fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+			return err
 		}
 		if r.undecodable == nil {
 			r.undecodable = make(map[string]error)
@@ -210,7 +220,8 @@ func (s *RowScanner[T]) Scan(scan func(dest ...any) error) (T, error) {
 	item, err := scanRow[T](s.rules, scan)
 	if err != nil {
 		var zero T
-		return zero, fmt.Errorf("parse: %s: %w", s.rules.table, err)
+		err = fmt.Errorf("parse: %s: %w", s.rules.table, err)
+		return zero, err
 	}
 	return item, nil
 }
@@ -241,7 +252,8 @@ func (rr *rowRules) scan(v reflect.Value, scan func(dest ...any) error) error {
 	for i, c := range rr.columns {
 		fv, err := c.field.Settable(v)
 		if err != nil {
-			return fmt.Errorf("column %s: %w", c.name, err)
+			err = fmt.Errorf("column %s: %w", c.name, err)
+			return err
 		}
 		switch c.decode {
 		case decodeJSON:
@@ -260,7 +272,8 @@ func (rr *rowRules) scan(v reflect.Value, scan func(dest ...any) error) error {
 	for _, doc := range documents {
 		err := doc.target.Scan(doc.src)
 		if err != nil {
-			return fmt.Errorf("column %s: %w", doc.column, err)
+			err = fmt.Errorf("column %s: %w", doc.column, err)
+			return err
 		}
 	}
 	return nil
@@ -299,15 +312,18 @@ func (c jsonColumn) Scan(src any) error {
 	case []byte:
 		raw = v
 	default:
-		return fmt.Errorf("JSON scan source must be string or []byte, got %s", gowalker.TypeText(reflect.TypeOf(src)))
+		err := fmt.Errorf("JSON scan source must be string or []byte, got %s", gowalker.TypeText(reflect.TypeOf(src)))
+		return err
 	}
 	// Presence and member spelling are checked on a fresh value, so a
 	// document that fails either never reaches the row.
 	fresh := reflect.New(c.target.Type())
-	if err := jsonvalue.UnmarshalPresent(raw, fresh.Interface()); err != nil {
+	err := jsonvalue.UnmarshalPresent(raw, fresh.Interface())
+	if err != nil {
 		return err
 	}
-	if err := jsonkeys.Validate(raw, fresh.Interface()); err != nil {
+	err = jsonkeys.Validate(raw, fresh.Interface())
+	if err != nil {
 		return err
 	}
 	c.target.Set(fresh.Elem())
@@ -321,8 +337,10 @@ type timestampColumn struct{ target reflect.Value }
 
 func (c timestampColumn) Scan(src any) error {
 	if src == nil {
-		if c.target.Kind() != reflect.Pointer {
-			return fmt.Errorf("NULL into %s", gowalker.TypeText(c.target.Type()))
+		kind := c.target.Kind()
+		if kind != reflect.Pointer {
+			err := fmt.Errorf("NULL into %s", gowalker.TypeText(c.target.Type()))
+			return err
 		}
 		c.target.SetZero()
 		return nil
@@ -337,11 +355,13 @@ func (c timestampColumn) Scan(src any) error {
 	case []byte:
 		text = string(v)
 	default:
-		return fmt.Errorf("timestamp scan source must be text or time.Time, got %s", gowalker.TypeText(reflect.TypeOf(src)))
+		err := fmt.Errorf("timestamp scan source must be text or time.Time, got %s", gowalker.TypeText(reflect.TypeOf(src)))
+		return err
 	}
 	at, err := time.Parse(time.RFC3339Nano, text)
 	if err != nil {
-		return fmt.Errorf("timestamp text: %w", err)
+		err = fmt.Errorf("timestamp text: %w", err)
+		return err
 	}
 	c.set(at)
 	return nil
@@ -362,5 +382,6 @@ func scans(t reflect.Type) bool {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return reflect.PointerTo(t).Implements(scannerType)
+	implements := reflect.PointerTo(t).Implements(scannerType)
+	return implements
 }

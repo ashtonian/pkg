@@ -11,55 +11,69 @@ import (
 )
 
 func stored(body string) *CachedResponse {
-	return &CachedResponse{StatusCode: 200, Header: http.Header{}, Body: []byte(body)}
+	cachedResponse := &CachedResponse{StatusCode: 200, Header: http.Header{}, Body: []byte(body)}
+	return cachedResponse
 }
 
 func TestMemoryCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	c := must(NewMemoryCache(WithMaxEntries(2)))
-	if err := c.Set(t.Context(), "a", stored("1"), 0); err != nil {
+	err := c.Set(t.Context(), "a", stored("1"), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Set(t.Context(), "b", stored("2"), 0); err != nil {
+	err = c.Set(t.Context(), "b", stored("2"), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.Get(t.Context(), "a"); err != nil {
+	_, _, err = c.Get(t.Context(), "a")
+	if err != nil {
 		t.Fatal(err)
 	} // a is now the most recently used
-	if err := c.Set(t.Context(), "c", stored("3"), 0); err != nil {
+	err = c.Set(t.Context(), "c", stored("3"), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, ok, err := c.Get(t.Context(), "b"); ok || err != nil {
+	_, cOK, err := c.Get(t.Context(), "b")
+	if cOK || err != nil {
 		t.Error("b should have been evicted")
 	}
 	for _, k := range []string{"a", "c"} {
-		if _, ok, err := c.Get(t.Context(), k); !ok || err != nil {
+		_, matched, getErr := c.Get(t.Context(), k)
+		if !matched || getErr != nil {
 			t.Errorf("%s should still be stored", k)
 		}
 	}
-	if c.Len() != 2 {
+	cLen := c.Len()
+	if cLen != 2 {
 		t.Errorf("Len = %d", c.Len())
 	}
 }
 
 func TestMemoryCacheBoundsBytes(t *testing.T) {
 	c := must(NewMemoryCache(WithMaxBytes(10)))
-	if err := c.Set(t.Context(), "k1", stored("12345"), 0); err != nil {
+	err := c.Set(t.Context(), "k1", stored("12345"), 0)
+	if err != nil {
 		t.Fatal(err)
 	} // 2 + 5 = 7 bytes
-	if err := c.Set(t.Context(), "k2", stored("12"), 0); err != nil {
+	err = c.Set(t.Context(), "k2", stored("12"), 0)
+	if err != nil {
 		t.Fatal(err)
 	} // 2 + 2 = 4 bytes, over the budget
-	if _, ok, err := c.Get(t.Context(), "k1"); ok || err != nil {
+	_, cOK, err := c.Get(t.Context(), "k1")
+	if cOK || err != nil {
 		t.Error("k1 should have been evicted to fit k2")
 	}
-	if c.Bytes() > 10 {
+	bytes := c.Bytes()
+	if bytes > 10 {
 		t.Errorf("Bytes = %d, over the cap", c.Bytes())
 	}
-	if err := c.Set(t.Context(), "big", stored("far more than ten bytes"), 0); !errors.Is(err, ErrCacheCapacity) {
+	err = c.Set(t.Context(), "big", stored("far more than ten bytes"), 0)
+	if !errors.Is(err, ErrCacheCapacity) {
 		t.Fatal(err)
 	}
-	if _, ok, err := c.Get(t.Context(), "big"); ok || err != nil {
+	_, matched, err := c.Get(t.Context(), "big")
+	if matched || err != nil {
 		t.Error("an entry larger than the cap must not be stored")
 	}
 }
@@ -67,18 +81,22 @@ func TestMemoryCacheBoundsBytes(t *testing.T) {
 func TestMemoryCacheExpiresEntries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := must(NewMemoryCache())
-		if err := c.Set(t.Context(), "k", stored("v"), time.Minute); err != nil {
+		err := c.Set(t.Context(), "k", stored("v"), time.Minute)
+		if err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(59 * time.Second)
-		if _, ok, err := c.Get(t.Context(), "k"); !ok || err != nil {
+		_, cOK, err := c.Get(t.Context(), "k")
+		if !cOK || err != nil {
 			t.Fatal("entry expired early")
 		}
 		time.Sleep(2 * time.Second)
-		if _, ok, err := c.Get(t.Context(), "k"); ok || err != nil {
+		_, matched, err := c.Get(t.Context(), "k")
+		if matched || err != nil {
 			t.Fatal("entry outlived its TTL")
 		}
-		if c.Len() != 0 || c.Bytes() != 0 {
+		unexpected := c.Len() != 0 || c.Bytes() != 0
+		if unexpected {
 			t.Fatalf("expired entry still accounted: len=%d bytes=%d", c.Len(), c.Bytes())
 		}
 	})
@@ -86,19 +104,26 @@ func TestMemoryCacheExpiresEntries(t *testing.T) {
 
 func TestMemoryCacheReplaceAndDelete(t *testing.T) {
 	c := must(NewMemoryCache())
-	if err := c.Set(t.Context(), "k", stored("old"), 0); err != nil {
+	err := c.Set(t.Context(), "k", stored("old"), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Set(t.Context(), "k", stored("new!"), 0); err != nil {
+	err = c.Set(t.Context(), "k", stored("new!"), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if v, ok, err := c.Get(t.Context(), "k"); err != nil || !ok || string(v.Body) != "new!" || c.Len() != 1 || c.Bytes() != 5 {
+	v, cOK, err := c.Get(t.Context(), "k")
+	unexpected := err != nil || !cOK || string(v.Body) != "new!" || c.Len() != 1 || c.Bytes() != 5
+	if unexpected {
 		t.Fatalf("replace: entry=%v error=%v len=%d bytes=%d", v, err, c.Len(), c.Bytes())
 	}
-	if err := c.Delete(t.Context(), "k"); err != nil {
+	err = c.Delete(t.Context(), "k")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := c.Get(t.Context(), "k"); err != nil || ok || c.Len() != 0 || c.Bytes() != 0 {
+	_, matched, err := c.Get(t.Context(), "k")
+	unexpected = err != nil || matched || c.Len() != 0 || c.Bytes() != 0
+	if unexpected {
 		t.Fatal("delete left the entry behind")
 	}
 }

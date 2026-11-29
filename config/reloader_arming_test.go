@@ -29,7 +29,8 @@ func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
 	watch := r.armed.watch
 	<-r.armSem
 
-	if err := r.Stop(context.Background()); err != nil {
+	err = r.Stop(context.Background())
+	if err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
 	select {
@@ -40,10 +41,12 @@ func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Stop left the armed file watch open")
 	}
-	if err := r.Arm(t.Context()); !errors.Is(err, ErrReloaderStopped) {
+	err = r.Arm(t.Context())
+	if !errors.Is(err, ErrReloaderStopped) {
 		t.Fatalf("Arm after Stop = %v, want ErrReloaderStopped", err)
 	}
-	if err := r.Run(t.Context()); err != nil {
+	err = r.Run(t.Context())
+	if err != nil {
 		t.Fatalf("Start after Stop = %v, want nil", err)
 	}
 }
@@ -63,23 +66,27 @@ func TestArm_StartServesWhatArmSetUp(t *testing.T) {
 	armed := func() (*triggers, bool) {
 		r.armSem <- struct{}{}
 		defer func() { <-r.armSem }()
-		return r.armed, r.running.Load()
+		running := r.running.Load()
+		return r.armed, running
 	}
 
 	armReloader(t, r)
 	first, _ := armed()
 	armReloader(t, r)
-	if again, _ := armed(); again != first {
+	again, _ := armed()
+	if again != first {
 		t.Fatal("a second Arm set up a second set of triggers")
 	}
 
 	runReloader(t, r)
 	logs.waitFor(t, "config reloader started")
-	if tr, running := armed(); tr != nil || !running {
+	tr, running := armed()
+	if tr != nil || !running {
 		t.Fatalf("Run did not take the armed triggers (armed %v, running %v)", tr != nil, running)
 	}
 	armReloader(t, r)
-	if tr, running := armed(); tr != nil || !running {
+	tr, running = armed()
+	if tr != nil || !running {
 		t.Fatalf("Arm while Run serves set up triggers no Run serves (armed %v, running %v)", tr != nil, running)
 	}
 }
@@ -116,19 +123,22 @@ func TestArm_QueuedArmHonoursItsContext(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := r.Arm(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("queued Arm = %v, want its deadline", err)
+	armErr := r.Arm(ctx)
+	if !errors.Is(armErr, context.DeadlineExceeded) {
+		t.Fatalf("queued Arm = %v, want its deadline", armErr)
 	}
 
 	close(release)
-	if err := <-manual; err != nil {
-		t.Fatal(err)
+	e := <-manual
+	if e != nil {
+		t.Fatal(e)
 	}
 	if err := <-first; err != nil {
 		t.Fatalf("first Arm: %v", err)
 	}
-	if err := r.Stop(context.Background()); err != nil {
-		t.Fatal(err)
+	stopErr := r.Stop(context.Background())
+	if stopErr != nil {
+		t.Fatal(stopErr)
 	}
 }
 
@@ -162,20 +172,24 @@ func TestStop_BoundedWhileArmWaits(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := r.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Stop with a reload in flight = %v, want its deadline", err)
+	stopErr := r.Stop(ctx)
+	if !errors.Is(stopErr, context.DeadlineExceeded) {
+		t.Fatalf("Stop with a reload in flight = %v, want its deadline", stopErr)
 	}
-	if err := <-arm; !errors.Is(err, ErrReloaderStopped) {
-		t.Fatalf("Arm waiting when Stop was called = %v, want ErrReloaderStopped", err)
+	e := <-arm
+	if !errors.Is(e, ErrReloaderStopped) {
+		t.Fatalf("Arm waiting when Stop was called = %v, want ErrReloaderStopped", e)
 	}
 	close(release)
 	if err := <-manual; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Stop(context.Background()); err != nil {
-		t.Fatalf("second Stop: %v", err)
+	stopErr = r.Stop(context.Background())
+	if stopErr != nil {
+		t.Fatalf("second Stop: %v", stopErr)
 	}
-	if err := r.Arm(context.Background()); !errors.Is(err, ErrReloaderStopped) {
-		t.Fatalf("Arm after Stop = %v", err)
+	armErr := r.Arm(context.Background())
+	if !errors.Is(armErr, ErrReloaderStopped) {
+		t.Fatalf("Arm after Stop = %v", armErr)
 	}
 }

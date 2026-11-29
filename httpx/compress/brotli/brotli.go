@@ -20,7 +20,8 @@ import (
 
 func init() {
 	httpx.RegisterCompressor(httpx.EncodingBrotli, func() httpx.Compressor {
-		return New()
+		factory := New()
+		return factory
 	})
 }
 
@@ -36,19 +37,22 @@ type Compressor struct {
 
 // New creates a new brotli compressor with the default compression level.
 func New() *Compressor {
-	return NewWithLevel(DefaultLevel)
+	compressor := NewWithLevel(DefaultLevel)
+	return compressor
 }
 
 // NewWithLevel creates a new brotli compressor with the specified level (0-11).
 // Higher levels provide better compression but are slower.
 func NewWithLevel(level int) *Compressor {
-	return &Compressor{level: level}
+	compressor := &Compressor{level: level}
+	return compressor
 }
 
 // WithLevel returns a new compressor with the specified compression level.
 // This implements the interface expected by httpx.WithBrotliLevel.
 func (c *Compressor) WithLevel(level int) httpx.Compressor {
-	return NewWithLevel(level)
+	compressor := NewWithLevel(level)
+	return compressor
 }
 
 // Compress compresses data using brotli.
@@ -56,27 +60,33 @@ func (c *Compressor) Compress(data []byte, buf *bytes.Buffer) ([]byte, error) {
 	w := c.getWriter(buf)
 	defer c.putWriter(w)
 
-	if _, err := w.Write(data); err != nil {
+	_, err := w.Write(data)
+	if err != nil {
 		return nil, err
 	}
-	if err := w.Close(); err != nil {
+	err = w.Close()
+	if err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	compress := buf.Bytes()
+	return compress, nil
 }
 
 // Decompress wraps a reader with brotli decompression.
 func (c *Compressor) Decompress(r io.Reader) (io.Reader, error) {
-	return brotli.NewReader(r), nil
+	decompress := brotli.NewReader(r)
+	return decompress, nil
 }
 
 func (c *Compressor) getWriter(buf *bytes.Buffer) *brotli.Writer {
-	if w := c.pool.Get(); w != nil {
+	w := c.pool.Get()
+	if w != nil {
 		bw := w.(*brotli.Writer)
 		bw.Reset(buf)
 		return bw
 	}
-	return brotli.NewWriterLevel(buf, c.level)
+	writer := brotli.NewWriterLevel(buf, c.level)
+	return writer
 }
 
 func (c *Compressor) putWriter(w *brotli.Writer) {

@@ -43,7 +43,8 @@ func (s *Schema) Root() *Shape { return s.root }
 // returns the ErrSchema error compiling the shape's type alone returns.
 func (s *Schema) At(shape *Shape) (*Schema, error) {
 	if shape == nil || shape.graph != s.root.graph || !shape.viewed {
-		return nil, failure("at", ErrPath, s.Type(), emptyPath, -1, nil)
+		err := failure("at", ErrPath, s.Type(), emptyPath, -1, nil)
+		return nil, err
 	}
 	g := shape.graph
 	g.mu.RLock()
@@ -53,15 +54,19 @@ func (s *Schema) At(shape *Shape) (*Schema, error) {
 	case scoped != nil:
 		return scoped, nil
 	case blocked != nil:
-		return nil, blocked.conflictError()
+		err := blocked.conflictError()
+		return nil, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if scoped := g.schemas[shape]; scoped != nil {
+	scoped = g.schemas[shape]
+	if scoped != nil {
 		return scoped, nil
 	}
-	if blocked := g.conflictBelow(shape); blocked != nil {
-		return nil, blocked.conflictError()
+	blocked = g.conflictBelow(shape)
+	if blocked != nil {
+		err := blocked.conflictError()
+		return nil, err
 	}
 	scoped = &Schema{engine: s.engine, root: shape}
 	g.schemas[shape] = scoped
@@ -76,19 +81,25 @@ func (s *Schema) At(shape *Shape) (*Schema, error) {
 func (s *Schema) AccessName(name string) (*Accessor, error) {
 	owner, err := indirectShape(s.root)
 	if err != nil {
-		return nil, failure("resolve", err, s.Type(), emptyPath, -1, nil)
+		err = failure("resolve", err, s.Type(), emptyPath, -1, nil)
+		return nil, err
 	}
 	if owner.atomic {
-		return nil, failure("resolve", ErrPath, s.Type(), emptyPath, -1, nil)
+		err = failure("resolve", ErrPath, s.Type(), emptyPath, -1, nil)
+		return nil, err
 	}
-	if owner.Kind() != reflect.Struct {
-		return nil, failure("resolve", ErrType, s.Type(), emptyPath, -1, nil)
+	kind := owner.Kind()
+	if kind != reflect.Struct {
+		err = failure("resolve", ErrType, s.Type(), emptyPath, -1, nil)
+		return nil, err
 	}
 	field, ok := owner.Lookup(name)
 	if !ok {
-		return nil, failure("resolve", ErrPath, s.Type(), path.Of(path.Field(name)), 0, nil)
+		err = failure("resolve", ErrPath, s.Type(), path.Of(path.Field(name)), 0, nil)
+		return nil, err
 	}
-	return s.AccessField(field)
+	accessName, err := s.AccessField(field)
+	return accessName, err
 }
 
 // AccessField returns a reusable accessor for a visible field of this schema's
@@ -102,8 +113,10 @@ func (s *Schema) AccessName(name string) (*Accessor, error) {
 // fields, never map keys.
 func (s *Schema) AccessField(field *Field) (*Accessor, error) {
 	owner, err := indirectShape(s.root)
-	if err != nil || owner.atomic || owner.Kind() != reflect.Struct || field == nil || !owner.owns(field) {
-		return nil, failure("resolve", ErrPath, s.Type(), emptyPath, -1, nil)
+	failed := err != nil || owner.atomic || owner.Kind() != reflect.Struct || field == nil || !owner.owns(field)
+	if failed {
+		err = failure("resolve", ErrPath, s.Type(), emptyPath, -1, nil)
+		return nil, err
 	}
 	cached, ok := s.fieldAccess.load(field)
 	if ok {
@@ -113,7 +126,8 @@ func (s *Schema) AccessField(field *Field) (*Accessor, error) {
 	a := &Accessor{schema: s, path: path.Of(step), steps: []accessStep{{step: step, field: field}}, typ: field.shape.typ}
 	a.route = staticRoute(s.root, a.steps, s.engine.settings.limits.MaxDepth)
 	// The root's fields bound the map.
-	return s.fieldAccess.publish(field, a, keepAll), nil
+	accessField := s.fieldAccess.publish(field, a, keepAll)
+	return accessField, nil
 }
 
 type accessStep struct {
@@ -148,36 +162,46 @@ func (s *Schema) ResolveText(text string) (*Accessor, error) {
 	p, err := path.Parse(text)
 	if err != nil {
 		if errors.Is(err, path.ErrLimit) {
-			return nil, failure("resolve", ErrLimit, s.Type(), emptyPath, -1, err)
+			err = failure("resolve", ErrLimit, s.Type(), emptyPath, -1, err)
+			return nil, err
 		}
-		return nil, failure("resolve", ErrPath, s.Type(), emptyPath, -1, err)
+		err = failure("resolve", ErrPath, s.Type(), emptyPath, -1, err)
+		return nil, err
 	}
-	return s.Resolve(p)
+	accessor, err := s.Resolve(p)
+	return accessor, err
 }
 
 // Resolve validates all statically known steps. Fields below interfaces are
 // checked against the dynamic type during reads and writes. Map entries need
 // not exist to resolve. The accessor is not cached; retain it for reuse.
 func (s *Schema) Resolve(p path.Path) (*Accessor, error) {
-	if p.Len() > s.engine.settings.limits.MaxPathSteps {
-		return nil, failure("resolve", ErrLimit, s.Type(), p, -1, nil)
+	pLen := p.Len()
+	if pLen > s.engine.settings.limits.MaxPathSteps {
+		err := failure("resolve", ErrLimit, s.Type(), p, -1, nil)
+		return nil, err
 	}
 	a := &Accessor{schema: s, path: p, steps: make([]accessStep, 0, p.Len())}
 	current := s.root
 	for i, step := range p.Steps() {
 		compiled := accessStep{step: step}
-		if step.Kind() < path.FieldKind || step.Kind() > path.DerefKind {
-			return nil, failure("resolve", ErrPath, nil, p, i, nil)
+		matched := step.Kind() < path.FieldKind || step.Kind() > path.DerefKind
+		if matched {
+			err := failure("resolve", ErrPath, nil, p, i, nil)
+			return nil, err
 		}
-		if step.Kind() == path.IndexKind && step.Index() < 0 {
-			return nil, failure("resolve", ErrIndex, nil, p, i, nil)
+		matched = step.Kind() == path.IndexKind && step.Index() < 0
+		if matched {
+			err := failure("resolve", ErrIndex, nil, p, i, nil)
+			return nil, err
 		}
 		if current != nil {
 			var err error
 			inputType := current.typ
 			current, compiled, err = compileStep(current, step)
 			if err != nil {
-				return nil, failure("resolve", err, inputType, p, i, nil)
+				err = failure("resolve", err, inputType, p, i, nil)
+				return nil, err
 			}
 		}
 		a.steps = append(a.steps, compiled)
@@ -191,7 +215,8 @@ func (s *Schema) Resolve(p path.Path) (*Accessor, error) {
 
 func compileStep(s *Shape, step path.Step) (*Shape, accessStep, error) {
 	compiled := accessStep{step: step}
-	if step.Kind() != path.DerefKind {
+	kind := step.Kind()
+	if kind != path.DerefKind {
 		var err error
 		s, err = indirectShape(s)
 		if err != nil {
@@ -201,12 +226,15 @@ func compileStep(s *Shape, step path.Step) (*Shape, accessStep, error) {
 	if s.atomic {
 		return nil, compiled, ErrPath
 	}
-	if s.Kind() == reflect.Interface {
+	sKind := s.Kind()
+	if sKind == reflect.Interface {
 		return nil, compiled, nil
 	}
-	switch step.Kind() {
+	kind = step.Kind()
+	switch kind {
 	case path.FieldKind:
-		if s.Kind() != reflect.Struct {
+		sKind = s.Kind()
+		if sKind != reflect.Struct {
 			return nil, compiled, ErrPath
 		}
 		field, ok := s.Lookup(step.Name())
@@ -216,7 +244,8 @@ func compileStep(s *Shape, step path.Step) (*Shape, accessStep, error) {
 		compiled.field = field
 		return field.shape, compiled, nil
 	case path.KeyKind:
-		if s.Kind() != reflect.Map {
+		sKind = s.Kind()
+		if sKind != reflect.Map {
 			return nil, compiled, ErrPath
 		}
 		key, err := mapKey(step.Key(), s.typ.Key())
@@ -226,15 +255,18 @@ func compileStep(s *Shape, step path.Step) (*Shape, accessStep, error) {
 		compiled.key = key
 		return s.elem, compiled, nil
 	case path.IndexKind:
-		if s.Kind() != reflect.Slice && s.Kind() != reflect.Array {
+		matched := s.Kind() != reflect.Slice && s.Kind() != reflect.Array
+		if matched {
 			return nil, compiled, ErrPath
 		}
-		if s.Kind() == reflect.Array && step.Index() >= s.typ.Len() {
+		matched = s.Kind() == reflect.Array && step.Index() >= s.typ.Len()
+		if matched {
 			return nil, compiled, ErrIndex
 		}
 		return s.elem, compiled, nil
 	case path.DerefKind:
-		if s.Kind() != reflect.Pointer {
+		sKind = s.Kind()
+		if sKind != reflect.Pointer {
 			return nil, compiled, ErrPath
 		}
 		return s.elem, compiled, nil
@@ -245,12 +277,15 @@ func compileStep(s *Shape, step path.Step) (*Shape, accessStep, error) {
 func mapKey(key any, target reflect.Type) (reflect.Value, error) {
 	v := reflect.ValueOf(key)
 	if !v.IsValid() {
-		if target.Kind() != reflect.Interface {
+		kind := target.Kind()
+		if kind != reflect.Interface {
 			return reflect.Value{}, ErrKey
 		}
-		return reflect.Zero(target), nil
+		zero := reflect.Zero(target)
+		return zero, nil
 	}
-	if !v.Type().AssignableTo(target) || !v.Comparable() || !v.Equal(v) {
+	vType := v.Type()
+	if !vType.AssignableTo(target) || !v.Comparable() || key != key {
 		return reflect.Value{}, ErrKey
 	}
 	return v, nil

@@ -34,7 +34,8 @@ func keyWhere(t *testing.T, d filter.Dialect, c *filter.PolicyConstraint) (*filt
 	if err != nil {
 		return nil, err
 	}
-	return filter.NewSQLBuilder(stockSchema(), d).Build(ast)
+	where, err := filter.NewSQLBuilder(stockSchema(), d).Build(ast)
+	return where, err
 }
 
 // A key constraint of one column compiles as the constraint on Field does;
@@ -80,7 +81,12 @@ func TestKeyConstraint_SQL(t *testing.T) {
 // stored.
 func TestKeyIn_TypedColumns(t *testing.T) {
 	bind := func(args *[]any, d filter.Dialect) func(any) string {
-		return func(v any) string { *args = append(*args, v); return d.Placeholder(len(*args)) }
+		bind := func(v any) string {
+			*args = append(*args, v)
+			bind := d.Placeholder(len(*args))
+			return bind
+		}
+		return bind
 	}
 	dec := core.TypeInfo{Type: core.FieldTypeDecimal}
 	at := core.TypeInfo{Type: core.FieldTypeTimestamp}
@@ -198,7 +204,8 @@ func TestKeyConstraint_RefusesAComputedColumnOfSeveral(t *testing.T) {
 	schema := stockSchema()
 	schema.Computed = []filter.ComputedColumn{{Column: "sku", SQL: `lower("stock_items"."code")`}}
 	apply := func(c *filter.PolicyConstraint) (*filter.FilterAST, error) {
-		return filter.ApplyPolicyConstraints(schema, nil, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{c}})
+		applyPolicyConstraints, err := filter.ApplyPolicyConstraints(schema, nil, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{c}})
+		return applyPolicyConstraints, err
 	}
 	for _, c := range []*filter.PolicyConstraint{
 		{Fields: []string{"warehouse_id", "sku"}, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}}},

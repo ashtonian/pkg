@@ -49,38 +49,74 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 	policy := func(body string, opt patch.PolicyOption) error {
 		parsed, err := patch.NewParser(catalogSchema(), nil).Parse([]byte(body))
 		require.NoError(t, err, body)
-		return patch.ApplyPatchPolicyConstraints(parsed, mustPolicy(t, opt), nil)
+		err = patch.ApplyPatchPolicyConstraints(parsed, mustPolicy(t, opt), nil)
+		return err
 	}
 	cases := map[core.Code]func() error{
-		patch.ECodeOpNotAllowed: func() error { return jsonPatch(`[{"op":"add","path":"/name","value":"x"}]`, nil) },
+		patch.ECodeOpNotAllowed: func() error {
+			err := jsonPatch(`[{"op":"add","path":"/name","value":"x"}]`, nil)
+			return err
+		},
 		patch.ECodePathTooDeep: func() error {
 			cfg := core.DefaultConfig()
 			cfg.MaxDepth = 2
-			return jsonPatch(`[{"op":"add","path":"/doc/a/b","value":1}]`, cfg)
+			err := jsonPatch(`[{"op":"add","path":"/doc/a/b","value":1}]`, cfg)
+			return err
 		},
 		patch.ECodeTooManyOps: func() error {
-			return jsonPatch(`[{"op":"replace","path":"/name","value":"a"},{"op":"replace","path":"/name","value":"b"},{"op":"replace","path":"/name","value":"c"}]`, nil)
+			err := jsonPatch(`[{"op":"replace","path":"/name","value":"a"},{"op":"replace","path":"/name","value":"b"},{"op":"replace","path":"/name","value":"c"}]`, nil)
+			return err
 		},
 		patch.ECodeInputTooLarge: func() error {
 			cfg := core.DefaultConfig()
 			cfg.MaxInputSize = 8
-			return jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, cfg)
+			err := jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, cfg)
+			return err
 		},
-		patch.ECodeInvalidPatchOp:     func() error { return jsonPatch(`[{"op":"upsert","path":"/name","value":"x"}]`, nil) },
-		patch.ECodePatchFieldNotFound: func() error { return jsonPatch(`[{"op":"replace","path":"/colour","value":"x"}]`, nil) },
-		patch.ECodePatchValueInvalid:  func() error { return jsonPatch(`[{"op":"replace","path":"/name","value":5}]`, nil) },
-		patch.ECodeInvalidJSON:        func() error { return jsonPatch(`not json`, nil) },
+		patch.ECodeInvalidPatchOp: func() error {
+			err := jsonPatch(`[{"op":"upsert","path":"/name","value":"x"}]`, nil)
+			return err
+		},
+		patch.ECodePatchFieldNotFound: func() error {
+			err := jsonPatch(`[{"op":"replace","path":"/colour","value":"x"}]`, nil)
+			return err
+		},
+		patch.ECodePatchValueInvalid: func() error {
+			err := jsonPatch(`[{"op":"replace","path":"/name","value":5}]`, nil)
+			return err
+		},
+		patch.ECodeInvalidJSON: func() error {
+			err := jsonPatch(`not json`, nil)
+			return err
+		},
 		patch.ECodePatchPolicyForbidden: func() error {
-			return policy(`[{"op":"replace","path":"/name","value":"x"}]`, patch.ForbidPaths("/name"))
+			err := policy(`[{"op":"replace","path":"/name","value":"x"}]`, patch.ForbidPaths("/name"))
+			return err
 		},
 		patch.ECodePatchPolicyValue: func() error {
-			return policy(`[{"op":"replace","path":"/name","value":"x"}]`, patch.ConstrainValues("/name", patch.ValueConstraint{AllowedValues: []any{"y"}}))
+			err := policy(`[{"op":"replace","path":"/name","value":"x"}]`, patch.ConstrainValues("/name", patch.ValueConstraint{AllowedValues: []any{"y"}}))
+			return err
 		},
-		patch.ECodeRelationVerbNotAllowed: func() error { return compile(`[{"op":"test","path":"/tags","value":["a"]}]`) },
-		patch.ECodeRelationValueInvalid:   func() error { return jsonPatch(`[{"op":"add","path":"/tags","value":[]}]`, nil) },
-		patch.ECodeRelationPatchTooLarge:  func() error { return jsonPatch(`[{"op":"add","path":"/tags","value":["a","b","c"]}]`, nil) },
-		patch.ECodeTestOpSQL:              func() error { return compile(`[{"op":"test","path":"/name","value":"x"}]`) },
-		patch.ECodeOpNotSQLCompilable:     func() error { return compile(`[{"op":"move","from":"/note","path":"/name"}]`) },
+		patch.ECodeRelationVerbNotAllowed: func() error {
+			err := compile(`[{"op":"test","path":"/tags","value":["a"]}]`)
+			return err
+		},
+		patch.ECodeRelationValueInvalid: func() error {
+			err := jsonPatch(`[{"op":"add","path":"/tags","value":[]}]`, nil)
+			return err
+		},
+		patch.ECodeRelationPatchTooLarge: func() error {
+			err := jsonPatch(`[{"op":"add","path":"/tags","value":["a","b","c"]}]`, nil)
+			return err
+		},
+		patch.ECodeTestOpSQL: func() error {
+			err := compile(`[{"op":"test","path":"/name","value":"x"}]`)
+			return err
+		},
+		patch.ECodeOpNotSQLCompilable: func() error {
+			err := compile(`[{"op":"move","from":"/note","path":"/name"}]`)
+			return err
+		},
 	}
 	for _, code := range patch.Codes() {
 		provoke, ok := cases[code]
@@ -88,7 +124,9 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 			continue
 		}
 		var pe *core.ParseError
-		if err := provoke(); assert.ErrorAs(t, err, &pe, code.String()) {
+		err := provoke()
+		codeString := code.String()
+		if assert.ErrorAs(t, err, &pe, codeString) {
 			assert.Equal(t, code.String(), pe.Code, pe.Message)
 		}
 	}

@@ -61,7 +61,8 @@ func TestNewReloader_WithEnvVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if r.Config().Host != "envhost" {
+	config := r.Config()
+	if config.Host != "envhost" {
 		t.Errorf("Host = %q, want %q", r.Config().Host, "envhost")
 	}
 }
@@ -115,7 +116,8 @@ func TestReloader_ManualReload_PicksUpEnvChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if r.Config().Host != "localhost" {
+	config := r.Config()
+	if config.Host != "localhost" {
 		t.Errorf("initial Host = %q, want %q", r.Config().Host, "localhost")
 	}
 
@@ -129,7 +131,8 @@ func TestReloader_ManualReload_PicksUpEnvChanges(t *testing.T) {
 	if newCfg.Host != "changed" {
 		t.Errorf("reloaded Host = %q, want %q", newCfg.Host, "changed")
 	}
-	if r.Config().Host != "changed" {
+	config = r.Config()
+	if config.Host != "changed" {
 		t.Errorf("Config().Host = %q, want %q", r.Config().Host, "changed")
 	}
 }
@@ -145,12 +148,14 @@ func TestReloader_ValidateBeforeSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if r.Config().Name != "valid" {
+	config := r.Config()
+	if config.Name != "valid" {
 		t.Fatalf("initial Name = %q, want %q", r.Config().Name, "valid")
 	}
 
 	// Write invalid config (missing required name field).
-	if err := os.WriteFile(path, []byte("port: 1111\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 1111\n"), 0o644)
+	if err != nil {
 		t.Fatalf("writing invalid yaml: %v", err)
 	}
 
@@ -163,10 +168,12 @@ func TestReloader_ValidateBeforeSwap(t *testing.T) {
 	}
 
 	// Old config should be preserved.
-	if r.Config().Name != "valid" {
+	config = r.Config()
+	if config.Name != "valid" {
 		t.Errorf("Config().Name = %q, want %q (should preserve old config)", r.Config().Name, "valid")
 	}
-	if r.Config().Port != 9090 {
+	config = r.Config()
+	if config.Port != 9090 {
 		t.Errorf("Config().Port = %d, want %d (should preserve old config)", r.Config().Port, 9090)
 	}
 }
@@ -191,7 +198,8 @@ func TestReloader_OnChange(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if _, err := r.Reload(context.Background()); err != nil {
+	_, err = r.Reload(context.Background())
+	if err != nil {
 		t.Fatalf("Reload failed: %v", err)
 	}
 
@@ -293,7 +301,8 @@ func TestReloader_OnChange_NotCalledOnFailure(t *testing.T) {
 func TestReloader_FileWatch(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(cfgFile, []byte("host: original\nport: 8080\n"), 0o644); err != nil {
+	err := os.WriteFile(cfgFile, []byte("host: original\nport: 8080\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -309,13 +318,15 @@ func TestReloader_FileWatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewReloader: %v", err)
 	}
-	if r.Config().Host != "original" {
+	config := r.Config()
+	if config.Host != "original" {
 		t.Fatalf("initial Host = %q, want %q", r.Config().Host, "original")
 	}
 	armReloader(t, r)
 	runReloader(t, r)
 
-	if err := os.WriteFile(cfgFile, []byte("host: updated\nport: 9090\n"), 0o644); err != nil {
+	err = os.WriteFile(cfgFile, []byte("host: updated\nport: 9090\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 	ev := receive(t, clk, reloads, "the file-change reload")
@@ -347,7 +358,8 @@ func TestReloader_PollInterval(t *testing.T) {
 			if ev.Trigger != TriggerPoll {
 				t.Fatalf("reload %d triggered by %s, want %s", i, ev.Trigger, TriggerPoll)
 			}
-			if got := time.Since(start); got != time.Duration(i)*interval {
+			got := time.Since(start)
+			if got != time.Duration(i)*interval {
 				t.Errorf("poll %d ran %v after Run started, want %v", i, got, time.Duration(i)*interval)
 			}
 		}
@@ -370,10 +382,12 @@ func TestReloader_Stop(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- r.Run(context.Background()) }()
 		synctest.Wait()
-		if err := r.Stop(context.Background()); err != nil {
+		err = r.Stop(context.Background())
+		if err != nil {
 			t.Errorf("Stop: %v", err)
 		}
-		if err := <-done; err != nil {
+		err = <-done
+		if err != nil {
 			t.Errorf("Run should return nil on Stop, got: %v", err)
 		}
 	})
@@ -394,11 +408,13 @@ func TestReloader_Stop_Idempotent(t *testing.T) {
 		go func() { done <- r.Run(context.Background()) }()
 		synctest.Wait()
 		for range 3 {
-			if err := r.Stop(context.Background()); err != nil {
+			err = r.Stop(context.Background())
+			if err != nil {
 				t.Errorf("Stop: %v", err)
 			}
 		}
-		if err := <-done; err != nil {
+		err = <-done
+		if err != nil {
 			t.Errorf("Run = %v, want nil after Stop", err)
 		}
 	})
@@ -420,7 +436,8 @@ func TestReloader_Start_ContextCancel(t *testing.T) {
 		go func() { done <- r.Run(ctx) }()
 		synctest.Wait()
 		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) {
+		err = <-done
+		if !errors.Is(err, context.Canceled) {
 			t.Errorf("Run should return context.Canceled, got: %v", err)
 		}
 	})
@@ -439,8 +456,9 @@ func TestReloader_SecondRunIsRefused(t *testing.T) {
 			t.Fatalf("NewReloader: %v", err)
 		}
 		t.Cleanup(func() {
-			if err := r.Stop(context.Background()); err != nil {
-				t.Errorf("Stop: %v", err)
+			stopErr := r.Stop(context.Background())
+			if stopErr != nil {
+				t.Errorf("Stop: %v", stopErr)
 			}
 		})
 		ctx, cancel := context.WithCancel(context.Background())
@@ -464,21 +482,25 @@ func TestReloader_SecondRunIsRefused(t *testing.T) {
 		}
 		<-reloads
 		synctest.Wait()
-		if s := r.Stats(); s.Attempts != 1 {
+		s := r.Stats()
+		if s.Attempts != 1 {
 			t.Fatalf("one poll interval reloaded %d times, want 1", s.Attempts)
 		}
 
 		cancel()
-		if err := <-first; !errors.Is(err, context.Canceled) {
-			t.Fatalf("first Run = %v, want context.Canceled", err)
+		e := <-first
+		if !errors.Is(e, context.Canceled) {
+			t.Fatalf("first Run = %v, want context.Canceled", e)
 		}
 		next := make(chan error, 1)
 		go func() { next <- r.Run(context.Background()) }()
-		if ev := <-reloads; ev.Trigger != TriggerPoll {
+		ev := <-reloads
+		if ev.Trigger != TriggerPoll {
 			t.Fatalf("the next Run's reload was triggered by %s, want %s", ev.Trigger, TriggerPoll)
 		}
-		if err := r.Stop(context.Background()); err != nil {
-			t.Fatalf("Stop: %v", err)
+		stopErr := r.Stop(context.Background())
+		if stopErr != nil {
+			t.Fatalf("Stop: %v", stopErr)
 		}
 		if err := <-next; err != nil {
 			t.Fatalf("next Run = %v, want nil after Stop", err)
@@ -545,7 +567,8 @@ func TestErrReload_IsSentinel(t *testing.T) {
 	if ErrReload == nil {
 		t.Fatal("ErrReload should not be nil")
 	}
-	if ErrReload.Error() == "" {
+	msg := ErrReload.Error()
+	if msg == "" {
 		t.Error("ErrReload should have a message")
 	}
 

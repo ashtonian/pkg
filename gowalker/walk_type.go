@@ -51,8 +51,9 @@ func (v TypeVisit) Inherited(key string) (string, bool) {
 		if field == nil {
 			continue
 		}
-		if value, ok := field.goField.Tag.Lookup(key); ok {
-			return value, true
+		tag, tagOK := field.goField.Tag.Lookup(key)
+		if tagOK {
+			return tag, true
 		}
 		for _, parent := range slices.Backward(field.parents) {
 			value, ok := parent.Tag.Lookup(key)
@@ -75,7 +76,8 @@ func WalkType[T any](fn TypeVisitor, options ...WalkOption) error {
 	if err != nil {
 		return err
 	}
-	return s.WalkType(fn, options...)
+	err = s.WalkType(fn, options...)
+	return err
 }
 
 // WalkType traverses visible fields, pointers and collection element types, or
@@ -84,10 +86,12 @@ func WalkType[T any](fn TypeVisitor, options ...WalkOption) error {
 func (s *Schema) WalkType(fn TypeVisitor, options ...WalkOption) error {
 	settings, err := walkOptions(options)
 	if err != nil {
-		return failure("walktype", err, s.Type(), emptyPath, -1, nil)
+		err = failure("walktype", err, s.Type(), emptyPath, -1, nil)
+		return err
 	}
 	if fn == nil {
-		return failure("walktype", ErrType, s.Type(), emptyPath, -1, nil)
+		err = failure("walktype", ErrType, s.Type(), emptyPath, -1, nil)
+		return err
 	}
 	w := typeWalk{settings: settings, fn: fn, active: make(map[reflect.Type]bool)}
 	err = w.visit(s.root, nil, false)
@@ -107,13 +111,16 @@ type typeWalk struct {
 func (w *typeWalk) emit(shape *Shape, route []TypeEdge, kind VisitKind) (Control, error) {
 	control, err := w.fn(TypeVisit{Shape: shape, Route: append([]TypeEdge(nil), route...), Kind: kind, Depth: len(route)})
 	if err != nil {
-		return control, typeWalkError(ErrCallback, shape, route, err)
+		err = typeWalkError(ErrCallback, shape, route, err)
+		return control, err
 	}
-	if err := controlError(control); err != nil {
+	err = controlError(control)
+	if err != nil {
 		if err == errWalkStopped {
 			return control, err
 		}
-		return control, typeWalkError(err, shape, route, nil)
+		err = typeWalkError(err, shape, route, nil)
+		return control, err
 	}
 	return control, nil
 }
@@ -124,7 +131,8 @@ func (w *typeWalk) emit(shape *Shape, route []TypeEdge, kind VisitKind) (Control
 func (w *typeWalk) visit(shape *Shape, route []TypeEdge, inlined bool) error {
 	w.nodes++
 	if len(route) > w.settings.limits.MaxDepth || w.nodes > w.settings.limits.MaxNodes {
-		return typeWalkError(ErrLimit, shape, route, nil)
+		err := typeWalkError(ErrLimit, shape, route, nil)
+		return err
 	}
 	leaf := shape.atomic && !inlined
 	if !leaf && w.active[shape.typ] {
@@ -138,7 +146,8 @@ func (w *typeWalk) visit(shape *Shape, route []TypeEdge, inlined bool) error {
 	w.active[shape.typ] = true
 	defer delete(w.active, shape.typ)
 	if control != SkipChildren && !leaf {
-		switch shape.Kind() {
+		kind := shape.Kind()
+		switch kind {
 		case reflect.Struct:
 			fields := shape.fields
 			if w.settings.declared {
@@ -173,5 +182,6 @@ func (w *typeWalk) visit(shape *Shape, route []TypeEdge, inlined bool) error {
 }
 
 func typeWalkError(kind error, shape *Shape, route []TypeEdge, cause error) error {
-	return &Error{Op: "walktype", Kind: kind, Type: shape.typ, Step: -1, Cause: cause, TypeRoute: append([]TypeEdge(nil), route...)}
+	err := &Error{Op: "walktype", Kind: kind, Type: shape.typ, Step: -1, Cause: cause, TypeRoute: append([]TypeEdge(nil), route...)}
+	return err
 }

@@ -72,7 +72,9 @@ func TestReadExpr_SchemasCompileAgainstEachDialectsExpression(t *testing.T) {
 			assert.Contains(t, plan.Count.SQL, email, "search")
 			assert.Contains(t, plan.Facets.SQL, memberCount)
 			for _, other := range computedDialects() {
-				if other.dialect.Name() != tt.dialect.Name() {
+				name := other.dialect.Name()
+				dialect := tt.dialect.Name()
+				if name != dialect {
 					assert.NotContains(t, plan.Page.SQL, other.email)
 				}
 			}
@@ -330,7 +332,9 @@ func TestReadExpr_RelationFiltersCompileTheTargetsExpressions(t *testing.T) {
 			for _, c := range tests {
 				assert.Contains(t, c.sql, c.want, c.name)
 				for _, other := range computedDialects() {
-					if other.dialect.Name() != tt.dialect.Name() {
+					name := other.dialect.Name()
+					dialect := tt.dialect.Name()
+					if name != dialect {
 						assert.NotContains(t, c.sql, other.email, c.name)
 					}
 				}
@@ -423,7 +427,9 @@ func TestReadExpr_PolicyFieldsCompileAgainstEachDialectsExpression(t *testing.T)
 			assert.Contains(t, sql, expr, "the target's policy")
 
 			for _, other := range computedDialects() {
-				if other.dialect.Name() != tt.dialect.Name() {
+				name := other.dialect.Name()
+				dialect := tt.dialect.Name()
+				if name != dialect {
 					assert.NotContains(t, plan.Page.SQL+update.Owner.SQL+sql, other.contact)
 				}
 			}

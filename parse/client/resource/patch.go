@@ -28,9 +28,11 @@ const idsParam = "id[]"
 func (c *Client[T, P]) Patch(ctx context.Context, key Key, patch P) (client.PatchAnswer[T], error) {
 	body, err := json.Marshal(patch)
 	if err != nil {
-		return client.PatchAnswer[T]{}, fmt.Errorf("resource: patching %s: encoding the merge patch: %w", c.collection, err)
+		err = fmt.Errorf("resource: patching %s: encoding the merge patch: %w", c.collection, err)
+		return client.PatchAnswer[T]{}, err
 	}
-	return c.patchRow(ctx, key, body, jsonMediaType)
+	patchRow, err := c.patchRow(ctx, key, body, jsonMediaType)
+	return patchRow, err
 }
 
 // PatchOps applies the JSON Patch (RFC 6902) document ops to the row key
@@ -41,9 +43,11 @@ func (c *Client[T, P]) Patch(ctx context.Context, key Key, patch P) (client.Patc
 func (c *Client[T, P]) PatchOps(ctx context.Context, key Key, ops []client.Operation) (client.PatchAnswer[T], error) {
 	body, err := encodeOps(ops)
 	if err != nil {
-		return client.PatchAnswer[T]{}, fmt.Errorf("resource: patching %s: %w", c.collection, err)
+		err = fmt.Errorf("resource: patching %s: %w", c.collection, err)
+		return client.PatchAnswer[T]{}, err
 	}
-	return c.patchRow(ctx, key, body, jsonPatchMediaType)
+	patchOps, err := c.patchRow(ctx, key, body, jsonPatchMediaType)
+	return patchOps, err
 }
 
 // PatchMany applies the merge patch patch to the rows ids name: a PATCH of
@@ -55,9 +59,11 @@ func (c *Client[T, P]) PatchOps(ctx context.Context, key Key, ops []client.Opera
 func (c *Client[T, P]) PatchMany(ctx context.Context, ids []any, patch P) (client.PatchAnswer[T], error) {
 	body, err := json.Marshal(patch)
 	if err != nil {
-		return client.PatchAnswer[T]{}, fmt.Errorf("resource: patching %s: encoding the merge patch: %w", c.collection, err)
+		err = fmt.Errorf("resource: patching %s: encoding the merge patch: %w", c.collection, err)
+		return client.PatchAnswer[T]{}, err
 	}
-	return c.patchRows(ctx, ids, body, jsonMediaType)
+	patchMany, err := c.patchRows(ctx, ids, body, jsonMediaType)
+	return patchMany, err
 }
 
 // PatchManyOps applies the JSON Patch document ops to the rows ids name, as
@@ -65,9 +71,11 @@ func (c *Client[T, P]) PatchMany(ctx context.Context, ids []any, patch P) (clien
 func (c *Client[T, P]) PatchManyOps(ctx context.Context, ids []any, ops []client.Operation) (client.PatchAnswer[T], error) {
 	body, err := encodeOps(ops)
 	if err != nil {
-		return client.PatchAnswer[T]{}, fmt.Errorf("resource: patching %s: %w", c.collection, err)
+		err = fmt.Errorf("resource: patching %s: %w", c.collection, err)
+		return client.PatchAnswer[T]{}, err
 	}
-	return c.patchRows(ctx, ids, body, jsonPatchMediaType)
+	patchManyOps, err := c.patchRows(ctx, ids, body, jsonPatchMediaType)
+	return patchManyOps, err
 }
 
 // encodeOps is the JSON Patch document of ops: [] for none, which the
@@ -78,7 +86,8 @@ func encodeOps(ops []client.Operation) ([]byte, error) {
 	}
 	body, err := json.Marshal(ops)
 	if err != nil {
-		return nil, fmt.Errorf("encoding the JSON Patch document: %w", err)
+		err = fmt.Errorf("encoding the JSON Patch document: %w", err)
+		return nil, err
 	}
 	return body, nil
 }
@@ -86,25 +95,30 @@ func encodeOps(ops []client.Operation) ([]byte, error) {
 func (c *Client[T, P]) patchRow(ctx context.Context, key Key, body []byte, contentType string) (client.PatchAnswer[T], error) {
 	item, err := client.ItemPath(key...)
 	if err != nil {
-		return client.PatchAnswer[T]{}, fmt.Errorf("resource: patching %s: %w", c.collection, err)
+		err = fmt.Errorf("resource: patching %s: %w", c.collection, err)
+		return client.PatchAnswer[T]{}, err
 	}
-	return c.patch(ctx, request{method: http.MethodPatch, url: joinURL(c.url, item), body: body, contentType: contentType})
+	patchRow, err := c.patch(ctx, request{method: http.MethodPatch, url: joinURL(c.url, item), body: body, contentType: contentType})
+	return patchRow, err
 }
 
 func (c *Client[T, P]) patchRows(ctx context.Context, ids []any, body []byte, contentType string) (client.PatchAnswer[T], error) {
 	if len(ids) == 0 {
-		return client.PatchAnswer[T]{}, fmt.Errorf("resource: patching %s: a batch patch names at least one id; one of none would PATCH the collection itself", c.collection)
+		err := fmt.Errorf("resource: patching %s: a batch patch names at least one id; one of none would PATCH the collection itself", c.collection)
+		return client.PatchAnswer[T]{}, err
 	}
 	texts := make([]string, len(ids))
 	for i, id := range ids {
 		text, err := idText(id)
 		if err != nil {
-			return client.PatchAnswer[T]{}, fmt.Errorf("resource: patching %s: id %d: %w", c.collection, i, err)
+			err = fmt.Errorf("resource: patching %s: id %d: %w", c.collection, i, err)
+			return client.PatchAnswer[T]{}, err
 		}
 		texts[i] = text
 	}
 	q := url.Values{idsParam: texts}
-	return c.patch(ctx, request{method: http.MethodPatch, url: withQuery(c.url, q), body: body, contentType: contentType})
+	patchRows, err := c.patch(ctx, request{method: http.MethodPatch, url: withQuery(c.url, q), body: body, contentType: contentType})
+	return patchRows, err
 }
 
 // idText is a batch id's text: the key text client.ItemPath writes, which
@@ -116,7 +130,8 @@ func idText(id any) (string, error) {
 	}
 	text, err := url.PathUnescape(segment)
 	if err != nil {
-		return "", errors.Join(client.ErrKeyValue, err)
+		err = errors.Join(client.ErrKeyValue, err)
+		return "", err
 	}
 	return text, nil
 }

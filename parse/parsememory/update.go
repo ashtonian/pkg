@@ -48,7 +48,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		return err
 	}
 	op := e.request(res.Table, core.OperationUpdate)
-	return e.write(ctx, op, func(w *write) error {
+	writeErr := e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
 			return err
@@ -71,7 +71,8 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			if err != nil {
 				return err
 			}
-			return u.scan(sink.Unchanged, unchanged)
+			err = u.scan(sink.Unchanged, unchanged)
+			return err
 		})
 		if err != nil {
 			return err
@@ -102,6 +103,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		}
 		return nil
 	})
+	return writeErr
 }
 
 // UpdateBatch runs the batch under the writer, as the SQL providers run
@@ -133,7 +135,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		updates[i], keys[i] = update, row.Key
 	}
 	op := e.request(res.Table, core.OperationUpdateBatch)
-	return e.write(ctx, op, func(w *write) error {
+	err := e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
 			return err
@@ -156,7 +158,8 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				}
 			}
 			span.SetRows(int64(len(targets)))
-			return u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
+			scanErr := u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
+			return scanErr
 		})
 		if err != nil {
 			return err
@@ -178,13 +181,16 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				changed = append(changed, written...)
 			}
 			span.SetRows(int64(len(changed)))
-			return u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
+			scanErr := u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
+			return scanErr
 		})
 		if err != nil {
 			return err
 		}
-		return sink.Split()
+		err = sink.Split()
+		return err
 	})
+	return err
 }
 
 // updater is one update or batch of a resource's table, in a write: its
@@ -202,7 +208,8 @@ type updater struct {
 func (e executor) updater(w *write, res *backend.Resource, scope filter.RelationScope) (*updater, error) {
 	def, ok := e.db.catalog.table(res.Table)
 	if !ok {
-		return nil, fmt.Errorf("parsememory: table %q: no resource declares it", res.Table)
+		err := fmt.Errorf("parsememory: table %q: no resource declares it", res.Table)
+		return nil, err
 	}
 	u := &updater{db: e.db, w: w, res: res, def: def, reader: newRowReader(def), scope: scope, lookup: lookup{catalog: e.db.catalog, view: w}}
 	return u, nil
@@ -217,13 +224,15 @@ func (u *updater) resolve(ctx context.Context, where *filter.FilterAST) (*filter
 	}
 	err := checkEvaluable(u.res.Table, where.Root)
 	if err != nil {
-		return nil, refuse(err)
+		err = refuse(err)
+		return nil, err
 	}
 	resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(u.res.Schema, where), u.lookup, filter.ResolveRelationScope(u.scope))
 	if err != nil {
 		return nil, err
 	}
-	return resolved.AST(), nil
+	ast := resolved.AST()
+	return ast, nil
 }
 
 // targets are the rows where selects, in key order: those of keys, each
@@ -245,9 +254,16 @@ func (u *updater) targets(ctx context.Context, where *filter.FilterAST, keys []c
 			}
 		}
 		key, types := u.def.key, u.def.keyTypes()
-		cmp := func(a, b *record) int { return compareKeys(key, types, a, b) }
+		cmp := func(a, b *record) int {
+			cmp := compareKeys(key, types, a, b)
+			return cmp
+		}
 		slices.SortFunc(out, cmp)
-		return slices.CompactFunc(out, func(a, b *record) bool { return cmp(a, b) == 0 }), nil
+		targets := slices.CompactFunc(out, func(a, b *record) bool {
+			eq := cmp(a, b) == 0
+			return eq
+		})
+		return targets, nil
 	}
 	var out []*record
 	var err error
@@ -312,7 +328,8 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 	for i, c := range columns {
 		pos, ok := u.def.index[c]
 		if !ok {
-			return nil, nil, fmt.Errorf("parsememory: table %q: no resource declares the column %s the update assigns", u.def.name, c)
+			err = fmt.Errorf("parsememory: table %q: no resource declares the column %s the update assigns", u.def.name, c)
+			return nil, nil, err
 		}
 		at[i] = pos
 	}
@@ -321,7 +338,8 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 		if err != nil {
 			_, refused := errors.AsType[*core.ParseError](err)
 			if refused {
-				return nil, nil, refuse(err)
+				err = refuse(err)
+				return nil, nil, err
 			}
 			return nil, nil, err
 		}
@@ -353,7 +371,8 @@ func (def *tableDef) rewritten(rec *record, at []int, values []any) (*record, er
 		c := def.columns[pos]
 		err := checkHolds(c.typ, values[i])
 		if err != nil {
-			return nil, fmt.Errorf("column %s: %w", c.name, err)
+			err = fmt.Errorf("column %s: %w", c.name, err)
+			return nil, err
 		}
 		next.values[pos] = values[i]
 	}
@@ -366,5 +385,6 @@ func (u *updater) scan(read func(backend.Rows) error, records []*record) error {
 	if err != nil {
 		return err
 	}
-	return read(r)
+	err = read(r)
+	return err
 }

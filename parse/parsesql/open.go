@@ -46,7 +46,8 @@ func (d *Database) DB() *sql.DB { return d.db }
 func (d *Database) Ping(ctx context.Context) error {
 	err := d.db.PingContext(ctx)
 	if err != nil {
-		return fmt.Errorf("parsesql: pinging the database: %w", err)
+		err = fmt.Errorf("parsesql: pinging the database: %w", err)
+		return err
 	}
 	return nil
 }
@@ -55,7 +56,8 @@ func (d *Database) Ping(ctx context.Context) error {
 func (d *Database) Close() error {
 	err := d.db.Close()
 	if err != nil {
-		return fmt.Errorf("parsesql: closing the database: %w", err)
+		err = fmt.Errorf("parsesql: closing the database: %w", err)
+		return err
 	}
 	return nil
 }
@@ -108,7 +110,8 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("parsesql: opening the database: %w", err)
+		err = fmt.Errorf("parsesql: opening the database: %w", err)
+		return nil, err
 	}
 	// SQLite's connections are in-process handles on a file, with no server
 	// session or network path to refresh, and an in-memory database lives
@@ -119,7 +122,8 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	db.SetConnMaxIdleTime(0)
 	p, err := New(ctx, db, append([]Option{SettleTimeout(cfg.SettleTimeout)}, opts...)...)
 	if err != nil {
-		return nil, errors.Join(err, db.Close())
+		err = errors.Join(err, db.Close())
+		return nil, err
 	}
 	opened := &Database{provider: p, db: db}
 	return opened, nil
@@ -130,46 +134,58 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 func (cfg Config) dsn() (string, error) {
 	switch {
 	case cfg.DSN == "":
-		return "", errors.New("parsesql: dsn: empty")
+		err := errors.New("parsesql: dsn: empty")
+		return "", err
 	case cfg.MaxOpenConns < 1:
-		return "", fmt.Errorf("parsesql: max_open_conns: %d: must be at least 1", cfg.MaxOpenConns)
+		err := fmt.Errorf("parsesql: max_open_conns: %d: must be at least 1", cfg.MaxOpenConns)
+		return "", err
 	case cfg.BusyTimeout < 0:
-		return "", fmt.Errorf("parsesql: busy_timeout: %s: must not be negative", cfg.BusyTimeout)
+		err := fmt.Errorf("parsesql: busy_timeout: %s: must not be negative", cfg.BusyTimeout)
+		return "", err
 	case cfg.SettleTimeout <= 0:
-		return "", fmt.Errorf("parsesql: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		err := fmt.Errorf("parsesql: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		return "", err
 	}
 	kind, err := dialect.KindOfDSN(cfg.DSN)
 	if err != nil {
-		return "", fmt.Errorf("parsesql: dsn: %w", err)
+		err = fmt.Errorf("parsesql: dsn: %w", err)
+		return "", err
 	}
 	if kind != dialect.KindSQLite {
-		return "", fmt.Errorf("parsesql: dsn: a %s connection string", kind)
+		err = fmt.Errorf("parsesql: dsn: a %s connection string", kind)
+		return "", err
 	}
 	// The driver splits the name from its parameters at the first ?, and
 	// opens anything but a file: URI as a file name.
 	if strings.HasPrefix(cfg.DSN, `\\?\`) {
-		return "", errors.New(`parsesql: dsn: an extended-length path (\\?\), which the SQLite driver splits at its ?; write the path without the prefix`)
+		err = errors.New(`parsesql: dsn: an extended-length path (\\?\), which the SQLite driver splits at its ?; write the path without the prefix`)
+		return "", err
 	}
 	name, query, _ := strings.Cut(cfg.DSN, "?")
 	scheme, _, isURL := strings.Cut(name, "://")
 	if isURL && (strings.EqualFold(scheme, "sqlite") || strings.EqualFold(scheme, "sqlite3")) {
-		return "", fmt.Errorf("parsesql: dsn: a %s:// URL, which the SQLite driver opens as a file name; write the path or a file: URI", scheme)
+		err = fmt.Errorf("parsesql: dsn: a %s:// URL, which the SQLite driver opens as a file name; write the path or a file: URI", scheme)
+		return "", err
 	}
 	params, err := url.ParseQuery(query)
 	if err != nil {
-		return "", errors.New("parsesql: dsn: its parameters are no URL query")
+		err = errors.New("parsesql: dsn: its parameters are no URL query")
+		return "", err
 	}
 	for _, owned := range ownedParams() {
 		if params.Has(owned.name) {
-			return "", fmt.Errorf("parsesql: dsn: %s: Open sets it (%s)", owned.name, owned.setBy)
+			err = fmt.Errorf("parsesql: dsn: %s: Open sets it (%s)", owned.name, owned.setBy)
+			return "", err
 		}
 	}
 	if cfg.MaxOpenConns > 1 && privateMemory(name, params) {
-		return "", fmt.Errorf("parsesql: max_open_conns: %d: the DSN names an in-memory database without cache=shared, a database per connection; keep 1", cfg.MaxOpenConns)
+		err = fmt.Errorf("parsesql: max_open_conns: %d: the DSN names an in-memory database without cache=shared, a database per connection; keep 1", cfg.MaxOpenConns)
+		return "", err
 	}
 	params.Set("_txlock", "immediate")
 	params.Set("_busy_timeout", strconv.FormatInt(cfg.BusyTimeout.Milliseconds(), 10))
-	return name + "?" + params.Encode(), nil
+	dsn := name + "?" + params.Encode()
+	return dsn, nil
 }
 
 // privateMemory reports whether a SQLite DSN, split into its name and its
@@ -179,5 +195,6 @@ func (cfg Config) dsn() (string, error) {
 func privateMemory(name string, params url.Values) bool {
 	memory := name == ":memory:" || name == "file::memory:" ||
 		(strings.HasPrefix(name, "file:") && params.Get("mode") == "memory")
-	return memory && params.Get("cache") != "shared"
+	ok := memory && params.Get("cache") != "shared"
+	return ok
 }

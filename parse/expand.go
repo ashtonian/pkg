@@ -35,7 +35,10 @@ type expandTarget interface {
 
 func (r *resourceCore) resourceDesc() *backend.Resource { return r.desc }
 
-func (r *resourceCore) maskMember(name string) string { return r.maskable[name].member }
+func (r *resourceCore) maskMember(name string) string {
+	maskMember := r.maskable[name].member
+	return maskMember
+}
 
 func (r *Resource[T]) relatedRows() expandTarget { return r }
 
@@ -83,17 +86,21 @@ type expansion struct {
 func (r *resourceCore) checkExpandable(name string, rel Relation, rs *core.RelationSchema) error {
 	switch {
 	case !rel.expandable && rel.expandLimit != nil:
-		return fmt.Errorf("parse: %s: relation %q: ExpandLimit caps an expansion, and the relation is not Expandable", r.table, name)
+		err := fmt.Errorf("parse: %s: relation %q: ExpandLimit caps an expansion, and the relation is not Expandable", r.table, name)
+		return err
 	case !rel.expandable:
 		return nil
 	case rel.expandLimit != nil && *rel.expandLimit < 1:
-		return fmt.Errorf("parse: %s: relation %q: ExpandLimit %d is not positive", r.table, name, *rel.expandLimit)
+		err := fmt.Errorf("parse: %s: relation %q: ExpandLimit %d is not positive", r.table, name, *rel.expandLimit)
+		return err
 	case rel.kind == core.BelongsTo && !slices.Equal(rs.SourceColumns, rel.target.PrimaryKeyColumns()):
-		return fmt.Errorf("parse: %s: relation %q: an expansion names a belongs-to's target by its key (%s), and the foreign key references %s",
+		err := fmt.Errorf("parse: %s: relation %q: an expansion names a belongs-to's target by its key (%s), and the foreign key references %s",
 			r.table, name, strings.Join(rel.target.PrimaryKeyColumns(), ", "), strings.Join(rs.SourceColumns, ", "))
+		return err
 	case rel.kind != core.BelongsTo && !slices.Equal(rs.OwnerColumns(), r.pk):
-		return fmt.Errorf("parse: %s: relation %q: an expansion groups related rows by the owner's key (%s), and the relation correlates on %s",
+		err := fmt.Errorf("parse: %s: relation %q: an expansion groups related rows by the owner's key (%s), and the relation correlates on %s",
 			r.table, name, strings.Join(r.pk, ", "), strings.Join(rs.OwnerColumns(), ", "))
+		return err
 	}
 	return nil
 }
@@ -154,11 +161,13 @@ type listExpansion struct {
 func (r *resourceCore) expandName(name string) error {
 	_, ok := r.filterSchema.RequestField(name)
 	if !ok {
-		return unknownListField(fmt.Sprintf("expand field '%s' does not exist", name), name)
+		err := unknownListField(fmt.Sprintf("expand field '%s' does not exist", name), name)
+		return err
 	}
 	_, ok = r.expansions[name]
 	if !ok {
-		return core.NewError(filter.ECodeInvalidRelation, fmt.Sprintf("field '%s' is not an expandable relation", name), core.WithField(name))
+		err := core.NewError(filter.ECodeInvalidRelation, fmt.Sprintf("field '%s' is not an expandable relation", name), core.WithField(name))
+		return err
 	}
 	return nil
 }
@@ -180,7 +189,8 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 	for _, relation := range slices.Sorted(maps.Keys(masks)) {
 		if !slices.Contains(expanded, relation) {
 			param := filter.ExpandFieldsParam(relation)
-			return nil, listParamError(param, fmt.Sprintf("%s masks the rows of a relation the list does not expand", param))
+			err = listParamError(param, fmt.Sprintf("%s masks the rows of a relation the list does not expand", param))
+			return nil, err
 		}
 	}
 	if len(expanded) == 0 {
@@ -193,14 +203,16 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 		}
 	}
 	if relations > filter.MaxIncludes {
-		return nil, core.NewError(filter.ECodeInvalidRelation, fmt.Sprintf("a list includes and expands at most %d relations, got %d", filter.MaxIncludes, relations),
+		err = core.NewError(filter.ECodeInvalidRelation, fmt.Sprintf("a list includes and expands at most %d relations, got %d", filter.MaxIncludes, relations),
 			core.WithParameter(filter.ParamExpand))
+		return nil, err
 	}
 	share := r.maxExpand / len(expanded)
 	perOwner := share / pageSize
 	if perOwner == 0 {
-		return nil, listParamError(filter.ParamPageSize, fmt.Sprintf("a page expanding %d relations holds at most %d rows, its share of the %d related rows a page expands; got page_size %d",
+		err = listParamError(filter.ParamPageSize, fmt.Sprintf("a page expanding %d relations holds at most %d rows, its share of the %d related rows a page expands; got page_size %d",
 			len(expanded), share, r.maxExpand, pageSize))
+		return nil, err
 	}
 	out := make([]listExpansion, len(expanded))
 	for i, name := range expanded {
@@ -230,13 +242,16 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 // response field of its target, as the list's own mask refuses one
 // (maskName), naming the parameter.
 func expandMaskName(relation string, target expandTarget) func(string) error {
-	return func(name string) error {
-		if target.maskName(name) == nil {
+	maskName := func(name string) error {
+		err := target.maskName(name)
+		if err == nil {
 			return nil
 		}
-		return core.NewError(filter.ECodeUnknownField, fmt.Sprintf("response field '%s' of relation '%s' does not exist", name, relation),
+		err = core.NewError(filter.ECodeUnknownField, fmt.Sprintf("response field '%s' of relation '%s' does not exist", name, relation),
 			core.WithField(name), core.WithParameter(filter.ExpandFieldsParam(relation)))
+		return err
 	}
+	return maskName
 }
 
 // backendExpansions are the request's expansions as its executor reads
@@ -298,8 +313,9 @@ func ExpandedRows[U, T any](page *filter.Page[T], relation string) (map[string]P
 	for key, row := range rows {
 		p, ok := row.(*Partial[U])
 		if !ok {
-			return nil, fmt.Errorf("parse: expanded rows of %q: row %s is %s, not %s",
+			err := fmt.Errorf("parse: expanded rows of %q: row %s is %s, not %s",
 				relation, key, gowalker.TypeText(reflect.TypeOf(row)), gowalker.TypeText(reflect.TypeFor[*Partial[U]]()))
+			return nil, err
 		}
 		out[key] = *p
 	}

@@ -27,14 +27,16 @@ type VersionError struct {
 }
 
 func (e *VersionError) Error() string {
-	return "parsesql: SQLite " + e.Have + " is older than " + e.Need + ", the oldest release parse's plans run on"
+	msg := "parsesql: SQLite " + e.Have + " is older than " + e.Need + ", the oldest release parse's plans run on"
+	return msg
 }
 
 // CheckVersion refuses version, a SQLite release as sqlite_version()
 // reports it, with a *VersionError when it is older than MinSQLiteVersion.
 // New checks the database it opens a provider on.
 func CheckVersion(version string) error {
-	return checkVersion(version, MinSQLiteVersion)
+	err := checkVersion(version, MinSQLiteVersion)
+	return err
 }
 
 func checkVersion(have, need string) error {
@@ -46,7 +48,8 @@ func checkVersion(have, need string) error {
 	if err != nil {
 		return err
 	}
-	if slices.Compare(h, n) < 0 {
+	compare := slices.Compare(h, n)
+	if compare < 0 {
 		vErr := &VersionError{Have: have, Need: need}
 		return vErr
 	}
@@ -57,13 +60,15 @@ func checkVersion(have, need string) error {
 func releaseNumbers(version string) ([]int, error) {
 	fields := strings.Split(version, ".")
 	if len(fields) != 3 {
-		return nil, fmt.Errorf("parsesql: SQLite version %q is not major.minor.patch", version)
+		err := fmt.Errorf("parsesql: SQLite version %q is not major.minor.patch", version)
+		return nil, err
 	}
 	numbers := make([]int, len(fields))
 	for i, f := range fields {
 		n, err := strconv.Atoi(f)
 		if err != nil || n < 0 {
-			return nil, fmt.Errorf("parsesql: SQLite version %q is not major.minor.patch", version)
+			err = fmt.Errorf("parsesql: SQLite version %q is not major.minor.patch", version)
+			return nil, err
 		}
 		numbers[i] = n
 	}
@@ -77,7 +82,8 @@ func libraryVersion(ctx context.Context, db *sql.DB) (string, error) {
 	var version string
 	err := db.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&version)
 	if err != nil {
-		return "", fmt.Errorf("parsesql: reading sqlite_version(): %w", err)
+		err = fmt.Errorf("parsesql: reading sqlite_version(): %w", err)
+		return "", err
 	}
 	return version, nil
 }

@@ -68,10 +68,11 @@ func resourceEntry(r *resourceCore) registryEntry {
 // NewSchemaRegistry creates a registry; opts configure the generator
 // Register[T] builds schemas with.
 func NewSchemaRegistry(opts ...core.GeneratorOption) *SchemaRegistry {
-	return &SchemaRegistry{
+	schemaRegistry := &SchemaRegistry{
 		entries:   make(map[string]registryEntry),
 		generator: core.NewSchemaGenerator(opts...),
 	}
+	return schemaRegistry
 }
 
 // Register generates T's filter, patch, sort and search schemas with the
@@ -85,27 +86,33 @@ func Register[T any](r *SchemaRegistry) error {
 	// TypeFor, not TypeOf of a zero T: an interface T's zero value is nil,
 	// which has no type.
 	t := reflect.TypeFor[T]()
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
 
 	filterSchema, err := filter.GenerateFilterSchema[T](r.generator)
 	if err != nil {
-		return fmt.Errorf("parse: registering %s: filter schema: %w", gowalker.TypeText(t), err)
+		err = fmt.Errorf("parse: registering %s: filter schema: %w", gowalker.TypeText(t), err)
+		return err
 	}
 	patchSchema, err := patch.GeneratePatchSchema[T](r.generator)
 	if err != nil {
-		return fmt.Errorf("parse: registering %s: patch schema: %w", gowalker.TypeText(t), err)
+		err = fmt.Errorf("parse: registering %s: patch schema: %w", gowalker.TypeText(t), err)
+		return err
 	}
 	sortSchema, err := filter.GenerateSortSchema[T](r.generator)
 	if err != nil {
-		return fmt.Errorf("parse: registering %s: sort schema: %w", gowalker.TypeText(t), err)
+		err = fmt.Errorf("parse: registering %s: sort schema: %w", gowalker.TypeText(t), err)
+		return err
 	}
 	searchSchema, err := filter.GenerateSearchSchema[T](r.generator)
 	if err != nil {
-		return fmt.Errorf("parse: registering %s: search schema: %w", gowalker.TypeText(t), err)
+		err = fmt.Errorf("parse: registering %s: search schema: %w", gowalker.TypeText(t), err)
+		return err
 	}
-	return r.add(newEntry(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema, newDocumentCache()))
+	err = r.add(newEntry(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema, newDocumentCache()))
+	return err
 }
 
 // RegisterResource registers res's schemas under its table: its filter
@@ -120,7 +127,8 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 	if err != nil {
 		return err
 	}
-	return r.add(resourceEntry(&res.resourceCore))
+	err = r.add(resourceEntry(&res.resourceCore))
+	return err
 }
 
 // RegisterResourceViews registers res as RegisterResource does, with view,
@@ -145,7 +153,8 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 		return err
 	}
 	if view == nil {
-		return fmt.Errorf("parse: %s: registering views without the function that picks a request's view", res.table)
+		err = fmt.Errorf("parse: %s: registering views without the function that picks a request's view", res.table)
+		return err
 	}
 	entry := resourceEntry(&res.resourceCore)
 	entry.view = func(ctx context.Context) (registryEntry, error) {
@@ -156,20 +165,24 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 		// A view shares its base's patch schemas (WithPaths, In), so the
 		// pointer tells res's views from another resource over its table.
 		if v == nil || v.table != res.table || v.patchSchema != res.patchSchema {
-			return registryEntry{}, fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
+			err = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
+			return registryEntry{}, err
 		}
 		return resourceEntry(&v.resourceCore), nil
 	}
-	return r.add(entry)
+	addErr := r.add(entry)
+	return addErr
 }
 
 // registrable refuses a resource the registry cannot register.
 func registrable[T any](res *Resource[T]) error {
 	if res == nil {
-		return errors.New("parse: registering a nil resource")
+		err := errors.New("parse: registering a nil resource")
+		return err
 	}
 	if res.view {
-		return fmt.Errorf("parse: %s: a view (WithPaths, In) is a value for one request and is not registered", res.table)
+		err := fmt.Errorf("parse: %s: a view (WithPaths, In) is a value for one request and is not registered", res.table)
+		return err
 	}
 	return nil
 }
@@ -179,7 +192,8 @@ func (r *SchemaRegistry) add(e registryEntry) error {
 	defer r.mu.Unlock()
 	_, taken := r.entries[e.name]
 	if taken {
-		return fmt.Errorf("parse: %s: %w", e.name, ErrRegistered)
+		err := fmt.Errorf("parse: %s: %w", e.name, ErrRegistered)
+		return err
 	}
 	r.entries[e.name] = e
 	return nil
@@ -187,14 +201,16 @@ func (r *SchemaRegistry) add(e registryEntry) error {
 
 // MustRegister is like Register but panics with its error.
 func MustRegister[T any](r *SchemaRegistry) {
-	if err := Register[T](r); err != nil {
+	err := Register[T](r)
+	if err != nil {
 		panic(err)
 	}
 }
 
 // MustRegisterResource is like RegisterResource but panics with its error.
 func MustRegisterResource[T any](r *SchemaRegistry, res *Resource[T]) {
-	if err := RegisterResource(r, res); err != nil {
+	err := RegisterResource(r, res)
+	if err != nil {
 		panic(err)
 	}
 }
@@ -219,27 +235,35 @@ func (r *SchemaRegistry) entry(resource string) (registryEntry, bool) {
 // changing it changes nothing a registered resource parses.
 func (r *SchemaRegistry) FilterSchema(resource string) (*filter.ResourceSchema, bool) {
 	e, ok := r.entry(resource)
-	return e.filter.Clone(), ok && e.filter != nil
+	resourceSchema := e.filter.Clone()
+	matched := ok && e.filter != nil
+	return resourceSchema, matched
 }
 
 // PatchSchema returns a copy of the patch schema for the named resource.
 func (r *SchemaRegistry) PatchSchema(resource string) (*patch.PatchSchema, bool) {
 	e, ok := r.entry(resource)
-	return e.patch.Clone(), ok && e.patch != nil
+	patchSchema := e.patch.Clone()
+	matched := ok && e.patch != nil
+	return patchSchema, matched
 }
 
 // SortSchema returns a copy of the sort schema for the named resource;
 // false for one without sort fields.
 func (r *SchemaRegistry) SortSchema(resource string) (*filter.SortSchema, bool) {
 	e, ok := r.entry(resource)
-	return e.sort.Clone(), ok && e.sort != nil
+	sort := e.sort.Clone()
+	matched := ok && e.sort != nil
+	return sort, matched
 }
 
 // SearchSchema returns a copy of the search schema for the named resource;
 // false for one without search fields.
 func (r *SchemaRegistry) SearchSchema(resource string) (*filter.SearchSchema, bool) {
 	e, ok := r.entry(resource)
-	return e.search.Clone(), ok && e.search != nil
+	search := e.search.Clone()
+	matched := ok && e.search != nil
+	return search, matched
 }
 
 // HasViews reports whether resource is registered with
@@ -248,14 +272,16 @@ func (r *SchemaRegistry) SearchSchema(resource string) (*filter.SearchSchema, bo
 // another. It is false for a name not registered.
 func (r *SchemaRegistry) HasViews(resource string) bool {
 	e, ok := r.entry(resource)
-	return ok && e.view != nil
+	hasViews := ok && e.view != nil
+	return hasViews
 }
 
 // ResourceNames returns all registered resource names, sorted.
 func (r *SchemaRegistry) ResourceNames() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return slices.Sorted(maps.Keys(r.entries))
+	resourceNames := slices.Sorted(maps.Keys(r.entries))
+	return resourceNames
 }
 
 // --- Schema Response Types ---
@@ -494,7 +520,8 @@ func (r *SchemaRegistry) SchemaFor(resource string) *SchemaResponse {
 	if !ok {
 		return nil
 	}
-	return e.document()
+	schemaFor := e.document()
+	return schemaFor
 }
 
 // SchemaForContext is the schema document a request with ctx sees: for a
@@ -507,7 +534,8 @@ func (r *SchemaRegistry) SchemaForContext(ctx context.Context, resource string) 
 	if err != nil {
 		return nil, err
 	}
-	return e.document(), nil
+	schemaForContext := e.document()
+	return schemaForContext, nil
 }
 
 // EncodedSchema is a schema document as the schema routes serve it,
@@ -527,13 +555,17 @@ func (s EncodedSchema) Revision() string { return s.revision }
 func (s EncodedSchema) ETag() string { return s.etag }
 
 // Len is the length of the document's JSON in bytes.
-func (s EncodedSchema) Len() int { return len(s.json) }
+func (s EncodedSchema) Len() int {
+	n := len(s.json)
+	return n
+}
 
 // WriteTo writes the document's JSON to w, without the newline
 // json.Encoder writes after a value.
 func (s EncodedSchema) WriteTo(w io.Writer) (int64, error) {
 	n, err := w.Write(s.json)
-	return int64(n), err
+	writeTo := int64(n)
+	return writeTo, err
 }
 
 // EncodedSchemaForContext is SchemaForContext's document encoded, for a
@@ -553,7 +585,8 @@ func (r *SchemaRegistry) EncodedSchemaForContext(ctx context.Context, resource s
 	}
 	d := e.encoded()
 	if d.err != nil {
-		return EncodedSchema{}, fmt.Errorf("parse: %s: encoding the schema document: %w: %w", resource, ECodeSchemaEncodingFailed, d.err)
+		err = fmt.Errorf("parse: %s: encoding the schema document: %w: %w", resource, ECodeSchemaEncodingFailed, d.err)
+		return EncodedSchema{}, err
 	}
 	enc := EncodedSchema{revision: d.revision, etag: d.etag, json: d.json}
 	return enc, nil
@@ -564,14 +597,16 @@ func (r *SchemaRegistry) EncodedSchemaForContext(ctx context.Context, resource s
 func (r *SchemaRegistry) entryForContext(ctx context.Context, resource string) (registryEntry, error) {
 	e, ok := r.entry(resource)
 	if !ok {
-		return registryEntry{}, core.NewError(ECodeSchemaNotFound, "no schema registered for resource "+resource, core.WithDetail("resource", resource))
+		err := core.NewError(ECodeSchemaNotFound, "no schema registered for resource "+resource, core.WithDetail("resource", resource))
+		return registryEntry{}, err
 	}
 	if e.view == nil {
 		return e, nil
 	}
 	v, err := e.view(ctx)
 	if err != nil {
-		return registryEntry{}, fmt.Errorf("parse: %s: view: %w", resource, err)
+		err = fmt.Errorf("parse: %s: view: %w", resource, err)
+		return registryEntry{}, err
 	}
 	return v, nil
 }
@@ -586,7 +621,8 @@ func (e registryEntry) document() *SchemaResponse {
 
 // encoded is the entry's document as its cache holds it.
 func (e registryEntry) encoded() *builtDocument {
-	return e.doc.get(e.response)
+	encoded := e.doc.get(e.response)
+	return encoded
 }
 
 // response builds the entry's schema document without its revision.
@@ -624,7 +660,8 @@ func filterSchemaToResponse(s *filter.ResourceSchema) *FilterSchemaResponse {
 	for name, f := range s.RequestFields() {
 		fields[name] = filterFieldToResponse(f)
 	}
-	return &FilterSchemaResponse{Fields: fields}
+	schemaToResponse := &FilterSchemaResponse{Fields: fields}
+	return schemaToResponse
 }
 
 func filterFieldsToResponse(in map[string]*filter.FieldSchema) map[string]*FilterFieldResponse {
@@ -649,7 +686,8 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 			SRID:        f.GeoConfig.SRID,
 		}
 	}
-	if rel := f.Relation; rel != nil {
+	rel := f.Relation
+	if rel != nil {
 		kind := string(rel.Kind)
 		if kind == "" {
 			kind = "many_to_many"
@@ -696,7 +734,8 @@ func patchSchemaToResponse(s *patch.PatchSchema) *PatchSchemaResponse {
 		}
 		paths[key] = resp
 	}
-	return &PatchSchemaResponse{Paths: paths, MaxOperations: s.MaxOperations, MaxRelationValues: s.MaxRelationValues}
+	schemaToResponse := &PatchSchemaResponse{Paths: paths, MaxOperations: s.MaxOperations, MaxRelationValues: s.MaxRelationValues}
+	return schemaToResponse
 }
 
 func sortSchemaToResponse(s *filter.SortSchema) *SortSchemaResponse {
@@ -704,9 +743,10 @@ func sortSchemaToResponse(s *filter.SortSchema) *SortSchemaResponse {
 	for key, f := range s.Fields {
 		fields[key] = &SortFieldResponse{Indexed: f.Indexed}
 	}
-	return &SortSchemaResponse{
+	schemaToResponse := &SortSchemaResponse{
 		Fields: fields, DefaultField: s.DefaultField, DefaultDir: s.DefaultDir, MaxFields: s.MaxFields,
 	}
+	return schemaToResponse
 }
 
 func searchSchemaToResponse(s *filter.SearchSchema) *SearchSchemaResponse {

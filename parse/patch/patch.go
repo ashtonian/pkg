@@ -22,7 +22,8 @@ type Parser struct {
 // NewParser creates a new patch Parser.
 func NewParser(schema *PatchSchema, config *core.ParserConfig) *Parser {
 	config = config.Effective()
-	return &Parser{schema: schema, config: config, codec: config.GetCodec()}
+	parser := &Parser{schema: schema, config: config, codec: config.GetCodec()}
+	return parser
 }
 
 // RawPatchOp is a decoded patch operation. Used directly by [Parser.ParseOps]
@@ -49,7 +50,10 @@ const (
 )
 
 // present reports whether op carried a value member.
-func (r RawPatchOp) present() bool { return r.HasValue || r.Value != nil }
+func (r RawPatchOp) present() bool {
+	present := r.HasValue || r.Value != nil
+	return present
+}
 
 // ParseOps validates pre-decoded patch operations against the schema.
 // Use this when the input has already been decoded from a non-JSON format
@@ -58,7 +62,8 @@ func (p *Parser) ParseOps(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	return p.validateOps(ops)
+	validateOps, err := p.validateOps(ops)
+	return validateOps, err
 }
 
 // Parse validates and parses a JSON Patch document from JSON bytes.
@@ -67,18 +72,22 @@ func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
 		return nil, errNoSchema
 	}
 	if p.config.MaxInputSize > 0 && len(body) > p.config.MaxInputSize {
-		return nil, core.NewError(ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), p.config.MaxInputSize))
+		err := core.NewError(ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), p.config.MaxInputSize))
+		return nil, err
 	}
 
 	// Operations are decoded as objects first, with the configured codec so
 	// values keep its number handling, to learn which members are present:
 	// a struct field cannot tell a missing "value" from "value": null.
 	var docs []map[string]any
-	if err := p.codec.Decode(body, &docs); err != nil {
-		return nil, core.NewError(ECodeInvalidJSON, "invalid JSON Patch syntax", core.WithCause(err))
+	decodeErr := p.codec.Decode(body, &docs)
+	if decodeErr != nil {
+		err := core.NewError(ECodeInvalidJSON, "invalid JSON Patch syntax", core.WithCause(decodeErr))
+		return nil, err
 	}
 	if docs == nil {
-		return nil, core.NewError(ECodeInvalidJSON, "JSON Patch must be an array of operations")
+		err := core.NewError(ECodeInvalidJSON, "JSON Patch must be an array of operations")
+		return nil, err
 	}
 	ops := make([]RawPatchOp, len(docs))
 	for i, doc := range docs {
@@ -88,7 +97,8 @@ func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
 		}
 		ops[i] = op
 	}
-	return p.validateOps(ops)
+	validateOps, err := p.validateOps(ops)
+	return validateOps, err
 }
 
 // rawOpFrom reads one decoded JSON Patch operation object.
@@ -104,8 +114,9 @@ func rawOpFrom(doc map[string]any, i int) (RawPatchOp, error) {
 		}
 		s, isString := v.(string)
 		if !isString {
-			return op, core.NewError(ECodeInvalidJSON, fmt.Sprintf("member %q of the operation at index %d must be a string", m.name, i),
+			err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("member %q of the operation at index %d must be a string", m.name, i),
 				core.WithIndex(i))
+			return op, err
 		}
 		*m.dst = s
 	}
@@ -115,7 +126,8 @@ func rawOpFrom(doc map[string]any, i int) (RawPatchOp, error) {
 
 func (p *Parser) validateOps(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
-		return nil, core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", len(ops), p.schema.MaxOperations))
+		err := core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", len(ops), p.schema.MaxOperations))
+		return nil, err
 	}
 
 	result := &ParsedPatch{
@@ -133,7 +145,8 @@ func (p *Parser) validateOps(ops []RawPatchOp) (*ParsedPatch, error) {
 		result.Operations = append(result.Operations, operation)
 	}
 	if len(failures) > 0 {
-		return nil, errors.Join(failures...)
+		err := errors.Join(failures...)
+		return nil, err
 	}
 
 	result.AffectedPaths = affectedPaths(result.Operations)
@@ -143,16 +156,18 @@ func (p *Parser) validateOps(ops []RawPatchOp) (*ParsedPatch, error) {
 
 func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, error) {
 	if !isValidPatchOp(raw.Op) {
-		return nil, core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s' at index %d", raw.Op, i),
+		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s' at index %d", raw.Op, i),
 			core.WithIndex(i))
+		return nil, err
 	}
 	op := PatchOp(raw.Op)
 	if opTakesValue(op) && !raw.present() {
 		// RFC 6902 §4.1, §4.3, §4.6: add, replace and test carry a
 		// value (as array_append carries its element); without one an
 		// operation is malformed, not a clear.
-		return nil, core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'value' required for %s at index %d", raw.Op, i),
+		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'value' required for %s at index %d", raw.Op, i),
 			core.WithPath(raw.Path), core.WithIndex(i))
+		return nil, err
 	}
 
 	pathSchema, depth, err := p.resolvePath(raw.Path, i)
@@ -171,11 +186,13 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 	supplied := value
 	value, failures := checker.check(pathSchema, op, value, depth, false)
 	if len(failures) > 0 {
-		return nil, operationFailures(failures, op, raw.Path, i)
+		err = operationFailures(failures, op, raw.Path, i)
+		return nil, err
 	}
 	array, element, failures := p.arrayEnd(checker, op, raw.Path, supplied)
 	if len(failures) > 0 {
-		return nil, operationFailures(failures, op, raw.Path, i)
+		err = operationFailures(failures, op, raw.Path, i)
+		return nil, err
 	}
 
 	if depth > 1 {
@@ -190,8 +207,9 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 	var fromSchema *PathSchema
 	if op == PatchOpMove || op == PatchOpCopy {
 		if raw.From == "" {
-			return nil, core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'from' required for %s at index %d", raw.Op, i),
+			newErrorErr := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'from' required for %s at index %d", raw.Op, i),
 				core.WithPath(raw.Path), core.WithIndex(i))
+			return nil, newErrorErr
 		}
 		// The source must itself be a schema path: move/copy read it, and
 		// an unlisted source would expose a field the schema never made
@@ -200,9 +218,11 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 		if err != nil {
 			return nil, err
 		}
-		if err := checkTransfer(op, from, fromDepth, pathSchema, depth); err != nil {
-			return nil, core.NewError(err.code, fmt.Sprintf("%s from '%s' to '%s' at index %d: %s", op, raw.From, raw.Path, i, err.msg),
-				core.WithPath(raw.Path), core.WithIndex(i), core.WithCause(err.cause))
+		transfer := checkTransfer(op, from, fromDepth, pathSchema, depth)
+		if transfer != nil {
+			err = core.NewError(transfer.code, fmt.Sprintf("%s from '%s' to '%s' at index %d: %s", op, raw.From, raw.Path, i, transfer.msg),
+				core.WithPath(raw.Path), core.WithIndex(i), core.WithCause(transfer.cause))
+			return nil, err
 		}
 		fromSchema = from
 	}
@@ -223,7 +243,8 @@ func operationFailures(failures []stepFailure, op PatchOp, path string, i int) e
 		errs[j] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s' at index %d: %v", path, i, f.cause),
 			f.options(core.WithPath(path), core.WithIndex(i))...)
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // arrayEnd is, for an add at the end of a native array field (RFC 6902's
@@ -261,33 +282,43 @@ func (p *Parser) resolvePath(path string, index int) (*PathSchema, int, error) {
 		err = core.CheckText(path)
 	}
 	if err != nil {
-		return nil, 0, core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid path at index %d: %v", index, err),
+		err = core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid path at index %d: %v", index, err),
 			core.WithPath(path), core.WithIndex(index), core.WithCause(err))
+		return nil, 0, err
 	}
 	if len(tokens) == 0 {
-		return nil, 0, core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path at index %d targets the whole document; patch a field instead", index),
+		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path at index %d targets the whole document; patch a field instead", index),
 			core.WithPath(path), core.WithIndex(index))
+		return nil, 0, err
 	}
 	if len(tokens) > p.config.MaxDepth {
-		return nil, 0, core.NewError(ECodePathTooDeep, fmt.Sprintf("path '%s' at index %d has %d segments; maximum is %d", path, index, len(tokens), p.config.MaxDepth),
+		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("path '%s' at index %d has %d segments; maximum is %d", path, index, len(tokens), p.config.MaxDepth),
 			core.WithPath(path), core.WithIndex(index))
+		return nil, 0, err
 	}
 	ps, err := matchPath(p.schema, path)
 	if err != nil {
-		return nil, 0, core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path '%s' at index %d: %v", path, index, err),
+		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path '%s' at index %d: %v", path, index, err),
 			core.WithPath(path), core.WithIndex(index), core.WithCause(err))
+		return nil, 0, err
 	}
-	return ps, len(tokens), nil
+	n := len(tokens)
+	return ps, n, nil
 }
 
 func matchPath(schema *PatchSchema, path string) (*PathSchema, error) {
-	if ps, ok := schema.pathSet().resolve(path); ok {
+	ps, ok := schema.pathSet().resolve(path)
+	if ok {
 		return ps, nil
 	}
-	return nil, errors.New("path not allowed")
+	err := errors.New("path not allowed")
+	return nil, err
 }
 
-func isValidPatchOp(op string) bool { return IsValidOp(PatchOp(op)) }
+func isValidPatchOp(op string) bool {
+	isValidOp := IsValidOp(PatchOp(op))
+	return isValidOp
+}
 
 // opTakesValue reports whether op consumes the raw.Value field and so
 // should run the field-level value validators. RFC 6902 add / replace
@@ -319,26 +350,33 @@ type transferError struct {
 func checkTransfer(op PatchOp, from *PathSchema, fromDepth int, to *PathSchema, toDepth int) *transferError {
 	if op == PatchOpMove {
 		if !from.AllowsOp(PatchOpRemove) {
-			return &transferError{code: ECodeOpNotAllowed, msg: "the source does not allow remove"}
+			transfer := &transferError{code: ECodeOpNotAllowed, msg: "the source does not allow remove"}
+			return transfer
 		}
-		if err := checkNullability(from, PatchOpRemove, nil, fromDepth); err != nil {
-			return &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
+		err := checkNullability(from, PatchOpRemove, nil, fromDepth)
+		if err != nil {
+			transfer := &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
+			return transfer
 		}
 		// The move writes null into its source, as a remove does.
 		for _, validator := range from.Validators {
-			if err := validator(nil); err != nil {
-				return &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
+			err = validator(nil)
+			if err != nil {
+				transfer := &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
+				return transfer
 			}
 		}
 	}
-	if fromDepth == 1 && toDepth == 1 && from.GoType != nil && to.GoType != nil && valueType(from.GoType) != valueType(to.GoType) {
+	matched := fromDepth == 1 && toDepth == 1 && from.GoType != nil && to.GoType != nil && valueType(from.GoType) != valueType(to.GoType)
+	if matched {
 		mismatch := &transferError{code: ECodePatchValueInvalid, msg: fmt.Sprintf("the source holds %s, the destination %s", gowalker.TypeText(from.GoType), gowalker.TypeText(to.GoType))}
 		return mismatch
 	}
 	if fromDepth == 1 && toDepth == 1 && from.Wire != to.Wire {
 		// The document holds each in its own wire form; the value would not
 		// decode into the other.
-		return &transferError{code: ECodePatchValueInvalid, msg: fmt.Sprintf("the source travels as %s, the destination as %s", wireName(from.Wire), wireName(to.Wire))}
+		transfer := &transferError{code: ECodePatchValueInvalid, msg: fmt.Sprintf("the source travels as %s, the destination as %s", wireName(from.Wire), wireName(to.Wire))}
+		return transfer
 	}
 	return nil
 }
@@ -370,12 +408,15 @@ func normalizeNilPointer(v any) any {
 			return nil
 		}
 		next := value.Elem()
-		if next.Kind() != reflect.Pointer && next.Kind() != reflect.Interface {
+		matched := next.Kind() != reflect.Pointer && next.Kind() != reflect.Interface
+		if matched {
 			return v
 		}
-		if value.Kind() == reflect.Pointer {
+		kind := value.Kind()
+		if kind == reflect.Pointer {
 			pointer := value.Interface()
-			if _, cycle := seen[pointer]; cycle {
+			_, cycle := seen[pointer]
+			if cycle {
 				return v
 			}
 			if seen == nil {
@@ -409,9 +450,11 @@ func checkNullability(ps *PathSchema, op PatchOp, value any, depth int) error {
 		reason += " and cannot be removed"
 	}
 	if mustHoldElement(ps.GoType, ps.Bounds) {
-		return NewConstraintError(core.ConstraintMinItems, strconv.Itoa(*ps.Bounds.MinItems), reason)
+		err := NewConstraintError(core.ConstraintMinItems, strconv.Itoa(*ps.Bounds.MinItems), reason)
+		return err
 	}
-	return errors.New(reason)
+	err := errors.New(reason)
+	return err
 }
 
 // checkItems refuses an array a replace or add sets whole outside the path's
@@ -425,15 +468,18 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 		return nil
 	}
 	array := reflect.ValueOf(value)
-	if array.Kind() != reflect.Slice {
+	kind := array.Kind()
+	if kind != reflect.Slice {
 		return nil
 	}
 	n := array.Len()
 	if b.MinItems != nil && n < *b.MinItems {
-		return constraintFailure(core.ConstraintMinItems, strconv.Itoa(*b.MinItems), "%d elements is fewer than the minimum %d", n, *b.MinItems)
+		err := constraintFailure(core.ConstraintMinItems, strconv.Itoa(*b.MinItems), "%d elements is fewer than the minimum %d", n, *b.MinItems)
+		return err
 	}
 	if b.MaxItems != nil && n > *b.MaxItems {
-		return constraintFailure(core.ConstraintMaxItems, strconv.Itoa(*b.MaxItems), "%d elements is more than the maximum %d", n, *b.MaxItems)
+		err := constraintFailure(core.ConstraintMaxItems, strconv.Itoa(*b.MaxItems), "%d elements is more than the maximum %d", n, *b.MaxItems)
+		return err
 	}
 	return nil
 }
@@ -452,13 +498,15 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 // element-wise.
 func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.Codec) (any, error) {
 	if depth != 1 {
-		return documentValue(v)
+		opValue, err := documentValue(v)
+		return opValue, err
 	}
 	if v == nil && op != PatchOpArrayAppend {
 		return nil, nil
 	}
 	if ps.Relation != nil {
-		return normalizeRelationKeys(ps, v, codec)
+		opValue, err := normalizeRelationKeys(ps, v, codec)
+		return opValue, err
 	}
 	supplied := v
 	v, err := core.FromWire(ps.Wire, ps.DataType, v)
@@ -469,13 +517,20 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 	if op == PatchOpArrayAppend {
 		switch {
 		case target == nil:
-			return untypedElement(v)
+			var opValue any
+			opValue, err = untypedElement(v)
+			return opValue, err
 		case target.Kind() == reflect.Array:
-			return nil, fmt.Errorf("array_append cannot grow a fixed-size array (%s)", gowalker.TypeText(target))
+			err = fmt.Errorf("array_append cannot grow a fixed-size array (%s)", gowalker.TypeText(target))
+			return nil, err
 		case target.Kind() != reflect.Slice:
-			return documentValue(v)
+			var opValue any
+			opValue, err = documentValue(v)
+			return opValue, err
 		}
-		return normalizeTyped(target.Elem(), v, codec)
+		var opValue any
+		opValue, err = normalizeTyped(target.Elem(), v, codec)
+		return opValue, err
 	}
 	if ps.SQLType.IsJSON() && ps.GoType != nil {
 		normalized, err := normalizeDeclaredJSON(ps.GoType, v)
@@ -483,18 +538,26 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 			err = checkNullability(ps, op, normalized, depth)
 		}
 		if err == nil && op == PatchOpTest && normalized != nil {
-			return documentValue(v)
+			var opValue any
+			opValue, err = documentValue(v)
+			return opValue, err
 		}
 		return normalized, err
 	}
 	if target == nil {
 		switch {
 		case documentType(ps.DataType):
-			return documentValue(v)
+			var opValue any
+			opValue, err = documentValue(v)
+			return opValue, err
 		case ps.DataType == core.FieldTypeArray:
-			return untypedElements(v)
+			var opValue any
+			opValue, err = untypedElements(v)
+			return opValue, err
 		}
-		return core.NormalizeScalar(ps.DataType, reflect.Invalid, v)
+		var opValue any
+		opValue, err = core.NormalizeScalar(ps.DataType, reflect.Invalid, v)
+		return opValue, err
 	}
 	normalized, err := normalizeTyped(target, v, codec)
 	if err == nil && op == PatchOpTest && ps.Wire == "" {
@@ -502,7 +565,9 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 		// with missing struct members filled or omitted by Go encoding. A
 		// quoted field's test compares its canonical wire text instead, so
 		// "5.0" tests equal to a stored 5 as it replaces one.
-		return documentValue(supplied)
+		var opValue any
+		opValue, err = documentValue(supplied)
+		return opValue, err
 	}
 	return normalized, err
 }
@@ -512,12 +577,14 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 // code passes), then to the key's Go type.
 func normalizeRelationKeys(ps *PathSchema, v any, codec core.Codec) (any, error) {
 	if len(ps.RelationKey) > 1 {
-		return normalizeCompositeKeys(ps.RelationKey, v, codec)
+		keys, err := normalizeCompositeKeys(ps.RelationKey, v, codec)
+		return keys, err
 	}
 	if ps.Wire != "" {
 		items, ok := core.AnySlice(v)
 		if !ok {
-			return nil, fmt.Errorf("expected an array, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			err := fmt.Errorf("expected an array, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			return nil, err
 		}
 		key := ps.DataType
 		if ps.GoType != nil {
@@ -527,7 +594,8 @@ func normalizeRelationKeys(ps *PathSchema, v any, codec core.Codec) (any, error)
 		for i, item := range items {
 			k, err := core.FromWire(ps.Wire, key, item)
 			if err != nil {
-				return nil, fmt.Errorf("element %d: %w", i, err)
+				err = fmt.Errorf("element %d: %w", i, err)
+				return nil, err
 			}
 			keys[i] = k
 		}
@@ -536,7 +604,8 @@ func normalizeRelationKeys(ps *PathSchema, v any, codec core.Codec) (any, error)
 	if ps.GoType == nil {
 		return v, nil
 	}
-	return normalizeTyped(ps.GoType, v, codec)
+	keys, err := normalizeTyped(ps.GoType, v, codec)
+	return keys, err
 }
 
 // normalizeCompositeKeys normalizes a membership's keys of several columns:
@@ -545,13 +614,15 @@ func normalizeRelationKeys(ps *PathSchema, v any, codec core.Codec) (any, error)
 func normalizeCompositeKeys(columns []RelationKey, v any, codec core.Codec) (any, error) {
 	items, ok := core.AnySlice(v)
 	if !ok {
-		return nil, fmt.Errorf("expected an array of keys, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("expected an array of keys, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	keys := make([]any, len(items))
 	for i, item := range items {
 		values, ok := core.AnySlice(item)
 		if !ok || len(values) != len(columns) {
-			return nil, fmt.Errorf("element %d: a key is an array of %d values, one per key column", i, len(columns))
+			err := fmt.Errorf("element %d: a key is an array of %d values, one per key column", i, len(columns))
+			return nil, err
 		}
 		key := make(core.Key, len(columns))
 		for j, c := range columns {
@@ -560,7 +631,8 @@ func normalizeCompositeKeys(columns []RelationKey, v any, codec core.Codec) (any
 				value, err = normalizeTyped(columnType(c.Type), value, codec)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("element %d, key column %d: %w", i, j, err)
+				err = fmt.Errorf("element %d, key column %d: %w", i, j, err)
+				return nil, err
 			}
 			key[j] = value
 		}
@@ -578,7 +650,8 @@ func normalizeCompositeKeys(columns []RelationKey, v any, codec core.Codec) (any
 // write of the document stores {"String":"","Valid":false}. A MarshalJSON
 // that panics on the zero value holds no null either.
 func holdsJSONNull(t reflect.Type) (holds bool) {
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return true
 	}
@@ -586,14 +659,16 @@ func holdsJSONNull(t reflect.Type) (holds bool) {
 		return false
 	}
 	defer func() {
-		if recover() != nil {
+		r := recover()
+		if r != nil {
 			holds = false
 		}
 	}()
 	// Through a pointer, as encoding/json reaches a member or an element:
 	// its pointer-receiver methods count too.
 	data, err := json.Marshal(reflect.New(t).Interface())
-	return err == nil && string(data) == "null"
+	holds = err == nil && string(data) == "null"
+	return holds
 }
 
 // columnType is the Go type a column of field type t holds a value of:
@@ -608,7 +683,8 @@ func columnType(t reflect.Type) reflect.Type {
 	}
 	w, wrapped := core.NullWrapperOf(t)
 	if wrapped {
-		return columnType(w.ValueType())
+		v := columnType(w.ValueType())
+		return v
 	}
 	return t
 }
@@ -625,68 +701,85 @@ func normalizeTyped(t reflect.Type, v any, codec core.Codec) (any, error) {
 		if holdsJSONNull(t) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("null is not valid for %s", gowalker.TypeText(t))
+		err := fmt.Errorf("null is not valid for %s", gowalker.TypeText(t))
+		return nil, err
 	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if dt, ok := scalarFieldType(t); ok {
-		return core.NormalizeScalar(dt, core.NumericKind(t), v)
+	dt, fieldTypeOK := scalarFieldType(t)
+	if fieldTypeOK {
+		typed, err := core.NormalizeScalar(dt, core.NumericKind(t), v)
+		return typed, err
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Slice, reflect.Array:
-		if t.Elem().Kind() == reflect.Uint8 {
+		elem := t.Elem().Kind()
+		if elem == reflect.Uint8 {
 			break // []byte travels as base64 text; the decoder decides
 		}
 		items, ok := core.AnySlice(v)
 		if !ok {
-			return nil, fmt.Errorf("expected an array, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			err := fmt.Errorf("expected an array, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+			return nil, err
 		}
-		if t.Kind() == reflect.Array && len(items) != t.Len() {
+		matched := t.Kind() == reflect.Array && len(items) != t.Len()
+		if matched {
 			// Decoding would drop the extra elements or zero-fill the
 			// missing ones while SQL stored what was sent.
-			return nil, fmt.Errorf("expected exactly %d elements for %s, got %d", t.Len(), gowalker.TypeText(t), len(items))
+			err := fmt.Errorf("expected exactly %d elements for %s, got %d", t.Len(), gowalker.TypeText(t), len(items))
+			return nil, err
 		}
 		out := make([]any, len(items))
 		for i, item := range items {
 			n, err := normalizeTyped(t.Elem(), item, codec)
 			if err != nil {
-				return nil, fmt.Errorf("element %d: %w", i, err)
+				err = fmt.Errorf("element %d: %w", i, err)
+				return nil, err
 			}
 			out[i] = n
 		}
 		return out, nil
 	case reflect.Interface:
-		if t.NumMethod() > 0 {
+		numMethod := t.NumMethod()
+		if numMethod > 0 {
 			return v, nil // no document decodes into it; the decoder decides
 		}
-		return documentValue(v)
+		typed, err := documentValue(v)
+		return typed, err
 	}
 	data, err := codec.Encode(v)
 	if err != nil {
 		return nil, err
 	}
 	dst := reflect.New(t)
-	if err = checkJSONMembers(t, data); err != nil {
+	err = checkJSONMembers(t, data)
+	if err != nil {
 		return nil, err
 	}
-	if err = codec.Decode(data, dst.Interface()); err != nil {
-		return nil, fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
+	err = codec.Decode(data, dst.Interface())
+	if err != nil {
+		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
+		return nil, err
 	}
 	// The driver encodes a database value; its JSON form ("200" for a
 	// decimal) is not what the column stores.
 	switch {
 	case t.Implements(valuerType):
-		return dst.Elem().Interface(), nil
+		typed := dst.Elem().Interface()
+		return typed, nil
 	case dst.Type().Implements(valuerType):
-		return dst.Interface(), nil
+		typed := dst.Interface()
+		return typed, nil
 	}
 	data, err = codec.Encode(dst.Elem().Interface())
 	if err != nil {
 		return nil, err
 	}
 	var canonical any
-	if err := codec.Decode(data, &canonical); err != nil {
+	err = codec.Decode(data, &canonical)
+	if err != nil {
 		return nil, err
 	}
 	return canonical, nil
@@ -699,7 +792,8 @@ var valuerType = reflect.TypeFor[driver.Valuer]()
 // wrapper is composite: the type is a column's value's (columnType) or a
 // document's member, which holds the wrapper's JSON (core.MemberTypeOf).
 func scalarFieldType(t reflect.Type) (core.FieldType, bool) {
-	switch ft := core.MemberTypeOf(t).Type; ft {
+	ft := core.MemberTypeOf(t).Type
+	switch ft {
 	case core.FieldTypeString, core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal, core.FieldTypeBool,
 		core.FieldTypeTimestamp, core.FieldTypeDate, core.FieldTypeUUID,
 		core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr:

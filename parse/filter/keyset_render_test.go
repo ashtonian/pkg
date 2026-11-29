@@ -16,19 +16,21 @@ import (
 // rankKeys orders by a computed score, highest first, then by id: a
 // keyset no ListQuery sort declares.
 func rankKeys() []filter.CursorKey {
-	return []filter.CursorKey{
+	cursorKeys := []filter.CursorKey{
 		{Name: "score", Column: "score", DataType: core.FieldTypeFloat, Direction: filter.SortDesc},
 		{Name: "label", Table: "items", Column: "label", DataType: core.FieldTypeString, Direction: filter.SortAsc, Nullable: true},
 		{Name: "id", Table: "items", Column: "id", DataType: core.FieldTypeString, Direction: filter.SortAsc},
 	}
+	return cursorKeys
 }
 
 func rankToken(score, label, id any) *filter.PageToken {
-	return &filter.PageToken{Fields: []filter.CursorField{
+	token := &filter.PageToken{Fields: []filter.CursorField{
 		{Name: "score", Value: score, Direction: filter.SortDesc},
 		{Name: "label", Value: label, Direction: filter.SortAsc},
 		{Name: "id", Value: id, Direction: filter.SortAsc},
 	}}
+	return token
 }
 
 func TestOrderByKeys_NoKeysIsNoClause(t *testing.T) {
@@ -90,7 +92,8 @@ func TestSeekPredicate_BindsEachValueOnce(t *testing.T) {
 			var args []any
 			where, err := filter.SeekPredicate(filter.PostgresDialect{}, rankKeys(), tt.token, func(v any) string {
 				args = append(args, v)
-				return filter.PostgresDialect{}.Placeholder(len(args))
+				bind := filter.PostgresDialect{}.Placeholder(len(args))
+				return bind
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, args)

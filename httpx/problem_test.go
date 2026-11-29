@@ -21,7 +21,8 @@ func (b *problemBody) Close() error { b.closed++; return nil }
 
 func problemResponse(body, mediaType string) (*http.Response, *problemBody) {
 	r := &problemBody{Reader: strings.NewReader(body)}
-	return &http.Response{StatusCode: 422, Header: http.Header{"Content-Type": {mediaType}}, Body: r}, r
+	response := &http.Response{StatusCode: 422, Header: http.Header{"Content-Type": {mediaType}}, Body: r}
+	return response, r
 }
 
 func TestDecodeProblem(t *testing.T) {
@@ -39,14 +40,17 @@ func TestDecodeProblem(t *testing.T) {
 		t.Fatalf("extensions changed: %#v", p.Extensions)
 	}
 	var code string
-	if err := p.Extension("code", &code); err != nil || code != "E2001" {
+	err = p.Extension("code", &code)
+	if err != nil || code != "E2001" {
 		t.Fatalf("code=%q err=%v", code, err)
 	}
-	if err := p.Extension("missing", &code); !errors.Is(err, ErrProblemExtensionNotFound) {
+	err = p.Extension("missing", &code)
+	if !errors.Is(err, ErrProblemExtensionNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
 	var number int
-	if err := p.Extension("code", &number); err == nil {
+	err = p.Extension("code", &number)
+	if err == nil {
 		t.Fatal("accepted wrong extension type")
 	}
 	p.Extensions["status"] = json.RawMessage(`999`)
@@ -55,13 +59,15 @@ func TestDecodeProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	var again Problem
-	if err := json.Unmarshal(data, &again); err != nil {
+	err = json.Unmarshal(data, &again)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if again.Status != 400 || string(again.Extensions["large"]) != "9007199254740993" {
 		t.Fatalf("round trip: %+v", again)
 	}
-	if strings.Contains(p.Error(), p.Detail) || strings.Contains(p.Error(), p.Instance) {
+	unexpected := strings.Contains(p.Error(), p.Detail) || strings.Contains(p.Error(), p.Instance)
+	if unexpected {
 		t.Fatal("error automatically included occurrence details")
 	}
 	retained, err := io.ReadAll(resp.Body)
@@ -114,7 +120,8 @@ func TestDecodeProblemBodyOwnership(t *testing.T) {
 			if err != nil || string(data) != `{"title":"failure"}` {
 				t.Fatalf("body=%q err=%v", data, err)
 			}
-			if err := resp.Body.Close(); err != nil {
+			err = resp.Body.Close()
+			if err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -129,7 +136,8 @@ func TestDecodeProblemBodyOwnership(t *testing.T) {
 		if err != nil || string(data) != `{"title":"failure"}` {
 			t.Fatalf("body=%q err=%v", data, err)
 		}
-		if err := resp.Body.Close(); err != nil {
+		err = resp.Body.Close()
+		if err != nil {
 			t.Fatal(err)
 		}
 		if body.closed != 1 {
@@ -138,7 +146,8 @@ func TestDecodeProblemBodyOwnership(t *testing.T) {
 	})
 	t.Run("explicit media type", func(t *testing.T) {
 		resp, _ := problemResponse(`{}`, "application/vnd.example+json; version=1")
-		if _, err := DecodeProblem(resp, WithProblemMediaTypes("application/vnd.example+json")); err != nil {
+		_, err := DecodeProblem(resp, WithProblemMediaTypes("application/vnd.example+json"))
+		if err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -153,18 +162,22 @@ func TestDecodeProblemBodyOwnership(t *testing.T) {
 	t.Run("invalid options preserve body", func(t *testing.T) {
 		for _, option := range []DecodeOption{WithMaxResponseBytes(0), WithProblemMediaTypes("text/plain"), WithProblemMediaTypes("application/json; charset=utf-8")} {
 			resp, body := problemResponse(`{}`, ContentTypeProblemJSON)
-			if _, err := DecodeProblem(resp, option); !errors.Is(err, ErrInvalidConfig) || body.closed != 0 {
+			_, err := DecodeProblem(resp, option)
+			if !errors.Is(err, ErrInvalidConfig) || body.closed != 0 {
 				t.Fatalf("err=%v closed=%d", err, body.closed)
 			}
-			if err := resp.Body.Close(); err != nil {
+			err = resp.Body.Close()
+			if err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
-	if _, err := DecodeProblem(nil); !errors.Is(err, ErrInvalidConfig) {
+	_, err := DecodeProblem(nil)
+	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("nil response: %v", err)
 	}
-	if _, err := DecodeProblem(&http.Response{Header: http.Header{"Content-Type": {ContentTypeProblemJSON}}}); !errors.Is(err, io.EOF) {
+	_, err = DecodeProblem(&http.Response{Header: http.Header{"Content-Type": {ContentTypeProblemJSON}}})
+	if !errors.Is(err, io.EOF) {
 		t.Fatalf("nil body: %v", err)
 	}
 }
@@ -198,13 +211,15 @@ func TestTypedProblemErrors(t *testing.T) {
 			if errors.As(err, &p) != tt.wantProblem || (err != nil) != tt.wantError || got != resp {
 				t.Fatalf("response=%p err=%v", got, err)
 			}
-			if tt.wantProblem && !strings.Contains(got.Request.Header.Get("Accept"), ContentTypeProblemJSON) {
+			unexpected := tt.wantProblem && !strings.Contains(got.Request.Header.Get("Accept"), ContentTypeProblemJSON)
+			if unexpected {
 				t.Fatalf("Accept=%q", got.Request.Header.Get("Accept"))
 			}
 			if tt.status != 200 && !tt.wantError && body.closed != 0 {
 				t.Fatal("unselected body was closed")
 			}
-			if err := got.Body.Close(); err != nil {
+			err = got.Body.Close()
+			if err != nil {
 				t.Fatal(err)
 			}
 		})

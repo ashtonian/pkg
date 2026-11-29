@@ -20,7 +20,8 @@ type SchemaVersionError struct {
 }
 
 func (e *SchemaVersionError) Error() string {
-	return fmt.Sprintf("client: the schema document of %q is version %d; this client reads version %d", e.Resource, e.Version, SchemaVersion)
+	msg := fmt.Sprintf("client: the schema document of %q is version %d; this client reads version %d", e.Resource, e.Version, SchemaVersion)
+	return msg
 }
 
 // Schema is a resource's schema document, what parse's schema route serves:
@@ -110,7 +111,8 @@ func (s *Schema) ExpandPerItem(relation string, p ListParams) (int, error) {
 	if limit == 0 {
 		return 0, nil
 	}
-	return min(limit, perItem), nil
+	expandPerItem := min(limit, perItem)
+	return expandPerItem, nil
 }
 
 // expandable is nil for a field a list may expand, otherwise the server's
@@ -168,8 +170,9 @@ func (l *ListSchema) check(resource string) error {
 	if l.DefaultPageSize > 0 && l.DefaultPageSize <= l.MaxPageSize && l.MaxExpandRows > 0 {
 		return nil
 	}
-	return fmt.Errorf("client: the schema document of %q bounds its lists with default_page_size %d, max_page_size %d and max_expand_rows %d; "+
+	err := fmt.Errorf("client: the schema document of %q bounds its lists with default_page_size %d, max_page_size %d and max_expand_rows %d; "+
 		"a parse server's are positive, the default at most the maximum", resource, l.DefaultPageSize, l.MaxPageSize, l.MaxExpandRows)
+	return err
 }
 
 // UnmarshalJSON decodes a schema document, refusing a version other than

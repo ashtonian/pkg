@@ -31,7 +31,8 @@ func refused(what string) error {
 
 func refusesMember(member []string, name string) error {
 	if slices.Contains(member, name) {
-		return refused("reach member " + name)
+		err := refused("reach member " + name)
+		return err
 	}
 	return nil
 }
@@ -40,13 +41,16 @@ func (providerDialect) MarshalValue(value any, _ core.TypeInfo) (any, error) { r
 
 func (providerDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	if t.Type == core.FieldTypeDecimal {
-		return "", refused("compare a decimal")
+		err := refused("compare a decimal")
+		return "", err
 	}
-	return "changed(" + column + ", " + expr + ", " + string(t.Type) + ")", nil
+	changedCondition := "changed(" + column + ", " + expr + ", " + string(t.Type) + ")"
+	return changedCondition, nil
 }
 
 func (providerDialect) ChangedDocumentCondition(column, doc string) (string, error) {
-	return "doc_changed(" + column + ", " + doc + ")", nil
+	changedDocumentCondition := "doc_changed(" + column + ", " + doc + ")"
+	return changedDocumentCondition, nil
 }
 
 func (providerDialect) MergePatch(doc string, p map[string]any, bind func(any) string) (string, error) {
@@ -54,21 +58,27 @@ func (providerDialect) MergePatch(doc string, p map[string]any, bind func(any) s
 	if err != nil {
 		return "", err
 	}
-	return "merge(" + doc + ", " + bind(string(text)) + ")", nil
+	patch := "merge(" + doc + ", " + bind(string(text)) + ")"
+	return patch, nil
 }
 
 func (providerDialect) ArrayAppend(array string, element any, _ core.TypeInfo, bind func(any) string) (string, error) {
-	return "append(" + array + ", " + bind(element) + ")", nil
+	arrayAppend := "append(" + array + ", " + bind(element) + ")"
+	return arrayAppend, nil
 }
 
-func (providerDialect) MemberDocument(expr string) (string, error) { return "doc(" + expr + ")", nil }
+func (providerDialect) MemberDocument(expr string) (string, error) {
+	memberDocument := "doc(" + expr + ")"
+	return memberDocument, nil
+}
 
 func (providerDialect) SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error) {
 	err := refusesMember(member, "nope")
 	if err != nil {
 		return "", err
 	}
-	return "set(" + doc + ", " + bind(strings.Join(member, ".")) + ", " + bind(string(value)) + ")", nil
+	setMember := "set(" + doc + ", " + bind(strings.Join(member, ".")) + ", " + bind(string(value)) + ")"
+	return setMember, nil
 }
 
 func (providerDialect) RemoveMember(doc string, member []string, bind func(any) string) (string, error) {
@@ -76,7 +86,8 @@ func (providerDialect) RemoveMember(doc string, member []string, bind func(any) 
 	if err != nil {
 		return "", err
 	}
-	return "remove(" + doc + ", " + bind(strings.Join(member, ".")) + ")", nil
+	removeMember := "remove(" + doc + ", " + bind(strings.Join(member, ".")) + ")"
+	return removeMember, nil
 }
 
 func (providerDialect) HasMember(doc string, member []string, bind func(any) string) (string, error) {
@@ -84,7 +95,8 @@ func (providerDialect) HasMember(doc string, member []string, bind func(any) str
 	if err != nil {
 		return "", err
 	}
-	return "has(" + doc + ", " + bind(strings.Join(member, ".")) + ")", nil
+	hasMember := "has(" + doc + ", " + bind(strings.Join(member, ".")) + ")"
+	return hasMember, nil
 }
 
 func (providerDialect) IsObject(doc string, member []string, bind func(any) string) (string, error) {
@@ -92,7 +104,8 @@ func (providerDialect) IsObject(doc string, member []string, bind func(any) stri
 	if err != nil {
 		return "", err
 	}
-	return "object(" + doc + ", " + bind(strings.Join(member, ".")) + ")", nil
+	isObject := "object(" + doc + ", " + bind(strings.Join(member, ".")) + ")"
+	return isObject, nil
 }
 
 func (providerDialect) KeyIn(_, alias string, columns []string, _ []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
@@ -100,7 +113,8 @@ func (providerDialect) KeyIn(_, alias string, columns []string, _ []core.TypeInf
 	if !member {
 		in = "not_in"
 	}
-	return in + "(" + alias + "." + strings.Join(columns, "+") + ", " + bind(len(keys)) + ")", nil
+	keyIn := in + "(" + alias + "." + strings.Join(columns, "+") + ", " + bind(len(keys)) + ")"
+	return keyIn, nil
 }
 
 func (providerDialect) KeyOperand(expr string, _ core.TypeInfo) string { return expr }

@@ -52,11 +52,14 @@ func TestPolicy_ListedValuesCompareInTheirPathsType(t *testing.T) {
 func numberType(kind reflect.Kind) reflect.Type {
 	switch kind {
 	case reflect.Int64:
-		return reflect.TypeFor[int64]()
+		typeFor := reflect.TypeFor[int64]()
+		return typeFor
 	case reflect.Float64:
-		return reflect.TypeFor[float64]()
+		typeFor := reflect.TypeFor[float64]()
+		return typeFor
 	case reflect.Float32:
-		return reflect.TypeFor[float32]()
+		typeFor := reflect.TypeFor[float32]()
+		return typeFor
 	}
 	return nil
 }

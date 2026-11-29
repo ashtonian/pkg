@@ -30,10 +30,12 @@ import (
 // ([mayHoldCycle]), is not walked at all.
 func refuseCycles(cfg any) error {
 	root := reflect.ValueOf(cfg)
-	if root.Kind() != reflect.Pointer || root.IsNil() || !walksFields(root.Elem().Type()) {
+	matched := root.Kind() != reflect.Pointer || root.IsNil() || !walksFields(root.Elem().Type())
+	if matched {
 		return nil // the validator refuses it as not a struct
 	}
-	if !mayHoldCycle(root.Type()) {
+	rootType := root.Type()
+	if !mayHoldCycle(rootType) {
 		return nil
 	}
 	w := cycleWalk{root: root, onPath: map[pathState]pathEntry{}, done: map[pathState]bool{}}
@@ -45,9 +47,11 @@ func refuseCycles(cfg any) error {
 		w.ns = append(w.ns, name+"."...)
 	}
 	w.rootLen = len(w.structNS)
-	return w.through(reference{ptr: root.Pointer(), typ: root.Type()}, nil, func() error {
-		return w.fields(root.Elem())
+	err := w.through(reference{ptr: root.Pointer(), typ: root.Type()}, nil, func() error {
+		err := w.fields(root.Elem())
+		return err
 	})
+	return err
 }
 
 // cycleWalk is one refuseCycles walk. structNS and ns are the validator's
@@ -93,25 +97,31 @@ type pathEntry struct {
 func (w *cycleWalk) value(v reflect.Value, rules []string) error {
 	var valued []reflect.Type
 	for {
-		if !v.IsValid() || (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil() {
+		matched := !v.IsValid() || (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil()
+		if matched {
 			return nil
 		}
 		next, ok := validatorValue(v)
 		if ok {
 			// A ValidatorValue names the value to validate; one that names
 			// another of its own type leads the validator back where it was.
-			if slices.Contains(valued, v.Type()) {
-				return w.cycle(pathEntry{structNS: len(w.structNS), ns: len(w.ns)})
+			vType := v.Type()
+			if slices.Contains(valued, vType) {
+				err := w.cycle(pathEntry{structNS: len(w.structNS), ns: len(w.ns)})
+				return err
 			}
 			valued = append(valued, v.Type())
 			v = next
 			continue
 		}
-		switch v.Kind() {
+		kind := v.Kind()
+		switch kind {
 		case reflect.Pointer:
-			return w.through(reference{ptr: v.Pointer(), typ: v.Type()}, rules, func() error {
-				return w.value(v.Elem(), rules)
+			err := w.through(reference{ptr: v.Pointer(), typ: v.Type()}, rules, func() error {
+				err := w.value(v.Elem(), rules)
+				return err
 			})
+			return err
 		case reflect.Interface:
 			v = v.Elem()
 			continue
@@ -119,15 +129,18 @@ func (w *cycleWalk) value(v reflect.Value, rules []string) error {
 		break
 	}
 	for i, rule := range rules {
-		switch stepOf(rule) {
+		step := stepOf(rule)
+		switch step {
 		case stepStop, stepStructOnly:
 			return nil
 		case stepDive:
-			return w.elements(v, rules[i+1:])
+			err := w.elements(v, rules[i+1:])
+			return err
 		}
 		// stepWhenSet: a value it stops at holds nothing to walk.
 	}
-	if !walksFields(v.Type()) {
+	vType := v.Type()
+	if !walksFields(vType) {
 		return nil
 	}
 	mark, markNS := len(w.structNS), len(w.ns)
@@ -157,23 +170,31 @@ func (w *cycleWalk) fields(v reflect.Value) error {
 
 // elements walks what a dive reaches in v with rules, those after the dive.
 func (w *cycleWalk) elements(v reflect.Value, rules []string) error {
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Array:
-		return w.each(v, rules)
+		err := w.each(v, rules)
+		return err
 	case reflect.Slice:
-		if v.Len() == 0 {
+		vLen := v.Len()
+		if vLen == 0 {
 			return nil
 		}
-		return w.through(reference{ptr: v.Pointer(), len: v.Len(), typ: v.Type()}, rules, func() error {
-			return w.each(v, rules)
+		err := w.through(reference{ptr: v.Pointer(), len: v.Len(), typ: v.Type()}, rules, func() error {
+			err := w.each(v, rules)
+			return err
 		})
+		return err
 	case reflect.Map:
-		if v.Len() == 0 {
+		vLen := v.Len()
+		if vLen == 0 {
 			return nil
 		}
-		return w.through(reference{ptr: v.Pointer(), typ: v.Type()}, rules, func() error {
-			return w.entries(v, rules)
+		err := w.through(reference{ptr: v.Pointer(), typ: v.Type()}, rules, func() error {
+			err := w.entries(v, rules)
+			return err
 		})
+		return err
 	}
 	return nil // a dive the validator cannot take: it panics there instead
 }
@@ -214,14 +235,17 @@ func (w *cycleWalk) entries(v reflect.Value, rules []string) error {
 func (w *cycleWalk) entry(key, value reflect.Value, rules []string) error {
 	keyRules, valueRules, keyed := entryRules(rules)
 	if !keyed {
-		return w.value(value, rules)
+		err := w.value(value, rules)
+		return err
 	}
 	err := w.value(key, keyRules)
 	if err != nil {
 		return err
 	}
-	if len(valueRules) > 0 || structEntry(value.Type()) {
-		return w.value(value, valueRules)
+	matched := len(valueRules) > 0 || structEntry(value.Type())
+	if matched {
+		err = w.value(value, valueRules)
+		return err
 	}
 	return nil
 }
@@ -237,15 +261,19 @@ func entryRules(rules []string) (keyRules, valueRules []string, keyed bool) {
 	}
 	end := slices.Index(rules, "endkeys")
 	if end >= 0 {
-		return rules[1 : end+1], rules[end+1:], true
+		keyRules = rules[1 : end+1]
+		valueRules = rules[end+1:]
+		return keyRules, valueRules, true
 	}
-	return rules[1:], nil, true
+	keyRules = rules[1:]
+	return keyRules, nil, true
 }
 
 // structEntry reports whether the validator walks a map entry of type t
 // that a keys rule leaves no rules for: a struct, or a pointer to one.
 func structEntry(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct || t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct
+	ok := t.Kind() == reflect.Struct || t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct
+	return ok
 }
 
 // through walks what lies beneath ref, entered with rules ahead of it, by
@@ -259,7 +287,8 @@ func (w *cycleWalk) through(ref reference, rules []string, walk func() error) er
 	}
 	entered, ok := w.onPath[state]
 	if ok {
-		return w.cycle(entered)
+		err := w.cycle(entered)
+		return err
 	}
 	if w.done[state] {
 		return nil
@@ -274,17 +303,20 @@ func (w *cycleWalk) through(ref reference, rules []string, walk func() error) er
 // cycle is the error for a cycle closing at the field being walked and
 // leading back to the one the walk entered at back, each named by key.
 func (w *cycleWalk) cycle(back pathEntry) error {
-	return fmt.Errorf("%s holds a cycle back to %s", w.key(pathEntry{structNS: len(w.structNS), ns: len(w.ns)}), w.key(back))
+	err := fmt.Errorf("%s holds a cycle back to %s", w.key(pathEntry{structNS: len(w.structNS), ns: len(w.ns)}), w.key(back))
+	return err
 }
 
 // key names the field whose namespaces end at at, as a field error is
 // named (see [validationKey]): the root is "$".
 func (w *cycleWalk) key(at pathEntry) string {
 	if at.structNS == w.rootLen {
-		return keyPath(nil).orRoot()
+		key := keyPath(nil).orRoot()
+		return key
 	}
 	schema, _ := rootSchema(w.root.Type())
-	return validationKey(w.root, schema, string(w.structNS[:at.structNS]), string(w.ns[:at.ns]))
+	key := validationKey(w.root, schema, string(w.structNS[:at.structNS]), string(w.ns[:at.ns]))
+	return key
 }
 
 // validatorValue is the value the validator validates in place of v when
@@ -292,13 +324,16 @@ func (w *cycleWalk) key(at pathEntry) string {
 // read through an unexported field cannot be asked.
 func validatorValue(v reflect.Value) (reflect.Value, bool) {
 	t := v.Type()
-	if v.Kind() == reflect.Interface {
+	kind := v.Kind()
+	if kind == reflect.Interface {
 		t = v.Elem().Type()
 	}
-	if !v.CanInterface() || !t.Implements(reflect.TypeFor[validator.Valuer]()) {
+	matched := !v.CanInterface() || !t.Implements(reflect.TypeFor[validator.Valuer]())
+	if matched {
 		return reflect.Value{}, false
 	}
-	return reflect.ValueOf(v.Interface().(validator.Valuer).ValidatorValue()), true
+	rv := reflect.ValueOf(v.Interface().(validator.Valuer).ValidatorValue())
+	return rv, true
 }
 
 // mayHoldCycle reports whether a value of t, a pointer to a config struct,
@@ -361,17 +396,21 @@ func (w *cycleTypeWalk) walk(t reflect.Type, rules []string) bool {
 	case t.Implements(reflect.TypeFor[validator.Valuer]()), t.Kind() == reflect.Interface:
 		return true
 	case t.Kind() == reflect.Pointer:
-		return w.value(t.Elem(), rules)
+		walk := w.value(t.Elem(), rules)
+		return walk
 	}
 	for i, rule := range rules {
-		switch stepOf(rule) {
+		step := stepOf(rule)
+		switch step {
 		case stepStop, stepStructOnly:
 			return false
 		case stepDive:
-			return w.elements(t, rules[i+1:])
+			walk := w.elements(t, rules[i+1:])
+			return walk
 		}
 	}
-	return walksFields(t) && w.fields(t)
+	walk := walksFields(t) && w.fields(t)
+	return walk
 }
 
 // fields reports whether a field of struct t the validator reads can lead
@@ -381,24 +420,33 @@ func (w *cycleTypeWalk) fields(t reflect.Type) bool {
 	if len(read.problems) > 0 {
 		return false // the validator panics on meeting the struct, before any field
 	}
-	return slices.ContainsFunc(read.fields, func(f readRules) bool { return w.value(f.typ, f.rules) })
+	fields := slices.ContainsFunc(read.fields, func(f readRules) bool {
+		ok := w.value(f.typ, f.rules)
+		return ok
+	})
+	return fields
 }
 
 // elements reports whether what a dive reaches in t, with rules after it,
 // can lead the validator into a cycle.
 func (w *cycleTypeWalk) elements(t reflect.Type, rules []string) bool {
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Array:
-		return t.Len() > 0 && w.value(t.Elem(), rules)
+		elements := t.Len() > 0 && w.value(t.Elem(), rules)
+		return elements
 	case reflect.Slice:
-		return w.value(t.Elem(), rules)
+		elements := w.value(t.Elem(), rules)
+		return elements
 	case reflect.Map:
 		keyRules, valueRules, keyed := entryRules(rules)
 		if !keyed {
-			return w.value(t.Elem(), rules)
+			elements := w.value(t.Elem(), rules)
+			return elements
 		}
-		return w.value(t.Key(), keyRules) ||
+		elements := w.value(t.Key(), keyRules) ||
 			(len(valueRules) > 0 || structEntry(t.Elem())) && w.value(t.Elem(), valueRules)
+		return elements
 	}
 	return false // a dive the validator cannot take: it panics there instead
 }

@@ -30,7 +30,8 @@ func NewClient(opts ...Option) (*http.Client, error) {
 		opt(cfg)
 	}
 
-	return cfg.build()
+	client, err := cfg.build()
+	return client, err
 }
 
 // clientLayer is one optional decorator in the fixed NewClient stack.
@@ -42,10 +43,12 @@ type clientLayer struct {
 
 func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	if cfg.timeoutSet && cfg.timeout < 0 {
-		return nil, invalidConfig("WithTimeout must be >= 0, got %s", cfg.timeout)
+		err = invalidConfig("WithTimeout must be >= 0, got %s", cfg.timeout)
+		return nil, err
 	}
 	if cfg.lifecycleSet && cfg.lifecycle == nil {
-		return nil, invalidConfig("WithLifecycle requires a non-nil lifecycle")
+		err = invalidConfig("WithLifecycle requires a non-nil lifecycle")
+		return nil, err
 	}
 
 	owner := &buildOwner{}
@@ -84,37 +87,48 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	}
 	layers := []clientLayer{
 		{"compression", cfg.useCompression, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewCompressionTransport(rt, cfg.compressionOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewCompressionTransport(rt, cfg.compressionOpts...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"circuit breaker", cfg.useCircuitBreaker, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewCircuitTransport(rt, cfg.circuitOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewCircuitTransport(rt, cfg.circuitOpts...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"limiter", cfg.useLimiter, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewLimiterTransport(rt, cfg.limiterMax, cfg.limiterOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewLimiterTransport(rt, cfg.limiterMax, cfg.limiterOpts...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"rate limit", cfg.useRateLimit, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewRateLimitTransport(rt, cfg.rateLimitRPS, cfg.rateLimitBurst, cfg.rateLimitOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewRateLimitTransport(rt, cfg.rateLimitRPS, cfg.rateLimitBurst, cfg.rateLimitOpts...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"retry", cfg.useRetry, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewRetryTransport(rt, retryOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewRetryTransport(rt, retryOpts...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"hedging", cfg.useHedging, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewHedgingTransport(rt, cfg.hedgingDelay, cfg.hedgingOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewHedgingTransport(rt, cfg.hedgingDelay, cfg.hedgingOpts...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"cache", cfg.useCache, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return newLayerCache(rt, cfg.cacheStore, cacheOpts...)
+			layerCache, newLayerCacheErr := newLayerCache(rt, cfg.cacheStore, cacheOpts...)
+			return layerCache, newLayerCacheErr
 		}},
 		{"token auth", len(cfg.tokenBindings) > 0, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewTokenTransport(rt, cfg.tokenBindings...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewTokenTransport(rt, cfg.tokenBindings...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"auth", len(cfg.authBindings) > 0, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewAuthTransport(rt, cfg.authBindings...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewAuthTransport(rt, cfg.authBindings...))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"metrics", cfg.useMetrics, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewMetricsTransport(rt, cfg.metricsHook))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewMetricsTransport(rt, cfg.metricsHook))
+			return roundTripper, asRoundTripperErr
 		}},
 		{"logging", cfg.useLogging, func(rt http.RoundTripper) (http.RoundTripper, error) {
-			return asRoundTripper(NewLoggingTransport(rt, cfg.loggingHook, cfg.loggingOpts...))
+			roundTripper, asRoundTripperErr := asRoundTripper(NewLoggingTransport(rt, cfg.loggingHook, cfg.loggingOpts...))
+			return roundTripper, asRoundTripperErr
 		}},
 	}
 	for _, l := range layers {
@@ -123,13 +137,15 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		}
 		next, err := l.wrap(transport)
 		if err != nil {
-			return nil, fmt.Errorf("httpx: %s: %w", l.name, err)
+			err = fmt.Errorf("httpx: %s: %w", l.name, err)
+			return nil, err
 		}
 		owner.adopt(next, transport)
 		transport = next
 	}
-	if err := owner.finish(cfg.lifecycle); err != nil {
-		return nil, err
+	finishErr := owner.finish(cfg.lifecycle)
+	if finishErr != nil {
+		return nil, finishErr
 	}
 
 	timeout := cfg.timeout
@@ -137,11 +153,12 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 		timeout = DefaultTimeout
 	}
 
-	return &http.Client{
+	client := &http.Client{
 		Transport: transport,
 		Timeout:   timeout,
 		Jar:       cfg.jar,
-	}, nil
+	}
+	return client, nil
 }
 
 func (cfg *clientConfig) baseTransport() (http.RoundTripper, error) {
@@ -151,10 +168,12 @@ func (cfg *clientConfig) baseTransport() (http.RoundTripper, error) {
 			opt(base)
 		}
 		if base.egressSet {
-			return nil, invalidConfig("WithEgressPolicy cannot be combined with WithTransport; construct the guarded base explicitly")
+			err := invalidConfig("WithEgressPolicy cannot be combined with WithTransport; construct the guarded base explicitly")
+			return nil, err
 		}
 		if cfg.transport == nil {
-			return nil, invalidConfig("WithTransport requires a non-nil transport")
+			err := invalidConfig("WithTransport requires a non-nil transport")
+			return nil, err
 		}
 		return cfg.transport, nil
 	}
@@ -177,98 +196,109 @@ func asRoundTripper[T http.RoundTripper](t T, err error) (http.RoundTripper, err
 // WithTransport sets a custom base transport. The configured base
 // transport options (WithBaseTransport) are ignored when this is set.
 func WithTransport(t http.RoundTripper) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.transport = t
 		cfg.transportSet = true
 	}
+	return option
 }
 
 // WithBaseTransport configures the base http.Transport.
 func WithBaseTransport(opts ...BaseOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.baseOpts = append(cfg.baseOpts, opts...)
 	}
+	return option
 }
 
 // WithCompression enables response compression negotiation and lazy decoding.
 // It does not compress request bodies.
 func WithCompression(opts ...CompressionOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useCompression = true
 		cfg.compressionOpts = append(cfg.compressionOpts, opts...)
 	}
+	return option
 }
 
 // WithCache enables the RFC 9111 private cache (see CacheTransport). A nil
 // store uses a default NewMemoryCache. The client owns the cache: pass
 // WithLifecycle to stop its background revalidations at shutdown.
 func WithCache(store CacheStore, opts ...CacheOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useCache = true
 		cfg.cacheStore = store
 		cfg.cacheOpts = append(cfg.cacheOpts, opts...)
 	}
+	return option
 }
 
 // WithRetry enables retry with exponential backoff.
 func WithRetry(opts ...RetryOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useRetry = true
 		cfg.retryOpts = append(cfg.retryOpts, opts...)
 	}
+	return option
 }
 
 // WithMetrics enables metrics collection.
 func WithMetrics(hook MetricsHook) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useMetrics = true
 		cfg.metricsHook = hook
 	}
+	return option
 }
 
 // WithLogging enables request/response logging.
 func WithLogging(hook LoggingHook, opts ...LoggingOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useLogging = true
 		cfg.loggingHook = hook
 		cfg.loggingOpts = append(cfg.loggingOpts, opts...)
 	}
+	return option
 }
 
 // WithLimiter enables concurrency limiting.
 func WithLimiter(maxConcurrent int, opts ...LimiterOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useLimiter = true
 		cfg.limiterMax = maxConcurrent
 		cfg.limiterOpts = append(cfg.limiterOpts, opts...)
 	}
+	return option
 }
 
 // WithRateLimit enables rate limiting.
 func WithRateLimit(rps float64, burst int, opts ...RateLimitOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useRateLimit = true
 		cfg.rateLimitRPS = rps
 		cfg.rateLimitBurst = burst
 		cfg.rateLimitOpts = append(cfg.rateLimitOpts, opts...)
 	}
+	return option
 }
 
 // WithCircuitBreaker enables circuit breaker.
 func WithCircuitBreaker(opts ...CircuitOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useCircuitBreaker = true
 		cfg.circuitOpts = append(cfg.circuitOpts, opts...)
 	}
+	return option
 }
 
 // WithHedging enables request hedging.
 func WithHedging(delay time.Duration, opts ...HedgingOption) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.useHedging = true
 		cfg.hedgingDelay = delay
 		cfg.hedgingOpts = append(cfg.hedgingOpts, opts...)
 	}
+	return option
 }
 
 // WithAuth binds provider to the origin (scheme, host and port) of
@@ -276,9 +306,10 @@ func WithHedging(delay time.Duration, opts ...HedgingOption) Option {
 // that origin — never to another host, port or scheme, including redirect
 // hops the client follows. Repeat WithAuth to bind further origins.
 func WithAuth(originURL string, provider AuthProvider) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.authBindings = append(cfg.authBindings, AuthBinding{URL: originURL, Provider: provider})
 	}
+	return option
 }
 
 // DefaultTimeout is the overall request timeout applied by NewClient when
@@ -290,17 +321,19 @@ const DefaultTimeout = 30 * time.Second
 // request including body read). Pass 0 to disable; default is
 // [DefaultTimeout].
 func WithTimeout(d time.Duration) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.timeout = d
 		cfg.timeoutSet = true
 	}
+	return option
 }
 
 // WithJar sets the cookie jar.
 func WithJar(jar http.CookieJar) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.jar = jar
 	}
+	return option
 }
 
 // TransportStack returns the transport stack for inspection.
@@ -318,8 +351,10 @@ func TransportStack(client *http.Client) []http.RoundTripper {
 
 // unwrapTransport gets the wrapped transport if there is one.
 func unwrapTransport(t http.RoundTripper) http.RoundTripper {
-	if w, ok := t.(wrappedTransport); ok {
-		return w.Unwrap()
+	w, ok := t.(wrappedTransport)
+	if ok {
+		transport := w.Unwrap()
+		return transport
 	}
 	return nil
 }

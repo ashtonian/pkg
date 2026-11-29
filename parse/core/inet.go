@@ -28,17 +28,21 @@ func ParseInet(value string) (Inet, error) {
 	if strings.Contains(value, "/") {
 		prefix, err := netip.ParsePrefix(value)
 		if err != nil {
-			return Inet{}, fmt.Errorf("invalid inet %q: %w", value, err)
+			err = fmt.Errorf("invalid inet %q: %w", value, err)
+			return Inet{}, err
 		}
-		return Inet{prefix}, nil
+		inet := Inet{prefix}
+		return inet, nil
 	}
 	addr, err := netip.ParseAddr(value)
 	if err != nil {
-		return Inet{}, fmt.Errorf("invalid inet %q: %w", value, err)
+		err = fmt.Errorf("invalid inet %q: %w", value, err)
+		return Inet{}, err
 	}
 	inet, err := InetFromAddr(addr)
 	if err != nil {
-		return Inet{}, fmt.Errorf("invalid inet %q: %w", value, err)
+		err = fmt.Errorf("invalid inet %q: %w", value, err)
+		return Inet{}, err
 	}
 	return inet, nil
 }
@@ -48,21 +52,27 @@ func ParseInet(value string) (Inet, error) {
 // where the application means IPv4.
 func InetFromAddr(addr netip.Addr) (Inet, error) {
 	if !addr.IsValid() {
-		return Inet{}, errors.New("the zero netip.Addr is not an address")
+		err := errors.New("the zero netip.Addr is not an address")
+		return Inet{}, err
 	}
-	if addr.Zone() != "" {
-		return Inet{}, fmt.Errorf("address %s has a zone, which inet cannot hold", addr)
+	zone := addr.Zone()
+	if zone != "" {
+		err := fmt.Errorf("address %s has a zone, which inet cannot hold", addr)
+		return Inet{}, err
 	}
-	return Inet{netip.PrefixFrom(addr, addr.BitLen())}, nil
+	inetFromAddr := Inet{netip.PrefixFrom(addr, addr.BitLen())}
+	return inetFromAddr, nil
 }
 
 // InetFromPrefix is prefix's address with its prefix length, host bits
 // kept.
 func InetFromPrefix(prefix netip.Prefix) (Inet, error) {
 	if !prefix.IsValid() {
-		return Inet{}, errors.New("the netip.Prefix is not valid")
+		err := errors.New("the netip.Prefix is not valid")
+		return Inet{}, err
 	}
-	return Inet{prefix}, nil
+	inetFromPrefix := Inet{prefix}
+	return inetFromPrefix, nil
 }
 
 // Prefix is the address and its prefix length; Bits equals the address's
@@ -70,27 +80,39 @@ func InetFromPrefix(prefix netip.Prefix) (Inet, error) {
 func (i Inet) Prefix() netip.Prefix { return i.prefix }
 
 // Addr is the address, host bits included.
-func (i Inet) Addr() netip.Addr { return i.prefix.Addr() }
+func (i Inet) Addr() netip.Addr {
+	addr := i.prefix.Addr()
+	return addr
+}
 
 // IsValid reports whether i holds an address: false for the zero value.
-func (i Inet) IsValid() bool { return i.prefix.IsValid() }
+func (i Inet) IsValid() bool {
+	isValid := i.prefix.IsValid()
+	return isValid
+}
 
 // String is the canonical text, or "invalid Inet" for the zero value.
 func (i Inet) String() string {
 	if !i.prefix.IsValid() {
 		return "invalid Inet"
 	}
-	if i.prefix.Bits() == i.prefix.Addr().BitLen() {
-		return i.prefix.Addr().String()
+	bits := i.prefix.Bits()
+	bitLen := i.prefix.Addr().BitLen()
+	if bits == bitLen {
+		addr := i.prefix.Addr().String()
+		return addr
 	}
-	return i.prefix.String()
+	prefix := i.prefix.String()
+	return prefix
 }
 
 func (i Inet) MarshalText() ([]byte, error) {
 	if !i.prefix.IsValid() {
-		return nil, errors.New("the zero Inet holds no address; use *Inet for a nullable value")
+		err := errors.New("the zero Inet holds no address; use *Inet for a nullable value")
+		return nil, err
 	}
-	return []byte(i.String()), nil
+	data := []byte(i.String())
+	return data, nil
 }
 
 func (i *Inet) UnmarshalText(value []byte) error {
@@ -107,7 +129,8 @@ func (i Inet) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(string(text))
+	data, err := json.Marshal(string(text))
+	return data, err
 }
 
 func (i *Inet) UnmarshalJSON(value []byte) error {
@@ -115,7 +138,8 @@ func (i *Inet) UnmarshalJSON(value []byte) error {
 	if err != nil {
 		return err
 	}
-	return i.UnmarshalText([]byte(text))
+	err = i.UnmarshalText([]byte(text))
+	return err
 }
 
 // Value writes the canonical text, which PostgreSQL's INET reads and
@@ -125,7 +149,8 @@ func (i Inet) Value() (driver.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return string(text), nil
+	s := string(text)
+	return s, nil
 }
 
 // Scan accepts any text ParseInet reads: PostgreSQL's output, abbrev()'s,
@@ -133,11 +158,14 @@ func (i Inet) Value() (driver.Value, error) {
 func (i *Inet) Scan(value any) error {
 	switch v := value.(type) {
 	case string:
-		return i.UnmarshalText([]byte(v))
+		err := i.UnmarshalText([]byte(v))
+		return err
 	case []byte:
-		return i.UnmarshalText(v)
+		err := i.UnmarshalText(v)
+		return err
 	}
-	return fmt.Errorf("scanning %s as an inet: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	err := fmt.Errorf("scanning %s as an inet: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	return err
 }
 
 // CIDR is a SQL CIDR value: a network, an address prefix with no host bits
@@ -151,15 +179,18 @@ type CIDR struct{ prefix netip.Prefix }
 // set, is refused, as PostgreSQL refuses host bits.
 func ParseCIDR(value string) (CIDR, error) {
 	if !strings.Contains(value, "/") {
-		return CIDR{}, fmt.Errorf("invalid cidr %q: expected address/bits", value)
+		err := fmt.Errorf("invalid cidr %q: expected address/bits", value)
+		return CIDR{}, err
 	}
 	prefix, err := netip.ParsePrefix(value)
 	if err != nil {
-		return CIDR{}, fmt.Errorf("invalid cidr %q: %w", value, err)
+		err = fmt.Errorf("invalid cidr %q: %w", value, err)
+		return CIDR{}, err
 	}
 	cidr, err := CIDRFromPrefix(prefix)
 	if err != nil {
-		return CIDR{}, fmt.Errorf("invalid cidr %q: %w", value, err)
+		err = fmt.Errorf("invalid cidr %q: %w", value, err)
+		return CIDR{}, err
 	}
 	return cidr, nil
 }
@@ -167,33 +198,43 @@ func ParseCIDR(value string) (CIDR, error) {
 // CIDRFromPrefix is the network prefix, which must have no host bits set.
 func CIDRFromPrefix(prefix netip.Prefix) (CIDR, error) {
 	if !prefix.IsValid() {
-		return CIDR{}, errors.New("the netip.Prefix is not valid")
+		err := errors.New("the netip.Prefix is not valid")
+		return CIDR{}, err
 	}
-	if prefix.Masked() != prefix {
-		return CIDR{}, fmt.Errorf("%s has bits set to the right of the mask; the network is %s", prefix, prefix.Masked())
+	masked := prefix.Masked()
+	if masked != prefix {
+		err := fmt.Errorf("%s has bits set to the right of the mask; the network is %s", prefix, prefix.Masked())
+		return CIDR{}, err
 	}
-	return CIDR{prefix}, nil
+	cidrFromPrefix := CIDR{prefix}
+	return cidrFromPrefix, nil
 }
 
 // Prefix is the network.
 func (c CIDR) Prefix() netip.Prefix { return c.prefix }
 
 // IsValid reports whether c holds a network: false for the zero value.
-func (c CIDR) IsValid() bool { return c.prefix.IsValid() }
+func (c CIDR) IsValid() bool {
+	isValid := c.prefix.IsValid()
+	return isValid
+}
 
 // String is the canonical text, or "invalid CIDR" for the zero value.
 func (c CIDR) String() string {
 	if !c.prefix.IsValid() {
 		return "invalid CIDR"
 	}
-	return c.prefix.String()
+	prefix := c.prefix.String()
+	return prefix
 }
 
 func (c CIDR) MarshalText() ([]byte, error) {
 	if !c.prefix.IsValid() {
-		return nil, errors.New("the zero CIDR holds no network; use *CIDR for a nullable value")
+		err := errors.New("the zero CIDR holds no network; use *CIDR for a nullable value")
+		return nil, err
 	}
-	return []byte(c.String()), nil
+	data := []byte(c.String())
+	return data, nil
 }
 
 func (c *CIDR) UnmarshalText(value []byte) error {
@@ -210,7 +251,8 @@ func (c CIDR) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(string(text))
+	data, err := json.Marshal(string(text))
+	return data, err
 }
 
 func (c *CIDR) UnmarshalJSON(value []byte) error {
@@ -218,7 +260,8 @@ func (c *CIDR) UnmarshalJSON(value []byte) error {
 	if err != nil {
 		return err
 	}
-	return c.UnmarshalText([]byte(text))
+	err = c.UnmarshalText([]byte(text))
+	return err
 }
 
 // Value writes the canonical text, which PostgreSQL's CIDR reads and
@@ -228,18 +271,22 @@ func (c CIDR) Value() (driver.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return string(text), nil
+	s := string(text)
+	return s, nil
 }
 
 // Scan accepts any text ParseCIDR reads, PostgreSQL's and pgx's included.
 func (c *CIDR) Scan(value any) error {
 	switch v := value.(type) {
 	case string:
-		return c.UnmarshalText([]byte(v))
+		err := c.UnmarshalText([]byte(v))
+		return err
 	case []byte:
-		return c.UnmarshalText(v)
+		err := c.UnmarshalText(v)
+		return err
 	}
-	return fmt.Errorf("scanning %s as a cidr: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	err := fmt.Errorf("scanning %s as a cidr: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	return err
 }
 
 // normalizeInet is NormalizeScalar's FieldTypeInet: the canonical text of
@@ -257,13 +304,15 @@ func normalizeInet(v any) (string, error) {
 	case string:
 		inet, err = ParseInet(x)
 	default:
-		return "", fmt.Errorf("expected inet string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err = fmt.Errorf("expected inet string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return "", err
 	}
 	if err != nil {
 		return "", err
 	}
 	text, err := inet.MarshalText()
-	return string(text), err
+	s := string(text)
+	return s, err
 }
 
 // normalizeCIDR is NormalizeScalar's FieldTypeCIDR: the canonical text of a
@@ -279,11 +328,13 @@ func normalizeCIDR(v any) (string, error) {
 	case string:
 		cidr, err = ParseCIDR(x)
 	default:
-		return "", fmt.Errorf("expected cidr string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err = fmt.Errorf("expected cidr string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return "", err
 	}
 	if err != nil {
 		return "", err
 	}
 	text, err := cidr.MarshalText()
-	return string(text), err
+	s := string(text)
+	return s, err
 }

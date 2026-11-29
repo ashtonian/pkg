@@ -17,7 +17,10 @@ var countedKeyReads atomic.Int32 //nolint:gochecknoglobals // the decoder calls 
 // countedKey counts the texts the decoder hands its UnmarshalText.
 type countedKey int
 
-func (k countedKey) MarshalText() ([]byte, error) { return []byte(fmt.Sprint(int(k))), nil }
+func (k countedKey) MarshalText() ([]byte, error) {
+	text := []byte(fmt.Sprint(int(k)))
+	return text, nil
+}
 
 func (k *countedKey) UnmarshalText(b []byte) error {
 	countedKeyReads.Add(1)

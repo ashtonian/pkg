@@ -57,7 +57,8 @@ func (m *Mask) Append(dst []byte, v any, opts ...jsonv2.Options) ([]byte, error)
 	s.enc.Reset(&s.encoded)
 	err := jsonv2.MarshalEncode(s.enc, v, opts...)
 	if err != nil {
-		return dst, fmt.Errorf("encoding: %w", err)
+		err = fmt.Errorf("encoding: %w", err)
+		return dst, err
 	}
 	s.reader.Reset(s.encoded.Bytes())
 	// The encoding is encoding/json's: valid JSON, though a MarshalJSON
@@ -66,11 +67,13 @@ func (m *Mask) Append(dst []byte, v any, opts ...jsonv2.Options) ([]byte, error)
 	s.dec.Reset(&s.reader, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	kind := s.dec.PeekKind()
 	if kind != jsontext.KindBeginObject {
-		return dst, fmt.Errorf("masking: it encodes as %s, not an object", kind)
+		err = fmt.Errorf("masking: it encodes as %s, not an object", kind)
+		return dst, err
 	}
 	dst, err = m.object(s, dst)
 	if err != nil {
-		return dst, fmt.Errorf("masking: %w", err)
+		err = fmt.Errorf("masking: %w", err)
+		return dst, err
 	}
 	return dst, nil
 }
@@ -114,5 +117,6 @@ func (m *Mask) object(s *scratch, out []byte) ([]byte, error) {
 		out = append(out, value...)
 	}
 	_, err = dec.ReadToken()
-	return append(out, '}'), err
+	out = append(out, '}')
+	return out, err
 }

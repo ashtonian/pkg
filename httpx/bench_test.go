@@ -20,7 +20,8 @@ import (
 func benchServer(b *testing.B) *httptest.Server {
 	b.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("If-None-Match") == `"bench-etag"` {
+		ifNoneMatch := r.Header.Get("If-None-Match")
+		if ifNoneMatch == `"bench-etag"` {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -36,7 +37,10 @@ func benchServer(b *testing.B) *httptest.Server {
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	roundTrip, err := f(r)
+	return roundTrip, err
+}
 
 func doGet(b *testing.B, client *http.Client, url string) {
 	b.Helper()
@@ -128,17 +132,22 @@ func BenchmarkTransport(b *testing.B) {
 	})
 
 	b.Run("CircuitBreaker_Open", func(b *testing.B) {
-		down := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("down") })
+		down := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			err := errors.New("down")
+			return nil, err
+		})
 		transport := must(httpx.NewCircuitTransport(down, httpx.WithFailureThreshold(1)))
 		trip, _ := http.NewRequest(http.MethodGet, "http://example.com", nil)
-		if _, err := transport.RoundTrip(trip); err == nil {
+		_, err := transport.RoundTrip(trip)
+		if err == nil {
 			b.Fatal("the failing base should have tripped the circuit")
 		}
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
 			req, _ := http.NewRequest(http.MethodGet, "http://example.com", nil)
-			if _, err := transport.RoundTrip(req); !errors.Is(err, httpx.ErrCircuitOpen) {
+			_, err = transport.RoundTrip(req)
+			if !errors.Is(err, httpx.ErrCircuitOpen) {
 				b.Fatal("expected circuit to be open")
 			}
 		}
@@ -286,7 +295,8 @@ func BenchmarkInternal(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			if _, err := httpx.JSON.Encode(data); err != nil {
+			_, err := httpx.JSON.Encode(data)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -305,7 +315,8 @@ func BenchmarkInternal(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			var d Data
-			if err := httpx.JSON.Decode(encoded, &d); err != nil {
+			err := httpx.JSON.Decode(encoded, &d)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -313,13 +324,15 @@ func BenchmarkInternal(b *testing.B) {
 
 	b.Run("MemoryCache_Get", func(b *testing.B) {
 		cache := must(httpx.NewMemoryCache())
-		if err := cache.Set(b.Context(), "key", &httpx.CachedResponse{StatusCode: 200, Body: []byte("test")}, time.Hour); err != nil {
+		err := cache.Set(b.Context(), "key", &httpx.CachedResponse{StatusCode: 200, Body: []byte("test")}, time.Hour)
+		if err != nil {
 			b.Fatal(err)
 		}
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			if _, _, err := cache.Get(b.Context(), "key"); err != nil {
+			_, _, err = cache.Get(b.Context(), "key")
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -331,7 +344,8 @@ func BenchmarkInternal(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			if err := cache.Set(b.Context(), "key", resp, time.Hour); err != nil {
+			err := cache.Set(b.Context(), "key", resp, time.Hour)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -346,12 +360,14 @@ func BenchmarkInternal(b *testing.B) {
 			for pb.Next() {
 				key := fmt.Sprintf("key-%d", i%100)
 				if i%2 == 0 {
-					if err := cache.Set(b.Context(), key, resp, time.Hour); err != nil {
+					err := cache.Set(b.Context(), key, resp, time.Hour)
+					if err != nil {
 						b.Error(err)
 						return
 					}
 				} else {
-					if _, _, err := cache.Get(b.Context(), key); err != nil {
+					_, _, err := cache.Get(b.Context(), key)
+					if err != nil {
 						b.Error(err)
 						return
 					}

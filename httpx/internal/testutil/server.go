@@ -99,14 +99,16 @@ func (s *TestServer) handler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Simulate failures
-	if failRate > 0 && rand.Float64() < failRate {
+	matched := failRate > 0 && rand.Float64() < failRate
+	if matched {
 		http.Error(w, "simulated failure", http.StatusServiceUnavailable)
 		return
 	}
 
 	// Check for conditional requests
 	if etag != "" {
-		if r.Header.Get("If-None-Match") == etag {
+		ifNoneMatch := r.Header.Get("If-None-Match")
+		if ifNoneMatch == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -116,7 +118,8 @@ func (s *TestServer) handler(w http.ResponseWriter, r *http.Request) {
 	if !lastModified.IsZero() {
 		ifModSince := r.Header.Get("If-Modified-Since")
 		if ifModSince != "" {
-			if t, err := http.ParseTime(ifModSince); err == nil {
+			t, err := http.ParseTime(ifModSince)
+			if err == nil {
 				if !lastModified.After(t) {
 					w.WriteHeader(http.StatusNotModified)
 					return
@@ -145,7 +148,8 @@ func (s *TestServer) handler(w http.ResponseWriter, r *http.Request) {
 
 	// Handle compression
 	responseBody := body
-	if compression != "" && strings.Contains(r.Header.Get("Accept-Encoding"), compression) {
+	matched = compression != "" && strings.Contains(r.Header.Get("Accept-Encoding"), compression)
+	if matched {
 		var buf bytes.Buffer
 		var err error
 
@@ -164,7 +168,8 @@ func (s *TestServer) handler(w http.ResponseWriter, r *http.Request) {
 			}
 		case "br":
 			// Use the registry to get brotli compressor if available
-			if compressor, ok := httpx.GetCompressor(httpx.EncodingBrotli); ok {
+			compressor, ok := httpx.GetCompressor(httpx.EncodingBrotli)
+			if ok {
 				compressed, compErr := compressor.Compress(body, &buf)
 				if compErr == nil {
 					responseBody = compressed
@@ -192,63 +197,71 @@ func (s *TestServer) handler(w http.ResponseWriter, r *http.Request) {
 
 // WithLatency sets the response latency.
 func WithLatency(d time.Duration) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.latency = d
 	}
+	return serverOption
 }
 
 // WithFailRate sets the failure rate (0.0-1.0).
 func WithFailRate(rate float64) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.failRate = rate
 	}
+	return serverOption
 }
 
 // WithStatusCode sets the response status code.
 func WithStatusCode(code int) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.statusCode = code
 	}
+	return serverOption
 }
 
 // WithCompression sets the compression encoding to use.
 func WithCompression(encoding string) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.compression = encoding
 	}
+	return serverOption
 }
 
 // WithETag sets the ETag header value.
 func WithETag(etag string) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.etag = etag
 	}
+	return serverOption
 }
 
 // WithCacheControl sets the Cache-Control header.
 func WithCacheControl(value string) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.cacheControl = value
 	}
+	return serverOption
 }
 
 // WithLastModified sets the Last-Modified header.
 func WithLastModified(t time.Time) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.lastModified = t
 	}
+	return serverOption
 }
 
 // WithBody sets the response body.
 func WithBody(body []byte) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.body = body
 	}
+	return serverOption
 }
 
 // WithJSONBody sets the response body as JSON.
 func WithJSONBody(v any) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		data, err := json.Marshal(v)
 		if err != nil {
 			panic(err)
@@ -256,20 +269,23 @@ func WithJSONBody(v any) ServerOption {
 		s.body = data
 		s.contentType = "application/json"
 	}
+	return serverOption
 }
 
 // WithContentType sets the Content-Type header.
 func WithContentType(contentType string) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.contentType = contentType
 	}
+	return serverOption
 }
 
 // WithHeader adds a custom header.
 func WithHeader(key, value string) ServerOption {
-	return func(s *TestServer) {
+	serverOption := func(s *TestServer) {
 		s.headers.Add(key, value)
 	}
+	return serverOption
 }
 
 // SetLatency updates the latency at runtime.
@@ -322,12 +338,14 @@ func (s *TestServer) SetCacheControl(value string) *TestServer {
 
 // RequestCount returns the number of requests received.
 func (s *TestServer) RequestCount() int64 {
-	return s.requestCount.Load()
+	requestCount := s.requestCount.Load()
+	return requestCount
 }
 
 // LastRequest returns the last request received.
 func (s *TestServer) LastRequest() *http.Request {
-	return s.lastRequest.Load()
+	lastRequest := s.lastRequest.Load()
+	return lastRequest
 }
 
 // ResetCount resets the request counter.
@@ -346,7 +364,8 @@ type MockTransport struct {
 
 // NewMockTransport creates a new mock transport.
 func NewMockTransport() *MockTransport {
-	return &MockTransport{}
+	mockTransport := &MockTransport{}
+	return mockTransport
 }
 
 // AddResponse adds a response to be returned.
@@ -375,11 +394,12 @@ func (m *MockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	m.requests = append(m.requests, req)
 
 	if m.index >= len(m.responses) {
-		return &http.Response{
+		roundTrip := &http.Response{
 			StatusCode: http.StatusOK,
 			Body:       io.NopCloser(strings.NewReader("")),
 			Header:     make(http.Header),
-		}, nil
+		}
+		return roundTrip, nil
 	}
 
 	resp := m.responses[m.index]
@@ -406,11 +426,12 @@ func (m *MockTransport) Reset() {
 
 // NewResponse creates a new http.Response for testing.
 func NewResponse(statusCode int, body string) *http.Response {
-	return &http.Response{
+	response := &http.Response{
 		StatusCode: statusCode,
 		Body:       io.NopCloser(strings.NewReader(body)),
 		Header:     make(http.Header),
 	}
+	return response
 }
 
 // NewJSONResponse creates a new JSON http.Response for testing.

@@ -23,7 +23,10 @@ const (
 // ExpandFieldsParam is the parameter that holds the field mask of an
 // expanded relation's rows, fields[<relation>]: comma-separated in a query
 // string, an array in a list body.
-func ExpandFieldsParam(relation string) string { return ParamFields + "[" + relation + "]" }
+func ExpandFieldsParam(relation string) string {
+	expandFieldsParam := ParamFields + "[" + relation + "]"
+	return expandFieldsParam
+}
 
 // ExpandFieldsRelation is the relation an expanded relation's field mask
 // parameter names (ExpandFieldsParam), and false for any other parameter.

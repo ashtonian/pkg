@@ -34,7 +34,8 @@ type Device struct {
 // newDevices is the devices resource on p, whose database it runs on for
 // its whole life.
 func newDevices(p *parse.Provider) (*parse.Resource[Device], error) {
-	return parse.NewResource[Device](p, "devices", parse.TenantColumn("tenant_id"), parse.PageSize(25, 100))
+	devices, err := parse.NewResource[Device](p, "devices", parse.TenantColumn("tenant_id"), parse.PageSize(25, 100))
+	return devices, err
 }
 
 // deviceAPI serves the devices of the tenant a request is authenticated
@@ -52,7 +53,8 @@ type tenantKey struct{}
 func authenticatedTenant(r *http.Request) (uuid.UUID, error) {
 	id, ok := r.Context().Value(tenantKey{}).(uuid.UUID)
 	if !ok {
-		return uuid.Nil, errors.New("no authenticated tenant")
+		err := errors.New("no authenticated tenant")
+		return uuid.Nil, err
 	}
 	return id, nil
 }
@@ -142,10 +144,12 @@ func (a *deviceAPI) update(w http.ResponseWriter, r *http.Request) {
 // fail answers a request's parse error with its code and status; anything
 // else is the server's.
 func (a *deviceAPI) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if parsehttp.WriteError(w, r, err, a.report()) {
+	report := a.report()
+	if parsehttp.WriteError(w, r, err, report) {
 		return
 	}
-	if _, ok := errors.AsType[*parse.BodyReadError](err); ok {
+	_, ok := errors.AsType[*parse.BodyReadError](err)
+	if ok {
 		// The client went away or sent less than it declared.
 		a.log.WarnContext(r.Context(), "reading devices request body", slog.String("path", r.URL.Path), slog.Any("error", err))
 		http.Error(w, "the request body could not be read", http.StatusBadRequest)
@@ -169,11 +173,12 @@ func (a *deviceAPI) reply(w http.ResponseWriter, r *http.Request, v any) {
 // report logs what a response could not carry: details that would not
 // encode are a defect; a response that could not be written was dropped.
 func (a *deviceAPI) report() parsehttp.Option {
-	return parsehttp.WithErrorHandler(func(r *http.Request, err error) {
+	report := parsehttp.WithErrorHandler(func(r *http.Request, err error) {
 		level := slog.LevelWarn
 		if errors.Is(err, parsehttp.ErrUnencodableDetails) {
 			level = slog.LevelError
 		}
 		a.log.Log(r.Context(), level, "writing devices response", slog.String("path", r.URL.Path), slog.Any("error", err))
 	})
+	return report
 }

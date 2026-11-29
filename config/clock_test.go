@@ -26,7 +26,8 @@ type fakeClock struct {
 }
 
 func newFakeClock() *fakeClock {
-	return &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), changed: make(chan struct{})}
+	p := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), changed: make(chan struct{})}
+	return p
 }
 
 func (c *fakeClock) Now() time.Time {
@@ -35,13 +36,17 @@ func (c *fakeClock) Now() time.Time {
 	return c.now
 }
 
-func (c *fakeClock) NewTimer(d time.Duration) timer { return c.add(d, 0) }
+func (c *fakeClock) NewTimer(d time.Duration) timer {
+	p := c.add(d, 0)
+	return p
+}
 
 func (c *fakeClock) NewTicker(d time.Duration) ticker {
 	if d <= 0 {
 		panic("fakeClock: non-positive ticker interval")
 	}
-	return c.add(d, d)
+	p := c.add(d, d)
+	return p
 }
 
 func (c *fakeClock) add(d, period time.Duration) *fakeTimer {
@@ -150,7 +155,8 @@ func receive[V any](t *testing.T, clk *fakeClock, ch <-chan V, what string) V {
 	deadline := time.After(10 * time.Second)
 	for {
 		changed := clk.changes()
-		if due, ok := clk.debounce(); ok {
+		due, ok := clk.debounce()
+		if ok {
 			clk.Advance(due.Sub(clk.Now()))
 			continue
 		}

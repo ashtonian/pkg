@@ -20,7 +20,10 @@ import (
 func BenchmarkListPartial(b *testing.B) {
 	db := parsesql.MemoryDB(b)
 	dbtest.Exec(b, db, parsetest.WideTable("TEXT"))
-	insert := parsetest.WideInsert(func(n int) string { return "?" + strconv.Itoa(n) })
+	insert := parsetest.WideInsert(func(n int) string {
+		placeholder := "?" + strconv.Itoa(n)
+		return placeholder
+	})
 	for i := range 1000 {
 		_, err := db.ExecContext(b.Context(), insert, parsetest.WideValues(b, i)...)
 		if err != nil {
@@ -49,7 +52,8 @@ func BenchmarkStages(b *testing.B) {
 	b.Run("observed", func(b *testing.B) {
 		counter := &parsetest.StageCounter{}
 		parsetest.BenchStages(b, parsetest.BenchStageOwners(benchProvider(b, parsesql.Observer(counter))))
-		if counter.Ended() == 0 {
+		ended := counter.Ended()
+		if ended == 0 {
 			b.Fatal("no stage was observed")
 		}
 	})
@@ -63,7 +67,10 @@ func benchProvider(b *testing.B, opts ...parsesql.Option) *parse.Provider {
 	for _, table := range parsetest.ExpandBenchTables(filter.SQLiteDialect{}.CodePointOrder) {
 		dbtest.Exec(b, db, table)
 	}
-	for insert, rows := range parsetest.ExpandBenchRows(func(n int) string { return "?" + strconv.Itoa(n) }) {
+	for insert, rows := range parsetest.ExpandBenchRows(func(n int) string {
+		placeholder := "?" + strconv.Itoa(n)
+		return placeholder
+	}) {
 		for _, row := range rows {
 			_, err := db.ExecContext(b.Context(), insert, row...)
 			if err != nil {

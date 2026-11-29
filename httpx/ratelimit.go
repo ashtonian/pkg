@@ -30,7 +30,8 @@ type RateLimitOption func(*RateLimitTransport)
 // NewRateLimitTransport creates a per-origin rate limiting transport.
 func NewRateLimitTransport(base http.RoundTripper, rps float64, burst int, opts ...RateLimitOption) (*RateLimitTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("rate limit: base transport is nil")
+		err := invalidConfig("rate limit: base transport is nil")
+		return nil, err
 	}
 	t := &RateLimitTransport{
 		base:       base,
@@ -51,11 +52,13 @@ func NewRateLimitTransport(base http.RoundTripper, rps float64, burst int, opts 
 	if t.maxBuckets < 1 {
 		errs = append(errs, invalidConfig("rate limit: WithMaxBuckets must be >= 1, got %d", t.maxBuckets))
 	}
-	if err := errors.Join(errs...); err != nil {
+	err := errors.Join(errs...)
+	if err != nil {
 		return nil, err
 	}
 	t.buckets = newOriginStates(t.maxBuckets, func(Origin) *rate.Limiter {
-		return rate.NewLimiter(t.rps, t.burst)
+		limiter := rate.NewLimiter(t.rps, t.burst)
+		return limiter
 	}, nil)
 	return t, nil
 }
@@ -64,12 +67,14 @@ func NewRateLimitTransport(base http.RoundTripper, rps float64, burst int, opts 
 // failing. The wait honours the request context; a wait that would outlast
 // the context's deadline fails with ErrRateLimited at once.
 func WithWait() RateLimitOption {
-	return func(t *RateLimitTransport) { t.wait = true }
+	rateLimitOption := func(t *RateLimitTransport) { t.wait = true }
+	return rateLimitOption
 }
 
 // WithMaxBuckets caps how many origins keep a token bucket.
 func WithMaxBuckets(n int) RateLimitOption {
-	return func(t *RateLimitTransport) { t.maxBuckets = n }
+	rateLimitOption := func(t *RateLimitTransport) { t.maxBuckets = n }
+	return rateLimitOption
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -79,18 +84,25 @@ func (t *RateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if !t.wait {
 		if !bucket.Allow() {
 			closeRequestBody(req)
-			return nil, fmt.Errorf("%w: %s", ErrRateLimited, origin)
+			err := fmt.Errorf("%w: %s", ErrRateLimited, origin)
+			return nil, err
 		}
-		return t.base.RoundTrip(req)
+		roundTrip, err := t.base.RoundTrip(req)
+		return roundTrip, err
 	}
-	if err := bucket.Wait(req.Context()); err != nil {
+	err := bucket.Wait(req.Context())
+	if err != nil {
 		closeRequestBody(req)
-		if ctxErr := req.Context().Err(); ctxErr != nil {
-			return nil, fmt.Errorf("httpx: rate limit wait for %s: %w", origin, ctxErr)
+		ctxErr := req.Context().Err()
+		if ctxErr != nil {
+			err = fmt.Errorf("httpx: rate limit wait for %s: %w", origin, ctxErr)
+			return nil, err
 		}
-		return nil, fmt.Errorf("%w: %s: %v", ErrRateLimited, origin, err)
+		err = fmt.Errorf("%w: %s: %v", ErrRateLimited, origin, err)
+		return nil, err
 	}
-	return t.base.RoundTrip(req)
+	roundTrip, err := t.base.RoundTrip(req)
+	return roundTrip, err
 }
 
 // CloseIdleConnections forwards to the wrapped transport.

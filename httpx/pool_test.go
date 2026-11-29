@@ -16,13 +16,15 @@ func TestBufferPool(t *testing.T) {
 	}
 
 	// Buffer should be empty
-	if buf.Len() != 0 {
+	bufLen := buf.Len()
+	if bufLen != 0 {
 		t.Errorf("expected empty buffer, got length %d", buf.Len())
 	}
 
 	// Write to buffer
 	buf.WriteString("test data")
-	if buf.Len() != 9 {
+	bufLen = buf.Len()
+	if bufLen != 9 {
 		t.Errorf("expected length 9, got %d", buf.Len())
 	}
 
@@ -31,7 +33,8 @@ func TestBufferPool(t *testing.T) {
 
 	// Get another buffer - should be reset
 	buf2 := pool.Get()
-	if buf2.Len() != 0 {
+	buf2Len := buf2.Len()
+	if buf2Len != 0 {
 		t.Errorf("expected reset buffer, got length %d", buf2.Len())
 	}
 }
@@ -49,7 +52,9 @@ func TestBufferPool_LargeBuffer(t *testing.T) {
 
 	// Next buffer should be new (default size)
 	buf2 := pool.Get()
-	if buf2.Cap() > pool.Size()*4 {
+	buf2Cap := buf2.Cap()
+	size := pool.Size()
+	if buf2Cap > size*4 {
 		t.Error("expected new buffer with default capacity")
 	}
 }
@@ -63,7 +68,8 @@ func TestBufferPool_NilPut(t *testing.T) {
 
 func TestBufferPool_Size(t *testing.T) {
 	pool := must(NewBufferPool(2048))
-	if pool.Size() != 2048 {
+	size := pool.Size()
+	if size != 2048 {
 		t.Errorf("expected size 2048, got %d", pool.Size())
 	}
 }
@@ -75,7 +81,8 @@ func TestDefaultBufferPool(t *testing.T) {
 	}
 
 	// Default pool should have 32KB buffers
-	if pool.Size() != 32*1024 {
+	size := pool.Size()
+	if size != 32*1024 {
 		t.Errorf("expected default pool size 32KB, got %d", pool.Size())
 	}
 }

@@ -19,7 +19,8 @@ func DecodeDocument(data []byte) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	return Document{root: root}, nil
+	document := Document{root: root}
+	return document, nil
 }
 
 // Root is the decoded document: a map[string]any, []any, string, bool,

@@ -17,14 +17,15 @@ import (
 // parse resolve two `now` tokens an hour apart.
 func steppingClock() func() time.Time {
 	t := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	return func() time.Time {
+	clock := func() time.Time {
 		t = t.Add(time.Hour)
 		return t
 	}
+	return clock
 }
 
 func clockSchema() *ResourceSchema {
-	return &ResourceSchema{
+	schema := &ResourceSchema{
 		Name: "events", PrimaryKey: []string{"id"},
 		Fields: map[string]*FieldSchema{
 			"at": {ExternalName: "at", Column: "at", DataType: core.FieldTypeTimestamp, AllowedOperators: []FilterOperator{OpGte, OpLte}},
@@ -33,6 +34,7 @@ func clockSchema() *ResourceSchema {
 			"id": {ExternalName: "id", Column: "id", DataType: core.FieldTypeString},
 		},
 	}
+	return schema
 }
 
 func leafValues(n *FilterNode) []any {
@@ -40,7 +42,8 @@ func leafValues(n *FilterNode) []any {
 		return nil
 	}
 	if len(n.Children) == 0 {
-		return []any{n.Value}
+		values := []any{n.Value}
+		return values
 	}
 	var out []any
 	for _, c := range n.Children {

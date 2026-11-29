@@ -77,7 +77,8 @@ func showFilter[T any](resource func(*parse.Provider) *parse.Resource[T], f stri
 }
 
 func guideOrders(p *parse.Provider) *parse.Resource[Order] {
-	return parse.MustResource[Order](p, "orders")
+	orders := parse.MustResource[Order](p, "orders")
+	return orders
 }
 
 // Example_arraysOfScalars: a condition on one element of an array column
@@ -123,7 +124,8 @@ type Note struct {
 }
 
 func noteResource(p *parse.Provider) *parse.Resource[Note] {
-	return parse.MustResource[Note](p, "notes", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+	resource := parse.MustResource[Note](p, "notes", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+	return resource
 }
 
 // A governed list reads the rows a governance tree admits, of any tenant:
@@ -256,7 +258,10 @@ type Product struct {
 // products is the resource the examples share, on p, with a fixed clock so
 // relative times print the same every run.
 func products(p *parse.Provider) *parse.Resource[Product] {
-	clock := func() time.Time { return time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC) }
+	clock := func() time.Time {
+		clock := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
+		return clock
+	}
 	tp, err := parse.NewResource[Product](p, "products", parse.ParserOptions(core.WithClock(clock)))
 	if err != nil {
 		panic(err)
@@ -342,7 +347,8 @@ func Example_keysetPages() {
 		{ID: uuid.MustParse("0190f3c2-0000-7000-8000-000000000013"), Price: 70},
 	}
 	page, err := filter.NewPage(rows, first.Limit, first.Cursor, func(p Product, col string) (any, error) {
-		return filter.CursorValueByTag(p, "db", col)
+		cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(p, "db", col)
+		return cursorValueByTag, cursorValueByTagErr
 	})
 	if err != nil {
 		panic(err)

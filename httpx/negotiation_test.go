@@ -23,13 +23,17 @@ type mediaCodec struct {
 	decoded     *atomic.Int32
 }
 
-func (c mediaCodec) ContentType() string        { return c.contentType }
-func (mediaCodec) Encode(v any) ([]byte, error) { return json.Marshal(v) }
+func (c mediaCodec) ContentType() string { return c.contentType }
+func (mediaCodec) Encode(v any) ([]byte, error) {
+	data, err := json.Marshal(v)
+	return data, err
+}
 func (c mediaCodec) Decode(data []byte, v any) error {
 	if c.decoded != nil {
 		c.decoded.Add(1)
 	}
-	return json.Unmarshal(data, v)
+	err := json.Unmarshal(data, v)
+	return err
 }
 
 // messageCodec stands in for a protobuf codec: it decodes only into a
@@ -45,7 +49,8 @@ func (messageCodec) Encode(any) ([]byte, error) { return nil, errors.ErrUnsuppor
 func (messageCodec) Decode(data []byte, v any) error {
 	target, ok := v.(**message)
 	if !ok {
-		return fmt.Errorf("messageCodec: %T is not a **message", v)
+		err := fmt.Errorf("messageCodec: %T is not a **message", v)
+		return err
 	}
 	*target = &message{Text: string(data)}
 	return nil
@@ -55,7 +60,7 @@ func (messageCodec) Decode(data []byte, v any) error {
 // that media type, and as JSON otherwise, the way an origin preferring
 // protobuf negotiates. It records each Accept it receives.
 func dualFormatOrigin(accepts *[]string, mu *sync.Mutex) *http.Client {
-	return &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+	formatOrigin := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 		accept := r.Header.Get("Accept")
 		if accepts != nil {
 			mu.Lock()
@@ -66,8 +71,10 @@ func dualFormatOrigin(accepts *[]string, mu *sync.Mutex) *http.Client {
 		if strings.Contains(accept, contentTypeMessage) {
 			contentType, body = contentTypeMessage, "item"
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+		response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}
+		return response, nil
 	})}
+	return formatOrigin
 }
 
 func TestDoMatchesResponseMediaTypesCaseInsensitively(t *testing.T) {
@@ -103,7 +110,8 @@ func TestDoMatchesResponseMediaTypesCaseInsensitively(t *testing.T) {
 			}
 			defer resp.Body.Close()
 			if tt.wantErr != nil {
-				if got, _ := io.ReadAll(resp.Body); string(got) != body {
+				got, _ := io.ReadAll(resp.Body)
+				if string(got) != body {
 					t.Fatalf("an undecoded body reads %q, want it intact", got)
 				}
 				return
@@ -111,7 +119,8 @@ func TestDoMatchesResponseMediaTypesCaseInsensitively(t *testing.T) {
 			if v.Name != "ok" {
 				t.Fatalf("decoded %+v", v)
 			}
-			if got := custom.Load() == 1; got != tt.wantCustom {
+			got := custom.Load() == 1
+			if got != tt.wantCustom {
 				t.Fatalf("custom codec used = %v, want %v", got, tt.wantCustom)
 			}
 		})
@@ -124,15 +133,17 @@ func TestRegisterCodecKeysEquivalentSpellingsOnce(t *testing.T) {
 	RegisterCodec(first)
 	RegisterCodec(second)
 
-	if got, ok := GetCodec("APPLICATION/x-TEST;q=1"); !ok || got != Codec(second) {
-		t.Fatalf("GetCodec = %v, %v; want the later registration", got, ok)
+	got, codecOK := GetCodec("APPLICATION/x-TEST;q=1")
+	if !codecOK || got != Codec(second) {
+		t.Fatalf("GetCodec = %v, %v; want the later registration", got, codecOK)
 	}
 	if !HasCodec("application/X-test") {
 		t.Fatal("HasCodec misses another spelling")
 	}
 	n := 0
 	for _, c := range RegisteredCodecs() {
-		if strings.EqualFold(strings.SplitN(c.ContentType(), ";", 2)[0], "application/x-test") {
+		splitN := strings.SplitN(c.ContentType(), ";", 2)
+		if strings.EqualFold(splitN[0], "application/x-test") {
 			n++
 		}
 	}
@@ -140,11 +151,13 @@ func TestRegisterCodecKeysEquivalentSpellingsOnce(t *testing.T) {
 		t.Fatalf("%d registrations of application/x-test, want 1", n)
 	}
 	accept := codecs.acceptValue()
-	if strings.Count(accept, "application/x-test") != 1 || strings.Contains(accept, "X-Test") || strings.Contains(accept, "charset") {
+	count := strings.Count(accept, "application/x-test")
+	if count != 1 || strings.Contains(accept, "X-Test") || strings.Contains(accept, "charset") {
 		t.Fatalf("Accept = %q, want application/x-test listed once, canonical and without parameters", accept)
 	}
 	for _, malformed := range []string{"json", "application/x-test; charset"} {
-		if _, ok := GetCodec(malformed); ok {
+		_, matched := GetCodec(malformed)
+		if matched {
 			t.Fatalf("GetCodec(%q) found a codec", malformed)
 		}
 	}
@@ -152,7 +165,8 @@ func TestRegisterCodecKeysEquivalentSpellingsOnce(t *testing.T) {
 	for _, contentType := range []string{"", "json", "application/", "application/*", "*/*", "application/json; charset", "application/json/extra"} {
 		t.Run(contentType, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
+				r := recover()
+				if r == nil {
 					t.Fatalf("RegisterCodec(%q) did not panic", contentType)
 				}
 			}()
@@ -205,7 +219,8 @@ func TestWithResponseCodecs(t *testing.T) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, itemEndpoint, nil)
 		req.Header.Set("Accept", contentTypeMessage)
 		_, resp, err := Do[named](dualFormatOrigin(nil, nil), req, WithResponseCodecs(JSON))
-		if !errors.Is(err, ErrNoCodec) || resp.Request.Header.Get("Accept") != contentTypeMessage {
+		unexpected := !errors.Is(err, ErrNoCodec) || resp.Request.Header.Get("Accept") != contentTypeMessage
+		if unexpected {
 			t.Fatalf("err = %v, Accept %q", err, resp.Request.Header.Get("Accept"))
 		}
 		resp.Body.Close()
@@ -250,7 +265,8 @@ func TestWithResponseCodecs(t *testing.T) {
 			body := &problemBody{Reader: strings.NewReader("payload")}
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, itemEndpoint, body)
 			_, resp, err := Do[named](fixedResponse(200, ContentTypeJSON, `{}`, &sent), req, tt.opt)
-			if !errors.Is(err, ErrInvalidConfig) || resp != nil || sent.Load() != 0 || body.closed != 1 {
+			unexpected := !errors.Is(err, ErrInvalidConfig) || resp != nil || sent.Load() != 0 || body.closed != 1
+			if unexpected {
 				t.Fatalf("err = %v, resp %v, sent %d, body closed %d", err, resp, sent.Load(), body.closed)
 			}
 		})
@@ -302,12 +318,16 @@ func TestWithResponseCodecsConcurrentConsumers(t *testing.T) {
 // problemAwareOrigin answers 422 problem details only to a request that
 // accepts them, and 204 otherwise.
 func problemAwareOrigin() *http.Client {
-	return &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		if strings.Contains(r.Header.Get("Accept"), ContentTypeProblemJSON) {
-			return &http.Response{StatusCode: 422, Header: http.Header{"Content-Type": {ContentTypeProblemJSON}}, Body: io.NopCloser(strings.NewReader(`{"title":"refused"}`)), Request: r}, nil
+	awareOrigin := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+		accept := r.Header.Get("Accept")
+		if strings.Contains(accept, ContentTypeProblemJSON) {
+			response := &http.Response{StatusCode: 422, Header: http.Header{"Content-Type": {ContentTypeProblemJSON}}, Body: io.NopCloser(strings.NewReader(`{"title":"refused"}`)), Request: r}
+			return response, nil
 		}
-		return &http.Response{StatusCode: 204, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: 204, Header: http.Header{}, Body: http.NoBody, Request: r}
+		return response, nil
 	})}
+	return awareOrigin
 }
 
 func TestDoNegotiatesOnACopyOfTheRequest(t *testing.T) {
@@ -324,7 +344,8 @@ func TestDoNegotiatesOnACopyOfTheRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		return resp.StatusCode, p != nil
+		problem = p != nil
+		return resp.StatusCode, problem
 	}
 	for _, order := range [][]bool{{false, true}, {true, false}} {
 		t.Run(fmt.Sprintf("problem errors %v", order), func(t *testing.T) {
@@ -346,16 +367,19 @@ func TestDoNegotiatesOnACopyOfTheRequest(t *testing.T) {
 	t.Run("a nil Header map", func(t *testing.T) {
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, itemEndpoint, nil)
 		req.Header = nil
-		if status, problem := call(t, req, true); status != 422 || !problem || req.Header != nil {
-			t.Fatalf("status %d problem=%v header %v", status, problem, req.Header)
+		n, problem := call(t, req, true)
+		if n != 422 || !problem || req.Header != nil {
+			t.Fatalf("status %d problem=%v header %v", n, problem, req.Header)
 		}
 	})
 
 	t.Run("an explicit Accept is the caller's", func(t *testing.T) {
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, itemEndpoint, nil)
 		req.Header.Set("Accept", ContentTypeXML)
-		if status, problem := call(t, req, true); status != 204 || problem || req.Header.Get("Accept") != ContentTypeXML {
-			t.Fatalf("status %d problem=%v Accept %q", status, problem, req.Header.Get("Accept"))
+		n, problem := call(t, req, true)
+		unexpected := n != 204 || problem || req.Header.Get("Accept") != ContentTypeXML
+		if unexpected {
+			t.Fatalf("status %d problem=%v Accept %q", n, problem, req.Header.Get("Accept"))
 		}
 	})
 
@@ -369,9 +393,11 @@ func TestDoNegotiatesOnACopyOfTheRequest(t *testing.T) {
 		client := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 			seen = r
 			body, _ = io.ReadAll(r.Body)
-			return &http.Response{StatusCode: 204, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+			response := &http.Response{StatusCode: 204, Header: http.Header{}, Body: http.NoBody, Request: r}
+			return response, nil
 		})}
-		if _, _, err := Do[named](client, req); err != nil {
+		_, _, err := Do[named](client, req)
+		if err != nil {
 			t.Fatal(err)
 		}
 		switch {

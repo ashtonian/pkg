@@ -24,10 +24,12 @@ func tempFile(name, content string) (string, func()) {
 		log.Fatal(err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	err = os.WriteFile(path, []byte(content), 0o600)
+	if err != nil {
 		log.Fatal(err)
 	}
-	return path, func() { _ = os.RemoveAll(dir) }
+	fn := func() { _ = os.RemoveAll(dir) }
+	return path, fn
 }
 
 // Example mirrors the README Quick Start: struct-tag defaults, a file and
@@ -52,13 +54,17 @@ func Example() {
 	cfg, err := config.Load[AppConfig](context.Background(),
 		config.WithFile(file),       // optional: skipped when absent
 		config.WithEnvPrefix("APP"), // APP_PORT, APP_DB_MAX_CONNS, ...
-		config.WithEnviron(func() []string { return []string{"APP_DB_MAX_CONNS=50"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_DB_MAX_CONNS=50"}
+			return environ
+		}),
 	)
 	if err != nil {
 		fmt.Println("load:", err)
 		return
 	}
-	if err := config.PrintRedacted(cfg, config.WithWriter(os.Stdout)); err != nil {
+	err = config.PrintRedacted(cfg, config.WithWriter(os.Stdout))
+	if err != nil {
 		fmt.Println("print:", err)
 	}
 
@@ -91,7 +97,10 @@ func ExampleLoad_layers() {
 		config.WithDefaults(map[string]any{"log_level": "warn"}),
 		config.WithFile(file),
 		config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"APP_REPLICAS=5", "APP_TAGS=web,api,grpc"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_REPLICAS=5", "APP_TAGS=web,api,grpc"}
+			return environ
+		}),
 		config.WithOverrideProvider(overrides{"debug": true}, nil),
 	)
 	if err != nil {
@@ -135,7 +144,8 @@ func ExampleWithEnvPrefixes() {
 	}
 	fmt.Printf("host=%s max_conns=%d concurrency=%d\n\n", cfg.DB.Host, cfg.DB.MaxConns, cfg.Concurrency)
 
-	if err := config.PrintUsage[WorkerConfig]("APP_WORKER", config.WithFallbackEnvPrefixes("APP"), config.WithWriter(os.Stdout)); err != nil {
+	err = config.PrintUsage[WorkerConfig]("APP_WORKER", config.WithFallbackEnvPrefixes("APP"), config.WithWriter(os.Stdout))
+	if err != nil {
 		fmt.Println(err)
 	}
 
@@ -153,7 +163,10 @@ func ExampleWithEnvPrefixes() {
 type overrides map[string]any
 
 func (o overrides) Read() (map[string]any, error) { return o, nil }
-func (overrides) ReadBytes() ([]byte, error)      { return nil, errors.New("overrides: use Read") }
+func (overrides) ReadBytes() ([]byte, error) {
+	err := errors.New("overrides: use Read")
+	return nil, err
+}
 
 // ExampleLoad_errors shows the categories a failed load reports, and that a
 // value meant for a sensitive field is never quoted.
@@ -171,7 +184,10 @@ func ExampleLoad_errors() {
 	fmt.Println(errors.Is(err, config.ErrFileRead), errors.Is(err, os.ErrNotExist))
 
 	_, err = config.Load[AppConfig](ctx, config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"APP_ROTATION=s3cr3t-not-a-time"} }))
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_ROTATION=s3cr3t-not-a-time"}
+			return environ
+		}))
 	fmt.Println(errors.Is(err, config.ErrValidation), err)
 
 	file, cleanup := tempFile("config.yaml", "port: 8080\nrotation: [s3cr3t\n")
@@ -227,7 +243,10 @@ func ExampleWithUnknownKeys() {
 	cfg, err := config.Load[AppConfig](context.Background(),
 		config.WithFile(file),
 		config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"APP_SERVER_PROT=9000"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_SERVER_PROT=9000"}
+			return environ
+		}),
 		config.WithUnknownKeys(func(_ context.Context, unknown *config.UnknownKeysError) error {
 			for _, k := range unknown.Keys {
 				fmt.Printf("warning: unknown key %s, did you mean %s?\n", k.Key, k.Suggestion)
@@ -254,7 +273,8 @@ func ExamplePrintUsage() {
 		Name     string        `koanf:"name" validate:"required" desc:"Service name"`
 		Password string        `koanf:"password" default:"hunter2"`
 	}
-	if err := config.PrintUsage[AppConfig]("APP", config.WithWriter(os.Stdout)); err != nil {
+	err := config.PrintUsage[AppConfig]("APP", config.WithWriter(os.Stdout))
+	if err != nil {
 		fmt.Println(err)
 	}
 
@@ -290,7 +310,8 @@ func ExampleNewReloader() {
 	defer func() { _ = reloader.Stop(ctx) }()
 
 	_ = os.WriteFile(file, []byte("rate: 20\n"), 0o600)
-	if _, err := reloader.Reload(ctx); err != nil {
+	_, err = reloader.Reload(ctx)
+	if err != nil {
 		fmt.Println("reload:", err)
 	}
 
@@ -311,7 +332,8 @@ func ExampleNewReloaderFunc() {
 	version := 0
 	load := func(context.Context) (*AppConfig, error) {
 		version++
-		return &AppConfig{Version: version}, nil
+		appConfig := &AppConfig{Version: version}
+		return appConfig, nil
 	}
 	ctx := context.Background()
 	reloader, err := config.NewReloaderFunc(ctx, load)
@@ -322,7 +344,8 @@ func ExampleNewReloaderFunc() {
 	defer func() { _ = reloader.Stop(ctx) }()
 
 	fmt.Println(reloader.Config().Version)
-	if _, err := reloader.Reload(ctx); err != nil {
+	_, err = reloader.Reload(ctx)
+	if err != nil {
 		fmt.Println("reload:", err)
 	}
 	fmt.Println(reloader.Config().Version, reloader.Stats().Successes)
@@ -441,7 +464,8 @@ func ExamplePrintTemplate() {
 		Tags    []string      `koanf:"tags" default:"web,api"`
 		DB      DBConfig      `koanf:"db"`
 	}
-	if err := config.PrintTemplate[AppConfig]("APP", config.WithWriter(os.Stdout)); err != nil {
+	err := config.PrintTemplate[AppConfig]("APP", config.WithWriter(os.Stdout))
+	if err != nil {
 		fmt.Println(err)
 	}
 
@@ -480,7 +504,10 @@ func ExamplePrintExplain() {
 	}
 	snap, err := config.LoadSnapshot[AppConfig](context.Background(),
 		config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"APP_PORT=9000", "APP_DB_PASSWORD=s3cret"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_PORT=9000", "APP_DB_PASSWORD=s3cret"}
+			return environ
+		}),
 		config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
 			c.LogLevel = strings.ToUpper(c.LogLevel)
 			return nil
@@ -490,7 +517,8 @@ func ExamplePrintExplain() {
 		fmt.Println(err)
 		return
 	}
-	if err := config.PrintExplain(snap, config.WithWriter(os.Stdout)); err != nil {
+	err = config.PrintExplain(snap, config.WithWriter(os.Stdout))
+	if err != nil {
 		fmt.Println(err)
 	}
 

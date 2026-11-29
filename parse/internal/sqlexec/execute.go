@@ -52,12 +52,15 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		if err != nil {
 			return nil, err
 		}
-		return e.includeSteps(req, sink)
+		includeSteps, err := e.includeSteps(req, sink)
+		return includeSteps, err
 	}
 	if req.Snapshot {
-		return e.conn.Snapshot(ctx, op, e.settle, read)
+		snapshotErr := e.conn.Snapshot(ctx, op, e.settle, read)
+		return snapshotErr
 	}
-	return ReadThrough(ctx, e.conn, op, read)
+	readThroughErr := ReadThrough(ctx, e.conn, op, read)
+	return readThroughErr
 }
 
 // includeSteps are the include statements for the page's keys
@@ -111,7 +114,10 @@ type expandedRows struct {
 	pairs *filter.ExpandPairs
 }
 
-func (r expandedRows) Scan(dest ...any) error { return r.pairs.Scan(r.Rows, dest...) }
+func (r expandedRows) Scan(dest ...any) error {
+	err := r.pairs.Scan(r.Rows, dest...)
+	return err
+}
 
 // includeStep reads q's related keys and hands them to the sink.
 func includeStep(q filter.IncludeQuery, sink backend.ListSink) Step {
@@ -144,7 +150,8 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 
 func (e executor) Query(ctx context.Context, req backend.QueryRequest, sink backend.QuerySink) error {
 	op := e.request(req.Resource.Table, core.OperationQuery)
-	return e.conn.Send(ctx, op, rowsStep(core.StageQuery, sqlplan.Statement{SQL: req.SQL, Args: req.Args}, sink.Rows))
+	err := e.conn.Send(ctx, op, rowsStep(core.StageQuery, sqlplan.Statement{SQL: req.SQL, Args: req.Args}, sink.Rows))
+	return err
 }
 
 // Update runs the update in one transaction, or under a savepoint of the
@@ -163,7 +170,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		return err
 	}
 	op := e.request(req.Resource.Table, core.OperationUpdate)
-	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		err := updateTargets(ctx, tx, op, plan, sink)
 		if err != nil {
 			return err
@@ -176,8 +183,10 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if err != nil || len(steps) == 0 {
 			return err
 		}
-		return tx.Send(ctx, op, steps...)
+		err = tx.Send(ctx, op, steps...)
+		return err
 	})
+	return transactErr
 }
 
 // updateTargets runs plan's statements up to its owner statement in tx.
@@ -201,20 +210,23 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 				}
 				unmet = &op
 			}
-			return rows.Err()
+			err := rows.Err()
+			return err
 		}})
 		err := tx.Send(ctx, op, steps...)
 		if err != nil {
 			return err
 		}
 		if unmet != nil {
-			return plan.ConflictError(*unmet)
+			err = plan.ConflictError(*unmet)
+			return err
 		}
 		steps = nil
 	}
 	if plan.Lock != nil {
 		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: func(rows backend.Rows) error {
-			return rows.Err()
+			err := rows.Err()
+			return err
 		}})
 	}
 	// The rows an UPDATE returns are the ones it wrote; a SELECT's are the
@@ -224,7 +236,8 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 		owner = sink.Changed
 	}
 	steps = append(steps, rowsStep(core.StageOwner, plan.Owner, owner))
-	return tx.Send(ctx, op, steps...)
+	err := tx.Send(ctx, op, steps...)
+	return err
 }
 
 // relationSteps are what an update that changes relations sends once its
@@ -276,11 +289,14 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		return err
 	}
 	op := e.request(req.Resource.Table, core.OperationUpdateBatch)
-	return e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		steps := make([]Step, len(plan.Chunks))
 		for i, chunk := range plan.Chunks {
 			keys := chunk.Keys
-			steps[i] = rowsStep(core.StageCurrent, chunk.Current, func(rows backend.Rows) error { return sink.Targets(keys, rows) })
+			steps[i] = rowsStep(core.StageCurrent, chunk.Current, func(rows backend.Rows) error {
+				targetsErr := sink.Targets(keys, rows)
+				return targetsErr
+			})
 		}
 		err := tx.Send(ctx, op, steps...)
 		if err != nil {
@@ -293,7 +309,10 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		steps = make([]Step, 0, len(plan.Chunks))
 		for i, chunk := range plan.Chunks {
 			if chunk.Owner != nil {
-				steps = append(steps, rowsStep(core.StageOwner, *chunk.Owner, func(rows backend.Rows) error { return sink.Changed(i, rows) }))
+				steps = append(steps, rowsStep(core.StageOwner, *chunk.Owner, func(rows backend.Rows) error {
+					changedErr := sink.Changed(i, rows)
+					return changedErr
+				}))
 			}
 		}
 		if len(steps) > 0 {
@@ -302,8 +321,10 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				return err
 			}
 		}
-		return sink.Split()
+		splitErr := sink.Split()
+		return splitErr
 	})
+	return transactErr
 }
 
 // rowsStep runs stmt, a statement over the resource's Columns, and hands

@@ -17,13 +17,15 @@ type Policy struct {
 
 // DefaultPolicy supplies the shared configuration schema defaults.
 func DefaultPolicy() Policy {
-	return Policy{ListTimeout: 3 * time.Minute, ItemTimeout: 30 * time.Second, MaxItems: 10000, MaxFields: 1000, BatchSize: 32, MaxNativeBytes: 16 << 20}
+	defaultPolicy := Policy{ListTimeout: 3 * time.Minute, ItemTimeout: 30 * time.Second, MaxItems: 10000, MaxFields: 1000, BatchSize: 32, MaxNativeBytes: 16 << 20}
+	return defaultPolicy
 }
 
 // Validate rejects unbounded native deadlines, coverage, batches and byte limits.
 func (p Policy) Validate() error {
 	if p.ListTimeout <= 0 || p.ItemTimeout <= 0 || p.MaxItems < 1 || p.MaxItems > 100000 || p.MaxFields < 1 || p.MaxFields > 10000 || p.BatchSize < 1 || p.BatchSize > 128 || p.MaxNativeBytes < 1 || p.MaxNativeBytes > 64<<20 {
-		return errors.New("native observations require positive bounded deadlines, coverage, batches and bytes")
+		err := errors.New("native observations require positive bounded deadlines, coverage, batches and bytes")
+		return err
 	}
 	return nil
 }

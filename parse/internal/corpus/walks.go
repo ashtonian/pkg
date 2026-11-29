@@ -45,7 +45,8 @@ func queryWalk[T any](lq *filter.ListQuery, query func(t *testing.T, res *filter
 		res, err := lq.Build(opts...)
 		require.NoError(t, err)
 		p, err := filter.NewPage(query(t, res), res.Limit, res.Cursor, func(r T, column string) (any, error) {
-			return filter.CursorValueByTag(r, "db", column)
+			cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(r, "db", column)
+			return cursorValueByTag, cursorValueByTagErr
 		})
 		require.NoError(t, err, "sort=%s, %d a page", sort, limit)
 		return p
@@ -61,7 +62,8 @@ func resourceWalk[T any](res *parse.Resource[T], id func(T) int64) listWalk[T] {
 		t.Helper()
 		req, err := res.ParseListInput(parse.ListInput{Sort: sort, PageSize: limit, Cursor: cursor})
 		require.NoError(t, err)
-		return listPage(t, res, req, parse.Scope{})
+		page := listPage(t, res, req, parse.Scope{})
+		return page
 	}
 	walk := listWalk[T]{page: page, id: id}
 	return walk
@@ -120,7 +122,8 @@ func (w listWalk[T]) walk(t *testing.T, sort string, limit int, cursor string, b
 	if backward {
 		slices.Reverse(pages)
 	}
-	return slices.Concat(pages...), lastStart
+	concat := slices.Concat(pages...)
+	return concat, lastStart
 }
 
 // PostgreSQL orders the codec's text column by its collation; the
@@ -139,7 +142,8 @@ func (c sortCode) Value() (driver.Value, error) { return c.s, nil }
 func (c *sortCode) Scan(src any) error {
 	text, ok := src.(string)
 	if !ok {
-		return fmt.Errorf("scanning a sortCode: %T is not text", src)
+		err := fmt.Errorf("scanning a sortCode: %T is not text", src)
+		return err
 	}
 	c.s = text
 	return nil
@@ -195,7 +199,10 @@ func runCodedWalks(t *testing.T, b sqlBackend) {
 	if b.engine == Memory {
 		w = resourceWalk(parse.MustResource[codedItem](p, table, parse.PageSize(1, len(codedSeeds))), id)
 	} else {
-		w = queryWalk(mustListQuery(t, schema, sorts, b.dialect), func(t *testing.T, res *filter.ListResult) []codedItem { return queryCoded(t, db, table, res) }, id)
+		w = queryWalk(mustListQuery(t, schema, sorts, b.dialect), func(t *testing.T, res *filter.ListResult) []codedItem {
+			query := queryCoded(t, db, table, res)
+			return query
+		}, id)
 	}
 	w.check(t, "code", want)
 	descending := slices.Clone(want)
@@ -339,7 +346,8 @@ func nonFiniteFloatSeekSQLiteNaNIsNull(t *testing.T, engine Engine) {
 			var args []any
 			where, err := filter.SeekPredicate(b.dialect, keys, token, func(v any) string {
 				args = append(args, v)
-				return b.dialect.Placeholder(len(args))
+				bind := b.dialect.Placeholder(len(args))
+				return bind
 			})
 			require.NoError(t, err)
 			got := dbtest.QueryRows[int64](t, db, "SELECT id FROM scores WHERE "+where+" "+filter.OrderByKeys(b.dialect, keys, tc.reverse), args...)
@@ -402,9 +410,11 @@ func scoresOn(t *testing.T, b sqlBackend, field core.FieldType) scoreDB {
 // seeds are the rows a column of the field's type holds.
 func (s scoreDB) seeds() []nonFiniteSeed {
 	if s.field == core.FieldTypeDecimal {
-		return decimalSeeds()
+		seeds := decimalSeeds()
+		return seeds
 	}
-	return floatSeeds()
+	seeds := floatSeeds()
+	return seeds
 }
 
 // scoreField is the field the score column is read as.
@@ -463,7 +473,8 @@ func scoreList(t *testing.T, s scoreDB, nullable bool, ids []int64) *filter.List
 	sorts := &filter.SortSchema{Fields: map[string]*filter.SortFieldSchema{
 		"score": {Table: "scores", Column: "score", DataType: s.field, NumberKind: s.kind(), Nullable: nullable},
 	}}
-	return mustListQuery(t, schema, sorts, s.dialect)
+	listQuery := mustListQuery(t, schema, sorts, s.dialect)
+	return listQuery
 }
 
 // allIDs are every seed's id.
@@ -484,7 +495,10 @@ func allIDs(s scoreDB) []int64 {
 func runNonFiniteWalks(t *testing.T, s scoreDB, nullable bool, want []int64) {
 	t.Helper()
 	lq := scoreList(t, s, nullable, want)
-	w := queryWalk(lq, func(t *testing.T, res *filter.ListResult) []scoreRow { return queryScores(t, s.db, res) },
+	w := queryWalk(lq, func(t *testing.T, res *filter.ListResult) []scoreRow {
+		query := queryScores(t, s.db, res)
+		return query
+	},
 		func(r scoreRow) int64 { return r.ID })
 	w.check(t, "score", want)
 	descending := slices.Clone(want)
@@ -520,7 +534,8 @@ func runNonFiniteFilters(t *testing.T, s scoreDB) {
 		var evaluated []int64
 		for _, r := range stored {
 			truth, err := filter.Evaluate(node, filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
-				return r.Score, column == filter.ColumnRef{Table: "scores", Column: "score"}
+				ok := column == filter.ColumnRef{Table: "scores", Column: "score"}
+				return r.Score, ok
 			}))
 			require.NoError(t, err, "$%s %v over %d", node.Op, node.Value, r.ID)
 			if truth == filter.True {
@@ -678,7 +693,11 @@ func measureWalk(t *testing.T, m measureDB) (w listWalk[parsetest.MeasureRow], n
 	id := func(r parsetest.MeasureRow) int64 { return r.ID }
 	if m.b.engine != Memory {
 		lq := mustListQuery(t, measureSchema(), parsetest.MeasureSorts(), m.dialect)
-		return queryWalk(lq, func(t *testing.T, res *filter.ListResult) []parsetest.MeasureRow { return queryMeasures(t, m.db, res) }, id), "n"
+		w = queryWalk(lq, func(t *testing.T, res *filter.ListResult) []parsetest.MeasureRow {
+			query := queryMeasures(t, m.db, res)
+			return query
+		}, id)
+		return w, "n"
 	}
 	items := resourceWalk(parse.MustResource[measureItem](m.p, "measures", parse.PageSize(1, len(parsetest.MeasureSeeds()))),
 		func(r measureItem) int64 { return r.ID })
@@ -702,9 +721,11 @@ func measureWalk(t *testing.T, m measureDB) (w listWalk[parsetest.MeasureRow], n
 func storedMeasures(t *testing.T, m measureDB) []parsetest.MeasureRow {
 	t.Helper()
 	if m.b.engine == Memory {
-		return parsetest.MeasureSeeds()
+		measures := parsetest.MeasureSeeds()
+		return measures
 	}
-	return queryMeasures(t, m.db, &filter.ListResult{Fragment: "ORDER BY measures.id"})
+	measures := queryMeasures(t, m.db, &filter.ListResult{Fragment: "ORDER BY measures.id"})
+	return measures
 }
 
 // runPathNumberWalks pages the seeds by the float path n in both
@@ -782,7 +803,8 @@ func runPathNumberFilters(t *testing.T, m measureDB, filters []string) {
 		var evaluated []int64
 		for _, r := range stored {
 			truth, err := filter.Evaluate(ast.Root, filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
-				return r.Doc, column == filter.ColumnRef{Table: "measures", Column: "doc"}
+				ok := column == filter.ColumnRef{Table: "measures", Column: "doc"}
+				return r.Doc, ok
 			}))
 			require.NoError(t, err, "%s over %d", q, r.ID)
 			if truth == filter.True {
@@ -998,15 +1020,17 @@ func visitLists(t *testing.T, b sqlBackend, p *parse.Provider, db *sql.DB, fs *f
 	t.Helper()
 	if b.engine == Memory {
 		visits := parse.MustResource[visit](p, "visits", parse.PageSize(1, rows))
-		return func(t *testing.T, f string, policy *filter.PolicyConstraints, sort string, limit int, cursor string) *filter.Page[visit] {
+		lists := func(t *testing.T, f string, policy *filter.PolicyConstraints, sort string, limit int, cursor string) *filter.Page[visit] {
 			t.Helper()
 			req, err := visits.ParseListInput(parse.ListInput{Filter: f, Sort: sort, PageSize: limit, Cursor: cursor})
 			require.NoError(t, err)
-			return listPage(t, visits, req, parse.Scope{Policy: policy})
+			lists := listPage(t, visits, req, parse.Scope{Policy: policy})
+			return lists
 		}
+		return lists
 	}
 	lq := mustListQuery(t, fs, ss, b.dialect)
-	return func(t *testing.T, f string, policy *filter.PolicyConstraints, sort string, limit int, cursor string) *filter.Page[visit] {
+	lists := func(t *testing.T, f string, policy *filter.PolicyConstraints, sort string, limit int, cursor string) *filter.Page[visit] {
 		t.Helper()
 		opts := []filter.ListOption{filter.ListFilter(f), filter.ListSort(sort), filter.ListLimit(limit)}
 		if cursor != "" {
@@ -1018,11 +1042,13 @@ func visitLists(t *testing.T, b sqlBackend, p *parse.Provider, db *sql.DB, fs *f
 		res, err := lq.Build(opts...)
 		require.NoError(t, err)
 		page, err := filter.NewPage(selectVisits(t, db, res), res.Limit, res.Cursor, func(v visit, column string) (any, error) {
-			return filter.CursorValueByTag(v, "db", column)
+			cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(v, "db", column)
+			return cursorValueByTag, cursorValueByTagErr
 		})
 		require.NoError(t, err)
 		return page
 	}
+	return lists
 }
 
 // selectVisits runs res over the visits table.
@@ -1044,10 +1070,12 @@ func selectVisits(t *testing.T, db *sql.DB, res *filter.ListResult) []visit {
 // visitRow is v as an in-memory store holds it: its Go values by column.
 func visitRow(v visit) filter.ColumnRow {
 	columns := map[string]any{"id": v.ID, "score": v.Score, "seen_at": v.SeenAt, "deleted_at": v.DeletedAt}
-	return func(column filter.ColumnRef) (any, bool) {
+	row := func(column filter.ColumnRef) (any, bool) {
 		value, ok := columns[column.Column]
-		return value, ok && column.Table == "visits"
+		matched := ok && column.Table == "visits"
+		return value, matched
 	}
+	return row
 }
 
 func visitIDs(vs []visit) string {
@@ -1055,5 +1083,6 @@ func visitIDs(vs []visit) string {
 	for _, v := range vs {
 		b.WriteString(v.ID)
 	}
-	return b.String()
+	iDs := b.String()
+	return iDs
 }

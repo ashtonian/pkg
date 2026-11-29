@@ -23,7 +23,8 @@ func applyDefaults(t testing.TB, v reflect.Value) {
 	t.Helper()
 	for i := range v.NumField() {
 		field, value := v.Type().Field(i), v.Field(i)
-		if field.Type.Kind() == reflect.Struct {
+		kind := field.Type.Kind()
+		if kind == reflect.Struct {
 			applyDefaults(t, value)
 			continue
 		}

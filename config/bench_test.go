@@ -37,9 +37,15 @@ type benchPortGateway struct {
 	Routes map[int]benchRoute `koanf:"routes"`
 }
 
-func benchRouteName(i int) string { return fmt.Sprintf("route-%03d", i) }
+func benchRouteName(i int) string {
+	routeName := fmt.Sprintf("route-%03d", i)
+	return routeName
+}
 
-func benchRoutePort(i int) string { return strconv.Itoa(8000 + i) }
+func benchRoutePort(i int) string {
+	routePort := strconv.Itoa(8000 + i)
+	return routePort
+}
 
 func benchRoutes(key func(int) string) map[string]any {
 	routes := map[string]any{}
@@ -51,7 +57,8 @@ func benchRoutes(key func(int) string) map[string]any {
 			"delays": []any{1, 2, 4},
 		}
 	}
-	return map[string]any{"routes": routes}
+	routeses := map[string]any{"routes": routes}
+	return routeses
 }
 
 func benchGatewayOptions(hooks ...func(context.Context, *benchGateway) error) []Option {
@@ -80,9 +87,10 @@ func benchPortGatewayOptions() []Option {
 func benchSmallOptions(b *testing.B) []Option {
 	file := filepath.Join(b.TempDir(), "config.yaml")
 	writeBenchFile(b, file, "region: eu\nlabels:\n  a: '1'\n  b: '2'\ntags: [x, y, z]\nitems:\n  one: {port: 1}\n  two: {port: 2}\ndb:\n  password: p\n")
-	return []Option{WithFile(file), WithEnvPrefix("APP"), WithEnviron(func() []string { return nil }), WithSkipValidation(),
+	smallOptions := []Option{WithFile(file), WithEnvPrefix("APP"), WithEnviron(func() []string { return nil }), WithSkipValidation(),
 		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 		WithPostLoad(func(context.Context, *provCfg) error { return nil })}
+	return smallOptions
 }
 
 func BenchmarkLoad(b *testing.B) {
@@ -104,14 +112,16 @@ func BenchmarkLoad(b *testing.B) {
 func benchLoad[T any](b *testing.B, opts []Option) {
 	b.Run("Load", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := Load[T](context.Background(), opts...); err != nil {
+			_, err := Load[T](context.Background(), opts...)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("LoadSnapshot", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := LoadSnapshot[T](context.Background(), opts...); err != nil {
+			_, err := LoadSnapshot[T](context.Background(), opts...)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -162,7 +172,8 @@ func benchReload[T any](b *testing.B, opts []Option, owned string) {
 			}
 			defer func() { _ = r.Stop(context.Background()) }()
 			for b.Loop() {
-				if _, err := r.Reload(context.Background()); err != nil {
+				_, err = r.Reload(context.Background())
+				if err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -181,7 +192,8 @@ func BenchmarkDiff(b *testing.B) {
 	a, c := load(), load()
 	b.Run("equal", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := Diff(a, c); err != nil {
+			_, err := Diff(a, c)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -193,7 +205,8 @@ func BenchmarkDiff(b *testing.B) {
 	}
 	b.Run("every-route", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := Diff(a, changed); err != nil {
+			_, err := Diff(a, changed)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}

@@ -15,20 +15,24 @@ type BufferPool struct {
 // capacity; size must be >= 0.
 func NewBufferPool(size int) (*BufferPool, error) {
 	if size < 0 {
-		return nil, invalidConfig("buffer pool: size must be >= 0, got %d", size)
+		err := invalidConfig("buffer pool: size must be >= 0, got %d", size)
+		return nil, err
 	}
-	return newBufferPool(size), nil
+	bufferPool := newBufferPool(size)
+	return bufferPool, nil
 }
 
 func newBufferPool(size int) *BufferPool {
-	return &BufferPool{
+	bufferPool := &BufferPool{
 		size: size,
 		pool: sync.Pool{
 			New: func() any {
-				return bytes.NewBuffer(make([]byte, 0, size))
+				buffer := bytes.NewBuffer(make([]byte, 0, size))
+				return buffer
 			},
 		},
 	}
+	return bufferPool
 }
 
 // Get retrieves a buffer from the pool.
@@ -47,7 +51,8 @@ func (p *BufferPool) Put(b *bytes.Buffer) {
 		return
 	}
 	// Discard buffers that have grown too large (4x initial size)
-	if b.Cap() > p.size*4 {
+	bCap := b.Cap()
+	if bCap > p.size*4 {
 		return
 	}
 	p.pool.Put(b)

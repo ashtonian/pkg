@@ -49,13 +49,16 @@ func TestApply_RFC7396Examples(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var target, patch, expect any
-			if err := json.Unmarshal([]byte(tt.target), &target); err != nil {
+			err := json.Unmarshal([]byte(tt.target), &target)
+			if err != nil {
 				t.Fatalf("decode target: %v", err)
 			}
-			if err := json.Unmarshal([]byte(tt.patch), &patch); err != nil {
+			err = json.Unmarshal([]byte(tt.patch), &patch)
+			if err != nil {
 				t.Fatalf("decode patch: %v", err)
 			}
-			if err := json.Unmarshal([]byte(tt.expect), &expect); err != nil {
+			err = json.Unmarshal([]byte(tt.expect), &expect)
+			if err != nil {
 				t.Fatalf("decode expect: %v", err)
 			}
 			got := jsonmerge.Apply(target, patch)
@@ -76,7 +79,8 @@ func TestApply_DoesNotMutateTarget(t *testing.T) {
 	if !ok {
 		t.Fatalf("nested target = %T, want map[string]any", target["a"])
 	}
-	if _, found := a["y"]; found {
+	_, found := a["y"]
+	if found {
 		t.Errorf("Apply mutated target — got %#v", target)
 	}
 }
@@ -102,10 +106,12 @@ func TestApply_SharesUnrewrittenValues(t *testing.T) {
 		t.Errorf("an array taken from the patch is not the patch's")
 	}
 	got["doc"].(map[string]any)["z"] = 3
-	if _, found := patchDoc["z"]; found {
+	_, found := patchDoc["z"]
+	if found {
 		t.Errorf("the result holds a map of the patch")
 	}
-	if _, found := target["doc"].(map[string]any)["z"]; found {
+	_, found = target["doc"].(map[string]any)["z"]
+	if found {
 		t.Errorf("the result holds the target's map along the patched path")
 	}
 }

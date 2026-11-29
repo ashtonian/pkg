@@ -16,7 +16,7 @@ import (
 )
 
 func policySchema() *ResourceSchema {
-	return &ResourceSchema{
+	schema := &ResourceSchema{
 		Name:       "items",
 		PrimaryKey: []string{"id"},
 		Fields: map[string]*FieldSchema{
@@ -28,11 +28,13 @@ func policySchema() *ResourceSchema {
 			"deleted_at": {ExternalName: "deleted_at", Column: "deleted_at", DataType: core.FieldTypeTimestamp},
 		},
 	}
+	return schema
 }
 
 func buildPolicy(t *testing.T, lq *ListQuery, cs ...*PolicyConstraint) (*ListResult, error) {
 	t.Helper()
-	return lq.Build(ListPolicy(&PolicyConstraints{Constraints: cs}))
+	policy, err := lq.Build(ListPolicy(&PolicyConstraints{Constraints: cs}))
+	return policy, err
 }
 
 // Policy values reach the dialect in the canonical form request values have.

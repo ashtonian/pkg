@@ -56,7 +56,10 @@ const conformanceCorpusPath = "testdata/filter_conformance.json"
 
 // confClock pins the parser's now-anchor so relative time tokens (now-7d)
 // resolve to a fixed RFC3339 string — the corpus must be byte-stable.
-var confClock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+var confClock = func() time.Time {
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	return clock
+}
 
 // confEntity is the resource the corpus is generated against
 // (confEntities), with a field of every filterable type.
@@ -160,13 +163,15 @@ func confResources(t *testing.T) confCorpusResources {
 	require.NoError(t, parse.RegisterResource(reg, parts))
 	require.NoError(t, parse.RegisterResource(reg, owners))
 	require.NoError(t, parse.RegisterResource(reg, bare))
-	return confCorpusResources{entities: entities, bare: bare, registry: reg}
+	resources := confCorpusResources{entities: entities, bare: bare, registry: reg}
+	return resources
 }
 
 // confSchema is the filter schema the corpus's cases are parsed against.
 func confSchema(t *testing.T) *filter.ResourceSchema {
 	t.Helper()
-	return confResources(t).entities.FilterSchema()
+	schema := confResources(t).entities.FilterSchema()
+	return schema
 }
 
 // astNode is the language-neutral serialization of a filter.FilterNode used in
@@ -211,7 +216,7 @@ type caseInput struct {
 // single-key field maps, or explicitly-ordered $and/$or arrays — never a
 // multi-key field map (Go map iteration order would make the AST/SQL flaky).
 func canonicalCases() []caseInput {
-	return []caseInput{
+	cases := []caseInput{
 		// --- equality / comparison ---
 		{name: "eq_string", input: map[string]any{"status": "active"}},
 		{name: "eq_number", input: map[string]any{"count": 5}},
@@ -461,6 +466,7 @@ func canonicalCases() []caseInput {
 		{name: "any_null", input: map[string]any{"blob": map[string]any{"$null": true}}},
 		{name: "err_any_operator", input: map[string]any{"blob": map[string]any{"$eq": "x"}}},
 	}
+	return cases
 }
 
 // toASTNode serializes a parsed FilterNode into the language-neutral astNode.
@@ -551,7 +557,8 @@ func normalize(t *testing.T, v any) string {
 	require.NoError(t, dec.Decode(&canonical))
 	out, err := json.Marshal(canonical)
 	require.NoError(t, err)
-	return string(out)
+	s := string(out)
+	return s
 }
 
 // filterCorpus is testdata/filter_conformance.json.
@@ -590,7 +597,7 @@ type listCase struct {
 }
 
 func sortInputs() []sortCase {
-	return []sortCase{
+	inputs := []sortCase{
 		{Name: "one_field", Input: "name"},
 		{Name: "descending", Input: "-count"},
 		{Name: "ascending_sign", Input: "+name"},
@@ -608,11 +615,12 @@ func sortInputs() []sortCase {
 		{Name: "err_double_sign", Input: "--name"},
 		{Name: "err_repeated_field", Input: "name,-name"},
 	}
+	return inputs
 }
 
 func listInputs() []listCase {
 	no := false
-	return []listCase{
+	inputs := []listCase{
 		{Name: "defaults", Input: url.Values{}},
 		{Name: "include_relation", Input: url.Values{filter.ParamInclude: {"parts"}}},
 		{Name: "err_include_not_a_relation", Input: url.Values{filter.ParamInclude: {"name"}}},
@@ -645,6 +653,7 @@ func listInputs() []listCase {
 		{Name: "err_bare_include", Resource: confBare, Input: url.Values{filter.ParamInclude: {"id"}}},
 		{Name: "err_bare_facets", Resource: confBare, Input: url.Values{filter.ParamFacets: {"id"}}},
 	}
+	return inputs
 }
 
 // listVerdict is a list handler's verdict on q: nil, or the ParseError it
@@ -678,7 +687,9 @@ func buildFilterCorpus(t *testing.T) []byte {
 	for _, in := range canonicalCases() {
 		c := runCase(t, schema, in)
 		// Determinism guard: re-run and require an identical serialization.
-		if normalize(t, c) != normalize(t, runCase(t, schema, in)) {
+		s := normalize(t, c)
+		text := normalize(t, runCase(t, schema, in))
+		if s != text {
 			t.Fatalf("case %q is non-deterministic across runs; use single-key maps or ordered $and/$or arrays", in.name)
 		}
 		corpus.Cases = append(corpus.Cases, c)
@@ -700,7 +711,8 @@ func buildFilterCorpus(t *testing.T) []byte {
 	}
 	data, err := json.MarshalIndent(corpus, "", "  ")
 	require.NoError(t, err)
-	return append(data, '\n')
+	data = append(data, '\n')
+	return data
 }
 
 // TestEmitFilterConformance builds the corpus and requires the file to hold
@@ -732,7 +744,8 @@ func readFilterCorpus(t *testing.T) filterCorpus {
 
 func ptrFalse() *bool {
 	f := false
-	return &f
+	p := &f
+	return p
 }
 
 // Go⇔TS merge-patch conformance corpus. The Go parser is
@@ -937,7 +950,8 @@ func buildPatchCorpus(t *testing.T) []byte {
 	}
 	data, err := json.MarshalIndent(out, "", "  ")
 	require.NoError(t, err)
-	return append(data, '\n')
+	data = append(data, '\n')
+	return data
 }
 
 func TestEmitPatchConformance(t *testing.T) {
@@ -987,7 +1001,8 @@ func TestFilterConformance_ThroughBothListTransports(t *testing.T) {
 			}
 			require.NoError(t, queryErr)
 			var got *astNode
-			if fromQuery.Filter() != nil && fromQuery.Filter().AST() != nil {
+			matched := fromQuery.Filter() != nil && fromQuery.Filter().AST() != nil
+			if matched {
 				got = toASTNode(fromQuery.Filter().AST().Root)
 			}
 			assert.Equal(t, normalize(t, c.CanonicalAST), normalize(t, got))

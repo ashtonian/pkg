@@ -89,7 +89,10 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 			children = append(children, []any{small + "-a", small, "on"}, []any{small + "-b", small, "off"})
 			pairs = append(pairs, []any{small, "c0001"}, []any{small, "c0000"})
 		}
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		b.load(t, db, sqlTable{name: "pair_owners", key: []string{"id"}, columns: []sqlColumn{text("id")}}, parents)
 		b.load(t, db, sqlTable{name: "pair_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id"), text("state")}}, children)
 		b.load(t, db, sqlTable{name: "pair_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, targets)
@@ -205,7 +208,10 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 func includeReadsEachOwnerOnce(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		b.load(t, db, sqlTable{name: "once_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id")}},
 			[][]any{{"a1", "a"}, {"a2", "a"}, {"b1", "b"}})
 		b.load(t, db, sqlTable{name: "once_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"k1"}, {"k2"}})
@@ -245,7 +251,10 @@ func includeReadsEachOwnerOnce(t *testing.T, engine Engine) {
 func includeReadsIntegerOwnersOfTextColumns(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		b.load(t, db, sqlTable{name: "counted_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id")}},
 			[][]any{{"c1", "1"}, {"c2", "1"}, {"c3", "2"}})
 		b.load(t, db, sqlTable{name: "counted_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"k1"}, {"k2"}})
@@ -294,7 +303,10 @@ func includeReadsIntegerOwnersOfTextColumns(t *testing.T, engine Engine) {
 func expandReadsTermsReadTheTableAlone(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		shared := func(name string, columns ...sqlColumn) sqlTable {
 			table := sqlTable{name: name, key: []string{"id"}, columns: append([]sqlColumn{text("id"), text("tenant_id"), text("title")}, columns...)}
 			return table
@@ -452,9 +464,15 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
 		dbtest.Exec(t, db, "CREATE DOMAIN key_code AS text NOT NULL", "CREATE DOMAIN key_note AS text NOT NULL")
-		code := func(name string) sqlColumn { return column[string](name).holding(Postgres, "key_code") }
+		code := func(name string) sqlColumn {
+			code := column[string](name).holding(Postgres, "key_code")
+			return code
+		}
 		note := column[string]("note").holding(Postgres, "key_note")
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		b.load(t, db, sqlTable{name: "key_children", key: []string{"id"}, columns: []sqlColumn{text("id"), code("owner_id"), note}},
 			[][]any{{"a1", "a", "n"}, {"a2", "a", "n"}, {"b1", "b", "n"}})
 		b.load(t, db, sqlTable{name: "key_targets", key: []string{"id"}, columns: []sqlColumn{text("id"), note}}, [][]any{{"k1", "n"}, {"k2", "n"}})
@@ -485,7 +503,11 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 		}
 		t.Run("a key set of several columns", func(t *testing.T) {
 			var args []any
-			bind := func(v any) string { args = append(args, v); return b.dialect.Placeholder(len(args)) }
+			bind := func(v any) string {
+				args = append(args, v)
+				bind := b.dialect.Placeholder(len(args))
+				return bind
+			}
 			in, err := b.dialect.KeyIn("key_pairs", "key_pairs", []string{"owner_id", "target_id"}, []core.TypeInfo{{Type: core.FieldTypeString}, {Type: core.FieldTypeString}},
 				[]core.Key{{"b", "k2"}, {"a", "k1"}}, true, bind)
 			require.NoError(t, err)
@@ -526,8 +548,14 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
-		text := func(name string) sqlColumn { return column[string](name).required() }
-		nocase := func(name string) sqlColumn { return text(name).holding(SQLite, "TEXT COLLATE NOCASE") }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
+		nocase := func(name string) sqlColumn {
+			nocase := text(name).holding(SQLite, "TEXT COLLATE NOCASE")
+			return nocase
+		}
 		b.load(t, db, sqlTable{name: "nocase_stock", key: []string{"warehouse", "code"}, columns: []sqlColumn{nocase("warehouse"), nocase("code"), text("qty")}},
 			[][]any{{"W1", "ABC", "1"}, {"W1", "DEF", "2"}, {"W2", "ABC", "3"}})
 		b.load(t, db, sqlTable{name: "nocase_pairs", columns: []sqlColumn{text("owner_id"), text("warehouse_id"), text("sku")}},
@@ -562,7 +590,10 @@ func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
 func includeReadsOwnerTextOfDeclaredStorage(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		addr := column[core.Inet]("owner_id").required()
 		b.load(t, db, sqlTable{name: "inet_children", key: []string{"id"}, columns: []sqlColumn{text("id"), addr}},
 			[][]any{{"c1", "10.0.0.1"}, {"c2", "10.0.0.1"}, {"c3", "192.168.0.0/16"}})
@@ -610,7 +641,9 @@ func expandedPairs(t *testing.T, db *sql.DB, q filter.ExpandQuery, n int) (filte
 		require.NoError(t, pairs.Scan(rows, dest...), q.SQL)
 		values = append(values, row)
 	}
-	return pairs.Include(), values, rows.Err()
+	include := pairs.Include()
+	err = rows.Err()
+	return include, values, err
 }
 
 // pgPlanNode is a node of PostgreSQL's executed plan (EXPLAIN (ANALYZE,
@@ -678,7 +711,8 @@ func pgPlan(t *testing.T, db *sql.DB, query string, args []any) pgPlanNode {
 	}
 	require.NoError(t, json.Unmarshal(doc, &plans), string(doc))
 	require.Len(t, plans, 1)
-	return plans[0].Plan
+	plan := plans[0].Plan
+	return plan
 }
 
 // pgRowsRead runs query on db as PostgreSQL's EXPLAIN ANALYZE and counts
@@ -715,7 +749,8 @@ func planText(plan []sqlitePlanNode) string {
 	for i, n := range plan {
 		lines[i] = n.detail
 	}
-	return strings.Join(lines, "\n")
+	text := strings.Join(lines, "\n")
+	return text
 }
 
 // searchesEachOwnersFirstPairs holds that plan reads the junction (j) only

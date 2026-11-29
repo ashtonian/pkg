@@ -53,10 +53,11 @@ func rowTenantSchemas(ownerType, relatedType core.FieldType) (*filter.ResourceSc
 
 func someNote(widgets *filter.ResourceSchema) *filter.FilterAST {
 	notes := widgets.Fields["notes"]
-	return &filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpAnd, Children: []*filter.FilterNode{
+	note := &filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpAnd, Children: []*filter.FilterNode{
 		{Field: notes, Op: filter.OpSome, Children: []*filter.FilterNode{{Field: notes.Related.Fields["body"], Op: filter.OpEq, Value: "urgent"}}},
 		{Field: widgets.Fields["tags"], Op: filter.OpEq, Value: "red"},
 	}}}
+	return note
 }
 
 func TestRowTenant_ComparesEachRelationWithTheRow(t *testing.T) {

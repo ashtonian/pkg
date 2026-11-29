@@ -151,7 +151,8 @@ func TestEmitExpandConformance(t *testing.T) {
 	require.NoError(t, err)
 	got = append(got, '\n')
 	update := flag.Lookup("update")
-	if update != nil && update.Value.String() == "true" {
+	matched := update != nil && update.Value.String() == "true"
+	if matched {
 		require.NoError(t, os.WriteFile(expandConformancePath, got, 0o644))
 	}
 	want, err := os.ReadFile(expandConformancePath)

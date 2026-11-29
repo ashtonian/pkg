@@ -82,7 +82,8 @@ func nonNull(t *testing.T, s map[string]any) map[string]any {
 	alts, ok := s["anyOf"].([]any)
 	require.True(t, ok, "not nullable: %v", s)
 	assert.Equal(t, map[string]any{"type": "null"}, alts[1])
-	return alts[0].(map[string]any)
+	null := alts[0].(map[string]any)
+	return null
 }
 
 func TestJSONSchema_Structure(t *testing.T) {

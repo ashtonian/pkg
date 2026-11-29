@@ -28,7 +28,10 @@ type SearchField struct {
 // expression that names none.
 func (f SearchField) RowColumn() string { return f.Column }
 
-func (f SearchField) sql(d Dialect) string { return columnSQL(d, f.Table, f.Column, f.Expr) }
+func (f SearchField) sql(d Dialect) string {
+	sql := columnSQL(d, f.Table, f.Column, f.Expr)
+	return sql
+}
 
 // isTextSearchConfig reports whether lang names a text search
 // configuration, optionally schema-qualified: it is written into a string
@@ -36,9 +39,11 @@ func (f SearchField) sql(d Dialect) string { return columnSQL(d, f.Table, f.Colu
 func isTextSearchConfig(lang string) bool {
 	schema, name, qualified := strings.Cut(lang, ".")
 	if !qualified {
-		return core.IsIdentifier(lang)
+		isIdentifier := core.IsIdentifier(lang)
+		return isIdentifier
 	}
-	return core.IsIdentifier(schema) && core.IsIdentifier(name)
+	ok := core.IsIdentifier(schema) && core.IsIdentifier(name)
+	return ok
 }
 
 // defaultSearchLanguage is the PostgreSQL text search configuration a
@@ -60,15 +65,19 @@ type SearchSchema struct {
 // GenerateSearchSchema generates a SearchSchema from struct tags on type T.
 func GenerateSearchSchema[T any](g *core.SchemaGenerator) (*SearchSchema, error) {
 	t := reflect.TypeFor[T]()
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
-	return generateSearchSchema(g, t)
+	searchSchema, err := generateSearchSchema(g, t)
+	return searchSchema, err
 }
 
 func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchema, error) {
-	if t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected struct type, got %s", t.Kind())
+	kind := t.Kind()
+	if kind != reflect.Struct {
+		err := fmt.Errorf("expected struct type, got %s", t.Kind())
+		return nil, err
 	}
 
 	tableName, err := g.TableName(t)
@@ -82,7 +91,8 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 	var fields []SearchField
 
 	for field := range walk.Fields() {
-		if !field.Tags().Parse.Search {
+		tags := field.Tags()
+		if !tags.Parse.Search {
 			continue
 		}
 		fieldName := field.External()
@@ -91,7 +101,8 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 		}
 		info, err := g.FieldType(field)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		fieldType := info.Type
 		if fieldType != core.FieldTypeString && !g.MapsColumns() {
@@ -99,16 +110,19 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 			// (to_tsvector on PostgreSQL, LIKE on SQLite); a document, an
 			// array or a number has none, and the query would fail at run
 			// time. A ColumnMapper owns its expression and may make one.
-			return nil, fmt.Errorf("field %s: only string fields are searchable, not %s", field.GoName(), fieldType)
+			err = fmt.Errorf("field %s: only string fields are searchable, not %s", field.GoName(), fieldType)
+			return nil, err
 		}
 		expr, err := g.MappedExpr(tableName, fieldName, fieldType, field.Tags().Column)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 
 		column, err := rowColumn(g, field, fieldName, expr)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		fields = append(fields, SearchField{Name: fieldName, Table: tableName, Column: column, Expr: expr})
 	}
@@ -123,9 +137,11 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 	}
 	lang := cmp.Or(g.SearchLanguage(), defaultSearchLanguage)
 	if !isTextSearchConfig(lang) {
-		return nil, fmt.Errorf("search language %q is not a text search configuration name", lang)
+		searchLanguageErr := fmt.Errorf("search language %q is not a text search configuration name", lang)
+		return nil, searchLanguageErr
 	}
-	return &SearchSchema{Fields: fields, Language: lang, Param: param}, nil
+	searchSchema := &SearchSchema{Fields: fields, Language: lang, Param: param}
+	return searchSchema, nil
 }
 
 // searchCondition is the generated SQL for full-text search: a WHERE-only
@@ -148,10 +164,12 @@ func AndSearch(schema *SearchSchema, d Dialect, where string, args []any, offset
 		return where, args, err
 	}
 	combined := append(slices.Clone(args), sc.Args...)
-	if strings.TrimSpace(where) == "" {
+	trimmed := strings.TrimSpace(where)
+	if trimmed == "" {
 		return sc.Where, combined, nil
 	}
-	return "((" + where + ") AND " + sc.Where + ")", combined, nil
+	s := "((" + where + ") AND " + sc.Where + ")"
+	return s, combined, nil
 }
 
 // buildSearchCondition generates dialect-specific full-text search SQL. It
@@ -165,17 +183,20 @@ func buildSearchCondition(schema *SearchSchema, dialect Dialect, query string, s
 	err := core.CheckText(query)
 	if err != nil {
 		param := cmp.Or(schema.Param, ParamSearch)
-		return nil, core.NewError(ECodeValueTypeMismatch, fmt.Sprintf("search term: %v", err),
+		err = core.NewError(ECodeValueTypeMismatch, fmt.Sprintf("search term: %v", err),
 			core.WithParameter(param), core.WithCause(err))
+		return nil, err
 	}
 
-	return dialect.search(schema, query, startParamIdx)
+	condition, err := dialect.search(schema, query, startParamIdx)
+	return condition, err
 }
 
 func buildPostgresSearch(schema *SearchSchema, dialect Dialect, query string, startIdx int) (*searchCondition, error) {
 	lang := cmp.Or(schema.Language, defaultSearchLanguage)
 	if !isTextSearchConfig(lang) {
-		return nil, fmt.Errorf("search language %q is not a text search configuration name", lang)
+		err := fmt.Errorf("search language %q is not a text search configuration name", lang)
+		return nil, err
 	}
 
 	var tsvParts []string
@@ -185,10 +206,11 @@ func buildPostgresSearch(schema *SearchSchema, dialect Dialect, query string, st
 	tsvExpr := fmt.Sprintf("to_tsvector('%s', %s)", lang, strings.Join(tsvParts, " || ' ' || "))
 	tsqExpr := fmt.Sprintf("plainto_tsquery('%s', %s)", lang, dialect.Placeholder(startIdx+1))
 
-	return &searchCondition{
+	postgresSearch := &searchCondition{
 		Where: fmt.Sprintf("%s @@ %s", tsvExpr, tsqExpr),
 		Args:  []any{query},
-	}, nil
+	}
+	return postgresSearch, nil
 }
 
 func buildLikeSearch(schema *SearchSchema, dialect Dialect, query string, startIdx int) *searchCondition {
@@ -206,8 +228,9 @@ func buildLikeSearch(schema *SearchSchema, dialect Dialect, query string, startI
 		args = append(args, "%"+escaped+"%")
 	}
 
-	return &searchCondition{
+	likeSearch := &searchCondition{
 		Where: "(" + strings.Join(parts, " OR ") + ")",
 		Args:  args,
 	}
+	return likeSearch
 }

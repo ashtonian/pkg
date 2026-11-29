@@ -125,14 +125,16 @@ func BenchExpandLists(b *testing.B, p *parse.Provider) {
 	masked := request(url.Values{filter.ParamExpand: {"children"}, filter.ExpandFieldsParam("children"): {"state"}})
 
 	list := func(req *parse.ListRequest) func() (int, error) {
-		return func() (int, error) {
+		fn := func() (int, error) {
 			page, err := owners.List(ctx, req, parse.Scope{})
 			if err != nil {
 				return 0, err
 			}
 			data, err := json.Marshal(page)
-			return len(data), err
+			n := len(data)
+			return n, err
 		}
+		return fn
 	}
 	followUp := func() (int, error) {
 		page, err := owners.List(ctx, plain, parse.Scope{})
@@ -160,7 +162,8 @@ func BenchExpandLists(b *testing.B, p *parse.Provider) {
 			return 0, err
 		}
 		second, err := json.Marshal(rows)
-		return len(first) + len(second), err
+		followUp := len(first) + len(second)
+		return followUp, err
 	}
 	for _, bb := range []struct {
 		name string

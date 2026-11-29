@@ -18,7 +18,8 @@ import (
 )
 
 func readEntries(entries map[string]any) func(context.Context) (map[string]any, error) {
-	return func(context.Context) (map[string]any, error) { return entries, nil }
+	fn := func(context.Context) (map[string]any, error) { return entries, nil }
+	return fn
 }
 
 // What CheckKey accepts, persisted verbatim, loads back as the config
@@ -184,7 +185,8 @@ type judgedConfig struct {
 
 func (c *judgedConfig) Validate() error {
 	if c.Min > c.Max {
-		return errors.New("min exceeds max")
+		err := errors.New("min exceeds max")
+		return err
 	}
 	return nil
 }
@@ -300,7 +302,8 @@ type limitsSection struct {
 
 func (c *jointConfig) Validate() error {
 	if c.A != c.B {
-		return errors.New("a and b differ")
+		err := errors.New("a and b differ")
+		return err
 	}
 	return nil
 }
@@ -393,7 +396,8 @@ type minMaxConfig struct {
 
 func (c *minMaxConfig) Validate() error {
 	if c.Min > c.Max {
-		return fmt.Errorf("min %d exceeds max %d", c.Min, c.Max)
+		err := fmt.Errorf("min %d exceeds max %d", c.Min, c.Max)
+		return err
 	}
 	return nil
 }
@@ -407,7 +411,8 @@ func TestEntries_WithInvalidEntriesSeesPastAFailureBeneath(t *testing.T) {
 	file := func(name, text string) Option {
 		path := filepath.Join(dir, name)
 		writeFile(t, path, text)
-		return WithFile(path)
+		file := WithFile(path)
+		return file
 	}
 	t.Run("a value that does not decode", func(t *testing.T) {
 		got, rejected, err := judged[layeredConfig](t, map[string]any{"bad": 9, "name": "x"},
@@ -478,13 +483,14 @@ type spanConfig struct {
 func TestEntries_WithInvalidEntriesJudgesSourcesTogether(t *testing.T) {
 	reported := map[string][]string{}
 	report := func(name string) SourceOption {
-		return WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
+		report := WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
 			reported[name] = []string{}
 			for _, ke := range entries {
 				reported[name] = append(reported[name], ke.Key)
 			}
 			return nil
 		})
+		return report
 	}
 	got, err := Load[spanConfig](t.Context(),
 		WithBaseProvider(mapSource{"range": map[string]any{"min": 20}, "name": "x"}, nil, report("lower")),

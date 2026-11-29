@@ -50,7 +50,8 @@ func newFieldMask(fields, members []string) *fieldMask {
 // vocabulary (the field-name tag's): one the mask names, or any field when
 // the page was read without a mask.
 func (p Partial[T]) Has(field string) bool {
-	return p.mask == nil || p.mask.names[field]
+	ok := p.mask == nil || p.mask.names[field]
+	return ok
 }
 
 // Fields are the fields the item carries, as the field mask named them;
@@ -59,7 +60,8 @@ func (p Partial[T]) Fields() []string {
 	if p.mask == nil {
 		return nil
 	}
-	return slices.Clone(p.mask.fields)
+	fields := slices.Clone(p.mask.fields)
+	return fields
 }
 
 // MarshalJSONTo writes Item to enc as enc's options encode it, through its
@@ -73,20 +75,23 @@ func (p Partial[T]) Fields() []string {
 // they reach by value encodes through MarshalJSON.
 func (p *Partial[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if p.mask == nil {
-		return jsonv2.MarshalEncode(enc, &p.Item)
+		err := jsonv2.MarshalEncode(enc, &p.Item)
+		return err
 	}
 	masked, err := p.mask.members.Append(nil, &p.Item, enc.Options())
 	if err != nil {
 		return err
 	}
-	return enc.WriteValue(masked)
+	err = enc.WriteValue(masked)
+	return err
 }
 
 // MarshalJSON is the item as encoding/json encodes it (MarshalJSONTo),
 // for an item reached by value and an encoder that calls only
 // json.Marshaler.
 func (p Partial[T]) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(&p, json.DefaultOptionsV1())
+	data, err := jsonv2.Marshal(&p, json.DefaultOptionsV1())
+	return data, err
 }
 
 // maskColumns are the columns a page under the mask fields reads, in the

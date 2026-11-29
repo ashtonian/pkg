@@ -14,6 +14,9 @@ type connector struct {
 	dsn    string
 }
 
-func (c connector) Connect(context.Context) (driver.Conn, error) { return c.driver.Open(c.dsn) }
+func (c connector) Connect(context.Context) (driver.Conn, error) {
+	connect, err := c.driver.Open(c.dsn)
+	return connect, err
+}
 
 func (c connector) Driver() driver.Driver { return c.driver }

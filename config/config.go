@@ -92,7 +92,8 @@ func Decode[T any](ctx context.Context, data map[string]any, opts ...Option) (*T
 	if err != nil {
 		return nil, err
 	}
-	return Load[T](ctx, append([]Option{WithBaseProvider(src, nil)}, opts...)...)
+	p, err := Load[T](ctx, append([]Option{WithBaseProvider(src, nil)}, opts...)...)
+	return p, err
 }
 
 // ContextProvider is a koanf.Provider whose reads take a context. A provider
@@ -112,8 +113,14 @@ type boundProvider struct {
 	ctx context.Context
 }
 
-func (b boundProvider) Read() (map[string]any, error) { return b.ReadContext(b.ctx) }
-func (b boundProvider) ReadBytes() ([]byte, error)    { return b.ReadBytesContext(b.ctx) }
+func (b boundProvider) Read() (map[string]any, error) {
+	bContext, err := b.ReadContext(b.ctx)
+	return bContext, err
+}
+func (b boundProvider) ReadBytes() ([]byte, error) {
+	bytesContext, err := b.ReadBytesContext(b.ctx)
+	return bytesContext, err
+}
 
 // fileDigests maps each config file a load read to the SHA-256 of the exact
 // bytes it parsed.
@@ -144,20 +151,24 @@ type loader struct {
 // by their text, as koanf keys them, and every key naming a field spelled
 // as the field is.
 func (l *loader) rewrite(name string, data map[string]any) (map[string]any, error) {
-	return l.walk(&keyWalk{schema: l.schema}, name, data)
+	rewrite, err := l.walk(&keyWalk{schema: l.schema}, name, data)
+	return rewrite, err
 }
 
 // walk is rewrite through w, which then holds what the walk recorded.
 func (l *loader) walk(w *keyWalk, name string, data map[string]any) (map[string]any, error) {
 	tree := w.tree(l.root, textKeyed(data))
 	if len(w.twice) > 0 {
-		return nil, fmt.Errorf("loading %s: %w: keys spelled two ways set one key: %s", name, ErrValidation, strings.Join(w.twice, ", "))
+		err := fmt.Errorf("loading %s: %w: keys spelled two ways set one key: %s", name, ErrValidation, strings.Join(w.twice, ", "))
+		return nil, err
 	}
 	if len(w.notJSON) > 0 {
-		return nil, fmt.Errorf("loading %s: %w: format:\"json\" values that are not JSON: %s", name, ErrValidation, strings.Join(w.notJSON, ", "))
+		err := fmt.Errorf("loading %s: %w: format:\"json\" values that are not JSON: %s", name, ErrValidation, strings.Join(w.notJSON, ", "))
+		return nil, err
 	}
 	if len(w.noText) > 0 {
-		return nil, fmt.Errorf("loading %s: %w: values that do not marshal to text: %s", name, ErrValidation, keyList(w.noText))
+		err := fmt.Errorf("loading %s: %w: values that do not marshal to text: %s", name, ErrValidation, keyList(w.noText))
+		return nil, err
 	}
 	for _, a := range w.aliased {
 		l.aliased = append(l.aliased, a+" in "+name)
@@ -177,7 +188,8 @@ func koanfMerge(src, dest map[string]any) error {
 // provenance the origins serve shadow detection alone, which defaults never
 // take part in: they merge first, so they hold nothing a source set.
 func (l *loader) merge(name string, tree map[string]any, label labeler) error {
-	return l.mergeSource(name, tree, nil, label)
+	err := l.mergeSource(name, tree, nil, label)
+	return err
 }
 
 // mergeSource is merge for a source whose walk recorded unkeyed, the
@@ -185,7 +197,8 @@ func (l *loader) merge(name string, tree map[string]any, label labeler) error {
 func (l *loader) mergeSource(name string, tree map[string]any, unkeyed []unkeyedFields, label labeler) error {
 	err := l.k.Load(confmap.Provider(tree, ""), nil, koanf.WithMergeFunc(koanfMerge))
 	if err != nil {
-		return fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		return err
 	}
 	l.unkeyed.merge(tree, unkeyed)
 	rank := len(l.sources)
@@ -207,36 +220,48 @@ func (l *loader) mergeSource(name string, tree map[string]any, unkeyed []unkeyed
 // own.
 func (l *loader) readProvider(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
 	if p.entries != nil {
-		return l.readEntries(ctx, name, p, src)
+		provider, err := l.readEntries(ctx, name, p, src)
+		return provider, err
 	}
 	op, ok := p.provider.(OriginProvider)
 	if ok && p.parser == nil && (l.provenance || l.inputs != nil) {
 		data, annotations, err := op.ReadWithOrigins(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+			return nil, err
 		}
-		return l.prepareProvider(name, data, p, func(tree map[string]any) (labeler, error) {
-			return annotationLabeler(l.schema, tree, annotations, src)
+		provider, err := l.prepareProvider(name, data, p, func(tree map[string]any) (labeler, error) {
+			label, annotationLabelerErr := annotationLabeler(l.schema, tree, annotations, src)
+			return label, annotationLabelerErr
 		})
+		return provider, err
 	}
 	pr := bind(ctx, p.provider)
 	var data map[string]any
 	if p.parser == nil {
 		m, err := pr.Read()
 		if err != nil {
-			return nil, fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+			return nil, err
 		}
 		data = m
 	} else {
 		b, err := pr.ReadBytes()
 		if err != nil {
-			return nil, fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+			return nil, err
 		}
-		if data, err = parse(name, p.parser, b); err != nil {
-			return nil, fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		data, err = parse(name, p.parser, b)
+		if err != nil {
+			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+			return nil, err
 		}
 	}
-	return l.prepareProvider(name, data, p, func(map[string]any) (labeler, error) { return constant(src), nil })
+	provider, err := l.prepareProvider(name, data, p, func(map[string]any) (labeler, error) {
+		label := constant(src)
+		return label, nil
+	})
+	return provider, err
 }
 
 // addFlat adds a map keyed by dot-path, as prepareFlat prepares it.
@@ -255,7 +280,8 @@ func (l *loader) addFlat(name string, flat map[string]any, label labeler) error 
 // that marshal to text into their text.
 func (l *loader) prepareFlat(name string, flat map[string]any, label labeler) (*layer, error) {
 	copied := deepcopy.Value(reflect.ValueOf(flat)).Interface().(map[string]any)
-	return l.prepare(name, kmaps.Unflatten(copied, "."), label)
+	prepareFlat, err := l.prepare(name, kmaps.Unflatten(copied, "."), label)
+	return prepareFlat, err
 }
 
 // loaded is one load's outcome: the config, the config files it read and
@@ -282,7 +308,8 @@ func ended(ctx context.Context) error {
 	}
 	cause := context.Cause(ctx)
 	if !errors.Is(cause, err) {
-		return fmt.Errorf("%w: %w", err, cause)
+		err = fmt.Errorf("%w: %w", err, cause)
+		return err
 	}
 	return err
 }
@@ -292,7 +319,8 @@ func ended(ctx context.Context) error {
 func abandoned(ctx context.Context) error {
 	err := ended(ctx)
 	if err != nil {
-		return fmt.Errorf("loading config abandoned: %w", err)
+		err = fmt.Errorf("loading config abandoned: %w", err)
+		return err
 	}
 	return nil
 }
@@ -316,7 +344,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	}
 	schema, err := loadSchema(root, o)
 	if err != nil {
-		return none, fmt.Errorf("loading config: %w", err)
+		err = fmt.Errorf("loading config: %w", err)
+		return none, err
 	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
@@ -332,12 +361,14 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	if o.findsShadowed() {
 		l.inputs = newInputs(schema, l.origins, o.inputDigests)
 	}
-	if _, err := l.addSchemaDefaults(o); err != nil {
+	_, err = l.addSchemaDefaults(o)
+	if err != nil {
 		return none, err
 	}
 	if len(o.defaults) > 0 {
-		if err := l.addFlat("WithDefaults", o.defaults, constant(Source{Kind: SourceDefaults})); err != nil {
-			return none, err
+		addFlatErr := l.addFlat("WithDefaults", o.defaults, constant(Source{Kind: SourceDefaults}))
+		if addFlatErr != nil {
+			return none, addFlatErr
 		}
 	}
 	err = abandoned(ctx)
@@ -372,7 +403,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		if err != nil {
 			return none, err
 		}
-		if shadowed, err = o.judgeShadowed(ctx, root, l.inputs); err != nil {
+		shadowed, err = o.judgeShadowed(ctx, root, l.inputs)
+		if err != nil {
 			return none, err
 		}
 	}
@@ -383,7 +415,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 
 	merged := l.k.Raw()
 	elements := newElementDefaults(o, rec != nil)
-	if err := elements.fill(root, merged); err != nil {
+	err = elements.fill(root, merged)
+	if err != nil {
 		return none, err
 	}
 	if rec != nil {
@@ -399,7 +432,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	}
 	md, err := o.decodeInput(schema, merged, cfg, observe)
 	if err != nil {
-		return none, fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		return none, err
 	}
 	l.unkeyed.apply(schema, reflect.ValueOf(cfg).Elem())
 	err = abandoned(ctx)
@@ -412,7 +446,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 			return none, err
 		}
 		unmatchedEnv = slices.DeleteFunc(unmatchedEnv, func(name string) bool {
-			return references[name] || o.knownVariables[name] || o.variableFilter != nil && o.variableFilter(name)
+			del := references[name] || o.knownVariables[name] || o.variableFilter != nil && o.variableFilter(name)
+			return del
 		})
 		if len(unmatchedEnv) > 0 {
 			o.log().DebugContext(ctx, "environment variables under the prefix name no config key", "names", unmatchedEnv)
@@ -425,7 +460,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	claimed, unused, additional := l.claimUnknown(merged, defaults, md.Unused, layers)
 	unknown, err := o.unknownInput(ctx, root, schema, merged, unused, env, unmatchedEnv, additional)
 	if err != nil {
-		return none, fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
+		return none, err
 	}
 	accepted, err := reportUnknown(ctx, layers, claimed)
 	if err != nil {
@@ -442,46 +478,55 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 			return stopped
 		}
 		if rec == nil {
-			return run()
+			runErr := run()
+			return runErr
 		}
-		return rec.stage(cv, src, run)
+		stageErr := rec.stage(cv, src, run)
+		return stageErr
 	}
 	if o.secrets != nil {
-		if err := stage(Source{Kind: SourceSecrets}, func() error {
-			if err := o.secrets(ctx, cfg); err != nil {
-				return fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, err)
+		stageErr := stage(Source{Kind: SourceSecrets}, func() error {
+			secretsErr := o.secrets(ctx, cfg)
+			if secretsErr != nil {
+				return fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, secretsErr)
 			}
 			return nil
-		}); err != nil {
-			return none, err
+		})
+		if stageErr != nil {
+			return none, stageErr
 		}
 	}
 
 	// After secrets, so a hook can derive from resolved credentials; before
 	// validation, so the validator judges the normalized struct.
 	for i, hook := range o.postLoad {
-		if err := stage(positionSource(SourcePostLoad, i), func() error {
-			if err := hook.run(ctx, cfg); err != nil {
-				return fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, err)
+		stageErr := stage(positionSource(SourcePostLoad, i), func() error {
+			runErr := hook.run(ctx, cfg)
+			if runErr != nil {
+				return fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, runErr)
 			}
 			return nil
-		}); err != nil {
-			return none, err
+		})
+		if stageErr != nil {
+			return none, stageErr
 		}
 	}
 
-	if err := o.validateConfig(ctx, cfg); err != nil {
+	validateConfigErr := o.validateConfig(ctx, cfg)
+	if validateConfigErr != nil {
 		stopped := abandoned(ctx)
 		if stopped != nil {
 			return none, stopped
 		}
-		return none, err
+		return none, validateConfigErr
 	}
 
 	out := loaded[T]{cfg: cfg, files: files, unknown: unknown, shadowed: shadowed, inputs: l.inputs}
 	if rec != nil {
-		if out.origins, err = rec.origins(cv); err != nil {
-			return none, fmt.Errorf("recording provenance: %w", err)
+		out.origins, err = rec.origins(cv)
+		if err != nil {
+			err = fmt.Errorf("recording provenance: %w", err)
+			return none, err
 		}
 	}
 	return out, nil
@@ -498,19 +543,23 @@ func (o *options) validateConfig(ctx context.Context, cfg any) error {
 			if errors.Is(err, ErrSchema) {
 				return err
 			}
-			return ruleViolation(reflect.ValueOf(cfg), err)
+			err = ruleViolation(reflect.ValueOf(cfg), err)
+			return err
 		}
-		if v, ok := any(cfg).(Validatable); ok {
+		v, ok := any(cfg).(Validatable)
+		if ok {
 			err = v.Validate()
 			if err != nil {
-				return &validationError{
+				err = &validationError{
 					msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, err),
 					cause: err,
 				}
+				return err
 			}
 		}
 	}
-	return ended(ctx)
+	err = ended(ctx)
+	return err
 }
 
 // fieldRules runs the load's validator over cfg — the default validator's
@@ -525,9 +574,11 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 		if err != nil {
 			return err
 		}
-		return validateDefault(ctx, cfg)
+		err = validateDefault(ctx, cfg)
+		return err
 	}
-	return validate(ctx, o.validator, cfg)
+	err := validate(ctx, o.validator, cfg)
+	return err
 }
 
 // ruleViolation is err, the validator's failure for cfg, as a load reports
@@ -585,11 +636,13 @@ func (l *loader) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		case !f.required && errors.Is(err, fs.ErrNotExist):
 			continue // absence is the one failure an optional file is allowed
 		default:
-			return nil, read, fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileRead, err)
+			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileRead, err)
+			return nil, read, err
 		}
 		data, err := parse(f.path, o.fileParser(f.path), raw)
 		if err != nil {
-			return nil, read, fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileParse, err)
+			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileParse, err)
+			return nil, read, err
 		}
 		y, err := l.prepare("config file "+f.path, data, constant(Source{Kind: SourceFile, Name: f.path}))
 		if err != nil {
@@ -608,7 +661,8 @@ func (l *loader) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		read.env = newEnvSchema(variableFields(l.root), o.envPrefixes)
 		values, from, unmatched, err := read.env.read(o.environ())
 		if err != nil {
-			return nil, read, fmt.Errorf("loading env vars: %w: %w", ErrValidation, err)
+			err = fmt.Errorf("loading env vars: %w: %w", ErrValidation, err)
+			return nil, read, err
 		}
 		read.unmatchedEnv = unmatched
 		y, err := l.prepareFlat("env "+read.env.pattern(), values, envLabeler(read.env.pattern(), from))
@@ -628,13 +682,16 @@ func (l *loader) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 		}
 		layers = append(layers, y)
 	}
-	return layers, read, abandoned(ctx)
+	err := abandoned(ctx)
+	return layers, read, err
 }
 
 // bind gives a ContextProvider the load's context.
 func bind(ctx context.Context, p koanf.Provider) koanf.Provider {
-	if cp, ok := p.(ContextProvider); ok {
-		return boundProvider{ContextProvider: cp, ctx: ctx}
+	cp, ok := p.(ContextProvider)
+	if ok {
+		provider := boundProvider{ContextProvider: cp, ctx: ctx}
+		return provider
 	}
 	return p
 }
@@ -656,9 +713,11 @@ type ParseError struct {
 
 func (e *ParseError) Error() string {
 	if e.Line > 0 {
-		return fmt.Sprintf("%s does not parse at line %d (the parser's message may quote the source and is not shown)", e.Source, e.Line)
+		msg := fmt.Sprintf("%s does not parse at line %d (the parser's message may quote the source and is not shown)", e.Source, e.Line)
+		return msg
 	}
-	return e.Source + " does not parse (the parser's message may quote the source and is not shown)"
+	msg := e.Source + " does not parse (the parser's message may quote the source and is not shown)"
+	return msg
 }
 
 func (e *ParseError) Unwrap() error { return e.Err }
@@ -667,7 +726,8 @@ func (e *ParseError) Unwrap() error { return e.Err }
 func parse(name string, parser koanf.Parser, b []byte) (map[string]any, error) {
 	data, err := parser.Unmarshal(b)
 	if err != nil {
-		return nil, &ParseError{Source: name, Line: parserLine(err, b), Err: err}
+		err = &ParseError{Source: name, Line: parserLine(err, b), Err: err}
+		return nil, err
 	}
 	return data, nil
 }
@@ -683,7 +743,8 @@ func parserLine(err error, source []byte) int {
 		return 0
 	}
 	n, convErr := strconv.Atoi(m[1])
-	if convErr != nil || n < 1 || n > bytes.Count(source, []byte("\n"))+1 {
+	failed := convErr != nil || n < 1 || n > bytes.Count(source, []byte("\n"))+1
+	if failed {
 		return 0
 	}
 	return n
@@ -753,7 +814,8 @@ func raisedByValidator() bool {
 	for {
 		f, more := frames.Next()
 		if !strings.HasPrefix(f.Function, "runtime.") && !strings.HasPrefix(f.Function, "reflect.") {
-			return strings.HasPrefix(f.Function, validatorPackage)
+			hasPrefix := strings.HasPrefix(f.Function, validatorPackage)
+			return hasPrefix
 		}
 		if !more {
 			return false
@@ -774,10 +836,12 @@ func panicText(r any) string {
 		return v
 	case error:
 		if errors.As(v, &re) || errors.As(v, &ve) {
-			return v.Error()
+			text := v.Error()
+			return text
 		}
 	}
-	return fmt.Sprintf("a %T", r)
+	text := fmt.Sprintf("a %T", r)
+	return text
 }
 
 // defaultRules refuses a validate tag the default validator would meet on
@@ -821,7 +885,8 @@ func defaultRules(t reflect.Type) error {
 func unreadableRules(root reflect.Type) error {
 	w := ruleWalk{read: map[reflect.Type]bool{}, walked: map[reflect.Type]bool{}}
 	w.fields(root, true)
-	return errors.Join(w.errs...)
+	err := errors.Join(w.errs...)
+	return err
 }
 
 // ruleWalk is one unreadableRules walk. read holds the structs whose tags
@@ -841,7 +906,8 @@ func (w *ruleWalk) value(t reflect.Type, rules []string) {
 		return
 	}
 	for i, rule := range rules {
-		switch stepOf(rule) {
+		step := stepOf(rule)
+		switch step {
 		case stepStop, stepWhenSet:
 			// Whether v reads on past omitempty or omitzero is the value's.
 			return
@@ -853,7 +919,8 @@ func (w *ruleWalk) value(t reflect.Type, rules []string) {
 		case stepDive:
 			// A slice, a map or a pointer may hold no element; an array
 			// holds its length's worth whatever the value.
-			if t.Kind() == reflect.Array && t.Len() > 0 {
+			matched := t.Kind() == reflect.Array && t.Len() > 0
+			if matched {
 				w.value(t.Elem(), rules[i+1:])
 			}
 			return
@@ -924,7 +991,8 @@ func stepOf(rule string) ruleStep {
 // rules are read, goes on into its fields: a struct, time.Time and the
 // types convertible to it aside.
 func walksFields(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct && !t.ConvertibleTo(reflect.TypeFor[time.Time]())
+	ok := t.Kind() == reflect.Struct && !t.ConvertibleTo(reflect.TypeFor[time.Time]())
+	return ok
 }
 
 // structRules is a struct type as the default validator reads it on first
@@ -952,10 +1020,12 @@ type readRules struct {
 func validatorFields(t reflect.Type) *structRules {
 	read, ok := readStructs.Load(t)
 	if ok {
-		return read.(*structRules)
+		fields := read.(*structRules)
+		return fields
 	}
 	read, _ = readStructs.LoadOrStore(t, readStruct(t))
-	return read.(*structRules)
+	fields := read.(*structRules)
+	return fields
 }
 
 // readStructs holds each struct type's rules: reflect.Type → *structRules.
@@ -975,7 +1045,8 @@ func misappliedDive(t reflect.Type, rules []string) string {
 			return ""
 		}
 		t = derefType(t)
-		switch stepOf(rule) {
+		step := stepOf(rule)
+		switch step {
 		case stepStop, stepStructOnly:
 			return "" // v goes no further
 		case stepDive:
@@ -984,20 +1055,25 @@ func misappliedDive(t reflect.Type, rules []string) string {
 		}
 		after := rules[i+1:]
 		keys := len(after) > 0 && after[0] == "keys"
-		switch t.Kind() {
+		kind := t.Kind()
+		switch kind {
 		case reflect.Interface:
 			return ""
 		case reflect.Slice, reflect.Array:
-			if t.Kind() == reflect.Array && t.Len() == 0 {
+			matched := t.Kind() == reflect.Array && t.Len() == 0
+			if matched {
 				return ""
 			}
 			if keys {
-				return fmt.Sprintf("keys after a dive on %s, which is not a map", gowalker.TypeText(t))
+				dive := fmt.Sprintf("keys after a dive on %s, which is not a map", gowalker.TypeText(t))
+				return dive
 			}
-			return misappliedDive(t.Elem(), after)
+			dive := misappliedDive(t.Elem(), after)
+			return dive
 		case reflect.Map:
 			if !keys {
-				return misappliedDive(t.Elem(), after)
+				dive := misappliedDive(t.Elem(), after)
+				return dive
 			}
 			// The keys' rules run to endkeys or to the tag's end; the rest
 			// are the values'.
@@ -1009,9 +1085,11 @@ func misappliedDive(t reflect.Type, rules []string) string {
 			if problem != "" || end == len(after) {
 				return problem
 			}
-			return misappliedDive(t.Elem(), after[end+1:])
+			dive := misappliedDive(t.Elem(), after[end+1:])
+			return dive
 		default:
-			return fmt.Sprintf("dive on %s, which is not a slice, an array or a map", gowalker.TypeText(t))
+			dive := fmt.Sprintf("dive on %s, which is not a slice, an array or a map", gowalker.TypeText(t))
+			return dive
 		}
 	}
 	return ""
@@ -1022,7 +1100,8 @@ func misappliedDive(t reflect.Type, rules []string) string {
 func validatedAsOther(t reflect.Type) bool {
 	base := derefType(t)
 	for {
-		if t.Implements(reflect.TypeFor[validator.Valuer]()) {
+		typeFor := reflect.TypeFor[validator.Valuer]()
+		if t.Implements(typeFor) {
 			return true
 		}
 		if t == base {
@@ -1082,10 +1161,13 @@ type ctxValidator interface {
 }
 
 func validate(ctx context.Context, v Validator, cfg any) error {
-	if cv, ok := v.(ctxValidator); ok {
-		return cv.StructCtx(ctx, cfg)
+	cv, ok := v.(ctxValidator)
+	if ok {
+		err := cv.StructCtx(ctx, cfg)
+		return err
 	}
-	return v.Struct(cfg)
+	err := v.Struct(cfg)
+	return err
 }
 
 // fieldErrorSummary builds a compact summary of validation field errors
@@ -1100,18 +1182,22 @@ func fieldErrorSummary(cfg reflect.Value, ve validator.ValidationErrors) string 
 		p, exact := validatorKey(cfg, fe.StructNamespace())
 		showParam := false
 		if root != nil {
-			if c, n, err := root.walkTo(cursor{}, p); err == nil && exact {
+			c, n, err := root.walkTo(cursor{}, p)
+			if err == nil && exact {
 				showParam = !c.sensitive() && !mayHoldSensitive(n.typ, map[reflect.Type]bool{})
 			}
 		}
-		if fe.Param() != "" && showParam {
-			if param, ok := keyedParam(cfg, root, fe); ok {
+		feParam := fe.Param()
+		if feParam != "" && showParam {
+			param, ok := keyedParam(cfg, root, fe)
+			if ok {
 				tag += "=" + param
 			}
 		}
 		parts = append(parts, key+"("+tag+")")
 	}
-	return strings.Join(parts, ", ")
+	errorSummary := strings.Join(parts, ", ")
+	return errorSummary
 }
 
 // Cross-field rules name other fields of the struct holding the field, by Go
@@ -1140,14 +1226,16 @@ var (
 func keyedParam(cfg reflect.Value, root *schemaNode, fe validator.FieldError) (string, bool) {
 	tokens, fields := ruleFieldParams(fe)
 	if fields == nil {
-		return fe.Param(), true
+		param := fe.Param()
+		return param, true
 	}
 	for _, f := range fields {
 		p, exact := validatorKey(cfg, f.ns)
 		if !exact || len(p) == 0 {
 			continue
 		}
-		if fieldValueParamRules[fe.Tag()] && root != nil {
+		tag := fe.Tag()
+		if fieldValueParamRules[tag] && root != nil {
 			c, n, err := root.walkTo(cursor{}, p)
 			if err != nil || c.sensitive() || mayHoldSensitive(n.typ, map[reflect.Type]bool{}) {
 				return "", false
@@ -1155,7 +1243,8 @@ func keyedParam(cfg reflect.Value, root *schemaNode, fe validator.FieldError) (s
 		}
 		tokens[f.token] = p.String()
 	}
-	return strings.Join(tokens, " "), true
+	joined := strings.Join(tokens, " ")
+	return joined, true
 }
 
 // paramField is a field a cross-field rule's param names: the position of
@@ -1206,7 +1295,8 @@ func parentNamespace(ns string) (string, bool) {
 			depth--
 		case '.':
 			if depth == 0 {
-				return ns[:i], true
+				s := ns[:i]
+				return s, true
 			}
 		}
 	}
@@ -1221,13 +1311,16 @@ func validationKey(cfg reflect.Value, root *schemaNode, structNS, ns string) str
 	p, exact := validatorKey(cfg, structNS)
 	safe := diagnosticPath(root, p)
 	if len(safe) < len(p) {
-		return safe.orRoot()
+		key := safe.orRoot()
+		return key
 	}
 	switch {
 	case exact:
-		return p.orRoot()
+		key := p.orRoot()
+		return key
 	case len(p) > 0:
-		return p.String() + " (exact location unavailable)"
+		key := p.String() + " (exact location unavailable)"
+		return key
 	}
 	// Not a namespace of cfg: the validator's own, past the root's part.
 	rest, ok := belowValidatorRoot(cfg.Type(), ns)

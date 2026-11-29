@@ -29,29 +29,36 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 	// The cache keeps cfg's entry for the process, and an entry validates its
 	// tags once: only the test's first run in the process sees that decode.
 	want := int32(0)
-	if inspectionRuns.Add(1) == 1 {
+	inspectionRunCount := inspectionRuns.Add(1)
+	if inspectionRunCount == 1 {
 		want = 1
 	}
 	before := inspectionDecodeCalls.Load()
 	for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
 		var out bytes.Buffer
-		if err := PrintRedacted(cfg{Value: "live"}, WithWriter(&out), WithFormat(format)); err != nil {
+		err := PrintRedacted(cfg{Value: "live"}, WithWriter(&out), WithFormat(format))
+		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(out.Bytes(), []byte("live")) {
+		outBytes := out.Bytes()
+		if !bytes.Contains(outBytes, []byte("live")) {
 			t.Fatal(out.String())
 		}
 	}
-	if _, err := RedactedMapChecked(cfg{}); err != nil {
-		t.Fatal(err)
+	_, redactedMapCheckedErr := RedactedMapChecked(cfg{})
+	if redactedMapCheckedErr != nil {
+		t.Fatal(redactedMapCheckedErr)
 	}
-	if _, err := RedactedTreeChecked(cfg{}); err != nil {
-		t.Fatal(err)
+	_, redactedTreeCheckedErr := RedactedTreeChecked(cfg{})
+	if redactedTreeCheckedErr != nil {
+		t.Fatal(redactedTreeCheckedErr)
 	}
-	if _, err := FieldsChecked[cfg](); err != nil {
-		t.Fatal(err)
+	_, fieldsCheckedErr := FieldsChecked[cfg]()
+	if fieldsCheckedErr != nil {
+		t.Fatal(fieldsCheckedErr)
 	}
-	if got := inspectionDecodeCalls.Load() - before; got != 0 {
+	got := inspectionDecodeCalls.Load() - before
+	if got != 0 {
 		t.Fatalf("inspection decoded tags %d times", got)
 	}
 	var wg sync.WaitGroup
@@ -64,7 +71,8 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if got := inspectionDecodeCalls.Load() - before; got != want {
+	got = inspectionDecodeCalls.Load() - before
+	if got != want {
 		t.Fatalf("load-time validation decoded the example %d times; want %d", got, want)
 	}
 }
@@ -85,30 +93,38 @@ func TestInspectionReportsStructuralErrorsWithoutPartialOutput(t *testing.T) {
 		for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
 			var out bytes.Buffer
 			err := PrintRedacted(cfg, WithWriter(&out), WithFormat(format))
-			if !errors.Is(err, ErrSchema) || out.Len() != 0 {
+			unexpected := !errors.Is(err, ErrSchema) || out.Len() != 0
+			if unexpected {
 				t.Fatalf("format=%s err=%v output=%q", format, err, out.String())
 			}
 		}
-		if got, err := RedactedMapChecked(cfg); !errors.Is(err, ErrSchema) || got != nil {
+		got, err := RedactedMapChecked(cfg)
+		if !errors.Is(err, ErrSchema) || got != nil {
 			t.Fatalf("map=%v err=%v", got, err)
 		}
-		if got, err := RedactedTreeChecked(cfg); !errors.Is(err, ErrSchema) || got != nil {
-			t.Fatalf("tree=%v err=%v", got, err)
+		redactedTreeChecked, err := RedactedTreeChecked(cfg)
+		if !errors.Is(err, ErrSchema) || redactedTreeChecked != nil {
+			t.Fatalf("tree=%v err=%v", redactedTreeChecked, err)
 		}
-		if RedactedMap(cfg) != nil || RedactedTree(cfg) != nil {
+		unexpected := RedactedMap(cfg) != nil || RedactedTree(cfg) != nil
+		if unexpected {
 			t.Fatal("legacy diagnostics returned partial values")
 		}
 	}
-	if got, err := FieldsChecked[conflictingInspection](); !errors.Is(err, ErrSchema) || got != nil {
+	got, err := FieldsChecked[conflictingInspection]()
+	if !errors.Is(err, ErrSchema) || got != nil {
 		t.Fatalf("fields=%v err=%v", got, err)
 	}
-	if got := Fields[conflictingInspection](); got != nil {
+	got = Fields[conflictingInspection]()
+	if got != nil {
 		t.Fatal(got)
 	}
-	if _, err := Load[conflictingInspection](t.Context()); !errors.Is(err, ErrSchema) {
+	_, err = Load[conflictingInspection](t.Context())
+	if !errors.Is(err, ErrSchema) {
 		t.Fatal(err)
 	}
-	if _, err := FieldsChecked[int](); !errors.Is(err, ErrSchema) {
+	_, err = FieldsChecked[int]()
+	if !errors.Is(err, ErrSchema) {
 		t.Fatal(err)
 	}
 }
@@ -119,14 +135,17 @@ func TestInspectionKeepsConservativeRedactionWithoutTagValidation(t *testing.T) 
 	}
 	for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
 		var out bytes.Buffer
-		if err := PrintRedacted(cfg{"never-print-me"}, WithWriter(&out), WithFormat(format)); err != nil {
+		err := PrintRedacted(cfg{"never-print-me"}, WithWriter(&out), WithFormat(format))
+		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(out.Bytes(), []byte("never-print-me")) || !bytes.Contains(out.Bytes(), []byte(redactedValue)) {
+		unexpected := bytes.Contains(out.Bytes(), []byte("never-print-me")) || !bytes.Contains(out.Bytes(), []byte(redactedValue))
+		if unexpected {
 			t.Fatal(out.String())
 		}
 	}
-	if _, err := Load[cfg](t.Context()); !errors.Is(err, ErrSchema) {
+	_, err := Load[cfg](t.Context())
+	if !errors.Is(err, ErrSchema) {
 		t.Fatal(err)
 	}
 }

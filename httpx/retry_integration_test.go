@@ -48,7 +48,8 @@ func TestRetryOverTheNetworkReplaysTheBody(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if want := []string{"test body", "test body", "test body"}; !slices.Equal(bodies, want) {
+	want := []string{"test body", "test body", "test body"}
+	if !slices.Equal(bodies, want) {
 		t.Errorf("server received %q, want %q", bodies, want)
 	}
 }

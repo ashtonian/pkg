@@ -40,7 +40,8 @@ func TestBearerTokenProvider_SetToken(t *testing.T) {
 	req, _ := http.NewRequest("GET", "http://example.com", nil)
 	provider.AddAuth(req)
 
-	if req.Header.Get("Authorization") != "Bearer updated" {
+	authorization := req.Header.Get("Authorization")
+	if authorization != "Bearer updated" {
 		t.Errorf("expected 'Bearer updated', got '%s'", req.Header.Get("Authorization"))
 	}
 }
@@ -60,7 +61,8 @@ func TestBearerTokenProvider_Refresh(t *testing.T) {
 	req, _ := http.NewRequest("GET", "http://example.com", nil)
 	provider.AddAuth(req)
 
-	if req.Header.Get("Authorization") != "Bearer refreshed" {
+	authorization := req.Header.Get("Authorization")
+	if authorization != "Bearer refreshed" {
 		t.Errorf("expected 'Bearer refreshed', got '%s'", req.Header.Get("Authorization"))
 	}
 	if callCount != 1 {
@@ -70,7 +72,8 @@ func TestBearerTokenProvider_Refresh(t *testing.T) {
 
 func TestBearerTokenProvider_RefreshError(t *testing.T) {
 	provider := NewRefreshableBearerTokenProvider("initial", func() (string, error) {
-		return "", errors.New("refresh error")
+		err := errors.New("refresh error")
+		return "", err
 	})
 
 	err := provider.Refresh()
@@ -82,7 +85,8 @@ func TestBearerTokenProvider_RefreshError(t *testing.T) {
 	req, _ := http.NewRequest("GET", "http://example.com", nil)
 	provider.AddAuth(req)
 
-	if req.Header.Get("Authorization") != "Bearer initial" {
+	authorization := req.Header.Get("Authorization")
+	if authorization != "Bearer initial" {
 		t.Errorf("expected unchanged token after error")
 	}
 }
@@ -253,7 +257,8 @@ func TestFuncAuthProvider(t *testing.T) {
 
 func TestFuncAuthProvider_Error(t *testing.T) {
 	provider := FuncAuthProvider(func(req *http.Request) error {
-		return errors.New("auth error")
+		err := errors.New("auth error")
+		return err
 	})
 	transport := must(NewAuthTransport(http.DefaultTransport, AuthBinding{URL: "http://example.com", Provider: provider}))
 	client := &http.Client{Transport: transport}

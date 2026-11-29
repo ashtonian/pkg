@@ -22,7 +22,8 @@ import (
 type day struct{ year, month, day int }
 
 func (d day) Value() (driver.Value, error) {
-	return time.Date(d.year, time.Month(d.month), d.day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), nil
+	date := time.Date(d.year, time.Month(d.month), d.day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+	return date, nil
 }
 
 // A date binds as its column holds it, as a timestamp does: its canonical

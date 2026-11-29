@@ -32,11 +32,13 @@ func (u *updater) relate(ctx context.Context, op patch.RelationPatchOp, owners [
 	rel := op.Schema
 	pt, err := u.pairsOf(op)
 	if err != nil {
-		return 0, fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+		err = fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+		return 0, err
 	}
 	owners, err = normalizedKeys(rel.SourceTypes, owners)
 	if err != nil {
-		return 0, fmt.Errorf("parsememory: relation %s: owners: %w", op.Field, err)
+		err = fmt.Errorf("parsememory: relation %s: owners: %w", op.Field, err)
+		return 0, err
 	}
 	values, err := op.TargetKeys()
 	if err != nil {
@@ -46,7 +48,8 @@ func (u *updater) relate(ctx context.Context, op patch.RelationPatchOp, owners [
 	if op.Verb != patch.RelationVerbAdd {
 		removed, err := u.unpair(ctx, pt, owners, values, op.Verb == patch.RelationVerbReplace)
 		if err != nil {
-			return 0, fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+			err = fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+			return 0, err
 		}
 		n += removed
 	}
@@ -54,12 +57,14 @@ func (u *updater) relate(ctx context.Context, op patch.RelationPatchOp, owners [
 		if rel.TargetTable != "" {
 			values, err = filter.VisibleTargets(ctx, pt.field, values, u.lookup, u.scope)
 			if err != nil {
-				return 0, fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+				err = fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+				return 0, err
 			}
 		}
 		added, err := u.pair(pt, owners, values)
 		if err != nil {
-			return 0, fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+			err = fmt.Errorf("parsememory: relation %s: %w", op.Field, err)
+			return 0, err
 		}
 		n += added
 	}
@@ -90,13 +95,15 @@ func (u *updater) pairsOf(op patch.RelationPatchOp) (*pairs, error) {
 	rel := op.Schema
 	def, ok := u.db.catalog.table(rel.JoinTable)
 	if !ok {
-		return nil, fmt.Errorf("pair table %q: no resource declares it", rel.JoinTable)
+		err := fmt.Errorf("pair table %q: no resource declares it", rel.JoinTable)
+		return nil, err
 	}
 	pt := &pairs{rel: rel, def: def, tenantAt: -1}
 	if rel.TargetTable != "" {
 		pt.field = u.res.Schema.Fields[op.Field]
 		if pt.field == nil || pt.field.Relation == nil {
-			return nil, fmt.Errorf("a membership change through the target table %s needs the field's schema", rel.TargetTable)
+			err := fmt.Errorf("a membership change through the target table %s needs the field's schema", rel.TargetTable)
+			return nil, err
 		}
 	}
 	var err error
@@ -110,7 +117,8 @@ func (u *updater) pairsOf(op patch.RelationPatchOp) (*pairs, error) {
 	}
 	if rel.TenantColumn != "" {
 		if u.scope.Tenant == nil {
-			return nil, fmt.Errorf("pair table %s is tenant-scoped (%s) and the update binds no tenant", rel.JoinTable, rel.TenantColumn)
+			err = fmt.Errorf("pair table %s is tenant-scoped (%s) and the update binds no tenant", rel.JoinTable, rel.TenantColumn)
+			return nil, err
 		}
 		at, err := def.positions([]string{rel.TenantColumn})
 		if err != nil {
@@ -119,7 +127,8 @@ func (u *updater) pairsOf(op patch.RelationPatchOp) (*pairs, error) {
 		pt.tenantAt = at[0]
 		pt.tenant, err = core.StorageValue(def.columns[pt.tenantAt].typ, u.scope.Tenant)
 		if err != nil {
-			return nil, fmt.Errorf("tenant column %s: %w", rel.TenantColumn, err)
+			err = fmt.Errorf("tenant column %s: %w", rel.TenantColumn, err)
+			return nil, err
 		}
 	}
 	pt.prefixed = len(def.key) >= len(pt.sources) && slices.Equal(def.key[:len(pt.sources)], pt.sources)
@@ -132,7 +141,8 @@ func (def *tableDef) positions(columns []string) ([]int, error) {
 	for i, c := range columns {
 		pos, ok := def.index[c]
 		if !ok {
-			return nil, fmt.Errorf("table %q has no column %q", def.name, c)
+			err := fmt.Errorf("table %q has no column %q", def.name, c)
+			return nil, err
 		}
 		at[i] = pos
 	}
@@ -152,7 +162,8 @@ func (u *updater) unpair(ctx context.Context, pt *pairs, owners, values []core.K
 	}
 	named, err := keyTexts(pt.rel.TargetTypes, values)
 	if err != nil {
-		return 0, fmt.Errorf("values: %w", err)
+		err = fmt.Errorf("values: %w", err)
+		return 0, err
 	}
 	var doomed []*record
 	var visitErr error
@@ -175,11 +186,13 @@ func (u *updater) unpair(ctx context.Context, pt *pairs, owners, values []core.K
 		for _, owner := range owners {
 			r, err := pt.def.prefixRange(owner)
 			if err != nil {
-				return 0, fmt.Errorf("owner: %w", err)
+				err = fmt.Errorf("owner: %w", err)
+				return 0, err
 			}
 			pt.def.eachInRange(t, r, func(rec *record) bool {
 				visit(rec)
-				return visitErr == nil
+				ok := visitErr == nil
+				return ok
 			})
 			if visitErr != nil {
 				return 0, visitErr
@@ -188,7 +201,8 @@ func (u *updater) unpair(ctx context.Context, pt *pairs, owners, values []core.K
 	} else {
 		ownedBy, err := keyTexts(pt.rel.SourceTypes, owners)
 		if err != nil {
-			return 0, fmt.Errorf("owners: %w", err)
+			err = fmt.Errorf("owners: %w", err)
+			return 0, err
 		}
 		n := 0
 		t.Scan(func(rec *record) bool {
@@ -207,7 +221,8 @@ func (u *updater) unpair(ctx context.Context, pt *pairs, owners, values []core.K
 			if ownedBy[owner] {
 				visit(rec)
 			}
-			return visitErr == nil
+			iter := visitErr == nil
+			return iter
 		})
 		if visitErr != nil {
 			return 0, visitErr
@@ -226,7 +241,8 @@ func (u *updater) unpair(ctx context.Context, pt *pairs, owners, values []core.K
 	for _, rec := range doomed {
 		mt.Delete(rec)
 	}
-	return int64(len(doomed)), nil
+	unpair := int64(len(doomed))
+	return unpair, nil
 }
 
 // visiblePairs are those of recs whose target is visible.
@@ -237,7 +253,8 @@ func (u *updater) visiblePairs(ctx context.Context, pt *pairs, recs []*record) (
 	}
 	targets, err := normalizedKeys(pt.rel.TargetTypes, stored)
 	if err != nil {
-		return nil, fmt.Errorf("targets: %w", err)
+		err = fmt.Errorf("targets: %w", err)
+		return nil, err
 	}
 	visible, err := filter.VisibleTargets(ctx, pt.field, targets, u.lookup, u.scope)
 	if err != nil {
@@ -305,7 +322,8 @@ func (pt *pairs) record(owner, target core.Key) (*record, error) {
 	}
 	rec, err := pt.def.record(row)
 	if err != nil {
-		return nil, fmt.Errorf("pair table %q: %w", pt.def.name, err)
+		err = fmt.Errorf("pair table %q: %w", pt.def.name, err)
+		return nil, err
 	}
 	return rec, nil
 }
@@ -322,14 +340,22 @@ func (pt *pairs) heldFor(rec *record) (bool, error) {
 	}
 	c, err := core.CompareCanonical(pt.def.columns[pt.tenantAt].typ, v, pt.tenant)
 	if err != nil {
-		return false, fmt.Errorf("tenant column %s: %w", pt.rel.TenantColumn, err)
+		err = fmt.Errorf("tenant column %s: %w", pt.rel.TenantColumn, err)
+		return false, err
 	}
-	return c == 0, nil
+	heldFor := c == 0
+	return heldFor, nil
 }
 
-func (pt *pairs) sourceOf(rec *record) core.Key { return valuesAt(rec, pt.sources) }
+func (pt *pairs) sourceOf(rec *record) core.Key {
+	sourceOf := valuesAt(rec, pt.sources)
+	return sourceOf
+}
 
-func (pt *pairs) targetOf(rec *record) core.Key { return valuesAt(rec, pt.targets) }
+func (pt *pairs) targetOf(rec *record) core.Key {
+	targetOf := valuesAt(rec, pt.targets)
+	return targetOf
+}
 
 func valuesAt(rec *record, at []int) core.Key {
 	k := make(core.Key, len(at))
@@ -345,7 +371,8 @@ func keyTexts(types []core.TypeInfo, keys []core.Key) (map[string]bool, error) {
 	for i, k := range keys {
 		text, err := core.KeyTextOf(types, k)
 		if err != nil {
-			return nil, fmt.Errorf("key %d: %w", i, err)
+			err = fmt.Errorf("key %d: %w", i, err)
+			return nil, err
 		}
 		texts[text] = true
 	}
@@ -358,7 +385,8 @@ func normalizedKeys(types []core.TypeInfo, keys []core.Key) ([]core.Key, error) 
 	for i, k := range keys {
 		normalized, err := core.NormalizeKey(types, k)
 		if err != nil {
-			return nil, fmt.Errorf("key %d: %w", i, err)
+			err = fmt.Errorf("key %d: %w", i, err)
+			return nil, err
 		}
 		out[i] = normalized
 	}

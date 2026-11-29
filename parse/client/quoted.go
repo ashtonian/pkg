@@ -23,7 +23,10 @@ type QuotedScalar interface {
 type Quoted[T QuotedScalar] struct{ Value T }
 
 // Quote is v as a Quoted.
-func Quote[T QuotedScalar](v T) Quoted[T] { return Quoted[T]{Value: v} }
+func Quote[T QuotedScalar](v T) Quoted[T] {
+	quote := Quoted[T]{Value: v}
+	return quote
+}
 
 // MarshalJSON writes the value's JSON text inside a JSON string.
 func (q Quoted[T]) MarshalJSON() ([]byte, error) {
@@ -31,7 +34,8 @@ func (q Quoted[T]) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(string(text))
+	data, err := json.Marshal(string(text))
+	return data, err
 }
 
 // UnmarshalJSON reads a JSON string holding the value's JSON text, as
@@ -41,12 +45,16 @@ func (q *Quoted[T]) UnmarshalJSON(data []byte) error {
 		return nil // as encoding/json leaves a value on null
 	}
 	var text string
-	if err := json.Unmarshal(data, &text); err != nil {
-		return fmt.Errorf("client: a quoted value is a JSON string: %w", err)
+	err := json.Unmarshal(data, &text)
+	if err != nil {
+		err = fmt.Errorf("client: a quoted value is a JSON string: %w", err)
+		return err
 	}
 	var v T
-	if err := json.Unmarshal([]byte(text), &v); err != nil {
-		return fmt.Errorf("client: quoted value %q: %w", text, err)
+	err = json.Unmarshal([]byte(text), &v)
+	if err != nil {
+		err = fmt.Errorf("client: quoted value %q: %w", text, err)
+		return err
 	}
 	q.Value = v
 	return nil

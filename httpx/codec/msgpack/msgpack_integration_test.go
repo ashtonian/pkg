@@ -20,11 +20,13 @@ func TestMessagePackHTTPInteroperability(t *testing.T) {
 		Name string `json:"name" msgpack:"name"`
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Content-Type") != httpx.ContentTypeMsgpack {
+		contentType := r.Header.Get("Content-Type")
+		if contentType != httpx.ContentTypeMsgpack {
 			t.Error("request content type is not MessagePack")
 		}
 		var input message
-		if err := wire.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+		err := wire.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input)
+		if err != nil {
 			t.Error(err)
 			http.Error(w, "decode request", 400)
 			return
@@ -33,7 +35,8 @@ func TestMessagePackHTTPInteroperability(t *testing.T) {
 			t.Errorf("wire request: %+v", input)
 		}
 		w.Header().Set("Content-Type", httpx.ContentTypeMsgpack)
-		if err := wire.NewEncoder(w).Encode(message{ID: input.ID, Name: input.Name + " saved"}); err != nil {
+		err = wire.NewEncoder(w).Encode(message{ID: input.ID, Name: input.Name + " saved"})
+		if err != nil {
 			t.Error(err)
 		}
 	}))
@@ -44,7 +47,8 @@ func TestMessagePackHTTPInteroperability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := httpx.EncodeRequest(req, msgpack.Codec, message{ID: 7, Name: "Ada"}); err != nil {
+	err = httpx.EncodeRequest(req, msgpack.Codec, message{ID: 7, Name: "Ada"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	got, resp, err := httpx.Do[message](srv.Client(), req)

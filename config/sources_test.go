@@ -25,8 +25,11 @@ import (
 // rawBytes is a byte-returning provider, the shape of a file or HTTP source.
 type rawBytes []byte
 
-func (b rawBytes) ReadBytes() ([]byte, error)  { return b, nil }
-func (rawBytes) Read() (map[string]any, error) { return nil, errors.New("rawBytes needs a parser") }
+func (b rawBytes) ReadBytes() ([]byte, error) { return b, nil }
+func (rawBytes) Read() (map[string]any, error) {
+	err := errors.New("rawBytes needs a parser")
+	return nil, err
+}
 
 // kvParser parses "key=value" lines, standing in for any non-YAML format.
 type kvParser struct{}
@@ -40,14 +43,18 @@ func (kvParser) Unmarshal(b []byte) (map[string]any, error) {
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
-			return nil, errors.New("kv: line without '='")
+			err := errors.New("kv: line without '='")
+			return nil, err
 		}
 		out[k] = v
 	}
 	return out, nil
 }
 
-func (kvParser) Marshal(map[string]any) ([]byte, error) { return nil, errors.New("not used") }
+func (kvParser) Marshal(map[string]any) ([]byte, error) {
+	err := errors.New("not used")
+	return nil, err
+}
 
 type layered struct {
 	A string `koanf:"a" default:"tag"`
@@ -67,7 +74,10 @@ func TestLoad_SourcePrecedence(t *testing.T) {
 		WithBaseProvider(rawBytes("b: base\nc: base\nd: base\ne: base\n"), yaml.Parser()),
 		WithFile(file),
 		WithEnvPrefix("LAYER"),
-		WithEnviron(func() []string { return []string{"LAYER_D=env", "LAYER_E=env"} }),
+		WithEnviron(func() []string {
+			values := []string{"LAYER_D=env", "LAYER_E=env"}
+			return values
+		}),
 		WithOverrideProvider(confmap.Provider(map[string]any{"e": "override"}, "."), nil),
 		WithSkipValidation(),
 	)
@@ -82,20 +92,29 @@ type ctxProvider struct {
 	during func()
 }
 
-func (p ctxProvider) Read() (map[string]any, error) { return nil, errors.New("read without a context") }
-func (p ctxProvider) ReadBytes() ([]byte, error)    { return nil, errors.New("read without a context") }
+func (p ctxProvider) Read() (map[string]any, error) {
+	err := errors.New("read without a context")
+	return nil, err
+}
+func (p ctxProvider) ReadBytes() ([]byte, error) {
+	err := errors.New("read without a context")
+	return nil, err
+}
 func (p ctxProvider) ReadContext(ctx context.Context) (map[string]any, error) {
 	*p.got = ctx
 	if p.during != nil {
 		p.during()
 	}
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"a": "remote"}, nil
+	entries := map[string]any{"a": "remote"}
+	return entries, nil
 }
 func (p ctxProvider) ReadBytesContext(context.Context) ([]byte, error) {
-	return nil, errors.New("not used")
+	err := errors.New("not used")
+	return nil, err
 }
 
 // A ContextProvider is read with the load's context, so a load cancelled
@@ -123,8 +142,10 @@ func TestLoad_DecodeHookRunsFirst(t *testing.T) {
 		Hosts []string `koanf:"hosts"`
 	}
 	semicolons := func(from, to reflect.Type, data any) (any, error) {
-		if from.Kind() == reflect.String && to == reflect.TypeFor[[]string]() {
-			return strings.Split(data.(string), ";"), nil
+		matched := from.Kind() == reflect.String && to == reflect.TypeFor[[]string]()
+		if matched {
+			semicolons := strings.Split(data.(string), ";")
+			return semicolons, nil
 		}
 		return data, nil
 	}
@@ -178,7 +199,8 @@ func TestLoad_FileParserSuffixes(t *testing.T) {
 	writeFile(t, yamlInJSON, "host: yaml\n")
 
 	load := func(path string, opts ...Option) (*cfg, error) {
-		return Load[cfg](t.Context(), append(opts, WithRequiredFile(path), WithSkipValidation())...)
+		p, err := Load[cfg](t.Context(), append(opts, WithRequiredFile(path), WithSkipValidation())...)
+		return p, err
 	}
 
 	got, err := load(kvJSON, WithFileParser(".kv.json", kvParser{}))
@@ -260,7 +282,10 @@ func TestLoad_StrictKeys(t *testing.T) {
 
 	// An environment variable that fits no key is never loaded.
 	_, err = Load[strictCfg](t.Context(), WithEnvPrefix("STRICT"), WithSkipValidation(),
-		WithEnviron(func() []string { return []string{"STRICT_SERVR_PORT=1"} }))
+		WithEnviron(func() []string {
+			values := []string{"STRICT_SERVR_PORT=1"}
+			return values
+		}))
 	require.NoError(t, err)
 
 	// WithAllowUnknownKeys lets them through.
@@ -310,9 +335,10 @@ func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 	}
 	strict := func(t *testing.T, source string, opts ...Option) (*cfg, error) {
 		t.Helper()
-		return Load[cfg](t.Context(), append([]Option{
+		strict, err := Load[cfg](t.Context(), append([]Option{
 			WithBaseProvider(rawBytes(source), yaml.Parser()), WithSkipValidation(),
 		}, opts...)...)
+		return strict, err
 	}
 
 	for source, key := range map[string]string{
@@ -333,7 +359,8 @@ func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 	assert.Equal(t, []item{{Port: 80}}, got.Items, "weak typing decodes a map as a one-element slice")
 
 	asAddress := mapstructure.DecodeHookFuncType(func(from, to reflect.Type, data any) (any, error) {
-		if from.Kind() == reflect.Map && to.Kind() == reflect.String {
+		matched := from.Kind() == reflect.Map && to.Kind() == reflect.String
+		if matched {
 			return "decoded", nil
 		}
 		return data, nil
@@ -412,7 +439,10 @@ func TestLoad_ElementDefaults(t *testing.T) {
 	got, err := Load[cfg](t.Context(),
 		WithBaseProvider(rawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off:\n"), yaml.Parser()),
 		WithEnvPrefix("APP"),
-		WithEnviron(func() []string { return []string{"APP_FEATURES_DEVICES_NAME=d"} }),
+		WithEnviron(func() []string {
+			values := []string{"APP_FEATURES_DEVICES_NAME=d"}
+			return values
+		}),
 		WithSkipValidation(),
 	)
 	require.NoError(t, err)
@@ -449,7 +479,10 @@ func TestLoad_CommaSeparatedSlices(t *testing.T) {
 	}
 	got, err := Load[cfg](t.Context(),
 		WithEnvPrefix("APP"),
-		WithEnviron(func() []string { return []string{"APP_RATIOS=0.5,1.5", "APP_PORTS=8080,8443"} }),
+		WithEnviron(func() []string {
+			values := []string{"APP_RATIOS=0.5,1.5", "APP_PORTS=8080,8443"}
+			return values
+		}),
 		WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, cfg{
@@ -626,7 +659,8 @@ func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return &got.editConfig, nil
+			config := &got.editConfig
+			return config, nil
 		},
 		"base provider": func() (*editConfig, error) {
 			return Load[editConfig](t.Context(), WithBaseProvider(provider, nil), WithFile(file))
@@ -775,13 +809,15 @@ type namedKeys struct {
 // source replaces it whole.
 func TestSources_MapKeyedByANamedTypeStaysWhole(t *testing.T) {
 	byName := WithDecodeHook(func(from, to reflect.Type, data any) (any, error) {
-		if to != reflect.TypeFor[paintColor]() || from.Kind() != reflect.String {
+		matched := to != reflect.TypeFor[paintColor]() || from.Kind() != reflect.String
+		if matched {
 			return data, nil
 		}
 		if data == "red" {
 			return paintRed, nil
 		}
-		return nil, fmt.Errorf("no color named %q", data)
+		err := fmt.Errorf("no color named %q", data)
+		return nil, err
 	})
 	defaults := WithDefaults(map[string]any{
 		"names":   map[paintColor]string{paintRed: "r"},
@@ -806,7 +842,8 @@ type readOnlyKey struct{ name string }
 
 func (k *readOnlyKey) UnmarshalText(b []byte) error {
 	if len(b) == 0 {
-		return errors.New("an empty name")
+		err := errors.New("an empty name")
+		return err
 	}
 	k.name = string(b)
 	return nil
@@ -860,7 +897,10 @@ type unkeyedConfig struct {
 func unkeyedOf(host string) unkeyedSection {
 	section := unkeyedSection{
 		unkeyedBase: unkeyedBase{Note: "note " + host}, Host: host, Hook: "hook " + host,
-		Target: &unkeyedTarget{Name: "target " + host}, Call: func() string { return "call " + host },
+		Target: &unkeyedTarget{Name: "target " + host}, Call: func() string {
+			s := "call " + host
+			return s
+		},
 	}
 	return section
 }
@@ -1055,7 +1095,10 @@ func TestSources_EntryTypedSectionKeepsItsUnkeyedFields(t *testing.T) {
 type startsOnRead func()
 
 func (s startsOnRead) Read() (map[string]any, error) { s(); return map[string]any{}, nil }
-func (startsOnRead) ReadBytes() ([]byte, error)      { return nil, errors.New("startsOnRead: use Read") }
+func (startsOnRead) ReadBytes() ([]byte, error) {
+	err := errors.New("startsOnRead: use Read")
+	return nil, err
+}
 
 // A typed section's koanf:"-" fields are copied as its source is read: a
 // provider whose data changes once its read returns changes nothing in the
@@ -1097,10 +1140,11 @@ func TestSources_UnkeyedFieldsAreCopiedAsTheSourceIsRead(t *testing.T) {
 func TestSources_EverySourceIsReadBeforeAnyMerges(t *testing.T) {
 	var events []string
 	reading := func(name string, data map[string]any) func(context.Context) (map[string]any, error) {
-		return func(context.Context) (map[string]any, error) {
+		reading := func(context.Context) (map[string]any, error) {
 			events = append(events, "read "+name)
 			return data, nil
 		}
+		return reading
 	}
 	above, err := NewMapProvider(reading("override", map[string]any{"name": "above"}), "")
 	require.NoError(t, err)

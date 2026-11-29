@@ -30,11 +30,11 @@ type routeRoot struct {
 
 func routeRoots() []func() routeRoot {
 	n := 3
-	return []func() routeRoot{
+	roots := []func() routeRoot{
 		func() routeRoot { return routeRoot{} },
 		func() routeRoot {
 			inner := &routeInner{X: 1, P: &n}
-			return routeRoot{
+			root := routeRoot{
 				routeInner:  inner,
 				Ptr:         inner,
 				PP:          &inner,
@@ -43,16 +43,22 @@ func routeRoots() []func() routeRoot {
 				M:           &routeMid{Ptr: &routeInner{X: 5}},
 				N:           6,
 			}
+			return root
 		},
-		func() routeRoot { return routeRoot{M: &routeMid{PP: new(*routeInner)}} },
+		func() routeRoot {
+			root := routeRoot{M: &routeMid{PP: new(*routeInner)}}
+			return root
+		},
 	}
+	return roots
 }
 
 // general is a copy of a that takes the general path.
 func general(a *Accessor) *Accessor {
 	b := *a
 	b.route = nil
-	return &b
+	accessor := &b
+	return accessor
 }
 
 func sameError(t *testing.T, context string, static, dynamic error) {
@@ -65,8 +71,9 @@ func sameError(t *testing.T, context string, static, dynamic error) {
 	}
 	s, sok := errors.AsType[*Error](static)
 	d, dok := errors.AsType[*Error](dynamic)
-	if !sok || !dok || s.Op != d.Op || s.Kind != d.Kind || s.Step != d.Step || s.Type != d.Type ||
-		!reflect.DeepEqual(s.Path, d.Path) || static.Error() != dynamic.Error() {
+	unexpected := !sok || !dok || s.Op != d.Op || !errors.Is(s.Kind, d.Kind) || s.Step != d.Step || s.Type != d.Type ||
+		!reflect.DeepEqual(s.Path, d.Path) || static.Error() != dynamic.Error()
+	if unexpected {
 		t.Fatalf("%s: static %#v, general %#v", context, static, dynamic)
 	}
 }
@@ -89,7 +96,8 @@ func TestStaticRoute_MatchesGeneralPath(t *testing.T) {
 		build := func(make func() routeRoot) reflect.Value {
 			r := make()
 			v := reflect.New(rootType).Elem()
-			if rootType.Kind() == reflect.Pointer {
+			kind := rootType.Kind()
+			if kind == reflect.Pointer {
 				v.Set(reflect.ValueOf(&r))
 			} else {
 				v.Set(reflect.ValueOf(r))
@@ -114,18 +122,22 @@ func TestStaticRoute_MatchesGeneralPath(t *testing.T) {
 				if sv.State != dv.State || sv.Type != dv.Type || !reflect.DeepEqual(sv.Reached, dv.Reached) {
 					t.Fatalf("%s get: static %+v, general %+v", context, sv, dv)
 				}
-				if sv.value.IsValid() && (sv.value.CanAddr() != dv.value.CanAddr() || sv.value.CanAddr() && sv.value.UnsafeAddr() != dv.value.UnsafeAddr()) {
+				unexpected := sv.value.IsValid() && (sv.value.CanAddr() != dv.value.CanAddr() || sv.value.CanAddr() && sv.value.UnsafeAddr() != dv.value.UnsafeAddr())
+				if unexpected {
 					t.Fatalf("%s get: different locations", context)
 				}
 				for w, options := range writes {
 					context := fmt.Sprintf("%s options %d", context, w)
 					a, b := build(make), build(make)
 					input := reflect.New(static.typ).Elem()
-					if input.Kind() == reflect.Int {
+					kind := input.Kind()
+					if kind == reflect.Int {
 						input.SetInt(9)
 					}
 					sameError(t, context+" set", static.SetValue(a, input, options...), dynamic.SetValue(b, input, options...))
-					if !reflect.DeepEqual(a.Interface(), b.Interface()) {
+					aInterface := a.Interface()
+					bInterface := b.Interface()
+					if !reflect.DeepEqual(aInterface, bInterface) {
 						t.Fatalf("%s set: graphs differ", context)
 					}
 					a, b = build(make), build(make)
@@ -136,7 +148,9 @@ func TestStaticRoute_MatchesGeneralPath(t *testing.T) {
 						sl.Set(input)
 						dl.Set(input)
 					}
-					if !reflect.DeepEqual(a.Interface(), b.Interface()) {
+					aInterface = a.Interface()
+					bInterface = b.Interface()
+					if !reflect.DeepEqual(aInterface, bInterface) {
 						t.Fatalf("%s locate: graphs differ", context)
 					}
 				}

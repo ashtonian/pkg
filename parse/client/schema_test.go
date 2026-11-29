@@ -139,13 +139,15 @@ func TestSchema_RefusesListBoundsNoServerSends(t *testing.T) {
 				"a parse server's are positive, the default at most the maximum", tt.list.DefaultPageSize, tt.list.MaxPageSize, tt.list.MaxExpandRows)
 			var decoded Schema
 			err := json.Unmarshal([]byte(doc), &decoded)
-			if err == nil || err.Error() != want {
+			unexpected := err == nil || err.Error() != want
+			if unexpected {
 				t.Fatalf("decoding %s: got %v, want %s", doc, err, want)
 			}
 			list := tt.list
 			built := &Schema{Resource: "owners", List: &list, Filter: &FilterSchema{Fields: map[string]FilterFieldSchema{"a": {Name: "a", Expandable: true, ExpandLimit: 20}}}}
 			_, err = built.ExpandPerItem("a", ListParams{Expand: []string{"a"}, PageSize: 10})
-			if err == nil || err.Error() != want {
+			unexpected = err == nil || err.Error() != want
+			if unexpected {
 				t.Fatalf("a Schema built with %+v: got %v, want %s", tt.list, err, want)
 			}
 		})
@@ -155,11 +157,13 @@ func TestSchema_RefusesListBoundsNoServerSends(t *testing.T) {
 func TestSchema_RefusesAnotherVersion(t *testing.T) {
 	schema := func(doc []byte) error {
 		var s Schema
-		return json.Unmarshal(doc, &s)
+		err := json.Unmarshal(doc, &s)
+		return err
 	}
 	list := func(doc []byte) error {
 		var l SchemaList
-		return json.Unmarshal(doc, &l)
+		err := json.Unmarshal(doc, &l)
+		return err
 	}
 	tests := []struct {
 		name   string

@@ -134,7 +134,8 @@ func (l *statementLog) add(query string, args []any) {
 func (l *statementLog) taken() []loggedStatement {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return slices.Clone(l.statements)
+	taken := slices.Clone(l.statements)
+	return taken
 }
 
 func (l *statementLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
@@ -164,7 +165,8 @@ func replay(t *testing.T, ctx context.Context, db *sql.DB, statements []loggedSt
 	ran := 0
 	for _, s := range statements {
 		verb, _, _ := strings.Cut(strings.TrimSpace(s.sql), " ")
-		switch strings.ToLower(verb) {
+		lower := strings.ToLower(verb)
+		switch lower {
 		case "begin", "commit", "rollback", "savepoint", "release":
 			continue
 		}
@@ -184,7 +186,10 @@ func replay(t *testing.T, ctx context.Context, db *sql.DB, statements []loggedSt
 // includes. Every statement the provider sent runs again through
 // database/sql (pgx's stdlib) in the same mode.
 func TestKeyTypes_EveryExecMode(t *testing.T) {
-	uuidKey := func(n int) uuid.UUID { return uuid.MustParse(fmt.Sprintf("00000000-0000-0000-0000-%012d", n)) }
+	uuidKey := func(n int) uuid.UUID {
+		uuidKey := uuid.MustParse(fmt.Sprintf("00000000-0000-0000-0000-%012d", n))
+		return uuidKey
+	}
 	enumLabels := make([]string, 50)
 	for i := range enumLabels {
 		enumLabels[i] = fmt.Sprintf("'k%02d'", i)
@@ -195,17 +200,29 @@ func TestKeyTypes_EveryExecMode(t *testing.T) {
 	})
 	t.Run("enum", func(t *testing.T) {
 		keyTypeMatrix(t, keyType[string]{column: "kt_key", unordered: true, create: []string{`CREATE TYPE kt_key AS ENUM (` + strings.Join(enumLabels, ", ") + `)`},
-			key: func(n int) string { return fmt.Sprintf("k%02d", n) }})
+			key: func(n int) string {
+				key := fmt.Sprintf("k%02d", n)
+				return key
+			}})
 	})
 	t.Run("citext", func(t *testing.T) {
 		keyTypeMatrix(t, keyType[string]{column: "citext", create: []string{`CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`},
-			key: func(n int) string { return fmt.Sprintf("Key-%02d", n) }})
+			key: func(n int) string {
+				key := fmt.Sprintf("Key-%02d", n)
+				return key
+			}})
 	})
 	t.Run("varchar", func(t *testing.T) {
-		keyTypeMatrix(t, keyType[string]{column: "varchar(40)", key: func(n int) string { return fmt.Sprintf("v%02d", n) }})
+		keyTypeMatrix(t, keyType[string]{column: "varchar(40)", key: func(n int) string {
+			key := fmt.Sprintf("v%02d", n)
+			return key
+		}})
 	})
 	t.Run("int2", func(t *testing.T) {
-		keyTypeMatrix(t, keyType[int16]{column: "int2", key: func(n int) int16 { return int16(n) }})
+		keyTypeMatrix(t, keyType[int16]{column: "int2", key: func(n int) int16 {
+			key := int16(n)
+			return key
+		}})
 	})
 }
 
@@ -214,7 +231,10 @@ func keyTypeMatrix[K comparable](t *testing.T, kt keyType[K]) {
 	config := pgtest.PostgresPoolConfig(t)
 	setup := openPool(t, ctx, config, pgx.QueryExecModeCacheStatement)
 	k := kt.key
-	text := func(n int) string { return fmt.Sprint(k(n)) }
+	text := func(n int) string {
+		text := fmt.Sprint(k(n))
+		return text
+	}
 	seed := []struct {
 		sql  string
 		rows [][]any
@@ -308,7 +328,8 @@ func keyTypeMatrix[K comparable](t *testing.T, kt keyType[K]) {
 				gridKey := func(a, b int) string {
 					text, err := json.Marshal([]string{text(a), text(b)})
 					require.NoError(t, err)
-					return string(text)
+					gridKey := string(text)
+					return gridKey
 				}
 				assert.Equal(t, map[string]map[string][]string{
 					"labels": {gridKey(40, 41): {text(44)}, gridKey(40, 43): {text(45)}, gridKey(42, 43): {text(44)}},
@@ -329,5 +350,6 @@ func expandedKeys[U, T any](t *testing.T, page *filter.Page[T], relation string)
 	t.Helper()
 	rows, err := parse.ExpandedRows[U](page, relation)
 	require.NoError(t, err)
-	return slices.Sorted(maps.Keys(rows))
+	keys := slices.Sorted(maps.Keys(rows))
+	return keys
 }

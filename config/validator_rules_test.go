@@ -83,7 +83,8 @@ func TestDefaultValidator_RuleChecksAreDeclarationsOnly(t *testing.T) {
 	ran := 0
 	require.NoError(t, v.RegisterValidation("even", func(fl validator.FieldLevel) bool {
 		ran++
-		return fl.Field().Int()%2 == 0
+		ok := fl.Field().Int()%2 == 0
+		return ok
 	}))
 	_, err = Decode[evenCfg](t.Context(), map[string]any{"count": 3}, WithValidator(v))
 	require.ErrorIs(t, err, ErrValidation)
@@ -206,7 +207,10 @@ type unreadKey struct {
 	Name string `validate:"maxx=1"`
 }
 
-func (k unreadKey) MarshalText() ([]byte, error) { return []byte(k.Name), nil }
+func (k unreadKey) MarshalText() ([]byte, error) {
+	text := []byte(k.Name)
+	return text, nil
+}
 
 func (k *unreadKey) UnmarshalText(b []byte) error { k.Name = string(b); return nil }
 
@@ -600,7 +604,10 @@ func TestDefaultValidator_KeyCheckRuleThatCannotApplyIsSchemaError(t *testing.T)
 		want  string
 	}{
 		{"DecodeKey up front", func() error { _, err := DecodeKey[applyDiveOnIntCfg](t.Context(), "count", 1); return err }, upFront},
-		{"CheckKey up front", func() error { return CheckKey[applyDiveOnIntCfg](t.Context(), "count", 1) }, upFront},
+		{"CheckKey up front", func() error {
+			err := CheckKey[applyDiveOnIntCfg](t.Context(), "count", 1)
+			return err
+		}, upFront},
 		{"DecodeEdits up front", func() error {
 			_, err := DecodeEdits[applyDiveOnIntCfg](t.Context(), nil, map[string]any{"count": 1})
 			return err
@@ -609,7 +616,10 @@ func TestDefaultValidator_KeyCheckRuleThatCannotApplyIsSchemaError(t *testing.T)
 			_, err := DecodeKey[behindDivePointerCfg](t.Context(), "section.count", 1)
 			return err
 		}, atValidation},
-		{"CheckKey at validation", func() error { return CheckKey[behindDivePointerCfg](t.Context(), "section.count", 1) }, atValidation},
+		{"CheckKey at validation", func() error {
+			err := CheckKey[behindDivePointerCfg](t.Context(), "section.count", 1)
+			return err
+		}, atValidation},
 		{"DecodeEdits at validation", func() error {
 			_, err := DecodeEdits[behindDivePointerCfg](t.Context(), nil, map[string]any{"section.count": 1})
 			return err

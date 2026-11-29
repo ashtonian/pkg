@@ -42,20 +42,22 @@ func TestWithPostLoad_RunsBeforeValidation(t *testing.T) {
 	path := writeYAML(t, "raw: hello\n")
 
 	// Without the hook, Derived is empty and validation must fail.
-	if _, err := Load[postLoadCfg](t.Context(), WithRequiredFile(path)); err == nil {
+	_, err := Load[postLoadCfg](t.Context(), WithRequiredFile(path))
+	if err == nil {
 		t.Fatal("expected validation to fail with Derived unset")
 	} else if !errors.Is(err, ErrValidation) {
 		t.Fatalf("expected ErrValidation, got: %v", err)
 	}
 
 	// With the hook, Derived is populated by the time the validator sees it.
-	if _, err := Load[postLoadCfg](t.Context(),
+	_, err = Load[postLoadCfg](t.Context(),
 		WithRequiredFile(path),
 		WithPostLoad(func(_ context.Context, c *postLoadCfg) error {
 			c.Derived = c.Raw
 			return nil
 		}),
-	); err != nil {
+	)
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -73,7 +75,8 @@ func TestWithPostLoad_RunsAfterSecrets(t *testing.T) {
 		}),
 		WithPostLoad(func(_ context.Context, c *postLoadCfg) error {
 			if c.Secret != "resolved" {
-				return fmt.Errorf("hook ran before secrets: Secret = %q", c.Secret)
+				err := fmt.Errorf("hook ran before secrets: Secret = %q", c.Secret)
+				return err
 			}
 			c.Derived = c.Secret + "-derived"
 			return nil
@@ -101,7 +104,9 @@ func TestWithPostLoad_ErrorAbortsLoad(t *testing.T) {
 	if !errors.Is(err, ErrPostLoad) {
 		t.Errorf("expected ErrPostLoad, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), sentinel.Error()) {
+	msg := err.Error()
+	sentinelMsg := sentinel.Error()
+	if !strings.Contains(msg, sentinelMsg) {
 		t.Errorf("error should carry the hook's message, got: %v", err)
 	}
 }
@@ -132,7 +137,8 @@ func TestWithPostLoad_FirstErrorStopsTheChain(t *testing.T) {
 		WithPostLoad(func(_ context.Context, _ *postLoadCfg) error { ran = append(ran, "first"); return nil }),
 		WithPostLoad(func(_ context.Context, _ *postLoadCfg) error {
 			ran = append(ran, "second")
-			return errors.New("stop here")
+			err := errors.New("stop here")
+			return err
 		}),
 		WithPostLoad(func(_ context.Context, _ *postLoadCfg) error { ran = append(ran, "third"); return nil }),
 	)
@@ -169,8 +175,10 @@ func TestWithPostLoad_ReceivesCallerContext(t *testing.T) {
 	_, err := Load[postLoadCfg](ctx,
 		WithRequiredFile(path),
 		WithPostLoad(func(hookCtx context.Context, c *postLoadCfg) error {
-			if got := hookCtx.Value(ctxKey{}); got != "carried" {
-				return fmt.Errorf("hook ctx value = %v, want %q", got, "carried")
+			got := hookCtx.Value(ctxKey{})
+			if got != "carried" {
+				err := fmt.Errorf("hook ctx value = %v, want %q", got, "carried")
+				return err
 			}
 			c.Derived = "ok"
 			return nil
@@ -191,7 +199,8 @@ func TestWithPostLoad_ReloaderPreservesConfigOnHookFailure(t *testing.T) {
 		t.Context(),
 		[]Option{WithRequiredFile(path), WithPostLoad(func(_ context.Context, c *postLoadCfg) error {
 			if failing {
-				return errors.New("derivation rejected the new file")
+				err := errors.New("derivation rejected the new file")
+				return err
 			}
 			c.Derived = c.Raw
 			return nil
@@ -200,18 +209,21 @@ func TestWithPostLoad_ReloaderPreservesConfigOnHookFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if r.Config().Derived != "first" {
+	config := r.Config()
+	if config.Derived != "first" {
 		t.Fatalf("initial Derived = %q, want %q", r.Config().Derived, "first")
 	}
 
 	failing = true
-	if _, err := r.Reload(context.Background()); err == nil {
+	_, err = r.Reload(context.Background())
+	if err == nil {
 		t.Fatal("expected the reload to fail")
 	} else if !errors.Is(err, ErrReload) {
 		t.Errorf("expected ErrReload, got: %v", err)
 	}
 
-	if got := r.Config().Derived; got != "first" {
+	got := r.Config().Derived
+	if got != "first" {
 		t.Errorf("Derived = %q, want %q — a failed hook must not publish a config", got, "first")
 	}
 }

@@ -16,7 +16,8 @@ import (
 // field named twice is refused, since only its first mention can order.
 func ParseSort(schema *SortSchema, sortParam string) (*SortResult, error) {
 	if schema == nil {
-		return nil, core.NewError(ECodeSortFieldNotAllowed, "no sort schema provided")
+		err := core.NewError(ECodeSortFieldNotAllowed, "no sort schema provided")
+		return nil, err
 	}
 
 	maxFields := schema.MaxFields
@@ -33,23 +34,27 @@ func ParseSort(schema *SortSchema, sortParam string) (*SortResult, error) {
 	}
 	if len(parts) == 0 {
 		if schema.DefaultField == "" {
-			return &SortResult{}, nil
+			sort := &SortResult{}
+			return sort, nil
 		}
 		fieldSchema, ok := schema.Fields[schema.DefaultField]
 		if !ok {
-			return &SortResult{}, nil
+			sort := &SortResult{}
+			return sort, nil
 		}
 		dir := schema.DefaultDir
 		if dir == "" {
 			dir = SortAsc
 		}
-		return &SortResult{
+		sort := &SortResult{
 			Fields: []SortField{{Name: schema.DefaultField, Schema: fieldSchema, Direction: dir}},
-		}, nil
+		}
+		return sort, nil
 	}
 
 	if len(parts) > maxFields {
-		return nil, core.NewError(ECodeSortFieldLimit, fmt.Sprintf("sort field count %d exceeds maximum %d", len(parts), maxFields))
+		err := core.NewError(ECodeSortFieldLimit, fmt.Sprintf("sort field count %d exceeds maximum %d", len(parts), maxFields))
+		return nil, err
 	}
 
 	fields := make([]SortField, 0, len(parts))
@@ -64,10 +69,14 @@ func ParseSort(schema *SortSchema, sortParam string) (*SortResult, error) {
 		}
 		fieldSchema, ok := schema.Fields[name]
 		if !ok {
-			return nil, core.NewError(ECodeSortFieldNotAllowed, fmt.Sprintf("sort field '%s' is not allowed", name),
+			err := core.NewError(ECodeSortFieldNotAllowed, fmt.Sprintf("sort field '%s' is not allowed", name),
 				core.WithField(name))
+			return nil, err
 		}
-		named := slices.ContainsFunc(fields, func(f SortField) bool { return f.Name == name })
+		named := slices.ContainsFunc(fields, func(f SortField) bool {
+			matched := f.Name == name
+			return matched
+		})
 		if named {
 			twice := core.NewError(ECodeSortFieldNotAllowed, fmt.Sprintf("sort field '%s' is named more than once", name),
 				core.WithField(name))
@@ -76,7 +85,8 @@ func ParseSort(schema *SortSchema, sortParam string) (*SortResult, error) {
 		fields = append(fields, SortField{Name: name, Schema: fieldSchema, Direction: dir})
 	}
 
-	return &SortResult{Fields: fields}, nil
+	sort := &SortResult{Fields: fields}
+	return sort, nil
 }
 
 // ToSQL renders the sort's ORDER BY in dialect d, as a keyset orders it:
@@ -86,5 +96,6 @@ func (s *SortResult) ToSQL(d Dialect) string {
 	if s == nil || len(s.Fields) == 0 {
 		return ""
 	}
-	return OrderByKeys(d, Keyset(s), false)
+	sql := OrderByKeys(d, Keyset(s), false)
+	return sql
 }

@@ -21,7 +21,8 @@ func TestProtoRegistered(t *testing.T) {
 }
 
 func TestProtoCodecContentType(t *testing.T) {
-	if Codec.ContentType() != httpx.ContentTypeProtobuf {
+	contentType := Codec.ContentType()
+	if contentType != httpx.ContentTypeProtobuf {
 		t.Errorf("expected content type %s, got %s", httpx.ContentTypeProtobuf, Codec.ContentType())
 	}
 }
@@ -34,7 +35,8 @@ func TestProtoCodecNonProtoValue(t *testing.T) {
 	}
 
 	for _, v := range []any{new(string), new(*string), (**wrapperspb.StringValue)(nil), nil} {
-		if err := Codec.Decode([]byte{}, v); err == nil {
+		err = Codec.Decode([]byte{}, v)
+		if err == nil {
 			t.Errorf("decoding into %T: expected an error", v)
 		}
 	}
@@ -50,29 +52,40 @@ func TestProtoCodecDecodesThroughAMessagePointer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var msg *wrapperspb.StringValue
-	if err := Codec.Decode(data, &msg); err != nil || msg.GetValue() != "hello" {
+	err = Codec.Decode(data, &msg)
+	unexpected := err != nil || msg.GetValue() != "hello"
+	if unexpected {
 		t.Fatalf("**StringValue: %v, %v", msg, err)
 	}
 	existing := wrapperspb.String("old")
 	kept := existing
-	if err := Codec.Decode(data, &kept); err != nil || kept != existing || existing.GetValue() != "hello" {
+	err = Codec.Decode(data, &kept)
+	unexpected = err != nil || kept != existing || existing.GetValue() != "hello"
+	if unexpected {
 		t.Fatalf("an existing message was replaced or not decoded: %v, %v", kept, err)
 	}
 	var defined stringValuePtr
-	if err := Codec.Decode(data, &defined); err != nil || defined == nil || (*wrapperspb.StringValue)(defined).GetValue() != "hello" {
+	err = Codec.Decode(data, &defined)
+	unexpected = err != nil || defined == nil || (*wrapperspb.StringValue)(defined).GetValue() != "hello"
+	if unexpected {
 		t.Fatalf("defined pointer: %v, %v", defined, err)
 	}
 
 	resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {httpx.ContentTypeProtobuf}}, Body: io.NopCloser(bytes.NewReader(data))}
 	var explicit *wrapperspb.StringValue
-	if err := httpx.DecodeResponse(resp, Codec, &explicit); err != nil || explicit.GetValue() != "hello" {
+	err = httpx.DecodeResponse(resp, Codec, &explicit)
+	unexpected = err != nil || explicit.GetValue() != "hello"
+	if unexpected {
 		t.Fatalf("DecodeResponse: %v, %v", explicit, err)
 	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	roundTrip, err := f(r)
+	return roundTrip, err
+}
 
 func TestDoDecodesIntoAGeneratedMessage(t *testing.T) {
 	data, err := protobuf.Marshal(wrapperspb.String("hello"))
@@ -81,18 +94,21 @@ func TestDoDecodesIntoAGeneratedMessage(t *testing.T) {
 	}
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		h := http.Header{"Content-Type": {httpx.ContentTypeProtobuf}}
-		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(data)), Request: r}, nil
+		response := &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(data)), Request: r}
+		return response, nil
 	})}
 	req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/msg", nil)
 	msg, _, err := httpx.Do[*wrapperspb.StringValue](client, req)
 	if err != nil {
 		t.Fatalf("Do[*T]: %v", err)
 	}
-	if msg.GetValue() != "hello" {
+	s := msg.GetValue()
+	if s != "hello" {
 		t.Fatalf("decoded %q", msg.GetValue())
 	}
 	defined, _, err := httpx.Do[stringValuePtr](client, req)
-	if err != nil || (*wrapperspb.StringValue)(defined).GetValue() != "hello" {
+	unexpected := err != nil || (*wrapperspb.StringValue)(defined).GetValue() != "hello"
+	if unexpected {
 		t.Fatalf("Do[stringValuePtr]: %v, %v", defined, err)
 	}
 }

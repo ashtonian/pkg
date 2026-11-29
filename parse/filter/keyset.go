@@ -75,7 +75,10 @@ func Keyset(sort *SortResult, tieBreakers ...CursorKey) []CursorKey {
 		direction = keys[0].Direction
 	}
 	for _, tieBreaker := range tieBreakers {
-		named := slices.ContainsFunc(keys, func(k CursorKey) bool { return k.Name == tieBreaker.Name })
+		named := slices.ContainsFunc(keys, func(k CursorKey) bool {
+			ok := k.Name == tieBreaker.Name
+			return ok
+		})
 		if tieBreaker.Name == "" || named {
 			continue
 		}
@@ -99,24 +102,29 @@ type CursorPlan struct {
 // (a page's start cursor).
 func (p CursorPlan) Token(reverse bool, get func(column string) (any, error)) (*PageToken, error) {
 	if len(p.Keys) == 0 {
-		return nil, errors.New("cursor: no sort fields and no tie-breaker")
+		err := errors.New("cursor: no sort fields and no tie-breaker")
+		return nil, err
 	}
 	fields := make([]CursorField, len(p.Keys))
 	for i, k := range p.Keys {
 		if k.Column == "" {
-			return nil, fmt.Errorf("cursor key %q has no row column", k.Name)
+			err := fmt.Errorf("cursor key %q has no row column", k.Name)
+			return nil, err
 		}
 		raw, err := get(k.Column)
 		if err != nil {
-			return nil, fmt.Errorf("cursor key %q: %w", k.Name, err)
+			err = fmt.Errorf("cursor key %q: %w", k.Name, err)
+			return nil, err
 		}
 		v, err := KeyValue(k, raw)
 		if err != nil {
-			return nil, fmt.Errorf("cursor key %q: %w", k.Name, err)
+			err = fmt.Errorf("cursor key %q: %w", k.Name, err)
+			return nil, err
 		}
 		fields[i] = CursorField{Name: k.Name, Value: v, Direction: k.Direction}
 	}
-	return &PageToken{Fields: fields, Reverse: reverse}, nil
+	token := &PageToken{Fields: fields, Reverse: reverse}
+	return token, nil
 }
 
 // KeyValue is a row's canonical value for key k, given raw, the row's value
@@ -145,12 +153,14 @@ func KeyValue(k CursorKey, raw any) (any, error) {
 		raw = member
 	}
 	if !core.IsKeyType(k.DataType) {
-		return CursorValue(raw)
+		cursorValue, err := CursorValue(raw)
+		return cursorValue, err
 	}
 	t := k.valueType()
 	v, _, err := core.StoredScalar(t.Type, t.NumberKind, raw)
 	if err != nil {
-		return nil, fmt.Errorf("cursor: %s key: %w", k.DataType, err)
+		err = fmt.Errorf("cursor: %s key: %w", k.DataType, err)
+		return nil, err
 	}
 	return v, nil
 }
@@ -168,7 +178,8 @@ func KeyValue(k CursorKey, raw any) (any, error) {
 func CursorValue(v any) (any, error) {
 	v, null, err := core.StoredValue(v)
 	if err != nil {
-		return nil, fmt.Errorf("cursor: %w", err)
+		err = fmt.Errorf("cursor: %w", err)
+		return nil, err
 	}
 	if null {
 		return nil, nil
@@ -177,53 +188,73 @@ func CursorValue(v any) (any, error) {
 	case string, bool, int64:
 		return t, nil
 	case time.Time:
-		return core.FormatTimestamp(t), nil
+		cursorValue := core.FormatTimestamp(t)
+		return cursorValue, nil
 	case []byte:
-		return nil, errors.New("cursor: byte-slice keys are not supported")
+		err = errors.New("cursor: byte-slice keys are not supported")
+		return nil, err
 	case core.Decimal:
-		return cursorDecimalValue(t)
+		var cursorValue any
+		cursorValue, err = cursorDecimalValue(t)
+		return cursorValue, err
 	case encoding.TextMarshaler:
-		return cursorTextValue(t)
+		var cursorValue any
+		cursorValue, err = cursorTextValue(t)
+		return cursorValue, err
 	}
 	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
+	kind := rv.Kind()
+	switch kind {
 	case reflect.String:
-		return rv.String(), nil
+		cursorValue := rv.String()
+		return cursorValue, nil
 	case reflect.Bool:
-		return rv.Bool(), nil
+		cursorValue := rv.Bool()
+		return cursorValue, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return rv.Int(), nil
+		cursorValue := rv.Int()
+		return cursorValue, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		u := rv.Uint()
 		if u > math.MaxInt64 {
 			return u, nil
 		}
-		return int64(u), nil
+		cursorValue := int64(u)
+		return cursorValue, nil
 	case reflect.Float32, reflect.Float64:
-		return rv.Float(), nil
+		cursorValue := rv.Float()
+		return cursorValue, nil
 	case reflect.Struct:
-		if core.IsDecimalType(rv.Type()) {
-			return cursorDecimalValue(v) // its pointer has the method set
+		rvType := rv.Type()
+		if core.IsDecimalType(rvType) {
+			var cursorValue any
+			cursorValue, err = cursorDecimalValue(v) // its pointer has the method set
+			return cursorValue, err
 		}
 		// Sort schema generation also accepts pointer-receiver scalar
 		// codecs. A value extracted from a row need not be addressable;
 		// give the codec a copy instead of losing its pointer methods.
-		if reflect.PointerTo(rv.Type()).Implements(textMarshalerType) {
+		pointerTo := reflect.PointerTo(rv.Type())
+		if pointerTo.Implements(textMarshalerType) {
 			pv := reflect.New(rv.Type())
 			pv.Elem().Set(rv)
 			p, ok := pv.Interface().(encoding.TextMarshaler)
 			if ok {
-				return cursorTextValue(p)
+				var cursorValue any
+				cursorValue, err = cursorTextValue(p)
+				return cursorValue, err
 			}
 		}
 	}
-	return nil, fmt.Errorf("cursor: unsupported key type %s", gowalker.TypeText(reflect.TypeOf(v)))
+	err = fmt.Errorf("cursor: unsupported key type %s", gowalker.TypeText(reflect.TypeOf(v)))
+	return nil, err
 }
 
 func cursorDecimalValue(v any) (any, error) {
 	text, err := core.DecimalText(v)
 	if err != nil {
-		return nil, fmt.Errorf("cursor: %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+		err = fmt.Errorf("cursor: %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+		return nil, err
 	}
 	return text, nil
 }
@@ -231,9 +262,11 @@ func cursorDecimalValue(v any) (any, error) {
 func cursorTextValue(v encoding.TextMarshaler) (any, error) {
 	b, err := v.MarshalText()
 	if err != nil {
-		return nil, fmt.Errorf("cursor: marshalling %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+		err = fmt.Errorf("cursor: marshalling %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+		return nil, err
 	}
-	return string(b), nil
+	s := string(b)
+	return s, nil
 }
 
 // CompareKeyValues orders two key values (KeyValue) of key k in the
@@ -242,13 +275,15 @@ func cursorTextValue(v encoding.TextMarshaler) (any, error) {
 // by code point, false before true. Direction is not applied. Two values
 // k's type cannot compare are an error, never ordered by their text.
 func CompareKeyValues(k CursorKey, a, b any) (int, error) {
-	return compareKeyValues(k.Name, k.valueType(), a, b)
+	keyValues, err := compareKeyValues(k.Name, k.valueType(), a, b)
+	return keyValues, err
 }
 
 func compareKeyValues(name string, t core.TypeInfo, a, b any) (int, error) {
 	c, err := core.CompareCanonical(t, a, b)
 	if err != nil {
-		return 0, fmt.Errorf("comparing values of key %q: %w", name, err)
+		err = fmt.Errorf("comparing values of key %q: %w", name, err)
+		return 0, err
 	}
 	return c, nil
 }
@@ -289,7 +324,10 @@ type SortValue struct {
 func (v SortValue) Value() any { return v.value }
 
 // Null reports NULL: a NULL column, or a path member that is absent.
-func (v SortValue) Null() bool { return v.value == nil }
+func (v SortValue) Null() bool {
+	null := v.value == nil
+	return null
+}
 
 // Read is raw, a row's value of the key's column, read to the key's value
 // (KeyValue).
@@ -298,7 +336,8 @@ func (o *KeyValueOrder) Read(raw any) (SortValue, error) {
 	if err != nil {
 		return SortValue{}, err
 	}
-	return o.held(v), nil
+	held := o.held(v)
+	return held, nil
 }
 
 // ReadCursor is v, the value a validated cursor (ValidateCursor) holds for
@@ -306,9 +345,11 @@ func (o *KeyValueOrder) Read(raw any) (SortValue, error) {
 func (o *KeyValueOrder) ReadCursor(v any) (SortValue, error) {
 	held, err := cursorKeyValue(o.key, v)
 	if err != nil {
-		return SortValue{}, fmt.Errorf("cursor value for key %q: %w", o.key.Name, err)
+		err = fmt.Errorf("cursor value for key %q: %w", o.key.Name, err)
+		return SortValue{}, err
 	}
-	return o.held(held), nil
+	oHeld := o.held(held)
+	return oHeld, nil
 }
 
 func (o *KeyValueOrder) held(v any) SortValue {
@@ -321,22 +362,26 @@ func (o *KeyValueOrder) held(v any) SortValue {
 // the values they hold.
 func (o *KeyValueOrder) Compare(a, b SortValue) (int, error) {
 	if a.byText && b.byText {
-		return strings.Compare(a.text, b.text), nil
+		compare := strings.Compare(a.text, b.text)
+		return compare, nil
 	}
-	return compareKeyValues(o.key.Name, o.t, a.value, b.value)
+	compare, err := compareKeyValues(o.key.Name, o.t, a.value, b.value)
+	return compare, err
 }
 
 // numberPath reports an int or float path key, whose values are its
 // members' canonical decimal text (KeyValue).
 func (k CursorKey) numberPath() bool {
-	return k.Path != nil && (k.DataType == core.FieldTypeInt || k.DataType == core.FieldTypeFloat)
+	numberPath := k.Path != nil && (k.DataType == core.FieldTypeInt || k.DataType == core.FieldTypeFloat)
+	return numberPath
 }
 
 // valueType is the type k's values (KeyValue) are of: a path's member's
 // (memberType), a decimal for a number path, otherwise k's own.
 func (k CursorKey) valueType() core.TypeInfo {
 	if k.Path != nil {
-		return memberType(k.DataType)
+		valueType := memberType(k.DataType)
+		return valueType
 	}
 	info := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind}
 	return info
@@ -346,7 +391,8 @@ func (k CursorKey) valueType() core.TypeInfo {
 // backward seek.
 func effectiveDirection(k CursorKey, reverse bool) SortDirection {
 	if reverse {
-		return ReverseDirection(k.Direction)
+		direction := ReverseDirection(k.Direction)
+		return direction
 	}
 	return k.Direction
 }
@@ -355,26 +401,35 @@ func effectiveDirection(k CursorKey, reverse bool) SortDirection {
 // extraction.
 func keyValue(d Dialect, k CursorKey) string {
 	if k.Path != nil {
-		return d.PathExpr(k.Path, k.DataType)
+		pathExpr := d.PathExpr(k.Path, k.DataType)
+		return pathExpr
 	}
 	switch k.DataType {
 	case core.FieldTypeDate:
-		return d.ReadColumn(k.sql(d), core.SQLDate)
+		column := d.ReadColumn(k.sql(d), core.SQLDate)
+		return column
 	case core.FieldTypeDecimal:
-		return d.DecimalValue(keyDecimal(d, k))
+		decimalValue := d.DecimalValue(keyDecimal(d, k))
+		return decimalValue
 	}
-	return k.sql(d)
+	sql := k.sql(d)
+	return sql
 }
 
 // sql is the SQL that reads the key's column (columnSQL).
-func (k CursorKey) sql(d Dialect) string { return columnSQL(d, k.Table, k.Column, k.Expr) }
+func (k CursorKey) sql(d Dialect) string {
+	sql := columnSQL(d, k.Table, k.Column, k.Expr)
+	return sql
+}
 
 // keyDecimal is the operand a decimal key's value is read from.
 func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 	if k.Path != nil {
-		return DecimalMember(k.Path)
+		decimal := DecimalMember(k.Path)
+		return decimal
 	}
-	return DecimalColumn(k.sql(d))
+	decimal := DecimalColumn(k.sql(d))
+	return decimal
 }
 
 // keyExpr is a key's ordering expression: text keys (codePointKey) order
@@ -383,11 +438,14 @@ func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 func keyExpr(d Dialect, k CursorKey) string {
 	switch {
 	case codePointKey(k):
-		return d.CodePointOrder(keyValue(d, k))
+		expr := d.CodePointOrder(keyValue(d, k))
+		return expr
 	case k.DataType == core.FieldTypeDecimal:
-		return d.DecimalOrder(keyDecimal(d, k))
+		expr := d.DecimalOrder(keyDecimal(d, k))
+		return expr
 	}
-	return keyValue(d, k)
+	expr := keyValue(d, k)
+	return expr
 }
 
 // bareColumn reports whether k's seek element is its column itself, as an
@@ -400,13 +458,15 @@ func bareColumn(d Dialect, k CursorKey) bool {
 	if k.Expr != "" || k.Path != nil {
 		return false
 	}
-	return codePointKey(k) || keyExpr(d, k) == k.sql(d)
+	ok := codePointKey(k) || keyExpr(d, k) == k.sql(d)
+	return ok
 }
 
 // codePointKey reports whether k orders as text by code point: a string,
 // or a path's timestamp or UUID member, which a document holds as text.
 func codePointKey(k CursorKey) bool {
-	return k.DataType == core.FieldTypeString || (k.Path != nil && (k.DataType == core.FieldTypeTimestamp || k.DataType == core.FieldTypeUUID))
+	ok := k.DataType == core.FieldTypeString || (k.Path != nil && (k.DataType == core.FieldTypeTimestamp || k.DataType == core.FieldTypeUUID))
+	return ok
 }
 
 // OrderByKeys renders the ORDER BY clause that walks keys forwards, or
@@ -427,7 +487,8 @@ func OrderByKeys(d Dialect, keys []CursorKey, reverse bool) string {
 			sb.WriteString(", ")
 		}
 		sb.WriteString(keyExpr(d, k))
-		if effectiveDirection(k, reverse) == SortDesc {
+		direction := effectiveDirection(k, reverse)
+		if direction == SortDesc {
 			sb.WriteString(" DESC")
 			if k.Nullable {
 				sb.WriteString(" NULLS FIRST")
@@ -439,7 +500,8 @@ func OrderByKeys(d Dialect, keys []CursorKey, reverse bool) string {
 			}
 		}
 	}
-	return sb.String()
+	orderByKeys := sb.String()
+	return orderByKeys
 }
 
 // SeekPredicate renders the predicate holding the rows strictly after
@@ -450,10 +512,12 @@ func OrderByKeys(d Dialect, keys []CursorKey, reverse bool) string {
 // bind binds one value and returns its placeholder; every non-null value is
 // bound, never spliced into the SQL.
 func SeekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any) string) (string, error) {
-	if err := ValidateCursor(token, keys); err != nil {
+	err := ValidateCursor(token, keys)
+	if err != nil {
 		return "", err
 	}
-	return seekPredicate(d, keys, token, bind)
+	predicate, err := seekPredicate(d, keys, token, bind)
+	return predicate, err
 }
 
 // seekPredicate renders "rows strictly after the token" in the walk order.
@@ -487,7 +551,8 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 			}
 			param, err := d.param(t, v)
 			if err != nil {
-				return "", core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name), core.WithCause(err))
+				err = core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name), core.WithCause(err))
+				return "", err
 			}
 			phs[i] = bind(param)
 			switch {
@@ -497,7 +562,8 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 				phs[i] = d.pathNumberBound(phs[i])
 			}
 		}
-		if k.Nullable || v == nil || effectiveDirection(k, token.Reverse) != effectiveDirection(keys[0], token.Reverse) {
+		matched := k.Nullable || v == nil || effectiveDirection(k, token.Reverse) != effectiveDirection(keys[0], token.Reverse)
+		if matched {
 			native = false
 		}
 	}
@@ -514,7 +580,8 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 			exprs[i] = keyExpr(d, k)
 		}
 		op := ">"
-		if effectiveDirection(keys[0], token.Reverse) == SortDesc {
+		direction := effectiveDirection(keys[0], token.Reverse)
+		if direction == SortDesc {
 			op = "<"
 		}
 		seek := "(" + strings.Join(exprs, ", ") + ") " + op + " (" + strings.Join(phs, ", ") + ")"
@@ -526,7 +593,8 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 		// comparison scans the index, and so does the OR expansion over
 		// three keys or more. The row value implies the bound, which an
 		// index on the expression seeks on every dialect.
-		return "(" + exprs[0] + " " + op + "= " + phs[0] + " AND " + seek + ")", nil
+		predicate := "(" + exprs[0] + " " + op + "= " + phs[0] + " AND " + seek + ")"
+		return predicate, nil
 	}
 
 	var branches []string
@@ -549,7 +617,8 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 	if len(branches) == 0 {
 		return "1=0", nil
 	}
-	return "(" + strings.Join(branches, " OR ") + ")", nil
+	predicate := "(" + strings.Join(branches, " OR ") + ")"
+	return predicate, nil
 }
 
 // readsAsNull reports false: float8 and numeric hold NaN and the
@@ -563,7 +632,8 @@ func (PostgresDialect) param(t core.TypeInfo, v any) (any, error) {
 	if !core.IsKeyType(t.Type) {
 		return v, nil
 	}
-	return pgParam(t, v)
+	param, err := pgParam(t, v)
+	return param, err
 }
 
 // param is v itself: SQLite's driver binds a column's canonical value as it
@@ -575,17 +645,24 @@ func (SQLiteDialect) param(_ core.TypeInfo, v any) (any, error) { return v, nil 
 // and parse_decimal reads any other text as NULL.
 func (SQLiteDialect) readsAsNull(t core.FieldType, v any) bool {
 	f, isFloat := v.(float64)
-	return (isFloat && math.IsNaN(f)) || (t == core.FieldTypeDecimal && core.NonFinite(t, v))
+	readsAsNull := (isFloat && math.IsNaN(f)) || (t == core.FieldTypeDecimal && core.NonFinite(t, v))
+	return readsAsNull
 }
 
 // pathNumberBound reads the bound through DecimalOrder: a number member
 // orders as numeric, exactly.
-func (d PostgresDialect) pathNumberBound(ph string) string { return d.DecimalOrder(DecimalParam(ph)) }
+func (d PostgresDialect) pathNumberBound(ph string) string {
+	pathNumberBound := d.DecimalOrder(DecimalParam(ph))
+	return pathNumberBound
+}
 
 // pathNumberBound casts the bound AS NUMERIC: an INTEGER where its text is
 // one within 64 bits, otherwise the REAL nearest it, as json_extract reads
 // a number member.
-func (SQLiteDialect) pathNumberBound(ph string) string { return "CAST(" + ph + " AS NUMERIC)" }
+func (SQLiteDialect) pathNumberBound(ph string) string {
+	pathNumberBound := "CAST(" + ph + " AS NUMERIC)"
+	return pathNumberBound
+}
 
 // afterExpr is "expr orders strictly after v" in direction dir, with NULL
 // greatest; "" means no value orders after v.
@@ -595,14 +672,18 @@ func afterExpr(expr string, nullable bool, v any, ph string, dir SortDirection) 
 			return ""
 		}
 		if nullable {
-			return "(" + expr + " > " + ph + " OR " + expr + " IS NULL)"
+			s := "(" + expr + " > " + ph + " OR " + expr + " IS NULL)"
+			return s
 		}
-		return expr + " > " + ph
+		s := expr + " > " + ph
+		return s
 	}
 	if v == nil {
-		return expr + " IS NOT NULL"
+		s := expr + " IS NOT NULL"
+		return s
 	}
-	return expr + " < " + ph
+	s := expr + " < " + ph
+	return s
 }
 
 // ValidateCursor rejects a token whose field list disagrees with the active
@@ -622,14 +703,16 @@ func ValidateCursor(token *PageToken, keys []CursorKey) error {
 		}
 	}
 	if mismatch {
-		return core.NewError(ECodeInvalidCursor, "cursor does not match the active sort")
+		err := core.NewError(ECodeInvalidCursor, "cursor does not match the active sort")
+		return err
 	}
 	values := make([]any, len(keys))
 	for i, k := range keys {
 		v, err := cursorKeyValue(k, token.Fields[i].Value)
 		if err != nil {
-			return core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name),
+			err = core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name),
 				core.WithCause(err))
+			return err
 		}
 		values[i] = v
 	}
@@ -650,12 +733,15 @@ func cursorKeyValue(k CursorKey, raw any) (any, error) {
 		return nil, err
 	case v == nil:
 		if !k.Nullable {
-			return nil, errors.New("null is not allowed")
+			err = errors.New("null is not allowed")
+			return nil, err
 		}
 		return nil, nil
 	case k.numberPath():
 		// An earlier release's token carries an int64 or float64: it resumes.
-		return core.NormalizeScalar(core.FieldTypeDecimal, reflect.Invalid, v)
+		var scalar any
+		scalar, err = core.NormalizeScalar(core.FieldTypeDecimal, reflect.Invalid, v)
+		return scalar, err
 	}
 	v, err = core.NormalizeStored(k.DataType, k.NumberKind, v)
 	if err != nil {
@@ -733,14 +819,16 @@ func EncodeCursor(token *PageToken) (string, error) {
 	}
 	cur, err := cursor.Encode(*token, cursor.WithGeneration(cursorGeneration))
 	if err != nil {
-		return "", fmt.Errorf("encoding cursor: %w", err)
+		err = fmt.Errorf("encoding cursor: %w", err)
+		return "", err
 	}
 	if len(cur) > maxCursorLen {
 		names := make([]string, len(token.Fields))
 		for i, f := range token.Fields {
 			names[i] = f.Name
 		}
-		return "", core.NewError(ECodeCursorTooLarge, fmt.Sprintf("the sort values at this page boundary (%s) encode to a %d-byte cursor, over the %d-byte limit; sort by a shorter field", strings.Join(names, ", "), len(cur), maxCursorLen))
+		err = core.NewError(ECodeCursorTooLarge, fmt.Sprintf("the sort values at this page boundary (%s) encode to a %d-byte cursor, over the %d-byte limit; sort by a shorter field", strings.Join(names, ", "), len(cur), maxCursorLen))
+		return "", err
 	}
 	return cur, nil
 }
@@ -750,13 +838,16 @@ func EncodeCursor(token *PageToken) (string, error) {
 // rejected as malformed.
 func DecodeCursor(encoded string) (*PageToken, error) {
 	invalid := func(msg string, cause error) error {
-		return core.NewError(ECodeInvalidCursor, msg, core.WithCause(cause))
+		err := core.NewError(ECodeInvalidCursor, msg, core.WithCause(cause))
+		return err
 	}
 	if encoded == "" {
-		return nil, invalid("cursor is empty", nil)
+		err := invalid("cursor is empty", nil)
+		return nil, err
 	}
 	if len(encoded) > maxCursorLen {
-		return nil, invalid("cursor is too long", nil)
+		err := invalid("cursor is too long", nil)
+		return nil, err
 	}
 	token, err := cursor.Decode[PageToken](
 		encoded,
@@ -767,7 +858,8 @@ func DecodeCursor(encoded string) (*PageToken, error) {
 		if errors.Is(err, cursor.ErrCursorGeneration) {
 			msg = "unsupported cursor version"
 		}
-		return nil, invalid(msg, err)
+		err = invalid(msg, err)
+		return nil, err
 	}
 	for i, f := range token.Fields {
 		switch f.Value.(type) {
@@ -775,15 +867,18 @@ func DecodeCursor(encoded string) (*PageToken, error) {
 			int, int8, int16, int32, int64,
 			uint, uint8, uint16, uint32, uint64:
 		default:
-			return nil, invalid("invalid cursor data", fmt.Errorf("field %q holds %s", f.Name, gowalker.TypeText(reflect.TypeOf(f.Value))))
+			err = invalid("invalid cursor data", fmt.Errorf("field %q holds %s", f.Name, gowalker.TypeText(reflect.TypeOf(f.Value))))
+			return nil, err
 		}
 		v, err := CursorValue(f.Value)
 		if err != nil {
-			return nil, invalid("invalid cursor data", err)
+			err = invalid("invalid cursor data", err)
+			return nil, err
 		}
 		token.Fields[i].Value = v
 	}
-	return &token, nil
+	pageToken := &token
+	return pageToken, nil
 }
 
 // --- Pages ---
@@ -827,7 +922,8 @@ type Page[T any] struct {
 // page holds at least one row, and the query fetched limit+1.
 func NewPage[T any](items []T, limit int, plan CursorPlan, value func(item T, column string) (any, error)) (*Page[T], error) {
 	if limit < 1 {
-		return nil, fmt.Errorf("building page: limit %d is below 1", limit)
+		err := fmt.Errorf("building page: limit %d is below 1", limit)
+		return nil, err
 	}
 	if len(items) == 0 {
 		// A query that matches nothing leaves its rows nil.
@@ -854,17 +950,25 @@ func NewPage[T any](items []T, limit int, plan CursorPlan, value func(item T, co
 	}
 	if page.PageInfo.HasNextPage {
 		last := items[len(items)-1]
-		cur, err := mintCursor(plan, false, func(col string) (any, error) { return value(last, col) })
+		cur, err := mintCursor(plan, false, func(col string) (any, error) {
+			v, err := value(last, col)
+			return v, err
+		})
 		if err != nil {
-			return nil, fmt.Errorf("building end cursor: %w", err)
+			err = fmt.Errorf("building end cursor: %w", err)
+			return nil, err
 		}
 		page.PageInfo.EndCursor = cur
 	}
 	if page.PageInfo.HasPrevPage {
 		first := items[0]
-		cur, err := mintCursor(plan, true, func(col string) (any, error) { return value(first, col) })
+		cur, err := mintCursor(plan, true, func(col string) (any, error) {
+			v, err := value(first, col)
+			return v, err
+		})
 		if err != nil {
-			return nil, fmt.Errorf("building start cursor: %w", err)
+			err = fmt.Errorf("building start cursor: %w", err)
+			return nil, err
 		}
 		page.PageInfo.StartCursor = cur
 	}
@@ -880,7 +984,8 @@ func mintCursor(plan CursorPlan, reverse bool, get func(string) (any, error)) (C
 	if err != nil {
 		return "", err
 	}
-	return Cursor(s), nil
+	text := Cursor(s)
+	return text, nil
 }
 
 // CursorValueByTag extracts a struct field value by matching a struct tag,
@@ -889,25 +994,31 @@ func mintCursor(plan CursorPlan, reverse bool, get func(string) (any, error)) (C
 // error if no field matches.
 func CursorValueByTag(entity any, tagKey, tagValue string) (any, error) {
 	rv := reflect.ValueOf(entity)
-	if rv.Kind() == reflect.Pointer {
+	kind := rv.Kind()
+	if kind == reflect.Pointer {
 		if rv.IsNil() {
-			return nil, fmt.Errorf("cursor: entity is nil")
+			err := fmt.Errorf("cursor: entity is nil")
+			return nil, err
 		}
 		rv = rv.Elem()
 	}
 	walk, err := core.StructFieldsOf(rv.Type(), core.JSONTagKey, tagKey)
 	if err != nil {
-		return nil, fmt.Errorf("cursor: %w", err)
+		err = fmt.Errorf("cursor: %w", err)
+		return nil, err
 	}
 	f, ok := walk.ColumnTagged(tagValue)
 	if !ok {
-		return nil, fmt.Errorf("cursor: no field with tag %s=%q", tagKey, tagValue)
+		err = fmt.Errorf("cursor: no field with tag %s=%q", tagKey, tagValue)
+		return nil, err
 	}
 	fv, err := f.Value(rv)
 	if err != nil {
-		return nil, fmt.Errorf("cursor: %w", err)
+		err = fmt.Errorf("cursor: %w", err)
+		return nil, err
 	}
-	return fv.Interface(), nil
+	cursorValueByTag := fv.Interface()
+	return cursorValueByTag, nil
 }
 
 // ReverseDirection returns the opposite sort direction.

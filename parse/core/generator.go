@@ -91,12 +91,14 @@ type SQLColumnMapper interface {
 
 // WithSQLTableName overrides the table name for a specific type.
 func WithSQLTableName(name string) GeneratorOption {
-	return func(o *GeneratorOptions) { o.SQLTableName = name }
+	generatorOption := func(o *GeneratorOptions) { o.SQLTableName = name }
+	return generatorOption
 }
 
 // WithColumnMapper sets the mapper that turns columns into SQL expressions.
 func WithColumnMapper(mapper SQLColumnMapper) GeneratorOption {
-	return func(o *GeneratorOptions) { o.ColumnMapper = mapper }
+	generatorOption := func(o *GeneratorOptions) { o.ColumnMapper = mapper }
+	return generatorOption
 }
 
 // WithColumnConvention sets the naming convention for SQL columns.
@@ -104,7 +106,8 @@ func WithColumnMapper(mapper SQLColumnMapper) GeneratorOption {
 //
 //	core.WithColumnConvention(core.CamelCase)
 func WithColumnConvention(conv NamingConvention) GeneratorOption {
-	return func(o *GeneratorOptions) { o.ColumnConvention = conv }
+	generatorOption := func(o *GeneratorOptions) { o.ColumnConvention = conv }
+	return generatorOption
 }
 
 // WithTableConvention sets the naming convention for SQL table names.
@@ -113,7 +116,8 @@ func WithColumnConvention(conv NamingConvention) GeneratorOption {
 //	core.WithTableConvention(core.Singular)      // "product"
 //	core.WithTableConvention(core.PluralCamel)   // "products"
 func WithTableConvention(conv TableConvention) GeneratorOption {
-	return func(o *GeneratorOptions) { o.TableNameConvention = conv }
+	generatorOption := func(o *GeneratorOptions) { o.TableNameConvention = conv }
+	return generatorOption
 }
 
 // WithFieldNameTag sets which struct tag provides the external field name.
@@ -122,7 +126,8 @@ func WithTableConvention(conv TableConvention) GeneratorOption {
 //	core.WithFieldNameTag("bson")   // read from `bson:"field_name"`
 //	core.WithFieldNameTag("yaml")   // read from `yaml:"field_name"`
 func WithFieldNameTag(tag string) GeneratorOption {
-	return func(o *GeneratorOptions) { o.FieldNameTag = tag }
+	generatorOption := func(o *GeneratorOptions) { o.FieldNameTag = tag }
+	return generatorOption
 }
 
 // WithColumnTag sets which struct tag provides the SQL column name.
@@ -132,20 +137,23 @@ func WithFieldNameTag(tag string) GeneratorOption {
 //	core.WithColumnTag("sql")      // read from `sql:"column_name"`
 //	core.WithColumnTag("column")   // read from `column:"col_name"`
 func WithColumnTag(tag string) GeneratorOption {
-	return func(o *GeneratorOptions) { o.ColumnTag = tag }
+	generatorOption := func(o *GeneratorOptions) { o.ColumnTag = tag }
+	return generatorOption
 }
 
 // WithForeignTagKeys names struct tag keys another library reads, which
 // schema generation would otherwise refuse as misspellings of keys parse
 // reads: a router's path beside paths, say. Calls accumulate.
 func WithForeignTagKeys(keys ...string) GeneratorOption {
-	return func(o *GeneratorOptions) { o.ForeignTagKeys = append(o.ForeignTagKeys, keys...) }
+	generatorOption := func(o *GeneratorOptions) { o.ForeignTagKeys = append(o.ForeignTagKeys, keys...) }
+	return generatorOption
 }
 
 // WithSortMaxFields caps how many sort fields a generated SortSchema accepts.
 // Default 3.
 func WithSortMaxFields(n int) GeneratorOption {
-	return func(o *GeneratorOptions) { o.SortMaxFields = n }
+	generatorOption := func(o *GeneratorOptions) { o.SortMaxFields = n }
+	return generatorOption
 }
 
 // WithSearchParam sets the query-string parameter name a generated
@@ -155,13 +163,15 @@ func WithSortMaxFields(n int) GeneratorOption {
 // parameter, a parameter it accepts (AcceptParams) or a flat filter on one
 // of its fields.
 func WithSearchParam(p string) GeneratorOption {
-	return func(o *GeneratorOptions) { o.SearchParam = p }
+	generatorOption := func(o *GeneratorOptions) { o.SearchParam = p }
+	return generatorOption
 }
 
 // WithSearchLanguage sets the PostgreSQL text search configuration a
 // generated SearchSchema searches with. Default "english".
 func WithSearchLanguage(lang string) GeneratorOption {
-	return func(o *GeneratorOptions) { o.SearchLanguage = lang }
+	generatorOption := func(o *GeneratorOptions) { o.SearchLanguage = lang }
+	return generatorOption
 }
 
 // --- Schema Generator ---
@@ -186,7 +196,8 @@ func NewSchemaGenerator(opts ...GeneratorOption) *SchemaGenerator {
 	o.DefaultFilterOps = cloneOpNames(o.DefaultFilterOps)
 	o.DefaultPatchOps = cloneOpNames(o.DefaultPatchOps)
 	o.ForeignTagKeys = slices.Clone(o.ForeignTagKeys)
-	return &SchemaGenerator{opts: o}
+	schemaGenerator := &SchemaGenerator{opts: o}
+	return schemaGenerator
 }
 
 func cloneOpNames(m map[FieldType][]string) map[FieldType][]string {
@@ -204,14 +215,16 @@ func cloneOpNames(m map[FieldType][]string) map[FieldType][]string {
 // names a field of type t defaults to, and whether the options name t.
 func (g *SchemaGenerator) DefaultFilterOps(t FieldType) ([]string, bool) {
 	names, ok := g.opts.DefaultFilterOps[t]
-	return slices.Clone(names), ok
+	values := slices.Clone(names)
+	return values, ok
 }
 
 // DefaultPatchOps is GeneratorOptions.DefaultPatchOps for t: the operation
 // names a path of type t defaults to, and whether the options name t.
 func (g *SchemaGenerator) DefaultPatchOps(t FieldType) ([]string, bool) {
 	names, ok := g.opts.DefaultPatchOps[t]
-	return slices.Clone(names), ok
+	values := slices.Clone(names)
+	return values, ok
 }
 
 // SortMaxFields is GeneratorOptions.SortMaxFields: zero is the default.
@@ -225,7 +238,10 @@ func (g *SchemaGenerator) SearchLanguage() string { return g.opts.SearchLanguage
 
 // MapsColumns reports whether a GeneratorOptions.ColumnMapper turns columns
 // into expressions.
-func (g *SchemaGenerator) MapsColumns() bool { return g.opts.ColumnMapper != nil }
+func (g *SchemaGenerator) MapsColumns() bool {
+	mapsColumns := g.opts.ColumnMapper != nil
+	return mapsColumns
+}
 
 // TableName derives the SQL table name for a type.
 // Priority: SQLTableName (explicit) → TableNameConvention → PluralSnake default.
@@ -240,7 +256,8 @@ func (g *SchemaGenerator) TableName(t interface{ Name() string }) (string, error
 		name = g.opts.TableNameConvention(t.Name())
 	}
 	if !IsIdentifier(name) {
-		return "", fmt.Errorf("table name %q is not a SQL identifier", name)
+		err := fmt.Errorf("table name %q is not a SQL identifier", name)
+		return "", err
 	}
 	return name, nil
 }
@@ -253,9 +270,11 @@ func (g *SchemaGenerator) TableName(t interface{ Name() string }) (string, error
 // checked.
 func (g *SchemaGenerator) MappedExpr(table, field string, fieldType FieldType, dbTag string) (string, error) {
 	if g.opts.ColumnMapper != nil {
-		return g.opts.ColumnMapper.MapColumn(table, g.column(field, dbTag), fieldType), nil
+		mappedExpr := g.opts.ColumnMapper.MapColumn(table, g.column(field, dbTag), fieldType)
+		return mappedExpr, nil
 	}
-	if _, err := g.ColumnName(field, dbTag); err != nil {
+	_, err := g.ColumnName(field, dbTag)
+	if err != nil {
 		return "", err
 	}
 	return "", nil
@@ -267,7 +286,8 @@ func (g *SchemaGenerator) MappedExpr(table, field string, fieldType FieldType, d
 func (g *SchemaGenerator) ColumnName(field, dbTag string) (string, error) {
 	col := g.column(field, dbTag)
 	if !IsIdentifier(col) {
-		return "", fmt.Errorf("column %q for field %s is not a SQL identifier", col, field)
+		err := fmt.Errorf("column %q for field %s is not a SQL identifier", col, field)
+		return "", err
 	}
 	return col, nil
 }
@@ -279,9 +299,11 @@ func (g *SchemaGenerator) column(field, dbTag string) string {
 		col, _, _ := strings.Cut(dbTag, ",")
 		return col
 	case g.opts.ColumnConvention != nil:
-		return g.opts.ColumnConvention(field)
+		column := g.opts.ColumnConvention(field)
+		return column
 	}
-	return SnakeCase(field)
+	column := SnakeCase(field)
+	return column
 }
 
 // JSONTagKey is the struct tag encoding/json names members by, and the

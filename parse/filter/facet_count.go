@@ -15,18 +15,21 @@ import (
 func facetField(schema *ResourceSchema, req FacetRequest) (*FieldSchema, *FacetSchema, error) {
 	f, ok := schema.Fields[req.Field]
 	if !ok || !f.Facetable {
-		return nil, nil, core.NewError(ECodeUnknownField, fmt.Sprintf("field '%s' is not facetable", req.Field),
+		err := core.NewError(ECodeUnknownField, fmt.Sprintf("field '%s' is not facetable", req.Field),
 			core.WithField(req.Field))
+		return nil, nil, err
 	}
 	cfg := f.facetConfig()
 	err := checkFacet(f, cfg)
 	if err != nil {
-		return nil, nil, fmt.Errorf("facet %q: %w", req.Field, err)
+		err = fmt.Errorf("facet %q: %w", req.Field, err)
+		return nil, nil, err
 	}
 	if f.Relation != nil {
 		err = f.Relation.Check()
 		if err != nil {
-			return nil, nil, fmt.Errorf("facet %q: %w", req.Field, err)
+			err = fmt.Errorf("facet %q: %w", req.Field, err)
+			return nil, nil, err
 		}
 	}
 	return f, cfg, nil
@@ -52,7 +55,8 @@ type FacetCount struct {
 // facetable (ECodeUnknownField), and a facet no backend counts alike.
 func NewFacetCounts(schema *ResourceSchema, facets []FacetRequest) ([]*FacetCount, error) {
 	if schema == nil {
-		return nil, fmt.Errorf("counting facets: schema is required")
+		err := fmt.Errorf("counting facets: schema is required")
+		return nil, err
 	}
 	out := make([]*FacetCount, len(facets))
 	for i, req := range facets {
@@ -62,7 +66,8 @@ func NewFacetCounts(schema *ResourceSchema, facets []FacetRequest) ([]*FacetCoun
 			if coded {
 				return nil, err
 			}
-			return nil, fmt.Errorf("counting facets: %w", err)
+			err = fmt.Errorf("counting facets: %w", err)
+			return nil, err
 		}
 		limit := req.TermsLimit(cfg)
 		if cfg.Type == FacetTypeRange {
@@ -80,7 +85,8 @@ func NewFacetCounts(schema *ResourceSchema, facets []FacetRequest) ([]*FacetCoun
 // in no range bucket. A relation facet takes no row value (Merge).
 func (c *FacetCount) Add(v any) error {
 	if c.Relation {
-		return fmt.Errorf("facet %s: a relation facet counts its pairs (Merge), not a row's value", c.Field.ExternalName)
+		err := fmt.Errorf("facet %s: a relation facet counts its pairs (Merge), not a row's value", c.Field.ExternalName)
+		return err
 	}
 	if c.cfg.Type == FacetTypeRange {
 		key, ok, err := c.rangeKey(v)
@@ -141,7 +147,10 @@ func (c *FacetCount) Result() FacetResult {
 func (c *FacetCount) rangeKey(v any) (string, bool, error) {
 	read := ColumnValue
 	if c.Field.Path != nil {
-		read = func(f *FieldSchema, doc any) (any, bool, error) { return PathValue(doc, f) }
+		read = func(f *FieldSchema, doc any) (any, bool, error) {
+			pathValue, ok, err := PathValue(doc, f)
+			return pathValue, ok, err
+		}
 	}
 	value, present, err := read(c.Field, v)
 	if err != nil || !present {
@@ -157,7 +166,8 @@ func (c *FacetCount) rangeKey(v any) (string, bool, error) {
 	compare := func(bound float64) (int, error) {
 		n, err := core.CompareCanonical(t, value, bound)
 		if err != nil {
-			return 0, fmt.Errorf("facet %s: range bound %v: %w", c.Field.ExternalName, bound, err)
+			err = fmt.Errorf("facet %s: range bound %v: %w", c.Field.ExternalName, bound, err)
+			return 0, err
 		}
 		return n, nil
 	}

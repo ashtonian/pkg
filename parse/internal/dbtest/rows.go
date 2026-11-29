@@ -27,7 +27,8 @@ type Queryer interface {
 // statement's rows through it.
 func QueryRows[T any](t testing.TB, db Queryer, query string, args ...any) []T {
 	t.Helper()
-	return QueryRowsContext[T](t.Context(), t, db, query, args...)
+	rows := QueryRowsContext[T](t.Context(), t, db, query, args...)
+	return rows
 }
 
 // QueryRowsContext is QueryRows under ctx, for a lookup that parse calls
@@ -58,7 +59,8 @@ func scanRow(rows *sql.Rows, columns []string, dest any) error {
 	switch dest := dest.(type) {
 	case *[]any:
 		*dest = values
-		return rows.Scan(ptrs...)
+		err := rows.Scan(ptrs...)
+		return err
 	case *map[string]any:
 		err := rows.Scan(ptrs...)
 		if err != nil {
@@ -71,7 +73,8 @@ func scanRow(rows *sql.Rows, columns []string, dest any) error {
 		*dest = row
 		return nil
 	default:
-		return rows.Scan(dest)
+		err := rows.Scan(dest)
+		return err
 	}
 }
 

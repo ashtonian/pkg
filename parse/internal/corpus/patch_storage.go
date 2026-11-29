@@ -161,7 +161,7 @@ func storedSeedSQL(column, text string) map[Kind]string {
 // storedDocumentSeed seeds column with the document text start, "" for
 // NULL.
 func storedDocumentSeed(column, start string) func(*storedPatchRow) {
-	return func(r *storedPatchRow) {
+	documentSeed := func(r *storedPatchRow) {
 		var doc any
 		if start != "" {
 			doc = json.RawMessage(start)
@@ -177,6 +177,7 @@ func storedDocumentSeed(column, start string) func(*storedPatchRow) {
 			panic("no document column " + column)
 		}
 	}
+	return documentSeed
 }
 
 func storedPatchCases(t *testing.T) []storedPatchCase {
@@ -474,18 +475,21 @@ func storedMergeCases(t *testing.T, column string) []storedPatchCase {
 // onColumn is body, a patch of the doc column, patching column instead.
 func onColumn(body, column string) string {
 	body = strings.ReplaceAll(body, `"/doc`, `"/`+column)
-	return strings.Replace(body, `{"doc":`, `{"`+column+`":`, 1)
+	s := strings.Replace(body, `{"doc":`, `{"`+column+`":`, 1)
+	return s
 }
 
 // jsonTextEqual reports whether two document texts, "" for NULL, hold one
 // document, numbers as written.
 func jsonTextEqual(a, b string) bool {
 	if a == "" || b == "" {
-		return a == b
+		ok := a == b
+		return ok
 	}
 	var x, y any
 	ok := json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil
-	return ok && reflect.DeepEqual(x, y)
+	matched := ok && reflect.DeepEqual(x, y)
+	return matched
 }
 
 // storedPatchFixture is the patch_rows table on one database, the
@@ -517,7 +521,8 @@ func storedPatchTable(columns map[string]core.TypeInfo, order []string) sqlTable
 	// sql.NullTime scans a time.Time, which SQLite's driver returns for a
 	// DATETIME column alone.
 	table = table.holding("seen_at", SQLite, "DATETIME")
-	return table.holding("raw", Postgres, "JSON").holding("body", Postgres, "TEXT").holding("exact", Postgres, "TEXT")
+	patchTable := table.holding("raw", Postgres, "JSON").holding("body", Postgres, "TEXT").holding("exact", Postgres, "TEXT")
+	return patchTable
 }
 
 func newStoredPatchFixture(t *testing.T, b sqlBackend) *storedPatchFixture {
@@ -627,17 +632,22 @@ func (f *storedPatchFixture) readExpr(column string) string {
 		case core.FieldTypeCIDR:
 			quoted = f.b.dialect.ReadColumn(quoted, core.SQLCIDRArray)
 		}
-		return "array_to_json(" + quoted + ")::text"
+		expr := "array_to_json(" + quoted + ")::text"
+		return expr
 	case core.FieldTypeJSON, core.FieldTypeObject:
-		return quoted + "::text"
+		expr := quoted + "::text"
+		return expr
 	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeBool, core.FieldTypeTimestamp:
 		return quoted
 	case core.FieldTypeInterval:
-		return f.b.dialect.ReadColumn(quoted, core.SQLInterval)
+		expr := f.b.dialect.ReadColumn(quoted, core.SQLInterval)
+		return expr
 	case core.FieldTypeInet:
-		return f.b.dialect.ReadColumn(quoted, core.SQLInet)
+		expr := f.b.dialect.ReadColumn(quoted, core.SQLInet)
+		return expr
 	}
-	return quoted + "::text"
+	expr := quoted + "::text"
+	return expr
 }
 
 // row reads the stored row, each column in filter.ColumnValue's domain.
@@ -757,7 +767,8 @@ func (f *storedPatchFixture) guardedUpdate(t *testing.T, parsed *patch.ParsedPat
 	}
 	n, err := out.RowsAffected()
 	require.NoError(t, err)
-	return n == 1, nil
+	guardedUpdate := n == 1
+	return guardedUpdate, nil
 }
 
 // storedText is the stored row's column as the database holds it, as text.

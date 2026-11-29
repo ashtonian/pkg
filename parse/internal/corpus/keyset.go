@@ -171,11 +171,13 @@ func trackOrders() map[string]string {
 // trackID maps a row letter to a UUID whose last hex digit preserves the
 // letter order (a → 1 … g → 7).
 func trackID(s string) uuid.UUID {
-	return uuid.MustParse(fmt.Sprintf("00000000-0000-7000-8000-00000000000%x", s[0]-'a'+1))
+	id := uuid.MustParse(fmt.Sprintf("00000000-0000-7000-8000-00000000000%x", s[0]-'a'+1))
+	return id
 }
 
 func trackBase() time.Time {
-	return time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
+	return base
 }
 
 // Every generated sort walks forwards and backwards over exactly the rows,
@@ -224,7 +226,10 @@ func runTrackWalks(t *testing.T, b sqlBackend) {
 	require.NoError(t, err)
 	if b.engine == Memory {
 		// No statement to page by hand: the resource's lists walk.
-		walkOrders(t, walker[trackItem]{resource: p, id: func(it trackItem) string { return trackSuffix(it.ID) }}, trackOrders())
+		walkOrders(t, walker[trackItem]{resource: p, id: func(it trackItem) string {
+			id := trackSuffix(it.ID)
+			return id
+		}}, trackOrders())
 		return
 	}
 
@@ -271,7 +276,8 @@ func walkTrack(t *testing.T, d filter.Dialect, p *parse.Resource[trackItem], sor
 		require.NoError(t, err)
 		items := queryTrack(t, d, p, res)
 		page, err := filter.NewPage(items, res.Limit, res.Cursor, func(it trackItem, col string) (any, error) {
-			return filter.CursorValueByTag(it, "db", col)
+			cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(it, "db", col)
+			return cursorValueByTag, cursorValueByTagErr
 		})
 		require.NoError(t, err)
 		var ids strings.Builder
@@ -302,22 +308,26 @@ func walkTrack(t *testing.T, d filter.Dialect, p *parse.Resource[trackItem], sor
 			out.WriteString(pg)
 		}
 	}
-	return out.String(), lastStart
+	outString := out.String()
+	return outString, lastStart
 }
 
 func trackSuffix(id uuid.UUID) string {
-	return string(rune('a' + id[15] - 1))
+	suffix := string(rune('a' + id[15] - 1))
+	return suffix
 }
 
 // queryTrack reads res's page of track_items on p's provider.
 func queryTrack(t *testing.T, d filter.Dialect, p *parse.Resource[trackItem], res *filter.ListResult) []trackItem {
 	t.Helper()
 	st := parse.Statement{SQL: "SELECT " + parsetest.JoinColumns(p.Columns()) + " FROM " + d.QuoteIdent("track_items") + " " + res.Fragment, Args: res.Args}
-	return parsetest.ResourceRows(t, p, st)
+	track := parsetest.ResourceRows(t, p, st)
+	return track
 }
 
 func trackTime(s trackSeed) time.Time {
-	return trackBase().Add(time.Duration(s.created) * time.Second)
+	base := trackBase().Add(time.Duration(s.created) * time.Second)
+	return base
 }
 
 // trackSeen is a seed's seen_at: its created_at, or NULL where its rank is.
@@ -326,7 +336,8 @@ func trackSeen(s trackSeed) *time.Time {
 		return nil
 	}
 	at := trackTime(s)
-	return &at
+	seen := &at
+	return seen
 }
 
 // walkPage is the page size walks take: small enough that every fixture
@@ -500,7 +511,8 @@ func runKeysetRender(t *testing.T, b sqlBackend) {
 				}
 				last := rows[len(rows)-1]
 				token, err = filter.CursorPlan{Keys: tt.keys}.Token(false, func(column string) (any, error) {
-					return last[column], nil
+					v := last[column]
+					return v, nil
 				})
 				require.NoError(t, err)
 			}
@@ -519,7 +531,8 @@ func renderPage(t *testing.T, db *sql.DB, d filter.Dialect, keys []filter.Cursor
 		var err error
 		where, err = filter.SeekPredicate(d, keys, token, func(v any) string {
 			args = append(args, v)
-			return d.Placeholder(len(args))
+			bind := d.Placeholder(len(args))
+			return bind
 		})
 		require.NoError(t, err)
 	}
@@ -575,7 +588,10 @@ func integrationCursorWalkNoLossNoDup(t *testing.T, engine Engine) {
 			},
 		}
 		id := func(r eventRow) int64 { return r.ID }
-		w := queryWalk(mustListQuery(t, schema, sortSchema, b.dialect), func(t *testing.T, res *filter.ListResult) []eventRow { return queryEvents(t, db, res) }, id)
+		w := queryWalk(mustListQuery(t, schema, sortSchema, b.dialect), func(t *testing.T, res *filter.ListResult) []eventRow {
+			query := queryEvents(t, db, res)
+			return query
+		}, id)
 		if b.engine == Memory {
 			w = resourceWalk(parse.MustResource[eventRow](p, "events", parse.PageSize(2, 5)), id)
 		}
@@ -611,7 +627,10 @@ type walkItem struct {
 
 // walkItemList walks the walk_items rows by lq.
 func walkItemList(db *sql.DB, lq *filter.ListQuery) listWalk[walkItem] {
-	w := queryWalk(lq, func(t *testing.T, res *filter.ListResult) []walkItem { return walkItems(t, db, res) },
+	w := queryWalk(lq, func(t *testing.T, res *filter.ListResult) []walkItem {
+		query := walkItems(t, db, res)
+		return query
+	},
 		func(it walkItem) int64 { return it.ID })
 	return w
 }
@@ -782,7 +801,7 @@ func stockStatements(t *testing.T, b sqlBackend, db *sql.DB) func(sort string, s
 		require.NoError(t, rs.Err())
 		return items
 	}
-	return func(sort string, size int, cursor string) (*filter.Page[stockItem], error) {
+	statements := func(sort string, size int, cursor string) (*filter.Page[stockItem], error) {
 		opts := []filter.ListOption{filter.ListSort(sort), filter.ListLimit(size)}
 		if cursor != "" {
 			opts = append(opts, filter.ListCursor(cursor))
@@ -791,22 +810,26 @@ func stockStatements(t *testing.T, b sqlBackend, db *sql.DB) func(sort string, s
 		if err != nil {
 			return nil, err
 		}
-		return filter.NewPage(fetch(res), res.Limit, res.Cursor, func(it stockItem, col string) (any, error) {
+		statements, err := filter.NewPage(fetch(res), res.Limit, res.Cursor, func(it stockItem, col string) (any, error) {
 			return filter.CursorValueByTag(it, "db", col)
 		})
+		return statements, err
 	}
+	return statements
 }
 
 // stockPages pages stock_items through items, as its provider lists them.
 func stockPages(t *testing.T, items *parse.Resource[stockItem]) func(sort string, size int, cursor string) (*filter.Page[stockItem], error) {
 	t.Helper()
-	return func(sort string, size int, cursor string) (*filter.Page[stockItem], error) {
+	pages := func(sort string, size int, cursor string) (*filter.Page[stockItem], error) {
 		req, err := items.ParseListInput(parse.ListInput{Sort: sort, PageSize: size, Cursor: cursor})
 		if err != nil {
 			return nil, err
 		}
-		return items.List(t.Context(), req, parse.Scope{})
+		pages, err := items.List(t.Context(), req, parse.Scope{})
+		return pages, err
 	}
+	return pages
 }
 
 // A text key the column declares NOCASE still walks by code point, every
@@ -847,7 +870,8 @@ type noCaseNames struct{}
 func (noCaseNames) MapColumn(table, column string, _ core.FieldType) string {
 	expr := `"` + table + `"."` + column + `"`
 	if column == "name" {
-		return expr + " COLLATE NOCASE"
+		mapColumn := expr + " COLLATE NOCASE"
+		return mapColumn
 	}
 	return expr
 }

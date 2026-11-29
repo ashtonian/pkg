@@ -157,7 +157,8 @@ func TestResource_ParseFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConditionCount() != 1 {
+	conditionCount := result.ConditionCount()
+	if conditionCount != 1 {
 		t.Errorf("expected 1 condition, got %d", result.ConditionCount())
 	}
 }
@@ -176,7 +177,8 @@ func TestResource_ParseFilterMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConditionCount() != 1 {
+	conditionCount := result.ConditionCount()
+	if conditionCount != 1 {
 		t.Errorf("expected 1 condition, got %d", result.ConditionCount())
 	}
 }
@@ -187,7 +189,8 @@ func TestResource_ParseFilterMap_Empty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConditionCount() != 0 {
+	conditionCount := result.ConditionCount()
+	if conditionCount != 0 {
 		t.Errorf("expected empty parsed filter, got %d conditions", result.ConditionCount())
 	}
 }
@@ -213,7 +216,9 @@ func TestResource_ParseFilterMap_EquivalentToParseFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fromString.ConditionCount() != fromMap.ConditionCount() {
+	conditionCount := fromString.ConditionCount()
+	count := fromMap.ConditionCount()
+	if conditionCount != count {
 		t.Errorf("condition count mismatch: string=%d map=%d",
 			fromString.ConditionCount(), fromMap.ConditionCount())
 	}
@@ -662,7 +667,8 @@ func searchedPumps(t *testing.T, p *parse.Provider, param string, opts ...parse.
 	if param != "" {
 		opts = append(opts, parse.ParserOptions(core.WithGeneratorOptions(core.WithSearchParam(param))))
 	}
-	return parse.NewResource[searchedPump](p, "pumps", append(opts, atOneInstant())...)
+	pumps, err := parse.NewResource[searchedPump](p, "pumps", append(opts, atOneInstant())...)
+	return pumps, err
 }
 
 // The schema document states where a client puts the search, and the same
@@ -1135,7 +1141,10 @@ func TestGeneratedSortSchemaValidatesCursorRangeAndNullableValues(t *testing.T) 
 	keys := filter.Keyset(sort, filter.CursorKey{Name: "id", Column: "id", DataType: core.FieldTypeInt, NumberKind: reflect.Uint8})
 	plan := filter.CursorPlan{Keys: keys}
 	values := map[string]any{"id": uint8(255), "created": time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "uuid": uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "rank": (*int16)(nil)}
-	token, err := plan.Token(false, func(column string) (any, error) { return values[column], nil })
+	token, err := plan.Token(false, func(column string) (any, error) {
+		v := values[column]
+		return v, nil
+	})
 	require.NoError(t, err)
 	encoded, err := filter.EncodeCursor(token)
 	require.NoError(t, err)
@@ -1186,7 +1195,8 @@ func TestBuildList_GovernedRelationsFollowTheRow(t *testing.T) {
 			Facets: []string{"notes", "labels"}, Include: []string{"notes", "labels"},
 		})
 		require.NoError(t, err)
-		return r.BuildList(req, scope)
+		listPlan, err := r.BuildList(req, scope)
+		return listPlan, err
 	}
 
 	t.Run("every relation tenant column is compared with the row's", func(t *testing.T) {
@@ -1354,7 +1364,8 @@ func TestPolicyServerFields_Memory(t *testing.T) {
 	for _, row := range serverFieldRows() {
 		truth, err := filter.Evaluate(ast.Root, filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
 			v, ok := row[column.Column]
-			return v, ok && column.Table == "documents"
+			matched := ok && column.Table == "documents"
+			return v, matched
 		}))
 		require.NoError(t, err)
 		if truth == filter.True {
@@ -1534,7 +1545,8 @@ func TestElementCasesEvaluate(t *testing.T) {
 					if i < 0 {
 						return nil, false
 					}
-					return r[i], true
+					v := r[i]
+					return v, true
 				})
 				truth, err := filter.Evaluate(req.Filter().AST().Root, row)
 				require.NoError(t, err)

@@ -80,7 +80,10 @@ const (
 )
 
 // IsZero reports whether f is the empty filter, which matches every row.
-func (f Filter) IsZero() bool { return f.n == nil && f.err == nil }
+func (f Filter) IsZero() bool {
+	isZero := f.n == nil && f.err == nil
+	return isZero
+}
 
 // Err is the error f carries, if the grammar cannot express it.
 func (f Filter) Err() error { return f.err }
@@ -90,10 +93,12 @@ func (f Filter) MarshalJSON() ([]byte, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	if element, _ := f.n.conditions(); element {
+	element, _ := f.n.conditions()
+	if element {
 		return nil, ErrElementCondition
 	}
-	return json.Marshal(f.n.document())
+	data, err := json.Marshal(f.n.document())
+	return data, err
 }
 
 // conditions reports whether n's conditions include ones on an array's
@@ -111,7 +116,9 @@ func (n *node) conditions() (element, field bool) {
 		}
 		return element, field
 	}
-	return n.field == "", n.field != ""
+	element = n.field == ""
+	field = n.field != ""
+	return element, field
 }
 
 func (n *node) document() any {
@@ -124,14 +131,18 @@ func (n *node) document() any {
 		for i, c := range n.children {
 			items[i] = c.document()
 		}
-		return map[string]any{n.op: items}
+		document := map[string]any{n.op: items}
+		return document
 	case opNot:
-		return map[string]any{opNot: n.children[0].document()}
+		document := map[string]any{opNot: n.children[0].document()}
+		return document
 	}
 	if n.field == "" {
-		return map[string]any{n.op: n.operand}
+		document := map[string]any{n.op: n.operand}
+		return document
 	}
-	return map[string]any{n.field: map[string]any{n.op: n.operand}}
+	document := map[string]any{n.field: map[string]any{n.op: n.operand}}
+	return document
 }
 
 // And matches the rows every filter matches; And of no filters is the empty
@@ -151,7 +162,8 @@ func And(filters ...Filter) Filter {
 			kept = append(kept, f.n)
 		}
 	}
-	return logical(opAnd, kept)
+	f := logical(opAnd, kept)
+	return f
 }
 
 // Or matches the rows any filter matches. An Or holding the empty filter
@@ -159,7 +171,8 @@ func And(filters ...Filter) Filter {
 // flattened, as And's are.
 func Or(filters ...Filter) Filter {
 	if len(filters) == 0 {
-		return Filter{err: ErrEmptyOr}
+		f := Filter{err: ErrEmptyOr}
+		return f
 	}
 	var kept []*node
 	matchesAll := false
@@ -178,7 +191,8 @@ func Or(filters ...Filter) Filter {
 	if matchesAll {
 		return Filter{}
 	}
-	return logical(opOr, kept)
+	f := logical(opOr, kept)
+	return f
 }
 
 // Not matches the rows f does not. Not of the empty filter is
@@ -198,17 +212,21 @@ func logical(op string, children []*node) Filter {
 	case 0:
 		return Filter{}
 	case 1:
-		return Filter{n: children[0]}
+		f := Filter{n: children[0]}
+		return f
 	}
-	return Filter{n: &node{op: op, children: children}}
+	f := Filter{n: &node{op: op, children: children}}
+	return f
 }
 
 func condition(field, op string, operand any) Filter {
 	raw, err := json.Marshal(operand)
 	if err != nil {
-		return Filter{err: fmt.Errorf("%w: %s %s: %w", ErrOperand, field, op, err)}
+		f := Filter{err: fmt.Errorf("%w: %s %s: %w", ErrOperand, field, op, err)}
+		return f
 	}
-	return Filter{n: &node{field: field, op: op, operand: raw}}
+	f := Filter{n: &node{field: field, op: op, operand: raw}}
+	return f
 }
 
 // nested is a condition whose operand is a filter over a relation's target
@@ -217,7 +235,8 @@ func nested(field, op string, f Filter) Filter {
 	if f.err != nil {
 		return f
 	}
-	if element, _ := f.n.conditions(); element {
+	element, _ := f.n.conditions()
+	if element {
 		return Filter{err: ErrElementCondition}
 	}
 	return condition(field, op, f)
@@ -226,5 +245,6 @@ func nested(field, op string, f Filter) Filter {
 // list encodes no values as [] rather than null, and copies vs, so a value
 // built from it never shares the caller's backing array.
 func list[V any](vs []V) []V {
-	return append(make([]V, 0, len(vs)), vs...)
+	values := append(make([]V, 0, len(vs)), vs...)
+	return values
 }

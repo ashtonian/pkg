@@ -18,13 +18,14 @@ import (
 // rejectedKeys is a WithInvalidEntries report recording the keys it
 // withholds in into: an empty slice when it runs with none.
 func rejectedKeys(into *[]string) SourceOption {
-	return WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
+	keys := WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
 		*into = []string{}
 		for _, ke := range entries {
 			*into = append(*into, ke.Key)
 		}
 		return nil
 	})
+	return keys
 }
 
 type secretDB struct {
@@ -91,7 +92,8 @@ type pairConfig struct {
 
 func (c *pairConfig) Validate() error {
 	if c.Pair.A != c.Pair.B {
-		return errors.New("a and b differ")
+		err := errors.New("a and b differ")
+		return err
 	}
 	return nil
 }
@@ -156,9 +158,11 @@ type trioConfig struct {
 func (c *trioConfig) Validate() error {
 	switch {
 	case c.D > 0:
-		return errors.New("d is set")
+		err := errors.New("d is set")
+		return err
 	case c.A > 0 && c.B > 0 && c.C == 0:
-		return errors.New("a and b need c")
+		err := errors.New("a and b need c")
+		return err
 	}
 	return nil
 }
@@ -215,7 +219,8 @@ type countingRules struct{ n *int }
 
 func (c countingRules) Struct(v any) error {
 	*c.n++
-	return defaultValidator().Struct(v)
+	err := defaultValidator().Struct(v)
+	return err
 }
 
 type labelsConfig struct {
@@ -295,10 +300,11 @@ type grownConfig struct {
 }
 
 func grownDefaults() Option {
-	return WithDefaults(map[string]any{
+	defaults := WithDefaults(map[string]any{
 		"pool":      []any{map[string]any{"host": "a"}, map[string]any{"host": "b"}},
 		"upstreams": map[string]any{"base": map[string]any{"host": "u"}},
 	})
+	return defaults
 }
 
 // A failure at a collection's key — a list's max, a map's len — blames the

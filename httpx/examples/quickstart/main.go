@@ -14,7 +14,8 @@ import (
 )
 
 func main() {
-	if err := run(context.Background(), os.Getenv("API_URL"), os.Stdout); err != nil {
+	err := run(context.Background(), os.Getenv("API_URL"), os.Stdout)
+	if err != nil {
 		slog.Error("request", "error", err)
 		os.Exit(1)
 	}
@@ -51,13 +52,16 @@ func run(ctx context.Context, url string, out io.Writer) (err error) {
 			return err
 		}
 		body, readErr := httpx.ReadAtMost(resp.Body, 1<<20)
-		if err := errors.Join(readErr, resp.Body.Close()); err != nil {
+		err = errors.Join(readErr, resp.Body.Close())
+		if err != nil {
 			return err
 		}
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("HTTP %d", resp.StatusCode)
+			err = fmt.Errorf("HTTP %d", resp.StatusCode)
+			return err
 		}
-		if _, err := fmt.Fprintf(out, "HTTP %d; %s\n%s\n", resp.StatusCode, resp.Header.Get("Cache-Status"), body); err != nil {
+		_, err = fmt.Fprintf(out, "HTTP %d; %s\n%s\n", resp.StatusCode, resp.Header.Get("Cache-Status"), body)
+		if err != nil {
 			return err
 		}
 	}

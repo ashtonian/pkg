@@ -47,7 +47,8 @@ func NewStandard(opts ...Option) (*http.Client, error) {
 	all := make([]Option, 0, len(defaults)+len(opts))
 	all = append(all, defaults...)
 	all = append(all, opts...)
-	return NewClient(all...)
+	standard, err := NewClient(all...)
+	return standard, err
 }
 
 // MustNewStandard is [NewStandard] for statically known options: it panics

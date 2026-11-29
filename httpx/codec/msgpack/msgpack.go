@@ -33,6 +33,12 @@ var NativeCodec httpx.Codec = nativeCodec{}
 
 type nativeCodec struct{}
 
-func (nativeCodec) ContentType() string             { return httpx.ContentTypeMsgpack }
-func (nativeCodec) Encode(v any) ([]byte, error)    { return msgpack.Marshal(v) }
-func (nativeCodec) Decode(data []byte, v any) error { return msgpack.Unmarshal(data, v) }
+func (nativeCodec) ContentType() string { return httpx.ContentTypeMsgpack }
+func (nativeCodec) Encode(v any) ([]byte, error) {
+	data, err := msgpack.Marshal(v)
+	return data, err
+}
+func (nativeCodec) Decode(data []byte, v any) error {
+	err := msgpack.Unmarshal(data, v)
+	return err
+}

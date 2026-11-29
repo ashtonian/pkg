@@ -39,21 +39,43 @@ type Function struct {
 
 // functions is the table Register and RegisterOn install, in that order.
 var functions = [...]Function{
-	{DecimalFunc, 1, func(a []driver.Value) (driver.Value, error) { return Decimal(a[0]) }},
-	{DecimalKeyFunc, 1, func(a []driver.Value) (driver.Value, error) { return DecimalKey(a[0]) }},
-	{DecimalFloat32Func, 1, func(a []driver.Value) (driver.Value, error) { return DecimalFloat32(a[0]) }},
-	{GeoNearFunc, 6, func(a []driver.Value) (driver.Value, error) { return GeoNear(a[0], a[1], a[2], a[3], a[4], a[5]) }},
-	{GeoInBoxFunc, 7, func(a []driver.Value) (driver.Value, error) {
-		return GeoInBox(a[0], a[1], a[2], a[3], a[4], a[5], a[6])
+	{DecimalFunc, 1, func(a []driver.Value) (driver.Value, error) {
+		decimal, err := Decimal(a[0])
+		return decimal, err
 	}},
-	{GeoCoveredByFunc, 4, func(a []driver.Value) (driver.Value, error) { return GeoCoveredBy(a[0], a[1], a[2], a[3]) }},
-	{CanonicalFunc, 2, func(a []driver.Value) (driver.Value, error) { return Canonical(a[0], a[1]) }},
+	{DecimalKeyFunc, 1, func(a []driver.Value) (driver.Value, error) {
+		decimalKey, err := DecimalKey(a[0])
+		return decimalKey, err
+	}},
+	{DecimalFloat32Func, 1, func(a []driver.Value) (driver.Value, error) {
+		decimalFloat32, err := DecimalFloat32(a[0])
+		return decimalFloat32, err
+	}},
+	{GeoNearFunc, 6, func(a []driver.Value) (driver.Value, error) {
+		geoNear, err := GeoNear(a[0], a[1], a[2], a[3], a[4], a[5])
+		return geoNear, err
+	}},
+	{GeoInBoxFunc, 7, func(a []driver.Value) (driver.Value, error) {
+		geoInBox, err := GeoInBox(a[0], a[1], a[2], a[3], a[4], a[5], a[6])
+		return geoInBox, err
+	}},
+	{GeoCoveredByFunc, 4, func(a []driver.Value) (driver.Value, error) {
+		geoCoveredBy, err := GeoCoveredBy(a[0], a[1], a[2], a[3])
+		return geoCoveredBy, err
+	}},
+	{CanonicalFunc, 2, func(a []driver.Value) (driver.Value, error) {
+		v, err := Canonical(a[0], a[1])
+		return v, err
+	}},
 }
 
 // Functions returns the table of functions Register installs, for a SQLite
 // driver other than modernc.org/sqlite to register under the same names.
 // Each call returns a new slice.
-func Functions() []Function { return slices.Clone(functions[:]) }
+func Functions() []Function {
+	values := slices.Clone(functions[:])
+	return values
+}
 
 // Register registers parse_decimal, parse_decimal_key,
 // parse_decimal_float32, parse_geo_near, parse_geo_in_box,
@@ -62,10 +84,14 @@ func Functions() []Function { return slices.Clone(functions[:]) }
 // already open lack them. It registers once per process: later calls, from
 // any goroutine or package, return the first call's result. When a name is already taken, the
 // functions before it in [Functions] are registered and the rest are not.
-func Register() error { return register() }
+func Register() error {
+	err := register()
+	return err
+}
 
 var register = sync.OnceValue(func() error {
-	return registerAll(sqlite.RegisterDeterministicScalarFunction)
+	err := registerAll(sqlite.RegisterDeterministicScalarFunction)
+	return err
 })
 
 // RegisterOn registers the functions on d alone, so they reach only the
@@ -75,7 +101,8 @@ var register = sync.OnceValue(func() error {
 // already taken on d, the functions before it in [Functions] are
 // registered and the rest are not.
 func RegisterOn(d *sqlite.Driver) error {
-	return registerAll(d.RegisterDeterministicScalarFunction)
+	err := registerAll(d.RegisterDeterministicScalarFunction)
+	return err
 }
 
 type registerFunc func(name string, nArgs int32, call func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error)) error
@@ -83,10 +110,12 @@ type registerFunc func(name string, nArgs int32, call func(*sqlite.FunctionConte
 func registerAll(register registerFunc) error {
 	for _, fn := range functions {
 		err := register(fn.Name, int32(fn.NArgs), func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			return fn.Call(args)
+			v, err := fn.Call(args)
+			return v, err
 		})
 		if err != nil {
-			return fmt.Errorf("parsesql: registering %s: %w", fn.Name, err)
+			err = fmt.Errorf("parsesql: registering %s: %w", fn.Name, err)
+			return err
 		}
 	}
 	return nil
@@ -113,7 +142,8 @@ func DecimalKey(v driver.Value) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
-	return decimals.Key(text), nil
+	decimalKey := decimals.Key(text)
+	return decimalKey, nil
 }
 
 // DecimalFloat32 is parse_decimal_float32 for one SQLite value: the
@@ -141,15 +171,18 @@ func DecimalFloat32(v driver.Value) (driver.Value, error) {
 func Canonical(v, kind driver.Value) (driver.Value, error) {
 	name, ok := kind.(string)
 	if !ok {
-		return nil, fmt.Errorf("%s: want the comparison kind as text, got %s", CanonicalFunc, gowalker.TypeText(reflect.TypeOf(kind)))
+		err := fmt.Errorf("%s: want the comparison kind as text, got %s", CanonicalFunc, gowalker.TypeText(reflect.TypeOf(kind)))
+		return nil, err
 	}
 	k, ok := canonical.ParseKind(name)
 	if !ok {
-		return nil, fmt.Errorf("%s: no comparison kind %q", CanonicalFunc, name)
+		err := fmt.Errorf("%s: no comparison kind %q", CanonicalFunc, name)
+		return nil, err
 	}
 	form, err := canonical.Value(k, v)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %s: %w", CanonicalFunc, name, err)
+		err = fmt.Errorf("%s: %s: %w", CanonicalFunc, name, err)
+		return nil, err
 	}
 	return form, nil
 }
@@ -168,7 +201,8 @@ func GeoNear(point, latKey, lonKey, lat, lon, meters driver.Value) (driver.Value
 	if !ok || err != nil {
 		return nil, err
 	}
-	return truth(geo.Near(p, geo.Point{Lat: operands[0], Lon: operands[1]}, operands[2])), nil
+	geoNear := truth(geo.Near(p, geo.Point{Lat: operands[0], Lon: operands[1]}, operands[2]))
+	return geoNear, nil
 }
 
 // GeoInBox is parse_geo_in_box: 1 when the stored point lies in the box or
@@ -184,7 +218,8 @@ func GeoInBox(point, latKey, lonKey, south, north, west, east driver.Value) (dri
 	if !ok || err != nil {
 		return nil, err
 	}
-	return truth(geo.Box{South: sides[0], North: sides[1], West: sides[2], East: sides[3]}.Covers(p)), nil
+	geoInBox := truth(geo.Box{South: sides[0], North: sides[1], West: sides[2], East: sides[3]}.Covers(p))
+	return geoInBox, nil
 }
 
 // GeoCoveredBy is parse_geo_covered_by: 1 when the stored point lies in the
@@ -195,19 +230,22 @@ func GeoInBox(point, latKey, lonKey, south, north, west, east driver.Value) (dri
 func GeoCoveredBy(point, latKey, lonKey, polygon driver.Value) (driver.Value, error) {
 	wkb, isBlob := polygon.([]byte)
 	if !isBlob {
-		return nil, fmt.Errorf("%s: want the polygon as a WKB blob, got %s", GeoCoveredByFunc, gowalker.TypeText(reflect.TypeOf(polygon)))
+		err := fmt.Errorf("%s: want the polygon as a WKB blob, got %s", GeoCoveredByFunc, gowalker.TypeText(reflect.TypeOf(polygon)))
+		return nil, err
 	}
 	// A filter's polygon holds at most 100 points; one more closes it.
 	var buf [101]geo.Point
 	ring, err := geo.ReadPolygonWKB(buf[:0], wkb)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", GeoCoveredByFunc, err)
+		err = fmt.Errorf("%s: %w", GeoCoveredByFunc, err)
+		return nil, err
 	}
 	p, ok, err := storedPoint(GeoCoveredByFunc, point, latKey, lonKey)
 	if !ok || err != nil {
 		return nil, err
 	}
-	return truth(geo.CoveredBy(p, ring)), nil
+	geoCoveredBy := truth(geo.CoveredBy(p, ring))
+	return geoCoveredBy, nil
 }
 
 // storedPoint reads the stored point: its JSON text and member names. ok is
@@ -216,7 +254,8 @@ func storedPoint(fn string, point, latKey, lonKey driver.Value) (geo.Point, bool
 	lat, latOK := latKey.(string)
 	lon, lonOK := lonKey.(string)
 	if !latOK || !lonOK {
-		return geo.Point{}, false, fmt.Errorf("%s: want the point's member names as text, got %s and %s", fn, gowalker.TypeText(reflect.TypeOf(latKey)), gowalker.TypeText(reflect.TypeOf(lonKey)))
+		err := fmt.Errorf("%s: want the point's member names as text, got %s and %s", fn, gowalker.TypeText(reflect.TypeOf(latKey)), gowalker.TypeText(reflect.TypeOf(lonKey)))
+		return geo.Point{}, false, err
 	}
 	var text []byte
 	switch v := point.(type) {
@@ -227,11 +266,13 @@ func storedPoint(fn string, point, latKey, lonKey driver.Value) (geo.Point, bool
 	case []byte:
 		text = v
 	default:
-		return geo.Point{}, false, fmt.Errorf("%s: want the point as JSON text, got %s", fn, gowalker.TypeText(reflect.TypeOf(point)))
+		err := fmt.Errorf("%s: want the point as JSON text, got %s", fn, gowalker.TypeText(reflect.TypeOf(point)))
+		return geo.Point{}, false, err
 	}
 	p, ok, err := geo.ReadPointJSON(text, lat, lon)
 	if err != nil {
-		return geo.Point{}, false, fmt.Errorf("%s: %w", fn, err)
+		err = fmt.Errorf("%s: %w", fn, err)
+		return geo.Point{}, false, err
 	}
 	return p, ok, nil
 }
@@ -246,7 +287,8 @@ func numbers(fn string, vs ...driver.Value) ([]float64, error) {
 		case int64:
 			out[i] = float64(n)
 		default:
-			return nil, fmt.Errorf("%s: want a number for operand %d, got %s", fn, i+1, gowalker.TypeText(reflect.TypeOf(v)))
+			err := fmt.Errorf("%s: want a number for operand %d, got %s", fn, i+1, gowalker.TypeText(reflect.TypeOf(v)))
+			return nil, err
 		}
 	}
 	return out, nil

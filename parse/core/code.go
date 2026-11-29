@@ -10,13 +10,22 @@ import (
 type Code string
 
 // String returns the wire code.
-func (c Code) String() string { return string(c) }
+func (c Code) String() string {
+	s := string(c)
+	return s
+}
 
 // Error describes the code's category, without occurrence-specific context.
-func (c Code) Error() string { return "[" + string(c) + "] " + c.ErrorMessage() }
+func (c Code) Error() string {
+	msg := "[" + string(c) + "] " + c.ErrorMessage()
+	return msg
+}
 
 // ErrorCode returns the wire code for error introspection.
-func (c Code) ErrorCode() string { return string(c) }
+func (c Code) ErrorCode() string {
+	errorCode := string(c)
+	return errorCode
+}
 
 // The codes, each defined once: filter, patch and parse name the ones
 // their grammars raise, and a limit both grammars enforce has one code.
@@ -107,18 +116,28 @@ var codeInfo = map[Code]struct {
 
 // Codes returns every code in order. The table is the catalog: a code
 // exists when it has a status and a message.
-func Codes() []Code { return slices.Sorted(maps.Keys(codeInfo)) }
+func Codes() []Code {
+	codes := slices.Sorted(maps.Keys(codeInfo))
+	return codes
+}
 
 // ErrorHTTPStatus returns the code's HTTP status; unknown codes are invalid input.
 func (c Code) ErrorHTTPStatus() int {
-	if info, ok := codeInfo[c]; ok {
+	info, ok := codeInfo[c]
+	if ok {
 		return info.status
 	}
 	return 422
 }
 
 // ErrorMessage returns the code's default message, or empty for an unknown code.
-func (c Code) ErrorMessage() string { return codeInfo[c].message }
+func (c Code) ErrorMessage() string {
+	errorMessage := codeInfo[c].message
+	return errorMessage
+}
 
 // IsErrorUserFacing reports whether the category's message is safe to disclose.
-func (c Code) IsErrorUserFacing() bool { return c.ErrorMessage() != "" }
+func (c Code) IsErrorUserFacing() bool {
+	isErrorUserFacing := c.ErrorMessage() != ""
+	return isErrorUserFacing
+}

@@ -28,7 +28,10 @@ func buildWhere(t *testing.T, d Dialect, root *FilterNode) *SQLResult {
 	return res
 }
 
-func notNode(c *FilterNode) *FilterNode { return &FilterNode{Op: OpNot, Children: []*FilterNode{c}} }
+func notNode(c *FilterNode) *FilterNode {
+	node := &FilterNode{Op: OpNot, Children: []*FilterNode{c}}
+	return node
+}
 
 func members(n int) []any {
 	out := make([]any, n)
@@ -61,18 +64,34 @@ func TestContainsBindsOneSet(t *testing.T) {
 		Path: &JSONPath{Table: "items", Column: "attrs", Segments: []string{"tags"}, Storage: StorageJSONB}}
 	labels := &FieldSchema{ExternalName: "labels", Table: "items", Column: "labels", DataType: core.FieldTypeArray, Elem: core.FieldTypeString}
 	contains := func(f *FieldSchema, n int) *FilterNode {
-		return &FilterNode{Field: f, Op: OpContains, Value: members(n)}
+		contains := &FilterNode{Field: f, Op: OpContains, Value: members(n)}
+		return contains
 	}
 	tests := []struct {
 		name string
 		d    Dialect
 		node func(n int) *FilterNode
 	}{
-		{"pg path", PostgresDialect{}, func(n int) *FilterNode { return notNode(contains(tagsPath, n)) }},
-		{"pg path by containment", PostgresDialect{}, func(n int) *FilterNode { return contains(tagsPath, n) }},
-		{"pg column", PostgresDialect{}, func(n int) *FilterNode { return contains(labels, n) }},
-		{"sqlite path", SQLiteDialect{}, func(n int) *FilterNode { return contains(tagsPath, n) }},
-		{"sqlite column", SQLiteDialect{}, func(n int) *FilterNode { return contains(labels, n) }},
+		{"pg path", PostgresDialect{}, func(n int) *FilterNode {
+			node := notNode(contains(tagsPath, n))
+			return node
+		}},
+		{"pg path by containment", PostgresDialect{}, func(n int) *FilterNode {
+			filterNode := contains(tagsPath, n)
+			return filterNode
+		}},
+		{"pg column", PostgresDialect{}, func(n int) *FilterNode {
+			filterNode := contains(labels, n)
+			return filterNode
+		}},
+		{"sqlite path", SQLiteDialect{}, func(n int) *FilterNode {
+			filterNode := contains(tagsPath, n)
+			return filterNode
+		}},
+		{"sqlite column", SQLiteDialect{}, func(n int) *FilterNode {
+			filterNode := contains(labels, n)
+			return filterNode
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -87,7 +106,8 @@ func TestContainsBindsOneSet(t *testing.T) {
 
 func TestSetCostIsIndependentOfSize(t *testing.T) {
 	cost := func(n int) int {
-		return NewParsedFilter(&FilterAST{Root: &FilterNode{Field: statusField, Op: OpIn, Value: members(n)}}).EstimatedCost()
+		cost := NewParsedFilter(&FilterAST{Root: &FilterNode{Field: statusField, Op: OpIn, Value: members(n)}}).EstimatedCost()
+		return cost
 	}
 	assert.Equal(t, cost(1), cost(100_000))
 }
@@ -146,7 +166,10 @@ func TestSetRendering(t *testing.T) {
 }
 
 func TestContainmentOnlyWhereSelectionIsTwoValued(t *testing.T) {
-	eq := func(f *FieldSchema, v any) *FilterNode { return &FilterNode{Field: f, Op: OpEq, Value: v} }
+	eq := func(f *FieldSchema, v any) *FilterNode {
+		eq := &FilterNode{Field: f, Op: OpEq, Value: v}
+		return eq
+	}
 	typed := FieldExpr(PostgresDialect{}, colorField) + " = $1"
 	nested := &FieldSchema{ExternalName: "attrs.dims.w", DataType: core.FieldTypeFloat,
 		Path: &JSONPath{Table: "items", Column: "attrs", Segments: []string{"dims", "w"}, Storage: StorageJSONB}}

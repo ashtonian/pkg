@@ -20,13 +20,15 @@ import (
 // Tracked returns the paths git tracks under root, slash-separated, relative to root and
 // in git's order. Paths a sparse checkout leaves out of the working tree are listed.
 func Tracked(ctx context.Context, root string) ([]string, error) {
-	return list(ctx, root)
+	tracked, err := list(ctx, root)
+	return tracked, err
 }
 
 // Untracked returns the files under root that git neither tracks nor ignores. Together
 // with Tracked, that is what a commit can hold.
 func Untracked(ctx context.Context, root string) ([]string, error) {
-	return list(ctx, root, "--others", "--exclude-standard")
+	untracked, err := list(ctx, root, "--others", "--exclude-standard")
+	return untracked, err
 }
 
 // TrackedRegular returns the tracked paths that hold content of their own: symbolic links
@@ -43,7 +45,8 @@ func TrackedRegular(ctx context.Context, root string) ([]string, error) {
 		// Each entry is "<mode> <object> <stage>\t<path>".
 		meta, path, ok := strings.Cut(entry, "\t")
 		if !ok {
-			return nil, fmt.Errorf("git ls-files --stage in %s: an entry without a path: %q", root, entry)
+			err = fmt.Errorf("git ls-files --stage in %s: an entry without a path: %q", root, entry)
+			return nil, err
 		}
 		mode, _, _ := strings.Cut(meta, " ")
 		if mode == modeSymlink || mode == modeSubmodule || seen[path] {
@@ -68,8 +71,9 @@ func list(ctx context.Context, root string, args ...string) ([]string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files %s in %s: %w: %s",
+		err = fmt.Errorf("git ls-files %s in %s: %w: %s",
 			strings.Join(args, " "), root, err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	var entries []string
 	for e := range strings.SplitSeq(string(out), "\x00") {

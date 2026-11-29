@@ -22,7 +22,10 @@ var (
 // github.com/gofrs/uuid do. A 16-byte array that writes other text, such as
 // a ULID or a hexadecimal hash, is a text value (TypeOf), and one that
 // writes none is binary.
-func IsUUIDType(t reflect.Type) bool { return byteArrayKindOf(t) == uuidBytes }
+func IsUUIDType(t reflect.Type) bool {
+	isUUIDType := byteArrayKindOf(t) == uuidBytes
+	return isUUIDType
+}
 
 // byteArrayKind is what a named 16-byte array holds.
 type byteArrayKind uint8
@@ -39,17 +42,20 @@ const nilUUIDText = "00000000-0000-0000-0000-000000000000"
 
 // byteArrayKindOf classifies t once by what its zero value writes.
 func byteArrayKindOf(t reflect.Type) byteArrayKind {
-	if t.Kind() != reflect.Array || t.Len() != 16 || t.Elem().Kind() != reflect.Uint8 || t.Name() == "" {
+	matched := t.Kind() != reflect.Array || t.Len() != 16 || t.Elem().Kind() != reflect.Uint8 || t.Name() == ""
+	if matched {
 		return notByteArray
 	}
-	if known, ok := byteArrayKinds.Load(t); ok {
+	known, ok := byteArrayKinds.Load(t)
+	if ok {
 		kind, _ := known.(byteArrayKind) // the only type stored
 		return kind
 	}
 	kind := binaryBytes
-	if text, ok := zeroText(t); ok {
+	zeroTextText, ok := zeroText(t)
+	if ok {
 		kind = textBytes
-		if text == nilUUIDText {
+		if zeroTextText == nilUUIDText {
 			kind = uuidBytes
 		}
 	}
@@ -67,20 +73,27 @@ func zeroText(t reflect.Type) (string, bool) {
 		return "", false
 	}
 	text, err := tm.MarshalText()
-	return string(text), err == nil
+	s := string(text)
+	matched := err == nil
+	return s, matched
 }
 
 // UUIDText is v's canonical text when v is a UUID (IsUUIDType); ok is false
 // for any other value.
 func UUIDText(v any) (text string, ok bool) {
-	if u, isStd := v.(uuid.UUID); isStd {
-		return u.String(), true
+	u, isStd := v.(uuid.UUID)
+	if isStd {
+		text = u.String()
+		return text, true
 	}
-	if v == nil || !IsUUIDType(reflect.TypeOf(v)) {
+	matched := v == nil || !IsUUIDType(reflect.TypeOf(v))
+	if matched {
 		return "", false
 	}
-	if s, isStringer := v.(fmt.Stringer); isStringer {
-		return s.String(), true // a UUID type's String is its canonical text
+	s, isStringer := v.(fmt.Stringer)
+	if isStringer {
+		text = s.String() // a UUID type's String is its canonical text
+		return text, true
 	}
 	tm, ok := textMarshalerOf(v)
 	if !ok {
@@ -90,7 +103,8 @@ func UUIDText(v any) (text string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	return string(b), true
+	text = string(b)
+	return text, true
 }
 
 // TypeInfo is how a Go field type is advertised and stored.
@@ -130,9 +144,11 @@ func TypeOf(t reflect.Type) TypeInfo {
 	}
 	w, wrapped := NullWrapperOf(t)
 	if wrapped {
-		return TypeOf(w.ValueType())
+		typeOf := TypeOf(w.ValueType())
+		return typeOf
 	}
-	return MemberTypeOf(t)
+	typeOf := MemberTypeOf(t)
+	return typeOf
 }
 
 // MemberTypeOf classifies the Go type of a JSON document's member or
@@ -144,40 +160,54 @@ func MemberTypeOf(t reflect.Type) TypeInfo {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if ft, ok := scalarType(t); ok {
-		return TypeInfo{Type: ft, NumberKind: NumericKind(t)}
+	ft, ok := scalarType(t)
+	if ok {
+		memberTypeOf := TypeInfo{Type: ft, NumberKind: NumericKind(t)}
+		return memberTypeOf
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Slice, reflect.Array:
 		if t == rawJSONType {
-			return TypeInfo{Type: FieldTypeJSON}
+			memberTypeOf := TypeInfo{Type: FieldTypeJSON}
+			return memberTypeOf
 		}
-		if t.Elem().Kind() == reflect.Uint8 {
-			return TypeInfo{Type: FieldTypeAny} // binary
+		elemKind := t.Elem().Kind()
+		if elemKind == reflect.Uint8 {
+			memberTypeOf := TypeInfo{Type: FieldTypeAny} // binary
+			return memberTypeOf
 		}
 		// A slice of decimals stays a document: their wire form is a string
 		// per element, which no native array column holds as numbers.
-		if elem, ok := scalarType(t.Elem()); ok && elem != FieldTypeDecimal {
-			return TypeInfo{Type: FieldTypeArray, Elem: elem, NumberKind: NumericKind(t.Elem())}
+		elem, scalarTypeOK := scalarType(t.Elem())
+		if scalarTypeOK && elem != FieldTypeDecimal {
+			memberTypeOf := TypeInfo{Type: FieldTypeArray, Elem: elem, NumberKind: NumericKind(t.Elem())}
+			return memberTypeOf
 		}
-		return TypeInfo{Type: FieldTypeJSON}
+		memberTypeOf := TypeInfo{Type: FieldTypeJSON}
+		return memberTypeOf
 	case reflect.Map, reflect.Interface:
-		return TypeInfo{Type: FieldTypeJSON}
+		memberTypeOf := TypeInfo{Type: FieldTypeJSON}
+		return memberTypeOf
 	case reflect.Struct:
-		return TypeInfo{Type: FieldTypeObject}
+		memberTypeOf := TypeInfo{Type: FieldTypeObject}
+		return memberTypeOf
 	}
-	return TypeInfo{Type: FieldTypeAny}
+	memberTypeOf := TypeInfo{Type: FieldTypeAny}
+	return memberTypeOf
 }
 
 // scalarType maps the scalar Go types; pointers are not stripped.
 func scalarType(t reflect.Type) (FieldType, bool) {
-	if ft, ok := valueTypes[t]; ok {
+	ft, ok := valueTypes[t]
+	if ok {
 		return ft, true
 	}
 	if t == timeType {
 		return FieldTypeTimestamp, true
 	}
-	switch byteArrayKindOf(t) {
+	arrayKindOf := byteArrayKindOf(t)
+	switch arrayKindOf {
 	case uuidBytes:
 		return FieldTypeUUID, true
 	case textBytes:
@@ -186,7 +216,8 @@ func scalarType(t reflect.Type) (FieldType, bool) {
 	if IsDecimalType(t) {
 		return FieldTypeDecimal, true
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.String:
 		return FieldTypeString, true
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -212,5 +243,6 @@ var valueTypes = map[reflect.Type]FieldType{
 
 // IsDocument reports whether values of ft are JSON documents (json, object).
 func IsDocument(ft FieldType) bool {
-	return ft == FieldTypeJSON || ft == FieldTypeObject
+	isDocument := ft == FieldTypeJSON || ft == FieldTypeObject
+	return isDocument
 }

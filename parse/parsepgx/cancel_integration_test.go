@@ -87,7 +87,8 @@ func (c *catalog) hold(t *testing.T, ctx context.Context, stmt string, args ...a
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
 	_, err = tx.Exec(ctx, stmt, args...)
 	require.NoError(t, err, stmt)
-	return func() { require.NoError(t, tx.Commit(ctx)) }
+	release = func() { require.NoError(t, tx.Commit(ctx)) }
+	return release
 }
 
 // result waits for a call running on another goroutine.
@@ -123,10 +124,11 @@ func withExpiry(t *testing.T, parent context.Context) (ctx *expiringContext, exp
 	finish := sync.OnceFunc(func() { close(c.done) })
 	stop := context.AfterFunc(parent, finish)
 	t.Cleanup(func() { stop() })
-	return c, func() {
+	expire = func() {
 		c.expired.Store(true)
 		finish()
 	}
+	return c, expire
 }
 
 func (c *expiringContext) Done() <-chan struct{} { return c.done }
@@ -140,7 +142,8 @@ func (c *expiringContext) Err() error {
 	if c.expired.Load() {
 		return context.DeadlineExceeded
 	}
-	return c.Context.Err()
+	err := c.Context.Err()
+	return err
 }
 
 // Two updates that replace one owner's labels at once serialize on the
@@ -171,7 +174,10 @@ func TestUpdate_ConcurrentRelationReplacesOfOneOwner(t *testing.T) {
 		require.NoError(t, err, "update %d", i)
 	}
 	got := labels(t, c, "a", c.tenantA)
-	assert.True(t, slices.ContainsFunc(sets, func(set []string) bool { return slices.Equal(set, got) }),
+	assert.True(t, slices.ContainsFunc(sets, func(set []string) bool {
+		equal := slices.Equal(set, got)
+		return equal
+	}),
 		"a's labels are %v, not exactly one update's set", got)
 }
 

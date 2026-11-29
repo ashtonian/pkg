@@ -53,20 +53,23 @@ type key struct {
 }
 
 func (c copier) copy(v reflect.Value) reflect.Value {
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Pointer, reflect.Map, reflect.Slice:
 		if v.IsNil() {
 			return v
 		}
 		k := key{ptr: v.Pointer(), typ: v.Type()}
-		if v.Kind() == reflect.Slice {
+		kind = v.Kind()
+		if kind == reflect.Slice {
 			k.len = v.Len()
 		}
 		done, ok := c.made[k]
 		if ok {
 			return done
 		}
-		switch v.Kind() {
+		kind = v.Kind()
+		switch kind {
 		case reflect.Pointer:
 			p := reflect.New(v.Type().Elem())
 			c.made[k] = p

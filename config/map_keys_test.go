@@ -21,17 +21,24 @@ type mkLevel int
 // mkNamedLevel prints as a name, but decodes from and is keyed by its number.
 type mkNamedLevel int
 
-func (l mkNamedLevel) String() string { return [...]string{"debug", "info", "warn"}[l] }
+func (l mkNamedLevel) String() string {
+	s := [...]string{"debug", "info", "warn"}[l]
+	return s
+}
 
 // mkTextLevel is keyed by the text its methods write and read.
 type mkTextLevel int
 
-func (l mkTextLevel) MarshalText() ([]byte, error) { return []byte(fmt.Sprintf("lvl-%d", int(l))), nil }
+func (l mkTextLevel) MarshalText() ([]byte, error) {
+	text := []byte(fmt.Sprintf("lvl-%d", int(l)))
+	return text, nil
+}
 
 func (l *mkTextLevel) UnmarshalText(b []byte) error {
 	n, ok := strings.CutPrefix(string(b), "lvl-")
 	if !ok {
-		return fmt.Errorf("level %q has no lvl- prefix", b)
+		err := fmt.Errorf("level %q has no lvl- prefix", b)
+		return err
 	}
 	_, err := fmt.Sscan(n, (*int)(l))
 	return err
@@ -265,7 +272,10 @@ func TestMapKeys_SourcesNameAnEntryOneWay(t *testing.T) {
 // back as 10.
 type mkTensKey int
 
-func (k mkTensKey) MarshalText() ([]byte, error) { return []byte(fmt.Sprint(int(k) / 10 * 10)), nil }
+func (k mkTensKey) MarshalText() ([]byte, error) {
+	text := []byte(fmt.Sprint(int(k) / 10 * 10))
+	return text, nil
+}
 
 func (k *mkTensKey) UnmarshalText(b []byte) error {
 	_, err := fmt.Sscan(string(b), (*int)(k))
@@ -355,7 +365,8 @@ type mkHookLevel int
 
 func readHookLevel(from, to reflect.Type, data any) (any, error) {
 	name, ok := data.(string)
-	if !ok || to != reflect.TypeFor[mkHookLevel]() {
+	matched := !ok || to != reflect.TypeFor[mkHookLevel]()
+	if matched {
 		return data, nil
 	}
 	switch name {

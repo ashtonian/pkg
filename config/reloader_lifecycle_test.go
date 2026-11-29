@@ -25,7 +25,10 @@ type logRecorder struct {
 	changed  chan struct{}
 }
 
-func newLogRecorder() *logRecorder { return &logRecorder{changed: make(chan struct{}, 1)} }
+func newLogRecorder() *logRecorder {
+	p := &logRecorder{changed: make(chan struct{}, 1)}
+	return p
+}
 
 func (l *logRecorder) Enabled(context.Context, slog.Level) bool { return true }
 func (l *logRecorder) WithAttrs([]slog.Attr) slog.Handler       { return l }
@@ -75,7 +78,8 @@ func (l *logRecorder) waitFor(t *testing.T, substr string) {
 // the channel it returns.
 func reloadEvents[T any]() (ReloadOption, <-chan ReloadEvent[T]) {
 	ch := make(chan ReloadEvent[T], 64)
-	return WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[T]) { ch <- ev }), ch
+	reloadOption := WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[T]) { ch <- ev })
+	return reloadOption, ch
 }
 
 // recv waits for a value on ch without moving any clock.
@@ -100,7 +104,8 @@ func awaitLog(t *testing.T, clk *fakeClock, logs *logRecorder, substr string) {
 		if logs.has(substr) {
 			return
 		}
-		if due, ok := clk.debounce(); ok {
+		due, ok := clk.debounce()
+		if ok {
 			clk.Advance(due.Sub(clk.Now()))
 			continue
 		}
@@ -121,7 +126,8 @@ func runReloader[T any](t *testing.T, r *Reloader[T]) <-chan error {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := r.Stop(ctx); err != nil {
+		err := r.Stop(ctx)
+		if err != nil {
 			t.Errorf("Stop: %v", err)
 		}
 	})
@@ -168,14 +174,16 @@ func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
 	}()
 	<-entered // the manual reload has read port 9000 and holds the slot
 
-	if err := os.WriteFile(path, []byte("port: 9001\n"), 0o644); err != nil {
-		t.Fatal(err)
+	writeFileErr := os.WriteFile(path, []byte("port: 9001\n"), 0o644)
+	if writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	awaitLog(t, clk, logs, "config reload waiting for the reload in flight trigger=file_change")
 
 	close(release)
-	if err := <-manual; err != nil {
-		t.Fatalf("manual reload: %v", err)
+	e := <-manual
+	if e != nil {
+		t.Fatalf("manual reload: %v", e)
 	}
 	first := recv(t, reloads, "the manual reload")
 	assert.Equal(t, TriggerManual, first.Trigger)
@@ -205,28 +213,35 @@ func TestReloader_StopDuringDebounceDoesNotReload(t *testing.T) {
 	armReloader(t, r)
 	go func() { done <- r.Run(context.Background()) }()
 
-	if err := os.WriteFile(path, []byte("port: 9001\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 9001\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 	clk.awaitDebounce(t)
 
-	if err := r.Stop(context.Background()); err != nil {
+	err = r.Stop(context.Background())
+	if err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if err := <-done; err != nil {
+	err = <-done
+	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if _, armed := clk.debounce(); armed {
+	_, armed := clk.debounce()
+	if armed {
 		t.Fatal("Run returned with its debounce still armed")
 	}
 
-	if got := r.Config().Port; got != 9000 {
+	got := r.Config().Port
+	if got != 9000 {
 		t.Errorf("Port = %d, want 9000: a reload ran after Stop", got)
 	}
-	if n := changes.Load(); n != 0 {
+	n := changes.Load()
+	if n != 0 {
 		t.Errorf("OnChange fired %d times after Stop", n)
 	}
-	if s := r.Stats(); s.Attempts != 0 {
+	s := r.Stats()
+	if s.Attempts != 0 {
 		t.Errorf("stats = %+v, want no attempts", s)
 	}
 }
@@ -268,31 +283,38 @@ func testStopWaitsForManualReload(t *testing.T) {
 
 	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if err := r.Stop(short); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Stop with a reload in flight = %v, want context.DeadlineExceeded", err)
+	stopErr := r.Stop(short)
+	if !errors.Is(stopErr, context.DeadlineExceeded) {
+		t.Fatalf("Stop with a reload in flight = %v, want context.DeadlineExceeded", stopErr)
 	}
-	if n := changes.Load(); n != 0 {
+	n := changes.Load()
+	if n != 0 {
 		t.Fatalf("OnChange fired before the held reload was released")
 	}
 
 	close(release)
-	if err := r.Stop(context.Background()); err != nil {
-		t.Fatalf("Stop: %v", err)
+	stopErr = r.Stop(context.Background())
+	if stopErr != nil {
+		t.Fatalf("Stop: %v", stopErr)
 	}
-	if err := <-manual; err != nil {
-		t.Fatalf("the in-flight reload should complete: %v", err)
+	e := <-manual
+	if e != nil {
+		t.Fatalf("the in-flight reload should complete: %v", e)
 	}
-	if n := changes.Load(); n != 1 {
+	n = changes.Load()
+	if n != 1 {
 		t.Fatalf("OnChange fired %d times, want exactly the in-flight reload's 1", n)
 	}
 
-	if _, err := r.Reload(context.Background()); !errors.Is(err, ErrReloaderStopped) {
-		t.Errorf("Reload after Stop = %v, want ErrReloaderStopped", err)
+	_, reloadErr := r.Reload(context.Background())
+	if !errors.Is(reloadErr, ErrReloaderStopped) {
+		t.Errorf("Reload after Stop = %v, want ErrReloaderStopped", reloadErr)
 	}
 	if errors.Is(ErrReloaderStopped, ErrReload) {
 		t.Error("ErrReloaderStopped must not read as a reload failure")
 	}
-	if n := changes.Load(); n != 1 {
+	n = changes.Load()
+	if n != 1 {
 		t.Errorf("OnChange fired after Stop returned")
 	}
 }
@@ -314,7 +336,8 @@ func testStopCancelsAutomaticReload(t *testing.T) {
 			if arm.CompareAndSwap(true, false) {
 				close(entered)
 				<-ctx.Done() // a secret backend that only returns on cancellation
-				return ctx.Err()
+				err := ctx.Err()
+				return err
 			}
 			return nil
 		})},
@@ -332,16 +355,20 @@ func testStopCancelsAutomaticReload(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := r.Stop(ctx); err != nil {
+	err = r.Stop(ctx)
+	if err != nil {
 		t.Fatalf("Stop did not cancel the automatic reload: %v", err)
 	}
-	if err := <-done; err != nil {
+	err = <-done
+	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if s := r.Stats(); s.Failures != before.Failures || s.Attempts != before.Attempts {
+	s := r.Stats()
+	if s.Failures != before.Failures || s.Attempts != before.Attempts {
 		t.Errorf("stats moved from %+v to %+v: an abandoned reload must not count", before, s)
 	}
-	if n := failures.Load(); n != 0 {
+	n := failures.Load()
+	if n != 0 {
 		t.Errorf("OnReloadError fired %d times for an abandoned reload", n)
 	}
 }
@@ -358,7 +385,8 @@ func testAbandonedByContextIsNotAFailure(t *testing.T) {
 		[]Option{WithSkipValidation(), WithSecretPopulator(func(ctx context.Context, _ any) error {
 			if arm.Load() {
 				<-ctx.Done()
-				return ctx.Err()
+				err := ctx.Err()
+				return err
 			}
 			return nil
 		})},
@@ -378,10 +406,12 @@ func testAbandonedByContextIsNotAFailure(t *testing.T) {
 	if errors.Is(err, ErrReload) {
 		t.Error("an abandoned reload must not read as ErrReload")
 	}
-	if s := r.Stats(); s.Attempts != 0 {
+	s := r.Stats()
+	if s.Attempts != 0 {
 		t.Errorf("stats = %+v, want no attempts", s)
 	}
-	if n := failures.Load(); n != 0 {
+	n := failures.Load()
+	if n != 0 {
 		t.Errorf("OnReloadError fired %d times", n)
 	}
 }
@@ -399,7 +429,8 @@ func testRunAfterStopReturnsImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewReloader: %v", err)
 	}
-	if err := r.Stop(context.Background()); err != nil {
+	err = r.Stop(context.Background())
+	if err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
 	done := make(chan error, 1)
@@ -412,7 +443,8 @@ func testRunAfterStopReturnsImmediately(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Run ran after Stop")
 	}
-	if s := r.Stats(); s.Attempts != 0 {
+	s := r.Stats()
+	if s.Attempts != 0 {
 		t.Errorf("stats = %+v, want no attempts", s)
 	}
 }
@@ -422,11 +454,13 @@ func testRunAfterStopReturnsImmediately(t *testing.T) {
 type portProvider struct{ port atomic.Int64 }
 
 func (p *portProvider) Read() (map[string]any, error) {
-	return map[string]any{"port": int(p.port.Load())}, nil
+	entries := map[string]any{"port": int(p.port.Load())}
+	return entries, nil
 }
 
 func (p *portProvider) ReadBytes() ([]byte, error) {
-	return nil, errors.New("portProvider: Read only")
+	err := errors.New("portProvider: Read only")
+	return nil, err
 }
 
 func TestReloader_SourceChangedWithoutWatchers(t *testing.T) {
@@ -448,17 +482,21 @@ func testSourceChangedWithoutWatchers(t *testing.T) {
 	go func() { done <- r.Run(context.Background()) }()
 
 	synctest.Wait()
-	if got := r.Config().Port; got != 9001 {
+	got := r.Config().Port
+	if got != 9001 {
 		t.Errorf("Port = %d, want the pre-Run request served", got)
 	}
-	if s := r.Stats(); s.Attempts != 1 || s.LastTrigger != TriggerSourceChanged {
+	s := r.Stats()
+	if s.Attempts != 1 || s.LastTrigger != TriggerSourceChanged {
 		t.Errorf("stats = %+v, want one %s reload", s, TriggerSourceChanged)
 	}
 
-	if err := r.Stop(context.Background()); err != nil {
+	err = r.Stop(context.Background())
+	if err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if err := <-done; err != nil {
+	err = <-done
+	if err != nil {
 		t.Errorf("Run = %v, want nil after Stop", err)
 	}
 	r.SourceChanged() // after Stop: ignored, must not block
@@ -503,14 +541,17 @@ func testSourceChangedDuringReloadIsApplied(t *testing.T) {
 	src.port.Store(9001)
 	r.SourceChanged()
 	close(release)
-	if err := <-manual; err != nil {
-		t.Fatalf("manual reload: %v", err)
+	e := <-manual
+	if e != nil {
+		t.Fatalf("manual reload: %v", e)
 	}
 	synctest.Wait()
-	if got := r.Config().Port; got != 9001 {
+	got := r.Config().Port
+	if got != 9001 {
 		t.Errorf("Port = %d, want the change committed mid-reload", got)
 	}
-	if s := r.Stats(); s.Attempts != 2 || s.LastTrigger != TriggerSourceChanged {
+	s := r.Stats()
+	if s.Attempts != 2 || s.LastTrigger != TriggerSourceChanged {
 		t.Errorf("stats = %+v, want the manual reload then one %s reload", s, TriggerSourceChanged)
 	}
 }
@@ -548,7 +589,8 @@ func testSourceChangedCoalesces(t *testing.T) {
 	close(release)
 
 	synctest.Wait()
-	if got := r.Stats().Attempts; got != 2 {
+	got := r.Stats().Attempts
+	if got != 2 {
 		t.Errorf("Attempts = %d, want 2: fifty requests during one reload are one follow-up", got)
 	}
 }
@@ -577,7 +619,8 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	armReloader(t, r)
 	runReloader(t, r)
 
-	if err := os.WriteFile(path, []byte("port: 9001\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 9001\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 	clk.awaitDebounce(t)
@@ -585,10 +628,14 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	for i := range 2*maxDebounceWindows - 1 {
 		armed := clk.resetCount()
 		sibling := filepath.Join(filepath.Dir(path), "busy-"+strconv.Itoa(i)+".log")
-		if err := os.WriteFile(sibling, nil, 0o644); err != nil {
+		err = os.WriteFile(sibling, nil, 0o644)
+		if err != nil {
 			t.Fatal(err)
 		}
-		clk.await(t, "the sibling file to re-arm the debounce", func() bool { return clk.resetCount() > armed })
+		clk.await(t, "the sibling file to re-arm the debounce", func() bool {
+			cond := clk.resetCount() > armed
+			return cond
+		})
 		clk.Advance(debounce / 2)
 	}
 	clk.Advance(debounce / 2)
@@ -597,7 +644,8 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	assert.Equal(t, TriggerFileChange, ev.Trigger)
 	assert.Equal(t, 9001, ev.New.Port)
 	bound := began.Add(maxDebounceWindows * debounce).UTC()
-	if at := ev.Result.Snapshot.Stats.LastSuccess; at.After(bound) {
+	at := ev.Result.Snapshot.Stats.LastSuccess
+	if at.After(bound) {
 		t.Errorf("the change applied %v after the burst began, past its %v bound", at.Sub(began), bound.Sub(began))
 	}
 }

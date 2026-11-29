@@ -48,7 +48,10 @@ type Request struct {
 
 // Observed reports whether the request's stages are reported to an
 // observer.
-func (op Request) Observed() bool { return op.observing != nil }
+func (op Request) Observed() bool {
+	observed := op.observing != nil
+	return observed
+}
 
 // Start reports the stage name, of relation for an include or an
 // expansion (empty for any other), whose statement binds args, as started,
@@ -79,9 +82,14 @@ func (op Request) start(ctx context.Context, name core.StageName, relation strin
 // a provider without SQL), and reports it as RunSpan does.
 func (op Request) Run(ctx context.Context, name core.StageName, run func(context.Context) error) error {
 	if op.observing == nil {
-		return run(ctx)
+		err := run(ctx)
+		return err
 	}
-	return op.observe(ctx, name, "", nil, func(ctx context.Context, _ StageSpan) error { return run(ctx) })
+	err := op.observe(ctx, name, "", nil, func(ctx context.Context, _ StageSpan) error {
+		err := run(ctx)
+		return err
+	})
+	return err
 }
 
 // RunSpan runs the stage name, of relation (Start), whose statement binds
@@ -91,9 +99,11 @@ func (op Request) Run(ctx context.Context, name core.StageName, run func(context
 // is a call of run with the zero span.
 func (op Request) RunSpan(ctx context.Context, name core.StageName, relation string, args []any, run func(context.Context, StageSpan) error) error {
 	if op.observing == nil {
-		return run(ctx, StageSpan{})
+		err := run(ctx, StageSpan{})
+		return err
 	}
-	return op.observe(ctx, name, relation, args, run)
+	err := op.observe(ctx, name, relation, args, run)
+	return err
 }
 
 // Settle runs end, which settles what the request holds (a transaction's
@@ -104,7 +114,8 @@ func (op Request) RunSpan(ctx context.Context, name core.StageName, relation str
 // commit, end itself for a rollback.
 func (op Request) Settle(ctx context.Context, name core.StageName, end, undo func(context.Context) error) error {
 	if op.observing == nil {
-		return end(ctx)
+		err := end(ctx)
+		return err
 	}
 	ran := false
 	defer func() {
@@ -112,10 +123,12 @@ func (op Request) Settle(ctx context.Context, name core.StageName, end, undo fun
 			_ = undo(ctx)
 		}
 	}()
-	return op.observe(ctx, name, "", nil, func(ctx context.Context, _ StageSpan) error {
+	err := op.observe(ctx, name, "", nil, func(ctx context.Context, _ StageSpan) error {
 		ran = true
-		return end(ctx)
+		err := end(ctx)
+		return err
 	})
+	return err
 }
 
 func (op Request) observe(ctx context.Context, name core.StageName, relation string, args []any, run func(context.Context, StageSpan) error) error {
@@ -149,7 +162,10 @@ type observedStage struct {
 
 // Observed reports whether the stage is reported to an observer, which
 // counts the rows it reads or changes.
-func (s StageSpan) Observed() bool { return s.s != nil }
+func (s StageSpan) Observed() bool {
+	observed := s.s != nil
+	return observed
+}
 
 // Rows are rows, the stage's result, counting each row read through them
 // as the stage's.

@@ -30,7 +30,8 @@ type timedUpstream struct {
 }
 
 func newTimedUpstream(replies ...retryReply) *timedUpstream {
-	return &timedUpstream{start: time.Now(), replies: replies}
+	upstream := &timedUpstream{start: time.Now(), replies: replies}
+	return upstream
 }
 
 func (u *timedUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -46,20 +47,26 @@ func (u *timedUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	if header == nil {
 		header = http.Header{}
 	}
-	return &http.Response{StatusCode: rep.status, Header: header, Body: http.NoBody, Request: r}, nil
+	roundTrip := &http.Response{StatusCode: rep.status, Header: header, Body: http.NoBody, Request: r}
+	return roundTrip, nil
 }
 
 // attemptTimes is when each attempt arrived, from the upstream's start.
 func (u *timedUpstream) attemptTimes() []time.Duration {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return slices.Clone(u.at)
+	attemptTimes := slices.Clone(u.at)
+	return attemptTimes
 }
 
-func status(code int) retryReply { return retryReply{status: code} }
+func status(code int) retryReply {
+	r := retryReply{status: code}
+	return r
+}
 
 func retryAfterReply(code int, value string) retryReply {
-	return retryReply{status: code, header: http.Header{"Retry-After": {value}}}
+	afterReply := retryReply{status: code, header: http.Header{"Retry-After": {value}}}
+	return afterReply
 }
 
 func getThrough(t *testing.T, rt http.RoundTripper) *http.Response {
@@ -87,30 +94,43 @@ func TestRetryWaitsItsBackoff(t *testing.T) {
 	}{
 		{
 			name: "doubles from the initial wait", backoff: [2]time.Duration{100 * time.Millisecond, 10 * time.Second}, attempts: 4,
-			replies: func() []retryReply { return []retryReply{status(503), status(503), status(503), status(200)} },
-			want:    []time.Duration{0, 100 * time.Millisecond, 300 * time.Millisecond, 700 * time.Millisecond}, status: 200,
+			replies: func() []retryReply {
+				replies := []retryReply{status(503), status(503), status(503), status(200)}
+				return replies
+			},
+			want: []time.Duration{0, 100 * time.Millisecond, 300 * time.Millisecond, 700 * time.Millisecond}, status: 200,
 		},
 		{
 			name: "capped at the max wait", backoff: [2]time.Duration{time.Second, 3 * time.Second}, attempts: 5,
-			replies: func() []retryReply { return []retryReply{status(503)} },
-			want:    []time.Duration{0, time.Second, 3 * time.Second, 6 * time.Second, 9 * time.Second}, status: 503,
+			replies: func() []retryReply {
+				replies := []retryReply{status(503)}
+				return replies
+			},
+			want: []time.Duration{0, time.Second, 3 * time.Second, 6 * time.Second, 9 * time.Second}, status: 503,
 		},
 		{
 			name: "Retry-After seconds", backoff: [2]time.Duration{time.Millisecond, 10 * time.Second}, attempts: 3,
-			replies: func() []retryReply { return []retryReply{retryAfterReply(429, "2"), status(200)} },
-			want:    []time.Duration{0, 2 * time.Second}, status: 200,
+			replies: func() []retryReply {
+				replies := []retryReply{retryAfterReply(429, "2"), status(200)}
+				return replies
+			},
+			want: []time.Duration{0, 2 * time.Second}, status: 200,
 		},
 		{
 			name: "Retry-After date", backoff: [2]time.Duration{time.Millisecond, 10 * time.Second}, attempts: 3,
 			replies: func() []retryReply {
-				return []retryReply{retryAfterReply(503, time.Now().Add(5*time.Second).UTC().Format(http.TimeFormat)), status(200)}
+				replies := []retryReply{retryAfterReply(503, time.Now().Add(5*time.Second).UTC().Format(http.TimeFormat)), status(200)}
+				return replies
 			},
 			want: []time.Duration{0, 5 * time.Second}, status: 200,
 		},
 		{
 			name: "Retry-After zero", backoff: [2]time.Duration{time.Second, 10 * time.Second}, attempts: 3,
-			replies: func() []retryReply { return []retryReply{retryAfterReply(503, "0"), status(200)} },
-			want:    []time.Duration{0, 0}, status: 200,
+			replies: func() []retryReply {
+				replies := []retryReply{retryAfterReply(503, "0"), status(200)}
+				return replies
+			},
+			want: []time.Duration{0, 0}, status: 200,
 		},
 	}
 	for _, tt := range tests {
@@ -123,7 +143,8 @@ func TestRetryWaitsItsBackoff(t *testing.T) {
 				if resp.StatusCode != tt.status {
 					t.Errorf("status = %d, want %d", resp.StatusCode, tt.status)
 				}
-				if got := up.attemptTimes(); !slices.Equal(got, tt.want) {
+				got := up.attemptTimes()
+				if !slices.Equal(got, tt.want) {
 					t.Errorf("attempts at %v, want %v", got, tt.want)
 				}
 			})
@@ -174,13 +195,16 @@ func TestRetryBackoffEndsWithTheRequestContext(t *testing.T) {
 
 		start := time.Now()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.com/x", nil)
-		if _, err := rt.RoundTrip(req); !errors.Is(err, context.Canceled) {
+		_, err := rt.RoundTrip(req)
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
-		if elapsed := time.Since(start); elapsed != 50*time.Millisecond {
+		elapsed := time.Since(start)
+		if elapsed != 50*time.Millisecond {
 			t.Errorf("returned %v after the start, want the 50ms the cancel came at", elapsed)
 		}
-		if n := len(up.attemptTimes()); n != 1 {
+		n := len(up.attemptTimes())
+		if n != 1 {
 			t.Errorf("%d attempts, want 1", n)
 		}
 	})
@@ -190,7 +214,10 @@ func TestRetryBackoffEndsWithTheRequestContext(t *testing.T) {
 // WithRetryIf name; never a client error by default. Each retry is reported
 // to the hook, and the last response comes back once attempts run out.
 func TestRetryConditions(t *testing.T) {
-	retry409 := func(resp *http.Response, err error) bool { return err == nil && resp.StatusCode == http.StatusConflict }
+	retry409 := func(resp *http.Response, err error) bool {
+		retry409 := err == nil && resp.StatusCode == http.StatusConflict
+		return retry409
+	}
 	tests := []struct {
 		name     string
 		opts     []RetryOption
@@ -216,10 +243,12 @@ func TestRetryConditions(t *testing.T) {
 				if resp.StatusCode != tt.status {
 					t.Errorf("status = %d, want %d", resp.StatusCode, tt.status)
 				}
-				if n := len(up.attemptTimes()); n != tt.attempts {
+				n := len(up.attemptTimes())
+				if n != tt.attempts {
 					t.Errorf("%d attempts, want %d", n, tt.attempts)
 				}
-				if got := hook.Retries.Load(); got != int64(tt.attempts-1) {
+				got := hook.Retries.Load()
+				if got != int64(tt.attempts-1) {
 					t.Errorf("hook saw %d retries, want %d", got, tt.attempts-1)
 				}
 			})

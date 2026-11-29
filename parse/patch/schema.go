@@ -39,11 +39,17 @@ const (
 var ops = []PatchOp{PatchOpAdd, PatchOpRemove, PatchOpReplace, PatchOpMove, PatchOpCopy, PatchOpTest, PatchOpArrayAppend}
 
 // IsValidOp reports whether op is a recognized patch operation.
-func IsValidOp(op PatchOp) bool { return slices.Contains(ops, op) }
+func IsValidOp(op PatchOp) bool {
+	isValidOp := slices.Contains(ops, op)
+	return isValidOp
+}
 
 // Ops returns the recognized patch operations, in documentation order. The
 // slice is the caller's.
-func Ops() []PatchOp { return slices.Clone(ops) }
+func Ops() []PatchOp {
+	patchOps := slices.Clone(ops)
+	return patchOps
+}
 
 // DefaultMaxOperations is the operation limit a PatchSchema has unless its
 // MaxOperations is set.
@@ -92,12 +98,15 @@ func NewPatchSchema(resource string, paths map[string]*PathSchema) (*PatchSchema
 	set := &pathSet{byKey: make(map[string]*PathSchema, len(paths))}
 	var errs []error
 	for _, key := range slices.Sorted(maps.Keys(paths)) {
-		if err := set.add(key, paths[key]); err != nil {
+		err := set.add(key, paths[key])
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, fmt.Errorf("patch schema %s: %w", resource, err)
+	err := errors.Join(errs...)
+	if err != nil {
+		err = fmt.Errorf("patch schema %s: %w", resource, err)
+		return nil, err
 	}
 	set.sort()
 	s.paths.Store(set)
@@ -111,15 +120,19 @@ func (s *PatchSchema) AddPath(key string, ps *PathSchema) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.pathSet()
-	if _, exists := current.byKey[key]; exists {
-		return fmt.Errorf("patch schema %s: path %q is declared twice", s.Resource, key)
+	_, exists := current.byKey[key]
+	if exists {
+		err := fmt.Errorf("patch schema %s: path %q is declared twice", s.Resource, key)
+		return err
 	}
 	next := &pathSet{byKey: maps.Clone(current.byKey), patterns: slices.Clone(current.patterns)}
 	if next.byKey == nil {
 		next.byKey = map[string]*PathSchema{}
 	}
-	if err := next.add(key, ps); err != nil {
-		return fmt.Errorf("patch schema %s: %w", s.Resource, err)
+	err := next.add(key, ps)
+	if err != nil {
+		err = fmt.Errorf("patch schema %s: %w", s.Resource, err)
+		return err
 	}
 	next.sort()
 	s.paths.Store(next)
@@ -132,20 +145,23 @@ func (s *PatchSchema) AddPath(key string, ps *PathSchema) error {
 // partial one. A key the schema does not declare is refused.
 func (s *PatchSchema) UpdatePath(key string, update func(*PathSchema)) error {
 	if update == nil {
-		return fmt.Errorf("patch schema %s: path %q: UpdatePath needs an update", s.Resource, key)
+		err := fmt.Errorf("patch schema %s: path %q: UpdatePath needs an update", s.Resource, key)
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.pathSet()
 	declared, ok := current.byKey[key]
 	if !ok {
-		return fmt.Errorf("patch schema %s: path %q is not declared", s.Resource, key)
+		err := fmt.Errorf("patch schema %s: path %q is not declared", s.Resource, key)
+		return err
 	}
 	changed := declared.clone()
 	update(changed)
 	err := checkPathSchema(key, changed)
 	if err != nil {
-		return fmt.Errorf("patch schema %s: %w", s.Resource, err)
+		err = fmt.Errorf("patch schema %s: %w", s.Resource, err)
+		return err
 	}
 	// The key, and so the patterns, are unchanged; a published pathSet is
 	// never changed, so the next one shares them.
@@ -165,25 +181,29 @@ func (s *PatchSchema) Path(key string) (*PathSchema, bool) {
 	if !ok {
 		return nil, false
 	}
-	return ps.clone(), true
+	pathSchema := ps.clone()
+	return pathSchema, true
 }
 
 // Paths yields the schema's keys and copies of their path schemas, as Path
 // returns them, in key order.
 func (s *PatchSchema) Paths() iter.Seq2[string, *PathSchema] {
 	set := s.pathSet()
-	return func(yield func(string, *PathSchema) bool) {
+	paths := func(yield func(string, *PathSchema) bool) {
 		for _, key := range slices.Sorted(maps.Keys(set.byKey)) {
-			if !yield(key, set.byKey[key].clone()) {
+			pathSchema := set.byKey[key].clone()
+			if !yield(key, pathSchema) {
 				return
 			}
 		}
 	}
+	return paths
 }
 
 // keys yields the schema's keys in key order.
 func (s *PatchSchema) keys() iter.Seq[string] {
-	return slices.Values(slices.Sorted(maps.Keys(s.pathSet().byKey)))
+	keys := slices.Values(slices.Sorted(maps.Keys(s.pathSet().byKey)))
+	return keys
 }
 
 // reaching returns the first key, in key order, that admits pointer or a
@@ -224,27 +244,32 @@ func (p *PathSchema) clone() *PathSchema {
 	out.Bounds = p.Bounds.Clone()
 	out.Relation = p.Relation.Clone()
 	out.RelationKey = slices.Clone(p.RelationKey)
-	return &out
+	pathSchema := &out
+	return pathSchema
 }
 
 // pathSet is the schema's current paths; none for a zero PatchSchema.
 func (s *PatchSchema) pathSet() *pathSet {
-	if set := s.paths.Load(); set != nil {
+	set := s.paths.Load()
+	if set != nil {
 		return set
 	}
-	return &pathSet{}
+	p := &pathSet{}
+	return p
 }
 
 // resolve returns the path schema for a request path: its exact key, else
 // the most specific pattern that matches it.
 func (set *pathSet) resolve(path string) (*PathSchema, bool) {
-	if ps, ok := set.byKey[path]; ok {
+	ps, ok := set.byKey[path]
+	if ok {
 		return ps, true
 	}
 	tokens := pointerTokens(path)
 	for _, pattern := range set.patterns {
 		if pattern.matches(tokens) {
-			return set.byKey[pattern.text], true
+			pathSchema := set.byKey[pattern.text]
+			return pathSchema, true
 		}
 	}
 	return nil, false
@@ -253,7 +278,8 @@ func (set *pathSet) resolve(path string) (*PathSchema, bool) {
 func (set *pathSet) add(key string, ps *PathSchema) error {
 	pattern, err := parsePattern(key)
 	if err != nil {
-		return fmt.Errorf("path: %w", err)
+		err = fmt.Errorf("path: %w", err)
+		return err
 	}
 	err = checkPathSchema(key, ps)
 	if err != nil {
@@ -271,11 +297,13 @@ func (set *pathSet) add(key string, ps *PathSchema) error {
 // checkPathSchema refuses a missing path schema and an unknown operation.
 func checkPathSchema(key string, ps *PathSchema) error {
 	if ps == nil {
-		return fmt.Errorf("path %q has no path schema", key)
+		err := fmt.Errorf("path %q has no path schema", key)
+		return err
 	}
 	for _, op := range ps.AllowedOps {
 		if !IsValidOp(op) {
-			return fmt.Errorf("path %q: unknown patch operation %q", key, op)
+			err := fmt.Errorf("path %q: unknown patch operation %q", key, op)
+			return err
 		}
 	}
 	return nil
@@ -337,7 +365,8 @@ type PathSchema struct {
 // null, and null does not clear it to an empty array its least element count
 // refuses. Unknown types (GoType nil) are treated as nullable.
 func (p *PathSchema) Nullable() bool {
-	return p.GoType == nil || acceptsNull(p.GoType, p.Bounds)
+	nullable := p.GoType == nil || acceptsNull(p.GoType, p.Bounds)
+	return nullable
 }
 
 // clearedValue is what removing the path, or setting it to null, stores:
@@ -352,9 +381,11 @@ func (p *PathSchema) clearedValue() any {
 	}
 	switch {
 	case clearsToEmptySlice(p.GoType):
-		return reflect.MakeSlice(p.GoType, 0, 0).Interface()
+		clearedValue := reflect.MakeSlice(p.GoType, 0, 0).Interface()
+		return clearedValue
 	case p.GoType.Kind() == reflect.Map:
-		return reflect.MakeMap(p.GoType).Interface()
+		clearedValue := reflect.MakeMap(p.GoType).Interface()
+		return clearedValue
 	}
 	return nil
 }
@@ -366,7 +397,8 @@ func (p *PathSchema) clearedValue() any {
 // clear, or a clear after members, leave one value on every backend.
 func wholeValue(op *PatchOperation) (value any, cleared bool) {
 	if op.Op == PatchOpRemove || op.Value == nil {
-		return op.Schema.clearedValue(), true
+		value = op.Schema.clearedValue()
+		return value, true
 	}
 	return op.Value, false
 }
@@ -374,24 +406,28 @@ func wholeValue(op *PatchOperation) (value any, cleared bool) {
 // clearsToEmptySlice reports a slice type a clear empties; []byte and
 // json.RawMessage clear to NULL.
 func clearsToEmptySlice(t reflect.Type) bool {
-	return t.Kind() == reflect.Slice && t.Elem().Kind() != reflect.Uint8
+	ok := t.Kind() == reflect.Slice && t.Elem().Kind() != reflect.Uint8
+	return ok
 }
 
 // acceptsNull reports whether a path of Go type t bounded by b accepts null:
 // t can hold null, and null does not clear it to an empty array b refuses.
 func acceptsNull(t reflect.Type, b core.Bounds) bool {
-	return core.IsNullableType(t) && !mustHoldElement(t, b)
+	ok := core.IsNullableType(t) && !mustHoldElement(t, b)
+	return ok
 }
 
 // mustHoldElement reports a slice path, which a clear empties, whose least
 // element count is above zero.
 func mustHoldElement(t reflect.Type, b core.Bounds) bool {
-	return b.MinItems != nil && *b.MinItems > 0 && clearsToEmptySlice(t)
+	holdElement := b.MinItems != nil && *b.MinItems > 0 && clearsToEmptySlice(t)
+	return holdElement
 }
 
 // AllowsOp checks whether op is in the path's allowed ops list.
 func (p *PathSchema) AllowsOp(op PatchOp) bool {
-	return slices.Contains(p.AllowedOps, op)
+	allowsOp := slices.Contains(p.AllowedOps, op)
+	return allowsOp
 }
 
 // PatchOperation represents a validated patch operation.
@@ -427,7 +463,10 @@ type PatchOperation struct {
 
 // appends reports whether op appends one element to a native array: an
 // array_append, or an add at the array's end.
-func (op *PatchOperation) appends() bool { return op.Op == PatchOpArrayAppend || op.array != nil }
+func (op *PatchOperation) appends() bool {
+	appends := op.Op == PatchOpArrayAppend || op.array != nil
+	return appends
+}
 
 // appended is the element an appending op appends.
 func (op *PatchOperation) appended() any {
@@ -440,7 +479,8 @@ func (op *PatchOperation) appended() any {
 // arrayPath is the path of the array an appending op appends to.
 func (op *PatchOperation) arrayPath() string {
 	if op.array != nil {
-		return fieldPath(op)
+		arrayPath := fieldPath(op)
+		return arrayPath
 	}
 	return op.Path
 }
@@ -473,7 +513,8 @@ type ParsedPatch struct {
 // ParsedFor reports whether a parser validated the patch against schema: a
 // resource applies and compiles only the patches it parsed.
 func (p *ParsedPatch) ParsedFor(schema *PatchSchema) bool {
-	return p != nil && schema != nil && p.schema == schema
+	parsedFor := p != nil && schema != nil && p.schema == schema
+	return parsedFor
 }
 
 // AuditInfo returns a map of audit-relevant information.

@@ -24,16 +24,20 @@ func eachValue(check func(any) error) Validator {
 		if value == nil {
 			return nil
 		}
-		if items, ok := core.AnySlice(value); ok {
+		items, ok := core.AnySlice(value)
+		if ok {
 			var failures []error
 			for _, item := range items {
-				if err := walk(item); err != nil {
+				err := walk(item)
+				if err != nil {
 					failures = append(failures, err)
 				}
 			}
-			return errors.Join(failures...)
+			err := errors.Join(failures...)
+			return err
 		}
-		return check(value)
+		err := check(value)
+		return err
 	}
 	return walk
 }
@@ -43,16 +47,19 @@ func enumValidator(values []string) Validator {
 	values = slices.Clone(values)
 	limit := strings.Join(values, ",")
 	listed := strings.Join(values, ", ")
-	return eachValue(func(value any) error {
+	validator := eachValue(func(value any) error {
 		s, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("expected string for enum validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+			err := fmt.Errorf("expected string for enum validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+			return err
 		}
 		if !core.EnumAllows(values, s) {
-			return constraintFailure(core.ConstraintEnum, limit, "value %q is not one of: %s", s, listed)
+			err := constraintFailure(core.ConstraintEnum, limit, "value %q is not one of: %s", s, listed)
+			return err
 		}
 		return nil
 	})
+	return validator
 }
 
 // boundsValidator admits a value within the field's bounds. It reads the
@@ -65,20 +72,24 @@ func boundsValidator(b core.Bounds, info core.TypeInfo) Validator {
 	}
 	switch elem {
 	case core.FieldTypeString:
-		return eachValue(func(value any) error {
+		validator := eachValue(func(value any) error {
 			s, ok := value.(string)
 			if !ok {
-				return fmt.Errorf("expected string for length validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				err := fmt.Errorf("expected string for length validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				return err
 			}
 			n := utf8.RuneCountInString(s)
 			if b.MinLen != nil && n < *b.MinLen {
-				return constraintFailure(core.ConstraintMinLen, strconv.Itoa(*b.MinLen), "%d characters is fewer than the minimum length %d", n, *b.MinLen)
+				err := constraintFailure(core.ConstraintMinLen, strconv.Itoa(*b.MinLen), "%d characters is fewer than the minimum length %d", n, *b.MinLen)
+				return err
 			}
 			if b.MaxLen != nil && n > *b.MaxLen {
-				return constraintFailure(core.ConstraintMaxLen, strconv.Itoa(*b.MaxLen), "%d characters is more than the maximum length %d", n, *b.MaxLen)
+				err := constraintFailure(core.ConstraintMaxLen, strconv.Itoa(*b.MaxLen), "%d characters is more than the maximum length %d", n, *b.MaxLen)
+				return err
 			}
 			return nil
 		})
+		return validator
 	case core.FieldTypeFloat:
 		// A float field holds its value at its kind's precision, and its
 		// bounds are read at that precision too, so max:"0.1" admits a
@@ -88,42 +99,51 @@ func boundsValidator(b core.Bounds, info core.TypeInfo) Validator {
 			bits = 32
 		}
 		lo, hi := floatBound(b.Min, bits, math.Inf(-1)), floatBound(b.Max, bits, math.Inf(1))
-		return eachValue(func(value any) error {
+		validator := eachValue(func(value any) error {
 			f, ok := value.(float64)
 			if !ok {
-				return fmt.Errorf("expected float64 for range validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				err := fmt.Errorf("expected float64 for range validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				return err
 			}
 			if f < lo {
-				return constraintFailure(core.ConstraintMin, b.Min, "%s is less than the minimum %s", strconv.FormatFloat(f, 'g', -1, bits), b.Min)
+				err := constraintFailure(core.ConstraintMin, b.Min, "%s is less than the minimum %s", strconv.FormatFloat(f, 'g', -1, bits), b.Min)
+				return err
 			}
 			if f > hi {
-				return constraintFailure(core.ConstraintMax, b.Max, "%s is greater than the maximum %s", strconv.FormatFloat(f, 'g', -1, bits), b.Max)
+				err := constraintFailure(core.ConstraintMax, b.Max, "%s is greater than the maximum %s", strconv.FormatFloat(f, 'g', -1, bits), b.Max)
+				return err
 			}
 			return nil
 		})
+		return validator
 	}
 	// Integers and decimals compare exactly.
-	return eachValue(func(value any) error {
+	validator := eachValue(func(value any) error {
 		if b.Min != "" {
 			c, ok := core.CompareDecimals(value, b.Min)
 			if !ok {
-				return fmt.Errorf("expected a number for range validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				err := fmt.Errorf("expected a number for range validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				return err
 			}
 			if c < 0 {
-				return constraintFailure(core.ConstraintMin, b.Min, "%v is less than the minimum %s", value, b.Min)
+				err := constraintFailure(core.ConstraintMin, b.Min, "%v is less than the minimum %s", value, b.Min)
+				return err
 			}
 		}
 		if b.Max != "" {
 			c, ok := core.CompareDecimals(value, b.Max)
 			if !ok {
-				return fmt.Errorf("expected a number for range validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				err := fmt.Errorf("expected a number for range validation, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+				return err
 			}
 			if c > 0 {
-				return constraintFailure(core.ConstraintMax, b.Max, "%v is greater than the maximum %s", value, b.Max)
+				err := constraintFailure(core.ConstraintMax, b.Max, "%v is greater than the maximum %s", value, b.Max)
+				return err
 			}
 		}
 		return nil
 	})
+	return validator
 }
 
 // floatBound is a numeric bound at a float kind's precision; unbounded when
@@ -138,5 +158,6 @@ func floatBound(text string, bits int, unbounded float64) float64 {
 }
 
 func constraintFailure(name, limit, format string, args ...any) error {
-	return NewConstraintError(name, limit, fmt.Sprintf(format, args...))
+	err := NewConstraintError(name, limit, fmt.Sprintf(format, args...))
+	return err
 }

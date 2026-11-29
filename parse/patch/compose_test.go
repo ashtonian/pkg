@@ -42,10 +42,11 @@ func composeParse(t *testing.T, body string) *patch.ParsedPatch {
 
 // storedRow reads values, a row's stored values by column.
 func storedRow(values map[string]any) patch.StoredRow {
-	return func(column string) (any, bool) {
+	row := func(column string) (any, bool) {
 		v, ok := values[column]
 		return v, ok
 	}
+	return row
 }
 
 // A composed update assigns its columns in the order BuildPatchSQL's SET

@@ -22,7 +22,8 @@ import (
 // a sort key orders NULL greatest, a soft-delete column marks a live row
 // with NULL, and a patch path accepts null.
 func IsNullableType(t reflect.Type) bool {
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return true
 	}
@@ -44,27 +45,32 @@ var nullScanners sync.Map //nolint:gochecknoglobals // process-wide cache of imm
 // database/sql would panic in as well: such a type holds no NULL.
 func scansNull(t reflect.Type) (held bool) {
 	ptr := reflect.PointerTo(t)
-	if !ptr.Implements(reflect.TypeFor[sql.Scanner]()) || !ptr.Implements(reflect.TypeFor[driver.Valuer]()) {
+	matched := !ptr.Implements(reflect.TypeFor[sql.Scanner]()) || !ptr.Implements(reflect.TypeFor[driver.Valuer]())
+	if matched {
 		return false
 	}
 	defer func() {
-		if recover() != nil {
+		r := recover()
+		if r != nil {
 			held = false
 		}
 	}()
 	zero := reflect.New(t).Interface()
 	scanner, _ := zero.(sql.Scanner) // ptr implements both
 	valuer, _ := zero.(driver.Valuer)
-	if !writesNull(valuer) || scanner.Scan(nil) != nil {
+	matched = !writesNull(valuer) || scanner.Scan(nil) != nil
+	if matched {
 		return false
 	}
-	return writesNull(valuer)
+	held = writesNull(valuer)
+	return held
 }
 
 // writesNull reports whether v's value is NULL.
 func writesNull(v driver.Valuer) bool {
 	value, err := v.Value()
-	return err == nil && value == nil
+	ok := err == nil && value == nil
+	return ok
 }
 
 // NullWrapper is the layout of a nullable wrapper: a struct of exactly two
@@ -81,15 +87,18 @@ type NullWrapper struct {
 
 // NullWrapperOf is t's layout when t is a nullable wrapper.
 func NullWrapperOf(t reflect.Type) (NullWrapper, bool) {
-	if t.Kind() != reflect.Struct || t.NumField() != 2 || !IsNullableType(t) {
+	matched := t.Kind() != reflect.Struct || t.NumField() != 2 || !IsNullableType(t)
+	if matched {
 		return NullWrapper{}, false
 	}
 	w := NullWrapper{t: t, value: 0, valid: 1}
-	if t.Field(0).Name == "Valid" {
+	field := t.Field(0)
+	if field.Name == "Valid" {
 		w.value, w.valid = 1, 0
 	}
 	value, valid := t.Field(w.value), t.Field(w.valid)
-	if !value.IsExported() || valid.Name != "Valid" || valid.Type.Kind() != reflect.Bool || !w.writesValue() {
+	matched = !value.IsExported() || valid.Name != "Valid" || valid.Type.Kind() != reflect.Bool || !w.writesValue()
+	if matched {
 		return NullWrapper{}, false
 	}
 	return w, true
@@ -101,7 +110,8 @@ func NullWrapperOf(t reflect.Type) (NullWrapper, bool) {
 // one database/sql would panic in too.
 func (w NullWrapper) writesValue() (writes bool) {
 	defer func() {
-		if recover() != nil {
+		r := recover()
+		if r != nil {
 			writes = false
 		}
 	}()
@@ -109,21 +119,28 @@ func (w NullWrapper) writesValue() (writes bool) {
 	held.Elem().Field(w.valid).SetBool(true)
 	valuer, _ := held.Interface().(driver.Valuer) // the wrapper is nullable: its pointer is a Valuer
 	value, err := valuer.Value()
-	return err != nil || value != nil
+	writes = err != nil || value != nil
+	return writes
 }
 
 // ValueType is the type of the value the wrapper holds.
-func (w NullWrapper) ValueType() reflect.Type { return w.t.Field(w.value).Type }
+func (w NullWrapper) ValueType() reflect.Type {
+	valueType := w.t.Field(w.value).Type
+	return valueType
+}
 
 // Held is the field of v, a wrapper, that holds its value, and false while
 // v is NULL.
 func (w NullWrapper) Held(v reflect.Value) (reflect.Value, bool) {
-	return v.Field(w.value), v.Field(w.valid).Bool()
+	field := v.Field(w.value)
+	ok := v.Field(w.valid).Bool()
+	return field, ok
 }
 
 // Set marks v, a settable wrapper, as holding a value, and returns the field
 // that holds it.
 func (w NullWrapper) Set(v reflect.Value) reflect.Value {
 	v.Field(w.valid).SetBool(true)
-	return v.Field(w.value)
+	field := v.Field(w.value)
+	return field
 }

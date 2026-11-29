@@ -52,9 +52,11 @@ type ComposedPatch struct {
 func ComposePatch(p *ParsedPatch, opts ...PatchSQLOption) (*ComposedPatch, error) {
 	cfg := newPatchSQLConfig(opts)
 	if cfg.startParam != 0 || cfg.changePredicate {
-		return nil, errors.New("patch: ComposePatch takes no rendering option; pass WithStartParam and WithChangePredicate to ComposedPatch.SQL")
+		err := errors.New("patch: ComposePatch takes no rendering option; pass WithStartParam and WithChangePredicate to ComposedPatch.SQL")
+		return nil, err
 	}
-	return compose(p, cfg)
+	composePatch, err := compose(p, cfg)
+	return composePatch, err
 }
 
 // Columns are the columns the update assigns, in the order BuildPatchSQL's
@@ -73,24 +75,37 @@ func (c *ComposedPatch) Columns() []string {
 	if c.stamp != "" {
 		out = append(out, c.stamp)
 	}
-	return append(out, c.increments...)
+	out = append(out, c.increments...)
+	return out
 }
 
 // Assigns reports whether the update assigns a column (Columns).
-func (c *ComposedPatch) Assigns() bool { return len(c.columns) > 0 }
+func (c *ComposedPatch) Assigns() bool {
+	assigns := len(c.columns) > 0
+	return assigns
+}
 
 // Preconditions are what the stored row must hold for the patch's member
 // operations to apply, in patch order: a row that fails one is one the
 // patch does not apply to, and the first it fails names the operation
 // (Precondition.Err).
-func (c *ComposedPatch) Preconditions() []Precondition { return slices.Clone(c.preconditions) }
+func (c *ComposedPatch) Preconditions() []Precondition {
+	preconditions := slices.Clone(c.preconditions)
+	return preconditions
+}
 
 // RelationOps are the patch's relation membership changes, in patch order.
-func (c *ComposedPatch) RelationOps() []RelationPatchOp { return slices.Clone(c.relations) }
+func (c *ComposedPatch) RelationOps() []RelationPatchOp {
+	relationOps := slices.Clone(c.relations)
+	return relationOps
+}
 
 // Empty reports an update that writes nothing: it assigns no column and
 // changes no relation.
-func (c *ComposedPatch) Empty() bool { return len(c.columns) == 0 && len(c.relations) == 0 }
+func (c *ComposedPatch) Empty() bool {
+	empty := len(c.columns) == 0 && len(c.relations) == 0
+	return empty
+}
 
 // changeKind is how a column's operations fold.
 type changeKind uint8
@@ -176,7 +191,8 @@ func compose(p *ParsedPatch, cfg *patchSQLConfig) (*ComposedPatch, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(memberTokens(op)) > 0 {
+		tokens := memberTokens(op)
+		if len(tokens) > 0 {
 			err := checkMemberPath(p.schema, op)
 			if err != nil {
 				return nil, err
@@ -206,7 +222,10 @@ func compose(p *ParsedPatch, cfg *patchSQLConfig) (*ComposedPatch, error) {
 	}
 	// Columns fold one after another, so the preconditions are put back in
 	// patch order: the first one a row fails is the operation that fails.
-	slices.SortFunc(f.preconditions, func(x, y Precondition) int { return cmp.Compare(x.Op, y.Op) })
+	slices.SortFunc(f.preconditions, func(x, y Precondition) int {
+		compare := cmp.Compare(x.Op, y.Op)
+		return compare
+	})
 	c.preconditions = f.preconditions
 	if len(c.columns) > 0 {
 		c.stamp, c.stampSQL = cfg.autoTimestamp, cfg.autoTimestampSQL
@@ -238,19 +257,28 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 	last := ops[len(ops)-1].columnSchema()
 	if slices.ContainsFunc(ops, func(op *PatchOperation) bool { return op.Merge }) {
 		if len(ops) != 1 {
-			return nil, fmt.Errorf("patch: column %s: a merge shares its column with another operation, which no parser produces", col)
+			err := fmt.Errorf("patch: column %s: a merge shares its column with another operation, which no parser produces", col)
+			return nil, err
 		}
 		obj, ok := ops[0].Value.(map[string]any)
 		if !ok {
 			err := fmt.Errorf("merge value is %s, not an object", gowalker.TypeText(reflect.TypeOf(ops[0].Value)))
-			return nil, dialectError(string(ops[0].Op), ops[0].Path, err)
+			err = dialectError(string(ops[0].Op), ops[0].Path, err)
+			return nil, err
 		}
 		merged := &columnChange{column: col, kind: changeMerge, ops: ops, schema: last, merge: obj}
-		merged.mergeDocument = sync.OnceValues(func() (any, error) { return documentOf(obj) })
+		merged.mergeDocument = sync.OnceValues(func() (any, error) {
+			v, err := documentOf(obj)
+			return v, err
+		})
 		return merged, nil
 	}
-	if slices.ContainsFunc(ops, func(op *PatchOperation) bool { return len(memberTokens(op)) > 0 }) {
-		return f.document(col, ops)
+	if slices.ContainsFunc(ops, func(op *PatchOperation) bool {
+		ok := len(memberTokens(op)) > 0
+		return ok
+	}) {
+		column, err := f.document(col, ops)
+		return column, err
 	}
 	start := -1
 	for i, op := range slices.Backward(ops) {
@@ -280,19 +308,22 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 		if value != nil {
 			arr, ok := core.AnySlice(value)
 			if !ok {
-				return nil, fmt.Errorf("array append for %s: base value is %s, not an array", base.Path, gowalker.TypeText(reflect.TypeOf(value)))
+				err := fmt.Errorf("array append for %s: base value is %s, not an array", base.Path, gowalker.TypeText(reflect.TypeOf(value)))
+				return nil, err
 			}
 			elems = slices.Clone(arr)
 		}
 		// An element no store holds names the operation appending it.
 		err := core.StoredInteger(op.appended())
 		if err != nil {
-			return nil, storageError(op.Path, err)
+			err = storageError(op.Path, err)
+			return nil, err
 		}
 		elems = append(elems, op.appended())
 		value = elems
 	}
-	return setChange(col, ops, last, base, value), nil
+	column := setChange(col, ops, last, base, value)
+	return column, nil
 }
 
 // setChange is the change writing col whole as value, nil for NULL, bound
@@ -304,7 +335,10 @@ func setChange(col string, ops []*PatchOperation, schema *PathSchema, base *Patc
 	}
 	ch.value, ch.base = value, base
 	t := pathType(base.Schema)
-	ch.stored = sync.OnceValues(func() (any, error) { return core.StorageValue(t, value) })
+	ch.stored = sync.OnceValues(func() (any, error) {
+		storageValue, err := core.StorageValue(t, value)
+		return storageValue, err
+	})
 	return ch
 }
 
@@ -366,7 +400,8 @@ func (f *folder) document(col string, ops []*PatchOperation) (*columnChange, err
 	d := &documentFold{f: f, col: col, facts: map[string]memberFact{}}
 	whole := -1
 	for i, op := range ops {
-		if len(memberTokens(op)) == 0 {
+		tokens := memberTokens(op)
+		if len(tokens) == 0 {
 			whole = i
 		}
 	}
@@ -385,41 +420,47 @@ func (f *folder) document(col string, ops []*PatchOperation) (*columnChange, err
 	if !d.folded {
 		value, _ = wholeValue(d.base)
 	}
-	return setChange(col, ops, d.base.Schema, d.base, value), nil
+	document := setChange(col, ops, d.base.Schema, d.base, value)
+	return document, nil
 }
 
 func (d *documentFold) apply(op *PatchOperation) error {
 	member := memberTokens(op)
 	if len(member) == 0 {
 		if op.Op != PatchOpReplace && op.Op != PatchOpAdd && op.Op != PatchOpRemove {
-			return notCompilable(op, fmt.Sprintf("%s on %s compiles to SQL only for a native array column", op.Op, op.Path))
+			err := notCompilable(op, fmt.Sprintf("%s on %s compiles to SQL only for a native array column", op.Op, op.Path))
+			return err
 		}
 		// Members written next start from what the write leaves: a
 		// cleared map is an empty object they are added to.
 		value, _ := wholeValue(op)
 		doc, err := documentOf(value)
 		if err != nil {
-			return fmt.Errorf("%s for %s: %w", op.Op, op.Path, err)
+			err = fmt.Errorf("%s for %s: %w", op.Op, op.Path, err)
+			return err
 		}
 		d.known, d.doc, d.base, d.folded = true, doc, op, false
 		clear(d.facts)
 		return nil
 	}
 	if op.Op != PatchOpAdd && op.Op != PatchOpReplace && op.Op != PatchOpRemove {
-		return notCompilable(op, fmt.Sprintf("%s on member %s does not compile to SQL", op.Op, op.Path))
+		err := notCompilable(op, fmt.Sprintf("%s on member %s does not compile to SQL", op.Op, op.Path))
+		return err
 	}
 	var value any
 	if op.Op != PatchOpRemove {
 		var err error
 		value, err = documentOf(op.Value)
 		if err != nil {
-			return fmt.Errorf("%s for %s: %w", op.Op, op.Path, err)
+			err = fmt.Errorf("%s for %s: %w", op.Op, op.Path, err)
+			return err
 		}
 	}
 	if d.known {
 		doc, ok := applyMember(d.doc, op.Op, member, value)
 		if !ok {
-			return d.need(op, member).Err()
+			err := d.need(op, member).Err()
+			return err
 		}
 		d.doc, d.folded = doc, true
 		return nil
@@ -431,7 +472,8 @@ func (d *documentFold) apply(op *PatchOperation) error {
 	if !d.overwritten {
 		err := d.edit(op, member, value)
 		if err != nil {
-			return dialectError(string(op.Op), op.Path, err)
+			err = dialectError(string(op.Op), op.Path, err)
+			return err
 		}
 	}
 	d.record(op.Op, member, value)
@@ -453,15 +495,18 @@ func (d *documentFold) require(op *PatchOperation, member []string) error {
 		target = member[:len(member)-1]
 	}
 	if len(target) > 0 {
-		switch state, v := d.lookup(target); state {
+		state, v := d.lookup(target)
+		switch state {
 		case memberAbsent:
-			return need.Err()
+			err := need.Err()
+			return err
 		case memberPresent:
 			_, object := v.(map[string]any)
 			if need.Exists || object {
 				return nil
 			}
-			return need.Err()
+			err := need.Err()
+			return err
 		}
 	}
 	d.f.preconditions = append(d.f.preconditions, need)

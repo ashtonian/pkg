@@ -103,7 +103,8 @@ type CircuitOption func(*CircuitTransport)
 // breaker to keep their refusals out of these outcomes.
 func NewCircuitTransport(base http.RoundTripper, opts ...CircuitOption) (*CircuitTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("circuit breaker: base transport is nil")
+		err := invalidConfig("circuit breaker: base transport is nil")
+		return nil, err
 	}
 	t := &CircuitTransport{
 		base:             base,
@@ -116,7 +117,8 @@ func NewCircuitTransport(base http.RoundTripper, opts ...CircuitOption) (*Circui
 	for _, opt := range opts {
 		opt(t)
 	}
-	if err := t.validate(); err != nil {
+	err := t.validate()
+	if err != nil {
 		return nil, err
 	}
 	t.breakers = newOriginStates(t.maxBreakers, t.newBreaker, t.evicted)
@@ -140,29 +142,34 @@ func (t *CircuitTransport) validate() error {
 	if t.isFailure == nil {
 		errs = append(errs, invalidConfig("circuit breaker: WithIsFailure requires a non-nil function"))
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 func serverFailure(resp *http.Response, err error) bool {
-	return err != nil || resp == nil || resp.StatusCode >= 500
+	ok := err != nil || resp == nil || resp.StatusCode >= 500
+	return ok
 }
 
 // WithFailureThreshold sets how many consecutive failures open an origin's
 // circuit. n must be within [1, math.MaxUint32].
 func WithFailureThreshold(n int) CircuitOption {
-	return func(t *CircuitTransport) { t.failureThreshold = n }
+	circuitOption := func(t *CircuitTransport) { t.failureThreshold = n }
+	return circuitOption
 }
 
 // WithSuccessThreshold sets how many probes a half-open circuit admits and
 // how many consecutive successes close it. n must be within [1, math.MaxUint32].
 func WithSuccessThreshold(n int) CircuitOption {
-	return func(t *CircuitTransport) { t.successThreshold = n }
+	circuitOption := func(t *CircuitTransport) { t.successThreshold = n }
+	return circuitOption
 }
 
 // WithOpenTimeout sets how long a circuit stays open before admitting
 // probes.
 func WithOpenTimeout(d time.Duration) CircuitOption {
-	return func(t *CircuitTransport) { t.openTimeout = d }
+	circuitOption := func(t *CircuitTransport) { t.openTimeout = d }
+	return circuitOption
 }
 
 // WithMaxBreakers caps how many origins keep a breaker. The least recently
@@ -170,12 +177,14 @@ func WithOpenTimeout(d time.Duration) CircuitOption {
 // request already admitted by the dropped breaker still completes, so the
 // cap bounds the origins retained, not the requests in flight.
 func WithMaxBreakers(n int) CircuitOption {
-	return func(t *CircuitTransport) { t.maxBreakers = n }
+	circuitOption := func(t *CircuitTransport) { t.maxBreakers = n }
+	return circuitOption
 }
 
 // WithIsFailure sets how a response or transport error is classified.
 func WithIsFailure(fn func(*http.Response, error) bool) CircuitOption {
-	return func(t *CircuitTransport) { t.isFailure = fn }
+	circuitOption := func(t *CircuitTransport) { t.isFailure = fn }
+	return circuitOption
 }
 
 // WithOnStateChange sets a callback for an origin's state transitions,
@@ -184,7 +193,8 @@ func WithIsFailure(fn func(*http.Response, error) bool) CircuitOption {
 // breaker state changes, so it must be quick and must not call back into the
 // transport.
 func WithOnStateChange(fn func(origin Origin, from, to State)) CircuitOption {
-	return func(t *CircuitTransport) { t.onStateChange = fn }
+	circuitOption := func(t *CircuitTransport) { t.onStateChange = fn }
+	return circuitOption
 }
 
 func (t *CircuitTransport) newBreaker(o Origin) *breaker {
@@ -194,17 +204,26 @@ func (t *CircuitTransport) newBreaker(o Origin) *breaker {
 		MaxRequests: uint32(t.successThreshold),
 		Timeout:     t.openTimeout,
 		ReadyToTrip: func(c gobreaker.Counts) bool {
-			return c.ConsecutiveFailures >= uint32(t.failureThreshold)
+			readyToTrip := c.ConsecutiveFailures >= uint32(t.failureThreshold)
+			return readyToTrip
 		},
-		IsSuccessful: func(err error) bool { return err == nil },
-		IsExcluded:   func(err error) bool { return errors.Is(err, errBreakerExcluded) },
+		IsSuccessful: func(err error) bool {
+			isSuccessful := err == nil
+			return isSuccessful
+		},
+		IsExcluded: func(err error) bool {
+			isExcluded := errors.Is(err, errBreakerExcluded)
+			return isExcluded
+		},
 	}
-	if fn := t.onStateChange; fn != nil {
+	fn := t.onStateChange
+	if fn != nil {
 		st.OnStateChange = func(_ string, from, to gobreaker.State) {
 			// A request admitted before its breaker was evicted or Reset
 			// completes against the old breaker; its transitions describe
 			// a state the origin no longer has, so they are not reported.
-			if current, ok := t.breakers.peek(o); ok && current == self {
+			current, ok := t.breakers.peek(o)
+			if ok && current == self {
 				fn(o, stateOf(from), stateOf(to))
 			}
 		}
@@ -218,7 +237,8 @@ func (t *CircuitTransport) evicted(o Origin, b *breaker) {
 	if t.onStateChange == nil {
 		return
 	}
-	if s := stateOf(b.State()); s != StateClosed {
+	s := stateOf(b.State())
+	if s != StateClosed {
 		t.onStateChange(o, s, StateClosed)
 	}
 }
@@ -229,11 +249,13 @@ func (t *CircuitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	done, err := t.admit(origin)
 	if err != nil {
 		closeRequestBody(req)
-		return nil, fmt.Errorf("%w: %s", ErrCircuitOpen, origin)
+		err = fmt.Errorf("%w: %s", ErrCircuitOpen, origin)
+		return nil, err
 	}
 	defer func() {
 		// A panicking base must still release a half-open probe slot.
-		if p := recover(); p != nil {
+		p := recover()
+		if p != nil {
 			t.complete(done, errBreakerFailure)
 			panic(p)
 		}
@@ -246,7 +268,8 @@ func (t *CircuitTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 func (t *CircuitTransport) admit(origin Origin) (func(error), error) {
 	t.stateMu.Lock()
 	defer t.stateMu.Unlock()
-	return t.breakers.get(origin).Allow()
+	admit, err := t.breakers.get(origin).Allow()
+	return admit, err
 }
 
 func (t *CircuitTransport) complete(done func(error), outcome error) {
@@ -259,7 +282,8 @@ func (t *CircuitTransport) complete(done func(error), outcome error) {
 // cancellation says nothing about the origin's health; a caller's deadline
 // expiring does, and counts as a failure.
 func (t *CircuitTransport) outcome(req *http.Request, resp *http.Response, err error) error {
-	if errors.Is(err, ErrDestinationRefused) || (err != nil && errors.Is(req.Context().Err(), context.Canceled)) {
+	matched := errors.Is(err, ErrDestinationRefused) || (err != nil && errors.Is(req.Context().Err(), context.Canceled))
+	if matched {
 		return errBreakerExcluded
 	}
 	if t.isFailure(resp, err) {
@@ -277,7 +301,8 @@ func (t *CircuitTransport) State(origin Origin) State {
 	if !ok {
 		return StateClosed
 	}
-	return stateOf(b.State())
+	state := stateOf(b.State())
+	return state
 }
 
 // Reset gives origin a fresh, closed breaker.

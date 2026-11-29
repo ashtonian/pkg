@@ -49,8 +49,10 @@ func (r *resourceCore) columnType(name string) (reflect.Type, bool) {
 
 // columnWire is the wire form of the field holding column (core.Field.Wire).
 func (r *resourceCore) columnWire(name string) core.Wire {
-	if f, ok := r.columnFields[name]; ok {
-		return f.Wire()
+	f, ok := r.columnFields[name]
+	if ok {
+		columnWire := f.Wire()
+		return columnWire
 	}
 	return ""
 }
@@ -87,7 +89,8 @@ type KeyColumns interface{ ~string | ~[]string }
 // columnNames is columns as a list of names.
 func columnNames[K KeyColumns](columns K) []string {
 	v := reflect.ValueOf(columns)
-	if v.Kind() == reflect.String {
+	kind := v.Kind()
+	if kind == reflect.String {
 		names := []string{v.String()}
 		return names
 	}
@@ -119,14 +122,16 @@ func Through[S, T KeyColumns](table string, source S, target T) Junction {
 // owner's key (devices have commands: commands.device_id); a key of
 // several columns takes a foreign key of as many, paired in key order.
 func HasMany[K KeyColumns](target RelatedResource, foreignKey K, opts ...RelationOption) Relation {
-	return newRelation(core.HasMany, target, columnNames(foreignKey), opts)
+	hasMany := newRelation(core.HasMany, target, columnNames(foreignKey), opts)
+	return hasMany
 }
 
 // BelongsTo relates each owner to the target row its foreignKey columns
 // name (a command belongs to a device: commands.device_id); a target key
 // of several columns takes a foreign key of as many, paired in key order.
 func BelongsTo[K KeyColumns](target RelatedResource, foreignKey K, opts ...RelationOption) Relation {
-	return newRelation(core.BelongsTo, target, columnNames(foreignKey), opts)
+	belongsTo := newRelation(core.BelongsTo, target, columnNames(foreignKey), opts)
+	return belongsTo
 }
 
 // ManyToMany relates owners and targets through a pair table.
@@ -148,29 +153,42 @@ func newRelation(kind core.RelationKind, target RelatedResource, fk []string, op
 // referenced resource's key: the owner's for a has-many, the target's for a
 // belongs-to, paired with the foreign key's columns in order.
 func References(columns ...string) RelationOption {
-	return func(r *Relation) { r.references = slices.Clone(columns) }
+	references := func(r *Relation) { r.references = slices.Clone(columns) }
+	return references
 }
 
 // PolicyScoped holds the related rows to the server's policy for the target
 // table (Scope.Related) instead of the request's tenant: a relation to rows
 // another tenant shares, such as platform-wide device types.
-func PolicyScoped() RelationOption { return func(r *Relation) { r.policy = true } }
+func PolicyScoped() RelationOption {
+	policyScoped := func(r *Relation) { r.policy = true }
+	return policyScoped
+}
 
 // Indexed declares that an index leads with the correlation columns — the
 // has-many's foreign key, or the pair table's owner columns — so the
 // relation costs as an indexed field. A belongs-to correlates on the
 // target's key and is always indexed.
-func Indexed() RelationOption { return func(r *Relation) { r.indexed = true } }
+func Indexed() RelationOption {
+	indexed := func(r *Relation) { r.indexed = true }
+	return indexed
+}
 
 // Includable lets a list include the related rows' keys (`include=name`):
 // a has-many's children, a many-to-many's targets, as visible to the
 // request. A belongs-to's key is the owner's own foreign-key column.
-func Includable() RelationOption { return func(r *Relation) { r.includable = true } }
+func Includable() RelationOption {
+	includable := func(r *Relation) { r.includable = true }
+	return includable
+}
 
 // Facetable lets a list count its rows per related key (`facets=name`):
 // distinct owners per visible child or target. A belongs-to facets through
 // its foreign-key column.
-func Facetable() RelationOption { return func(r *Relation) { r.facetable = true } }
+func Facetable() RelationOption {
+	facetable := func(r *Relation) { r.facetable = true }
+	return facetable
+}
 
 // DefaultExpandLimit is the most related rows an expansion of a relation
 // carries per owner (ExpandLimit overrides it): fewer than an include's
@@ -187,24 +205,34 @@ const DefaultExpandLimit = 20
 // holds the rows they name, once each. An expansion is one hop: the rows
 // carry no includes or expansions of their own. A belongs-to expands
 // through its target's key, which its foreign key must reference.
-func Expandable() RelationOption { return func(r *Relation) { r.expandable = true } }
+func Expandable() RelationOption {
+	expandable := func(r *Relation) { r.expandable = true }
+	return expandable
+}
 
 // ExpandLimit caps the related rows an Expandable relation's expansion
 // carries per owner at n, which is positive; the default is
 // DefaultExpandLimit.
-func ExpandLimit(n int) RelationOption { return func(r *Relation) { r.expandLimit = &n } }
+func ExpandLimit(n int) RelationOption {
+	expandLimit := func(r *Relation) { r.expandLimit = &n }
+	return expandLimit
+}
 
 // Writable lets a patch change a many-to-many's membership (replace, add,
 // remove of target keys): pairs are made only with targets the request may
 // relate, and removed only from them. A pair is written as its key columns
 // and tenant alone: any other column of the pair table takes its default.
-func Writable() RelationOption { return func(r *Relation) { r.writable = true } }
+func Writable() RelationOption {
+	writable := func(r *Relation) { r.writable = true }
+	return writable
+}
 
 // Describe gives the relation field the label and description schema
 // discovery serves for it, as the `label` and `description` tags do for a
 // column's field.
 func Describe(label, description string) RelationOption {
-	return func(r *Relation) { r.label, r.description = label, description }
+	describe := func(r *Relation) { r.label, r.description = label, description }
+	return describe
 }
 
 // Relate declares a relation named name on r: requests filter by it with
@@ -222,31 +250,43 @@ func Describe(label, description string) RelationOption {
 // derived from.
 func (r *resourceCore) Relate(name string, rel Relation) error {
 	if r.view {
-		return fmt.Errorf("parse: %s: relation %q: a view (WithPaths, In) declares no relations; relate the resource it is derived from", r.table, name)
+		err := fmt.Errorf("parse: %s: relation %q: a view (WithPaths, In) declares no relations; relate the resource it is derived from", r.table, name)
+		return err
 	}
 	if !core.IsIdentifier(name) {
-		return fmt.Errorf("parse: %s: relation name %q is not an identifier", r.table, name)
+		err := fmt.Errorf("parse: %s: relation name %q is not an identifier", r.table, name)
+		return err
 	}
 	fs := r.filterSchema
-	if _, ok := fs.Fields[name]; ok {
-		return fmt.Errorf("parse: %s: relation %q names an existing field", r.table, name)
+	_, ok := fs.Fields[name]
+	if ok {
+		err := fmt.Errorf("parse: %s: relation %q names an existing field", r.table, name)
+		return err
 	}
-	if _, ok := fs.SystemFields[name]; ok {
-		return fmt.Errorf("parse: %s: relation %q names a system field", r.table, name)
+	_, ok = fs.SystemFields[name]
+	if ok {
+		err := fmt.Errorf("parse: %s: relation %q names a system field", r.table, name)
+		return err
 	}
 	// Refused here rather than as ambiguous later: a relation under a name
 	// policies already resolve would change what those policies constrain.
-	if _, ok, _ := fs.PolicyField(name); ok {
-		return fmt.Errorf("parse: %s: relation %q is a name server policies resolve (filter.ResourceSchema.PolicyField)", r.table, name)
+	_, ok, _ = fs.PolicyField(name)
+	if ok {
+		err := fmt.Errorf("parse: %s: relation %q is a name server policies resolve (filter.ResourceSchema.PolicyField)", r.table, name)
+		return err
 	}
 	if rel.target == nil {
-		return fmt.Errorf("parse: %s: relation %q has no target", r.table, name)
+		err := fmt.Errorf("parse: %s: relation %q has no target", r.table, name)
+		return err
 	}
 	if rel.target.isView() {
-		return fmt.Errorf("parse: %s: relation %q: the target is a view (WithPaths, In), a value for one request; relate the resource it is derived from", r.table, name)
+		err := fmt.Errorf("parse: %s: relation %q: the target is a view (WithPaths, In), a value for one request; relate the resource it is derived from", r.table, name)
+		return err
 	}
-	if rel.target.Provider() != r.provider {
-		return fmt.Errorf("parse: %s: relation %q: target %s: %w", r.table, name, rel.target.Table(), ErrProviderMismatch)
+	provider := rel.target.Provider()
+	if provider != r.provider {
+		err := fmt.Errorf("parse: %s: relation %q: target %s: %w", r.table, name, rel.target.Table(), ErrProviderMismatch)
+		return err
 	}
 	rs, err := r.relationSchema(name, rel)
 	if err != nil {
@@ -268,29 +308,37 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	}
 	err = rs.Check()
 	if err != nil {
-		return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+		err = fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+		return err
 	}
 	for _, c := range rs.OwnerColumns() {
 		if r.computed(c) {
-			return computedCorrelation(r.table, name, c)
+			err = computedCorrelation(r.table, name, c)
+			return err
 		}
 	}
 	if rel.kind != core.ManyToMany {
 		for _, c := range rs.SourceColumns {
 			if rel.target.computed(c) {
-				return fmt.Errorf("parse: %s: relation %q correlates on %s's computed column %q", r.table, name, rel.target.Table(), c)
+				err = fmt.Errorf("parse: %s: relation %q correlates on %s's computed column %q", r.table, name, rel.target.Table(), c)
+				return err
 			}
 		}
 	}
 	if rel.includable && rel.kind == core.BelongsTo {
-		return fmt.Errorf("parse: %s: relation %q: a belongs-to's key is the owner's foreign key; it is not included", r.table, name)
+		err = fmt.Errorf("parse: %s: relation %q: a belongs-to's key is the owner's foreign key; it is not included", r.table, name)
+		return err
 	}
-	if rel.includable && !slices.Equal(rs.OwnerColumns(), r.pk) {
-		return fmt.Errorf("parse: %s: relation %q: an include groups related keys by the owner's key (%s), and the relation correlates on %s",
+	matched := rel.includable && !slices.Equal(rs.OwnerColumns(), r.pk)
+	if matched {
+		err = fmt.Errorf("parse: %s: relation %q: an include groups related keys by the owner's key (%s), and the relation correlates on %s",
 			r.table, name, strings.Join(r.pk, ", "), strings.Join(rs.OwnerColumns(), ", "))
+		return err
 	}
-	if rel.facetable && (rel.kind == core.BelongsTo || !slices.Equal(rs.OwnerColumns(), r.pk)) {
-		return fmt.Errorf("parse: %s: relation %q: a facet counts owners per key of a relation on the owner's key; facet a belongs-to by its foreign-key column", r.table, name)
+	matched = rel.facetable && (rel.kind == core.BelongsTo || !slices.Equal(rs.OwnerColumns(), r.pk))
+	if matched {
+		err = fmt.Errorf("parse: %s: relation %q: a facet counts owners per key of a relation on the owner's key; facet a belongs-to by its foreign-key column", r.table, name)
+		return err
 	}
 	err = r.checkExpandable(name, rel, rs)
 	if err != nil {
@@ -298,14 +346,18 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	}
 	if rel.writable {
 		if rel.kind != core.ManyToMany {
-			return fmt.Errorf("parse: %s: relation %q: only a many-to-many's membership is written through its owner; a belongs-to writes its foreign-key column", r.table, name)
+			err = fmt.Errorf("parse: %s: relation %q: only a many-to-many's membership is written through its owner; a belongs-to writes its foreign-key column", r.table, name)
+			return err
 		}
 		if rs.TenantColumn != "" && r.tenant == "" && rs.TargetTenant == "" {
-			return fmt.Errorf("parse: %s: relation %q: the pair table's tenant cannot be taken from the owner or the target", r.table, name)
+			err = fmt.Errorf("parse: %s: relation %q: the pair table's tenant cannot be taken from the owner or the target", r.table, name)
+			return err
 		}
 		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
-			if _, taken := schema.Path(core.FormatPointer(name)); taken {
-				return fmt.Errorf("parse: %s: relation %q names an existing patch path", r.table, name)
+			_, taken := schema.Path(core.FormatPointer(name))
+			if taken {
+				err = fmt.Errorf("parse: %s: relation %q names an existing patch path", r.table, name)
+				return err
 			}
 		}
 	}
@@ -322,7 +374,8 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	if rel.writable {
 		membership, err = patch.RelationPath(rs, keys...)
 		if err != nil {
-			return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+			err = fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+			return err
 		}
 	}
 	err = r.checkRelation(name, rs, rel.target, rel.includable || rel.facetable || rel.expandable)
@@ -359,11 +412,13 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	related.Fields[name] = field
 	err = r.checkQueryParams(&related)
 	if err != nil {
-		return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+		err = fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+		return err
 	}
 	addEdge, err := r.tenantNode.relate(t.tenantGraph(), rel.policy)
 	if err != nil {
-		return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+		err = fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+		return err
 	}
 	// The last check: past it nothing fails, so neither the graph nor the
 	// provider's tables hold a relation the resource does not declare.
@@ -385,8 +440,10 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 		// The name is an identifier the schemas do not hold (checked above),
 		// so adding its path cannot fail.
 		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
-			if err := schema.AddPath(core.FormatPointer(name), membership); err != nil {
-				return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+			err = schema.AddPath(core.FormatPointer(name), membership)
+			if err != nil {
+				err = fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+				return err
 			}
 		}
 	}
@@ -403,9 +460,11 @@ func relationOperators(kind core.RelationKind, width int) []filter.FilterOperato
 	}
 	ops = append(ops, filter.OpNull, filter.OpNotNull)
 	if kind == core.BelongsTo {
-		return append(ops, filter.OpIs, filter.OpIsNot)
+		ops = append(ops, filter.OpIs, filter.OpIsNot)
+		return ops
 	}
-	return append(ops, filter.OpSome, filter.OpNone)
+	ops = append(ops, filter.OpSome, filter.OpNone)
+	return ops
 }
 
 // correlationFields are the owner's fields for columns, in order
@@ -422,16 +481,19 @@ func (r *resourceCore) correlationFields(columns []string) []*filter.FieldSchema
 // filter field over the column, or one typed from T.
 func (r *resourceCore) correlationField(column string) *filter.FieldSchema {
 	fs := r.filterSchema
-	if f, ok := fs.SystemFields[column]; ok {
-		return f
+	systemField, ok := fs.SystemFields[column]
+	if ok {
+		return systemField
 	}
 	for _, f := range fs.Fields {
-		if f.Relation == nil && f.Path == nil && f.RowColumn() == column {
+		matched := f.Relation == nil && f.Path == nil && f.RowColumn() == column
+		if matched {
 			return f
 		}
 	}
 	info := core.TypeOf(r.tableColumns[column])
-	return &filter.FieldSchema{ExternalName: column, Table: r.table, Column: column, DataType: info.Type, NumberKind: info.NumberKind}
+	correlationField := &filter.FieldSchema{ExternalName: column, Table: r.table, Column: column, DataType: info.Type, NumberKind: info.NumberKind}
+	return correlationField
 }
 
 // checkRelationKeys refuses a relation whose rows correlate on a column
@@ -466,11 +528,13 @@ func (r *resourceCore) checkRelationKeys(name string, rs *core.RelationSchema, t
 	}
 	for _, c := range columns {
 		if !c.ok {
-			return fmt.Errorf("parse: %s: relation %q: %q is not a column of %s", r.table, name, c.name, c.table)
+			err := fmt.Errorf("parse: %s: relation %q: %q is not a column of %s", r.table, name, c.name, c.table)
+			return err
 		}
 		info := core.TypeOf(c.typ)
 		if !core.IsKeyType(info.Type) {
-			return fmt.Errorf("parse: %s: relation %q: %s.%s is %s; a relation correlates on scalar keys", r.table, name, c.table, c.name, info.Type)
+			err := fmt.Errorf("parse: %s: relation %q: %s.%s is %s; a relation correlates on scalar keys", r.table, name, c.table, c.name, info.Type)
+			return err
 		}
 	}
 	if target == nil || rs.Kind == core.ManyToMany {
@@ -481,9 +545,12 @@ func (r *resourceCore) checkRelationKeys(name string, rs *core.RelationSchema, t
 		ownerType, _ := r.tableColumns[owner]
 		sourceType, _ := target.columnType(source)
 		o, s := core.TypeOf(ownerType).Type, core.TypeOf(sourceType).Type
-		if keyKind(o) != keyKind(s) {
-			return fmt.Errorf("parse: %s: relation %q: %s.%s is %s and %s.%s, its pair, is %s; paired columns hold one kind of key",
+		kind := keyKind(o)
+		fieldType := keyKind(s)
+		if kind != fieldType {
+			err := fmt.Errorf("parse: %s: relation %q: %s.%s is %s and %s.%s, its pair, is %s; paired columns hold one kind of key",
 				r.table, name, r.table, owner, o, target.Table(), source, s)
+			return err
 		}
 	}
 	return nil
@@ -501,7 +568,8 @@ func keyKind(t core.FieldType) core.FieldType {
 // MustRelate is Relate for startup declarations; it panics on a
 // declaration error.
 func (r *resourceCore) MustRelate(name string, rel Relation) {
-	if err := r.Relate(name, rel); err != nil {
+	err := r.Relate(name, rel)
+	if err != nil {
 		panic(err)
 	}
 }
@@ -511,10 +579,19 @@ func (r *resourceCore) MustRelate(name string, rel Relation) {
 func (r *resourceCore) relationSchema(name string, rel Relation) (*core.RelationSchema, error) {
 	t := rel.target
 	fail := func(format string, args ...any) error {
-		return fmt.Errorf("parse: %s: relation %q: %s", r.table, name, fmt.Sprintf(format, args...))
+		err := fmt.Errorf("parse: %s: relation %q: %s", r.table, name, fmt.Sprintf(format, args...))
+		return err
 	}
-	ownerHas := func(col string) bool { _, ok := r.tableColumns[col]; return ok && core.IsIdentifier(col) }
-	targetHas := func(col string) bool { _, ok := t.columnType(col); return ok && core.IsIdentifier(col) }
+	ownerHas := func(col string) bool {
+		_, ok := r.tableColumns[col]
+		ownerHas := ok && core.IsIdentifier(col)
+		return ownerHas
+	}
+	targetHas := func(col string) bool {
+		_, ok := t.columnType(col)
+		targetHas := ok && core.IsIdentifier(col)
+		return targetHas
+	}
 	targetKey := t.PrimaryKeyColumns()
 	targetTenant := t.TenantColumnName()
 	if rel.policy {
@@ -529,22 +606,26 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 		}
 		err := pairColumns("foreign key", rel.foreignKey, held, local)
 		if err != nil {
-			return nil, fail("%v", err)
+			err = fail("%v", err)
+			return nil, err
 		}
 		for _, c := range local {
 			if !ownerHas(c) {
-				return nil, fail("references %q, which is not a column of %s", c, r.table)
+				err = fail("references %q, which is not a column of %s", c, r.table)
+				return nil, err
 			}
 		}
 		for _, c := range rel.foreignKey {
 			if !targetHas(c) {
-				return nil, fail("foreign key %q is not a column of %s", c, t.Table())
+				err = fail("foreign key %q is not a column of %s", c, t.Table())
+				return nil, err
 			}
 		}
-		return &core.RelationSchema{
+		relationSchema := &core.RelationSchema{
 			Kind: core.HasMany, JoinTable: t.Table(), SourceColumns: slices.Clone(rel.foreignKey), TargetColumns: targetKey,
 			OwnerKey: local, TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
-		}, nil
+		}
+		return relationSchema, nil
 	case core.BelongsTo:
 		remote, held := rel.references, "references"
 		if len(remote) == 0 {
@@ -552,49 +633,59 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 		}
 		err := pairColumns("foreign key", rel.foreignKey, held, remote)
 		if err != nil {
-			return nil, fail("%v", err)
+			err = fail("%v", err)
+			return nil, err
 		}
 		for _, c := range rel.foreignKey {
 			if !ownerHas(c) {
-				return nil, fail("foreign key %q is not a column of %s", c, r.table)
+				err = fail("foreign key %q is not a column of %s", c, r.table)
+				return nil, err
 			}
 		}
 		for _, c := range remote {
 			if !targetHas(c) {
-				return nil, fail("references %q, which is not a column of %s", c, t.Table())
+				err = fail("references %q, which is not a column of %s", c, t.Table())
+				return nil, err
 			}
 		}
-		return &core.RelationSchema{
+		relationSchema := &core.RelationSchema{
 			Kind: core.BelongsTo, JoinTable: t.Table(), SourceColumns: remote, TargetColumns: targetKey,
 			OwnerKey: slices.Clone(rel.foreignKey), TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
-		}, nil
+		}
+		return relationSchema, nil
 	default:
 		j := rel.through
 		if len(rel.references) > 0 {
-			return nil, fail("a many-to-many references both keys; References does not apply")
+			err := fail("a many-to-many references both keys; References does not apply")
+			return nil, err
 		}
 		for _, c := range slices.Concat([]string{j.Table}, j.Source, j.Target) {
 			if !core.IsIdentifier(c) {
-				return nil, fail("pair table %q, (%s), (%s) must be identifiers", j.Table, strings.Join(j.Source, ", "), strings.Join(j.Target, ", "))
+				err := fail("pair table %q, (%s), (%s) must be identifiers", j.Table, strings.Join(j.Source, ", "), strings.Join(j.Target, ", "))
+				return nil, err
 			}
 		}
 		if j.Tenant != "" && !core.IsIdentifier(j.Tenant) {
-			return nil, fail("pair tenant column %q is not an identifier", j.Tenant)
+			err := fail("pair tenant column %q is not an identifier", j.Tenant)
+			return nil, err
 		}
 		err := pairColumns("pair table "+j.Table+"'s source", j.Source, r.table+"'s key", r.pk)
 		if err != nil {
-			return nil, fail("%v", err)
+			err = fail("%v", err)
+			return nil, err
 		}
 		err = pairColumns("pair table "+j.Table+"'s target", j.Target, t.Table()+"'s key", targetKey)
 		if err != nil {
-			return nil, fail("%v", err)
+			err = fail("%v", err)
+			return nil, err
 		}
-		return &core.RelationSchema{
+		relationSchema := &core.RelationSchema{
 			Kind: core.ManyToMany, JoinTable: j.Table, SourceColumns: slices.Clone(j.Source), TargetColumns: slices.Clone(j.Target),
 			OwnerKey: slices.Clone(r.pk), TenantColumn: j.Tenant,
 			TargetTable: t.Table(), TargetKeys: targetKey, TargetTenant: targetTenant, TargetDeleted: t.DeletedColumnName(),
 			Policy: rel.policy,
-		}, nil
+		}
+		return relationSchema, nil
 	}
 }
 
@@ -602,16 +693,19 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 // columns they hold: none, a name given twice, or another count.
 func pairColumns(what string, columns []string, key string, keyColumns []string) error {
 	if len(columns) == 0 {
-		return fmt.Errorf("%s names no column", what)
+		err := fmt.Errorf("%s names no column", what)
+		return err
 	}
 	for i, c := range columns {
 		if slices.Contains(columns[:i], c) {
-			return fmt.Errorf("%s names %q twice", what, c)
+			err := fmt.Errorf("%s names %q twice", what, c)
+			return err
 		}
 	}
 	if len(columns) != len(keyColumns) {
-		return fmt.Errorf("%s (%s) pairs by position with %s (%s), so it names as many columns",
+		err := fmt.Errorf("%s (%s) pairs by position with %s (%s), so it names as many columns",
 			what, strings.Join(columns, ", "), key, strings.Join(keyColumns, ", "))
+		return err
 	}
 	return nil
 }

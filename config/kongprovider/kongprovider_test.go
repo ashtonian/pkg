@@ -103,7 +103,8 @@ func TestWithOverrides_PerCommandMapping(t *testing.T) {
 		require.NoError(t, err)
 
 		mapping := map[string]string{"port": "server.port"}
-		if kctx.Command() == "admin" {
+		command := kctx.Command()
+		if command == "admin" {
 			mapping = map[string]string{"port": "admin.port"}
 		}
 		got, err := config.Load[appCfg](context.Background(), WithOverrides(kctx, mapping))
@@ -193,7 +194,8 @@ func parseEmbedding(t *testing.T, args ...string) (*embeddingCLI, *kong.Kong, *k
 	require.NoError(t, err)
 	kctx, err := parser.Parse(args)
 	require.NoError(t, err)
-	return &cli, parser, kctx
+	p := &cli
+	return p, parser, kctx
 }
 
 // Flags typed on the command line override the environment, nested ones
@@ -203,7 +205,10 @@ func TestWithOverridesFromStruct_ForwardsTypedFieldFlags(t *testing.T) {
 	cli, _, kctx := parseEmbedding(t, "-p", "9000", "--db-host", "db.internal", "--config", "other.yaml")
 	cfg, err := config.Load[embeddedCfg](context.Background(),
 		config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"APP_PORT=7000", "APP_METRICS=false", "APP_DB_HOST=env-host"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_PORT=7000", "APP_METRICS=false", "APP_DB_HOST=env-host"}
+			return environ
+		}),
 		WithOverridesFromStruct(kctx, &cli.embeddedCfg),
 	)
 	require.NoError(t, err)
@@ -220,12 +225,16 @@ func TestWithOverridesFromStruct_ProvenanceNamesTheFlag(t *testing.T) {
 	cli, _, kctx := parseEmbedding(t, "-p", "9000", "--db-host", "db.internal", "--no-metrics")
 	snap, err := config.LoadSnapshot[embeddedCfg](context.Background(),
 		config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"APP_API_KEY=k"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_API_KEY=k"}
+			return environ
+		}),
 		WithOverridesFromStruct(kctx, &cli.embeddedCfg),
 	)
 	require.NoError(t, err)
 	flag := func(name string) config.Origin {
-		return config.Origin{Input: config.Source{Kind: config.SourceFlag, Name: name}, Exact: true}
+		flag := config.Origin{Input: config.Source{Kind: config.SourceFlag, Name: name}, Exact: true}
+		return flag
 	}
 	assert.Equal(t, flag("--port"), snap.Provenance["port"])
 	assert.Equal(t, flag("--db-host"), snap.Provenance["db.host"])
@@ -460,7 +469,10 @@ func TestConfigAdaptersRejectAmbiguousAddresses(t *testing.T) {
 
 type deferredDecode string
 
-func (*deferredDecode) UnmarshalText([]byte) error { return errors.New("decode during load") }
+func (*deferredDecode) UnmarshalText([]byte) error {
+	err := errors.New("decode during load")
+	return err
+}
 
 func TestConfigAdaptersDoNotDecodeMetadata(t *testing.T) {
 	type settings struct {

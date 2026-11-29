@@ -25,24 +25,33 @@ func ParseMACAddr(value string) (MACAddr, error) {
 	if err != nil {
 		return "", err
 	}
-	return MACAddr(hw.String()), nil
+	macAddr := MACAddr(hw.String())
+	return macAddr, nil
 }
 
 func parseMAC48(value string) (net.HardwareAddr, error) {
 	hw, err := net.ParseMAC(value)
 	if err != nil {
-		return nil, fmt.Errorf("invalid MAC address %q: %w", value, err)
+		err = fmt.Errorf("invalid MAC address %q: %w", value, err)
+		return nil, err
 	}
 	if len(hw) != 6 {
-		return nil, fmt.Errorf("invalid MAC address %q: expected 6 octets, got %d", value, len(hw))
+		err = fmt.Errorf("invalid MAC address %q: expected 6 octets, got %d", value, len(hw))
+		return nil, err
 	}
 	return hw, nil
 }
 
-func (m MACAddr) String() string { return string(m) }
+func (m MACAddr) String() string {
+	s := string(m)
+	return s
+}
 
 // HardwareAddr is the address's octets.
-func (m MACAddr) HardwareAddr() (net.HardwareAddr, error) { return parseMAC48(string(m)) }
+func (m MACAddr) HardwareAddr() (net.HardwareAddr, error) {
+	hardwareAddr, err := parseMAC48(string(m))
+	return hardwareAddr, err
+}
 
 // MarshalText writes the canonical text, also of a MACAddr converted from a
 // valid non-canonical string.
@@ -51,7 +60,8 @@ func (m MACAddr) MarshalText() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []byte(parsed), nil
+	data := []byte(parsed)
+	return data, nil
 }
 
 func (m *MACAddr) UnmarshalText(value []byte) error {
@@ -68,7 +78,8 @@ func (m MACAddr) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(string(text))
+	data, err := json.Marshal(string(text))
+	return data, err
 }
 
 func (m *MACAddr) UnmarshalJSON(value []byte) error {
@@ -76,7 +87,8 @@ func (m *MACAddr) UnmarshalJSON(value []byte) error {
 	if err != nil {
 		return err
 	}
-	return m.UnmarshalText([]byte(text))
+	err = m.UnmarshalText([]byte(text))
+	return err
 }
 
 // Value writes the canonical text, which PostgreSQL's MACADDR reads and
@@ -86,7 +98,8 @@ func (m MACAddr) Value() (driver.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return string(text), nil
+	s := string(text)
+	return s, nil
 }
 
 // Scan accepts any text ParseMACAddr reads, PostgreSQL's and pgx's
@@ -94,11 +107,14 @@ func (m MACAddr) Value() (driver.Value, error) {
 func (m *MACAddr) Scan(value any) error {
 	switch v := value.(type) {
 	case string:
-		return m.UnmarshalText([]byte(v))
+		err := m.UnmarshalText([]byte(v))
+		return err
 	case []byte:
-		return m.UnmarshalText(v)
+		err := m.UnmarshalText(v)
+		return err
 	}
-	return fmt.Errorf("scanning %s as a MAC address: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	err := fmt.Errorf("scanning %s as a MAC address: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	return err
 }
 
 // normalizeMACAddr is NormalizeScalar's FieldTypeMACAddr: the canonical
@@ -107,13 +123,17 @@ func normalizeMACAddr(v any) (string, error) {
 	switch m := v.(type) {
 	case MACAddr:
 		parsed, err := ParseMACAddr(string(m))
-		return string(parsed), err
+		macAddr := string(parsed)
+		return macAddr, err
 	case net.HardwareAddr:
 		parsed, err := ParseMACAddr(m.String())
-		return string(parsed), err
+		macAddr := string(parsed)
+		return macAddr, err
 	case string:
 		parsed, err := ParseMACAddr(m)
-		return string(parsed), err
+		macAddr := string(parsed)
+		return macAddr, err
 	}
-	return "", fmt.Errorf("expected MAC address string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	err := fmt.Errorf("expected MAC address string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	return "", err
 }

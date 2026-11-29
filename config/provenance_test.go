@@ -41,7 +41,8 @@ type provCfg struct {
 }
 
 func origin(kind SourceKind, name string) Origin {
-	return Origin{Input: Source{Kind: kind, Name: name}, Exact: true}
+	o := Origin{Input: Source{Kind: kind, Name: name}, Exact: true}
+	return o
 }
 
 // Every layer is attributed to the source the merge kept — a later source
@@ -55,7 +56,10 @@ func TestProvenance_AllLayersAndEqualAssignments(t *testing.T) {
 		WithBaseProvider(confmap.Provider(map[string]any{"replicas": 2, "region": "us"}, "."), nil),
 		WithFile(file),
 		WithEnvPrefix("APP"),
-		WithEnviron(func() []string { return []string{"APP_DEBUG=true"} }),
+		WithEnviron(func() []string {
+			values := []string{"APP_DEBUG=true"}
+			return values
+		}),
 		WithOverrideProvider(confmap.Provider(map[string]any{"replicas": 3}, "."), nil),
 		WithSkipValidation(),
 	)
@@ -132,7 +136,10 @@ func (o *originProvider) Read() (map[string]any, error) {
 	return o.data, nil
 }
 
-func (o *originProvider) ReadBytes() ([]byte, error) { return nil, errors.New("map only") }
+func (o *originProvider) ReadBytes() ([]byte, error) {
+	err := errors.New("map only")
+	return nil, err
+}
 
 func (o *originProvider) ReadWithOrigins(context.Context) (map[string]any, map[string]Source, error) {
 	o.reads++
@@ -210,7 +217,10 @@ func TestProvenance_Reloader(t *testing.T) {
 	require.ErrorIs(t, err, ErrReload)
 	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["replicas"])
 
-	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*provCfg, error) { return &provCfg{}, nil }, WithProvenance())
+	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*provCfg, error) {
+		cfg := &provCfg{}
+		return cfg, nil
+	}, WithProvenance())
 	require.Error(t, err)
 
 	plain, err := NewReloader[provCfg](t.Context(), []Option{WithFile(file + ".absent"), WithSkipValidation()})
@@ -262,9 +272,11 @@ func TestProvenance_DecodeHookRebuildingIsInexact(t *testing.T) {
 		Right string `koanf:"right"`
 	}
 	swap := func(from, to reflect.Type, v any) (any, error) {
-		if to == reflect.TypeFor[cfg]() {
+		typeFor := reflect.TypeFor[cfg]()
+		if to == typeFor {
 			m := v.(map[string]any)
-			return map[string]any{"left": m["right"], "right": m["left"]}, nil
+			swap := map[string]any{"left": m["right"], "right": m["left"]}
+			return swap, nil
 		}
 		return v, nil
 	}
@@ -334,7 +346,10 @@ func TestPrintExplain(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, file, "region: eu\ndb:\n  password: SECRET_VALUE\n")
 	snap, err := LoadSnapshot[provCfg](t.Context(), WithFile(file),
-		WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"APP_REPLICAS=3"} }), WithSkipValidation())
+		WithEnvPrefix("APP"), WithEnviron(func() []string {
+			values := []string{"APP_REPLICAS=3"}
+			return values
+		}), WithSkipValidation())
 	require.NoError(t, err)
 
 	var out bytes.Buffer
@@ -366,7 +381,8 @@ func TestPrintExplain(t *testing.T) {
 
 func writeBenchFile(b *testing.B, path, data string) {
 	b.Helper()
-	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+	err := os.WriteFile(path, []byte(data), 0o644)
+	if err != nil {
 		b.Fatal(err)
 	}
 }

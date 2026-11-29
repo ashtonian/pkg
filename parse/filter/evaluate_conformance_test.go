@@ -22,13 +22,15 @@ import (
 
 func TestEvaluateConformance(t *testing.T) {
 	filtertest.Run(t, evaluateOver(filtertest.Records(), func(r filtertest.Record) (string, filter.Row) {
-		return r.ID, structRow(r)
+		row := structRow(r)
+		return r.ID, row
 	}))
 }
 
 func TestEvaluateSetConformance(t *testing.T) {
 	filtertest.RunSets(t, evaluateOver(filtertest.Records(), func(r filtertest.Record) (string, filter.Row) {
-		return r.ID, structRow(r)
+		row := structRow(r)
+		return r.ID, row
 	}))
 	schema, err := filtertest.PathSchema()
 	if err != nil {
@@ -36,37 +38,43 @@ func TestEvaluateSetConformance(t *testing.T) {
 	}
 	t.Run("paths", func(t *testing.T) {
 		filtertest.RunPathSets(t, schema, evaluateOver(filtertest.PathRecords(), func(r filtertest.PathRecord) (string, filter.Row) {
-			return r.ID, structRow(r)
+			row := structRow(r)
+			return r.ID, row
 		}))
 	})
 	t.Run("paths of parsed documents", func(t *testing.T) {
 		filtertest.RunPathSets(t, schema, evaluateOver(filtertest.PathRecords(), func(r filtertest.PathRecord) (string, filter.Row) {
-			return r.ID, parsedRow(t, r)
+			row := parsedRow(t, r)
+			return r.ID, row
 		}))
 	})
 }
 
 func TestEvaluateQuotedConformance(t *testing.T) {
 	filtertest.RunQuoted(t, evaluateOver(filtertest.QuotedRecords(), func(r filtertest.QuotedRecord) (string, filter.Row) {
-		return r.ID, structRow(r)
+		row := structRow(r)
+		return r.ID, row
 	}))
 }
 
 func TestEvaluateFoldConformance(t *testing.T) {
 	filtertest.RunFold(t, true, evaluateOver(filtertest.FoldRecords(), func(r filtertest.FoldRecord) (string, filter.Row) {
-		return r.ID, structRow(r)
+		row := structRow(r)
+		return r.ID, row
 	}))
 }
 
 func TestEvaluateGeoConformance(t *testing.T) {
 	t.Run("stored", func(t *testing.T) {
 		filtertest.RunGeo(t, evaluateOver(filtertest.GeoRecords(), func(r filtertest.GeoRecord) (string, filter.Row) {
-			return r.ID, structRow(r)
+			row := structRow(r)
+			return r.ID, row
 		}))
 	})
 	t.Run("parsed", func(t *testing.T) {
 		filtertest.RunGeo(t, evaluateOver(filtertest.GeoRecords(), func(r filtertest.GeoRecord) (string, filter.Row) {
-			return r.ID, byColumn(map[string]any{"id": r.ID, "loc": parsedDocument(t, r.Loc), "pos": parsedDocument(t, r.Pos)})
+			columnRow := byColumn(map[string]any{"id": r.ID, "loc": parsedDocument(t, r.Loc), "pos": parsedDocument(t, r.Pos)})
+			return r.ID, columnRow
 		}))
 	})
 }
@@ -78,12 +86,14 @@ func TestEvaluateDecimalConformance(t *testing.T) {
 	}
 	t.Run("stored", func(t *testing.T) {
 		filtertest.RunDecimals(t, schema, evaluateOver(filtertest.DecimalRecords(), func(r filtertest.DecimalRecord) (string, filter.Row) {
-			return r.ID, structRow(r)
+			row := structRow(r)
+			return r.ID, row
 		}))
 	})
 	t.Run("parsed", func(t *testing.T) {
 		filtertest.RunDecimals(t, schema, evaluateOver(filtertest.DecimalRecords(), func(r filtertest.DecimalRecord) (string, filter.Row) {
-			return r.ID, byColumn(map[string]any{"id": r.ID, "amount": r.Amount, "doc": parsedDocument(t, r.Doc)})
+			columnRow := byColumn(map[string]any{"id": r.ID, "amount": r.Amount, "doc": parsedDocument(t, r.Doc)})
+			return r.ID, columnRow
 		}))
 	})
 }
@@ -95,19 +105,22 @@ func TestEvaluateArrayConformance(t *testing.T) {
 	}
 	t.Run("stored", func(t *testing.T) {
 		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
-			return r.ID, structRow(r)
+			row := structRow(r)
+			return r.ID, row
 		}))
 	})
 	t.Run("decoded", func(t *testing.T) {
 		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
-			return r.ID, byColumn(map[string]any{"id": r.ID, "doc": decodedJSON(t, r.Doc),
+			columnRow := byColumn(map[string]any{"id": r.ID, "doc": decodedJSON(t, r.Doc),
 				"labels": decodedJSON(t, r.Labels), "scores": decodedJSON(t, r.Scores), "lines": decodedJSON(t, r.Lines)})
+			return r.ID, columnRow
 		}))
 	})
 	t.Run("parsed", func(t *testing.T) {
 		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
-			return r.ID, byColumn(map[string]any{"id": r.ID, "doc": parsedDocument(t, r.Doc),
+			columnRow := byColumn(map[string]any{"id": r.ID, "doc": parsedDocument(t, r.Doc),
 				"labels": r.Labels, "scores": r.Scores, "lines": parsedDocument(t, r.Lines)})
+			return r.ID, columnRow
 		}))
 	})
 }
@@ -147,7 +160,8 @@ func (o ownElements) eval(n *filter.FilterNode, row filter.Row) (filter.Truth, e
 	switch {
 	case n.Op == filter.OpNot && len(n.Children) != 1,
 		(n.Op == filter.OpAnd || n.Op == filter.OpOr) && len(n.Children) == 0:
-		return filter.Evaluate(n, row)
+		truth, err := filter.Evaluate(n, row)
+		return truth, err
 	}
 	switch n.Op {
 	case filter.OpSome, filter.OpNone:
@@ -159,7 +173,8 @@ func (o ownElements) eval(n *filter.FilterNode, row filter.Row) (filter.Truth, e
 		for _, e := range elems {
 			t := filter.True
 			if len(n.Children) > 0 {
-				if t, err = o.eval(n.Children[0], filter.ElementRow{Element: e}); err != nil {
+				t, err = o.eval(n.Children[0], filter.ElementRow{Element: e})
+				if err != nil {
 					return filter.False, err
 				}
 			}
@@ -168,13 +183,15 @@ func (o ownElements) eval(n *filter.FilterNode, row filter.Row) (filter.Truth, e
 				break
 			}
 		}
-		return truthOf(found == (n.Op == filter.OpSome)), nil
+		truth := truthOf(found == (n.Op == filter.OpSome))
+		return truth, nil
 	case filter.OpNot:
 		t, err := o.eval(n.Children[0], row)
 		if err != nil || t == filter.Unknown {
 			return t, err
 		}
-		return truthOf(t == filter.False), nil
+		truth := truthOf(t == filter.False)
+		return truth, nil
 	case filter.OpAnd, filter.OpOr:
 		decides, out := truthOf(n.Op == filter.OpOr), truthOf(n.Op == filter.OpAnd)
 		for _, c := range n.Children {
@@ -191,7 +208,8 @@ func (o ownElements) eval(n *filter.FilterNode, row filter.Row) (filter.Truth, e
 		}
 		return out, nil
 	}
-	return filter.Evaluate(n, row)
+	truth, err := filter.Evaluate(n, row)
+	return truth, err
 }
 
 // elements are the elements a `$some` / `$none` on f tests: a JSON array
@@ -202,9 +220,11 @@ func (o ownElements) elements(f *filter.FieldSchema, row filter.Row) ([]any, err
 		column := f.ColumnRef()
 		doc, ok := o.stored(column)
 		if !ok {
-			return nil, fmt.Errorf("field %s: no column %s", f.ExternalName, column)
+			err := fmt.Errorf("field %s: no column %s", f.ExternalName, column)
+			return nil, err
 		}
-		return filter.DocumentElements(doc)
+		elements, err := filter.DocumentElements(doc)
+		return elements, err
 	}
 	v, present, err := row.Value(f)
 	if err != nil || !present {
@@ -212,7 +232,8 @@ func (o ownElements) elements(f *filter.FieldSchema, row filter.Row) ([]any, err
 	}
 	elems, ok := v.([]any)
 	if !ok {
-		return nil, fmt.Errorf("field %s: elements are %T", f.ExternalName, v)
+		err = fmt.Errorf("field %s: elements are %T", f.ExternalName, v)
+		return nil, err
 	}
 	return elems, nil
 }
@@ -226,14 +247,16 @@ func truthOf(b bool) filter.Truth {
 
 func TestEvaluateMembershipConformance(t *testing.T) {
 	eval := evaluateOver(filtertest.Records(), func(r filtertest.Record) (string, filter.Row) {
-		return r.ID, structRow(r)
+		row := structRow(r)
+		return r.ID, row
 	})
 	filtertest.RunMembership(t, func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
 		resolved, err := filter.ResolveMemberships(context.Background(), f, filtertest.Lookups())
 		if err != nil {
 			return nil, err
 		}
-		return eval(t, resolved)
+		backend, err := eval(t, resolved)
+		return backend, err
 	})
 }
 
@@ -243,7 +266,8 @@ func TestEvaluatePolicyConformance(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	eval := evaluateOver(filtertest.Records(), func(r filtertest.Record) (string, filter.Row) {
-		return r.ID, structRow(r)
+		row := structRow(r)
+		return r.ID, row
 	})
 	filtertest.RunPolicy(t, false, func(t *testing.T, q filtertest.PolicyQuery) ([]string, error) {
 		ast, err := filter.ApplyPolicyConstraints(schema, q.Filter, q.Policy)
@@ -257,7 +281,8 @@ func TestEvaluatePolicyConformance(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return eval(t, resolved)
+		backend, err := eval(t, resolved)
+		return backend, err
 	})
 }
 
@@ -268,17 +293,20 @@ func TestEvaluatePathConformance(t *testing.T) {
 	}
 	t.Run("stored documents", func(t *testing.T) {
 		filtertest.RunPaths(t, schema, evaluateOver(filtertest.PathRecords(), func(r filtertest.PathRecord) (string, filter.Row) {
-			return r.ID, structRow(r)
+			row := structRow(r)
+			return r.ID, row
 		}))
 	})
 	t.Run("decoded documents", func(t *testing.T) {
 		filtertest.RunPaths(t, schema, evaluateOver(filtertest.PathRecords(), func(r filtertest.PathRecord) (string, filter.Row) {
-			return r.ID, decodedRow(t, r)
+			row := decodedRow(t, r)
+			return r.ID, row
 		}))
 	})
 	t.Run("parsed documents", func(t *testing.T) {
 		filtertest.RunPaths(t, schema, evaluateOver(filtertest.PathRecords(), func(r filtertest.PathRecord) (string, filter.Row) {
-			return r.ID, parsedRow(t, r)
+			row := parsedRow(t, r)
+			return r.ID, row
 		}))
 	})
 }
@@ -286,7 +314,7 @@ func TestEvaluatePathConformance(t *testing.T) {
 // evaluateOver is a filtertest.Backend selecting the rows whose filter
 // Evaluate holds True.
 func evaluateOver[R any](records []R, row func(R) (string, filter.Row)) filtertest.Backend {
-	return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
+	over := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
 		var ids []string
 		for _, r := range records {
 			id, rw := row(r)
@@ -300,6 +328,7 @@ func evaluateOver[R any](records []R, row func(R) (string, filter.Row)) filterte
 		}
 		return ids, nil
 	}
+	return over
 }
 
 // structRow reads a fixture record's columns from its fields, by db tag.
@@ -307,31 +336,36 @@ func structRow(record any) filter.ColumnRow {
 	rv := reflect.ValueOf(record)
 	columns := make(map[string]any, rv.NumField())
 	for i := range rv.NumField() {
-		if c := rv.Type().Field(i).Tag.Get("db"); c != "" {
+		c := rv.Type().Field(i).Tag.Get("db")
+		if c != "" {
 			columns[c] = rv.Field(i).Interface()
 		}
 	}
-	return byColumn(columns)
+	row := byColumn(columns)
+	return row
 }
 
 // byColumn reads columns by name, whatever table qualifies them.
 func byColumn(columns map[string]any) filter.ColumnRow {
-	return func(column filter.ColumnRef) (any, bool) {
+	columnRow := func(column filter.ColumnRef) (any, bool) {
 		v, ok := columns[column.Column]
 		return v, ok
 	}
+	return columnRow
 }
 
 // decodedRow is structRow with every document column decoded to generic
 // JSON, as a store holding decoded documents keeps them.
 func decodedRow(t *testing.T, r filtertest.PathRecord) filter.ColumnRow {
-	return byColumn(map[string]any{"id": r.ID, "attrs": decodedJSON(t, r.Attrs), "settings": decodedJSON(t, r.Settings)})
+	row := byColumn(map[string]any{"id": r.ID, "attrs": decodedJSON(t, r.Attrs), "settings": decodedJSON(t, r.Settings)})
+	return row
 }
 
 // parsedRow is structRow with every document column a filter.Document, as
 // a store that decodes each document once keeps them.
 func parsedRow(t *testing.T, r filtertest.PathRecord) filter.ColumnRow {
-	return byColumn(map[string]any{"id": r.ID, "attrs": parsedDocument(t, r.Attrs), "settings": parsedDocument(t, r.Settings)})
+	row := byColumn(map[string]any{"id": r.ID, "attrs": parsedDocument(t, r.Attrs), "settings": parsedDocument(t, r.Settings)})
+	return row
 }
 
 // parsedDocument is v's JSON as a filter.Document, nil (SQL NULL) for null.
@@ -362,7 +396,8 @@ func decodedJSON(t *testing.T, v any) any {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var doc any
-	if err := dec.Decode(&doc); err != nil {
+	err = dec.Decode(&doc)
+	if err != nil {
 		t.Fatalf("decode %s: %v", b, err)
 	}
 	return doc

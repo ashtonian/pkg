@@ -54,7 +54,8 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func (r *recorder) sent() []recorded {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]recorded(nil), r.requests...)
+	sent := append([]recorded(nil), r.requests...)
+	return sent
 }
 
 // serve is a test server answering with handler and recording each request.
@@ -90,7 +91,8 @@ func TestNewAPI_RefusesAnAPIItCannotReach(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := NewAPI(tt.cfg, httpClient)
 			checkErrorHas(t, err, tt.want)
-			if strings.Contains(err.Error(), "secret") {
+			msg := err.Error()
+			if strings.Contains(msg, "secret") {
 				t.Errorf("error %q holds the URL's password", err)
 			}
 		})
@@ -261,13 +263,15 @@ func TestClient_PagesEndsAWalkItsCursorsWouldNotEnd(t *testing.T) {
 		var ids []string
 		for page, err := range newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices").Pages(t.Context(), client.ListParams{PageSize: 1}) {
 			if err != nil {
-				return ids, rec.sent(), err
+				sent := rec.sent()
+				return ids, sent, err
 			}
 			for _, d := range page.Items {
 				ids = append(ids, d.ID)
 			}
 		}
-		return ids, rec.sent(), nil
+		sent := rec.sent()
+		return ids, sent, nil
 	}
 
 	ids, _, err := walk(t, pages)
@@ -383,7 +387,8 @@ func TestClient_RefusesWhatItCannotSend(t *testing.T) {
 	checkErrorHas(t, err, "query or fragment")
 	err = devices.Do(ctx, http.MethodGet, nil, Call{Path: "x\r\ny", Query: url.Values{"search": {"secret-text"}}}, nil)
 	checkErrorHas(t, err, "control character")
-	if strings.Contains(err.Error(), "secret-text") {
+	msg := err.Error()
+	if strings.Contains(msg, "secret-text") {
 		t.Errorf("error %q holds the call's query", err)
 	}
 	err = devices.Do(ctx, http.MethodPost, nil, Call{Body: math.Inf(1)}, nil)
@@ -470,7 +475,8 @@ func TestClient_ACallEndsWithItsContext(t *testing.T) {
 	_, err := devices.List(ctx, client.ListParams{Search: "secret-text"})
 	checkErrorIs(t, err, context.Canceled)
 	checkErrorHas(t, err, "GET "+srv.URL+"/devices")
-	if strings.Contains(err.Error(), "secret-text") {
+	msg := err.Error()
+	if strings.Contains(msg, "secret-text") {
 		t.Errorf("error %q holds the request's query", err)
 	}
 }
@@ -483,7 +489,8 @@ func TestAPI_ARequestThatCannotBeBuiltFailsWithoutItsQuery(t *testing.T) {
 	api := newAPI(t, srv, Config{})
 	err := api.call(t.Context(), request{method: http.MethodGet, url: srv.URL + "/devices\x00?search=secret-text"}, nil, nil)
 	checkErrorHas(t, err, "resource: GET "+srv.URL+"/devices\x00: ", "invalid control character")
-	if strings.Contains(err.Error(), "secret-text") {
+	msg := err.Error()
+	if strings.Contains(msg, "secret-text") {
 		t.Errorf("error %q holds the request's query", err)
 	}
 	check(t, 0, len(rec.sent()), "requests sent")

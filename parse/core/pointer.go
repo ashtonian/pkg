@@ -14,7 +14,8 @@ func ParsePointer(p string) ([]string, error) {
 		return nil, nil
 	}
 	if p[0] != '/' {
-		return nil, fmt.Errorf("JSON Pointer %q must start with '/'", p)
+		err := fmt.Errorf("JSON Pointer %q must start with '/'", p)
+		return nil, err
 	}
 	tokens := strings.Split(p[1:], "/")
 	for i, tok := range tokens {
@@ -23,7 +24,8 @@ func ParsePointer(p string) ([]string, error) {
 		}
 		unescaped, err := unescapeToken(tok)
 		if err != nil {
-			return nil, fmt.Errorf("JSON Pointer %q: %w", p, err)
+			err = fmt.Errorf("JSON Pointer %q: %w", p, err)
+			return nil, err
 		}
 		tokens[i] = unescaped
 	}
@@ -38,7 +40,8 @@ func FormatPointer(tokens ...string) string {
 		sb.WriteByte('/')
 		sb.WriteString(EscapePointerToken(tok))
 	}
-	return sb.String()
+	pointer := sb.String()
+	return pointer
 }
 
 // EscapePointerToken escapes one reference token for inclusion in a JSON
@@ -47,7 +50,8 @@ func EscapePointerToken(tok string) string {
 	if !strings.ContainsAny(tok, "~/") {
 		return tok
 	}
-	return strings.ReplaceAll(strings.ReplaceAll(tok, "~", "~0"), "/", "~1")
+	escapePointerToken := strings.ReplaceAll(strings.ReplaceAll(tok, "~", "~0"), "/", "~1")
+	return escapePointerToken
 }
 
 func unescapeToken(tok string) (string, error) {
@@ -58,7 +62,8 @@ func unescapeToken(tok string) (string, error) {
 			continue
 		}
 		if i+1 == len(tok) {
-			return "", fmt.Errorf("dangling '~' in token %q", tok)
+			err := fmt.Errorf("dangling '~' in token %q", tok)
+			return "", err
 		}
 		switch tok[i+1] {
 		case '0':
@@ -66,9 +71,11 @@ func unescapeToken(tok string) (string, error) {
 		case '1':
 			sb.WriteByte('/')
 		default:
-			return "", fmt.Errorf("invalid escape '~%c' in token %q", tok[i+1], tok)
+			err := fmt.Errorf("invalid escape '~%c' in token %q", tok[i+1], tok)
+			return "", err
 		}
 		i++
 	}
-	return sb.String(), nil
+	token := sb.String()
+	return token, nil
 }

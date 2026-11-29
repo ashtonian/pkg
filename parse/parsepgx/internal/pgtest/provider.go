@@ -18,13 +18,15 @@ import (
 // the same pool for the test's own statements. It skips as Postgres does.
 func Provider(t testing.TB, opts ...parsepgx.Option) (*parse.Provider, *sql.DB) {
 	t.Helper()
-	return ProviderOn(t, PostgresPool(t), opts...)
+	providerOn, db := ProviderOn(t, PostgresPool(t), opts...)
+	return providerOn, db
 }
 
 // PostGISProvider is Provider on the PostGIS server (PostGISPool).
 func PostGISProvider(t testing.TB, opts ...parsepgx.Option) (*parse.Provider, *sql.DB) {
 	t.Helper()
-	return ProviderOn(t, PostGISPool(t), opts...)
+	providerOn, db := ProviderOn(t, PostGISPool(t), opts...)
+	return providerOn, db
 }
 
 // ProviderOn is the PostgreSQL provider on pool (parsepgx.New), with a

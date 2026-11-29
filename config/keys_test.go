@@ -22,7 +22,10 @@ import (
 type mapSource map[string]any
 
 func (m mapSource) Read() (map[string]any, error) { return m, nil }
-func (mapSource) ReadBytes() ([]byte, error)      { return nil, errors.New("mapSource: use Read") }
+func (mapSource) ReadBytes() ([]byte, error) {
+	err := errors.New("mapSource: use Read")
+	return nil, err
+}
 
 // customDecoded decodes itself from {raw: n}, a key no field of it has.
 type customDecoded struct {
@@ -32,11 +35,13 @@ type customDecoded struct {
 func (v *customDecoded) UnmarshalMapstructure(input any) error {
 	m, ok := input.(map[string]any)
 	if !ok {
-		return fmt.Errorf("want a map, got %T", input)
+		err := fmt.Errorf("want a map, got %T", input)
+		return err
 	}
 	n, ok := m["raw"].(int)
 	if !ok {
-		return errors.New("want raw")
+		err := errors.New("want raw")
+		return err
 	}
 	v.Value = n
 	return nil
@@ -89,8 +94,10 @@ func TestStrictKeys_InputAHookConsumes(t *testing.T) {
 		Item *item `koanf:"item"`
 	}
 	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
-		if to == reflect.TypeFor[*item]() {
-			return &item{Value: 42}, nil
+		typeFor := reflect.TypeFor[*item]()
+		if to == typeFor {
+			p := &item{Value: 42}
+			return p, nil
 		}
 		return v, nil
 	})
@@ -108,9 +115,13 @@ func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 		Item item `koanf:"item"`
 	}
 	hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
-		if m, ok := v.(map[string]any); ok && to == reflect.TypeFor[item]() {
-			if x, ok := m["external"]; ok {
-				return map[string]any{"port": x}, nil
+		m, ok := v.(map[string]any)
+		matched := ok && to == reflect.TypeFor[item]()
+		if matched {
+			x, externalOK := m["external"]
+			if externalOK {
+				xes := map[string]any{"port": x}
+				return xes, nil
 			}
 		}
 		return v, nil
@@ -248,10 +259,12 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 		}
 		calls := 0
 		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
-			if to.Kind() == reflect.Int {
+			kind := to.Kind()
+			if kind == reflect.Int {
 				calls++
 				if calls > 1 {
-					return nil, errors.New("converted twice")
+					err := errors.New("converted twice")
+					return nil, err
 				}
 			}
 			return v, nil
@@ -268,8 +281,11 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 			Block block `koanf:"block"`
 		}
 		hook := mapstructure.DecodeHookFuncType(func(_, to reflect.Type, v any) (any, error) {
-			if m, ok := v.(map[string]any); ok && to == reflect.TypeFor[block]() {
-				if _, ok := m["port"]; !ok {
+			m, ok := v.(map[string]any)
+			matched := ok && to == reflect.TypeFor[block]()
+			if matched {
+				_, ok = m["port"]
+				if !ok {
 					m["port"] = 99
 				}
 			}
@@ -323,8 +339,14 @@ func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 		source string
 		entry  func(*cfg) elementEntry
 	}{
-		{"items: {enabled: false}\n", func(c *cfg) elementEntry { return c.Items[0] }},
-		{"named: [{first: {enabled: false}}]\n", func(c *cfg) elementEntry { return c.Named["first"] }},
+		{"items: {enabled: false}\n", func(c *cfg) elementEntry {
+			item := c.Items[0]
+			return item
+		}},
+		{"named: [{first: {enabled: false}}]\n", func(c *cfg) elementEntry {
+			first := c.Named["first"]
+			return first
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.source, func(t *testing.T) {
@@ -386,7 +408,10 @@ func TestUnknownKeys_NamesParseBackToTheirPlace(t *testing.T) {
 		where, key string
 		source     func(entry map[string]any) mapSource
 	}{
-		{"at the root", "", func(e map[string]any) mapSource { return mapSource(e) }},
+		{"at the root", "", func(e map[string]any) mapSource {
+			source := mapSource(e)
+			return source
+		}},
 		{"under a struct", "server", func(e map[string]any) mapSource {
 			source := mapSource{"server": e}
 			return source
@@ -581,7 +606,10 @@ func TestUnknownKeys_HandlerSeesKeysAndVariables(t *testing.T) {
 	got, err := Load[cfg](t.Context(),
 		WithBaseProvider(mapSource{"server": map[string]any{"port": 8080, "prot": 1}, "sidecar": 1}, nil),
 		WithEnvPrefix("APP"),
-		WithEnviron(func() []string { return []string{"APP_DEBUG=true", "APP_SERVER_PROT=1", "APP_UNRELATED_SETTING=1"} }),
+		WithEnviron(func() []string {
+			values := []string{"APP_DEBUG=true", "APP_SERVER_PROT=1", "APP_UNRELATED_SETTING=1"}
+			return values
+		}),
 		WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
 			seen = append(seen, unknown)
 			return nil
@@ -611,12 +639,14 @@ func TestUnknownKeys_HandlerDecides(t *testing.T) {
 	ignoreLegacy := WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
 		rest := *unknown
 		rest.Keys = slices.DeleteFunc(slices.Clone(unknown.Keys), func(k UnknownKey) bool {
-			return k.Key == "legacy" || strings.HasPrefix(k.Key, "legacy.")
+			del := k.Key == "legacy" || strings.HasPrefix(k.Key, "legacy.")
+			return del
 		})
 		if len(rest.Keys) == 0 {
 			return nil
 		}
-		return &rest
+		err := &rest
+		return err
 	})
 
 	_, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"legacy": map[string]any{"old": 1}}, nil), ignoreLegacy)
@@ -635,7 +665,10 @@ func TestUnknownKeys_DefaultIgnoresVariables(t *testing.T) {
 	type cfg struct {
 		Port int `koanf:"port"`
 	}
-	environ := WithEnviron(func() []string { return []string{"APP_PROT=1"} })
+	environ := WithEnviron(func() []string {
+		values := []string{"APP_PROT=1"}
+		return values
+	})
 	_, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), environ)
 	require.NoError(t, err)
 
@@ -663,7 +696,8 @@ func TestUnknownKeys_HandlerRunsOnReload(t *testing.T) {
 	src, err := NewMapProvider(func(context.Context) (map[string]any, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return maps.Clone(settings), nil
+		entries := maps.Clone(settings)
+		return entries, nil
 	}, "")
 	require.NoError(t, err)
 

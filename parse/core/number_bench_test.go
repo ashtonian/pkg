@@ -30,25 +30,37 @@ func keysetWalks(rows int) []keysetWalk {
 		key    filter.CursorKey
 		values func(i int) any
 	}{
-		{"string", filter.CursorKey{DataType: core.FieldTypeString}, func(i int) any { return fmt.Sprintf("name-%05d", (i*7919)%rows) }},
+		{"string", filter.CursorKey{DataType: core.FieldTypeString}, func(i int) any {
+			s := fmt.Sprintf("name-%05d", (i*7919)%rows)
+			return s
+		}},
 		{"timestamp", filter.CursorKey{DataType: core.FieldTypeTimestamp}, func(i int) any {
-			return core.FormatTimestamp(start.Add(time.Duration((i*7919)%rows) * time.Second))
+			timestamp := core.FormatTimestamp(start.Add(time.Duration((i*7919)%rows) * time.Second))
+			return timestamp
 		}},
 		{"uuid", filter.CursorKey{DataType: core.FieldTypeUUID}, func(i int) any {
-			return fmt.Sprintf("0198a3c2-7a1e-7c00-8000-%012x", (i*7919)%rows)
+			s := fmt.Sprintf("0198a3c2-7a1e-7c00-8000-%012x", (i*7919)%rows)
+			return s
 		}},
 		{"date", filter.CursorKey{DataType: core.FieldTypeDate}, func(i int) any {
-			return start.AddDate(0, 0, (i*7919)%rows).Format(time.DateOnly)
+			addDate := start.AddDate(0, 0, (i*7919)%rows).Format(time.DateOnly)
+			return addDate
 		}},
-		{"float", filter.CursorKey{DataType: core.FieldTypeFloat}, func(i int) any { return float64((i*7919)%rows) + 0.5 }},
+		{"float", filter.CursorKey{DataType: core.FieldTypeFloat}, func(i int) any {
+			x := float64((i*7919)%rows) + 0.5
+			return x
+		}},
 		{"mixed int and float", filter.CursorKey{DataType: core.FieldTypeFloat}, func(i int) any {
 			if i%2 == 0 {
-				return int64((i * 7919) % rows)
+				n := int64((i * 7919) % rows)
+				return n
 			}
-			return float64((i*7919)%rows) + 0.25
+			x := float64((i*7919)%rows) + 0.25
+			return x
 		}},
 		{"document literal", filter.CursorKey{DataType: core.FieldTypeFloat}, func(i int) any {
-			return json.Number(fmt.Sprintf("%d.5", (i*7919)%rows))
+			number := json.Number(fmt.Sprintf("%d.5", (i*7919)%rows))
+			return number
 		}},
 	}
 	walks := make([]keysetWalk, len(keys))

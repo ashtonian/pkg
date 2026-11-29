@@ -19,21 +19,25 @@ func TestTokenEndpointAndAPIWorkflow(t *testing.T) {
 	var grants atomic.Int32
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		grants.Add(1)
-		if err := r.ParseForm(); err != nil {
+		err := r.ParseForm()
+		if err != nil {
 			t.Error(err)
 		}
-		if r.Form.Get("refresh_token") != "refresh" {
+		refreshToken := r.Form.Get("refresh_token")
+		if refreshToken != "refresh" {
 			t.Error("missing refresh grant")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if _, err := io.WriteString(w, `{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`); err != nil {
+		_, err = io.WriteString(w, `{"access_token":"new","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`)
+		if err != nil {
 			t.Error(err)
 		}
 	}))
 	defer issuer.Close()
 	var persisted atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "Bearer new" {
+		authorization := r.Header.Get("Authorization")
+		if authorization == "Bearer new" {
 			if !persisted.Load() {
 				t.Error("replayed before persistence")
 			}
@@ -67,10 +71,12 @@ func TestTokenEndpointAndAPIWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := resp.Body.Close(); err != nil {
+	err = resp.Body.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != 204 || grants.Load() != 1 {
+	unexpected := resp.StatusCode != 204 || grants.Load() != 1
+	if unexpected {
 		t.Fatal(resp.StatusCode, grants.Load())
 	}
 }

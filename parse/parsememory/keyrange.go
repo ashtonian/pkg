@@ -23,7 +23,8 @@ type keyRange struct {
 // (core.NormalizeKey).
 func (def *tableDef) prefixRange(prefix core.Key) (keyRange, error) {
 	if len(prefix) == 0 || len(prefix) > len(def.key) {
-		return keyRange{}, fmt.Errorf("%d values for a prefix of the %d key columns", len(prefix), len(def.key))
+		err := fmt.Errorf("%d values for a prefix of the %d key columns", len(prefix), len(def.key))
+		return keyRange{}, err
 	}
 	normalized, err := core.NormalizeKey(def.keyTypes()[:len(prefix)], prefix)
 	if err != nil {
@@ -34,7 +35,8 @@ func (def *tableDef) prefixRange(prefix core.Key) (keyRange, error) {
 		at := def.key[i]
 		probe.values[at], err = core.StorageValue(def.columns[at].typ, v)
 		if err != nil {
-			return keyRange{}, fmt.Errorf("key column %s: %w", def.columns[at].name, err)
+			err = fmt.Errorf("key column %s: %w", def.columns[at].name, err)
+			return keyRange{}, err
 		}
 	}
 	r := keyRange{probe: probe, width: len(prefix)}
@@ -47,12 +49,14 @@ func (def *tableDef) prefixRange(prefix core.Key) (keyRange, error) {
 func (def *tableDef) eachInRange(t *tree, r keyRange, visit func(*record) bool) bool {
 	if r.width == len(def.key) {
 		rec, ok := t.Get(r.probe)
-		return !ok || visit(rec)
+		eachInRange := !ok || visit(rec)
+		return eachInRange
 	}
 	key, types := def.key[:r.width], def.keyTypes()[:r.width]
 	through := true
 	t.Descend(r.probe, func(rec *record) bool {
-		if compareKeys(key, types, rec, r.probe) != 0 {
+		keys := compareKeys(key, types, rec, r.probe)
+		if keys != 0 {
 			return false
 		}
 		through = visit(rec)
@@ -86,7 +90,8 @@ func (def *tableDef) lookupRows(t *tree, cond *filter.LookupCond, visit func(*re
 // leaves the decision to the condition itself.
 func (def *tableDef) lookupRanges(cond *filter.LookupCond, rows int) ([]keyRange, bool) {
 	prefixes, ok := def.keyPrefixes(cond)
-	if !ok || len(prefixes)*bits.Len(uint(rows)) >= rows {
+	matched := !ok || len(prefixes)*bits.Len(uint(rows)) >= rows
+	if matched {
 		return nil, false
 	}
 	ranges := make([]keyRange, 0, len(prefixes))
@@ -102,9 +107,15 @@ func (def *tableDef) lookupRanges(cond *filter.LookupCond, rows int) ([]keyRange
 	}
 	width := ranges[0].width
 	key, types := def.key[:width], def.keyTypes()[:width]
-	cmp := func(a, b keyRange) int { return compareKeys(key, types, a.probe, b.probe) }
+	cmp := func(a, b keyRange) int {
+		cmp := compareKeys(key, types, a.probe, b.probe)
+		return cmp
+	}
 	slices.SortFunc(ranges, cmp)
-	ranges = slices.CompactFunc(ranges, func(a, b keyRange) bool { return cmp(a, b) == 0 })
+	ranges = slices.CompactFunc(ranges, func(a, b keyRange) bool {
+		eq := cmp(a, b) == 0
+		return eq
+	})
 	return ranges, true
 }
 

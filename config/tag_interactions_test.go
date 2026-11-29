@@ -164,7 +164,10 @@ func TestPrintEnv_UsesFieldSeparator(t *testing.T) {
 	assert.Contains(t, out.String(), "export APP_INNER_HOSTS='a,b;c'")
 	assert.Contains(t, out.String(), "export APP_WHOLE='a,b;c'")
 	assert.Contains(t, out.String(), "export APP_NAMED_X_HOSTS='d;e'")
-	got, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"APP_INNER_HOSTS=a,b;c", "APP_WHOLE=a,b;c", "APP_NAMED_X_HOSTS=d;e"} }))
+	got, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string {
+		values := []string{"APP_INNER_HOSTS=a,b;c", "APP_WHOLE=a,b;c", "APP_NAMED_X_HOSTS=d;e"}
+		return values
+	}))
 	require.NoError(t, err)
 	assert.Equal(t, want, *got)
 	for _, hosts := range [][]string{{""}, {"a;b"}} {
@@ -268,10 +271,14 @@ func TestTags_ReloadDiffAndApplier(t *testing.T) {
 	var value = "c;d"
 	var applied []string
 	fail := true
-	r, err := NewReloader[cfg](t.Context(), []Option{WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"HOSTS=" + value} })}, WithProvenance(), WithApplier(Applier[cfg]{Name: "hosts", Prefixes: []string{"hosts"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
+	r, err := NewReloader[cfg](t.Context(), []Option{WithEnvPrefix("APP"), WithEnviron(func() []string {
+		values := []string{"HOSTS=" + value}
+		return values
+	})}, WithProvenance(), WithApplier(Applier[cfg]{Name: "hosts", Prefixes: []string{"hosts"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
 		if fail {
 			fail = false
-			return ApplyResult{}, errors.New("retry")
+			err := errors.New("retry")
+			return ApplyResult{}, err
 		}
 		applied = append([]string(nil), ev.Desired.Hosts...)
 		return ApplyResult{}, nil
@@ -299,12 +306,16 @@ func TestSep_CustomHookSeesSplitInput(t *testing.T) {
 	}
 	var sawSplit bool
 	hook := mapstructure.DecodeHookFuncType(func(from, to reflect.Type, data any) (any, error) {
-		if to == reflect.TypeFor[[]string]() {
-			if from.Kind() == reflect.Slice {
+		typeFor := reflect.TypeFor[[]string]()
+		if to == typeFor {
+			kind := from.Kind()
+			if kind == reflect.Slice {
 				sawSplit = true
 			}
-			if from.Kind() == reflect.String {
-				return []string{"hook"}, nil
+			kind = from.Kind()
+			if kind == reflect.String {
+				values := []string{"hook"}
+				return values, nil
 			}
 		}
 		return data, nil
@@ -334,9 +345,18 @@ func TestDiagnostics_DoNotPrintStructTags(t *testing.T) {
 	require.ErrorIs(t, err, ErrSchema)
 	assert.NotContains(t, err.Error(), "FAKE_EXAMPLE")
 	for _, print := range []func(*bytes.Buffer) error{
-		func(b *bytes.Buffer) error { return PrintUsage[cfg]("APP", WithWriter(b)) },
-		func(b *bytes.Buffer) error { return PrintTemplate[cfg]("APP", WithWriter(b)) },
-		func(b *bytes.Buffer) error { return PrintRedacted(&cfg{}, WithWriter(b)) },
+		func(b *bytes.Buffer) error {
+			printUsageErr := PrintUsage[cfg]("APP", WithWriter(b))
+			return printUsageErr
+		},
+		func(b *bytes.Buffer) error {
+			printTemplateErr := PrintTemplate[cfg]("APP", WithWriter(b))
+			return printTemplateErr
+		},
+		func(b *bytes.Buffer) error {
+			printRedactedErr := PrintRedacted(&cfg{}, WithWriter(b))
+			return printRedactedErr
+		},
 		func(b *bytes.Buffer) error { raw, err := JSONSchema[cfg](); b.Write(raw); return err },
 		func(b *bytes.Buffer) error {
 			changes, err := Diff(&cfg{}, &cfg{Items: []struct {

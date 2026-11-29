@@ -37,7 +37,8 @@ type selectedCodec struct {
 // decoding. A larger body fails with ErrResponseTooLarge instead of being
 // decoded from a prefix. Default DefaultMaxResponseBytes.
 func WithMaxResponseBytes(n int64) DecodeOption {
-	return func(c *decodeConfig) { c.maxBytes = n }
+	decodeOption := func(c *decodeConfig) { c.maxBytes = n }
+	return decodeOption
 }
 
 func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
@@ -46,31 +47,38 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 		opt(&c)
 	}
 	if c.maxBytes < 1 {
-		return c, invalidConfig("decode: WithMaxResponseBytes must be >= 1, got %d", c.maxBytes)
+		err := invalidConfig("decode: WithMaxResponseBytes must be >= 1, got %d", c.maxBytes)
+		return c, err
 	}
 	for i, value := range c.problemMediaTypes {
 		mediaType, parameters, err := mime.ParseMediaType(value)
 		_, subtype, hasSubtype := strings.Cut(mediaType, "/")
 		if err != nil || !hasSubtype || subtype == "" || strings.Contains(mediaType, "*") || len(parameters) != 0 || (mediaType != ContentTypeJSON && !strings.HasSuffix(mediaType, "+json")) {
-			return c, invalidConfig("decode: problem media type must be a JSON media type without parameters")
+			err = invalidConfig("decode: problem media type must be a JSON media type without parameters")
+			return c, err
 		}
 		c.problemMediaTypes[i] = mediaType
 	}
 	if c.selectsCodecs {
 		if len(c.responseCodecs) == 0 {
-			return c, invalidConfig("decode: WithResponseCodecs needs at least one codec")
+			err := invalidConfig("decode: WithResponseCodecs needs at least one codec")
+			return c, err
 		}
 		c.selected = make([]selectedCodec, 0, len(c.responseCodecs))
 		for _, codec := range c.responseCodecs {
 			if codec == nil {
-				return c, invalidConfig("decode: WithResponseCodecs with a nil codec")
+				err := invalidConfig("decode: WithResponseCodecs with a nil codec")
+				return c, err
 			}
 			key, err := codecKey(codec)
 			if err != nil {
-				return c, invalidConfig("decode: WithResponseCodecs: %v", err)
+				err = invalidConfig("decode: WithResponseCodecs: %v", err)
+				return c, err
 			}
-			if _, taken := c.codecFor(key); taken {
-				return c, invalidConfig("decode: WithResponseCodecs names %s twice", key)
+			_, taken := c.codecFor(key)
+			if taken {
+				err = invalidConfig("decode: WithResponseCodecs names %s twice", key)
+				return c, err
 			}
 			c.selected = append(c.selected, selectedCodec{key: key, codec: codec})
 		}
@@ -89,17 +97,19 @@ func newDecodeConfig(opts []DecodeOption) (decodeConfig, error) {
 // which are given their decoding policy, ignore it.
 func WithResponseCodecs(selection ...Codec) DecodeOption {
 	selection = slices.Clone(selection)
-	return func(c *decodeConfig) {
+	decodeOption := func(c *decodeConfig) {
 		c.selectsCodecs = true
 		c.responseCodecs = append(c.responseCodecs, selection...)
 	}
+	return decodeOption
 }
 
 // codecFor returns the codec this call decodes a response of media type key
 // with: the selected one, or without a selection the registered one.
 func (c *decodeConfig) codecFor(key string) (Codec, bool) {
 	if !c.selectsCodecs {
-		return codecs.load(key)
+		codec, ok := codecs.load(key)
+		return codec, ok
 	}
 	for _, s := range c.selected {
 		if s.key == key {
@@ -114,7 +124,8 @@ func (c *decodeConfig) codecFor(key string) (Codec, bool) {
 // the problem media types it accepts, each listed once.
 func (c *decodeConfig) accept() string {
 	if !c.selectsCodecs && !c.problemErrors {
-		return codecs.acceptValue()
+		accept := codecs.acceptValue()
+		return accept
 	}
 	var types []string
 	if c.selectsCodecs {
@@ -131,7 +142,8 @@ func (c *decodeConfig) accept() string {
 			}
 		}
 	}
-	return strings.Join(types, ", ")
+	accept := strings.Join(types, ", ")
+	return accept
 }
 
 // ReadAtMost reads r to its end when it holds at most limit bytes. A larger
@@ -140,14 +152,16 @@ func (c *decodeConfig) accept() string {
 // at least 1.
 func ReadAtMost(r io.Reader, limit int64) ([]byte, error) {
 	if limit < 1 {
-		return nil, invalidConfig("ReadAtMost: limit must be >= 1, got %d", limit)
+		err := invalidConfig("ReadAtMost: limit must be >= 1, got %d", limit)
+		return nil, err
 	}
 	data, complete, err := readUpTo(r, limit)
 	if err != nil {
 		return nil, err
 	}
 	if !complete {
-		return nil, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+		err = fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+		return nil, err
 	}
 	return data, nil
 }
@@ -168,7 +182,8 @@ func readBody(resp *http.Response, limit int64) ([]byte, error) {
 	}
 	if !complete {
 		resp.Body = prefixedBody{Reader: io.MultiReader(bytes.NewReader(data), resp.Body), Closer: resp.Body}
-		return nil, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+		err = fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+		return nil, err
 	}
 	_ = resp.Body.Close() // fully read; a close error cannot change what was received
 	resp.Body = io.NopCloser(bytes.NewReader(data))
@@ -181,7 +196,8 @@ func readBody(resp *http.Response, limit int64) ([]byte, error) {
 // message.
 func decodeInto[T any](codec Codec, data []byte) (T, error) {
 	var result T
-	if err := codec.Decode(data, &result); err != nil {
+	err := codec.Decode(data, &result)
+	if err != nil {
 		var zero T
 		return zero, err
 	}

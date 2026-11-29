@@ -12,11 +12,12 @@ import (
 )
 
 func p3Schema() *patch.PatchSchema {
-	return newSchema("items", 20, map[string]*patch.PathSchema{
+	schema := newSchema("items", 20, map[string]*patch.PathSchema{
 		"/name":   {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove, patch.PatchOpTest}, DataType: core.FieldTypeString, SQLColumn: "name"},
 		"/config": {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove}, DataType: core.FieldTypeJSON, SQLColumn: "config"},
 		"/badcol": {AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeString}, // SQLColumn deliberately empty
 	})
+	return schema
 }
 
 // TestMergePatchMarksObjectValues: RFC 7396 object values need recursive
@@ -31,10 +32,12 @@ func TestMergePatchMarksObjectValues(t *testing.T) {
 	for _, op := range parsed.Operations {
 		byPath[op.Path] = op
 	}
-	if op := byPath["/config"]; op == nil || !op.Merge {
+	op := byPath["/config"]
+	if op == nil || !op.Merge {
 		t.Errorf("/config object value not marked Merge: %+v", op)
 	}
-	if op := byPath["/name"]; op == nil || op.Merge {
+	op = byPath["/name"]
+	if op == nil || op.Merge {
 		t.Errorf("/name scalar value wrongly marked Merge: %+v", op)
 	}
 }
@@ -84,7 +87,8 @@ func TestTestOpRejectedInSQL(t *testing.T) {
 	if err == nil {
 		t.Fatal("test op silently dropped from SQL; want rejection")
 	}
-	if !strings.Contains(err.Error(), "test") {
+	msg := err.Error()
+	if !strings.Contains(msg, "test") {
 		t.Errorf("error should name the test op: %v", err)
 	}
 }

@@ -23,7 +23,10 @@ func TestDecode(t *testing.T) {
 
 	got, err = Decode[plugin](t.Context(), map[string]any{"name": "audit"},
 		WithDefaults(map[string]any{"timeout": "1s"}),
-		WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"APP_NAME=override"} }))
+		WithEnvPrefix("APP"), WithEnviron(func() []string {
+			values := []string{"APP_NAME=override"}
+			return values
+		}))
 	require.NoError(t, err)
 	assert.Equal(t, "override", got.Name, "a variable loads above data")
 	assert.Equal(t, time.Second, got.Timeout, "WithDefaults loads above the tag default")

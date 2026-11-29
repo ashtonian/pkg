@@ -21,19 +21,23 @@ type FoldRecord struct {
 // does not; the dotted capital I, which lower-cases to i; and an ASCII
 // name every backend folds.
 func FoldRecords() []FoldRecord {
-	return []FoldRecord{
+	foldRecords := []FoldRecord{
 		{ID: "a", Name: "ſ"},
 		{ID: "b", Name: "ς"},
 		{ID: "c", Name: "µ"},
 		{ID: "d", Name: "İ"},
 		{ID: "e", Name: "Sigma"},
 	}
+	return foldRecords
 }
 
 // FoldCases are `$ilike` filters on FoldRecords that every backend answers
 // alike: each character is compared lower-cased, which equates no
 // non-ASCII pair here, and ASCII letters fold everywhere.
-func FoldCases() []Case { return slices.Clone(foldCases) }
+func FoldCases() []Case {
+	cases := slices.Clone(foldCases)
+	return cases
+}
 
 var foldCases = []Case{
 	{Name: "long s is no s", Filter: `{"name":{"$ilike":"s"}}`, Want: ids("")},
@@ -47,7 +51,10 @@ var foldCases = []Case{
 // lower-cases a non-ASCII letter: PostgreSQL under pg_c_utf8 and the
 // reference evaluator answer them; SQLite and the C collation lower-case
 // ASCII only.
-func FoldUnicodeCases() []Case { return slices.Clone(foldUnicodeCases) }
+func FoldUnicodeCases() []Case {
+	unicodeCases := slices.Clone(foldUnicodeCases)
+	return unicodeCases
+}
 
 var foldUnicodeCases = []Case{
 	{Name: "dotted capital I lower-cases to i", Filter: `{"name":{"$ilike":"i"}}`, Want: ids("d")},
@@ -55,7 +62,8 @@ var foldUnicodeCases = []Case{
 
 // FoldSchema returns FoldRecord's generated filter schema.
 func FoldSchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[FoldRecord](core.NewSchemaGenerator())
+	foldSchema, err := filter.GenerateFilterSchema[FoldRecord](core.NewSchemaGenerator())
+	return foldSchema, err
 }
 
 // RunFold evaluates every FoldCases case on backend, which evaluates

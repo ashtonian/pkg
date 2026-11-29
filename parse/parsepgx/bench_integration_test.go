@@ -26,7 +26,10 @@ func BenchmarkListPartial(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	insert := parsetest.WideInsert(func(n int) string { return "$" + strconv.Itoa(n) })
+	insert := parsetest.WideInsert(func(n int) string {
+		placeholder := "$" + strconv.Itoa(n)
+		return placeholder
+	})
 	batch := &pgx.Batch{}
 	for i := range 1000 {
 		batch.Queue(insert, parsetest.WideValues(b, i)...)
@@ -58,7 +61,8 @@ func BenchmarkStages(b *testing.B) {
 	b.Run("observed", func(b *testing.B) {
 		counter := &parsetest.StageCounter{}
 		parsetest.BenchStages(b, parsetest.BenchStageOwners(benchProvider(b, parsepgx.Observer(counter))))
-		if counter.Ended() == 0 {
+		ended := counter.Ended()
+		if ended == 0 {
 			b.Fatal("no stage was observed")
 		}
 	})
@@ -105,7 +109,10 @@ func benchProvider(b *testing.B, opts ...parsepgx.Option) *parse.Provider {
 		}
 	}
 	batch := &pgx.Batch{}
-	for insert, rows := range parsetest.ExpandBenchRows(func(n int) string { return "$" + strconv.Itoa(n) }) {
+	for insert, rows := range parsetest.ExpandBenchRows(func(n int) string {
+		placeholder := "$" + strconv.Itoa(n)
+		return placeholder
+	}) {
 		for _, row := range rows {
 			batch.Queue(insert, row...)
 		}

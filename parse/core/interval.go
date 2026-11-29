@@ -43,56 +43,78 @@ const (
 // as is a total outside PostgreSQL's interval range.
 func ParseInterval(value string) (Interval, error) {
 	invalid := func(reason string) (Interval, error) {
-		return Interval{}, fmt.Errorf("invalid ISO 8601 duration %q: %s", value, reason)
+		err := fmt.Errorf("invalid ISO 8601 duration %q: %s", value, reason)
+		return Interval{}, err
 	}
 	rest, ok := strings.CutPrefix(value, "P")
 	if !ok {
-		return invalid("expected P[nY][nM][nW][nD][T[nH][nM][nS]]")
+		interval, err := invalid("expected P[nY][nM][nW][nD][T[nH][nM][nS]]")
+		return interval, err
 	}
 	datePart, timePart, hasTime := strings.Cut(rest, "T")
 	if datePart == "" && !hasTime || hasTime && timePart == "" {
-		return invalid("no fields")
+		interval, err := invalid("no fields")
+		return interval, err
 	}
 	var months, days, micros fieldSum
-	if err := readDesignators(datePart, "YMWD", func(unit byte, n int64, frac int64) error {
+	err := readDesignators(datePart, "YMWD", func(unit byte, n int64, frac int64) error {
 		if frac != 0 {
-			return errors.New("only seconds may have a fraction")
+			err := errors.New("only seconds may have a fraction")
+			return err
 		}
 		switch unit {
 		case 'Y':
-			return months.add(n, 12)
+			err := months.add(n, 12)
+			return err
 		case 'M':
-			return months.add(n, 1)
+			err := months.add(n, 1)
+			return err
 		case 'W':
-			return days.add(n, 7)
+			err := days.add(n, 7)
+			return err
 		}
-		return days.add(n, 1)
-	}); err != nil {
-		return invalid(err.Error())
+		err := days.add(n, 1)
+		return err
+	})
+	if err != nil {
+		var interval Interval
+		interval, err = invalid(err.Error())
+		return interval, err
 	}
-	if err := readDesignators(timePart, "HMS", func(unit byte, n int64, frac int64) error {
+	readDesignatorsErr := readDesignators(timePart, "HMS", func(unit byte, n int64, frac int64) error {
 		switch unit {
 		case 'H':
 			if frac != 0 {
-				return errors.New("only seconds may have a fraction")
+				onlySecondsFractionErr := errors.New("only seconds may have a fraction")
+				return onlySecondsFractionErr
 			}
-			return micros.add(n, microsPerHour)
+			addErr := micros.add(n, microsPerHour)
+			return addErr
 		case 'M':
 			if frac != 0 {
-				return errors.New("only seconds may have a fraction")
+				onlySecondsFractionErr := errors.New("only seconds may have a fraction")
+				return onlySecondsFractionErr
 			}
-			return micros.add(n, microsPerMinute)
+			addErr := micros.add(n, microsPerMinute)
+			return addErr
 		}
-		if err := micros.add(n, microsPerSecond); err != nil {
-			return err
+		addErr := micros.add(n, microsPerSecond)
+		if addErr != nil {
+			return addErr
 		}
-		return micros.add(frac, 1)
-	}); err != nil {
-		return invalid(err.Error())
+		addErr = micros.add(frac, 1)
+		return addErr
+	})
+	if readDesignatorsErr != nil {
+		var interval Interval
+		interval, err = invalid(readDesignatorsErr.Error())
+		return interval, err
 	}
 	iv, err := intervalOf(months, days, micros)
 	if err != nil {
-		return invalid(err.Error())
+		var interval Interval
+		interval, err = invalid(err.Error())
+		return interval, err
 	}
 	return iv, nil
 }
@@ -105,19 +127,22 @@ func readDesignators(s, units string, each func(unit byte, n, frac int64) error)
 	for s != "" {
 		end := strings.IndexAny(s, units)
 		if end < 0 {
-			return fmt.Errorf("%q has no unit", s)
+			err := fmt.Errorf("%q has no unit", s)
+			return err
 		}
 		number, unit := s[:end], s[end]
 		at := strings.IndexByte(units[next:], unit)
 		if at < 0 {
-			return fmt.Errorf("unit %c out of order or repeated", unit)
+			err := fmt.Errorf("unit %c out of order or repeated", unit)
+			return err
 		}
 		next += at + 1
 		n, frac, err := designatorNumber(number, unit == 'S')
 		if err != nil {
 			return err
 		}
-		if err := each(unit, n, frac); err != nil {
+		err = each(unit, n, frac)
+		if err != nil {
 			return err
 		}
 		s = s[end+1:]
@@ -131,11 +156,13 @@ func designatorNumber(s string, fraction bool) (int64, int64, error) {
 	negative := strings.HasPrefix(s, "-")
 	whole, frac, hasFrac := strings.Cut(strings.TrimPrefix(s, "-"), ".")
 	if hasFrac && (!fraction || frac == "") {
-		return 0, 0, fmt.Errorf("%q is not a number of the field", s)
+		err := fmt.Errorf("%q is not a number of the field", s)
+		return 0, 0, err
 	}
 	n, ok := decimalDigits(whole)
 	if !ok {
-		return 0, 0, fmt.Errorf("%q is not a number of the field", s)
+		err := fmt.Errorf("%q is not a number of the field", s)
+		return 0, 0, err
 	}
 	micros, err := microFraction(frac)
 	if err != nil {
@@ -154,10 +181,13 @@ func microFraction(frac string) (int64, error) {
 		return 0, nil
 	}
 	if len(frac) > 9 || !digits(frac) {
-		return 0, fmt.Errorf("fraction %q is not 1 to 9 digits", frac)
+		err := fmt.Errorf("fraction %q is not 1 to 9 digits", frac)
+		return 0, err
 	}
-	if len(frac) > 6 && strings.TrimRight(frac[6:], "0") != "" {
-		return 0, errors.New("precision finer than a microsecond")
+	matched := len(frac) > 6 && strings.TrimRight(frac[6:], "0") != ""
+	if matched {
+		err := errors.New("precision finer than a microsecond")
+		return 0, err
 	}
 	micros, _ := decimalDigits((frac + "000000")[:6])
 	return micros, nil
@@ -181,11 +211,13 @@ type fieldSum struct{ total int64 }
 // add adds n×scale, scale positive.
 func (f *fieldSum) add(n, scale int64) error {
 	if n > math.MaxInt64/scale || n < math.MinInt64/scale {
-		return errors.New("out of range")
+		err := errors.New("out of range")
+		return err
 	}
 	product := n * scale
 	if product > 0 && f.total > math.MaxInt64-product || product < 0 && f.total < math.MinInt64-product {
-		return errors.New("out of range")
+		err := errors.New("out of range")
+		return err
 	}
 	f.total += product
 	return nil
@@ -194,10 +226,12 @@ func (f *fieldSum) add(n, scale int64) error {
 // intervalOf checks accumulated fields against PostgreSQL's ranges.
 func intervalOf(months, days, micros fieldSum) (Interval, error) {
 	if months.total < math.MinInt32 || months.total > math.MaxInt32 || days.total < math.MinInt32 || days.total > math.MaxInt32 {
-		return Interval{}, errors.New("out of range")
+		err := errors.New("out of range")
+		return Interval{}, err
 	}
 	iv := Interval{Months: int32(months.total), Days: int32(days.total), Microseconds: micros.total}
-	if err := iv.check(); err != nil {
+	err := iv.check()
+	if err != nil {
 		return Interval{}, err
 	}
 	return iv, nil
@@ -207,7 +241,8 @@ func intervalOf(months, days, micros fieldSum) (Interval, error) {
 // infinite intervals: written, either would be read back as infinity.
 func (iv Interval) check() error {
 	if iv == (Interval{math.MaxInt32, math.MaxInt32, math.MaxInt64}) || iv == (Interval{math.MinInt32, math.MinInt32, math.MinInt64}) {
-		return errors.New("the field values PostgreSQL reserves for an infinite interval")
+		err := errors.New("the field values PostgreSQL reserves for an infinite interval")
+		return err
 	}
 	return nil
 }
@@ -231,7 +266,8 @@ func (iv Interval) String() string {
 	writeDesignator(&b, int64(months), 'M')
 	writeDesignator(&b, int64(iv.Days), 'D')
 	if hours == 0 && minutes == 0 && t == 0 {
-		return b.String()
+		bString := b.String()
+		return bString
 	}
 	b.WriteByte('T')
 	writeDesignator(&b, hours, 'H')
@@ -248,7 +284,8 @@ func (iv Interval) String() string {
 		}
 		b.WriteByte('S')
 	}
-	return b.String()
+	bString := b.String()
+	return bString
 }
 
 func writeDesignator(b *strings.Builder, n int64, unit byte) {
@@ -259,10 +296,13 @@ func writeDesignator(b *strings.Builder, n int64, unit byte) {
 }
 
 func (iv Interval) MarshalText() ([]byte, error) {
-	if err := iv.check(); err != nil {
-		return nil, fmt.Errorf("interval %v: %w", iv, err)
+	err := iv.check()
+	if err != nil {
+		err = fmt.Errorf("interval %v: %w", iv, err)
+		return nil, err
 	}
-	return []byte(iv.String()), nil
+	data := []byte(iv.String())
+	return data, nil
 }
 
 func (iv *Interval) UnmarshalText(value []byte) error {
@@ -279,7 +319,8 @@ func (iv Interval) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(string(text))
+	data, err := json.Marshal(string(text))
+	return data, err
 }
 
 func (iv *Interval) UnmarshalJSON(value []byte) error {
@@ -287,7 +328,8 @@ func (iv *Interval) UnmarshalJSON(value []byte) error {
 	if err != nil {
 		return err
 	}
-	return iv.UnmarshalText([]byte(text))
+	err = iv.UnmarshalText([]byte(text))
+	return err
 }
 
 // Value writes the canonical ISO 8601 text, which PostgreSQL reads under any
@@ -297,7 +339,8 @@ func (iv Interval) Value() (driver.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return string(text), nil
+	s := string(text)
+	return s, nil
 }
 
 // Scan accepts the canonical text, and the text drivers read a PostgreSQL
@@ -313,10 +356,12 @@ func (iv *Interval) Scan(value any) error {
 	case []byte:
 		text = string(v)
 	default:
-		return fmt.Errorf("scanning %s as an interval: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+		err := fmt.Errorf("scanning %s as an interval: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+		return err
 	}
 	if strings.HasPrefix(text, "P") {
-		return iv.UnmarshalText([]byte(text))
+		err := iv.UnmarshalText([]byte(text))
+		return err
 	}
 	parsed, err := parsePostgresInterval(text)
 	if err != nil {
@@ -331,11 +376,13 @@ func (iv *Interval) Scan(value any) error {
 // optional signed clock [-]H:MM:SS[.ffffff] with any number of hours.
 func parsePostgresInterval(text string) (Interval, error) {
 	invalid := func() (Interval, error) {
-		return Interval{}, fmt.Errorf("invalid interval %q: expected ISO 8601 or PostgreSQL's postgres IntervalStyle", text)
+		err := fmt.Errorf("invalid interval %q: expected ISO 8601 or PostgreSQL's postgres IntervalStyle", text)
+		return Interval{}, err
 	}
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
-		return invalid()
+		postgresInterval, err := invalid()
+		return postgresInterval, err
 	}
 	var months, days, micros fieldSum
 	seen := map[string]bool{}
@@ -343,23 +390,32 @@ func parsePostgresInterval(text string) (Interval, error) {
 		f := fields[i]
 		if strings.Contains(f, ":") {
 			if i != len(fields)-1 {
-				return invalid()
+				postgresInterval, err := invalid()
+				return postgresInterval, err
 			}
-			if err := readClock(f, &micros); err != nil {
-				return invalid()
+			err := readClock(f, &micros)
+			if err != nil {
+				var postgresInterval Interval
+				postgresInterval, err = invalid()
+				return postgresInterval, err
 			}
 			break
 		}
 		if i+1 == len(fields) {
-			return invalid()
+			postgresInterval, err := invalid()
+			return postgresInterval, err
 		}
 		n, err := strconv.ParseInt(strings.TrimPrefix(f, "+"), 10, 64)
 		if err != nil || f == "+" || f == "-" {
-			return invalid()
+			var postgresInterval Interval
+			postgresInterval, err = invalid()
+			return postgresInterval, err
 		}
 		unit := strings.TrimSuffix(fields[i+1], "s")
 		if seen[unit] {
-			return invalid()
+			var postgresInterval Interval
+			postgresInterval, err = invalid()
+			return postgresInterval, err
 		}
 		seen[unit] = true
 		switch unit {
@@ -370,16 +426,22 @@ func parsePostgresInterval(text string) (Interval, error) {
 		case "day":
 			err = days.add(n, 1)
 		default:
-			return invalid()
+			var postgresInterval Interval
+			postgresInterval, err = invalid()
+			return postgresInterval, err
 		}
 		if err != nil {
-			return invalid()
+			var postgresInterval Interval
+			postgresInterval, err = invalid()
+			return postgresInterval, err
 		}
 		i++
 	}
 	iv, err := intervalOf(months, days, micros)
 	if err != nil {
-		return invalid()
+		var postgresInterval Interval
+		postgresInterval, err = invalid()
+		return postgresInterval, err
 	}
 	return iv, nil
 }
@@ -393,17 +455,20 @@ func readClock(f string, micros *fieldSum) error {
 	clock, frac, hasFrac := strings.Cut(strings.TrimLeft(f, "+-"), ".")
 	parts := strings.Split(clock, ":")
 	if len(parts) != 3 || len(parts[1]) != 2 || len(parts[2]) != 2 || hasFrac && (frac == "" || len(frac) > 6) {
-		return errors.New("not a clock")
+		err := errors.New("not a clock")
+		return err
 	}
 	hours, hok := decimalDigits(parts[0])
 	minutes, mok := decimalDigits(parts[1])
 	seconds, sok := decimalDigits(parts[2])
 	fraction, err := microFraction(frac)
 	if !hok || !mok || !sok || err != nil || minutes > 59 || seconds > 59 {
-		return errors.New("not a clock")
+		err = errors.New("not a clock")
+		return err
 	}
 	for _, part := range [][2]int64{{hours, microsPerHour}, {minutes, microsPerMinute}, {seconds, microsPerSecond}, {fraction, 1}} {
-		if err := micros.add(sign*part[0], part[1]); err != nil {
+		err = micros.add(sign*part[0], part[1])
+		if err != nil {
 			return err
 		}
 	}
@@ -416,13 +481,16 @@ func normalizeInterval(v any) (string, error) {
 	switch iv := v.(type) {
 	case Interval:
 		text, err := iv.MarshalText()
-		return string(text), err
+		interval := string(text)
+		return interval, err
 	case string:
 		parsed, err := ParseInterval(iv)
 		if err != nil {
 			return "", err
 		}
-		return parsed.String(), nil
+		interval := parsed.String()
+		return interval, nil
 	}
-	return "", fmt.Errorf("expected ISO 8601 duration string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	err := fmt.Errorf("expected ISO 8601 duration string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	return "", err
 }

@@ -34,21 +34,25 @@ func keyField(name, expr string, t core.TypeInfo) *FieldSchema {
 // sides through it, as filters compare a field with its value.
 func keyOperand(d Dialect, f *FieldSchema) string {
 	if f.DataType == core.FieldTypeDecimal {
-		return d.DecimalOrder(fieldDecimal(d, f))
+		operand := d.DecimalOrder(fieldDecimal(d, f))
+		return operand
 	}
-	return FieldExpr(d, f)
+	operand := FieldExpr(d, f)
+	return operand
 }
 
 // KeyOperand renders what a key column, read as expr and typed t, compares
 // by (keyOperand).
 func (d PostgresDialect) KeyOperand(expr string, t core.TypeInfo) string {
-	return keyOperand(d, keyField("", expr, t))
+	operand := keyOperand(d, keyField("", expr, t))
+	return operand
 }
 
 // KeyOperand renders what a key column, read as expr and typed t, compares
 // by (keyOperand).
 func (d SQLiteDialect) KeyOperand(expr string, t core.TypeInfo) string {
-	return keyOperand(d, keyField("", expr, t))
+	operand := keyOperand(d, keyField("", expr, t))
+	return operand
 }
 
 // keyValueText renders a key column, read as expr and typed t, as its
@@ -58,11 +62,14 @@ func (d SQLiteDialect) KeyOperand(expr string, t core.TypeInfo) string {
 func keyValueText(d Dialect, expr string, t core.TypeInfo) string {
 	switch t.Type {
 	case core.FieldTypeString, core.FieldTypeUUID, core.FieldTypeInt:
-		return d.textKey(expr)
+		valueText := d.textKey(expr)
+		return valueText
 	case core.FieldTypeInet, core.FieldTypeCIDR:
-		return d.textKey(d.ReadColumn(expr, t.SQLType))
+		valueText := d.textKey(d.ReadColumn(expr, t.SQLType))
+		return valueText
 	}
-	return termsKeyExpr(keyField("", expr, t), d)
+	valueText := termsKeyExpr(keyField("", expr, t), d)
+	return valueText
 }
 
 // KeyOrder renders what orders a key column, read as expr and typed t, in
@@ -75,9 +82,11 @@ func keyValueText(d Dialect, expr string, t core.TypeInfo) string {
 func KeyOrder(d Dialect, expr string, t core.TypeInfo) string {
 	switch t.Type {
 	case core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR:
-		return d.CodePointOrder(keyValueText(d, expr, t))
+		keyOrder := d.CodePointOrder(keyValueText(d, expr, t))
+		return keyOrder
 	}
-	return keyExpr(d, CursorKey{Expr: expr, DataType: t.Type, NumberKind: t.NumberKind})
+	keyOrder := keyExpr(d, CursorKey{Expr: expr, DataType: t.Type, NumberKind: t.NumberKind})
+	return keyOrder
 }
 
 // correlation equates the key columns of left with those of right position
@@ -91,7 +100,8 @@ func correlation(d Dialect, leftAlias string, left []string, rightAlias string, 
 		r := keyField(right[i], qualified(d, rightAlias, right[i]), types[i])
 		terms[i] = keyOperand(d, l) + " = " + keyOperand(d, r)
 	}
-	return strings.Join(terms, " AND ")
+	joined := strings.Join(terms, " AND ")
+	return joined
 }
 
 // keySetOn is a key set's columns, each read as read renders it, and its keys
@@ -104,17 +114,23 @@ type keySetOn struct {
 
 // aliasColumns reads a column as qualified by alias, or bare without one.
 func aliasColumns(d Dialect, alias string) func(column string) string {
-	return func(column string) string { return columnSQL(d, alias, column, "") }
+	columns := func(column string) string {
+		columns := columnSQL(d, alias, column, "")
+		return columns
+	}
+	return columns
 }
 
 func newKeySet(table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key) (keySetOn, error) {
 	if len(columns) == 0 || len(types) != len(columns) {
-		return keySetOn{}, fmt.Errorf("key set on %s types %d of its %d columns", table, len(types), len(columns))
+		err := fmt.Errorf("key set on %s types %d of its %d columns", table, len(types), len(columns))
+		return keySetOn{}, err
 	}
 	fields := make([]*FieldSchema, len(columns))
 	for i, c := range columns {
 		if !core.IsKeyType(types[i].Type) {
-			return keySetOn{}, fmt.Errorf("key set on %s: column %s is %s; a key set compares scalar columns", table, c, types[i].Type)
+			err := fmt.Errorf("key set on %s: column %s is %s; a key set compares scalar columns", table, c, types[i].Type)
+			return keySetOn{}, err
 		}
 		fields[i] = keyField(c, read(c), types[i])
 	}
@@ -124,14 +140,17 @@ func newKeySet(table string, read func(column string) string, columns []string, 
 		if err != nil {
 			valueErr, ok := errors.AsType[*core.KeyValueError](err)
 			if !ok {
-				return keySetOn{}, fmt.Errorf("key set on %s: key %d: %w", table, i, err)
+				err = fmt.Errorf("key set on %s: key %d: %w", table, i, err)
+				return keySetOn{}, err
 			}
-			return keySetOn{}, fmt.Errorf("key set on %s: key %d: column %s: %w", table, i, columns[valueErr.Index], valueErr.Err)
+			err = fmt.Errorf("key set on %s: key %d: column %s: %w", table, i, columns[valueErr.Index], valueErr.Err)
+			return keySetOn{}, err
 		}
 		for c, f := range fields {
 			err = storedIntegers(f, n[c])
 			if err != nil {
-				return keySetOn{}, fmt.Errorf("key set on %s: key %d: %w", table, i, err)
+				err = fmt.Errorf("key set on %s: key %d: %w", table, i, err)
+				return keySetOn{}, err
 			}
 		}
 		normalized[i] = n
@@ -148,9 +167,11 @@ func (s keySetOn) row(d Dialect) string {
 		operands[i] = keyOperand(d, f)
 	}
 	if len(operands) == 1 {
-		return operands[0]
+		row := operands[0]
+		return row
 	}
-	return "(" + strings.Join(operands, ", ") + ")"
+	row := "(" + strings.Join(operands, ", ") + ")"
+	return row
 }
 
 // position is the set's keys' values in column i.
@@ -172,7 +193,8 @@ func (s keySetOn) position(i int) []any {
 // (keySetOn.pgRows), so each position takes its column's type and the key
 // index serves the semi-join.
 func (d PostgresDialect) KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
-	return d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
+	keyIn, err := d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
+	return keyIn, err
 }
 
 // keyIn is KeyIn with each column read as read renders it. table, which
@@ -185,12 +207,15 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 	if len(s.fields) == 1 {
 		param, err := pgSetParam(s.fields[0], s.position(0), bind)
 		if err != nil {
-			return "", fmt.Errorf("key set on %s: %w", table, err)
+			err = fmt.Errorf("key set on %s: %w", table, err)
+			return "", err
 		}
 		if member {
-			return s.row(d) + " = ANY(" + param + ")", nil
+			keyIn := s.row(d) + " = ANY(" + param + ")"
+			return keyIn, nil
 		}
-		return s.row(d) + " <> ALL(" + param + ")", nil
+		keyIn := s.row(d) + " <> ALL(" + param + ")"
+		return keyIn, nil
 	}
 	rows, err := s.pgRows(d, "k", columns, bind)
 	if err != nil {
@@ -200,7 +225,8 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 	for i, f := range s.fields {
 		selected[i] = keyOperand(d, keyField(f.ExternalName, qualified(d, "k", f.ExternalName), types[i]))
 	}
-	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM " + rows + ")", nil
+	keyIn := s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM " + rows + ")"
+	return keyIn, nil
 }
 
 // pgRows reads the set's keys back as rows of alias holding a column per
@@ -212,11 +238,13 @@ func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any)
 	for i, f := range s.fields {
 		texts, err := pgColumnTexts(f, s.position(i))
 		if err != nil {
-			return "", fmt.Errorf("key set on %s: %w", s.table, err)
+			err = fmt.Errorf("key set on %s: %w", s.table, err)
+			return "", err
 		}
 		arrays[i], quoted[i] = pgColumnTyped(d, s.table, f.ExternalName, bind(texts), true), d.QuoteIdent(names[i])
 	}
-	return "unnest(" + strings.Join(arrays, ", ") + ") AS " + d.QuoteIdent(alias) + "(" + strings.Join(quoted, ", ") + ")", nil
+	pgRows := "unnest(" + strings.Join(arrays, ", ") + ") AS " + d.QuoteIdent(alias) + "(" + strings.Join(quoted, ", ") + ")"
+	return pgRows, nil
 }
 
 // pgColumnTyped is param typed as column of table, or with array as an
@@ -232,7 +260,8 @@ func pgColumnTyped(d Dialect, table, column, param string, array bool) string {
 	if array {
 		null = "ARRAY[" + null + "]"
 	}
-	return "COALESCE(" + param + ", " + null + ")"
+	columnTyped := "COALESCE(" + param + ", " + null + ")"
+	return columnTyped
 }
 
 // pgColumnTexts are members, values of f, as their canonical text
@@ -246,7 +275,8 @@ func pgColumnTexts(f *FieldSchema, members []any) ([]string, error) {
 	for i, v := range members {
 		text, err := core.CanonicalText(t, v)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return nil, err
 		}
 		texts[i] = text
 	}
@@ -263,7 +293,8 @@ func pgSetParam(f *FieldSchema, members []any, bind func(any) string) (string, e
 	if err != nil {
 		return "", err
 	}
-	return bind(texts), nil
+	setParam := bind(texts)
+	return setParam, nil
 }
 
 // KeyIn renders the key columns of table, each qualified by alias and
@@ -274,7 +305,8 @@ func pgSetParam(f *FieldSchema, members []any, bind func(any) string) (string, e
 // sides, a date by its calendar day. An unsigned key past SQLite's signed
 // integers is refused.
 func (d SQLiteDialect) KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
-	return d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
+	keyIn, err := d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
+	return keyIn, err
 }
 
 // keyIn is KeyIn with each column read as read renders it.
@@ -292,7 +324,8 @@ func (d SQLiteDialect) keyIn(table string, read func(column string) string, colu
 	for i, f := range s.fields {
 		operands[i] = sqliteSetOperand(d, f, members[i])
 	}
-	return s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(operands, ", ") + " FROM json_each(" + bind(arr) + "))", nil
+	keyIn := s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(operands, ", ") + " FROM json_each(" + bind(arr) + "))"
+	return keyIn, nil
 }
 
 // sqliteArray is the set's keys as the JSON array SQLite reads back by
@@ -303,7 +336,8 @@ func (s keySetOn) sqliteArray() (string, error) {
 	for i, f := range s.fields {
 		values, err := sqliteSetMembers(f, s.position(i))
 		if err != nil {
-			return "", fmt.Errorf("key set on %s: %w", s.table, err)
+			err = fmt.Errorf("key set on %s: %w", s.table, err)
+			return "", err
 		}
 		positions[i], _ = core.AnySlice(values)
 	}
@@ -320,9 +354,11 @@ func (s keySetOn) sqliteArray() (string, error) {
 	}
 	arr, err := json.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("key set on %s: %w", s.table, err)
+		err = fmt.Errorf("key set on %s: %w", s.table, err)
+		return "", err
 	}
-	return string(arr), nil
+	sqliteArray := string(arr)
+	return sqliteArray, nil
 }
 
 // sqliteMembers are each column's member of a key json_each reads from
@@ -346,7 +382,8 @@ func (s keySetOn) sqliteMembers(value string) []string {
 // DecimalOrder, any other member as json_each reads it.
 func sqliteSetOperand(d SQLiteDialect, f *FieldSchema, expr string) string {
 	if f.DataType == core.FieldTypeDecimal {
-		return d.DecimalOrder(DecimalParam(expr))
+		setOperand := d.DecimalOrder(DecimalParam(expr))
+		return setOperand
 	}
 	return expr
 }
@@ -373,7 +410,9 @@ func (PostgresDialect) StoredKeyValue(t core.TypeInfo, v any) (any, error) {
 	}
 	text, ok := v.(string)
 	if !ok {
-		return nil, fmt.Errorf("timestamp key %v is not canonical text", v)
+		err := fmt.Errorf("timestamp key %v is not canonical text", v)
+		return nil, err
 	}
-	return core.MicrosecondTimestamp(text)
+	storedKeyValue, err := core.MicrosecondTimestamp(text)
+	return storedKeyValue, err
 }

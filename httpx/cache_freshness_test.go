@@ -67,13 +67,17 @@ func TestCacheRequestFreshnessBindsEveryReusePath(t *testing.T) {
 				o := &origin{respond: func(n int, _ *http.Request) *http.Response {
 					switch {
 					case n == 1:
-						return reply(200, "cached", "Cache-Control", tt.stored, "Age", "30", "ETag", `"v1"`)
+						respond := reply(200, "cached", "Cache-Control", tt.stored, "Age", "30", "ETag", `"v1"`)
+						return respond
 					case tt.origin == http.StatusNotModified:
-						return reply(http.StatusNotModified, "", "Cache-Control", plain, "ETag", `"v1"`)
+						respond := reply(http.StatusNotModified, "", "Cache-Control", plain, "ETag", `"v1"`)
+						return respond
 					case tt.origin == http.StatusOK:
-						return reply(200, "refreshed", "Cache-Control", plain, "ETag", `"v2"`)
+						respond := reply(200, "refreshed", "Cache-Control", plain, "ETag", `"v2"`)
+						return respond
 					}
-					return reply(http.StatusServiceUnavailable, "down")
+					respond := reply(http.StatusServiceUnavailable, "down")
+					return respond
 				}}
 				ct := newCache(t, o, tt.opts...)
 				get(t, ct, itemsURL)
@@ -88,10 +92,12 @@ func TestCacheRequestFreshnessBindsEveryReusePath(t *testing.T) {
 				if status != tt.wantStatus || body != tt.wantBody {
 					t.Errorf("got %d %q, want %d %q", status, body, tt.wantStatus, tt.wantBody)
 				}
-				if got := h.Get("Cache-Status"); got != tt.wantCache {
+				got := h.Get("Cache-Status")
+				if got != tt.wantCache {
 					t.Errorf("Cache-Status %q, want %q", got, tt.wantCache)
 				}
-				if o.count() != tt.wantCalls {
+				count := o.count()
+				if count != tt.wantCalls {
 					t.Errorf("origin requests = %d, want %d", o.count(), tt.wantCalls)
 				}
 			})
@@ -114,19 +120,23 @@ func TestCacheStaleIfErrorMeasuresAgeAtTheFailure(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := &origin{respond: func(n int, _ *http.Request) *http.Response {
 					if n == 1 {
-						return reply(200, "cached", "Cache-Control", "max-age=60, stale-if-error=30", "ETag", `"v1"`)
+						respond := reply(200, "cached", "Cache-Control", "max-age=60, stale-if-error=30", "ETag", `"v1"`)
+						return respond
 					}
 					time.Sleep(tt.wait)
-					return reply(http.StatusServiceUnavailable, "down")
+					respond := reply(http.StatusServiceUnavailable, "down")
+					return respond
 				}}
 				ct := newCache(t, o)
 				get(t, ct, itemsURL)
 				time.Sleep(70 * time.Second) // stale by 10 s when the validation starts
 				status, body, h := get(t, ct, itemsURL)
-				if gotStale := status == 200 && body == "cached"; gotStale != tt.wantStale {
+				gotStale := status == 200 && body == "cached"
+				if gotStale != tt.wantStale {
 					t.Fatalf("got %d %q, want stale=%v", status, body, tt.wantStale)
 				}
-				if tt.wantStale && h.Get("Age") != "80" {
+				unexpected := tt.wantStale && h.Get("Age") != "80"
+				if unexpected {
 					t.Errorf("Age %q, want the age when served, 80", h.Get("Age"))
 				}
 			})

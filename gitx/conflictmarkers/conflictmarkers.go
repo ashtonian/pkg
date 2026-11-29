@@ -26,7 +26,10 @@ type Finding struct {
 	Kind string
 }
 
-func (f Finding) String() string { return fmt.Sprintf("%s:%d: %s", f.Path, f.Line, f.Kind) }
+func (f Finding) String() string {
+	s := fmt.Sprintf("%s:%d: %s", f.Path, f.Line, f.Kind)
+	return s
+}
 
 // Result is what a check read and found.
 type Result struct {
@@ -64,7 +67,8 @@ func Check(fsys fs.FS, paths []string, read func(path string) bool) (Result, err
 }
 
 func binary(data []byte) bool {
-	return bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0
+	ok := bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0
+	return ok
 }
 
 // markerSize is git's default conflict-marker size.
@@ -92,7 +96,8 @@ func Markers(data []byte) []Marker {
 			continue
 		}
 		kind, ok := kinds[line[0]]
-		if !ok || bytes.Count(line[:markerSize], line[:1]) != markerSize {
+		matched := !ok || bytes.Count(line[:markerSize], line[:1]) != markerSize
+		if matched {
 			continue
 		}
 		if len(line) > markerSize && !isSpace(line[markerSize]) {

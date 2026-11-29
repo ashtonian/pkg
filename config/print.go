@@ -54,7 +54,8 @@ type printOptions struct {
 }
 
 func defaultPrintOptions() printOptions {
-	return printOptions{writer: os.Stdout}
+	p := printOptions{writer: os.Stdout}
+	return p
 }
 
 // formatOr is the format WithFormat chose, or def.
@@ -68,16 +69,18 @@ func (o printOptions) formatOr(def string) string {
 // WithFormat sets the output format. Each printer documents the formats it
 // writes and its default; any other value makes it return an error.
 func WithFormat(format string) PrintOption {
-	return func(o *printOptions) {
+	printOption := func(o *printOptions) {
 		o.format = format
 	}
+	return printOption
 }
 
 // WithWriter sets the output destination. Defaults to os.Stdout.
 func WithWriter(w io.Writer) PrintOption {
-	return func(o *printOptions) {
+	printOption := func(o *printOptions) {
 		o.writer = w
 	}
+	return printOption
 }
 
 // WithFallbackEnvPrefixes names the prefixes a [WithEnvPrefixes] load reads
@@ -93,14 +96,16 @@ func WithWriter(w io.Writer) PrintOption {
 // the prefixes is not written. The last call wins.
 func WithFallbackEnvPrefixes(prefixes ...string) PrintOption {
 	list := slices.Clone(prefixes)
-	return func(o *printOptions) {
+	printOption := func(o *printOptions) {
 		o.envFallbacks = list
 	}
+	return printOption
 }
 
 // envPrefixes is the prefix list a printer given envPrefix describes.
 func (o printOptions) envPrefixes(envPrefix string) []string {
-	return envPrefixList(append([]string{envPrefix}, o.envFallbacks...))
+	envPrefixes := envPrefixList(append([]string{envPrefix}, o.envFallbacks...))
+	return envPrefixes
 }
 
 // WithUsageColumn adds a column to [PrintUsage]'s table and Markdown, after
@@ -113,25 +118,28 @@ func (o printOptions) envPrefixes(envPrefix string) []string {
 //	config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown),
 //		config.WithUsageColumn("Flag", flags))
 func WithUsageColumn(title string, value func(UsageEntry) string) PrintOption {
-	return func(o *printOptions) {
+	printOption := func(o *printOptions) {
 		o.usageColumns = append(slices.Clone(o.usageColumns), usageColumn{title, value})
 	}
+	return printOption
 }
 
 // WithSortByName sorts output fields alphabetically by name.
 func WithSortByName() PrintOption {
-	return func(o *printOptions) {
+	printOption := func(o *printOptions) {
 		o.sortByName = true
 	}
+	return printOption
 }
 
 // WithIncludeDescriptions includes desc:"" tag values in the printed output.
 // When set, the table, JSON, and env output includes the desc:"description"
 // tag value alongside each field.
 func WithIncludeDescriptions() PrintOption {
-	return func(o *printOptions) {
+	printOption := func(o *printOptions) {
 		o.includeDescriptions = true
 	}
+	return printOption
 }
 
 type printEntry struct {
@@ -178,14 +186,20 @@ func PrintRedacted(cfg any, opts ...PrintOption) error {
 		return err
 	}
 	if po.sortByName {
-		slices.SortFunc(entries, func(a, b printEntry) int { return cmp.Compare(a.name, b.name) })
+		slices.SortFunc(entries, func(a, b printEntry) int {
+			n := cmp.Compare(a.name, b.name)
+			return n
+		})
 	}
 
-	switch po.formatOr(FormatTable) {
+	s := po.formatOr(FormatTable)
+	switch s {
 	case FormatTable:
-		return printTable(po.writer, entries, po.includeDescriptions)
+		err = printTable(po.writer, entries, po.includeDescriptions)
+		return err
 	case FormatJSON:
-		return printJSON(po.writer, entries, po.includeDescriptions)
+		err = printJSON(po.writer, entries, po.includeDescriptions)
+		return err
 	case FormatYAML:
 		y := &yamlWriter{ew: &errWriter{w: po.writer}}
 		w := &valueTree{visiting: map[visit]bool{}}
@@ -196,8 +210,9 @@ func PrintRedacted(cfg any, opts ...PrintOption) error {
 		y.mapping(n, 0, false, 0, "")
 		return y.ew.err
 	default:
-		return fmt.Errorf("config: unknown print format %q (want %q, %q or %q)",
+		err = fmt.Errorf("config: unknown print format %q (want %q, %q or %q)",
 			po.format, FormatTable, FormatJSON, FormatYAML)
+		return err
 	}
 }
 
@@ -238,7 +253,8 @@ func collectEntriesChecked(cfg any) ([]printEntry, error) {
 	w := &entryWalk{visiting: map[visit]bool{}}
 	val := reflect.ValueOf(cfg)
 	// Judged by type first, as in valueTree.root.
-	if !val.IsValid() || !isBranch(derefType(val.Type())) {
+	matched := !val.IsValid() || !isBranch(derefType(val.Type()))
+	if matched {
 		return nil, nil
 	}
 	for val.Kind() == reflect.Pointer {
@@ -315,10 +331,12 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 			w.leaf(path, v, reflect.Value{}, s)
 			return
 		}
-		if elem.Kind() == reflect.Interface {
+		kind := elem.Kind()
+		if kind == reflect.Interface {
 			s.beneathInterface = true
 		}
-		if elem.Kind() == reflect.Pointer { // any pointer: one into an interface can lead back to itself
+		kind = elem.Kind() // any pointer: one into an interface can lead back to itself
+		if kind == reflect.Pointer {
 			if !w.enter(elem) {
 				w.cycle(path, v, s)
 				return
@@ -351,7 +369,8 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 			})
 		}
 	case (elem.Kind() == reflect.Slice || elem.Kind() == reflect.Array) && !opaque(elem.Type()) && elem.Len() > 0 && holdsContainers(elem.Type().Elem()):
-		if elem.Kind() == reflect.Slice {
+		kind := elem.Kind()
+		if kind == reflect.Slice {
 			if !w.enter(elem) {
 				w.cycle(path, v, s)
 				return
@@ -392,7 +411,8 @@ func (w *entryWalk) cycle(path keyPath, v reflect.Value, s site) {
 // (type Tree []Tree) is expanded too; its values end, and the walk's cycle
 // guard stops one that does not.
 func holdsContainers(t reflect.Type) bool {
-	return holdsContainersOf(t, map[reflect.Type]bool{})
+	ok := holdsContainersOf(t, map[reflect.Type]bool{})
+	return ok
 }
 
 func holdsContainersOf(t reflect.Type, seen map[reflect.Type]bool) bool {
@@ -404,7 +424,8 @@ func holdsContainersOf(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return true
 	case t.Kind() == reflect.Slice, t.Kind() == reflect.Array:
 		seen[t] = true
-		return holdsContainersOf(t.Elem(), seen)
+		ok := holdsContainersOf(t.Elem(), seen)
+		return ok
 	}
 	return false
 }
@@ -416,16 +437,20 @@ func (w *entryWalk) leaf(path keyPath, declared, value reflect.Value, s site) {
 	typ := declared.Type()
 	if value.IsValid() {
 		text = fmt.Sprintf("%v", value.Interface())
-		if declared.Kind() == reflect.Interface {
+		kind := declared.Kind()
+		if kind == reflect.Interface {
 			typ = value.Type()
 		}
 	}
 	if s.sensitive || s.named || value.IsValid() && uncheckedHolder(value) {
 		text = redactedValue
-	} else if masked, changed := redactByteText(value); changed {
-		text = masked
 	} else {
-		text = RedactText(text)
+		masked, changed := redactByteText(value)
+		if changed {
+			text = masked
+		} else {
+			text = RedactText(text)
+		}
 	}
 	w.entries = append(w.entries, printEntry{name: path.String(), value: text, typeName: gowalker.TypeText(typ), desc: s.desc})
 }
@@ -435,13 +460,16 @@ func (w *entryWalk) leaf(path keyPath, declared, value reflect.Value, s site) {
 // decoder, or a slice of them, whose %v text would show every field. An
 // empty container shows nothing.
 func uncheckedHolder(v reflect.Value) bool {
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Map, reflect.Slice, reflect.Array:
-		if v.Len() == 0 {
+		vLen := v.Len()
+		if vLen == 0 {
 			return false
 		}
 	}
-	return mayHoldSensitive(v.Type(), map[reflect.Type]bool{})
+	ok := mayHoldSensitive(v.Type(), map[reflect.Type]bool{})
+	return ok
 }
 
 // taggedSensitive reports a field its tag makes sensitive: sensitive:"true",
@@ -451,18 +479,21 @@ func uncheckedHolder(v reflect.Value) bool {
 func taggedSensitive(tag reflect.StructTag) bool {
 	secret := tag.Get("secret")
 	v, ok := tag.Lookup("sensitive")
-	return ok && v != "false" || secret != "" && secret != "-"
+	matched := ok && v != "false" || secret != "" && secret != "-"
+	return matched
 }
 
 // nameSensitive reports a field its name makes sensitive: one named like a
 // credential that does not opt out with sensitive:"false".
 func nameSensitive(f reflect.StructField) bool {
-	return f.Tag.Get("sensitive") != "false" && isSensitiveName(f.Name) && textCapable(f.Type)
+	ok := f.Tag.Get("sensitive") != "false" && isSensitiveName(f.Name) && textCapable(f.Type)
+	return ok
 }
 
 // textCapable limits credential-name inference to types that can contain text.
 func textCapable(t reflect.Type) bool {
-	return textCapableType(t, map[reflect.Type]bool{})
+	ok := textCapableType(t, map[reflect.Type]bool{})
+	return ok
 }
 
 func textCapableType(t reflect.Type, seen map[reflect.Type]bool) bool {
@@ -471,14 +502,17 @@ func textCapableType(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
-	if reflect.PointerTo(t).Implements(textUnmarshaler) {
+	pointerTo := reflect.PointerTo(t)
+	if pointerTo.Implements(textUnmarshaler) {
 		return true
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.String, reflect.Map, reflect.Interface:
 		return true
 	case reflect.Slice, reflect.Array:
-		return t.Elem().Kind() == reflect.Uint8 || textCapableType(t.Elem(), seen)
+		ok := t.Elem().Kind() == reflect.Uint8 || textCapableType(t.Elem(), seen)
+		return ok
 	case reflect.Struct:
 		for f := range t.Fields() {
 			if f.IsExported() && textCapableType(f.Type, seen) {
@@ -542,16 +576,19 @@ func printJSON(w io.Writer, entries []printEntry, includeDesc bool) error {
 		for _, e := range entries {
 			m[e.name] = jsonEntry{Value: e.value, Type: e.typeName, Description: e.desc}
 		}
-		return enc.Encode(m)
+		err := enc.Encode(m)
+		return err
 	}
 	m := make(map[string]string, len(entries))
 	for _, e := range entries {
 		m[e.name] = e.value
 	}
-	return enc.Encode(m)
+	err := enc.Encode(m)
+	return err
 }
 
 // shellQuote single-quotes s, closing the quote around each quote it holds.
 func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	quote := "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return quote
 }

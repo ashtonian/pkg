@@ -48,7 +48,10 @@ func canonicalOrderSQLiteTimeColumns(t *testing.T, engine Engine) {
 		}
 	}
 	b := sqlBackendOf(engine)
-	runCanonicalOrderSQL(t, b.db(t), b.dialect, cases, func(c ordertest.Case) string { return declared[c.Name] })
+	runCanonicalOrderSQL(t, b.db(t), b.dialect, cases, func(c ordertest.Case) string {
+		columnType := declared[c.Name]
+		return columnType
+	})
 }
 
 // runCanonicalOrderSQL stores each case's values in a column of its type
@@ -301,12 +304,14 @@ func seekIDs(t *testing.T, db *sql.DB, d filter.Dialect, table, where string, ke
 	var args []any
 	bind := func(v any) string {
 		args = append(args, v)
-		return d.Placeholder(len(args))
+		bind := d.Placeholder(len(args))
+		return bind
 	}
 	seek, err := filter.SeekPredicate(d, keys, token, bind)
 	require.NoError(t, err)
 	query := "SELECT id FROM " + table + " WHERE " + where + seek + " " + filter.OrderByKeys(d, keys, token.Reverse)
-	return dbtest.QueryRows[int](t, db, query, args...)
+	iDs := dbtest.QueryRows[int](t, db, query, args...)
+	return iDs
 }
 
 // orderedIDs is the ids query selects, in its order: one row at least.

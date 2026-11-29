@@ -47,7 +47,8 @@ func TestNewClient_WithBaseTransport(t *testing.T) {
 
 func TestNewClient_WithCompression(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Accept-Encoding") == "" {
+		acceptEncoding := r.Header.Get("Accept-Encoding")
+		if acceptEncoding == "" {
 			t.Error("expected Accept-Encoding header")
 		}
 		w.WriteHeader(http.StatusOK)
@@ -132,7 +133,8 @@ func TestNewClient_WithMetrics(t *testing.T) {
 	resp, _ := client.Get(server.URL)
 	resp.Body.Close()
 
-	if hook.Requests.Load() != 1 {
+	requests := hook.Requests.Load()
+	if requests != 1 {
 		t.Errorf("expected 1 request tracked, got %d", hook.Requests.Load())
 	}
 }
@@ -170,7 +172,8 @@ func TestNewClient_WithLimiter(t *testing.T) {
 	stack := TransportStack(client)
 	found := false
 	for _, t := range stack {
-		if _, ok := t.(*LimiterTransport); ok {
+		_, tOK := t.(*LimiterTransport)
+		if tOK {
 			found = true
 			break
 		}
@@ -187,7 +190,8 @@ func TestNewClient_WithRateLimit(t *testing.T) {
 	stack := TransportStack(client)
 	found := false
 	for _, t := range stack {
-		if _, ok := t.(*RateLimitTransport); ok {
+		_, tOK := t.(*RateLimitTransport)
+		if tOK {
 			found = true
 			break
 		}
@@ -204,7 +208,8 @@ func TestNewClient_WithCircuitBreaker(t *testing.T) {
 	stack := TransportStack(client)
 	found := false
 	for _, t := range stack {
-		if _, ok := t.(*CircuitTransport); ok {
+		_, tOK := t.(*CircuitTransport)
+		if tOK {
 			found = true
 			break
 		}
@@ -221,7 +226,8 @@ func TestNewClient_WithHedging(t *testing.T) {
 	stack := TransportStack(client)
 	found := false
 	for _, t := range stack {
-		if _, ok := t.(*HedgingTransport); ok {
+		_, tOK := t.(*HedgingTransport)
+		if tOK {
 			found = true
 			break
 		}
@@ -238,10 +244,12 @@ func TestNewClient_FullStack(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		// Check headers
-		if r.Header.Get("Accept-Encoding") == "" {
+		acceptEncoding := r.Header.Get("Accept-Encoding")
+		if acceptEncoding == "" {
 			t.Error("expected Accept-Encoding header")
 		}
-		if r.Header.Get("Authorization") != "Bearer token" {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer token" {
 			t.Error("expected Authorization header")
 		}
 
@@ -313,7 +321,8 @@ func TestWithLogging(t *testing.T) {
 	stack := TransportStack(client)
 	found := false
 	for _, t := range stack {
-		if _, ok := t.(*LoggingTransport); ok {
+		_, tOK := t.(*LoggingTransport)
+		if tOK {
 			found = true
 			break
 		}

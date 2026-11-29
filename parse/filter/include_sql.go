@@ -63,10 +63,16 @@ const (
 )
 
 // includeSQL renders an include as pgInclude does.
-func (d PostgresDialect) includeSQL(r *pairRead) (string, error) { return pgInclude(d, r) }
+func (d PostgresDialect) includeSQL(r *pairRead) (string, error) {
+	includeSQL, err := pgInclude(d, r)
+	return includeSQL, err
+}
 
 // expandSQL renders an expansion as pgExpand does.
-func (d PostgresDialect) expandSQL(r *pairRead) (string, error) { return pgExpand(d, r) }
+func (d PostgresDialect) expandSQL(r *pairRead) (string, error) {
+	expandSQL, err := pgExpand(d, r)
+	return expandSQL, err
+}
 
 // pairSpelling is spellingsNamed.
 func (PostgresDialect) pairSpelling() pairSpelling { return spellingsNamed }
@@ -89,7 +95,8 @@ func pgOwners(d Dialect, r *pairRead) (ownerRows, error) {
 	columns := includeColumns(ownerColumn, len(rel.SourceColumns))
 	from, err := set.pgRows(d, ownersAlias, columns, r.pairs.s.binder(d))
 	if err != nil {
-		return ownerRows{}, fmt.Errorf("owner keys: %w", err)
+		err = fmt.Errorf("owner keys: %w", err)
+		return ownerRows{}, err
 	}
 	rows := ownerRows{from: from, fields: set.fields, types: rel.SourceTypes}
 	for i, c := range columns {
@@ -133,7 +140,8 @@ func pgInclude(d Dialect, r *pairRead) (string, error) {
 		order = append(order, p.keyOrder("include__.")...)
 	}
 	b.WriteString(" ORDER BY " + strings.Join(order, ", "))
-	return b.String(), nil
+	include := b.String()
+	return include, nil
 }
 
 // pgExpand reads each owner's first pairs as pgInclude does, one past the
@@ -179,7 +187,8 @@ func pgExpand(d Dialect, r *pairRead) (string, error) {
 		order = p.keyOrder("include__.")
 	}
 	b.WriteString(" ORDER BY " + strings.Join(append(owners.order(d, owners.values), order...), ", "))
-	return b.String(), nil
+	expand := b.String()
+	return expand, nil
 }
 
 // pgExpandPairs is the FROM and WHERE of one owner's pairs as pgExpand
@@ -189,13 +198,15 @@ func pgExpand(d Dialect, r *pairRead) (string, error) {
 // joins (targetBody).
 func pgExpandPairs(p ownerPairs, table string, owners []string) (string, []relatedKey, error) {
 	if p.field.Relation.TargetTable != "" {
-		return p.targetBody(table, owners)
+		targetBody, body, err := p.targetBody(table, owners)
+		return targetBody, body, err
 	}
 	body, err := p.body(table, owners, true)
 	if err != nil {
 		return "", nil, err
 	}
-	return body, p.keys(table), nil
+	keys := p.keys(table)
+	return body, keys, nil
 }
 
 // pgRanked are the computed columns of an expansion's pairs, window w
@@ -203,7 +214,8 @@ func pgExpandPairs(p ownerPairs, table string, owners []string) (string, []relat
 // the cap whether a pair follows it, which the read one past the cap
 // tells.
 func pgRanked(limit string) string {
-	return "ROW_NUMBER() OVER w AS " + rankColumn + ", (ROW_NUMBER() OVER w = " + limit + " AND LEAD(1) OVER w IS NOT NULL) AS " + moreColumn
+	ranked := "ROW_NUMBER() OVER w AS " + rankColumn + ", (ROW_NUMBER() OVER w = " + limit + " AND LEAD(1) OVER w IS NOT NULL) AS " + moreColumn
+	return ranked
 }
 
 // sqliteOwners are r's owners read from one JSON array (json_each, as
@@ -215,7 +227,8 @@ func sqliteOwners(d SQLiteDialect, r *pairRead) (ownerRows, error) {
 	}
 	arr, err := set.sqliteArray()
 	if err != nil {
-		return ownerRows{}, fmt.Errorf("owner keys: %w", err)
+		err = fmt.Errorf("owner keys: %w", err)
+		return ownerRows{}, err
 	}
 	rows := ownerRows{
 		from:   "json_each(" + r.pairs.s.binder(d)(arr) + ") AS " + d.QuoteIdent(keysAlias),
@@ -253,7 +266,8 @@ func sqliteFirstPairs(p ownerPairs, owners []string, limit string) (string, erro
 	for i, k := range keys {
 		listed[i], orders[i] = k.listed()+" AS "+p.targets[i], k.order
 	}
-	return "SELECT DISTINCT " + strings.Join(listed, ", ") + body + " ORDER BY " + strings.Join(orders, ", ") + " " + limit, nil
+	firstPairs := "SELECT DISTINCT " + strings.Join(listed, ", ") + body + " ORDER BY " + strings.Join(orders, ", ") + " " + limit
+	return firstPairs, nil
 }
 
 // sqliteKeyedRows is the read of r's related rows of r.table by key, each
@@ -317,7 +331,8 @@ func inList(exprs []string, list string) string {
 	if len(exprs) > 1 {
 		lhs = "(" + strings.Join(exprs, ", ") + ")"
 	}
-	return lhs + " IN (" + list + ")"
+	s := lhs + " IN (" + list + ")"
+	return s
 }
 
 // includeSQL reads, for each owner, the junction's rows of its first
@@ -327,7 +342,8 @@ func inList(exprs []string, list string) string {
 // target table reads the rows its pairs name instead (sqliteTargetInclude).
 func (d SQLiteDialect) includeSQL(r *pairRead) (string, error) {
 	if r.table != "" {
-		return sqliteTargetInclude(d, r)
+		includeSQL, err := sqliteTargetInclude(d, r)
+		return includeSQL, err
 	}
 	owners, err := sqliteOwners(d, r)
 	if err != nil {
@@ -356,7 +372,8 @@ func (d SQLiteDialect) includeSQL(r *pairRead) (string, error) {
 	b.WriteString(" JOIN " + d.QuoteIdent(rel.JoinTable) + " " + pairAlias + " ON " + p.correlate(pairAlias, owners.operands))
 	b.WriteString(" WHERE " + inList(listed, first) + ") include__")
 	b.WriteString(" ORDER BY " + strings.Join(append(owners.order(d, prefixed("include__.", ownerColumns)), prefixed("include__.", p.orders)...), ", "))
-	return b.String(), nil
+	includeSQL := b.String()
+	return includeSQL, nil
 }
 
 // sqliteTargetInclude reads an include of a relation with a target table
@@ -389,7 +406,8 @@ func sqliteTargetInclude(d SQLiteDialect, r *pairRead) (string, error) {
 	b.WriteString(" FROM (SELECT " + strings.Join(kept, ", ") + rows.from)
 	b.WriteString(" UNION ALL SELECT " + strings.Join(past, ", ") + " FROM " + ownersAlias + " WHERE " + ownersAlias + "." + moreColumn + ") include__")
 	b.WriteString(" ORDER BY " + strings.Join(append(order, prefixed("include__.", p.orders)...), ", "))
-	return b.String(), nil
+	targetInclude := b.String()
+	return targetInclude, nil
 }
 
 // expandSQL reads, for each owner, the related rows its first r.limit
@@ -415,5 +433,6 @@ func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 	b.WriteString(rows.with + "SELECT " + includeText(d, rows.owners.texts(d)) + ", " + includeText(d, texts) + ", " + ownersAlias + "." + moreColumn + ", " + strings.Join(terms, ", "))
 	b.WriteString(rows.from)
 	b.WriteString(" ORDER BY " + strings.Join(append(rows.owners.order(d, rows.owners.values), orders...), ", "))
-	return b.String(), nil
+	expandSQL := b.String()
+	return expandSQL, nil
 }

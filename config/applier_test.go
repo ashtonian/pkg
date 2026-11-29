@@ -55,12 +55,13 @@ type appSource struct {
 }
 
 func newAppSource() *appSource {
-	return &appSource{cfg: appCfg{
+	source := &appSource{cfg: appCfg{
 		Name:     "one",
 		Log:      appLog{Level: "info", Format: "json"},
 		DB:       appDB{Host: "a", MaxConns: 1, Password: "p1"},
 		Features: map[string]appFeature{"audit": {Enabled: true, Gate: "open"}},
 	}}
+	return source
 }
 
 func (s *appSource) edit(fn func(*appCfg)) {
@@ -78,7 +79,8 @@ func (s *appSource) load(context.Context) (*appCfg, error) {
 		tls := *s.cfg.TLS
 		c.TLS = &tls
 	}
-	return &c, nil
+	cfg := &c
+	return cfg, nil
 }
 
 // recorder is an applier that records its events and answers with result.
@@ -94,7 +96,8 @@ func (r *recorder) apply(_ context.Context, ev ApplyEvent[appCfg]) (ApplyResult,
 	result := r.result
 	r.mu.Unlock()
 	if result != nil {
-		return result(ev)
+		applyResult, err := result(ev)
+		return applyResult, err
 	}
 	return ApplyResult{}, nil
 }
@@ -102,7 +105,8 @@ func (r *recorder) apply(_ context.Context, ev ApplyEvent[appCfg]) (ApplyResult,
 func (r *recorder) calls() []ApplyEvent[appCfg] {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]ApplyEvent[appCfg](nil), r.events...)
+	calls := append([]ApplyEvent[appCfg](nil), r.events...)
+	return calls
 }
 
 func (r *recorder) answer(fn func(ev ApplyEvent[appCfg]) (ApplyResult, error)) {
@@ -112,7 +116,8 @@ func (r *recorder) answer(fn func(ev ApplyEvent[appCfg]) (ApplyResult, error)) {
 }
 
 func (r *recorder) applier(name string, prefixes ...string) ReloadOption {
-	return WithApplier(Applier[appCfg]{Name: name, Prefixes: prefixes, Apply: r.apply})
+	applier := WithApplier(Applier[appCfg]{Name: name, Prefixes: prefixes, Apply: r.apply})
+	return applier
 }
 
 func keysOf(changes []Change) []string {
@@ -155,8 +160,10 @@ func TestApplier_OwnershipIsMostSpecific(t *testing.T) {
 	owner := func(key string) string {
 		p, err := parseKeyPath(key)
 		require.NoError(t, err)
-		if i := app.owners.of(p); i >= 0 {
-			return app.appliers[i].hook.name
+		i := app.owners.of(p)
+		if i >= 0 {
+			owner := app.appliers[i].hook.name
+			return owner
 		}
 		return ""
 	}
@@ -227,9 +234,13 @@ func TestApplier_InitialOptIn(t *testing.T) {
 
 func TestApplier_InitialFailureFailsConstruction(t *testing.T) {
 	for name, answer := range map[string]func(ApplyEvent[appCfg]) (ApplyResult, error){
-		"error": func(ApplyEvent[appCfg]) (ApplyResult, error) { return ApplyResult{}, errors.New("sink not ready") },
+		"error": func(ApplyEvent[appCfg]) (ApplyResult, error) {
+			err := errors.New("sink not ready")
+			return ApplyResult{}, err
+		},
 		"restart": func(ApplyEvent[appCfg]) (ApplyResult, error) {
-			return ApplyResult{RestartKeys: []string{"log.level"}}, nil
+			applyResult := ApplyResult{RestartKeys: []string{"log.level"}}
+			return applyResult, nil
 		},
 		"panic": func(ApplyEvent[appCfg]) (ApplyResult, error) { panic("boom") },
 	} {
@@ -255,10 +266,14 @@ func TestApplier_InitialFailureFailsConstruction(t *testing.T) {
 // ErrApply's own text holds for both.
 func TestApplier_ApplyErrorNamesTheAppliersThatApplied(t *testing.T) {
 	ok := func(ApplyEvent[appCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
-	fails := func(ApplyEvent[appCfg]) (ApplyResult, error) { return ApplyResult{}, errors.New("sink not ready") }
+	fails := func(ApplyEvent[appCfg]) (ApplyResult, error) {
+		err := errors.New("sink not ready")
+		return ApplyResult{}, err
+	}
 	initial := func(name, prefix string, answer func(ApplyEvent[appCfg]) (ApplyResult, error)) ReloadOption {
 		rec := &recorder{result: answer}
-		return WithApplier(Applier[appCfg]{Name: name, Prefixes: []string{prefix}, ApplyInitial: true, Apply: rec.apply})
+		initial := WithApplier(Applier[appCfg]{Name: name, Prefixes: []string{prefix}, ApplyInitial: true, Apply: rec.apply})
+		return initial
 	}
 	_, err := NewReloaderFunc(t.Context(), newAppSource().load,
 		initial("log", "log", ok), initial("db", "db", fails), initial("features", "features", ok))
@@ -346,7 +361,8 @@ func TestApplier_PartialDeferral(t *testing.T) {
 	rec := &recorder{result: func(ev ApplyEvent[appCfg]) (ApplyResult, error) {
 		for _, c := range ev.Changes {
 			if c.Key == "db.host" {
-				return ApplyResult{RestartKeys: []string{"db.host"}}, nil
+				applyResult := ApplyResult{RestartKeys: []string{"db.host"}}
+				return applyResult, nil
 			}
 		}
 		return ApplyResult{}, nil
@@ -381,7 +397,10 @@ func TestApplier_PartialDeferral(t *testing.T) {
 // applies everything.
 func TestApplier_FailureIsRetriedUntilReconciled(t *testing.T) {
 	src := newAppSource()
-	rec := &recorder{result: func(ApplyEvent[appCfg]) (ApplyResult, error) { return ApplyResult{}, errors.New("sink refused") }}
+	rec := &recorder{result: func(ApplyEvent[appCfg]) (ApplyResult, error) {
+		err := errors.New("sink refused")
+		return ApplyResult{}, err
+	}}
 	r := newAppReloader(t, src, rec.applier("log", "log"))
 
 	src.edit(func(c *appCfg) { c.Log.Level = "debug" })
@@ -436,7 +455,8 @@ func TestApplier_UncertainStaysUncertainWithRestartKeys(t *testing.T) {
 	assert.Contains(t, err.Error(), "panicked: boom")
 
 	rec.answer(func(ApplyEvent[appCfg]) (ApplyResult, error) {
-		return ApplyResult{RestartKeys: []string{"db.host"}}, nil
+		applyResult := ApplyResult{RestartKeys: []string{"db.host"}}
+		return applyResult, nil
 	})
 	res, err := r.Reload(t.Context())
 	require.NoError(t, err)
@@ -445,7 +465,8 @@ func TestApplier_UncertainStaysUncertainWithRestartKeys(t *testing.T) {
 	assert.Equal(t, []string{"db.host"}, keysOf(res.Snapshot.PendingRestart))
 
 	rec.answer(func(ApplyEvent[appCfg]) (ApplyResult, error) {
-		return ApplyResult{RestartKeys: []string{"db.port"}}, nil
+		applyResult := ApplyResult{RestartKeys: []string{"db.port"}}
+		return applyResult, nil
 	})
 	_, err = r.Reload(t.Context())
 	require.ErrorIs(t, err, ErrApply, "a restart key that is not one of its changes is a failure")
@@ -584,7 +605,8 @@ func TestApplier_SuccessCallbacksSeeTheOutcomes(t *testing.T) {
 func TestApplier_SnapshotJSON(t *testing.T) {
 	src := newAppSource()
 	rec := &recorder{result: func(ApplyEvent[appCfg]) (ApplyResult, error) {
-		return ApplyResult{RestartKeys: []string{"db.password"}}, nil
+		applyResult := ApplyResult{RestartKeys: []string{"db.password"}}
+		return applyResult, nil
 	}}
 	r := newAppReloader(t, src, rec.applier("db", "db"))
 	src.edit(func(c *appCfg) { c.DB.Password = "SECRET_NEW" })
@@ -652,9 +674,11 @@ func TestApplier_ConcurrentReaders(t *testing.T) {
 	src := newAppSource()
 	rec := &recorder{result: func(ev ApplyEvent[appCfg]) (ApplyResult, error) {
 		if ev.Desired.DB.MaxConns%3 == 0 {
-			return ApplyResult{}, errors.New("every third fails")
+			err := errors.New("every third fails")
+			return ApplyResult{}, err
 		}
-		return ApplyResult{RestartKeys: keysOf(ev.Changes)[:len(ev.Changes)/2]}, nil
+		applyResult := ApplyResult{RestartKeys: keysOf(ev.Changes)[:len(ev.Changes)/2]}
+		return applyResult, nil
 	}}
 	r := newAppReloader(t, src, rec.applier("db", "db"))
 
@@ -707,7 +731,8 @@ func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 		return c, nil
 	}
 	deferAll := func(_ context.Context, ev ApplyEvent[keyed]) (ApplyResult, error) {
-		return ApplyResult{RestartKeys: keysOf(ev.Changes)}, nil
+		deferAll := ApplyResult{RestartKeys: keysOf(ev.Changes)}
+		return deferAll, nil
 	}
 	r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(discardLogger()),
 		WithApplier(Applier[keyed]{Name: "values", Prefixes: []string{"values"}, Apply: deferAll}))
@@ -722,7 +747,8 @@ func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 	runtime.GC()
 	alive := 0
 	for _, p := range loaded {
-		if p.Value() != nil {
+		ptr := p.Value()
+		if ptr != nil {
 			alive++
 		}
 	}
@@ -733,7 +759,10 @@ func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 // whole is not called, and stays uncertain until it can apply them.
 func TestApplier_UncertainWhileBlocked(t *testing.T) {
 	src := newAppSource()
-	whole := &recorder{result: func(ApplyEvent[appCfg]) (ApplyResult, error) { return ApplyResult{}, errors.New("half applied") }}
+	whole := &recorder{result: func(ApplyEvent[appCfg]) (ApplyResult, error) {
+		err := errors.New("half applied")
+		return ApplyResult{}, err
+	}}
 	gates := &recorder{}
 	r := newAppReloader(t, src, whole.applier("features", "features"), gates.applier("gates", "features[*].gate"))
 
@@ -798,7 +827,8 @@ func (v cancelOnText) String() string {
 	if cancelOnTextHook != nil {
 		cancelOnTextHook()
 	}
-	return strconv.Itoa(v.N)
+	itoa := strconv.Itoa(v.N)
+	return itoa
 }
 
 // While its appliers run, a published config says so.
@@ -836,7 +866,8 @@ func TestApplier_InterfaceTypeChangesOverDeferredKeys(t *testing.T) {
 				restart = append(restart, c.Key)
 			}
 		}
-		return ApplyResult{RestartKeys: restart}, nil
+		deferA := ApplyResult{RestartKeys: restart}
+		return deferA, nil
 	}
 	setup := func(t *testing.T) (*appSource, *recorder, *Reloader[appCfg]) {
 		src := newAppSource()

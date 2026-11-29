@@ -38,16 +38,19 @@ func PrintTemplate[T any](envPrefix string, opts ...PrintOption) error {
 	if err != nil {
 		return err
 	}
-	switch po.formatOr(FormatYAML) {
+	s := po.formatOr(FormatYAML)
+	switch s {
 	case FormatYAML:
 		y := &yamlWriter{ew: &errWriter{w: po.writer}}
 		y.ew.printf("# Configuration for %s: every key with its default. A commented key has\n# no default, or one that is not shown; uncomment it to set it.\n", gowalker.TypeText(t))
 		y.mapping(n, 0, false, 0, "")
 		return y.ew.err
 	case FormatJSON:
-		return writeJSON(po.writer, n)
+		err = writeJSON(po.writer, n)
+		return err
 	default:
-		return fmt.Errorf("config: unknown template format %q (want %q or %q)", po.format, FormatYAML, FormatJSON)
+		err = fmt.Errorf("config: unknown template format %q (want %q or %q)", po.format, FormatYAML, FormatJSON)
+		return err
 	}
 }
 
@@ -64,7 +67,8 @@ func templateOf(t reflect.Type, prefixes []string) (*outNode, error) {
 	}
 	b := &templateBuilder{defaults: defaults, walking: map[reflect.Type]bool{}}
 	n := &outNode{kind: outMap}
-	if err := b.branch(n, root, cursor{}, defaults.value, rootEnvNames(prefixes)); err != nil {
+	err = b.branch(n, root, cursor{}, defaults.value, rootEnvNames(prefixes))
+	if err != nil {
 		return nil, err
 	}
 	return n, nil
@@ -86,7 +90,8 @@ func (b *templateBuilder) branch(n *outNode, node *schemaNode, c cursor, val ref
 	if b.walking[node.typ] {
 		return nil
 	}
-	if val.IsValid() && val.Kind() != reflect.Struct {
+	matched := val.IsValid() && val.Kind() != reflect.Struct
+	if matched {
 		val = reflect.Value{} // a nil pointer: no defaults beneath it
 	}
 	b.walking[node.typ] = true
@@ -99,10 +104,12 @@ func (b *templateBuilder) branch(n *outNode, node *schemaNode, c cursor, val ref
 		}
 		fenv := env.field(f.key)
 		e := outEntry{key: f.key}
-		if desc := f.sf.Tag.Get("desc"); desc != "" {
+		desc := f.sf.Tag.Get("desc")
+		if desc != "" {
 			e.comments = strings.Split(desc, "\n")
 		}
-		if f.node.kind == nodeBranch && b.defaults.has(fc.path) && derefValue(fv).Kind() != reflect.Struct {
+		matched = f.node.kind == nodeBranch && b.defaults.has(fc.path) && derefValue(fv).Kind() != reflect.Struct
+		if matched {
 			e.node = &outNode{kind: outNull}
 			n.entries = append(n.entries, e)
 			continue
@@ -112,14 +119,16 @@ func (b *templateBuilder) branch(n *outNode, node *schemaNode, c cursor, val ref
 				e.comments = append(e.comments, meta(f, fc, fenv))
 			}
 			child := &outNode{kind: outMap}
-			if err := b.branch(child, f.node, fc, derefValue(fv), fenv); err != nil {
+			err := b.branch(child, f.node, fc, derefValue(fv), fenv)
+			if err != nil {
 				return err
 			}
 			e.node, e.commented = child, !child.live()
 		} else {
 			e.comments = append(e.comments, meta(f, fc, fenv))
 			var err error
-			if e.node, e.commented, err = b.leaf(f, fc, fv, fenv); err != nil {
+			e.node, e.commented, err = b.leaf(f, fc, fv, fenv)
+			if err != nil {
 				return err
 			}
 		}
@@ -130,14 +139,19 @@ func (b *templateBuilder) branch(n *outNode, node *schemaNode, c cursor, val ref
 
 // live reports a mapping with at least one entry not commented out.
 func (n *outNode) live() bool {
-	return slices.ContainsFunc(n.entries, func(e outEntry) bool { return !e.commented })
+	live := slices.ContainsFunc(n.entries, func(e outEntry) bool {
+		ok := !e.commented
+		return ok
+	})
+	return live
 }
 
 // leaf lays out a key that is not a struct: its default, or a commented-out
 // placeholder or example.
 func (b *templateBuilder) leaf(f *schemaField, c cursor, fv reflect.Value, env envNames) (*outNode, bool, error) {
 	printable := !c.sensitive() && !mayHoldSensitive(f.sf.Type, map[reflect.Type]bool{})
-	if _, has := f.sf.Tag.Lookup("default"); (has || b.defaults.has(c.path)) && printable {
+	_, has := f.sf.Tag.Lookup("default")
+	if (has || b.defaults.has(c.path)) && printable {
 		w := &valueTree{visiting: map[visit]bool{}}
 		n := w.value(fv, site{})
 		if n.hasRedaction() {
@@ -145,10 +159,12 @@ func (b *templateBuilder) leaf(f *schemaField, c cursor, fv reflect.Value, env e
 		}
 		return n, false, w.err
 	}
-	if ex, has := f.sf.Tag.Lookup("example"); has && printable {
+	ex, has := f.sf.Tag.Lookup("example")
+	if has && printable {
 		v, err := decodeTag(f.sf.Type, f.sf.Tag, ex)
 		if err != nil {
-			return nil, true, fmt.Errorf("decoding the example of %s: %w: %w", c.path.orRoot(), ErrSchema, err)
+			err = fmt.Errorf("decoding the example of %s: %w: %w", c.path.orRoot(), ErrSchema, err)
+			return nil, true, err
 		}
 		w := &valueTree{visiting: map[visit]bool{}}
 		n := w.value(v, site{})
@@ -176,34 +192,40 @@ func (b *templateBuilder) example(node *schemaNode, c cursor, env envNames) (*ou
 			return nil, err
 		}
 		elem = &outNode{kind: outMap}
-		if err := b.branch(elem, node.elem, c.intoEntry(segment{kind: segAny}, node.typ.Elem()), defaults, elemEnv); err != nil {
+		err = b.branch(elem, node.elem, c.intoEntry(segment{kind: segAny}, node.typ.Elem()), defaults, elemEnv)
+		if err != nil {
 			return nil, err
 		}
 	default:
 		elem = scalarNode("<" + gowalker.TypeText(node.typ.Elem()) + ">")
 	}
 	if node.kind == nodeList {
-		return &outNode{kind: outList, items: []*outNode{elem}}, nil
+		example := &outNode{kind: outList, items: []*outNode{elem}}
+		return example, nil
 	}
 	entry := outEntry{key: "<name>", node: elem}
-	if names := elemEnv.set("", node.typ.Elem()); len(names) > 0 && node.elem.kind != nodeBranch {
+	names := elemEnv.set("", node.typ.Elem())
+	if len(names) > 0 && node.elem.kind != nodeBranch {
 		entry.comments = []string{"env " + strings.Join(names, ", ")}
 	}
-	return &outNode{kind: outMap, entries: []outEntry{entry}}, nil
+	example := &outNode{kind: outMap, entries: []outEntry{entry}}
+	return example, nil
 }
 
 // meta is a key's type line: its Go type, whether it is required or
 // sensitive, and the variables that set it.
 func meta(f *schemaField, c cursor, env envNames) string {
 	parts := []string{gowalker.TypeText(f.sf.Type)}
-	if slices.Contains(strings.Split(f.sf.Tag.Get("validate"), ","), "required") {
+	values := strings.Split(f.sf.Tag.Get("validate"), ",")
+	if slices.Contains(values, "required") {
 		parts = append(parts, "required")
 	}
 	if c.sensitive() {
 		parts = append(parts, "sensitive")
 	}
 	text := strings.Join(parts, ", ")
-	if names := env.set(f.sf.Tag, f.sf.Type); len(names) > 0 {
+	names := env.set(f.sf.Tag, f.sf.Type)
+	if len(names) > 0 {
 		text += "; env " + strings.Join(names, ", ")
 		if jsonFormat(f.sf.Tag) {
 			text += " (JSON)"

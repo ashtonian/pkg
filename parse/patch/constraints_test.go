@@ -19,7 +19,8 @@ type constrainedPatch struct {
 }
 
 func constraintParseErrors(err error) []*core.ParseError {
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+	joined, ok := err.(interface{ Unwrap() []error })
+	if ok {
 		var out []*core.ParseError
 		for _, child := range joined.Unwrap() {
 			out = append(out, constraintParseErrors(child)...)
@@ -28,7 +29,8 @@ func constraintParseErrors(err error) []*core.ParseError {
 	}
 	parsed, ok := errors.AsType[*core.ParseError](err)
 	if ok {
-		return []*core.ParseError{parsed}
+		parseErrors := []*core.ParseError{parsed}
+		return parseErrors
 	}
 	return nil
 }
