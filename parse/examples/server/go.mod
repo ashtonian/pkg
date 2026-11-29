@@ -7,7 +7,7 @@ require (
 	github.com/ashtonian/pkg/config v0.14.0
 	github.com/ashtonian/pkg/config/kongprovider v0.6.0
 	github.com/ashtonian/pkg/parse v0.20.0 // x-release-please-version
-	github.com/ashtonian/pkg/parse/client v0.1.0
+	github.com/ashtonian/pkg/parse/client v0.2.0
 	github.com/ashtonian/pkg/parse/client/resource v0.0.0-00010101000000-000000000000
 	github.com/ashtonian/pkg/parse/parsecrdb v0.20.0 // x-release-please-version
 	github.com/ashtonian/pkg/parse/parsememory v0.20.0 // x-release-please-version

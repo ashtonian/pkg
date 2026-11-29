@@ -968,6 +968,63 @@ func wrapperCases() []wrapperCase {
 	return cases
 }
 
+// patchedRow is a row each JSON Patch operation updates: note takes every
+// operation a scalar field may declare, tags array_append.
+type patchedRow struct {
+	ID   string   `json:"id"   db:"id"   parse:"filter,sort"`
+	Name string   `json:"name" db:"name" parse:"patch" patch_ops:"replace"`
+	Note *string  `json:"note" db:"note" parse:"patch" patch_ops:"add,remove,replace,move,copy,test"`
+	Tags []string `json:"tags" db:"tags" parse:"patch" patch_ops:"replace,array_append"`
+}
+
+// Each JSON Patch operation (patch.Ops) through a resource's update, on
+// each backend: one the capability matrix says the engine runs writes the
+// row it should, and one it says the engine refuses fails with its code
+// and writes nothing.
+func patchOperations(t *testing.T, engine Engine) {
+	seed := patchedRow{ID: "o1", Name: "first", Note: new("n"), Tags: []string{"a"}}
+	ops := map[patch.PatchOp]struct {
+		body string
+		// want is the row the update leaves where the engine runs it.
+		want patchedRow
+		// refused is the code it fails with where the engine refuses it.
+		refused string
+	}{
+		patch.PatchOpAdd:         {body: `[{"op":"add","path":"/note","value":"x"}]`, want: patchedRow{ID: "o1", Name: "first", Note: new("x"), Tags: []string{"a"}}},
+		patch.PatchOpRemove:      {body: `[{"op":"remove","path":"/note"}]`, want: patchedRow{ID: "o1", Name: "first", Tags: []string{"a"}}},
+		patch.PatchOpReplace:     {body: `[{"op":"replace","path":"/name","value":"second"}]`, want: patchedRow{ID: "o1", Name: "second", Note: new("n"), Tags: []string{"a"}}},
+		patch.PatchOpArrayAppend: {body: `[{"op":"array_append","path":"/tags","value":"b"}]`, want: patchedRow{ID: "o1", Name: "first", Note: new("n"), Tags: []string{"a", "b"}}},
+		patch.PatchOpMove:        {body: `[{"op":"move","from":"/note","path":"/note"}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		patch.PatchOpCopy:        {body: `[{"op":"copy","from":"/note","path":"/note"}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		patch.PatchOpTest:        {body: `[{"op":"test","path":"/note","value":"n"}]`, refused: core.CodeTestOpSQL.String()},
+	}
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		for _, op := range patch.Ops() {
+			t.Run(string(op), func(t *testing.T) {
+				tc, ok := ops[op]
+				require.True(t, ok, "no update of %s", op)
+				p, db := b.open(t)
+				b.load(t, db, sqlTable{name: "patched_rows", key: []string{"id"}, columns: []sqlColumn{
+					column[string]("id"), column[string]("name"), column[*string]("note"), column[[]string]("tags"),
+				}}, [][]any{{seed.ID, seed.Name, seed.Note, seed.Tags}})
+				r := parse.MustResource[patchedRow](p, "patched_rows")
+				parsed, err := r.ParsePatch([]byte(tc.body))
+				require.NoError(t, err)
+				_, err = r.Update(t.Context(), parsed, parse.ByID("o1"), parse.Scope{})
+				if !b.supports(patchOp(op)) {
+					refusal, ok := errors.AsType[*core.ParseError](err)
+					require.True(t, ok, "%v", err)
+					assert.Equal(t, tc.refused, refusal.Code)
+					assert.Equal(t, []patchedRow{seed}, readRows(t, b, r, "patched_rows"), "a refused update writes nothing")
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, []patchedRow{tc.want}, readRows(t, b, r, "patched_rows"))
+			})
+		}
+	})
+}
+
 // A nullable wrapper column's patch has one result in the database and in
 // Go: a replace stores the value, Valid, and a remove or a null stores
 // NULL, the wrapper's zero value. The Memory engine's database is its

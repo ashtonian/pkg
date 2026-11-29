@@ -41,6 +41,12 @@ GOLANGCI_LINT_VERSION := v2.15.0
 # wazero runs the memory provider's tests as a WASI module. It is built for the
 # host: go test's -exec runs it with the GOOS and GOARCH of the test build.
 WAZERO := env -u GOOS -u GOARCH go run github.com/tetratelabs/wazero/cmd/wazero@v1.12.0
+# actionlint checks every workflow: its YAML, its expressions and the contexts
+# they read, reusable workflows' inputs, secrets and permissions, and runner
+# labels, the self-hosted ones from .github/actionlint.yaml. Its shellcheck and
+# pyflakes passes are off: each runs whichever shellcheck or pyflakes the host
+# installed, or none, so a run's result would depend on the host.
+ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
 LINT_WORK := .lint.work
 # Empty: golangci-lint reports only the issues on lines changed since the merge
 # base with origin/main (.golangci.yml). 1: every issue.
@@ -84,7 +90,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -122,7 +128,7 @@ test-httpx-unit:
 test-httpx-integration:
 	$(call scoped,go test $(RACE) -count=1,$(HTTPX_MODULES),integration)
 
-.PHONY: test-parse-race test-parse-race-all test-parse-wasip1 lint-cookbook fix
+.PHONY: test-parse-race test-parse-race-all test-parse-wasip1 lint-cookbook lint-workflows fix
 
 ## test-parse-unit: parse unit tests, without the race detector.
 test-parse-unit:
@@ -245,12 +251,13 @@ test-parse-sdk:
 parse-sdk-release-check:
 	bash tools/check-parse-sdk-release.sh
 
-## lint: gofmt over every tracked Go file, then go vet, go fix -diff, staticcheck
-## and golangci-lint over every published module's covered packages. Tagged
+## lint: actionlint over the workflows (lint-workflows), gofmt over every
+## tracked Go file, then go vet, go fix -diff, staticcheck and golangci-lint
+## over every published module's covered packages. Tagged
 ## modules take both tags in one pass: no file requires either tag's absence.
 ## golangci-lint reports only new issues unless LINT_ALL=1; gofmt and go fix
 ## report every one. make fix applies gofmt's and go fix's.
-lint: $(LINT_WORK)
+lint: $(LINT_WORK) lint-workflows
 	@unformatted="$$(git ls-files '*.go' | xargs $(GOFMT) -l)" || exit 1; \
 	if [ -n "$$unformatted" ]; then printf 'gofmt: run make fix\n%s\n' "$$unformatted"; exit 1; fi
 	$(call scoped,go vet,$(UNTAGGED_MODULES))
@@ -265,6 +272,10 @@ lint: $(LINT_WORK)
 # The lint workspace: go.work and its sums, plus the ruleguard rules' module.
 $(LINT_WORK): go.work go.work.sum tools/gorules/go.mod
 	cp go.work $@ && cp go.work.sum $@.sum && go work edit -use=./tools/gorules $@
+
+## lint-workflows: actionlint over every workflow in .github/workflows.
+lint-workflows:
+	$(ACTIONLINT)
 
 ## fix: apply gofmt to every tracked Go file and go fix's fixers, as lint checks
 ## them, to every published module's covered packages.
@@ -356,9 +367,12 @@ tool-check:
 	cd tools/modarchive && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./...
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
-## relative links and anchors, code maps (tools/doccheck)
+## relative links and anchors, code maps (tools/doccheck); and parse's guide tables against the
+## code they render from: its operator, option and error tables (TestDocTables) and its capability
+## matrix (TestCapabilityMatrix), which needs no database
 docs-check:
 	cd tools/doccheck && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off go run . -root ../..
+	cd parse && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
 
 ## release-please-check: the release workflow's runner (first-parent notes and their release-please wiring),
 ## the release-notes check of a pull request's commits, and the repository's pnpm contract (tools/check-pnpm.mjs)
@@ -366,6 +380,14 @@ release-please-check:
 	node tools/check-pnpm.mjs
 	node --test tools/check-pnpm.test.mjs
 	cd tools/release-please && pnpm install --frozen-lockfile && node --test
+
+## release-pr-check: the open release PR's merge into main, as origin has both branches now
+## (tools/release-please/check-release-sums.mjs, git 2.38 or later): it is clean, releases something, and its
+## go.work.sum holds the go.mod checksums that release requires. Run it immediately before merging the release PR,
+## with gh pr merge --match-head-commit set to the head it prints.
+release-pr-check:
+	node tools/check-pnpm.mjs
+	cd tools/release-please && pnpm install --frozen-lockfile && node check-release-sums.mjs --pull-request
 
 ## ci: everything CI runs
 ci: lint lint-cookbook test release-check parse-sdk-release-check parse-sdk-registry-check cookbook-check parse-example-check tool-check release-please-check docs-check

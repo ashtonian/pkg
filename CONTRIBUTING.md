@@ -23,14 +23,15 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make parse-client-resource-release-check` | Fresh module-archive consumer of parse/client/resource against the released parse/client and httpx it requires: tests, no module beyond those and httpx's dependencies linked, no parse server module in the graph, and the README program |
 | `make parse-sdk-release-check` | Packed SDK consumer, TypeScript declarations, runtime subpaths and sourcemaps |
 | `make parse-sdk-registry-check` | Registry readiness and retries: a version that appears late, never appears, or fails otherwise, through scripted pnpm and through the real pnpm against a loopback registry; integrity checks and the bounds' configuration |
-| `make lint` / `make lint-cookbook` | gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags / `go vet`, `go fix -diff` and staticcheck over the cookbook |
+| `make lint` / `make lint-cookbook` | actionlint over every workflow (`make lint-workflows` alone), gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags / `go vet`, `go fix -diff` and staticcheck over the cookbook |
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
 | `make release-check` | Every module as a consumer gets it, without the race detector: gitx and config standalone builds plus the module archive checks below. `RELEASE_CHECKS='parse-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, Gin integration and benchmark smoke tests |
 | `make tool-check` | Module archive tooling tests and static analysis |
-| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)) |
+| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)); and parse's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
+| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: clean, releasing something, and holding the `go.work.sum` lines its release requires. Run it immediately before merging the release PR ([Releases](#releases)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
 | `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB through `PARSE_POSTGRES_DSN` and `PARSE_COCKROACH_DSN` (`make parse-postgres-up` and `make parse-cockroach-up` start the servers) |
@@ -102,6 +103,26 @@ client's and the resource client's included, since it replaces them with the wor
   instrumented compiling and matrix suites to every pull request. A unit test file that
   starts goroutines or calls `t.Parallel` carries the tag; `tools/test_ci_parse_race.py`
   fails the change-scope job when one does not. The nightly run races every parse test.
+- Lint runs actionlint v1.7.12 over every workflow. A workflow that does not parse, or that
+  reads a context, input or secret it does not have, fails on its pull request, including
+  one that runs only on `main`, such as `release-please.yml`. `.github/actionlint.yaml`
+  lists the self-hosted runner labels (`arc-pkg`): a job on a label neither listed there nor
+  hosted by GitHub fails with `label "…" is unknown`, and a new self-hosted label goes in
+  that file. Its shellcheck and pyflakes passes are off, so the result does
+  not depend on what a host installed. Every workflow change runs the lint job, as
+  `.github/**` is a shared input; `tools/test_ci_workflows.py` holds the pin and that
+  wiring.
+- `tools/test_ci_job_gates.py` evaluates every job's `if` as Actions does
+  (`tools/ci_expressions.py`, following GitHub's expression reference). A job without a
+  status function runs only once every job it needs, directly or through others, succeeded.
+  The jobs that call one (`always()`, `cancelled()`, `failure()`, `success()`) are listed
+  there with the upstream results they run after: `accepted` after jobs the scope skipped,
+  `release-sums` after `release-please` whatever its result, and `publish` on a dispatch,
+  without the push's jobs. A step calls one in one form: `if: always()` on a step whose
+  only command stops a database server its job started (`make parse-postgres-down`,
+  `make parse-cockroach-down`), so no server outlives a failed job on the runner's docker;
+  each such step is listed there by job and target. A status function anywhere else, in a
+  workflow or a composite action, fails the test until it is listed with its cases.
 - Lint vets every reached package and test on Go 1.27.0, the declared floor, so it is also
   the floor's build check; the cookbook lints there whenever its check runs or lint covers
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
@@ -157,7 +178,9 @@ binary. The scope's package list for the job is a literal like every job's;
 A newer run of the same PR cancels the older one. Runs on `main` all finish: each push is
 measured from the last green run, so a cancelled one would hold the next push's base back,
 and a push waiting behind another is replaced by the next, which covers both. Dispatched
-runs finish.
+runs finish, and so does a release commit's run, which the `release-please` workflow starts
+once it has tagged the release; the commit's own push runs no job
+([Release commit CI](#release-commit-ci)).
 
 One check runs apart from `ci.yml`: the `release notes` workflow ([Releases](#releases))
 reads a pull request's commits and description rather than its tree. It runs on every pull
@@ -180,7 +203,7 @@ workflow back on from the Actions tab.
 A module that requires another module of this repository requires a released version of it. When it needs an unreleased change, release the dependency first, then raise the requirement.
 
 Workspace development requires Go 1.27. The TypeScript SDK's targets also need Node.js
-22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and pnpm 12; `make release-please-check` needs both too. Every pnpm project here (`parse/sdk/ts`,
+22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and pnpm 12; `make release-please-check` and `make release-pr-check` need both too, and the latter git 2.38 or later. Every pnpm project here (`parse/sdk/ts`,
 `tools/release-please`) pins the same pnpm release in `packageManager`. Both targets start with
 `tools/check-pnpm.mjs`, which refuses any other pnpm on `PATH` and names the command that installs the pinned one
 (`npm install --global pnpm@X.Y.Z`). Raise the pin in every project together.
@@ -355,7 +378,18 @@ A pull request's `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block, which re
 The `release notes` workflow checks this on every pull request, and again when its description changes. It reads, with release-please's own parser, each commit the pull request brings and the override, and fails naming each commit or override entry whose type, notes or references release-please would lose. A merge carries no release note of its own, so merges are not read; nor are a commit and its revert on the same branch, which count for nothing. With an override, a commit's problems only warn: release-please reads the override in its place. Run the check before pushing: `pnpm -C tools/release-please install --frozen-lockfile`, then `node tools/release-please/check-commits.mjs --base origin/main`. On main, the release job warns naming each merge whose entry lacks what release-please could not read of one of its branch commits; before the release PR merges, give that pull request's description an override stating its whole change. Once the release is published, repair it by hand: add what release-please would have written (the entry under its type's section, the `BREAKING CHANGE` note, the references) to that version's section of the module's `CHANGELOG.md`, in a `docs` commit of a feature pull request, which releases nothing, never in a release commit, and edit the GitHub release's notes to match the section.
 
 Merge a release PR with a signed merge commit whose diff includes every
-released module. If a changelog needs a follow-up edit, do not fast-forward
+released module, immediately after `make release-pr-check` passes. The release
+PR runs no CI (its author is release-please's token), so this local check is
+its gate. It fetches main and the release PR's branch,
+`release-please--branches--main`, from `origin` as they are now, computes the
+tree their merge commit gets (`git merge-tree --write-tree`), and fails unless
+the merge is clean, changes a version in `.release-please-manifest.json`, and
+holds in `go.work.sum` the lines (below) that the released modules' merged
+`go.mod` files require. It ends by printing the head it checked: merge that
+head and no other, `gh pr merge <N> --merge --match-head-commit <head>`. A push
+to main after the check makes release-please rebuild the release PR
+(`always-update`), and the merge then refuses the stale head; one merged
+before that rebuild is caught after tagging by `release-sums` (below). If a changelog needs a follow-up edit, do not fast-forward
 only that final commit onto main: release-please finds each module's boundary
 by the files changed in its release commit. A final commit that changes only
 one module can cause another module's old changes to appear unreleased.
@@ -382,6 +416,21 @@ requirement (the provider modules' `parse` line), the replacing module marks
 its own requirement `// x-release-please-version` and is a `generic` extra file
 of that package; `make release-please-check` simulates a release and fails on a
 requirement left below what a replaced tree requires.
+A release that raises a workspace module's requirement on a module it releases
+(the provider modules' `parse` line) also writes, in `go.work.sum`, the
+checksum of that version's `go.mod`, which the go command checks in workspace
+mode and would otherwise record in the first build after the release. The
+release PR computes it from the `go.mod` it leaves, which its tag serves
+([go.work.sum](tools/release-please/README.md#goworksum)). Merged behind a push
+that changed a released module's `go.mod`, the tag serves another file, and
+every workspace build fails with `verifying <module>@<version>/go.mod: checksum
+mismatch`. The `release-please` workflow's `release-sums` job checks the
+release commit after the `release-please` job, whatever that job's result: on
+every push, each commit the push brought that changed a version in the
+manifest to one no tag on its history already releases, and each commit
+`release-please` tagged. On a mismatch it fails with
+the lines to commit, keeps the tags, and the release commit's CI does not run.
+Commit those lines to `go.work.sum` in a `chore` pull request.
 Published modules contain no local replacements. Validate candidate archives
 with `make httpx-release-check`, and verify public-proxy installation after
 release. Release a dependency before raising another module's requirement.
@@ -392,6 +441,60 @@ references in published archives; retain only public API documentation,
 examples, tests and normal module files. References to HTTP standards remain
 valid. Candidate checks use isolated checksums and never
 write synthetic archive checksums into tracked `go.sum` files.
+
+### Release commit CI
+
+A release commit (the merge of release-please's `chore: release main` pull request) raises
+the repository's requirements on its own modules to the versions it releases, such as the
+provider modules' `parse` line and `parse/examples/server`'s requirements. Those versions
+exist only once the `release-please` workflow's `release-please` job has tagged them, and
+even then the module proxy may not serve them. A version requested before its tag existed
+stays not found in proxy.golang.org and sum.golang.org until their negative cache expires,
+roughly half an hour later. Any checkout of main or local check can make that request
+between the merge and the tagging.
+
+`ci.yml` therefore runs no job on a push whose subject starts with `chore: release main`.
+The change scope's `if` skips it, every job needs the scope, and the run shows as skipped.
+The `release-please` workflow's `ci` job runs `ci.yml` on the commit instead, with `release:
+true`, once the `release-please` job has created the tags and the `release-sums` job has
+found the commit's `go.work.sum` holding the checksums of the `go.mod` files they serve
+([Releases](#releases)). In that run alone, `GOPRIVATE`
+is `github.com/ashtonian/pkg`, the path every module of the repository is below. Its jobs
+therefore fetch the repository's own modules straight from their tags on GitHub, with
+`git` over anonymous HTTPS (the runners' checkouts run the same `git`). They skip the proxy
+and the checksum database for those modules (`GOPRIVATE` implies `GONOPROXY` and
+`GONOSUMDB`). Every other module still goes through both. In any other run the
+repository's own modules go through the proxy too, but the go command checks what it fetches
+against the `go.sum` and `go.work.sum` lines the repository holds: for a release's `go.mod`
+files, the lines the release PR wrote and `release-sums` verified. It asks the checksum
+database only about a version no line covers, so the database first vouches for a release
+when a consumer outside the repository fetches it, which the public-proxy check after a
+release ([Releases](#releases)) covers. The release checks set `GOPRIVATE` empty and serve the candidates they build
+from a file proxy, so the run changes nothing for them.
+
+The run's scope measures the commit from main's last green `ci` run, as a push's would.
+The run belongs to the `release-please` workflow, whose runs the scope does not read, so
+the next push is measured from the commit before the release and checks the release's
+changes again. The run has a concurrency group of its own, so a newer push neither replaces
+it nor waits for it. `tools/test_ci_release_commit.py` holds the skip, the call, the
+concurrency group, the `release-sums` job and the `GOPRIVATE` value, and that no workflow or
+action sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or
+`GOFLAGS` besides; `tools/test_ci_job_gates.py` holds when `release-sums`, `ci` and
+`publish` run;
+`tools/release-please/release-commit.test.mjs`
+holds the subject the workflows test to the title release-please writes for the release PR.
+
+- **The `release-please` run shows `ci` skipped**: the `release-please` or the `release-sums`
+  job failed. For `release-please`, fix the cause and rerun the run's failed jobs; `ci`
+  follows. For `release-sums`, commit the `go.work.sum` lines its log names, then run
+  `ci.yml` on that commit. Rerunning the push's own `ci` run changes nothing, since it skips
+  again.
+- **`unknown revision <dir>/vX.Y.Z` in the release run**: git found no such tag. Check
+  `git ls-remote --tags origin <dir>/vX.Y.Z`; if it is missing, the release is missing (see
+  the `release-please` job's log).
+- **`fatal: could not read Username for 'https://github.com'`**: anonymous `git` cannot
+  fetch the repository, which happens only if it is no longer public. The direct fetch then
+  needs git credentials for `https://github.com/ashtonian/pkg` in the release run's jobs.
 
 ## Documentation checks
 
@@ -497,7 +600,7 @@ The repository owner can prepare an already published tag without registry write
 gh workflow run release-please.yml -R ashtonian/pkg -f tag=parse/vX.Y.Z
 ```
 
-Add `--ref parse/vX.Y.Z -f publish=true` to publish through the configured trusted publisher and verify registry consumption. Publication requires the workflow's commit to equal the selected release commit so npm provenance identifies the actual package source. A build-only run verifies registry consumption when that exact package already exists; an absent version leaves publication and registry acceptance unexecuted. When release-please creates a Parse release, its output starts the publishing job directly in the same workflow, including when it uses `GITHUB_TOKEN`. Manual dispatch supports artifact preparation and retries; it does not create a release PR or a GitHub release. For tags that predate this workflow's publication support, use the authenticated first-publication procedure above. A tag whose SDK has a `package-lock.json` and no `packageManager` field is built with npm: dispatch it with `--ref <tag>`, which runs that tag's own workflow, because this workflow sets pnpm up from the release's `packageManager` field. On authentication failure, verify the npm publisher's repository and workflow filename. On an integrity mismatch, inspect the retained artifact and registry version; do not change an existing tag or overwrite a published version.
+Add `--ref parse/vX.Y.Z -f publish=true` to publish through the configured trusted publisher and verify registry consumption. Publication requires the workflow's commit to equal the selected release commit so npm provenance identifies the actual package source. A build-only run verifies registry consumption when that exact package already exists; an absent version leaves publication and registry acceptance unexecuted. When release-please creates a Parse release, its output starts the publishing job in the same workflow, including when it uses `GITHUB_TOKEN`, once the release commit's `ci` run has passed: a push whose `release-please` or `ci` job failed, or whose `ci` was skipped (by `release-sums`, or a release commit merged under another subject), publishes nothing. Fix the cause, then rerun the run's failed jobs, or dispatch the tag. Manual dispatch supports artifact preparation and retries; it does not create a release PR or a GitHub release. For tags that predate this workflow's publication support, use the authenticated first-publication procedure above. A tag whose SDK has a `package-lock.json` and no `packageManager` field is built with npm: dispatch it with `--ref <tag>`, which runs that tag's own workflow, because this workflow sets pnpm up from the release's `packageManager` field. On authentication failure, verify the npm publisher's repository and workflow filename. On an integrity mismatch, inspect the retained artifact and registry version; do not change an existing tag or overwrite a published version.
 
 The registry steps log each retry as `@ashtonian/parse@X.Y.Z: not installable from https://registry.npmjs.org/ yet (pnpm add exited with status 1 (ERR_PNPM_…)); retrying in N s`, with pnpm's own output above it.
 

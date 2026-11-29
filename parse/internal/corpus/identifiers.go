@@ -126,7 +126,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 	})
 
 	t.Run("searches and facets", func(t *testing.T) {
-		if b.engine == Memory {
+		if !b.supports(Search) {
 			req, err := users.ParseList(url.Values{filter.ParamSearch: {"alpha"}})
 			require.NoError(t, err)
 			_, err = users.List(t.Context(), req, parse.Scope{Tenant: "1"})

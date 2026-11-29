@@ -36,6 +36,7 @@ jobs:
       pull-requests: write
     outputs:
       parse_tag: ${{ steps.release.outputs['parse--tag_name'] }}
+      release_shas: ${{ steps.release.outputs.release_shas }}
     runs-on: arc-pkg
     timeout-minutes: 15
     steps:
@@ -50,6 +51,58 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
         run: node tools/release-please/run.mjs --skip-github-pull-request
+
+  # A release commit's go.work.sum must hold the go.mod checksums its tags
+  # serve (tools/release-please, go.work.sum). A release PR merged behind a
+  # push to main holds checksums of other go.mod files. The check runs after
+  # release-please whatever its result, so a release whose tagging failed is
+  # checked too: every commit the push brought that changed the manifest, and
+  # every commit release-please tagged. It fails naming the lines to commit;
+  # it never holds the tags back, which are right, and whose absence would
+  # fail every build.
+  release-sums:
+    needs: release-please
+    if: ${{ !cancelled() && github.actor_id == '4212452' && github.event_name == 'push' }}
+    permissions:
+      contents: read
+    runs-on: arc-pkg
+    timeout-minutes: 10
+    steps:
+      # The whole history: the push's commits, their first parents, and any
+      # earlier commit release-please tagged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Node.js alone: the release commit checks import nothing of release-please.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 'lts/*'
+      - env:
+          PUSHED: ${{ github.event.before }}..${{ github.sha }}
+          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
+        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"
+
+  # ci.yml skips a release commit's push: the commit's go.mod files require
+  # the versions this run tags. The commit's CI runs here instead, once they
+  # are tagged, and fetches the repository's own modules from the tags
+  # (ci.yml's GOPRIVATE): the module proxy and checksum database may still
+  # answer a version requested before its tag existed as not found. A
+  # go.work.sum that release-sums finds wrong would fail every job on its
+  # checksum, so ci waits for it.
+  ci:
+    needs: [release-please, release-sums]
+    if: "github.actor_id == '4212452' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main')"
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+    secrets:
+      CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
+      PRIVATE_REFERENCE_PATTERNS: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
 
   # Opens or updates the release PR with first-parent notes (tools/release-please),
   # one run at a time: each reads main as GitHub has it when it starts, and a
@@ -77,9 +130,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
         run: node tools/release-please/run.mjs --skip-github-release
 
+  # A push publishes the Parse release its release commit tagged once that
+  # commit's ci has passed; a dispatch, which runs neither job, publishes a
+  # tag already released.
   publish:
-    needs: release-please
-    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.parse_tag != '') }}
+    needs: [release-please, ci]
+    if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || (needs.release-please.result == 'success' && needs.ci.result == 'success' && needs.release-please.outputs.parse_tag != '')) }}
     concurrency:
       group: parse-sdk-${{ inputs.tag || needs.release-please.outputs.parse_tag }}
       cancel-in-progress: false

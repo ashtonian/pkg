@@ -8,6 +8,7 @@ import { CommitExclude } from 'release-please/build/src/util/commit-exclude.js';
 import { CommitSplit } from 'release-please/build/src/util/commit-split.js';
 import { messageProblems } from './commit-messages.mjs';
 import { firstParentCommits, typeRanker } from './first-parent.mjs';
+import { GO_WORK_SUM, GoWorkSumPlugin } from './go-work-sum.mjs';
 import { escapeNotes } from './release-body.mjs';
 
 export const FIRST_PARENT = 'first-parent';
@@ -159,6 +160,26 @@ export class FirstParentLinkedVersions extends LinkedVersions {
     const configured = await super.preconfigure(views, commitsByPath, releasesByPath);
     return Object.fromEntries(Object.entries(configured).map(([path, strategy]) => [path, strategyOf.get(strategy) ?? strategy]));
   }
+}
+
+// runnerPlugins orders the config's plugins as the runner runs them:
+// first-parent first, before any plugin that rewrites the messages it matches
+// headers by; each linked-versions group through first-parent's commits; and
+// go-work-sum last, after every plugin that adds to a release's updates. A
+// plugin the config does not name is built (build[type]) and reported (warn).
+export function runnerPlugins(plugins, build, warn) {
+  const find = (type, Plugin) => {
+    const named = plugins.find(plugin => plugin instanceof Plugin);
+    if (named !== undefined) return named;
+    warn(type);
+    return build[type]();
+  };
+  const firstParent = find(FIRST_PARENT, FirstParentPlugin);
+  const goWorkSum = find(GO_WORK_SUM, GoWorkSumPlugin);
+  const others = plugins
+    .filter(plugin => plugin !== firstParent && plugin !== goWorkSum)
+    .map(plugin => (plugin instanceof LinkedVersions ? new FirstParentLinkedVersions(plugin, firstParent) : plugin));
+  return [firstParent, ...others, goWorkSum];
 }
 
 // processCommits is not told which path it handles, so types rank by one set

@@ -44,6 +44,13 @@ const (
 	Memory Kind = "memory"
 )
 
+// kinds are the kinds of engine Run takes, each a column of the capability
+// matrix.
+func kinds() []Kind {
+	all := []Kind{SQLite, Postgres, Cockroach, Memory}
+	return all
+}
+
 // Engine is a database a provider package runs the corpus on: what kind of
 // database it is, and how a case opens one. The corpus imports no provider
 // and no driver; the provider's TestCorpus supplies the functions, Open and
@@ -72,6 +79,8 @@ type Engine struct {
 	// it on PostgreSQL and CockroachDB: a prepared statement's, and on
 	// CockroachDB every plan, its EXPLAIN taking no parameter.
 	SimpleQuery func(ctx context.Context, conn *sql.Conn, query string, args []any) ([]string, error)
+	// matrix is the capability matrix, which Run builds once for its cases.
+	matrix *capabilityMatrix
 }
 
 // Variant is what one case asks of the database an Engine opens.

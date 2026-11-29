@@ -17,11 +17,14 @@ test("a created release's fields are written under the action's names", () => {
   const { output, values } = collect();
   outputReleases(output, [
     undefined,
-    { path: 'parse', tagName: 'parse/v0.15.0', version: '0.15.0', notes: 'notes', url: 'https://example.com/r', uploadUrl: 'u', name: undefined, draft: false },
+    { path: 'parse', tagName: 'parse/v0.15.0', version: '0.15.0', sha: 'a'.repeat(40), notes: 'notes', url: 'https://example.com/r', uploadUrl: 'u', name: undefined, draft: false },
+    { path: 'parse/parsepgx', tagName: 'parse/parsepgx/v0.15.0', version: '0.15.0', sha: 'a'.repeat(40) },
   ]);
 
   assert.equal(values.releases_created, 'true');
-  assert.equal(values.paths_released, '["parse"]');
+  assert.equal(values.paths_released, '["parse","parse/parsepgx"]');
+  assert.equal(values.release_shas, JSON.stringify(['a'.repeat(40)]), 'each tagged commit once');
+  assert.equal(values['parse--sha'], 'a'.repeat(40));
   assert.equal(values['parse--release_created'], 'true');
   assert.equal(values['parse--tag_name'], 'parse/v0.15.0');
   assert.equal(values['parse--body'], 'notes');
@@ -34,7 +37,7 @@ test('no release and no pull request', () => {
   const { output, values } = collect();
   outputReleases(output, []);
   outputPullRequests(output, [undefined]);
-  assert.deepEqual(values, { releases_created: 'false', paths_released: '[]', prs_created: 'false' });
+  assert.deepEqual(values, { releases_created: 'false', paths_released: '[]', release_shas: '[]', prs_created: 'false' });
 });
 
 test('a multiline value survives the delimiter', () => {
