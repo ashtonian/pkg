@@ -133,7 +133,7 @@ func TestRepeatedQueryParamsBecomeIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(res.Args, []any{[]string{"active", "inactive"}}) {
+	if !reflect.DeepEqual(res.Args, []any{`{active,inactive}`}) {
 		t.Fatalf("args = %#v; want both values bound as one set", res.Args)
 	}
 	if res.Where != `"items"."status" = ANY($1)` {

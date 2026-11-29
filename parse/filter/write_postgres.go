@@ -113,8 +113,9 @@ func pgMerge(target string, patch map[string]any, bind func(any) string, levels 
 	var expr strings.Builder
 	expr.WriteString(self)
 	if len(deleted) > 0 {
+		removed := pgArray(deleted)
 		expr.WriteString(" - ")
-		expr.WriteString(bind(deleted))
+		expr.WriteString(bind(removed))
 		expr.WriteString("::text[]")
 	}
 	if len(members) > 0 {
@@ -204,7 +205,8 @@ func (PostgresDialect) IsObject(doc string, member []string, bind func(any) stri
 // No token holds U+0000, which a text element cannot: patch refuses one
 // where it parses the path.
 func pgMemberPath(member []string, bind func(any) string) string {
-	memberPath := bind(slices.Clone(member)) + "::text[]"
+	path := pgArray(member)
+	memberPath := bind(path) + "::text[]"
 	return memberPath
 }
 

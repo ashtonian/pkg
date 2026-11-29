@@ -52,13 +52,13 @@ func TestKeyConstraint_SQL(t *testing.T) {
 		{"one column $eq", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key[:1], Operator: filter.OpEq, Value: core.Key{"w1"}},
 			`"stock_items"."warehouse_id" = $1`, []any{"w1"}},
 		{"one column $in", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key[:1], Operator: filter.OpIn, Value: []core.Key{{"w1"}, {"w2"}}},
-			`"stock_items"."warehouse_id" = ANY($1)`, []any{[]string{"w1", "w2"}}},
+			`"stock_items"."warehouse_id" = ANY($1)`, []any{`{w1,w2}`}},
 		{"$eq", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpEq, Value: core.Key{"w1", "a"}},
 			`("stock_items"."warehouse_id" = $1 AND "stock_items"."sku" = $2)`, []any{"w1", "a"}},
 		{"postgres $in", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}, {"w2", "b"}}},
 			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($1, ARRAY[(NULL::"stock_items")."warehouse_id"]), ` +
 				`COALESCE($2, ARRAY[(NULL::"stock_items")."sku"])) AS "k"("warehouse_id", "sku"))`,
-			[]any{[]string{"w1", "w2"}, []string{"a", "b"}}},
+			[]any{`{w1,w2}`, `{a,b}`}},
 		{"sqlite $in", filter.SQLiteDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}, {"w2", "b"}}},
 			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?1))`,
 			[]any{`[["w1","a"],["w2","b"]]`}},
@@ -104,7 +104,7 @@ func TestKeyIn_TypedColumns(t *testing.T) {
 		{
 			name: "postgres decimal", dialect: filter.PostgresDialect{}, columns: []string{"price"}, types: []core.TypeInfo{dec},
 			keys: []core.Key{{"1.50"}, {"12345678901234567890"}}, member: true,
-			sql: `"p"."price" = ANY($1)`, args: []any{[]string{"1.5", "12345678901234567890"}},
+			sql: `"p"."price" = ANY($1)`, args: []any{`{1.5,12345678901234567890}`},
 		},
 		{
 			name: "sqlite decimal", dialect: filter.SQLiteDialect{}, columns: []string{"price"}, types: []core.TypeInfo{dec},
@@ -116,7 +116,7 @@ func TestKeyIn_TypedColumns(t *testing.T) {
 			keys: []core.Key{{"d1", "2026-01-02T04:04:05+01:00"}}, member: true,
 			sql: `("p"."device_id", "p"."at") IN (SELECT "k"."device_id", "k"."at" FROM unnest(COALESCE($1, ARRAY[(NULL::"readings")."device_id"]), ` +
 				`COALESCE($2, ARRAY[(NULL::"readings")."at"])) AS "k"("device_id", "at"))`,
-			args: []any{[]string{"d1"}, []string{"2026-01-02T03:04:05.000000000Z"}},
+			args: []any{`{d1}`, `{2026-01-02T03:04:05.000000000Z}`},
 		},
 		{
 			name: "sqlite device and instant", dialect: filter.SQLiteDialect{}, columns: []string{"device_id", "at"}, types: []core.TypeInfo{str, at},

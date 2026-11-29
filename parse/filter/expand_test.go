@@ -64,7 +64,7 @@ func TestBuildExpandQuery(t *testing.T) {
 			`WINDOW w AS (ORDER BY parse__target_o)) include__ WHERE include__.parse__rank <= 2 `+
 			`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target_o`,
 			q.SQL)
-		assert.Equal(t, []any{[]string{"d1", "d2"}, "t1"}, q.Args, "each owner once")
+		assert.Equal(t, []any{`{d1,d2}`, "t1"}, q.Args, "each owner once")
 		assert.Equal(t, "commands", q.Table)
 		assert.Equal(t, 2, q.Limit)
 		include, err := filter.BuildIncludeQuery(field, filter.PostgresDialect{}, []core.Key{{"d1"}, {"d2"}, {"d1"}}, opts...)

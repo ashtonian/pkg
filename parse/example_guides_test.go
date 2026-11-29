@@ -289,7 +289,7 @@ func Example_filterOperators() {
 	showFilter(products, `{"name":{"$ilike":"%pro%"},"created_at":{"$gte":"now-7d"}}`)
 	// Output:
 	// {"category":"tools","name":{"$in":["saw","drill"]}}
-	// postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools [saw drill]]
+	// postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools {saw,drill}]
 	// sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT +value AS v FROM json_each(?2))) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools ["saw","drill"]]
 	// {"price":{"$gte":10,"$lt":100},"stock":{"$null":false}}
 	// postgres WHERE (("products"."price" >= $1 AND "products"."price" < $2) AND "products"."stock" IS NOT NULL) ORDER BY "products"."created_at" DESC, "products"."id" DESC [10 100]
@@ -400,7 +400,7 @@ func Example_relations() {
 	// postgres WHERE EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = $1) ORDER BY "products"."created_at" DESC, "products"."id" DESC [0190f3c2-0000-7000-8000-000000000001]
 	// sqlite   WHERE EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = ?1) ORDER BY "products"."created_at" DESC, "products"."id" DESC [0190f3c2-0000-7000-8000-000000000001]
 	// {"collections":{"$nin":["0190f3c2-0000-7000-8000-000000000001"]}}
-	// postgres WHERE NOT EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = ANY($1)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [[0190f3c2-0000-7000-8000-000000000001]]
+	// postgres WHERE NOT EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = ANY($1)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [{0190f3c2-0000-7000-8000-000000000001}]
 	// sqlite   WHERE NOT EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" IN (SELECT +value AS v FROM json_each(?1))) ORDER BY "products"."created_at" DESC, "products"."id" DESC [["0190f3c2-0000-7000-8000-000000000001"]]
 	// {"reviews":{"$null":false}}
 	// postgres WHERE EXISTS (SELECT 1 FROM "reviews" WHERE "reviews"."product_id" = "products"."id") ORDER BY "products"."created_at" DESC, "products"."id" DESC []
@@ -423,7 +423,7 @@ func Example_include() {
 	fmt.Println(q.Args)
 	// Output:
 	// SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT) FROM unnest(COALESCE($1, ARRAY[(NULL::"product_collections")."product_id"])) AS "owners__"("parse__owner") CROSS JOIN LATERAL (SELECT DISTINCT ON (parse__target) "j"."collection_id" AS parse__target FROM "product_collections" j WHERE "j"."product_id" = "owners__"."parse__owner" ORDER BY parse__target LIMIT 101) include__ ORDER BY "owners__"."parse__owner", include__.parse__target
-	// [[0190f3c2-0000-7000-8000-000000000011 0190f3c2-0000-7000-8000-000000000012]]
+	// [{0190f3c2-0000-7000-8000-000000000011,0190f3c2-0000-7000-8000-000000000012}]
 }
 
 // Example_jsonDocuments: a JSON column is compared or contained as a whole
@@ -440,7 +440,7 @@ func Example_jsonDocuments() {
 	// postgres WHERE "products"."attrs" @> $1::jsonb ORDER BY "products"."created_at" DESC, "products"."id" DESC [{"color":"red","dims":{"w":10}}]
 	// sqlite   WHERE (CASE WHEN "products"."attrs" IS NULL THEN NULL ELSE (CASE WHEN json_type("products"."attrs") = 'object' THEN (EXISTS (SELECT 1 FROM json_each("products"."attrs") je1 WHERE je1.key = ?1 AND (je1.type = 'text' AND je1.atom = ?2)) AND EXISTS (SELECT 1 FROM json_each("products"."attrs") je2 WHERE je2.key = ?3 AND (CASE WHEN je2.type = 'object' THEN (EXISTS (SELECT 1 FROM json_each(je2.value) je3 WHERE je3.key = ?4 AND (je3.type IN ('integer', 'real') AND je3.atom = ?5))) ELSE 0 END))) ELSE 0 END) END) ORDER BY "products"."created_at" DESC, "products"."id" DESC [color red dims w 10]
 	// {"tags":{"$contains":["sale"]}}
-	// postgres WHERE "products"."tags" @> $1 ORDER BY "products"."created_at" DESC, "products"."id" DESC [[sale]]
+	// postgres WHERE "products"."tags" @> $1 ORDER BY "products"."created_at" DESC, "products"."id" DESC [{sale}]
 	// sqlite   WHERE (CASE WHEN "products"."tags" IS NULL THEN NULL WHEN json_type("products"."tags") = 'array' THEN ((SELECT count(DISTINCT (CASE WHEN elem1__.type = 'text' THEN elem1__.value END)) FROM json_each(CASE WHEN json_type("products"."tags") = 'array' THEN "products"."tags" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT +value AS v FROM json_each(?1))) = (SELECT count(DISTINCT v) FROM (SELECT +value AS v FROM json_each(?1)) AS elem1__set)) ELSE 0 END) ORDER BY "products"."created_at" DESC, "products"."id" DESC [["sale"]]
 	// {"attrs.color":"red"}
 	// [E2071] field 'attrs.color' is not filterable
@@ -480,7 +480,7 @@ func Example_patches() {
 	fmt.Println(err)
 	// Output:
 	// {"name":"Cordless drill","stock":null,"attrs":{"color":"blue","legacy":null}}
-	// postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [[legacy] {"color":"blue"} Cordless drill]
+	// postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [{legacy} {"color":"blue"} Cordless drill]
 	// sqlite   SET "attrs" = json_patch(COALESCE("attrs", '{}'), ?1), "name" = ?2, "stock" = NULL [{"color":"blue","legacy":null} Cordless drill]
 	// [{"op":"array_append","path":"/tags","value":"clearance"},{"op":"replace","path":"/price","value":19.99}]
 	// postgres SET "tags" = array_append(COALESCE("tags", '{}'), $1), "price" = $2 [clearance 19.99]

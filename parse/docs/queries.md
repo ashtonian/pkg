@@ -92,7 +92,7 @@ A `map[string]any` or `json.RawMessage` field is a JSON document (`jsonb` on Pos
 postgres WHERE "products"."attrs" @> $1::jsonb … [{"color":"red","dims":{"w":10}}]
 sqlite   WHERE (CASE WHEN "products"."attrs" IS NULL THEN NULL ELSE (CASE WHEN json_type("products"."attrs") = 'object' THEN (EXISTS (SELECT 1 FROM json_each("products"."attrs") je1 WHERE je1.key = ?1 AND (je1.type = 'text' AND je1.atom = ?2)) AND EXISTS … [color red dims w 10]
 {"tags":{"$contains":["sale"]}}
-postgres WHERE "products"."tags" @> $1 … [[sale]]
+postgres WHERE "products"."tags" @> $1 … [{sale}]
 …
 {"attrs.color":"red"}
 [E2071] field 'attrs.color' is not filterable
@@ -447,7 +447,7 @@ type Product struct {
 <!-- output of Example_filterOperators -->
 ```text
 {"category":"tools","name":{"$in":["saw","drill"]}}
-postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools [saw drill]]
+postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools {saw,drill}]
 sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT +value AS v FROM json_each(?2))) … [tools ["saw","drill"]]
 {"price":{"$gte":10,"$lt":100},"stock":{"$null":false}}
 postgres WHERE (("products"."price" >= $1 AND "products"."price" < $2) AND "products"."stock" IS NOT NULL) … [10 100]
@@ -499,7 +499,7 @@ SQLite searches with `LIKE '%cordless drill%'` — a phrase, where PostgreSQL's 
 <!-- output of Example_patches -->
 ```text
 {"name":"Cordless drill","stock":null,"attrs":{"color":"blue","legacy":null}}
-postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [[legacy] {"color":"blue"} Cordless drill]
+postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [{legacy} {"color":"blue"} Cordless drill]
 sqlite   SET "attrs" = json_patch(COALESCE("attrs", '{}'), ?1), "name" = ?2, "stock" = NULL [{"color":"blue","legacy":null} Cordless drill]
 [{"op":"array_append","path":"/tags","value":"clearance"},{"op":"replace","path":"/price","value":19.99}]
 postgres SET "tags" = array_append(COALESCE("tags", '{}'), $1), "price" = $2 [clearance 19.99]

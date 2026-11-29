@@ -275,6 +275,11 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a merge into a json column that changes a member", seed: storedDocumentSeed("raw", `{"a":1}`), body: `{"raw":{"b":{"c":3},"a":null}}`, changed: true},
 		{name: "the same array", seed: func(r *storedPatchRow) { r.Tags = []string{"x", "y"} }, body: `{"tags":["x","y"]}`},
 		{name: "an array in another order", seed: func(r *storedPatchRow) { r.Tags = []string{"x", "y"} }, body: `{"tags":["y","x"]}`, changed: true},
+		// PostgreSQL's array literal quotes, escapes or delimits with each
+		// of these, and reads an unquoted NULL as NULL.
+		{name: "an array of texts an array literal quotes", body: `{"tags":["NULL","a,b","{c}","say \"hi\"","back\\slash"," ",""]}`, changed: true},
+		{name: "the same array of texts an array literal quotes", seed: func(r *storedPatchRow) { r.Tags = []string{"NULL", `say "hi"`, `back\slash`} },
+			body: `{"tags":["NULL","say \"hi\"","back\\slash"]}`},
 		{name: "a cleared array that is empty", seed: func(r *storedPatchRow) { r.Tags = []string{} }, body: `{"tags":null}`},
 		{name: "an append to a NULL array", seed: func(r *storedPatchRow) { r.Tags = nil }, body: `[{"op":"array_append","path":"/tags","value":"x"}]`, changed: true},
 		{name: "an integer appended", body: `[{"op":"array_append","path":"/counts","value":9007199254740993}]`, changed: true},
