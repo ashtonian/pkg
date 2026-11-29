@@ -17,7 +17,8 @@ func (a FacetsAnswer) MarshalJSON() ([]byte, error) {
 	answer := struct {
 		Facets map[string][]FacetBucket `json:"facets"`
 	}{facets}
-	return json.Marshal(answer)
+	data, err := json.Marshal(answer)
+	return data, err
 }
 
 // PatchAnswer is a patch's answer, for one row or for the rows a batch
@@ -39,7 +40,8 @@ func (a PatchAnswer[T]) MarshalJSON() ([]byte, error) {
 		Updated []T            `json:"updated"`
 		Failed  []PatchFailure `json:"failed,omitempty"`
 	}{updated, a.Failed}
-	return json.Marshal(answer)
+	data, err := json.Marshal(answer)
+	return data, err
 }
 
 // PatchFailure is one key of a batch patch that updated no row. Code and

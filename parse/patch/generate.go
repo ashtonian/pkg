@@ -15,10 +15,12 @@ import (
 // GeneratePatchSchema generates a PatchSchema from struct tags on type T.
 func GeneratePatchSchema[T any](g *core.SchemaGenerator) (*PatchSchema, error) {
 	t := reflect.TypeFor[T]()
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
-	return generatePatchSchema(g, t, false)
+	patchSchema, err := generatePatchSchema(g, t, false)
+	return patchSchema, err
 }
 
 // GenerateServerPatchSchema generates the patch schema of the server's own
@@ -28,29 +30,37 @@ func GeneratePatchSchema[T any](g *core.SchemaGenerator) (*PatchSchema, error) {
 // field-name tag hides (`json:"-"`) is addressed by its column.
 func GenerateServerPatchSchema[T any](g *core.SchemaGenerator) (*PatchSchema, error) {
 	t := reflect.TypeFor[T]()
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
-	return generatePatchSchema(g, t, true)
+	serverPatchSchema, err := generatePatchSchema(g, t, true)
+	return serverPatchSchema, err
 }
 
 // serverFieldName returns the patch path name of a server field: its
 // external name, or its column when the field-name tag hides it. ok is false
 // for a field that is not a server field.
 func serverFieldName(g *core.SchemaGenerator, field *core.Field) (name string, ok bool) {
-	if !field.Tags().Parse.Server {
+	tags := field.Tags()
+	if !tags.Parse.Server {
 		return "", false
 	}
-	if field.External() != "" {
-		return field.External(), true
+	external := field.External()
+	if external != "" {
+		name = field.External()
+		return name, true
 	}
 	col, ok, err := g.FieldColumn(field)
-	return col, ok && err == nil
+	ok = ok && err == nil
+	return col, ok
 }
 
 func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (*PatchSchema, error) {
-	if t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected struct type, got %s", t.Kind())
+	kind := t.Kind()
+	if kind != reflect.Struct {
+		err := fmt.Errorf("expected struct type, got %s", t.Kind())
+		return nil, err
 	}
 
 	tableName, err := g.TableName(t)
@@ -74,7 +84,8 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 			// Nothing creates rows through a patch, so every patch of the
 			// field would change it. The server's own write is not a
 			// request's: a server field may stay immutable.
-			return nil, fmt.Errorf("field %s: an immutable field cannot have the patch capability", field.GoName())
+			err = fmt.Errorf("field %s: an immutable field cannot have the patch capability", field.GoName())
+			return nil, err
 		}
 		// Refused here rather than when a request writes it: the path would
 		// be offered and then fail every write. A value decodes into the
@@ -85,7 +96,8 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 		}
 		err = jsonkeys.CheckDecodable(field.Type())
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		fieldName := field.External()
 		if serverField {
@@ -100,13 +112,15 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 
 		info, err := g.FieldType(field)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 		fieldType := info.Type
 
 		nullable := acceptsNull(field.Type(), bounds)
 		var allowedOps []PatchOp
-		if opsTag := tags.PatchOps; opsTag != "" {
+		opsTag := tags.PatchOps
+		if opsTag != "" {
 			for p := range strings.SplitSeq(opsTag, ",") {
 				p = strings.TrimSpace(p)
 				if p == "" {
@@ -114,33 +128,47 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 				}
 				op := PatchOp(p)
 				if !IsValidOp(op) {
-					return nil, fmt.Errorf("field %s: unknown patch operation %q", field.GoName(), p)
+					err = fmt.Errorf("field %s: unknown patch operation %q", field.GoName(), p)
+					return nil, err
 				}
 				if op == PatchOpRemove && !nullable && tags.Relation == "" {
-					if mustHoldElement(field.Type(), bounds) {
-						return nil, fmt.Errorf("field %s: patch operation remove empties the array, which minitems %d refuses", field.GoName(), *bounds.MinItems)
+					v := field.Type()
+					if mustHoldElement(v, bounds) {
+						err = fmt.Errorf("field %s: patch operation remove empties the array, which minitems %d refuses", field.GoName(), *bounds.MinItems)
+						return nil, err
 					}
-					return nil, fmt.Errorf("field %s: %w (core.IsNullableType: a pointer, slice, map or interface, or a type whose zero value writes NULL and scans NULL back, such as sql.NullString), got %s", field.GoName(), ErrRemoveNeedsNull, gowalker.TypeText(field.Type()))
+					err = fmt.Errorf("field %s: %w (core.IsNullableType: a pointer, slice, map or interface, or a type whose zero value writes NULL and scans NULL back, such as sql.NullString), got %s", field.GoName(), ErrRemoveNeedsNull, gowalker.TypeText(field.Type()))
+					return nil, err
 				}
-				if op == PatchOpArrayAppend && isFixedArray(field.Type()) {
-					return nil, fmt.Errorf("field %s: array_append cannot grow a fixed-size array (%s)", field.GoName(), gowalker.TypeText(field.Type()))
+				matched := op == PatchOpArrayAppend && isFixedArray(field.Type())
+				if matched {
+					err = fmt.Errorf("field %s: array_append cannot grow a fixed-size array (%s)", field.GoName(), gowalker.TypeText(field.Type()))
+					return nil, err
 				}
 				allowedOps = append(allowedOps, op)
 			}
 		} else {
 			defaults, configured, err := defaultOpsFor(g, fieldType)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
-			if isFixedArray(field.Type()) {
+			v := field.Type()
+			if isFixedArray(v) {
 				// A fixed-size array cannot grow.
-				defaults = slices.DeleteFunc(defaults, func(op PatchOp) bool { return op == PatchOpArrayAppend })
+				defaults = slices.DeleteFunc(defaults, func(op PatchOp) bool {
+					del := op == PatchOpArrayAppend
+					return del
+				})
 			}
 			switch {
 			case !nullable:
 				// Only advertise what applies: removing a non-nullable
 				// field has no representation on any backend.
-				defaults = slices.DeleteFunc(defaults, func(op PatchOp) bool { return op == PatchOpRemove })
+				defaults = slices.DeleteFunc(defaults, func(op PatchOp) bool {
+					del := op == PatchOpRemove
+					return del
+				})
 			case !configured && len(defaults) > 0 && !slices.Contains(defaults, PatchOpRemove):
 				// A nullable scalar can be cleared: a merge-patch null or
 				// a remove sets it to NULL.
@@ -151,7 +179,8 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 
 		sqlColumn, err := g.ColumnName(fieldName, tags.Column)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
 		}
 
 		var validators []Validator
@@ -161,11 +190,13 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 		}
 		if !bounds.IsZero() {
 			if tags.Relation != "" {
-				return nil, fmt.Errorf("field %s: minlen, maxlen, min, max, minitems and maxitems do not apply to a relation", field.GoName())
+				err = fmt.Errorf("field %s: minlen, maxlen, min, max, minitems and maxitems do not apply to a relation", field.GoName())
+				return nil, err
 			}
 			err = bounds.Check(info)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 			if bounds.BoundsValues() {
 				validators = append(validators, boundsValidator(bounds, info))
@@ -184,17 +215,20 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 		if tags.Relation != "" {
 			rel, err := g.RelationTag(walk, field)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
 			}
 			if len(rel.TargetColumns) == 1 {
 				err = checkRelationKeyType(field.Type())
 				if err != nil {
-					return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+					err = fmt.Errorf("field %s: %w", field.GoName(), err)
+					return nil, err
 				}
 			} else {
 				membership, err = tagMembership(g, field, rel)
 				if err != nil {
-					return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
+					err = fmt.Errorf("field %s: %w", field.GoName(), err)
+					return nil, err
 				}
 			}
 			relSchema = rel
@@ -203,8 +237,10 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 		}
 
 		path := core.FormatPointer(fieldName)
-		if _, duplicate := paths[path]; duplicate {
-			return nil, fmt.Errorf("field %s: duplicate patch path %q", field.GoName(), path)
+		_, duplicate := paths[path]
+		if duplicate {
+			fieldErr := fmt.Errorf("field %s: duplicate patch path %q", field.GoName(), path)
+			return nil, fieldErr
 		}
 		if membership != nil {
 			paths[path] = membership
@@ -224,7 +260,8 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 		}
 	}
 
-	return NewPatchSchema(tableName, paths)
+	patchSchema, newPatchSchemaErr := NewPatchSchema(tableName, paths)
+	return patchSchema, newPatchSchemaErr
 }
 
 // defaultOpsFor returns a fresh copy of the default operations for a field
@@ -233,18 +270,21 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 // package-level slice let configuring one resource rewrite another's allowed
 // operations, and race with its requests.
 func defaultOpsFor(g *core.SchemaGenerator, ft core.FieldType) (ops []PatchOp, configured bool, err error) {
-	if names, ok := g.DefaultPatchOps(ft); ok {
+	names, ok := g.DefaultPatchOps(ft)
+	if ok {
 		ops := make([]PatchOp, 0, len(names))
 		for _, name := range names {
 			op := PatchOp(strings.TrimSpace(name))
 			if !IsValidOp(op) {
-				return nil, true, fmt.Errorf("DefaultPatchOps[%s]: unknown patch operation %q", ft, name)
+				err = fmt.Errorf("DefaultPatchOps[%s]: unknown patch operation %q", ft, name)
+				return nil, true, err
 			}
 			ops = append(ops, op)
 		}
 		return ops, true, nil
 	}
-	return slices.Clone(defaultPatchOps[ft]), false, nil
+	patchOps := slices.Clone(defaultPatchOps[ft])
+	return patchOps, false, nil
 }
 
 // isFixedArray reports a Go array type (pointers followed): a value of
@@ -253,7 +293,8 @@ func isFixedArray(t reflect.Type) bool {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return t.Kind() == reflect.Array
+	ok := t.Kind() == reflect.Array
+	return ok
 }
 
 // defaultPatchOps maps FieldType to standard patch operators. It is
@@ -302,7 +343,8 @@ func DefaultPatchOps() map[core.FieldType][]PatchOp {
 // refuses them on a generated relation path (E2064); BuildPatchSQL refuses
 // one a hand-built schema allows (E2117).
 func relationPatchOps() []PatchOp {
-	return []PatchOp{PatchOpReplace, PatchOpAdd, PatchOpRemove}
+	patchOps := []PatchOp{PatchOpReplace, PatchOpAdd, PatchOpRemove}
+	return patchOps
 }
 
 // RelationKey is a target key column as a membership's keys hold it: the
@@ -322,7 +364,8 @@ type RelationKey struct {
 // null, so no column's type may be nullable.
 func RelationPath(rel *core.RelationSchema, key ...RelationKey) (*PathSchema, error) {
 	if len(key) == 0 {
-		return nil, errors.New("a relation's membership names its target key's columns")
+		err := errors.New("a relation's membership names its target key's columns")
+		return nil, err
 	}
 	if len(key) == 1 {
 		goType := reflect.SliceOf(key[0].Type)
@@ -356,17 +399,22 @@ func tagMembership(g *core.SchemaGenerator, field *core.Field, rel *core.Relatio
 	for i, target := range targets {
 		keys[i] = RelationKey{Type: target.Type(), Wire: target.Wire()}
 	}
-	return RelationPath(rel, keys...)
+	membership, err := RelationPath(rel, keys...)
+	return membership, err
 }
 
 // checkRelationKeyType refuses a membership type that is not a slice of
 // keys that cannot be null.
 func checkRelationKeyType(t reflect.Type) error {
-	if t.Kind() != reflect.Slice {
-		return fmt.Errorf("a relation's membership is a slice of keys, not %s", gowalker.TypeText(t))
+	kind := t.Kind()
+	if kind != reflect.Slice {
+		err := fmt.Errorf("a relation's membership is a slice of keys, not %s", gowalker.TypeText(t))
+		return err
 	}
-	if core.IsNullableType(t.Elem()) {
-		return fmt.Errorf("a relation's keys are never null, and %s's element %s can hold null; declare a key type without one", gowalker.TypeText(t), gowalker.TypeText(t.Elem()))
+	elem := t.Elem()
+	if core.IsNullableType(elem) {
+		err := fmt.Errorf("a relation's keys are never null, and %s's element %s can hold null; declare a key type without one", gowalker.TypeText(t), gowalker.TypeText(t.Elem()))
+		return err
 	}
 	return nil
 }

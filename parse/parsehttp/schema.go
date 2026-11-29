@@ -27,7 +27,8 @@ const perRequestCaching = "private, no-cache"
 // before the handler, which knows what picks the view and how long it
 // holds.
 func cachePerRequest(h http.Header) {
-	if len(h.Values("Cache-Control")) == 0 {
+	values := h.Values("Cache-Control")
+	if len(values) == 0 {
 		h.Set("Cache-Control", perRequestCaching)
 	}
 }
@@ -52,7 +53,7 @@ type resourceList struct {
 // to the WithErrorHandler hook alone.
 func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 	o := newOptions(opts)
-	return func(w http.ResponseWriter, r *http.Request) {
+	schemaHandler := func(w http.ResponseWriter, r *http.Request) {
 		resource := r.PathValue("resource")
 		if resource == "" {
 			o.serveSchema(w, r, http.StatusOK, resourceList{Resources: reg.ResourceNames()})
@@ -74,6 +75,7 @@ func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 		}
 		o.sendDocuments(w, r, "", []parse.EncodedSchema{doc}, "\n")
 	}
+	return schemaHandler
 }
 
 // SchemaListHandler returns a handler that serves {"schemas": [...]}, the
@@ -85,7 +87,7 @@ func SchemaHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 // answers it.
 func SchemaListHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFunc {
 	o := newOptions(opts)
-	return func(w http.ResponseWriter, r *http.Request) {
+	schemaListHandler := func(w http.ResponseWriter, r *http.Request) {
 		names := reg.ResourceNames()
 		if slices.ContainsFunc(names, reg.HasViews) {
 			cachePerRequest(w.Header())
@@ -101,6 +103,7 @@ func SchemaListHandler(reg *parse.SchemaRegistry, opts ...Option) http.HandlerFu
 		}
 		o.sendDocuments(w, r, `{"schemas":[`, docs, "]}\n")
 	}
+	return schemaListHandler
 }
 
 // sendDocuments answers 200 with docs between prefix and suffix, separated
@@ -173,7 +176,8 @@ func (o options) schemaFailed(w http.ResponseWriter, r *http.Request, err error)
 // §13.1.2), so W/"…" matches too.
 func noneMatch(r *http.Request, etag string) bool {
 	for _, header := range r.Header.Values("If-None-Match") {
-		if strings.TrimSpace(header) == "*" {
+		trimmed := strings.TrimSpace(header)
+		if trimmed == "*" {
 			return true
 		}
 		for tag := range entityTags(header) {
@@ -190,7 +194,7 @@ func noneMatch(r *http.Request, etag string) bool {
 // list is read tag by tag rather than split; reading stops at text that is
 // no tag.
 func entityTags(header string) iter.Seq[string] {
-	return func(yield func(string) bool) {
+	tags := func(yield func(string) bool) {
 		rest := header
 		for {
 			rest = strings.TrimLeft(rest, " \t,")
@@ -208,6 +212,7 @@ func entityTags(header string) iter.Seq[string] {
 			rest = rest[end+2:]
 		}
 	}
+	return tags
 }
 
 // serveSchema answers doc, or encodingFailed when doc cannot be encoded.

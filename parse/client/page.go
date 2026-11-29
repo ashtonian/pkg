@@ -36,7 +36,8 @@ func (p Page[T]) MarshalJSON() ([]byte, error) {
 	if p.Items == nil {
 		p.Items = []T{}
 	}
-	return json.Marshal(page(p))
+	data, err := json.Marshal(page(p))
+	return data, err
 }
 
 // ExpandedRows decodes the rows page expanded for relation (Page.Expanded)
@@ -53,7 +54,8 @@ func ExpandedRows[U, T any](page Page[T], relation string) (map[string]U, error)
 		var v U
 		err := json.Unmarshal(row, &v)
 		if err != nil {
-			return nil, fmt.Errorf("client: decode expanded %s row %s: %w", relation, key, err)
+			err = fmt.Errorf("client: decode expanded %s row %s: %w", relation, key, err)
+			return nil, err
 		}
 		out[key] = v
 	}

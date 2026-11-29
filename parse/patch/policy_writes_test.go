@@ -16,12 +16,13 @@ import (
 // document /other to move or copy from, and a native array /tags.
 func writesSchema() *patch.PatchSchema {
 	transfer := []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove, patch.PatchOpMove, patch.PatchOpCopy}
-	return newSchema("items", 20, map[string]*patch.PathSchema{
+	schema := newSchema("items", 20, map[string]*patch.PathSchema{
 		"/doc":    {AllowedOps: transfer, DataType: core.FieldTypeJSON, SQLColumn: "doc"},
 		"/doc/**": {AllowedOps: transfer, DataType: core.FieldTypeAny},
 		"/other":  {AllowedOps: transfer, DataType: core.FieldTypeJSON, SQLColumn: "other"},
 		"/tags":   {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove, patch.PatchOpArrayAppend}, DataType: core.FieldTypeArray, SQLColumn: "tags"},
 	})
+	return schema
 }
 
 func mustPolicy(t *testing.T, opts ...patch.PolicyOption) *patch.PatchPolicyConstraints {

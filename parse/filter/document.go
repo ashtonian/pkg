@@ -99,17 +99,22 @@ type node struct {
 func (n *node) number() any {
 	switch {
 	case n.flags&numberInt != 0:
-		return int64(n.value)
+		number := int64(n.value)
+		return number
 	case n.flags&numberUint != 0:
 		return n.value
 	case n.flags&numberFloat != 0:
-		return math.Float64frombits(n.value)
+		number := math.Float64frombits(n.value)
+		return number
 	}
 	return nil
 }
 
 // Text is the JSON text the Document was read from.
-func (d *Document) Text() string { return d.data[:d.text] }
+func (d *Document) Text() string {
+	text := d.data[:d.text]
+	return text
+}
 
 // entry is the document's entry i; ok is false for a nil or JSON null
 // Document, which has none.
@@ -117,7 +122,8 @@ func (d *Document) entry(i uint32) (*node, bool) {
 	if d == nil || len(d.nodes) == 0 {
 		return nil, false
 	}
-	return &d.nodes[i], true
+	p := &d.nodes[i]
+	return p, true
 }
 
 // top is the entry of the document's value, the first. A Document of no
@@ -135,26 +141,33 @@ func (d *Document) kindAt(i uint32) nodeKind {
 }
 
 // str is a string entry's unescaped text, or a number entry's decimal text.
-func (d *Document) str(n *node) string { return d.data[n.at : n.at+n.n] }
+func (d *Document) str(n *node) string {
+	str := d.data[n.at : n.at+n.n]
+	return str
+}
 
 // key is a member entry's key.
 func (d *Document) key(n *node) string {
 	if n.flags&keyLong == 0 {
-		return d.data[n.keyAt : n.keyAt+uint32(n.keyLen)]
+		key := d.data[n.keyAt : n.keyAt+uint32(n.keyLen)]
+		return key
 	}
 	at, length := uint32At(d.data, n.keyAt), uint32At(d.data, n.keyAt+4)
-	return d.data[at : at+length]
+	key := d.data[at : at+length]
+	return key
 }
 
 // uint32At reads the little-endian uint32 at s[at:at+4].
 func uint32At(s string, at uint32) uint32 {
-	return uint32(s[at]) | uint32(s[at+1])<<8 | uint32(s[at+2])<<16 | uint32(s[at+3])<<24
+	n := uint32(s[at]) | uint32(s[at+1])<<8 | uint32(s[at+2])<<16 | uint32(s[at+3])<<24
+	return n
 }
 
 // raw is a container entry's JSON text.
 func (d *Document) raw(n *node) string {
 	at, length := uint32(n.value>>32), uint32(n.value)
-	return d.data[at : at+length]
+	raw := d.data[at : at+length]
+	return raw
 }
 
 // member is the entry of obj's member key, a binary search of its sorted
@@ -166,15 +179,18 @@ func (d *Document) member(obj uint32, key string) (uint32, bool) {
 	}
 	members := d.nodes[n.at : n.at+n.n]
 	i, found := slices.BinarySearchFunc(members, key, func(m node, key string) int {
-		return strings.Compare(d.key(&m), key)
+		cmp := strings.Compare(d.key(&m), key)
+		return cmp
 	})
-	return n.at + uint32(i), found
+	count := n.at + uint32(i)
+	return count, found
 }
 
 // path is the entry at segs below the document's root; ok is false when a
 // segment is missing or crosses a value that is no object.
 func (d *Document) path(segs []string) (uint32, bool) {
-	return d.pathFrom(d.top(), segs)
+	pathFrom, dPathFrom := d.pathFrom(d.top(), segs)
+	return pathFrom, dPathFrom
 }
 
 // pathFrom is the entry at segs below entry at, as path finds one below
@@ -188,7 +204,8 @@ func (d *Document) pathFrom(at uint32, segs []string) (uint32, bool) {
 		}
 		at = next
 	}
-	return at, len(d.nodes) > 0
+	ok := len(d.nodes) > 0
+	return at, ok
 }
 
 // decoded is entry i decoded to generic JSON as decodeJSON decodes text —
@@ -202,7 +219,8 @@ func (d *Document) decoded(i uint32) (any, error) {
 		return nil, nil
 	}
 	if i == 0 {
-		return decodeJSON(d.Text())
+		decoded, err := decodeJSON(d.Text())
+		return decoded, err
 	}
 	switch n.kind {
 	case nodeFalse:
@@ -210,11 +228,14 @@ func (d *Document) decoded(i uint32) (any, error) {
 	case nodeTrue:
 		return true, nil
 	case nodeNumber:
-		return json.Number(d.str(n)), nil
+		decoded := json.Number(d.str(n))
+		return decoded, nil
 	case nodeString:
-		return d.str(n), nil
+		decoded := d.str(n)
+		return decoded, nil
 	case nodeArray, nodeObject:
-		return decodeJSON(d.raw(n))
+		decoded, err := decodeJSON(d.raw(n))
+		return decoded, err
 	}
 	return nil, nil
 }
@@ -235,7 +256,8 @@ func asDocument(v any) (*Document, bool) {
 	case *Document:
 		return d, true
 	case Document:
-		return &d, true
+		document := &d
+		return document, true
 	}
 	return nil, false
 }

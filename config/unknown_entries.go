@@ -41,7 +41,8 @@ import (
 // merged, a few lookups per source for each unknown key, as deep as the
 // key.
 func WithUnknownEntries(report func(ctx context.Context, unknown []UnknownKey) error) SourceOption {
-	return func(s *providerSource) { s.claimsUnknown, s.unknown = true, report }
+	sourceOption := func(s *providerSource) { s.claimsUnknown, s.unknown = true, report }
+	return sourceOption
 }
 
 // claimUnknown divides the input no field reads between the sources under
@@ -135,7 +136,8 @@ func (s *unknownSetters) claimant(raw []string) (int, bool) {
 		}
 		found = i
 	}
-	return found, found >= 0
+	ok := found >= 0
+	return found, ok
 }
 
 // setUnmerged reports whether layer i set a key on raw's path that never
@@ -148,7 +150,8 @@ func (s *unknownSetters) setUnmerged(i int, raw []string) bool {
 		return true
 	}
 	for n := range raw {
-		if m[string(encodePath(nil, raw[:n]))] {
+		path := encodePath(nil, raw[:n])
+		if m[string(path)] {
 			return true
 		}
 	}
@@ -223,7 +226,10 @@ func reportUnknown(ctx context.Context, layers []*layer, claimed [][]UnknownKey)
 		if len(keys) == 0 {
 			continue
 		}
-		slices.SortFunc(keys, func(a, b UnknownKey) int { return strings.Compare(a.Key, b.Key) })
+		slices.SortFunc(keys, func(a, b UnknownKey) int {
+			cmp := strings.Compare(a.Key, b.Key)
+			return cmp
+		})
 		keys = slices.Compact(keys)
 		if y.unknownReport != nil {
 			err := abandoned(ctx)
@@ -232,7 +238,8 @@ func reportUnknown(ctx context.Context, layers []*layer, claimed [][]UnknownKey)
 			}
 			err = y.unknownReport(ctx, slices.Clone(keys))
 			if err != nil {
-				return nil, fmt.Errorf("reporting unknown keys in %s: %w: %w", y.name, ErrValidation, err)
+				err = fmt.Errorf("reporting unknown keys in %s: %w: %w", y.name, ErrValidation, err)
+				return nil, err
 			}
 		}
 		accepted = append(accepted, keys...)
@@ -252,7 +259,10 @@ func (e *UnknownKeysError) withKeys(t reflect.Type, keys []UnknownKey) *UnknownK
 		out = &UnknownKeysError{Type: t}
 	}
 	out.Keys = append(out.Keys, keys...)
-	slices.SortFunc(out.Keys, func(a, b UnknownKey) int { return strings.Compare(a.Key, b.Key) })
+	slices.SortFunc(out.Keys, func(a, b UnknownKey) int {
+		cmp := strings.Compare(a.Key, b.Key)
+		return cmp
+	})
 	out.Keys = slices.Compact(out.Keys)
 	return out
 }

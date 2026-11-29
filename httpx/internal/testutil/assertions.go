@@ -81,7 +81,8 @@ func AssertErrorContains(t *testing.T, err error, expected string) {
 		t.Error("expected an error, got nil")
 		return
 	}
-	if !strings.Contains(err.Error(), expected) {
+	msg := err.Error()
+	if !strings.Contains(msg, expected) {
 		t.Errorf("expected error containing %q, got %q", expected, err.Error())
 	}
 }
@@ -131,7 +132,8 @@ func AssertRequestHeaderContains(t *testing.T, req *http.Request, key, expected 
 // AssertNil checks that a value is nil.
 func AssertNil(t *testing.T, v any) {
 	t.Helper()
-	if v != nil && !reflect.ValueOf(v).IsNil() {
+	unexpected := v != nil && !reflect.ValueOf(v).IsNil()
+	if unexpected {
 		t.Errorf("expected nil, got %v", v)
 	}
 }
@@ -139,7 +141,8 @@ func AssertNil(t *testing.T, v any) {
 // AssertNotNil checks that a value is not nil.
 func AssertNotNil(t *testing.T, v any) {
 	t.Helper()
-	if v == nil || reflect.ValueOf(v).IsNil() {
+	unexpected := v == nil || reflect.ValueOf(v).IsNil()
+	if unexpected {
 		t.Error("expected non-nil value")
 	}
 }

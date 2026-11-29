@@ -17,7 +17,8 @@ type envTagCfg struct {
 
 func loadEnvTag(t *testing.T, environ ...string) (*envTagCfg, error) {
 	t.Helper()
-	return Load[envTagCfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return environ }), WithSkipValidation())
+	envTag, err := Load[envTagCfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return environ }), WithSkipValidation())
+	return envTag, err
 }
 
 // An env tag's variables are read as written, without the prefix. The
@@ -40,7 +41,10 @@ func TestEnvTag_ReadsNamedVariables(t *testing.T) {
 
 // The environment is read only under WithEnvPrefix, tagged names included.
 func TestEnvTag_NotReadWithoutAPrefix(t *testing.T) {
-	got, err := Load[envTagCfg](t.Context(), WithEnviron(func() []string { return []string{"PORT=80"} }), WithSkipValidation())
+	got, err := Load[envTagCfg](t.Context(), WithEnviron(func() []string {
+		values := []string{"PORT=80"}
+		return values
+	}), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Zero(t, got.Port)
 }
@@ -52,7 +56,10 @@ func TestEnvTag_AmbiguousWithAnotherKey(t *testing.T) {
 		Port  int  `koanf:"port" env:"APP_DEBUG"`
 		Debug bool `koanf:"debug"`
 	}
-	_, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"APP_DEBUG=1"} }), WithSkipValidation())
+	_, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string {
+		values := []string{"APP_DEBUG=1"}
+		return values
+	}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "APP_DEBUG (could set debug or port)")
 }

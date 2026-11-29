@@ -18,14 +18,18 @@ import (
 // afterwards.
 func flakyThenCacheable() http.RoundTripper {
 	var n atomic.Int32
-	return stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+	thenCacheable := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 		h := http.Header{"Date": {time.Now().UTC().Format(http.TimeFormat)}}
-		if n.Add(1) == 1 {
-			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: h, Body: http.NoBody, Request: r}, nil
+		count := n.Add(1)
+		if count == 1 {
+			response := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: h, Body: http.NoBody, Request: r}
+			return response, nil
 		}
 		h.Set("Cache-Control", "max-age=60")
-		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("ok")), Request: r}, nil
+		response := &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("ok")), Request: r}
+		return response, nil
 	})
+	return thenCacheable
 }
 
 func getTwice(t *testing.T, c *http.Client) {
@@ -52,11 +56,13 @@ func TestClientMetricsHookSeesRetriesAndCacheEvents(t *testing.T) {
 		getTwice(t, c)
 		// The cache wraps retry: the first call misses once and is retried
 		// below the cache; the second is a hit.
-		if hook.Retries.Load() != 1 || hook.CacheMisses.Load() != 1 || hook.CacheHits.Load() != 1 {
+		unexpected := hook.Retries.Load() != 1 || hook.CacheMisses.Load() != 1 || hook.CacheHits.Load() != 1
+		if unexpected {
 			t.Fatalf("retries=%d misses=%d hits=%d, want 1/1/1",
 				hook.Retries.Load(), hook.CacheMisses.Load(), hook.CacheHits.Load())
 		}
-		if hook.Requests.Load() != 2 || hook.Responses.Load() != 2 {
+		unexpected = hook.Requests.Load() != 2 || hook.Responses.Load() != 2
+		if unexpected {
 			t.Fatalf("requests=%d responses=%d, want one per call", hook.Requests.Load(), hook.Responses.Load())
 		}
 	})
@@ -72,10 +78,12 @@ func TestExplicitLayerHooksOverrideTheClientHook(t *testing.T) {
 			WithMetrics(clientHook),
 		))
 		getTwice(t, c)
-		if clientHook.Retries.Load() != 0 || clientHook.CacheHits.Load() != 0 || clientHook.CacheMisses.Load() != 0 {
+		unexpected := clientHook.Retries.Load() != 0 || clientHook.CacheHits.Load() != 0 || clientHook.CacheMisses.Load() != 0
+		if unexpected {
 			t.Fatal("an explicit layer hook replaces the client hook for that layer")
 		}
-		if retryHook.Retries.Load() != 1 || cacheHook.CacheHits.Load() != 1 {
+		unexpected = retryHook.Retries.Load() != 1 || cacheHook.CacheHits.Load() != 1
+		if unexpected {
 			t.Fatalf("layer hooks: retries=%d hits=%d", retryHook.Retries.Load(), cacheHook.CacheHits.Load())
 		}
 	})
@@ -108,7 +116,8 @@ func TestMultiHookForwardsRetryCauses(t *testing.T) {
 		if !slices.Equal(causes.causes, []RetryCause{RetryCauseStatus}) {
 			t.Fatalf("causes = %v, want [status]", causes.causes)
 		}
-		if causes.Retries.Load() != 1 || plain.Retries.Load() != 1 {
+		unexpected := causes.Retries.Load() != 1 || plain.Retries.Load() != 1
+		if unexpected {
 			t.Fatal("every hook still receives OnRetry")
 		}
 	})
@@ -119,17 +128,21 @@ func TestLatencyHookKeepsABoundedWindow(t *testing.T) {
 	for _, ms := range []int{300, 100, 200} {
 		h.OnResponse(nil, nil, time.Duration(ms)*time.Millisecond, nil)
 	}
-	if got := h.Recent(); !slices.Equal(got, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond}) {
+	got := h.Recent()
+	if !slices.Equal(got, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond}) {
 		t.Fatalf("Recent = %v, want the last two, oldest first", got)
 	}
-	if h.Count() != 3 || h.Sum() != 600*time.Millisecond || h.Avg() != 200*time.Millisecond {
+	unexpected := h.Count() != 3 || h.Sum() != 600*time.Millisecond || h.Avg() != 200*time.Millisecond
+	if unexpected {
 		t.Fatalf("aggregates cover every sample: count=%d sum=%s avg=%s", h.Count(), h.Sum(), h.Avg())
 	}
-	if h.Min() != 100*time.Millisecond || h.Max() != 300*time.Millisecond {
+	unexpected = h.Min() != 100*time.Millisecond || h.Max() != 300*time.Millisecond
+	if unexpected {
 		t.Fatalf("min=%s max=%s", h.Min(), h.Max())
 	}
 	h.Reset()
-	if h.Count() != 0 || len(h.Recent()) != 0 || h.Max() != 0 {
+	unexpected = h.Count() != 0 || len(h.Recent()) != 0 || h.Max() != 0
+	if unexpected {
 		t.Fatal("Reset clears aggregates and window")
 	}
 }

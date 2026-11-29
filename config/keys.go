@@ -56,11 +56,13 @@ var (
 // opaque reports a type decoding hands its input whole: it decodes itself,
 // or it is an interface.
 func opaque(t reflect.Type) bool {
-	if t.Kind() == reflect.Interface {
+	kind := t.Kind()
+	if kind == reflect.Interface {
 		return true
 	}
 	p := reflect.PointerTo(t)
-	return p.Implements(mapstructureUnmarshaler) || t.Kind() == reflect.Struct && p.Implements(textUnmarshaler)
+	ok := p.Implements(mapstructureUnmarshaler) || t.Kind() == reflect.Struct && p.Implements(textUnmarshaler)
+	return ok
 }
 
 func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
@@ -69,22 +71,29 @@ func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
 	}
 	t = derefType(t)
 	if opaque(t) {
-		return w.whole(t, data, path)
+		whole := w.whole(t, data, path)
+		return whole
 	}
 	v := reflect.ValueOf(data)
 	switch {
 	case t.Kind() == reflect.Struct && v.Kind() == reflect.Map:
-		return w.structMap(t, v, path)
+		structMap := w.structMap(t, v, path)
+		return structMap
 	case isBranch(t) && derefValue(v).Kind() == reflect.Struct && derefValue(v).Type() == t:
-		return w.section(t, v, path)
+		section := w.section(t, v, path)
+		return section
 	case t.Kind() == reflect.Map && v.Kind() == reflect.Map:
-		return w.mapValues(t, v, path)
+		mapValues := w.mapValues(t, v, path)
+		return mapValues
 	case t.Kind() == reflect.Map && isList(v):
-		return w.elements(t, v, path) // mapstructure merges a list of maps into one map
+		elements := w.elements(t, v, path) // mapstructure merges a list of maps into one map
+		return elements
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && isList(v):
-		return w.elements(t.Elem(), v, path)
+		elements := w.elements(t.Elem(), v, path)
+		return elements
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && v.Kind() == reflect.Map:
-		return w.value(t.Elem(), data, path.index(0)) // weakly typed: a map is a one-element slice
+		value := w.value(t.Elem(), data, path.index(0)) // weakly typed: a map is a one-element slice
+		return value
 	}
 	return data
 }
@@ -94,10 +103,13 @@ func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
 // state the merge's copy would lose, such as netip.Addr, is its text; where t
 // is an interface, so is each such struct data holds.
 func (w *keyWalk) whole(t reflect.Type, data any, path keyPath) any {
-	if t.Kind() == reflect.Interface {
-		return dynamicInput(data, path, w.failText)
+	kind := t.Kind()
+	if kind == reflect.Interface {
+		whole := dynamicInput(data, path, w.failText)
+		return whole
 	}
-	if t.Kind() != reflect.Struct || !reflect.PointerTo(t).Implements(textUnmarshaler) {
+	matched := t.Kind() != reflect.Struct || !reflect.PointerTo(t).Implements(textUnmarshaler)
+	if matched {
 		return data
 	}
 	text, ok, err := mergeText(reflect.ValueOf(data))
@@ -123,7 +135,8 @@ func (w *keyWalk) failText(at keyPath) {
 func (w *keyWalk) section(t reflect.Type, v reflect.Value, path keyPath) any {
 	n, err := schemaOf(t)
 	if err != nil {
-		return v.Interface()
+		section := v.Interface()
+		return section
 	}
 	v = derefValue(v)
 	if len(n.unkeyed) > 0 {
@@ -135,11 +148,13 @@ func (w *keyWalk) section(t reflect.Type, v reflect.Value, path keyPath) any {
 			out[m.seg.name] = w.elem(anyType, m.declared(), vals[0], path.child(m.seg)).Interface()
 		}
 	}
-	return wholeMap(out)
+	section := wholeMap(out)
+	return section
 }
 
 func isList(v reflect.Value) bool {
-	return v.Kind() == reflect.Slice || v.Kind() == reflect.Array
+	ok := v.Kind() == reflect.Slice || v.Kind() == reflect.Array
+	return ok
 }
 
 // structMap rewrites the keys of map v, decoded into struct type t. A map
@@ -147,7 +162,8 @@ func isList(v reflect.Value) bool {
 func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 	n, err := schemaOf(t)
 	if err != nil {
-		return v.Interface()
+		structMap := v.Interface()
+		return structMap
 	}
 	out := reflect.MakeMapWithSize(mapStringAnyType, v.Len())
 	written := make(map[string]reflect.Value, v.Len())
@@ -167,9 +183,11 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 			} else {
 				at := path.member(k)
 				u := UnknownKey{Key: diagnosticPath(w.schema, at).String()}
-				if u.Key == at.String() {
-					if closest := closestField(n, k); closest != "" {
-						u.Suggestion = path.field(closest).String()
+				atString := at.String()
+				if u.Key == atString {
+					field := closestField(n, k)
+					if field != "" {
+						u.Suggestion = path.field(field).String()
 					}
 				}
 				w.unknown = append(w.unknown, u)
@@ -178,21 +196,24 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 			continue
 		}
 		key, ft, tag := f.key, f.sf.Type, f.sf.Tag
-		if prev, dup := claimed[key]; dup {
+		prev, dup := claimed[key]
+		if dup {
 			w.spelledTwice(path.field(key), prev, k)
 			continue
 		}
 		claimed[key] = k
 		if alias {
 			at := path.field(key)
-			if safe := diagnosticPath(w.schema, at); len(safe) < len(at) {
+			safe := diagnosticPath(w.schema, at)
+			if len(safe) < len(at) {
 				w.aliased = append(w.aliased, safe.String()+" (sensitive contents)")
 			} else {
 				w.aliased = append(w.aliased, fmt.Sprintf("%s (now %s)", path.field(k), at))
 			}
 		}
 		raw := written[k]
-		if s, ok := stringValue(raw); ok && jsonFormat(tag) {
+		s, ok := stringValue(raw)
+		if ok && jsonFormat(tag) {
 			parsed, err := parseJSON([]byte(s))
 			if err != nil {
 				w.notJSON = append(w.notJSON, w.jsonProblem(path.field(key), s, err))
@@ -202,12 +223,15 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 			raw = reflect.ValueOf(&parsed).Elem() // JSON null stays an explicit null
 		}
 		val := w.elem(out.Type().Elem(), ft, raw, path.field(key))
-		if sep, ok := tag.Lookup("sep"); ok && val.Kind() == reflect.String {
+		sep, ok := tag.Lookup("sep")
+		matched := ok && val.Kind() == reflect.String
+		if matched {
 			val = reflect.ValueOf(splitList(val.String(), sep))
 		}
 		out = setMapValue(out, reflect.ValueOf(key).Convert(out.Type().Key()), val)
 	}
-	return keepWhole(v, out)
+	structMap := keepWhole(v, out)
+	return structMap
 }
 
 // mapValues follows the values of map v, set for a map of type declared,
@@ -222,14 +246,16 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 // or the decoder to refuse.
 func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keyPath) any {
 	if v.IsNil() {
-		return v.Interface()
+		mapValues := v.Interface()
+		return mapValues
 	}
 	elem := declared.Elem()
 	t := v.Type()
 	source := t == mapStringAnyType || t == reflect.TypeFor[wholeMap]()
 	if !source {
 		m, ok := textKeyedMap(v, func(k string, e reflect.Value) any {
-			return w.elem(t.Elem(), elem, e, path.key(k)).Interface()
+			entry := w.elem(t.Elem(), elem, e, path.key(k)).Interface()
+			return entry
 		})
 		if ok {
 			return m
@@ -242,11 +268,15 @@ func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keyPath
 		for _, k := range v.MapKeys() {
 			out = setMapValue(out, k, w.elem(t.Elem(), elem, v.MapIndex(k), path.key(entryName(k))))
 		}
-		return keepWhole(v, out)
+		mapValues := keepWhole(v, out)
+		return mapValues
 	}
 	written := make(map[string]string, v.Len()) // an entry's text → the key it was written as
 	out := reflect.MakeMapWithSize(t, v.Len())
-	for _, k := range slices.SortedFunc(slices.Values(v.MapKeys()), func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) }) {
+	for _, k := range slices.SortedFunc(slices.Values(v.MapKeys()), func(a, b reflect.Value) int {
+		cmp := strings.Compare(a.String(), b.String())
+		return cmp
+	}) {
 		name := k.String()
 		text, err := codec.canonical(name)
 		if err == nil {
@@ -260,7 +290,8 @@ func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keyPath
 		written[name] = k.String()
 		out = setMapValue(out, reflect.ValueOf(name).Convert(t.Key()), w.elem(t.Elem(), elem, v.MapIndex(k), path.key(name)))
 	}
-	return keepWhole(v, out)
+	mapValues := keepWhole(v, out)
+	return mapValues
 }
 
 // spelledTwice records that a source set the key at under two spellings.
@@ -280,7 +311,8 @@ func (w *keyWalk) spelledTwice(at keyPath, first, second string) {
 // keys, and it replaces what lies beneath it whole. Its entries are still
 // named, and found, by their keys' text (see keyCodec).
 func textKeyedMap(v reflect.Value, entry func(key string, value reflect.Value) any) (m wholeMap, ok bool) {
-	if !keysAsText(v.Type().Key()) {
+	key := v.Type().Key()
+	if !keysAsText(key) {
 		return nil, false
 	}
 	m = make(wholeMap, v.Len())
@@ -298,10 +330,12 @@ func textKeyedMap(v reflect.Value, entry func(key string, value reflect.Value) a
 // decode hook may read a named type its own way ("red" for a color whose
 // codec writes "1"), which no text the codec writes would survive.
 func keysAsText(t reflect.Type) bool {
-	if t.PkgPath() != "" {
+	pkgPath := t.PkgPath()
+	if pkgPath != "" {
 		return false
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.String,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
@@ -313,16 +347,21 @@ func keysAsText(t reflect.Type) bool {
 // elements follows each element of list v into type elem. A nil slice stays
 // nil.
 func (w *keyWalk) elements(elem reflect.Type, v reflect.Value, path keyPath) any {
-	if v.Kind() == reflect.Slice && v.IsNil() {
-		return v.Interface()
+	kind := v.Kind()
+	if kind == reflect.Slice && v.IsNil() {
+		elements := v.Interface()
+		return elements
 	}
 	out := reflect.New(v.Type()).Elem()
-	if v.Kind() == reflect.Slice {
+	kind = v.Kind()
+	if kind == reflect.Slice {
 		out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 	}
 	for i := range v.Len() {
 		val := w.elem(v.Type().Elem(), elem, v.Index(i), path.index(i))
-		if !val.Type().AssignableTo(out.Type().Elem()) {
+		valType := val.Type()
+		typeElem := out.Type().Elem()
+		if !valType.AssignableTo(typeElem) {
 			wide := reflect.MakeSlice(reflect.TypeFor[[]any](), v.Len(), v.Len())
 			for j := range i {
 				wide.Index(j).Set(out.Index(j))
@@ -331,28 +370,34 @@ func (w *keyWalk) elements(elem reflect.Type, v reflect.Value, path keyPath) any
 		}
 		out.Index(i).Set(val)
 	}
-	return out.Interface()
+	elements := out.Interface()
+	return elements
 }
 
 // elem rewrites one held value, decoded into t, and returns it as a value
 // ready for its container, widened if the rewrite changed its type.
 func (w *keyWalk) elem(held, t reflect.Type, v reflect.Value, path keyPath) reflect.Value {
-	if v.Kind() == reflect.Interface {
+	kind := v.Kind()
+	if kind == reflect.Interface {
 		v = v.Elem()
 	}
 	if !v.IsValid() {
-		return reflect.Zero(held)
+		elem := reflect.Zero(held)
+		return elem
 	}
 	r := reflect.ValueOf(w.value(t, v.Interface(), path))
 	if !r.IsValid() {
-		return reflect.Zero(held)
+		elem := reflect.Zero(held)
+		return elem
 	}
 	return r
 }
 
 // A sep rewrite can turn a typed map's string into a list.
 func setMapValue(out, key, val reflect.Value) reflect.Value {
-	if !val.Type().AssignableTo(out.Type().Elem()) {
+	valType := val.Type()
+	elem := out.Type().Elem()
+	if !valType.AssignableTo(elem) {
 		wide := reflect.MakeMapWithSize(reflect.MapOf(out.Type().Key(), reflect.TypeFor[any]()), out.Len()+1)
 		for it := out.MapRange(); it.Next(); {
 			wide.SetMapIndex(it.Key(), it.Value())
@@ -365,21 +410,26 @@ func setMapValue(out, key, val reflect.Value) reflect.Value {
 
 // stringValue is the text v holds, when it holds a string.
 func stringValue(v reflect.Value) (string, bool) {
-	if v.Kind() == reflect.Interface {
+	kind := v.Kind()
+	if kind == reflect.Interface {
 		v = v.Elem()
 	}
-	if !v.IsValid() || v.Kind() != reflect.String {
+	matched := !v.IsValid() || v.Kind() != reflect.String
+	if matched {
 		return "", false
 	}
-	return v.String(), true
+	vString := v.String()
+	return vString, true
 }
 
 // jsonProblem names a key whose string is not JSON, by the line the parser
 // stopped on; the parser's message, which can quote the text, is left out.
 func (w *keyWalk) jsonProblem(at keyPath, s string, err error) string {
 	shown := diagnosticPath(w.schema, at).orRoot()
-	if line := parserLine(err, []byte(s)); line > 0 {
-		return fmt.Sprintf("%s (line %d)", shown, line)
+	line := parserLine(err, []byte(s))
+	if line > 0 {
+		jsonProblem := fmt.Sprintf("%s (line %d)", shown, line)
+		return jsonProblem
 	}
 	return shown
 }
@@ -390,7 +440,8 @@ func aliasNames(tag reflect.StructTag) []string {
 	if !ok {
 		return nil
 	}
-	return strings.Split(v, ",")
+	names := strings.Split(v, ",")
+	return names
 }
 
 // textKeyed is data with each map keyed by anything but strings, held in
@@ -399,7 +450,8 @@ func aliasNames(tag reflect.StructTag) []string {
 // origins see one tree. What needs no change is shared.
 func textKeyed(data map[string]any) map[string]any {
 	out, _ := stringKeysIn(data)
-	return out.(map[string]any)
+	keyed := out.(map[string]any)
+	return keyed
 }
 
 func stringKeysIn(v any) (any, bool) {
@@ -407,7 +459,8 @@ func stringKeysIn(v any) (any, bool) {
 	case map[string]any:
 		var out map[string]any
 		for k, e := range x {
-			if n, changed := stringKeysIn(e); changed {
+			n, changed := stringKeysIn(e)
+			if changed {
 				if out == nil {
 					out = maps.Clone(x)
 				}
@@ -431,7 +484,8 @@ func stringKeysIn(v any) (any, bool) {
 		for i, e := range x {
 			switch e.(type) {
 			case map[string]any, map[any]any:
-				if n, changed := stringKeysIn(e); changed {
+				n, changed := stringKeysIn(e)
+				if changed {
 					if out == nil {
 						out = slices.Clone(x)
 					}

@@ -26,19 +26,24 @@ type TokenTransport struct {
 // NewTokenTransport binds each source to a distinct HTTP(S) origin.
 func NewTokenTransport(base http.RoundTripper, bindings ...TokenBinding) (*TokenTransport, error) {
 	if base == nil || len(bindings) == 0 {
-		return nil, invalidConfig("token auth: base and bindings are required")
+		err := invalidConfig("token auth: base and bindings are required")
+		return nil, err
 	}
 	t := &TokenTransport{base: base, bindings: make(map[Origin]TokenBinding, len(bindings))}
 	for _, binding := range bindings {
 		origin, err := ParseOrigin(binding.URL)
 		if err != nil {
-			return nil, invalidConfig("token auth: %v", err)
+			err = invalidConfig("token auth: %v", err)
+			return nil, err
 		}
 		if binding.Source == nil {
-			return nil, invalidConfig("token auth: source is nil")
+			err = invalidConfig("token auth: source is nil")
+			return nil, err
 		}
-		if _, exists := t.bindings[origin]; exists {
-			return nil, invalidConfig("token auth: duplicate origin %s", origin)
+		_, exists := t.bindings[origin]
+		if exists {
+			err = invalidConfig("token auth: duplicate origin %s", origin)
+			return nil, err
 		}
 		t.bindings[origin] = binding
 	}
@@ -48,21 +53,26 @@ func NewTokenTransport(base http.RoundTripper, bindings ...TokenBinding) (*Token
 func (t *TokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	origin := OriginOf(req.URL)
 	binding, bound := t.bindings[origin]
-	if !bound || requestAuthorityOrigin(req) != origin {
-		return t.base.RoundTrip(req)
+	matched := !bound || requestAuthorityOrigin(req) != origin
+	if matched {
+		roundTrip, err := t.base.RoundTrip(req)
+		return roundTrip, err
 	}
 	token, _, err := binding.Source.Token(req.Context())
 	if err != nil {
 		closeRequestBody(req)
-		return nil, &tokenRefreshError{cause: err}
+		err = &tokenRefreshError{cause: err}
+		return nil, err
 	}
 	clone := cloneRequest(req)
 	if token != "" {
 		clone.Header.Set("Authorization", "Bearer "+token)
 	} else if binding.InitialAuth != nil {
-		if err := binding.InitialAuth.AddAuth(clone); err != nil {
+		addAuthErr := binding.InitialAuth.AddAuth(clone)
+		if addAuthErr != nil {
 			closeRequestBody(req)
-			return nil, &tokenRefreshError{cause: err}
+			err = &tokenRefreshError{cause: addAuthErr}
+			return nil, err
 		}
 	}
 	resp, err := t.base.RoundTrip(clone)
@@ -77,18 +87,21 @@ func (t *TokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		err = errors.New("empty access token")
 	}
 	if err != nil {
-		return nil, &tokenRefreshError{cause: err}
+		err = &tokenRefreshError{cause: err}
+		return nil, err
 	}
 	replay := cloneRequest(req)
 	if req.Body != nil && req.Body != http.NoBody {
 		body, err := req.GetBody()
 		if err != nil {
-			return nil, fmt.Errorf("httpx: token replay body: %w", err)
+			err = fmt.Errorf("httpx: token replay body: %w", err)
+			return nil, err
 		}
 		replay.Body = body
 	}
 	replay.Header.Set("Authorization", "Bearer "+token)
-	return t.base.RoundTrip(replay)
+	roundTrip, roundTripErr := t.base.RoundTrip(replay)
+	return roundTrip, roundTripErr
 }
 
 func (t *TokenTransport) CloseIdleConnections()     { closeIdleConnections(t.base) }
@@ -96,15 +109,18 @@ func (t *TokenTransport) Unwrap() http.RoundTripper { return t.base }
 
 // WithTokenAuth attaches credentials before cache lookup and replays a 401 once.
 func WithTokenAuth(originURL string, src TokenSource) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.tokenBindings = append(cfg.tokenBindings, TokenBinding{URL: originURL, Source: src})
 	}
+	return option
 }
 
 // WithTokenAuthT adds token authentication to a custom chain. Place it outside
 // caching so the replay uses the new token's identity partition.
 func WithTokenAuthT(bindings ...TokenBinding) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewTokenTransport(base, bindings...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewTokenTransport(base, bindings...))
+		return transportFunc, err
 	}
+	return transportFunc
 }

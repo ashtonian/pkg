@@ -88,7 +88,8 @@ type LoggingOption func(*LoggingTransport)
 // nothing.
 func NewLoggingTransport(base http.RoundTripper, hook LoggingHook, opts ...LoggingOption) (*LoggingTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("logging: base transport is nil")
+		err := invalidConfig("logging: base transport is nil")
+		return nil, err
 	}
 	t := &LoggingTransport{
 		base:    base,
@@ -102,7 +103,8 @@ func NewLoggingTransport(base http.RoundTripper, hook LoggingHook, opts ...Loggi
 		opt(t)
 	}
 	if t.urlRedactorSet && t.urlRedactor == nil {
-		return nil, invalidConfig("logging: URL redactor is nil")
+		err := invalidConfig("logging: URL redactor is nil")
+		return nil, err
 	}
 	return t, nil
 }
@@ -119,29 +121,32 @@ func NewLoggingTransport(base http.RoundTripper, hook LoggingHook, opts ...Loggi
 // runs synchronously without a context and must be safe for concurrent use.
 // This does not sanitize arbitrary non-URL error text.
 func WithURLRedactor(redact func(url.URL) (url.URL, error)) LoggingOption {
-	return func(t *LoggingTransport) {
+	loggingOption := func(t *LoggingTransport) {
 		t.urlRedactor, t.urlRedactorSet = redact, true
 	}
+	return loggingOption
 }
 
 // WithSensitiveHeaders redacts the named headers in addition to the
 // defaults. Names are matched case-insensitively.
 func WithSensitiveHeaders(names ...string) LoggingOption {
-	return func(t *LoggingTransport) {
+	loggingOption := func(t *LoggingTransport) {
 		for _, n := range names {
 			t.headers[http.CanonicalHeaderKey(n)] = struct{}{}
 		}
 	}
+	return loggingOption
 }
 
 // WithSensitiveQueryParams redacts the named query parameters in addition
 // to the defaults. Names are matched case-insensitively.
 func WithSensitiveQueryParams(names ...string) LoggingOption {
-	return func(t *LoggingTransport) {
+	loggingOption := func(t *LoggingTransport) {
 		for _, n := range names {
 			t.params[strings.ToLower(n)] = struct{}{}
 		}
 	}
+	return loggingOption
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -174,14 +179,15 @@ func (t *LoggingTransport) requestSnapshot(req *http.Request) *http.Request {
 		TransferEncoding: append([]string(nil), req.TransferEncoding...),
 		Host:             req.Host,
 	}
-	return snap.WithContext(req.Context())
+	requestSnapshot := snap.WithContext(req.Context())
+	return requestSnapshot
 }
 
 func (t *LoggingTransport) responseSnapshot(resp *http.Response, req *http.Request) *http.Response {
 	if resp == nil {
 		return nil
 	}
-	return &http.Response{
+	responseSnapshot := &http.Response{
 		Status:           resp.Status,
 		StatusCode:       resp.StatusCode,
 		Proto:            resp.Proto,
@@ -194,6 +200,7 @@ func (t *LoggingTransport) responseSnapshot(resp *http.Response, req *http.Reque
 		Uncompressed:     resp.Uncompressed,
 		Request:          req,
 	}
+	return responseSnapshot
 }
 
 func (t *LoggingTransport) redactHeader(h http.Header) http.Header {
@@ -203,7 +210,8 @@ func (t *LoggingTransport) redactHeader(h http.Header) http.Header {
 	out := make(http.Header, len(h))
 	for k, v := range h {
 		ck := http.CanonicalHeaderKey(k)
-		if _, sensitive := t.headers[ck]; sensitive {
+		_, sensitive := t.headers[ck]
+		if sensitive {
 			out[ck] = []string{Redacted}
 			continue
 		}
@@ -229,7 +237,8 @@ func (t *LoggingTransport) redactURLString(raw string) string {
 	if err != nil {
 		return Redacted
 	}
-	return t.redactURL(u).String()
+	redactURLString := t.redactURL(u).String()
+	return redactURLString
 }
 
 // redactError returns err for a hook: its text with every URL it names —
@@ -245,7 +254,8 @@ func (t *LoggingTransport) redactError(err error, reqURL *url.URL) error {
 		}
 		safe := t.redactURLString(raw)
 		replacements[raw] = safe
-		if unquoted, uerr := url.PathUnescape(raw); uerr == nil && unquoted != raw {
+		unquoted, uerr := url.PathUnescape(raw)
+		if uerr == nil && unquoted != raw {
 			replacements[unquoted] = safe
 			replacements[quotedURL(unquoted)] = quotedURL(safe)
 		}
@@ -257,13 +267,18 @@ func (t *LoggingTransport) redactError(err error, reqURL *url.URL) error {
 	for len(pending) > 0 {
 		current := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		if urlErr, ok := current.(*url.Error); ok {
+		urlErr, ok := current.(*url.Error)
+		if ok {
 			replace(urlErr.URL)
 		}
-		if joined, ok := current.(interface{ Unwrap() []error }); ok {
+		joined, ok := current.(interface{ Unwrap() []error })
+		if ok {
 			pending = append(pending, joined.Unwrap()...)
-		} else if next := errors.Unwrap(current); next != nil {
-			pending = append(pending, next)
+		} else {
+			next := errors.Unwrap(current)
+			if next != nil {
+				pending = append(pending, next)
+			}
 		}
 	}
 	if reqURL != nil {
@@ -280,7 +295,10 @@ func (t *LoggingTransport) redactError(err error, reqURL *url.URL) error {
 	for raw := range replacements {
 		raws = append(raws, raw)
 	}
-	slices.SortFunc(raws, func(a, b string) int { return len(b) - len(a) })
+	slices.SortFunc(raws, func(a, b string) int {
+		cmp := len(b) - len(a)
+		return cmp
+	})
 	pairs := make([]string, 0, 2*len(raws))
 	for _, raw := range raws {
 		pairs = append(pairs, raw, replacements[raw])
@@ -288,12 +306,14 @@ func (t *LoggingTransport) redactError(err error, reqURL *url.URL) error {
 	if len(pairs) > 0 {
 		msg = strings.NewReplacer(pairs...).Replace(msg)
 	}
-	return errors.New(msg)
+	err = errors.New(msg)
+	return err
 }
 
 func quotedURL(value string) string {
 	quoted := strconv.Quote(value)
-	return quoted[1 : len(quoted)-1]
+	s := quoted[1 : len(quoted)-1]
+	return s
 }
 
 var errorHTTPURL = regexp.MustCompile(`(?i)https?://[^\s<>"\x60]+`)
@@ -306,35 +326,44 @@ func (t *LoggingTransport) redactURL(u *url.URL) *url.URL {
 	if t.urlRedactor != nil {
 		c.RawPath = ""
 		if c.Opaque != "" {
-			return &url.URL{Opaque: Redacted}
+			redactURL := &url.URL{Opaque: Redacted}
+			return redactURL
 		}
 		var ok bool
 		c, ok = applyURLRedactor(t.urlRedactor, c)
 		if !ok {
-			return &url.URL{Opaque: Redacted}
+			redactURL := &url.URL{Opaque: Redacted}
+			return redactURL
 		}
 		c.RawPath = ""
 		c = t.redactURLCredentials(c)
-		if c.Opaque != "" || c.String() == "" || (c.Scheme != "" && (c.Host == "" || (c.Scheme != "http" && c.Scheme != "https"))) {
-			return &url.URL{Opaque: Redacted}
+		matched := c.Opaque != "" || c.String() == "" || (c.Scheme != "" && (c.Host == "" || (c.Scheme != "http" && c.Scheme != "https")))
+		if matched {
+			redactURL := &url.URL{Opaque: Redacted}
+			return redactURL
 		}
-		if _, err := url.Parse(c.String()); err != nil {
-			return &url.URL{Opaque: Redacted}
+		_, err := url.Parse(c.String())
+		if err != nil {
+			redactURL := &url.URL{Opaque: Redacted}
+			return redactURL
 		}
 	}
-	return &c
+	redactURL := &c
+	return redactURL
 }
 
 // A policy is an observational boundary: its failure cannot change whether
 // the request is sent, nor expose its input through a panic/error diagnostic.
 func applyURLRedactor(redact func(url.URL) (url.URL, error), input url.URL) (result url.URL, ok bool) {
 	defer func() {
-		if recover() != nil {
+		r := recover()
+		if r != nil {
 			result, ok = url.URL{}, false
 		}
 	}()
 	result, err := redact(input)
-	return result, err == nil
+	ok = err == nil
+	return result, ok
 }
 
 func (t *LoggingTransport) redactURLCredentials(c url.URL) url.URL {
@@ -351,7 +380,8 @@ func (t *LoggingTransport) redactURLCredentials(c url.URL) url.URL {
 	}
 	changed := false
 	for k := range q {
-		if _, sensitive := t.params[strings.ToLower(k)]; sensitive {
+		_, sensitive := t.params[strings.ToLower(k)]
+		if sensitive {
 			q[k] = []string{Redacted}
 			changed = true
 		}

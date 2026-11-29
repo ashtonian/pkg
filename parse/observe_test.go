@@ -88,7 +88,8 @@ func TestDescribe(t *testing.T) {
 					return want
 				}
 				var lock []stage
-				if tt.dialect.Name() == "postgres" {
+				dialect := tt.dialect.Name()
+				if dialect == "postgres" {
 					require.NotNil(t, unguarded.Lock)
 					lock = []stage{{"lock", unguarded.Lock.Args}}
 				} else {

@@ -25,27 +25,32 @@ import (
 func FacetKeys(v any, f *FieldSchema) ([]string, error) {
 	err := checkFacetKeys(f)
 	if err != nil {
-		return nil, facetKeyError(f, err)
+		err = facetKeyError(f, err)
+		return nil, err
 	}
-	return facetKeys(v, f)
+	keys, err := facetKeys(v, f)
+	return keys, err
 }
 
 // facetKeys is FacetKeys of a field whose facet keys are checked
 // (checkFacetKeys).
 func facetKeys(v any, f *FieldSchema) ([]string, error) {
 	if f.Path != nil {
-		return pathFacetKeys(v, f)
+		keys, err := pathFacetKeys(v, f)
+		return keys, err
 	}
 	if f.DataType != core.FieldTypeArray {
 		key, ok, err := columnFacetKey(v, f)
 		if err != nil || !ok {
 			return nil, err
 		}
-		return []string{key}, nil
+		keys := []string{key}
+		return keys, nil
 	}
 	v, err := core.Deref(v)
 	if err != nil {
-		return nil, facetKeyError(f, err)
+		err = facetKeyError(f, err)
+		return nil, err
 	}
 	if v == nil {
 		return nil, nil
@@ -58,10 +63,12 @@ func facetKeys(v any, f *FieldSchema) ([]string, error) {
 	default:
 		a, err = columnArray(f, v)
 		if err != nil {
-			return nil, fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+			err = fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+			return nil, err
 		}
 	}
-	return a.distinctKeys(f)
+	keys, err := a.distinctKeys(f)
+	return keys, err
 }
 
 // distinctKeys are the array's elements' facet keys, each once, in the
@@ -71,7 +78,8 @@ func (a *scalarArray) distinctKeys(f *FieldSchema) ([]string, error) {
 	for i := range a.len() {
 		key, ok, err := a.key(i)
 		if err != nil {
-			return nil, facetKeyError(f, err)
+			err = facetKeyError(f, err)
+			return nil, err
 		}
 		if ok {
 			keys.add(key)
@@ -84,7 +92,8 @@ func (a *scalarArray) distinctKeys(f *FieldSchema) ([]string, error) {
 func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 	d, err := readDocument(doc)
 	if err != nil {
-		return nil, fmt.Errorf("facet %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("facet %s: %w", f.ExternalName, err)
+		return nil, err
 	}
 	i, ok := d.path(f.Path.Segments)
 	if !ok {
@@ -93,12 +102,15 @@ func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 	if f.DataType != core.FieldTypeArray {
 		key, ok, err := memberFacetKey(d.scalarAt(i), f.DataType)
 		if err != nil || !ok {
-			return nil, facetKeyError(f, err)
+			err = facetKeyError(f, err)
+			return nil, err
 		}
-		return []string{key}, nil
+		keys := []string{key}
+		return keys, nil
 	}
 	a := memberArray(f, d, i, ok)
-	return a.distinctKeys(f)
+	keys, distinctKeysErr := a.distinctKeys(f)
+	return keys, distinctKeysErr
 }
 
 // memberFacetKey is s's key as a member of type t reads it (pathMember):
@@ -151,14 +163,16 @@ func valueFacetKey(info core.TypeInfo, v any) (string, bool, error) {
 // scalar type, and false for none (NULL, or a non-finite number).
 func columnFacetKey(v any, f *FieldSchema) (string, bool, error) {
 	key, ok, err := valueFacetKey(scalarInfo(f), v)
-	return key, ok, facetKeyError(f, err)
+	err = facetKeyError(f, err)
+	return key, ok, err
 }
 
 func facetKeyError(f *FieldSchema, err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("facet %s: %w", f.ExternalName, err)
+	err = fmt.Errorf("facet %s: %w", f.ExternalName, err)
+	return err
 }
 
 // distinctKeys collects keys in first-seen order, each once.

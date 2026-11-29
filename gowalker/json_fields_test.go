@@ -21,10 +21,12 @@ func jsonMembers(t testing.TB, v any) []string {
 		t.Fatal(err)
 	}
 	var members map[string]json.RawMessage
-	if err := json.Unmarshal(data, &members); err != nil {
+	err = json.Unmarshal(data, &members)
+	if err != nil {
 		t.Fatalf("%s: %v", data, err)
 	}
-	return slices.Sorted(maps.Keys(members))
+	sorted := slices.Sorted(maps.Keys(members))
+	return sorted
 }
 
 // fieldNames is the names e gives typ's fields, sorted.
@@ -44,7 +46,8 @@ func fieldNames(t testing.TB, e *gowalker.Engine, typ reflect.Type) []string {
 
 // oneField is a struct with one int field V under tag.
 func oneField(tag reflect.StructTag) reflect.Type {
-	return reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[int](), Tag: tag}})
+	field := reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[int](), Tag: tag}})
+	return field
 }
 
 // oneValue is a oneField value with V set, so omitempty and omitzero keep
@@ -52,7 +55,8 @@ func oneField(tag reflect.StructTag) reflect.Type {
 func oneValue(typ reflect.Type) any {
 	v := reflect.New(typ).Elem()
 	v.Field(0).SetInt(1)
-	return v.Interface()
+	vInterface := v.Interface()
+	return vInterface
 }
 
 // The name a json tag gives is the one json.Marshal writes, for every tag
@@ -74,13 +78,15 @@ func TestWithJSONFields_NamesAsJSONWrites(t *testing.T) {
 	for _, value := range values {
 		typ := oneField(reflect.StructTag("json:" + strconv.Quote(value)))
 		if value == "-" {
-			if got := fieldNames(t, e, typ); len(got) != 0 {
+			got := fieldNames(t, e, typ)
+			if len(got) != 0 {
 				t.Errorf("json:%q names %q; encoding/json skips the field", value, got)
 			}
 			continue
 		}
 		want := jsonMembers(t, oneValue(typ))
-		if got := fieldNames(t, e, typ); !slices.Equal(got, want) {
+		got := fieldNames(t, e, typ)
+		if !slices.Equal(got, want) {
 			t.Errorf("json:%q names %q; encoding/json writes %q", value, got, want)
 		}
 	}
@@ -132,7 +138,8 @@ func TestWithJSONFields_OtherKey(t *testing.T) {
 		B int `json:"ignored"`
 	}
 	got := fieldNames(t, engine(t, gowalker.WithJSONFields("api")), reflect.TypeFor[row]())
-	if want := []string{"B", "a"}; !slices.Equal(got, want) {
+	want := []string{"B", "a"}
+	if !slices.Equal(got, want) {
 		t.Errorf("names %q, want %q", got, want)
 	}
 }
@@ -152,11 +159,13 @@ type jsonUnexportedNamedPointer struct {
 func TestWithJSONFields_NamesAnUnexportedNamedEmbed(t *testing.T) {
 	leaves := engine(t, gowalker.WithJSONFields("json"))
 	got := fieldNames(t, leaves, reflect.TypeFor[jsonUnexportedNamed]())
-	if want := jsonMembers(t, jsonUnexportedNamed{}); !slices.Equal(got, want) {
+	want := jsonMembers(t, jsonUnexportedNamed{})
+	if !slices.Equal(got, want) {
 		t.Fatalf("names %q; encoding/json writes %q", got, want)
 	}
 	inner, _ := schemaFor[jsonUnexportedNamed](t, leaves).Root().Lookup("inner")
-	if inner == nil || inner.GoField().IsExported() {
+	unexpected := inner == nil || inner.GoField().IsExported()
+	if unexpected {
 		t.Fatalf("inner is %v", inner)
 	}
 
@@ -165,10 +174,12 @@ func TestWithJSONFields_NamesAnUnexportedNamedEmbed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := whole.Get(jsonUnexportedNamed{}); !errors.Is(err, gowalker.ErrAccess) {
+	_, err = whole.Get(jsonUnexportedNamed{})
+	if !errors.Is(err, gowalker.ErrAccess) {
 		t.Errorf("read the embed whole: %v", err)
 	}
-	if err := whole.Set(&jsonUnexportedNamed{}, jsonInner{}); !errors.Is(err, gowalker.ErrAccess) {
+	err = whole.Set(&jsonUnexportedNamed{}, jsonInner{})
+	if !errors.Is(err, gowalker.ErrAccess) {
 		t.Errorf("wrote the embed whole: %v", err)
 	}
 	err = schema.WalkValue(jsonUnexportedNamed{}, func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Continue, nil })
@@ -180,10 +191,13 @@ func TestWithJSONFields_NamesAnUnexportedNamedEmbed(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := jsonUnexportedNamed{jsonInner: jsonInner{ID: 3}}
-	if got, err := id.Get(v); err != nil || got.Interface() != 3 {
-		t.Errorf("inner.id reads %v, %v", got.Interface(), err)
+	gotId, err := id.Get(v)
+	unexpected = err != nil || gotId.Interface() != 3
+	if unexpected {
+		t.Errorf("inner.id reads %v, %v", gotId.Interface(), err)
 	}
-	if err := id.Set(&v, 7); err != nil || v.ID != 7 {
+	err = id.Set(&v, 7)
+	if err != nil || v.ID != 7 {
 		t.Errorf("inner.id wrote %d, %v", v.ID, err)
 	}
 
@@ -192,11 +206,13 @@ func TestWithJSONFields_NamesAnUnexportedNamedEmbed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := id.Set(&jsonUnexportedNamedPointer{}, 7, gowalker.WithPointerAllocation()); !errors.Is(err, gowalker.ErrAccess) {
+	err = id.Set(&jsonUnexportedNamedPointer{}, 7, gowalker.WithPointerAllocation())
+	if !errors.Is(err, gowalker.ErrAccess) {
 		t.Errorf("allocated an unexported embedded pointer: %v", err)
 	}
 	p := jsonUnexportedNamedPointer{&jsonInner{}}
-	if err := id.Set(&p, 7); err != nil || p.ID != 7 {
+	err = id.Set(&p, 7)
+	if err != nil || p.ID != 7 {
 		t.Errorf("inner.id wrote %d through the pointer, %v", p.ID, err)
 	}
 }
@@ -209,11 +225,13 @@ func TestWithJSONFields_Options(t *testing.T) {
 		"DashCommaName":   gowalker.DashCommaName(),
 		"nil":             nil,
 	} {
-		if _, err := gowalker.New(gowalker.WithJSONFields("json", option)); !errors.Is(err, gowalker.ErrSchema) {
+		_, err := gowalker.New(gowalker.WithJSONFields("json", option))
+		if !errors.Is(err, gowalker.ErrSchema) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := gowalker.New(gowalker.WithJSONFields("")); !errors.Is(err, gowalker.ErrSchema) {
+	_, err := gowalker.New(gowalker.WithJSONFields(""))
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Errorf("empty key: %v", err)
 	}
 	errRefused := errors.New("refused")
@@ -223,14 +241,16 @@ func TestWithJSONFields_Options(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := engine(t, gowalker.WithJSONFields("json", refuse)).Compile[jsonBase](); !errors.Is(err, errRefused) {
+	_, err = engine(t, gowalker.WithJSONFields("json", refuse)).Compile[jsonBase]()
+	if !errors.Is(err, errRefused) {
 		t.Errorf("ValidName did not apply: %v", err)
 	}
 	type nested struct {
 		Base jsonBase `json:"base"`
 	}
 	schema := schemaFor[nested](t, engine(t, gowalker.WithJSONFields("json", gowalker.NestedFields())))
-	if _, err := schema.ResolveText("base.name"); err != nil {
+	_, err = schema.ResolveText("base.name")
+	if err != nil {
 		t.Errorf("NestedFields did not apply: %v", err)
 	}
 }
@@ -258,18 +278,22 @@ func TestDropTies(t *testing.T) {
 	dropping := engine(t, gowalker.WithJSONFields("json"), gowalker.DropTies())
 	for _, typ := range []reflect.Type{tieType, tie} {
 		want := jsonMembers(t, reflect.New(typ).Elem().Interface())
-		if got := fieldNames(t, dropping, typ); !slices.Equal(got, want) {
+		got := fieldNames(t, dropping, typ)
+		if !slices.Equal(got, want) {
 			t.Errorf("%v: names %q; encoding/json writes %q", typ, got, want)
 		}
 	}
-	if _, err := engine(t, gowalker.WithJSONFields("json")).CompileType(tie); !errors.Is(err, gowalker.ErrSchema) {
+	_, err := engine(t, gowalker.WithJSONFields("json")).CompileType(tie)
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Errorf("a tie compiled without DropTies: %v", err)
 	}
 	byDepth := engine(t, gowalker.WithTaggedFields("json", gowalker.UntaggedName(strings.ToLower), gowalker.PromoteEmbedded()), gowalker.ResolveByDepth(), gowalker.DropTies())
-	if got := fieldNames(t, byDepth, tie); !slices.Equal(got, []string{"y"}) {
+	got := fieldNames(t, byDepth, tie)
+	if !slices.Equal(got, []string{"y"}) {
 		t.Errorf("ResolveByDepth with DropTies names %q", got)
 	}
-	if _, err := gowalker.New(gowalker.DropTies()); !errors.Is(err, gowalker.ErrSchema) {
+	_, err = gowalker.New(gowalker.DropTies())
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Errorf("DropTies without name resolution: %v", err)
 	}
 }
@@ -287,18 +311,21 @@ type jsonNamedField struct {
 func TestWithJSONFields_ValidNameOnAnUnexportedNamedEmbed(t *testing.T) {
 	errRefused := errors.New("refused")
 	check := func(refuse bool) gowalker.TagOption {
-		return gowalker.ValidName(func(name string) error {
+		validName := gowalker.ValidName(func(name string) error {
 			if refuse && name == "bad" {
 				return errRefused
 			}
 			return nil
 		})
+		return validName
 	}
 	for _, typ := range []reflect.Type{reflect.TypeFor[jsonNamedEmbed](), reflect.TypeFor[jsonNamedField]()} {
-		if _, err := engine(t, gowalker.WithJSONFields("json", check(true))).CompileType(typ); !errors.Is(err, errRefused) || !errors.Is(err, gowalker.ErrSchema) {
+		_, err := engine(t, gowalker.WithJSONFields("json", check(true))).CompileType(typ)
+		if !errors.Is(err, errRefused) || !errors.Is(err, gowalker.ErrSchema) {
 			t.Errorf("%v: the name was not refused: %v", typ, err)
 		}
-		if got := fieldNames(t, engine(t, gowalker.WithJSONFields("json", check(false))), typ); !slices.Equal(got, []string{"bad"}) {
+		got := fieldNames(t, engine(t, gowalker.WithJSONFields("json", check(false))), typ)
+		if !slices.Equal(got, []string{"bad"}) {
 			t.Errorf("%v: names %q", typ, got)
 		}
 	}
@@ -372,7 +399,8 @@ type tieOwnerShadowed struct {
 func TestWithJSONFields_TieSettledByTheView(t *testing.T) {
 	strict := engine(t, gowalker.WithJSONFields("json"))
 	row := reflect.TypeFor[TieOwnerRow]()
-	if got, want := fieldNames(t, strict, row), jsonMembers(t, TieOwnerRow{ID: "outer"}); !slices.Equal(got, want) {
+	got, want := fieldNames(t, strict, row), jsonMembers(t, TieOwnerRow{ID: "outer"})
+	if !slices.Equal(got, want) {
 		t.Fatalf("names %q; encoding/json writes %q", got, want)
 	}
 	schema := schemaFor[TieOwnerRow](t, strict)
@@ -380,12 +408,16 @@ func TestWithJSONFields_TieSettledByTheView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := id.Get(TieOwnerRow{ID: "outer"}); err != nil || got.Interface() != "outer" {
-		t.Errorf("ID reads %v, %v", got.Interface(), err)
+	gotId, err := id.Get(TieOwnerRow{ID: "outer"})
+	unexpected := err != nil || gotId.Interface() != "outer"
+	if unexpected {
+		t.Errorf("ID reads %v, %v", gotId.Interface(), err)
 	}
 
 	_, alone := strict.Compile[TieOwner]()
-	if conflict, ok := errors.AsType[*gowalker.NameConflict](alone); !ok || conflict.Owner != reflect.TypeFor[TieOwner]() {
+	conflict, ok := errors.AsType[*gowalker.NameConflict](alone)
+	unexpected = !ok || conflict.Owner != reflect.TypeFor[TieOwner]()
+	if unexpected {
 		t.Fatalf("TieOwner compiled alone: %v", alone)
 	}
 	var owner *gowalker.Shape
@@ -395,20 +427,27 @@ func TestWithJSONFields_TieSettledByTheView(t *testing.T) {
 		}
 	}
 	_, err = schema.At(owner)
-	if !errors.Is(err, gowalker.ErrSchema) || err.Error() != alone.Error() {
+	unexpected = !errors.Is(err, gowalker.ErrSchema) || err.Error() != alone.Error()
+	if unexpected {
 		t.Errorf("At(TieOwner) = %v, want %v", err, alone)
 	}
 	// Each call's error is the caller's to change.
-	if e, ok := errors.AsType[*gowalker.Error](err); ok {
+	e, ok := errors.AsType[*gowalker.Error](err)
+	if ok {
 		e.Op = "changed"
 	}
-	if c, ok := errors.AsType[*gowalker.NameConflict](err); ok {
+	c, ok := errors.AsType[*gowalker.NameConflict](err)
+	if ok {
 		c.Name = "changed"
 	}
-	if _, again := schema.At(owner); again.Error() != alone.Error() {
+	_, again := schema.At(owner)
+	msg := again.Error()
+	aloneMsg := alone.Error()
+	if msg != aloneMsg {
 		t.Errorf("At(TieOwner) after a caller changed its error = %v", again)
 	}
-	if fields := owner.Fields(); len(fields) != 0 {
+	fields := owner.Fields()
+	if len(fields) != 0 {
 		t.Errorf("the conflicted view lists %d fields", len(fields))
 	}
 
@@ -431,22 +470,28 @@ func TestWithJSONFields_TieSettledByTheView(t *testing.T) {
 			{Name: "Items", Type: reflect.TypeFor[map[string][]TieOwner]()},
 		}),
 	} {
-		if _, err := nested.CompileType(typ); !errors.Is(err, gowalker.ErrSchema) {
+		_, err = nested.CompileType(typ)
+		if !errors.Is(err, gowalker.ErrSchema) {
 			t.Errorf("%s: compiled: %v", name, err)
 		}
 	}
 	// The type of a field that lost its name is not on a path either.
-	if got, want := fieldNames(t, nested, reflect.TypeFor[tieOwnerShadowed]()), jsonMembers(t, tieOwnerShadowed{}); !slices.Equal(got, want) {
+	got, want = fieldNames(t, nested, reflect.TypeFor[tieOwnerShadowed]()), jsonMembers(t, tieOwnerShadowed{})
+	if !slices.Equal(got, want) {
 		t.Errorf("names %q; encoding/json writes %q", got, want)
 	}
 
 	// A conflict leaves a struct's view out, not the checks below it: a
 	// repeated tag key fails compilation with or without a conflict above it.
 	for _, typ := range []reflect.Type{reflect.TypeFor[tieOverBadTagRow](), reflect.TypeFor[okOverBadTagRow]()} {
-		if _, err := nested.CompileType(typ); !errors.Is(err, gowalker.ErrSchema) {
+		_, err = nested.CompileType(typ)
+		if !errors.Is(err, gowalker.ErrSchema) {
 			t.Errorf("%v compiled: %v", typ, err)
-		} else if _, ok := errors.AsType[*gowalker.TagError](err); !ok {
-			t.Errorf("%v: %v", typ, err)
+		} else {
+			_, ok = errors.AsType[*gowalker.TagError](err)
+			if !ok {
+				t.Errorf("%v: %v", typ, err)
+			}
 		}
 	}
 
@@ -457,7 +502,8 @@ func TestWithJSONFields_TieSettledByTheView(t *testing.T) {
 			continue
 		}
 		at, err := dropping.At(d.Field.Shape())
-		if err != nil || len(at.Root().Fields()) != 0 {
+		unexpected = err != nil || len(at.Root().Fields()) != 0
+		if unexpected {
 			t.Errorf("At(TieOwner) with DropTies: %v", err)
 		}
 	}
@@ -482,8 +528,9 @@ func TestResolveByDepth_RanksEachNameOnce(t *testing.T) {
 		Other int
 	}
 	strict := engine(t, gowalker.WithJSONFields("json"))
-	if got, want := fieldNames(t, strict, reflect.TypeFor[ranked]()), jsonMembers(t, ranked{}); !slices.Equal(got, want) {
-		t.Errorf("names %q; encoding/json writes %q", got, want)
+	names, want := fieldNames(t, strict, reflect.TypeFor[ranked]()), jsonMembers(t, ranked{})
+	if !slices.Equal(names, want) {
+		t.Errorf("names %q; encoding/json writes %q", names, want)
 	}
 	states := func(schema *gowalker.Schema) []string {
 		var got []string
@@ -494,13 +541,15 @@ func TestResolveByDepth_RanksEachNameOnce(t *testing.T) {
 		}
 		return got
 	}
-	want := []string{"rankDerived.Name:Shadowed", "rankExplicit.N:Named", "rankExplicit.N:Shadowed", "ranked.Other:Named"}
-	if got := states(schemaFor[ranked](t, strict)); !slices.Equal(got, want) {
+	want = []string{"rankDerived.Name:Shadowed", "rankExplicit.N:Named", "rankExplicit.N:Shadowed", "ranked.Other:Named"}
+	got := states(schemaFor[ranked](t, strict))
+	if !slices.Equal(got, want) {
 		t.Errorf("states %q, want %q", got, want)
 	}
 
 	field := func(name string, typ reflect.Type, tag reflect.StructTag) reflect.StructField {
-		return reflect.StructField{Name: name, Type: typ, Tag: tag, Anonymous: name == typ.Name()}
+		field := reflect.StructField{Name: name, Type: typ, Tag: tag, Anonymous: name == typ.Name()}
+		return field
 	}
 	contested := reflect.StructOf([]reflect.StructField{
 		field("TieA", reflect.TypeFor[TieA](), ""),
@@ -513,11 +562,13 @@ func TestResolveByDepth_RanksEachNameOnce(t *testing.T) {
 	})
 	_, err := strict.CompileType(contested)
 	conflict, ok := errors.AsType[*gowalker.NameConflict](err)
-	if !ok || conflict.Name != "x" || conflict.First.DeclaringType() != reflect.TypeFor[TieA]() || conflict.Second.DeclaringType() != reflect.TypeFor[TieB]() {
+	unexpected := !ok || conflict.Name != "x" || conflict.First.DeclaringType() != reflect.TypeFor[TieA]() || conflict.Second.DeclaringType() != reflect.TypeFor[TieB]()
+	if unexpected {
 		t.Fatalf("first conflict: %v", err)
 	}
 	dropping := engine(t, gowalker.WithJSONFields("json"), gowalker.DropTies())
-	if got, want := fieldNames(t, dropping, contested), jsonMembers(t, reflect.New(contested).Elem().Interface()); !slices.Equal(got, want) {
+	got, want = fieldNames(t, dropping, contested), jsonMembers(t, reflect.New(contested).Elem().Interface())
+	if !slices.Equal(got, want) {
 		t.Errorf("names %q; encoding/json writes %q", got, want)
 	}
 	schema, err := dropping.CompileType(contested)
@@ -525,7 +576,8 @@ func TestResolveByDepth_RanksEachNameOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = []string{"TieA.X:Tied", ".P1:Tied", "TieB.X:Tied", "DeepX.X:Shadowed", ".P2:Tied", ".P3:Tied", ".W:Named"}
-	if got := states(schema); !slices.Equal(got, want) {
+	got = states(schema)
+	if !slices.Equal(got, want) {
 		t.Errorf("states %q, want %q", got, want)
 	}
 }

@@ -50,7 +50,8 @@ type Kept map[string][]string
 func (k Kept) Cell(key string, col int) string {
 	row, ok := k[key]
 	if ok && col < len(row) {
-		return row[col]
+		cell := row[col]
+		return cell
 	}
 	return ""
 }
@@ -133,7 +134,8 @@ func render(header []string, rows [][]string) string {
 		b.WriteString("| " + strings.Join(row, " | ") + " |\n")
 	}
 	b.WriteString("\n")
-	return b.String()
+	bString := b.String()
+	return bString
 }
 
 // parseRows reads a region's body rows, by their first cell.
@@ -161,7 +163,8 @@ func splitRow(line string) []string {
 	var cell strings.Builder
 	inCode := false
 	for i := 0; i < len(line); i++ {
-		switch c := line[i]; {
+		c := line[i]
+		switch {
 		case c == '\\' && i+1 < len(line):
 			cell.WriteByte(c)
 			cell.WriteByte(line[i+1])
@@ -176,5 +179,6 @@ func splitRow(line string) []string {
 			cell.WriteByte(c)
 		}
 	}
-	return append(cells, strings.TrimSpace(cell.String()))
+	cells = append(cells, strings.TrimSpace(cell.String()))
+	return cells
 }

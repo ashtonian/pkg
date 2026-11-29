@@ -50,9 +50,11 @@ type Source struct {
 
 func (s Source) String() string {
 	if s.Name == "" {
-		return string(s.Kind)
+		text := string(s.Kind)
+		return text
 	}
-	return string(s.Kind) + " " + s.Name
+	text := string(s.Kind) + " " + s.Name
+	return text
 }
 
 // Origin is where one key's value came from: the input source that set it
@@ -108,7 +110,8 @@ func LoadSnapshot[T any](ctx context.Context, opts ...Option) (Snapshot[T], erro
 	if err != nil {
 		return Snapshot[T]{}, err
 	}
-	return Snapshot[T]{Config: l.cfg, Provenance: l.origins, UnknownKeys: l.unknown, Shadowed: l.shadowed}, nil
+	snapshot := Snapshot[T]{Config: l.cfg, Provenance: l.origins, UnknownKeys: l.unknown, Shadowed: l.shadowed}
+	return snapshot, nil
 }
 
 // originNode is what set one value of the merged tree. It mirrors the merge
@@ -138,7 +141,8 @@ type originNode struct {
 }
 
 func newOriginRoot() *originNode {
-	return &originNode{children: map[string]*originNode{}, merges: true}
+	originRoot := &originNode{children: map[string]*originNode{}, merges: true}
+	return originRoot
 }
 
 // labeler names the source of the values of one source's tree: one source
@@ -148,14 +152,18 @@ type labeler struct {
 	byPath func(path []string) Source // nil: every value is fixed's
 }
 
-func constant(src Source) labeler { return labeler{fixed: src} }
+func constant(src Source) labeler {
+	l := labeler{fixed: src}
+	return l
+}
 
 // at is the source of the value at path, raw.
 func (lb labeler) at(path []string) Source {
 	if lb.byPath == nil {
 		return lb.fixed
 	}
-	return lb.byPath(path)
+	source := lb.byPath(path)
+	return source
 }
 
 // defaults reports a default layer's labeler. A default exists to be
@@ -185,7 +193,8 @@ type originMerge struct {
 }
 
 func (m *originMerge) source() Source {
-	return m.label.at(m.path)
+	source := m.label.at(m.path)
+	return source
 }
 
 func (m *originMerge) enter(key string) {
@@ -225,7 +234,8 @@ func (m *originMerge) into(n *originNode, val any) *originNode {
 			return n
 		}
 	}
-	return m.node(val)
+	node := m.node(val)
+	return node
 }
 
 // edit merges e's elements into n, a list node; its other elements, and the
@@ -302,7 +312,8 @@ func (m *originMerge) node(val any) *originNode {
 // at rank: a list's element, which its list's source set.
 func setBy(val any, src Source, rank int) *originNode {
 	m := originMerge{label: constant(src), rank: rank, provenance: true}
-	return m.node(val)
+	node := m.node(val)
+	return node
 }
 
 // structureOf gives a map or list of any other type its entries' or
@@ -338,7 +349,8 @@ func (n *originNode) fill(merged any, filled *elementDefaults) int {
 		count := 0
 		for it := v.MapRange(); it.Next(); {
 			key := entryName(it.Key())
-			if child := n.children[key]; child != nil {
+			child := n.children[key]
+			if child != nil {
 				count += child.fill(it.Value().Interface(), filled)
 			} else {
 				child = filledOrigin(v, key, it.Value().Interface(), Source{Kind: SourceTag}, filled)
@@ -362,12 +374,14 @@ func (n *originNode) fill(merged any, filled *elementDefaults) int {
 // After every source merged, no source outranks what fills in.
 func filledOrigin(m reflect.Value, key string, val any, inherited Source, filled *elementDefaults) *originNode {
 	src := inherited
-	if kind, ok := filled.filledKind(m, key); ok {
+	kind, ok := filled.filledKind(m, key)
+	if ok {
 		src = Source{Kind: kind}
 	}
 	entries, ok := val.(map[string]any)
 	if !ok {
-		return setBy(val, src, -1)
+		origin := setBy(val, src, -1)
+		return origin
 	}
 	n := &originNode{src: src, rank: -1, merges: true, children: make(map[string]*originNode, len(entries))}
 	at := reflect.ValueOf(entries)
@@ -429,16 +443,19 @@ func (n *originNode) originOf(p keyPath) (o Origin, found bool) {
 		case node.children == nil && node.elems == nil:
 			// A value that is no map or list — a scalar, or null — that the
 			// key lies within: decoded whole from what that source set.
-			return Origin{Input: node.src, Exact: true}, true
+			o = Origin{Input: node.src, Exact: true}
+			return o, true
 		case s.kind == segIndex && node.elems != nil:
 			if s.index >= len(node.elems) {
-				return reshaped(node), true
+				o = reshaped(node)
+				return o, true
 			}
 			node = node.elems[s.index]
 		case s.kind == segIndex && s.index == 0:
 			// Weak decoding takes a map as a list's one element.
 		case s.kind == segIndex:
-			return reshaped(node), true
+			o = reshaped(node)
+			return o, true
 		case node.children != nil:
 			child := node.children[s.name]
 			if child == nil {
@@ -450,7 +467,8 @@ func (n *originNode) originOf(p keyPath) (o Origin, found bool) {
 			// element's entry replacing an earlier one's.
 			var child *originNode
 			for _, e := range slices.Backward(node.elems) {
-				if child = e.children[s.name]; child != nil {
+				child = e.children[s.name]
+				if child != nil {
 					break
 				}
 			}
@@ -461,20 +479,27 @@ func (n *originNode) originOf(p keyPath) (o Origin, found bool) {
 		}
 	}
 	if node.children == nil && node.elems == nil {
-		return Origin{Input: node.src, Exact: true}, true
+		o = Origin{Input: node.src, Exact: true}
+		return o, true
 	}
 	// A map or list decoded whole: a leaf, a sensitive one, an empty one.
-	if src, ok := node.uniform(); ok {
-		return Origin{Input: src, Exact: true}, true
+	src, ok := node.uniform()
+	if ok {
+		o = Origin{Input: src, Exact: true}
+		return o, true
 	}
-	return Origin{Input: Source{Kind: SourceMixed}, Exact: true}, true
+	o = Origin{Input: Source{Kind: SourceMixed}, Exact: true}
+	return o, true
 }
 
 func reshaped(n *originNode) Origin {
-	if src, ok := n.uniform(); ok {
-		return Origin{Input: src}
+	src, ok := n.uniform()
+	if ok {
+		origin := Origin{Input: src}
+		return origin
 	}
-	return Origin{Input: Source{Kind: SourceUnknown}}
+	origin := Origin{Input: Source{Kind: SourceUnknown}}
+	return origin
 }
 
 // envLabeler attributes each value of the environment layer to the variable
@@ -482,16 +507,20 @@ func reshaped(n *originNode) Origin {
 // its variable. A value no variable is found for is the layer's, named by
 // pattern.
 func envLabeler(pattern string, flat map[string]envVariable) labeler {
-	return labeler{byPath: func(path []string) Source {
+	l := labeler{byPath: func(path []string) Source {
 		// A key beneath one a variable set whole — a map's entries, a JSON
 		// value's keys — is that variable's.
 		for i := len(path); i > 0; i-- {
-			if v, ok := flat[strings.Join(path[:i], ".")]; ok {
-				return Source{Kind: SourceEnv, Name: v.name, Prefix: v.prefix}
+			v, ok := flat[strings.Join(path[:i], ".")]
+			if ok {
+				source := Source{Kind: SourceEnv, Name: v.name, Prefix: v.prefix}
+				return source
 			}
 		}
-		return Source{Kind: SourceEnv, Name: pattern}
+		source := Source{Kind: SourceEnv, Name: pattern}
+		return source
 	}}
+	return l
 }
 
 // annotationLabeler attributes values by an OriginProvider's annotations; a
@@ -510,36 +539,45 @@ func annotationLabeler(root *schemaNode, tree map[string]any, annotations map[st
 		}
 		p = annotationPath(root, p)
 		shown := diagnosticPath(root, p)
-		if _, _, err := root.walkTo(cursor{}, p); err != nil {
+		_, _, err = root.walkTo(cursor{}, p)
+		if err != nil {
 			if len(shown) < len(p) {
-				return labeler{}, fmt.Errorf("annotation %s: invalid key within sensitive contents", shown)
+				err = fmt.Errorf("annotation %s: invalid key within sensitive contents", shown)
+				return labeler{}, err
 			}
-			return labeler{}, fmt.Errorf("annotation %s: %w", key, err)
+			err = fmt.Errorf("annotation %s: %w", key, err)
+			return labeler{}, err
 		}
 		raw := make([]string, len(p))
 		for i, s := range p {
 			if s.kind != segField && s.kind != segKey {
-				return labeler{}, fmt.Errorf("annotation %s: annotate a list as a whole, not an element", shown)
+				err = fmt.Errorf("annotation %s: annotate a list as a whole, not an element", shown)
+				return labeler{}, err
 			}
 			raw[i] = s.name
 		}
 		if !rawPresent(tree, raw) {
-			return labeler{}, fmt.Errorf("annotation %s names a key the provider did not return", shown)
+			err = fmt.Errorf("annotation %s names a key the provider did not return", shown)
+			return labeler{}, err
 		}
 		at := strings.Join(raw, "\x00")
-		if prev, ok := named[at]; ok && byPath[at] != src {
-			return labeler{}, fmt.Errorf("annotations %s and %s name one key with different sources", prev, shown)
+		prev, ok := named[at]
+		if ok && byPath[at] != src {
+			err = fmt.Errorf("annotations %s and %s name one key with different sources", prev, shown)
+			return labeler{}, err
 		}
 		byPath[at], named[at] = src, shown.String()
 	}
-	return labeler{byPath: func(path []string) Source {
+	l := labeler{byPath: func(path []string) Source {
 		for i := len(path); i > 0; i-- {
-			if src, ok := byPath[strings.Join(path[:i], "\x00")]; ok {
+			src, ok := byPath[strings.Join(path[:i], "\x00")]
+			if ok {
 				return src
 			}
 		}
 		return fallback
-	}}, nil
+	}}
+	return l, nil
 }
 
 // Annotations follow the same field spelling and aliases as provider data,
@@ -582,7 +620,8 @@ func rawPresent(tree map[string]any, path []string) bool {
 		if !ok {
 			return false
 		}
-		if cur, ok = m[name]; !ok {
+		cur, ok = m[name]
+		if !ok {
 			return false
 		}
 	}
@@ -615,19 +654,21 @@ type stageChanges struct {
 }
 
 func newOriginRecorder(schema *schemaNode) *originRecorder {
-	return &originRecorder{schema: schema, tree: newOriginRoot(), rebuilt: map[reflect.Type]bool{}}
+	recorder := &originRecorder{schema: schema, tree: newOriginRoot(), rebuilt: map[reflect.Type]bool{}}
+	return recorder
 }
 
 // observeHook wraps hook, the composed custom decode hooks, to note each
 // target type it hands a map or list other than the one it was given.
 func (r *originRecorder) observeHook(hook mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc {
-	return func(from, to reflect.Value) (any, error) {
+	observeHook := func(from, to reflect.Value) (any, error) {
 		out, err := mapstructure.DecodeHookExec(hook, from, to)
 		if err == nil && replacedStructure(from, out) {
 			r.rebuilt[derefType(to.Type())] = true
 		}
 		return out, err
 	}
+	return observeHook
 }
 
 // replacedStructure reports a map or list in that out is not: a hook that
@@ -636,11 +677,13 @@ func replacedStructure(in reflect.Value, out any) bool {
 	for in.Kind() == reflect.Interface && !in.IsNil() {
 		in = in.Elem()
 	}
-	if in.Kind() != reflect.Map && in.Kind() != reflect.Slice {
+	matched := in.Kind() != reflect.Map && in.Kind() != reflect.Slice
+	if matched {
 		return false
 	}
 	o := reflect.ValueOf(out)
-	return !o.IsValid() || o.Type() != in.Type() || o.Pointer() != in.Pointer() || o.Len() != in.Len()
+	ok := !o.IsValid() || o.Type() != in.Type() || o.Pointer() != in.Pointer() || o.Len() != in.Len()
+	return ok
 }
 
 // stage runs one stage that may change cfg and records what it changed.
@@ -649,11 +692,12 @@ func (r *originRecorder) stage(cfg reflect.Value, src Source, run func() error) 
 	if !r.decoded.IsValid() {
 		r.decoded = before
 	}
-	if err := run(); err != nil {
+	err := run()
+	if err != nil {
 		return err
 	}
 	st := stageChanges{src: src, keys: map[string]bool{}}
-	err := compare(r.schema, before, cfg, func(d *delta) {
+	err = compare(r.schema, before, cfg, func(d *delta) {
 		if d.whole {
 			st.under = append(st.under, slices.Clone(d.path))
 		} else {
@@ -661,7 +705,8 @@ func (r *originRecorder) stage(cfg reflect.Value, src Source, run func() error) 
 		}
 	})
 	if err != nil {
-		return fmt.Errorf("recording provenance: %w", err)
+		err = fmt.Errorf("recording provenance: %w", err)
+		return err
 	}
 	r.stages = append(r.stages, st)
 	return nil
@@ -689,14 +734,18 @@ func (r *originRecorder) origins(cfg reflect.Value) (map[string]Origin, error) {
 			o = r.originAt(decoded, d.path)
 		}
 		for _, st := range r.stages {
-			if st.keys[key] || slices.ContainsFunc(st.under, func(p keyPath) bool { return len(d.path) >= len(p) && slices.Equal(d.path[:len(p)], p) }) {
+			if st.keys[key] || slices.ContainsFunc(st.under, func(p keyPath) bool {
+				ok := len(d.path) >= len(p) && slices.Equal(d.path[:len(p)], p)
+				return ok
+			}) {
 				o.Transforms = append(o.Transforms, st.src)
 			}
 		}
 		out[key] = o
 	})
 	if err != nil {
-		return nil, fmt.Errorf("recording provenance: %w", err)
+		err = fmt.Errorf("recording provenance: %w", err)
+		return nil, err
 	}
 	return out, nil
 }
@@ -786,12 +835,14 @@ func emptyContainer(s side) bool {
 	if s.isNil {
 		return true
 	}
-	return s.v.IsValid() && (s.v.Kind() == reflect.Map || s.v.Kind() == reflect.Slice) && s.v.Len() == 0
+	ok := s.v.IsValid() && (s.v.Kind() == reflect.Map || s.v.Kind() == reflect.Slice) && s.v.Len() == 0
+	return ok
 }
 
 // positionSource is the Source of the provider at position i of kind.
 func positionSource(kind SourceKind, i int) Source {
-	return Source{Kind: kind, Name: strconv.Itoa(i)}
+	source := Source{Kind: kind, Name: strconv.Itoa(i)}
+	return source
 }
 
 // errProvenanceFunc refuses WithProvenance on a reloader whose loader is the

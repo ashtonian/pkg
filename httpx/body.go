@@ -17,7 +17,8 @@ func releaseWhenBodyDone(resp *http.Response, release func()) *http.Response {
 		return resp
 	}
 	b := &releasingBody{body: resp.Body, release: sync.OnceFunc(release)}
-	if w, ok := resp.Body.(io.Writer); ok {
+	w, ok := resp.Body.(io.Writer)
+	if ok {
 		resp.Body = &releasingReadWriteBody{releasingBody: b, w: w}
 	} else {
 		resp.Body = b
@@ -49,7 +50,10 @@ type releasingReadWriteBody struct {
 	w io.Writer
 }
 
-func (b *releasingReadWriteBody) Write(p []byte) (int, error) { return b.w.Write(p) }
+func (b *releasingReadWriteBody) Write(p []byte) (int, error) {
+	w, err := b.w.Write(p)
+	return w, err
+}
 
 // idleConnectionsCloser is implemented by transports that pool connections.
 type idleConnectionsCloser interface {
@@ -58,7 +62,8 @@ type idleConnectionsCloser interface {
 
 // closeIdleConnections forwards to rt when it pools connections.
 func closeIdleConnections(rt http.RoundTripper) {
-	if c, ok := rt.(idleConnectionsCloser); ok {
+	c, ok := rt.(idleConnectionsCloser)
+	if ok {
 		c.CloseIdleConnections()
 	}
 }

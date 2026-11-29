@@ -21,7 +21,8 @@ func TestFieldAtomicKeepsColumnContentsOpaque(t *testing.T) {
 	}
 	e := engine(t, gowalker.WithFieldResolver(func(f reflect.StructField) (gowalker.FieldRule, error) {
 		name, _, _ := strings.Cut(f.Tag.Get("db"), ",")
-		return gowalker.FieldRule{Name: name, Skip: name == "" || name == "-", Atomic: true}, nil
+		resolver := gowalker.FieldRule{Name: name, Skip: name == "" || name == "-", Atomic: true}
+		return resolver, nil
 	}))
 	s := schemaFor[row](t, e)
 	f, _ := s.Root().Lookup("id")
@@ -34,13 +35,16 @@ func TestFieldAtomicKeepsColumnContentsOpaque(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	p, _ := s.Root().Lookup("payload")
-	if !p.Shape().Atomic() || len(p.Shape().DeclaredFields()) != 2 {
+	unexpected := !p.Shape().Atomic() || len(p.Shape().DeclaredFields()) != 2
+	if unexpected {
 		t.Fatal("leaf lost raw structure")
 	}
-	if _, err := s.ResolveText("payload.duplicate"); !errors.Is(err, gowalker.ErrPath) {
+	_, err = s.ResolveText("payload.duplicate")
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
-	if _, err := e.Compile[payload](); !errors.Is(err, gowalker.ErrSchema) {
+	_, err = e.Compile[payload]()
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Fatalf("root collision not rejected: %v", err)
 	}
 }
@@ -54,37 +58,45 @@ func TestFieldAtomicDoesNotChangeOtherUsesOfType(t *testing.T) {
 		Dynamic any    `leaf:"true"`
 	}
 	e := engine(t, gowalker.WithFieldResolver(func(f reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{Atomic: f.Tag.Get("leaf") == "true"}, nil
+		resolver := gowalker.FieldRule{Atomic: f.Tag.Get("leaf") == "true"}
+		return resolver, nil
 	}))
 	s := schemaFor[root](t, e)
 	value := root{Leaf: child{1}, Open: child{2}, Pointer: &child{3}, Dynamic: child{4}}
 	for _, name := range []string{"Leaf", "Pointer", "Dynamic"} {
-		if _, err := s.ResolveText(name + ".N"); !errors.Is(err, gowalker.ErrPath) {
+		_, err := s.ResolveText(name + ".N")
+		if !errors.Is(err, gowalker.ErrPath) {
 			t.Fatal(name, err)
 		}
 	}
-	if err := accessor(t, s, "Leaf").Set(&value, child{5}); err != nil || value.Leaf.N != 5 {
+	err := accessor(t, s, "Leaf").Set(&value, child{5})
+	if err != nil || value.Leaf.N != 5 {
 		t.Fatal(value, err)
 	}
-	if err := accessor(t, s, "Open.N").Set(&value, 6); err != nil || value.Open.N != 6 {
+	err = accessor(t, s, "Open.N").Set(&value, 6)
+	if err != nil || value.Open.N != 6 {
 		t.Fatal(value, err)
 	}
 	leaves, descendants := 0, 0
-	if err := s.WalkValue(&value, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err = s.WalkValue(&value, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		if v.Shape.Atomic() {
 			leaves++
 		}
-		if v.Shape.Type() == reflect.TypeFor[int]() {
+		shape := v.Shape.Type()
+		typeFor := reflect.TypeFor[int]()
+		if shape == typeFor {
 			descendants++
 		}
 		return gowalker.Continue, nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if leaves != 3 || descendants != 1 {
 		t.Fatal(leaves, descendants)
 	}
-	if _, err := e.Compile[child](); err != nil {
+	_, err = e.Compile[child]()
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -92,28 +104,31 @@ func TestFieldAtomicDoesNotChangeOtherUsesOfType(t *testing.T) {
 func TestAtomicFieldIsLeafEvenWhenItReferencesAncestor(t *testing.T) {
 	type node struct{ Next *node }
 	e := engine(t, gowalker.WithFieldResolver(func(reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{Atomic: true}, nil
+		resolver := gowalker.FieldRule{Atomic: true}
+		return resolver, nil
 	}))
 	s := schemaFor[*node](t, e)
 	n := &node{}
 	n.Next = n
 	types, values := 0, 0
-	if err := s.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
+	err := s.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
 		if v.Kind != gowalker.Enter {
 			t.Fatalf("leaf emitted %v", v.Kind)
 		}
 		types++
 		return gowalker.Continue, nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WalkValue(n, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err = s.WalkValue(n, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		if v.Kind != gowalker.Enter {
 			t.Fatalf("leaf emitted %v", v.Kind)
 		}
 		values++
 		return gowalker.Continue, nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if types != 3 || values != 3 {
@@ -126,7 +141,8 @@ func TestAtomicInlineRuleRejected(t *testing.T) {
 	type root struct{ child }
 	for _, skip := range []bool{false, true} {
 		e := engine(t, gowalker.WithFieldResolver(func(reflect.StructField) (gowalker.FieldRule, error) {
-			return gowalker.FieldRule{Atomic: true, Inline: true, Skip: skip}, nil
+			resolver := gowalker.FieldRule{Atomic: true, Inline: true, Skip: skip}
+			return resolver, nil
 		}))
 		_, err := e.Compile[root]()
 		if skip && err != nil || !skip && !errors.Is(err, gowalker.ErrSchema) {
@@ -159,7 +175,8 @@ func TestAccessFieldHandlesAliasesInlineRootsAndForeignFields(t *testing.T) {
 	if err != nil || got != 80 {
 		t.Fatal(got, err)
 	}
-	if err := a.Set(&value, 81); err != nil || value.Port != 81 {
+	err = a.Set(&value, 81)
+	if err != nil || value.Port != 81 {
 		t.Fatal(value, err)
 	}
 	var group sync.WaitGroup
@@ -175,8 +192,9 @@ func TestAccessFieldHandlesAliasesInlineRootsAndForeignFields(t *testing.T) {
 	nested, _ := owner.Lookup("Nested")
 	foreign := schemaFor[root](t, e).Root().Fields()[0]
 	for _, invalid := range []*gowalker.Field{nil, owner.DeclaredView()[0], nested.Shape().Fields()[0], foreign} {
-		if _, err := s.AccessField(invalid); !errors.Is(err, gowalker.ErrPath) {
-			t.Fatal(err)
+		_, accessFieldErr := s.AccessField(invalid)
+		if !errors.Is(accessFieldErr, gowalker.ErrPath) {
+			t.Fatal(accessFieldErr)
 		}
 	}
 }

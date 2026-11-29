@@ -71,7 +71,7 @@ func TestBuildUpdate_LocksRelationOwnersOnPostgres(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `UPDATE "gadgets" SET "name" = $1, "rank" = $2, "updated_at" = NOW() WHERE (("gadgets"."tenant_id" = $3 AND "gadgets"."deleted_at" IS NULL) AND "gadgets"."id" = $4) `+
 		`RETURNING "gadgets"."id", "gadgets"."tenant_id", "gadgets"."name", "gadgets"."rank", "gadgets"."version", "gadgets"."updated_at", "gadgets"."deleted_at"`, plan.Owner.SQL)
-	assert.Equal(t, []any{"n", int64(2), "t1", "g1"}, plan.Owner.Args)
+	assert.Equal(t, []any{"n", "2", "t1", "g1"}, plan.Owner.Args)
 }
 
 func TestUpdateBatchRefusals(t *testing.T) {
@@ -162,16 +162,17 @@ func TestSkipUnchanged_SQL(t *testing.T) {
 	const columns = `"notes"."id", "notes"."tenant_id", "notes"."title", "notes"."rank", "notes"."version", "notes"."updated_at", "notes"."deleted_at"`
 	for _, tc := range []struct {
 		provider       *parse.Provider
+		rank           any
 		owner, current string
 	}{
-		{onPostgres,
+		{onPostgres, "2",
 			`UPDATE "notes" SET "rank" = $1, "title" = $2, "updated_at" = $3, "version" = "version" + 1 ` +
 				`WHERE (("notes"."tenant_id" = $4 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $5) ` +
 				`AND ("rank" IS DISTINCT FROM $1 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($1)::text ` +
 				`OR "title" IS DISTINCT FROM $2 OR "title"::text COLLATE "C" IS DISTINCT FROM ($2)::text) ` +
 				`RETURNING ` + columns,
 			`SELECT ` + columns + ` FROM "notes" WHERE (("notes"."tenant_id" = $1 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $2) FOR UPDATE`},
-		{onSQLite,
+		{onSQLite, int64(2),
 			`UPDATE "notes" SET "rank" = ?1, "title" = ?2, "updated_at" = ?3, "version" = "version" + 1 ` +
 				`WHERE (("notes"."tenant_id" = ?4 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = ?5) ` +
 				`AND ("rank" COLLATE BINARY IS NOT ?1 OR "title" COLLATE BINARY IS NOT ?2) ` +
@@ -181,7 +182,7 @@ func TestSkipUnchanged_SQL(t *testing.T) {
 		t.Run(tc.provider.Name(), func(t *testing.T) {
 			plan := parsetest.SkipUpdate(t, parsetest.Notes(t, tc.provider), `{"title":"n","rank":2}`, parse.ByID("n1"))
 			assert.Equal(t, tc.owner, plan.Owner.SQL)
-			assert.Equal(t, []any{int64(2), "n", at, "t1", "n1"}, plan.Owner.Args, "the predicate binds nothing of its own")
+			assert.Equal(t, []any{tc.rank, "n", at, "t1", "n1"}, plan.Owner.Args, "the predicate binds nothing of its own")
 			require.NotNil(t, plan.Current)
 			assert.Equal(t, tc.current, plan.Current.SQL)
 			assert.Equal(t, []any{"t1", "n1"}, plan.Current.Args)

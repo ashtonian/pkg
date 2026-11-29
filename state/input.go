@@ -10,46 +10,56 @@ import (
 
 // ReadFile follows managed symlinks to a bounded regular file and returns its exact bytes.
 func ReadFile(ctx context.Context, path string, maximum int64) (data []byte, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	ctxErr := ctx.Err()
+	if ctxErr != nil {
+		return nil, ctxErr
 	}
 	if path == "" || maximum < 1 || maximum > 128<<20 {
-		return nil, errors.New("file read requires a path and a bound through 128 MiB")
+		err = errors.New("file read requires a path and a bound through 128 MiB")
+		return nil, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maximum {
-		return nil, errors.New("input must be a bounded regular file")
+	matched := !info.Mode().IsRegular() || info.Size() > maximum
+	if matched {
+		err = errors.New("input must be a bounded regular file")
+		return nil, err
 	}
 	file, err := os.OpenFile(path, os.O_RDONLY|nonblockingReadFlag(), 0)
 	if err != nil {
 		return nil, err
 	}
-	return readAndCloseRegular(ctx, file, info, maximum)
+	data, err = readAndCloseRegular(ctx, file, info, maximum)
+	return data, err
 }
 
 // ReadFileAt reads bounded bytes from one regular, non-symlink leaf beneath a caller-owned directory handle.
 func ReadFileAt(ctx context.Context, root *os.Root, name string, maximum int64) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return nil, err
 	}
 	if root == nil || !stateName(name) || maximum < 1 || maximum > 128<<20 {
-		return nil, errors.New("rooted file read requires a directory, leaf name and bounded size")
+		err = errors.New("rooted file read requires a directory, leaf name and bounded size")
+		return nil, err
 	}
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maximum {
-		return nil, errors.New("rooted input must be a bounded regular file")
+	matched := !info.Mode().IsRegular() || info.Size() > maximum
+	if matched {
+		err = errors.New("rooted input must be a bounded regular file")
+		return nil, err
 	}
 	file, err := root.OpenFile(name, os.O_RDONLY|nonblockingReadFlag(), 0)
 	if err != nil {
 		return nil, err
 	}
-	return readAndCloseRegular(ctx, file, info, maximum)
+	fileAt, err := readAndCloseRegular(ctx, file, info, maximum)
+	return fileAt, err
 }
 
 func readAndCloseRegular(ctx context.Context, file *os.File, info os.FileInfo, maximum int64) (data []byte, err error) {
@@ -58,28 +68,35 @@ func readAndCloseRegular(ctx context.Context, file *os.File, info os.FileInfo, m
 	if err != nil {
 		return nil, err
 	}
-	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, errors.New("input file identity changed while opening")
+	mode := opened.Mode()
+	if !mode.IsRegular() || !os.SameFile(info, opened) {
+		err = errors.New("input file identity changed while opening")
+		return nil, err
 	}
-	return readBytes(ctx, file, maximum)
+	data, err = readBytes(ctx, file, maximum)
+	return data, err
 }
 func readBytes(ctx context.Context, input io.Reader, maximum int64) ([]byte, error) {
 	var data []byte
 	buffer := make([]byte, min(int64(64<<10), maximum+1))
 	for {
-		if err := ctx.Err(); err != nil {
+		err := ctx.Err()
+		if err != nil {
 			return nil, err
 		}
 		count, err := input.Read(buffer[:min(int64(len(buffer)), maximum+1-int64(len(data)))])
 		data = append(data, buffer[:count]...)
 		if int64(len(data)) > maximum {
-			return nil, errors.New("input exceeds its file byte bound")
+			err = errors.New("input exceeds its file byte bound")
+			return nil, err
 		}
 		if errors.Is(err, io.EOF) {
-			return data, ctx.Err()
+			err = ctx.Err()
+			return data, err
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read input: %w", err)
+			err = fmt.Errorf("read input: %w", err)
+			return nil, err
 		}
 	}
 }

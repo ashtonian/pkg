@@ -27,7 +27,8 @@ func (r *resourceCore) ownerKeys(keys []Key) ([]core.Key, error) {
 	for i, k := range keys {
 		normalized, err := kc.normalize(k)
 		if err != nil {
-			return nil, fmt.Errorf("parse: %s: owner key %d: %w", r.table, i, err)
+			err = fmt.Errorf("parse: %s: owner key %d: %w", r.table, i, err)
+			return nil, err
 		}
 		out[i] = normalized
 	}
@@ -67,7 +68,8 @@ func (r *resourceCore) columnTypeInfo(column string) core.TypeInfo {
 func (kc keyColumns) normalize(key Key) (Key, error) {
 	out, err := core.NormalizeKey(kc.types, key)
 	if err != nil {
-		return nil, kc.keyError(ErrKeyInvalid, err)
+		err = kc.keyError(ErrKeyInvalid, err)
+		return nil, err
 	}
 	return out, nil
 }
@@ -78,9 +80,11 @@ func (kc keyColumns) normalize(key Key) (Key, error) {
 func (kc keyColumns) keyError(sentinel, err error) error {
 	valueErr, ok := errors.AsType[*core.KeyValueError](err)
 	if ok && len(kc.names) == 1 {
-		return fmt.Errorf("%w: %w", sentinel, valueErr.Err)
+		err = fmt.Errorf("%w: %w", sentinel, valueErr.Err)
+		return err
 	}
-	return kc.columnError(sentinel, err)
+	err = kc.columnError(sentinel, err)
+	return err
 }
 
 // columnError is a core.NormalizeKey refusal as sentinel, naming the key
@@ -88,16 +92,19 @@ func (kc keyColumns) keyError(sentinel, err error) error {
 func (kc keyColumns) columnError(sentinel, err error) error {
 	valueErr, ok := errors.AsType[*core.KeyValueError](err)
 	if !ok {
-		return fmt.Errorf("%w: %w (%s)", sentinel, err, strings.Join(kc.names, ", "))
+		err = fmt.Errorf("%w: %w (%s)", sentinel, err, strings.Join(kc.names, ", "))
+		return err
 	}
-	return fmt.Errorf("%w: key column %s: %w", sentinel, kc.names[valueErr.Index], valueErr.Err)
+	err = fmt.Errorf("%w: key column %s: %w", sentinel, kc.names[valueErr.Index], valueErr.Err)
+	return err
 }
 
 // requested is a key a caller names a row by — a target's, a batch row's —
 // normalized, its texts valid UTF-8 without U+0000
 // (core.CheckText): a backend compares a key's text as written, and
-// PostgreSQL refuses either in a parameter. ErrKeyInvalid otherwise. Keys
-// read from stored rows are normalized without the check.
+// PostgreSQL refuses either in a parameter; its integers within the int64
+// every provider stores (core.ErrIntegerBeyondStorage). ErrKeyInvalid
+// otherwise. Keys read from stored rows are normalized without the check.
 func (kc keyColumns) requested(key Key) (Key, error) {
 	out, err := kc.normalize(key)
 	if err != nil {
@@ -105,11 +112,16 @@ func (kc keyColumns) requested(key Key) (Key, error) {
 	}
 	for i, v := range out {
 		err = core.CheckValueText(v)
+		if err == nil && kc.types[i].Type == core.FieldTypeInt {
+			err = core.StoredInteger(v)
+		}
 		if err != nil {
 			if len(kc.names) == 1 {
-				return nil, fmt.Errorf("%w: %w", ErrKeyInvalid, err)
+				err = fmt.Errorf("%w: %w", ErrKeyInvalid, err)
+				return nil, err
 			}
-			return nil, fmt.Errorf("%w: key column %s: %w", ErrKeyInvalid, kc.names[i], err)
+			err = fmt.Errorf("%w: key column %s: %w", ErrKeyInvalid, kc.names[i], err)
+			return nil, err
 		}
 	}
 	return out, nil
@@ -122,7 +134,8 @@ func (kc keyColumns) stored(d filter.Dialect, key Key) (Key, error) {
 	for i, info := range kc.types {
 		v, err := d.StoredKeyValue(info, key[i])
 		if err != nil {
-			return nil, fmt.Errorf("%w: key column %s: %w", ErrKeyInvalid, kc.names[i], err)
+			err = fmt.Errorf("%w: key column %s: %w", ErrKeyInvalid, kc.names[i], err)
+			return nil, err
 		}
 		out[i] = v
 	}
@@ -141,7 +154,8 @@ func (kc keyColumns) identity(key Key) (any, error) {
 	}
 	text, err := core.KeyTextOf(kc.types, normalized)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrKeyInvalid, err)
+		err = fmt.Errorf("%w: %w", ErrKeyInvalid, err)
+		return nil, err
 	}
 	return text, nil
 }
@@ -154,7 +168,8 @@ func (kc keyColumns) compare(a, b Key) (int, error) {
 	for i, info := range kc.types {
 		c, err := core.CompareCanonical(info, a[i], b[i])
 		if err != nil {
-			return 0, fmt.Errorf("%w: key column %s: %w", ErrKeyInvalid, kc.names[i], err)
+			err = fmt.Errorf("%w: key column %s: %w", ErrKeyInvalid, kc.names[i], err)
+			return 0, err
 		}
 		if c != 0 {
 			return c, nil
@@ -168,19 +183,23 @@ func (kc keyColumns) compare(a, b Key) (int, error) {
 // (core.IsKeyType), whose values have no equality to identify a row by.
 func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflect.Type) error {
 	if len(key) == 0 {
-		return errors.New("the key names no column; PrimaryKey takes one or more")
+		err := errors.New("the key names no column; PrimaryKey takes one or more")
+		return err
 	}
 	for i, column := range key {
 		if slices.Contains(key[:i], column) {
-			return fmt.Errorf("key column %q is listed twice", column)
+			err := fmt.Errorf("key column %q is listed twice", column)
+			return err
 		}
 		t, ok := columns[column]
 		if !ok {
-			return fmt.Errorf("key column %q is not a column of %s", column, gowalker.TypeText(model))
+			err := fmt.Errorf("key column %q is not a column of %s", column, gowalker.TypeText(model))
+			return err
 		}
 		info := core.TypeOf(t)
 		if !core.IsKeyType(info.Type) {
-			return fmt.Errorf("key column %q is %s; a key column is a scalar", column, info.Type)
+			err := fmt.Errorf("key column %q is %s; a key column is a scalar", column, info.Type)
+			return err
 		}
 	}
 	return nil
@@ -194,14 +213,16 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 // its value's text: a string as itself, a UUID, decimal, date, time,
 // timestamp, interval or network address in any spelling NormalizeScalar
 // reads. The key is then normalized as ByKey's is, so ParseKey's key and
-// ByKey's name a row alike. A text its column cannot hold is ErrNoSuchKey
-// naming the column; another number of texts than key columns is the
-// caller's ErrKeyInvalid.
+// ByKey's name a row alike. A text its column cannot hold, or an integer
+// beyond the int64 every provider stores (core.ErrIntegerBeyondStorage), is
+// ErrNoSuchKey naming the column; another number of texts than key columns
+// is the caller's ErrKeyInvalid.
 func (r *resourceCore) ParseKey(texts ...string) (Key, error) {
 	kc := r.keyColumns()
 	if len(texts) != len(kc.names) {
-		return nil, fmt.Errorf("parse: %s: %w: %d texts for the %d key columns (%s)",
+		err := fmt.Errorf("parse: %s: %w: %d texts for the %d key columns (%s)",
 			r.table, ErrKeyInvalid, len(texts), len(kc.names), strings.Join(kc.names, ", "))
+		return nil, err
 	}
 	key := make(Key, len(texts))
 	for i, text := range texts {
@@ -210,12 +231,14 @@ func (r *resourceCore) ParseKey(texts ...string) (Key, error) {
 			key[i], err = scalarText(kc.types[i], text)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("parse: %s: %w: key column %s: %w", r.table, ErrNoSuchKey, kc.names[i], err)
+			err = fmt.Errorf("parse: %s: %w: key column %s: %w", r.table, ErrNoSuchKey, kc.names[i], err)
+			return nil, err
 		}
 	}
 	normalized, err := core.NormalizeKey(kc.types, key)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", r.table, kc.columnError(ErrNoSuchKey, err))
+		err = fmt.Errorf("parse: %s: %w", r.table, kc.columnError(ErrNoSuchKey, err))
+		return nil, err
 	}
 	return normalized, nil
 }
@@ -224,27 +247,33 @@ func (r *resourceCore) ParseKey(texts ...string) (Key, error) {
 func scalarText(info core.TypeInfo, text string) (any, error) {
 	switch info.Type {
 	case core.FieldTypeInt:
-		return integerText(info.NumberKind, text)
+		v, err := integerText(info.NumberKind, text)
+		return v, err
 	case core.FieldTypeFloat:
 		// As a JSON number the text has no hexadecimal, NaN or infinity, and
 		// it is read at the column's own precision.
-		return core.NormalizeScalar(info.Type, info.NumberKind, json.Number(text))
+		scalar, err := core.NormalizeScalar(info.Type, info.NumberKind, json.Number(text))
+		return scalar, err
 	case core.FieldTypeBool:
 		b, err := strconv.ParseBool(text)
 		if err != nil {
-			return nil, fmt.Errorf("%q is not true or false", text)
+			err = fmt.Errorf("%q is not true or false", text)
+			return nil, err
 		}
 		return b, nil
 	case core.FieldTypeString, core.FieldTypeUUID, core.FieldTypeDecimal, core.FieldTypeDate, core.FieldTypeTime,
 		core.FieldTypeTimestamp, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr:
-		return core.NormalizeScalar(info.Type, info.NumberKind, text)
+		scalar, err := core.NormalizeScalar(info.Type, info.NumberKind, text)
+		return scalar, err
 	}
-	return nil, fmt.Errorf("a %s column has no text form", info.Type)
+	err := fmt.Errorf("a %s column has no text form", info.Type)
+	return nil, err
 }
 
 // integerText is text as an integer column of kind holds it: decimal digits
 // with an optional minus sign, the text an integer key is written as, and no
-// other spelling of it.
+// other spelling of it, within the int64 every provider stores
+// (core.ErrIntegerBeyondStorage): no row holds a value beyond it.
 func integerText(kind reflect.Kind, text string) (any, error) {
 	var (
 		n   any
@@ -257,9 +286,19 @@ func integerText(kind reflect.Kind, text string) (any, error) {
 	}
 	switch {
 	case errors.Is(err, strconv.ErrRange):
-		return nil, fmt.Errorf("%s overflows %s", text, kind)
+		err = fmt.Errorf("%s overflows %s", text, kind)
+		return nil, err
 	case err != nil:
-		return nil, fmt.Errorf("%q is not a decimal integer", text)
+		err = fmt.Errorf("%q is not a decimal integer", text)
+		return nil, err
 	}
-	return core.NormalizeScalar(core.FieldTypeInt, kind, n)
+	v, err := core.NormalizeScalar(core.FieldTypeInt, kind, n)
+	if err != nil {
+		return nil, err
+	}
+	err = core.StoredInteger(v)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
 }

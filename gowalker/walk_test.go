@@ -17,9 +17,11 @@ import (
 func textPath(v gowalker.ValueVisit) string {
 	var out strings.Builder
 	for _, step := range v.Path.Steps() {
-		switch step.Kind() {
+		kind := step.Kind()
+		switch kind {
 		case path.FieldKind:
-			if out.Len() > 0 {
+			outLen := out.Len()
+			if outLen > 0 {
 				out.WriteByte('.')
 			}
 			out.WriteString(step.Name())
@@ -33,7 +35,8 @@ func textPath(v gowalker.ValueVisit) string {
 			out.WriteByte('*')
 		}
 	}
-	return out.String()
+	outString := out.String()
+	return outString
 }
 
 func typeRoute(v gowalker.TypeVisit) string {
@@ -41,7 +44,8 @@ func typeRoute(v gowalker.TypeVisit) string {
 	for _, edge := range v.Route {
 		switch edge.Kind {
 		case gowalker.FieldEdge:
-			if out.Len() > 0 {
+			outLen := out.Len()
+			if outLen > 0 {
 				out.WriteByte('.')
 			}
 			out.WriteString(edge.Field.Name())
@@ -50,13 +54,15 @@ func typeRoute(v gowalker.TypeVisit) string {
 		case gowalker.ElementEdge:
 			out.WriteString("[]")
 		case gowalker.InlineEdge:
-			if out.Len() > 0 {
+			outLen := out.Len()
+			if outLen > 0 {
 				out.WriteByte('.')
 			}
 			out.WriteString("(" + edge.Field.GoField().Name + ")")
 		}
 	}
-	return out.String()
+	route := out.String()
+	return route
 }
 
 func TestWalkTypeReferencesAndAliases(t *testing.T) {
@@ -114,7 +120,9 @@ func TestWalkValueCyclesAndSharedPaths(t *testing.T) {
 		if v.Kind == gowalker.Cycle {
 			cycles = append(cycles, textPath(v))
 		}
-		if v.Shape.Type() == reflect.TypeFor[int]() {
+		shape := v.Shape.Type()
+		typeFor := reflect.TypeFor[int]()
+		if shape == typeFor {
 			leaves = append(leaves, textPath(v))
 		}
 		return gowalker.Continue, nil
@@ -125,23 +133,25 @@ func TestWalkValueCyclesAndSharedPaths(t *testing.T) {
 	m := map[string]any{}
 	m["self"] = m
 	cycles = nil
-	if err := gowalker.WalkValue(m, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err = gowalker.WalkValue(m, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		if v.Kind == gowalker.Cycle {
 			cycles = append(cycles, textPath(v))
 		}
 		return gowalker.Continue, nil
-	}); err != nil || len(cycles) != 1 {
+	})
+	if err != nil || len(cycles) != 1 {
 		t.Fatal(cycles, err)
 	}
 	slice := make([]any, 1)
 	slice[0] = slice
 	cycles = nil
-	if err := gowalker.WalkValue(slice, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err = gowalker.WalkValue(slice, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		if v.Kind == gowalker.Cycle {
 			cycles = append(cycles, textPath(v))
 		}
 		return gowalker.Continue, nil
-	}); err != nil || len(cycles) != 1 {
+	})
+	if err != nil || len(cycles) != 1 {
 		t.Fatal(cycles, err)
 	}
 }
@@ -149,10 +159,11 @@ func TestWalkValueCyclesAndSharedPaths(t *testing.T) {
 func TestWalkNilAtomicAndInline(t *testing.T) {
 	input := accessRoot{}
 	var paths []string
-	if err := gowalker.WalkValue(input, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err := gowalker.WalkValue(input, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		paths = append(paths, textPath(v))
 		return gowalker.Continue, nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if slices.Contains(paths, "Child*.N") || !slices.Contains(paths, "Child") || input.Child != nil {
@@ -164,23 +175,29 @@ func TestWalkNilAtomicAndInline(t *testing.T) {
 	}
 	s := schemaFor[row](t, engine(t, gowalker.WithFieldResolver(tagged("db"))))
 	var count int
-	if err := s.WalkValue(row{}, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err = s.WalkValue(row{}, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		count++
 		if v.Value.State == gowalker.Missing {
 			t.Fatal("synthesized inline value")
 		}
 		return gowalker.Continue, nil
-	}); err != nil || count != 2 {
+	})
+	if err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
-	e := engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool { return typ == reflect.TypeFor[child]() }))
+	e := engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool {
+		classify := typ == reflect.TypeFor[child]()
+		return classify
+	}))
 	atomic := schemaFor[child](t, e)
 	count = 0
-	if err := atomic.WalkValue(child{N: 1}, func(gowalker.ValueVisit) (gowalker.Control, error) { count++; return gowalker.Continue, nil }); err != nil || count != 1 {
+	err = atomic.WalkValue(child{N: 1}, func(gowalker.ValueVisit) (gowalker.Control, error) { count++; return gowalker.Continue, nil })
+	if err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 	count = 0
-	if err := atomic.WalkType(func(gowalker.TypeVisit) (gowalker.Control, error) { count++; return gowalker.Continue, nil }); err != nil || count != 1 {
+	err = atomic.WalkType(func(gowalker.TypeVisit) (gowalker.Control, error) { count++; return gowalker.Continue, nil })
+	if err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 }
@@ -193,7 +210,8 @@ func TestWalkControlsAndLeaveEvents(t *testing.T) {
 	var events []string
 	err := gowalker.WalkValue(input, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		events = append(events, strconv.Itoa(int(v.Kind))+":"+textPath(v))
-		if textPath(v) == "A" {
+		s := textPath(v)
+		if s == "A" {
 			return gowalker.SkipChildren, nil
 		}
 		return gowalker.Continue, nil
@@ -202,28 +220,34 @@ func TestWalkControlsAndLeaveEvents(t *testing.T) {
 		t.Fatal(events, err)
 	}
 	var types []gowalker.VisitKind
-	if err := gowalker.WalkType[child](func(v gowalker.TypeVisit) (gowalker.Control, error) {
+	err = gowalker.WalkType[child](func(v gowalker.TypeVisit) (gowalker.Control, error) {
 		types = append(types, v.Kind)
 		return gowalker.SkipChildren, nil
-	}, gowalker.WithLeaveEvents()); err != nil || !reflect.DeepEqual(types, []gowalker.VisitKind{gowalker.Enter, gowalker.Leave}) {
+	}, gowalker.WithLeaveEvents())
+	if err != nil || !reflect.DeepEqual(types, []gowalker.VisitKind{gowalker.Enter, gowalker.Leave}) {
 		t.Fatal(types, err)
 	}
 	count := 0
-	if err := gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { count++; return gowalker.Stop, nil }, gowalker.WithLeaveEvents()); err != nil || count != 1 {
+	err = gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { count++; return gowalker.Stop, nil }, gowalker.WithLeaveEvents())
+	if err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 	count = 0
-	if err := gowalker.WalkValue(input, func(gowalker.ValueVisit) (gowalker.Control, error) { count++; return gowalker.Stop, nil }, gowalker.WithLeaveEvents()); err != nil || count != 1 {
+	err = gowalker.WalkValue(input, func(gowalker.ValueVisit) (gowalker.Control, error) { count++; return gowalker.Stop, nil }, gowalker.WithLeaveEvents())
+	if err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 	cause := errors.New("consumer callback failed")
-	if err := gowalker.WalkValue(input, func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Stop, cause }); !errors.Is(err, cause) || !errors.Is(err, gowalker.ErrCallback) {
+	err = gowalker.WalkValue(input, func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Stop, cause })
+	if !errors.Is(err, cause) || !errors.Is(err, gowalker.ErrCallback) {
 		t.Fatal(err)
 	}
-	if err := gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Continue, cause }); !errors.Is(err, cause) || !errors.Is(err, gowalker.ErrCallback) {
+	err = gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Continue, cause })
+	if !errors.Is(err, cause) || !errors.Is(err, gowalker.ErrCallback) {
 		t.Fatal(err)
 	}
-	if err := gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Control(255), nil }); !errors.Is(err, gowalker.ErrType) {
+	err = gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Control(255), nil })
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
 }
@@ -231,58 +255,72 @@ func TestWalkControlsAndLeaveEvents(t *testing.T) {
 func TestWalkMapsOrderingAndUnsupportedKeys(t *testing.T) {
 	input := map[string]int{"z": 1, "a": 2, "m": 3}
 	var keys []string
-	if err := gowalker.WalkValue(input, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	walkValueErr := gowalker.WalkValue(input, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		if v.Depth == 1 {
 			keys = append(keys, v.Path.Steps()[0].Key().(string))
 		}
 		return gowalker.Continue, nil
-	}); err != nil || !reflect.DeepEqual(keys, []string{"a", "m", "z"}) {
-		t.Fatal(keys, err)
+	})
+	if walkValueErr != nil || !reflect.DeepEqual(keys, []string{"a", "m", "z"}) {
+		t.Fatal(keys, walkValueErr)
 	}
 	numbers := map[int]int{3: 3, 1: 1, 2: 2}
 	visitor := func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Continue, nil }
-	if err := gowalker.WalkValue(numbers, visitor); !errors.Is(err, gowalker.ErrKey) {
-		t.Fatal(err)
+	walkValueErr = gowalker.WalkValue(numbers, visitor)
+	if !errors.Is(walkValueErr, gowalker.ErrKey) {
+		t.Fatal(walkValueErr)
 	}
 	var indexes []int
-	if err := gowalker.WalkValue(numbers, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	walkValueErr = gowalker.WalkValue(numbers, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		if v.Depth == 1 {
 			indexes = append(indexes, v.Path.Steps()[0].Key().(int))
 		}
 		return gowalker.Continue, nil
-	}, gowalker.WithMapKeyOrder(func(a, b reflect.Value) bool { return a.Int() < b.Int() })); err != nil || !reflect.DeepEqual(indexes, []int{1, 2, 3}) {
-		t.Fatal(indexes, err)
+	}, gowalker.WithMapKeyOrder(func(a, b reflect.Value) bool {
+		less := a.Int() < b.Int()
+		return less
+	}))
+	if walkValueErr != nil || !reflect.DeepEqual(indexes, []int{1, 2, 3}) {
+		t.Fatal(indexes, walkValueErr)
 	}
-	if err := gowalker.WalkValue(numbers, visitor, gowalker.WithUnorderedMaps()); err != nil {
-		t.Fatal(err)
+	walkValueErr = gowalker.WalkValue(numbers, visitor, gowalker.WithUnorderedMaps())
+	if walkValueErr != nil {
+		t.Fatal(walkValueErr)
 	}
 	nanMap := map[float64]int{math.NaN(): 1}
-	if err := gowalker.WalkValue(nanMap, visitor, gowalker.WithUnorderedMaps()); !errors.Is(err, gowalker.ErrKey) {
-		t.Fatal(err)
+	walkValueErr = gowalker.WalkValue(nanMap, visitor, gowalker.WithUnorderedMaps())
+	if !errors.Is(walkValueErr, gowalker.ErrKey) {
+		t.Fatal(walkValueErr)
 	}
-	if err := gowalker.WalkValue(numbers, visitor, gowalker.WithMapKeyOrder(nil)); !errors.Is(err, gowalker.ErrKey) {
-		t.Fatal(err)
+	walkValueErr = gowalker.WalkValue(numbers, visitor, gowalker.WithMapKeyOrder(nil))
+	if !errors.Is(walkValueErr, gowalker.ErrKey) {
+		t.Fatal(walkValueErr)
 	}
-	if err := gowalker.WalkValue(numbers, visitor, gowalker.WithUnorderedMaps(), gowalker.WithMapKeyOrder(func(a, b reflect.Value) bool { return false })); !errors.Is(err, gowalker.ErrKey) {
-		t.Fatal(err)
+	walkValueErr = gowalker.WalkValue(numbers, visitor, gowalker.WithUnorderedMaps(), gowalker.WithMapKeyOrder(func(a, b reflect.Value) bool { return false }))
+	if !errors.Is(walkValueErr, gowalker.ErrKey) {
+		t.Fatal(walkValueErr)
 	}
 	type key string
 	s := schemaFor[map[key]int](t, engine(t))
-	if err := s.WalkValue(map[key]int{"named": 1}, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err := s.WalkValue(map[key]int{"named": 1}, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		if v.Depth == 1 {
-			if _, ok := v.Path.Steps()[0].Key().(key); !ok {
+			_, ok := v.Path.Steps()[0].Key().(key)
+			if !ok {
 				t.Fatal("key type erased")
 			}
 			a, err := s.Resolve(v.Path)
 			if err != nil {
 				return gowalker.Stop, err
 			}
-			if value, err := a.Get(map[key]int{"named": 1}); err != nil || value.Interface() != 1 {
+			value, err := a.Get(map[key]int{"named": 1})
+			unexpected := err != nil || value.Interface() != 1
+			if unexpected {
 				t.Fatal(value, err)
 			}
 		}
 		return gowalker.Continue, nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -290,54 +328,68 @@ func TestWalkMapsOrderingAndUnsupportedKeys(t *testing.T) {
 func TestWalkLimitsAndRootChecks(t *testing.T) {
 	visitor := func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Continue, nil }
 	limit := gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 0, MaxNodes: 10})
-	if err := gowalker.WalkValue(child{}, visitor, limit); !errors.Is(err, gowalker.ErrLimit) {
+	err := gowalker.WalkValue(child{}, visitor, limit)
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatal(err)
 	}
 	var detail *gowalker.Error
-	err := gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Continue, nil }, limit)
-	if !errors.As(err, &detail) || len(detail.TypeRoute) != 1 || detail.TypeRoute[0].Field.Name() != "N" {
+	err = gowalker.WalkType[child](func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Continue, nil }, limit)
+	unexpected := !errors.As(err, &detail) || len(detail.TypeRoute) != 1 || detail.TypeRoute[0].Field.Name() != "N"
+	if unexpected {
 		t.Fatal(err)
 	}
 	limit = gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 10, MaxNodes: 1})
-	if err := gowalker.WalkValue(map[string]int{"key": 1}, visitor, limit); !errors.Is(err, gowalker.ErrLimit) {
+	err = gowalker.WalkValue(map[string]int{"key": 1}, visitor, limit)
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatal(err)
 	}
-	if err := gowalker.WalkValue(child{}, visitor, gowalker.WithWalkLimits(gowalker.WalkLimits{})); !errors.Is(err, gowalker.ErrLimit) {
+	err = gowalker.WalkValue(child{}, visitor, gowalker.WithWalkLimits(gowalker.WalkLimits{}))
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatal(err)
 	}
-	if err := gowalker.WalkValue(child{}, visitor, nil); !errors.Is(err, gowalker.ErrType) {
+	err = gowalker.WalkValue(child{}, visitor, nil)
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if err := gowalker.WalkValue(child{}, nil); !errors.Is(err, gowalker.ErrType) {
+	err = gowalker.WalkValue(child{}, nil)
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if err := gowalker.WalkValue(nil, visitor); !errors.Is(err, gowalker.ErrType) {
+	err = gowalker.WalkValue(nil, visitor)
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
 	s := schemaFor[child](t, engine(t))
-	if err := s.WalkValue(1, visitor); !errors.Is(err, gowalker.ErrType) {
+	err = s.WalkValue(1, visitor)
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if err := s.WalkValueReflect(reflect.Value{}, visitor); !errors.Is(err, gowalker.ErrType) {
+	err = s.WalkValueReflect(reflect.Value{}, visitor)
+	if !errors.Is(err, gowalker.ErrType) {
 		t.Fatal(err)
 	}
-	if err := s.WalkValueReflect(reflect.ValueOf(child{}), visitor); err != nil {
+	err = s.WalkValueReflect(reflect.ValueOf(child{}), visitor)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := schemaFor[any](t, engine(t)).WalkValue(nil, visitor); err != nil {
+	err = schemaFor[any](t, engine(t)).WalkValue(nil, visitor)
+	if err != nil {
 		t.Fatal(err)
 	}
 	limits := gowalker.DefaultLimits()
 	limits.MaxPathSteps = 1
 	s = schemaFor[child](t, engine(t, gowalker.WithLimits(limits)))
-	if err := s.WalkValue(&child{}, visitor, gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 8, MaxNodes: 10})); err != nil {
+	err = s.WalkValue(&child{}, visitor, gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 8, MaxNodes: 10}))
+	if err != nil {
 		t.Fatal(err)
 	}
 	pointerSchema := schemaFor[*child](t, engine(t, gowalker.WithLimits(limits)))
-	if err := pointerSchema.WalkValue(&child{}, visitor, gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 8, MaxNodes: 10})); !errors.Is(err, gowalker.ErrLimit) {
+	err = pointerSchema.WalkValue(&child{}, visitor, gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 8, MaxNodes: 10}))
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatal(err)
 	}
-	if err := gowalker.WalkValue(map[int]int{1: 2}, func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.SkipChildren, nil }, gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 0, MaxNodes: 1})); err != nil {
+	err = gowalker.WalkValue(map[int]int{1: 2}, func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.SkipChildren, nil }, gowalker.WithWalkLimits(gowalker.WalkLimits{MaxDepth: 0, MaxNodes: 1}))
+	if err != nil {
 		t.Fatal(err)
 	}
 	type chain struct{ Next *chain }
@@ -347,7 +399,8 @@ func TestWalkLimitsAndRootChecks(t *testing.T) {
 		current.Next = &chain{}
 		current = current.Next
 	}
-	if err := gowalker.WalkValue(root, visitor); !errors.Is(err, gowalker.ErrLimit) {
+	err = gowalker.WalkValue(root, visitor)
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatal("default walk was not bounded", err)
 	}
 }
@@ -356,36 +409,40 @@ func TestWalkPathsResolveAndTypeRoutesAreDetached(t *testing.T) {
 	input := accessRoot{Child: &child{N: 2}, Rows: map[string]child{"one": {N: 3}}, Items: []child{{N: 4}}, Dynamic: child{N: 5}}
 	s := schemaFor[accessRoot](t, engine(t))
 	var count int
-	if err := s.WalkValue(&input, func(v gowalker.ValueVisit) (gowalker.Control, error) {
+	err := s.WalkValue(&input, func(v gowalker.ValueVisit) (gowalker.Control, error) {
 		a, err := s.Resolve(v.Path)
 		if err != nil {
 			return gowalker.Stop, err
 		}
 		read, err := a.Get(&input)
-		if err != nil || read.Type != v.Value.Type || !reflect.DeepEqual(read.Interface(), v.Value.Interface()) {
+		unexpected := err != nil || read.Type != v.Value.Type || !reflect.DeepEqual(read.Interface(), v.Value.Interface())
+		if unexpected {
 			t.Fatal(read, v, err)
 		}
 		count++
 		return gowalker.Continue, nil
-	}); err != nil || count == 0 {
+	})
+	if err != nil || count == 0 {
 		t.Fatal(count, err)
 	}
-	if err := s.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
+	err = s.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
 		if len(v.Route) > 0 {
 			v.Route[0] = gowalker.TypeEdge{}
 		}
 		return gowalker.Continue, nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
+	err = s.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
 		for _, edge := range v.Route {
 			if edge.Kind == 0 {
 				t.Fatal("route backing slice exposed")
 			}
 		}
 		return gowalker.Continue, nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -395,10 +452,12 @@ func TestWalkConcurrentSchemaReuse(t *testing.T) {
 	var group sync.WaitGroup
 	for range 16 {
 		group.Go(func() {
-			if err := s.WalkValue(accessRoot{Dynamic: &child{N: 1}}, func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Continue, nil }); err != nil {
+			err := s.WalkValue(accessRoot{Dynamic: &child{N: 1}}, func(gowalker.ValueVisit) (gowalker.Control, error) { return gowalker.Continue, nil })
+			if err != nil {
 				t.Error(err)
 			}
-			if err := s.WalkType(func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Continue, nil }); err != nil {
+			err = s.WalkType(func(gowalker.TypeVisit) (gowalker.Control, error) { return gowalker.Continue, nil })
+			if err != nil {
 				t.Error(err)
 			}
 		})
@@ -450,14 +509,15 @@ func TestWalkType_DeclaredView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"", "shared", "shared.Port", "a", "a.Port", "b", "b[]", "b[].Port", "node", "node.next", "node.next*@ref"}; !slices.Equal(visible, want) {
+	want := []string{"", "shared", "shared.Port", "a", "a.Port", "b", "b[]", "b[].Port", "node", "node.next", "node.next*@ref"}
+	if !slices.Equal(visible, want) {
 		t.Errorf("visible walk %q, want %q", visible, want)
 	}
 	declared, visits, err := walk(gowalker.WithDeclaredView())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
+	want = []string{
 		"", "(dwEmpty)", "(dwInner)", "(dwInner)*", "(dwInner)*.shared", "(dwInner)*.shared.Port",
 		"a", "a.Port", "b", "b[]", "b[].Port", "node", "node.next", "node.next*@ref", "node.(dwEmpty)",
 	}
@@ -465,17 +525,23 @@ func TestWalkType_DeclaredView(t *testing.T) {
 		t.Errorf("declared walk %q, want %q", declared, want)
 	}
 	for route, want := range map[string]string{"(dwEmpty)": "empty", "(dwInner)*.shared.Port": "inner"} {
-		if got, ok := visits[route].Inherited("reload"); !ok || got != want {
+		got, ok := visits[route].Inherited("reload")
+		if !ok || got != want {
 			t.Errorf("%s inherits reload %q, want %q", route, got, want)
 		}
 	}
-	if f := visits["(dwInner)*.shared"].Route[2].Field; f.DeclaringType() != reflect.TypeFor[dwInner]() || !slices.Equal(f.Index(), []int{0}) {
+	f := visits["(dwInner)*.shared"].Route[2].Field
+	unexpected := f.DeclaringType() != reflect.TypeFor[dwInner]() || !slices.Equal(f.Index(), []int{0})
+	if unexpected {
 		t.Errorf("a declared field's handle is relative to %v at %v", f.DeclaringType(), f.Index())
 	}
 
 	// A leaf stays a leaf.
 	leaves := schemaFor[dwConfig](t, engine(t, gowalker.WithFieldResolver(tagged("cfg")),
-		gowalker.WithAtomicType(func(t reflect.Type) bool { return t == reflect.TypeFor[dwShared]() })))
+		gowalker.WithAtomicType(func(t reflect.Type) bool {
+			classify := t == reflect.TypeFor[dwShared]()
+			return classify
+		})))
 	var leafRoutes []string
 	err = leaves.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
 		leafRoutes = append(leafRoutes, typeRoute(v))
@@ -489,7 +555,8 @@ func TestWalkType_DeclaredView(t *testing.T) {
 	var pruned []string
 	err = schema.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
 		pruned = append(pruned, typeRoute(v))
-		if typeRoute(v) == "(dwInner)" {
+		route := typeRoute(v)
+		if route == "(dwInner)" {
 			return gowalker.SkipChildren, nil
 		}
 		return gowalker.Continue, nil
@@ -526,7 +593,8 @@ func TestWalkType_CycleThroughAPointer(t *testing.T) {
 				}
 				return gowalker.Continue, nil
 			}, options...)
-			if want := []string{"N*.Next *gowalker_test.cycleNode"}; err != nil || !slices.Equal(references, want) {
+			want := []string{"N*.Next *gowalker_test.cycleNode"}
+			if err != nil || !slices.Equal(references, want) {
 				t.Errorf("references %q, want %q: %v", references, want, err)
 			}
 		})

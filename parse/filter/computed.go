@@ -30,7 +30,11 @@ type columnExprs map[string]string
 
 // computes reports whether column is one of the schema's computed columns.
 func (s *ResourceSchema) computes(column string) bool {
-	return s != nil && slices.ContainsFunc(s.Computed, func(c ComputedColumn) bool { return c.Column == column })
+	computes := s != nil && slices.ContainsFunc(s.Computed, func(c ComputedColumn) bool {
+		ok := c.Column == column
+		return ok
+	})
+	return computes
 }
 
 // computes reports whether f reads a computed column: a field of its own
@@ -52,7 +56,8 @@ func (e columnExprs) field(f *FieldSchema) *FieldSchema {
 	}
 	out := *f
 	out.Expr = e[f.RowColumn()]
-	return &out
+	field := &out
+	return field
 }
 
 // key is k ordered through its column's expression when the column is
@@ -61,7 +66,8 @@ func (e columnExprs) key(k CursorKey) CursorKey {
 	if k.Path != nil {
 		return k
 	}
-	if sql, ok := e[k.Column]; ok {
+	sql, ok := e[k.Column]
+	if ok {
 		k.Expr = sql
 	}
 	return k
@@ -76,9 +82,11 @@ func (e columnExprs) search(s *SearchSchema) *SearchSchema {
 	out := *s
 	out.Fields = slices.Clone(s.Fields)
 	for i, f := range out.Fields {
-		if sql, ok := e[f.RowColumn()]; ok {
+		sql, ok := e[f.RowColumn()]
+		if ok {
 			out.Fields[i].Expr = sql
 		}
 	}
-	return &out
+	search := &out
+	return search
 }

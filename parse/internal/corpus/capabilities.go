@@ -86,10 +86,16 @@ const (
 
 // filterOn is the capability of filtering a field of type ft by the
 // operators its type takes (filter.OperatorsFor).
-func filterOn(ft core.FieldType) Capability { return Capability(ft) }
+func filterOn(ft core.FieldType) Capability {
+	capability := Capability(ft)
+	return capability
+}
 
 // patchOp is the capability of updating a row by op.
-func patchOp(op patch.PatchOp) Capability { return Capability("JSON Patch `" + string(op) + "`") }
+func patchOp(op patch.PatchOp) Capability {
+	capability := Capability("JSON Patch `" + string(op) + "`")
+	return capability
+}
 
 // capabilityRow is a capability and what each engine does with it.
 type capabilityRow struct {
@@ -238,13 +244,15 @@ func (m *capabilityMatrix) support(c Capability, k Kind) Support {
 	if !ok {
 		panic(fmt.Sprintf("corpus: the capability matrix has no row %q", c))
 	}
-	return row.on(k)
+	support := row.on(k)
+	return support
 }
 
 // supports reports whether b's engine runs c, as the matrix declares: a
 // case asserting a refusal asks this instead of naming the engine.
 func (b sqlBackend) supports(c Capability) bool {
-	return b.opener.matrix.support(c, b.engine) != Unsupported
+	supports := b.opener.matrix.support(c, b.engine) != Unsupported
+	return supports
 }
 
 // call is one call of an operation a provider may lack, and its error.
@@ -260,11 +268,26 @@ type call struct {
 func providerCapabilities(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		calls := map[Capability]func(t *testing.T) []call{
-			SQLBuilders:     func(t *testing.T) []call { return sqlBuilderCalls(t, b) },
-			Statements:      func(t *testing.T) []call { return statementCalls(t, b) },
-			Search:          func(t *testing.T) []call { return searchCalls(t, b) },
-			ComputedColumns: func(t *testing.T) []call { return computedColumnCalls(t, b) },
-			DatabaseStamps:  func(t *testing.T) []call { return databaseStampCalls(t, b) },
+			SQLBuilders: func(t *testing.T) []call {
+				sqlBuilders := sqlBuilderCalls(t, b)
+				return sqlBuilders
+			},
+			Statements: func(t *testing.T) []call {
+				statements := statementCalls(t, b)
+				return statements
+			},
+			Search: func(t *testing.T) []call {
+				search := searchCalls(t, b)
+				return search
+			},
+			ComputedColumns: func(t *testing.T) []call {
+				computedColumns := computedColumnCalls(t, b)
+				return computedColumns
+			},
+			DatabaseStamps: func(t *testing.T) []call {
+				databaseStamps := databaseStampCalls(t, b)
+				return databaseStamps
+			},
 		}
 		held := 0
 		for _, table := range engine.matrix.tables {

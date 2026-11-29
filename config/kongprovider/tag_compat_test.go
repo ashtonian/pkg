@@ -50,7 +50,10 @@ func TestHelpFromConfig_LeavesEnvTagsToTheConfigPackage(t *testing.T) {
 	}
 
 	got, err := config.Load[cfg](t.Context(), config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"PORT=80", "APP_REDIS_PORT=6379"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"PORT=80", "APP_REDIS_PORT=6379"}
+			return environ
+		}),
 		WithOverridesFromStruct(kctx, &cli))
 	require.NoError(t, err)
 	assert.Equal(t, 80, got.Port)

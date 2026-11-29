@@ -57,11 +57,13 @@ func (req *ListRequest) Filter() *filter.ParsedFilter { return req.filter }
 // for another schema is ErrForeign.
 func (req *ListRequest) WithFilter(f *filter.ParsedFilter) (*ListRequest, error) {
 	if f != nil && !f.ParsedFor(req.schema) {
-		return nil, fmt.Errorf("parse: %s: list request filter: %w", req.schema.Name, ErrForeign)
+		err := fmt.Errorf("parse: %s: list request filter: %w", req.schema.Name, ErrForeign)
+		return nil, err
 	}
 	out := *req
 	out.filter = f
-	return &out, nil
+	listRequest := &out
+	return listRequest, nil
 }
 
 // Sort is the requested order; nil orders by the key.
@@ -69,7 +71,8 @@ func (req *ListRequest) Sort() *filter.SortResult {
 	if req.sort == nil {
 		return nil
 	}
-	return &filter.SortResult{Fields: slices.Clone(req.sort.Fields)}
+	sort := &filter.SortResult{Fields: slices.Clone(req.sort.Fields)}
+	return sort
 }
 
 // Cursor is the opaque cursor the request resumes after; empty is the first
@@ -92,10 +95,16 @@ func (req *ListRequest) IncludeDeleted() bool { return req.includeDeleted }
 func (req *ListRequest) Search() string { return req.search }
 
 // Facets names facetable fields to count by.
-func (req *ListRequest) Facets() []string { return slices.Clone(req.facets) }
+func (req *ListRequest) Facets() []string {
+	facets := slices.Clone(req.facets)
+	return facets
+}
 
 // Include names relation fields whose IDs to project beside the page.
-func (req *ListRequest) Include() []string { return slices.Clone(req.include) }
+func (req *ListRequest) Include() []string {
+	include := slices.Clone(req.include)
+	return include
+}
 
 // Expand names the Expandable relations whose related rows the page
 // carries beside their keys, which it names in its Relations whether or
@@ -114,7 +123,8 @@ func (req *ListRequest) Expand() []string {
 func (req *ListRequest) ExpandFields(relation string) []string {
 	for _, e := range req.expand {
 		if e.name == relation {
-			return slices.Clone(e.fields)
+			expandFields := slices.Clone(e.fields)
+			return expandFields
 		}
 	}
 	return nil
@@ -135,14 +145,20 @@ func (req *ListRequest) expansions() []listExpansion {
 // mask and the page need, and its items carry the masked fields alone;
 // List reads every column whatever the mask names, and the service applies
 // the mask to the items it writes (parsehttp.WriteList).
-func (req *ListRequest) Fields() []string { return slices.Clone(req.fields) }
+func (req *ListRequest) Fields() []string {
+	fields := slices.Clone(req.fields)
+	return fields
+}
 
 // FieldMembers is the field mask as the JSON members its fields encode as,
 // the names a JSON response narrows each item to (parsehttp.WriteList). They
 // are the Fields when the field-name tag is json. Under another tag each is
 // the name encoding/json gives the same struct field, and a field it writes
 // no member for has none, so a mask can name fields and have no members.
-func (req *ListRequest) FieldMembers() []string { return slices.Clone(req.members) }
+func (req *ListRequest) FieldMembers() []string {
+	fieldMembers := slices.Clone(req.members)
+	return fieldMembers
+}
 
 // ListInput is a list request in transport-neutral form: the parameters
 // ParseList reads from a query string, already typed and split.
@@ -195,33 +211,42 @@ func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 	}
 	switch {
 	case in.PageSize < 0:
-		return nil, listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must not be negative, got %d", in.PageSize))
+		err := listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must not be negative, got %d", in.PageSize))
+		return nil, err
 	case in.PageSize > 0:
 		req.pageSize = min(in.PageSize, r.maxPageSize)
 	}
 	if req.includeDeleted && r.deleted == "" {
-		return nil, listParamError(filter.ParamIncludeDeleted, r.table+" has no deleted rows")
+		err := listParamError(filter.ParamIncludeDeleted, r.table+" has no deleted rows")
+		return nil, err
 	}
-	if req.search = strings.TrimSpace(in.Search); req.search != "" && !r.searchable() {
-		return nil, listParamError(filter.ParamSearch, r.table+" has no search fields")
+	req.search = strings.TrimSpace(in.Search)
+	if req.search != "" && !r.searchable() {
+		err := listParamError(filter.ParamSearch, r.table+" has no search fields")
+		return nil, err
 	}
 
 	var err error
-	if req.filter, err = r.parseListFilter(in.Filter, in.FieldFilters, req.now); err != nil {
+	req.filter, err = r.parseListFilter(in.Filter, in.FieldFilters, req.now)
+	if err != nil {
 		return nil, err
 	}
 	if in.Sort != "" {
-		if req.sort, err = filter.ParseSort(r.sortSchema, in.Sort); err != nil {
+		req.sort, err = filter.ParseSort(r.sortSchema, in.Sort)
+		if err != nil {
 			return nil, err
 		}
 	}
-	if req.include, err = filter.ParseIncludeNames(r.filterSchema, in.Include); err != nil {
+	req.include, err = filter.ParseIncludeNames(r.filterSchema, in.Include)
+	if err != nil {
 		return nil, err
 	}
-	if req.facets, err = listNames(in.Facets, r.facetName); err != nil {
+	req.facets, err = listNames(in.Facets, r.facetName)
+	if err != nil {
 		return nil, err
 	}
-	if req.fields, err = listNames(in.Fields, r.maskName); err != nil {
+	req.fields, err = listNames(in.Fields, r.maskName)
+	if err != nil {
 		return nil, err
 	}
 	for _, name := range req.fields {
@@ -238,10 +263,12 @@ func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 }
 
 func (r *resourceCore) facetName(name string) error {
-	if f, ok := r.filterSchema.Fields[name]; ok && f.Facetable {
+	f, ok := r.filterSchema.Fields[name]
+	if ok && f.Facetable {
 		return nil
 	}
-	return unknownListField(fmt.Sprintf("facet field '%s' does not exist or is not facetable", name), name)
+	err := unknownListField(fmt.Sprintf("facet field '%s' does not exist or is not facetable", name), name)
+	return err
 }
 
 // maskName refuses a field mask name that is no field of the response,
@@ -251,11 +278,13 @@ func (r *resourceCore) maskName(name string) error {
 	if ok {
 		return nil
 	}
-	return unknownListField(fmt.Sprintf("response field '%s' does not exist", name), name)
+	err := unknownListField(fmt.Sprintf("response field '%s' does not exist", name), name)
+	return err
 }
 
 func unknownListField(msg, name string) *core.ParseError {
-	return core.NewError(filter.ECodeUnknownField, msg, core.WithField(name))
+	listField := core.NewError(filter.ECodeUnknownField, msg, core.WithField(name))
+	return listField
 }
 
 // ParseList reads a list request's query parameters (filter.Param*) into a
@@ -273,7 +302,8 @@ func (r *resourceCore) ParseList(q url.Values) (*ListRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.ParseListInput(in)
+	listInput, err := r.ParseListInput(in)
+	return listInput, err
 }
 
 // listInput is the transport half of ParseList: text to numbers and booleans,
@@ -298,17 +328,21 @@ func (r *resourceCore) listInput(q url.Values) (ListInput, error) {
 		Fields:  splitNames(q.Get(filter.ParamFields)),
 		Expand:  splitNames(q.Get(filter.ParamExpand)),
 	}
-	if raw := q.Get(filter.ParamPageSize); raw != "" {
+	raw := q.Get(filter.ParamPageSize)
+	if raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
-			return ListInput{}, listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must be a positive integer, got %q", raw))
+			err = listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must be a positive integer, got %q", raw))
+			return ListInput{}, err
 		}
 		in.PageSize = n
 	}
-	if in.IncludeTotal, err = boolParam(q, filter.ParamIncludeTotal); err != nil {
+	in.IncludeTotal, err = boolParam(q, filter.ParamIncludeTotal)
+	if err != nil {
 		return ListInput{}, err
 	}
-	if in.IncludeDeleted, err = boolParam(q, filter.ParamIncludeDeleted); err != nil {
+	in.IncludeDeleted, err = boolParam(q, filter.ParamIncludeDeleted)
+	if err != nil {
 		return ListInput{}, err
 	}
 	for key, values := range q {
@@ -354,18 +388,21 @@ func (r *resourceCore) parseListFilter(doc string, fields map[string][]string, n
 	if ast == nil || ast.Root == nil {
 		return nil, nil
 	}
-	return filter.NewParsedFilterFor(r.filterSchema, ast), nil
+	listFilter := filter.NewParsedFilterFor(r.filterSchema, ast)
+	return listFilter, nil
 }
 
 func (r *resourceCore) searchable() bool {
-	return r.searchSchema != nil && len(r.searchSchema.Fields) > 0
+	searchable := r.searchSchema != nil && len(r.searchSchema.Fields) > 0
+	return searchable
 }
 
 // isListParam reports whether a query parameter is one of r's list
 // parameters: filter.Param*, or the search parameter its search schema
 // advertises.
 func (r *resourceCore) isListParam(name string) bool {
-	return filter.IsListParam(name) || (r.searchParam != "" && name == r.searchParam)
+	isListParam := filter.IsListParam(name) || (r.searchParam != "" && name == r.searchParam)
+	return isListParam
 }
 
 // listParamsOnce refuses a list parameter (isListParam) given more than
@@ -376,7 +413,8 @@ func (r *resourceCore) listParamsOnce(q url.Values) error {
 	for _, name := range slices.Sorted(maps.Keys(q)) {
 		n := len(q[name])
 		if n > 1 && r.isListParam(name) {
-			return listParamError(name, fmt.Sprintf("%s is given %d times; a list parameter is given once", name, n))
+			err := listParamError(name, fmt.Sprintf("%s is given %d times; a list parameter is given once", name, n))
+			return err
 		}
 	}
 	return nil
@@ -388,17 +426,21 @@ func (r *resourceCore) listParamsOnce(q url.Values) error {
 // gives the search twice, which is E2067, as a repeated list parameter is.
 func (r *resourceCore) searchValue(q url.Values) (string, error) {
 	if r.searchParam == "" {
-		return q.Get(filter.ParamSearch), nil
+		searchValue := q.Get(filter.ParamSearch)
+		return searchValue, nil
 	}
 	_, canonical := q[filter.ParamSearch]
 	_, advertised := q[r.searchParam]
 	switch {
 	case canonical && advertised:
-		return "", listParamError(r.searchParam, fmt.Sprintf("%s and %s are the one search parameter; give it once", r.searchParam, filter.ParamSearch))
+		err := listParamError(r.searchParam, fmt.Sprintf("%s and %s are the one search parameter; give it once", r.searchParam, filter.ParamSearch))
+		return "", err
 	case advertised:
-		return q.Get(r.searchParam), nil
+		searchValue := q.Get(r.searchParam)
+		return searchValue, nil
 	}
-	return q.Get(filter.ParamSearch), nil
+	searchValue := q.Get(filter.ParamSearch)
+	return searchValue, nil
 }
 
 // setSearchParam takes the query parameter the search schema advertises
@@ -425,7 +467,8 @@ func (r *resourceCore) setSearchParam() {
 func (r *resourceCore) checkQueryParams(fs *filter.ResourceSchema) error {
 	p := r.searchParam
 	if p != "" && slices.Contains(r.accepted, p) {
-		return fmt.Errorf("search parameter %q is a parameter the endpoint reads itself (AcceptParams %q)", p, p)
+		err := fmt.Errorf("search parameter %q is a parameter the endpoint reads itself (AcceptParams %q)", p, p)
+		return err
 	}
 	for _, own := range r.ownParams() {
 		err := filter.CheckAcceptedParam(fs, own.name)
@@ -435,11 +478,14 @@ func (r *resourceCore) checkQueryParams(fs *filter.ResourceSchema) error {
 		collision, ok := errors.AsType[*filter.AcceptedParamError](err)
 		switch {
 		case !ok:
-			return fmt.Errorf("%s: %w", own, err)
+			err = fmt.Errorf("%s: %w", own, err)
+			return err
 		case collision.Field == "":
-			return fmt.Errorf("%s is the list parameter %s", own, own.name)
+			err = fmt.Errorf("%s is the list parameter %s", own, own.name)
+			return err
 		}
-		return fmt.Errorf("%s is a flat filter on field %q", own, collision.Field)
+		err = fmt.Errorf("%s is a flat filter on field %q", own, collision.Field)
+		return err
 	}
 	return nil
 }
@@ -455,9 +501,11 @@ type ownParam struct {
 
 func (p ownParam) String() string {
 	if p.accepted {
-		return fmt.Sprintf("accepted parameter %q (AcceptParams)", p.name)
+		s := fmt.Sprintf("accepted parameter %q (AcceptParams)", p.name)
+		return s
 	}
-	return fmt.Sprintf("search parameter %q", p.name)
+	s := fmt.Sprintf("search parameter %q", p.name)
+	return s
 }
 
 // ownParams are r's search parameter, when its search schema advertises one
@@ -480,7 +528,8 @@ func boolParam(q url.Values, name string) (bool, error) {
 	}
 	b, err := strconv.ParseBool(raw)
 	if err != nil {
-		return false, listParamError(name, fmt.Sprintf("%s must be true or false, got %q", name, raw))
+		err = listParamError(name, fmt.Sprintf("%s must be true or false, got %q", name, raw))
+		return false, err
 	}
 	return b, nil
 }
@@ -490,7 +539,8 @@ func splitNames(raw string) []string {
 	if raw == "" {
 		return nil
 	}
-	return strings.Split(raw, ",")
+	names := strings.Split(raw, ",")
+	return names
 }
 
 // listNames trims names and drops empty and repeated ones, refusing a name
@@ -500,10 +550,12 @@ func splitNames(raw string) []string {
 func listNames(names []string, check func(name string) error) ([]string, error) {
 	var out []string
 	for _, name := range names {
-		if name = strings.TrimSpace(name); name == "" || slices.Contains(out, name) {
+		name = strings.TrimSpace(name)
+		if name == "" || slices.Contains(out, name) {
 			continue
 		}
-		if err := check(name); err != nil {
+		err := check(name)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, name)
@@ -512,7 +564,8 @@ func listNames(names []string, check func(name string) error) ([]string, error) 
 }
 
 func listParamError(param, msg string) *core.ParseError {
-	return core.NewError(filter.ECodeInvalidListParam, msg, core.WithParameter(param))
+	paramError := core.NewError(filter.ECodeInvalidListParam, msg, core.WithParameter(param))
+	return paramError
 }
 
 // Scope is what the server decides about a list; nothing in it comes from
@@ -554,7 +607,10 @@ type Scope struct {
 
 // governed reports whether Governance replaces the tenant floor, as
 // filter.ComposeConstraints decides: a nil or empty tree does not.
-func (s Scope) governed() bool { return s.Governance != nil && !s.Governance.IsEmpty() }
+func (s Scope) governed() bool {
+	governed := s.Governance != nil && !s.Governance.IsEmpty()
+	return governed
+}
 
 // Statement is one parameterized SQL statement.
 type Statement struct {
@@ -599,10 +655,13 @@ type ListPlan struct {
 // refused: List and ListPartial read an expansion's rows, which BuildList
 // compiles no statement for.
 func (r *resourceCore) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
-	if len(req.expansions()) > 0 {
-		return nil, fmt.Errorf("parse: %s: BuildList: the list request expands %s, whose rows List and ListPartial read", r.table, strings.Join(req.Expand(), ", "))
+	expansions := req.expansions()
+	if len(expansions) > 0 {
+		err := fmt.Errorf("parse: %s: BuildList: the list request expands %s, whose rows List and ListPartial read", r.table, strings.Join(req.Expand(), ", "))
+		return nil, err
 	}
-	return r.buildList(req, s)
+	listPlan, err := r.buildList(req, s)
+	return listPlan, err
 }
 
 // buildList is BuildList of every request, its expansions left unread.
@@ -644,7 +703,8 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 		req = &ListRequest{pageSize: r.pageSize, now: r.cfg.Now(), schema: r.filterSchema}
 	}
 	if req.schema != r.filterSchema {
-		return backend.ListRequest{}, fmt.Errorf("parse: %s: list request: %w", r.table, ErrForeign)
+		err := fmt.Errorf("parse: %s: list request: %w", r.table, ErrForeign)
+		return backend.ListRequest{}, err
 	}
 	if req.search != "" {
 		err := r.provider.supports(r.table, backend.Search)
@@ -701,7 +761,11 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 	}
 	// An expanded relation's keys are its expansion's, at its own cap.
 	include := slices.DeleteFunc(slices.Clone(req.include), func(name string) bool {
-		return slices.ContainsFunc(req.expand, func(e listExpansion) bool { return e.name == name })
+		del := slices.ContainsFunc(req.expand, func(e listExpansion) bool {
+			ok := e.name == name
+			return ok
+		})
+		return del
 	})
 	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand)}
 	return composed, nil
@@ -716,7 +780,8 @@ func (r *Resource[T]) Page(items []T, plan *ListPlan) (*filter.Page[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.page(items, plan.Limit, plan.Keyset)
+	page, err := r.page(items, plan.Limit, plan.Keyset)
+	return page, err
 }
 
 // pageCapacity is the rows a list of limit allocates its result for: the
@@ -732,10 +797,12 @@ func (r *resourceCore) pageCapacity(limit int) int {
 // page builds the page from items, fetched for a list of limit over
 // keyset (Page).
 func (r *Resource[T]) page(items []T, limit int, keyset filter.CursorPlan) (*filter.Page[T], error) {
-	return filter.NewPage(items, limit, keyset, func(item T, column string) (any, error) {
+	page, err := filter.NewPage(items, limit, keyset, func(item T, column string) (any, error) {
 		// Not addressable: Interface then reads the field without copying it.
-		return r.columnValue(reflect.ValueOf(item), column)
+		columnValue, err := r.columnValue(reflect.ValueOf(item), column)
+		return columnValue, err
 	})
+	return page, err
 }
 
 // PagePointers is Page for rows scanned as pointers.
@@ -744,9 +811,11 @@ func (r *Resource[T]) PagePointers(items []*T, plan *ListPlan) (*filter.Page[*T]
 	if err != nil {
 		return nil, err
 	}
-	return filter.NewPage(items, plan.Limit, plan.Keyset, func(item *T, column string) (any, error) {
-		return r.columnValue(reflect.ValueOf(item), column)
+	pagePointers, err := filter.NewPage(items, plan.Limit, plan.Keyset, func(item *T, column string) (any, error) {
+		columnValue, columnValueErr := r.columnValue(reflect.ValueOf(item), column)
+		return columnValue, columnValueErr
 	})
+	return pagePointers, err
 }
 
 // IncludeQueries returns, for each relation field plan includes, the
@@ -767,7 +836,8 @@ func (r *resourceCore) IncludeQueries(plan *ListPlan, ownerKeys []Key) ([]filter
 	}
 	list := plan.request
 	list.Include = plan.Include
-	return sqlplan.Includes(r.dialect, list, owners)
+	includeQueries, err := sqlplan.Includes(r.dialect, list, owners)
+	return includeQueries, err
 }
 
 // facetParam reports whether name is a list parameter a facets request
@@ -789,10 +859,12 @@ func facetParam(name string) bool {
 func (r *resourceCore) ParseFacets(q url.Values) (*ListRequest, error) {
 	for _, name := range slices.Sorted(maps.Keys(q)) {
 		if filter.IsListParam(name) && !facetParam(name) {
-			return nil, listParamError(name, fmt.Sprintf("a facets request takes no %s: it counts the filtered rows and has no page", name))
+			err := listParamError(name, fmt.Sprintf("a facets request takes no %s: it counts the filtered rows and has no page", name))
+			return nil, err
 		}
 	}
-	return r.ParseList(q)
+	facets, err := r.ParseList(q)
+	return facets, err
 }
 
 // BuildFacets compiles a facets request (ParseFacets) under scope s into
@@ -810,7 +882,8 @@ func (r *resourceCore) BuildFacets(req *ListRequest, s Scope) (*filter.FacetQuer
 
 // ParseFilter parses a filter query string.
 func (r *resourceCore) ParseFilter(query string) (*filter.ParsedFilter, error) {
-	return r.parseFilter(query, r.cfg)
+	parsedFilter, err := r.parseFilter(query, r.cfg)
+	return parsedFilter, err
 }
 
 func (r *resourceCore) parseFilter(query string, cfg *core.ParserConfig) (*filter.ParsedFilter, error) {
@@ -819,7 +892,8 @@ func (r *resourceCore) parseFilter(query string, cfg *core.ParserConfig) (*filte
 	if err != nil {
 		return nil, err
 	}
-	return filter.NewParsedFilterFor(r.filterSchema, ast), nil
+	parsedFilterFor := filter.NewParsedFilterFor(r.filterSchema, ast)
+	return parsedFilterFor, nil
 }
 
 // ParseRequestFilter parses a list request's filter: the JSON filter
@@ -851,7 +925,8 @@ func (r *resourceCore) ParseRequestFilter(q url.Values, opts ...filter.QueryPara
 	}
 	qp, err := filter.NewQueryParamParser(r.filterSchema, flatOpts...)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: %w", r.table, err)
+		return nil, err
 	}
 	flatAST, err := qp.At(now).Parse(q)
 	if err != nil {
@@ -861,7 +936,8 @@ func (r *resourceCore) ParseRequestFilter(q url.Values, opts ...filter.QueryPara
 	if err != nil {
 		return nil, err
 	}
-	return filter.NewParsedFilterFor(r.filterSchema, ast), nil
+	requestFilter := filter.NewParsedFilterFor(r.filterSchema, ast)
+	return requestFilter, nil
 }
 
 // ParseFilterMap parses a pre-decoded filter map into a ParsedFilter, skipping
@@ -880,12 +956,14 @@ func (r *resourceCore) ParseFilterMap(m map[string]any) (*filter.ParsedFilter, e
 	if err != nil {
 		return nil, err
 	}
-	return filter.NewParsedFilterFor(r.filterSchema, ast), nil
+	filterMap := filter.NewParsedFilterFor(r.filterSchema, ast)
+	return filterMap, nil
 }
 
 // ParseSort parses a sort parameter string.
 func (r *resourceCore) ParseSort(sortParam string) (*filter.SortResult, error) {
-	return filter.ParseSort(r.sortSchema, sortParam)
+	sort, err := filter.ParseSort(r.sortSchema, sortParam)
+	return sort, err
 }
 
 // ListQuery returns a ListQuery builder for the provider's dialect,
@@ -901,7 +979,8 @@ func (r *resourceCore) ListQuery() (*filter.ListQuery, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, r.dialect, r.cfg)
+	query, err := newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, r.dialect, r.cfg)
+	return query, err
 }
 
 func newListQuery(fs *filter.ResourceSchema, ss *filter.SortSchema, search *filter.SearchSchema, d filter.Dialect, cfg *core.ParserConfig) (*filter.ListQuery, error) {
@@ -909,7 +988,8 @@ func newListQuery(fs *filter.ResourceSchema, ss *filter.SortSchema, search *filt
 	if err != nil {
 		return nil, err
 	}
-	return lq.WithFilterConfig(cfg).WithSearchSchema(search), nil
+	listQuery := lq.WithFilterConfig(cfg).WithSearchSchema(search)
+	return listQuery, nil
 }
 
 // ParseFilterWithCost applies a caller-selected cost budget for this call while
@@ -917,9 +997,11 @@ func newListQuery(fs *filter.ResourceSchema, ss *filter.SortSchema, search *filt
 // positive budget comes from server policy; request parsing uses ParseFilter.
 func (r *resourceCore) ParseFilterWithCost(query string, maxCost int) (*filter.ParsedFilter, error) {
 	if maxCost <= 0 {
-		return nil, fmt.Errorf("parse: filter cost budget must be positive")
+		err := fmt.Errorf("parse: filter cost budget must be positive")
+		return nil, err
 	}
 	cfg := *r.cfg
 	cfg.MaxCost = maxCost
-	return r.parseFilter(query, &cfg)
+	filterWithCost, err := r.parseFilter(query, &cfg)
+	return filterWithCost, err
 }

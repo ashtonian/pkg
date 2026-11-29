@@ -4,7 +4,10 @@ package filter
 type Cursor string
 
 // IsZero reports whether the cursor is empty.
-func (c Cursor) IsZero() bool { return c == "" }
+func (c Cursor) IsZero() bool {
+	isZero := c == ""
+	return isZero
+}
 
 // PageInfo describes a page's position in the matched result set.
 type PageInfo struct {

@@ -133,14 +133,17 @@ func (r *resourceCore) customizeSchemas(fns []func(Schemas) error) error {
 	s := Schemas{Filter: r.filterSchema, Sort: r.sortSchema, Search: r.searchSchema, Patch: r.patchSchema, ServerPatch: r.serverPatchSchema}
 	for _, fn := range fns {
 		if fn == nil {
-			return errors.New("nil schema customization")
+			err := errors.New("nil schema customization")
+			return err
 		}
-		if err := fn(s); err != nil {
+		err := fn(s)
+		if err != nil {
 			return err
 		}
 	}
 	if len(s.Filter.Computed) > 0 {
-		return errors.New("computed columns are declared with ReadExpr, not on the filter schema")
+		err := errors.New("computed columns are declared with ReadExpr, not on the filter schema")
+		return err
 	}
 	r.filterSchema, r.sortSchema, r.searchSchema = s.Filter.Clone(), s.Sort.Clone(), s.Search.Clone()
 	r.patchSchema, r.serverPatchSchema = s.Patch.Clone(), s.ServerPatch.Clone()
@@ -161,12 +164,14 @@ func NewResource[T any](p *Provider, table string, opts ...ResourceOption) (*Res
 	}
 	applier, err := patch.NewApplier[T](c.gen, c.cfg)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	for _, schema := range []*patch.PatchSchema{c.patchSchema, c.serverPatchSchema} {
 		err = applier.CheckSchema(schema)
 		if err != nil {
-			return nil, fmt.Errorf("parse: %s: %w", table, err)
+			err = fmt.Errorf("parse: %s: %w", table, err)
+			return nil, err
 		}
 	}
 	r := &Resource[T]{resourceCore: *c, applier: applier}
@@ -188,7 +193,8 @@ func (r *resourceCore) declare(desc *backend.Resource) error {
 	}
 	err := d.Declare(desc)
 	if err != nil {
-		return fmt.Errorf("parse: %s: declaring the table: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: declaring the table: %w", r.table, err)
+		return err
 	}
 	return nil
 }
@@ -201,16 +207,20 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		opt(&cfg)
 	}
 	if !core.IsIdentifier(table) {
-		return nil, fmt.Errorf("parse: resource table %q is not a SQL identifier", table)
+		err := fmt.Errorf("parse: resource table %q is not a SQL identifier", table)
+		return nil, err
 	}
 	if p == nil {
-		return nil, fmt.Errorf("parse: %s: no provider", table)
+		err := fmt.Errorf("parse: %s: no provider", table)
+		return nil, err
 	}
 	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
-		return nil, fmt.Errorf("parse: %s: page size %d must be positive and at most the maximum %d", table, cfg.pageSize, cfg.maxPage)
+		err := fmt.Errorf("parse: %s: page size %d must be positive and at most the maximum %d", table, cfg.pageSize, cfg.maxPage)
+		return nil, err
 	}
 	if cfg.maxExpandRows <= 0 {
-		return nil, fmt.Errorf("parse: %s: MaxExpandRows %d is not positive", table, cfg.maxExpandRows)
+		err := fmt.Errorf("parse: %s: MaxExpandRows %d is not positive", table, cfg.maxExpandRows)
+		return nil, err
 	}
 	parserOpts := append(cfg.parserOpts, func(pc *core.ParserConfig) {
 		types := make(map[string]core.SQLType, len(cfg.sqlTypes))
@@ -237,15 +247,18 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	}
 	err := r.generateSchemas(parserOpts, generate)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	walk, err := r.gen.StructFields(rowType)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	order, fieldsByColumn, err := resourceColumns(r.gen, walk)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	columns := make(map[string]reflect.Type, len(order))
 	for name, f := range fieldsByColumn {
@@ -253,37 +266,48 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	}
 	err = checkKeyColumns(cfg.pk, columns, rowType)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	for _, c := range []struct{ option, column string }{{"tenant", cfg.tenant}, {"deleted", cfg.deleted}} {
 		if c.column == "" {
 			continue
 		}
-		if _, ok := columns[c.column]; !ok {
-			return nil, fmt.Errorf("parse: %s: %s column %q is not a column of %s", table, c.option, c.column, gowalker.TypeText(rowType))
+		_, ok := columns[c.column]
+		if !ok {
+			err = fmt.Errorf("parse: %s: %s column %q is not a column of %s", table, c.option, c.column, gowalker.TypeText(rowType))
+			return nil, err
 		}
 	}
-	if err := checkDeletedColumn(cfg, columns[cfg.deleted]); err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+	err = checkDeletedColumn(cfg, columns[cfg.deleted])
+	if err != nil {
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
-	if err := r.customizeSchemas(cfg.customize); err != nil {
-		return nil, fmt.Errorf("parse: %s: customizing schemas: %w", table, err)
+	err = r.customizeSchemas(cfg.customize)
+	if err != nil {
+		err = fmt.Errorf("parse: %s: customizing schemas: %w", table, err)
+		return nil, err
 	}
 	r.filterSchema.SystemFields = systemFields(table, cfg, columns, fieldsByColumn)
 	err = checkSystemFields(r.filterSchema.SystemFields)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	r.filterSchema.PrimaryKey = slices.Clone(cfg.pk)
 	r.setSearchParam()
 	err = r.checkQueryParams(r.filterSchema)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	var tenant *tenantColumn
 	if cfg.tenant != "" {
-		if tenant, err = newTenantColumn(table, cfg.tenant, columns[cfg.tenant]); err != nil {
-			return nil, fmt.Errorf("parse: %s: %w", table, err)
+		tenant, err = newTenantColumn(table, cfg.tenant, columns[cfg.tenant])
+		if err != nil {
+			err = fmt.Errorf("parse: %s: %w", table, err)
+			return nil, err
 		}
 	}
 	r.tenantNode = newTenantNode(table, tenant)
@@ -292,14 +316,16 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	r.columnFields = fieldsByColumn
 	r.scalars, err = scalarColumns(r.gen, fieldsByColumn)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 
 	read, err := readColumns(table, cfg, columns)
 	if err != nil {
 		return nil, err
 	}
-	if r.readExprs, err = newComputedColumns(table, cfg, columns, read); err != nil {
+	r.readExprs, err = newComputedColumns(table, cfg, columns, read)
+	if err != nil {
 		return nil, err
 	}
 	if r.readExprs != nil {
@@ -317,16 +343,20 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		err = filter.CheckFacets(r.filterSchema, r.dialect)
 		if err != nil {
 			unsupported := &UnsupportedError{Provider: p.name, Capability: "the facets the schema declares"}
-			return nil, fmt.Errorf("parse: %s: %w: %w", table, unsupported, err)
+			err = fmt.Errorf("parse: %s: %w: %w", table, unsupported, err)
+			return nil, err
 		}
 	}
-	if err := r.readExprs.checkDocuments(r.filterSchema, r.sortSchema); err != nil {
+	err = r.readExprs.checkDocuments(r.filterSchema, r.sortSchema)
+	if err != nil {
 		return nil, err
 	}
-	if err := r.checkComputedPatches(); err != nil {
+	err = r.checkComputedPatches()
+	if err != nil {
 		return nil, err
 	}
-	if err := r.checkIdentityPatches(); err != nil {
+	err = r.checkIdentityPatches()
+	if err != nil {
 		return nil, err
 	}
 	for _, name := range order {
@@ -341,9 +371,11 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	r.access = columnAccesses(columns, read, queryOnly)
 	r.maskable, err = maskableFields(r.gen, walk, fieldsByColumn, r.access)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
-	if r.sqlTypes, err = sqlTypes(table, cfg, columns); err != nil {
+	r.sqlTypes, err = sqlTypes(table, cfg, columns)
+	if err != nil {
 		return nil, err
 	}
 	// A value type owns its SQL representation unless an explicit
@@ -353,7 +385,8 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		if !ok {
 			continue
 		}
-		if _, declared := r.sqlTypes[name]; declared {
+		_, declared := r.sqlTypes[name]
+		if declared {
 			continue
 		}
 		if r.sqlTypes == nil {
@@ -368,10 +401,12 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	r.desc = r.descriptor()
 	r.scanRules, err = r.rowRules()
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 
-	if err := r.checkUnreadColumns(r.filterSchema.Fields, sortKeys(r.sortSchema), searchFields(r.searchSchema)); err != nil {
+	err = r.checkUnreadColumns(r.filterSchema.Fields, sortKeys(r.sortSchema), searchFields(r.searchSchema))
+	if err != nil {
 		return nil, err
 	}
 	for _, f := range r.filterSchema.Fields {
@@ -380,15 +415,18 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 			for _, c := range owner {
 				_, ok := columns[c]
 				if !ok {
-					return nil, fmt.Errorf("parse: %s: relation %q correlates on %q, which is not a column of %s", table, f.ExternalName, c, gowalker.TypeText(rowType))
+					err = fmt.Errorf("parse: %s: relation %q correlates on %q, which is not a column of %s", table, f.ExternalName, c, gowalker.TypeText(rowType))
+					return nil, err
 				}
 				if r.computed(c) {
-					return nil, computedCorrelation(table, f.ExternalName, c)
+					err = computedCorrelation(table, f.ExternalName, c)
+					return nil, err
 				}
 			}
 			if (f.Includable || f.Facetable) && !slices.Equal(owner, r.pk) {
-				return nil, fmt.Errorf("parse: %s: relation %q: an include or facet groups related keys by the owner's key (%s), and the relation correlates on %s",
+				err = fmt.Errorf("parse: %s: relation %q: an include or facet groups related keys by the owner's key (%s), and the relation correlates on %s",
 					table, f.ExternalName, strings.Join(r.pk, ", "), strings.Join(owner, ", "))
+				return nil, err
 			}
 			f.RelatedBy = r.correlationFields(owner)
 		}
@@ -404,17 +442,21 @@ func readColumns(table string, cfg resourceConfig, columns map[string]reflect.Ty
 	}
 	read := make(map[string]bool, len(cfg.read))
 	for _, name := range cfg.read {
-		if _, ok := columns[name]; !ok {
-			return nil, fmt.Errorf("parse: %s: read column %q is not a column of the resource", table, name)
+		_, ok := columns[name]
+		if !ok {
+			err := fmt.Errorf("parse: %s: read column %q is not a column of the resource", table, name)
+			return nil, err
 		}
 		if read[name] {
-			return nil, fmt.Errorf("parse: %s: read column %q is listed twice", table, name)
+			err := fmt.Errorf("parse: %s: read column %q is listed twice", table, name)
+			return nil, err
 		}
 		read[name] = true
 	}
 	for _, column := range cfg.pk {
 		if !read[column] {
-			return nil, fmt.Errorf("parse: %s: the read columns omit the key column %q", table, column)
+			err := fmt.Errorf("parse: %s: the read columns omit the key column %q", table, column)
+			return nil, err
 		}
 	}
 	return read, nil
@@ -428,14 +470,18 @@ func queryOnlyColumns(table string, cfg resourceConfig, columns map[string]refle
 	}
 	out := make(map[string]bool, len(cfg.queryOnly))
 	for _, name := range cfg.queryOnly {
-		if _, ok := columns[name]; !ok {
-			return nil, fmt.Errorf("parse: %s: query-only column %q is not a column of the resource", table, name)
+		_, ok := columns[name]
+		if !ok {
+			err := fmt.Errorf("parse: %s: query-only column %q is not a column of the resource", table, name)
+			return nil, err
 		}
 		if out[name] {
-			return nil, fmt.Errorf("parse: %s: query-only column %q is listed twice", table, name)
+			err := fmt.Errorf("parse: %s: query-only column %q is listed twice", table, name)
+			return nil, err
 		}
 		if read == nil || read[name] {
-			return nil, fmt.Errorf("parse: %s: query-only column %q is read; QueryOnlyColumns names columns ReadColumns leaves out", table, name)
+			err := fmt.Errorf("parse: %s: query-only column %q is read; QueryOnlyColumns names columns ReadColumns leaves out", table, name)
+			return nil, err
 		}
 		out[name] = true
 	}
@@ -468,21 +514,28 @@ func sqlTypes(table string, cfg resourceConfig, columns map[string]reflect.Type)
 		name, t := decl.column, decl.t
 		ft, ok := columns[name]
 		if !ok {
-			return nil, fmt.Errorf("parse: %s: column type for %q, which is not a column of the resource", table, name)
+			err := fmt.Errorf("parse: %s: column type for %q, which is not a column of the resource", table, name)
+			return nil, err
 		}
-		if _, dup := out[name]; dup {
-			return nil, fmt.Errorf("parse: %s: column %q has its type declared twice", table, name)
+		_, dup := out[name]
+		if dup {
+			err := fmt.Errorf("parse: %s: column %q has its type declared twice", table, name)
+			return nil, err
 		}
 		if !t.Valid() {
-			return nil, fmt.Errorf("parse: %s: column %q declares type %q, which has no read rule", table, name, t)
+			err := fmt.Errorf("parse: %s: column %q declares type %q, which has no read rule", table, name, t)
+			return nil, err
 		}
 		for ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
 		}
-		if info := core.TypeOf(ft); core.IsValueType(info) && !t.IsJSON() {
+		info := core.TypeOf(ft)
+		if core.IsValueType(info) && !t.IsJSON() {
 			// A value type scans the text its declaration reads.
-			if err := core.CheckValueStorage(name, info, t); err != nil {
-				return nil, fmt.Errorf("parse: %s: %w", table, err)
+			err := core.CheckValueStorage(name, info, t)
+			if err != nil {
+				err = fmt.Errorf("parse: %s: %w", table, err)
+				return nil, err
 			}
 			out[name] = t
 			continue
@@ -490,23 +543,32 @@ func sqlTypes(table string, cfg resourceConfig, columns map[string]reflect.Type)
 		switch {
 		case t.IsJSON():
 			if !jsonRepresentableType(ft) {
-				return nil, fmt.Errorf("parse: %s: column %q declares %s with unsupported JSON type %s", table, name, t, gowalker.TypeText(ft))
+				err := fmt.Errorf("parse: %s: column %q declares %s with unsupported JSON type %s", table, name, t, gowalker.TypeText(ft))
+				return nil, err
 			}
 		case t == core.SQLInt32Array:
-			if ft.Kind() != reflect.Slice || ft.Elem().Kind() != reflect.Int32 {
-				return nil, fmt.Errorf("parse: %s: column %q is %s, read into a slice of int32, not %s", table, name, t, gowalker.TypeText(ft))
+			matched := ft.Kind() != reflect.Slice || ft.Elem().Kind() != reflect.Int32
+			if matched {
+				err := fmt.Errorf("parse: %s: column %q is %s, read into a slice of int32, not %s", table, name, t, gowalker.TypeText(ft))
+				return nil, err
 			}
 		case t == core.SQLUUIDArray:
-			if ft.Kind() != reflect.Slice || !core.IsUUIDType(ft.Elem()) {
-				return nil, fmt.Errorf("parse: %s: column %q is %s, read into a slice of UUIDs, not %s", table, name, t, gowalker.TypeText(ft))
+			matched := ft.Kind() != reflect.Slice || !core.IsUUIDType(ft.Elem())
+			if matched {
+				err := fmt.Errorf("parse: %s: column %q is %s, read into a slice of UUIDs, not %s", table, name, t, gowalker.TypeText(ft))
+				return nil, err
 			}
 		case t.IsArray():
-			if ft.Kind() != reflect.Slice || ft.Elem().Kind() != reflect.String {
-				return nil, fmt.Errorf("parse: %s: column %q is %s, read into a slice of strings, not %s", table, name, t, gowalker.TypeText(ft))
+			matched := ft.Kind() != reflect.Slice || ft.Elem().Kind() != reflect.String
+			if matched {
+				err := fmt.Errorf("parse: %s: column %q is %s, read into a slice of strings, not %s", table, name, t, gowalker.TypeText(ft))
+				return nil, err
 			}
 		default:
-			if ft.Kind() != reflect.String {
-				return nil, fmt.Errorf("parse: %s: column %q is %s, read into a string, not %s", table, name, t, gowalker.TypeText(ft))
+			kind := ft.Kind()
+			if kind != reflect.String {
+				err := fmt.Errorf("parse: %s: column %q is %s, read into a string, not %s", table, name, t, gowalker.TypeText(ft))
+				return nil, err
 			}
 		}
 		out[name] = t
@@ -520,7 +582,8 @@ func jsonRepresentableType(t reflect.Type) bool {
 	if core.MarshalsJSON(t) {
 		return true
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Chan, reflect.Func, reflect.UnsafePointer, reflect.Complex64, reflect.Complex128:
 		return false
 	default:
@@ -597,19 +660,27 @@ func maskableFields(gen *core.SchemaGenerator, walk *core.StructFields, byColumn
 // jsonMembers returns the JSON member encoding/json writes a field of walk
 // under, "" for none: the field's own name when the field-name tag is json.
 func jsonMembers(gen *core.SchemaGenerator, walk *core.StructFields) (func(*core.Field) string, error) {
-	if gen.FieldNameTag() == core.JSONTagKey {
-		external := func(f *core.Field) string { return f.External() }
+	fieldNameTag := gen.FieldNameTag()
+	if fieldNameTag == core.JSONTagKey {
+		external := func(f *core.Field) string {
+			external := f.External()
+			return external
+		}
 		return external, nil
 	}
 	encoded, err := core.JSONFieldsOf(walk.Type())
 	if err != nil {
-		return nil, fmt.Errorf("reading the JSON member names of %s: %w", gowalker.TypeText(walk.Type()), err)
+		err = fmt.Errorf("reading the JSON member names of %s: %w", gowalker.TypeText(walk.Type()), err)
+		return nil, err
 	}
 	byRoute := make(map[string]string, encoded.Len())
 	for f := range encoded.Fields() {
 		byRoute[fmt.Sprint(f.Route())] = f.External()
 	}
-	member := func(f *core.Field) string { return byRoute[fmt.Sprint(f.Route())] }
+	member := func(f *core.Field) string {
+		member := byRoute[fmt.Sprint(f.Route())]
+		return member
+	}
 	return member, nil
 }
 
@@ -624,13 +695,16 @@ func (r *resourceCore) admits(column string, need columnAccess) error {
 	got, ok := r.access[column]
 	switch {
 	case !ok:
-		return fmt.Errorf("%q is not a column of %s", column, r.table)
+		err := fmt.Errorf("%q is not a column of %s", column, r.table)
+		return err
 	case got <= need:
 		return nil
 	case need == columnQueryOnly:
-		return fmt.Errorf("%s does not read column %q; QueryOnlyColumns admits a filter or search on it", r.table, column)
+		err := fmt.Errorf("%s does not read column %q; QueryOnlyColumns admits a filter or search on it", r.table, column)
+		return err
 	default:
-		return fmt.Errorf("%s does not read column %q", r.table, column)
+		err := fmt.Errorf("%s does not read column %q", r.table, column)
+		return err
 	}
 }
 
@@ -642,17 +716,20 @@ func (r *resourceCore) admits(column string, need columnAccess) error {
 // checked as Relate checks them.
 func (r *resourceCore) checkUnreadColumns(fields map[string]*filter.FieldSchema, keys map[string]*filter.SortFieldSchema, search []filter.SearchField) error {
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
-		if err := r.admits(keys[name].RowColumn(), columnRead); err != nil {
-			return fmt.Errorf("parse: %s: sort key %q: %w", r.table, name, err)
+		err := r.admits(keys[name].RowColumn(), columnRead)
+		if err != nil {
+			err = fmt.Errorf("parse: %s: sort key %q: %w", r.table, name, err)
+			return err
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
 		f := fields[name]
 		if f.Relation != nil {
-			if err := r.checkRelation(name, f.Relation, nil, f.Includable || f.Facetable); err != nil {
+			err := r.checkRelation(name, f.Relation, nil, f.Includable || f.Facetable)
+			if err != nil {
 				return err
 			}
-			err := r.checkRelationKeys(name, f.Relation, nil)
+			err = r.checkRelationKeys(name, f.Relation, nil)
 			if err != nil {
 				return err
 			}
@@ -662,13 +739,17 @@ func (r *resourceCore) checkUnreadColumns(fields map[string]*filter.FieldSchema,
 		if f.Facetable {
 			capability, need = "facet", columnRead
 		}
-		if err := r.admits(f.RowColumn(), need); err != nil {
-			return fmt.Errorf("parse: %s: %s %q: %w", r.table, capability, name, err)
+		err := r.admits(f.RowColumn(), need)
+		if err != nil {
+			err = fmt.Errorf("parse: %s: %s %q: %w", r.table, capability, name, err)
+			return err
 		}
 	}
 	for _, f := range search {
-		if err := r.admits(f.RowColumn(), columnQueryOnly); err != nil {
-			return fmt.Errorf("parse: %s: search field %q: %w", r.table, f.Name, err)
+		err := r.admits(f.RowColumn(), columnQueryOnly)
+		if err != nil {
+			err = fmt.Errorf("parse: %s: search field %q: %w", r.table, f.Name, err)
+			return err
 		}
 	}
 	return nil
@@ -688,14 +769,16 @@ func (r *resourceCore) checkRelation(name string, rs *core.RelationSchema, targe
 	for _, c := range rs.OwnerColumns() {
 		err := r.admits(c, need)
 		if err != nil {
-			return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+			err = fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+			return err
 		}
 	}
 	if target != nil && (rs.Kind == core.HasMany || rs.Kind == core.BelongsTo) {
 		for _, c := range rs.SourceColumns {
 			err := target.admits(c, need)
 			if err != nil {
-				return fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+				err = fmt.Errorf("parse: %s: relation %q: %w", r.table, name, err)
+				return err
 			}
 		}
 	}
@@ -716,7 +799,10 @@ func MustResource[T any](p *Provider, table string, opts ...ResourceOption) *Res
 func (r *resourceCore) Table() string { return r.table }
 
 // PrimaryKeyColumns are the key columns, in key order.
-func (r *resourceCore) PrimaryKeyColumns() []string { return slices.Clone(r.pk) }
+func (r *resourceCore) PrimaryKeyColumns() []string {
+	primaryKeyColumns := slices.Clone(r.pk)
+	return primaryKeyColumns
+}
 
 // TenantColumnName is the tenant column; "" for a resource without tenants.
 func (r *resourceCore) TenantColumnName() string { return r.tenant }
@@ -756,7 +842,8 @@ func (r *resourceCore) Columns() []string {
 		if computed {
 			col = expr
 		}
-		if t, ok := r.sqlTypes[name]; ok {
+		t, ok := r.sqlTypes[name]
+		if ok {
 			col = d.ReadColumn(col, t)
 		}
 		if col != stored {
@@ -774,14 +861,16 @@ func scalarColumns(g *core.SchemaGenerator, fields map[string]*core.Field) (map[
 	for name, f := range fields {
 		info, err := g.FieldType(f)
 		if err != nil {
-			return nil, fmt.Errorf("column %s: %w", name, err)
+			err = fmt.Errorf("column %s: %w", name, err)
+			return nil, err
 		}
 		if !core.IsDocument(info.Type) {
 			continue
 		}
 		scalar, err := filter.ScalarStorage(g, f)
 		if err != nil {
-			return nil, fmt.Errorf("column %s: %w", name, err)
+			err = fmt.Errorf("column %s: %w", name, err)
+			return nil, err
 		}
 		if scalar.Type != "" {
 			scalars[name] = scalar
@@ -856,7 +945,10 @@ func (r *resourceCore) patchRelations() map[string]*core.RelationSchema {
 
 // ColumnNames is the unqualified name of each Columns entry, in the same
 // order: the name every row's value scans under.
-func (r *resourceCore) ColumnNames() []string { return slices.Clone(r.read) }
+func (r *resourceCore) ColumnNames() []string {
+	names := slices.Clone(r.read)
+	return names
+}
 
 // Key reads the row's key from a model value or a pointer to one.
 func (r *resourceCore) Key(item any) (Key, error) {
@@ -876,14 +968,17 @@ func (r *resourceCore) Key(item any) (Key, error) {
 func (r *resourceCore) columnValue(rv reflect.Value, column string) (any, error) {
 	f, ok := r.columnFields[column]
 	if !ok {
-		return nil, fmt.Errorf("parse: %s has no column %q", r.table, column)
+		err := fmt.Errorf("parse: %s has no column %q", r.table, column)
+		return nil, err
 	}
 	if !rv.IsValid() {
-		return nil, fmt.Errorf("parse: %s: column %s: nil row", r.table, column)
+		err := fmt.Errorf("parse: %s: column %s: nil row", r.table, column)
+		return nil, err
 	}
 	for rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
-			return nil, fmt.Errorf("parse: %s: column %s: nil row", r.table, column)
+			err := fmt.Errorf("parse: %s: column %s: nil row", r.table, column)
+			return nil, err
 		}
 		rv = rv.Elem()
 	}
@@ -891,14 +986,18 @@ func (r *resourceCore) columnValue(rv reflect.Value, column string) (any, error)
 	for model.Kind() == reflect.Pointer {
 		model = model.Elem()
 	}
-	if rv.Type() != model {
-		return nil, fmt.Errorf("parse: %s: %s is not %s", r.table, gowalker.TypeText(rv.Type()), gowalker.TypeText(r.rowType))
+	rvType := rv.Type()
+	if rvType != model {
+		err := fmt.Errorf("parse: %s: %s is not %s", r.table, gowalker.TypeText(rv.Type()), gowalker.TypeText(r.rowType))
+		return nil, err
 	}
 	fv, err := f.Value(rv)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: column %s: %w", r.table, column, err)
+		err = fmt.Errorf("parse: %s: column %s: %w", r.table, column, err)
+		return nil, err
 	}
-	return fv.Interface(), nil
+	columnValue := fv.Interface()
+	return columnValue, nil
 }
 
 // checkDeletedColumn refuses a deleted column no row can be live under: a
@@ -910,11 +1009,14 @@ func checkDeletedColumn(cfg resourceConfig, t reflect.Type) error {
 	case cfg.deleted == "":
 		return nil
 	case slices.Contains(cfg.pk, cfg.deleted):
-		return fmt.Errorf("deleted column %q is a key column", cfg.deleted)
+		err := fmt.Errorf("deleted column %q is a key column", cfg.deleted)
+		return err
 	case cfg.deleted == cfg.tenant:
-		return fmt.Errorf("deleted column %q is the tenant column", cfg.deleted)
+		err := fmt.Errorf("deleted column %q is the tenant column", cfg.deleted)
+		return err
 	case !core.IsNullableType(t):
-		return fmt.Errorf("deleted column %q is %s, which cannot hold NULL: a row is live while the column is NULL, so declare a pointer or a nullable type such as sql.NullTime", cfg.deleted, gowalker.TypeText(t))
+		err := fmt.Errorf("deleted column %q is %s, which cannot hold NULL: a row is live while the column is NULL, so declare a pointer or a nullable type such as sql.NullTime", cfg.deleted, gowalker.TypeText(t))
+		return err
 	}
 	return nil
 }
@@ -930,8 +1032,10 @@ func (r *resourceCore) checkIdentityPatches() error {
 			continue
 		}
 		for path, ps := range schema.Paths() {
-			if err := r.checkIdentityWrite(ps.SQLColumn); err != nil {
-				return fmt.Errorf("parse: %s: patch path %s: %w", r.table, path, err)
+			err := r.checkIdentityWrite(ps.SQLColumn)
+			if err != nil {
+				err = fmt.Errorf("parse: %s: patch path %s: %w", r.table, path, err)
+				return err
 			}
 		}
 	}
@@ -945,9 +1049,11 @@ func (r *resourceCore) checkIdentityWrite(column string) error {
 	case column == "":
 		return nil
 	case slices.Contains(r.pk, column):
-		return fmt.Errorf("writes the key column %q", column)
+		err := fmt.Errorf("writes the key column %q", column)
+		return err
 	case column == r.tenant:
-		return fmt.Errorf("writes the tenant column %q", column)
+		err := fmt.Errorf("writes the tenant column %q", column)
+		return err
 	}
 	return nil
 }
@@ -963,13 +1069,15 @@ func systemFields(table string, cfg resourceConfig, columns map[string]reflect.T
 	field := func(column string, ops ...filter.FilterOperator) *filter.FieldSchema {
 		info := core.TypeOf(columns[column])
 		var wire core.Wire
-		if f, ok := byColumn[column]; ok {
+		f, ok := byColumn[column]
+		if ok {
 			wire = f.Wire()
 		}
-		return &filter.FieldSchema{
+		field := &filter.FieldSchema{
 			ExternalName: column, Table: table, Column: column,
 			DataType: info.Type, NumberKind: info.NumberKind, Wire: wire, AllowedOperators: ops,
 		}
+		return field
 	}
 	fields := make(map[string]*filter.FieldSchema, len(cfg.pk)+2)
 	for _, column := range cfg.pk {
@@ -992,7 +1100,8 @@ func checkSystemFields(fields map[string]*filter.FieldSchema) error {
 	for _, column := range slices.Sorted(maps.Keys(fields)) {
 		err := filter.CheckOperators(fields[column])
 		if err != nil {
-			return fmt.Errorf("system field %q: %w", column, err)
+			err = fmt.Errorf("system field %q: %w", column, err)
+			return err
 		}
 	}
 	return nil
@@ -1001,20 +1110,30 @@ func checkSystemFields(fields map[string]*filter.FieldSchema) error {
 // resourceColumns lists T's columns in field order with the field holding
 // each, from the parser's field walk: a field's column tag name, else the
 // generator's convention on its name; a column tag of "-" has none. Two
-// fields with one column are an error.
+// fields with one column are an error, and so is a column beginning with
+// filter.ComputedColumnPrefix in any case: SQLite folds case, and an
+// expansion's statement names its computed columns beside the table's.
 func resourceColumns(gen *core.SchemaGenerator, walk *core.StructFields) ([]string, map[string]*core.Field, error) {
 	var order []string
 	byColumn := make(map[string]*core.Field, walk.Len())
 	for f := range walk.Fields() {
 		col, ok, err := gen.FieldColumn(f)
 		if err != nil {
-			return nil, nil, fmt.Errorf("field %s: %w", f.GoName(), err)
+			err = fmt.Errorf("field %s: %w", f.GoName(), err)
+			return nil, nil, err
 		}
 		if !ok {
 			continue
 		}
-		if prev, dup := byColumn[col]; dup {
-			return nil, nil, fmt.Errorf("fields %s and %s are both column %q", prev.GoName(), f.GoName(), col)
+		prefix := filter.ComputedColumnPrefix
+		if len(col) >= len(prefix) && strings.EqualFold(col[:len(prefix)], prefix) {
+			err = fmt.Errorf("field %s: column %q begins with %q, which names the columns parse's statements compute", f.GoName(), col, prefix)
+			return nil, nil, err
+		}
+		prev, dup := byColumn[col]
+		if dup {
+			err = fmt.Errorf("fields %s and %s are both column %q", prev.GoName(), f.GoName(), col)
+			return nil, nil, err
 		}
 		byColumn[col] = f
 		order = append(order, col)
@@ -1040,7 +1159,8 @@ func (r *Resource[T]) WithPaths(decls ...filter.PathDecl) (*Resource[T], error) 
 	desc := *r.desc
 	desc.Schema = fs
 	view.desc = &desc
-	return &view, nil
+	resource := &view
+	return resource, nil
 }
 
 // pathSchemas are r's filter and sort schemas with decls declared
@@ -1060,39 +1180,48 @@ func (r *resourceCore) pathSchemas(decls []filter.PathDecl) (*filter.ResourceSch
 		}
 		w, err := r.gen.MemberWire(f.Type(), strings.Split(members, "."))
 		if err != nil {
-			return nil, nil, fmt.Errorf("parse: %s: path %q: %w", r.table, d.Path, err)
+			err = fmt.Errorf("parse: %s: path %q: %w", r.table, d.Path, err)
+			return nil, nil, err
 		}
 		if w != "" {
-			return nil, nil, fmt.Errorf("parse: %s: path %q: json:\",string\" stores the member as text, which its path cannot compare; drop the option, or declare the member a string", r.table, d.Path)
+			err = fmt.Errorf("parse: %s: path %q: json:\",string\" stores the member as text, which its path cannot compare; drop the option, or declare the member a string", r.table, d.Path)
+			return nil, nil, err
 		}
 	}
 	fs, err := r.filterSchema.WithPaths(decls...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse: %s: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: %w", r.table, err)
+		return nil, nil, err
 	}
 	err = r.checkQueryParams(fs)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse: %s: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: %w", r.table, err)
+		return nil, nil, err
 	}
 	ss, err := r.sortSchema.WithPaths(r.filterSchema, decls...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse: %s: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: %w", r.table, err)
+		return nil, nil, err
 	}
-	if err := r.readExprs.checkDocuments(fs, ss); err != nil {
+	err = r.readExprs.checkDocuments(fs, ss)
+	if err != nil {
 		return nil, nil, err
 	}
 	// The resource's own fields were checked when it was built.
 	added := make(map[string]*filter.FieldSchema, len(decls))
 	addedKeys := make(map[string]*filter.SortFieldSchema, len(decls))
 	for _, d := range decls {
-		if f, ok := fs.Fields[d.Path]; ok {
+		f, ok := fs.Fields[d.Path]
+		if ok {
 			added[d.Path] = f
 		}
-		if k, ok := sortKeys(ss)[d.Path]; ok {
+		k, ok := sortKeys(ss)[d.Path]
+		if ok {
 			addedKeys[d.Path] = k
 		}
 	}
-	if err := r.checkUnreadColumns(added, addedKeys, nil); err != nil {
+	err = r.checkUnreadColumns(added, addedKeys, nil)
+	if err != nil {
 		return nil, nil, err
 	}
 	return fs, ss, nil
@@ -1107,7 +1236,8 @@ func (r *resourceCore) generateSchemas(opts []core.Option, generate func(*core.S
 	}
 	err := cfg.Validate()
 	if err != nil {
-		return fmt.Errorf("parser options: %w", err)
+		err = fmt.Errorf("parser options: %w", err)
+		return err
 	}
 	cfg = cfg.Effective()
 	gen := core.NewSchemaGenerator(cfg.GeneratorOpts...)
@@ -1130,23 +1260,28 @@ func generateSchemas[T any](gen *core.SchemaGenerator) (Schemas, error) {
 	)
 	s.Filter, err = filter.GenerateFilterSchema[T](gen)
 	if err != nil {
-		return Schemas{}, fmt.Errorf("creating filter schema: %w", err)
+		err = fmt.Errorf("creating filter schema: %w", err)
+		return Schemas{}, err
 	}
 	s.Patch, err = patch.GeneratePatchSchema[T](gen)
 	if err != nil {
-		return Schemas{}, fmt.Errorf("creating patch schema: %w", err)
+		err = fmt.Errorf("creating patch schema: %w", err)
+		return Schemas{}, err
 	}
 	s.ServerPatch, err = patch.GenerateServerPatchSchema[T](gen)
 	if err != nil {
-		return Schemas{}, fmt.Errorf("creating server patch schema: %w", err)
+		err = fmt.Errorf("creating server patch schema: %w", err)
+		return Schemas{}, err
 	}
 	s.Sort, err = filter.GenerateSortSchema[T](gen)
 	if err != nil {
-		return Schemas{}, fmt.Errorf("generating sort schema: %w", err)
+		err = fmt.Errorf("generating sort schema: %w", err)
+		return Schemas{}, err
 	}
 	s.Search, err = filter.GenerateSearchSchema[T](gen)
 	if err != nil {
-		return Schemas{}, fmt.Errorf("creating search schema: %w", err)
+		err = fmt.Errorf("creating search schema: %w", err)
+		return Schemas{}, err
 	}
 	return s, nil
 }
@@ -1155,28 +1290,33 @@ func generateSchemas[T any](gen *core.SchemaGenerator) (Schemas, error) {
 // nothing the resource parses. Customize the schemas when the resource is
 // built (CustomizeSchemas).
 func (r *resourceCore) FilterSchema() *filter.ResourceSchema {
-	return r.filterSchema.Clone()
+	filterSchema := r.filterSchema.Clone()
+	return filterSchema
 }
 
 // PatchSchema returns a copy of the patch schema; see FilterSchema.
 func (r *resourceCore) PatchSchema() *patch.PatchSchema {
-	return r.patchSchema.Clone()
+	patchSchema := r.patchSchema.Clone()
+	return patchSchema
 }
 
 // ServerPatchSchema returns a copy of the schema of the server's own writes:
 // the patch schema's paths and the `parse:"server"` fields. Build a patch
 // against it only for a write the server makes, never from a request.
 func (r *resourceCore) ServerPatchSchema() *patch.PatchSchema {
-	return r.serverPatchSchema.Clone()
+	serverPatchSchema := r.serverPatchSchema.Clone()
+	return serverPatchSchema
 }
 
 // SortSchema returns a copy of the sort schema; see FilterSchema.
 func (r *resourceCore) SortSchema() *filter.SortSchema {
-	return r.sortSchema.Clone()
+	sortSchema := r.sortSchema.Clone()
+	return sortSchema
 }
 
 // SearchSchema returns a copy of the search schema, nil when T has no
 // search fields; see FilterSchema.
 func (r *resourceCore) SearchSchema() *filter.SearchSchema {
-	return r.searchSchema.Clone()
+	searchSchema := r.searchSchema.Clone()
+	return searchSchema
 }

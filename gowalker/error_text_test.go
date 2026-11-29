@@ -65,7 +65,9 @@ func TestErrorTextOmitsTagValues(t *testing.T) {
 			engine: gowalker.Default(), typ: malformed, is: gowalker.ErrSchema,
 			want: "compile struct { Password string }: invalid schema: field Password: struct tag is malformed at byte 24",
 			check: func(t *testing.T, err error) {
-				if tagErr, ok := errors.AsType[*gowalker.TagError](err); !ok || tagErr.Offset != 24 || tagErr.Tag != malformed.Field(0).Tag {
+				tagErr, ok := errors.AsType[*gowalker.TagError](err)
+				unexpected := !ok || tagErr.Offset != 24 || tagErr.Tag != malformed.Field(0).Tag
+				if unexpected {
 					t.Errorf("TagError %#v", tagErr)
 				}
 			},
@@ -78,7 +80,9 @@ func TestErrorTextOmitsTagValues(t *testing.T) {
 			engine: tagged, typ: conflict, is: gowalker.ErrSchema,
 			want: `fields A and B of struct { A string; B string } both use the name "same"`,
 			check: func(t *testing.T, err error) {
-				if c, ok := errors.AsType[*gowalker.NameConflict](err); !ok || c.Owner != conflict || c.First.GoField().Tag.Get("default") != secretMarker {
+				c, ok := errors.AsType[*gowalker.NameConflict](err)
+				unexpected := !ok || c.Owner != conflict || c.First.GoField().Tag.Get("default") != secretMarker
+				if unexpected {
 					t.Errorf("NameConflict %#v", c)
 				}
 			},
@@ -89,7 +93,8 @@ func TestErrorTextOmitsTagValues(t *testing.T) {
 			if !errors.Is(err, tc.is) {
 				t.Fatalf("compiled: %v", err)
 			}
-			if text := err.Error(); strings.Contains(text, secretMarker) || !strings.Contains(text, tc.want) {
+			text := err.Error()
+			if strings.Contains(text, secretMarker) || !strings.Contains(text, tc.want) {
 				t.Errorf("text %q, want it to hold %q and no tag value", text, tc.want)
 			}
 			if tc.check != nil {
@@ -110,10 +115,12 @@ func TestErrorTextOmitsTagsOfAnUnnamedRoot(t *testing.T) {
 	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatalf("resolved: %v", err)
 	}
-	if text := err.Error(); strings.Contains(text, secretMarker) || !strings.Contains(text, "struct { Password string }") {
+	text := err.Error()
+	if strings.Contains(text, secretMarker) || !strings.Contains(text, "struct { Password string }") {
 		t.Errorf("text %q", text)
 	}
-	if e, ok := errors.AsType[*gowalker.Error](err); !ok || e.Type != secretType {
+	e, ok := errors.AsType[*gowalker.Error](err)
+	if !ok || e.Type != secretType {
 		t.Errorf("Error %#v", e)
 	}
 	// A generic type's name holds its arguments' text.
@@ -125,7 +132,8 @@ func TestErrorTextOmitsTagsOfAnUnnamedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = schema.ResolveText("missing")
-	if text := err.Error(); strings.Contains(text, secretMarker) || !strings.Contains(text, "secretBox[struct { Password string }]") {
+	text = err.Error()
+	if strings.Contains(text, secretMarker) || !strings.Contains(text, "secretBox[struct { Password string }]") {
 		t.Errorf("text %q", text)
 	}
 	// The type's text runs from one quote to the next, skipping escaped ones.
@@ -138,7 +146,8 @@ func TestErrorTextOmitsTagsOfAnUnnamedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = schema.ResolveText("missing")
-	if text := err.Error(); strings.Contains(text, secretMarker) || !strings.Contains(text, "struct { A struct { Password string }; B map[string]int }") {
+	text = err.Error()
+	if strings.Contains(text, secretMarker) || !strings.Contains(text, "struct { A struct { Password string }; B map[string]int }") {
 		t.Errorf("text %q", text)
 	}
 }
@@ -162,7 +171,8 @@ func TestTypeText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := gowalker.TypeText(tt.typ); got != tt.want {
+			got := gowalker.TypeText(tt.typ)
+			if got != tt.want {
 				t.Errorf("TypeText = %q, want %q", got, tt.want)
 			}
 		})

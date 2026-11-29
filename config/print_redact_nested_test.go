@@ -31,7 +31,8 @@ func TestRedaction_NestedCompositeSecrets(t *testing.T) {
 
 	// PrintRedacted (operator-facing dump).
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithWriter(&buf)); err != nil {
+	err := PrintRedacted(cfg, WithWriter(&buf))
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	out := buf.String()
@@ -50,7 +51,8 @@ func TestRedaction_NestedCompositeSecrets(t *testing.T) {
 		fmt.Fprintf(&flat, "%s=%v ", k, v)
 	}
 	for _, s := range secrets {
-		if strings.Contains(flat.String(), s) {
+		flatString := flat.String()
+		if strings.Contains(flatString, s) {
 			t.Errorf("RedactedMap leaked secret %q in nested composite: %s", s, flat.String())
 		}
 	}
@@ -78,7 +80,8 @@ func TestRedaction_SensitivityCrossesContainers(t *testing.T) {
 	}
 	for name, v := range cases {
 		t.Run(name, func(t *testing.T) {
-			if out := fmt.Sprint(RedactedMap(v)); strings.Contains(out, "FAKE_SECRET") {
+			out := fmt.Sprint(RedactedMap(v))
+			if strings.Contains(out, "FAKE_SECRET") {
 				t.Fatalf("redacted output leaked the secret: %s", out)
 			}
 		})

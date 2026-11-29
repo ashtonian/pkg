@@ -3,6 +3,7 @@
 package filter_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,19 +16,21 @@ import (
 // rankKeys orders by a computed score, highest first, then by id: a
 // keyset no ListQuery sort declares.
 func rankKeys() []filter.CursorKey {
-	return []filter.CursorKey{
+	cursorKeys := []filter.CursorKey{
 		{Name: "score", Column: "score", DataType: core.FieldTypeFloat, Direction: filter.SortDesc},
 		{Name: "label", Table: "items", Column: "label", DataType: core.FieldTypeString, Direction: filter.SortAsc, Nullable: true},
 		{Name: "id", Table: "items", Column: "id", DataType: core.FieldTypeString, Direction: filter.SortAsc},
 	}
+	return cursorKeys
 }
 
 func rankToken(score, label, id any) *filter.PageToken {
-	return &filter.PageToken{Fields: []filter.CursorField{
+	token := &filter.PageToken{Fields: []filter.CursorField{
 		{Name: "score", Value: score, Direction: filter.SortDesc},
 		{Name: "label", Value: label, Direction: filter.SortAsc},
 		{Name: "id", Value: id, Direction: filter.SortAsc},
 	}}
+	return token
 }
 
 func TestOrderByKeys_NoKeysIsNoClause(t *testing.T) {
@@ -69,22 +72,28 @@ func TestSeekPredicate_RefusesAForeignToken(t *testing.T) {
 	}
 }
 
-// Every non-null value is bound once, in key order and normalized, and a
-// null boundary is matched with IS NULL, never bound.
+// Every non-null value is bound once, in key order, normalized and as the
+// text PostgreSQL reads as its column's type, a float's NaN and infinities
+// as float8 spells them, and a null boundary is matched with IS NULL, never
+// bound.
 func TestSeekPredicate_BindsEachValueOnce(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		token *filter.PageToken
 		want  []any
 	}{
-		{"every value", rankToken(float32(0.5), "a", "b"), []any{0.5, "a", "b"}},
-		{"a null label", rankToken(2.0, nil, "b"), []any{2.0, "b"}},
+		{"every value", rankToken(float32(0.5), "a", "b"), []any{"0.5", "a", "b"}},
+		{"a null label", rankToken(2.0, nil, "b"), []any{"2", "b"}},
+		{"a NaN score", rankToken(math.NaN(), "a", "b"), []any{"NaN", "a", "b"}},
+		{"an infinite score", rankToken(math.Inf(1), "a", "b"), []any{"Infinity", "a", "b"}},
+		{"a negative infinite score", rankToken(math.Inf(-1), "a", "b"), []any{"-Infinity", "a", "b"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var args []any
 			where, err := filter.SeekPredicate(filter.PostgresDialect{}, rankKeys(), tt.token, func(v any) string {
 				args = append(args, v)
-				return filter.PostgresDialect{}.Placeholder(len(args))
+				bind := filter.PostgresDialect{}.Placeholder(len(args))
+				return bind
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, args)

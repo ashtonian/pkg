@@ -17,7 +17,10 @@ import (
 // hand-written decoders do.
 type echoText string
 
-func (e *echoText) UnmarshalText(b []byte) error { return fmt.Errorf("bad value %q", b) }
+func (e *echoText) UnmarshalText(b []byte) error {
+	err := fmt.Errorf("bad value %q", b)
+	return err
+}
 
 const leaked = "FAKE_SECRET_VALUE"
 
@@ -167,9 +170,12 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 		Auth   authBlock        `koanf:"auth"`
 	}
 	quoting := func(_, to reflect.Type, data any) (any, error) {
-		if to == reflect.TypeFor[authBlock]() {
-			if _, ok := data.(map[string]any); !ok {
-				return nil, fmt.Errorf("bad auth block %v", data)
+		typeFor := reflect.TypeFor[authBlock]()
+		if to == typeFor {
+			_, ok := data.(map[string]any)
+			if !ok {
+				err := fmt.Errorf("bad auth block %v", data)
+				return nil, err
 			}
 		}
 		return data, nil
@@ -225,7 +231,8 @@ func (v *nestedDecode) UnmarshalMapstructure(input any) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("nested conversion: %w", d.Decode(input))
+	err = fmt.Errorf("nested conversion: %w", d.Decode(input))
+	return err
 }
 
 // A failure on a field whose type could hold a sensitive value anywhere
@@ -256,7 +263,8 @@ func (v *remainDecode) UnmarshalMapstructure(input any) error {
 	if err != nil {
 		return err
 	}
-	return d.Decode(input)
+	err = d.Decode(input)
+	return err
 }
 
 // textComposite decodes a whole struct from one string, reporting the nested
@@ -273,7 +281,8 @@ func (v *textComposite) UnmarshalText(input []byte) error {
 	if err != nil {
 		return err
 	}
-	return d.Decode(map[string]any{"token": string(input)})
+	err = d.Decode(map[string]any{"token": string(input)})
+	return err
 }
 
 // A self-decoding struct's error is withheld when the struct could hold a
@@ -311,8 +320,10 @@ func TestLoad_DecodeHookErrorIsWithheldLikeADecodeError(t *testing.T) {
 		Block block `koanf:"block"`
 	}
 	hook := func(_, to reflect.Type, data any) (any, error) {
-		if to == reflect.TypeFor[block]() {
-			return nil, fmt.Errorf("bad block %v", data)
+		typeFor := reflect.TypeFor[block]()
+		if to == typeFor {
+			err := fmt.Errorf("bad block %v", data)
+			return nil, err
 		}
 		return data, nil
 	}

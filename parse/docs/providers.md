@@ -54,6 +54,27 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 - `SERIALIZABLE` transactions with retries, and follower reads;
 - not rendered around yet: a `$in` on a `CITEXT` column under pgx's simple protocol, and an update assigning a domain-typed column in its other execution modes, which CockroachDB refuses.
 
+## Integer storage
+
+Every provider stores an integer within the 64-bit signed range, int64: SQLite's `INTEGER` is a 64-bit signed value, the memory provider stores an `int64` (`core.StorageValue`), and on PostgreSQL and CockroachDB declare an integer field's column `smallint`, `integer` or `bigint`, the widest its Go kind needs. A `uint64` field holds `0` to `math.MaxInt64` on every provider; a `numeric(20)` column under it gains nothing, since parse refuses a value above int64 before any statement runs (`core.ErrIntegerBeyondStorage`), as a value no row holds:
+
+| Where the value comes from | Refusal |
+|---|---|
+| A filter operand, alone or in a set | E2073 naming the field, the request's; an integer array's `$contains` operand is E2073 when the filter is parsed, since an array's elements read as JSON's portable integers |
+| A patch value, an array element or an appended one included | E2077 naming the path, the request's |
+| A cursor's bound | E2082, the invalid cursor: every bound is a stored value, so parse minted no cursor holding it |
+| A target key (`ByID`, `ByKeys`, a batch row's key) | `parse.ErrKeyInvalid`, the caller's |
+| An item route's key text (`ParseKey`) | `parse.ErrNoSuchKey`: no row has that key |
+| `Scope.Tenant` | `parse.ErrTenantInvalid`, the server's |
+
+A JSON path's number is a document member, which no integer column holds: PostgreSQL and CockroachDB compare it as `numeric` and `filter.Evaluate` exactly, so a `uint64` path operand above int64 filters there, while SQLite's driver binds no integer above int64, so on SQLite it is E2073 too. [`IntegersBeyondStorage`](../internal/corpus/values.go) holds a filter, a write and a cursor to these refusals on every provider.
+
+## Reserved column names
+
+Column names beginning with `parse__` (`filter.ComputedColumnPrefix`), in any case, are reserved on every provider: the SQL providers' include and expansion statements name the columns they compute with it (`parse__target`, `parse__owner`, `parse__rank`, `parse__more`, `parse__pair`), and a resource declares the same columns on whichever provider it runs. `NewResource` refuses a field whose column begins with the prefix, naming the field and the column ([`TestNewResource_RefusesTheComputedColumnPrefix`](../resource_test.go)), and `filter.BuildExpandQuery` refuses to read a column of such a name. parse never reads the catalog, so it cannot refuse a column of the table that no field declares; such a column, unread, never reaches an include or an expansion, which read the related rows' columns the resource reads and nothing else ([`ExpandReads_TableColumnsOfComputedNames`](../internal/corpus/pair_reads.go)).
+
+An expansion computes the related rows' columns, a computed column (`ReadExpr`) among them, as the target's own statements do: its bare column names, a system column (`"<table>".xmin`) and the whole row (`to_jsonb("<table>")`) read the related table, whichever relation reaches it and whatever columns the owner's table or the junction share with it ([`ExpandReads_TermsReadTheTableAlone`](../internal/corpus/pair_reads.go)). On PostgreSQL every relation's columns are computed in the subquery that reads each owner's first pairs: a has-many's from its table alone, a many-to-many's and a belongs-to's from the target rows the pairs join, beside a junction that passes on its key columns alone, under reserved names; on SQLite beside the pairs, whose computed columns alone stand beside the table there. A computed column that reads a table column of a reserved name bare (`parse__more`, `parse__pair`) can be ambiguous (SQLSTATE 42702 on PostgreSQL), which is one more reason not to name a column with the prefix.
+
 ## Choosing
 
 - The data must outlive the process, or several processes share it: PostgreSQL, or SQLite at a file path for one process.

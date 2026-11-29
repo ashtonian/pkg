@@ -22,7 +22,8 @@ func ExampleSource() {
 			_, _ = w.Write([]byte(`{"access_token":"new","token_type":"Bearer","expires_in":3600}`))
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer new" {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer new" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -60,7 +61,8 @@ func ExampleSource() {
 		fmt.Println(err)
 		return
 	}
-	if err := resp.Body.Close(); err != nil {
+	err = resp.Body.Close()
+	if err != nil {
 		fmt.Println(err)
 		return
 	}

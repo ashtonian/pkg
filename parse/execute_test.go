@@ -132,22 +132,28 @@ func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 		sentinel error
 	}{
 		{"a policy-scoped relation built without the target's policy", func(t *testing.T) error {
-			return build(t, devices, `{"labels":{"$some":{"name":"x"}}}`, parse.Scope{Tenant: "t1"})
+			err := build(t, devices, `{"labels":{"$some":{"name":"x"}}}`, parse.Scope{Tenant: "t1"})
+			return err
 		}, filter.ErrRelatedPolicyRequired},
 		{"a tenant-scoped pair table on a resource built without a tenant", func(t *testing.T) error {
-			return build(t, boards, `{"labels":"l1"}`, parse.Scope{})
+			err := build(t, boards, `{"labels":"l1"}`, parse.Scope{})
+			return err
 		}, filter.ErrRelationTenantRequired},
 		{"a policy naming a field the resource lacks", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "owner_org", Operator: filter.OpEq, Value: "o"})})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "owner_org", Operator: filter.OpEq, Value: "o"})})
+			return err
 		}, filter.ErrPolicyInvalid},
 		{"a policy $in with a scalar", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "name", Operator: filter.OpIn, Value: "a"})})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "name", Operator: filter.OpIn, Value: "a"})})
+			return err
 		}, filter.ErrPolicyInvalid},
 		{"a policy operator the field's type does not take", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "id", Operator: filter.OpLike, Value: "a%"})})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: policy(&filter.PolicyConstraint{Field: "id", Operator: filter.OpLike, Value: "a%"})})
+			return err
 		}, filter.ErrPolicyInvalid},
 		{"a policy negating an empty group", func(t *testing.T) error {
-			return build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: &filter.PolicyConstraints{And: []*filter.PolicyConstraints{{Not: true}}}})
+			err := build(t, devices, `{"name":"a"}`, parse.Scope{Tenant: "t1", Policy: &filter.PolicyConstraints{And: []*filter.PolicyConstraints{{Not: true}}}})
+			return err
 		}, filter.ErrPolicyInvalid},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -164,28 +170,25 @@ func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 	}
 }
 
-// A request value the dialect's integers cannot hold is the request's E2073,
-// as a typed field's Go kind refuses one: SQLite's integers end at int64.
-func TestBuildList_AnUnsignedOperandSQLiteCannotHold(t *testing.T) {
-	rows := parse.MustResource[unsignedRow](onSQLite, "rows")
-	numeric := parse.MustResource[unsignedRow](onPostgres, "rows")
-	for _, f := range []string{
-		`{"n":18446744073709551615}`,
-		`{"n":{"$gt":9223372036854775808}}`,
-		`{"n":{"$in":[1,18446744073709551615]}}`,
-	} {
-		req, err := rows.ParseListInput(parse.ListInput{Filter: f})
-		require.NoError(t, err, f)
-		_, err = rows.BuildList(req, parse.Scope{})
-		require.ErrorIs(t, err, filter.ECodeValueTypeMismatch, f)
-		pe, ok := errors.AsType[*core.ParseError](err)
-		require.True(t, ok, f)
-		assert.Equal(t, "n", pe.Details[core.DetailField], f)
-		assert.Contains(t, pe.Message, "exceeds SQLite's 64-bit signed integers", f)
-
-		req, err = numeric.ParseListInput(parse.ListInput{Filter: f})
-		require.NoError(t, err, f)
-		_, err = numeric.BuildList(req, parse.Scope{})
-		assert.NoError(t, err, "a numeric column holds it: %s", f)
+// A request value above the 64-bit signed integers every provider stores is
+// the request's E2073, as a typed field's Go kind refuses one: an unsigned
+// field parses it, and no row holds it.
+func TestBuildList_AnUnsignedOperandNoProviderStores(t *testing.T) {
+	for _, on := range []*parse.Provider{onSQLite, onPostgres} {
+		rows := parse.MustResource[unsignedRow](on, "rows")
+		for _, f := range []string{
+			`{"n":18446744073709551615}`,
+			`{"n":{"$gt":9223372036854775808}}`,
+			`{"n":{"$in":[1,18446744073709551615]}}`,
+		} {
+			req, err := rows.ParseListInput(parse.ListInput{Filter: f})
+			require.NoError(t, err, f)
+			_, err = rows.BuildList(req, parse.Scope{})
+			require.ErrorIs(t, err, filter.ECodeValueTypeMismatch, f)
+			require.ErrorIs(t, err, core.ErrIntegerBeyondStorage, f)
+			pe, ok := errors.AsType[*core.ParseError](err)
+			require.True(t, ok, f)
+			assert.Equal(t, "n", pe.Details[core.DetailField], f)
+		}
 	}
 }

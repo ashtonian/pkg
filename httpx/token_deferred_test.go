@@ -18,23 +18,29 @@ func TestDeferredTokenAcquisition(t *testing.T) {
 		var calls atomic.Int32
 		started, release := make(chan struct{}), make(chan struct{})
 		source := must(NewTokenSource("", time.Time{}, func(ctx context.Context) (string, time.Time, error) {
-			if calls.Add(1) == 1 {
+			callCount := calls.Add(1)
+			if callCount == 1 {
 				close(started)
 				select {
 				case <-release:
 				case <-ctx.Done():
-					return "", time.Time{}, ctx.Err()
+					err := ctx.Err()
+					return "", time.Time{}, err
 				}
 			}
-			return "new", time.Now().Add(time.Minute), nil
+			now := time.Now().Add(time.Minute)
+			return "new", now, nil
 		}, WithDeferredAcquisition(), WithRefreshMargin(0)))
 		t.Cleanup(func() {
-			if err := source.Close(); err != nil {
+			err := source.Close()
+			if err != nil {
 				t.Error(err)
 			}
 		})
 		for range 3 {
-			if token, expiry, err := source.Token(t.Context()); token != "" || !expiry.IsZero() || err != nil || calls.Load() != 0 {
+			token, expiry, err := source.Token(t.Context())
+			unexpected := token != "" || !expiry.IsZero() || err != nil || calls.Load() != 0
+			if unexpected {
 				t.Fatalf("initial token=%q expiry=%v err=%v calls=%d", token, expiry, err, calls.Load())
 			}
 		}
@@ -52,24 +58,32 @@ func TestDeferredTokenAcquisition(t *testing.T) {
 		default:
 		}
 		cancel()
-		if err := <-waiter; !errors.Is(err, context.Canceled) {
+		err := <-waiter
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		close(release)
-		if err := <-refreshed; err != nil {
+		err = <-refreshed
+		if err != nil {
 			t.Fatal(err)
 		}
-		if token, _, err := source.Refresh(t.Context(), ""); token != "new" || err != nil || calls.Load() != 1 {
+		token, _, err := source.Refresh(t.Context(), "")
+		unexpected := token != "new" || err != nil || calls.Load() != 1
+		if unexpected {
 			t.Fatal(token, err, calls.Load())
 		}
 		time.Sleep(time.Minute)
-		if token, _, err := source.Token(t.Context()); token != "new" || err != nil || calls.Load() != 2 {
+		token, _, err = source.Token(t.Context())
+		unexpected = token != "new" || err != nil || calls.Load() != 2
+		if unexpected {
 			t.Fatal(token, err, calls.Load())
 		}
-		if err := source.Close(); err != nil {
+		err = source.Close()
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := source.Token(t.Context()); !errors.Is(err, ErrTokenSourceClosed) {
+		_, _, err = source.Token(t.Context())
+		if !errors.Is(err, ErrTokenSourceClosed) {
 			t.Fatal(err)
 		}
 	})
@@ -91,12 +105,14 @@ func TestInitialTokenAuthBoundaries(t *testing.T) {
 				return "new", time.Time{}, nil
 			}, WithDeferredAcquisition()))
 			t.Cleanup(func() {
-				if err := source.Close(); err != nil {
+				err := source.Close()
+				if err != nil {
 					t.Error(err)
 				}
 			})
 			if mode == "source-error" {
-				if err := source.Close(); err != nil {
+				err := source.Close()
+				if err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -106,7 +122,8 @@ func TestInitialTokenAuthBoundaries(t *testing.T) {
 					return cause
 				}
 				if mode == "query" {
-					return (&QueryParamAuthProvider{Key: "key", Value: "secret"}).AddAuth(r)
+					err := (&QueryParamAuthProvider{Key: "key", Value: "secret"}).AddAuth(r)
+					return err
 				}
 				r.Header.Set("X-API-Key", "secret")
 				return nil
@@ -118,26 +135,33 @@ func TestInitialTokenAuthBoundaries(t *testing.T) {
 			base := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if calls == 1 {
-					if r.Header.Get("Authorization") != "" {
+					authorization := r.Header.Get("Authorization")
+					if authorization != "" {
 						t.Error("empty bearer overwrote initial authentication")
 					}
-					if mode == "key" && r.Header.Get("X-API-Key") != "secret" {
+					unexpected := mode == "key" && r.Header.Get("X-API-Key") != "secret"
+					if unexpected {
 						t.Error("initial key missing")
 					}
-					if mode == "query" && r.URL.Query().Get("key") != "secret" {
+					unexpected = mode == "query" && r.URL.Query().Get("key") != "secret"
+					if unexpected {
 						t.Error("initial query missing")
 					}
 					if mode == "authority" || mode == "foreign" {
-						if initial != 0 || r.Header.Get("X-API-Key") != "" {
+						unexpected = initial != 0 || r.Header.Get("X-API-Key") != ""
+						if unexpected {
 							t.Error("foreign authority received initial authentication")
 						}
 					}
-					return reply(http.StatusUnauthorized, "rejected"), nil
+					response := reply(http.StatusUnauthorized, "rejected")
+					return response, nil
 				}
-				if r.Header.Get("Authorization") != "Bearer new" || r.Header.Get("X-API-Key") != "" || r.URL.Query().Has("key") {
+				unexpected := r.Header.Get("Authorization") != "Bearer new" || r.Header.Get("X-API-Key") != "" || r.URL.Query().Has("key")
+				if unexpected {
 					t.Error("bearer replay retained initial provider credentials")
 				}
-				return reply(http.StatusNoContent, ""), nil
+				response := reply(http.StatusNoContent, "")
+				return response, nil
 			})
 			transport := must(NewTokenTransport(base, binding))
 			req := must(http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example/resource", nil))
@@ -149,8 +173,9 @@ func TestInitialTokenAuthBoundaries(t *testing.T) {
 			}
 			resp, err := transport.RoundTrip(req)
 			if resp != nil {
-				if err := resp.Body.Close(); err != nil {
-					t.Fatal(err)
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Fatal(closeErr)
 				}
 			}
 			wantCalls, wantRefresh := 2, 1
@@ -166,13 +191,15 @@ func TestInitialTokenAuthBoundaries(t *testing.T) {
 				t.Fatalf("calls=%d refreshes=%d, want %d/%d", calls, refreshes, wantCalls, wantRefresh)
 			}
 			if mode == "initial-error" || mode == "source-error" || mode == "empty-refresh" {
-				if !errors.Is(err, ErrAuthRefresh) || strings.Contains(err.Error(), "private credential") {
+				unexpected := !errors.Is(err, ErrAuthRefresh) || strings.Contains(err.Error(), "private credential")
+				if unexpected {
 					t.Fatal(err)
 				}
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if req.Header.Get("X-API-Key") != "" || req.Header.Get("Authorization") != "" || req.URL.Query().Has("key") {
+			unexpected := req.Header.Get("X-API-Key") != "" || req.Header.Get("Authorization") != "" || req.URL.Query().Has("key")
+			if unexpected {
 				t.Error("mutated original request")
 			}
 		})

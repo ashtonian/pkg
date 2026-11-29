@@ -53,7 +53,8 @@ func newTableDef(name string, columns []column, key []string, pair bool) (*table
 		at, ok := def.index[c.name]
 		if ok {
 			if !typesAgree(def.columns[at].typ, c.typ) {
-				return nil, fmt.Errorf("%w: table %q: column %q is declared as %s and as %s", ErrTableMismatch, name, c.name, typeText(def.columns[at].typ), typeText(c.typ))
+				err := fmt.Errorf("%w: table %q: column %q is declared as %s and as %s", ErrTableMismatch, name, c.name, typeText(def.columns[at].typ), typeText(c.typ))
+				return nil, err
 			}
 			continue
 		}
@@ -61,12 +62,14 @@ func newTableDef(name string, columns []column, key []string, pair bool) (*table
 		def.columns = append(def.columns, c)
 	}
 	if len(key) == 0 {
-		return nil, fmt.Errorf("parsememory: table %q: no key column", name)
+		err := fmt.Errorf("parsememory: table %q: no key column", name)
+		return nil, err
 	}
 	for _, k := range key {
 		at, ok := def.index[k]
 		if !ok {
-			return nil, fmt.Errorf("parsememory: table %q: key column %q is no column of the table", name, k)
+			err := fmt.Errorf("parsememory: table %q: key column %q is no column of the table", name, k)
+			return nil, err
 		}
 		def.key = append(def.key, at)
 	}
@@ -125,13 +128,15 @@ func typesAgree(a, b core.TypeInfo) bool {
 	if a == (core.TypeInfo{}) || b == (core.TypeInfo{}) {
 		return true
 	}
-	return a.Type == b.Type && a.Elem == b.Elem && a.SQLType.IsJSON() == b.SQLType.IsJSON() && float32Column(a) == float32Column(b)
+	ok := a.Type == b.Type && a.Elem == b.Elem && a.SQLType.IsJSON() == b.SQLType.IsJSON() && float32Column(a) == float32Column(b)
+	return ok
 }
 
 // float32Column reports a column, or an array's elements, of float32
 // values.
 func float32Column(t core.TypeInfo) bool {
-	return t.NumberKind == reflect.Float32
+	ok := t.NumberKind == reflect.Float32
+	return ok
 }
 
 func typeText(t core.TypeInfo) string {
@@ -196,11 +201,13 @@ func (c *catalog) declare(res *backend.Resource) error {
 			}
 			decl, err := pairTable(rel, res, next)
 			if err != nil {
-				return fmt.Errorf("parsememory: relation %q: %w", name, err)
+				err = fmt.Errorf("parsememory: relation %q: %w", name, err)
+				return err
 			}
 			merged, err := mergeTable(next[rel.JoinTable], decl)
 			if err != nil {
-				return fmt.Errorf("parsememory: relation %q: %w", name, err)
+				err = fmt.Errorf("parsememory: relation %q: %w", name, err)
+				return err
 			}
 			next[rel.JoinTable] = merged
 		}
@@ -230,7 +237,8 @@ func resourceTable(res *backend.Resource) (*tableDef, error) {
 	for i, c := range res.TableColumns {
 		columns[i] = column{name: c.Name, typ: c.Type}
 	}
-	return newTableDef(res.Table, columns, res.Key, false)
+	table, err := newTableDef(res.Table, columns, res.Key, false)
+	return table, err
 }
 
 // pairTable is the pair table of rel, a many-to-many of res: its source,
@@ -256,7 +264,8 @@ func pairTable(rel *core.RelationSchema, res *backend.Resource, tables map[strin
 	for i, c := range columns {
 		key[i] = c.name
 	}
-	return newTableDef(rel.JoinTable, columns, slices.Compact(key), true)
+	table, err := newTableDef(rel.JoinTable, columns, slices.Compact(key), true)
+	return table, err
 }
 
 // pairTenantType is the type of rel's pair tenant column: the owner's
@@ -274,7 +283,8 @@ func pairTenantType(rel *core.RelationSchema, res *backend.Resource, tables map[
 		if ok {
 			at, ok := target.index[rel.TargetTenant]
 			if ok {
-				return target.columns[at].typ
+				tenantType := target.columns[at].typ
+				return tenantType
 			}
 		}
 	}
@@ -291,32 +301,44 @@ func mergeTable(existing, decl *tableDef) (*tableDef, error) {
 		return decl, nil
 	}
 	mismatch := func(format string, args ...any) error {
-		return fmt.Errorf("%w: table %q: %s", ErrTableMismatch, decl.name, fmt.Sprintf(format, args...))
+		err := fmt.Errorf("%w: table %q: %s", ErrTableMismatch, decl.name, fmt.Sprintf(format, args...))
+		return err
 	}
 	for _, c := range decl.columns {
 		at, ok := existing.index[c.name]
 		if ok && !typesAgree(existing.columns[at].typ, c.typ) {
-			return nil, mismatch("column %q is %s, declared before as %s", c.name, typeText(c.typ), typeText(existing.columns[at].typ))
+			err := mismatch("column %q is %s, declared before as %s", c.name, typeText(c.typ), typeText(existing.columns[at].typ))
+			return nil, err
 		}
 	}
 	switch {
 	case existing.pair && decl.pair:
 		if !sameColumns(existing, decl) {
-			return nil, mismatch("its relations pair (%s) and (%s); a pair table's rows are keyed by every column, so its relations declare the same", columnList(existing), columnList(decl))
+			err := mismatch("its relations pair (%s) and (%s); a pair table's rows are keyed by every column, so its relations declare the same", columnList(existing), columnList(decl))
+			return nil, err
 		}
 		return existing, nil
 	case !existing.pair && decl.pair:
-		return withColumns(existing, decl, existing.key, false), nil
+		table := withColumns(existing, decl, existing.key, false)
+		return table, nil
 	case existing.pair:
-		if !slices.Equal(existing.keyNames(), decl.keyNames()) {
-			return nil, mismatch("a pair table keyed by (%s) is declared with the key (%s)", strings.Join(existing.keyNames(), ", "), strings.Join(decl.keyNames(), ", "))
+		keyNames := existing.keyNames()
+		names := decl.keyNames()
+		if !slices.Equal(keyNames, names) {
+			err := mismatch("a pair table keyed by (%s) is declared with the key (%s)", strings.Join(existing.keyNames(), ", "), strings.Join(decl.keyNames(), ", "))
+			return nil, err
 		}
-		return withColumns(existing, decl, existing.key, false), nil
+		table := withColumns(existing, decl, existing.key, false)
+		return table, nil
 	}
-	if !slices.Equal(existing.keyNames(), decl.keyNames()) {
-		return nil, mismatch("its key is (%s), declared before as (%s)", strings.Join(decl.keyNames(), ", "), strings.Join(existing.keyNames(), ", "))
+	keyNames := existing.keyNames()
+	names := decl.keyNames()
+	if !slices.Equal(keyNames, names) {
+		err := mismatch("its key is (%s), declared before as (%s)", strings.Join(decl.keyNames(), ", "), strings.Join(existing.keyNames(), ", "))
+		return nil, err
 	}
-	return withColumns(existing, decl, existing.key, false), nil
+	table := withColumns(existing, decl, existing.key, false)
+	return table, nil
 }
 
 // withColumns is existing with decl's columns it lacks appended, after its
@@ -354,5 +376,6 @@ func columnList(d *tableDef) string {
 	for i, c := range d.columns {
 		names[i] = c.name
 	}
-	return strings.Join(names, ", ")
+	joined := strings.Join(names, ", ")
+	return joined
 }

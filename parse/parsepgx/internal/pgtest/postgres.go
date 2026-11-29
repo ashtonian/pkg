@@ -37,30 +37,35 @@ var (
 )
 
 func enablePostGIS(ctx context.Context, conn *pgx.Conn) error {
-	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(postgisLockKey))
 		if err != nil {
-			return fmt.Errorf("locking extension setup: %w", err)
+			err = fmt.Errorf("locking extension setup: %w", err)
+			return err
 		}
 		_, err = tx.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public")
 		if err != nil {
-			return fmt.Errorf("enabling postgis: %w", err)
+			err = fmt.Errorf("enabling postgis: %w", err)
+			return err
 		}
 		return nil
 	})
+	return err
 }
 
 // Timeout is the deadline of a PostgreSQL test (pgxtest.TimeoutEnv).
 func Timeout(t testing.TB) time.Duration {
 	t.Helper()
-	return pgxtest.Timeout(t)
+	timeout := pgxtest.Timeout(t)
+	return timeout
 }
 
 // Context is a context with Timeout's deadline, for a test that runs
 // statements of its own; a cleanup can use it too.
 func Context(t testing.TB) context.Context {
 	t.Helper()
-	return pgxtest.Context(t)
+	ctx := pgxtest.Context(t)
+	return ctx
 }
 
 // PostgresConfig is the connection config of a fresh schema on the Postgres
@@ -70,26 +75,30 @@ func Context(t testing.TB) context.Context {
 // set and unavailable fails the test.
 func PostgresConfig(t testing.TB) *pgx.ConnConfig {
 	t.Helper()
-	return postgresServer.PoolConfig(t).ConnConfig
+	postgresConfig := postgresServer.PoolConfig(t).ConnConfig
+	return postgresConfig
 }
 
 // PostgresPoolConfig is PostgresConfig for a test that opens pgxpool pools.
 // Each pool on the schema takes a Copy of it.
 func PostgresPoolConfig(t testing.TB) *pgxpool.Config {
 	t.Helper()
-	return postgresServer.PoolConfig(t)
+	postgresPoolConfig := postgresServer.PoolConfig(t)
+	return postgresPoolConfig
 }
 
 // PostgresPool is a pgx pool on a fresh schema of the Postgres server,
 // closed at cleanup.
 func PostgresPool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	return postgresServer.Pool(t)
+	postgresPool := postgresServer.Pool(t)
+	return postgresPool
 }
 
 // PostGISPoolConfig is PostgresPoolConfig on the PostGIS server, with the
 // PostGIS extension enabled in its public schema, for geo predicates.
 func PostGISPoolConfig(t testing.TB) *pgxpool.Config {
 	t.Helper()
-	return postgisServer.PoolConfig(t)
+	postGISPoolConfig := postgisServer.PoolConfig(t)
+	return postGISPoolConfig
 }

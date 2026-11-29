@@ -13,7 +13,10 @@ import (
 type treeText struct{ value string }
 
 func (v *treeText) UnmarshalText(b []byte) error { v.value = string(b); return nil }
-func (v *treeText) MarshalText() ([]byte, error) { return []byte(v.value), nil }
+func (v *treeText) MarshalText() ([]byte, error) {
+	text := []byte(v.value)
+	return text, nil
+}
 
 func TestTree_ByteArrayRoundTrip(t *testing.T) {
 	type cfg struct {

@@ -28,7 +28,8 @@ func ExampleGetAs() {
 		panic(err)
 	}
 	fmt.Println(value.State == gowalker.Missing, cfg.Database == nil)
-	if err := gowalker.Set(&cfg, "Database.Port", 8080, gowalker.WithPointerAllocation()); err != nil {
+	err = gowalker.Set(&cfg, "Database.Port", 8080, gowalker.WithPointerAllocation())
+	if err != nil {
 		panic(err)
 	}
 	fmt.Println(cfg.Database.Port)
@@ -130,7 +131,8 @@ func ExampleSchema_Resolve() {
 		panic(err)
 	}
 	fmt.Println(value.Interface())
-	if err := name.Set(&input, "updated"); err != nil {
+	err = name.Set(&input, "updated")
+	if err != nil {
 		panic(err)
 	}
 	fmt.Println(input["primary.eu"].(Row).Name)
@@ -156,22 +158,25 @@ func ExampleWithFieldResolver() {
 			name = strings.ToLower(field.Name)
 		}
 		var aliases []string
-		if value, ok := field.Tag.Lookup("alias"); ok {
+		value, ok := field.Tag.Lookup("alias")
+		if ok {
 			aliases = strings.Split(value, ",")
 		}
-		return gowalker.FieldRule{
+		rule := gowalker.FieldRule{
 			Name:    name,
 			Aliases: aliases,
 			Skip:    name == "-" || slices.Contains(flags, "remain"),
 			Inline:  slices.Contains(flags, "squash"),
-		}, nil
+		}
+		return rule, nil
 	}
 	textDecoder := reflect.TypeFor[encoding.TextUnmarshaler]()
 	e, err := gowalker.New(
 		gowalker.WithFieldResolver(rule),
 		gowalker.WithCaseFoldNames(),
 		gowalker.WithAtomicType(func(t reflect.Type) bool {
-			return t.Kind() == reflect.Struct && (t.Implements(textDecoder) || reflect.PointerTo(t).Implements(textDecoder))
+			classify := t.Kind() == reflect.Struct && (t.Implements(textDecoder) || reflect.PointerTo(t).Implements(textDecoder))
+			return classify
 		}),
 	)
 	if err != nil {
@@ -186,7 +191,8 @@ func ExampleWithFieldResolver() {
 		panic(err)
 	}
 	cfg := Config{}
-	if err := port.Set(&cfg, 5432); err != nil {
+	err = port.Set(&cfg, 5432)
+	if err != nil {
 		panic(err)
 	}
 	value, err := port.Get(cfg)
@@ -207,7 +213,8 @@ func ExampleWithFieldResolver() {
 func ExampleSet() {
 	type Database struct{ Port int }
 	var cfg struct{ Database *Database }
-	if err := gowalker.Set(&cfg, "Database.Port", 5432, gowalker.WithPointerAllocation()); err != nil {
+	err := gowalker.Set(&cfg, "Database.Port", 5432, gowalker.WithPointerAllocation())
+	if err != nil {
 		panic(err)
 	}
 	fmt.Println(cfg.Database.Port)
@@ -226,7 +233,8 @@ func ExampleSchema_WalkValue() {
 	}
 	var locations []path.Path
 	err = schema.WalkValue(&cfg, func(visit gowalker.ValueVisit) (gowalker.Control, error) {
-		if visit.Kind == gowalker.Enter && visit.Shape.Kind() == reflect.Int {
+		matched := visit.Kind == gowalker.Enter && visit.Shape.Kind() == reflect.Int
+		if matched {
 			locations = append(locations, visit.Path)
 		}
 		return gowalker.Continue, nil
@@ -243,7 +251,8 @@ func ExampleSchema_WalkValue() {
 		if err != nil {
 			panic(err)
 		}
-		if err := port.Set(&cfg, current+1); err != nil {
+		err = port.Set(&cfg, current+1)
+		if err != nil {
 			panic(err)
 		}
 	}
@@ -311,7 +320,8 @@ func ExampleShape_DeclaredView() {
 		Port     int
 	}
 	e, err := gowalker.New(gowalker.WithFieldResolver(func(field reflect.StructField) (gowalker.FieldRule, error) {
-		return gowalker.FieldRule{Inline: field.Tag.Get("inline") == "true"}, nil
+		resolver := gowalker.FieldRule{Inline: field.Tag.Get("inline") == "true"}
+		return resolver, nil
 	}))
 	if err != nil {
 		panic(err)
@@ -494,7 +504,8 @@ func ExampleMisspeltTagKey() {
 	}
 	for _, f := range schema.Root().Fields() {
 		for key := range f.TagKeys() {
-			if meant, ok := gowalker.MisspeltTagKey(key, known); ok {
+			meant, ok := gowalker.MisspeltTagKey(key, known)
+			if ok {
 				fmt.Printf("field %s: tag key %q; did you mean %q?\n", f.Name(), key, meant)
 			}
 		}
@@ -582,7 +593,8 @@ func ExampleTypeVisit_Inherited() {
 		panic(err)
 	}
 	err = schema.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
-		if v.Shape.Kind() == reflect.String {
+		kind := v.Shape.Kind()
+		if kind == reflect.String {
 			_, sensitive := v.Inherited("sensitive")
 			fmt.Println(v.Route[len(v.Route)-1].Field.Name(), sensitive)
 		}
@@ -660,7 +672,8 @@ func ExampleAccessor_Locate() {
 	if err != nil {
 		panic(err)
 	}
-	if err := json.Unmarshal([]byte("42"), location.Addr().Interface()); err != nil {
+	err = json.Unmarshal([]byte("42"), location.Addr().Interface())
+	if err != nil {
 		panic(err)
 	}
 	fmt.Println(row.Count)

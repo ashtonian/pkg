@@ -44,10 +44,12 @@ func (jsonCodec) Encode(v any) ([]byte, error) {
 		return nil, err
 	}
 	var out bytes.Buffer
-	if err := encodeJSONValue(wire.NewEncoder(&out), value); err != nil {
+	err = encodeJSONValue(wire.NewEncoder(&out), value)
+	if err != nil {
 		return nil, err
 	}
-	return out.Bytes(), nil
+	outBytes := out.Bytes()
+	return outBytes, nil
 }
 
 // json.Marshal supplies valid values, including string object names.
@@ -59,7 +61,8 @@ func readJSONValue(dec *json.Decoder, depth int) (any, error) {
 	switch token {
 	case json.Delim('{'):
 		if depth >= maxJSONDepth {
-			return nil, fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			err = fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			return nil, err
 		}
 		members := jsonObject{}
 		for dec.More() {
@@ -77,7 +80,8 @@ func readJSONValue(dec *json.Decoder, depth int) (any, error) {
 		return members, err
 	case json.Delim('['):
 		if depth >= maxJSONDepth {
-			return nil, fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			nestingExceedsErr := fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			return nil, nestingExceedsErr
 		}
 		values := []any{}
 		for dec.More() {
@@ -100,58 +104,75 @@ func encodeJSONValue(enc *wire.Encoder, value any) error {
 		// Preserve the complete signed/unsigned integer range rather than
 		// routing integers through float64, which loses bits above 2^53.
 		if !strings.ContainsAny(string(v), ".eE") && v != "-0" {
-			if i, err := v.Int64(); err == nil {
-				return enc.EncodeInt(i)
+			i, err := v.Int64()
+			if err == nil {
+				err = enc.EncodeInt(i)
+				return err
 			}
-			if u, err := strconv.ParseUint(string(v), 10, 64); err == nil {
-				return enc.EncodeUint(u)
+			u, err := strconv.ParseUint(string(v), 10, 64)
+			if err == nil {
+				err = enc.EncodeUint(u)
+				return err
 			}
 			// encoding/json writes a float64 from 2^64 up to 1e21 in integer
 			// syntax. Only that float's own spelling is sent as the float: it
 			// decodes to the same float64 over both codecs and no integer
 			// target accepts it over either. Any other integer this large
 			// would round, so it is refused.
-			if f, err := v.Float64(); err == nil && strconv.FormatFloat(f, 'f', -1, 64) == string(v) {
-				return enc.EncodeFloat64(f)
+			f, err := v.Float64()
+			matched := err == nil && strconv.FormatFloat(f, 'f', -1, 64) == string(v)
+			if matched {
+				err = enc.EncodeFloat64(f)
+				return err
 			}
-			return fmt.Errorf("msgpack JSON integer is outside the 64-bit range and is not a float64 as encoding/json writes one")
+			err = fmt.Errorf("msgpack JSON integer is outside the 64-bit range and is not a float64 as encoding/json writes one")
+			return err
 		}
 		// A fraction or exponent makes the number a float: MessagePack's
 		// float carries that, as JSON's syntax does for a typed decoder,
 		// so an integer target refuses it over both codecs.
 		f, err := v.Float64()
 		if err != nil {
-			return fmt.Errorf("msgpack JSON number: %w", err)
+			err = fmt.Errorf("msgpack JSON number: %w", err)
+			return err
 		}
 		if !exactFloat(string(v), f) {
-			return fmt.Errorf("msgpack JSON number: an integer written with a fraction or exponent has no exact float64 form; write it as an integer")
+			err = fmt.Errorf("msgpack JSON number: an integer written with a fraction or exponent has no exact float64 form; write it as an integer")
+			return err
 		}
-		return enc.EncodeFloat64(f)
+		err = enc.EncodeFloat64(f)
+		return err
 	case []any:
-		if err := enc.EncodeArrayLen(len(v)); err != nil {
+		err := enc.EncodeArrayLen(len(v))
+		if err != nil {
 			return err
 		}
 		for _, item := range v {
-			if err := encodeJSONValue(enc, item); err != nil {
+			err = encodeJSONValue(enc, item)
+			if err != nil {
 				return err
 			}
 		}
 		return nil
 	case jsonObject:
-		if err := enc.EncodeMapLen(len(v)); err != nil {
+		err := enc.EncodeMapLen(len(v))
+		if err != nil {
 			return err
 		}
 		for _, member := range v {
-			if err := enc.EncodeString(member.name); err != nil {
+			err = enc.EncodeString(member.name)
+			if err != nil {
 				return err
 			}
-			if err := encodeJSONValue(enc, member.value); err != nil {
+			err = encodeJSONValue(enc, member.value)
+			if err != nil {
 				return err
 			}
 		}
 		return nil
 	default:
-		return enc.Encode(v)
+		err := enc.Encode(v)
+		return err
 	}
 }
 
@@ -165,11 +186,15 @@ func exactFloat(literal string, f float64) bool {
 	if !ok {
 		return true
 	}
-	if i, err := strconv.ParseInt(integer, 10, 64); err == nil {
-		return f >= math.MinInt64 && f < math.MaxInt64 && int64(f) == i
+	i, err := strconv.ParseInt(integer, 10, 64)
+	if err == nil {
+		matched := f >= math.MinInt64 && f < math.MaxInt64 && int64(f) == i
+		return matched
 	}
-	if u, err := strconv.ParseUint(integer, 10, 64); err == nil {
-		return f >= 0 && f < math.MaxUint64 && uint64(f) == u
+	u, err := strconv.ParseUint(integer, 10, 64)
+	if err == nil {
+		matched := f >= 0 && f < math.MaxUint64 && uint64(f) == u
+		return matched
 	}
 	return true
 }
@@ -180,11 +205,13 @@ func exactFloat(literal string, f float64) bool {
 // any size costs nothing.
 func integerLiteral(literal string) (string, bool) {
 	sign, s := "", literal
-	if rest, ok := strings.CutPrefix(s, "-"); ok {
+	rest, ok := strings.CutPrefix(s, "-")
+	if ok {
 		sign, s = "-", rest
 	}
 	exponent := 0
-	if i := strings.IndexAny(s, "eE"); i >= 0 {
+	i := strings.IndexAny(s, "eE")
+	if i >= 0 {
 		e, err := strconv.Atoi(s[i+1:])
 		if err != nil || e > 1<<20 || e < -(1<<20) {
 			return "", false // no 20-digit integer has an exponent this large
@@ -202,23 +229,30 @@ func integerLiteral(literal string) (string, bool) {
 	if shift < 0 || len(significant)+shift > 20 {
 		return "", false
 	}
-	return sign + significant + strings.Repeat("0", shift), true
+	text := sign + significant + strings.Repeat("0", shift)
+	return text, true
 }
 
 func (jsonCodec) Decode(data []byte, v any) error {
 	r := bytes.NewReader(data)
 	value, err := decodeJSONValue(wire.NewDecoder(r), r, 0)
 	if err != nil {
-		return fmt.Errorf("msgpack JSON document: %w", err)
+		err = fmt.Errorf("msgpack JSON document: %w", err)
+		return err
 	}
-	if r.Len() != 0 {
-		return fmt.Errorf("msgpack JSON document: trailing data")
+	rLen := r.Len()
+	if rLen != 0 {
+		err = fmt.Errorf("msgpack JSON document: trailing data")
+		return err
 	}
 	var doc bytes.Buffer
-	if err := writeJSONValue(&doc, value); err != nil {
-		return fmt.Errorf("msgpack JSON document: %w", err)
+	err = writeJSONValue(&doc, value)
+	if err != nil {
+		err = fmt.Errorf("msgpack JSON document: %w", err)
+		return err
 	}
-	return json.Unmarshal(doc.Bytes(), v)
+	err = json.Unmarshal(doc.Bytes(), v)
+	return err
 }
 
 // Buffer writes cannot fail; only JSON encoding can.
@@ -236,7 +270,8 @@ func writeJSONValue(out *bytes.Buffer, value any) error {
 			}
 			out.Write(key)
 			out.WriteByte(':')
-			if err := writeJSONValue(out, member.value); err != nil {
+			err = writeJSONValue(out, member.value)
+			if err != nil {
 				return err
 			}
 		}
@@ -247,7 +282,8 @@ func writeJSONValue(out *bytes.Buffer, value any) error {
 			if i > 0 {
 				out.WriteByte(',')
 			}
-			if err := writeJSONValue(out, item); err != nil {
+			err := writeJSONValue(out, item)
+			if err != nil {
 				return err
 			}
 		}
@@ -283,13 +319,15 @@ func decodeJSONValue(dec *wire.Decoder, r *bytes.Reader, depth int) (any, error)
 	switch {
 	case msgpcode.IsFixedArray(c) || c == msgpcode.Array16 || c == msgpcode.Array32:
 		if depth >= maxJSONDepth {
-			return nil, fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			err = fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			return nil, err
 		}
 		n, err := dec.DecodeArrayLen()
 		if err != nil {
 			return nil, err
 		}
-		if n < 0 || n > r.Len() {
+		matched := n < 0 || n > r.Len()
+		if matched {
 			return nil, io.ErrUnexpectedEOF
 		}
 		values := make([]any, n)
@@ -302,13 +340,15 @@ func decodeJSONValue(dec *wire.Decoder, r *bytes.Reader, depth int) (any, error)
 		return values, nil
 	case msgpcode.IsFixedMap(c) || c == msgpcode.Map16 || c == msgpcode.Map32:
 		if depth >= maxJSONDepth {
-			return nil, fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			nestingExceedsErr := fmt.Errorf("nesting exceeds %d", maxJSONDepth)
+			return nil, nestingExceedsErr
 		}
 		n, err := dec.DecodeMapLen()
 		if err != nil {
 			return nil, err
 		}
-		if n < 0 || n > r.Len()/2 {
+		matched := n < 0 || n > r.Len()/2
+		if matched {
 			return nil, io.ErrUnexpectedEOF
 		}
 		values := make(jsonObject, n)
@@ -318,7 +358,8 @@ func decodeJSONValue(dec *wire.Decoder, r *bytes.Reader, depth int) (any, error)
 				return nil, err
 			}
 			if !msgpcode.IsString(keyCode) {
-				return nil, fmt.Errorf("map key is not a JSON string")
+				err = fmt.Errorf("map key is not a JSON string")
+				return nil, err
 			}
 			key, err := decodeJSONString(dec)
 			if err != nil {
@@ -332,7 +373,8 @@ func decodeJSONValue(dec *wire.Decoder, r *bytes.Reader, depth int) (any, error)
 		}
 		return values, nil
 	case msgpcode.IsString(c):
-		return decodeJSONString(dec)
+		jsonValue, decodeJSONStringErr := decodeJSONString(dec)
+		return jsonValue, decodeJSONStringErr
 	case msgpcode.IsExt(c):
 		// Timestamps have a standard JSON form. Decode them explicitly so
 		// arbitrary process-global native extension callbacks never run.
@@ -340,11 +382,13 @@ func decodeJSONValue(dec *wire.Decoder, r *bytes.Reader, depth int) (any, error)
 		if err != nil {
 			return nil, err
 		}
-		return value.UTC(), nil
+		jsonValue := value.UTC()
+		return jsonValue, nil
 	default:
 		// Scalars only: no recursive native map/array decoding or extension
 		// callbacks. JSON marshaling rejects nonfinite numbers.
-		return dec.DecodeInterface()
+		jsonValue, decodeInterfaceErr := dec.DecodeInterface()
+		return jsonValue, decodeInterfaceErr
 	}
 }
 
@@ -354,7 +398,8 @@ func decodeJSONString(dec *wire.Decoder) (string, error) {
 		return "", err
 	}
 	if !utf8.ValidString(value) {
-		return "", fmt.Errorf("invalid UTF-8 string")
+		err = fmt.Errorf("invalid UTF-8 string")
+		return "", err
 	}
 	return value, nil
 }

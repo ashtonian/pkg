@@ -18,8 +18,10 @@ var errPolicy = errors.New("policy violation")
 type wrappingValidator struct{ inner *validator.Validate }
 
 func (w wrappingValidator) Struct(v any) error {
-	if err := w.inner.Struct(v); err != nil {
-		return fmt.Errorf("%w: %w", errPolicy, err)
+	err := w.inner.Struct(v)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", errPolicy, err)
+		return err
 	}
 	return nil
 }
@@ -58,11 +60,13 @@ func TestValidation_NamesSquashedFieldsByKey(t *testing.T) {
 		t.Fatal("want a validation error")
 	}
 	for _, want := range []string{"port(min=1)", "db.pools[0].max(min=1)"} {
-		if !strings.Contains(err.Error(), want) {
+		msg := err.Error()
+		if !strings.Contains(msg, want) {
 			t.Errorf("error %q does not name %s", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "shared.port") {
+	msg := err.Error()
+	if strings.Contains(msg, "shared.port") {
 		t.Errorf("error %q invents a key for the squashed struct", err)
 	}
 }

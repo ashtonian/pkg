@@ -25,7 +25,8 @@ func TestClientBudgetsCountNetworkAttempts(t *testing.T) {
 		if err == nil {
 			resp.Body.Close()
 		}
-		if !errors.Is(err, ErrRateLimited) || up.attempts() != 1 {
+		unexpected := !errors.Is(err, ErrRateLimited) || up.attempts() != 1
+		if unexpected {
 			t.Fatalf("attempts=%d err=%v: a retry must spend a token or fail for want of one", up.attempts(), err)
 		}
 	})
@@ -39,9 +40,11 @@ func TestClientBudgetsCountNetworkAttempts(t *testing.T) {
 				}
 				select {
 				case <-time.After(time.Second):
-					return &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{}}, nil
+					response := &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{}}
+					return response, nil
 				case <-r.Context().Done():
-					return nil, r.Context().Err()
+					err := r.Context().Err()
+					return nil, err
 				}
 			})
 			c := must(NewClient(WithTransport(up), WithLimiter(1), WithHedging(time.Millisecond)))
@@ -51,7 +54,8 @@ func TestClientBudgetsCountNetworkAttempts(t *testing.T) {
 			}
 			resp.Body.Close()
 			synctest.Wait()
-			if peak.Load() > 1 {
+			n := peak.Load()
+			if n > 1 {
 				t.Fatalf("WithLimiter(1) let %d attempts run at once", peak.Load())
 			}
 		})
@@ -63,28 +67,35 @@ func TestClientBudgetsCountNetworkAttempts(t *testing.T) {
 func TestClientCacheServesWhileTheBreakerIsOpen(t *testing.T) {
 	var calls atomic.Int32
 	up := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		if calls.Add(1) == 1 {
+		callCount := calls.Add(1)
+		if callCount == 1 {
 			h := http.Header{"Date": {time.Now().UTC().Format(http.TimeFormat)}, "Cache-Control": {"max-age=60"}}
-			return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("cached")), Request: r}, nil
+			response := &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("cached")), Request: r}
+			return response, nil
 		}
-		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: 503, Header: http.Header{}, Body: http.NoBody, Request: r}
+		return response, nil
 	})
 	c := must(NewClient(WithTransport(up), WithCache(nil), WithCircuitBreaker(WithFailureThreshold(1))))
 	read := func(url string) (int, string) {
 		resp, err := c.Get(url)
 		if err != nil {
-			return 0, err.Error()
+			msg := err.Error()
+			return 0, msg
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b)
+		s := string(b)
+		return resp.StatusCode, s
 	}
 	read("https://example.test/a")     // stored
 	read("https://example.test/other") // 503 opens the breaker
-	if status, _ := read("https://example.test/other"); status == 503 {
+	n, _ := read("https://example.test/other")
+	if n == 503 {
 		t.Fatal("setup: the breaker should be open")
 	}
-	if status, body := read("https://example.test/a"); status != 200 || body != "cached" {
-		t.Fatalf("a fresh hit behind an open breaker = (%d, %q)", status, body)
+	count, body := read("https://example.test/a")
+	if count != 200 || body != "cached" {
+		t.Fatalf("a fresh hit behind an open breaker = (%d, %q)", count, body)
 	}
 }

@@ -102,11 +102,11 @@ SELECT "stock"."warehouse_id", "stock"."sku", "stock"."qty" FROM "stock" WHERE "
 [0]
 UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id" = $2 AND "stock"."sku" = $3) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
 [7 w1 a]
-UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM jsonb_populate_recordset(NULL::"stock", $2) AS "k") RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
-[7 [{"sku":"a","warehouse_id":"w1"},{"sku":"a","warehouse_id":"w2"}]]
+UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
+[7 {w1,w2} {a,a}]
 ```
 
-The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as one parameter. PostgreSQL reads the set as rows of the table's own type (`jsonb_populate_recordset`), which types each value as its column; SQLite reads it with `json_each`, each column by position (`json_extract(value, '$[0]')`).
+The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as a parameter per key column, however many keys it holds. PostgreSQL reads the set as rows of the key columns alone (`unnest`), each array typed as its column (`ARRAY[(NULL::"stock")."sku"]`) and each key bound as its canonical text, which the column reads whatever its type: a key of a uuid, citext or domain column compares as that column, a date key a text column holds binds as that text, and no other column of the table is read. SQLite reads the set as one JSON parameter with `json_each`, each column by position (`json_extract(value, '$[0]')`).
 
 ## Parser and generator options
 
@@ -156,7 +156,7 @@ A patch schema carries the two limits a patch is held to beside the parser's. Se
 | `PatchSchema.MaxOperations` | int | `patch.DefaultMaxOperations` (`50`) | Operations in one patch, a merge patch's members and merged objects counted (E2066); `0` is unlimited |
 | `PatchSchema.MaxRelationValues` | int | `patch.DefaultMaxRelationValues` (`1000`) | Keys one operation on a relation path names, repeats counted once (E2119, `Details` `count` and `limit`); `0` is unlimited. Served in the schema document as `max_relation_values` |
 
-Table names and columns must be SQL identifiers (`[A-Za-z_][A-Za-z0-9_]*`); `TableName`, `ColumnName` and `MappedExpr` return an error otherwise, so a bad tag fails at schema generation. `MappedExpr` leaves the column unchecked when a `ColumnMapper` renders it.
+Table names and columns must be SQL identifiers (`[A-Za-z_][A-Za-z0-9_]*`); `TableName`, `ColumnName` and `MappedExpr` return an error otherwise, so a bad tag fails at schema generation. `MappedExpr` leaves the column unchecked when a `ColumnMapper` renders it. A resource's column must not begin with `parse__`, in any case, which `NewResource` refuses ([reserved column names](providers.md#reserved-column-names)).
 
 Every statement quotes the tables and columns it names (`"user"."order"`) and qualifies each column it reads by its table — an `UPDATE`'s targets, and the stored values its `SET` and change predicate read, are its one table's columns — so a reserved word (`user`, `order`, `group`) or a mixed-case column reads as a name. A quoted name is case-sensitive: on PostgreSQL the `db` tag and the table name must be spelt as the catalog holds them — lower case for a column created unquoted, as written for one created quoted (`createdAt`). SQLite compares names without regard to case. Qualifying matters on SQLite, which reads an unqualified quoted name that matches no column as a string literal: a misspelt column is an error at execution, never a constant.
 

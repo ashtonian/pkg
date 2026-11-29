@@ -61,7 +61,8 @@ func notesOn(t *testing.T, db *parsememory.Database) *parse.Resource[note] {
 // list is the ids of every note r lists, in key order.
 func list(t *testing.T, r *parse.Resource[note]) []int64 {
 	t.Helper()
-	return listIDs(t, r, func(n note) int64 { return n.ID })
+	iDs := listIDs(t, r, func(n note) int64 { return n.ID })
+	return iDs
 }
 
 // listIDs is the id of every row r lists, in key order.
@@ -247,7 +248,10 @@ func TestDeclare_ResourcesShareATable(t *testing.T) {
 // spot is a document its driver value writes as text.
 type spot struct{ X, Y int }
 
-func (s spot) Value() (driver.Value, error) { return strconv.Itoa(s.X) + "," + strconv.Itoa(s.Y), nil }
+func (s spot) Value() (driver.Value, error) {
+	text := strconv.Itoa(s.X) + "," + strconv.Itoa(s.Y)
+	return text, nil
+}
 
 type located struct {
 	ID int64 `json:"id" db:"id" parse:"filter,sort"`
@@ -267,14 +271,25 @@ func TestPut_WritesAllOrNothing(t *testing.T) {
 		put  func() error
 		want string
 	}{
-		{"an undeclared table", func() error { return db.Put(ctx, "drafts", row(3, "c")) }, `parsememory: putting into "drafts": no resource declares the table`},
+		{"an undeclared table", func() error {
+			err := db.Put(ctx, "drafts", row(3, "c"))
+			return err
+		}, `parsememory: putting into "drafts": no resource declares the table`},
 		{"an undeclared column", func() error {
-			return db.Put(ctx, "notes", row(3, "c"), parsememory.Row{"id": int64(4), "body": "x", "author": "y"})
+			err := db.Put(ctx, "notes", row(3, "c"), parsememory.Row{"id": int64(4), "body": "x", "author": "y"})
+			return err
 		}, `parsememory: putting into "notes": row 1: no resource declares the column author, body`},
-		{"no key", func() error { return db.Put(ctx, "notes", row(3, "c"), parsememory.Row{"title": "d"}) }, `parsememory: putting into "notes": row 1: key column id: NULL`},
-		{"a value its column cannot hold", func() error { return db.Put(ctx, "notes", row(3, "c"), parsememory.Row{"id": "four"}) }, `parsememory: putting into "notes": row 1: column id:`},
+		{"no key", func() error {
+			err := db.Put(ctx, "notes", row(3, "c"), parsememory.Row{"title": "d"})
+			return err
+		}, `parsememory: putting into "notes": row 1: key column id: NULL`},
+		{"a value its column cannot hold", func() error {
+			err := db.Put(ctx, "notes", row(3, "c"), parsememory.Row{"id": "four"})
+			return err
+		}, `parsememory: putting into "notes": row 1: column id:`},
 		{"a timestamp that is no time", func() error {
-			return db.Put(ctx, "notes", parsememory.Row{"id": int64(3), "updated_at": "yesterday"})
+			err := db.Put(ctx, "notes", parsememory.Row{"id": int64(3), "updated_at": "yesterday"})
+			return err
 		}, `parsememory: putting into "notes": row 0: column updated_at:`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -481,10 +496,11 @@ type tagged struct {
 func taggedOn(t *testing.T, db *parsememory.Database) *parse.Resource[tagged] {
 	t.Helper()
 	r, err := parse.NewResource[tagged](db.Provider(), "tagged", parse.CustomizeSchemas(func(s parse.Schemas) error {
-		return s.Patch.AddPath("/attrs/*", &patch.PathSchema{
+		err := s.Patch.AddPath("/attrs/*", &patch.PathSchema{
 			AllowedOps: []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove},
 			DataType:   core.FieldTypeString, SQLColumn: "attrs",
 		})
+		return err
 	}))
 	require.NoError(t, err)
 	require.NoError(t, db.Put(t.Context(), "tagged",
@@ -699,7 +715,10 @@ func TestList_KeyOrderPagesAsAFullPass(t *testing.T) {
 		}
 	}
 	require.NoError(t, db.Put(t.Context(), "slots", rows...))
-	byKey := func(a, b slot) int { return cmp.Or(strings.Compare(a.Shelf, b.Shelf), cmp.Compare(a.Bin, b.Bin)) }
+	byKey := func(a, b slot) int {
+		n := cmp.Or(strings.Compare(a.Shelf, b.Shelf), cmp.Compare(a.Bin, b.Bin))
+		return n
+	}
 	slices.SortFunc(want, byKey)
 	descending := slices.Clone(want)
 	slices.Reverse(descending)

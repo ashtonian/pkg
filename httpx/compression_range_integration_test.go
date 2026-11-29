@@ -16,15 +16,18 @@ import (
 func TestCompressionPreservesPartialRepresentations(t *testing.T) {
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
-	if _, err := writer.Write([]byte(strings.Repeat("payload", 100))); err != nil {
+	_, err := writer.Write([]byte(strings.Repeat("payload", 100)))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Close(); err != nil {
+	err = writer.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	wire := compressed.Bytes()[:10]
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Accept-Encoding"); got != "" {
+		got := r.Header.Get("Accept-Encoding")
+		if got != "" {
 			t.Errorf("range request advertised compression: %q", got)
 		}
 		w.Header().Set("Content-Encoding", "gzip")
@@ -45,7 +48,8 @@ func TestCompressionPreservesPartialRepresentations(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
-	if err != nil || !bytes.Equal(body, wire) || resp.Header.Get("Content-Encoding") != "gzip" || resp.Uncompressed || resp.ContentLength != 10 {
+	unexpected := err != nil || !bytes.Equal(body, wire) || resp.Header.Get("Content-Encoding") != "gzip" || resp.Uncompressed || resp.ContentLength != 10
+	if unexpected {
 		t.Fatalf("partial representation changed: bytes=%d encoding=%q length=%d uncompressed=%t error=%v", len(body), resp.Header.Get("Content-Encoding"), resp.ContentLength, resp.Uncompressed, err)
 	}
 }

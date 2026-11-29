@@ -8,9 +8,10 @@ func (pc *PolicyConstraints) Merge(other *PolicyConstraints) *PolicyConstraints 
 	if pc == nil || pc.IsEmpty() {
 		return other
 	}
-	return &PolicyConstraints{
+	merge := &PolicyConstraints{
 		And: []*PolicyConstraints{pc, other},
 	}
+	return merge
 }
 
 // RepositoryScope is the floor of a repository read: the request tenant when

@@ -147,7 +147,8 @@ func repositoryFixture(t testing.TB, name string) string {
 		t.Skipf("%s is parse's testdata, in the repository beside the provider; a module archive does not carry it", dir)
 	}
 	require.NoError(t, err)
-	return filepath.Join(dir, name)
+	fixture := filepath.Join(dir, name)
+	return fixture
 }
 
 // updating reports whether the test binary runs with -update, which
@@ -156,7 +157,8 @@ func repositoryFixture(t testing.TB, name string) string {
 // does, in its TestMain, as the corpus's own does for TestCapabilityMatrix.
 func updating() bool {
 	f := flag.Lookup("update")
-	return f != nil && f.Value.String() == "true"
+	ok := f != nil && f.Value.String() == "true"
+	return ok
 }
 
 // wireTagsPerOwner is one more tag than an include returns for an owner,
@@ -171,7 +173,10 @@ const wirePartsPerOwner = 2
 func wireDB(t *testing.T, b sqlBackend) *parse.Provider {
 	t.Helper()
 	p, db := b.open(t)
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	var items [][]any
 	for i, name := range []string{"echo", "alpha", "delta", "bravo", "charlie"} {
 		items = append(items, []any{string(rune('a' + i)), name, "{}", nil})
@@ -208,10 +213,12 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 	stock := parse.MustResource[wireStock](p, "wire_stock", parse.PrimaryKey("warehouse_id", "sku"))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	view := func(ctx context.Context) (*parse.Resource[wireItem], error) {
-		if ctx.Value(wireViewKey{}) != "env" {
+		v := ctx.Value(wireViewKey{})
+		if v != "env" {
 			return items, nil
 		}
-		return items.WithPaths(env)
+		view, err := items.WithPaths(env)
+		return view, err
 	}
 	reg := parse.NewSchemaRegistry()
 	require.NoError(t, parse.RegisterResourceViews(reg, items, view))
@@ -221,12 +228,13 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 	// handle answers a parse error with its body; any other error fails
 	// the recording.
 	handle := func(serve func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
+		handlerFunc := func(w http.ResponseWriter, r *http.Request) {
 			err := serve(w, r)
 			if err != nil && !parsehttp.WriteError(w, r, err) {
 				t.Fatalf("%s %s: %v", r.Method, r.URL, err)
 			}
 		}
+		return handlerFunc
 	}
 
 	mux := http.NewServeMux()
@@ -245,7 +253,8 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 		if err != nil {
 			return err
 		}
-		return parsehttp.WriteJSON(w, r, http.StatusOK, page)
+		err = parsehttp.WriteJSON(w, r, http.StatusOK, page)
+		return err
 	})
 	mux.Handle("GET /wire_items", list)
 	mux.Handle("POST /wire_items", list)
@@ -262,7 +271,8 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 		if err != nil {
 			return err
 		}
-		return parsehttp.WriteJSON(w, r, http.StatusOK, parsehttp.FacetsAnswer{Facets: facets})
+		err = parsehttp.WriteJSON(w, r, http.StatusOK, parsehttp.FacetsAnswer{Facets: facets})
+		return err
 	}))
 	mux.Handle("PATCH /wire_items", handle(func(w http.ResponseWriter, r *http.Request) error {
 		q, err := parsehttp.Query(r)
@@ -276,18 +286,23 @@ func wireServer(t *testing.T, p *parse.Provider) http.Handler {
 		}
 		answer := parsehttp.PatchAnswer[wireItem]{Updated: updated}
 		for _, id := range ids {
-			if !slices.ContainsFunc(updated, func(it wireItem) bool { return it.ID == id }) {
+			if !slices.ContainsFunc(updated, func(it wireItem) bool {
+				ok := it.ID == id
+				return ok
+			}) {
 				answer.Failed = append(answer.Failed, parsehttp.PatchFailure{ID: id, Code: "E4004", Error: "wire item " + id + " not found"})
 			}
 		}
-		return parsehttp.WriteJSON(w, r, http.StatusOK, answer)
+		err = parsehttp.WriteJSON(w, r, http.StatusOK, answer)
+		return err
 	}))
 	mux.Handle("GET /{resource}/schema", parsehttp.SchemaHandler(reg))
 	mux.Handle("GET /schemas", parsehttp.SchemaListHandler(reg))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), wireViewKey{}, r.Header.Get(wireViewHeader))
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
+	return server
 }
 
 // routeItem serves the merge patch of one row of res below its table's
@@ -308,7 +323,8 @@ func routeItem[T any](t *testing.T, mux *http.ServeMux, res *parse.Resource[T],
 		if err != nil {
 			return err
 		}
-		return parsehttp.WriteJSON(w, r, http.StatusOK, parsehttp.PatchAnswer[T]{Updated: updated})
+		err = parsehttp.WriteJSON(w, r, http.StatusOK, parsehttp.PatchAnswer[T]{Updated: updated})
+		return err
 	}))
 }
 
@@ -320,7 +336,8 @@ func wireUpdate[T any](r *http.Request, res *parse.Resource[T], target parse.Tar
 		return nil, err
 	}
 	updated, err := res.Update(r.Context(), parsed, target, parse.Scope{})
-	return slices.Concat(updated.Changed, updated.Unchanged), err
+	concat := slices.Concat(updated.Changed, updated.Unchanged)
+	return concat, err
 }
 
 func anys[T any](vs []T) []any {
@@ -533,7 +550,8 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 
 	out, err := json.MarshalIndent(wire, "", "  ")
 	require.NoError(t, err)
-	return append(out, '\n')
+	out = append(out, '\n')
+	return out
 }
 
 // A facet's statement names the field by its external name, which is no
@@ -597,7 +615,10 @@ func quotedRelationKeys(t *testing.T, engine Engine) {
 		provider, db := b.open(t)
 		id := column[int64]("id").required()
 		// pair is a pair column SQLite declares no type for.
-		pair := func(name string) sqlColumn { return column[int64](name).holding(SQLite, "") }
+		pair := func(name string) sqlColumn {
+			pair := column[int64](name).holding(SQLite, "")
+			return pair
+		}
 		b.load(t, db, sqlTable{name: "posts", key: []string{"id"}, columns: []sqlColumn{id}}, [][]any{{1}})
 		b.load(t, db, sqlTable{name: "tags", key: []string{"id"}, columns: []sqlColumn{id, column[string]("name")}}, [][]any{{5, "five"}, {6, "six"}})
 		b.create(t, db, sqlTable{name: "labels", key: []string{"id"}, columns: []sqlColumn{id}})

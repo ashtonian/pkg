@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 1,
       "resource": "conf_bare",
-      "revision": "2fd787d64bd21d14931fad56739d31f6",
+      "revision": "445e99c2002a21d351f6c31c3cc20a4b",
       "key": [
         "id"
       ],
@@ -33,12 +33,17 @@
         "fields": [
           "id"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     },
     "conf_entities": {
       "version": 1,
       "resource": "conf_entities",
-      "revision": "0b0f957f3f656d41519d5f16d2b899c6",
+      "revision": "fb260c2590fec786ada4c8aa9ed7cb91",
       "key": [
         "id"
       ],
@@ -512,12 +517,17 @@
           "subnet",
           "tags"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     },
     "owners": {
       "version": 1,
       "resource": "owners",
-      "revision": "800ab29ebe64ed05a39823a9371be2cd",
+      "revision": "73077fcaa70ade7d5adc1b04decc6b9d",
       "key": [
         "id"
       ],
@@ -551,12 +561,17 @@
           "id",
           "name"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     },
     "parts": {
       "version": 1,
       "resource": "parts",
-      "revision": "9d2d278caee44d43aede52af5ba9c0ba",
+      "revision": "e8e541bce33a0a3329f18a5baab300a9",
       "key": [
         "id"
       ],
@@ -594,6 +609,11 @@
           "id",
           "state"
         ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
       }
     }
   },
@@ -784,7 +804,7 @@
         ]
       },
       "sqlPostgres": "\"conf_entities\".\"serial\" = ANY($1)",
-      "sqlSqlite": "\"conf_entities\".\"serial\" IN (SELECT value AS v FROM json_each(?1))"
+      "sqlSqlite": "\"conf_entities\".\"serial\" IN (SELECT +value AS v FROM json_each(?1))"
     },
     {
       "name": "quoted_eq_bool",
@@ -900,7 +920,7 @@
         "op": "eq",
         "value": 18446744073709551615
       },
-      "sqlPostgres": "\"conf_entities\".\"big\" = $1",
+      "sqlPostgresCode": "E2073",
       "sqlSqliteCode": "E2073"
     },
     {
@@ -1024,7 +1044,7 @@
           "0"
         ]
       },
-      "sqlPostgres": "\"conf_entities\".\"price\" = ANY($1::text[]::numeric[])",
+      "sqlPostgres": "\"conf_entities\".\"price\" = ANY($1)",
       "sqlSqlite": "parse_decimal_key(\"conf_entities\".\"price\") IN (SELECT parse_decimal_key(value) FROM json_each(?1))"
     },
     {
@@ -1132,7 +1152,7 @@
         ]
       },
       "sqlPostgres": "\"conf_entities\".\"status\" = ANY($1)",
-      "sqlSqlite": "\"conf_entities\".\"status\" IN (SELECT value AS v FROM json_each(?1))"
+      "sqlSqlite": "\"conf_entities\".\"status\" IN (SELECT +value AS v FROM json_each(?1))"
     },
     {
       "name": "nin_array",
@@ -1152,7 +1172,7 @@
         ]
       },
       "sqlPostgres": "\"conf_entities\".\"status\" \u003c\u003e ALL($1)",
-      "sqlSqlite": "\"conf_entities\".\"status\" NOT IN (SELECT value AS v FROM json_each(?1))"
+      "sqlSqlite": "\"conf_entities\".\"status\" NOT IN (SELECT +value AS v FROM json_each(?1))"
     },
     {
       "name": "like",
@@ -2104,7 +2124,7 @@
         ]
       },
       "sqlPostgres": "NOT EXISTS (SELECT 1 FROM unnest(\"conf_entities\".\"tags\") AS elem1__(v) WHERE elem1__.v IS NOT NULL AND NOT (elem1__.v = ANY($1)))",
-      "sqlSqlite": "NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN \"conf_entities\".\"tags\" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IS NOT NULL AND NOT ((CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT value AS v FROM json_each(?1))))"
+      "sqlSqlite": "NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN \"conf_entities\".\"tags\" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IS NOT NULL AND NOT ((CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT +value AS v FROM json_each(?1))))"
     },
     {
       "name": "array_some_any",
@@ -2141,7 +2161,7 @@
         ]
       },
       "sqlPostgres": "\"conf_entities\".\"meta\" @\u003e $1::jsonb",
-      "sqlSqlite": "(CASE WHEN EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"meta\", '$.\"labels\"') = 'array' THEN \"conf_entities\".\"meta\" END, '$.\"labels\"') AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IS NOT NULL) THEN ((SELECT count(DISTINCT (CASE WHEN elem1__.type = 'text' THEN elem1__.value END)) FROM json_each(CASE WHEN json_type(\"conf_entities\".\"meta\", '$.\"labels\"') = 'array' THEN \"conf_entities\".\"meta\" END, '$.\"labels\"') AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT value AS v FROM json_each(?1))) = (SELECT count(DISTINCT v) FROM (SELECT value AS v FROM json_each(?1)) AS elem1__set)) END)"
+      "sqlSqlite": "(CASE WHEN EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"meta\", '$.\"labels\"') = 'array' THEN \"conf_entities\".\"meta\" END, '$.\"labels\"') AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IS NOT NULL) THEN ((SELECT count(DISTINCT (CASE WHEN elem1__.type = 'text' THEN elem1__.value END)) FROM json_each(CASE WHEN json_type(\"conf_entities\".\"meta\", '$.\"labels\"') = 'array' THEN \"conf_entities\".\"meta\" END, '$.\"labels\"') AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT +value AS v FROM json_each(?1))) = (SELECT count(DISTINCT v) FROM (SELECT +value AS v FROM json_each(?1)) AS elem1__set)) END)"
     },
     {
       "name": "array_path_null",
@@ -2268,7 +2288,7 @@
         ]
       },
       "sqlPostgres": "\"conf_entities\".\"tags\" @\u003e $1",
-      "sqlSqlite": "(CASE WHEN \"conf_entities\".\"tags\" IS NULL THEN NULL WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN ((SELECT count(DISTINCT (CASE WHEN elem1__.type = 'text' THEN elem1__.value END)) FROM json_each(CASE WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN \"conf_entities\".\"tags\" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT value AS v FROM json_each(?1))) = (SELECT count(DISTINCT v) FROM (SELECT value AS v FROM json_each(?1)) AS elem1__set)) ELSE 0 END)"
+      "sqlSqlite": "(CASE WHEN \"conf_entities\".\"tags\" IS NULL THEN NULL WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN ((SELECT count(DISTINCT (CASE WHEN elem1__.type = 'text' THEN elem1__.value END)) FROM json_each(CASE WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN \"conf_entities\".\"tags\" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT +value AS v FROM json_each(?1))) = (SELECT count(DISTINCT v) FROM (SELECT +value AS v FROM json_each(?1)) AS elem1__set)) ELSE 0 END)"
     },
     {
       "name": "relation_some",
@@ -2355,7 +2375,7 @@
         ]
       },
       "sqlPostgres": "EXISTS (SELECT 1 FROM \"parts\" WHERE \"parts\".\"entity_id\" = \"conf_entities\".\"id\" AND \"parts\".\"id\" = ANY($1))",
-      "sqlSqlite": "EXISTS (SELECT 1 FROM \"parts\" WHERE \"parts\".\"entity_id\" = \"conf_entities\".\"id\" AND \"parts\".\"id\" IN (SELECT value AS v FROM json_each(?1)))"
+      "sqlSqlite": "EXISTS (SELECT 1 FROM \"parts\" WHERE \"parts\".\"entity_id\" = \"conf_entities\".\"id\" AND \"parts\".\"id\" IN (SELECT +value AS v FROM json_each(?1)))"
     },
     {
       "name": "err_relation_unknown_target_field",
@@ -2670,7 +2690,7 @@
         ]
       },
       "sqlPostgres": "(SELECT CASE WHEN \"conf_entities\".\"span\" IS NULL THEN NULL WHEN NOT isfinite(\"conf_entities\".\"span\") THEN \"conf_entities\".\"span\"::text WHEN iso_y = 0 AND iso_mo = 0 AND iso_d = 0 AND iso_h = 0 AND iso_mi = 0 AND iso_s = 0 THEN 'PT0S' ELSE 'P' || CASE WHEN iso_y \u003c\u003e 0 THEN iso_y || 'Y' ELSE '' END || CASE WHEN iso_mo \u003c\u003e 0 THEN iso_mo || 'M' ELSE '' END || CASE WHEN iso_d \u003c\u003e 0 THEN iso_d || 'D' ELSE '' END || CASE WHEN iso_h \u003c\u003e 0 OR iso_mi \u003c\u003e 0 OR iso_s \u003c\u003e 0 THEN 'T' ELSE '' END || CASE WHEN iso_h \u003c\u003e 0 THEN iso_h || 'H' ELSE '' END || CASE WHEN iso_mi \u003c\u003e 0 THEN iso_mi || 'M' ELSE '' END || CASE WHEN iso_s \u003c\u003e 0 THEN trim_scale(iso_s) || 'S' ELSE '' END END FROM (SELECT extract(year FROM \"conf_entities\".\"span\") AS iso_y, extract(month FROM \"conf_entities\".\"span\") AS iso_mo, extract(day FROM \"conf_entities\".\"span\") AS iso_d, extract(hour FROM \"conf_entities\".\"span\") AS iso_h, extract(minute FROM \"conf_entities\".\"span\") AS iso_mi, extract(second FROM \"conf_entities\".\"span\") AS iso_s) AS iso_fields) = ANY($1)",
-      "sqlSqlite": "\"conf_entities\".\"span\" IN (SELECT value AS v FROM json_each(?1))"
+      "sqlSqlite": "\"conf_entities\".\"span\" IN (SELECT +value AS v FROM json_each(?1))"
     },
     {
       "name": "err_interval_operator",
@@ -2790,7 +2810,7 @@
         ]
       },
       "sqlPostgres": "\"conf_entities\".\"key\" = ANY($1)",
-      "sqlSqlite": "\"conf_entities\".\"key\" IN (SELECT value AS v FROM json_each(?1))"
+      "sqlSqlite": "\"conf_entities\".\"key\" IN (SELECT +value AS v FROM json_each(?1))"
     },
     {
       "name": "err_uuid_type",
@@ -2830,7 +2850,7 @@
           "distance": "1500m"
         }
       },
-      "sqlPostgres": "ST_DWithin(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326)::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)",
+      "sqlPostgres": "ST_DWithin(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326)::geography, ST_SetSRID(ST_MakePoint($1::double precision, $2::double precision), 4326)::geography, $3::double precision)",
       "sqlSqlite": "parse_geo_near(json(\"conf_entities\".\"spot\"), ?1, ?2, ?3, ?4, ?5)"
     },
     {
@@ -2864,7 +2884,7 @@
           }
         }
       },
-      "sqlPostgres": "ST_CoveredBy(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326), ST_MakeEnvelope($1, $2, $3, $4, 4326))",
+      "sqlPostgres": "ST_CoveredBy(ST_SetSRID(ST_MakePoint((\"conf_entities\".\"spot\"-\u003e\u003e'lon')::float8, (\"conf_entities\".\"spot\"-\u003e\u003e'lat')::float8), 4326), ST_MakeEnvelope($1::double precision, $2::double precision, $3::double precision, $4::double precision, 4326))",
       "sqlSqlite": "parse_geo_in_box(json(\"conf_entities\".\"spot\"), ?1, ?2, ?3, ?4, ?5, ?6)"
     },
     {

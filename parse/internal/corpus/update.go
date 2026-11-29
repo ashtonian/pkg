@@ -104,13 +104,15 @@ func runMemberUpdates(t *testing.T, b sqlBackend) {
 		t.Helper()
 		req, err := r.ParseList(nil)
 		require.NoError(t, err)
-		return listPage(t, r, req, parse.Scope{}).Items
+		stored := listPage(t, r, req, parse.Scope{}).Items
+		return stored
 	}
 	jsonOf := func(t *testing.T, v any) string {
 		t.Helper()
 		raw, err := json.Marshal(v)
 		require.NoError(t, err)
-		return string(raw)
+		jsonOf := string(raw)
+		return jsonOf
 	}
 
 	t.Run("members written in one statement", func(t *testing.T) {
@@ -199,7 +201,8 @@ func runPathPatches(t *testing.T, b sqlBackend) {
 	ids := func(f string) []string {
 		req, err := r.ParseList(url.Values{"filter": {f}})
 		require.NoError(t, err)
-		return parsetest.ItemIDs(listPage(t, r, req, parse.Scope{}).Items, func(it tunedItem) string { return it.ID })
+		ids := parsetest.ItemIDs(listPage(t, r, req, parse.Scope{}).Items, func(it tunedItem) string { return it.ID })
+		return ids
 	}
 
 	p, err := r.ParseMergePatch([]byte(`{"settings":{"level":9}}`))
@@ -448,7 +451,8 @@ func storedReference(t *testing.T, b sqlBackend, db *sql.DB, id int64) string {
 	t.Helper()
 	references := columnOf(t, b, db, "batch_rows", "reference", "id", strconv.FormatInt(id, 10))
 	require.Len(t, references, 1)
-	return references[0]
+	reference := references[0]
+	return reference
 }
 
 func updateBatchVersion(version int64) *filter.PolicyConstraints {
@@ -517,19 +521,22 @@ func ownerRows(t *testing.T, b sqlBackend, r *parse.Resource[parsetest.Gadget], 
 	if b.engine == Memory {
 		res, err := r.Update(t.Context(), p, target, scope, opts...)
 		require.NoError(t, err)
-		return append(res.Changed, res.Unchanged...)
+		rows := slices.Concat(res.Changed, res.Unchanged)
+		return rows
 	}
 	plan, err := r.BuildUpdate(p, target, scope, opts...)
 	require.NoError(t, err)
 	require.True(t, plan.Writes)
-	return parsetest.ResourceRows(t, r, plan.Owner)
+	rows := parsetest.ResourceRows(t, r, plan.Owner)
+	return rows
 }
 
 func byFilter(t *testing.T, r *parse.Resource[parsetest.Gadget], f string) parse.Target {
 	t.Helper()
 	pf, err := r.ParseFilter(f)
 	require.NoError(t, err)
-	return parse.ByFilter(pf)
+	target := parse.ByFilter(pf)
+	return target
 }
 
 func nameIs(name string) *filter.PolicyConstraints {
@@ -544,12 +551,30 @@ func buildUpdateChangesOnlyTheScopedTargetRows(t *testing.T, engine Engine) {
 			scope  parse.Scope
 			want   []string
 		}{
-			"by key":                    {func(*parse.Resource[parsetest.Gadget]) parse.Target { return parse.ByID("g1") }, parse.Scope{Tenant: "t1"}, []string{"g1"}},
-			"by keys":                   {func(*parse.Resource[parsetest.Gadget]) parse.Target { return parse.ByIDs("g1", "g2") }, parse.Scope{Tenant: "t1"}, []string{"g1", "g2"}},
-			"another tenant's key":      {func(*parse.Resource[parsetest.Gadget]) parse.Target { return parse.ByID("h1") }, parse.Scope{Tenant: "t1"}, nil},
-			"a deleted row":             {func(*parse.Resource[parsetest.Gadget]) parse.Target { return parse.ByID("g3") }, parse.Scope{Tenant: "t1"}, nil},
-			"by filter, in its tenant":  {func(r *parse.Resource[parsetest.Gadget]) parse.Target { return byFilter(t, r, `{"rank":1}`) }, parse.Scope{Tenant: "t1"}, []string{"g1", "g2"}},
-			"policy narrows the target": {func(*parse.Resource[parsetest.Gadget]) parse.Target { return parse.ByIDs("g1", "g2") }, parse.Scope{Tenant: "t1", Policy: nameIs("two")}, []string{"g2"}},
+			"by key": {func(*parse.Resource[parsetest.Gadget]) parse.Target {
+				target := parse.ByID("g1")
+				return target
+			}, parse.Scope{Tenant: "t1"}, []string{"g1"}},
+			"by keys": {func(*parse.Resource[parsetest.Gadget]) parse.Target {
+				target := parse.ByIDs("g1", "g2")
+				return target
+			}, parse.Scope{Tenant: "t1"}, []string{"g1", "g2"}},
+			"another tenant's key": {func(*parse.Resource[parsetest.Gadget]) parse.Target {
+				target := parse.ByID("h1")
+				return target
+			}, parse.Scope{Tenant: "t1"}, nil},
+			"a deleted row": {func(*parse.Resource[parsetest.Gadget]) parse.Target {
+				target := parse.ByID("g3")
+				return target
+			}, parse.Scope{Tenant: "t1"}, nil},
+			"by filter, in its tenant": {func(r *parse.Resource[parsetest.Gadget]) parse.Target {
+				target := byFilter(t, r, `{"rank":1}`)
+				return target
+			}, parse.Scope{Tenant: "t1"}, []string{"g1", "g2"}},
+			"policy narrows the target": {func(*parse.Resource[parsetest.Gadget]) parse.Target {
+				target := parse.ByIDs("g1", "g2")
+				return target
+			}, parse.Scope{Tenant: "t1", Policy: nameIs("two")}, []string{"g2"}},
 		} {
 			t.Run(name, func(t *testing.T) {
 				provider, db := loadGadgets(t, b)
@@ -799,7 +824,8 @@ func loadNotes(t *testing.T, b sqlBackend) (*parse.Resource[parsetest.Note], *sq
 		{"m1", "t2", "other", 1, []string{}, `{}`, 1, nil, nil},
 	})
 	b.load(t, db, noteTagTable(), [][]any{{"n1", "red", "t1"}})
-	return parsetest.Notes(t, p), db
+	notes := parsetest.Notes(t, p)
+	return notes, db
 }
 
 func noteID(n parsetest.Note) string { return n.ID }
@@ -839,14 +865,16 @@ func storedNote(t *testing.T, b sqlBackend, db *sql.DB, r *parse.Resource[parset
 		require.NoError(t, err)
 		for _, row := range rows {
 			if row["id"] == id {
-				return scannedNote(t, row, r.Columns())
+				note := scannedNote(t, row, r.Columns())
+				return note
 			}
 		}
 		require.Fail(t, "no note "+id)
 	}
 	got := parsetest.ResourceRows(t, r, parse.Statement{SQL: `SELECT ` + parsetest.JoinColumns(r.Columns()) + ` FROM notes WHERE id = ` + b.dialect.Placeholder(1), Args: []any{id}})
 	require.Len(t, got, 1)
-	return got[0]
+	note := got[0]
+	return note
 }
 
 // scannedNote is a note's stored row as its resource scans it: of the
@@ -880,7 +908,8 @@ func byNoteFilter(t *testing.T, r *parse.Resource[parsetest.Note], f string) par
 	t.Helper()
 	pf, err := r.ParseFilter(f)
 	require.NoError(t, err)
-	return parse.ByFilter(pf)
+	target := parse.ByFilter(pf)
+	return target
 }
 
 func noteTags(t *testing.T, b sqlBackend, db *sql.DB) []string {
@@ -1135,7 +1164,8 @@ func (c optionalCode) Value() (driver.Value, error) {
 	if c == "" {
 		return nil, nil
 	}
-	return string(c), nil
+	s := string(c)
+	return s, nil
 }
 
 func (c *optionalCode) Scan(src any) error {
@@ -1145,7 +1175,8 @@ func (c *optionalCode) Scan(src any) error {
 	case string:
 		*c = optionalCode(v)
 	default:
-		return fmt.Errorf("optionalCode: %T", src)
+		err := fmt.Errorf("optionalCode: %T", src)
+		return err
 	}
 	return nil
 }
@@ -1191,15 +1222,18 @@ func renameSkipping[T any](t *testing.T, r *parse.Resource[T], target func(*pars
 	t.Helper()
 	rename, err := r.ParseMergePatch([]byte(`{"name":"new"}`))
 	require.NoError(t, err)
-	return r.Update(t.Context(), rename, target(r), parse.Scope{}, parse.SkipUnchanged())
+	skipping, err := r.Update(t.Context(), rename, target(r), parse.Scope{}, parse.SkipUnchanged())
+	return skipping, err
 }
 
 func byName[T any](t *testing.T) func(*parse.Resource[T]) parse.Target {
-	return func(r *parse.Resource[T]) parse.Target {
+	fn := func(r *parse.Resource[T]) parse.Target {
 		f, err := r.ParseFilterMap(map[string]any{"name": "new"})
 		require.NoError(t, err)
-		return parse.ByFilter(f)
+		target := parse.ByFilter(f)
+		return target
 	}
+	return fn
 }
 
 // An update under SkipUnchanged splits the rows it read by their keys'
@@ -1210,7 +1244,10 @@ func skipUnchangedRowKeys(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		t.Run("pointer keys compare by value", func(t *testing.T) {
 			r, db := keyedTable[pointerKeyed](t, b)
-			res, err := renameSkipping(t, r, func(*parse.Resource[pointerKeyed]) parse.Target { return parse.ByIDs("a", "b") })
+			res, err := renameSkipping(t, r, func(*parse.Resource[pointerKeyed]) parse.Target {
+				target := parse.ByIDs("a", "b")
+				return target
+			})
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
 			assert.Equal(t, "a", *res.Changed[0].ID)
@@ -1224,7 +1261,10 @@ func skipUnchangedRowKeys(t *testing.T, engine Engine) {
 		})
 		t.Run("a row whose key is NULL is refused", func(t *testing.T) {
 			r, db := keyedTable[valuerKeyed](t, b)
-			res, err := renameSkipping(t, r, func(*parse.Resource[valuerKeyed]) parse.Target { return parse.ByIDs("a", "b") })
+			res, err := renameSkipping(t, r, func(*parse.Resource[valuerKeyed]) parse.Target {
+				target := parse.ByIDs("a", "b")
+				return target
+			})
 			require.NoError(t, err)
 			assert.Equal(t, []valuerKeyed{{ID: "a", Name: "new"}}, res.Changed)
 			assert.Equal(t, []valuerKeyed{{ID: "b", Name: "new"}}, res.Unchanged)

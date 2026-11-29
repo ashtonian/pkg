@@ -14,13 +14,14 @@ import (
 )
 
 func p2Schema() *patch.PatchSchema {
-	return newSchema("items", 20, map[string]*patch.PathSchema{
+	schema := newSchema("items", 20, map[string]*patch.PathSchema{
 		"/name":       {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove, patch.PatchOpMove, patch.PatchOpCopy}, DataType: core.FieldTypeString, SQLColumn: "name"},
 		"/notes":      {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove, patch.PatchOpMove, patch.PatchOpCopy}, DataType: core.FieldTypeString, SQLColumn: "notes"},
 		"/status":     {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpMove, patch.PatchOpCopy}, DataType: core.FieldTypeString, SQLColumn: "status"},
 		"/secret_ref": {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove, patch.PatchOpMove, patch.PatchOpCopy}, DataType: core.FieldTypeString, SQLColumn: "secret_ref"},
 		"/config/**":  {AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove}, DataType: core.FieldTypeJSON, SQLColumn: "config"},
 	})
+	return schema
 }
 
 func parseOps(t *testing.T, schema *patch.PatchSchema, body string) *patch.ParsedPatch {
@@ -43,7 +44,8 @@ func TestCopyFromForbiddenPath(t *testing.T) {
 		t.Fatal("copy from forbidden path allowed; want policy rejection")
 	}
 	var pe *core.ParseError
-	if !errors.As(err, &pe) || pe.Code != patch.ECodePatchPolicyForbidden.String() {
+	unexpected := !errors.As(err, &pe) || pe.Code != patch.ECodePatchPolicyForbidden.String()
+	if unexpected {
 		t.Errorf("err = %v; want %s", err, patch.ECodePatchPolicyForbidden.String())
 	}
 }
@@ -52,7 +54,8 @@ func TestCopyFromForbiddenPath(t *testing.T) {
 func TestMoveFromForbiddenPathStillRejected(t *testing.T) {
 	pc := mustPolicy(t, patch.ForbidPaths("/secret_ref"))
 	parsed := parseOps(t, p2Schema(), `[{"op":"move","from":"/secret_ref","path":"/notes"}]`)
-	if err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil); err == nil {
+	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	if err == nil {
 		t.Fatal("move from forbidden path allowed; want policy rejection")
 	}
 }
@@ -72,7 +75,8 @@ func TestCopyIntoConstrainedPath(t *testing.T) {
 				t.Fatalf("%s into value-constrained path allowed; want rejection", op)
 			}
 			var pe *core.ParseError
-			if !errors.As(err, &pe) || pe.Code != patch.ECodePatchPolicyValue.String() {
+			unexpected := !errors.As(err, &pe) || pe.Code != patch.ECodePatchPolicyValue.String()
+			if unexpected {
 				t.Errorf("err = %v; want %s", err, patch.ECodePatchPolicyValue.String())
 			}
 		})
@@ -80,7 +84,8 @@ func TestCopyIntoConstrainedPath(t *testing.T) {
 
 	// add/replace with a valid value still passes.
 	parsed := parseOps(t, p2Schema(), `[{"op":"replace","path":"/status","value":"active"}]`)
-	if err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil); err != nil {
+	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	if err != nil {
 		t.Fatalf("replace with allowed value rejected: %v", err)
 	}
 }
@@ -98,10 +103,12 @@ func TestDeepPathRejectedAtParse(t *testing.T) {
 
 	_, err := p.Parse([]byte(`[{"op":"add","path":"/a/b/c/d","value":1}]`))
 	var pe *core.ParseError
-	if !errors.As(err, &pe) || pe.Code != patch.ECodePathTooDeep.String() {
+	unexpected := !errors.As(err, &pe) || pe.Code != patch.ECodePathTooDeep.String()
+	if unexpected {
 		t.Fatalf("4-segment path with MaxDepth 3: err = %v, want %s", err, patch.ECodePathTooDeep.String())
 	}
-	if _, err := p.Parse([]byte(`[{"op":"add","path":"/a/b/c","value":1}]`)); err != nil {
+	_, err = p.Parse([]byte(`[{"op":"add","path":"/a/b/c","value":1}]`))
+	if err != nil {
 		t.Fatalf("3-segment path rejected: %v", err)
 	}
 }
@@ -111,7 +118,7 @@ func TestDeepPathRejectedAtParse(t *testing.T) {
 // whatever order the map yields them in.
 func TestDeterministicWildcardSelection(t *testing.T) {
 	mk := func() *patch.PatchSchema {
-		return newSchema("items", 20, map[string]*patch.PathSchema{
+		mk := newSchema("items", 20, map[string]*patch.PathSchema{
 			// /config/* is more specific than /config/** (one token, not
 			// any number) and than /*/lang (a longer literal prefix), and
 			// less than the exact /config/theme.
@@ -120,6 +127,7 @@ func TestDeterministicWildcardSelection(t *testing.T) {
 			"/config/**":    {AllowedOps: []patch.PatchOp{patch.PatchOpRemove}, DataType: core.FieldTypeJSON, SQLColumn: "subtree"},
 			"/*/lang":       {AllowedOps: []patch.PatchOp{patch.PatchOpRemove}, DataType: core.FieldTypeJSON, SQLColumn: "lang"},
 		})
+		return mk
 	}
 	for i := range 100 {
 		schema := mk() // a fresh map each round: a fresh iteration order
@@ -127,7 +135,8 @@ func TestDeterministicWildcardSelection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("iteration %d: add on /config/lang rejected — nondeterministic wildcard pick: %v", i, err)
 		}
-		if got := parsed.Operations[0].Schema.SQLColumn; got != "config" {
+		got := parsed.Operations[0].Schema.SQLColumn
+		if got != "config" {
 			t.Fatalf("iteration %d: matched %q; want config", i, got)
 		}
 	}
@@ -143,7 +152,8 @@ func TestValueConstraintDeterministicSelection(t *testing.T) {
 		patch.ConstrainValues("/config/*", patch.ValueConstraint{AllowedValues: []any{"a"}}),
 	)
 	parsed := parseOps(t, p2Schema(), `[{"op":"replace","path":"/config/x","value":"a"}]`)
-	if err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil); err != nil {
+	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	if err != nil {
 		t.Fatalf("allowed value rejected — a broader constraint won the pick: %v", err)
 	}
 }
@@ -193,7 +203,8 @@ func TestForbiddenSubtreeCoversItsRoot(t *testing.T) {
 func TestValidatorsRunOnExplicitNull(t *testing.T) {
 	rejectNil := func(v any) error {
 		if v == nil {
-			return errors.New("null not permitted")
+			err := errors.New("null not permitted")
+			return err
 		}
 		return nil
 	}
@@ -207,7 +218,8 @@ func TestValidatorsRunOnExplicitNull(t *testing.T) {
 	if err == nil {
 		t.Fatal("replace with explicit null bypassed validators; want rejection")
 	}
-	if !strings.Contains(err.Error(), "null not permitted") {
+	msg := err.Error()
+	if !strings.Contains(msg, "null not permitted") {
 		t.Errorf("unexpected error: %v", err)
 	}
 
@@ -231,7 +243,8 @@ func TestValidatorsRunOnExplicitNull(t *testing.T) {
 	if updateErr != nil {
 		t.Fatal(updateErr)
 	}
-	if _, err := patch.NewParser(schema2, nil).Parse([]byte(`[{"op":"replace","path":"/name","value":null}]`)); err != nil {
+	_, err = patch.NewParser(schema2, nil).Parse([]byte(`[{"op":"replace","path":"/name","value":null}]`))
+	if err != nil {
 		t.Fatalf("nil-tolerant validator rejected: %v", err)
 	}
 }

@@ -12,5 +12,6 @@ type storage struct{}
 func (storage) Name() string { return Name }
 
 func (storage) StoresAsText(t core.FieldType) bool {
-	return core.IsDocument(t) || t == core.FieldTypeArray
+	storesAsText := core.IsDocument(t) || t == core.FieldTypeArray
+	return storesAsText
 }

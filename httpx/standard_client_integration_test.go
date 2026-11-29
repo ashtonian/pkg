@@ -24,7 +24,8 @@ func TestComposeExistingStandardClient(t *testing.T) {
 	var resourceAttempts, redirectCalls atomic.Int32
 	const body = "standard client response"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Custom-Transport") != "present" {
+		xCustomTransport := r.Header.Get("X-Custom-Transport")
+		if xCustomTransport != "present" {
 			t.Error("request bypassed the supplied transport")
 		}
 		switch r.URL.Path {
@@ -40,7 +41,8 @@ func TestComposeExistingStandardClient(t *testing.T) {
 				return
 			}
 			attempt := resourceAttempts.Add(1)
-			if attempt <= 2 && r.Header.Get("X-Redirect-Policy") != "checked" {
+			unexpected := attempt <= 2 && r.Header.Get("X-Redirect-Policy") != "checked"
+			if unexpected {
 				t.Error("redirect policy was not applied before retry")
 			}
 			if attempt == 1 {
@@ -49,7 +51,8 @@ func TestComposeExistingStandardClient(t *testing.T) {
 			}
 			w.Header().Set("ETag", `"revision-1"`)
 			if attempt == 3 {
-				if r.Header.Get("If-None-Match") != `"revision-1"` {
+				ifNoneMatch := r.Header.Get("If-None-Match")
+				if ifNoneMatch != `"revision-1"` {
 					t.Error("cache did not issue a conditional request")
 				}
 				w.Header().Set("Cache-Control", "max-age=60")
@@ -59,10 +62,12 @@ func TestComposeExistingStandardClient(t *testing.T) {
 			w.Header().Set("Content-Encoding", "gzip")
 			w.Header().Set("Cache-Control", "max-age=0, must-revalidate")
 			writer := gzip.NewWriter(w)
-			if _, err := io.WriteString(writer, body); err != nil {
+			_, err = io.WriteString(writer, body)
+			if err != nil {
 				t.Error(err)
 			}
-			if err := writer.Close(); err != nil {
+			err = writer.Close()
+			if err != nil {
 				t.Error(err)
 			}
 		case "/stop":
@@ -121,20 +126,25 @@ func TestComposeExistingStandardClient(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, readErr := io.ReadAll(resp.Body)
-		if err := errors.Join(readErr, resp.Body.Close()); err != nil {
+		err = errors.Join(readErr, resp.Body.Close())
+		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.StatusCode != http.StatusOK || string(data) != body || resp.Header.Get("Content-Encoding") != "" {
+		unexpected := resp.StatusCode != http.StatusOK || string(data) != body || resp.Header.Get("Content-Encoding") != ""
+		if unexpected {
 			t.Fatalf("request %d: status=%d body=%q encoding=%q", i, resp.StatusCode, data, resp.Header.Get("Content-Encoding"))
 		}
-		if i == 1 && !strings.Contains(resp.Header.Get("Cache-Status"), "fwd-status=304") {
+		unexpected = i == 1 && !strings.Contains(resp.Header.Get("Cache-Status"), "fwd-status=304")
+		if unexpected {
 			t.Fatalf("second request did not merge the 304: %s", resp.Header.Get("Cache-Status"))
 		}
-		if i == 2 && !strings.Contains(resp.Header.Get("Cache-Status"), "; hit") {
+		unexpected = i == 2 && !strings.Contains(resp.Header.Get("Cache-Status"), "; hit")
+		if unexpected {
 			t.Fatalf("third request did not use the refreshed cache entry: %s", resp.Header.Get("Cache-Status"))
 		}
 	}
-	if custom.calls.Load() != 4 || resourceAttempts.Load() != 3 || redirectCalls.Load() != 1 {
+	unexpected := custom.calls.Load() != 4 || resourceAttempts.Load() != 3 || redirectCalls.Load() != 1
+	if unexpected {
 		t.Fatalf("transport calls=%d resource attempts=%d redirects=%d", custom.calls.Load(), resourceAttempts.Load(), redirectCalls.Load())
 	}
 	if existing.Transport != custom || client.Jar != jar || client.Timeout != existing.Timeout {
@@ -145,7 +155,8 @@ func TestComposeExistingStandardClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || redirectCalls.Load() != 2 {
+	unexpected = resp.StatusCode != http.StatusFound || redirectCalls.Load() != 2
+	if unexpected {
 		t.Fatalf("redirect refusal lost: status=%d redirects=%d", resp.StatusCode, redirectCalls.Load())
 	}
 }
@@ -180,11 +191,13 @@ func (t *compositionTransport) RoundTrip(req *http.Request) (*http.Response, err
 	t.calls.Add(1)
 	clone := req.Clone(req.Context())
 	clone.Header.Set("X-Custom-Transport", "present")
-	return t.base.RoundTrip(clone)
+	roundTrip, err := t.base.RoundTrip(clone)
+	return roundTrip, err
 }
 
 func (t *compositionTransport) CloseIdleConnections() {
-	if transport, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+	transport, ok := t.base.(interface{ CloseIdleConnections() })
+	if ok {
 		transport.CloseIdleConnections()
 	}
 }

@@ -59,7 +59,8 @@ func TestGuideBlocksMatchTheirExamples(t *testing.T) {
 			outputs = exampleOutputs(t, pkg)
 			read[pkg] = outputs
 		}
-		return outputs, outputs != nil
+		matched := outputs != nil
+		return outputs, matched
 	}
 	guides, err := filepath.Glob(filepath.Join("docs", "*.md"))
 	require.NoError(t, err)
@@ -95,7 +96,8 @@ func guideProblems(doc string, examples func(pkg string) (map[string]string, boo
 			problems = append(problems, fmt.Sprintf("%d: %s is no example of %s with an Output comment", b.line, b.example, cmp.Or(b.pkg, "this package")))
 			continue
 		}
-		if !elided(b.body).MatchString(output) {
+		p := elided(b.body)
+		if !p.MatchString(output) {
 			problems = append(problems, fmt.Sprintf("%d: the block is not %s's output, with … for any run of characters; the example prints:\n%s", b.line, b.example, output))
 		}
 	}
@@ -114,7 +116,10 @@ func TestGuideProblems(t *testing.T) {
 		}
 		return nil, false
 	}
-	pinned := func(body string) string { return "Text.\n\n<!-- output of Example_x -->\n```text\n" + body + "\n```\n" }
+	pinned := func(body string) string {
+		pinned := "Text.\n\n<!-- output of Example_x -->\n```text\n" + body + "\n```\n"
+		return pinned
+	}
 	tests := []struct {
 		name     string
 		doc      string
@@ -189,7 +194,8 @@ func elided(block string) *regexp.Regexp {
 	for i, p := range parts {
 		parts[i] = regexp.QuoteMeta(p)
 	}
-	return regexp.MustCompile(`\A` + strings.Join(parts, `(?s:.*?)`) + `\z`)
+	p := regexp.MustCompile(`\A` + strings.Join(parts, `(?s:.*?)`) + `\z`)
+	return p
 }
 
 func trimLines(s string) string {
@@ -197,7 +203,8 @@ func trimLines(s string) string {
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(l, " \t")
 	}
-	return strings.Join(lines, "\n")
+	joined := strings.Join(lines, "\n")
+	return joined
 }
 
 // exampleOutputs are the Output comments of the examples of pkg ("" for
@@ -267,14 +274,18 @@ func operatorRows(t *testing.T, kept doctable.Kept) [][]string {
 		rows = append(rows, []string{string(ft), words(filter.OperatorsFor(ft, false)), words(defaults[ft]), key})
 		// The relation row says a relation compares its target's key with
 		// the key type's operators but $contains.
-		withoutContains := slices.DeleteFunc(filter.OperatorsFor(ft, false), func(op filter.FilterOperator) bool { return op == filter.OpContains })
+		withoutContains := slices.DeleteFunc(filter.OperatorsFor(ft, false), func(op filter.FilterOperator) bool {
+			del := op == filter.OpContains
+			return del
+		})
 		assert.Equal(t, withoutContains, filter.OperatorsFor(ft, true), "relation operators on a %s key", ft)
 	}
 	schema, err := filter.GenerateFilterSchema[docRelationOwner](core.NewSchemaGenerator())
 	require.NoError(t, err)
 	tags, ok := schema.RequestField("tags")
 	require.True(t, ok)
-	return append(rows, []string{"relation", kept.Cell("relation", 1), words(tags.AllowedOperators), "not a key"})
+	rows = append(rows, []string{"relation", kept.Cell("relation", 1), words(tags.AllowedOperators), "not a key"})
+	return rows
 }
 
 // patchOperationRows is a row per field type: the operations a bare
@@ -289,7 +300,8 @@ func patchOperationRows(t *testing.T, _ doctable.Kept) [][]string {
 	require.NoError(t, err)
 	tags, ok := schema.Path("/tags")
 	require.True(t, ok)
-	return append(rows, []string{"relation", words(tags.AllowedOps) + " (junction rows)"})
+	rows = append(rows, []string{"relation", words(tags.AllowedOps) + " (junction rows)"})
+	return rows
 }
 
 // docRelationOwner has a relation the operator tables read their relation
@@ -334,7 +346,8 @@ func parserOptionRows(t *testing.T, kept doctable.Kept) [][]string {
 		v := reflect.ValueOf(cfg)
 		var fields []string
 		for i := range configType.NumField() {
-			if !v.Field(i).IsZero() {
+			field := v.Field(i)
+			if !field.IsZero() {
 				fields = append(fields, configType.Field(i).Name)
 			}
 		}
@@ -361,7 +374,8 @@ func parserOptionRows(t *testing.T, kept doctable.Kept) [][]string {
 		rows = append(rows, []string{o.cell, parameterType(reflect.TypeOf(o.fn)), dflt, kept.Cell(o.cell, 3)})
 	}
 	for i := range configType.NumField() {
-		if f := configType.Field(i); f.IsExported() {
+		f := configType.Field(i)
+		if f.IsExported() {
 			assert.Contains(t, setBy, f.Name, "no row's option sets ParserConfig.%s", f.Name)
 		}
 	}
@@ -373,12 +387,16 @@ func parserOptionRows(t *testing.T, kept doctable.Kept) [][]string {
 func parameterType(fn reflect.Type) string {
 	p := fn.In(0)
 	if fn.IsVariadic() {
-		return "`..." + strings.TrimPrefix(p.Elem().String(), "core.") + "`"
+		s := "`..." + strings.TrimPrefix(p.Elem().String(), "core.") + "`"
+		return s
 	}
-	if p.PkgPath() == "" && p.Kind() <= reflect.Complex128 {
-		return p.String()
+	matched := p.PkgPath() == "" && p.Kind() <= reflect.Complex128
+	if matched {
+		pString := p.String()
+		return pString
 	}
-	return "`" + strings.TrimPrefix(p.String(), "core.") + "`"
+	s := "`" + strings.TrimPrefix(p.String(), "core.") + "`"
+	return s
 }
 
 // errorCodeRows is a row per code: its HTTP status, and its meaning in
@@ -416,7 +434,8 @@ func grammarOperators(t *testing.T) []filter.FilterOperator {
 	ops := filter.Operators()
 	declared := doctable.DeclaredConstants(t, "filter", func(_ string, typ ast.Expr) bool {
 		ident, ok := typ.(*ast.Ident)
-		return ok && ident.Name == "FilterOperator"
+		keep := ok && ident.Name == "FilterOperator"
+		return keep
 	})
 	for _, op := range ops {
 		require.Contains(t, declared, string(op), "operator %s has no FilterOperator constant", op)
@@ -439,8 +458,10 @@ func flatParameter(op filter.FilterOperator) string {
 		return "`f`"
 	}
 	param := "f_" + string(op)
-	if slices.Contains(filter.FlatParamFields(param), "f") {
-		return "`" + param + "`"
+	flatParamFields := filter.FlatParamFields(param)
+	if slices.Contains(flatParamFields, "f") {
+		parameter := "`" + param + "`"
+		return parameter
 	}
 	return "—"
 }
@@ -449,7 +470,10 @@ func flatParameter(op filter.FilterOperator) string {
 // (filter.Param*), with its counterparts in prose.
 func mappingListParameterRows(t *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
-	for _, name := range doctable.DeclaredConstants(t, "filter", func(name string, _ ast.Expr) bool { return strings.HasPrefix(name, "Param") }) {
+	for _, name := range doctable.DeclaredConstants(t, "filter", func(name string, _ ast.Expr) bool {
+		keep := strings.HasPrefix(name, "Param")
+		return keep
+	}) {
 		require.True(t, filter.IsListParam(name), "filter.Param* %q is no list parameter", name)
 		key := "`" + name + "`"
 		rows = append(rows, []string{key, kept.Cell(key, 1), kept.Cell(key, 2), kept.Cell(key, 3)})
@@ -474,7 +498,8 @@ func fieldTypes(t *testing.T) []core.FieldType {
 	var types []core.FieldType
 	for _, s := range doctable.DeclaredConstants(t, "core", func(_ string, typ ast.Expr) bool {
 		ident, ok := typ.(*ast.Ident)
-		return ok && ident.Name == "FieldType"
+		keep := ok && ident.Name == "FieldType"
+		return keep
 	}) {
 		types = append(types, core.FieldType(s))
 	}
@@ -490,5 +515,6 @@ func words[S ~string](ops []S) string {
 	for i, op := range ops {
 		out[i] = string(op)
 	}
-	return strings.Join(out, " ")
+	joined := strings.Join(out, " ")
+	return joined
 }

@@ -29,7 +29,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err) // names the failing key, never a secret's value
 	}
-	if err := config.PrintRedacted(cfg, config.WithWriter(os.Stderr)); err != nil {
+	err = config.PrintRedacted(cfg, config.WithWriter(os.Stderr))
+	if err != nil {
 		log.Fatal(err)
 	}
 }

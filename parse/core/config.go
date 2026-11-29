@@ -49,9 +49,11 @@ type ParserConfig struct {
 // wall clock in UTC when Clock is nil. A nil config reads the wall clock.
 func (c *ParserConfig) Now() time.Time {
 	if c == nil || c.Clock == nil {
-		return time.Now().UTC()
+		now := time.Now().UTC()
+		return now
 	}
-	return c.Clock()
+	now := c.Clock()
+	return now
 }
 
 // GetCodec returns the configured codec, falling back to the package
@@ -84,7 +86,8 @@ func (c *ParserConfig) ListBodyLimit() int {
 	if c.MaxListBodySize > 0 {
 		return c.MaxListBodySize
 	}
-	return c.bodyLimit(listBodyHeadroom)
+	bodyLimit := c.bodyLimit(listBodyHeadroom)
+	return bodyLimit
 }
 
 // PatchBodyLimit returns the bytes a patch body may hold: MaxInputSize, the
@@ -94,7 +97,8 @@ func (c *ParserConfig) PatchBodyLimit() int {
 	if c == nil {
 		c = DefaultConfig()
 	}
-	return c.bodyLimit(0)
+	patchBodyLimit := c.bodyLimit(0)
+	return patchBodyLimit
 }
 
 // bodyLimit is the one rule a request body is bounded by: MaxInputSize plus
@@ -109,7 +113,8 @@ func (c *ParserConfig) bodyLimit(headroom int) int {
 	case c.MaxInputSize > math.MaxInt-headroom:
 		return math.MaxInt
 	}
-	return c.MaxInputSize + headroom
+	bodyLimit := c.MaxInputSize + headroom
+	return bodyLimit
 }
 
 // Effective returns the configuration a parser reads: c with each zero
@@ -119,7 +124,8 @@ func (c *ParserConfig) bodyLimit(headroom int) int {
 // validate c.
 func (c *ParserConfig) Effective() *ParserConfig {
 	if c == nil {
-		return DefaultConfig()
+		effective := DefaultConfig()
+		return effective
 	}
 	if c.MaxDepth != 0 && c.MaxCost != 0 && c.MaxConditions != 0 && c.MaxArraySize != 0 {
 		return c
@@ -137,7 +143,8 @@ func (c *ParserConfig) Effective() *ParserConfig {
 			*limit.value = *limit.def
 		}
 	}
-	return &out
+	effective := &out
+	return effective
 }
 
 // Validate refuses a negative MaxDepth, MaxCost, MaxConditions,
@@ -162,7 +169,8 @@ func (c *ParserConfig) Validate() error {
 			errs = append(errs, fmt.Errorf("%s(%d): a limit is never negative", limit.option, limit.value))
 		}
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // Option configures a Parser.
@@ -170,7 +178,7 @@ type Option func(*ParserConfig)
 
 // DefaultConfig returns a ParserConfig with sensible defaults.
 func DefaultConfig() *ParserConfig {
-	return &ParserConfig{
+	defaultConfig := &ParserConfig{
 		MaxDepth:          5,
 		MaxCost:           50,
 		MaxInputSize:      64 * 1024,
@@ -178,32 +186,37 @@ func DefaultConfig() *ParserConfig {
 		MaxArraySize:      100,
 		MaxPatchCopyBytes: 1 << 20,
 	}
+	return defaultConfig
 }
 
 // WithMaxPatchCopyBytes bounds the bytes a patch's copy operations may add to
 // a document during typed apply. Default 1 MiB; zero or less is unlimited.
 func WithMaxPatchCopyBytes(n int64) Option {
-	return func(c *ParserConfig) { c.MaxPatchCopyBytes = n }
+	option := func(c *ParserConfig) { c.MaxPatchCopyBytes = n }
+	return option
 }
 
 // WithMaxDepth sets the maximum request depth: filter boolean nesting, JSON
 // filter document nesting and patch JSON Pointer segments. Zero selects the
 // default; the smallest depth is 1.
 func WithMaxDepth(depth int) Option {
-	return func(c *ParserConfig) { c.MaxDepth = depth }
+	option := func(c *ParserConfig) { c.MaxDepth = depth }
+	return option
 }
 
 // WithMaxCost sets the maximum estimated query cost; zero selects the
 // default.
 func WithMaxCost(cost int) Option {
-	return func(c *ParserConfig) { c.MaxCost = cost }
+	option := func(c *ParserConfig) { c.MaxCost = cost }
+	return option
 }
 
 // WithMaxInputSize sets the maximum size of a filter or patch body in bytes;
 // zero or less is unlimited. A list body's bound derives from it unless
 // WithMaxListBodySize sets one (ListBodyLimit).
 func WithMaxInputSize(size int) Option {
-	return func(c *ParserConfig) { c.MaxInputSize = size }
+	option := func(c *ParserConfig) { c.MaxInputSize = size }
+	return option
 }
 
 // WithMaxListBodySize bounds a list request sent as a POST body (parse's
@@ -213,33 +226,38 @@ func WithMaxInputSize(size int) Option {
 // plus room for the members beside the filter, or a filter that a GET
 // carries is refused in a body.
 func WithMaxListBodySize(size int) Option {
-	return func(c *ParserConfig) { c.MaxListBodySize = size }
+	option := func(c *ParserConfig) { c.MaxListBodySize = size }
+	return option
 }
 
 // WithMaxConditions sets the maximum number of filter conditions; zero
 // selects the default.
 func WithMaxConditions(n int) Option {
-	return func(c *ParserConfig) { c.MaxConditions = n }
+	option := func(c *ParserConfig) { c.MaxConditions = n }
+	return option
 }
 
 // WithMaxArraySize bounds $in / $nin members, array $contains elements and
 // the values in a JSON filter document; zero selects the default.
 func WithMaxArraySize(n int) Option {
-	return func(c *ParserConfig) { c.MaxArraySize = n }
+	option := func(c *ParserConfig) { c.MaxArraySize = n }
+	return option
 }
 
 // WithGeneratorOptions adds GeneratorOptions used by typed parsers after
 // those already set; a later option overrides an earlier one it conflicts
 // with.
 func WithGeneratorOptions(opts ...GeneratorOption) Option {
-	return func(c *ParserConfig) { c.GeneratorOpts = slices.Concat(c.GeneratorOpts, opts) }
+	option := func(c *ParserConfig) { c.GeneratorOpts = slices.Concat(c.GeneratorOpts, opts) }
+	return option
 }
 
 // WithClock pins the anchor for relative-time tokens (`now`, `now-7d`).
 // Default: time.Now().UTC. Tests pass a frozen clock for deterministic
 // resolution.
 func WithClock(now func() time.Time) Option {
-	return func(c *ParserConfig) { c.Clock = now }
+	option := func(c *ParserConfig) { c.Clock = now }
+	return option
 }
 
 // WithCodec sets the codec that decodes filter and patch bodies and
@@ -249,5 +267,6 @@ func WithClock(now func() time.Time) Option {
 //
 //	core.WithCodec(myMsgpackCodec{})
 func WithCodec(codec Codec) Option {
-	return func(c *ParserConfig) { c.Codec = codec }
+	option := func(c *ParserConfig) { c.Codec = codec }
+	return option
 }

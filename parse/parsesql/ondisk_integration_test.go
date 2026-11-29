@@ -48,7 +48,8 @@ func createEntries(t *testing.T, db *sql.DB) {
 // databaseFile is the path of a database file in a directory of t's.
 func databaseFile(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(t.TempDir(), "app.db")
+	file := filepath.Join(t.TempDir(), "app.db")
+	return file
 }
 
 // openFile opens dsn, a database file, through Open on one connection with
@@ -77,7 +78,8 @@ func noteOf(t *testing.T, q dbtest.Queryer, id string) string {
 	t.Helper()
 	notes := dbtest.QueryRows[string](t, q, `SELECT note FROM entries WHERE id = ?`, id)
 	require.Len(t, notes, 1)
-	return notes[0]
+	s := notes[0]
+	return s
 }
 
 // writeNote is a merge patch of an entry's note.
@@ -168,7 +170,8 @@ func TestOnDisk_AWriterBesideAReader(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = snapshot.Rollback() })
 		assert.Empty(t, noteOf(t, snapshot, "a"), "the reader's first read takes its snapshot")
-		return parse.MustResource[entry](db.Provider(), "entries"), snapshot, reader
+		resource := parse.MustResource[entry](db.Provider(), "entries")
+		return resource, snapshot, reader
 	}
 
 	t.Run("in WAL mode the writer commits while the reader keeps its snapshot", func(t *testing.T) {
@@ -208,7 +211,8 @@ func TestOnDisk_AWriterWaitsForTheWriteLockUpToTheBusyTimeout(t *testing.T) {
 		held, err := holder.BeginTx(t.Context(), nil)
 		require.NoError(t, err, "the other writer takes the write lock")
 		t.Cleanup(func() { _ = held.Rollback() })
-		return parse.MustResource[entry](p, "entries"), db, held
+		resource := parse.MustResource[entry](p, "entries")
+		return resource, db, held
 	}
 
 	t.Run("with no busy timeout the writer fails at once", func(t *testing.T) {
@@ -295,7 +299,8 @@ func (f lockFixture) interleave(t *testing.T) (context.Context, *error) {
 			_, otherErr = f.other.ExecContext(ctx, `UPDATE entries SET note = 'other' WHERE id = 'a'`)
 		})
 	})
-	return ctx, &otherErr
+	p := &otherErr
+	return ctx, p
 }
 
 // An update that reads before it writes (SkipUnchanged's Current, a
@@ -330,7 +335,8 @@ func TestOnDisk_UpdatesHoldTheWriteLockFromTheirReadToTheirWrite(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return tx.Commit(ctx)
+			err = tx.Commit(ctx)
+			return err
 		}},
 		{"an update in the application's transaction, begun IMMEDIATE", "immediate", func(ctx context.Context, t *testing.T, f lockFixture) error {
 			sqlTx, err := f.db.BeginTx(ctx, nil)
@@ -342,7 +348,8 @@ func TestOnDisk_UpdatesHoldTheWriteLockFromTheirReadToTheirWrite(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return sqlTx.Commit()
+			err = sqlTx.Commit()
+			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -478,7 +485,8 @@ func onlineBackup(t *testing.T, db *sql.DB, dst string) {
 			NewBackup(dstURI string) (*sqlite.Backup, error)
 		})
 		if !ok {
-			return fmt.Errorf("the driver's connection %T has no online backup", driverConn)
+			driverConnectionErr := fmt.Errorf("the driver's connection %T has no online backup", driverConn)
+			return driverConnectionErr
 		}
 		backup, err := source.NewBackup(dst)
 		if err != nil {
@@ -488,7 +496,8 @@ func onlineBackup(t *testing.T, db *sql.DB, dst string) {
 		if err == nil && more {
 			err = errors.New("pages left after a step that copies them all")
 		}
-		return errors.Join(err, backup.Finish())
+		err = errors.Join(err, backup.Finish())
+		return err
 	})
 	require.NoError(t, err)
 }

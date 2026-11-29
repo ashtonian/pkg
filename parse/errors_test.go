@@ -73,7 +73,10 @@ func TestRootSentinels_OnePrefixShape(t *testing.T) {
 	// A batch's targets are judged against the rows its Current reads, so
 	// ErrUpdateBatchTargets comes from a database: the corpus holds it to
 	// this shape (UpdateBatch_MissingTargetNamesItsResourceOnce).
-	run := func(build func() error) error { return build() }
+	run := func(build func() error) error {
+		buildErr := build()
+		return buildErr
+	}
 
 	for _, tt := range []struct {
 		name string
@@ -187,7 +190,8 @@ func TestTypeText_ErrorsLeaveOutTagValues(t *testing.T) {
 	docs := func(t *testing.T) *parse.Resource[markedDocRow] {
 		t.Helper()
 		r, err := parse.NewResource[markedDocRow](onPostgres, "docs", parse.ColumnType("doc", core.SQLJSONB), parse.CustomizeSchemas(func(s parse.Schemas) error {
-			return s.Patch.AddPath("/doc/*", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeAny, SQLColumn: "doc"})
+			err := s.Patch.AddPath("/doc/*", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeAny, SQLColumn: "doc"})
+			return err
 		}))
 		require.NoError(t, err)
 		return r

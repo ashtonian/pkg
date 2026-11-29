@@ -31,12 +31,16 @@ var (
 	errNotMap    = errors.New("not a map")
 )
 
-func (w *boundsWalker) remaining() int { return len(w.data) - w.pos }
+func (w *boundsWalker) remaining() int {
+	remaining := len(w.data) - w.pos
+	return remaining
+}
 
 // end checks that the values walked fill the input.
 func (w *boundsWalker) end() error {
 	if w.pos != len(w.data) {
-		return fmt.Errorf("%d trailing bytes after the value", len(w.data)-w.pos)
+		err := fmt.Errorf("%d trailing bytes after the value", len(w.data)-w.pos)
+		return err
 	}
 	return nil
 }
@@ -45,7 +49,8 @@ func (w *boundsWalker) end() error {
 // entries can fit, leaving the walker on the first key. Any other value is
 // errNotMap.
 func (w *boundsWalker) mapHeader(depth int) (uint64, error) {
-	if w.remaining() == 0 {
+	remaining := w.remaining()
+	if remaining == 0 {
 		return 0, errTruncated
 	}
 	c := w.data[w.pos]
@@ -75,7 +80,8 @@ func (w *boundsWalker) mapHeader(depth int) (uint64, error) {
 
 // skip consumes n bytes, failing if fewer remain.
 func (w *boundsWalker) skip(n uint64) error {
-	if n > uint64(w.remaining()) {
+	remaining := w.remaining()
+	if n > uint64(remaining) {
 		return errTruncated
 	}
 	w.pos += int(n)
@@ -84,29 +90,35 @@ func (w *boundsWalker) skip(n uint64) error {
 
 // uint reads a big-endian unsigned length of size bytes.
 func (w *boundsWalker) uint(size int) (uint64, error) {
-	if w.remaining() < size {
+	remaining := w.remaining()
+	if remaining < size {
 		return 0, errTruncated
 	}
 	b := w.data[w.pos : w.pos+size]
 	w.pos += size
 	switch size {
 	case 1:
-		return uint64(b[0]), nil
+		n := uint64(b[0])
+		return n, nil
 	case 2:
-		return uint64(binary.BigEndian.Uint16(b)), nil
+		n := uint64(binary.BigEndian.Uint16(b))
+		return n, nil
 	default:
-		return uint64(binary.BigEndian.Uint32(b)), nil
+		n := uint64(binary.BigEndian.Uint32(b))
+		return n, nil
 	}
 }
 
 // array checks that n elements, each at least one byte, can fit, then walks
 // them.
 func (w *boundsWalker) array(n uint64, depth int) error {
-	if err := w.fits(n, 1, depth); err != nil {
+	err := w.fits(n, 1, depth)
+	if err != nil {
 		return err
 	}
 	for range n {
-		if err := w.value(depth + 1); err != nil {
+		err = w.value(depth + 1)
+		if err != nil {
 			return err
 		}
 	}
@@ -126,7 +138,8 @@ func (w *boundsWalker) mapEntries(n uint64, depth int) error {
 		key := keyIdentity(w.data[start:w.pos])
 		_, dup := seen[key]
 		if dup {
-			return fmt.Errorf("a map names the key %q twice", key[1:])
+			err = fmt.Errorf("a map names the key %q twice", key[1:])
+			return err
 		}
 		seen[key] = struct{}{}
 		err = w.value(depth + 1)
@@ -139,9 +152,11 @@ func (w *boundsWalker) mapEntries(n uint64, depth int) error {
 
 func (w *boundsWalker) fits(n uint64, minBytes uint64, depth int) error {
 	if depth >= maxEnvelopeDepth {
-		return fmt.Errorf("nesting exceeds %d levels", maxEnvelopeDepth)
+		err := fmt.Errorf("nesting exceeds %d levels", maxEnvelopeDepth)
+		return err
 	}
-	if n > uint64(w.remaining())/minBytes {
+	remaining := w.remaining()
+	if n > uint64(remaining)/minBytes {
 		return errTruncated
 	}
 	return nil
@@ -157,15 +172,19 @@ func memberName(enc []byte) (name []byte, ok bool) {
 	case c == 0xc0:
 		return nil, true
 	case c >= 0xa0 && c <= 0xbf:
-		return enc[1:], true
+		name = enc[1:]
+		return name, true
 	}
 	switch c {
 	case 0xc4, 0xd9:
-		return enc[2:], true
+		name = enc[2:]
+		return name, true
 	case 0xc5, 0xda:
-		return enc[3:], true
+		name = enc[3:]
+		return name, true
 	case 0xc6, 0xdb:
-		return enc[5:], true
+		name = enc[5:]
+		return name, true
 	}
 	return nil, false
 }
@@ -175,18 +194,22 @@ func memberName(enc []byte) (name []byte, ok bool) {
 func keyIdentity(enc []byte) string {
 	name, ok := memberName(enc)
 	if ok {
-		return "t" + string(name)
+		identity := "t" + string(name)
+		return identity
 	}
-	return "r" + string(enc)
+	identity := "r" + string(enc)
+	return identity
 }
 
 // isMap reports whether c opens a MessagePack map.
 func isMap(c byte) bool {
-	return (c >= 0x80 && c <= 0x8f) || c == 0xde || c == 0xdf
+	ok := (c >= 0x80 && c <= 0x8f) || c == 0xde || c == 0xdf
+	return ok
 }
 
 func (w *boundsWalker) value(depth int) error {
-	if w.remaining() == 0 {
+	remaining := w.remaining()
+	if remaining == 0 {
 		return errTruncated
 	}
 	c := w.data[w.pos]
@@ -195,68 +218,91 @@ func (w *boundsWalker) value(depth int) error {
 		if err != nil {
 			return err
 		}
-		return w.mapEntries(n, depth)
+		err = w.mapEntries(n, depth)
+		return err
 	}
 	w.pos++
 	switch {
 	case c <= 0x7f, c >= 0xe0: // positive / negative fixint
 		return nil
 	case c >= 0x90 && c <= 0x9f: // fixarray
-		return w.array(uint64(c&0x0f), depth)
+		err := w.array(uint64(c&0x0f), depth)
+		return err
 	case c >= 0xa0 && c <= 0xbf: // fixstr
-		return w.skip(uint64(c & 0x1f))
+		err := w.skip(uint64(c & 0x1f))
+		return err
 	}
 	switch c {
 	case 0xc0, 0xc2, 0xc3: // nil, false, true
 		return nil
 	case 0xc4, 0xd9: // bin8, str8
-		return w.sized(1, 0)
+		err := w.sized(1, 0)
+		return err
 	case 0xc5, 0xda: // bin16, str16
-		return w.sized(2, 0)
+		err := w.sized(2, 0)
+		return err
 	case 0xc6, 0xdb: // bin32, str32
-		return w.sized(4, 0)
+		err := w.sized(4, 0)
+		return err
 	case 0xc7: // ext8: length, type, payload
-		return w.sized(1, 1)
+		err := w.sized(1, 1)
+		return err
 	case 0xc8: // ext16
-		return w.sized(2, 1)
+		err := w.sized(2, 1)
+		return err
 	case 0xc9: // ext32
-		return w.sized(4, 1)
+		err := w.sized(4, 1)
+		return err
 	case 0xca: // float32
-		return w.skip(4)
+		err := w.skip(4)
+		return err
 	case 0xcb: // float64
-		return w.skip(8)
+		err := w.skip(8)
+		return err
 	case 0xcc, 0xd0: // uint8, int8
-		return w.skip(1)
+		err := w.skip(1)
+		return err
 	case 0xcd, 0xd1: // uint16, int16
-		return w.skip(2)
+		err := w.skip(2)
+		return err
 	case 0xce, 0xd2: // uint32, int32
-		return w.skip(4)
+		err := w.skip(4)
+		return err
 	case 0xcf, 0xd3: // uint64, int64
-		return w.skip(8)
+		err := w.skip(8)
+		return err
 	case 0xd4: // fixext1: type + 1
-		return w.skip(2)
+		err := w.skip(2)
+		return err
 	case 0xd5: // fixext2
-		return w.skip(3)
+		err := w.skip(3)
+		return err
 	case 0xd6: // fixext4
-		return w.skip(5)
+		err := w.skip(5)
+		return err
 	case 0xd7: // fixext8
-		return w.skip(9)
+		err := w.skip(9)
+		return err
 	case 0xd8: // fixext16
-		return w.skip(17)
+		err := w.skip(17)
+		return err
 	case 0xdc: // array16
 		n, err := w.uint(2)
 		if err != nil {
 			return err
 		}
-		return w.array(n, depth)
+		err = w.array(n, depth)
+		return err
 	case 0xdd: // array32
 		n, err := w.uint(4)
 		if err != nil {
 			return err
 		}
-		return w.array(n, depth)
+		err = w.array(n, depth)
+		return err
 	}
-	return fmt.Errorf("invalid MessagePack type byte 0x%02x", c)
+	err := fmt.Errorf("invalid MessagePack type byte 0x%02x", c)
+	return err
 }
 
 // sized reads a lenSize-byte payload length, skips extra header bytes (an
@@ -266,8 +312,10 @@ func (w *boundsWalker) sized(lenSize int, extra uint64) error {
 	if err != nil {
 		return err
 	}
-	if err := w.skip(extra); err != nil {
+	err = w.skip(extra)
+	if err != nil {
 		return err
 	}
-	return w.skip(n)
+	err = w.skip(n)
+	return err
 }

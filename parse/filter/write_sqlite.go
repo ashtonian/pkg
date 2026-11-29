@@ -27,7 +27,8 @@ func (SQLiteDialect) ChangedCondition(column, expr string, t core.TypeInfo) (str
 	if !byValue {
 		return stored, nil
 	}
-	return "(" + stored + " AND " + sqliteCanonical(column, kind) + " IS NOT " + sqliteCanonical(expr, kind) + ")", nil
+	changedCondition := "(" + stored + " AND " + sqliteCanonical(column, kind) + " IS NOT " + sqliteCanonical(expr, kind) + ")"
+	return changedCondition, nil
 }
 
 // ChangedDocumentCondition compares the document the member methods built
@@ -35,13 +36,15 @@ func (SQLiteDialect) ChangedCondition(column, expr string, t core.TypeInfo) (str
 // their text, then by their JSON value, since json_set and json_remove
 // return the stored document's text unspaced.
 func (d SQLiteDialect) ChangedDocumentCondition(column, doc string) (string, error) {
-	return d.ChangedCondition(column, doc, core.TypeInfo{Type: core.FieldTypeJSON})
+	changedDocumentCondition, err := d.ChangedCondition(column, doc, core.TypeInfo{Type: core.FieldTypeJSON})
+	return changedDocumentCondition, err
 }
 
 // sqliteCanonical is expr's form as a value of kind, whose name holds no
 // quote.
 func sqliteCanonical(expr string, kind canonical.Kind) string {
-	return canonical.SQLiteFunc + "(" + expr + ", '" + string(kind) + "')"
+	s := canonical.SQLiteFunc + "(" + expr + ", '" + string(kind) + "')"
+	return s
 }
 
 // MergePatch is json_patch, SQLite's RFC 7396, with the patch bound as its
@@ -51,19 +54,29 @@ func (SQLiteDialect) MergePatch(doc string, patch map[string]any, bind func(any)
 	if err != nil {
 		return "", err
 	}
-	return "json_patch(COALESCE(" + doc + ", '{}'), " + bind(string(text)) + ")", nil
+	s := "json_patch(COALESCE(" + doc + ", '{}'), " + bind(string(text)) + ")"
+	return s, nil
 }
 
 // ArrayAppend inserts at '$[#]' of the JSON text array, a NULL one as []. The
 // element is bound as its JSON encoding — the one a full replace writes —
 // and read back through json(): a bound SQL value would be inserted as a
-// SQL scalar, so a Go true would land as the integer 1.
-func (SQLiteDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
+// SQL scalar, so a Go true would land as the integer 1. An integer element
+// above int64 is core.ErrIntegerBeyondStorage, as a whole array's is.
+func (SQLiteDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+	if t.Type == core.FieldTypeInt {
+		err := core.StoredInteger(element)
+		if err != nil {
+			return "", err
+		}
+	}
 	data, err := json.Marshal(element)
 	if err != nil {
-		return "", fmt.Errorf("encoding the appended element: %w", err)
+		err = fmt.Errorf("encoding the appended element: %w", err)
+		return "", err
 	}
-	return "json_insert(COALESCE(" + array + ", '[]'), '$[#]', json(" + bind(string(data)) + "))", nil
+	arrayAppend := "json_insert(COALESCE(" + array + ", '[]'), '$[#]', json(" + bind(string(data)) + "))"
+	return arrayAppend, nil
 }
 
 // MemberDocument is expr itself: SQLite's JSON functions read its text.
@@ -73,28 +86,33 @@ func (SQLiteDialect) MemberDocument(expr string) (string, error) { return expr, 
 // value read back through json() so a document stays one.
 func (SQLiteDialect) SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error) {
 	path := sqliteMemberPath(member, bind)
-	return "json_set(" + doc + ", " + path + ", json(" + bind(string(value)) + "))", nil
+	setMember := "json_set(" + doc + ", " + path + ", json(" + bind(string(value)) + "))"
+	return setMember, nil
 }
 
 // RemoveMember is json_remove at the member's JSON path.
 func (SQLiteDialect) RemoveMember(doc string, member []string, bind func(any) string) (string, error) {
 	path := sqliteMemberPath(member, bind)
-	return "json_remove(" + doc + ", " + path + ")", nil
+	removeMember := "json_remove(" + doc + ", " + path + ")"
+	return removeMember, nil
 }
 
 // HasMember reads the member's json_type, NULL where it is missing.
 func (SQLiteDialect) HasMember(doc string, member []string, bind func(any) string) (string, error) {
 	path := sqliteMemberPath(member, bind)
-	return "(json_type(" + doc + ", " + path + ") IS NOT NULL)", nil
+	s := "(json_type(" + doc + ", " + path + ") IS NOT NULL)"
+	return s, nil
 }
 
 // IsObject compares the member's json_type with 'object'.
 func (SQLiteDialect) IsObject(doc string, member []string, bind func(any) string) (string, error) {
 	if len(member) == 0 {
-		return "COALESCE(json_type(" + doc + ") = 'object', FALSE)", nil
+		isObject := "COALESCE(json_type(" + doc + ") = 'object', FALSE)"
+		return isObject, nil
 	}
 	path := sqliteMemberPath(member, bind)
-	return "COALESCE(json_type(" + doc + ", " + path + ") = 'object', FALSE)", nil
+	isObject := "COALESCE(json_type(" + doc + ", " + path + ") = 'object', FALSE)"
+	return isObject, nil
 }
 
 // sqliteMemberPath binds member's JSON path (dialect.SQLiteJSONPath). It
@@ -102,15 +120,18 @@ func (SQLiteDialect) IsObject(doc string, member []string, bind func(any) string
 // reads as written from dialect.SQLiteMinVersion, the oldest release
 // parsesql.New opens a provider on.
 func sqliteMemberPath(member []string, bind func(any) string) string {
-	return bind(dialect.SQLiteJSONPath(member))
+	memberPath := bind(dialect.SQLiteJSONPath(member))
+	return memberPath
 }
 
 // RelationRows reads the owners and the values each from one bound JSON
 // array with json_each: a one-column key as each row's value, a longer
-// key's columns by position from each row's array. SQLite types values by
-// the column's affinity on insert, so no row type is needed. The tenant
-// binds as a parameter of its own, and the condition true makes a WHERE
-// that parts the upsert's ON CONFLICT from a join's ON.
+// key's columns by position from each row's array, each of no affinity
+// (sqliteMember). SQLite types values by the column's affinity on insert,
+// so no row type is needed, and a pair's column compares with them as with
+// a bound parameter. The tenant binds as a parameter of its own, and the
+// condition true makes a WHERE that parts the upsert's ON CONFLICT from a
+// join's ON.
 func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
 	bindKeys := func(keys []core.Key) (string, error) {
 		var doc any = keys
@@ -125,7 +146,8 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 		if err != nil {
 			return "", err
 		}
-		return bind(arr), nil
+		bindKeys := bind(arr)
+		return bindKeys, nil
 	}
 	ownersParam, err := bindKeys(owners)
 	if err != nil {
@@ -137,7 +159,7 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 	}
 	read := func(alias string, width int) []string {
 		if width == 1 {
-			columns := []string{alias + ".value"}
+			columns := []string{sqliteMember(alias + ".value")}
 			return columns
 		}
 		positions := make([]string, width)

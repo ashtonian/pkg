@@ -92,7 +92,10 @@ func newJudge(ctx context.Context, layers []*layer) *judge {
 			j.byKey = append(j.byKey, keyedCandidate{key: pathKey(y.entries[e].path), c: c})
 		}
 	}
-	slices.SortFunc(j.byKey, func(a, b keyedCandidate) int { return strings.Compare(a.key, b.key) })
+	slices.SortFunc(j.byKey, func(a, b keyedCandidate) int {
+		cmp := strings.Compare(a.key, b.key)
+		return cmp
+	})
 	return j
 }
 
@@ -160,7 +163,8 @@ type keyedCandidate struct {
 
 func (j *judge) entry(c int) *edit {
 	at := j.candidates[c]
-	return &j.layers[at.layer].entries[at.entry]
+	entry := &j.layers[at.layer].entries[at.entry]
+	return entry
 }
 
 // verdict is how a set judges: the entries its merge could not set, and the
@@ -199,7 +203,10 @@ func (j *judge) run() (keep []int, withheld map[int]error, err error) {
 			return nil, nil, err
 		}
 		blamed := j.blame(v, keep)
-		unblamed := slices.DeleteFunc(slices.Clone(keep), func(c int) bool { return blamed[c] != nil })
+		unblamed := slices.DeleteFunc(slices.Clone(keep), func(c int) bool {
+			del := blamed[c] != nil
+			return del
+		})
 		progress := false
 		for _, c := range slices.Sorted(maps.Keys(blamed)) {
 			if tested[c] {
@@ -227,9 +234,11 @@ func (j *judge) run() (keep []int, withheld map[int]error, err error) {
 // joinFailures is errs as one error: the one, or all joined.
 func joinFailures(errs []error) error {
 	if len(errs) == 1 {
-		return errs[0]
+		err := errs[0]
+		return err
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // try merges the layers with the candidates of set, as the load merges its
@@ -369,7 +378,8 @@ func (j *judge) blame(v verdict, set []int) map[int][]error {
 				blame(last)
 			}
 			for _, c := range j.beneath(k) {
-				if in[c] && j.setter(j.entry(c).path, in, v.unset) == j.candidates[c] {
+				matched := in[c] && j.setter(j.entry(c).path, in, v.unset) == j.candidates[c]
+				if matched {
 					blame(c)
 				}
 			}
@@ -386,13 +396,17 @@ func (j *judge) candidate(ref entryRef) (int, bool) {
 	if ref.layer < 0 || ref.entry < 0 || !j.layers[ref.layer].withhold {
 		return 0, false
 	}
-	return j.first[ref.layer] + ref.entry, true
+	n := j.first[ref.layer] + ref.entry
+	return n, true
 }
 
 // beneath is the candidates whose keys lie beneath k, k's own included.
 func (j *judge) beneath(k keyPath) []int {
 	prefix := pathKey(k)
-	from, _ := slices.BinarySearchFunc(j.byKey, prefix, func(e keyedCandidate, p string) int { return strings.Compare(e.key, p) })
+	from, _ := slices.BinarySearchFunc(j.byKey, prefix, func(e keyedCandidate, p string) int {
+		cmp := strings.Compare(e.key, p)
+		return cmp
+	})
 	var out []int
 	for _, e := range j.byKey[from:] {
 		if !strings.HasPrefix(e.key, prefix) {
@@ -440,7 +454,8 @@ func (j *judge) setter(k keyPath, in []bool, unset map[entryRef]error) entryRef 
 			s.apply(0, y.tree, whole) // the keys outside its entries, which merge over them
 		}
 	}
-	return s.nodes[len(k)].owner
+	setter := s.nodes[len(k)].owner
+	return setter
 }
 
 // spine is what a merge holds along one key k, by depth: the root at 0, k
@@ -489,7 +504,8 @@ func (s *spine) apply(d int, u any, owner entryRef) {
 	for {
 		node := &s.nodes[d]
 		var next any
-		switch mergeStepOf(node.isMap, u) {
+		step := mergeStepOf(node.isMap, u)
+		switch step {
 		case stepReplace:
 			s.place(d, u, owner)
 			return
@@ -576,17 +592,20 @@ func childAt(u any, seg segment) (child any, ok, walkable bool) {
 	m, isMap := mergedMap(u)
 	if isMap {
 		child, ok = m[seg.name]
-		return child, ok && seg.kind != segIndex, true
+		ok = ok && seg.kind != segIndex
+		return child, ok, true
 	}
 	switch v := u.(type) {
 	case []any:
 		if seg.kind == segIndex && seg.index < len(v) {
-			return v[seg.index], true, true
+			child = v[seg.index]
+			return child, true, true
 		}
 		return nil, false, true
 	case listEdit:
 		child, ok = v[seg.index]
-		return child, ok && seg.kind == segIndex, true
+		ok = ok && seg.kind == segIndex
+		return child, ok, true
 	}
 	return nil, false, false
 }
@@ -602,7 +621,8 @@ func pathKey(p keyPath) string {
 			b.WriteString(strconv.Quote(s.name))
 		}
 	}
-	return b.String()
+	key := b.String()
+	return key
 }
 
 // loaderOver is a loader holding tree, a merge, and unkeyed, its koanf:"-"
@@ -611,7 +631,8 @@ func (j *judge) loaderOver(tree map[string]any, unkeyed unkeyedSections) (*loade
 	s := &loader{k: koanf.New("."), root: j.checker.root, schema: j.checker.schema, unkeyed: maps.Clone(unkeyed)}
 	err := s.k.Load(confmap.Provider(tree, ""), nil, koanf.WithMergeFunc(koanfMerge))
 	if err != nil {
-		return nil, fmt.Errorf("judging entries: %w: %w", ErrSource, err)
+		err = fmt.Errorf("judging entries: %w: %w", ErrSource, err)
+		return nil, err
 	}
 	return s, nil
 }
@@ -620,10 +641,15 @@ func (j *judge) loaderOver(tree map[string]any, unkeyed unkeyedSections) (*loade
 func union(sets ...[]int) []int {
 	out := slices.Concat(sets...)
 	slices.Sort(out)
-	return slices.Compact(out)
+	compact := slices.Compact(out)
+	return compact
 }
 
 // without is set, sorted, less the numbers in drop.
 func without(set, drop []int) []int {
-	return slices.DeleteFunc(slices.Clone(set), func(c int) bool { return slices.Contains(drop, c) })
+	deleteFunc := slices.DeleteFunc(slices.Clone(set), func(c int) bool {
+		del := slices.Contains(drop, c)
+		return del
+	})
+	return deleteFunc
 }

@@ -50,34 +50,42 @@ func (p *Problem) Error() string {
 		title = "problem details"
 	}
 	if p.Status != 0 {
-		return fmt.Sprintf("httpx: %s (status %d)", title, p.Status)
+		msg := fmt.Sprintf("httpx: %s (status %d)", title, p.Status)
+		return msg
 	}
-	return "httpx: " + title
+	msg := "httpx: " + title
+	return msg
 }
 
 // Extension decodes one member into v using encoding/json. An absent member
 // returns ErrProblemExtensionNotFound; an explicit null remains a JSON null.
 func (p *Problem) Extension(name string, v any) error {
 	if p != nil {
-		if raw, ok := p.Extensions[name]; ok {
-			if err := json.Unmarshal(raw, v); err != nil {
-				return fmt.Errorf("problem extension %q: %w", name, err)
+		raw, ok := p.Extensions[name]
+		if ok {
+			err := json.Unmarshal(raw, v)
+			if err != nil {
+				err = fmt.Errorf("problem extension %q: %w", name, err)
+				return err
 			}
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: %q", ErrProblemExtensionNotFound, name)
+	err := fmt.Errorf("%w: %q", ErrProblemExtensionNotFound, name)
+	return err
 }
 
 // UnmarshalJSON reads one object, defaulting a missing type to about:blank.
 // RFC 9457 requires standard members of the wrong JSON type to be ignored.
 func (p *Problem) UnmarshalJSON(data []byte) error {
 	var members map[string]json.RawMessage
-	if err := json.Unmarshal(data, &members); err != nil {
+	err := json.Unmarshal(data, &members)
+	if err != nil {
 		return err
 	}
 	if members == nil {
-		return errors.New("httpx: problem details must be an object")
+		err = errors.New("httpx: problem details must be an object")
+		return err
 	}
 	result := Problem{Type: "about:blank"}
 	for name, raw := range members {
@@ -95,7 +103,9 @@ func (p *Problem) UnmarshalJSON(data []byte) error {
 			// JSON permits integral numbers written with a fraction or
 			// exponent. Only HTTP status codes have meaning in this member.
 			var status float64
-			if err := json.Unmarshal(raw, &status); err == nil && status >= 100 && status <= 599 && math.Trunc(status) == status {
+			err = json.Unmarshal(raw, &status)
+			matched := err == nil && status >= 100 && status <= 599 && math.Trunc(status) == status
+			if matched {
 				result.Status = int(status)
 			}
 			delete(members, name)
@@ -105,7 +115,8 @@ func (p *Problem) UnmarshalJSON(data []byte) error {
 		}
 		// null is not a string; leave the default in place.
 		if len(raw) > 0 && raw[0] == '"' {
-			if err := json.Unmarshal(raw, target); err != nil {
+			err = json.Unmarshal(raw, target)
+			if err != nil {
 				return err
 			}
 		}
@@ -127,7 +138,8 @@ func (p Problem) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	var members map[string]json.RawMessage
-	if err := json.Unmarshal(data, &members); err != nil {
+	err = json.Unmarshal(data, &members)
+	if err != nil {
 		return nil, err
 	}
 	for name, raw := range p.Extensions {
@@ -137,14 +149,16 @@ func (p Problem) MarshalJSON() ([]byte, error) {
 		}
 		members[name] = raw
 	}
-	return json.Marshal(members)
+	buf, err := json.Marshal(members)
+	return buf, err
 }
 
 // WithProblemErrors makes typed request helpers return *Problem for a non-2xx
 // problem response. Other media types and HEAD responses remain caller-owned.
 // Malformed or oversized problem bodies return their decoding error instead.
 func WithProblemErrors() DecodeOption {
-	return func(c *decodeConfig) { c.problemErrors = true }
+	decodeOption := func(c *decodeConfig) { c.problemErrors = true }
+	return decodeOption
 }
 
 // WithProblemMediaTypes accepts additional exact JSON media types as problem
@@ -152,7 +166,8 @@ func WithProblemErrors() DecodeOption {
 // It does not classify every JSON error as a problem unless explicitly requested.
 func WithProblemMediaTypes(mediaTypes ...string) DecodeOption {
 	values := slices.Clone(mediaTypes)
-	return func(c *decodeConfig) { c.problemMediaTypes = append(c.problemMediaTypes, values...) }
+	decodeOption := func(c *decodeConfig) { c.problemMediaTypes = append(c.problemMediaTypes, values...) }
+	return decodeOption
 }
 
 // DecodeProblem decodes an accepted problem media type, regardless of status.
@@ -167,12 +182,14 @@ func DecodeProblem(resp *http.Response, opts ...DecodeOption) (*Problem, error) 
 	if err != nil {
 		return nil, err
 	}
-	return decodeProblem(resp, cfg)
+	problem, err := decodeProblem(resp, cfg)
+	return problem, err
 }
 
 func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 	if resp == nil {
-		return nil, invalidConfig("DecodeProblem: response is nil")
+		err := invalidConfig("DecodeProblem: response is nil")
+		return nil, err
 	}
 	mediaType, err := mediaTypeKey(resp.Header.Get("Content-Type"))
 	if err != nil || (mediaType != ContentTypeProblemJSON && !slices.Contains(cfg.problemMediaTypes, mediaType)) {
@@ -186,18 +203,22 @@ func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 		return nil, err
 	}
 	var problem Problem
-	if err := json.Unmarshal(data, &problem); err != nil {
-		return nil, fmt.Errorf("decode problem details: %w", err)
+	err = json.Unmarshal(data, &problem)
+	if err != nil {
+		err = fmt.Errorf("decode problem details: %w", err)
+		return nil, err
 	}
 	if resp.Request != nil && resp.Request.URL != nil {
 		for _, field := range []*string{&problem.Type, &problem.Instance} {
 			if field == &problem.Instance && *field == "" {
 				continue
 			}
-			if ref, err := url.Parse(*field); err == nil {
+			ref, parseErr := url.Parse(*field)
+			if parseErr == nil {
 				*field = resp.Request.URL.ResolveReference(ref).String()
 			}
 		}
 	}
-	return &problem, nil
+	p := &problem
+	return p, nil
 }

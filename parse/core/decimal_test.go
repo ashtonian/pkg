@@ -22,18 +22,27 @@ import (
 // units hundredths.
 type fixedPoint struct{ units int64 }
 
-func (f *fixedPoint) Coefficient() *big.Int { return big.NewInt(f.units) }
-func (f *fixedPoint) Exponent() int32       { return -2 }
+func (f *fixedPoint) Coefficient() *big.Int {
+	coefficient := big.NewInt(f.units)
+	return coefficient
+}
+func (f *fixedPoint) Exponent() int32 { return -2 }
 
 // textDecimal is a decimal library type known only by its text.
 type textDecimal struct{ text string }
 
-func (d textDecimal) MarshalText() ([]byte, error) { return []byte(d.text), nil }
+func (d textDecimal) MarshalText() ([]byte, error) {
+	text := []byte(d.text)
+	return text, nil
+}
 
 // pointerTextDecimal marshals to text through its pointer.
 type pointerTextDecimal struct{ text string }
 
-func (d *pointerTextDecimal) MarshalText() ([]byte, error) { return []byte(d.text), nil }
+func (d *pointerTextDecimal) MarshalText() ([]byte, error) {
+	text := []byte(d.text)
+	return text, nil
+}
 
 // nilDecimal has the Decimal method set and no coefficient.
 type nilDecimal struct{}

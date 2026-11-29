@@ -39,8 +39,11 @@ type LookupColumn struct {
 // other than as their canonical text, two beyond float64's precision that
 // round to one double.
 func LookupTables() []LookupTable {
-	text := func(name string) LookupColumn { return LookupColumn{Name: name, Type: core.FieldTypeString} }
-	return []LookupTable{
+	text := func(name string) LookupColumn {
+		text := LookupColumn{Name: name, Type: core.FieldTypeString}
+		return text
+	}
+	tables := []LookupTable{
 		{
 			Name:    "record_tree",
 			Columns: []LookupColumn{text("root_id"), text("descendant_id")},
@@ -82,6 +85,7 @@ func LookupTables() []LookupTable {
 			},
 		},
 	}
+	return tables
 }
 
 // MembershipCase applies Constraints to an empty filter over Records; Want
@@ -93,7 +97,8 @@ type MembershipCase struct {
 }
 
 func member(field string, l *filter.Lookup, negate bool) *filter.PolicyConstraints {
-	return &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Member: l, Negate: negate}}}
+	policyConstraints := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Member: l, Negate: negate}}}
+	return policyConstraints
 }
 
 // MembershipCases are the membership semantics every backend shares: SQL's
@@ -101,7 +106,8 @@ func member(field string, l *filter.Lookup, negate bool) *filter.PolicyConstrain
 // NULL.
 func MembershipCases() []MembershipCase {
 	closure := func(where *filter.LookupCond) *filter.Lookup {
-		return &filter.Lookup{Table: "record_tree", Project: "descendant_id", Where: where}
+		p := &filter.Lookup{Table: "record_tree", Project: "descendant_id", Where: where}
+		return p
 	}
 	members := &filter.Lookup{Table: "record_members", Project: "record_id", Where: filter.WhereAll(
 		filter.WhereEq("tenant_id", "t1"),
@@ -119,7 +125,10 @@ func MembershipCases() []MembershipCase {
 	// interface pointers (Rows.Scan into *any), database Valuers and UUID
 	// types. Untyped, each takes the type of the value it stands for; typed,
 	// the declared one; both select what the typed list of plain values does.
-	scanned := func(v any) *any { return &v }
+	scanned := func(v any) *any {
+		scanned := &v
+		return scanned
+	}
 	texts := func() []any {
 		values := []any{new("b"), scanned("e"), sql.NullString{String: "b", Valid: true}, scanned(new("e"))}
 		return values
@@ -136,7 +145,7 @@ func MembershipCases() []MembershipCase {
 		c.Types = []core.TypeInfo{{Type: t}}
 		return c
 	}
-	return []MembershipCase{
+	membershipCases := []MembershipCase{
 		{Name: "closure under one root", Constraints: member("id", closure(filter.WhereEq("root_id", "a")), false), Want: ids("abc")},
 		{Name: "closure under several roots", Constraints: member("id", closure(filter.WhereIn("root_id", "b", "e")), false), Want: ids("bef")},
 		{Name: "no roots selects nothing", Constraints: member("id", closure(filter.WhereIn("root_id")), false), Want: ids("")},
@@ -166,19 +175,24 @@ func MembershipCases() []MembershipCase {
 			member("id", members, false),
 		}}, Want: ids("ab")},
 	}
+	return membershipCases
 }
 
 // Lookups resolves the cases' memberships over LookupTables with
 // filter.MatchLookupRow: the in-memory answer to every lookup. Each row is
 // matched by the lookup compiled with its columns' declared types too
 // (filter.CompileLookup), and a lookup fails where the two disagree.
-func Lookups() filter.MembershipLookup { return tableLookup(LookupTables()) }
+func Lookups() filter.MembershipLookup {
+	lookups := tableLookup(LookupTables())
+	return lookups
+}
 
 type tableLookup []LookupTable
 
 // column is the position of the table's column name, -1 for none.
 func (t LookupTable) column(name string) int {
-	return slices.IndexFunc(t.Columns, func(c LookupColumn) bool { return c.Name == name })
+	column := slices.IndexFunc(t.Columns, func(c LookupColumn) bool { return c.Name == name })
+	return column
 }
 
 // columnType is the type the table declares column c as
@@ -193,12 +207,17 @@ func (t LookupTable) columnType(c filter.ColumnRef) (core.TypeInfo, bool) {
 }
 
 func (ts tableLookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any, error) {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(ts, func(t LookupTable) bool { return t.Name == l.Table })
+	i := slices.IndexFunc(ts, func(t LookupTable) bool {
+		ok := t.Name == l.Table
+		return ok
+	})
 	if i < 0 {
-		return nil, fmt.Errorf("filtertest: no lookup table %q", l.Table)
+		err = fmt.Errorf("filtertest: no lookup table %q", l.Table)
+		return nil, err
 	}
 	t := ts[i]
 	projected := l.ProjectKey
@@ -209,12 +228,14 @@ func (ts tableLookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any
 	for j, name := range projected {
 		project[j] = t.column(name)
 		if project[j] < 0 {
-			return nil, fmt.Errorf("filtertest: table %q has no column %q", l.Table, name)
+			err = fmt.Errorf("filtertest: table %q has no column %q", l.Table, name)
+			return nil, err
 		}
 	}
 	compiled, err := filter.CompileLookup(&filter.Lookup{Table: l.Table, Where: l.Where}, t.columnType)
 	if err != nil {
-		return nil, fmt.Errorf("filtertest: lookup of %q: %w", l.Table, err)
+		err = fmt.Errorf("filtertest: lookup of %q: %w", l.Table, err)
+		return nil, err
 	}
 	var out []any
 	for _, row := range t.Rows {
@@ -223,13 +244,18 @@ func (ts tableLookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any
 			if c < 0 {
 				return nil, false
 			}
-			return row[c], true
+			v := row[c]
+			return v, true
 		}
 		ok, err := filter.MatchLookupRow(l.Where, column)
-		truth, compiledErr := compiled.Evaluate(filter.ColumnRow(func(ref filter.ColumnRef) (any, bool) { return column(ref.Column) }))
+		truth, compiledErr := compiled.Evaluate(filter.ColumnRow(func(ref filter.ColumnRef) (any, bool) {
+			v, matched := column(ref.Column)
+			return v, matched
+		}))
 		compiledOK := truth == filter.True
 		if ok != compiledOK || (err == nil) != (compiledErr == nil) {
-			return nil, fmt.Errorf("filtertest: lookup of %q: the compiled lookup answers %v, MatchLookupRow %v: %w", l.Table, compiledOK, ok, errors.Join(compiledErr, err))
+			err = fmt.Errorf("filtertest: lookup of %q: the compiled lookup answers %v, MatchLookupRow %v: %w", l.Table, compiledOK, ok, errors.Join(compiledErr, err))
+			return nil, err
 		}
 		if err != nil {
 			return nil, err
@@ -269,7 +295,8 @@ func RunMembership(t *testing.T, backend Backend) {
 			if err != nil {
 				t.Fatalf("evaluate: %v", err)
 			}
-			if err := sameIDs(got, c.Want); err != nil {
+			err = sameIDs(got, c.Want)
+			if err != nil {
 				t.Fatal(err)
 			}
 		})

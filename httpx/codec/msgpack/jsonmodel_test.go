@@ -22,17 +22,22 @@ type embeddedFields struct {
 type jsonTextID [16]byte
 
 func (jsonTextID) MarshalText() ([]byte, error) {
-	return []byte("0198a3c2-7a1e-7c00-8000-000000000001"), nil
+	text := []byte("0198a3c2-7a1e-7c00-8000-000000000001")
+	return text, nil
 }
 
 type jsonDocument struct{}
 
 type orderedJSONDocument string
 
-func (v orderedJSONDocument) MarshalJSON() ([]byte, error) { return []byte(v), nil }
+func (v orderedJSONDocument) MarshalJSON() ([]byte, error) {
+	data := []byte(v)
+	return data, nil
+}
 
 func (jsonDocument) MarshalJSON() ([]byte, error) {
-	return []byte(`{"custom":true,"id":9007199254740993}`), nil
+	data := []byte(`{"custom":true,"id":9007199254740993}`)
+	return data, nil
 }
 
 func TestCodecJSONModel(t *testing.T) {
@@ -76,7 +81,8 @@ func TestCodecJSONModel(t *testing.T) {
 				t.Fatal("hidden field reached the wire")
 			}
 			var document any
-			if err := wire.Unmarshal(data, &document); err != nil {
+			err = wire.Unmarshal(data, &document)
+			if err != nil {
 				t.Fatal(err)
 			}
 			got, err := json.Marshal(document)
@@ -98,7 +104,8 @@ func TestCodecDecodesJSONNamedResponse(t *testing.T) {
 		Hidden    string    `json:"-" msgpack:"hidden"`
 		Count     uint64    `json:"count"`
 	}
-	if err := Codec.Decode(data, &row); err != nil {
+	err = Codec.Decode(data, &row)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if row.CreatedAt.IsZero() || row.Hidden != "" || row.Count != math.MaxUint64 {
@@ -112,12 +119,15 @@ func assertJSONDocument(t *testing.T, got, want []byte) {
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.UseNumber()
 		var value any
-		if err := decoder.Decode(&value); err != nil {
+		err := decoder.Decode(&value)
+		if err != nil {
 			t.Fatal(err)
 		}
 		return value
 	}
-	if !reflect.DeepEqual(decode(got), decode(want)) {
+	v := decode(got)
+	value := decode(want)
+	if !reflect.DeepEqual(v, value) {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
@@ -140,13 +150,15 @@ func TestCodecRejectsMalformedDocuments(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var got any
-			if err := Codec.Decode(tt.data, &got); err == nil {
+			err := Codec.Decode(tt.data, &got)
+			if err == nil {
 				t.Fatal("accepted malformed/non-JSON document")
 			}
 		})
 	}
 	for _, value := range []any{math.NaN(), math.Inf(1), json.Number("1e999"), json.Number("18446744073709551616"), json.Number("-9223372036854775809")} {
-		if _, err := Codec.Encode(value); err == nil {
+		_, err := Codec.Encode(value)
+		if err == nil {
 			t.Fatalf("encoded unsupported number %v", value)
 		}
 	}
@@ -156,12 +168,14 @@ func TestCodecRejectsMalformedDocuments(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got any
-		if err := Codec.Decode(data, &got); err == nil {
+		err = Codec.Decode(data, &got)
+		if err == nil {
 			t.Fatalf("decoded nonfinite number %v", value)
 		}
 	}
 	var got any
-	if err := Codec.Decode(append(bytes.Repeat([]byte{0x91}, maxJSONDepth), 0xc0), &got); err != nil {
+	err := Codec.Decode(append(bytes.Repeat([]byte{0x91}, maxJSONDepth), 0xc0), &got)
+	if err != nil {
 		t.Fatalf("valid depth: %v", err)
 	}
 }
@@ -208,7 +222,8 @@ func TestCodecJSONFieldSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got any
-		if err := Codec.Decode(data, &got); err != nil {
+		err = Codec.Decode(data, &got)
+		if err != nil {
 			t.Fatal(err)
 		}
 		document, err := json.Marshal(got)
@@ -224,10 +239,12 @@ func TestCodecRejectsEncodedDepth(t *testing.T) {
 	for range maxJSONDepth {
 		nested = []any{nested}
 	}
-	if _, err := Codec.Encode(nested); err != nil {
+	_, err := Codec.Encode(nested)
+	if err != nil {
 		t.Fatalf("valid encoding depth: %v", err)
 	}
-	if _, err := Codec.Encode([]any{nested}); err == nil {
+	_, err = Codec.Encode([]any{nested})
+	if err == nil {
 		t.Fatal("encoded document beyond the JSON nesting bound")
 	}
 }
@@ -244,17 +261,21 @@ func TestNativeCodec(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fields map[string]any
-	if err := wire.Unmarshal(data, &fields); err != nil {
+	err = wire.Unmarshal(data, &fields)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := fields["binary"].([]byte); !ok {
+	_, ok := fields["binary"].([]byte)
+	if !ok {
 		t.Fatalf("binary=%T", fields["binary"])
 	}
-	if _, ok := fields["timestamp"].(time.Time); !ok {
+	_, ok = fields["timestamp"].(time.Time)
+	if !ok {
 		t.Fatalf("timestamp=%T", fields["timestamp"])
 	}
 	var got nativeValue
-	if err := NativeCodec.Decode(data, &got); err != nil {
+	err = NativeCodec.Decode(data, &got)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got.Bytes, value.Bytes) || !got.Time.Equal(value.Time) || got.Native != value.Native {
@@ -268,7 +289,8 @@ func TestCodecDecodesNativeJSONValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got map[string]any
-	if err := Codec.Decode(data, &got); err != nil {
+	err = Codec.Decode(data, &got)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if got["blob"] != "AQID" || got["time"] != "2026-10-19T01:02:03Z" {
@@ -288,7 +310,8 @@ func TestCodecPreservesJSONMembers(t *testing.T) {
 				t.Fatal(err)
 			}
 			var raw json.RawMessage
-			if err := Codec.Decode(data, &raw); err != nil {
+			err = Codec.Decode(data, &raw)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if string(raw) != document {
@@ -306,18 +329,35 @@ func TestCodecPreservesJSONMembers(t *testing.T) {
 	var wireData bytes.Buffer
 	enc := wire.NewEncoder(&wireData)
 	for _, write := range []func() error{
-		func() error { return enc.EncodeMapLen(2) },
-		func() error { return enc.EncodeString("name") },
-		func() error { return enc.EncodeBool(false) },
-		func() error { return enc.EncodeString("name") },
-		func() error { return enc.EncodeString("second") },
+		func() error {
+			err := enc.EncodeMapLen(2)
+			return err
+		},
+		func() error {
+			err := enc.EncodeString("name")
+			return err
+		},
+		func() error {
+			err := enc.EncodeBool(false)
+			return err
+		},
+		func() error {
+			err := enc.EncodeString("name")
+			return err
+		},
+		func() error {
+			err := enc.EncodeString("second")
+			return err
+		},
 	} {
-		if err := write(); err != nil {
+		err := write()
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	var value struct{ Name string }
-	if err := Codec.Decode(wireData.Bytes(), &value); err == nil {
+	err := Codec.Decode(wireData.Bytes(), &value)
+	if err == nil {
 		t.Fatal("duplicate member hid an earlier type error")
 	}
 }
@@ -340,10 +380,12 @@ func TestCodecNumbersMatchJSON(t *testing.T) {
 		var f struct{ N float64 }
 		var i struct{ N int64 }
 		var u struct{ N uint64 }
-		if err := codec.Decode(data, &a); err != nil {
+		err := codec.Decode(data, &a)
+		if err != nil {
 			t.Fatalf("%T into any: %v", codec, err)
 		}
-		if err := codec.Decode(data, &f); err != nil {
+		err = codec.Decode(data, &f)
+		if err != nil {
 			t.Fatalf("%T into float64: %v", codec, err)
 		}
 		got.Any, got.Float = a.N, f.N
@@ -418,7 +460,8 @@ func TestCodecEncodesEveryFloat64(t *testing.T) {
 			t.Fatalf("%v: %v", f, err)
 		}
 		var got struct{ N float64 }
-		if err := Codec.Decode(data, &got); err != nil || got.N != f {
+		err = Codec.Decode(data, &got)
+		if err != nil || got.N != f {
 			t.Fatalf("%v decoded as %v, %v", f, got.N, err)
 		}
 	}
@@ -434,10 +477,12 @@ func TestCodecNegativeZero(t *testing.T) {
 	}
 	var f struct{ N float64 }
 	var i struct{ N int64 }
-	if err := Codec.Decode(data, &f); err != nil || !math.Signbit(f.N) || f.N != 0 {
+	err = Codec.Decode(data, &f)
+	if err != nil || !math.Signbit(f.N) || f.N != 0 {
 		t.Fatalf("float64 %v, %v", f.N, err)
 	}
-	if err := Codec.Decode(data, &i); err != nil || i.N != 0 {
+	err = Codec.Decode(data, &i)
+	if err != nil || i.N != 0 {
 		t.Fatalf("int64 %v, %v", i.N, err)
 	}
 }
@@ -461,10 +506,12 @@ func TestCodecDecodesFloatsAsFloats(t *testing.T) {
 		}
 		var i struct{ N int64 }
 		var f struct{ N float64 }
-		if err := Codec.Decode(data, &f); err != nil {
+		err = Codec.Decode(data, &f)
+		if err != nil {
 			t.Fatalf("%T(%v) into float64: %v", tt.value, tt.value, err)
 		}
-		if got := Codec.Decode(data, &i) == nil; got != tt.wantInt {
+		got := Codec.Decode(data, &i) == nil
+		if got != tt.wantInt {
 			t.Fatalf("%T(%v) decodes into int64: %v, want %v", tt.value, tt.value, got, tt.wantInt)
 		}
 	}

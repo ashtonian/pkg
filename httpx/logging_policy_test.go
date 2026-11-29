@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -40,21 +41,24 @@ func TestLoggingURLPolicy(t *testing.T) {
 			req.Header.Set("Referer", "/download/"+secret+"?token="+secret)
 			req.Header.Set("Authorization", "Bearer "+secret)
 			resp, err := transport.RoundTrip(req)
-			if err != nil || resp != original || sent != req || sent.Context() != req.Context() || req.URL.String() != raw || !strings.Contains(req.Header.Get("Referer"), secret) {
+			unexpected := err != nil || resp != original || sent != req || sent.Context() != req.Context() || req.URL.String() != raw || !strings.Contains(req.Header.Get("Referer"), secret)
+			if unexpected {
 				t.Fatalf("wire changed: err=%v", err)
 			}
 			if len(entries) != 2 {
 				t.Fatalf("entries=%d", len(entries))
 			}
 			for _, entry := range entries {
-				if strings.Contains(fmt.Sprint(entry), secret) || !strings.Contains(entry.URL, "/download/") || entry.Method != "GET" {
+				entryText := fmt.Sprint(entry)
+				if strings.Contains(entryText, secret) || !strings.Contains(entry.URL, "/download/") || entry.Method != "GET" {
 					t.Fatalf("entry=%+v", entry)
 				}
 			}
 			if entries[1].StatusCode != 200 || entries[1].Duration < 0 {
 				t.Fatalf("response=%+v", entries[1])
 			}
-			if !strings.Contains(resp.Header.Get("Location"), secret) {
+			location := resp.Header.Get("Location")
+			if !strings.Contains(location, secret) {
 				t.Fatal("response mutated")
 			}
 		})
@@ -75,11 +79,21 @@ func TestLoggingURLPolicyErrorTraversal(t *testing.T) {
 				errors.New("proxy https://proxy.test/download/private-marker?token=private-marker"))
 			transport := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) { return nil, original }), hook, WithURLRedactor(privateRoute)))
 			req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://provider.test/download/private-marker", nil)
-			_, err := transport.RoundTrip(req)
-			if err != original || !errors.Is(err, io.EOF) || !strings.Contains(err.Error(), secret) {
+			resp, err := transport.RoundTrip(req)
+			if resp != nil {
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Error(closeErr)
+				}
+			}
+			returned := reflect.ValueOf(err)
+			expected := reflect.ValueOf(original)
+			unexpected := !returned.Equal(expected) || !errors.Is(err, io.EOF) || !strings.Contains(err.Error(), secret)
+			if unexpected {
 				t.Fatal("caller error changed")
 			}
-			if hook.err == nil || strings.Contains(hook.err.Error(), secret) || errors.Unwrap(hook.err) != nil || errors.Is(hook.err, io.EOF) {
+			unexpected = hook.err == nil || strings.Contains(hook.err.Error(), secret) || errors.Unwrap(hook.err) != nil || errors.Is(hook.err, io.EOF)
+			if unexpected {
 				t.Fatalf("hook error=%v", hook.err)
 			}
 		})
@@ -91,7 +105,10 @@ func TestLoggingURLPolicyFailure(t *testing.T) {
 		name   string
 		policy func(url.URL) (url.URL, error)
 	}{
-		{"error", func(u url.URL) (url.URL, error) { return u, errors.New("private-marker") }},
+		{"error", func(u url.URL) (url.URL, error) {
+			err := errors.New("private-marker")
+			return u, err
+		}},
 		{"panic", func(url.URL) (url.URL, error) { panic("private-marker") }},
 		{"invalid host", func(u url.URL) (url.URL, error) { u.Host = "[private-marker"; return u, nil }},
 		{"missing host", func(u url.URL) (url.URL, error) { u.Scheme, u.Host = "https", ""; return u, nil }},
@@ -113,13 +130,15 @@ func TestLoggingURLPolicyFailure(t *testing.T) {
 				t.Fatalf("entries=%+v", entries)
 			}
 			for _, entry := range entries {
-				if strings.Contains(fmt.Sprint(entry), "private-marker") || entry.URL != Redacted || entry.Method != "GET" {
+				entryText := fmt.Sprint(entry)
+				if strings.Contains(entryText, "private-marker") || entry.URL != Redacted || entry.Method != "GET" {
 					t.Fatalf("entry=%+v", entry)
 				}
 			}
 		})
 	}
-	if _, err := NewLoggingTransport(http.DefaultTransport, nil, WithURLRedactor(nil)); !errors.Is(err, ErrInvalidConfig) {
+	_, err := NewLoggingTransport(http.DefaultTransport, nil, WithURLRedactor(nil))
+	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("nil policy: %v", err)
 	}
 }
@@ -128,7 +147,8 @@ func TestLoggingURLPolicyDetachment(t *testing.T) {
 	hook := &recordingLogHook{}
 	var retained url.URL
 	policy := func(u url.URL) (url.URL, error) {
-		if u.RawPath != "" || u.User != nil || u.Fragment != "" || u.Query().Get("token") != Redacted {
+		unexpected := u.RawPath != "" || u.User != nil || u.Fragment != "" || u.Query().Get("token") != Redacted
+		if unexpected {
 			t.Fatalf("policy input not sanitized: %+v", u)
 		}
 		retained = u
@@ -143,10 +163,18 @@ func TestLoggingURLPolicyDetachment(t *testing.T) {
 	transport := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) { return response, nil }), hook, WithURLRedactor(policy)))
 	req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://user:private-marker@provider.test/%70rivate-marker?token=private-marker#private-marker", nil)
 	req.Header.Set("X-Test", "wire")
-	if _, err := transport.RoundTrip(req); err != nil {
+	resp, err := transport.RoundTrip(req)
+	if resp != nil {
+		closeErr := resp.Body.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	if hook.req.URL.RawPath != "" || hook.req.URL.Path != "/route" || strings.Contains(hook.req.URL.String(), "private-marker") {
+	unexpected := hook.req.URL.RawPath != "" || hook.req.URL.Path != "/route" || strings.Contains(hook.req.URL.String(), "private-marker")
+	if unexpected {
 		t.Fatalf("snapshot URL=%+v", hook.req.URL)
 	}
 	retained.Path, retained.Host = "mutated", "mutated"
@@ -156,7 +184,8 @@ func TestLoggingURLPolicyDetachment(t *testing.T) {
 	hook.req.URL.Path = "/hook"
 	hook.req.Header.Set("X-Test", "hook")
 	hook.resp.Header.Set("X-Test", "hook")
-	if req.URL.Path != "/private-marker" || req.Header.Get("X-Test") != "wire" || response.Header.Get("X-Test") != "wire" {
+	unexpected = req.URL.Path != "/private-marker" || req.Header.Get("X-Test") != "wire" || response.Header.Get("X-Test") != "wire"
+	if unexpected {
 		t.Fatal("hook can mutate live request/response")
 	}
 }
@@ -165,7 +194,8 @@ func TestLoggingURLPolicyConcurrent(t *testing.T) {
 	var mu sync.Mutex
 	var entries []LogEntry
 	transport := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+		response := &http.Response{StatusCode: 200, Body: http.NoBody}
+		return response, nil
 	}), &StructuredLoggingHook{LogFunc: func(e LogEntry) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -175,7 +205,14 @@ func TestLoggingURLPolicyConcurrent(t *testing.T) {
 	for range 20 {
 		group.Go(func() {
 			req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://provider.test/private-marker", nil)
-			if _, err := transport.RoundTrip(req); err != nil {
+			resp, err := transport.RoundTrip(req)
+			if resp != nil {
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Error(closeErr)
+				}
+			}
+			if err != nil {
 				t.Error(err)
 			}
 		})
@@ -185,7 +222,8 @@ func TestLoggingURLPolicyConcurrent(t *testing.T) {
 		t.Fatalf("entries=%d", len(entries))
 	}
 	for _, entry := range entries {
-		if strings.Contains(fmt.Sprint(entry), "private-marker") {
+		entryText := fmt.Sprint(entry)
+		if strings.Contains(entryText, "private-marker") {
 			t.Fatalf("entry=%+v", entry)
 		}
 	}

@@ -49,7 +49,8 @@ func (p *Provider) supports(table string, capability backend.Capabilities) error
 		return nil
 	}
 	unsupported := &UnsupportedError{Provider: p.name, Capability: capability.String()}
-	return fmt.Errorf("parse: %s: %w", table, unsupported)
+	err := fmt.Errorf("parse: %s: %w", table, unsupported)
+	return err
 }
 
 // Name is the provider's name in configuration: sqlite or postgres.
@@ -63,7 +64,8 @@ func (p *Provider) Name() string { return p.name }
 func (p *Provider) Begin(ctx context.Context) (*Tx, error) {
 	tx, err := p.db.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", p.name, err)
+		err = fmt.Errorf("parse: %s: %w", p.name, err)
+		return nil, err
 	}
 	begun := &Tx{provider: p.name, began: p, tx: tx}
 	return begun, nil
@@ -95,7 +97,8 @@ func NewTx(t backend.Transaction) *Tx {
 func (tx *Tx) Commit(ctx context.Context) error {
 	err := tx.tx.Commit(ctx)
 	if err != nil {
-		return fmt.Errorf("parse: %s: %w", tx.provider, StatementFailed("", StageCommit, "", err))
+		err = fmt.Errorf("parse: %s: %w", tx.provider, StatementFailed("", StageCommit, "", err))
+		return err
 	}
 	return nil
 }
@@ -106,7 +109,8 @@ func (tx *Tx) Commit(ctx context.Context) error {
 func (tx *Tx) Rollback(ctx context.Context) error {
 	err := tx.tx.Rollback(ctx)
 	if err != nil {
-		return fmt.Errorf("parse: %s: %w", tx.provider, StatementFailed("", StageRollback, "", err))
+		err = fmt.Errorf("parse: %s: %w", tx.provider, StatementFailed("", StageRollback, "", err))
+		return err
 	}
 	return nil
 }

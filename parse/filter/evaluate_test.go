@@ -21,7 +21,11 @@ var countField = &FieldSchema{ExternalName: "count", Column: "count", DataType: 
 
 // valueRow holds count's value; nil is NULL.
 func valueRow(v any) Row {
-	return RowFunc(func(*FieldSchema) (any, bool, error) { return v, v != nil, nil })
+	row := RowFunc(func(*FieldSchema) (any, bool, error) {
+		ok := v != nil
+		return v, ok, nil
+	})
+	return row
 }
 
 func TestEvaluateThreeValuedLogic(t *testing.T) {
@@ -30,9 +34,18 @@ func TestEvaluateThreeValuedLogic(t *testing.T) {
 	tr := &FilterNode{Field: countField, Op: OpNin, Value: []any{}}
 	fa := &FilterNode{Field: countField, Op: OpIn, Value: []any{}}
 	un := &FilterNode{Op: OpRawSQL, RawSQL: "x > 1"}
-	and := func(c ...*FilterNode) *FilterNode { return &FilterNode{Op: OpAnd, Children: c} }
-	or := func(c ...*FilterNode) *FilterNode { return &FilterNode{Op: OpOr, Children: c} }
-	not := func(c *FilterNode) *FilterNode { return &FilterNode{Op: OpNot, Children: []*FilterNode{c}} }
+	and := func(c ...*FilterNode) *FilterNode {
+		filterNode := &FilterNode{Op: OpAnd, Children: c}
+		return filterNode
+	}
+	or := func(c ...*FilterNode) *FilterNode {
+		filterNode := &FilterNode{Op: OpOr, Children: c}
+		return filterNode
+	}
+	not := func(c *FilterNode) *FilterNode {
+		filterNode := &FilterNode{Op: OpNot, Children: []*FilterNode{c}}
+		return filterNode
+	}
 
 	tests := []struct {
 		name string
@@ -142,15 +155,22 @@ func TestEvaluateRefusals(t *testing.T) {
 // numericText is a driver.Valuer holding a number as its text.
 type numericText string
 
-func (n numericText) Value() (any, error) { return string(n), nil }
+func (n numericText) Value() (any, error) {
+	s := string(n)
+	return s, nil
+}
 
 // stamp is an application's named string holding a timestamp's text.
 type stamp string
 
 func TestColumnValue(t *testing.T) {
-	field := func(dt core.FieldType) *FieldSchema { return &FieldSchema{ExternalName: "f", DataType: dt} }
+	field := func(dt core.FieldType) *FieldSchema {
+		field := &FieldSchema{ExternalName: "f", DataType: dt}
+		return field
+	}
 	arrayOf := func(elem core.FieldType) *FieldSchema {
-		return &FieldSchema{ExternalName: "f", DataType: core.FieldTypeArray, Elem: elem}
+		arrayOf := &FieldSchema{ExternalName: "f", DataType: core.FieldTypeArray, Elem: elem}
+		return arrayOf
 	}
 	at := time.Date(2026, 1, 2, 5, 4, 5, 0, time.FixedZone("+02", 2*3600))
 	ref := "0198A3C2-7A1E-7C00-8000-000000000001"
@@ -261,7 +281,10 @@ func TestEvaluateElementsOfDecodedDocuments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			row := RowFunc(func(*FieldSchema) (any, bool, error) { return tt.doc, tt.doc != nil, nil })
+			row := RowFunc(func(*FieldSchema) (any, bool, error) {
+				ok := tt.doc != nil
+				return tt.doc, ok, nil
+			})
 			got, err := Evaluate(some.Root, row)
 			require.NoError(t, err)
 			assert.Equal(t, tt.some, got, "$some")

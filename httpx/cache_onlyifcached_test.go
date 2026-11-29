@@ -33,7 +33,8 @@ func TestCacheOnlyIfCachedNeverForwards(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			o := &origin{respond: func(int, *http.Request) *http.Response {
-				return reply(200, "stored", "Cache-Control", "max-age=600", "ETag", `"v1"`)
+				respond := reply(200, "stored", "Cache-Control", "max-age=600", "ETag", `"v1"`)
+				return respond
 			}}
 			ct := newCache(t, o)
 			probe := func(stage string, wantStatus int) {
@@ -56,7 +57,8 @@ func TestCacheOnlyIfCachedNeverForwards(t *testing.T) {
 				}
 				got, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
-				if o.count() != before {
+				count := o.count()
+				if count != before {
 					t.Errorf("%s: only-if-cached reached the origin", stage)
 				}
 				if resp.StatusCode != wantStatus {
@@ -66,7 +68,8 @@ func TestCacheOnlyIfCachedNeverForwards(t *testing.T) {
 					t.Errorf("%s: body %q, want the stored response", stage, got)
 				}
 				want := "httpx; fwd=" + tt.wantForward + "; detail=only-if-cached"
-				if cs := resp.Header.Get("Cache-Status"); wantStatus == http.StatusGatewayTimeout && cs != want {
+				cs := resp.Header.Get("Cache-Status")
+				if wantStatus == http.StatusGatewayTimeout && cs != want {
 					t.Errorf("%s: Cache-Status %q, want %q", stage, cs, want)
 				}
 				if body != nil && !body.wasClosed() {
@@ -77,7 +80,8 @@ func TestCacheOnlyIfCachedNeverForwards(t *testing.T) {
 			probe("empty", http.StatusGatewayTimeout)
 			get(t, ct, itemsURL)
 			probe("stored", tt.wantStored)
-			if o.count() != 1 {
+			count := o.count()
+			if count != 1 {
 				t.Errorf("origin requests = %d, want only the storing GET", o.count())
 			}
 		})
@@ -88,7 +92,8 @@ func TestCacheOnlyIfCachedNeverForwards(t *testing.T) {
 // the origin with their headers intact.
 func TestCacheForwardsRangeAndConditionalsUnchanged(t *testing.T) {
 	o := &origin{respond: func(int, *http.Request) *http.Response {
-		return reply(200, "full", "Cache-Control", "max-age=600", "ETag", `"v1"`)
+		respond := reply(200, "full", "Cache-Control", "max-age=600", "ETag", `"v1"`)
+		return respond
 	}}
 	ct := newCache(t, o)
 	get(t, ct, itemsURL)
@@ -99,10 +104,12 @@ func TestCacheForwardsRangeAndConditionalsUnchanged(t *testing.T) {
 	} {
 		before := o.count()
 		get(t, ct, itemsURL, header...)
-		if o.count() != before+1 {
+		count := o.count()
+		if count != before+1 {
 			t.Fatalf("%s request was not forwarded", header[0])
 		}
-		if got := o.last().Header.Get(header[0]); got != header[1] {
+		got := o.last().Header.Get(header[0])
+		if got != header[1] {
 			t.Errorf("%s forwarded as %q, want %q", header[0], got, header[1])
 		}
 	}

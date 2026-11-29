@@ -153,26 +153,31 @@ func paramType(arg any) string {
 		return "nil"
 	}
 	v := reflect.ValueOf(arg)
-	if v.Kind() == reflect.Pointer && v.IsNil() {
+	kind := v.Kind()
+	if kind == reflect.Pointer && v.IsNil() {
 		return "nil"
 	}
-	return gowalker.TypeText(v.Type())
+	typeText := gowalker.TypeText(v.Type())
+	return typeText
 }
 
 // Statement is the stage's name as a failure of it names it
 // (parse.StatementError.Statement): its Name, then its Relation if it has
 // one ("include tags").
 func (d StageDescription) Statement() string {
-	return StatementName(d.Name, d.Relation)
+	statement := StatementName(d.Name, d.Relation)
+	return statement
 }
 
 // StatementName is the name a failure of stage name, of relation (empty
 // for none), carries: name, then relation if there is one.
 func StatementName(name StageName, relation string) string {
 	if relation == "" {
-		return string(name)
+		statementName := string(name)
+		return statementName
 	}
-	return string(name) + " " + relation
+	statementName := string(name) + " " + relation
+	return statementName
 }
 
 // StageEnd is how a stage ended: the rows its statement returned or

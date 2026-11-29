@@ -16,7 +16,8 @@ func BenchmarkReadModes(b *testing.B) {
 	b.Run("typed", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if n, err := a.GetAs[int](&row); err != nil || n != 7 {
+			n, err := a.GetAs[int](&row)
+			if err != nil || n != 7 {
 				b.Fatal(n, err)
 			}
 		}
@@ -26,7 +27,8 @@ func BenchmarkReadModes(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			if got, err := a.GetAs[*child](&row); err != nil || got != row.Child {
+			got, err := a.GetAs[*child](&row)
+			if err != nil || got != row.Child {
 				b.Fatal(got, err)
 			}
 		}
@@ -36,7 +38,8 @@ func BenchmarkReadModes(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			if got, err := a.GetAs[any](&row); err != nil || got != nil {
+			got, err := a.GetAs[any](&row)
+			if err != nil || got != nil {
 				b.Fatal(got, err)
 			}
 		}
@@ -45,7 +48,8 @@ func BenchmarkReadModes(b *testing.B) {
 		root := reflect.ValueOf(&row).Elem()
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := a.GetValue(root); err != nil {
+			_, err := a.GetValue(root)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -82,7 +86,8 @@ func BenchmarkWriteModes(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			row.Child = nil
-			if err := a.Set(&row, 7, option); err != nil {
+			err := a.Set(&row, 7, option)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -92,7 +97,8 @@ func BenchmarkWriteModes(b *testing.B) {
 		option := gowalker.WithCheckedNumbers()
 		b.ReportAllocs()
 		for b.Loop() {
-			if err := a.Set(&row, int64(7), option); err != nil {
+			err := a.Set(&row, int64(7), option)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -105,7 +111,8 @@ func BenchmarkResolve(b *testing.B) {
 	b.Run("typed", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := s.Resolve(p); err != nil {
+			_, err := s.Resolve(p)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -113,7 +120,8 @@ func BenchmarkResolve(b *testing.B) {
 	b.Run("text", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := s.ResolveText(`Rows["one"].N`); err != nil {
+			_, err := s.ResolveText(`Rows["one"].N`)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -124,7 +132,8 @@ func BenchmarkOneCall(b *testing.B) {
 	row := accessRoot{Child: &child{N: 7}}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := gowalker.Get(&row, "Child.N"); err != nil {
+		_, err := gowalker.Get(&row, "Child.N")
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -142,7 +151,8 @@ func BenchmarkWalkCollection(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				if err := s.WalkValue(&values, visitor); err != nil {
+				err := s.WalkValue(&values, visitor)
+				if err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -157,7 +167,8 @@ func BenchmarkFullCache(b *testing.B) {
 	}
 	e := engine(b)
 	for _, typ := range types[:256] {
-		if _, err := e.CompileType(typ); err != nil {
+		_, err := e.CompileType(typ)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -168,7 +179,8 @@ func BenchmarkFullCache(b *testing.B) {
 		b.Run(fixture.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := e.CompileType(fixture.typ); err != nil {
+				_, err := e.CompileType(fixture.typ)
+				if err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -179,8 +191,9 @@ func BenchmarkFullCache(b *testing.B) {
 func BenchmarkAccessField(b *testing.B) {
 	s := schemaFor[accessRoot](b, engine(b))
 	field, _ := s.Root().Lookup("Child")
-	if _, err := s.AccessField(field); err != nil {
-		b.Fatal(err)
+	_, accessFieldErr := s.AccessField(field)
+	if accessFieldErr != nil {
+		b.Fatal(accessFieldErr)
 	}
 	b.Run("serial", func(b *testing.B) {
 		b.ReportAllocs()
@@ -207,12 +220,14 @@ func BenchmarkAccessField(b *testing.B) {
 
 func BenchmarkAccessName(b *testing.B) {
 	s := schemaFor[accessRoot](b, engine(b))
-	if _, err := s.AccessName("Child"); err != nil {
+	_, err := s.AccessName("Child")
+	if err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := s.AccessName("Child"); err != nil {
+		_, err = s.AccessName("Child")
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -226,7 +241,8 @@ func BenchmarkFieldTags(b *testing.B) {
 	f, _ := s.Root().Lookup("ID")
 	b.ReportAllocs()
 	for b.Loop() {
-		if value, ok := f.Tags().Lookup("db"); !ok || value != "id" {
+		value, ok := f.Tags().Lookup("db")
+		if !ok || value != "id" {
 			b.Fatal(value, ok)
 		}
 	}
@@ -240,16 +256,21 @@ func BenchmarkFieldTag(b *testing.B) {
 	f, _ := s.Root().Lookup("ID")
 	b.ReportAllocs()
 	for b.Loop() {
-		if tag, ok := f.Tag("db"); !ok || !tag.Has("pk") {
+		tag, ok := f.Tag("db")
+		if !ok || !tag.Has("pk") {
 			b.Fatal(tag, ok)
 		}
 	}
 }
 
 func BenchmarkTypeCacheHit(b *testing.B) {
-	cache := gowalker.NewTypeCache(engine(b), func(s *gowalker.Schema) (int, error) { return len(s.Root().Fields()), nil })
-	if _, err := cache.For[accessRoot](); err != nil {
-		b.Fatal(err)
+	cache := gowalker.NewTypeCache(engine(b), func(s *gowalker.Schema) (int, error) {
+		n := len(s.Root().Fields())
+		return n, nil
+	})
+	_, forErr := cache.For[accessRoot]()
+	if forErr != nil {
+		b.Fatal(forErr)
 	}
 	b.Run("serial", func(b *testing.B) {
 		b.ReportAllocs()
@@ -301,7 +322,8 @@ func BenchmarkLocate(b *testing.B) {
 		root := reflect.ValueOf(&row).Elem()
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := a.Locate(root); err != nil {
+			_, err := a.Locate(root)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -313,7 +335,8 @@ func BenchmarkLocate(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			row.Child = nil
-			if _, err := a.Locate(root, option); err != nil {
+			_, err := a.Locate(root, option)
+			if err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -328,7 +351,8 @@ func BenchmarkLocate(b *testing.B) {
 			if v.IsNil() {
 				b.Fatal("nil")
 			}
-			if !v.Elem().Field(0).CanSet() {
+			field := v.Elem().Field(0)
+			if !field.CanSet() {
 				b.Fatal("unsettable")
 			}
 		}

@@ -23,8 +23,14 @@ func policyServerFields(t *testing.T, engine Engine) {
 
 func runPolicyServerFields(t *testing.T, b sqlBackend) {
 	p, db := b.open(t)
-	integer := func(name string) sqlColumn { return column[int64](name).required() }
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	integer := func(name string) sqlColumn {
+		integer := column[int64](name).required()
+		return integer
+	}
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	b.load(t, db, sqlTable{name: "documents", key: []string{"id"}, columns: []sqlColumn{integer("id"), integer("owner_id"), text("region_code"), text("title"), integer("folder_id")}},
 		[][]any{{1, 7, "eu", "alpha", 1}, {2, 7, "us", "beta", 1}, {3, 8, "eu", "alpha", 2}, {4, 7, "eu", "gamma", 2}})
 	docs := parsetest.ServerFieldDocuments(t, p)
@@ -80,7 +86,10 @@ func rawPolicyNotes(t *testing.T, p *parse.Provider) *parse.Resource[rawPolicyNo
 func loadRawPolicy(t *testing.T, b sqlBackend) (*parse.Resource[rawPolicyNote], *sql.DB) {
 	t.Helper()
 	p, db := b.open(t)
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	b.load(t, db, sqlTable{name: "notes", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), text("owner_id"), column[bool]("public").required(), text("title")}}, [][]any{
 		{"n1", "t1", "alice", false, "alpha one"}, {"n2", "t1", "bob", true, "alpha two"}, {"n3", "t1", "bob", false, "alpha three"},
 		{"n4", "t1", "alice", false, "beta four"}, {"n5", "t1", "alice", true, "alpha five"},
@@ -92,7 +101,8 @@ func loadRawPolicy(t *testing.T, b sqlBackend) (*parse.Resource[rawPolicyNote], 
 	b.load(t, db, sqlTable{name: "note_labels", key: []string{"note_id", "label_id"}, columns: []sqlColumn{text("note_id"), text("label_id")}}, [][]any{
 		{"n1", "low-closed"}, {"n2", "high-closed"}, {"n3", "low-open"}, {"n6", "low-open"},
 	})
-	return rawPolicyNotes(t, p), db
+	policyNotes := rawPolicyNotes(t, p)
+	return policyNotes, db
 }
 
 // rawOwnerOrPublic admits alice's notes and public ones.
@@ -147,7 +157,8 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 	}
 	renamed := func(t *testing.T, db *sql.DB) []string {
 		t.Helper()
-		return dbtest.QueryRows[string](t, db, "SELECT id FROM notes WHERE title = 'changed' ORDER BY id")
+		renamed := dbtest.QueryRows[string](t, db, "SELECT id FROM notes WHERE title = 'changed' ORDER BY id")
+		return renamed
 	}
 
 	t.Run("list walks the tenant's admitted rows after each cursor", func(t *testing.T) {

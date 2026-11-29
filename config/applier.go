@@ -135,7 +135,8 @@ func (e *ApplyError) Error() string {
 		}
 		b.WriteString(f.Applier + ": " + f.Err.Error())
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
 func (e *ApplyError) Unwrap() []error {
@@ -167,10 +168,15 @@ func WithApplier[T any](a Applier[T]) ReloadOption {
 		prefixes: slices.Clone(a.Prefixes),
 		initial:  a.ApplyInitial,
 	}
-	if apply := a.Apply; apply != nil {
-		h.run = func(ctx context.Context, ev any) (ApplyResult, error) { return apply(ctx, ev.(ApplyEvent[T])) }
+	apply := a.Apply
+	if apply != nil {
+		h.run = func(ctx context.Context, ev any) (ApplyResult, error) {
+			applyResult, err := apply(ctx, ev.(ApplyEvent[T]))
+			return applyResult, err
+		}
 	}
-	return func(o *reloadOptions) { o.appliers = append(o.appliers, h) }
+	reloadOption := func(o *reloadOptions) { o.appliers = append(o.appliers, h) }
+	return reloadOption
 }
 
 // applierHook is an [Applier] with its config type erased, so ReloadOption
@@ -223,23 +229,30 @@ func newApplication(root *schemaNode, hooks []applierHook) (*application, error)
 	for i, h := range hooks {
 		switch {
 		case h.name == "":
-			return nil, fmt.Errorf("config: WithApplier %d has no Name", i)
+			err := fmt.Errorf("config: WithApplier %d has no Name", i)
+			return nil, err
 		case names[h.name]:
-			return nil, fmt.Errorf("config: WithApplier %q is registered twice", h.name)
+			err := fmt.Errorf("config: WithApplier %q is registered twice", h.name)
+			return nil, err
 		case h.run == nil:
-			return nil, fmt.Errorf("config: WithApplier %q has no Apply", h.name)
+			err := fmt.Errorf("config: WithApplier %q has no Apply", h.name)
+			return nil, err
 		case len(h.prefixes) == 0:
-			return nil, fmt.Errorf("config: WithApplier %q owns no key; give it Prefixes", h.name)
+			err := fmt.Errorf("config: WithApplier %q owns no key; give it Prefixes", h.name)
+			return nil, err
 		}
 		names[h.name] = true
 		seen := map[string]bool{}
 		for _, s := range h.prefixes {
 			p, err := applierPrefix(root, s)
 			if err != nil {
-				return nil, fmt.Errorf("config: WithApplier %q: %w", h.name, err)
+				err = fmt.Errorf("config: WithApplier %q: %w", h.name, err)
+				return nil, err
 			}
-			if seen[p.String()] {
-				return nil, fmt.Errorf("config: WithApplier %q lists %s twice", h.name, p)
+			pString := p.String()
+			if seen[pString] {
+				err = fmt.Errorf("config: WithApplier %q lists %s twice", h.name, p)
+				return nil, err
 			}
 			seen[p.String()] = true
 			a.owners = append(a.owners, newOwnedPrefix(p, i))
@@ -251,7 +264,8 @@ func newApplication(root *schemaNode, hooks []applierHook) (*application, error)
 			status:   ApplierStatus{Name: h.name},
 		})
 	}
-	if err := a.owners.check(hooks); err != nil {
+	err := a.owners.check(hooks)
+	if err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -277,11 +291,14 @@ func applierPrefix(root *schemaNode, s string) (keyPath, error) {
 			case seg.kind == segAny && whole:
 				// The remain field's keys, compared whole: Diff's section[*].
 			case seg.kind == segAny && n.remain != nil:
-				return nil, fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", ErrKey, p, at.path.orRoot(), at.path.orRoot())
+				err = fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", ErrKey, p, at.path.orRoot(), at.path.orRoot())
+				return nil, err
 			case seg.kind == segAny:
-				return nil, fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", ErrKey, p, at.path.orRoot())
+				err = fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", ErrKey, p, at.path.orRoot())
+				return nil, err
 			case n.collects(*seg) && whole:
-				return nil, fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, at.path.any())
+				err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, at.path.any())
+				return nil, err
 			}
 		}
 		_, err = spellSegment(n, p, i-1)
@@ -293,10 +310,12 @@ func applierPrefix(root *schemaNode, s string) (keyPath, error) {
 			return nil, err
 		}
 		if len(c.path) < i {
-			return nil, fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", ErrKey, p, c.path.orRoot())
+			err = fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", ErrKey, p, c.path.orRoot())
+			return nil, err
 		}
 		if i < len(p) && next.kind != nodeBranch && c.sensitive() {
-			return nil, fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, c.path)
+			err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, c.path)
+			return nil, err
 		}
 		at, n = c, next
 	}
@@ -326,9 +345,11 @@ func newOwnedPrefix(p keyPath, applier int) ownedPrefix {
 // with more literal selectors.
 func (o ownedPrefix) outranks(q ownedPrefix) bool {
 	if len(o.path) != len(q.path) {
-		return len(o.path) > len(q.path)
+		outranks := len(o.path) > len(q.path)
+		return outranks
 	}
-	return o.literals > q.literals
+	outranks := o.literals > q.literals
+	return outranks
 }
 
 func (o ownedPrefix) matches(p keyPath) bool {
@@ -348,9 +369,11 @@ func (o ownedPrefix) matches(p keyPath) bool {
 // a sensitive remain field collects, compared whole.
 func segmentMatches(s, k segment) bool {
 	if s.kind == segAny {
-		return k.kind == segKey || k.kind == segIndex || k.kind == segAny
+		ok := k.kind == segKey || k.kind == segIndex || k.kind == segAny
+		return ok
 	}
-	return s == k
+	ok := s == k
+	return ok
 }
 
 // meet reports whether a and b, two prefixes of one length, match one key.
@@ -376,8 +399,9 @@ func (o ownership) check(hooks []applierHook) error {
 			if a.applier == b.applier || a.outranks(b) || b.outranks(a) || !meet(a.path, b.path) {
 				continue
 			}
-			return fmt.Errorf("config: WithApplier %q (%s) and %q (%s) are equally specific and both own keys like %s",
+			err := fmt.Errorf("config: WithApplier %q (%s) and %q (%s) are equally specific and both own keys like %s",
 				hooks[a.applier].name, a.path, hooks[b.applier].name, b.path, a.path)
+			return err
 		}
 	}
 	return nil
@@ -408,7 +432,7 @@ type published struct {
 }
 
 func newPublished(root *schemaNode, d *delta) published {
-	return published{
+	p := published{
 		keyRef: keyRef{path: slices.Clone(d.path), ord: slices.Clone(d.ord)},
 		key:    d.path.String(),
 		whole:  d.whole,
@@ -416,6 +440,7 @@ func newPublished(root *schemaNode, d *delta) published {
 		now:    d.sides[1],
 		change: d.change(root),
 	}
+	return p
 }
 
 // heldValue is what an acknowledgement holds at a key, detached from every
@@ -449,14 +474,19 @@ func holdSide(d *delta, i int) heldValue {
 }
 
 // side is h as a comparison side.
-func (h heldValue) side() side { return side{v: h.v, present: h.present, isNil: h.isNil} }
+func (h heldValue) side() side {
+	s := side{v: h.v, present: h.present, isNil: h.isNil}
+	return s
+}
 
 // same reports whether h holds what s does.
 func (h heldValue) same(s side) bool {
 	if h.shape {
-		return h.present == s.present && h.isNil == s.isNil
+		same := h.present == s.present && h.isNil == s.isNil
+		return same
 	}
-	return sameValue(h.side(), s)
+	same := sameValue(h.side(), s)
+	return same
 }
 
 // ackEntry is one key where an acknowledgement differs from the published
@@ -479,14 +509,18 @@ type ackDiff map[string]*ackEntry
 
 func (d ackDiff) sorted() []*ackEntry {
 	entries := slices.Collect(maps.Values(d))
-	slices.SortFunc(entries, func(a, b *ackEntry) int { return compareOrd(a.ord, b.ord) })
+	slices.SortFunc(entries, func(a, b *ackEntry) int {
+		cmp := compareOrd(a.ord, b.ord)
+		return cmp
+	})
 	return entries
 }
 
 // covering returns the entry compared whole that p lies strictly beneath.
 func (d ackDiff) covering(p keyPath) *ackEntry {
 	for i := len(p) - 1; i > 0; i-- {
-		if e := d[p[:i].String()]; e != nil && e.whole {
+		e := d[p[:i].String()]
+		if e != nil && e.whole {
 			return e
 		}
 	}
@@ -501,7 +535,10 @@ func (d ackDiff) atOrBeneath(p keyPath) []*ackEntry {
 			out = append(out, e)
 		}
 	}
-	slices.SortFunc(out, func(a, b *ackEntry) int { return compareOrd(a.ord, b.ord) })
+	slices.SortFunc(out, func(a, b *ackEntry) int {
+		cmp := compareOrd(a.ord, b.ord)
+		return cmp
+	})
 	return out
 }
 
@@ -533,23 +570,26 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 	}
 	for _, c := range changes {
 		if wholes > 0 {
-			if w := out.covering(c.path); w != nil {
+			w := out.covering(c.path)
+			if w != nil {
 				stale = append(stale, w.key)
 				continue
 			}
 		}
 		if c.whole {
 			held := c.held
-			if within := out.atOrBeneath(c.path); len(within) > 0 {
-				if len(within) == 1 && within[0].key == c.key && within[0].whole {
+			atOrBeneath := out.atOrBeneath(c.path)
+			if len(atOrBeneath) > 0 {
+				if len(atOrBeneath) == 1 && atOrBeneath[0].key == c.key && atOrBeneath[0].whole {
 					stale = append(stale, c.key)
 					continue
 				}
 				var err error
-				if held, err = r.merge(c, within); err != nil {
+				held, err = r.merge(c, atOrBeneath)
+				if err != nil {
 					return nil, err
 				}
-				for _, e := range within {
+				for _, e := range atOrBeneath {
 					delete(out, e.key)
 				}
 			}
@@ -558,7 +598,8 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 			stale = append(stale, c.key)
 			continue
 		}
-		if e := out[c.key]; e != nil && e.whole {
+		e := out[c.key]
+		if e != nil && e.whole {
 			stale = append(stale, c.key)
 			continue
 		} else if e != nil {
@@ -572,8 +613,10 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 		out[c.key] = &ackEntry{keyRef: c.keyRef, key: c.key, held: c.held, change: c.change}
 	}
 	for _, key := range stale {
-		if e := out[key]; e != nil {
-			if err := r.restate(out, e); err != nil {
+		e := out[key]
+		if e != nil {
+			err := r.restate(out, e)
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -585,7 +628,8 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 func (e *ackEntry) publishedAs(v Value) *ackEntry {
 	next := *e
 	next.change.New = v
-	return &next
+	publishedAs := &next
+	return publishedAs
 }
 
 // restate compares e, an entry compared whole, with what the next config
@@ -618,12 +662,14 @@ func (r rebaser) restate(out ackDiff, e *ackEntry) error {
 // whole while the acknowledgement differed at or beneath it: the previous
 // published value with the acknowledged sides of within written in.
 func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
-	if own := within[0]; own.key == c.key && !own.held.present {
+	own := within[0]
+	if own.key == c.key && !own.held.present {
 		return own.held, nil // nothing was acknowledged there
 	}
 	base, n, _ := locate(r.root, r.prev, c.path)
 	if n == nil {
-		return heldValue{}, fmt.Errorf("config: acknowledged key %s is not in the previous config", c.key)
+		err := fmt.Errorf("config: acknowledged key %s is not in the previous config", c.key)
+		return heldValue{}, err
 	}
 	slot := reflect.New(anyType).Elem()
 	if base.v.IsValid() {
@@ -635,8 +681,10 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 		if len(rel) == 0 {
 			present = e.held.present
 		}
-		if err := writeHeld(slot, rel, e.held); err != nil {
-			return heldValue{}, fmt.Errorf("config: acknowledged key %s: %w", e.key, err)
+		err := writeHeld(slot, rel, e.held)
+		if err != nil {
+			err = fmt.Errorf("config: acknowledged key %s: %w", e.key, err)
+			return heldValue{}, err
 		}
 	}
 	s := resolve(slot)
@@ -655,7 +703,8 @@ var anyType = reflect.TypeFor[any]()
 // nothing can hold it.
 func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 	if len(rel) == 0 {
-		return setHeld(slot, h)
+		err := setHeld(slot, h)
+		return err
 	}
 	v := slot
 	for v.Kind() == reflect.Pointer {
@@ -664,13 +713,15 @@ func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 		}
 		v = v.Elem()
 	}
-	if v.Kind() == reflect.Interface {
+	kind := v.Kind()
+	if kind == reflect.Interface {
 		if v.IsNil() {
 			return nil
 		}
 		inner := reflect.New(v.Elem().Type()).Elem()
 		inner.Set(v.Elem())
-		if err := writeHeld(inner, rel, h); err != nil {
+		err := writeHeld(inner, rel, h)
+		if err != nil {
 			return err
 		}
 		v.Set(inner)
@@ -685,17 +736,20 @@ func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 	case nodeBranch:
 		m, ok := n.memberAt(seg)
 		if !ok {
-			return fmt.Errorf("%s has no key %s", gowalker.TypeText(v.Type()), keyPath{seg})
+			err = fmt.Errorf("%s has no key %s", gowalker.TypeText(v.Type()), keyPath{seg})
+			return err
 		}
 		slot, via, ok := m.slot(v)
 		if !ok {
 			return nil // beneath a nil embedded pointer
 		}
-		return writeHeld(slot, append(via, rest...), h)
+		err = writeHeld(slot, append(via, rest...), h)
+		return err
 	case nodeMap:
 		key, err := n.keys.parse(seg.name)
 		if err != nil {
-			return fmt.Errorf("%s is keyed by %s, which entry %q does not decode into: %w", gowalker.TypeText(v.Type()), gowalker.TypeText(v.Type().Key()), seg.name, err)
+			err = fmt.Errorf("%s is keyed by %s, which entry %q does not decode into: %w", gowalker.TypeText(v.Type()), gowalker.TypeText(v.Type().Key()), seg.name, err)
+			return err
 		}
 		if len(rest) == 0 && !h.present {
 			if !v.IsNil() {
@@ -714,7 +768,8 @@ func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 		if cur.IsValid() {
 			elem.Set(cur)
 		}
-		if err := writeHeld(elem, rest, h); err != nil {
+		err = writeHeld(elem, rest, h)
+		if err != nil {
 			return err
 		}
 		if v.IsNil() {
@@ -725,18 +780,22 @@ func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 	case nodeList:
 		i := seg.index
 		if len(rest) == 0 && !h.present {
-			if v.Kind() == reflect.Slice && i < v.Len() {
+			matched := v.Kind() == reflect.Slice && i < v.Len()
+			if matched {
 				v.Set(v.Slice(0, i))
 			}
 			return nil
 		}
-		if i >= v.Len() {
-			if v.Kind() != reflect.Slice || i > v.Len() || len(rest) > 0 {
+		vLen := v.Len()
+		if i >= vLen {
+			matched := v.Kind() != reflect.Slice || i > v.Len() || len(rest) > 0
+			if matched {
 				return nil
 			}
 			v.Set(reflect.Append(v, reflect.Zero(v.Type().Elem())))
 		}
-		return writeHeld(v.Index(i), rest, h)
+		writeHeldErr := writeHeld(v.Index(i), rest, h)
+		return writeHeldErr
 	}
 	return nil
 }
@@ -748,17 +807,22 @@ func setHeld(slot reflect.Value, h heldValue) error {
 		slot.Set(reflect.Zero(slot.Type()))
 		return nil
 	case h.isNil:
-		if h.typ != nil && (h.typ.Kind() == reflect.Map || h.typ.Kind() == reflect.Slice) {
-			return setResolved(slot, reflect.Zero(h.typ)) // a typed nil keeps its type
+		matched := h.typ != nil && (h.typ.Kind() == reflect.Map || h.typ.Kind() == reflect.Slice)
+		if matched {
+			err := setResolved(slot, reflect.Zero(h.typ)) // a typed nil keeps its type
+			return err
 		}
 		slot.Set(reflect.Zero(slot.Type()))
 		return nil
 	case h.shape:
-		if cur := resolve(slot); cur.v.IsValid() && !cur.isNil && cur.v.Type() == h.typ {
+		cur := resolve(slot)
+		matched := cur.v.IsValid() && !cur.isNil && cur.v.Type() == h.typ
+		if matched {
 			return nil // the container is there; what it holds is written key by key
 		}
 		var empty reflect.Value
-		switch h.typ.Kind() {
+		kind := h.typ.Kind()
+		switch kind {
 		case reflect.Map:
 			empty = reflect.MakeMap(h.typ)
 		case reflect.Slice:
@@ -766,29 +830,39 @@ func setHeld(slot reflect.Value, h heldValue) error {
 		default:
 			empty = reflect.Zero(h.typ)
 		}
-		return setResolved(slot, empty)
+		err := setResolved(slot, empty)
+		return err
 	}
-	return setResolved(slot, h.v)
+	err := setResolved(slot, h.v)
+	return err
 }
 
 // setResolved stores v, a dereferenced value, in slot, through the pointers
 // slot's type declares.
 func setResolved(slot, v reflect.Value) error {
-	switch slot.Kind() {
+	kind := slot.Kind()
+	switch kind {
 	case reflect.Pointer:
 		p := reflect.New(slot.Type().Elem())
-		if err := setResolved(p.Elem(), v); err != nil {
+		err := setResolved(p.Elem(), v)
+		if err != nil {
 			return err
 		}
 		slot.Set(p)
 		return nil
 	case reflect.Interface:
-		if !v.Type().Implements(slot.Type()) {
-			return fmt.Errorf("a %s cannot be held by a %s", gowalker.TypeText(v.Type()), gowalker.TypeText(slot.Type()))
+		vType := v.Type()
+		slotType := slot.Type()
+		if !vType.Implements(slotType) {
+			err := fmt.Errorf("a %s cannot be held by a %s", gowalker.TypeText(v.Type()), gowalker.TypeText(slot.Type()))
+			return err
 		}
 	default:
-		if v.Type() != slot.Type() {
-			return fmt.Errorf("a %s cannot be held by a %s", gowalker.TypeText(v.Type()), gowalker.TypeText(slot.Type()))
+		vType := v.Type()
+		slotType := slot.Type()
+		if vType != slotType {
+			err := fmt.Errorf("a %s cannot be held by a %s", gowalker.TypeText(v.Type()), gowalker.TypeText(slot.Type()))
+			return err
 		}
 	}
 	slot.Set(v)
@@ -800,15 +874,20 @@ func setResolved(slot, v reflect.Value) error {
 func describeAt(n *schemaNode, f frame, s side) Value {
 	switch {
 	case n == nil:
-		return describe(s, true)
+		v := describe(s, true)
+		return v
 	case n.kind == nodeLeaf:
-		return describe(s, f.sensitive() || uncheckedValue(s))
+		v := describe(s, f.sensitive() || uncheckedValue(s))
+		return v
 	case f.sensitive() && n.kind != nodeBranch:
-		return describe(s, true)
+		v := describe(s, true)
+		return v
 	case composite(s), n.kind != nodeDynamic:
-		return shape(s)
+		v := shape(s)
+		return v
 	}
-	return describe(s, uncheckedValue(s))
+	v := describe(s, uncheckedValue(s))
+	return v
 }
 
 // owed is one change an applier is called with or owes: an entry of its
@@ -879,12 +958,15 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 		return false
 	}
 	live := func(i int, path keyPath) bool {
-		return initial || !slices.ContainsFunc(transitions, func(t transition) bool {
+		live := initial || !slices.ContainsFunc(transitions, func(t transition) bool {
 			if t.owner != i {
-				return beneath(path, t.path)
+				ok := beneath(path, t.path)
+				return ok
 			}
-			return (beneath(path, t.path) || slices.Equal(path, t.path)) && othersBeneath(i, t.path)
+			ok := (beneath(path, t.path) || slices.Equal(path, t.path)) && othersBeneath(i, t.path)
+			return ok
 		})
+		return live
 	}
 	for i, st := range a.appliers {
 		p.blocked[i] = map[string]bool{}
@@ -904,7 +986,10 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 			v := describeAt(n, f, now)
 			events = append(events, owed{keyRef: ref, change: Change{Key: key, Field: ownerOf(a.root, ref.path), Old: v, New: v}})
 		}
-		slices.SortFunc(events, func(a, b owed) int { return compareOrd(a.ord, b.ord) })
+		slices.SortFunc(events, func(a, b owed) int {
+			cmp := compareOrd(a.ord, b.ord)
+			return cmp
+		})
 		p.events[i] = events
 	}
 	return p
@@ -912,7 +997,8 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 
 // beneath reports whether key p lies strictly beneath key prefix.
 func beneath(p, prefix keyPath) bool {
-	return len(p) > len(prefix) && slices.Equal(p[:len(prefix)], prefix)
+	ok := len(p) > len(prefix) && slices.Equal(p[:len(prefix)], prefix)
+	return ok
 }
 
 // pending is what rebasing a publication would make the acknowledgements:
@@ -978,7 +1064,8 @@ func (a *application) start(owned []published) {
 // ApplyInitial.
 func (a *application) initialOwner(p keyPath) bool {
 	i := a.owner(p, ownerOf(a.root, p))
-	return i >= 0 && a.appliers[i].hook.initial
+	initialOwner := i >= 0 && a.appliers[i].hook.initial
+	return initialOwner
 }
 
 // account reports each applier's state and what waits for a restart:
@@ -994,13 +1081,20 @@ func (a *application) account(p *applyPlan) ([]ApplierStatus, []Change) {
 				waiting = append(waiting, e)
 			}
 		}
-		maps.DeleteFunc(st.deferred, func(k string, _ bool) bool { return st.ack[k] == nil })
+		maps.DeleteFunc(st.deferred, func(k string, _ bool) bool {
+			del := st.ack[k] == nil
+			return del
+		})
 		statuses[i] = st.status.clone()
 		statuses[i].Uncertain = len(st.unsure) > 0
 		statuses[i].Pending = entryChanges(owes)
 	}
-	slices.SortFunc(waiting, func(a, b *ackEntry) int { return compareOrd(a.ord, b.ord) })
-	return statuses, entryChanges(waiting)
+	slices.SortFunc(waiting, func(a, b *ackEntry) int {
+		cmp := compareOrd(a.ord, b.ord)
+		return cmp
+	})
+	changes := entryChanges(waiting)
+	return statuses, changes
 }
 
 // entryChanges returns the changes of entries, nil for none.
@@ -1043,7 +1137,8 @@ func (r *Reloader[T]) applyAll(ctx context.Context, trigger string, gen uint64, 
 			failures = append(failures, ApplierFailure{Applier: st.hook.name, Err: err})
 			r.log().ErrorContext(ctx, "config applier failed", "applier", st.hook.name, "trigger", trigger, "generation", gen, "error", err)
 		}
-		if err := ctx.Err(); err != nil {
+		err := ctx.Err()
+		if err != nil {
 			// Published, but this applier was never called: nothing of it
 			// happened, and it is called on the next published config.
 			fail(fmt.Errorf("not called: %w", err))
@@ -1110,11 +1205,13 @@ func (st *applierState) acknowledge(events []owed, restart map[string]bool) {
 func (st *applierState) call(ctx context.Context, ev any) (res ApplyResult, err error) {
 	st.status.Invocations++
 	defer func() {
-		if p := recover(); p != nil {
+		p := recover()
+		if p != nil {
 			err = fmt.Errorf("panicked: %v", p)
 		}
 	}()
-	return st.hook.run(ctx, ev)
+	res, err = st.hook.run(ctx, ev)
+	return res, err
 }
 
 // restartKeys checks an applier's restart keys against the changes it was
@@ -1128,9 +1225,11 @@ func restartKeys(keys []string, events []owed) (map[string]bool, error) {
 	for _, k := range keys {
 		switch {
 		case !given[k]:
-			return nil, fmt.Errorf("returned restart key %s, which is not one of its changes", k)
+			err := fmt.Errorf("returned restart key %s, which is not one of its changes", k)
+			return nil, err
 		case out[k]:
-			return nil, fmt.Errorf("returned restart key %s twice", k)
+			err := fmt.Errorf("returned restart key %s twice", k)
+			return nil, err
 		}
 		out[k] = true
 	}
@@ -1150,7 +1249,8 @@ func (r *Reloader[T]) applyInitial(ctx context.Context, cfg *T, p *applyPlan) ([
 		}
 		err := ended(ctx)
 		if err != nil {
-			return applied, initialApplyError(applied, failures, err)
+			err = initialApplyError(applied, failures, err)
+			return applied, err
 		}
 		res, err := st.call(ctx, ApplyEvent[T]{
 			Trigger:    TriggerInitial,
@@ -1173,7 +1273,8 @@ func (r *Reloader[T]) applyInitial(ctx context.Context, cfg *T, p *applyPlan) ([
 		st.status.LastApplied = time.Now().UTC()
 		applied = append(applied, st.hook.name)
 	}
-	return applied, initialApplyError(applied, failures, ended(ctx))
+	err := initialApplyError(applied, failures, ended(ctx))
+	return applied, err
 }
 
 // initialApplyError is why the first load's ApplyInitial appliers fail
@@ -1185,13 +1286,15 @@ func initialApplyError(applied []string, failures []ApplierFailure, ctxErr error
 	case len(failures) == 0 && ctxErr == nil:
 		return nil
 	case len(failures) == 0:
-		return abandonedInitial(applied, ctxErr)
+		err := abandonedInitial(applied, ctxErr)
+		return err
 	}
 	failed := &ApplyError{Failures: failures, Applied: slices.Clone(applied), Initial: true}
 	if ctxErr == nil {
 		return failed
 	}
-	return errors.Join(abandonedInitial(applied, ctxErr), failed)
+	err := errors.Join(abandonedInitial(applied, ctxErr), failed)
+	return err
 }
 
 // AbandonedApplyError reports a reloader's first load abandoned after
@@ -1208,7 +1311,8 @@ type AbandonedApplyError struct {
 }
 
 func (e *AbandonedApplyError) Error() string {
-	return fmt.Sprintf("config initial load abandoned after appliers %s applied it: %v", strings.Join(e.Applied, ", "), e.Err)
+	msg := fmt.Sprintf("config initial load abandoned after appliers %s applied it: %v", strings.Join(e.Applied, ", "), e.Err)
+	return msg
 }
 
 func (e *AbandonedApplyError) Unwrap() error { return e.Err }
@@ -1229,7 +1333,8 @@ func appliedBy(outcomes []ApplyOutcome) []string {
 // with err, once the appliers in applied had applied it.
 func abandonedInitial(applied []string, err error) error {
 	if len(applied) == 0 {
-		return fmt.Errorf("config initial load abandoned: %w", err)
+		err = fmt.Errorf("config initial load abandoned: %w", err)
+		return err
 	}
 	abandoned := &AbandonedApplyError{Applied: slices.Clone(applied), Err: err}
 	return abandoned

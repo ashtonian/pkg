@@ -158,7 +158,8 @@ func sqlBackendOf(engine Engine, opts ...sqlBackendOption) sqlBackend {
 	default:
 		panic("corpus: no engine " + string(engine.Kind))
 	}
-	return b.with(opts...)
+	backendOf := b.with(opts...)
+	return backendOf
 }
 
 // runOn runs fn on engine's backend with opts applied.
@@ -171,7 +172,8 @@ func runOn(t *testing.T, engine Engine, fn func(t *testing.T, b sqlBackend), opt
 // compiling for b's dialect, and a handle for the test's own statements.
 func (b sqlBackend) open(t testing.TB) (*parse.Provider, *sql.DB) {
 	t.Helper()
-	return b.openSettling(t, parse.DefaultSettleTimeout)
+	settling, bSettling := b.openSettling(t, parse.DefaultSettleTimeout)
+	return settling, bSettling
 }
 
 // openSettling is open with each statement that settles an update bounded
@@ -181,7 +183,8 @@ func (b sqlBackend) openSettling(t testing.TB, settle time.Duration) (*parse.Pro
 	if b.engine == Memory {
 		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0, "the memory engine has no PostGIS server or session parameters")
 		p, store := b.opener.OpenStore(t, b.variant)
-		return p, storeDB(t, store)
+		db := storeDB(t, store)
+		return p, db
 	}
 	v := b.variant
 	v.Settle = settle
@@ -191,13 +194,15 @@ func (b sqlBackend) openSettling(t testing.TB, settle time.Duration) (*parse.Pro
 	case filter.CockroachDialect:
 		v.ContainmentMaxValues = d.ContainmentMaxValues
 	}
-	return b.opener.Open(t, v)
+	provider, db := b.opener.Open(t, v)
+	return provider, db
 }
 
 // postgresFamily reports whether b reads PostgreSQL's SQL and holds each
 // value in a type of its own: PostgreSQL and CockroachDB.
 func (b sqlBackend) postgresFamily() bool {
-	return b.engine == Postgres || b.engine == Cockroach
+	postgresFamily := b.engine == Postgres || b.engine == Cockroach
+	return postgresFamily
 }
 
 // db opens a fresh database on b for statements the case writes itself.
@@ -219,7 +224,7 @@ func (b sqlBackend) with(opts ...sqlBackendOption) sqlBackend {
 
 // on applies opts to engine's backend alone.
 func on(engine Kind, opts ...sqlBackendOption) sqlBackendOption {
-	return func(b *sqlBackend) {
+	backendOption := func(b *sqlBackend) {
 		if b.engine != engine {
 			return
 		}
@@ -227,61 +232,69 @@ func on(engine Kind, opts ...sqlBackendOption) sqlBackendOption {
 			opt(b)
 		}
 	}
+	return backendOption
 }
 
 // storing declares the columns holding values of ft as columnType.
 func storing(ft core.FieldType, columnType string) sqlBackendOption {
-	return func(b *sqlBackend) {
+	backendOption := func(b *sqlBackend) {
 		if b.storage == nil {
 			b.storage = map[core.FieldType]string{}
 		}
 		b.storage[ft] = columnType
 	}
+	return backendOption
 }
 
 // onPostGIS opens PostgreSQL on the PARSE_POSTGIS_DSN server, PostGIS
 // enabled.
 func onPostGIS() sqlBackendOption {
-	return on(Postgres, func(b *sqlBackend) { b.variant.PostGIS = true })
+	backendOption := on(Postgres, func(b *sqlBackend) { b.variant.PostGIS = true })
+	return backendOption
 }
 
 // collation compiles PostgreSQL's code-point comparisons under c and
 // declares its text columns with c.
 func collation(c filter.PostgresCollation) sqlBackendOption {
-	return on(Postgres, func(b *sqlBackend) {
+	backendOption := on(Postgres, func(b *sqlBackend) {
 		b.dialect = filter.PostgresDialect{Collation: c}
 		storing(core.FieldTypeString, "TEXT COLLATE "+c.String())(b)
 	})
+	return backendOption
 }
 
 // sessionParams opens engine's connections with params, runtime parameters
 // such as TimeZone, set as startup parameters so every connection the pool
 // opens has them.
 func sessionParams(engine Kind, params map[string]string) sqlBackendOption {
-	return on(engine, func(b *sqlBackend) {
+	backendOption := on(engine, func(b *sqlBackend) {
 		if b.variant.SessionParams == nil {
 			b.variant.SessionParams = map[string]string{}
 		}
 		maps.Copy(b.variant.SessionParams, params)
 	})
+	return backendOption
 }
 
 // observing reports every stage of the provider b opens to o.
 func observing(o parse.Observer) sqlBackendOption {
-	return func(b *sqlBackend) { b.variant.Observer = o }
+	backendOption := func(b *sqlBackend) { b.variant.Observer = o }
+	return backendOption
 }
 
 // oneConnection opens PostgreSQL's pool with one connection, as SQLite's
 // in-memory database has, so a connection a request keeps from the pool
 // wedges the next request.
 func oneConnection() sqlBackendOption {
-	return on(Postgres, func(b *sqlBackend) { b.variant.MaxConns = 1 })
+	connection := on(Postgres, func(b *sqlBackend) { b.variant.MaxConns = 1 })
+	return connection
 }
 
 // hooked opens SQLite through the driver that reports each statement to the
 // hook dbtest.OnStatement puts in its context.
 func hooked() sqlBackendOption {
-	return on(SQLite, func(b *sqlBackend) { b.variant.Hooked = true })
+	backendOption := on(SQLite, func(b *sqlBackend) { b.variant.Hooked = true })
+	return backendOption
 }
 
 // columnType is the column type b declares a column of kind with: SQLite
@@ -306,7 +319,8 @@ func (b sqlBackend) columnType(kind core.TypeInfo) string {
 	}
 	switch kind.Type {
 	case core.FieldTypeArray:
-		return b.columnType(core.TypeInfo{Type: kind.Elem, NumberKind: kind.NumberKind}) + "[]"
+		columnType := b.columnType(core.TypeInfo{Type: kind.Elem, NumberKind: kind.NumberKind}) + "[]"
+		return columnType
 	case core.FieldTypeJSON, core.FieldTypeObject, core.FieldTypeGeo:
 		return "JSONB"
 	case core.FieldTypeInt:
@@ -335,7 +349,8 @@ func (b sqlBackend) columnType(kind core.TypeInfo) string {
 	}
 	// date, time, interval, inet, cidr, macaddr, uuid: PostgreSQL's type
 	// of the name.
-	return strings.ToUpper(string(kind.Type))
+	columnType := strings.ToUpper(string(kind.Type))
+	return columnType
 }
 
 // clock is the SQL expression for the database's current time, as a
@@ -362,11 +377,13 @@ func (b sqlBackend) arg(t testing.TB, kind core.TypeInfo, v any) any {
 		return nil
 	}
 	rv := reflect.ValueOf(v)
-	if (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) && rv.IsNil() {
+	matched := (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) && rv.IsNil()
+	if matched {
 		return nil
 	}
 	if core.IsDocument(kind.Type) || kind.Type == core.FieldTypeGeo {
-		return documentText(t, v)
+		arg := documentText(t, v)
+		return arg
 	}
 	if kind.Type == core.FieldTypeArray && b.postgresFamily() {
 		return v
@@ -376,7 +393,8 @@ func (b sqlBackend) arg(t testing.TB, kind core.TypeInfo, v any) any {
 		Exponent() int32
 	})
 	if isDecimal && kind.Type == core.FieldTypeDecimal {
-		return d.StringFixed(max(0, -d.Exponent()))
+		arg := d.StringFixed(max(0, -d.Exponent()))
+		return arg
 	}
 	out, err := b.dialect.MarshalValue(v, kind)
 	require.NoError(t, err, "a %s value %v", kind.Type, v)
@@ -389,13 +407,15 @@ func documentText(t testing.TB, v any) string {
 	t.Helper()
 	switch doc := v.(type) {
 	case json.RawMessage:
-		return string(doc)
+		text := string(doc)
+		return text
 	case string:
 		return doc
 	}
 	b, err := json.Marshal(v)
 	require.NoError(t, err)
-	return string(b)
+	text := string(b)
+	return text
 }
 
 // sqlColumn is a column of a fixture table and the kind of value it holds,
@@ -442,7 +462,10 @@ type sqlTable struct {
 
 // holding is table with its column name declared as columnType on engine.
 func (table sqlTable) holding(name string, engine Kind, columnType string) sqlTable {
-	i := slices.IndexFunc(table.columns, func(c sqlColumn) bool { return c.name == name })
+	i := slices.IndexFunc(table.columns, func(c sqlColumn) bool {
+		ok := c.name == name
+		return ok
+	})
 	if i < 0 {
 		panic("table " + table.name + " has no column " + name)
 	}
@@ -510,7 +533,8 @@ func (b sqlBackend) declared(c sqlColumn) string {
 	if ok {
 		return declared
 	}
-	return b.columnType(c.kind)
+	columnType := b.columnType(c.kind)
+	return columnType
 }
 
 // onEngine is m's entry for engine, an engine-keyed fixture: CockroachDB
@@ -531,7 +555,8 @@ func (b sqlBackend) placeholder(n int, c sqlColumn) string {
 	ph := b.dialect.Placeholder(n)
 	declared := b.declared(c)
 	if b.postgresFamily() && (declared == "JSONB" || declared == "JSON") {
-		return ph + "::" + strings.ToLower(declared)
+		placeholder := ph + "::" + strings.ToLower(declared)
+		return placeholder
 	}
 	return ph
 }
@@ -568,7 +593,8 @@ func (b sqlBackend) quoteIdents(names []string) string {
 	for i, name := range names {
 		quoted[i] = b.dialect.QuoteIdent(name)
 	}
-	return strings.Join(quoted, ", ")
+	quoteIdents := strings.Join(quoted, ", ")
+	return quoteIdents
 }
 
 // insert writes rows into table, each a value per column in table's order:
@@ -601,33 +627,41 @@ func (b sqlBackend) insert(t testing.TB, db *sql.DB, table sqlTable, rows ...[]a
 // the rows each filter's WHERE selects there.
 func (b sqlBackend) filterIDs(db *sql.DB, schema *filter.ResourceSchema) filtertest.Backend {
 	if b.engine == Memory {
-		return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-			return storeOf(t, db).Select(t.Context(), schema, f, filter.RelationScope{}, "id")
+		filterIDs := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
+			filterIDs, err := storeOf(t, db).Select(t.Context(), schema, f, filter.RelationScope{}, "id")
+			return filterIDs, err
 		}
+		return filterIDs
 	}
-	return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
+	filterIDs := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
 		res, err := filter.NewSQLBuilder(schema, b.dialect).Build(f.AST())
 		if err != nil {
 			return nil, err
 		}
-		return dbtest.QueryRows[string](t, db, "SELECT id FROM "+schema.Name+" WHERE "+res.Where, res.Args...), nil
+		filterIDs := dbtest.QueryRows[string](t, db, "SELECT id FROM "+schema.Name+" WHERE "+res.Where, res.Args...)
+		return filterIDs, nil
 	}
+	return filterIDs
 }
 
 // scopedIDs is filterIDs with schema's relations held to scope.
 func (b sqlBackend) scopedIDs(db *sql.DB, schema *filter.ResourceSchema, scope filter.RelationScope) filtertest.Backend {
 	if b.engine == Memory {
-		return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-			return storeOf(t, db).Select(t.Context(), schema, f, scope, "id")
+		scopedIDs := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
+			scopedIDs, err := storeOf(t, db).Select(t.Context(), schema, f, scope, "id")
+			return scopedIDs, err
 		}
+		return scopedIDs
 	}
-	return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
+	scopedIDs := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
 		res, err := filter.NewSQLBuilder(schema, b.dialect, filter.WithRelationScope(scope)).Build(f.AST())
 		if err != nil {
 			return nil, err
 		}
-		return dbtest.QueryRows[string](t, db, "SELECT id FROM "+schema.Name+" WHERE "+res.Where, res.Args...), nil
+		scopedIDs := dbtest.QueryRows[string](t, db, "SELECT id FROM "+schema.Name+" WHERE "+res.Where, res.Args...)
+		return scopedIDs, nil
 	}
+	return scopedIDs
 }
 
 // selectedInts is the integer column of each row of schema's table ast
@@ -639,7 +673,8 @@ func (b sqlBackend) selectedInts(t *testing.T, db *sql.DB, schema *filter.Resour
 	if b.engine != Memory {
 		res, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
 		require.NoError(t, err)
-		return dbtest.QueryRows[int64](t, db, "SELECT "+column+" FROM "+schema.Name+" WHERE "+res.Where+" ORDER BY "+column, res.Args...)
+		selectedInts := dbtest.QueryRows[int64](t, db, "SELECT "+column+" FROM "+schema.Name+" WHERE "+res.Where+" ORDER BY "+column, res.Args...)
+		return selectedInts
 	}
 	texts, err := storeOf(t, db).Select(t.Context(), schema, filter.NewParsedFilter(ast), filter.RelationScope{}, column)
 	require.NoError(t, err)
@@ -665,7 +700,8 @@ func (b sqlBackend) includeOf(t *testing.T, db *sql.DB, field *filter.FieldSchem
 	}
 	q, err := filter.BuildIncludeQuery(field, b.dialect, owners, opts...)
 	require.NoError(t, err)
-	return includeRows(t, db, q)
+	includeOf := includeRows(t, db, q)
+	return includeOf
 }
 
 // columnOf is column, as text, of table's rows whose by column holds key
@@ -674,7 +710,8 @@ func columnOf(t *testing.T, b sqlBackend, db *sql.DB, table, column, by, key str
 	t.Helper()
 	var out []string
 	for _, row := range b.tableRows(t, db, table, by, column) {
-		if columnText(t, row[0]) == key {
+		text := columnText(t, row[0])
+		if text == key {
 			out = append(out, columnText(t, row[1]))
 		}
 	}
@@ -690,9 +727,11 @@ func columnText(t *testing.T, v any) string {
 	case string:
 		return s
 	case []byte:
-		return string(s)
+		text := string(s)
+		return text
 	case int64:
-		return strconv.FormatInt(s, 10)
+		text := strconv.FormatInt(s, 10)
+		return text
 	}
 	require.Fail(t, fmt.Sprintf("not text: %T %v", v, v))
 	return ""
@@ -702,11 +741,12 @@ func columnText(t *testing.T, v any) string {
 // which must be text.
 func rowIDs(t testing.TB, rows [][]any) []string {
 	t.Helper()
-	return parsetest.ItemIDs(rows, func(row []any) string {
+	iDs := parsetest.ItemIDs(rows, func(row []any) string {
 		id, ok := row[0].(string)
 		require.True(t, ok, "an id is text: %T %v", row[0], row[0])
 		return id
 	})
+	return iDs
 }
 
 // load creates table in db and writes rows into it.
@@ -738,12 +778,14 @@ func listPage[T any](t testing.TB, r *parse.Resource[T], req *parse.ListRequest,
 func applyUpdate[T any](t testing.TB, r *parse.Resource[T], inTx bool, p *patch.ParsedPatch, target parse.Target, s parse.Scope, opts ...parse.UpdateOption) (parse.UpdateResult[T], error) {
 	t.Helper()
 	if !inTx {
-		return r.Update(t.Context(), p, target, s, opts...)
+		updateResult, err := r.Update(t.Context(), p, target, s, opts...)
+		return updateResult, err
 	}
 	tx, err := r.Provider().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback(t.Context())) }()
 	scoped, err := r.In(tx)
 	require.NoError(t, err)
-	return scoped.Update(t.Context(), p, target, s, opts...)
+	updateResult, err := scoped.Update(t.Context(), p, target, s, opts...)
+	return updateResult, err
 }

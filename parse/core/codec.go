@@ -26,10 +26,14 @@ type Codec interface {
 // validation intact.
 type StdlibJSON struct{}
 
-func (StdlibJSON) Encode(v any) ([]byte, error) { return json.Marshal(v) }
+func (StdlibJSON) Encode(v any) ([]byte, error) {
+	data, err := json.Marshal(v)
+	return data, err
+}
 
 func (StdlibJSON) Decode(data []byte, v any) error {
-	return jsonv2.Unmarshal(data, v, requestJSON)
+	err := jsonv2.Unmarshal(data, v, requestJSON)
+	return err
 }
 
 // requestJSON is how StdlibJSON decodes: encoding/json's options with
@@ -40,7 +44,8 @@ var requestJSON = jsonv2.JoinOptions(
 	jsontext.AllowDuplicateNames(false),
 	jsontext.AllowInvalidUTF8(false),
 	jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, v *any) error {
-		if dec.PeekKind() != '0' {
+		peekKind := dec.PeekKind()
+		if peekKind != '0' {
 			return errors.ErrUnsupported
 		}
 		raw, err := dec.ReadValue()

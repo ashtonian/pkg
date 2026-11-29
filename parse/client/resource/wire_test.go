@@ -132,11 +132,13 @@ func (r *replay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 // matches reports whether req, with body, is the recorded request.
 func (r *replay) matches(recorded wireRequest, req *http.Request, body []byte) bool {
-	if req.Method != recorded.Method || req.URL.EscapedPath() != recorded.Path {
+	matched := req.Method != recorded.Method || req.URL.EscapedPath() != recorded.Path
+	if matched {
 		return false
 	}
 	for _, name := range r.headers {
-		if req.Header.Get(name) != recorded.Header[name] {
+		header := req.Header.Get(name)
+		if header != recorded.Header[name] {
 			return false
 		}
 	}
@@ -145,9 +147,11 @@ func (r *replay) matches(recorded wireRequest, req *http.Request, body []byte) b
 		return false
 	}
 	if len(recorded.Body) == 0 || string(recorded.Body) == "null" {
-		return len(body) == 0 && req.Header.Get("Content-Type") == ""
+		matches := len(body) == 0 && req.Header.Get("Content-Type") == ""
+		return matches
 	}
-	return req.Header.Get("Content-Type") == recorded.ContentType && sameJSON(body, recorded.Body)
+	matches := req.Header.Get("Content-Type") == recorded.ContentType && sameJSON(body, recorded.Body)
+	return matches
 }
 
 // wireItem is a row of the recorded resource, wire_items.
@@ -172,7 +176,8 @@ type viewTransport struct {
 func (v viewTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("X-Wire-View", v.view)
-	return v.next.RoundTrip(req)
+	roundTrip, err := v.next.RoundTrip(req)
+	return roundTrip, err
 }
 
 // stockRow is a row of wire_stock, keyed by two columns.
@@ -351,7 +356,8 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		check(t, http.StatusUnprocessableEntity, refused.Status)
 		checkDeep(t, map[string]any{"field": "nope"}, refused.Details)
 		checkErrorHas(t, err, "GET "+srv.URL+"/wire_items:")
-		if strings.Contains(err.Error(), "nope%22") || strings.Contains(err.Error(), "filter=") {
+		unexpected := strings.Contains(err.Error(), "nope%22") || strings.Contains(err.Error(), "filter=")
+		if unexpected {
 			t.Errorf("error %q holds the request's query", err)
 		}
 	})
@@ -382,7 +388,8 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	// so it sends no conditional GET.
 	unsent := map[string]bool{"schema_not_modified": true}
 	for _, name := range slices.Sorted(maps.Keys(served.calls)) {
-		if served.count(name) == 0 && !unsent[name] {
+		count := served.count(name)
+		if count == 0 && !unsent[name] {
 			t.Errorf("no call sent the recorded exchange %s", name)
 		}
 	}
@@ -391,5 +398,6 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 func (r *replay) count(name string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.sent[name]
+	count := r.sent[name]
+	return count
 }

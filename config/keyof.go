@@ -20,9 +20,11 @@ import (
 // not into a copy of it.
 func KeyOf[T, F any](cfg *T, field *F) (string, error) {
 	if field == nil {
-		return "", fmt.Errorf("%w: nil field pointer", ErrKey)
+		err := fmt.Errorf("%w: nil field pointer", ErrKey)
+		return "", err
 	}
-	return KeyOfValue(cfg, reflect.ValueOf(field).Elem())
+	keyOf, err := KeyOfValue(cfg, reflect.ValueOf(field).Elem())
+	return keyOf, err
 }
 
 // KeyOfValue is [KeyOf] for a field known by reflection: field is the field
@@ -33,9 +35,11 @@ func KeyOfValue[T any](cfg *T, field reflect.Value) (string, error) {
 		return "", err
 	}
 	if matches[0].Path == "" {
-		return "", fmt.Errorf("%w: target is not an addressable config field", ErrKey)
+		err = fmt.Errorf("%w: target is not an addressable config field", ErrKey)
+		return "", err
 	}
-	return matches[0].Path, nil
+	keyOfValue := matches[0].Path
+	return keyOfValue, nil
 }
 
 // MatchFields associates reflected targets, such as CLI flag destinations, with
@@ -51,7 +55,8 @@ func KeyOfValue[T any](cfg *T, field reflect.Value) (string, error) {
 // or targets. No instance addresses are retained in the metadata cache.
 func MatchFields[T any](cfg *T, targets []reflect.Value) ([]Field, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("%w: nil config", ErrKey)
+		err := fmt.Errorf("%w: nil config", ErrKey)
+		return nil, err
 	}
 	root, err := rootMetadata(reflect.TypeFor[T]())
 	if err != nil {
@@ -84,7 +89,8 @@ func MatchFields[T any](cfg *T, targets []reflect.Value) ([]Field, error) {
 			continue
 		}
 		if match.count > 1 {
-			return nil, fmt.Errorf("%w: target %d matches %d config fields sharing an address", ErrKey, i, match.count)
+			err = fmt.Errorf("%w: target %d matches %d config fields sharing an address", ErrKey, i, match.count)
+			return nil, err
 		}
 		results[i] = match.field
 		results[i].Index = slices.Clone(match.field.Index)

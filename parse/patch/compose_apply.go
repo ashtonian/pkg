@@ -73,7 +73,8 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 			return RowWrite{}, err
 		}
 		if !need.holds(doc) {
-			return RowWrite{}, need.Err()
+			err = need.Err()
+			return RowWrite{}, err
 		}
 	}
 	write := RowWrite{Values: make([]any, 0, len(c.columns)+1+len(c.increments))}
@@ -88,14 +89,16 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 		}
 		same, err := storedEqual(ch.compareType(), before, after)
 		if err != nil {
-			return RowWrite{}, fmt.Errorf("patch: comparing column %s: %w", ch.column, err)
+			err = fmt.Errorf("patch: comparing column %s: %w", ch.column, err)
+			return RowWrite{}, err
 		}
 		write.Changed = write.Changed || !same
 		write.Values = append(write.Values, after)
 	}
 	if c.stamp != "" {
 		if c.stampSQL != "" {
-			return RowWrite{}, fmt.Errorf("patch: column %s is stamped by the SQL expression %s, which only a database evaluates", c.stamp, c.stampSQL)
+			err := fmt.Errorf("patch: column %s is stamped by the SQL expression %s, which only a database evaluates", c.stamp, c.stampSQL)
+			return RowWrite{}, err
 		}
 		write.Values = append(write.Values, core.FormatTimestamp(c.stampAt))
 	}
@@ -134,7 +137,8 @@ type storedRow struct {
 func (r *storedRow) value(column string) (any, error) {
 	v, ok := r.row(column)
 	if !ok {
-		return nil, fmt.Errorf("patch: the row holds no column %s", column)
+		err := fmt.Errorf("patch: the row holds no column %s", column)
+		return nil, err
 	}
 	return v, nil
 }
@@ -152,7 +156,8 @@ func (r *storedRow) document(column string) (any, error) {
 	}
 	doc, err = canonical.Decode(v)
 	if err != nil {
-		return nil, fmt.Errorf("patch: column %s: %w", column, err)
+		err = fmt.Errorf("patch: column %s: %w", column, err)
+		return nil, err
 	}
 	r.documents[column] = doc
 	return doc, nil
@@ -167,12 +172,15 @@ func (r *storedRow) increment(column string) (any, error) {
 	}
 	n, ok := v.(int64)
 	if !ok {
-		return nil, fmt.Errorf("patch: counter column %s holds %s, not an integer", column, gowalker.TypeText(reflect.TypeOf(v)))
+		err = fmt.Errorf("patch: counter column %s holds %s, not an integer", column, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	if n == math.MaxInt64 {
-		return nil, fmt.Errorf("patch: counter column %s holds %d, the largest integer it can", column, n)
+		err = fmt.Errorf("patch: counter column %s holds %d, the largest integer it can", column, n)
+		return nil, err
 	}
-	return n + 1, nil
+	increment := n + 1
+	return increment, nil
 }
 
 // apply is the value ch writes over the row's stored one.
@@ -185,11 +193,14 @@ func (ch *columnChange) apply(r *storedRow) (any, error) {
 		}
 		patch, err := ch.mergeDocument()
 		if err != nil {
-			return nil, fmt.Errorf("%s for %s: %w", ch.ops[0].Op, ch.ops[0].Path, err)
+			err = fmt.Errorf("%s for %s: %w", ch.ops[0].Op, ch.ops[0].Path, err)
+			return nil, err
 		}
-		return documentText(jsonmerge.Apply(doc, patch))
+		text, err := documentText(jsonmerge.Apply(doc, patch))
+		return text, err
 	case changeAppend:
-		return ch.appendTo(r)
+		appendTo, err := ch.appendTo(r)
+		return appendTo, err
 	case changeMembers:
 		doc, err := r.document(ch.column)
 		if err != nil {
@@ -202,23 +213,27 @@ func (ch *columnChange) apply(r *storedRow) (any, error) {
 				// an earlier one set.
 				err := decodeJSONDocument(e.value, &value)
 				if err != nil {
-					return nil, fmt.Errorf("%s for %s: %w", e.op.Op, e.op.Path, err)
+					err = fmt.Errorf("%s for %s: %w", e.op.Op, e.op.Path, err)
+					return nil, err
 				}
 			}
 			var applied bool
 			doc, applied = applyMember(doc, e.op.Op, e.member, value)
 			if !applied {
-				return nil, e.need.Err()
+				needErr := e.need.Err()
+				return nil, needErr
 			}
 		}
-		return documentText(doc)
+		text, documentTextErr := documentText(doc)
+		return text, documentTextErr
 	}
 	if ch.stored == nil {
 		return nil, nil
 	}
 	v, err := ch.stored()
 	if err != nil {
-		return nil, fmt.Errorf("marshaling value for %s: %w", ch.base.Path, err)
+		err = storageError(ch.base.Path, err)
+		return nil, err
 	}
 	return v, nil
 }
@@ -234,16 +249,25 @@ func (ch *columnChange) appendTo(r *storedRow) (any, error) {
 	if doc != nil {
 		arr, ok := doc.([]any)
 		if !ok {
-			return nil, fmt.Errorf("patch: column %s holds %s, not an array, to append to", ch.column, jsonKind(doc))
+			err = fmt.Errorf("patch: column %s holds %s, not an array, to append to", ch.column, jsonKind(doc))
+			return nil, err
 		}
 		elems = arr
 	}
 	for _, op := range ch.appends {
-		elems = append(elems, op.Value)
+		// An element no store holds names the operation appending it, as
+		// the statement's append of it does.
+		err := core.StoredInteger(op.appended())
+		if err != nil {
+			err = storageError(op.Path, err)
+			return nil, err
+		}
+		elems = append(elems, op.appended())
 	}
-	v, err := core.StorageValue(pathType(ch.ops[0].Schema), elems)
+	v, err := core.StorageValue(pathType(ch.ops[0].columnSchema()), elems)
 	if err != nil {
-		return nil, fmt.Errorf("marshaling value for %s: %w", ch.ops[0].Path, err)
+		err = storageError(ch.ops[0].Path, err)
+		return nil, err
 	}
 	return v, nil
 }
@@ -260,14 +284,16 @@ func (ch *columnChange) compareType() core.TypeInfo {
 		array := core.TypeInfo{Type: core.FieldTypeArray}
 		return array
 	}
-	return pathType(ch.schema)
+	compareType := pathType(ch.schema)
+	return compareType
 }
 
 // storedEqual reports whether a and b, two stored values of a column of
 // type t, are one value as Apply's Changed compares them.
 func storedEqual(t core.TypeInfo, a, b any) (bool, error) {
 	if a == nil || b == nil {
-		return a == nil && b == nil, nil
+		ok := a == nil && b == nil
+		return ok, nil
 	}
 	kind, byForm := canonical.KindOf(t)
 	if byForm && (kind == canonical.Document || kind.IsArray()) {
@@ -279,17 +305,20 @@ func storedEqual(t core.TypeInfo, a, b any) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return x == y, nil
+		ok := x == y
+		return ok, nil
 	}
 	switch t.Type {
 	case core.FieldTypeGeo, core.FieldTypeAny:
 		// No order: equal as stored.
-		return storedBytesEqual(a, b), nil
+		ok := storedBytesEqual(a, b)
+		return ok, nil
 	case core.FieldTypeFloat:
 		x, xok := a.(float64)
 		y, yok := b.(float64)
 		if xok && yok && x == 0 && y == 0 {
-			return math.Signbit(x) == math.Signbit(y), nil
+			ok := math.Signbit(x) == math.Signbit(y)
+			return ok, nil
 		}
 	}
 	order, err := core.CompareCanonical(t, a, b)
@@ -299,9 +328,11 @@ func storedEqual(t core.TypeInfo, a, b any) (bool, error) {
 		// timestamp in a date column), compares as stored, as SQLite's
 		// change predicate compares it; an undeclared type orders scalars
 		// of one kind, and values of two kinds differ.
-		return storedBytesEqual(a, b), nil
+		ok := storedBytesEqual(a, b)
+		return ok, nil
 	}
-	return order == 0, nil
+	ok := order == 0
+	return ok, nil
 }
 
 // storedBytesEqual reports whether a and b are equal as stored, text and
@@ -311,13 +342,17 @@ func storedBytesEqual(a, b any) bool {
 	y, ybytes := b.([]byte)
 	switch {
 	case xbytes && ybytes:
-		return bytes.Equal(x, y)
+		equal := bytes.Equal(x, y)
+		return equal
 	case xbytes:
-		return reflect.DeepEqual(string(x), b)
+		deepEqual := reflect.DeepEqual(string(x), b)
+		return deepEqual
 	case ybytes:
-		return reflect.DeepEqual(a, string(y))
+		deepEqual := reflect.DeepEqual(a, string(y))
+		return deepEqual
 	}
-	return reflect.DeepEqual(a, b)
+	deepEqual := reflect.DeepEqual(a, b)
+	return deepEqual
 }
 
 // documentText is doc, a document as encoding/json decodes one, as a row
@@ -327,7 +362,8 @@ func documentText(doc any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return string(text), nil
+	s := string(text)
+	return s, nil
 }
 
 // jsonKind names the JSON type of v, a decoded document.

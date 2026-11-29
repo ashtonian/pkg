@@ -49,16 +49,20 @@ func jsonKeyRuleOf(t reflect.Type) (jsonKeyRule, uint64) {
 	if !reads || !writes {
 		return jsonKeyRefused, 0
 	}
-	if implementsText(t, reflect.TypeFor[encoding.TextAppender]()) || implementsText(t, reflect.TypeFor[encoding.TextMarshaler]()) || implementsText(t, reflect.TypeFor[encoding.TextUnmarshaler]()) {
+	matched := implementsText(t, reflect.TypeFor[encoding.TextAppender]()) || implementsText(t, reflect.TypeFor[encoding.TextMarshaler]()) || implementsText(t, reflect.TypeFor[encoding.TextUnmarshaler]())
+	if matched {
 		return jsonKeyCodec, 0
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.String:
 		return jsonKeyString, 0
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return jsonKeySigned, uint64(1)<<(t.Bits()-1) - 1
+		n := uint64(1)<<(t.Bits()-1) - 1
+		return jsonKeySigned, n
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return jsonKeyUnsigned, math.MaxUint64 >> (64 - t.Bits())
+		var n uint64 = math.MaxUint64 >> (64 - t.Bits())
+		return jsonKeyUnsigned, n
 	}
 	return jsonKeyCodec, 0
 }
@@ -74,7 +78,8 @@ func jsonKeyRuleOf(t reflect.Type) (jsonKeyRule, uint64) {
 func jsonKeyAccess(t reflect.Type, pointers []reflect.Type) (reads, writes bool) {
 	reads = implementsText(t, reflect.TypeFor[encoding.TextUnmarshaler]())
 	writes = t.Implements(reflect.TypeFor[encoding.TextAppender]()) || t.Implements(reflect.TypeFor[encoding.TextMarshaler]())
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.String, reflect.Float32, reflect.Float64,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
@@ -82,7 +87,8 @@ func jsonKeyAccess(t reflect.Type, pointers []reflect.Type) (reads, writes bool)
 	case reflect.Interface:
 		// Decoding cannot choose a type for a non-empty interface; the empty
 		// one holds the name as a string.
-		return t.NumMethod() == 0, true
+		reads = t.NumMethod() == 0
+		return reads, true
 	case reflect.Pointer:
 		if !slices.Contains(pointers, t) {
 			elemReads, elemWrites := jsonKeyAccess(t.Elem(), append(pointers, t))
@@ -95,7 +101,8 @@ func jsonKeyAccess(t reflect.Type, pointers []reflect.Type) (reads, writes bool)
 // implementsText reports t or *t implementing iface, as encoding/json finds
 // a text method on an addressable value's pointer.
 func implementsText(t, iface reflect.Type) bool {
-	return t.Implements(iface) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(iface)
+	ok := t.Implements(iface) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(iface)
+	return ok
 }
 
 // JSONKey reads name, a member name as a decoder reads it, into a key of a
@@ -137,7 +144,8 @@ func (s *Shape) JSONKey(name string) (key reflect.Value, canonical string, ok bo
 			return reflect.Value{}, "", false
 		}
 		key.SetInt(n)
-		return key, strconv.FormatInt(n, 10), true
+		canonical = strconv.FormatInt(n, 10)
+		return key, canonical, true
 	case jsonKeyUnsigned:
 		key = reflect.New(s.typ).Elem()
 		if name == "null" {
@@ -148,9 +156,11 @@ func (s *Shape) JSONKey(name string) (key reflect.Value, canonical string, ok bo
 			return reflect.Value{}, "", false
 		}
 		key.SetUint(n)
-		return key, strconv.FormatUint(n, 10), true
+		canonical = strconv.FormatUint(n, 10)
+		return key, canonical, true
 	}
-	return codecJSONKey(s.typ, name)
+	key, canonical, ok = codecJSONKey(s.typ, name)
+	return key, canonical, ok
 }
 
 // IsCanonicalJSONKey reports whether name, a member name as a decoder reads
@@ -182,10 +192,12 @@ func (s *Shape) IsCanonicalJSONKey(name []byte) bool {
 		if negative {
 			limit++
 		}
-		return n <= limit
+		isCanonicalJSONKey := n <= limit
+		return isCanonicalJSONKey
 	case jsonKeyUnsigned:
 		n, ok := canonicalDigits(name)
-		return ok && n <= s.jsonKeyMax
+		isCanonicalJSONKey := ok && n <= s.jsonKeyMax
+		return isCanonicalJSONKey
 	}
 	read := string(name)
 	if !utf8.ValidString(read) {
@@ -193,7 +205,8 @@ func (s *Shape) IsCanonicalJSONKey(name []byte) bool {
 		read = string([]rune(read))
 	}
 	_, canonical, ok := codecJSONKey(s.typ, read)
-	return ok && canonical == read
+	isCanonicalJSONKey := ok && canonical == read
+	return isCanonicalJSONKey
 }
 
 // canonicalDigits reads base-10 digits without a leading zero, or "0", and
@@ -229,7 +242,8 @@ func (s *Shape) CheckJSONKey() error {
 	if s.jsonKey != jsonKeyRefused {
 		return nil
 	}
-	return failure("json key", ErrKey, s.typ, emptyPath, -1, errJSONKeyRefused)
+	err := failure("json key", ErrKey, s.typ, emptyPath, -1, errJSONKeyRefused)
+	return err
 }
 
 // codecJSONKey asks encoding/json for the key it reads name into and the
@@ -241,7 +255,8 @@ func codecJSONKey(t reflect.Type, name string) (reflect.Value, string, bool) {
 		return reflect.Value{}, "", false
 	}
 	read := reflect.New(reflect.MapOf(t, reflect.TypeFor[json.RawMessage]()))
-	if json.Unmarshal(raw, read.Interface()) != nil || read.Elem().Len() != 1 {
+	failed := json.Unmarshal(raw, read.Interface()) != nil || read.Elem().Len() != 1
+	if failed {
 		return reflect.Value{}, "", false
 	}
 	key := read.Elem().MapKeys()[0]
@@ -250,7 +265,8 @@ func codecJSONKey(t reflect.Type, name string) (reflect.Value, string, bool) {
 		return reflect.Value{}, "", false
 	}
 	var names map[string]json.RawMessage
-	if json.Unmarshal(written, &names) != nil || len(names) != 1 {
+	err = json.Unmarshal(written, &names)
+	if err != nil || len(names) != 1 {
 		return reflect.Value{}, "", false
 	}
 	for canonical := range names {

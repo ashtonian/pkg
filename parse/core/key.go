@@ -29,7 +29,8 @@ func KeyText(key Key) string {
 	for i, v := range key {
 		texts[i] = keyValueText(v)
 	}
-	return joinKeyTexts(texts)
+	keyText := joinKeyTexts(texts)
+	return keyText
 }
 
 // NormalizeKey is key with each value in its column's canonical form,
@@ -45,7 +46,8 @@ func KeyText(key Key) string {
 // position.
 func NormalizeKey(types []TypeInfo, key Key) (Key, error) {
 	if len(key) != len(types) {
-		return nil, fmt.Errorf("%d values for the %d key columns", len(key), len(types))
+		err := fmt.Errorf("%d values for the %d key columns", len(key), len(types))
+		return nil, err
 	}
 	out := make(Key, len(key))
 	for i, v := range key {
@@ -66,7 +68,10 @@ type KeyValueError struct {
 	Err   error
 }
 
-func (e *KeyValueError) Error() string { return fmt.Sprintf("key value %d: %v", e.Index, e.Err) }
+func (e *KeyValueError) Error() string {
+	msg := fmt.Sprintf("key value %d: %v", e.Index, e.Err)
+	return msg
+}
 
 func (e *KeyValueError) Unwrap() error { return e.Err }
 
@@ -74,14 +79,16 @@ func (e *KeyValueError) Unwrap() error { return e.Err }
 // (NormalizeKey).
 func normalizeKeyValue(t TypeInfo, v any) (any, error) {
 	if !IsKeyType(t.Type) {
-		return nil, fmt.Errorf("a %s value is no key value", t.Type)
+		err := fmt.Errorf("a %s value is no key value", t.Type)
+		return nil, err
 	}
 	stored, _, err := StoredValue(v)
 	if err != nil {
 		return nil, err
 	}
 	// NULL is nil here, which NormalizeScalar refuses for every key type.
-	return NormalizeScalar(t.Type, t.NumberKind, stored)
+	keyValue, err := NormalizeScalar(t.Type, t.NumberKind, stored)
+	return keyValue, err
 }
 
 // KeyTextOf is KeyText of key, each value read as its column's type,
@@ -104,11 +111,13 @@ func KeyTextOf(types []TypeInfo, key Key) (string, error) {
 	for i, v := range normalized {
 		text, err := normalizedText(types[i], v)
 		if err != nil {
-			return "", fmt.Errorf("key value %d: %w", i, err)
+			err = fmt.Errorf("key value %d: %w", i, err)
+			return "", err
 		}
 		texts[i] = text
 	}
-	return joinKeyTexts(texts), nil
+	keyTextOf := joinKeyTexts(texts)
+	return keyTextOf, nil
 }
 
 // normalizedText is the text of a normalized key value n of type t
@@ -119,12 +128,14 @@ func normalizedText(t TypeInfo, n any) (string, error) {
 		err := fmt.Errorf("%s value %s has no canonical text", t.Type, gowalker.TypeText(reflect.TypeOf(n)))
 		return "", err
 	}
-	return s.CanonicalText(t)
+	sCanonicalText, err := s.CanonicalText(t)
+	return sCanonicalText, err
 }
 
 func joinKeyTexts(texts []string) string {
 	if len(texts) == 1 {
-		return texts[0]
+		keyTexts := texts[0]
+		return keyTexts
 	}
 	var b strings.Builder
 	b.WriteByte('[')
@@ -135,7 +146,8 @@ func joinKeyTexts(texts []string) string {
 		writeJSONText(&b, text)
 	}
 	b.WriteByte(']')
-	return b.String()
+	keyTexts := b.String()
+	return keyTexts
 }
 
 func keyValueText(v any) string {
@@ -143,11 +155,14 @@ func keyValueText(v any) string {
 	case string:
 		return x
 	case []byte:
-		return string(x)
+		valueText := string(x)
+		return valueText
 	case fmt.Stringer:
-		return x.String()
+		valueText := x.String()
+		return valueText
 	default:
-		return fmt.Sprintf("%v", v)
+		valueText := fmt.Sprintf("%v", v)
+		return valueText
 	}
 }
 

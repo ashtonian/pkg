@@ -19,16 +19,18 @@ import (
 // dnsAnswers supplies deterministic A answers through the real Go resolver.
 func dnsAnswers(t *testing.T, addresses ...[4]byte) *net.Resolver {
 	t.Helper()
-	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	answers := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		client, server := net.Pipe()
 		go func() {
 			defer server.Close()
 			var size [2]byte
-			if _, err := io.ReadFull(server, size[:]); err != nil {
+			_, err := io.ReadFull(server, size[:])
+			if err != nil {
 				return
 			}
 			query := make([]byte, binary.BigEndian.Uint16(size[:]))
-			if _, err := io.ReadFull(server, query); err != nil {
+			_, err = io.ReadFull(server, query)
+			if err != nil {
 				return
 			}
 			if len(query) < 17 {
@@ -55,12 +57,14 @@ func dnsAnswers(t *testing.T, addresses ...[4]byte) *net.Resolver {
 				}
 			}
 			binary.BigEndian.PutUint16(size[:], uint16(len(answer)))
-			if _, err := server.Write(append(size[:], answer...)); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			_, err = server.Write(append(size[:], answer...))
+			if err != nil && !errors.Is(err, io.ErrClosedPipe) {
 				t.Errorf("DNS fixture: %v", err)
 			}
 		}()
 		return client, nil
 	}}
+	return answers
 }
 
 func TestEgressResolvedAddressesRedirectAndProxy(t *testing.T) {
@@ -115,4 +119,7 @@ func TestEgressResolvedAddressesRedirectAndProxy(t *testing.T) {
 	}
 }
 
-func serverURL(r *http.Request) string { return "http://" + r.Host + "/private" }
+func serverURL(r *http.Request) string {
+	url := "http://" + r.Host + "/private"
+	return url
+}

@@ -20,7 +20,8 @@ func (m *writeOnceMap[K, V]) load(key K) (V, bool) {
 		var zero V
 		return zero, false
 	}
-	return v.(V), true
+	value := v.(V)
+	return value, true
 }
 
 // publish keeps v for key and returns it, unless a value is already held

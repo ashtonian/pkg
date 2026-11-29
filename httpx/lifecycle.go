@@ -34,10 +34,11 @@ type Lifecycle struct {
 // [Lifecycle]. A nil or closed Lifecycle fails the build with an error wrapping
 // ErrInvalidConfig.
 func WithLifecycle(l *Lifecycle) Option {
-	return func(cfg *clientConfig) {
+	option := func(cfg *clientConfig) {
 		cfg.lifecycle = l
 		cfg.lifecycleSet = true
 	}
+	return option
 }
 
 // Close stops every registered build, newest first: it closes the build's
@@ -68,7 +69,8 @@ func (l *Lifecycle) register(b *buildOwner) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
-		return invalidConfig("lifecycle is closed")
+		err := invalidConfig("lifecycle is closed")
+		return err
 	}
 	l.builds = append(l.builds, b)
 	return nil
@@ -82,7 +84,8 @@ type buildOwner struct {
 
 // ownBase records the base transport the build constructed.
 func (o *buildOwner) ownBase(rt http.RoundTripper) {
-	if c, ok := rt.(idleConnectionsCloser); ok {
+	c, ok := rt.(idleConnectionsCloser)
+	if ok {
 		o.base = c
 	}
 }
@@ -96,7 +99,8 @@ func (o *buildOwner) adopt(layer, input http.RoundTripper) {
 	if !ok {
 		return
 	}
-	if in, _ := input.(*CacheTransport); in == c {
+	in, _ := input.(*CacheTransport)
+	if in == c {
 		return // a pass-through layer handed back what it was given
 	}
 	if c.adoptable.CompareAndSwap(true, false) {
@@ -109,7 +113,8 @@ func (o *buildOwner) finish(l *Lifecycle) error {
 	if l == nil {
 		return nil
 	}
-	return l.register(o)
+	err := l.register(o)
+	return err
 }
 
 // stop closes the caches outermost first, then the idle connections of the
@@ -122,7 +127,8 @@ func (o *buildOwner) stop() error {
 	if o.base != nil {
 		o.base.CloseIdleConnections()
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // stopOnError releases what a failed build constructed.
@@ -149,16 +155,20 @@ func newLayerCache(base http.RoundTripper, store CacheStore, opts ...CacheOption
 // ErrInvalidConfig.
 func (c Chain) BuildWithLifecycle(l *Lifecycle, base http.RoundTripper) (http.RoundTripper, error) {
 	if l == nil {
-		return nil, invalidConfig("chain: lifecycle is nil")
+		err := invalidConfig("chain: lifecycle is nil")
+		return nil, err
 	}
-	return c.build(base, l)
+	roundTripper, err := c.build(base, l)
+	return roundTripper, err
 }
 
 // ClientWithLifecycle is [Chain.Client], registering what the chain constructs
 // with l as [Chain.BuildWithLifecycle] does.
 func (c Chain) ClientWithLifecycle(l *Lifecycle, base http.RoundTripper, timeout time.Duration) (*http.Client, error) {
 	if l == nil {
-		return nil, invalidConfig("chain: lifecycle is nil")
+		err := invalidConfig("chain: lifecycle is nil")
+		return nil, err
 	}
-	return c.client(base, timeout, l)
+	clientWithLifecycle, err := c.client(base, timeout, l)
+	return clientWithLifecycle, err
 }

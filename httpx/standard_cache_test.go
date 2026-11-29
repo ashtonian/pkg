@@ -37,14 +37,16 @@ func TestNewStandard_NoDefaultResponseCache(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return string(b)
+		s := string(b)
+		return s
 	}
 
 	b1, b2 := get(), get()
 	if b1 == b2 {
 		t.Fatalf("NewStandard served a cached body without opting into caching (both %q)", b1)
 	}
-	if got := hits.Load(); got != 2 {
+	got := hits.Load()
+	if got != 2 {
 		t.Fatalf("expected 2 server hits (no default caching), got %d", got)
 	}
 }

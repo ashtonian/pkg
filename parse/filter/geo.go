@@ -93,7 +93,8 @@ const maxDistanceMeters = 40_075_000
 func ParseDistance(s string) (float64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return 0, fmt.Errorf("empty distance string")
+		err := fmt.Errorf("empty distance string")
+		return 0, err
 	}
 
 	// Find where the numeric part ends and the unit begins.
@@ -110,26 +111,31 @@ func ParseDistance(s string) (float64, error) {
 	unit := strings.ToLower(s[unitStart:])
 
 	if numStr == "" {
-		return 0, fmt.Errorf("no numeric value in distance %q", s)
+		err := fmt.Errorf("no numeric value in distance %q", s)
+		return 0, err
 	}
 
 	value, err := strconv.ParseFloat(numStr, 64)
 	if err != nil {
-		return 0, fmt.Errorf("invalid numeric value in distance %q: %w", s, err)
+		err = fmt.Errorf("invalid numeric value in distance %q: %w", s, err)
+		return 0, err
 	}
 
 	if value <= 0 {
-		return 0, fmt.Errorf("distance must be positive, got %v", value)
+		err = fmt.Errorf("distance must be positive, got %v", value)
+		return 0, err
 	}
 
 	factor, ok := distanceUnits[unit]
 	if !ok {
-		return 0, fmt.Errorf("unknown distance unit %q (supported: m, km, mi, ft, yd)", unit)
+		err = fmt.Errorf("unknown distance unit %q (supported: m, km, mi, ft, yd)", unit)
+		return 0, err
 	}
 
 	meters := value * factor
 	if meters > maxDistanceMeters {
-		return 0, fmt.Errorf("distance %.0fm exceeds Earth circumference (%.0fm)", meters, float64(maxDistanceMeters))
+		err = fmt.Errorf("distance %.0fm exceeds Earth circumference (%.0fm)", meters, float64(maxDistanceMeters))
+		return 0, err
 	}
 
 	return meters, nil
@@ -140,32 +146,41 @@ func ParseDistance(s string) (float64, error) {
 // ValidateGeoPoint checks that lat/lon are within valid ranges.
 func ValidateGeoPoint(lat, lon float64) error {
 	if lat < -90 || lat > 90 {
-		return fmt.Errorf("latitude %v out of range [-90, 90]", lat)
+		err := fmt.Errorf("latitude %v out of range [-90, 90]", lat)
+		return err
 	}
 	if lon < -180 || lon > 180 {
-		return fmt.Errorf("longitude %v out of range [-180, 180]", lon)
+		err := fmt.Errorf("longitude %v out of range [-180, 180]", lon)
+		return err
 	}
 	if math.IsNaN(lat) || math.IsNaN(lon) || math.IsInf(lat, 0) || math.IsInf(lon, 0) {
-		return fmt.Errorf("latitude and longitude must be finite numbers")
+		err := fmt.Errorf("latitude and longitude must be finite numbers")
+		return err
 	}
 	return nil
 }
 
 // ValidateGeoBoundingBox checks that the bounding box is valid.
 func ValidateGeoBoundingBox(bb *GeoBoundingBox) error {
-	if err := ValidateGeoPoint(bb.TopLeft.Lat, bb.TopLeft.Lon); err != nil {
-		return fmt.Errorf("top_left: %w", err)
+	err := ValidateGeoPoint(bb.TopLeft.Lat, bb.TopLeft.Lon)
+	if err != nil {
+		err = fmt.Errorf("top_left: %w", err)
+		return err
 	}
-	if err := ValidateGeoPoint(bb.BottomRight.Lat, bb.BottomRight.Lon); err != nil {
-		return fmt.Errorf("bottom_right: %w", err)
+	err = ValidateGeoPoint(bb.BottomRight.Lat, bb.BottomRight.Lon)
+	if err != nil {
+		err = fmt.Errorf("bottom_right: %w", err)
+		return err
 	}
 	if bb.TopLeft.Lat <= bb.BottomRight.Lat {
-		return fmt.Errorf("top_left.lat (%v) must be greater than bottom_right.lat (%v)", bb.TopLeft.Lat, bb.BottomRight.Lat)
+		err = fmt.Errorf("top_left.lat (%v) must be greater than bottom_right.lat (%v)", bb.TopLeft.Lat, bb.BottomRight.Lat)
+		return err
 	}
 	// Reordering the longitudes would turn a box meant to cross the
 	// antimeridian into its complement; such boxes are not supported.
 	if bb.TopLeft.Lon >= bb.BottomRight.Lon {
-		return fmt.Errorf("top_left.lon (%v) must be less than bottom_right.lon (%v); boxes crossing the antimeridian are not supported", bb.TopLeft.Lon, bb.BottomRight.Lon)
+		err = fmt.Errorf("top_left.lon (%v) must be less than bottom_right.lon (%v); boxes crossing the antimeridian are not supported", bb.TopLeft.Lon, bb.BottomRight.Lon)
+		return err
 	}
 	return nil
 }
@@ -173,14 +188,18 @@ func ValidateGeoBoundingBox(bb *GeoBoundingBox) error {
 // ValidateGeoPolygon checks that the polygon has valid points.
 func ValidateGeoPolygon(p *GeoPolygon) error {
 	if len(p.Points) < 3 {
-		return fmt.Errorf("polygon requires at least 3 points, got %d", len(p.Points))
+		err := fmt.Errorf("polygon requires at least 3 points, got %d", len(p.Points))
+		return err
 	}
 	if len(p.Points) > 100 {
-		return fmt.Errorf("polygon exceeds maximum of 100 points, got %d", len(p.Points))
+		err := fmt.Errorf("polygon exceeds maximum of 100 points, got %d", len(p.Points))
+		return err
 	}
 	for i, pt := range p.Points {
-		if err := ValidateGeoPoint(pt.Lat, pt.Lon); err != nil {
-			return fmt.Errorf("point[%d]: %w", i, err)
+		err := ValidateGeoPoint(pt.Lat, pt.Lon)
+		if err != nil {
+			err = fmt.Errorf("point[%d]: %w", i, err)
+			return err
 		}
 	}
 	return nil
@@ -195,7 +214,8 @@ func validateGeoValue(field *FieldSchema, value any) error {
 	var err error
 	switch v := value.(type) {
 	case *GeoDistance:
-		if err = ValidateGeoPoint(v.Lat, v.Lon); err == nil {
+		err = ValidateGeoPoint(v.Lat, v.Lon)
+		if err == nil {
 			code = ECodeInvalidDistance
 			_, err = ParseDistance(v.Distance)
 		}
@@ -208,7 +228,8 @@ func validateGeoValue(field *FieldSchema, value any) error {
 		err = fmt.Errorf("unexpected geo value %s", gowalker.TypeText(reflect.TypeOf(value)))
 	}
 	if err != nil {
-		return core.NewError(code, err.Error(), core.WithField(field.ExternalName), core.WithCause(err))
+		err = core.NewError(code, err.Error(), core.WithField(field.ExternalName), core.WithCause(err))
+		return err
 	}
 	return nil
 }
@@ -220,69 +241,91 @@ func validateGeoValue(field *FieldSchema, value any) error {
 func parseGeoValue(field *FieldSchema, op FilterOperator, value any) (any, error) {
 	obj, ok := value.(map[string]any)
 	if !ok {
-		return nil, fieldError(ECodeInvalidGeoCoords, field.ExternalName, fmt.Sprintf("geo operator %s requires an object value", op))
+		err := fieldError(ECodeInvalidGeoCoords, field.ExternalName, fmt.Sprintf("geo operator %s requires an object value", op))
+		return nil, err
 	}
 
 	switch op {
 	case OpNear:
-		return parseGeoDistanceValue(field.ExternalName, obj)
+		geoValue, err := parseGeoDistanceValue(field.ExternalName, obj)
+		return geoValue, err
 	case OpWithin:
-		return parseGeoWithinValue(field.ExternalName, obj)
+		geoValue, err := parseGeoWithinValue(field.ExternalName, obj)
+		return geoValue, err
 	case OpIntersects:
-		return parseGeoWithinValue(field.ExternalName, obj)
+		geoValue, err := parseGeoWithinValue(field.ExternalName, obj)
+		return geoValue, err
 	default:
-		return nil, fieldError(ECodeInvalidOperator, field.ExternalName, fmt.Sprintf("unknown geo operator %s", op))
+		err := fieldError(ECodeInvalidOperator, field.ExternalName, fmt.Sprintf("unknown geo operator %s", op))
+		return nil, err
 	}
 }
 
 func parseGeoDistanceValue(fieldName string, obj map[string]any) (*GeoDistance, error) {
 	lat, ok := toFloat64(obj[geoMemberLat])
 	if !ok {
-		return nil, fieldError(ECodeInvalidGeoCoords, fieldName, "$near requires numeric 'lat'")
+		err := fieldError(ECodeInvalidGeoCoords, fieldName, "$near requires numeric 'lat'")
+		return nil, err
 	}
 	lon, ok := toFloat64(obj[geoMemberLon])
 	if !ok {
-		return nil, fieldError(ECodeInvalidGeoCoords, fieldName, "$near requires numeric 'lon'")
+		err := fieldError(ECodeInvalidGeoCoords, fieldName, "$near requires numeric 'lon'")
+		return nil, err
 	}
 	distStr, ok := obj[geoMemberDistance].(string)
 	if !ok || distStr == "" {
-		return nil, fieldError(ECodeInvalidDistance, fieldName, "$near requires string 'distance' (e.g., \"5km\")")
+		err := fieldError(ECodeInvalidDistance, fieldName, "$near requires string 'distance' (e.g., \"5km\")")
+		return nil, err
 	}
 
-	if err := ValidateGeoPoint(lat, lon); err != nil {
-		return nil, fieldError(ECodeInvalidGeoCoords, fieldName, err.Error())
+	err := ValidateGeoPoint(lat, lon)
+	if err != nil {
+		err = fieldError(ECodeInvalidGeoCoords, fieldName, err.Error())
+		return nil, err
 	}
-	if _, err := ParseDistance(distStr); err != nil {
-		return nil, fieldError(ECodeInvalidDistance, fieldName, err.Error())
+	_, err = ParseDistance(distStr)
+	if err != nil {
+		err = fieldError(ECodeInvalidDistance, fieldName, err.Error())
+		return nil, err
 	}
 
-	return &GeoDistance{Lat: lat, Lon: lon, Distance: distStr}, nil
+	geoDistanceValue := &GeoDistance{Lat: lat, Lon: lon, Distance: distStr}
+	return geoDistanceValue, nil
 }
 
 func parseGeoWithinValue(fieldName string, obj map[string]any) (any, error) {
 	// Detect shape: bbox has "top_left"/"bottom_right", polygon has "points".
-	if _, hasTL := obj[geoMemberTopLeft]; hasTL {
-		return parseGeoBBoxValue(fieldName, obj)
+	_, hasTL := obj[geoMemberTopLeft]
+	if hasTL {
+		geoWithinValue, err := parseGeoBBoxValue(fieldName, obj)
+		return geoWithinValue, err
 	}
-	if _, hasPoints := obj[geoMemberPoints]; hasPoints {
-		return parseGeoPolygonValue(fieldName, obj)
+	_, hasPoints := obj[geoMemberPoints]
+	if hasPoints {
+		geoWithinValue, err := parseGeoPolygonValue(fieldName, obj)
+		return geoWithinValue, err
 	}
-	return nil, fieldError(ECodeInvalidGeoCoords, fieldName, "$within requires 'top_left'/'bottom_right' (bbox) or 'points' (polygon)")
+	err := fieldError(ECodeInvalidGeoCoords, fieldName, "$within requires 'top_left'/'bottom_right' (bbox) or 'points' (polygon)")
+	return nil, err
 }
 
 func parseGeoBBoxValue(fieldName string, obj map[string]any) (*GeoBoundingBox, error) {
 	tl, err := extractGeoPoint(obj[geoMemberTopLeft])
 	if err != nil {
-		return nil, fieldError(ECodeInvalidGeoCoords, fieldName, fmt.Sprintf("top_left: %v", err))
+		err = fieldError(ECodeInvalidGeoCoords, fieldName, fmt.Sprintf("top_left: %v", err))
+		return nil, err
 	}
 	br, err := extractGeoPoint(obj[geoMemberBottomRight])
 	if err != nil {
-		return nil, fieldError(ECodeInvalidGeoCoords, fieldName, fmt.Sprintf("bottom_right: %v", err))
+		err = fieldError(ECodeInvalidGeoCoords, fieldName, fmt.Sprintf("bottom_right: %v", err))
+		return nil, err
 	}
 
 	bb := &GeoBoundingBox{TopLeft: *tl, BottomRight: *br}
-	if err := ValidateGeoBoundingBox(bb); err != nil {
-		return nil, fieldError(ECodeInvalidGeoCoords, fieldName, err.Error())
+	err = ValidateGeoBoundingBox(bb)
+	if err != nil {
+		err = fieldError(ECodeInvalidGeoCoords, fieldName, err.Error())
+		return nil, err
 	}
 	return bb, nil
 }
@@ -290,21 +333,25 @@ func parseGeoBBoxValue(fieldName string, obj map[string]any) (*GeoBoundingBox, e
 func parseGeoPolygonValue(fieldName string, obj map[string]any) (*GeoPolygon, error) {
 	arr, ok := obj[geoMemberPoints].([]any)
 	if !ok {
-		return nil, fieldError(ECodeInvalidGeoPolygon, fieldName, "'points' must be an array")
+		err := fieldError(ECodeInvalidGeoPolygon, fieldName, "'points' must be an array")
+		return nil, err
 	}
 
 	points := make([]GeoPoint, 0, len(arr))
 	for i, item := range arr {
 		pt, err := extractGeoPoint(item)
 		if err != nil {
-			return nil, fieldError(ECodeInvalidGeoCoords, fieldName, fmt.Sprintf("points[%d]: %v", i, err))
+			err = fieldError(ECodeInvalidGeoCoords, fieldName, fmt.Sprintf("points[%d]: %v", i, err))
+			return nil, err
 		}
 		points = append(points, *pt)
 	}
 
 	poly := &GeoPolygon{Points: points}
-	if err := ValidateGeoPolygon(poly); err != nil {
-		return nil, fieldError(ECodeInvalidGeoPolygon, fieldName, err.Error())
+	err := ValidateGeoPolygon(poly)
+	if err != nil {
+		err = fieldError(ECodeInvalidGeoPolygon, fieldName, err.Error())
+		return nil, err
 	}
 	return poly, nil
 }
@@ -312,20 +359,25 @@ func parseGeoPolygonValue(fieldName string, obj map[string]any) (*GeoPolygon, er
 func extractGeoPoint(v any) (*GeoPoint, error) {
 	obj, ok := v.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("expected object with lat/lon, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("expected object with lat/lon, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	lat, ok := toFloat64(obj[geoMemberLat])
 	if !ok {
-		return nil, fmt.Errorf("missing or invalid 'lat'")
+		err := fmt.Errorf("missing or invalid 'lat'")
+		return nil, err
 	}
 	lon, ok := toFloat64(obj[geoMemberLon])
 	if !ok {
-		return nil, fmt.Errorf("missing or invalid 'lon'")
-	}
-	if err := ValidateGeoPoint(lat, lon); err != nil {
+		err := fmt.Errorf("missing or invalid 'lon'")
 		return nil, err
 	}
-	return &GeoPoint{Lat: lat, Lon: lon}, nil
+	err := ValidateGeoPoint(lat, lon)
+	if err != nil {
+		return nil, err
+	}
+	geoPoint := &GeoPoint{Lat: lat, Lon: lon}
+	return geoPoint, nil
 }
 
 func toFloat64(v any) (float64, bool) {
@@ -333,7 +385,8 @@ func toFloat64(v any) (float64, bool) {
 		return 0, false
 	}
 	f, err := core.NormalizeFloat(v, reflect.Float64)
-	return f, err == nil
+	ok := err == nil
+	return f, ok
 }
 
 // --- Tag Parsing ---
@@ -355,15 +408,19 @@ func parseGeoTag(tags *core.Tags) (*GeoFieldConfig, error) {
 	switch cfg.StorageType {
 	case GeoStorageJSONB, GeoStorageGeography, GeoStorageGeometry:
 	default:
-		return nil, fmt.Errorf("geo storage %q: want jsonb, geography or geometry", cfg.StorageType)
+		err := fmt.Errorf("geo storage %q: want jsonb, geography or geometry", cfg.StorageType)
+		return nil, err
 	}
-	if tag := tags.GeoSRID; tag != "" {
-		n, err := strconv.Atoi(tag)
+	geoSRID := tags.GeoSRID
+	if geoSRID != "" {
+		n, err := strconv.Atoi(geoSRID)
 		if err != nil || n <= 0 {
-			return nil, fmt.Errorf("geo_srid %q: want a positive integer", tag)
+			err = fmt.Errorf("geo_srid %q: want a positive integer", geoSRID)
+			return nil, err
 		}
 		if n != wgs84 && cfg.StorageType != GeoStorageGeometry {
-			return nil, fmt.Errorf("geo_srid %d: %s storage holds WGS 84 (4326) coordinates", n, cfg.StorageType)
+			err = fmt.Errorf("geo_srid %d: %s storage holds WGS 84 (4326) coordinates", n, cfg.StorageType)
+			return nil, err
 		}
 		cfg.SRID = n
 	}
@@ -376,11 +433,13 @@ func parseGeoTag(tags *core.Tags) (*GeoFieldConfig, error) {
 			continue
 		}
 		if cfg.StorageType != GeoStorageJSONB {
-			return nil, fmt.Errorf("%s applies to jsonb storage only", k.tag)
+			err := fmt.Errorf("%s applies to jsonb storage only", k.tag)
+			return nil, err
 		}
 		key := strings.TrimPrefix(tag, "$.")
 		if key == tag || !geoKeyRe.MatchString(key) {
-			return nil, fmt.Errorf("%s %q: want $.member with an identifier member name", k.tag, tag)
+			err := fmt.Errorf("%s %q: want $.member with an identifier member name", k.tag, tag)
+			return nil, err
 		}
 		*k.dst = key
 	}
@@ -401,10 +460,12 @@ func polygonWKT(p *GeoPolygon) string {
 		b.WriteString(strconv.FormatFloat(pt.Lat, 'g', -1, 64))
 	}
 	b.WriteString("))")
-	return b.String()
+	wkt := b.String()
+	return wkt
 }
 
 // isGeoOp returns true if the operator is a geo-spatial operator.
 func isGeoOp(op FilterOperator) bool {
-	return op == OpNear || op == OpWithin || op == OpIntersects
+	ok := op == OpNear || op == OpWithin || op == OpIntersects
+	return ok
 }

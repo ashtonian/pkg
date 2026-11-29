@@ -423,8 +423,8 @@ func crdbCoordinate(text string) string {
 }
 
 // MarshalValue is PostgresDialect.MarshalValue: CockroachDB reads the same SQL.
-func (d CockroachDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
-	return pgMarshalValue(d, value, t)
+func (CockroachDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
+	return pgMarshalValue(value, t)
 }
 
 // StoresAsText is PostgresDialect.StoresAsText: CockroachDB reads the same SQL.
@@ -579,8 +579,8 @@ func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func
 }
 
 // ArrayAppend is PostgresDialect.ArrayAppend: CockroachDB reads the same SQL.
-func (CockroachDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
-	return pgArrayAppend(array, element, bind)
+func (d CockroachDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+	return pgArrayAppend(d, array, element, t, bind)
 }
 
 // MemberDocument is PostgresDialect.MemberDocument: CockroachDB reads the same SQL.
@@ -656,3 +656,25 @@ func (CockroachDialect) readsAsNull(t core.FieldType, v any) bool {
 func (d CockroachDialect) pathNumberBound(ph string) string {
 	return pgPathNumberBound(d, ph)
 }
+
+// param is PostgresDialect.param: CockroachDB's column types read the same
+// canonical text in every query mode.
+func (CockroachDialect) param(t core.TypeInfo, v any) (any, error) {
+	return pgColumnParam(t, v)
+}
+
+// rangeBound is PostgresDialect.rangeBound: CockroachDB compares a DECIMAL
+// bound with an INT8 or a FLOAT8 column by value too.
+func (CockroachDialect) rangeBound(bound float64, ph string) (any, string, error) {
+	return pgRangeBound(bound, ph)
+}
+
+// includeSQL is PostgresDialect.includeSQL: CockroachDB reads the same SQL.
+func (d CockroachDialect) includeSQL(r *pairRead) (string, error) { return pgInclude(d, r) }
+
+// expandSQL is PostgresDialect.expandSQL: CockroachDB reads the same SQL.
+func (d CockroachDialect) expandSQL(r *pairRead) (string, error) { return pgExpand(d, r) }
+
+// pairSpelling is PostgresDialect.pairSpelling: a junction column's own
+// comparison merges spellings as PostgreSQL's does.
+func (CockroachDialect) pairSpelling() pairSpelling { return pgPairSpelling() }

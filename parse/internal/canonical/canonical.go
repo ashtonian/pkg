@@ -42,7 +42,8 @@ const arrayKind = "array"
 
 // IsArray reports whether k compares a native array.
 func (k Kind) IsArray() bool {
-	return k == arrayKind || strings.HasPrefix(string(k), arrayKind+":")
+	isArray := k == arrayKind || strings.HasPrefix(string(k), arrayKind+":")
+	return isArray
 }
 
 // KindOf is how a column of type t compares, false for one compared as it
@@ -54,11 +55,13 @@ func KindOf(t core.TypeInfo) (Kind, bool) {
 		return Document, true
 	case t.Type == core.FieldTypeArray:
 		if core.IsKeyType(t.Elem) {
-			return Kind(arrayKind + ":" + string(t.Elem)), true
+			kind := Kind(arrayKind + ":" + string(t.Elem))
+			return kind, true
 		}
 		return Kind(arrayKind), true
 	case valueType(t.Type):
-		return Kind(t.Type), true
+		kind := Kind(t.Type)
+		return kind, true
 	}
 	return "", false
 }
@@ -70,7 +73,8 @@ func ParseKind(name string) (Kind, bool) {
 		return kind, true
 	}
 	elem, found := strings.CutPrefix(name, arrayKind+":")
-	return kind, found && core.IsKeyType(core.FieldType(elem))
+	ok := found && core.IsKeyType(core.FieldType(elem))
+	return kind, ok
 }
 
 // valueType reports whether t is a type whose stored text can spell one
@@ -114,18 +118,21 @@ func Text(kind Kind, v any) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return encode(numerics(doc))
+		text, err := encode(numerics(doc))
+		return text, err
 	case kind.IsArray():
 		elems, err := Decode(v)
 		if err != nil {
 			return "", err
 		}
 		_, elem, _ := strings.Cut(string(kind), ":")
-		return encode(elements(core.FieldType(elem), elems))
+		text, err := encode(elements(core.FieldType(elem), elems))
+		return text, err
 	case kind == Kind(core.FieldTypeDecimal):
 		text, ok := decimals.Value(v)
 		if !ok {
-			return "", fmt.Errorf("%s holds no decimal", gowalker.TypeText(reflect.TypeOf(v)))
+			err := fmt.Errorf("%s holds no decimal", gowalker.TypeText(reflect.TypeOf(v)))
+			return "", err
 		}
 		return text, nil
 	}
@@ -135,7 +142,8 @@ func Text(kind Kind, v any) (string, error) {
 	}
 	text, ok := normalized.(string)
 	if !ok {
-		return "", fmt.Errorf("%s has no canonical text", kind)
+		err = fmt.Errorf("%s has no canonical text", kind)
+		return "", err
 	}
 	return text, nil
 }
@@ -160,7 +168,8 @@ func Value(kind Kind, v any) (any, error) {
 		return nil, nil
 	}
 	if kind == Document || kind.IsArray() {
-		return Text(kind, v)
+		text, err := Text(kind, v)
+		return text, err
 	}
 	_, blob := v.([]byte)
 	if blob {
@@ -190,21 +199,25 @@ func Decode(v any) (any, error) {
 	case json.RawMessage:
 		text = d
 	default:
-		return nil, fmt.Errorf("a stored document is JSON text, not %s", gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("a stored document is JSON text, not %s", gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	if !utf8.Valid(text) {
-		return nil, errors.New("decoding the stored document: its text is not valid UTF-8")
+		err := errors.New("decoding the stored document: its text is not valid UTF-8")
+		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(text))
 	dec.UseNumber()
 	var doc any
 	err := dec.Decode(&doc)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the stored document: %w", err)
+		err = fmt.Errorf("decoding the stored document: %w", err)
+		return nil, err
 	}
 	_, err = dec.Token()
 	if !errors.Is(err, io.EOF) {
-		return nil, errors.New("decoding the stored document: text follows its value")
+		err = errors.New("decoding the stored document: text follows its value")
+		return nil, err
 	}
 	return doc, nil
 }
@@ -217,9 +230,11 @@ func encode(doc any) (string, error) {
 	enc.SetEscapeHTML(false)
 	err := enc.Encode(doc)
 	if err != nil {
-		return "", fmt.Errorf("encoding the stored document: %w", err)
+		err = fmt.Errorf("encoding the stored document: %w", err)
+		return "", err
 	}
-	return strings.TrimSuffix(b.String(), "\n"), nil
+	trimmed := strings.TrimSuffix(b.String(), "\n")
+	return trimmed, nil
 }
 
 // numerics is doc, a decoded document, with each number in its form
@@ -235,7 +250,8 @@ func numerics(doc any) any {
 			d[i] = numerics(v)
 		}
 	case json.Number:
-		return numberForm(d)
+		form := numberForm(d)
+		return form
 	}
 	return doc
 }

@@ -80,11 +80,14 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 	if !exact {
 		probe = p.field("")
 	}
-	if safe := diagnosticPath(root, probe); len(safe) < len(probe) {
-		return UnknownKey{Key: safe.orRoot()}
+	safe := diagnosticPath(root, probe)
+	if len(safe) < len(probe) {
+		key := UnknownKey{Key: safe.orRoot()}
+		return key
 	}
 	if exact && name != "" { // "" is the root's empty key, not the root
-		return UnknownKey{Key: p.orRoot()}
+		key := UnknownKey{Key: p.orRoot()}
+		return key
 	}
 	raw, underStruct := strings.CutPrefix(name[used:], ".")
 	if p == nil {
@@ -120,7 +123,8 @@ func diagnosticPath(root *schemaNode, p keyPath) keyPath {
 	c, n := cursor{}, root
 	for i, s := range p {
 		if n.withholdsBeneath(c, s) {
-			return p[:i]
+			path := p[:i]
+			return path
 		}
 		var err error
 		c, n, err = n.walkTo(c, keyPath{s})
@@ -138,13 +142,14 @@ func diagnosticPath(root *schemaNode, p keyPath) keyPath {
 // the two is long is unrelated; at least one character must also match in
 // place, so x finds nothing beside db. A tie goes to the key that sorts first.
 func closestField(n *schemaNode, key string) string {
-	return closest(key, func(yield func(string) bool) {
+	field := closest(key, func(yield func(string) bool) {
 		for _, f := range n.fields {
 			if !yield(f.key) {
 				return
 			}
 		}
 	})
+	return field
 }
 
 // closest is the candidate key most likely misspells, by closestField's
@@ -170,7 +175,8 @@ func closest(key string, candidates iter.Seq[string]) string {
 			continue
 		}
 		d := editDistance(key, lower)
-		if d >= max(keyLen, utf8.RuneCountInString(lower)) {
+		n := max(keyLen, utf8.RuneCountInString(lower))
+		if d >= n {
 			continue
 		}
 		if d < bestDist || d == bestDist && c < best {
@@ -203,15 +209,18 @@ func editDistance(a, b string) int {
 		}
 		before, prev = prev, cur
 	}
-	return prev[len(rb)]
+	distance := prev[len(rb)]
+	return distance
 }
 
 // fieldEnd is where the struct key s starts with ends.
 func fieldEnd(s string) int {
-	if i := strings.IndexAny(s, ".["); i >= 0 {
+	i := strings.IndexAny(s, ".[")
+	if i >= 0 {
 		return i
 	}
-	return len(s)
+	end := len(s)
+	return end
 }
 
 // matchKey reads the struct key s starts with against keys, the keys the
@@ -247,13 +256,15 @@ func matchBracket(s string, keys []string) (key string, size int, ok bool) {
 		if !strings.HasPrefix(s[1:], k) || end >= len(s) || s[end] != ']' {
 			continue
 		}
-		if after := end + 1; after < len(s) && s[after] != '.' && s[after] != '[' {
+		after := end + 1
+		if after < len(s) && s[after] != '.' && s[after] != '[' {
 			continue
 		}
 		key, size = k, end+1
 		found++
 	}
-	return key, size, found == 1
+	ok = found == 1
+	return key, size, ok
 }
 
 // parseBracketIndex reads the index s starts with: [0].
@@ -269,7 +280,8 @@ func parseBracketIndex(s string) (index, size int, ok bool) {
 	if err != nil || i < 0 {
 		return 0, 0, false
 	}
-	return i, end + 1, true
+	size = end + 1
+	return i, size, true
 }
 
 // The merged tree holds a struct or map as map[string]any, a typed map a
@@ -286,7 +298,8 @@ func treeChild(data any, key string) any {
 func treeKeys(data any) []string {
 	d, ok := data.([]any)
 	if !ok {
-		return mapEntryNames(data)
+		keys := mapEntryNames(data)
+		return keys
 	}
 	var keys []string
 	for _, e := range d {
@@ -298,7 +311,8 @@ func treeKeys(data any) []string {
 func treeEntry(data any, key string) any {
 	d, ok := data.([]any)
 	if !ok {
-		return treeChild(data, key)
+		entry := treeChild(data, key)
+		return entry
 	}
 	var found any
 	for _, e := range d {
@@ -314,7 +328,8 @@ func treeElement(data any, i int) any {
 	switch d := data.(type) {
 	case []any:
 		if i < len(d) {
-			return d[i]
+			element := d[i]
+			return element
 		}
 	case map[string]any:
 		if i == 0 {
@@ -358,7 +373,8 @@ func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
 			holder := v.Type()
 			for _, i := range f.Index {
 				v = derefValue(v)
-				if v.Kind() != reflect.Struct {
+				kind := v.Kind()
+				if kind != reflect.Struct {
 					return p, false
 				}
 				hop := v.Type().Field(i)
@@ -403,7 +419,8 @@ func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
 			v, rest = v.MapIndex(k), rest[size:]
 		case v.Kind() == reflect.Slice || v.Kind() == reflect.Array:
 			i, size, ok := parseBracketIndex(rest)
-			if !ok || i >= v.Len() {
+			matched := !ok || i >= v.Len()
+			if matched {
 				return p, false
 			}
 			p, v, rest = p.index(i), v.Index(i), rest[size:]
@@ -413,7 +430,8 @@ func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
 		rest = strings.TrimPrefix(rest, ".")
 	}
 	// A remain field's map is no key of its own: its struct's key is not it.
-	return p, collector == nil
+	matched := collector == nil
+	return p, matched
 }
 
 // belowValidatorRoot is ns, a validator namespace of a value of type t, past
@@ -423,9 +441,11 @@ func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
 func belowValidatorRoot(t reflect.Type, ns string) (string, bool) {
 	name := derefType(t).Name()
 	if name == "" {
-		return ns, ns != ""
+		ok := ns != ""
+		return ns, ok
 	}
-	return strings.CutPrefix(ns, name+".")
+	cutPrefix, prefix := strings.CutPrefix(ns, name+".")
+	return cutPrefix, prefix
 }
 
 // derefValue follows pointers and interfaces to the value they hold, stopping
@@ -439,7 +459,8 @@ func derefValue(v reflect.Value) reflect.Value {
 // interface.
 func derefNoting(v reflect.Value) (out reflect.Value, throughInterface bool) {
 	for range maxPointerDepth {
-		if (v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface) || v.IsNil() {
+		matched := (v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface) || v.IsNil()
+		if matched {
 			break
 		}
 		throughInterface = throughInterface || v.Kind() == reflect.Interface

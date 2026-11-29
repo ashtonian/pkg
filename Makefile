@@ -23,11 +23,6 @@ PARSE_EXAMPLE := parse/examples/server
 # facts for every method declared after a generic one belong to another method
 # (golang/go#82106), and SA4023 can panic on them.
 STATICCHECK := GOTOOLCHAIN=go1.27.4 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2
-# golangci-lint runs the shared baseline in .golangci.yml on the same Go release.
-# gocritic type-checks the baseline's ruleguard rules, tools/gorules/rules.go,
-# through go/build, which finds their DSL import only in a workspace holding a
-# module that requires it. go.work holds the published modules alone, so
-# golangci-lint runs under LINT_WORK: go.work plus tools/gorules.
 # go fix's fixers come with the toolchain, so the check pins the same release.
 # Three fixers are off. embedlit flattens literals of embedded structs, which
 # the tests of promoted fields spell out on purpose. omitzero deletes omitempty
@@ -37,7 +32,7 @@ STATICCHECK := GOTOOLCHAIN=go1.27.4 go run honnef.co/go/tools/cmd/staticcheck@v0
 # StructField: about ten times the cost of the walk it replaces.
 GOFIX := GOTOOLCHAIN=go1.27.4 go fix -embedlit=false -omitzero=false -stditerators=false
 GOFMT = $(shell GOTOOLCHAIN=go1.27.4 go env GOROOT)/bin/gofmt
-GOLANGCI_LINT_VERSION := v2.15.0
+LINT_TOOLCHAIN ?= $(CURDIR)/tools/lint-toolchain
 # wazero runs the memory provider's tests as a WASI module. It is built for the
 # host: go test's -exec runs it with the GOOS and GOARCH of the test build.
 WAZERO := env -u GOOS -u GOARCH go run github.com/tetratelabs/wazero/cmd/wazero@v1.12.0
@@ -47,11 +42,10 @@ WAZERO := env -u GOOS -u GOARCH go run github.com/tetratelabs/wazero/cmd/wazero@
 # pyflakes passes are off: each runs whichever shellcheck or pyflakes the host
 # installed, or none, so a run's result would depend on the host.
 ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
-LINT_WORK := .lint.work
 # Empty: golangci-lint reports only the issues on lines changed since the merge
-# base with origin/main (.golangci.yml). 1: every issue.
+# base with origin/main (.lint-overlay.json). 1: every issue.
 LINT_ALL ?=
-GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 GOWORK=$(CURDIR)/$(LINT_WORK) GO111MODULE=on go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run$(if $(LINT_ALL), --new-from-merge-base=)
+GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run$(if $(LINT_ALL), --new-from-merge-base=)
 # modernc.org/sqlite is C translated to Go. Race and checkptr instrumentation of
 # it made the SQLite-backed parse suites about 30 times slower while checking
 # third-party code, so it builds uninstrumented; this repository's code keeps both.
@@ -59,6 +53,8 @@ RACE := -race -gcflags='modernc.org/...=-race=false -d=checkptr=0'
 # Every published module's release check; CI passes only the changed ones.
 RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check parse-release-check parse-client-release-check parse-client-resource-release-check
 MODULE_PATH := github.com/ashtonian/pkg
+# The GitHub repository, owner/name, that the release tools read GitHub's API for.
+GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
 # The packages the test and lint targets cover: "all", or the import paths CI's
 # change scope reaches (go-ci-actions scope's go-args).
 PACKAGES ?= all
@@ -90,7 +86,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -257,7 +253,7 @@ parse-sdk-release-check:
 ## modules take both tags in one pass: no file requires either tag's absence.
 ## golangci-lint reports only new issues unless LINT_ALL=1; gofmt and go fix
 ## report every one. make fix applies gofmt's and go fix's.
-lint: $(LINT_WORK) lint-workflows
+lint: lint-workflows
 	@unformatted="$$(git ls-files '*.go' | xargs $(GOFMT) -l)" || exit 1; \
 	if [ -n "$$unformatted" ]; then printf 'gofmt: run make fix\n%s\n' "$$unformatted"; exit 1; fi
 	$(call scoped,go vet,$(UNTAGGED_MODULES))
@@ -268,10 +264,6 @@ lint: $(LINT_WORK) lint-workflows
 	$(call scoped,$(GOFIX) -diff,$(TAGGED_MODULES),$(LINT_TAGS))
 	$(call scoped,$(STATICCHECK),$(TAGGED_MODULES),$(LINT_TAGS))
 	$(call scoped-over,$(GOLANGCI_LINT) --build-tags=$(LINT_TAGS),$(TAGGED_MODULES),$(call lint-dirs,$(call packages,$(TAGGED_MODULES),$(LINT_TAGS))))
-
-# The lint workspace: go.work and its sums, plus the ruleguard rules' module.
-$(LINT_WORK): go.work go.work.sum tools/gorules/go.mod
-	cp go.work $@ && cp go.work.sum $@.sum && go work edit -use=./tools/gorules $@
 
 ## lint-workflows: actionlint over every workflow in .github/workflows.
 lint-workflows:
@@ -382,12 +374,23 @@ release-please-check:
 	cd tools/release-please && pnpm install --frozen-lockfile && node --test
 
 ## release-pr-check: the open release PR's merge into main, as origin has both branches now
-## (tools/release-please/check-release-sums.mjs, git 2.38 or later): it is clean, releases something, and its
-## go.work.sum holds the go.mod checksums that release requires. Run it immediately before merging the release PR,
-## with gh pr merge --match-head-commit set to the head it prints.
+## (tools/release-please/check-release-sums.mjs): it is release-please's build on main's current head, its commits
+## made by GitHub for release-please's account, releases something, and its go.work.sum holds the go.mod checksums
+## that release requires. It changes nothing: make release-merge runs the same check and merges. It reads GitHub's
+## API with GITHUB_TOKEN, else gh auth token's.
 release-pr-check:
 	node tools/check-pnpm.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && node check-release-sums.mjs --pull-request
+	cd tools/release-please && pnpm install --frozen-lockfile && \
+		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
+
+## release-merge: merge the open release PR (tools/release-please/release-merge.mjs): release-pr-check's check, then
+## gh pr merge --merge --match-head-commit at the head it passed, with the subject "<title> (#N)" and an empty body.
+## It merges nothing the check refuses, or when GitHub shows the release PR at another head.
+## RELEASE_MERGE_DRY_RUN=1 prints the gh command instead of running it.
+release-merge:
+	node tools/check-pnpm.mjs
+	cd tools/release-please && pnpm install --frozen-lockfile && \
+		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
 
 ## ci: everything CI runs
 ci: lint lint-cookbook test release-check parse-sdk-release-check parse-sdk-registry-check cookbook-check parse-example-check tool-check release-please-check docs-check

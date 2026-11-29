@@ -69,7 +69,8 @@ func FacetBuckets(field *FieldSchema, counts map[string]int64, limit int) []Face
 	}
 	if cfg != nil && cfg.Type == FacetTypeRange {
 		for _, r := range cfg.Ranges {
-			if n := counts[r.Key]; n > 0 {
+			n := counts[r.Key]
+			if n > 0 {
 				out = append(out, FacetBucket{Key: r.Key, Count: n})
 			}
 		}
@@ -85,7 +86,8 @@ func FacetBuckets(field *FieldSchema, counts map[string]int64, limit int) []Face
 		keyType = core.TypeInfo{Type: facetValueType(field), NumberKind: field.NumberKind}
 	}
 	slices.SortFunc(out, func(a, b FacetBucket) int {
-		return cmp.Or(cmp.Compare(b.Count, a.Count), compareFacetKeys(keyType, a.Key, b.Key))
+		n := cmp.Or(cmp.Compare(b.Count, a.Count), compareFacetKeys(keyType, a.Key, b.Key))
+		return n
 	})
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
@@ -107,7 +109,8 @@ func facetValueType(f *FieldSchema) core.FieldType {
 }
 
 func isNumber(t core.FieldType) bool {
-	return t == core.FieldTypeInt || t == core.FieldTypeFloat || t == core.FieldTypeDecimal
+	ok := t == core.FieldTypeInt || t == core.FieldTypeFloat || t == core.FieldTypeDecimal
+	return ok
 }
 
 // compareFacetKeys orders two keys of a terms facet whose values are of
@@ -118,11 +121,13 @@ func isNumber(t core.FieldType) bool {
 func compareFacetKeys(t core.TypeInfo, a, b string) int {
 	c, err := core.CompareCanonicalTexts(t, a, b)
 	if err == nil {
-		return cmp.Or(c, strings.Compare(a, b))
+		keys := cmp.Or(c, strings.Compare(a, b))
+		return keys
 	}
 	_, aerr := core.CompareCanonicalTexts(t, a, a)
 	_, berr := core.CompareCanonicalTexts(t, b, b)
-	return cmp.Or(compareFalseFirst(aerr != nil, berr != nil), strings.Compare(a, b))
+	keys := cmp.Or(compareFalseFirst(aerr != nil, berr != nil), strings.Compare(a, b))
+	return keys
 }
 
 // compareFalseFirst orders false before true.
@@ -167,17 +172,20 @@ func ParseFacetTag(tag string) (*FacetSchema, error) {
 		if configPart != "" {
 			n, err := strconv.Atoi(configPart)
 			if err != nil {
-				return nil, fmt.Errorf("invalid terms facet limit %q: %w", configPart, err)
+				err = fmt.Errorf("invalid terms facet limit %q: %w", configPart, err)
+				return nil, err
 			}
 			if n < 1 {
-				return nil, fmt.Errorf("terms facet limit %d is below 1", n)
+				err = fmt.Errorf("terms facet limit %d is below 1", n)
+				return nil, err
 			}
 			fs.Limit = n
 		}
 
 	case FacetTypeRange:
 		if configPart == "" {
-			return nil, fmt.Errorf("range facet requires bucket definitions (e.g., range:0-50,50-100,100+)")
+			err := fmt.Errorf("range facet requires bucket definitions (e.g., range:0-50,50-100,100+)")
+			return nil, err
 		}
 		ranges, err := parseRanges(configPart)
 		if err != nil {
@@ -186,9 +194,11 @@ func ParseFacetTag(tag string) (*FacetSchema, error) {
 		fs = &FacetSchema{Type: FacetTypeRange, Ranges: ranges}
 
 	default:
-		return nil, fmt.Errorf("unknown facet type %q", typePart)
+		err := fmt.Errorf("unknown facet type %q", typePart)
+		return nil, err
 	}
-	if err := fs.validate(); err != nil {
+	err := fs.validate()
+	if err != nil {
 		return nil, err
 	}
 	return fs, nil
@@ -200,11 +210,13 @@ func parseRanges(s string) ([]FacetRange, error) {
 	for i, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
-			return nil, fmt.Errorf("range %d is empty", i+1)
+			err := fmt.Errorf("range %d is empty", i+1)
+			return nil, err
 		}
 		r, err := parseOneRange(part)
 		if err != nil {
-			return nil, fmt.Errorf("invalid range %q: %w", part, err)
+			err = fmt.Errorf("invalid range %q: %w", part, err)
+			return nil, err
 		}
 		ranges = append(ranges, r)
 	}
@@ -219,46 +231,60 @@ func (s *FacetSchema) validate() error {
 	switch s.Type {
 	case FacetTerms:
 		if s.Limit < 0 {
-			return fmt.Errorf("terms facet limit %d is negative", s.Limit)
+			err := fmt.Errorf("terms facet limit %d is negative", s.Limit)
+			return err
 		}
 		return nil
 	case FacetTypeRange:
-		return validateRanges(s.Ranges)
+		err := validateRanges(s.Ranges)
+		return err
 	}
-	return fmt.Errorf("unknown facet type %q", s.Type)
+	err := fmt.Errorf("unknown facet type %q", s.Type)
+	return err
 }
 
 func validateRanges(ranges []FacetRange) error {
 	if len(ranges) == 0 {
-		return errors.New("a range facet needs at least one range")
+		err := errors.New("a range facet needs at least one range")
+		return err
 	}
 	keys := make(map[string]bool, len(ranges))
 	for _, r := range ranges {
 		if r.Key == "" {
-			return errors.New("a range has no key")
+			err := errors.New("a range has no key")
+			return err
 		}
 		if keys[r.Key] {
-			return fmt.Errorf("range %q is declared twice", r.Key)
+			err := fmt.Errorf("range %q is declared twice", r.Key)
+			return err
 		}
 		keys[r.Key] = true
 		if r.Min == nil && r.Max == nil {
-			return fmt.Errorf("range %q has neither bound", r.Key)
+			err := fmt.Errorf("range %q has neither bound", r.Key)
+			return err
 		}
 		for _, b := range []*float64{r.Min, r.Max} {
 			if b != nil && (math.IsNaN(*b) || math.IsInf(*b, 0)) {
-				return fmt.Errorf("range %q has a non-finite bound", r.Key)
+				err := fmt.Errorf("range %q has a non-finite bound", r.Key)
+				return err
 			}
 		}
 		if r.Min != nil && r.Max != nil && *r.Min >= *r.Max {
-			return fmt.Errorf("range %q: its minimum is not below its maximum", r.Key)
+			err := fmt.Errorf("range %q: its minimum is not below its maximum", r.Key)
+			return err
 		}
 	}
 	byMin := slices.Clone(ranges)
-	slices.SortFunc(byMin, func(a, b FacetRange) int { return cmp.Compare(lowerBound(a), lowerBound(b)) })
+	slices.SortFunc(byMin, func(a, b FacetRange) int {
+		compare := cmp.Compare(lowerBound(a), lowerBound(b))
+		return compare
+	})
 	for i := 1; i < len(byMin); i++ {
 		prev, next := byMin[i-1], byMin[i]
-		if prev.Max == nil || lowerBound(next) < *prev.Max {
-			return fmt.Errorf("ranges %q and %q overlap", prev.Key, next.Key)
+		matched := prev.Max == nil || lowerBound(next) < *prev.Max
+		if matched {
+			err := fmt.Errorf("ranges %q and %q overlap", prev.Key, next.Key)
+			return err
 		}
 	}
 	return nil
@@ -266,7 +292,8 @@ func validateRanges(ranges []FacetRange) error {
 
 func lowerBound(r FacetRange) float64 {
 	if r.Min == nil {
-		return math.Inf(-1)
+		inf := math.Inf(-1)
+		return inf
 	}
 	return *r.Min
 }
@@ -308,7 +335,8 @@ func CheckFacets(schema *ResourceSchema, d Dialect) error {
 			errs = append(errs, checkDialectFacet(d, name, f, f.facetConfig()))
 		}
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // checkDialectFacet refuses field name's facet cfg where d does not count
@@ -319,7 +347,8 @@ func checkDialectFacet(d Dialect, name string, f *FieldSchema, cfg *FacetSchema)
 	}
 	err := d.checkTermsFacet(f)
 	if err != nil {
-		return fmt.Errorf("facet %s: %w", name, err)
+		err = fmt.Errorf("facet %s: %w", name, err)
+		return err
 	}
 	return nil
 }
@@ -329,7 +358,8 @@ func (f *FieldSchema) facetConfig() *FacetSchema {
 	if f.FacetSchema != nil {
 		return f.FacetSchema
 	}
-	return &FacetSchema{Type: FacetTerms}
+	config := &FacetSchema{Type: FacetTerms}
+	return config
 }
 
 // checkFacet refuses cfg on f where no backend counts it alike: a terms
@@ -346,30 +376,37 @@ func checkFacet(f *FieldSchema, cfg *FacetSchema) error {
 	case FacetTypeRange:
 		switch {
 		case f.Relation != nil:
-			return errors.New("a relation's facet is terms, not range")
+			err := errors.New("a relation's facet is terms, not range")
+			return err
 		case f.DataType == core.FieldTypeArray:
-			return errors.New("an array's facet is terms, not range")
+			err := errors.New("an array's facet is terms, not range")
+			return err
 		case !isNumber(f.DataType):
-			return fmt.Errorf("a range facet buckets numbers, not %s values", f.DataType)
+			err := fmt.Errorf("a range facet buckets numbers, not %s values", f.DataType)
+			return err
 		}
 	}
-	return cfg.validate()
+	err := cfg.validate()
+	return err
 }
 
 func parseOneRange(s string) (FacetRange, error) {
-	if minStr, ok := strings.CutSuffix(s, "+"); ok {
+	minStr, ok := strings.CutSuffix(s, "+")
+	if ok {
 		min, err := strconv.ParseFloat(minStr, 64)
 		if err != nil {
 			return FacetRange{}, err
 		}
-		return FacetRange{Key: s, Min: &min, Max: nil}, nil
+		oneRange := FacetRange{Key: s, Min: &min, Max: nil}
+		return oneRange, nil
 	}
 	dashIdx := strings.Index(s[1:], "-")
 	if dashIdx < 0 {
-		return FacetRange{}, fmt.Errorf("expected format like '0-50' or '100+'")
+		err := fmt.Errorf("expected format like '0-50' or '100+'")
+		return FacetRange{}, err
 	}
 	dashIdx++
-	minStr := s[:dashIdx]
+	minStr = s[:dashIdx]
 	maxStr := s[dashIdx+1:]
 	min, err := strconv.ParseFloat(minStr, 64)
 	if err != nil {
@@ -379,5 +416,6 @@ func parseOneRange(s string) (FacetRange, error) {
 	if err != nil {
 		return FacetRange{}, err
 	}
-	return FacetRange{Key: s, Min: &min, Max: &max}, nil
+	oneRange := FacetRange{Key: s, Min: &min, Max: &max}
+	return oneRange, nil
 }

@@ -29,14 +29,16 @@ type secretsCfg struct {
 }
 
 func fakeStore(values map[string]string, calls map[string]int) func(context.Context, string) (string, error) {
-	return func(_ context.Context, ref string) (string, error) {
+	fn := func(_ context.Context, ref string) (string, error) {
 		calls[ref]++
 		v, ok := values[ref]
 		if !ok {
-			return "", fmt.Errorf("no secret %s", ref)
+			err := fmt.Errorf("no secret %s", ref)
+			return "", err
 		}
 		return v, nil
 	}
+	return fn
 }
 
 func TestSecretsFrom(t *testing.T) {
@@ -117,9 +119,11 @@ func TestSecretsFrom_MembersAndOptional(t *testing.T) {
 		case "prod/db":
 			return `{"username": "app", "password": "SECRET_PW", "port": 5432}`, nil
 		case "prod/api":
-			return "", fmt.Errorf("%w: %s", ErrSecretNotFound, ref)
+			err := fmt.Errorf("%w: %s", ErrSecretNotFound, ref)
+			return "", err
 		}
-		return "", errors.New("unexpected ref " + ref)
+		err := errors.New("unexpected ref " + ref)
+		return "", err
 	}
 	got, err := Load[cfg](t.Context(),
 		WithDefaults(map[string]any{"region": "us-east-1", "api_key": "dev-key", "plain": "p"}),

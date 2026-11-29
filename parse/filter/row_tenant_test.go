@@ -53,10 +53,11 @@ func rowTenantSchemas(ownerType, relatedType core.FieldType) (*filter.ResourceSc
 
 func someNote(widgets *filter.ResourceSchema) *filter.FilterAST {
 	notes := widgets.Fields["notes"]
-	return &filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpAnd, Children: []*filter.FilterNode{
+	note := &filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpAnd, Children: []*filter.FilterNode{
 		{Field: notes, Op: filter.OpSome, Children: []*filter.FilterNode{{Field: notes.Related.Fields["body"], Op: filter.OpEq, Value: "urgent"}}},
 		{Field: widgets.Fields["tags"], Op: filter.OpEq, Value: "red"},
 	}}}
+	return note
 }
 
 func TestRowTenant_ComparesEachRelationWithTheRow(t *testing.T) {
@@ -116,7 +117,7 @@ func TestRowTenant_Include(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, q.SQL, `JOIN "widgets" owner__ ON "owner__"."id" = "j"."widget_id"`)
 	assert.Contains(t, q.SQL, `"j"."tenant_id" = CAST("owner__"."tenant_id" AS TEXT)`)
-	assert.Equal(t, []any{[]string{"w1", "w2"}}, q.Args, "no tenant is bound")
+	assert.Equal(t, []any{`{w1,w2}`}, q.Args, "no tenant is bound")
 
 	_, err = filter.ResolveInclude(context.Background(), rel, []core.Key{{"w1"}}, nil, filter.WithIncludeOwner(widgets), filter.WithIncludeRelationScope(filter.RelationScope{RowTenant: "tenant_id"}))
 	assert.ErrorContains(t, err, "RelationScope.Tenant", "a lookup resolves one tenant's owners at a time")

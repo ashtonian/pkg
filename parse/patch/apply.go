@@ -26,14 +26,17 @@ var ErrUnparsed = errors.New("patch: not produced by a parser")
 // checkParsed refuses a patch no parser produced.
 func checkParsed(parsed *ParsedPatch) error {
 	if parsed == nil {
-		return fmt.Errorf("%w: the patch is nil", ErrUnparsed)
+		err := fmt.Errorf("%w: the patch is nil", ErrUnparsed)
+		return err
 	}
 	if parsed.schema == nil {
-		return fmt.Errorf("%w: the patch records no schema", ErrUnparsed)
+		err := fmt.Errorf("%w: the patch records no schema", ErrUnparsed)
+		return err
 	}
 	for i, op := range parsed.Operations {
 		if op == nil || op.Schema == nil {
-			return fmt.Errorf("%w: operation %d has no path schema", ErrUnparsed, i)
+			err := fmt.Errorf("%w: operation %d has no path schema", ErrUnparsed, i)
+			return err
 		}
 	}
 	return nil
@@ -101,12 +104,14 @@ func NewApplier[T any](gen *core.SchemaGenerator, cfg *core.ParserConfig) (*Appl
 // newApplier is NewApplier's applier for typ, T.
 func newApplier(gen *core.SchemaGenerator, cfg *core.ParserConfig, typ reflect.Type) (*applier, error) {
 	if gen == nil {
-		return nil, errors.New("patch: NewApplier needs the schema generator")
+		err := errors.New("patch: NewApplier needs the schema generator")
+		return nil, err
 	}
 	cfg = cfg.Effective()
 	walk, err := gen.StructFields(typ)
 	if err != nil {
-		return nil, fmt.Errorf("patch: walking fields: %w", err)
+		err = fmt.Errorf("patch: walking fields: %w", err)
+		return nil, err
 	}
 	a := &applier{
 		typ:          typ,
@@ -143,8 +148,10 @@ func patchFields(gen *core.SchemaGenerator, walk *core.StructFields) map[string]
 		if !f.Hidden() {
 			continue
 		}
-		if name, ok := serverFieldName(gen, f); ok {
-			if _, taken := m[name]; !taken {
+		name, ok := serverFieldName(gen, f)
+		if ok {
+			_, taken := m[name]
+			if !taken {
 				m[name] = f
 			}
 		}
@@ -157,7 +164,8 @@ func patchFields(gen *core.SchemaGenerator, walk *core.StructFields) map[string]
 func unwritableFields(fields map[string]*core.Field) []string {
 	var names []string
 	for name, f := range fields {
-		if f.CheckWritable() != nil {
+		err := f.CheckWritable()
+		if err != nil {
 			names = append(names, name)
 		}
 	}
@@ -210,7 +218,8 @@ func presentedTag(tag reflect.StructTag, keys ...string) (reflect.StructTag, boo
 		}
 		entries = append(entries, key+":"+strconv.Quote(strings.Join(kept, ",")))
 	}
-	return reflect.StructTag(strings.Join(entries, " ")), omits
+	structTag := reflect.StructTag(strings.Join(entries, " "))
+	return structTag, omits
 }
 
 // presentOmitted writes into doc, the document of target, each top-level
@@ -257,12 +266,14 @@ func (a *applier) presentOmitted(doc map[string]any, target reflect.Value, ops [
 			}
 			data, err := a.codec.Encode(encoded)
 			if err != nil {
-				return fmt.Errorf("patch: encoding field %s: %w", name, err)
+				err = fmt.Errorf("patch: encoding field %s: %w", name, err)
+				return err
 			}
 			var member map[string]any
 			err = a.codec.Decode(data, &member)
 			if err != nil {
-				return fmt.Errorf("patch: decoding field %s: %w", name, err)
+				err = fmt.Errorf("patch: decoding field %s: %w", name, err)
+				return err
 			}
 			for _, v := range member {
 				doc[name] = v
@@ -301,7 +312,8 @@ func (a *applier) presentWrapped(doc map[string]any, target reflect.Value, ops [
 			}
 			doc[name], err = a.wrappedDocument(w, value)
 			if err != nil {
-				return fmt.Errorf("patch: encoding field %s: %w", name, err)
+				err = fmt.Errorf("patch: encoding field %s: %w", name, err)
+				return err
 			}
 		}
 	}
@@ -346,7 +358,8 @@ func (a *applier) assignWrapped(dst reflect.Value, w core.NullWrapper, doc any) 
 	if err != nil {
 		return err
 	}
-	return assignValue(dst, value.Elem().Interface(), a.codec)
+	err = assignValue(dst, value.Elem().Interface(), a.codec)
+	return err
 }
 
 // wrapperField is the layout of f's type, pointers stripped, when it is a
@@ -359,7 +372,8 @@ func wrapperField(f *core.Field) (core.NullWrapper, bool) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return core.NullWrapperOf(t)
+	nullWrapperOf, wrapperOf := core.NullWrapperOf(t)
+	return nullWrapperOf, wrapperOf
 }
 
 // CheckSchema refuses a schema with a path that would write a field of T
@@ -370,7 +384,8 @@ func wrapperField(f *core.Field) (core.NullWrapper, bool) {
 // are customized; a caller composing a schema and an applier itself checks
 // the finished schema, or Apply fails the write.
 func (a *Applier[T]) CheckSchema(schema *PatchSchema) error {
-	return a.applier.checkSchema(schema)
+	err := a.applier.checkSchema(schema)
+	return err
 }
 
 func (a *applier) checkSchema(schema *PatchSchema) error {
@@ -383,7 +398,8 @@ func (a *applier) checkSchema(schema *PatchSchema) error {
 			continue
 		}
 		err := a.fields[name].CheckWritable()
-		return fmt.Errorf("patch schema %s: path %s: %w", schema.Resource, key, err)
+		err = fmt.Errorf("patch schema %s: path %s: %w", schema.Resource, key, err)
+		return err
 	}
 	return nil
 }
@@ -396,7 +412,8 @@ func hiddenServerPaths(gen *core.SchemaGenerator, walk *core.StructFields) map[s
 		if !f.Hidden() {
 			continue
 		}
-		if name, ok := serverFieldName(gen, f); ok {
+		name, ok := serverFieldName(gen, f)
+		if ok {
 			hidden[core.FormatPointer(name)] = true
 		}
 	}
@@ -426,20 +443,25 @@ func (a *applier) apply(parsed *ParsedPatch, out reflect.Value) error {
 	if err != nil {
 		return err
 	}
-	if out.Kind() == reflect.Pointer && out.IsNil() {
-		return errors.New("patch: cannot apply a patch to a nil pointer")
+	kind := out.Kind()
+	if kind == reflect.Pointer && out.IsNil() {
+		err = errors.New("patch: cannot apply a patch to a nil pointer")
+		return err
 	}
 	if canApplyDirect(parsed) {
-		return a.applyDirect(parsed, out)
+		err = a.applyDirect(parsed, out)
+		return err
 	}
 	// The document path round-trips T through its field-name tag, which a
 	// hidden server field is not part of: the op would silently not apply.
 	for _, op := range parsed.Operations {
 		if a.hidden[op.Path] {
-			return fmt.Errorf("patch: %s is a server field without a %q name; set it with a top-level replace", op.Path, a.fieldNameTag)
+			err = fmt.Errorf("patch: %s is a server field without a %q name; set it with a top-level replace", op.Path, a.fieldNameTag)
+			return err
 		}
 	}
-	return a.applyDocument(parsed, out)
+	err = a.applyDocument(parsed, out)
+	return err
 }
 
 // workingCopy is the copy of a target that one Apply writes. It starts
@@ -457,7 +479,8 @@ type workingCopy struct {
 // a value of its own.
 func newWorkingCopy(out reflect.Value) *workingCopy {
 	w := &workingCopy{root: out}
-	if out.Kind() == reflect.Pointer {
+	kind := out.Kind()
+	if kind == reflect.Pointer {
 		pointee := reflect.New(out.Type().Elem())
 		pointee.Elem().Set(out.Elem())
 		out.Set(pointee)
@@ -483,7 +506,8 @@ func (w *workingCopy) field(f *core.Field) (reflect.Value, error) {
 		return reflect.Value{}, err
 	}
 	if !v.CanSet() {
-		return reflect.Value{}, fmt.Errorf("field %s cannot be set", f.GoName())
+		err = fmt.Errorf("field %s cannot be set", f.GoName())
+		return reflect.Value{}, err
 	}
 	return v, nil
 }
@@ -492,7 +516,8 @@ func (w *workingCopy) field(f *core.Field) (reflect.Value, error) {
 // field has refused every route through an unexported embedded pointer, so
 // p is settable.
 func (w *workingCopy) own(p reflect.Value) error {
-	if !p.IsNil() && slices.Contains(w.owned, p.UnsafePointer()) {
+	matched := !p.IsNil() && slices.Contains(w.owned, p.UnsafePointer())
+	if matched {
 		return nil
 	}
 	parent := reflect.New(p.Type().Elem())
@@ -517,7 +542,8 @@ func canApplyDirect(parsed *ParsedPatch) bool {
 			// whole-field set would drop sibling keys.
 			return false
 		}
-		if tokens, err := core.ParsePointer(op.Path); err != nil || len(tokens) != 1 {
+		tokens, err := core.ParsePointer(op.Path)
+		if err != nil || len(tokens) != 1 {
 			return false
 		}
 	}
@@ -531,7 +557,8 @@ func (a *applier) applyDirect(parsed *ParsedPatch, target reflect.Value) error {
 	for _, op := range parsed.Operations {
 		tokens, err := core.ParsePointer(op.Path)
 		if err != nil || len(tokens) != 1 {
-			return fmt.Errorf("patch: direct apply: path %q is not a top-level field", op.Path)
+			err = fmt.Errorf("patch: direct apply: path %q is not a top-level field", op.Path)
+			return err
 		}
 		fieldName := tokens[0]
 		fv, err := a.writable(out, fieldName, op.Path)
@@ -540,9 +567,11 @@ func (a *applier) applyDirect(parsed *ParsedPatch, target reflect.Value) error {
 		}
 		value, cleared := wholeValue(op)
 		if op.Schema.SQLType.IsJSON() {
-			if err := assignStoredJSON(fv, value); err != nil {
-				return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("setting JSON field %s: %v", fieldName, err),
-					core.WithPath(op.Path), core.WithCause(err))
+			assignStoredJSONErr := assignStoredJSON(fv, value)
+			if assignStoredJSONErr != nil {
+				err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("setting JSON field %s: %v", fieldName, assignStoredJSONErr),
+					core.WithPath(op.Path), core.WithCause(assignStoredJSONErr))
+				return err
 			}
 			continue
 		}
@@ -575,12 +604,14 @@ func (a *applier) applyDirect(parsed *ParsedPatch, target reflect.Value) error {
 func (a *applier) writable(w *workingCopy, name, path string) (reflect.Value, error) {
 	field, ok := a.fields[name]
 	if !ok {
-		return reflect.Value{}, core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("schema-validated path %q has no matching %q-tagged struct field on %s", path, a.fieldNameTag, gowalker.TypeText(w.root.Type())),
+		err := core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("schema-validated path %q has no matching %q-tagged struct field on %s", path, a.fieldNameTag, gowalker.TypeText(w.root.Type())),
 			core.WithPath(path))
+		return reflect.Value{}, err
 	}
 	fv, err := w.field(field)
 	if err != nil {
-		return reflect.Value{}, fmt.Errorf("patch: writing %s: %w", path, err)
+		err = fmt.Errorf("patch: writing %s: %w", path, err)
+		return reflect.Value{}, err
 	}
 	return fv, nil
 }
@@ -597,7 +628,8 @@ func assignStoredJSON(dst reflect.Value, value any) error {
 	if err != nil {
 		return err
 	}
-	return jsonvalue.UnmarshalPresent(data, dst.Addr().Interface())
+	err = jsonvalue.UnmarshalPresent(data, dst.Addr().Interface())
+	return err
 }
 
 // assignValue stores a normalized patch value into dst through one checked,
@@ -616,16 +648,19 @@ func assignValue(dst reflect.Value, v any, codec core.Codec) error {
 		dst.SetZero()
 		return nil
 	}
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		elem := reflect.New(t.Elem())
-		if err := assignValue(elem.Elem(), v, codec); err != nil {
+		err := assignValue(elem.Elem(), v, codec)
+		if err != nil {
 			return err
 		}
 		dst.Set(elem)
 		return nil
 	}
 	rv := reflect.ValueOf(v)
-	if rv.Type() == t && !sharesMemory(t) {
+	rvType := rv.Type()
+	if rvType == t && !sharesMemory(t) {
 		dst.Set(rv)
 		return nil
 	}
@@ -641,12 +676,16 @@ func assignValue(dst reflect.Value, v any, codec core.Codec) error {
 		dst.Set(held)
 		return nil
 	}
-	if s, ok := v.(string); ok {
-		if tu, ok := dst.Addr().Interface().(encoding.TextUnmarshaler); ok {
-			return tu.UnmarshalText([]byte(s))
+	text, vOK := v.(string)
+	if vOK {
+		tu, ok := dst.Addr().Interface().(encoding.TextUnmarshaler)
+		if ok {
+			err := tu.UnmarshalText([]byte(text))
+			return err
 		}
 	}
-	switch t.Kind() {
+	kind = t.Kind()
+	switch kind {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n, err := core.NormalizeInt(v, t.Kind())
 		if err != nil {
@@ -671,32 +710,38 @@ func assignValue(dst reflect.Value, v any, codec core.Codec) error {
 	case reflect.String:
 		s, ok := v.(string)
 		if !ok {
-			return fmt.Errorf("assigning %s to %s: incompatible types", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t))
+			err := fmt.Errorf("assigning %s to %s: incompatible types", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t))
+			return err
 		}
 		dst.SetString(s)
 		return nil
 	case reflect.Bool:
 		b, ok := v.(bool)
 		if !ok {
-			return fmt.Errorf("assigning %s to %s: incompatible types", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t))
+			err := fmt.Errorf("assigning %s to %s: incompatible types", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t))
+			return err
 		}
 		dst.SetBool(b)
 		return nil
 	case reflect.Interface:
 		// A scalar is shared safely, and no document decodes into an
 		// interface with methods: it holds the value parsed.
-		if rv.Type().AssignableTo(t) && (!sharesMemory(rv.Type()) || t.NumMethod() > 0) {
+		matched := rv.Type().AssignableTo(t) && (!sharesMemory(rv.Type()) || t.NumMethod() > 0)
+		if matched {
 			dst.Set(rv)
 			return nil
 		}
 	}
 	data, err := codec.Encode(v)
 	if err != nil {
-		return fmt.Errorf("encoding %s for %s: %w", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t), err)
+		err = fmt.Errorf("encoding %s for %s: %w", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t), err)
+		return err
 	}
 	decoded := reflect.New(t)
-	if err := codec.Decode(data, decoded.Interface()); err != nil {
-		return fmt.Errorf("assigning %s to %s: %w", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t), err)
+	err = codec.Decode(data, decoded.Interface())
+	if err != nil {
+		err = fmt.Errorf("assigning %s to %s: %w", gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(t), err)
+		return err
 	}
 	dst.Set(decoded.Elem())
 	return nil
@@ -707,14 +752,17 @@ func assignValue(dst reflect.Value, v any, codec core.Codec) error {
 // pointer, interface, channel or function. A string shares only memory no
 // one changes.
 func sharesMemory(t reflect.Type) bool {
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Map, reflect.Slice, reflect.Pointer, reflect.Interface, reflect.Chan, reflect.Func, reflect.UnsafePointer:
 		return true
 	case reflect.Array:
-		return sharesMemory(t.Elem())
+		ok := sharesMemory(t.Elem())
+		return ok
 	case reflect.Struct:
 		for i := range t.NumField() {
-			if sharesMemory(t.Field(i).Type) {
+			field := t.Field(i)
+			if sharesMemory(field.Type) {
 				return true
 			}
 		}
@@ -739,13 +787,15 @@ func (a *applier) checkDocumentFieldNames(parsed *ParsedPatch) error {
 			}
 			tokens, err := core.ParsePointer(path)
 			if err != nil || len(tokens) == 0 {
-				return fmt.Errorf("patch: invalid field path %q", path)
+				err = fmt.Errorf("patch: invalid field path %q", path)
+				return err
 			}
 			name, ok := a.codecNames[tokens[0]]
 			if !ok || name == tokens[0] {
 				continue
 			}
-			return fmt.Errorf("patch: field %s uses %q name %q but the JSON codec uses %q; configure a matching codec for document operations", a.fields[tokens[0]].GoName(), a.fieldNameTag, tokens[0], name)
+			err = fmt.Errorf("patch: field %s uses %q name %q but the JSON codec uses %q; configure a matching codec for document operations", a.fields[tokens[0]].GoName(), a.fieldNameTag, tokens[0], name)
+			return err
 		}
 	}
 	return nil
@@ -757,7 +807,8 @@ func (a *applier) checkDocumentFieldNames(parsed *ParsedPatch) error {
 func jsonCodecNames(typ reflect.Type, gen *core.SchemaGenerator, fields map[string]*core.Field) (map[string]string, error) {
 	jsonWalk, err := core.StructFieldsOf(typ, core.JSONTagKey, gen.ColumnTagKey())
 	if err != nil {
-		return nil, fmt.Errorf("patch: the JSON codec cannot name T's fields: %w", err)
+		err = fmt.Errorf("patch: the JSON codec cannot name T's fields: %w", err)
+		return nil, err
 	}
 	type routed struct {
 		route []int
@@ -770,7 +821,10 @@ func jsonCodecNames(typ reflect.Type, gen *core.SchemaGenerator, fields map[stri
 	names := make(map[string]string, len(fields))
 	for name, field := range fields {
 		route := field.Route()
-		i := slices.IndexFunc(jsonFields, func(j routed) bool { return slices.Equal(j.route, route) })
+		i := slices.IndexFunc(jsonFields, func(j routed) bool {
+			equal := slices.Equal(j.route, route)
+			return equal
+		})
 		names[name] = "(none)"
 		if i >= 0 {
 			names[name] = jsonFields[i].name
@@ -786,16 +840,20 @@ func jsonCodecNames(typ reflect.Type, gen *core.SchemaGenerator, fields map[stri
 // changed fields through their storage or request codec. Untouched fields
 // keep their values without another decoder invocation.
 func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error {
-	if err := a.checkDocumentFieldNames(parsed); err != nil {
+	err := a.checkDocumentFieldNames(parsed)
+	if err != nil {
 		return err
 	}
 	data, err := a.codec.Encode(target.Interface())
 	if err != nil {
-		return fmt.Errorf("patch: encoding target: %w", err)
+		err = fmt.Errorf("patch: encoding target: %w", err)
+		return err
 	}
 	var doc map[string]any
-	if err = a.codec.Decode(data, &doc); err != nil {
-		return fmt.Errorf("patch: decoding target to a document: %w", err)
+	err = a.codec.Decode(data, &doc)
+	if err != nil {
+		err = fmt.Errorf("patch: decoding target to a document: %w", err)
+		return err
 	}
 	err = a.presentOmitted(doc, target, parsed.Operations)
 	if err != nil {
@@ -816,7 +874,8 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 			// survive. Merge operations are top-level.
 			tokens, pointerErr := core.ParsePointer(op.Path)
 			if pointerErr != nil || len(tokens) != 1 {
-				return fmt.Errorf("patch: merge path %q is not a top-level field", op.Path)
+				err = fmt.Errorf("patch: merge path %q is not a top-level field", op.Path)
+				return err
 			}
 			value, err := wireValue(op)
 			if err != nil {
@@ -830,14 +889,16 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 			// numbers by their spelling and treats a missing member as null,
 			// so the test is decided here, against the document as it stands
 			// at this step.
-			if err = testValue(doc, op, i); err != nil {
+			err = testValue(doc, op, i)
+			if err != nil {
 				return err
 			}
 			i++
 		case op.Op == PatchOpCopy || op.Op == PatchOpMove:
 			value, exists := pointerValue(doc, op.From)
 			if exists {
-				if err = validateTransferValue(op, value, a.codec, i); err != nil {
+				err = validateTransferValue(op, value, a.codec, i)
+				if err != nil {
 					return err
 				}
 			}
@@ -850,13 +911,16 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 				return err
 			}
 			i++
-		case op.Op == PatchOpArrayAppend:
-			// Translated to `add <path>/-`, preceded by `add <path> []` when
-			// the array is missing or null at this step: the SQL backends'
-			// COALESCE to empty.
-			steps := []map[string]any{addOp(op.Path+"/-", op.Value)}
-			if current, ok := pointerValue(doc, op.Path); !ok || current == nil {
-				steps = append([]map[string]any{addOp(op.Path, []any{})}, steps...)
+		case op.appends():
+			// An append, and an add at a native array's end, is `add
+			// <array>/-`, preceded by `add <array> []` when the array is
+			// missing or null at this step: the SQL backends' COALESCE to
+			// empty.
+			array := op.arrayPath()
+			steps := []map[string]any{addOp(array+"/-", op.appended())}
+			current, ok := pointerValue(doc, array)
+			if !ok || current == nil {
+				steps = append([]map[string]any{addOp(array, []any{})}, steps...)
 			}
 			doc, err = run.apply(doc, steps, slices.Repeat([]int{i}, len(steps)))
 			if err != nil {
@@ -869,7 +933,7 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 				wire    []map[string]any
 				indexes []int
 			)
-			for j < len(ops) && !ops[j].Merge && ops[j].Op != PatchOpTest && ops[j].Op != PatchOpArrayAppend && ops[j].Op != PatchOpCopy && ops[j].Op != PatchOpMove {
+			for j < len(ops) && !ops[j].Merge && ops[j].Op != PatchOpTest && !ops[j].appends() && ops[j].Op != PatchOpCopy && ops[j].Op != PatchOpMove {
 				w, err := wireOp(ops[j])
 				if err != nil {
 					return err
@@ -903,18 +967,22 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 		for _, path := range paths {
 			tokens, err := core.ParsePointer(path)
 			if err != nil || len(tokens) == 0 {
-				return fmt.Errorf("patch: invalid field path %q", path)
+				err = fmt.Errorf("patch: invalid field path %q", path)
+				return err
 			}
 			name := tokens[0]
 			field, ok := a.fields[name]
 			if !ok {
-				return core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("patch path %q has no writable struct field", path),
+				err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("patch path %q has no writable struct field", path),
 					core.WithPath(path))
+				return err
 			}
-			if _, seen := changed[name]; !seen {
+			_, seen := changed[name]
+			if !seen {
 				info, err := a.gen.FieldType(field)
 				if err != nil {
-					return fmt.Errorf("patch: field %s: %w", name, err)
+					err = fmt.Errorf("patch: field %s: %w", name, err)
+					return err
 				}
 				changed[name] = changedField{field: field, storage: info.SQLType}
 				names = append(names, name)
@@ -927,7 +995,8 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 	for _, name := range names {
 		_, wrapped := wrapperField(changed[name].field)
 		if !changed[name].storage.IsJSON() && !wrapped {
-			if value, exists := doc[name]; exists {
+			value, exists := doc[name]
+			if exists {
 				native[name] = value
 			}
 		}
@@ -936,7 +1005,8 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 	if len(native) > 0 {
 		out, err := a.codec.Encode(native)
 		if err != nil {
-			return fmt.Errorf("patch: encoding patched document: %w", err)
+			err = fmt.Errorf("patch: encoding patched document: %w", err)
+			return err
 		}
 		err = a.codec.Decode(out, result.Interface())
 		if err != nil {
@@ -953,9 +1023,11 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 			return err
 		}
 		if change.storage.IsJSON() {
-			if err := assignStoredJSON(d, doc[name]); err != nil {
-				return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("setting JSON field %s: %v", name, err),
-					core.WithPath(core.FormatPointer(name)), core.WithCause(err))
+			assignStoredJSONErr := assignStoredJSON(d, doc[name])
+			if assignStoredJSONErr != nil {
+				err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("setting JSON field %s: %v", name, assignStoredJSONErr),
+					core.WithPath(core.FormatPointer(name)), core.WithCause(assignStoredJSONErr))
+				return err
 			}
 			continue
 		}
@@ -963,13 +1035,15 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 		if wrapped {
 			err := a.assignWrapped(d, w, doc[name])
 			if err != nil {
-				return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("setting field %s: %v", name, err),
+				err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("setting field %s: %v", name, err),
 					core.WithPath(core.FormatPointer(name)), core.WithCause(err))
+				return err
 			}
 			continue
 		}
 		src := result.Elem()
-		if src.Kind() == reflect.Pointer {
+		kind := src.Kind()
+		if kind == reflect.Pointer {
 			if src.IsNil() {
 				d.SetZero()
 				continue
@@ -999,14 +1073,16 @@ func validateTransferValue(op *PatchOperation, value any, codec core.Codec, inde
 	}
 	if err == nil {
 		for _, validate := range op.Schema.Validators {
-			if err = validate(value); err != nil {
+			err = validate(value)
+			if err != nil {
 				break
 			}
 		}
 	}
 	if err != nil {
-		return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid transfer to path %q at index %d: %v", op.Path, index, err),
+		err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid transfer to path %q at index %d: %v", op.Path, index, err),
 			core.WithPath(op.Path), core.WithIndex(index), core.WithCause(err))
+		return err
 	}
 	return nil
 }
@@ -1014,16 +1090,19 @@ func validateTransferValue(op *PatchOperation, value any, codec core.Codec, inde
 // testValue evaluates a test operation against doc.
 func testValue(doc map[string]any, op *PatchOperation, index int) error {
 	fail := func(msg string) error {
-		return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("test operation %d: %s", index, msg),
+		err := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("test operation %d: %s", index, msg),
 			core.WithPath(op.Path), core.WithIndex(index))
+		return err
 	}
 	current, ok := pointerValue(doc, op.Path)
 	if !ok {
-		return fail(fmt.Sprintf("path %s does not exist", op.Path))
+		err := fail(fmt.Sprintf("path %s does not exist", op.Path))
+		return err
 	}
 	have, err := core.NormalizeJSON(current)
 	if err != nil {
-		return fail(fmt.Sprintf("value at %s: %v", op.Path, err))
+		err = fail(fmt.Sprintf("value at %s: %v", op.Path, err))
+		return err
 	}
 	value, err := wireValue(op)
 	if err != nil {
@@ -1031,10 +1110,12 @@ func testValue(doc map[string]any, op *PatchOperation, index int) error {
 	}
 	want, err := core.NormalizeJSON(value)
 	if err != nil {
-		return fail(fmt.Sprintf("test value: %v", err))
+		err = fail(fmt.Sprintf("test value: %v", err))
+		return err
 	}
 	if !core.JSONEqual(have, want) {
-		return fail(fmt.Sprintf("value at %s does not equal the test value", op.Path))
+		err = fail(fmt.Sprintf("value at %s does not equal the test value", op.Path))
+		return err
 	}
 	return nil
 }
@@ -1042,7 +1123,8 @@ func testValue(doc map[string]any, op *PatchOperation, index int) error {
 // wireOp renders a parsed operation as an RFC 6902 operation object.
 func wireOp(op *PatchOperation) (map[string]any, error) {
 	topLevel := false
-	if tokens, err := core.ParsePointer(op.Path); err == nil && len(tokens) == 1 {
+	tokens, parsePointerErr := core.ParsePointer(op.Path)
+	if parsePointerErr == nil && len(tokens) == 1 {
 		topLevel = true
 	}
 	// Top-level schema fields exist even when omitempty omits their current
@@ -1052,13 +1134,15 @@ func wireOp(op *PatchOperation) (map[string]any, error) {
 	if topLevel && (op.Op == PatchOpAdd || op.Op == PatchOpReplace || op.Op == PatchOpRemove) {
 		value, cleared := wholeValue(op)
 		if cleared {
-			return addOp(op.Path, value), nil
+			entries := addOp(op.Path, value)
+			return entries, nil
 		}
 		wire, err := wireValue(op)
 		if err != nil {
 			return nil, err
 		}
-		return addOp(op.Path, wire), nil
+		entries := addOp(op.Path, wire)
+		return entries, nil
 	}
 	value, err := wireValue(op)
 	if err != nil {
@@ -1081,8 +1165,9 @@ func wireOp(op *PatchOperation) (map[string]any, error) {
 func wireValue(op *PatchOperation) (any, error) {
 	v, err := core.ToWire(op.Schema.Wire, op.Value)
 	if err != nil {
-		return nil, core.NewError(ECodePatchValueInvalid, fmt.Sprintf("value for path %s: %v", op.Path, err),
+		err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("value for path %s: %v", op.Path, err),
 			core.WithPath(op.Path), core.WithCause(err))
+		return nil, err
 	}
 	return v, nil
 }

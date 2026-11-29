@@ -48,7 +48,8 @@ func CompileList(d filter.Dialect, req backend.ListRequest) (*List, error) {
 
 // projection is what the page selects (projectionOf).
 func projection(req backend.ListRequest, sql *backend.SQLResource) string {
-	return projectionOf(req.Resource, sql, req.Columns)
+	s := projectionOf(req.Resource, sql, req.Columns)
+	return s
 }
 
 // projectionOf is what a statement over res selects: every column, or the
@@ -57,15 +58,44 @@ func projectionOf(res *backend.Resource, sql *backend.SQLResource, columns []str
 	if columns == nil {
 		return sql.Projection
 	}
-	terms := make([]string, 0, len(columns))
+	read := readColumns(res, columns)
+	terms := make([]string, len(read))
+	for i, at := range read {
+		terms[i] = sql.Terms[at]
+	}
+	joined := strings.Join(terms, ", ")
+	return joined
+}
+
+// expandColumns are the columns an expansion reads of res's rows: every
+// column, or columns, a subsequence of res.Columns, each under its name.
+func expandColumns(res *backend.Resource, sql *backend.SQLResource, columns []string) []filter.ExpandColumn {
+	read := readColumns(res, columns)
+	out := make([]filter.ExpandColumn, len(read))
+	for i, at := range read {
+		out[i] = filter.ExpandColumn{Name: res.Columns[at], Term: sql.Terms[at]}
+	}
+	return out
+}
+
+// readColumns are the positions in res.Columns of columns, a subsequence
+// of it; every position for nil.
+func readColumns(res *backend.Resource, columns []string) []int {
+	out := make([]int, 0, len(res.Columns))
+	if columns == nil {
+		for i := range res.Columns {
+			out = append(out, i)
+		}
+		return out
+	}
 	next := 0
 	for i, column := range res.Columns {
 		if next < len(columns) && columns[next] == column {
-			terms = append(terms, sql.Terms[i])
+			out = append(out, i)
 			next++
 		}
 	}
-	return strings.Join(terms, ", ")
+	return out
 }
 
 // Includes are the statements reading, for each relation field req
@@ -114,13 +144,13 @@ func Expansions(d filter.Dialect, req backend.ListRequest, owners []core.Key) ([
 		if err != nil {
 			return nil, err
 		}
-		q, err := filter.BuildExpandQuery(e.Relation, d, owners,
+		q, err := filter.BuildExpandQuery(e.Relation, d, owners, expandColumns(e.Target, sql, e.Columns),
 			filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(req.Resource.Schema),
 			filter.WithMaxIncludePerRelation(e.PerOwner))
 		if err != nil {
 			return nil, err
 		}
-		out[i] = Expansion{Query: q, Statement: Statement{SQL: q.SQL(projectionOf(e.Target, sql, e.Columns)), Args: q.Args}}
+		out[i] = Expansion{Query: q, Statement: Statement{SQL: q.SQL, Args: q.Args}}
 	}
 	return out, nil
 }

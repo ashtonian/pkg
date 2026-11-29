@@ -76,6 +76,10 @@ func applierAgreesWithTheDatabase(t *testing.T, engine Engine) {
 			{"replace an array", false, `[{"op":"replace","path":"/tags","value":["x","y"]}]`},
 			{"append", false, `[{"op":"array_append","path":"/tags","value":"b"}]`},
 			{"replace then append", false, `[{"op":"replace","path":"/tags","value":["x"]},{"op":"array_append","path":"/tags","value":"y"}]`},
+			{"an add at the array's end", false, `[{"op":"add","path":"/tags/-","value":"b"}]`},
+			{"replace then an add at the end", false, `[{"op":"replace","path":"/tags","value":["x"]},{"op":"add","path":"/tags/-","value":"y"}]`},
+			{"adds at the end beside an append", false, `[{"op":"add","path":"/tags/-","value":"b"},{"op":"array_append","path":"/tags","value":"c"},{"op":"add","path":"/tags/-","value":"d"}]`},
+			{"remove then an add at the end", false, `[{"op":"remove","path":"/tags"},{"op":"add","path":"/tags/-","value":"b"}]`},
 			{"remove an array", false, `[{"op":"remove","path":"/tags"}]`},
 			{"remove a map", false, `[{"op":"remove","path":"/meta"}]`},
 			{"replace a document", false, `[{"op":"replace","path":"/meta","value":{"a":1}}]`},
@@ -159,7 +163,8 @@ func applierFailingMemberOperationAgreesWithTheDatabase(t *testing.T, engine Eng
 		var args []any
 		_, firstUnmet, err := patch.RenderPreconditions(d, res.Preconditions, func(v any) string {
 			args = append(args, v)
-			return d.Placeholder(len(args))
+			bind := d.Placeholder(len(args))
+			return bind
 		})
 		require.NoError(t, err)
 		var unmet int

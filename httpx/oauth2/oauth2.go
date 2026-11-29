@@ -20,13 +20,14 @@ import (
 // httpx client. It must not use this token source, which would recurse.
 func Source(cfg *xoauth2.Config, tok *xoauth2.Token, onRotate func(context.Context, *xoauth2.Token) error, opts ...httpx.TokenOption) (*httpx.RefreshingTokenSource, error) {
 	if cfg == nil || tok == nil || tok.RefreshToken == "" || !bearer(tok) {
-		return nil, fmt.Errorf("%w: oauth2 source requires config and bearer refresh token", httpx.ErrInvalidConfig)
+		err := fmt.Errorf("%w: oauth2 source requires config and bearer refresh token", httpx.ErrInvalidConfig)
+		return nil, err
 	}
 	// Config contains an internal synchronization cache and must not be copied
 	// after use; copy public configuration into a fresh value instead.
 	config := &xoauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, Endpoint: cfg.Endpoint, RedirectURL: cfg.RedirectURL, Scopes: slices.Clone(cfg.Scopes)}
 	current := *tok
-	return httpx.NewTokenSource(current.AccessToken, current.Expiry, func(ctx context.Context) (string, time.Time, error) {
+	source, err := httpx.NewTokenSource(current.AccessToken, current.Expiry, func(ctx context.Context) (string, time.Time, error) {
 		// An access-token-free seed forces the grant, bypassing x/oauth2's
 		// still-valid cached access token on a 401.
 		next, err := config.TokenSource(ctx, &xoauth2.Token{RefreshToken: current.RefreshToken}).Token()
@@ -34,17 +35,20 @@ func Source(cfg *xoauth2.Config, tok *xoauth2.Token, onRotate func(context.Conte
 			return "", time.Time{}, err
 		}
 		if !bearer(next) {
-			return "", time.Time{}, fmt.Errorf("%w: oauth2 token type is not bearer", httpx.ErrAuthRefresh)
+			err = fmt.Errorf("%w: oauth2 token type is not bearer", httpx.ErrAuthRefresh)
+			return "", time.Time{}, err
 		}
 		current = *next
 		if onRotate != nil {
 			snapshot := current
-			if err := onRotate(ctx, &snapshot); err != nil {
+			err = onRotate(ctx, &snapshot)
+			if err != nil {
 				return current.AccessToken, current.Expiry, err
 			}
 		}
 		return current.AccessToken, current.Expiry, nil
 	}, opts...)
+	return source, err
 }
 
 // Reacquire obtains a fresh grant on expiry or rejection, for grants without a
@@ -52,24 +56,29 @@ func Source(cfg *xoauth2.Config, tok *xoauth2.Token, onRotate func(context.Conte
 // bound to ctx, not a cached source retaining an earlier context.
 func Reacquire(newSource func(context.Context) xoauth2.TokenSource, opts ...httpx.TokenOption) (*httpx.RefreshingTokenSource, error) {
 	if newSource == nil {
-		return nil, fmt.Errorf("%w: oauth2 grant factory is nil", httpx.ErrInvalidConfig)
+		err := fmt.Errorf("%w: oauth2 grant factory is nil", httpx.ErrInvalidConfig)
+		return nil, err
 	}
-	return httpx.NewTokenSource("", time.Time{}, func(ctx context.Context) (string, time.Time, error) {
+	reacquire, err := httpx.NewTokenSource("", time.Time{}, func(ctx context.Context) (string, time.Time, error) {
 		source := newSource(ctx)
 		if source == nil {
-			return "", time.Time{}, fmt.Errorf("%w: oauth2 grant factory returned nil", httpx.ErrAuthRefresh)
+			err := fmt.Errorf("%w: oauth2 grant factory returned nil", httpx.ErrAuthRefresh)
+			return "", time.Time{}, err
 		}
 		token, err := source.Token()
 		if err != nil {
 			return "", time.Time{}, err
 		}
 		if token == nil || !bearer(token) {
-			return "", time.Time{}, fmt.Errorf("%w: oauth2 grant returned no bearer token", httpx.ErrAuthRefresh)
+			err = fmt.Errorf("%w: oauth2 grant returned no bearer token", httpx.ErrAuthRefresh)
+			return "", time.Time{}, err
 		}
 		return token.AccessToken, token.Expiry, nil
 	}, opts...)
+	return reacquire, err
 }
 
 func bearer(token *xoauth2.Token) bool {
-	return token.TokenType == "" || strings.EqualFold(token.TokenType, "Bearer")
+	ok := token.TokenType == "" || strings.EqualFold(token.TokenType, "Bearer")
+	return ok
 }

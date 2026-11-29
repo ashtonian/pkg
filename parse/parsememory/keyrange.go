@@ -23,7 +23,8 @@ type keyRange struct {
 // (core.NormalizeKey).
 func (def *tableDef) prefixRange(prefix core.Key) (keyRange, error) {
 	if len(prefix) == 0 || len(prefix) > len(def.key) {
-		return keyRange{}, fmt.Errorf("%d values for a prefix of the %d key columns", len(prefix), len(def.key))
+		err := fmt.Errorf("%d values for a prefix of the %d key columns", len(prefix), len(def.key))
+		return keyRange{}, err
 	}
 	normalized, err := core.NormalizeKey(def.keyTypes()[:len(prefix)], prefix)
 	if err != nil {
@@ -33,7 +34,8 @@ func (def *tableDef) prefixRange(prefix core.Key) (keyRange, error) {
 	if err != nil {
 		return keyRange{}, err
 	}
-	return scalarRange(keys), nil
+	prefixRange := scalarRange(keys)
+	return prefixRange, nil
 }
 
 // scalarRange is the range of rows whose first len(prefix) key columns
@@ -49,11 +51,13 @@ func scalarRange(prefix []core.Scalar) keyRange {
 func (def *tableDef) eachInRange(t *tree, r keyRange, visit func(*record) bool) bool {
 	if r.width == len(def.key) {
 		rec, ok := t.Get(r.probe)
-		return !ok || visit(rec)
+		eachInRange := !ok || visit(rec)
+		return eachInRange
 	}
 	through := true
 	t.Descend(r.probe, func(rec *record) bool {
-		if compareKeys(rec.keys[:r.width], r.probe.keys) != 0 {
+		keys := compareKeys(rec.keys[:r.width], r.probe.keys)
+		if keys != 0 {
 			return false
 		}
 		through = visit(rec)
@@ -101,9 +105,15 @@ func (def *tableDef) lookupRanges(cond *filter.LookupCond, rows int) ([]keyRange
 	if len(ranges) == 0 {
 		return ranges, true
 	}
-	cmp := func(a, b keyRange) int { return compareKeys(a.probe.keys, b.probe.keys) }
+	cmp := func(a, b keyRange) int {
+		cmp := compareKeys(a.probe.keys, b.probe.keys)
+		return cmp
+	}
 	slices.SortFunc(ranges, cmp)
-	ranges = slices.CompactFunc(ranges, func(a, b keyRange) bool { return cmp(a, b) == 0 })
+	ranges = slices.CompactFunc(ranges, func(a, b keyRange) bool {
+		eq := cmp(a, b) == 0
+		return eq
+	})
 	return ranges, true
 }
 
@@ -144,7 +154,8 @@ func (def *tableDef) keyPrefixes(cond *filter.LookupCond, rows int) ([]core.Key,
 	default:
 		return nil, false
 	}
-	if count*bits.Len(uint(rows)) >= rows {
+	n := bits.Len(uint(rows))
+	if count*n >= rows {
 		return nil, false
 	}
 	if len(columns) == 0 || len(columns) > len(def.key) {

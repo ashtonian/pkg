@@ -22,10 +22,12 @@ type LimiterOption func(*LimiterTransport)
 // NewLimiterTransport creates a new concurrency limiter transport.
 func NewLimiterTransport(base http.RoundTripper, maxConcurrent int, opts ...LimiterOption) (*LimiterTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("limiter: base transport is nil")
+		err := invalidConfig("limiter: base transport is nil")
+		return nil, err
 	}
 	if maxConcurrent < 1 {
-		return nil, invalidConfig("limiter: max concurrent requests must be >= 1, got %d", maxConcurrent)
+		err := invalidConfig("limiter: max concurrent requests must be >= 1, got %d", maxConcurrent)
+		return nil, err
 	}
 
 	t := &LimiterTransport{
@@ -37,7 +39,8 @@ func NewLimiterTransport(base http.RoundTripper, maxConcurrent int, opts ...Limi
 		opt(t)
 	}
 	if t.timeout < 0 {
-		return nil, invalidConfig("limiter: WithAcquireTimeout must be >= 0, got %s", t.timeout)
+		err := invalidConfig("limiter: WithAcquireTimeout must be >= 0, got %s", t.timeout)
+		return nil, err
 	}
 
 	return t, nil
@@ -46,22 +49,25 @@ func NewLimiterTransport(base http.RoundTripper, maxConcurrent int, opts ...Limi
 // WithAcquireTimeout sets the timeout for acquiring a slot.
 // Default is 0 (wait until a slot is available or the request context ends).
 func WithAcquireTimeout(d time.Duration) LimiterOption {
-	return func(t *LimiterTransport) {
+	limiterOption := func(t *LimiterTransport) {
 		t.timeout = d
 	}
+	return limiterOption
 }
 
 // WithOnBlocked sets a callback for when a request blocks waiting for a slot.
 func WithOnBlocked(fn func()) LimiterOption {
-	return func(t *LimiterTransport) {
+	limiterOption := func(t *LimiterTransport) {
 		t.onBlocked = fn
 	}
+	return limiterOption
 }
 
 // RoundTrip implements http.RoundTripper.
 func (t *LimiterTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Try to acquire a slot
-	if err := t.acquire(req.Context()); err != nil {
+	err := t.acquire(req.Context())
+	if err != nil {
 		closeRequestBody(req)
 		return nil, err
 	}
@@ -73,7 +79,8 @@ func (t *LimiterTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	// The slot is held until the caller is done with the body, so the cap
 	// bounds concurrent downloads, not just requests awaiting headers.
-	return releaseWhenBodyDone(resp, t.release), nil
+	roundTrip := releaseWhenBodyDone(resp, t.release)
+	return roundTrip, nil
 }
 
 func (t *LimiterTransport) acquire(ctx context.Context) error {
@@ -99,7 +106,8 @@ func (t *LimiterTransport) acquire(ctx context.Context) error {
 		case t.sem <- struct{}{}:
 			return nil
 		case <-ctx.Done():
-			return ctx.Err()
+			err := ctx.Err()
+			return err
 		case <-timer.C:
 			return ErrLimiterTimeout
 		}
@@ -110,7 +118,8 @@ func (t *LimiterTransport) acquire(ctx context.Context) error {
 	case t.sem <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		err := ctx.Err()
+		return err
 	}
 }
 
@@ -120,17 +129,20 @@ func (t *LimiterTransport) release() {
 
 // Available returns the number of available slots.
 func (t *LimiterTransport) Available() int {
-	return cap(t.sem) - len(t.sem)
+	available := cap(t.sem) - len(t.sem)
+	return available
 }
 
 // InFlight returns the number of in-flight requests.
 func (t *LimiterTransport) InFlight() int {
-	return len(t.sem)
+	n := len(t.sem)
+	return n
 }
 
 // Capacity returns the maximum number of concurrent requests.
 func (t *LimiterTransport) Capacity() int {
-	return cap(t.sem)
+	capacity := cap(t.sem)
+	return capacity
 }
 
 // CloseIdleConnections forwards to the wrapped transport.

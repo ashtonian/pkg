@@ -33,7 +33,8 @@ type Shadow struct {
 }
 
 func (s Shadow) String() string {
-	return s.Key + " (" + s.Source.String() + ", kept by " + s.By.String() + ")"
+	text := s.Key + " (" + s.Source.String() + ", kept by " + s.By.String() + ")"
+	return text
 }
 
 // ShadowedInputsError reports the inputs of a load that a higher-precedence
@@ -55,7 +56,8 @@ func (e *ShadowedInputsError) Error() string {
 		}
 		b.WriteString(s.String())
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
 // WithShadowedInputs decides what a load does with shadowed inputs: values a
@@ -83,9 +85,10 @@ func (e *ShadowedInputsError) Error() string {
 // which is one source. Inputs are named by key and source, never value; an
 // input at a key no field reads is left to [WithUnknownKeys].
 func WithShadowedInputs(handle func(ctx context.Context, shadowed *ShadowedInputsError) error) Option {
-	return func(o *options) {
+	option := func(o *options) {
 		o.shadowedInputs = handle
 	}
+	return option
 }
 
 // judgeShadowed finds the shadowed inputs of a load of root, logs them at
@@ -97,8 +100,10 @@ func (o *options) judgeShadowed(ctx context.Context, root reflect.Type, in *inpu
 	}
 	o.log().DebugContext(ctx, "config inputs a higher-precedence source outranks", "shadowed", shadowTexts(shadowed))
 	if o.shadowedInputs != nil {
-		if err := o.shadowedInputs(ctx, &ShadowedInputsError{Type: root, Inputs: slices.Clone(shadowed)}); err != nil {
-			return nil, fmt.Errorf("loading config: %w: %w", ErrValidation, err)
+		err := o.shadowedInputs(ctx, &ShadowedInputsError{Type: root, Inputs: slices.Clone(shadowed)})
+		if err != nil {
+			err = fmt.Errorf("loading config: %w: %w", ErrValidation, err)
+			return nil, err
 		}
 	}
 	return shadowed, nil
@@ -159,7 +164,8 @@ func (in *inputs) add(name string, rank int, tree map[string]any, label labeler)
 		return
 	}
 	id := name
-	if n := in.seen[name]; n > 0 {
+	n := in.seen[name]
+	if n > 0 {
 		id = name + " #" + strconv.Itoa(n+1) // one file named twice
 	}
 	in.seen[name]++
@@ -211,7 +217,8 @@ func leaves(tree map[string]any) int {
 func inputsIn(val any) int {
 	child, isMap := mergedMap(val)
 	if isMap {
-		return leaves(child)
+		leaveCount := leaves(child)
+		return leaveCount
 	}
 	e, isEdit := val.(listEdit)
 	if isEdit {
@@ -251,7 +258,9 @@ func nextSegment(path string) (seg, rest string) {
 	colon := strings.IndexByte(path, ':')
 	n, _ := strconv.Atoi(path[:colon]) // encodePath wrote it
 	end := colon + 1 + n
-	return path[colon+1 : end], path[end:]
+	seg = path[colon+1 : end]
+	rest = path[end:]
+	return seg, rest
 }
 
 // shadowed lists every input a higher-precedence source outranks.
@@ -262,7 +271,8 @@ func (in *inputs) shadowed() []Shadow {
 			out = in.appendShadowed(out, path, s.label, s.rank)
 		}
 	}
-	return sortShadows(out)
+	shadowed := sortShadows(out)
+	return shadowed
 }
 
 // changedSince lists the inputs that changed since prev, the previous load's
@@ -274,17 +284,20 @@ func (in *inputs) changedSince(prev map[string]sourceInputs) []Shadow {
 	for _, s := range in.sources {
 		before := prev[s.id]
 		for path, sum := range s.values {
-			if was, ok := before.values[path]; !ok || was != sum {
+			was, ok := before.values[path]
+			if !ok || was != sum {
 				out = in.appendShadowed(out, path, s.label, s.rank)
 			}
 		}
 		for path := range before.values {
-			if _, ok := s.values[path]; !ok {
+			_, ok := s.values[path]
+			if !ok {
 				out = in.appendShadowed(out, path, before.label, s.rank)
 			}
 		}
 	}
-	return sortShadows(out)
+	changedSince := sortShadows(out)
+	return changedSince
 }
 
 // bySource is in without the tree: what a Reloader keeps between loads.
@@ -312,7 +325,8 @@ func (in *inputs) appendShadowed(out []Shadow, path string, label labeler, rank 
 	if len(key) < len(full) {
 		src, by = withheld(src), withheld(by)
 	}
-	return append(out, Shadow{Key: key.orRoot(), Source: src, By: by})
+	out = append(out, Shadow{Key: key.orRoot(), Source: src, By: by})
+	return out
 }
 
 // holder is the node whose source the merge kept for path, a raw path's
@@ -360,7 +374,8 @@ func (n *originNode) element(key string) *originNode {
 	if err != nil || i < 0 || i >= len(n.elems) {
 		return nil
 	}
-	return n.elems[i]
+	element := n.elems[i]
+	return element
 }
 
 // kept is the source of what n holds: its own for a value that is no map
@@ -370,10 +385,12 @@ func (n *originNode) kept() Source {
 	if !n.merges || n.whole {
 		return n.src
 	}
-	if src, ok := n.uniform(); ok {
+	src, ok := n.uniform()
+	if ok {
 		return src
 	}
-	return Source{Kind: SourceMixed}
+	kept := Source{Kind: SourceMixed}
+	return kept
 }
 
 // inputKey is the key an input at raw path — its encodePath encoding —
@@ -417,22 +434,25 @@ func inputKey(root *schemaNode, raw string) (keyPath, bool) {
 // is kept.
 func withheld(src Source) Source {
 	if src.Kind == SourceEnv {
-		return Source{Kind: SourceEnv, Prefix: src.Prefix}
+		source := Source{Kind: SourceEnv, Prefix: src.Prefix}
+		return source
 	}
 	return src
 }
 
 func sortShadows(s []Shadow) []Shadow {
 	slices.SortFunc(s, func(a, b Shadow) int {
-		return cmp.Or(
+		n := cmp.Or(
 			strings.Compare(a.Key, b.Key),
 			strings.Compare(a.Source.String(), b.Source.String()),
 			strings.Compare(a.Source.Prefix, b.Source.Prefix),
 			strings.Compare(a.By.String(), b.By.String()),
 			strings.Compare(a.By.Prefix, b.By.Prefix),
 		)
+		return n
 	})
-	return slices.Compact(s)
+	shadows := slices.Compact(s)
+	return shadows
 }
 
 // encoder digests values for one load: HMAC-SHA256 under the Reloader's
@@ -455,14 +475,16 @@ type encoder struct {
 
 func newEncoder(key []byte) *encoder {
 	h := hmac.New(sha256.New, key)
-	return &encoder{h: h, w: h}
+	p := &encoder{h: h, w: h}
+	return p
 }
 
 func (e *encoder) digest(v any) [sha256.Size]byte {
 	e.h.Reset()
 	e.any(v)
 	e.sum = e.h.Sum(e.sum[:0])
-	return [sha256.Size]byte(e.sum)
+	digest := [sha256.Size]byte(e.sum)
+	return digest
 }
 
 // The type names the parsers' own values are tagged with; reflection
@@ -552,13 +574,15 @@ func (e *encoder) value(v reflect.Value) {
 		e.tag('z')
 		return
 	}
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Interface, reflect.Pointer:
 		if v.IsNil() {
 			e.tag('z')
 			return
 		}
-		if v.Kind() == reflect.Pointer {
+		kind = v.Kind()
+		if kind == reflect.Pointer {
 			at := visitOf(v)
 			if !e.enter(at) {
 				return
@@ -569,16 +593,20 @@ func (e *encoder) value(v reflect.Value) {
 		return
 	}
 	e.text(v.Type().String())
-	if v.CanInterface() && marshalsText(v.Type()) {
-		if m, ok := textMarshaler(v); ok {
-			if text, err := m.MarshalText(); err == nil {
+	matched := v.CanInterface() && marshalsText(v.Type())
+	if matched {
+		m, ok := textMarshaler(v)
+		if ok {
+			text, err := m.MarshalText()
+			if err == nil {
 				e.tag('t')
 				e.bytes(text)
 				return
 			}
 		}
 	}
-	switch v.Kind() {
+	kind = v.Kind()
+	switch kind {
 	case reflect.Bool:
 		e.num = strconv.AppendBool(e.num[:0], v.Bool())
 		e.bytes(e.num)
@@ -594,11 +622,13 @@ func (e *encoder) value(v reflect.Value) {
 	case reflect.String:
 		e.text(v.String())
 	case reflect.Slice, reflect.Array:
-		if v.Kind() == reflect.Slice && v.IsNil() {
+		kind = v.Kind()
+		if kind == reflect.Slice && v.IsNil() {
 			e.length(0)
 			return
 		}
-		if v.Kind() == reflect.Slice && v.Len() > 0 {
+		matched = v.Kind() == reflect.Slice && v.Len() > 0
+		if matched {
 			at := visit{ptr: v.Pointer(), typ: v.Type()}
 			if !e.enter(at) {
 				return
@@ -636,15 +666,20 @@ func marshalsText(t reflect.Type) bool {
 	if t.Implements(textMarshalerTyp) {
 		return true
 	}
-	return t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(textMarshalerTyp)
+	ok := t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(textMarshalerTyp)
+	return ok
 }
 
 // entries writes a map's entries in order: by key for string keys, as any
 // writes a map[string]any's, and by the keys' encodings otherwise.
 func (e *encoder) entries(v reflect.Value) {
 	keys := v.MapKeys()
-	if v.Type().Key().Kind() == reflect.String {
-		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
+	kind := v.Type().Key().Kind()
+	if kind == reflect.String {
+		slices.SortFunc(keys, func(a, b reflect.Value) int {
+			n := strings.Compare(a.String(), b.String())
+			return n
+		})
 		e.length(len(keys))
 		for _, k := range keys {
 			e.value(k)
@@ -665,7 +700,10 @@ func (e *encoder) entries(v reflect.Value) {
 		entries[i] = entry{key: encoded.Bytes(), val: v.MapIndex(k)}
 	}
 	e.w = w
-	slices.SortFunc(entries, func(a, b entry) int { return bytes.Compare(a.key, b.key) })
+	slices.SortFunc(entries, func(a, b entry) int {
+		n := bytes.Compare(a.key, b.key)
+		return n
+	})
 	e.length(len(entries))
 	for _, en := range entries {
 		e.bytes(en.key)

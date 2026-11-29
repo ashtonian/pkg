@@ -23,11 +23,17 @@ type taggedPlain struct{ P int }
 
 type taggedStampA struct{ At int64 }
 
-func (taggedStampA) MarshalJSON() ([]byte, error) { return []byte(`0`), nil }
+func (taggedStampA) MarshalJSON() ([]byte, error) {
+	data := []byte(`0`)
+	return data, nil
+}
 
 type taggedStampB struct{ At int64 }
 
-func (taggedStampB) MarshalJSON() ([]byte, error) { return []byte(`0`), nil }
+func (taggedStampB) MarshalJSON() ([]byte, error) {
+	data := []byte(`0`)
+	return data, nil
+}
 
 type taggedUnexported struct {
 	taggedPlain  `json:"plain"`

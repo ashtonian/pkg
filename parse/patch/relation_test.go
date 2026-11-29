@@ -148,9 +148,11 @@ func TestRelationValuesAreDecidedAtParse(t *testing.T) {
 	parser := patch.NewParser(schema, nil)
 	parse := func(body string) (*patch.ParsedPatch, error) {
 		if body[0] == '{' {
-			return patch.ParseMergePatch([]byte(body), schema, nil)
+			mergePatch, parseMergePatchErr := patch.ParseMergePatch([]byte(body), schema, nil)
+			return mergePatch, parseMergePatchErr
 		}
-		return parser.Parse([]byte(body))
+		parsedPatch, parseErr := parser.Parse([]byte(body))
+		return parsedPatch, parseErr
 	}
 	for _, tc := range []struct {
 		body string
@@ -288,7 +290,8 @@ func TestRenderRelationOp_TenantOptOut(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 	for _, a := range stmts[0].Args {
-		if s, ok := a.(string); ok && s == "ignored" {
+		s, ok := a.(string)
+		if ok && s == "ignored" {
 			t.Errorf("tenant value bound despite empty TenantColumn: %q", stmts[0].SQL)
 		}
 	}
@@ -319,7 +322,8 @@ func TestRelationValueLimit(t *testing.T) {
 		for i := range parts {
 			parts[i] = `"t` + string(rune('a'+i)) + `"`
 		}
-		return "[" + strings.Join(parts, ",") + "]"
+		s := "[" + strings.Join(parts, ",") + "]"
+		return s
 	}
 	for _, body := range []string{`{"tags":` + keys(4) + `}`, `[{"op":"add","path":"/tags","value":` + keys(4) + `}]`} {
 		var err error
@@ -349,5 +353,5 @@ func TestRelationValueLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.Equal(t, []string{"ta", "tb", "tc"}, stmts[0].Args[1], "the replace's keys bind once")
+	assert.Equal(t, `{ta,tb,tc}`, stmts[0].Args[1], "the replace's keys bind once")
 }

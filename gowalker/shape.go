@@ -118,7 +118,8 @@ type Shape struct {
 // for each caller, which may change it.
 func (s *Shape) conflictError() error {
 	conflict := *s.conflict
-	return failure("compile", ErrSchema, s.typ, emptyPath, -1, &conflict)
+	err := failure("compile", ErrSchema, s.typ, emptyPath, -1, &conflict)
+	return err
 }
 
 // graph is the shapes one compilation builds. It keeps one schema per shape
@@ -143,7 +144,8 @@ func (g *graph) conflictBelow(start *Shape) *Shape {
 	if !g.conflicted {
 		return nil
 	}
-	if blocked := g.blocked[start]; blocked != nil {
+	blocked := g.blocked[start]
+	if blocked != nil {
 		return blocked
 	}
 	visited := make(map[*Shape]bool)
@@ -158,12 +160,14 @@ func (g *graph) conflictBelow(start *Shape) *Shape {
 			return s
 		case s.Kind() == reflect.Struct:
 			for _, field := range s.fields {
-				if found := search(field.shape); found != nil {
+				found := search(field.shape)
+				if found != nil {
 					return found
 				}
 			}
 		case s.elem != nil:
-			return search(s.elem)
+			shape := search(s.elem)
+			return shape
 		}
 		return nil
 	}
@@ -218,15 +222,24 @@ func (s *Shape) Key() *Shape { return s.key }
 // It is empty for a struct reached only as an inline owner, or through a field
 // that lost its name, whose own names conflict: the view inlining it does not
 // read them, and [Schema.At] reports the conflict.
-func (s *Shape) Fields() []*Field { return append([]*Field(nil), s.fields...) }
+func (s *Shape) Fields() []*Field {
+	fields := append([]*Field(nil), s.fields...)
+	return fields
+}
 
 // NumFields returns the number of fields Fields returns, without copying them.
-func (s *Shape) NumFields() int { return len(s.fields) }
+func (s *Shape) NumFields() int {
+	numFields := len(s.fields)
+	return numFields
+}
 
 // DeclaredView returns selected fields before inline expansion. Inline owners,
 // including empty ones, remain available for consumer validation and annotations.
 // It uses the same resolver decisions as Fields; skipped fields are absent.
-func (s *Shape) DeclaredView() []*Field { return append([]*Field(nil), s.declaredView...) }
+func (s *Shape) DeclaredView() []*Field {
+	declaredView := append([]*Field(nil), s.declaredView...)
+	return declaredView
+}
 
 // DeclaredFields includes private and skipped fields, using raw Go tags/names.
 // It describes structure, not permission to read or write a private value.
@@ -274,7 +287,8 @@ func (s DeclarationState) String() string {
 	case Skipped:
 		return "Skipped"
 	}
-	return "DeclarationState(" + strconv.Itoa(int(s)) + ")"
+	text := "DeclarationState(" + strconv.Itoa(int(s)) + ")"
+	return text
 }
 
 // Declaration is one field a struct declares, as the view of the struct that
@@ -304,7 +318,10 @@ type Declaration struct {
 // keeping the iterator, or passing it to a function that is not inlined,
 // allocates its closure. A copied Declaration yields the same keys; a
 // Declaration the caller builds yields none.
-func (d Declaration) TagKeys() iter.Seq[string] { return slices.Values(d.keys) }
+func (d Declaration) TagKeys() iter.Seq[string] {
+	tagKeys := slices.Values(d.keys)
+	return tagKeys
+}
 
 // Declarations lists every field the struct declares and, after each inlined
 // struct field, that struct's declarations, in declaration order, with what
@@ -372,7 +389,8 @@ func (m NameMatch) String() string {
 	case FoldedMatch:
 		return "FoldedMatch"
 	}
-	return "NameMatch(" + strconv.Itoa(int(m)) + ")"
+	s := "NameMatch(" + strconv.Itoa(int(m)) + ")"
+	return s
 }
 
 // Match returns the field encoding/json decodes a member named name into, and
@@ -385,22 +403,32 @@ func (m NameMatch) String() string {
 // whose view is empty, and a shape that is not a struct, match nothing. Match
 // allocates nothing unless one of the struct's names or aliases folds to more
 // than 128 bytes.
-func (s *Shape) Match(name string) (*Field, NameMatch) { return match(s, name) }
+func (s *Shape) Match(name string) (*Field, NameMatch) {
+	field, nameMatch := match(s, name)
+	return field, nameMatch
+}
 
 // MatchBytes is [Shape.Match] for a name held as bytes, such as a member name
 // a JSON decoder has just read. It keeps no reference to name.
-func (s *Shape) MatchBytes(name []byte) (*Field, NameMatch) { return match(s, name) }
+func (s *Shape) MatchBytes(name []byte) (*Field, NameMatch) {
+	field, nameMatch := match(s, name)
+	return field, nameMatch
+}
 
 func match[N string | []byte](s *Shape, name N) (*Field, NameMatch) {
 	if s.fold {
-		return matchFolding(s, name)
+		folding, nameMatch := matchFolding(s, name)
+		return folding, nameMatch
 	}
-	if f := s.byName[string(name)]; f != nil {
+	f := s.byName[string(name)]
+	if f != nil {
 		return f, ExactMatch
 	}
 	var buf [foldBuffer]byte
-	if key, ok := appendFold(buf[:0], name, s.foldLen); ok {
-		if f := s.byFold[string(key)]; f != nil {
+	key, ok := appendFold(buf[:0], name, s.foldLen)
+	if ok {
+		f = s.byFold[string(key)]
+		if f != nil {
 			return f, FoldedMatch
 		}
 	}
@@ -424,7 +452,10 @@ func matchFolding[N string | []byte](s *Shape, name N) (*Field, NameMatch) {
 	}
 	// Compared in place: converting a []byte name to pass it to slices.Contains
 	// copies it, and allocates past 32 bytes.
-	if slices.ContainsFunc(f.aliases, func(alias string) bool { return string(name) == alias }) {
+	if slices.ContainsFunc(f.aliases, func(alias string) bool {
+		matched := string(name) == alias
+		return matched
+	}) {
 		return f, ExactMatch
 	}
 	if f.caseStrict {
@@ -461,15 +492,24 @@ func (f *Field) Name() string { return f.name }
 func (f *Field) Type() reflect.Type { return f.shape.typ }
 
 // Aliases returns a copy of the alternative names.
-func (f *Field) Aliases() []string { return append([]string(nil), f.aliases...) }
+func (f *Field) Aliases() []string {
+	aliases := append([]string(nil), f.aliases...)
+	return aliases
+}
 
 // Index returns the copied physical route from the containing view,
 // including any inline ancestors.
-func (f *Field) Index() []int { return append([]int(nil), f.index...) }
+func (f *Field) Index() []int {
+	index := append([]int(nil), f.index...)
+	return index
+}
 
 // GoField returns the original declaration with a copied index relative to
 // DeclaringType. Use Index for the complete route through inline ancestors.
-func (f *Field) GoField() reflect.StructField { return copyStructField(f.goField) }
+func (f *Field) GoField() reflect.StructField {
+	goField := copyStructField(f.goField)
+	return goField
+}
 
 // Tags returns the original struct tags without copying field indexes. Use
 // Lookup to distinguish an absent tag from a tag with an explicitly empty value.
@@ -481,11 +521,17 @@ func (f *Field) Tags() reflect.StructTag { return f.goField.Tag }
 // schema keeps, the same its [Declaration] yields, so ranging over it
 // allocates nothing; keeping the iterator, or passing it to a function that is
 // not inlined, allocates its closure.
-func (f *Field) TagKeys() iter.Seq[string] { return slices.Values(f.keys) }
+func (f *Field) TagKeys() iter.Seq[string] {
+	tagKeys := slices.Values(f.keys)
+	return tagKeys
+}
 
 // Tag parses the field's key tag in the "name,options" form. ok is false when
 // the field has no such tag.
-func (f *Field) Tag(key string) (Tag, bool) { return LookupTag(f.goField.Tag, key) }
+func (f *Field) Tag(key string) (Tag, bool) {
+	tag, ok := LookupTag(f.goField.Tag, key)
+	return tag, ok
+}
 
 // Shape returns the declared field type with its field-specific leaf rule.
 func (f *Field) Shape() *Shape { return f.shape }
@@ -495,7 +541,10 @@ func (f *Field) Shape() *Shape { return f.shape }
 // [Shape.NumFields] indexed alike, such as which members a decoder has met,
 // without a map. It is -1 for a handle no view lists: an inline owner, a
 // field kept without a name, and a shadowed or tied field's handle.
-func (f *Field) Ordinal() int { return f.ordinal - 1 }
+func (f *Field) Ordinal() int {
+	ordinal := f.ordinal - 1
+	return ordinal
+}
 
 // DeclaringType is the struct that originally declared the Go field, even when
 // Fields exposes the handle through an inlined owner.
@@ -507,7 +556,10 @@ func (f *Field) Inline() bool { return f.inline }
 
 // InlineParents preserves the inline owners, outermost first, for consumer
 // metadata inheritance. Each field's own Index is relative to its declaring type.
-func (f *Field) InlineParents() []reflect.StructField { return copyStructFields(f.parents) }
+func (f *Field) InlineParents() []reflect.StructField {
+	inlineParents := copyStructFields(f.parents)
+	return inlineParents
+}
 
 // GoSelector is the field's Go selector from the struct whose view lists it:
 // the names of the InlineParents it is reached through, then its own, joined
@@ -523,7 +575,8 @@ func (f *Field) GoSelector() string {
 		b.WriteByte('.')
 	}
 	b.WriteString(f.goField.Name)
-	return b.String()
+	goSelector := b.String()
+	return goSelector
 }
 
 // UnallocatableParent returns the first of the field's InlineParents that is
@@ -537,19 +590,23 @@ func (f *Field) GoSelector() string {
 // allocated. It is static, so a library can refuse such a field when it builds
 // its metadata rather than on the first write.
 func (f *Field) UnallocatableParent() (parent reflect.StructField, ok bool) {
-	return unallocatableParent(f.parents)
+	parent, ok = unallocatableParent(f.parents)
+	return parent, ok
 }
 
 // UnallocatableParent is [Field.UnallocatableParent] for the declaration's
 // InlineParents, skipped declarations included.
 func (d Declaration) UnallocatableParent() (parent reflect.StructField, ok bool) {
-	return unallocatableParent(d.InlineParents)
+	parent, ok = unallocatableParent(d.InlineParents)
+	return parent, ok
 }
 
 func unallocatableParent(parents []reflect.StructField) (reflect.StructField, bool) {
 	for _, p := range parents {
-		if p.Type.Kind() == reflect.Pointer && !p.IsExported() {
-			return copyStructField(p), true
+		kind := p.Type.Kind()
+		if kind == reflect.Pointer && !p.IsExported() {
+			structField := copyStructField(p)
+			return structField, true
 		}
 	}
 	return reflect.StructField{}, false
@@ -590,36 +647,42 @@ const (
 )
 
 func newBuilder(e *Engine) *builder {
-	return &builder{engine: e, graph: &graph{schemas: make(map[*Shape]*Schema)}, nodes: make(map[reflect.Type]*Shape), reached: make(map[*Shape]reach)}
+	p := &builder{engine: e, graph: &graph{schemas: make(map[*Shape]*Schema)}, nodes: make(map[reflect.Type]*Shape), reached: make(map[*Shape]reach)}
+	return p
 }
 
 func (b *builder) countField(t reflect.Type) error {
 	b.fields++
 	if b.fields > b.engine.settings.limits.MaxFields {
-		return failure("compile", ErrLimit, t, emptyPath, -1, nil)
+		err := failure("compile", ErrLimit, t, emptyPath, -1, nil)
+		return err
 	}
 	return nil
 }
 
 func (b *builder) build(t reflect.Type, depth int) (*Shape, error) {
-	if s := b.nodes[t]; s != nil {
+	s := b.nodes[t]
+	if s != nil {
 		return s, nil
 	}
 	limits := b.engine.settings.limits
 	if depth > limits.MaxDepth || len(b.nodes) >= limits.MaxTypes {
-		return nil, failure("compile", ErrLimit, t, emptyPath, -1, nil)
+		err := failure("compile", ErrLimit, t, emptyPath, -1, nil)
+		return nil, err
 	}
-	s := &Shape{typ: t, kind: t.Kind(), fold: b.engine.settings.fold, atomic: b.engine.settings.isAtomic(t), graph: b.graph}
+	s = &Shape{typ: t, kind: t.Kind(), fold: b.engine.settings.fold, atomic: b.engine.settings.isAtomic(t), graph: b.graph}
 	s.jsonKey, s.jsonKeyMax = jsonKeyRuleOf(t)
 	b.nodes[t] = s
 	var err error
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
 		s.elem, err = b.build(t.Elem(), depth+1)
 		if err != nil {
 			return nil, err
 		}
-		if t.Kind() == reflect.Map {
+		kind = t.Kind()
+		if kind == reflect.Map {
 			s.key, err = b.build(t.Key(), depth+1)
 			if err != nil {
 				return nil, err
@@ -627,8 +690,9 @@ func (b *builder) build(t reflect.Type, depth int) (*Shape, error) {
 		}
 	case reflect.Struct:
 		for i := 0; i < t.NumField(); i++ {
-			if err := b.countField(t); err != nil {
-				return nil, err
+			countFieldErr := b.countField(t)
+			if countFieldErr != nil {
+				return nil, countFieldErr
 			}
 			f := t.Field(i)
 			child, err := b.build(f.Type, depth+1)
@@ -659,14 +723,17 @@ func (b *builder) view(s *Shape, r reach) error {
 	if s.atomic {
 		return nil
 	}
-	if s.Kind() != reflect.Struct {
+	kind := s.Kind()
+	if kind != reflect.Struct {
 		if s.elem != nil {
-			return b.view(s.elem, r)
+			err := b.view(s.elem, r)
+			return err
 		}
 		return nil
 	}
 	if first {
-		if err := b.resolve(s); err != nil {
+		err := b.resolve(s)
+		if err != nil {
 			var conflict *NameConflict
 			if r == onPath || !errors.As(err, &conflict) || conflict.Owner != s.typ {
 				return err
@@ -678,7 +745,8 @@ func (b *builder) view(s *Shape, r reach) error {
 			// expansion got, and their types reach everything below it.
 			for _, declared := range s.declared {
 				if declared.selected != nil {
-					if err := b.view(declared.shape, aside); err != nil {
+					err = b.view(declared.shape, aside)
+					if err != nil {
 						return err
 					}
 				}
@@ -688,18 +756,21 @@ func (b *builder) view(s *Shape, r reach) error {
 	}
 	if s.conflict != nil {
 		if r == onPath {
-			return s.conflictError()
+			err := s.conflictError()
+			return err
 		}
 		return nil
 	}
 	for _, field := range s.fields {
-		if err := b.view(field.shape, r); err != nil {
+		err := b.view(field.shape, r)
+		if err != nil {
 			return err
 		}
 	}
 	for _, d := range s.declarations {
 		if d.field != nil && d.state != Named {
-			if err := b.view(d.field.shape, aside); err != nil {
+			err := b.view(d.field.shape, aside)
+			if err != nil {
 				return err
 			}
 		}
@@ -710,8 +781,9 @@ func (b *builder) view(s *Shape, r reach) error {
 // resolve expands the struct s into its view and settles its names.
 func (b *builder) resolve(s *Shape) error {
 	s.byName = make(map[string]*Field)
-	if err := b.expand(s, s, nil, nil, make(map[*Shape]bool)); err != nil {
-		return err
+	expandErr := b.expand(s, s, nil, nil, make(map[*Shape]bool))
+	if expandErr != nil {
+		return expandErr
 	}
 	if b.engine.settings.resolvesByDepth() {
 		lost, err := resolveByDepth(s, b.engine.settings.dropTies)
@@ -719,7 +791,8 @@ func (b *builder) resolve(s *Shape) error {
 			return err
 		}
 		for i := range s.declarations {
-			if state, ok := lost[s.declarations[i].field]; ok && s.declarations[i].state == Named {
+			state, ok := lost[s.declarations[i].field]
+			if ok && s.declarations[i].state == Named {
 				s.declarations[i].state = state
 			}
 		}
@@ -753,7 +826,8 @@ func (s *Shape) indexFolds() {
 	index := func(name string, f *Field) {
 		key, _ := appendFold(buf[:0], name, math.MaxInt)
 		s.foldLen = max(s.foldLen, len(key))
-		if _, taken := s.byFold[string(key)]; !taken {
+		_, taken := s.byFold[string(key)]
+		if !taken {
 			s.byFold[string(key)] = f
 		}
 	}
@@ -769,7 +843,10 @@ func (s *Shape) indexFolds() {
 }
 
 // shallower orders fields by the inline steps their routes take.
-func shallower(a, b *Field) int { return cmp.Compare(len(a.index), len(b.index)) }
+func shallower(a, b *Field) int {
+	compare := cmp.Compare(len(a.index), len(b.index))
+	return compare
+}
 
 func (b *builder) prepare(s *Shape) error {
 	if b.prepared[s] {
@@ -783,15 +860,18 @@ func (b *builder) prepare(s *Shape) error {
 		field := &s.declared[i]
 		keys, err := TagKeys(field.field.Tag)
 		if err != nil {
-			return failure("compile", ErrSchema, s.typ, emptyPath, -1, fmt.Errorf("field %s: %w", field.field.Name, err))
+			err = failure("compile", ErrSchema, s.typ, emptyPath, -1, fmt.Errorf("field %s: %w", field.field.Name, err))
+			return err
 		}
 		field.keys = keys
 		rule, err := b.engine.settings.rule(field.field)
 		if err != nil {
-			return failure("compile", ErrSchema, s.typ, emptyPath, -1, err)
+			err = failure("compile", ErrSchema, s.typ, emptyPath, -1, err)
+			return err
 		}
 		if rule.Unnamed && !rule.Skip && (rule.Name != "" || len(rule.Aliases) > 0 || rule.Inline) {
-			return failure("compile", ErrSchema, s.typ, emptyPath, -1, fmt.Errorf("field %s: an unnamed field takes no name, alias or inlining", field.field.Name))
+			err = failure("compile", ErrSchema, s.typ, emptyPath, -1, fmt.Errorf("field %s: an unnamed field takes no name, alias or inlining", field.field.Name))
+			return err
 		}
 		if rule.Name == "" && !rule.Unnamed {
 			rule.Name = field.field.Name
@@ -803,7 +883,8 @@ func (b *builder) prepare(s *Shape) error {
 		}
 		if rule.Atomic || rule.Unnamed {
 			if rule.Inline {
-				return failure("compile", ErrSchema, s.typ, emptyPath, -1, fmt.Errorf("field %s: an inlined field cannot be a leaf", field.field.Name))
+				err = failure("compile", ErrSchema, s.typ, emptyPath, -1, fmt.Errorf("field %s: an inlined field cannot be a leaf", field.field.Name))
+				return err
 			}
 			// Leaf status belongs to this field edge, not the shared type node.
 			leaf := *field.shape
@@ -822,16 +903,19 @@ func (b *builder) prepare(s *Shape) error {
 
 func (b *builder) expand(owner, current *Shape, index []int, parents []reflect.StructField, active map[*Shape]bool) error {
 	if len(active) > b.engine.settings.limits.MaxDepth {
-		return failure("compile", ErrLimit, current.typ, emptyPath, -1, nil)
+		err := failure("compile", ErrLimit, current.typ, emptyPath, -1, nil)
+		return err
 	}
 	active[current] = true
 	defer delete(active, current)
-	if err := b.prepare(current); err != nil {
-		return err
+	prepareErr := b.prepare(current)
+	if prepareErr != nil {
+		return prepareErr
 	}
 	for _, declared := range current.declared {
-		if err := b.countField(current.typ); err != nil {
-			return err
+		countFieldErr := b.countField(current.typ)
+		if countFieldErr != nil {
+			return countFieldErr
 		}
 		sf, rule := declared.field, declared.rule
 		at := append(append([]int(nil), index...), sf.Index...)
@@ -844,10 +928,13 @@ func (b *builder) expand(owner, current *Shape, index []int, parents []reflect.S
 		if rule.Inline {
 			child, err := indirect(declared.shape, rule.inlineLeaf)
 			if err != nil {
-				return failure("compile", ErrSchema, sf.Type, emptyPath, -1, fmt.Errorf("field %s: inlining %s: %w", sf.Name, TypeText(sf.Type), err))
+				err = failure("compile", ErrSchema, sf.Type, emptyPath, -1, fmt.Errorf("field %s: inlining %s: %w", sf.Name, TypeText(sf.Type), err))
+				return err
 			}
-			if child.atomic && !rule.inlineLeaf || child.Kind() != reflect.Struct {
-				return failure("compile", ErrSchema, current.typ, emptyPath, -1, fmt.Errorf("field %s: %s is not a struct with fields to inline", sf.Name, TypeText(sf.Type)))
+			matched := child.atomic && !rule.inlineLeaf || child.Kind() != reflect.Struct
+			if matched {
+				err = failure("compile", ErrSchema, current.typ, emptyPath, -1, fmt.Errorf("field %s: %s is not a struct with fields to inline", sf.Name, TypeText(sf.Type)))
+				return err
 			}
 			listed.state, listed.field = InlineOwner, declared.selected
 			owner.declarations = append(owner.declarations, listed)
@@ -859,10 +946,12 @@ func (b *builder) expand(owner, current *Shape, index []int, parents []reflect.S
 				if b.engine.settings.resolvesByDepth() {
 					continue
 				}
-				return failure("compile", ErrSchema, current.typ, emptyPath, -1, fmt.Errorf("field %s: %s is inlined inside itself, and its fields would claim their names again; ResolveByDepth leaves the repeat out", sf.Name, TypeText(child.typ)))
+				err = failure("compile", ErrSchema, current.typ, emptyPath, -1, fmt.Errorf("field %s: %s is inlined inside itself, and its fields would claim their names again; ResolveByDepth leaves the repeat out", sf.Name, TypeText(child.typ)))
+				return err
 			}
 			lineage := append(append([]reflect.StructField(nil), parents...), sf)
-			if err := b.expand(owner, child, at, lineage, active); err != nil {
+			err = b.expand(owner, child, at, lineage, active)
+			if err != nil {
 				return err
 			}
 			continue
@@ -882,17 +971,20 @@ func (b *builder) expand(owner, current *Shape, index []int, parents []reflect.S
 		owner.declarations = append(owner.declarations, listed)
 		for i, name := range append([]string{rule.Name}, rule.Aliases...) {
 			if name == "" {
-				return failure("compile", ErrSchema, current.typ, emptyPath, -1, fmt.Errorf("field %s: an empty alias", sf.Name))
+				err := failure("compile", ErrSchema, current.typ, emptyPath, -1, fmt.Errorf("field %s: an empty alias", sf.Name))
+				return err
 			}
 			reportedName := name
 			name = owner.lookupKey(name)
-			if previous := owner.byName[name]; previous != nil && previous != field && !b.engine.settings.resolvesByDepth() {
+			previous := owner.byName[name]
+			if previous != nil && previous != field && !b.engine.settings.resolvesByDepth() {
 				firstName := previous.name
 				if owner.fold {
 					firstName = foldName(firstName)
 				}
 				conflict := &NameConflict{Owner: owner.typ, Name: reportedName, First: previous, Second: field, firstAlias: firstName != name, secondAlias: i > 0}
-				return failure("compile", ErrSchema, owner.typ, emptyPath, -1, conflict)
+				err := failure("compile", ErrSchema, owner.typ, emptyPath, -1, conflict)
+				return err
 			}
 			owner.byName[name] = field
 		}
@@ -924,7 +1016,8 @@ func resolveByDepth(owner *Shape, dropTies bool) (map[*Field]DeclarationState, e
 		top := dominant(rivals)
 		if len(top) > 1 && !dropTies {
 			conflict := &NameConflict{Owner: owner.typ, Name: top[1].name, First: top[0], Second: top[1]}
-			return nil, failure("compile", ErrSchema, owner.typ, emptyPath, -1, conflict)
+			err := failure("compile", ErrSchema, owner.typ, emptyPath, -1, conflict)
+			return nil, err
 		}
 		for _, rival := range rivals {
 			lost[rival] = Shadowed
@@ -945,9 +1038,11 @@ func resolveByDepth(owner *Shape, dropTies bool) (map[*Field]DeclarationState, e
 	for _, f := range owner.fields {
 		for i, name := range append([]string{f.name}, f.aliases...) {
 			key := owner.lookupKey(name)
-			if previous := owner.byName[key]; previous != nil && previous != f {
+			previous := owner.byName[key]
+			if previous != nil && previous != f {
 				conflict := &NameConflict{Owner: owner.typ, Name: name, First: previous, Second: f, firstAlias: owner.lookupKey(previous.name) != key, secondAlias: i > 0}
-				return nil, failure("compile", ErrSchema, owner.typ, emptyPath, -1, conflict)
+				err := failure("compile", ErrSchema, owner.typ, emptyPath, -1, conflict)
+				return nil, err
 			}
 			owner.byName[key] = f
 		}
@@ -962,7 +1057,8 @@ func dominant(claims []*Field) []*Field {
 	var top []*Field
 	for _, f := range claims {
 		if len(top) > 0 {
-			switch c := cmp.Or(cmp.Compare(len(f.index), len(top[0].index)), compareBool(!f.explicit, !top[0].explicit)); {
+			c := cmp.Or(cmp.Compare(len(f.index), len(top[0].index)), compareBool(!f.explicit, !top[0].explicit))
+			switch {
 			case c > 0:
 				continue
 			case c < 0:
@@ -988,22 +1084,28 @@ func compareBool(x, y bool) int {
 // kept without a name.
 func (s *Shape) owns(field *Field) bool {
 	if field.name == "" {
-		return slices.Contains(s.unnamed, field)
+		owns := slices.Contains(s.unnamed, field)
+		return owns
 	}
 	selected, ok := s.Lookup(field.name)
-	return ok && selected == field
+	owns := ok && selected == field
+	return owns
 }
 
 // lookupKey is the form of name the shape's lookup and collision checks
 // compare: the name itself, or its case fold.
 func (s *Shape) lookupKey(name string) string {
 	if s.fold {
-		return foldName(name)
+		key := foldName(name)
+		return key
 	}
 	return name
 }
 
-func indirectShape(s *Shape) (*Shape, error) { return indirect(s, false) }
+func indirectShape(s *Shape) (*Shape, error) {
+	shape, err := indirect(s, false)
+	return shape, err
+}
 
 // indirect follows s's pointers, stopping at a leaf unless throughLeaves.
 func indirect(s *Shape, throughLeaves bool) (*Shape, error) {
@@ -1021,7 +1123,8 @@ func indirect(s *Shape, throughLeaves bool) (*Shape, error) {
 // foldName is name's case fold: see appendFold.
 func foldName(name string) string {
 	folded, _ := appendFold(nil, name, math.MaxInt)
-	return string(folded)
+	s := string(folded)
+	return s
 }
 
 // foldBuffer is the stack space a lookup folds a name into.
@@ -1039,7 +1142,8 @@ func appendFold[N string | []byte](dst []byte, name N, limit int) ([]byte, bool)
 		end = len(dst) + limit
 	}
 	for i := 0; i < len(name); {
-		if c := name[i]; c < utf8.RuneSelf {
+		c := name[i]
+		if c < utf8.RuneSelf {
 			if 'a' <= c && c <= 'z' {
 				c -= 'a' - 'A'
 			}

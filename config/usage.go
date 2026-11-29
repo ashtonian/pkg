@@ -17,8 +17,10 @@ import (
 // prefix — a prefix [WithEnvPrefix] or [WithEnvPrefixes] was given, with or
 // without its trailing "_". It is empty when prefix is.
 func (f Field) EnvVar(prefix string) string {
-	if list := envPrefixList([]string{prefix}); len(list) > 0 {
-		return envName(list[0], f.Path)
+	list := envPrefixList([]string{prefix})
+	if len(list) > 0 {
+		envVar := envName(list[0], f.Path)
+		return envVar
 	}
 	return ""
 }
@@ -37,14 +39,16 @@ func (f Field) EnvVars(prefixes ...string) []string {
 	for _, p := range list {
 		names = append(names, envName(p, f.Path))
 	}
-	return append(names, envTagNames(f.Tag)...)
+	names = append(names, envTagNames(f.Tag)...)
+	return names
 }
 
 // PrintableExample returns f's `example` tag and true when diagnostics may
 // print it: under the rule [Field.PrintableDefault] applies to a default.
 func (f Field) PrintableExample() (string, bool) {
 	ex, ok := f.Tag.Lookup("example")
-	if !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(ex) != ex {
+	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(ex) != ex
+	if matched {
 		return "", false
 	}
 	return ex, true
@@ -57,7 +61,8 @@ func (f Field) PrintableExample() (string, bool) {
 // or array holding a sensitive field or one of those.
 func (f Field) PrintableDefault() (string, bool) {
 	def, ok := f.Tag.Lookup("default")
-	if !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(def) != def {
+	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(def) != def
+	if matched {
 		return "", false
 	}
 	return def, true
@@ -110,7 +115,8 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 	inCode := schemaSetsDefaults(root, map[*schemaNode]bool{})
 	var defaults declaredDefaults
 	if inCode {
-		if defaults, err = readDefaults(root.typ); err != nil {
+		defaults, err = readDefaults(root.typ)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -167,7 +173,8 @@ func schemaSetsDefaults(n *schemaNode, seen map[*schemaNode]bool) bool {
 			}
 		}
 	case nodeMap, nodeList:
-		return schemaSetsDefaults(n.elem, seen)
+		ok := schemaSetsDefaults(n.elem, seen)
+		return ok
 	}
 	return false
 }
@@ -187,7 +194,8 @@ func defaultsAt(root *schemaNode, defaults declaredDefaults, path keyPath, eleme
 			if n.kind != nodeBranch {
 				return declaredDefaults{}, nil, nil
 			}
-			if _, ok := elements[n.typ]; !ok {
+			_, ok := elements[n.typ]
+			if !ok {
 				read, err := readDefaults(n.typ)
 				if err != nil {
 					return declaredDefaults{}, nil, err
@@ -241,25 +249,35 @@ func PrintUsage[T any](envPrefix string, opts ...PrintOption) error {
 	}
 	withEnv := len(prefixes) > 0
 	if po.sortByName {
-		slices.SortStableFunc(rows, func(a, b usageRow) int { return cmp.Compare(a.Key, b.Key) })
+		slices.SortStableFunc(rows, func(a, b usageRow) int {
+			n := cmp.Compare(a.Key, b.Key)
+			return n
+		})
 	}
-	switch po.formatOr(FormatTable) {
+	s := po.formatOr(FormatTable)
+	switch s {
 	case FormatTable:
-		return printUsageTable(po.writer, rows, withEnv, po.usageColumns)
+		err = printUsageTable(po.writer, rows, withEnv, po.usageColumns)
+		return err
 	case FormatJSON:
 		enc := json.NewEncoder(po.writer)
 		enc.SetIndent("", "  ")
-		return enc.Encode(rows)
+		err = enc.Encode(rows)
+		return err
 	case FormatMarkdown:
-		return printUsageMarkdown(po.writer, rows, withEnv, po.usageColumns)
+		err = printUsageMarkdown(po.writer, rows, withEnv, po.usageColumns)
+		return err
 	case FormatEnv:
 		if !withEnv {
-			return errors.New("config: usage in FormatEnv needs an environment prefix")
+			err = errors.New("config: usage in FormatEnv needs an environment prefix")
+			return err
 		}
-		return printUsageEnv(po.writer, rows)
+		err = printUsageEnv(po.writer, rows)
+		return err
 	default:
-		return fmt.Errorf("config: unknown print format %q (want %q, %q, %q or %q)",
+		err = fmt.Errorf("config: unknown print format %q (want %q, %q, %q or %q)",
 			po.format, FormatTable, FormatJSON, FormatMarkdown, FormatEnv)
+		return err
 	}
 }
 
@@ -339,21 +357,24 @@ func usageRowOf(f Field, key string, env envNames) (usageRow, error) {
 	if err != nil {
 		return usageRow{}, err
 	}
-	if names := env.set(f.Tag, f.Type); len(names) > 0 {
+	names := env.set(f.Tag, f.Type)
+	if len(names) > 0 {
 		row.EnvVars, row.Env = names, names[0]
 		if len(names) > 1 {
 			row.AlsoEnv = slices.Clone(names[1:])
 		}
 	}
 	row.JSON = jsonFormat(f.Tag)
-	if ex, ok := f.PrintableExample(); ok {
+	ex, ok := f.PrintableExample()
+	if ok {
 		row.Example = ex
 	}
 	def, has := f.Tag.Lookup("default")
 	row.hasDefault = has
 	if has {
 		row.Default = def
-		if _, printable := f.PrintableDefault(); !printable {
+		_, printable := f.PrintableDefault()
+		if !printable {
 			row.Default = ""
 			row.Withheld = true
 		}
@@ -377,7 +398,10 @@ func usageColumns(rows []UsageEntry, withEnv, markdown bool, extra []usageColumn
 	if withEnv {
 		env := usageColumn{"Env", usageEnvText}
 		if markdown {
-			env = usageColumn{"Environment", func(r UsageEntry) string { return strings.Join(r.EnvVars, ", ") }}
+			env = usageColumn{"Environment", func(r UsageEntry) string {
+				joined := strings.Join(r.EnvVars, ", ")
+				return joined
+			}}
 		}
 		cols = append(cols, env)
 	}
@@ -390,10 +414,14 @@ func usageColumns(rows []UsageEntry, withEnv, markdown bool, extra []usageColumn
 	} else {
 		cols = append(cols, usageColumn{"Default", usageTableDefault})
 	}
-	if slices.ContainsFunc(rows, func(r UsageEntry) bool { return r.Reload != ReloadRestart }) {
+	if slices.ContainsFunc(rows, func(r UsageEntry) bool {
+		ok := r.Reload != ReloadRestart
+		return ok
+	}) {
 		cols = append(cols, usageColumn{"Reload", func(r UsageEntry) string { return r.Reload }})
 	}
-	return append(cols, usageColumn{"Description", func(r UsageEntry) string { return r.Description }})
+	cols = append(cols, usageColumn{"Description", func(r UsageEntry) string { return r.Description }})
+	return cols
 }
 
 func usageEnvText(r UsageEntry) string {
@@ -434,10 +462,12 @@ func usageConstraintText(r UsageEntry) string {
 	if len(r.Allowed) > 0 {
 		parts = append(parts, "one of "+strings.Join(r.Allowed, ", "))
 	}
-	if bounds := usageBoundsText(r.Bounds); bounds != "" {
+	bounds := usageBoundsText(r.Bounds)
+	if bounds != "" {
 		parts = append(parts, bounds)
 	}
-	return strings.Join(parts, "; ")
+	constraintText := strings.Join(parts, "; ")
+	return constraintText
 }
 
 // printUsageTable writes rows as space-aligned columns under upper-case
@@ -527,5 +557,6 @@ func printUsageMarkdown(w io.Writer, rows []UsageEntry, withEnv bool, extra []us
 }
 
 func markdownCell(text string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "|", "\\|", "`", "\\`", "\r\n", "<br>", "\r", "<br>", "\n", "<br>").Replace(text)
+	cell := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "|", "\\|", "`", "\\`", "\r\n", "<br>", "\r", "<br>", "\n", "<br>").Replace(text)
+	return cell
 }

@@ -17,7 +17,8 @@ type TypeCache[M any] struct {
 
 // CacheStats reports the cache; Uncached counts builds not kept.
 func (c *TypeCache[M]) CacheStats() CacheStats {
-	return c.engine.settings.stats(&c.entries)
+	cacheStats := c.engine.settings.stats(&c.entries)
+	return cacheStats
 }
 
 type typeCacheEntry[M any] struct {
@@ -41,7 +42,8 @@ func NewTypeCache[M any](engine *Engine, build func(*Schema) (M, error)) *TypeCa
 
 // For returns T's metadata.
 func (c *TypeCache[M]) For[T any]() (M, error) {
-	return c.Get(reflect.TypeFor[T]())
+	v, err := c.Get(reflect.TypeFor[T]())
+	return v, err
 }
 
 // Get returns the metadata of the exact type t. A schema compilation error is

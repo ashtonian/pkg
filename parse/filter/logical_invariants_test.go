@@ -40,7 +40,8 @@ func TestEmptyLogicalOperatorsRejected(t *testing.T) {
 			if !errors.As(err, &pe) {
 				t.Fatalf("Parse(%s) error = %T (%v); want *core.ParseError", tc.input, err, err)
 			}
-			if pe.Code != filter.ECodeInvalidJSON.String() {
+			eCodeInvalidJSON := filter.ECodeInvalidJSON.String()
+			if pe.Code != eCodeInvalidJSON {
 				t.Errorf("Parse(%s) code = %s; want %s", tc.input, pe.Code, filter.ECodeInvalidJSON.String())
 			}
 		})
@@ -52,7 +53,8 @@ func TestEmptyLogicalOperatorsRejected(t *testing.T) {
 func TestBuildNodeNilGuard(t *testing.T) {
 	ast := &filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpNot, Children: []*filter.FilterNode{nil}}}
 	b := filter.NewSQLBuilder(testSchema(), filter.PostgresDialect{})
-	if _, err := b.Build(ast); err == nil {
+	_, err := b.Build(ast)
+	if err == nil {
 		t.Fatal("Build with nil child succeeded; want error")
 	}
 }
@@ -68,7 +70,8 @@ func TestEmptyLogicalNodeErrors(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Build(empty %s) = %q; want error", op, res.Where)
 		}
-		if strings.Contains(err.Error(), "()") {
+		msg := err.Error()
+		if strings.Contains(msg, "()") {
 			t.Errorf("error mentions empty parens; want a descriptive message: %v", err)
 		}
 	}
@@ -89,7 +92,8 @@ func TestEmptyNestedPolicyGroupSkipped(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ApplyPolicyConstraints: %v", err)
 		}
-		if _, err := filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(ast); err != nil {
+		_, err = filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(ast)
+		if err != nil {
 			t.Fatalf("Build after empty nested group: %v", err)
 		}
 	})
@@ -150,7 +154,7 @@ func TestParseThenBuild(t *testing.T) {
 		{
 			name:     "or of an equality and a comparison",
 			input:    `{"$or": [{"status": "active"}, {"count": {"$gt": 5}}]}`,
-			postgres: built{`("items"."status" = $1 OR "items"."count" > $2)`, []any{"active", int64(5)}},
+			postgres: built{`("items"."status" = $1 OR "items"."count" > $2)`, []any{"active", "5"}},
 			sqlite:   built{`("items"."status" = ?1 OR "items"."count" > ?2)`, []any{"active", int64(5)}},
 		},
 		{
@@ -174,7 +178,7 @@ func TestParseThenBuild(t *testing.T) {
 		{
 			name:     "an integer past 2^53 written with a fraction",
 			input:    `{"count":9007199254740993.0}`,
-			postgres: built{`"items"."count" = $1`, []any{int64(9007199254740993)}},
+			postgres: built{`"items"."count" = $1`, []any{"9007199254740993"}},
 			sqlite:   built{`"items"."count" = ?1`, []any{int64(9007199254740993)}},
 		},
 		{

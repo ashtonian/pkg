@@ -85,11 +85,14 @@ func decodedField(t testing.TB, shape *gowalker.Shape, typ reflect.Type, name st
 		t.Fatal(err)
 	}
 	v := reflect.New(typ).Elem()
-	if err := json.Unmarshal(doc, v.Addr().Interface()); err != nil {
+	err = json.Unmarshal(doc, v.Addr().Interface())
+	if err != nil {
 		t.Fatalf("%s: %v", doc, err)
 	}
 	for _, f := range shape.Fields() {
-		if fv, err := v.FieldByIndexErr(f.Index()); err == nil && fv.Int() == 1 {
+		fv, fieldByIndexErrErr := v.FieldByIndexErr(f.Index())
+		matched := fieldByIndexErrErr == nil && fv.Int() == 1
+		if matched {
 			return f
 		}
 	}
@@ -107,10 +110,12 @@ func checkMatch(t testing.TB, shape *gowalker.Shape, typ reflect.Type, name stri
 	case want != nil:
 		wantMatch = gowalker.FoldedMatch
 	}
-	if got, match := shape.Match(name); got != want || match != wantMatch {
+	got, match := shape.Match(name)
+	if got != want || match != wantMatch {
 		t.Errorf("%v: Match(%q) = %s %s, want %s %s", typ, name, goName(got), match, goName(want), wantMatch)
 	}
-	if got, match := shape.MatchBytes([]byte(name)); got != want || match != wantMatch {
+	got, match = shape.MatchBytes([]byte(name))
+	if got != want || match != wantMatch {
 		t.Errorf("%v: MatchBytes(%q) = %s %s, want %s %s", typ, name, goName(got), match, goName(want), wantMatch)
 	}
 }
@@ -124,7 +129,8 @@ func goName(f *gowalker.Field) string {
 	for _, parent := range f.InlineParents() {
 		route = append(route, parent.Name)
 	}
-	return strings.Join(append(route, f.GoField().Name), ".")
+	name := strings.Join(append(route, f.GoField().Name), ".")
+	return name
 }
 
 var matchTypes = []reflect.Type{
@@ -202,7 +208,8 @@ func TestShapeMatch_SpellingsOfOneName(t *testing.T) {
 				t.Fatal(err)
 			}
 			f, match := schema.Root().Match(tt.probe)
-			if got := goName(f); got != tt.field || match != tt.match {
+			got := goName(f)
+			if got != tt.field || match != tt.match {
 				t.Errorf("Match(%q) = %q %s, want %q %s", tt.probe, got, match, tt.field, tt.match)
 			}
 		})
@@ -219,7 +226,8 @@ func checkProbes(t *testing.T, shape *gowalker.Shape, probes []matchProbe) {
 	t.Helper()
 	for _, tt := range probes {
 		f, match := shape.Match(tt.probe)
-		if got := goName(f); got != tt.field || match != tt.match {
+		got := goName(f)
+		if got != tt.field || match != tt.match {
 			t.Errorf("Match(%q) = %q %s, want %q %s", tt.probe, got, match, tt.field, tt.match)
 		}
 	}
@@ -278,8 +286,9 @@ func TestShapeMatch_CaseFoldNames(t *testing.T) {
 	checkProbes(t, root, probes)
 	for _, tt := range probes {
 		f, _ := root.Match(tt.probe)
-		if lookup, ok := root.Lookup(tt.probe); lookup != f || ok != (f != nil) {
-			t.Errorf("Lookup(%q) = %q, want Match's %q", tt.probe, goName(lookup), goName(f))
+		rootLookup, ok := root.Lookup(tt.probe)
+		if rootLookup != f || ok != (f != nil) {
+			t.Errorf("Lookup(%q) = %q, want Match's %q", tt.probe, goName(rootLookup), goName(f))
 		}
 	}
 }
@@ -298,7 +307,9 @@ func TestShapeMatch_CaseStrictUnderCaseFoldNames(t *testing.T) {
 		{"NAME", "", gowalker.NoMatch},
 		{"PORT", "Port", gowalker.FoldedMatch},
 	})
-	if f, ok := root.Lookup("NAME"); !ok || goName(f) != "Name" {
+	f, ok := root.Lookup("NAME")
+	unexpected := !ok || goName(f) != "Name"
+	if unexpected {
 		t.Errorf("Lookup(NAME) = %q, want Name", goName(f))
 	}
 }
@@ -309,12 +320,16 @@ type matchHolder struct {
 }
 
 func TestShapeMatch_NonStructShapesMatchNothing(t *testing.T) {
-	isTime := func(t reflect.Type) bool { return t == reflect.TypeFor[time.Time]() }
+	isTime := func(t reflect.Type) bool {
+		isTime := t == reflect.TypeFor[time.Time]()
+		return isTime
+	}
 	schema := schemaFor[*matchHolder](t, engine(t, gowalker.WithJSONFields("json", gowalker.NestedFields()), gowalker.WithAtomicType(isTime)))
 	items, _ := schema.Root().Elem().Lookup("Items")
 	started, _ := schema.Root().Elem().Lookup("Started")
 	for _, shape := range []*gowalker.Shape{schema.Root(), items.Shape(), started.Shape()} {
-		if f, match := shape.Match("Items"); f != nil || match != gowalker.NoMatch {
+		f, match := shape.Match("Items")
+		if f != nil || match != gowalker.NoMatch {
 			t.Errorf("%v: Match = %q %s, want nothing", shape.Type(), goName(f), match)
 		}
 	}
@@ -338,13 +353,16 @@ func TestShapeMatch_AllocatesNothing(t *testing.T) {
 	for _, shape := range []*gowalker.Shape{exact, folding} {
 		for _, probe := range probes {
 			bytes := []byte(probe)
-			if allocs := testing.AllocsPerRun(20, func() { shape.Match(probe) }); allocs != 0 {
+			allocs := testing.AllocsPerRun(20, func() { shape.Match(probe) })
+			if allocs != 0 {
 				t.Errorf("Match(%.20q) allocates %v", probe, allocs)
 			}
-			if allocs := testing.AllocsPerRun(20, func() { shape.MatchBytes(bytes) }); allocs != 0 {
+			allocs = testing.AllocsPerRun(20, func() { shape.MatchBytes(bytes) })
+			if allocs != 0 {
 				t.Errorf("MatchBytes(%.20q) allocates %v", probe, allocs)
 			}
-			if allocs := testing.AllocsPerRun(20, func() { shape.Lookup(probe) }); allocs != 0 {
+			allocs = testing.AllocsPerRun(20, func() { shape.Lookup(probe) })
+			if allocs != 0 {
 				t.Errorf("Lookup(%.20q) allocates %v", probe, allocs)
 			}
 		}
@@ -355,7 +373,8 @@ func TestNameMatch_String(t *testing.T) {
 	for match, want := range map[gowalker.NameMatch]string{
 		gowalker.NoMatch: "NoMatch", gowalker.ExactMatch: "ExactMatch", gowalker.FoldedMatch: "FoldedMatch", 9: "NameMatch(9)",
 	} {
-		if got := match.String(); got != want {
+		got := match.String()
+		if got != want {
 			t.Errorf("%d: %q, want %q", match, got, want)
 		}
 	}
@@ -381,22 +400,26 @@ func TestFieldOrdinal(t *testing.T) {
 	schema := schemaFor[ordinalDoc](t, engine(t, gowalker.WithJSONFields("json", gowalker.NestedFields(), gowalker.KeepHidden())))
 	for _, shape := range []*gowalker.Shape{schema.Root(), schema.Root().Fields()[2].Shape()} {
 		fields := shape.Fields()
-		if shape.NumFields() != len(fields) {
+		numFields := shape.NumFields()
+		if numFields != len(fields) {
 			t.Errorf("%v: NumFields %d, Fields %d", shape.Type(), shape.NumFields(), len(fields))
 		}
 		for i, f := range fields {
-			if f.Ordinal() != i {
+			ordinal := f.Ordinal()
+			if ordinal != i {
 				t.Errorf("%v: %s has ordinal %d, at %d in Fields", shape.Type(), f.GoSelector(), f.Ordinal(), i)
 			}
 		}
 		for _, d := range shape.Declarations() {
-			if d.Field != nil && d.State != gowalker.Named && d.Field.Ordinal() != -1 {
+			unexpected := d.Field != nil && d.State != gowalker.Named && d.Field.Ordinal() != -1
+			if unexpected {
 				t.Errorf("%v: the %s %s has ordinal %d", shape.Type(), d.State, d.GoField.Name, d.Field.Ordinal())
 			}
 		}
 	}
 	field, _ := schema.Root().Match("z")
-	if field.Ordinal() != 3 {
+	ordinal := field.Ordinal()
+	if ordinal != 3 {
 		t.Errorf("z has ordinal %d, want 3", field.Ordinal())
 	}
 	n := schema.Root().Fields()[0].Shape().NumFields()

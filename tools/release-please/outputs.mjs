@@ -1,6 +1,14 @@
 // Step outputs, named and encoded as release-please-action v5 writes them, so
-// the workflow reads them unchanged.
+// the workflow reads them unchanged, and the tools' error and warning lines.
 import { randomUUID } from 'node:crypto';
+
+// annotation is one error or warning line for a job's log: under GitHub
+// Actions a workflow command, whose message ends at its line and which
+// GitHub decodes, and plain text elsewhere.
+export function annotation(level, title, text, env = process.env) {
+  if (env.GITHUB_ACTIONS !== 'true') return `${level}: ${text}`;
+  return `::${level} title=${title}::${text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`;
+}
 
 // Output writes step outputs in GITHUB_OUTPUT's multiline form through append,
 // as @actions/core's setOutput does: a string as is, null or undefined as an
@@ -43,7 +51,8 @@ export function outputReleases(output, releases) {
     }
   }
   output.set('paths_released', JSON.stringify(paths));
-  // The runner's own: the commits the releases tag, for the release-sums job.
+  // The runner's own: the commits the releases tag, for the release-sums and
+  // sdk-release jobs.
   output.set('release_shas', JSON.stringify([...new Set(created.map(release => release.sha))]));
 }
 

@@ -246,35 +246,40 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 			name:  "has-many on the owner's key",
 			owner: "stock",
 			rel: func(_ *parse.Resource[parsetest.CrStock], moves *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.HasMany(moves, key, parse.Includable(), parse.Facetable())
+				rel := parse.HasMany(moves, key, parse.Includable(), parse.Facetable())
+				return rel
 			},
 		},
 		{
 			name:  "belongs-to the target's key",
 			owner: "moves",
 			rel: func(stock *parse.Resource[parsetest.CrStock], _ *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.BelongsTo(stock, key)
+				rel := parse.BelongsTo(stock, key)
+				return rel
 			},
 		},
 		{
 			name:  "many-to-many from the key",
 			owner: "stock",
 			rel: func(_ *parse.Resource[parsetest.CrStock], _ *parse.Resource[parsetest.CrMove], tags *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.ManyToMany(tags, parse.Through("cr_stock_tags", key, "tag_id"), parse.Includable(), parse.Facetable(), parse.Writable())
+				rel := parse.ManyToMany(tags, parse.Through("cr_stock_tags", key, "tag_id"), parse.Includable(), parse.Facetable(), parse.Writable())
+				return rel
 			},
 		},
 		{
 			name:  "many-to-many to the key",
 			owner: "tags",
 			rel: func(stock *parse.Resource[parsetest.CrStock], _ *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.ManyToMany(stock, parse.Through("cr_stock_tags", "tag_id", key), parse.Includable(), parse.Facetable(), parse.Writable())
+				rel := parse.ManyToMany(stock, parse.Through("cr_stock_tags", "tag_id", key), parse.Includable(), parse.Facetable(), parse.Writable())
+				return rel
 			},
 		},
 		{
 			name:  "has-many foreign key shorter than the key",
 			owner: "stock",
 			rel: func(_ *parse.Resource[parsetest.CrStock], moves *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.HasMany(moves, "sku")
+				rel := parse.HasMany(moves, "sku")
+				return rel
 			},
 			wantErr: `relation "rel": foreign key (sku) pairs by position with cr_stock's key (warehouse_id, sku), so it names as many columns`,
 		},
@@ -282,7 +287,8 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 			name:  "belongs-to foreign key naming a column twice",
 			owner: "moves",
 			rel: func(stock *parse.Resource[parsetest.CrStock], _ *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.BelongsTo(stock, []string{"sku", "sku"})
+				rel := parse.BelongsTo(stock, []string{"sku", "sku"})
+				return rel
 			},
 			wantErr: `foreign key names "sku" twice`,
 		},
@@ -290,7 +296,8 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 			name:  "paired columns of different key kinds",
 			owner: "moves",
 			rel: func(stock *parse.Resource[parsetest.CrStock], _ *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.BelongsTo(stock, []string{"code", "sku"})
+				rel := parse.BelongsTo(stock, []string{"code", "sku"})
+				return rel
 			},
 			wantErr: "cr_moves.code is string and cr_stock.warehouse_id, its pair, is int",
 		},
@@ -298,7 +305,8 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 			name:  "unknown foreign key column",
 			owner: "stock",
 			rel: func(_ *parse.Resource[parsetest.CrStock], moves *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.HasMany(moves, []string{"warehouse_id", "skew"})
+				rel := parse.HasMany(moves, []string{"warehouse_id", "skew"})
+				return rel
 			},
 			wantErr: `foreign key "skew" is not a column of cr_moves`,
 		},
@@ -306,7 +314,8 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 			name:  "pair table source shorter than the owner's key",
 			owner: "stock",
 			rel: func(_ *parse.Resource[parsetest.CrStock], _ *parse.Resource[parsetest.CrMove], tags *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.ManyToMany(tags, parse.Through("cr_stock_tags", "stock_id", "tag_id"))
+				rel := parse.ManyToMany(tags, parse.Through("cr_stock_tags", "stock_id", "tag_id"))
+				return rel
 			},
 			wantErr: "pair table cr_stock_tags's source (stock_id) pairs by position with cr_stock's key (warehouse_id, sku), so it names as many columns",
 		},
@@ -314,7 +323,8 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 			name:  "pair table target longer than the target's key",
 			owner: "stock",
 			rel: func(_ *parse.Resource[parsetest.CrStock], _ *parse.Resource[parsetest.CrMove], tags *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.ManyToMany(tags, parse.Through("cr_stock_tags", key, []string{"tag_id", "kind"}))
+				rel := parse.ManyToMany(tags, parse.Through("cr_stock_tags", key, []string{"tag_id", "kind"}))
+				return rel
 			},
 			wantErr: "pair table cr_stock_tags's target (tag_id, kind) pairs by position with cr_tags's key (id), so it names as many columns",
 		},
@@ -322,7 +332,8 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 			name:  "include on another owner column",
 			owner: "stock",
 			rel: func(_ *parse.Resource[parsetest.CrStock], moves *parse.Resource[parsetest.CrMove], _ *parse.Resource[parsetest.CrTag]) parse.Relation {
-				return parse.HasMany(moves, "sku", parse.References("sku"), parse.Includable())
+				rel := parse.HasMany(moves, "sku", parse.References("sku"), parse.Includable())
+				return rel
 			},
 			wantErr: "an include groups related keys by the owner's key (warehouse_id, sku), and the relation correlates on sku",
 		},

@@ -42,7 +42,8 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		if err != nil {
 			return err
 		}
-		return sink.Page(span.Rows(page))
+		err = sink.Page(span.Rows(page))
+		return err
 	})
 	if err != nil {
 		return err
@@ -78,14 +79,16 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	return l.expansions(ctx, op, req.Expand, groups, sink)
+	err = l.expansions(ctx, op, req.Expand, groups, sink)
+	return err
 }
 
 // Facets counts the population by the request's facets in one pass, as
 // List does, the facets stage; a request naming no facets reads nothing.
 func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter.FacetResult, error) {
 	defer e.hold()()
-	if len(req.List.Facets()) == 0 {
+	facets := req.List.Facets()
+	if len(facets) == 0 {
 		return nil, nil
 	}
 	l, err := e.lister(req.Resource.Table, queryOf(req.List), false)
@@ -184,7 +187,8 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 	}
 	def, ok := e.db.catalog.table(table)
 	if !ok {
-		return nil, fmt.Errorf("parsememory: table %q: no resource declares it", table)
+		err = fmt.Errorf("parsememory: table %q: no resource declares it", table)
+		return nil, err
 	}
 	l := &lister{table: table, def: def, reader: newRowReader(def), q: q, lookup: lookup{catalog: e.db.catalog, view: v}, paged: paged, tenantAt: -1}
 	if paged {
@@ -194,7 +198,8 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 		for i, k := range l.keys {
 			at, ok := def.index[k.Column]
 			if !ok {
-				return nil, fmt.Errorf("parsememory: sort key %q reads column %q, which table %q does not hold", k.Name, k.Column, table)
+				err = fmt.Errorf("parsememory: sort key %q reads column %q, which table %q does not hold", k.Name, k.Column, table)
+				return nil, err
 			}
 			l.keyAt[i] = at
 			l.orders[i], err = filter.NewKeyValueOrder(k)
@@ -227,7 +232,8 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 			}
 			at, ok := def.index[f.Field.RowColumn()]
 			if !ok {
-				return nil, fmt.Errorf("parsememory: facet %q reads column %q, which table %q does not hold", f.Field.ExternalName, f.Field.RowColumn(), table)
+				err = fmt.Errorf("parsememory: facet %q reads column %q, which table %q does not hold", f.Field.ExternalName, f.Field.RowColumn(), table)
+				return nil, err
 			}
 			l.facetAt[i] = at
 		}
@@ -282,12 +288,14 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	n := 0
 	visit := func(rec *record) bool {
 		n++
-		if n%checkEvery == 0 && ctx.Err() != nil {
+		matched := n%checkEvery == 0 && ctx.Err() != nil
+		if matched {
 			passErr = ctx.Err()
 			return false
 		}
 		passErr = l.offer(ctx, rec, &res, top)
-		return passErr == nil && (!ordered || len(top.rows) < top.limit)
+		visit := passErr == nil && (!ordered || len(top.rows) < top.limit)
+		return visit
 	}
 	if ordered {
 		l.walkKey(t, visit)
@@ -406,7 +414,8 @@ func (l *lister) resolve(ctx context.Context) error {
 	}
 	err := checkEvaluable(l.table, ast.Root)
 	if err != nil {
-		return refuse(err)
+		err = refuse(err)
+		return err
 	}
 	scope := l.q.scope
 	if scope.RowTenant == "" {
@@ -419,7 +428,8 @@ func (l *lister) resolve(ctx context.Context) error {
 	}
 	at, ok := l.def.index[scope.RowTenant]
 	if !ok {
-		return refuse(fmt.Errorf("parsememory: row tenant column %q is no column of table %q", scope.RowTenant, l.table))
+		refuseErr := refuse(fmt.Errorf("parsememory: row tenant column %q is no column of table %q", scope.RowTenant, l.table))
+		return refuseErr
 	}
 	l.tenantAt = at
 	l.open, err = compiledRoot(l.def, unresolved(ast.Root))
@@ -449,7 +459,8 @@ func (l *lister) selects(ctx context.Context, rec *record) (bool, tenantGroup, a
 		return false, tenantGroup{}, nil, err
 	}
 	if truth != filter.Unknown {
-		return truth == filter.True, group, tenant, nil
+		ok := truth == filter.True
+		return ok, group, tenant, nil
 	}
 	where, err := l.tenantFilter(ctx, group, tenant)
 	if err != nil {
@@ -476,7 +487,8 @@ func (l *lister) rowTenant(rec *record) (tenantGroup, any, error) {
 	}
 	text, err := core.KeyTextOf([]core.TypeInfo{l.def.columns[l.tenantAt].typ}, core.Key{v})
 	if err != nil {
-		return tenantGroup{}, nil, fmt.Errorf("tenant column %s: %w", l.def.columns[l.tenantAt].name, err)
+		err = fmt.Errorf("tenant column %s: %w", l.def.columns[l.tenantAt].name, err)
+		return tenantGroup{}, nil, err
 	}
 	group := tenantGroup{text: text}
 	return group, v, nil
@@ -530,7 +542,8 @@ func unresolved(n *filter.FilterNode) *filter.FilterNode {
 	for i, c := range n.Children {
 		out.Children[i] = unresolved(c)
 	}
-	return &out
+	filterNode := &out
+	return filterNode
 }
 
 // sortKeys are rec's sort keys read once (filter.KeyValueOrder), which
@@ -548,7 +561,8 @@ func (l *lister) sortKeys(rec *record) ([]filter.SortValue, error) {
 		}
 		v, err := l.orders[i].Read(raw)
 		if err != nil {
-			return nil, fmt.Errorf("sort key %s: %w", k.Name, err)
+			err = fmt.Errorf("sort key %s: %w", k.Name, err)
+			return nil, err
 		}
 		l.scratch[i] = v
 	}
@@ -558,7 +572,8 @@ func (l *lister) sortKeys(rec *record) ([]filter.SortValue, error) {
 // direction is k's direction in the walk: flipped for a backward seek.
 func (l *lister) direction(k filter.CursorKey) filter.SortDirection {
 	if l.reverse {
-		return filter.ReverseDirection(k.Direction)
+		direction := filter.ReverseDirection(k.Direction)
+		return direction
 	}
 	return k.Direction
 }
@@ -570,7 +585,8 @@ func (l *lister) compare(i int, a, b filter.SortValue) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if l.direction(l.keys[i]) == filter.SortDesc {
+	direction := l.direction(l.keys[i])
+	if direction == filter.SortDesc {
 		c = -c
 	}
 	return c, nil
@@ -581,7 +597,8 @@ func (l *lister) walkLess(a, b []filter.SortValue) (bool, error) {
 	for i := range l.keys {
 		c, err := l.compare(i, a[i], b[i])
 		if err != nil || c != 0 {
-			return c < 0, err
+			walkLess := c < 0
+			return walkLess, err
 		}
 	}
 	return false, nil
@@ -632,7 +649,8 @@ func (l *lister) past(values []filter.SortValue) (bool, error) {
 
 func isNull(v any) bool {
 	_, null, err := core.StoredValue(v)
-	return err == nil && null
+	ok := err == nil && null
+	return ok
 }
 
 // ownerKey is rec's key, normalized, as relation facets and includes name
@@ -642,7 +660,8 @@ func (l *lister) ownerKey(rec *record) (core.Key, error) {
 	for i, at := range l.def.key {
 		key[i] = rec.value(at)
 	}
-	return core.NormalizeKey(l.def.keyTypes(), key)
+	ownerKey, err := core.NormalizeKey(l.def.keyTypes(), key)
+	return ownerKey, err
 }
 
 // facetResults are the facets in request order: each terms and range facet
@@ -685,7 +704,8 @@ func (l *lister) relationOwners(rel *core.RelationSchema, recs []*record) ([]cor
 	for i, c := range columns {
 		p, ok := l.def.index[c]
 		if !ok {
-			return nil, fmt.Errorf("parsememory: relation owner column %q is no column of table %q", c, l.table)
+			err := fmt.Errorf("parsememory: relation owner column %q is no column of table %q", c, l.table)
+			return nil, err
 		}
 		at[i] = p
 	}
@@ -822,7 +842,8 @@ func (l *lister) expansions(ctx context.Context, op backend.Request, expand []ba
 			if err != nil {
 				return err
 			}
-			return sink.Expanded(name, span.Rows(related))
+			err = sink.Expanded(name, span.Rows(related))
+			return err
 		})
 		if err != nil {
 			return err
@@ -836,7 +857,8 @@ func (l *lister) expansions(ctx context.Context, op backend.Request, expand []ba
 func (l *lister) relatedRows(x backend.Expansion, keys []core.Key) (*rows, error) {
 	def, ok := l.lookup.catalog.table(x.Target.Table)
 	if !ok {
-		return nil, fmt.Errorf("parsememory: table %q: no resource declares it", x.Target.Table)
+		err := fmt.Errorf("parsememory: table %q: no resource declares it", x.Target.Table)
+		return nil, err
 	}
 	t := l.lookup.view.rows(x.Target.Table)
 	types := def.keyTypes()
@@ -864,7 +886,8 @@ func (l *lister) relatedRows(x backend.Expansion, keys []core.Key) (*rows, error
 	if columns == nil {
 		columns = x.Target.Columns
 	}
-	return newRows(def, columns, records)
+	relatedRows, err := newRows(def, columns, records)
+	return relatedRows, err
 }
 
 // ownersByTenant groups owners by the tenant of the page row each names.
@@ -874,11 +897,13 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 	for _, rec := range page {
 		key, err := l.ownerKey(rec)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
+			err = parse.StatementFailed(l.table, core.StagePage, "", err)
+			return nil, nil, nil, err
 		}
 		text, err := core.KeyTextOf(keyTypes, key)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
+			err = parse.StatementFailed(l.table, core.StagePage, "", err)
+			return nil, nil, nil, err
 		}
 		ofOwner[text] = rec
 	}
@@ -887,20 +912,24 @@ func (l *lister) ownersByTenant(owners []core.Key, page []*record) ([]tenantGrou
 	for _, owner := range owners {
 		text, err := core.KeyTextOf(keyTypes, owner)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
+			err = parse.StatementFailed(l.table, core.StagePage, "", err)
+			return nil, nil, nil, err
 		}
 		rec, ok := ofOwner[text]
 		if !ok {
-			return nil, nil, nil, fmt.Errorf("parsememory: table %q: owner %s is no row of the page", l.table, text)
+			err = fmt.Errorf("parsememory: table %q: owner %s is no row of the page", l.table, text)
+			return nil, nil, nil, err
 		}
 		group, tenant, err := l.rowTenant(rec)
 		if err != nil {
-			return nil, nil, nil, parse.StatementFailed(l.table, core.StagePage, "", err)
+			err = parse.StatementFailed(l.table, core.StagePage, "", err)
+			return nil, nil, nil, err
 		}
 		byGroup[group] = append(byGroup[group], owner)
 		tenants[group] = tenant
 	}
-	return slices.SortedFunc(maps.Keys(byGroup), compareGroups), byGroup, tenants, nil
+	sortedFunc := slices.SortedFunc(maps.Keys(byGroup), compareGroups)
+	return sortedFunc, byGroup, tenants, nil
 }
 
 // sortRow is a row offered to the page and its sort keys' values.
@@ -920,11 +949,17 @@ type topK struct {
 	err   error
 }
 
-func (h *topK) Len() int { return len(h.rows) }
+func (h *topK) Len() int {
+	n := len(h.rows)
+	return n
+}
 
 // Less orders the heap's rows last first, so its top is the row the page
 // would drop first.
-func (h *topK) Less(i, j int) bool { return h.before(h.rows[j], h.rows[i]) }
+func (h *topK) Less(i, j int) bool {
+	less := h.before(h.rows[j], h.rows[i])
+	return less
+}
 
 func (h *topK) Swap(i, j int) { h.rows[i], h.rows[j] = h.rows[j], h.rows[i] }
 
@@ -940,7 +975,10 @@ func (h *topK) Pop() any {
 }
 
 // before reports whether a comes before b in the walk.
-func (h *topK) before(a, b sortRow) bool { return h.precedes(a.values, b.values) }
+func (h *topK) before(a, b sortRow) bool {
+	before := h.precedes(a.values, b.values)
+	return before
+}
 
 // precedes reports whether sort keys a come before b in the walk, keeping
 // the first comparison error.
@@ -955,7 +993,8 @@ func (h *topK) precedes(a, b []filter.SortValue) bool {
 // wants reports whether a row whose sort keys are values would be kept:
 // the selection is not full, or the row comes before its last.
 func (h *topK) wants(values []filter.SortValue) bool {
-	return len(h.rows) < h.limit || h.precedes(values, h.rows[0].values)
+	wants := len(h.rows) < h.limit || h.precedes(values, h.rows[0].values)
+	return wants
 }
 
 // offer keeps row, which the selection wants (wants), dropping its last

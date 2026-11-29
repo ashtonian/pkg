@@ -45,7 +45,8 @@ func open(t *testing.T) *sql.DB {
 // constructed driver, so its connections have only what RegisterOn installed.
 var constructedDriver = sync.OnceValues(func() (*sqlite.Driver, error) {
 	d := &sqlite.Driver{}
-	return d, parsesql.RegisterOn(d)
+	err := parsesql.RegisterOn(d)
+	return d, err
 })
 
 func openOn(t *testing.T, d *sqlite.Driver) *sql.DB {
@@ -67,7 +68,8 @@ func databases(t *testing.T) []database {
 	t.Helper()
 	d, err := constructedDriver()
 	require.NoError(t, err)
-	return []database{{"registered", open(t)}, {"constructed", openOn(t, d)}}
+	values := []database{{"registered", open(t)}, {"constructed", openOn(t, d)}}
+	return values
 }
 
 // Functions is the table both registrations install, under the names
@@ -282,7 +284,10 @@ func TestCanonical(t *testing.T) {
 // PostgreSQL reads (doc->>'lat')::float8, and are NULL when it is NULL.
 func TestGeoFunctions(t *testing.T) {
 	square := "x'" + hex.EncodeToString(geo.AppendPolygonWKB(nil, []geo.Point{{Lat: 0, Lon: 0}, {Lat: 0, Lon: 30}, {Lat: 30, Lon: 30}, {Lat: 30, Lon: 0}})) + "'"
-	near := func(point string) string { return "parse_geo_near(" + point + ", 'lat', 'lon', 10, 20, 1)" }
+	near := func(point string) string {
+		near := "parse_geo_near(" + point + ", 'lat', 'lon', 10, 20, 1)"
+		return near
+	}
 	tests := []struct {
 		name string
 		expr string

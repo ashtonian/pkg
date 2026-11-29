@@ -26,15 +26,18 @@ func documentElements(g *core.SchemaGenerator, field *core.Field, doc *FieldSche
 		t = t.Elem()
 	}
 	var elem reflect.Type
-	if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+	matched := t.Kind() == reflect.Slice || t.Kind() == reflect.Array
+	if matched {
 		elem = t.Elem()
 		for elem.Kind() == reflect.Pointer {
 			elem = elem.Elem()
 		}
-		if core.MemberTypeOf(elem).Type == core.FieldTypeObject {
+		memberTypeOf := core.MemberTypeOf(elem)
+		if memberTypeOf.Type == core.FieldTypeObject {
 			d, k, err := structPaths(g, elem, nil, core.CapabilityFilter)
 			if err != nil {
-				return nil, fmt.Errorf("elements: %w", err)
+				err = fmt.Errorf("elements: %w", err)
+				return nil, err
 			}
 			decls, kinds = d, k
 		}
@@ -43,12 +46,15 @@ func documentElements(g *core.SchemaGenerator, field *core.Field, doc *FieldSche
 	if elements != "" {
 		d, err := parsePathsTag(elements)
 		if err != nil {
-			return nil, fmt.Errorf("elements: %w", err)
+			err = fmt.Errorf("elements: %w", err)
+			return nil, err
 		}
 		for _, decl := range d {
 			if elem != nil {
-				if err := checkDeclaredMember(g, elem, decl.Path); err != nil {
-					return nil, fmt.Errorf("elements: %w", err)
+				err = checkDeclaredMember(g, elem, decl.Path)
+				if err != nil {
+					err = fmt.Errorf("elements: %w", err)
+					return nil, err
 				}
 			}
 			decls = append(decls, decl)
@@ -65,19 +71,23 @@ func documentElements(g *core.SchemaGenerator, field *core.Field, doc *FieldSche
 		d.Facet = nil // elements have no facets: a facet counts rows
 		f, err := newPathField(placeholder, segs, d, kinds[i])
 		if err != nil {
-			return nil, fmt.Errorf("element path %s: %w", d.Path, err)
+			err = fmt.Errorf("element path %s: %w", d.Path, err)
+			return nil, err
 		}
 		f.role = roleElementPath
 		f.ExternalName = d.Path
 		if f.Element != nil {
 			f.Element.ExternalName = d.Path
 		}
-		if _, dup := fields[f.ExternalName]; dup {
-			return nil, fmt.Errorf("element path %s is declared twice", d.Path)
+		_, dup := fields[f.ExternalName]
+		if dup {
+			err = fmt.Errorf("element path %s is declared twice", d.Path)
+			return nil, err
 		}
 		fields[f.ExternalName] = f
 	}
-	return &ResourceSchema{Name: elementColumn, Fields: fields}, nil
+	resourceSchema := &ResourceSchema{Name: elementColumn, Fields: fields}
+	return resourceSchema, nil
 }
 
 // DocumentElements is a JSON array document's elements, decoded to generic

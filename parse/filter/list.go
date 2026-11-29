@@ -36,11 +36,13 @@ type ListQuery struct {
 // key column that is repeated, computed, untyped or no field, is an error.
 func NewListQuery(filterSchema *ResourceSchema, sortSchema *SortSchema, dialect Dialect) (*ListQuery, error) {
 	if filterSchema == nil {
-		return nil, errors.New("filter: a list query needs a filter schema")
+		err := errors.New("filter: a list query needs a filter schema")
+		return nil, err
 	}
 	keys, err := listKeys(filterSchema, sortSchema)
 	if err != nil {
-		return nil, fmt.Errorf("filter: list of %s: %w", filterSchema.Name, err)
+		err = fmt.Errorf("filter: list of %s: %w", filterSchema.Name, err)
+		return nil, err
 	}
 	query := &ListQuery{filterSchema: filterSchema, sortSchema: sortSchema, dialect: dialect, keys: keys}
 	return query, nil
@@ -50,12 +52,14 @@ func NewListQuery(filterSchema *ResourceSchema, sortSchema *SortSchema, dialect 
 // end every keyset, in key order.
 func listKeys(fs *ResourceSchema, ss *SortSchema) ([]CursorKey, error) {
 	if len(fs.PrimaryKey) == 0 {
-		return nil, errors.New("the schema declares no key (ResourceSchema.PrimaryKey)")
+		err := errors.New("the schema declares no key (ResourceSchema.PrimaryKey)")
+		return nil, err
 	}
 	keys := make([]CursorKey, len(fs.PrimaryKey))
 	for i, name := range fs.PrimaryKey {
 		if slices.Contains(fs.PrimaryKey[:i], name) {
-			return nil, fmt.Errorf("key column %q is listed twice", name)
+			err := fmt.Errorf("key column %q is listed twice", name)
+			return nil, err
 		}
 		key, err := listKey(fs, ss, name)
 		if err != nil {
@@ -70,7 +74,8 @@ func listKeys(fs *ResourceSchema, ss *SortSchema) ([]CursorKey, error) {
 // else a request or system field of that name.
 func listKey(fs *ResourceSchema, ss *SortSchema, name string) (CursorKey, error) {
 	if name == "" {
-		return CursorKey{}, errors.New("the schema declares an empty key column (ResourceSchema.PrimaryKey)")
+		err := errors.New("the schema declares an empty key column (ResourceSchema.PrimaryKey)")
+		return CursorKey{}, err
 	}
 	key := CursorKey{Name: name}
 	var sf *SortFieldSchema
@@ -89,13 +94,16 @@ func listKey(fs *ResourceSchema, ss *SortSchema, name string) (CursorKey, error)
 		key.Table, key.Column, key.Expr, key.DataType = ff.Table, ff.RowColumn(), ff.Expr, ff.DataType
 		key.NumberKind = ff.NumberKind
 	default:
-		return CursorKey{}, fmt.Errorf("key %q is no sort, filter or system field", name)
+		err := fmt.Errorf("key %q is no sort, filter or system field", name)
+		return CursorKey{}, err
 	}
 	if key.DataType == "" {
-		return CursorKey{}, fmt.Errorf("key %q declares no type", name)
+		err := fmt.Errorf("key %q declares no type", name)
+		return CursorKey{}, err
 	}
 	if key.Column == "" || fs.computes(key.Column) {
-		return CursorKey{}, fmt.Errorf("key %q is computed; a keyset reads its key from a column", name)
+		err := fmt.Errorf("key %q is computed; a keyset reads its key from a column", name)
+		return CursorKey{}, err
 	}
 	return key, nil
 }
@@ -139,42 +147,50 @@ type listConfig struct {
 
 // ListFilter sets the JSON filter string.
 func ListFilter(filterJSON string) ListOption {
-	return func(c *listConfig) { c.filterJSON = filterJSON }
+	listOption := func(c *listConfig) { c.filterJSON = filterJSON }
+	return listOption
 }
 
 // ListFilterAST sets a pre-parsed FilterAST.
 func ListFilterAST(ast *FilterAST) ListOption {
-	return func(c *listConfig) { c.filterAST = ast }
+	filterAST := func(c *listConfig) { c.filterAST = ast }
+	return filterAST
 }
 
 // ListSort sets the sort parameter string.
 func ListSort(sortParam string) ListOption {
-	return func(c *listConfig) { c.sortParam = sortParam }
+	sort := func(c *listConfig) { c.sortParam = sortParam }
+	return sort
 }
 
 // ListSortResult sets a pre-parsed SortResult.
 func ListSortResult(sr *SortResult) ListOption {
-	return func(c *listConfig) { c.sortResult = sr }
+	sortResult := func(c *listConfig) { c.sortResult = sr }
+	return sortResult
 }
 
 // ListCursor sets the opaque cursor string.
 func ListCursor(cursor string) ListOption {
-	return func(c *listConfig) { c.cursor = cursor }
+	listOption := func(c *listConfig) { c.cursor = cursor }
+	return listOption
 }
 
 // ListLimit sets the page size.
 func ListLimit(limit int) ListOption {
-	return func(c *listConfig) { c.limit = limit }
+	listOption := func(c *listConfig) { c.limit = limit }
+	return listOption
 }
 
 // ListMaxLimit overrides the maximum allowed limit.
 func ListMaxLimit(limit int) ListOption {
-	return func(c *listConfig) { c.maxLimit = limit }
+	maxLimit := func(c *listConfig) { c.maxLimit = limit }
+	return maxLimit
 }
 
 // ListPolicy sets policy constraints.
 func ListPolicy(pc *PolicyConstraints) ListOption {
-	return func(c *listConfig) { c.policy = pc }
+	policy := func(c *listConfig) { c.policy = pc }
+	return policy
 }
 
 // ListNow resolves the relative-time tokens of the filter JSON, the policy
@@ -182,30 +198,35 @@ func ListPolicy(pc *PolicyConstraints) ListOption {
 // was parsed at, so they agree with its filter. Without it, Build reads the
 // parser clock once. A RelationScope.Now holds for the related policies.
 func ListNow(now time.Time) ListOption {
-	return func(c *listConfig) { c.now = now }
+	listOption := func(c *listConfig) { c.now = now }
+	return listOption
 }
 
 // ListWithCount enables COUNT(*) query generation.
 func ListWithCount(enable bool) ListOption {
-	return func(c *listConfig) { c.withCount = enable }
+	listOption := func(c *listConfig) { c.withCount = enable }
+	return listOption
 }
 
 // ListFacets requests facet aggregation queries.
 func ListFacets(fields ...string) ListOption {
-	return func(c *listConfig) { c.facetFields = fields }
+	facets := func(c *listConfig) { c.facetFields = fields }
+	return facets
 }
 
 // ListSearch sets the per-request full-text search query. The schema comes
 // from the ListQuery ([ListQuery.WithSearchSchema]); an empty query or an
 // unset schema is a no-op.
 func ListSearch(query string) ListOption {
-	return func(c *listConfig) { c.searchQuery = query }
+	search := func(c *listConfig) { c.searchQuery = query }
+	return search
 }
 
 // ListRelationScope scopes the relations the filter, count and facets
 // reach (RelationScope).
 func ListRelationScope(s RelationScope) ListOption {
-	return func(c *listConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	scope := func(c *listConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	return scope
 }
 
 // ListStartParam sets the starting parameter index offset. Use this when the
@@ -213,7 +234,8 @@ func ListRelationScope(s RelationScope) ListOption {
 // The filter's first placeholder will be startParam+1. A negative offset is
 // an error from Build.
 func ListStartParam(n int) ListOption {
-	return func(c *listConfig) { c.startParam = n }
+	startParam := func(c *listConfig) { c.startParam = n }
+	return startParam
 }
 
 // ListResult contains the composed SQL fragments.
@@ -283,7 +305,10 @@ func (c *ComposedList) Sort() *SortResult { return c.sort }
 
 // Keys is the effective keyset: the sort's fields, then the key columns it
 // does not name.
-func (c *ComposedList) Keys() []CursorKey { return slices.Clone(c.keys) }
+func (c *ComposedList) Keys() []CursorKey {
+	keys := slices.Clone(c.keys)
+	return keys
+}
 
 // Cursor is the decoded cursor, validated against Keys: the page starts
 // past its position, walking the keyset backward when its Reverse is set.
@@ -316,7 +341,10 @@ func (c *ComposedList) SearchSchema() *SearchSchema { return c.query.searchSchem
 func (c *ComposedList) Count() bool { return c.count }
 
 // Facets are the fields the request counts the matched population by.
-func (c *ComposedList) Facets() []string { return slices.Clone(c.facets) }
+func (c *ComposedList) Facets() []string {
+	facets := slices.Clone(c.facets)
+	return facets
+}
 
 // RelationScope is how the filter, count, facets and includes reach related
 // rows, its Now the list's instant.
@@ -336,7 +364,8 @@ func (lq *ListQuery) Build(opts ...ListOption) (*ListResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.Compile(lq.dialect)
+	listResult, err := c.Compile(lq.dialect)
+	return listResult, err
 }
 
 // Compose composes the request opts describe without a dialect: it clamps
@@ -394,7 +423,8 @@ func (lq *ListQuery) Compose(opts ...ListOption) (*ComposedList, error) {
 
 	sortResult := cfg.sortResult
 	if sortResult == nil && lq.sortSchema != nil {
-		if sortResult, err = ParseSort(lq.sortSchema, cfg.sortParam); err != nil {
+		sortResult, err = ParseSort(lq.sortSchema, cfg.sortParam)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -419,7 +449,8 @@ func (lq *ListQuery) Compose(opts ...ListOption) (*ComposedList, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = ValidateCursor(token, keys); err != nil {
+		err = ValidateCursor(token, keys)
+		if err != nil {
 			return nil, err
 		}
 		c.token = token
@@ -434,7 +465,8 @@ func (lq *ListQuery) Compose(opts ...ListOption) (*ComposedList, error) {
 func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 	lq := c.query
 	if d == nil {
-		return nil, fmt.Errorf("filter: list of %s: no dialect to compile for", lq.filterSchema.Name)
+		err := fmt.Errorf("filter: list of %s: no dialect to compile for", lq.filterSchema.Name)
+		return nil, err
 	}
 	// The search fields read computed columns as the filter does; the
 	// builder resolves its own.
@@ -459,11 +491,16 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 
 	var bounds *seekBounds
 	if c.token != nil {
-		b := bindSeek(d, keys, c.token, func(v any) string {
+		var b seekBounds
+		b, err = bindSeek(d, keys, c.token, func(v any) string {
 			paramIdx++
 			args = append(args, v)
-			return d.Placeholder(paramIdx)
+			bind := d.Placeholder(paramIdx)
+			return bind
 		})
+		if err != nil {
+			return nil, err
+		}
 		bounds = &b
 		whereParts = append(whereParts, seekFrom(d, keys, c.token.Reverse, b))
 	}
@@ -572,8 +609,9 @@ func (lq *ListQuery) cursorKeys(sort *SortResult) ([]CursorKey, error) {
 	keys := Keyset(sort, lq.keys...)
 	for _, k := range keys {
 		if k.Column == "" {
-			return nil, core.NewError(ECodeSortFieldNotAllowed, fmt.Sprintf("sort field '%s' is computed and cannot be used with cursor pagination", k.Name),
+			err := core.NewError(ECodeSortFieldNotAllowed, fmt.Sprintf("sort field '%s' is computed and cannot be used with cursor pagination", k.Name),
 				core.WithField(k.Name))
+			return nil, err
 		}
 	}
 	return keys, nil

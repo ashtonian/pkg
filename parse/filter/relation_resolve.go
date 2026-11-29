@@ -23,7 +23,8 @@ type resolveConfig struct {
 // (RelationScope). A lookup reads one tenant's rows, so a RowTenant is
 // refused: resolve each tenant's rows with its Tenant.
 func ResolveRelationScope(s RelationScope) ResolveOption {
-	return func(c *resolveConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	scope := func(c *resolveConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	return scope
 }
 
 func hasRelation(n *FilterNode) bool {
@@ -33,7 +34,8 @@ func hasRelation(n *FilterNode) bool {
 	if n.Field != nil && n.Field.Relation != nil {
 		return true
 	}
-	return slices.ContainsFunc(n.Children, hasRelation)
+	containsFunc := slices.ContainsFunc(n.Children, hasRelation)
+	return containsFunc
 }
 
 // relation resolves a relation predicate to a membership of the owner's
@@ -45,7 +47,8 @@ func hasRelation(n *FilterNode) bool {
 func (r *memberResolver) relation(ctx context.Context, n *FilterNode) (*FilterNode, error) {
 	f := n.Field
 	if r.lookup == nil {
-		return nil, unresolvableRelation(f, "needs a membership lookup to be evaluated outside SQL")
+		err := unresolvableRelation(f, "needs a membership lookup to be evaluated outside SQL")
+		return nil, err
 	}
 	err := checkResolvable(f)
 	if err != nil {
@@ -53,7 +56,8 @@ func (r *memberResolver) relation(ctx context.Context, n *FilterNode) (*FilterNo
 	}
 	by := f.RelatedBy
 	if len(by) != len(f.Relation.SourceColumns) {
-		return nil, unresolvableRelation(f, "has no owner correlation field for each key column to evaluate outside SQL")
+		err = unresolvableRelation(f, "has no owner correlation field for each key column to evaluate outside SQL")
+		return nil, err
 	}
 	if f.Related != nil && n.Op != OpSome && n.Op != OpNone {
 		sh, err := relatedShorthand(n)
@@ -109,7 +113,8 @@ func (r *memberResolver) correlated(ctx context.Context, by []*FieldSchema, l *L
 func checkResolvable(f *FieldSchema) error {
 	err := f.Relation.Check()
 	if err != nil {
-		return unresolvableRelation(f, err.Error())
+		err = unresolvableRelation(f, err.Error())
+		return err
 	}
 	return nil
 }
@@ -129,9 +134,11 @@ func projecting(l *Lookup, columns []string) *Lookup {
 // WhereMember for one column, WhereKeyMember for several.
 func memberOf(columns []string, l *Lookup) *LookupCond {
 	if len(columns) == 1 {
-		return WhereMember(columns[0], l)
+		whereMember := WhereMember(columns[0], l)
+		return whereMember
 	}
-	return WhereKeyMember(columns, l)
+	whereKeyMember := WhereKeyMember(columns, l)
+	return whereKeyMember
 }
 
 // relationLookup is the lookup of the related rows' correlation values a
@@ -146,7 +153,8 @@ func (r *memberResolver) relationLookup(ctx context.Context, n *FilterNode) (*Lo
 	var err error
 	if f.Related == nil {
 		if rel.Policy {
-			return nil, false, unresolvableRelation(f, "is policy-scoped without a target schema to hold its policy")
+			err = unresolvableRelation(f, "is policy-scoped without a target schema to hold its policy")
+			return nil, false, err
 		}
 		// A pair table compared by key: the predicate's comparison is on
 		// the pair's target column.
@@ -160,7 +168,8 @@ func (r *memberResolver) relationLookup(ctx context.Context, n *FilterNode) (*Lo
 			nested = n.Children[0]
 		}
 		if rel.Policy {
-			if nested, err = r.cfg.related.on(f, nested); err != nil {
+			nested, err = r.cfg.related.on(f, nested)
+			if err != nil {
 				return nil, false, err
 			}
 		}
@@ -178,7 +187,8 @@ func (r *memberResolver) relationLookup(ctx context.Context, n *FilterNode) (*Lo
 		if scopeErr != nil {
 			return nil, false, scopeErr
 		}
-		return projecting(&Lookup{Table: rel.JoinTable, Where: where, Filter: filter}, rel.SourceColumns), some, nil
+		p := projecting(&Lookup{Table: rel.JoinTable, Where: where, Filter: filter}, rel.SourceColumns)
+		return p, some, nil
 	}
 	targetWhere, err := r.scoped(rel.TargetTable, rel.TargetKeys, rel.TargetTenant, rel.TargetDeleted, nil)
 	if err != nil {
@@ -193,7 +203,8 @@ func (r *memberResolver) relationLookup(ctx context.Context, n *FilterNode) (*Lo
 	if err != nil {
 		return nil, false, err
 	}
-	return projecting(&Lookup{Table: rel.JoinTable, Where: where}, rel.SourceColumns), some, nil
+	p := projecting(&Lookup{Table: rel.JoinTable, Where: where}, rel.SourceColumns)
+	return p, some, nil
 }
 
 // scoped is a lookup condition over table's live rows of the tenant, no
@@ -216,7 +227,8 @@ func (r *memberResolver) scoped(table string, project []string, tenant, deleted 
 	if cond != nil {
 		conds = append(conds, cond)
 	}
-	return WhereAll(conds...), nil
+	scoped := WhereAll(conds...)
+	return scoped, nil
 }
 
 // keyCondition is the lookup condition a key comparison on a pair table
@@ -232,19 +244,25 @@ func keyCondition(f *FieldSchema, n *FilterNode) (*LookupCond, bool, error) {
 	column, types := f.Relation.TargetColumns[0], f.Relation.TargetTypes[:1]
 	switch n.Op {
 	case OpEq:
-		return WhereEq(column, n.Value).typed(types), true, nil
+		typed := WhereEq(column, n.Value).typed(types)
+		return typed, true, nil
 	case OpNe:
-		return WhereEq(column, n.Value).typed(types), false, nil
+		typed := WhereEq(column, n.Value).typed(types)
+		return typed, false, nil
 	case OpIn, OpNin:
 		vs, ok := core.AnySlice(n.Value)
 		if !ok {
-			return nil, false, fmt.Errorf("$%s requires an array value, got %s", n.Op, gowalker.TypeText(reflect.TypeOf(n.Value)))
+			err = fmt.Errorf("$%s requires an array value, got %s", n.Op, gowalker.TypeText(reflect.TypeOf(n.Value)))
+			return nil, false, err
 		}
-		return WhereIn(column, vs...).typed(types), n.Op == OpIn, nil
+		typed := WhereIn(column, vs...).typed(types)
+		matched := n.Op == OpIn
+		return typed, matched, nil
 	case OpNotNull:
 		return nil, true, nil
 	case OpNull:
 		return nil, false, nil
 	}
-	return nil, false, unresolvableRelation(f, fmt.Sprintf("compares its key with $%s, which only SQL evaluates", n.Op))
+	err = unresolvableRelation(f, fmt.Sprintf("compares its key with $%s, which only SQL evaluates", n.Op))
+	return nil, false, err
 }

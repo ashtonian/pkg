@@ -48,7 +48,8 @@ type config struct {
 // default, filter.CollationPgCUTF8, needs PostgreSQL 17; filter.CollationC
 // serves PostgreSQL 14 to 16. New refuses a collation the server lacks.
 func Collation(c filter.PostgresCollation) Option {
-	return func(cfg *config) { cfg.dialect.Collation = c }
+	collation := func(cfg *config) { cfg.dialect.Collation = c }
+	return collation
 }
 
 // ContainmentMaxValues bounds the `$in` sets a jsonb path compares by
@@ -56,7 +57,8 @@ func Collation(c filter.PostgresCollation) Option {
 // default, is filter.DefaultContainmentMaxValues, and a negative value
 // compares no set by containment.
 func ContainmentMaxValues(n int) Option {
-	return func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
+	containmentMaxValues := func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
+	return containmentMaxValues
 }
 
 // SettleTimeout bounds each statement that settles a transaction past the
@@ -64,7 +66,8 @@ func ContainmentMaxValues(n int) Option {
 // and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
 // failed. It must be positive; the default is parse.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
-	return func(cfg *config) { cfg.settle = d }
+	settleTimeout := func(cfg *config) { cfg.settle = d }
+	return settleTimeout
 }
 
 // Observer reports every stage the provider runs to o: each statement of
@@ -77,7 +80,8 @@ func SettleTimeout(d time.Duration) Option {
 // the cost of one check a stage. A typed nil pointer is an observer, not
 // none (parse.Observer).
 func Observer(o parse.Observer) Option {
-	return func(cfg *config) { cfg.observer = o }
+	observer := func(cfg *config) { cfg.observer = o }
+	return observer
 }
 
 // New opens the PostgreSQL provider over pool: it checks under ctx that the
@@ -87,7 +91,8 @@ func Observer(o parse.Observer) Option {
 // provider runs every resource's statements on it.
 func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provider, error) {
 	if pool == nil {
-		return nil, errors.New("parsepgx: nil pool")
+		err := errors.New("parsepgx: nil pool")
+		return nil, err
 	}
 	cfg := config{settle: parse.DefaultSettleTimeout}
 	for _, opt := range opts {
@@ -95,9 +100,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	}
 	switch {
 	case cfg.settle <= 0:
-		return nil, fmt.Errorf("parsepgx: settle timeout %s: must be positive", cfg.settle)
+		err := fmt.Errorf("parsepgx: settle timeout %s: must be positive", cfg.settle)
+		return nil, err
 	case cfg.dialect.Collation != filter.CollationPgCUTF8 && cfg.dialect.Collation != filter.CollationC:
-		return nil, fmt.Errorf("parsepgx: collation %d: no such collation", cfg.dialect.Collation)
+		err := fmt.Errorf("parsepgx: collation %d: no such collation", cfg.dialect.Collation)
+		return nil, err
 	}
 	// A product parse does not know is left to the collation check.
 	_, err := pgxconn.CheckServer(ctx, pool, "parsepgx", pgxconn.ProductPostgreSQL)
@@ -123,10 +130,12 @@ func checkCollation(ctx context.Context, pool *pgxpool.Pool, c filter.PostgresCo
 	err := pool.QueryRow(ctx, "SELECT 'a' COLLATE "+c.String()+" < 'b'").Scan(&ok)
 	pgErr, answered := errors.AsType[*pgconn.PgError](err)
 	if answered && pgErr.Code == undefinedObject {
-		return fmt.Errorf("parsepgx: collation %s: %s; on PostgreSQL 14 to 16 open the provider with Collation(filter.CollationC)", c, pgErr.Message)
+		err = fmt.Errorf("parsepgx: collation %s: %s; on PostgreSQL 14 to 16 open the provider with Collation(filter.CollationC)", c, pgErr.Message)
+		return err
 	}
 	if err != nil {
-		return fmt.Errorf("parsepgx: checking collation %s: %w", c, err)
+		err = fmt.Errorf("parsepgx: checking collation %s: %w", c, err)
+		return err
 	}
 	return nil
 }

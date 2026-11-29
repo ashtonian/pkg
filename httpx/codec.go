@@ -23,16 +23,28 @@ var (
 // jsonCodec is the default JSON codec.
 type jsonCodec struct{}
 
-func (jsonCodec) ContentType() string             { return ContentTypeJSON }
-func (jsonCodec) Encode(v any) ([]byte, error)    { return json.Marshal(v) }
-func (jsonCodec) Decode(data []byte, v any) error { return json.Unmarshal(data, v) }
+func (jsonCodec) ContentType() string { return ContentTypeJSON }
+func (jsonCodec) Encode(v any) ([]byte, error) {
+	data, err := json.Marshal(v)
+	return data, err
+}
+func (jsonCodec) Decode(data []byte, v any) error {
+	err := json.Unmarshal(data, v)
+	return err
+}
 
 // xmlCodec is the default XML codec.
 type xmlCodec struct{}
 
-func (xmlCodec) ContentType() string             { return ContentTypeXML }
-func (xmlCodec) Encode(v any) ([]byte, error)    { return xml.Marshal(v) }
-func (xmlCodec) Decode(data []byte, v any) error { return xml.Unmarshal(data, v) }
+func (xmlCodec) ContentType() string { return ContentTypeXML }
+func (xmlCodec) Encode(v any) ([]byte, error) {
+	data, err := xml.Marshal(v)
+	return data, err
+}
+func (xmlCodec) Decode(data []byte, v any) error {
+	err := xml.Unmarshal(data, v)
+	return err
+}
 
 // EncodeRequest encodes v into req's body, replacing any body req had: it
 // closes the old one and sets Body, GetBody and ContentLength together, so a
@@ -52,7 +64,8 @@ func EncodeRequest(req *http.Request, codec Codec, v any) error {
 		if len(data) == 0 {
 			return http.NoBody, nil
 		}
-		return io.NopCloser(bytes.NewReader(data)), nil
+		nopCloser := io.NopCloser(bytes.NewReader(data))
+		return nopCloser, nil
 	}
 	req.Body, _ = req.GetBody()
 	req.Header.Set("Content-Type", codec.ContentType())
@@ -74,5 +87,6 @@ func DecodeResponse(resp *http.Response, codec Codec, v any, opts ...DecodeOptio
 	if err != nil {
 		return err
 	}
-	return codec.Decode(data, v)
+	err = codec.Decode(data, v)
+	return err
 }

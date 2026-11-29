@@ -44,13 +44,22 @@ type Supervisor struct {
 type Option func(*Supervisor)
 
 // WithTimeout sets the total command deadline.
-func WithTimeout(timeout time.Duration) Option { return func(s *Supervisor) { s.timeout = timeout } }
+func WithTimeout(timeout time.Duration) Option {
+	option := func(s *Supervisor) { s.timeout = timeout }
+	return option
+}
 
 // WithGrace bounds TERM cleanup before killing the owned process group.
-func WithGrace(grace time.Duration) Option { return func(s *Supervisor) { s.grace = grace } }
+func WithGrace(grace time.Duration) Option {
+	option := func(s *Supervisor) { s.grace = grace }
+	return option
+}
 
 // WithMaxOutputBytes bounds each captured output stream.
-func WithMaxOutputBytes(limit int) Option { return func(s *Supervisor) { s.maxBytes = limit } }
+func WithMaxOutputBytes(limit int) Option {
+	option := func(s *Supervisor) { s.maxBytes = limit }
+	return option
+}
 
 // New validates the policy. Defaults are 30s execution, 2s cleanup and 1 MiB per stream.
 func New(options ...Option) (*Supervisor, error) {
@@ -59,7 +68,8 @@ func New(options ...Option) (*Supervisor, error) {
 		option(s)
 	}
 	if s.timeout <= 0 || s.grace <= 0 || s.maxBytes <= 0 || s.maxBytes > 64<<20 {
-		return nil, errors.New("subprocess deadlines and capture limits must be positive and bounded")
+		err := errors.New("subprocess deadlines and capture limits must be positive and bounded")
+		return nil, err
 	}
 	return s, nil
 }
@@ -69,7 +79,8 @@ func New(options ...Option) (*Supervisor, error) {
 func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 	var result Result
 	if command.Name == "" {
-		return result, errors.New("subprocess executable is required")
+		err := errors.New("subprocess executable is required")
+		return result, err
 	}
 	work, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
@@ -77,13 +88,16 @@ func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 	cmd.Dir, cmd.Env, cmd.ExtraFiles = command.Dir, command.Env, command.ExtraFiles
 	cmd.Stdin = bytes.NewReader(command.Input)
 	cmd.WaitDelay = s.grace
-	if err := superviseGroup(cmd); err != nil {
+	err := superviseGroup(cmd)
+	if err != nil {
 		return result, err
 	}
 	stdout, stderr := &capture{max: s.maxBytes, stop: cancel}, &capture{max: s.maxBytes, stop: cancel}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Start(); err != nil {
-		return result, fmt.Errorf("start %s: %w", command.Name, err)
+	err = cmd.Start()
+	if err != nil {
+		err = fmt.Errorf("start %s: %w", command.Name, err)
+		return result, err
 	}
 	result.PID = cmd.Process.Pid
 	waitErr := cmd.Wait()
@@ -93,9 +107,10 @@ func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 	if stdout.exceeded || stderr.exceeded {
 		outputErr = ErrOutputLimit
 	}
-	err := errors.Join(waitErr, work.Err(), cleanupErr, outputErr)
+	err = errors.Join(waitErr, work.Err(), cleanupErr, outputErr)
 	if err != nil {
-		return result, fmt.Errorf("execute %s: %w", command.Name, err)
+		err = fmt.Errorf("execute %s: %w", command.Name, err)
+		return result, err
 	}
 	return result, nil
 }
@@ -113,9 +128,11 @@ func (c *capture) Write(value []byte) (int, error) {
 		c.exceeded = true
 		c.stop()
 		written, err := c.data.Write(value[:remaining])
-		return written, errors.Join(ErrOutputLimit, err)
+		err = errors.Join(ErrOutputLimit, err)
+		return written, err
 	}
-	return c.data.Write(value)
+	data, err := c.data.Write(value)
+	return data, err
 }
 
 var _ io.Writer = (*capture)(nil)

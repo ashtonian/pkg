@@ -17,13 +17,19 @@ import (
 // inherits neither MarshalJSON and encoding/json writes it by its fields.
 type selfA struct{ X int }
 
-func (selfA) MarshalJSON() ([]byte, error) { return []byte(`"a"`), nil }
+func (selfA) MarshalJSON() ([]byte, error) {
+	data := []byte(`"a"`)
+	return data, nil
+}
 
 type selfB struct {
 	Y int `json:"y"`
 }
 
-func (selfB) MarshalJSON() ([]byte, error) { return []byte(`"b"`), nil }
+func (selfB) MarshalJSON() ([]byte, error) {
+	data := []byte(`"b"`)
+	return data, nil
+}
 
 type collide struct {
 	selfA

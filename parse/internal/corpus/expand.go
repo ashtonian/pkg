@@ -87,21 +87,24 @@ func expandRelations(t *testing.T, engine Engine) {
 				if err != nil {
 					return expandedPage{}, err
 				}
-				return encodedExpansion(t, page), nil
+				expansion := encodedExpansion(t, page)
+				return expansion, nil
 			}},
 			{"ListPartial", func() (expandedPage, error) {
 				page, err := r.Devices.ListPartial(t.Context(), req, parsetest.RelationScopeT1())
 				if err != nil {
 					return expandedPage{}, err
 				}
-				return encodedExpansion(t, page), nil
+				expansion := encodedExpansion(t, page)
+				return expansion, nil
 			}},
 			{"OneSnapshot", func() (expandedPage, error) {
 				page, err := r.Devices.List(t.Context(), req, parsetest.RelationScopeT1(), parse.OneSnapshot())
 				if err != nil {
 					return expandedPage{}, err
 				}
-				return encodedExpansion(t, page), nil
+				expansion := encodedExpansion(t, page)
+				return expansion, nil
 			}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -262,7 +265,10 @@ type expandTag struct {
 func expandCapsResources(t *testing.T, b sqlBackend, maxRows int) *parse.Resource[expandOwner] {
 	t.Helper()
 	p, db := b.open(t)
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	b.load(t, db, sqlTable{name: "xc_owners", key: []string{"id"}, columns: []sqlColumn{text("id"), text("name")}},
 		[][]any{{"o1", "one"}, {"o2", "two"}, {"o3", "three"}})
 	b.load(t, db, sqlTable{name: "xc_items", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id")}},
@@ -288,7 +294,8 @@ func expandCaps(t *testing.T, engine Engine) {
 			t.Helper()
 			req, err := owners.ParseList(q)
 			require.NoError(t, err)
-			return encodedExpansion(t, listPage(t, owners, req, parse.Scope{}))
+			expansion := encodedExpansion(t, listPage(t, owners, req, parse.Scope{}))
+			return expansion
 		}
 		t.Run("per owner", func(t *testing.T) {
 			got := list(t, expandCapsResources(t, b, parse.DefaultMaxExpandRows), url.Values{filter.ParamExpand: {"items,tags"}, filter.ParamPageSize: {"3"}})

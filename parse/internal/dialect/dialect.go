@@ -56,7 +56,10 @@ const (
 )
 
 // KindOf is d's kind.
-func KindOf(d Dialect) Kind { return d.kind() }
+func KindOf(d Dialect) Kind {
+	kindOf := d.kind()
+	return kindOf
+}
 
 // String is the kind's dialect name.
 func (k Kind) String() string {
@@ -68,13 +71,15 @@ func (k Kind) String() string {
 	case KindCockroach:
 		return "cockroachdb"
 	}
-	return "Kind(" + strconv.Itoa(int(k)) + ")"
+	s := "Kind(" + strconv.Itoa(int(k)) + ")"
+	return s
 }
 
 // Unsupported is the error of a switch on a kind that has no case for k: a
 // bug, since every Dialect has one of the kinds the switch names.
 func Unsupported(k Kind, what string) error {
-	return fmt.Errorf("parse: %s has no form for dialect %s", what, k)
+	err := fmt.Errorf("parse: %s has no form for dialect %s", what, k)
+	return err
 }
 
 const supportedDSNs = "want a postgres:// or postgresql:// URL, a cockroach://, cockroachdb:// or crdb:// URL, a sqlite:// or sqlite3:// URL, a file: URI, :memory:, or an absolute, ./ or ../ path to a .db, .sqlite or .sqlite3 file"
@@ -109,7 +114,8 @@ func KindOfDSN(dsn string) (Kind, error) {
 	}
 	scheme, isURL := URLScheme(dsn)
 	if isURL {
-		switch strings.ToLower(scheme) {
+		lower := strings.ToLower(scheme)
+		switch lower {
 		case "postgres", "postgresql":
 			return KindPostgres, nil
 		case "sqlite", "sqlite3":
@@ -117,7 +123,8 @@ func KindOfDSN(dsn string) (Kind, error) {
 		case "cockroach", "cockroachdb", "crdb":
 			return KindCockroach, nil
 		default:
-			return 0, fmt.Errorf("%w: scheme %q: %s", ErrUnknownDSN, scheme, supportedDSNs)
+			err := fmt.Errorf("%w: scheme %q: %s", ErrUnknownDSN, scheme, supportedDSNs)
+			return 0, err
 		}
 	}
 	// A query, such as the modernc driver's ?_pragma=, follows the name; the
@@ -127,13 +134,15 @@ func KindOfDSN(dsn string) (Kind, error) {
 		start = len(`\\?\`)
 	}
 	name := dsn
-	if i := strings.IndexByte(dsn[start:], '?'); i >= 0 {
+	i := strings.IndexByte(dsn[start:], '?')
+	if i >= 0 {
 		name = dsn[:start+i]
 	}
 	if name == ":memory:" || isSQLitePath(name) {
 		return KindSQLite, nil
 	}
-	return 0, fmt.Errorf("%w: %s", ErrUnknownDSN, supportedDSNs)
+	err := fmt.Errorf("%w: %s", ErrUnknownDSN, supportedDSNs)
+	return 0, err
 }
 
 // URLScheme is the scheme of dsn when it is a URL, scheme://…, whose scheme
@@ -175,7 +184,8 @@ func isSQLitePath(name string) bool {
 	case strings.HasPrefix(name, "//"):
 		return false
 	case strings.HasPrefix(name, "/"):
-		return strings.Contains(name[1:], "/")
+		contains := strings.Contains(name[1:], "/")
+		return contains
 	}
 	for _, prefix := range []string{"./", "../", `.\`, `..\`, `\\`} {
 		if strings.HasPrefix(name, prefix) {
@@ -186,8 +196,9 @@ func isSQLitePath(name string) bool {
 		return false
 	}
 	drive := name[0]
-	return ('a' <= drive && drive <= 'z' || 'A' <= drive && drive <= 'Z') &&
+	ok := ('a' <= drive && drive <= 'z' || 'A' <= drive && drive <= 'Z') &&
 		name[1] == ':' && (name[2] == '\\' || name[2] == '/')
+	return ok
 }
 
 func hasSQLiteExtension(name string) bool {
@@ -204,7 +215,10 @@ func hasSQLiteExtension(name string) bool {
 type Postgres struct{}
 
 // Name returns "postgres".
-func (Postgres) Name() string { return KindPostgres.String() }
+func (Postgres) Name() string {
+	name := KindPostgres.String()
+	return name
+}
 
 func (Postgres) kind() Kind { return KindPostgres }
 
@@ -213,17 +227,26 @@ func (Postgres) MaxParams() int { return 65535 }
 
 // Placeholder returns "$n". A non-positive n is a statement builder's bug
 // and panics: it would render invalid SQL.
-func (Postgres) Placeholder(n int) string { return placeholder('$', n) }
+func (Postgres) Placeholder(n int) string {
+	s := placeholder('$', n)
+	return s
+}
 
 // QuoteIdent quotes name per the SQL standard.
-func (Postgres) QuoteIdent(name string) string { return quoteIdent(name) }
+func (Postgres) QuoteIdent(name string) string {
+	ident := quoteIdent(name)
+	return ident
+}
 
 // Cockroach is CockroachDB, which speaks PostgreSQL's protocol: $n
 // placeholders, and Postgres's identifier and literal rules.
 type Cockroach struct{}
 
 // Name returns "cockroachdb".
-func (Cockroach) Name() string { return KindCockroach.String() }
+func (Cockroach) Name() string {
+	name := KindCockroach.String()
+	return name
+}
 
 func (Cockroach) kind() Kind { return KindCockroach }
 
@@ -232,16 +255,25 @@ func (Cockroach) kind() Kind { return KindCockroach }
 func (Cockroach) MaxParams() int { return 65535 }
 
 // Placeholder returns "$n"; a non-positive n panics, as for Postgres.
-func (Cockroach) Placeholder(n int) string { return placeholder('$', n) }
+func (Cockroach) Placeholder(n int) string {
+	s := placeholder('$', n)
+	return s
+}
 
 // QuoteIdent quotes name per the SQL standard.
-func (Cockroach) QuoteIdent(name string) string { return quoteIdent(name) }
+func (Cockroach) QuoteIdent(name string) string {
+	ident := quoteIdent(name)
+	return ident
+}
 
 // SQLite is SQLite: ?n placeholders.
 type SQLite struct{}
 
 // Name returns "sqlite".
-func (SQLite) Name() string { return KindSQLite.String() }
+func (SQLite) Name() string {
+	name := KindSQLite.String()
+	return name
+}
 
 func (SQLite) kind() Kind { return KindSQLite }
 
@@ -250,18 +282,26 @@ func (SQLite) kind() Kind { return KindSQLite }
 func (SQLite) MaxParams() int { return 999 }
 
 // Placeholder returns "?n"; a non-positive n panics, as for Postgres.
-func (SQLite) Placeholder(n int) string { return placeholder('?', n) }
+func (SQLite) Placeholder(n int) string {
+	s := placeholder('?', n)
+	return s
+}
 
 // QuoteIdent quotes name per the SQL standard.
-func (SQLite) QuoteIdent(name string) string { return quoteIdent(name) }
+func (SQLite) QuoteIdent(name string) string {
+	ident := quoteIdent(name)
+	return ident
+}
 
 func placeholder(sigil byte, n int) string {
 	if n < 1 {
 		panic("parse: placeholder index must be >= 1, got " + strconv.Itoa(n))
 	}
-	return string(sigil) + strconv.Itoa(n)
+	s := string(sigil) + strconv.Itoa(n)
+	return s
 }
 
 func quoteIdent(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	ident := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	return ident
 }

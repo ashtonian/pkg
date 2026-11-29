@@ -90,7 +90,8 @@ func TestBuildPatchSQL_ArrayAppend(t *testing.T) {
 // helper's purpose.
 func TestValidOps_IncludesArrayAppend(t *testing.T) {
 	t.Parallel()
-	if !IsValidOp(PatchOpArrayAppend) || !slices.Contains(Ops(), PatchOpArrayAppend) {
+	unexpected := !IsValidOp(PatchOpArrayAppend) || !slices.Contains(Ops(), PatchOpArrayAppend)
+	if unexpected {
 		t.Fatal("PatchOpArrayAppend is not a recognized operation")
 	}
 }

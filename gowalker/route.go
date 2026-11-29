@@ -24,7 +24,8 @@ type hop struct {
 func staticRoute(root *Shape, steps []accessStep, maxDepth int) []hop {
 	count := 0
 	for _, step := range steps {
-		if step.step.Kind() != path.FieldKind || step.field == nil {
+		kind := step.step.Kind()
+		if kind != path.FieldKind || step.field == nil {
 			return nil
 		}
 		count += len(step.field.index)
@@ -44,7 +45,8 @@ func staticRoute(root *Shape, steps []accessStep, maxDepth int) []hop {
 				derefs++
 				shape = shape.elem
 			}
-			if shape.Kind() != reflect.Struct || shape.atomic && !inlined {
+			kind := shape.Kind()
+			if kind != reflect.Struct || shape.atomic && !inlined {
 				return nil
 			}
 			hops = append(hops, hop{derefs: derefs, index: index, step: i})
@@ -60,16 +62,19 @@ func (a *Accessor) getStatic(root reflect.Value) (Value, error) {
 	for _, h := range a.route {
 		for range h.derefs {
 			if v.IsNil() {
-				return a.missing(h.step), nil
+				static := a.missing(h.step)
+				return static, nil
 			}
 			v = v.Elem()
 		}
 		v = v.Field(h.index)
 	}
 	if !v.CanInterface() {
-		return Value{}, failure("get", ErrAccess, v.Type(), a.path, len(a.steps)-1, nil)
+		err := failure("get", ErrAccess, v.Type(), a.path, len(a.steps)-1, nil)
+		return Value{}, err
 	}
-	return reachedValue(v, a.path), nil
+	static := reachedValue(v, a.path)
+	return static, nil
 }
 
 type allocation struct{ owner, value reflect.Value }
@@ -83,13 +88,17 @@ func (a *Accessor) targetStatic(op string, root reflect.Value, settings writeSet
 		for range h.derefs {
 			if v.IsNil() {
 				if !settings.pointers {
-					return writeSlot{}, failure(op, ErrNil, nil, a.path, h.step, nil)
+					err := failure(op, ErrNil, nil, a.path, h.step, nil)
+					return writeSlot{}, err
 				}
 				if !v.CanSet() {
-					return writeSlot{}, failure(op, ErrAccess, nil, a.path, h.step, nil)
+					err := failure(op, ErrAccess, nil, a.path, h.step, nil)
+					return writeSlot{}, err
 				}
 				p := reflect.New(v.Type().Elem())
-				if p.Type() != v.Type() {
+				pType := p.Type()
+				vType := v.Type()
+				if pType != vType {
 					p = p.Convert(v.Type())
 				}
 				pending = append(pending, allocation{owner: v, value: p})

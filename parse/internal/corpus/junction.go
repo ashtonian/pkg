@@ -43,7 +43,10 @@ type widget struct {
 func widgetDB(t *testing.T, b sqlBackend) *sql.DB {
 	t.Helper()
 	db := b.db(t)
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	b.load(t, db, sqlTable{name: "widgets", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), text("name"), text("color")}},
 		[][]any{{"w1", "t1", "alpha", "red"}, {"w2", "t1", "bravo", "blue"}, {"w3", "t1", "charlie", "red"}, {"w9", "t2", "secret", "red"}})
 	b.load(t, db, sqlTable{name: "tags", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), text("label")}},
@@ -79,7 +82,8 @@ func withOwnerKeys(schema *filter.ResourceSchema) {
 // widgetTags is w1's tags in id order.
 func widgetTags(t *testing.T, db *sql.DB) []string {
 	t.Helper()
-	return dbtest.QueryRows[string](t, db, `SELECT tag_id FROM widget_tags WHERE widget_id = 'w1' ORDER BY tag_id`)
+	tags := dbtest.QueryRows[string](t, db, `SELECT tag_id FROM widget_tags WHERE widget_id = 'w1' ORDER BY tag_id`)
+	return tags
 }
 
 // Filter: widgets with tag_id IN ('tag-foo','tag-bar'), bound to tenant t1.

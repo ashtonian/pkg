@@ -52,7 +52,8 @@ func TestUpdate_RunsInItsOwnOrTheScopedTransaction(t *testing.T) {
 		t.Helper()
 		require.NoError(t, err)
 		require.Len(t, res.Changed, 1)
-		return res.Changed[0].Name
+		renamed := res.Changed[0].Name
+		return renamed
 	}
 
 	res, err := items.Update(t.Context(), rename(t, items, "own"), parse.ByID("a"), parse.Scope{})

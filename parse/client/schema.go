@@ -3,6 +3,8 @@ package client
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // SchemaVersion is the schema document format this client reads
@@ -18,7 +20,8 @@ type SchemaVersionError struct {
 }
 
 func (e *SchemaVersionError) Error() string {
-	return fmt.Sprintf("client: the schema document of %q is version %d; this client reads version %d", e.Resource, e.Version, SchemaVersion)
+	msg := fmt.Sprintf("client: the schema document of %q is version %d; this client reads version %d", e.Resource, e.Version, SchemaVersion)
+	return msg
 }
 
 // Schema is a resource's schema document, what parse's schema route serves:
@@ -46,10 +49,135 @@ type Schema struct {
 	// Absent for a schema the server registered without a resource, whose
 	// mask it does not know.
 	Mask *MaskSchema `json:"mask,omitempty"`
+	// List is a list's page bounds. Absent for a schema the server
+	// registered without a resource, whose lists it does not bound.
+	List *ListSchema `json:"list,omitempty"`
+}
+
+// ExpandPerItem is the most rows of relation each item of p's page carries
+// when p expands it: the relation's ExpandLimit, or the item's share of
+// the page's expanded rows where that is smaller, the share the server
+// gives it (MaxExpandRows shared evenly among p.Expand, over the page's
+// rows). Before the request is sent it answers the server's refusal of
+// p.Expand, an *Error without a Status, in the server's order: a name of
+// no field (E2071) or of a field that is no expandable relation (E2083),
+// then a page too large to carry one row of each expansion per item
+// (E2067 on page_size). It counts neither p.ExpandFields nor p.Include: a
+// mask of a relation p does not expand (E2067), and more than three
+// relations included and expanded together (E2083), are the server's to
+// refuse, and it refuses them before a page too large, so for those
+// requests the server's answer is not the E2067 this returns. Zero, with
+// no error, for a relation p does not expand or one the schema does not
+// bound, a schema without List, or a negative page size, which the server
+// refuses on its own. A Schema built by hand whose List no parse server
+// sends (ListSchema) is an error.
+func (s *Schema) ExpandPerItem(relation string, p ListParams) (int, error) {
+	if s.List == nil {
+		return 0, nil
+	}
+	err := s.List.check(s.Resource)
+	if err != nil {
+		return 0, err
+	}
+	expanded := listNames(p.Expand)
+	if p.PageSize < 0 || len(expanded) == 0 {
+		return 0, nil
+	}
+	for _, name := range expanded {
+		err = s.expandable(name)
+		if err != nil {
+			return 0, err
+		}
+	}
+	page := s.List.DefaultPageSize
+	if p.PageSize > 0 {
+		page = min(p.PageSize, s.List.MaxPageSize)
+	}
+	share := s.List.MaxExpandRows / len(expanded)
+	perItem := share / page
+	if perItem == 0 {
+		refused := &Error{
+			Code: CodeInvalidListParam,
+			Message: fmt.Sprintf("a page expanding %d relations holds at most %d rows, its share of the %d related rows a page expands; got page_size %d",
+				len(expanded), share, s.List.MaxExpandRows, page),
+			Details: map[string]any{"parameter": paramPageSize},
+		}
+		return 0, refused
+	}
+	if !slices.Contains(expanded, relation) {
+		return 0, nil
+	}
+	limit := s.Filter.Fields[relation].ExpandLimit
+	if limit == 0 {
+		return 0, nil
+	}
+	expandPerItem := min(limit, perItem)
+	return expandPerItem, nil
+}
+
+// expandable is nil for a field a list may expand, otherwise the server's
+// refusal of its name in expand, an *Error: E2071 for no field, E2083 for
+// a field that is no expandable relation.
+func (s *Schema) expandable(name string) error {
+	var field FilterFieldSchema
+	ok := false
+	if s.Filter != nil {
+		field, ok = s.Filter.Fields[name]
+	}
+	switch {
+	case !ok:
+		refused := &Error{Code: CodeUnknownField, Message: fmt.Sprintf("expand field '%s' does not exist", name), Details: map[string]any{"field": name}}
+		return refused
+	case !field.Expandable:
+		refused := &Error{Code: CodeInvalidRelation, Message: fmt.Sprintf("field '%s' is not an expandable relation", name), Details: map[string]any{"field": name}}
+		return refused
+	}
+	return nil
+}
+
+// listNames are the names a list parameter lists, as the server reads
+// them: each trimmed, blank and repeated ones dropped.
+func listNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ListSchema is a resource's list bounds: the page sizes and the related
+// rows its expansions share (ListParams.PageSize, ListParams.Expand). A
+// parse server's are positive, the default page size at most the maximum;
+// decoding a Schema refuses others, under which a page's share of the
+// expanded rows is no number.
+type ListSchema struct {
+	// DefaultPageSize is the rows of a page that names no page size.
+	DefaultPageSize int `json:"default_page_size"`
+	// MaxPageSize is the most rows of a page; a larger page size is
+	// clamped to it.
+	MaxPageSize int `json:"max_page_size"`
+	// MaxExpandRows is the most related rows one page's expansions carry
+	// together, shared evenly among them (ExpandPerItem); a page too large
+	// to carry one row of each per item is E2067 on page_size.
+	MaxExpandRows int `json:"max_expand_rows"`
+}
+
+// check refuses bounds no parse server sends, those of resource's document.
+func (l *ListSchema) check(resource string) error {
+	if l.DefaultPageSize > 0 && l.DefaultPageSize <= l.MaxPageSize && l.MaxExpandRows > 0 {
+		return nil
+	}
+	err := fmt.Errorf("client: the schema document of %q bounds its lists with default_page_size %d, max_page_size %d and max_expand_rows %d; "+
+		"a parse server's are positive, the default at most the maximum", resource, l.DefaultPageSize, l.MaxPageSize, l.MaxExpandRows)
+	return err
 }
 
 // UnmarshalJSON decodes a schema document, refusing a version other than
-// SchemaVersion with a *SchemaVersionError.
+// SchemaVersion with a *SchemaVersionError, and list bounds no parse
+// server sends (ListSchema).
 func (s *Schema) UnmarshalJSON(data []byte) error {
 	type document Schema
 	var doc document
@@ -60,6 +188,12 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 	if doc.Version != SchemaVersion {
 		refused := &SchemaVersionError{Resource: doc.Resource, Version: doc.Version}
 		return refused
+	}
+	if doc.List != nil {
+		err = doc.List.check(doc.Resource)
+		if err != nil {
+			return err
+		}
 	}
 	*s = Schema(doc)
 	return nil
@@ -89,17 +223,21 @@ type FilterFieldSchema struct {
 	Wire string `json:"wire,omitempty"`
 	// Operators are the operators the server takes on the field, without
 	// their $.
-	Operators  []string         `json:"operators"`
-	Indexed    bool             `json:"indexed,omitempty"`
-	Immutable  bool             `json:"immutable,omitempty"`
-	EnumValues []string         `json:"enum_values,omitempty"`
-	Facetable  bool             `json:"facetable,omitempty"`
-	Searchable bool             `json:"searchable,omitempty"`
-	Includable bool             `json:"includable,omitempty"`
-	Expandable bool             `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
-	Group      string           `json:"group,omitempty"`
-	Order      int              `json:"order,omitempty"`
-	GeoConfig  *GeoConfigSchema `json:"geo_config,omitempty"`
+	Operators  []string `json:"operators"`
+	Indexed    bool     `json:"indexed,omitempty"`
+	Immutable  bool     `json:"immutable,omitempty"`
+	EnumValues []string `json:"enum_values,omitempty"`
+	Facetable  bool     `json:"facetable,omitempty"`
+	Searchable bool     `json:"searchable,omitempty"`
+	Includable bool     `json:"includable,omitempty"`
+	Expandable bool     `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
+	// ExpandLimit is the most rows of an expandable relation an expansion
+	// carries per item; fewer where the page's share is smaller
+	// (Schema.ExpandPerItem).
+	ExpandLimit int              `json:"expand_limit,omitempty"`
+	Group       string           `json:"group,omitempty"`
+	Order       int              `json:"order,omitempty"`
+	GeoConfig   *GeoConfigSchema `json:"geo_config,omitempty"`
 	// Relation is a relation field's kind and target resource.
 	Relation *RelationSchema `json:"relation,omitempty"`
 	// Elements are a JSON array's element paths, which Some and None

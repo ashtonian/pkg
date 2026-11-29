@@ -37,7 +37,8 @@ func documentValue(v any) (any, error) {
 	if ok {
 		return doc, nil
 	}
-	return documentOf(v)
+	value, err := documentOf(v)
+	return value, err
 }
 
 // copyDocument is a copy of v when v is a decoded JSON document all the way
@@ -79,7 +80,8 @@ func copyDocument(v any, depth int) (any, bool) {
 func untypedElements(v any) (any, error) {
 	items, ok := core.AnySlice(v)
 	if !ok {
-		return untypedElement(v)
+		elements, err := untypedElement(v)
+		return elements, err
 	}
 	out := make([]any, len(items))
 	for i, item := range items {
@@ -99,18 +101,22 @@ func untypedElement(v any) (any, error) {
 	for k.Kind() == reflect.Pointer && !k.IsNil() {
 		k = k.Elem()
 	}
-	switch k.Kind() {
+	kind := k.Kind()
+	switch kind {
 	case reflect.Map, reflect.Struct, reflect.Slice, reflect.Array:
-		if k.Kind() == reflect.Slice && k.Type().Elem().Kind() == reflect.Uint8 {
+		matched := k.Kind() == reflect.Slice && k.Type().Elem().Kind() == reflect.Uint8
+		if matched {
 			// Bound as the bytes it holds, a copy the operation owns.
 			if k.IsNil() {
 				return v, nil
 			}
 			c := reflect.MakeSlice(k.Type(), k.Len(), k.Len())
 			reflect.Copy(c, k)
-			return c.Interface(), nil
+			element := c.Interface()
+			return element, nil
 		}
-		return documentValue(v)
+		element, err := documentValue(v)
+		return element, err
 	}
 	return v, nil
 }
@@ -134,7 +140,8 @@ func documentOf(v any) (any, error) {
 func decodeJSONDocument(raw []byte, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	return dec.Decode(dst)
+	err := dec.Decode(dst)
+	return err
 }
 
 // asDocument is value as a decoded JSON document holds it: a
@@ -147,7 +154,8 @@ func asDocument(value any) any {
 		var doc any
 		dec := json.NewDecoder(bytes.NewReader(v))
 		dec.UseNumber()
-		if dec.Decode(&doc) != nil {
+		err := dec.Decode(&doc)
+		if err != nil {
 			return value
 		}
 		return doc

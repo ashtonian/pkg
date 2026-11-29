@@ -112,7 +112,8 @@ func permissiveValidate(t *testing.T, raw []byte, decoded any) error {
 	require.NoError(t, err)
 	v, _ := keyValidators.Get().(*keyValidator)
 	defer v.release()
-	return v.validate(raw, shape, false)
+	err = v.validate(raw, shape, false)
+	return err
 }
 
 // textInner reaches textDecoded's field V only through an unexported

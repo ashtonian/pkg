@@ -39,11 +39,13 @@ func ResolveRelativeTime(s string, now time.Time) (t time.Time, isToken bool, er
 	unit := relativeTimeUnits[m[3]]
 	n, err := strconv.ParseInt(m[2], 10, 64)
 	if err != nil || n > math.MaxInt64/int64(unit) {
-		return time.Time{}, true, fmt.Errorf("relative time %q overflows the supported offset range", s)
+		err = fmt.Errorf("relative time %q overflows the supported offset range", s)
+		return time.Time{}, true, err
 	}
 	d := time.Duration(n) * unit
 	if m[1] == "-" {
 		d = -d
 	}
-	return now.Add(d), true, nil
+	t = now.Add(d)
+	return t, true, nil
 }

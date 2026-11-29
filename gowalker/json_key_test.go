@@ -27,12 +27,18 @@ func (k *readTextKey) UnmarshalText(text []byte) error {
 // a number.
 type writeTextKey int
 
-func (k writeTextKey) MarshalText() ([]byte, error) { return []byte(fmt.Sprintf("m%d", int(k))), nil }
+func (k writeTextKey) MarshalText() ([]byte, error) {
+	text := []byte(fmt.Sprintf("m%d", int(k)))
+	return text, nil
+}
 
 // pointText is a struct key with both text methods.
 type pointText struct{ X, Y int }
 
-func (p pointText) MarshalText() ([]byte, error) { return fmt.Appendf(nil, "%d,%d", p.X, p.Y), nil }
+func (p pointText) MarshalText() ([]byte, error) {
+	text := fmt.Appendf(nil, "%d,%d", p.X, p.Y)
+	return text, nil
+}
 
 func (p *pointText) UnmarshalText(text []byte) error {
 	_, err := fmt.Sscanf(string(text), "%d,%d", &p.X, &p.Y)
@@ -43,7 +49,10 @@ func (p *pointText) UnmarshalText(text []byte) error {
 // not call on a map key: it reads such a key and never writes one.
 type pointerText struct{ V string }
 
-func (p *pointerText) MarshalText() ([]byte, error) { return []byte(p.V), nil }
+func (p *pointerText) MarshalText() ([]byte, error) {
+	text := []byte(p.V)
+	return text, nil
+}
 
 func (p *pointerText) UnmarshalText(text []byte) error {
 	p.V = string(text)
@@ -55,7 +64,8 @@ func (p *pointerText) UnmarshalText(text []byte) error {
 type appendKey uint8
 
 func (k appendKey) AppendText(b []byte) ([]byte, error) {
-	return fmt.Appendf(b, "x%02x", uint8(k)), nil
+	appendText := fmt.Appendf(b, "x%02x", uint8(k))
+	return appendText, nil
 }
 
 // appendString is a string kind, which encoding/json writes as itself
@@ -63,14 +73,18 @@ func (k appendKey) AppendText(b []byte) ([]byte, error) {
 type appendString string
 
 func (k appendString) AppendText(b []byte) ([]byte, error) {
-	return append(append(b, "s:"...), k...), nil
+	appendText := append(append(b, "s:"...), k...)
+	return appendText, nil
 }
 
 // appendPoint is a struct key written through AppendText on its value and
 // read through UnmarshalText on its pointer.
 type appendPoint struct{ X int }
 
-func (p appendPoint) AppendText(b []byte) ([]byte, error) { return fmt.Appendf(b, "p%d", p.X), nil }
+func (p appendPoint) AppendText(b []byte) ([]byte, error) {
+	appendText := fmt.Appendf(b, "p%d", p.X)
+	return appendText, nil
+}
 
 func (p *appendPoint) UnmarshalText(text []byte) error {
 	_, err := fmt.Sscanf(string(text), "p%d", &p.X)
@@ -81,13 +95,19 @@ func (p *appendPoint) UnmarshalText(text []byte) error {
 // for map keys.
 type jsonInt int
 
-func (jsonInt) MarshalJSON() ([]byte, error) { return []byte(`"j"`), nil }
+func (jsonInt) MarshalJSON() ([]byte, error) {
+	data := []byte(`"j"`)
+	return data, nil
+}
 
 func (k *jsonInt) UnmarshalJSON([]byte) error { *k = 42; return nil }
 
 type jsonStruct struct{ A int }
 
-func (jsonStruct) MarshalJSON() ([]byte, error) { return []byte(`"s"`), nil }
+func (jsonStruct) MarshalJSON() ([]byte, error) {
+	data := []byte(`"s"`)
+	return data, nil
+}
 
 func (k *jsonStruct) UnmarshalJSON([]byte) error { k.A = 7; return nil }
 
@@ -109,7 +129,8 @@ func encodingJSONKey(t reflect.Type, name string) (reflect.Value, string, bool) 
 		return reflect.Value{}, "", false
 	}
 	read := reflect.New(reflect.MapOf(t, reflect.TypeFor[json.RawMessage]()))
-	if json.Unmarshal(raw, read.Interface()) != nil || read.Elem().Len() != 1 {
+	failed := json.Unmarshal(raw, read.Interface()) != nil || read.Elem().Len() != 1
+	if failed {
 		return reflect.Value{}, "", false
 	}
 	key := read.Elem().MapKeys()[0]
@@ -118,7 +139,8 @@ func encodingJSONKey(t reflect.Type, name string) (reflect.Value, string, bool) 
 		return reflect.Value{}, "", false
 	}
 	var names map[string]json.RawMessage
-	if json.Unmarshal(written, &names) != nil || len(names) != 1 {
+	err = json.Unmarshal(written, &names)
+	if err != nil || len(names) != 1 {
 		return reflect.Value{}, "", false
 	}
 	for canonical := range names {
@@ -172,7 +194,8 @@ func jsonKeyShape(t *testing.T, typ reflect.Type) *gowalker.Shape {
 	if err != nil {
 		t.Fatalf("%v: %v", typ, err)
 	}
-	return schema.Root()
+	keyShape := schema.Root()
+	return keyShape
 }
 
 // JSONKey reads every name into the key encoding/json reads it into, with
@@ -189,10 +212,12 @@ func TestShapeJSONKey_AgreesWithEncodingJSON(t *testing.T) {
 				t.Errorf("%v.JSONKey(%q) = %q, %t; encoding/json: %q, %t", typ, name, text, ok, wantText, wantOK)
 				continue
 			}
-			if ok && !reflect.DeepEqual(key.Interface(), wantKey.Interface()) {
+			unexpected := ok && !reflect.DeepEqual(key.Interface(), wantKey.Interface())
+			if unexpected {
 				t.Errorf("%v.JSONKey(%q) reads %#v; encoding/json reads %#v", typ, name, key.Interface(), wantKey.Interface())
 			}
-			if ok && key.Type() != typ {
+			unexpected = ok && key.Type() != typ
+			if unexpected {
 				t.Errorf("%v.JSONKey(%q) is a %v", typ, name, key.Type())
 			}
 			// IsCanonicalJSONKey judges a name as a decoder reads it,
@@ -245,7 +270,8 @@ func TestShapeCheckJSONKey(t *testing.T) {
 			t.Errorf("%v.CheckJSONKey() = %v, want ErrKey", typ, err)
 		}
 		want := "gowalker: json key " + gowalker.TypeText(typ) + ": unsupported map key: "
-		if !strings.HasPrefix(err.Error(), want) {
+		msg := err.Error()
+		if !strings.HasPrefix(msg, want) {
 			t.Errorf("%v.CheckJSONKey() = %q, want it to start %q", typ, err, want)
 		}
 	}
@@ -262,7 +288,8 @@ func TestShapeJSONKey_OfAMapKey(t *testing.T) {
 	addrs, _ := schema.Root().Lookup("addrs")
 	sizes, _ := schema.Root().Lookup("sizes")
 	key, text, ok := addrs.Shape().Key().JSONKey("0:0:0:0:0:0:0:1")
-	if !ok || text != "::1" || key.Interface() != netip.MustParseAddr("::1") {
+	unexpected := !ok || text != "::1" || key.Interface() != netip.MustParseAddr("::1")
+	if unexpected {
 		t.Errorf("netip.Addr key: %v %q %t", key, text, ok)
 	}
 	for name, want := range map[string]bool{"7": true, "07": false, "+7": false, "256": false, "-1": false} {

@@ -48,7 +48,8 @@ type API struct {
 // bounds the call as well.
 func NewAPI(cfg Config, httpClient *http.Client) (*API, error) {
 	if httpClient == nil {
-		return nil, errors.New("resource: an API needs the *http.Client its requests go through")
+		err := errors.New("resource: an API needs the *http.Client its requests go through")
+		return nil, err
 	}
 	base, err := baseURL(cfg.BaseURL)
 	if err != nil {
@@ -56,13 +57,16 @@ func NewAPI(cfg Config, httpClient *http.Client) (*API, error) {
 	}
 	prefix, err := pathBelow(cfg.SchemaPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("resource: schema prefix %q: %w", cfg.SchemaPrefix, err)
+		err = fmt.Errorf("resource: schema prefix %q: %w", cfg.SchemaPrefix, err)
+		return nil, err
 	}
 	if cfg.MaxURLLength < 0 {
-		return nil, fmt.Errorf("resource: max URL length %d is negative; 0 sends every list as a GET", cfg.MaxURLLength)
+		err = fmt.Errorf("resource: max URL length %d is negative; 0 sends every list as a GET", cfg.MaxURLLength)
+		return nil, err
 	}
 	if cfg.MaxResponseBytes < 0 {
-		return nil, fmt.Errorf("resource: max response bytes %d is negative; 0 is the default", cfg.MaxResponseBytes)
+		err = fmt.Errorf("resource: max response bytes %d is negative; 0 is the default", cfg.MaxResponseBytes)
+		return nil, err
 	}
 	maxBytes := cfg.MaxResponseBytes
 	if maxBytes == 0 {
@@ -78,19 +82,25 @@ func NewAPI(cfg Config, httpClient *http.Client) (*API, error) {
 func baseURL(text string) (string, error) {
 	u, err := url.Parse(text)
 	if err != nil {
-		return "", fmt.Errorf("resource: base URL: %w", err)
+		err = fmt.Errorf("resource: base URL: %w", err)
+		return "", err
 	}
 	switch {
 	case u.Scheme != "http" && u.Scheme != "https":
-		return "", fmt.Errorf("resource: base URL %q is not an http or https URL", text)
+		err = fmt.Errorf("resource: base URL %q is not an http or https URL", text)
+		return "", err
 	case u.Host == "":
-		return "", fmt.Errorf("resource: base URL %q names no host", text)
+		err = fmt.Errorf("resource: base URL %q names no host", text)
+		return "", err
 	case u.User != nil:
-		return "", errors.New("resource: the base URL carries credentials; send them through the *http.Client's transport (httpx.WithAuth)")
+		err = errors.New("resource: the base URL carries credentials; send them through the *http.Client's transport (httpx.WithAuth)")
+		return "", err
 	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(text, "#"):
-		return "", fmt.Errorf("resource: base URL %q carries a query or fragment", text)
+		err = fmt.Errorf("resource: base URL %q carries a query or fragment", text)
+		return "", err
 	}
-	return strings.TrimRight(text, "/"), nil
+	trimRight := strings.TrimRight(text, "/")
+	return trimRight, nil
 }
 
 // pathBelow is a path below the base URL, as escaped path text, without the
@@ -104,22 +114,27 @@ func pathBelow(p string) (string, error) {
 		return "", nil
 	}
 	if strings.ContainsAny(trimmed, "?#") {
-		return "", errors.New("a path holds no query or fragment")
+		err := errors.New("a path holds no query or fragment")
+		return "", err
 	}
 	control := strings.IndexFunc(trimmed, isControl)
 	if control >= 0 {
-		return "", fmt.Errorf("a path holds no control character, and byte %d is %q; escape it", control, trimmed[control])
+		err := fmt.Errorf("a path holds no control character, and byte %d is %q; escape it", control, trimmed[control])
+		return "", err
 	}
 	for segment := range strings.SplitSeq(trimmed, "/") {
 		switch segment {
 		case "":
-			return "", errors.New("a path has no empty segment")
+			err := errors.New("a path has no empty segment")
+			return "", err
 		case ".", "..":
-			return "", fmt.Errorf("a path has no %q segment", segment)
+			err := fmt.Errorf("a path has no %q segment", segment)
+			return "", err
 		}
 		_, err := url.PathUnescape(segment)
 		if err != nil {
-			return "", fmt.Errorf("segment %q: %w", segment, err)
+			err = fmt.Errorf("segment %q: %w", segment, err)
+			return "", err
 		}
 	}
 	return trimmed, nil
@@ -128,7 +143,8 @@ func pathBelow(p string) (string, error) {
 // isControl reports the characters net/url refuses in a URL: the ASCII
 // control characters.
 func isControl(r rune) bool {
-	return r < 0x20 || r == 0x7f
+	ok := r < 0x20 || r == 0x7f
+	return ok
 }
 
 // joinURL joins base and the paths below it with one slash each, leaving
@@ -142,7 +158,8 @@ func joinURL(base string, paths ...string) string {
 			b.WriteString(p)
 		}
 	}
-	return b.String()
+	bString := b.String()
+	return bString
 }
 
 // withQuery is target with q as its query string, if q has any parameter.
@@ -151,7 +168,8 @@ func withQuery(target string, q url.Values) string {
 	if encoded == "" {
 		return target
 	}
-	return target + "?" + encoded
+	s := target + "?" + encoded
+	return s
 }
 
 const (
@@ -187,7 +205,8 @@ func (r request) failed(err error) error {
 	if ok {
 		err = urlErr.Err
 	}
-	return fmt.Errorf("resource: %s %s: %w", r.method, r.path(), err)
+	err = fmt.Errorf("resource: %s %s: %w", r.method, r.path(), err)
+	return err
 }
 
 // unread is a 2xx answer to r that the call cannot read.
@@ -206,7 +225,8 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, r.method, r.url, body)
 	if err != nil {
-		return r.failed(err)
+		err = r.failed(err)
+		return err
 	}
 	req.Header.Set("Accept", jsonMediaType)
 	if r.body != nil {
@@ -214,10 +234,12 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {
-		return r.failed(err)
+		err = r.failed(err)
+		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return a.refused(r, resp)
+		err = a.refused(r, resp)
+		return err
 	}
 	if out == nil {
 		httpx.DrainAndClose(ctx, resp.Body, discardBytes)
@@ -226,28 +248,35 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	data, err := httpx.ReadAtMost(resp.Body, a.maxBytes)
 	err = errors.Join(err, resp.Body.Close())
 	if err != nil {
-		return r.unread(resp.StatusCode, "reading the answer", err)
+		err = r.unread(resp.StatusCode, "reading the answer", err)
+		return err
 	}
-	return decodeAnswer(r, resp, data, out, shape)
+	err = decodeAnswer(r, resp, data, out, shape)
+	return err
 }
 
 // decodeAnswer decodes a 2xx answer's body into out.
 func decodeAnswer(r request, resp *http.Response, data []byte, out any, shape shape) error {
-	if len(bytes.TrimSpace(data)) == 0 {
-		return r.unread(resp.StatusCode, "the answer has no body", nil)
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		err := r.unread(resp.StatusCode, "the answer has no body", nil)
+		return err
 	}
 	if shape != nil {
 		lacks, err := shape(data)
 		if err != nil {
-			return r.unread(resp.StatusCode, notJSON(resp, err), err)
+			err = r.unread(resp.StatusCode, notJSON(resp, err), err)
+			return err
 		}
 		if lacks != "" {
-			return r.unread(resp.StatusCode, lacks, nil)
+			err = r.unread(resp.StatusCode, lacks, nil)
+			return err
 		}
 	}
 	err := json.Unmarshal(data, out)
 	if err != nil {
-		return r.unread(resp.StatusCode, notJSON(resp, err), err)
+		err = r.unread(resp.StatusCode, notJSON(resp, err), err)
+		return err
 	}
 	return nil
 }
@@ -257,7 +286,8 @@ func decodeAnswer(r request, resp *http.Response, data []byte, out any, shape sh
 func notJSON(resp *http.Response, err error) string {
 	_, syntax := errors.AsType[*json.SyntaxError](err)
 	if syntax {
-		return fmt.Sprintf("the body is not JSON (Content-Type %q)", resp.Header.Get("Content-Type"))
+		s := fmt.Sprintf("the body is not JSON (Content-Type %q)", resp.Header.Get("Content-Type"))
+		return s
 	}
 	return "decoding the answer"
 }
@@ -269,9 +299,11 @@ func (a *API) refused(r request, resp *http.Response) error {
 	readErr = errors.Join(readErr, resp.Body.Close())
 	answer := client.DecodeError(resp.StatusCode, data)
 	if readErr != nil {
-		return fmt.Errorf("resource: %s %s: %w (reading its body: %w)", r.method, r.path(), answer, readErr)
+		err := fmt.Errorf("resource: %s %s: %w (reading its body: %w)", r.method, r.path(), answer, readErr)
+		return err
 	}
-	return fmt.Errorf("resource: %s %s: %w", r.method, r.path(), answer)
+	err := fmt.Errorf("resource: %s %s: %w", r.method, r.path(), answer)
+	return err
 }
 
 // Schemas is the schema document of every resource the server registers,
@@ -309,25 +341,30 @@ type Call struct {
 // without a JSON body, a 204 included, when out is not nil is a
 // *ResponseError, and any other status the *client.Error its body holds.
 func (a *API) Do(ctx context.Context, method string, call Call, out any) error {
-	return a.do(ctx, method, a.base, call, out)
+	err := a.do(ctx, method, a.base, call, out)
+	return err
 }
 
 // do is Do below target.
 func (a *API) do(ctx context.Context, method, target string, call Call, out any) error {
 	if method == "" {
-		return errors.New("resource: a call names its HTTP method")
+		err := errors.New("resource: a call names its HTTP method")
+		return err
 	}
 	below, err := pathBelow(call.Path)
 	if err != nil {
-		return fmt.Errorf("resource: %s %s: path %q: %w", method, target, call.Path, err)
+		err = fmt.Errorf("resource: %s %s: path %q: %w", method, target, call.Path, err)
+		return err
 	}
 	r := request{method: method, url: withQuery(joinURL(target, below), call.Query)}
 	if call.Body != nil {
 		r.body, err = json.Marshal(call.Body)
 		if err != nil {
-			return fmt.Errorf("resource: %s %s: encoding the body: %w", r.method, r.path(), err)
+			err = fmt.Errorf("resource: %s %s: encoding the body: %w", r.method, r.path(), err)
+			return err
 		}
 		r.contentType = jsonMediaType
 	}
-	return a.call(ctx, r, out, nil)
+	err = a.call(ctx, r, out, nil)
+	return err
 }

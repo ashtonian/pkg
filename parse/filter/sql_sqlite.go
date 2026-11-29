@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -30,36 +29,45 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		return sql, err
 	}
 	if field.DataType != core.FieldTypeGeo && !core.IsDocument(field.DataType) {
-		if err := sqliteIntegers(field, value); err != nil {
+		err := sqliteIntegers(field, value)
+		if err != nil {
 			return "", err
 		}
 	}
 	switch {
 	case field.DataType == core.FieldTypeGeo:
-		return d.geoCondition(field, op, value, bind)
+		condition, err := d.geoCondition(field, op, value, bind)
+		return condition, err
 	case core.IsDocument(field.DataType):
 		switch op {
 		case OpEq:
-			return sqliteJSONMatch(expr, value, false, bind), nil
+			condition := sqliteJSONMatch(expr, value, false, bind)
+			return condition, nil
 		case OpNe:
-			return "NOT " + sqliteJSONMatch(expr, value, false, bind), nil
+			condition := "NOT " + sqliteJSONMatch(expr, value, false, bind)
+			return condition, nil
 		case OpContains:
-			return sqliteJSONMatch(expr, value, true, bind), nil
+			condition := sqliteJSONMatch(expr, value, true, bind)
+			return condition, nil
 		case OpHasKey:
 			key, err := textValue(op, value)
 			if err != nil {
 				return "", err
 			}
-			return sqliteHasKey(expr, key, bind), nil
+			condition := sqliteHasKey(expr, key, bind)
+			return condition, nil
 		}
-		return "", unsupportedOperator(field, op)
+		err := unsupportedOperator(field, op)
+		return "", err
 	case field.DataType == core.FieldTypeArray:
 		if op != OpContains {
-			return "", unsupportedOperator(field, op)
+			err := unsupportedOperator(field, op)
+			return "", err
 		}
 		elems, ok := core.AnySlice(value)
 		if !ok {
-			return "", fmt.Errorf("$contains on an array requires an array value, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+			err := fmt.Errorf("$contains on an array requires an array value, got %s", gowalker.TypeText(reflect.TypeOf(value)))
+			return "", err
 		}
 		// The column's JSON text is read as its element type, as `$some`
 		// reads it; a NULL column is Unknown, as PostgreSQL's `@>` is.
@@ -67,7 +75,8 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		if err != nil {
 			return "", err
 		}
-		return "(CASE WHEN " + expr + " IS NULL THEN NULL WHEN json_type(" + expr + ") = 'array' THEN " + held + " ELSE 0 END)", nil
+		condition := "(CASE WHEN " + expr + " IS NULL THEN NULL WHEN json_type(" + expr + ") = 'array' THEN " + held + " ELSE 0 END)"
+		return condition, nil
 	}
 
 	switch op {
@@ -76,7 +85,8 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		if err != nil {
 			return "", err
 		}
-		return "instr(" + expr + ", " + bind(s) + ") > 0", nil
+		condition := "instr(" + expr + ", " + bind(s) + ") > 0"
+		return condition, nil
 	case OpLike:
 		s, err := textValue(op, value)
 		if err != nil {
@@ -87,7 +97,8 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		if err != nil {
 			return "", err
 		}
-		return expr + " GLOB " + bind(glob), nil
+		condition := expr + " GLOB " + bind(glob)
+		return condition, nil
 	case OpILike:
 		s, err := textValue(op, value)
 		if err != nil {
@@ -97,26 +108,33 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		if err != nil {
 			return "", err
 		}
-		return expr + " LIKE " + bind(s) + ` ESCAPE '\'`, nil
+		condition := expr + " LIKE " + bind(s) + ` ESCAPE '\'`
+		return condition, nil
 	}
 	if op == OpIn || op == OpNin {
-		return membership(op, value, func(members []any, in bool) (string, error) {
-			return d.memberSet(field, members, in, bind)
+		condition, err := membership(op, value, func(members []any, in bool) (string, error) {
+			memberSet, err := d.memberSet(field, members, in, bind)
+			return memberSet, err
 		})
+		return condition, err
 	}
 	if isOrdering(op) && orderedAsText(field) {
 		expr = d.CodePointOrder(expr)
 	}
 	if field.DataType == core.FieldTypeDecimal {
-		if sql, ok, err := decimalComparison(d, field, op, value, bind); ok {
+		sql, ok, err := decimalComparison(d, field, op, value, bind)
+		if ok {
 			return sql, err
 		}
-		return "", unsupportedOperator(field, op)
+		err = unsupportedOperator(field, op)
+		return "", err
 	}
-	if sql, ok, err := comparison(expr, op, value, bind); ok {
+	sql, ok, err := comparison(expr, op, value, bind)
+	if ok {
 		return sql, err
 	}
-	return "", unsupportedOperator(field, op)
+	err = unsupportedOperator(field, op)
+	return "", err
 }
 
 // memberSet renders a set bound as one JSON array. A decimal's set is
@@ -134,26 +152,41 @@ func (d SQLiteDialect) memberSet(field *FieldSchema, members []any, in bool, bin
 		if err != nil {
 			return "", err
 		}
-		return d.DecimalOrder(fieldDecimal(d, field)) + keyword + "(SELECT " + d.DecimalOrder(DecimalParam("value")) + " FROM json_each(" + param + "))", nil
+		memberSet := d.DecimalOrder(fieldDecimal(d, field)) + keyword + "(SELECT " + d.DecimalOrder(DecimalParam("value")) + " FROM json_each(" + param + "))"
+		return memberSet, nil
 	}
 	set, err := d.setRows(field, members, bind)
 	if err != nil {
 		return "", err
 	}
-	return FieldExpr(d, field) + keyword + "(" + set + ")", nil
+	memberSet := FieldExpr(d, field) + keyword + "(" + set + ")"
+	return memberSet, nil
 }
 
 // setRows is a set's members, bound as one JSON array, read back by
 // json_each as rows of v holding the values a scalar parameter binds:
 // integers as INTEGER, floats as REAL, booleans as 1 and 0, text as TEXT,
 // and decimals as their canonical text, the value FieldExpr reads a decimal
-// as.
+// as. Each is read as a member of no affinity (sqliteMember), so the
+// column's affinity applies to it as to $eq's parameter.
 func (SQLiteDialect) setRows(field *FieldSchema, members []any, bind func(any) string) (string, error) {
 	param, err := sqliteSetParam(field, members, bind)
 	if err != nil {
 		return "", err
 	}
-	return "SELECT value AS v FROM json_each(" + param + ")", nil
+	setRows := "SELECT " + sqliteMember("value") + " AS v FROM json_each(" + param + ")"
+	return setRows, nil
+}
+
+// sqliteMember is json_each's value column, value, read as an expression
+// of no affinity, as a bound parameter is. The column itself has BLOB
+// affinity, under which a TEXT column converts no member: an integer member
+// would miss the text '42' that $eq's integer parameter finds. Of no
+// affinity, a member takes the column's, TEXT as INTEGER, REAL or NUMERIC,
+// so a set selects what $eq selects for each of its members.
+func sqliteMember(value string) string {
+	member := "+" + value
+	return member
 }
 
 // sqliteSetParam binds a set's members as one JSON array (sqliteSetMembers)
@@ -161,28 +194,28 @@ func (SQLiteDialect) setRows(field *FieldSchema, members []any, bind func(any) s
 func sqliteSetParam(field *FieldSchema, members []any, bind func(any) string) (string, error) {
 	doc, err := sqliteSetMembers(field, members)
 	if err != nil {
-		return "", fmt.Errorf("field %s: %w", field.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", field.ExternalName, err)
+		return "", err
 	}
 	arr, err := json.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("field %s: marshal set: %w", field.ExternalName, err)
+		err = fmt.Errorf("field %s: marshal set: %w", field.ExternalName, err)
+		return "", err
 	}
-	return bind(string(arr)), nil
+	setParam := bind(string(arr))
+	return setParam, nil
 }
 
 // sqliteIntegers refuses an unsigned operand above int64, alone or in a
-// list: SQLite's integers end there and its driver cannot bind one, so no
-// row holds the value as an integer. It is E2073, the request's error, as a
-// typed field whose Go kind cannot hold a value is.
+// list (core.ErrIntegerBeyondStorage), a document member's as well as a
+// column's: SQLite's integers end there and its driver cannot bind one, so
+// no row holds the value as an integer. It is E2073, the request's error,
+// as a typed field whose Go kind cannot hold a value is.
 func sqliteIntegers(field *FieldSchema, value any) error {
-	values := []any{value}
-	if items, ok := core.AnySlice(value); ok {
-		values = items
-	}
-	for _, v := range values {
-		if n, ok := v.(uint64); ok && n > math.MaxInt64 {
-			return valueMismatch(field, fmt.Errorf("%d exceeds SQLite's 64-bit signed integers", n))
-		}
+	err := core.StoredInteger(value)
+	if err != nil {
+		err = valueMismatch(field, err)
+		return err
 	}
 	return nil
 }
@@ -191,24 +224,38 @@ func sqliteIntegers(field *FieldSchema, value any) error {
 // JSON array holds them.
 func sqliteSetMembers(field *FieldSchema, members []any) (any, error) {
 	if field.DataType == core.FieldTypeDecimal {
-		return typedSlice(members, core.DecimalText)
+		setMembers, err := typedSlice(members, core.DecimalText)
+		return setMembers, err
 	}
-	if err := sqliteIntegers(field, members); err != nil {
+	err := sqliteIntegers(field, members)
+	if err != nil {
 		return nil, err
 	}
 	doc := make([]any, len(members))
 	for i, m := range members {
 		switch v := m.(type) {
 		case float64:
-			// Always a REAL: encoding/json writes an integral float below
-			// 1e21 as an integer literal, which SQLite reads as an INTEGER
-			// unequal to the float itself above 2^53.
-			doc[i] = json.Number(strconv.FormatFloat(v, 'g', -1, 64))
+			doc[i] = sqliteReal(v)
 		default:
 			doc[i] = v
 		}
 	}
 	return doc, nil
+}
+
+// sqliteReal is f as the JSON literal json_each reads as the REAL f, as a
+// bound float64 is: the shortest text that reads back as f, a fraction or
+// an exponent always. An integral float's text has neither (100), which
+// json_each reads as the INTEGER 100: equal to the REAL in a numeric
+// column, but in a TEXT column, which holds a REAL's text ('100.0'), it
+// finds nothing.
+func sqliteReal(f float64) json.Number {
+	text := strconv.FormatFloat(f, 'g', -1, 64)
+	if !strings.ContainsAny(text, ".e") {
+		text += ".0"
+	}
+	number := json.Number(text)
+	return number
 }
 
 // sqliteJSONMatch compiles document equality (contains=false) or jsonb
@@ -223,7 +270,8 @@ func sqliteJSONMatch(expr string, needle any, contains bool, bind func(any) stri
 	} else {
 		body = c.equal(t, needle)
 	}
-	return "(CASE WHEN " + expr + " IS NULL THEN NULL ELSE " + body + " END)"
+	jsonMatch := "(CASE WHEN " + expr + " IS NULL THEN NULL ELSE " + body + " END)"
+	return jsonMatch
 }
 
 // jsonTarget is a JSON value in SQL: its json_type, its SQL atom (scalars)
@@ -232,7 +280,8 @@ func sqliteJSONMatch(expr string, needle any, contains bool, bind func(any) stri
 type jsonTarget struct{ typ, atom, doc string }
 
 func rowTarget(alias string) jsonTarget {
-	return jsonTarget{typ: alias + ".type", atom: alias + ".atom", doc: alias + ".value"}
+	target := jsonTarget{typ: alias + ".type", atom: alias + ".atom", doc: alias + ".value"}
+	return target
 }
 
 // jsonCompiler turns a needle document into SQL. Container tests sit in
@@ -246,11 +295,13 @@ type jsonCompiler struct {
 
 func (c *jsonCompiler) alias() string {
 	c.n++
-	return "je" + strconv.Itoa(c.n)
+	alias := "je" + strconv.Itoa(c.n)
+	return alias
 }
 
 func (c *jsonCompiler) each(t jsonTarget, alias string) string {
-	return "json_each(" + t.doc + ") " + alias
+	each := "json_each(" + t.doc + ") " + alias
+	return each
 }
 
 // equal is jsonb equality: objects by key set, arrays in order, numbers by
@@ -263,16 +314,19 @@ func (c *jsonCompiler) equal(t jsonTarget, v any) string {
 			a := c.alias()
 			terms = append(terms, "EXISTS (SELECT 1 FROM "+c.each(t, a)+" WHERE "+a+".key = "+c.bind(k)+" AND "+c.equal(rowTarget(a), x[k])+")")
 		}
-		return caseWhen(t.typ+" = 'object'", terms)
+		equal := caseWhen(t.typ+" = 'object'", terms)
+		return equal
 	case []any:
 		terms := []string{"json_array_length(" + t.doc + ") = " + strconv.Itoa(len(x))}
 		for i, e := range x {
 			a := c.alias()
 			terms = append(terms, "EXISTS (SELECT 1 FROM "+c.each(t, a)+" WHERE "+a+".key = "+strconv.Itoa(i)+" AND "+c.equal(rowTarget(a), e)+")")
 		}
-		return caseWhen(t.typ+" = 'array'", terms)
+		equal := caseWhen(t.typ+" = 'array'", terms)
+		return equal
 	}
-	return c.scalar(t, v)
+	equal := c.scalar(t, v)
+	return equal
 }
 
 // contains is jsonb `@>`; top enables the rule that an array contains a
@@ -285,14 +339,16 @@ func (c *jsonCompiler) contains(t jsonTarget, v any, top bool) string {
 			a := c.alias()
 			terms = append(terms, "EXISTS (SELECT 1 FROM "+c.each(t, a)+" WHERE "+a+".key = "+c.bind(k)+" AND "+c.contains(rowTarget(a), x[k], false)+")")
 		}
-		return caseWhen(t.typ+" = 'object'", terms)
+		contains := caseWhen(t.typ+" = 'object'", terms)
+		return contains
 	case []any:
 		var terms []string
 		for _, e := range x {
 			a := c.alias()
 			terms = append(terms, "EXISTS (SELECT 1 FROM "+c.each(t, a)+" WHERE "+c.contains(rowTarget(a), e, false)+")")
 		}
-		return caseWhen(t.typ+" = 'array'", terms)
+		contains := caseWhen(t.typ+" = 'array'", terms)
+		return contains
 	}
 	eq := c.scalar(t, v)
 	if !top {
@@ -300,22 +356,28 @@ func (c *jsonCompiler) contains(t jsonTarget, v any, top bool) string {
 	}
 	a := c.alias()
 	member := caseWhen(t.typ+" = 'array'", []string{"EXISTS (SELECT 1 FROM " + c.each(t, a) + " WHERE " + c.scalar(rowTarget(a), v) + ")"})
-	return "(" + eq + " OR " + member + ")"
+	contains := "(" + eq + " OR " + member + ")"
+	return contains
 }
 
 func (c *jsonCompiler) scalar(t jsonTarget, v any) string {
 	switch x := v.(type) {
 	case nil:
-		return "(" + t.typ + " = 'null')"
+		scalar := "(" + t.typ + " = 'null')"
+		return scalar
 	case bool:
 		if x {
-			return "(" + t.typ + " = 'true')"
+			scalar := "(" + t.typ + " = 'true')"
+			return scalar
 		}
-		return "(" + t.typ + " = 'false')"
+		scalar := "(" + t.typ + " = 'false')"
+		return scalar
 	case string:
-		return "(" + t.typ + " = 'text' AND " + t.atom + " = " + c.bind(x) + ")"
+		scalar := "(" + t.typ + " = 'text' AND " + t.atom + " = " + c.bind(x) + ")"
+		return scalar
 	}
-	return "(" + t.typ + " IN ('integer', 'real') AND " + t.atom + " = " + c.bind(v) + ")"
+	scalar := "(" + t.typ + " IN ('integer', 'real') AND " + t.atom + " = " + c.bind(v) + ")"
+	return scalar
 }
 
 // caseWhen evaluates terms only when guard holds; no terms means the guard
@@ -325,7 +387,8 @@ func caseWhen(guard string, terms []string) string {
 	if len(terms) > 0 {
 		body = "(" + strings.Join(terms, " AND ") + ")"
 	}
-	return "(CASE WHEN " + guard + " THEN " + body + " ELSE 0 END)"
+	when := "(CASE WHEN " + guard + " THEN " + body + " ELSE 0 END)"
+	return when
 }
 
 // geoCondition renders the geo operators over a JSONB point through
@@ -341,7 +404,8 @@ func (d SQLiteDialect) geoCondition(field *FieldSchema, op FilterOperator, value
 		return "", err
 	}
 	if field.GeoConfig != nil && field.GeoConfig.StorageType != GeoStorageJSONB {
-		return "", geoUnsupported(d, field, op, "native "+string(field.GeoConfig.StorageType)+" storage")
+		err = geoUnsupported(d, field, op, "native "+string(field.GeoConfig.StorageType)+" storage")
+		return "", err
 	}
 	latKey, lonKey := geoKeys(field)
 	call := func(fn string, operands ...any) string {
@@ -349,7 +413,8 @@ func (d SQLiteDialect) geoCondition(field *FieldSchema, op FilterOperator, value
 		for _, o := range operands {
 			args = append(args, bind(o))
 		}
-		return fn + "(" + strings.Join(args, ", ") + ")"
+		s := fn + "(" + strings.Join(args, ", ") + ")"
+		return s
 	}
 	switch v := value.(type) {
 	case *GeoDistance:
@@ -360,25 +425,30 @@ func (d SQLiteDialect) geoCondition(field *FieldSchema, op FilterOperator, value
 		if err != nil {
 			return "", err
 		}
-		return call(geo.SQLiteNearFunc, v.Lat, v.Lon, meters), nil
+		geoCondition := call(geo.SQLiteNearFunc, v.Lat, v.Lon, meters)
+		return geoCondition, nil
 	case *GeoBoundingBox:
 		if op != OpWithin && op != OpIntersects {
 			break
 		}
 		box := geoBox(v)
-		return call(geo.SQLiteInBoxFunc, box.South, box.North, box.West, box.East), nil
+		geoCondition := call(geo.SQLiteInBoxFunc, box.South, box.North, box.West, box.East)
+		return geoCondition, nil
 	case *GeoPolygon:
 		if op != OpWithin && op != OpIntersects {
 			break
 		}
-		return call(geo.SQLiteCoveredByFunc, geo.AppendPolygonWKB(nil, geoRing(v))), nil
+		geoCondition := call(geo.SQLiteCoveredByFunc, geo.AppendPolygonWKB(nil, geoRing(v)))
+		return geoCondition, nil
 	}
-	return "", fmt.Errorf("geo operator %s does not take %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	geoOperatorTakeErr := fmt.Errorf("geo operator %s does not take %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	return "", geoOperatorTakeErr
 }
 
 func geoUnsupported(d dialect.Dialect, field *FieldSchema, op FilterOperator, shape string) error {
-	return core.NewError(ECodeGeoNotSupported, fmt.Sprintf("geo operator '%s' on %s is not supported by the %s dialect", op, shape, d.Name()),
+	err := core.NewError(ECodeGeoNotSupported, fmt.Sprintf("geo operator '%s' on %s is not supported by the %s dialect", op, shape, d.Name()),
 		core.WithField(field.ExternalName))
+	return err
 }
 
 // MarshalValue is value as a SQLite column of type t stores it
@@ -386,13 +456,15 @@ func geoUnsupported(d dialect.Dialect, field *FieldSchema, op FilterOperator, sh
 // canonical text, so text order is time order, and a document or an array
 // as its JSON text.
 func (SQLiteDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
-	return core.StorageValue(t, value)
+	storageValue, err := core.StorageValue(t, value)
+	return storageValue, err
 }
 
 // StoresAsText reports the values MarshalValue writes as text: a
 // timestamp's canonical text, a document's or an array's JSON.
 func (SQLiteDialect) StoresAsText(t core.FieldType) bool {
-	return t == core.FieldTypeTimestamp || core.IsDocument(t) || t == core.FieldTypeArray
+	storesAsText := t == core.FieldTypeTimestamp || core.IsDocument(t) || t == core.FieldTypeArray
+	return storesAsText
 }
 
 // CTEMaterializeHint returns "" — SQLite always materializes CTEs.
@@ -409,7 +481,8 @@ func (SQLiteDialect) ReadColumn(column string, t core.SQLType) string {
 		// Legacy SQLite DATE adapters stored midnight timestamps in TEXT.
 		// Keep their written calendar components in reads, filters and keysets;
 		// SQLite date() would instead apply the timestamp's UTC offset.
-		return "substr(" + column + ", 1, 10)"
+		s := "substr(" + column + ", 1, 10)"
+		return s
 	}
 	return column
 }
@@ -421,9 +494,11 @@ func (SQLiteDialect) ReadColumn(column string, t core.SQLType) string {
 func (d SQLiteDialect) DecimalValue(o DecimalOperand) string {
 	switch o.source {
 	case decimalFromColumn:
-		return decimals.SQLiteValueFunc + "(" + o.sql + ")"
+		decimalValue := decimals.SQLiteValueFunc + "(" + o.sql + ")"
+		return decimalValue
 	case decimalFromMember:
-		return d.PathExpr(o.path, core.FieldTypeDecimal)
+		decimalValue := d.PathExpr(o.path, core.FieldTypeDecimal)
+		return decimalValue
 	case decimalFromParam:
 		return o.sql
 	}
@@ -444,7 +519,8 @@ func (d SQLiteDialect) DecimalOrder(o DecimalOperand) string {
 	default:
 		panic(o.invalid())
 	}
-	return decimals.SQLiteKeyFunc + "(" + operand + ")"
+	decimalOrder := decimals.SQLiteKeyFunc + "(" + operand + ")"
+	return decimalOrder
 }
 
 // codePointPair collates the operand: SQLite seeks an index only on a row
@@ -452,41 +528,50 @@ func (d SQLiteDialect) DecimalOrder(o DecimalOperand) string {
 // declared NOCASE or RTRIM, an explicit collation outranking a column's.
 // The index must be BINARY-collated to serve the seek.
 func (d SQLiteDialect) codePointPair(column, operand string) (string, string) {
-	return column, d.CodePointOrder(operand)
+	codePointOrder := d.CodePointOrder(operand)
+	return column, codePointOrder
 }
 
 // CodePointOrder applies BINARY collation, overriding a column declared
 // NOCASE or RTRIM.
-func (SQLiteDialect) CodePointOrder(expr string) string { return expr + " COLLATE BINARY" }
+func (SQLiteDialect) CodePointOrder(expr string) string {
+	codePointOrder := expr + " COLLATE BINARY"
+	return codePointOrder
+}
 
 // sqliteHasKey is jsonb `?` over JSON text: a top-level object key, a
 // string element of a top-level array, or a scalar string equal to key; a
 // NULL column is NULL.
 func sqliteHasKey(expr, key string, bind func(any) string) string {
 	t := "json_type(" + expr + ")"
-	return "(CASE WHEN " + expr + " IS NULL THEN NULL" +
+	hasKey := "(CASE WHEN " + expr + " IS NULL THEN NULL" +
 		" WHEN " + t + " = 'object' THEN EXISTS (SELECT 1 FROM json_each(" + expr + ") hk WHERE hk.key = " + bind(key) + ")" +
 		" WHEN " + t + " = 'array' THEN EXISTS (SELECT 1 FROM json_each(" + expr + ") hk WHERE hk.type = 'text' AND hk.value = " + bind(key) + ")" +
 		" WHEN " + t + " = 'text' THEN json_extract(" + expr + ", '$') = " + bind(key) +
 		" ELSE 0 END)"
+	return hasKey
 }
 
 // elementRows reads a JSON array, an array path's member or an array
 // column's JSON text, with json_each when it is an array: json_each would
 // read an object's members, or a scalar as one row.
 func (d SQLiteDialect) elementRows(f *FieldSchema, alias string) string {
-	if p := f.Path; p != nil {
+	p := f.Path
+	if p != nil {
 		path := sqlitePathLiteral(d, p.Segments)
 		doc := p.document(d)
-		return "json_each(CASE WHEN json_type(" + doc + ", " + path + ") = 'array' THEN " + doc + " END, " + path + ") AS " + alias
+		elementRows := "json_each(CASE WHEN json_type(" + doc + ", " + path + ") = 'array' THEN " + doc + " END, " + path + ") AS " + alias
+		return elementRows
 	}
-	return "json_each(CASE WHEN json_type(" + f.sql(d) + ") = 'array' THEN " + f.sql(d) + " END) AS " + alias
+	elementRows := "json_each(CASE WHEN json_type(" + f.sql(d) + ") = 'array' THEN " + f.sql(d) + " END) AS " + alias
+	return elementRows
 }
 
 // objectElement is an object element's JSON text; json_extract would refuse
 // a scalar's text.
 func (SQLiteDialect) objectElement(alias string) string {
-	return "(CASE WHEN " + alias + ".type = 'object' THEN " + alias + ".value END)"
+	objectElement := "(CASE WHEN " + alias + ".type = 'object' THEN " + alias + ".value END)"
+	return objectElement
 }
 
 // scalarElement reads every element as an element path (PathExpr): an
@@ -495,7 +580,8 @@ func (SQLiteDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema {
 	e := bound(elementOf(f))
 	e.Table, e.Column, e.Expr = "", "", ""
 	e.Path = &JSONPath{alias: alias, Storage: StorageJSONB, element: true, columnElement: f.Path == nil}
-	return &e
+	scalarElement := &e
+	return scalarElement
 }
 
 // checkTermsFacet keys every terms facet.
@@ -520,16 +606,21 @@ func (SQLiteDialect) sortClasses(CursorKey, string) []keyClass { return nil }
 func (d SQLiteDialect) numberKey(f *FieldSchema) string {
 	switch {
 	case f.DataType == core.FieldTypeDecimal:
-		return FieldExpr(d, f)
+		numberKey := FieldExpr(d, f)
+		return numberKey
 	case f.Path != nil:
 		kind, _, literal := sqlitePathMember(d, f.Path)
-		return "(CASE WHEN " + kind + " IN ('integer', 'real') THEN " + decimals.SQLiteValueFunc + "(" + literal + ") END)"
+		numberKey := "(CASE WHEN " + kind + " IN ('integer', 'real') THEN " + decimals.SQLiteValueFunc + "(" + literal + ") END)"
+		return numberKey
 	case f.DataType == core.FieldTypeInt:
-		return "CAST(" + f.sql(d) + " AS TEXT)"
+		numberKey := "CAST(" + f.sql(d) + " AS TEXT)"
+		return numberKey
 	case f.NumberKind == reflect.Float32:
-		return decimals.SQLiteFloat32Func + "(" + f.sql(d) + ")"
+		numberKey := decimals.SQLiteFloat32Func + "(" + f.sql(d) + ")"
+		return numberKey
 	}
-	return decimals.SQLiteValueFunc + "(" + f.sql(d) + ")"
+	numberKey := decimals.SQLiteValueFunc + "(" + f.sql(d) + ")"
+	return numberKey
 }
 
 // PathExpr renders p's typed value for SQLite, whose documents are JSON
@@ -542,7 +633,8 @@ func (d SQLiteDialect) numberKey(f *FieldSchema) string {
 // fullkey.
 func (d SQLiteDialect) PathExpr(p *JSONPath, t core.FieldType) string {
 	kind, val, literal := sqlitePathMember(d, p)
-	return sqliteTypedMember(t, kind, val, literal, !p.columnElement)
+	pathExpr := sqliteTypedMember(t, kind, val, literal, !p.columnElement)
+	return pathExpr
 }
 
 // TwoValuedCondition has no second rendering on SQLite.
@@ -558,12 +650,19 @@ func (SQLiteDialect) containsElement(*FieldSchema, *FilterNode, func(any) string
 
 // timestampKey is the column's text: SQLite holds a timestamp as the
 // canonical text (MarshalValue).
-func (d SQLiteDialect) timestampKey(expr string) string { return d.textKey(expr) }
+func (d SQLiteDialect) timestampKey(expr string) string {
+	timestampKey := d.textKey(expr)
+	return timestampKey
+}
 
-func (SQLiteDialect) textKey(expr string) string { return "CAST(" + expr + " AS TEXT)" }
+func (SQLiteDialect) textKey(expr string) string {
+	textKey := "CAST(" + expr + " AS TEXT)"
+	return textKey
+}
 
 // search matches each field with LIKE: SQLite has no text search the
 // module can assume.
 func (d SQLiteDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
-	return buildLikeSearch(schema, d, query, startIdx), nil
+	search := buildLikeSearch(schema, d, query, startIdx)
+	return search, nil
 }

@@ -52,7 +52,8 @@ func ResolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 // order, normalized as the relation's target types (core.NormalizeKey):
 // the keys of the rows BuildExpandQuery's statement joins.
 func ResolveExpansion(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, opts ...IncludeQueryOption) (IncludeRows, []core.Key, error) {
-	return resolveInclude(ctx, field, ownerKeys, lookup, opts...)
+	include, keys, err := resolveInclude(ctx, field, ownerKeys, lookup, opts...)
+	return include, keys, err
 }
 
 // resolveInclude is ResolveInclude and the distinct keys it keeps
@@ -60,10 +61,12 @@ func ResolveExpansion(ctx context.Context, field *FieldSchema, ownerKeys []core.
 func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, opts ...IncludeQueryOption) (IncludeRows, []core.Key, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
-		return IncludeRows{}, nil, fmt.Errorf("resolving include: %w", err)
+		err = fmt.Errorf("resolving include: %w", err)
+		return IncludeRows{}, nil, err
 	}
 	if cfg.scope.row.column != "" {
-		return IncludeRows{}, nil, fmt.Errorf("resolving include %s: a lookup reads one tenant's rows; resolve each tenant's owners with RelationScope.Tenant instead of RowTenant", field.ExternalName)
+		err = fmt.Errorf("resolving include %s: a lookup reads one tenant's rows; resolve each tenant's owners with RelationScope.Tenant instead of RowTenant", field.ExternalName)
+		return IncludeRows{}, nil, err
 	}
 	rel := field.Relation
 	// Column by column, as the statement ranks a key of several. Targets
@@ -87,7 +90,8 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 		keys := byOwner[owner]
 		at, found := slices.BinarySearchFunc(keys, target, compare)
 		if orderErr != nil {
-			return fmt.Errorf("target: %w", orderErr)
+			targetErr := fmt.Errorf("target: %w", orderErr)
+			return targetErr
 		}
 		if found || at > cfg.maxPerOwner {
 			return nil
@@ -103,7 +107,8 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 	}
 	err = relationPairs(ctx, field, ownerKeys, lookup, resolveConfig{scope: cfg.scope, related: cfg.related}, visit)
 	if err != nil {
-		return IncludeRows{}, nil, fmt.Errorf("resolving include %s: %w", field.ExternalName, err)
+		err = fmt.Errorf("resolving include %s: %w", field.ExternalName, err)
+		return IncludeRows{}, nil, err
 	}
 	out := IncludeRows{IDs: map[string][]string{}}
 	kept := map[string]core.Key{}
@@ -116,7 +121,8 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 		for i, k := range keys {
 			ids[i], err = core.KeyTextOf(rel.TargetTypes, k)
 			if err != nil {
-				return IncludeRows{}, nil, fmt.Errorf("resolving include %s target: %w", field.ExternalName, err)
+				err = fmt.Errorf("resolving include %s target: %w", field.ExternalName, err)
+				return IncludeRows{}, nil, err
 			}
 			kept[ids[i]] = k
 		}
@@ -125,7 +131,8 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 	slices.Sort(out.Truncated)
 	targets := slices.SortedFunc(maps.Values(kept), compare)
 	if orderErr != nil {
-		return IncludeRows{}, nil, fmt.Errorf("resolving include %s target: %w", field.ExternalName, orderErr)
+		err = fmt.Errorf("resolving include %s target: %w", field.ExternalName, orderErr)
+		return IncludeRows{}, nil, err
 	}
 	return out, targets, nil
 }
@@ -139,18 +146,22 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 // tenant, each with its scope's Tenant: a RowTenant is refused.
 func ResolveRelationFacet(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, scope RelationScope) (map[string]int64, error) {
 	if field == nil || field.Relation == nil {
-		return nil, fmt.Errorf("resolving relation facet: field is no relation")
+		err := fmt.Errorf("resolving relation facet: field is no relation")
+		return nil, err
 	}
 	if !field.Facetable {
-		return nil, fmt.Errorf("resolving relation facet: field %q is not facetable", field.ExternalName)
+		err := fmt.Errorf("resolving relation facet: field %q is not facetable", field.ExternalName)
+		return nil, err
 	}
 	cfg := resolveConfig{scope: scope.tenancy(), related: scope.policies().at(time.Now().UTC())}
 	err := cfg.scope.check()
 	if err != nil {
-		return nil, fmt.Errorf("resolving relation facet %s: %w", field.ExternalName, err)
+		err = fmt.Errorf("resolving relation facet %s: %w", field.ExternalName, err)
+		return nil, err
 	}
 	if cfg.scope.row.column != "" {
-		return nil, fmt.Errorf("resolving relation facet %s: a lookup reads one tenant's rows; resolve each tenant's owners with RelationScope.Tenant instead of RowTenant", field.ExternalName)
+		err = fmt.Errorf("resolving relation facet %s: a lookup reads one tenant's rows; resolve each tenant's owners with RelationScope.Tenant instead of RowTenant", field.ExternalName)
+		return nil, err
 	}
 	rel := field.Relation
 	// Owners, not pairs: two pairs of one owner and one target (typed
@@ -159,7 +170,8 @@ func ResolveRelationFacet(ctx context.Context, field *FieldSchema, ownerKeys []c
 	visit := func(owner string, target core.Key) error {
 		name, err := core.KeyTextOf(rel.TargetTypes, target)
 		if err != nil {
-			return fmt.Errorf("target: %w", err)
+			err = fmt.Errorf("target: %w", err)
+			return err
 		}
 		seen, ok := owners[name]
 		if !ok {
@@ -171,7 +183,8 @@ func ResolveRelationFacet(ctx context.Context, field *FieldSchema, ownerKeys []c
 	}
 	err = relationPairs(ctx, field, ownerKeys, lookup, cfg, visit)
 	if err != nil {
-		return nil, fmt.Errorf("resolving relation facet %s: %w", field.ExternalName, err)
+		err = fmt.Errorf("resolving relation facet %s: %w", field.ExternalName, err)
+		return nil, err
 	}
 	counts := make(map[string]int64, len(owners))
 	for name, seen := range owners {
@@ -191,7 +204,8 @@ func ResolveRelationFacet(ctx context.Context, field *FieldSchema, ownerKeys []c
 // VisibleRelated reads them.
 func VisibleTargets(ctx context.Context, field *FieldSchema, keys []core.Key, lookup RelationLookup, scope RelationScope) ([]core.Key, error) {
 	if field == nil || field.Relation == nil || field.Relation.TargetTable == "" {
-		return nil, errors.New("filter: VisibleTargets: field is not a many-to-many with a target")
+		err := errors.New("filter: VisibleTargets: field is not a many-to-many with a target")
+		return nil, err
 	}
 	if len(keys) == 0 {
 		return nil, nil
@@ -205,7 +219,8 @@ func VisibleTargets(ctx context.Context, field *FieldSchema, keys []core.Key, lo
 	var policy *ParsedFilter
 	if rel.Policy {
 		if field.Related == nil {
-			return nil, unresolvableRelation(field, "is policy-scoped without a target schema to hold its policy")
+			err := unresolvableRelation(field, "is policy-scoped without a target schema to hold its policy")
+			return nil, err
 		}
 		root, err := r.cfg.related.on(field, nil)
 		if err != nil {
@@ -232,11 +247,13 @@ func VisibleTargets(ctx context.Context, field *FieldSchema, keys []core.Key, lo
 	for _, v := range values {
 		k, err := pairKey(v, len(rel.TargetKeys))
 		if err != nil {
-			return nil, fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
+			err = fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
+			return nil, err
 		}
 		text, err := core.KeyTextOf(rel.TargetTypes, k)
 		if err != nil {
-			return nil, fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
+			err = fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
+			return nil, err
 		}
 		held[text] = true
 	}
@@ -244,7 +261,8 @@ func VisibleTargets(ctx context.Context, field *FieldSchema, keys []core.Key, lo
 	for _, k := range keys {
 		text, err := core.KeyTextOf(rel.TargetTypes, k)
 		if err != nil {
-			return nil, fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
+			err = fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
+			return nil, err
 		}
 		if held[text] {
 			visible = append(visible, k)
@@ -267,11 +285,13 @@ func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key
 		return nil
 	}
 	if lookup == nil {
-		return unresolvableRelation(field, "needs an include lookup to be evaluated outside SQL")
+		err = unresolvableRelation(field, "needs an include lookup to be evaluated outside SQL")
+		return err
 	}
 	for i, k := range ownerKeys {
 		if len(k) != len(rel.SourceColumns) {
-			return fmt.Errorf("owner key %d has %d values for the %d key columns", i, len(k), len(rel.SourceColumns))
+			err = fmt.Errorf("owner key %d has %d values for the %d key columns", i, len(k), len(rel.SourceColumns))
+			return err
 		}
 	}
 	r := newMemberResolver(lookup, cfg)
@@ -289,7 +309,8 @@ func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key
 	if err != nil {
 		return err
 	}
-	if contextErr := ctx.Err(); contextErr != nil {
+	contextErr := ctx.Err()
+	if contextErr != nil {
 		return contextErr
 	}
 	pairs, err := lookup.LookupPairs(ctx, l, rel.SourceColumns)
@@ -297,31 +318,37 @@ func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key
 		return err
 	}
 	if pairs == nil {
-		return errors.New("lookup returned no iterator")
+		err = errors.New("lookup returned no iterator")
+		return err
 	}
 	for pair, err := range pairs {
 		if err != nil {
 			return err
 		}
-		if contextErr := ctx.Err(); contextErr != nil {
+		contextErr = ctx.Err()
+		if contextErr != nil {
 			return contextErr
 		}
 		owner, err := pairKey(pair.Owner, len(rel.SourceColumns))
 		if err != nil {
-			return fmt.Errorf("owner: %w", err)
+			err = fmt.Errorf("owner: %w", err)
+			return err
 		}
 		// Named by its canonical text, the text SQL names it by.
 		name, err := core.KeyTextOf(rel.SourceTypes, owner)
 		if err != nil {
-			return fmt.Errorf("owner: %w", err)
+			err = fmt.Errorf("owner: %w", err)
+			return err
 		}
 		stored, err := pairKey(pair.Target, len(rel.TargetColumns))
 		if err != nil {
-			return fmt.Errorf("target: %w", err)
+			err = fmt.Errorf("target: %w", err)
+			return err
 		}
 		target, err := core.NormalizeKey(rel.TargetTypes, stored)
 		if err != nil {
-			return fmt.Errorf("target: %w", err)
+			err = fmt.Errorf("target: %w", err)
+			return err
 		}
 		err = visit(name, target)
 		if err != nil {
@@ -335,13 +362,15 @@ func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key
 // WhereIn their values for a key of one column, WhereKeyIn for several.
 func ownersIn(columns []string, keys []core.Key) *LookupCond {
 	if len(columns) > 1 {
-		return WhereKeyIn(columns, keys...)
+		whereKeyIn := WhereKeyIn(columns, keys...)
+		return whereKeyIn
 	}
 	values := make([]any, len(keys))
 	for i, k := range keys {
 		values[i] = k[0]
 	}
-	return WhereIn(columns[0], values...)
+	whereIn := WhereIn(columns[0], values...)
+	return whereIn
 }
 
 // pairKey is an include pair's owner or target as the key of n columns it
@@ -364,16 +393,19 @@ func pairKey(v any, n int) (core.Key, error) {
 	case []any:
 		k = kv
 	default:
-		return nil, fmt.Errorf("a key of %d columns is a core.Key, not a %s", n, gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("a key of %d columns is a core.Key, not a %s", n, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	if len(k) != n {
-		return nil, fmt.Errorf("a key of %d columns has %d values", n, len(k))
+		err := fmt.Errorf("a key of %d columns has %d values", n, len(k))
+		return nil, err
 	}
 	out := make(core.Key, n)
 	for i, value := range k {
 		v, err := pairValue(value)
 		if err != nil {
-			return nil, fmt.Errorf("key value %d: %w", i, err)
+			err = fmt.Errorf("key value %d: %w", i, err)
+			return nil, err
 		}
 		out[i] = v
 	}
@@ -386,5 +418,6 @@ func pairValue(v any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return projectedValue(stored), nil
+	value := projectedValue(stored)
+	return value, nil
 }

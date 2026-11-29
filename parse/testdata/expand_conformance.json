@@ -1,0 +1,384 @@
+{
+  "cases": [
+    {
+      "name": "page size 1",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "a": 20
+      },
+      "expand": [
+        "a"
+      ],
+      "page_size": 1,
+      "per_item": {
+        "a": 20
+      }
+    },
+    {
+      "name": "page size 1 over three relations",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "a": 20,
+        "b": 20,
+        "c": 20
+      },
+      "expand": [
+        "a",
+        "b",
+        "c"
+      ],
+      "page_size": 1,
+      "per_item": {
+        "a": 20,
+        "b": 20,
+        "c": 20
+      }
+    },
+    {
+      "name": "the default page size",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children"
+      ],
+      "page_size": 0,
+      "per_item": {
+        "children": 10
+      }
+    },
+    {
+      "name": "the relation's limit below the share",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children"
+      ],
+      "page_size": 10,
+      "per_item": {
+        "children": 20
+      }
+    },
+    {
+      "name": "a share of two, the names read as the server reads them",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        " children ",
+        "tags",
+        "tags",
+        ""
+      ],
+      "page_size": 50,
+      "per_item": {
+        "children": 5,
+        "tags": 5
+      }
+    },
+    {
+      "name": "each relation's own limit",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children",
+        "parent"
+      ],
+      "page_size": 10,
+      "per_item": {
+        "children": 20,
+        "parent": 1
+      }
+    },
+    {
+      "name": "a page clamped to the maximum",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children",
+        "parent"
+      ],
+      "page_size": 1000,
+      "per_item": {
+        "children": 1,
+        "parent": 1
+      }
+    },
+    {
+      "name": "the largest page at one row an item",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 500,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "a": 20
+      },
+      "expand": [
+        "a"
+      ],
+      "page_size": 500,
+      "per_item": {
+        "a": 1
+      }
+    },
+    {
+      "name": "the largest page at one row an item of three relations",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 166,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "a": 20,
+        "b": 20,
+        "c": 20
+      },
+      "expand": [
+        "a",
+        "b",
+        "c"
+      ],
+      "page_size": 166,
+      "per_item": {
+        "a": 1,
+        "b": 1,
+        "c": 1
+      }
+    },
+    {
+      "name": "the largest page clamping a larger request",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 250,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "a": 20
+      },
+      "expand": [
+        "a"
+      ],
+      "page_size": 4000,
+      "per_item": {
+        "a": 2
+      }
+    },
+    {
+      "name": "as many expanded rows as items",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 1000,
+        "max_expand_rows": 10
+      },
+      "relations": {
+        "a": 20
+      },
+      "expand": [
+        "a"
+      ],
+      "page_size": 10,
+      "per_item": {
+        "a": 1
+      }
+    },
+    {
+      "name": "page size 1 under fewer expanded rows than the limit",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 1000,
+        "max_expand_rows": 3
+      },
+      "relations": {
+        "a": 20
+      },
+      "expand": [
+        "a"
+      ],
+      "page_size": 1,
+      "per_item": {
+        "a": 3
+      }
+    },
+    {
+      "name": "the largest page, past one row an item",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 1000,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "a": 20
+      },
+      "expand": [
+        "a"
+      ],
+      "page_size": 1000,
+      "error": {
+        "code": "E2067",
+        "message": "a page expanding 1 relations holds at most 500 rows, its share of the 500 related rows a page expands; got page_size 1000",
+        "parameter": "page_size"
+      }
+    },
+    {
+      "name": "fewer expanded rows than items",
+      "list": {
+        "default_page_size": 1,
+        "max_page_size": 1000,
+        "max_expand_rows": 10
+      },
+      "relations": {
+        "a": 20
+      },
+      "expand": [
+        "a"
+      ],
+      "page_size": 50,
+      "error": {
+        "code": "E2067",
+        "message": "a page expanding 1 relations holds at most 10 rows, its share of the 10 related rows a page expands; got page_size 50",
+        "parameter": "page_size"
+      }
+    },
+    {
+      "name": "a clamped page too large for three relations",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children",
+        "parent",
+        "tags"
+      ],
+      "page_size": 1000,
+      "error": {
+        "code": "E2067",
+        "message": "a page expanding 3 relations holds at most 166 rows, its share of the 500 related rows a page expands; got page_size 200",
+        "parameter": "page_size"
+      }
+    },
+    {
+      "name": "a field of no name",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children",
+        "nope"
+      ],
+      "page_size": 50,
+      "error": {
+        "code": "E2071",
+        "message": "expand field 'nope' does not exist",
+        "field": "nope"
+      }
+    },
+    {
+      "name": "a field that is no relation",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children",
+        "id"
+      ],
+      "page_size": 50,
+      "error": {
+        "code": "E2083",
+        "message": "field 'id' is not an expandable relation",
+        "field": "id"
+      }
+    },
+    {
+      "name": "a refused name before a page too large",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children",
+        "parent",
+        "nope"
+      ],
+      "page_size": 1000,
+      "error": {
+        "code": "E2071",
+        "message": "expand field 'nope' does not exist",
+        "field": "nope"
+      }
+    }
+  ]
+}

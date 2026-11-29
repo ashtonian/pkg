@@ -38,7 +38,8 @@ func newRows(def *tableDef, columns []string, records []*record) (*rows, error) 
 	for i, c := range columns {
 		at, ok := def.index[c]
 		if !ok {
-			return nil, fmt.Errorf("parsememory: table %q has no column %q", def.name, c)
+			err := fmt.Errorf("parsememory: table %q has no column %q", def.name, c)
+			return nil, err
 		}
 		positions[i] = at
 		stamps[i] = def.columns[at].typ.Type == core.FieldTypeTimestamp
@@ -57,10 +58,12 @@ func (r *rows) Next() bool {
 
 func (r *rows) Scan(dest ...any) error {
 	if r.at == 0 || r.at > len(r.records) {
-		return errors.New("parsememory: Scan called without a row")
+		err := errors.New("parsememory: Scan called without a row")
+		return err
 	}
 	if len(dest) != len(r.positions) {
-		return fmt.Errorf("parsememory: %d destinations for the %d columns", len(dest), len(r.positions))
+		err := fmt.Errorf("parsememory: %d destinations for the %d columns", len(dest), len(r.positions))
+		return err
 	}
 	rec := r.records[r.at-1]
 	for i, d := range dest {
@@ -69,13 +72,15 @@ func (r *rows) Scan(dest ...any) error {
 		if r.stamps[i] && isText {
 			at, err := time.Parse(core.TimestampLayout, text)
 			if err != nil {
-				return fmt.Errorf("column %s: %w", r.columns[i], err)
+				err = fmt.Errorf("column %s: %w", r.columns[i], err)
+				return err
 			}
 			v = at
 		}
 		err := sql.ConvertAssign(driver.ScanContext{}, d, v)
 		if err != nil {
-			return fmt.Errorf("column %s: %w", r.columns[i], err)
+			err = fmt.Errorf("column %s: %w", r.columns[i], err)
+			return err
 		}
 	}
 	return nil
@@ -106,7 +111,10 @@ func newRowReader(def *tableDef) *rowReader {
 }
 
 // read is the value the row holds at position i, as a filter reads it.
-func (r *rowReader) read(i int) any { return r.rec.read(i) }
+func (r *rowReader) read(i int) any {
+	rec := r.rec.read(i)
+	return rec
+}
 
 // column reads a column by bare name, in its storage form (record.value).
 func (r *rowReader) column(name string) (any, bool) {
@@ -114,7 +122,8 @@ func (r *rowReader) column(name string) (any, bool) {
 	if !ok {
 		return nil, false
 	}
-	return r.rec.value(at), true
+	rec := r.rec.value(at)
+	return rec, true
 }
 
 // bareOf is the reader pointed at rec by bare column
@@ -128,7 +137,8 @@ func (r *rowReader) bareOf(rec *record) func(string) (any, bool) {
 // (compiled).
 func (r *rowReader) truth(where filter.CompiledFilter, rec *record) (filter.Truth, error) {
 	r.rec = rec
-	return where.EvaluateAt(r.at)
+	truth, err := where.EvaluateAt(r.at)
+	return truth, err
 }
 
 // evaluate reports whether where selects rec: True, as a WHERE clause
@@ -138,7 +148,8 @@ func (r *rowReader) evaluate(where filter.CompiledFilter, rec *record) (bool, er
 	if err != nil {
 		return false, err
 	}
-	return truth == filter.True, nil
+	ok := truth == filter.True
+	return ok, nil
 }
 
 // compiled is ast compiled to evaluate the rows of def's table, the zero
@@ -147,7 +158,8 @@ func compiled(def *tableDef, ast *filter.FilterAST) (filter.CompiledFilter, erro
 	if ast == nil {
 		return filter.CompiledFilter{}, nil
 	}
-	return compiledRoot(def, ast.Root)
+	root, err := compiledRoot(def, ast.Root)
+	return root, err
 }
 
 // compiledRoot is root compiled to evaluate the rows of def's table, each
@@ -157,7 +169,8 @@ func compiled(def *tableDef, ast *filter.FilterAST) (filter.CompiledFilter, erro
 func compiledRoot(def *tableDef, root *filter.FilterNode) (filter.CompiledFilter, error) {
 	where, err := filter.CompileFilterAt(root, def.filterAt)
 	if err != nil {
-		return filter.CompiledFilter{}, refuse(err)
+		err = refuse(err)
+		return filter.CompiledFilter{}, err
 	}
 	return where, nil
 }
@@ -169,7 +182,8 @@ func compiledRoot(def *tableDef, root *filter.FilterNode) (filter.CompiledFilter
 func compiledLookup(def *tableDef, l *filter.Lookup) (filter.CompiledFilter, error) {
 	where, err := filter.CompileLookupAt(l, def.filterAt, def.typeOf)
 	if err != nil {
-		return filter.CompiledFilter{}, refuse(err)
+		err = refuse(err)
+		return filter.CompiledFilter{}, err
 	}
 	return where, nil
 }
@@ -178,17 +192,24 @@ func compiledLookup(def *tableDef, l *filter.Lookup) (filter.CompiledFilter, err
 // (filter.PolicyConstraint.RawSQL), which only a SQL database evaluates.
 func errRawSQL(table string) error {
 	unsupported := &parse.UnsupportedError{Provider: Name, Capability: "raw SQL policy constraints"}
-	return fmt.Errorf("parse: %s: %w", table, unsupported)
+	err := fmt.Errorf("parse: %s: %w", table, unsupported)
+	return err
 }
 
 // checkEvaluable refuses a filter the store cannot evaluate: one holding
-// raw SQL, which filter.Evaluate would take as unknown.
+// raw SQL, which filter.Evaluate would take as unknown. It refuses an
+// operand no provider stores as SQL refuses it (filter.CheckStoredOperand).
 func checkEvaluable(table string, n *filter.FilterNode) error {
 	if n == nil {
 		return nil
 	}
 	if n.Op == filter.OpRawSQL {
-		return errRawSQL(table)
+		err := errRawSQL(table)
+		return err
+	}
+	err := filter.CheckStoredOperand(n)
+	if err != nil {
+		return err
 	}
 	for _, c := range n.Children {
 		err := checkEvaluable(table, c)
@@ -220,7 +241,8 @@ type lookup struct {
 func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*record, error) {
 	def, ok := lk.catalog.table(l.Table)
 	if !ok {
-		return nil, nil, fmt.Errorf("parsememory: lookup of %q: no resource declares the table", l.Table)
+		err := fmt.Errorf("parsememory: lookup of %q: no resource declares the table", l.Table)
+		return nil, nil, err
 	}
 	var ast *filter.FilterAST
 	if l.Filter != nil {
@@ -284,7 +306,8 @@ func selectsNone(cond *filter.LookupCond) bool {
 		_, none := cond.Value.(noTenant)
 		return none
 	}
-	return slices.ContainsFunc(cond.And, selectsNone)
+	containsFunc := slices.ContainsFunc(cond.And, selectsNone)
+	return containsFunc
 }
 
 func (lk lookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any, error) {
@@ -304,7 +327,8 @@ func (lk lookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any, err
 }
 
 func (lk lookup) LookupFilteredValues(ctx context.Context, l *filter.Lookup) ([]any, error) {
-	return lk.LookupValues(ctx, l)
+	filteredValues, err := lk.LookupValues(ctx, l)
+	return filteredValues, err
 }
 
 func (lk lookup) LookupPairs(ctx context.Context, l *filter.Lookup, owner []string) (iter.Seq2[filter.IncludePair, error], error) {
@@ -349,12 +373,14 @@ func project(def *tableDef, rec *record, columns []string) (any, error) {
 	for i, c := range columns {
 		at, ok := def.index[c]
 		if !ok {
-			return nil, fmt.Errorf("parsememory: table %q has no column %q", def.name, c)
+			err := fmt.Errorf("parsememory: table %q has no column %q", def.name, c)
+			return nil, err
 		}
 		key[i] = rec.value(at)
 	}
 	if len(key) == 1 {
-		return key[0], nil
+		v := key[0]
+		return v, nil
 	}
 	return key, nil
 }

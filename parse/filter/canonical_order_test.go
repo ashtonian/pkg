@@ -26,7 +26,8 @@ func TestCanonicalOrder_Readers(t *testing.T) {
 			for i, x := range c.Values {
 				for _, a := range x.Spellings {
 					row := filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
-						return a, column == filter.ColumnRef{Table: "t", Column: "v"}
+						ok := column == filter.ColumnRef{Table: "t", Column: "v"}
+						return a, ok
 					})
 					for j, y := range c.Values {
 						literal, err := c.Stored(y)
@@ -56,15 +57,21 @@ func TestCanonicalOrder_Readers(t *testing.T) {
 func holds(op filter.FilterOperator, c int) bool {
 	switch op {
 	case filter.OpEq:
-		return c == 0
+		ok := c == 0
+		return ok
 	case filter.OpNe:
-		return c != 0
+		ok := c != 0
+		return ok
 	case filter.OpLt:
-		return c < 0
+		ok := c < 0
+		return ok
 	case filter.OpLte:
-		return c <= 0
+		ok := c <= 0
+		return ok
 	case filter.OpGt:
-		return c > 0
+		ok := c > 0
+		return ok
 	}
-	return c >= 0
+	ok := c >= 0
+	return ok
 }

@@ -52,7 +52,8 @@ func decodeHeld(t *testing.T, target any, src any) error {
 	if err != nil {
 		return err
 	}
-	return held.decode()
+	err = held.decode()
+	return err
 }
 
 func TestHeldDocument_DecodesOnlyPresentCanonicalDocuments(t *testing.T) {
@@ -174,12 +175,13 @@ func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
 		for i := range result {
 			result[i] = rawDocText()
 		}
-		return testing.AllocsPerRun(20, func() {
+		allocs := testing.AllocsPerRun(20, func() {
 			_, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: result}, nil, n)
 			if err != nil {
 				scanErr = err
 			}
 		})
+		return allocs
 	}
 	few, many := allocs(10), allocs(100)
 	require.NoError(t, scanErr)
@@ -200,7 +202,10 @@ func TestRowScanner_AllocatesOnlyTheRowsValues(t *testing.T) {
 	decode := rawDocDecodeAllocs(t)
 	driver := newFakeDriver(asString)
 	row := rawDocText()
-	scanRow := func(dest ...any) error { return driver.scan(row, dest) }
+	scanRow := func(dest ...any) error {
+		scanErr := driver.scan(row, dest)
+		return scanErr
+	}
 	var scanErr error
 	perRow := testing.AllocsPerRun(100, func() {
 		_, scanErr = scanner.Scan(scanRow)
@@ -261,7 +266,10 @@ type textStoring map[core.FieldType]bool
 
 func (textStoring) Name() string { return "texty" }
 
-func (s textStoring) StoresAsText(t core.FieldType) bool { return s[t] }
+func (s textStoring) StoresAsText(t core.FieldType) bool {
+	storesAsText := s[t]
+	return storesAsText
+}
 
 // TestRowDecodeOf_DecodesOnlyTheTextItReads: a scan decodes the text a
 // provider stores a timestamp, a document or an array as, leaves every

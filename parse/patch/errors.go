@@ -38,7 +38,7 @@ const (
 
 // Codes returns the codes defined by this package.
 func Codes() []core.Code {
-	return []core.Code{
+	codes := []core.Code{
 		ECodeOpNotAllowed, ECodePathTooDeep, ECodeTooManyOps, ECodeInputTooLarge,
 		ECodeInvalidPatchOp, ECodePatchFieldNotFound, ECodePatchValueInvalid,
 		ECodePatchPolicyForbidden, ECodePatchPolicyValue,
@@ -46,6 +46,7 @@ func Codes() []core.Code {
 		ECodeRelationVerbNotAllowed, ECodeRelationValueInvalid, ECodeRelationPatchTooLarge,
 		ECodeTestOpSQL, ECodeOpNotSQLCompilable,
 	}
+	return codes
 }
 
 // ErrRemoveNeedsNull is a field whose patch_ops name remove while its type

@@ -350,6 +350,17 @@ func foldCases() []foldCase {
 			wantTags: []string{"zero"}, wantName: "y", wantArgs: 1},
 		{name: "interleaved columns", ops: `[{"op":"array_append","path":"/tags","value":"t1"},{"op":"replace","path":"/name","value":"n"},{"op":"array_append","path":"/tags","value":"t2"}]`,
 			wantTags: []string{"zero", "t1", "t2"}, wantName: "n", wantArgs: 3},
+		// An add at the array's end is an append.
+		{name: "an add at the end appends", ops: `[{"op":"add","path":"/tags/-","value":"one"}]`,
+			wantTags: []string{"zero", "one"}, wantName: "orig", wantArgs: 1},
+		{name: "an add at the end and an append keep both", ops: `[{"op":"add","path":"/tags/-","value":"one"},{"op":"array_append","path":"/tags","value":"two"}]`,
+			wantTags: []string{"zero", "one", "two"}, wantName: "orig", wantArgs: 2},
+		{name: "replace then an add at the end", ops: `[{"op":"replace","path":"/tags","value":["a"]},{"op":"add","path":"/tags/-","value":"b"}]`,
+			wantTags: []string{"a", "b"}, wantName: "orig", wantArgs: 1},
+		{name: "an add at the end then replace discards the add", ops: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"replace","path":"/tags","value":["a"]}]`,
+			wantTags: []string{"a"}, wantName: "orig", wantArgs: 1},
+		{name: "remove then an add at the end starts empty", ops: `[{"op":"remove","path":"/tags"},{"op":"add","path":"/tags/-","value":"b"}]`,
+			wantTags: []string{"b"}, wantName: "orig", wantArgs: 1},
 	}
 	return cases
 }
@@ -638,7 +649,8 @@ func buildPatchSQLMembers(t *testing.T, engine Engine) {
 					require.NoError(t, err)
 					_, err = db.ExecContext(t.Context(), "UPDATE docs SET "+mergeRes.SetClause+" WHERE id = "+d.Placeholder(mergeRes.ParamCount+1), append(mergeRes.Args, 1)...)
 					require.NoError(t, err)
-					return readDoc(t, db, table)
+					merged := readDoc(t, db, table)
+					return merged
 				}
 
 				parsed, err := parser.Parse([]byte(tc.ops))
@@ -670,7 +682,11 @@ func buildPatchSQLMembers(t *testing.T, engine Engine) {
 					assert.Equal(t, decodeDoc(t, tc.start), decodeDoc(t, readDoc(t, db, table)))
 					require.Error(t, referenceErr, "json-patch fails it too")
 					var args []any
-					bind := func(v any) string { args = append(args, v); return d.Placeholder(len(args)) }
+					bind := func(v any) string {
+						args = append(args, v)
+						bind := d.Placeholder(len(args))
+						return bind
+					}
 					_, firstUnmet, err := patch.RenderPreconditions(d, res.Preconditions, bind)
 					require.NoError(t, err)
 					var unmet int
@@ -709,7 +725,8 @@ func applyRFC6902(t *testing.T, start, ops string) (any, error) {
 	}
 	var row map[string]any
 	require.NoError(t, json.Unmarshal(out, &row))
-	return row["doc"], nil
+	rfc6902 := row["doc"]
+	return rfc6902, nil
 }
 
 type mergeCase struct {
@@ -929,7 +946,8 @@ func wrapperTableOn(engine Kind) wrapperTable {
 			if !at.Valid {
 				return nil
 			}
-			return core.FormatTimestamp(at.Time)
+			stamp := core.FormatTimestamp(at.Time)
+			return stamp
 		}}
 		return table
 	}
@@ -1011,7 +1029,8 @@ func patchOperations(t *testing.T, engine Engine) {
 				parsed, err := r.ParsePatch([]byte(tc.body))
 				require.NoError(t, err)
 				_, err = r.Update(t.Context(), parsed, parse.ByID("o1"), parse.Scope{})
-				if !b.supports(patchOp(op)) {
+				capability := patchOp(op)
+				if !b.supports(capability) {
 					refusal, ok := errors.AsType[*core.ParseError](err)
 					require.True(t, ok, "%v", err)
 					assert.Equal(t, tc.refused, refusal.Code)
@@ -1220,10 +1239,12 @@ func (l labelDocs) selecting(t *testing.T, value string) []int {
 	var args []any
 	cond, err := l.d.Condition(field, filter.OpEq, value, func(v any) string {
 		args = append(args, v)
-		return l.d.Placeholder(len(args))
+		bind := l.d.Placeholder(len(args))
+		return bind
 	})
 	require.NoError(t, err)
-	return dbtest.QueryRows[int](t, l.db, "SELECT id FROM docs WHERE "+cond+" ORDER BY id", args...)
+	selecting := dbtest.QueryRows[int](t, l.db, "SELECT id FROM docs WHERE "+cond+" ORDER BY id", args...)
+	return selecting
 }
 
 // docMember is a stored document's member, its name as the stored text

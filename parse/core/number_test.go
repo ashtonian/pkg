@@ -208,7 +208,8 @@ func TestCompareNumbers_IntegerLiteralsAreExact(t *testing.T) {
 
 				var normalized any
 				var err error
-				if _, unsigned := v.(uint64); unsigned {
+				_, unsigned := v.(uint64)
+				if unsigned {
 					normalized, err = NormalizeUint(json.Number(literal), reflect.Uint64)
 				} else {
 					normalized, err = NormalizeInt(json.Number(literal), reflect.Int64)
@@ -256,7 +257,10 @@ func TestIsNumber_AgreesWithCompareNumbers(t *testing.T) {
 
 type textCount int64
 
-func (c textCount) MarshalText() ([]byte, error) { return []byte(fmt.Sprint(int64(c))), nil }
+func (c textCount) MarshalText() ([]byte, error) {
+	data := []byte(fmt.Sprint(int64(c)))
+	return data, nil
+}
 
 // Comparison is on the keyset and membership paths, where most operands
 // are not numbers: probing one must not allocate, nor reading a fractional

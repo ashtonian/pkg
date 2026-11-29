@@ -26,7 +26,8 @@ func TestWithInvalidEntries_EndedContextReportsNothing(t *testing.T) {
 		"a provider": func(read func(context.Context) (map[string]any, error), opts ...SourceOption) Option {
 			p, err := NewMapProvider(read, "")
 			require.NoError(t, err)
-			return WithBaseProvider(p, nil, opts...)
+			option := WithBaseProvider(p, nil, opts...)
+			return option
 		},
 		"entries": WithBaseEntries,
 	}
@@ -84,7 +85,8 @@ func (v cancelingLater) Struct(cfg any) error {
 	if *v.calls == 2 {
 		v.cancel(errShutdown)
 	}
-	return defaultValidator().Struct(cfg)
+	err := defaultValidator().Struct(cfg)
+	return err
 }
 
 // A load whose context ends inside a stage — the validator as the judge or
@@ -92,7 +94,8 @@ func (v cancelingLater) Struct(cfg any) error {
 // fails as abandoned, as at every other stage, the cause still reachable.
 func TestLoad_EndedInsideAStageFailsAsAbandoned(t *testing.T) {
 	entries := func(data map[string]any, opts ...SourceOption) Option {
-		return WithBaseEntries(readEntries(data), opts...)
+		entries := WithBaseEntries(readEntries(data), opts...)
+		return entries
 	}
 	tests := []struct {
 		name string

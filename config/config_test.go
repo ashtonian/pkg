@@ -20,14 +20,18 @@ import (
 // Mirrors a secret store's populate call for the subset of types the test
 // suite exercises (string fields only).
 func mapPopulator(secrets map[string]string) SecretPopulator {
-	return func(_ context.Context, target any) error {
+	populator := func(_ context.Context, target any) error {
 		v := reflect.ValueOf(target)
-		if v.Kind() != reflect.Pointer || v.IsNil() {
-			return fmt.Errorf("mapPopulator: target must be non-nil pointer to struct")
+		kind := v.Kind()
+		if kind != reflect.Pointer || v.IsNil() {
+			err := fmt.Errorf("mapPopulator: target must be non-nil pointer to struct")
+			return err
 		}
 		v = v.Elem()
-		if v.Kind() != reflect.Struct {
-			return fmt.Errorf("mapPopulator: target must point to struct")
+		kind = v.Kind()
+		if kind != reflect.Struct {
+			err := fmt.Errorf("mapPopulator: target must point to struct")
+			return err
 		}
 		t := v.Type()
 		for i := range t.NumField() {
@@ -37,16 +41,20 @@ func mapPopulator(secrets map[string]string) SecretPopulator {
 			}
 			val, ok := secrets[tag]
 			if !ok {
-				return fmt.Errorf("secret %q not found", tag)
+				err := fmt.Errorf("secret %q not found", tag)
+				return err
 			}
 			f := v.Field(i)
-			if f.Kind() != reflect.String || !f.CanSet() {
-				return fmt.Errorf("mapPopulator: unsupported or unsettable field %s", t.Field(i).Name)
+			fKind := f.Kind()
+			if fKind != reflect.String || !f.CanSet() {
+				err := fmt.Errorf("mapPopulator: unsupported or unsettable field %s", t.Field(i).Name)
+				return err
 			}
 			f.SetString(val)
 		}
 		return nil
 	}
+	return populator
 }
 
 // --- Test config structs (koanf tags) ---
@@ -178,7 +186,8 @@ func TestDefaultsFromTags_NonStruct(t *testing.T) {
 
 func TestDefaultsFromTags_IgnoredField(t *testing.T) {
 	defaults := DefaultsFromTags[IgnoredFieldConfig]()
-	if _, ok := defaults["-"]; ok {
+	_, ok := defaults["-"]
+	if ok {
 		t.Error("ignored field should not appear in defaults")
 	}
 	if defaults["host"] != "localhost" {
@@ -733,7 +742,8 @@ func TestPrintRedacted_Table(t *testing.T) {
 		Normal:   "hello",
 	}
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithWriter(&buf)); err != nil {
+	err := PrintRedacted(cfg, WithWriter(&buf))
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -758,7 +768,8 @@ func TestPrintRedacted_JSON(t *testing.T) {
 		Password: "secret123",
 	}
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithFormat("json"), WithWriter(&buf)); err != nil {
+	err := PrintRedacted(cfg, WithFormat("json"), WithWriter(&buf))
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -778,7 +789,8 @@ func TestPrintRedacted_SortByName(t *testing.T) {
 		Normal: "hello",
 	}
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithWriter(&buf), WithSortByName()); err != nil {
+	err := PrintRedacted(cfg, WithWriter(&buf), WithSortByName())
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -1375,7 +1387,8 @@ func TestPrintRedacted_SliceAndMap(t *testing.T) {
 		Secret: []string{"tok1", "tok2"},
 	}
 	var buf bytes.Buffer
-	if err := PrintRedacted(c, WithWriter(&buf)); err != nil {
+	err := PrintRedacted(c, WithWriter(&buf))
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -1408,7 +1421,8 @@ func TestWithIncludeDescriptions_Table(t *testing.T) {
 		Debug: false,
 	}
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithWriter(&buf), WithIncludeDescriptions()); err != nil {
+	err := PrintRedacted(cfg, WithWriter(&buf), WithIncludeDescriptions())
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -1433,7 +1447,8 @@ func TestWithIncludeDescriptions_JSON(t *testing.T) {
 		Port: 8080,
 	}
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithFormat("json"), WithWriter(&buf), WithIncludeDescriptions()); err != nil {
+	err := PrintRedacted(cfg, WithFormat("json"), WithWriter(&buf), WithIncludeDescriptions())
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -1453,7 +1468,8 @@ func TestWithIncludeDescriptions_NoDescFields(t *testing.T) {
 	}
 	cfg := &NoDCfg{Name: "test"}
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithWriter(&buf), WithIncludeDescriptions()); err != nil {
+	err := PrintRedacted(cfg, WithWriter(&buf), WithIncludeDescriptions())
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -1469,7 +1485,8 @@ func TestWithoutIncludeDescriptions_Table(t *testing.T) {
 		Port: 8080,
 	}
 	var buf bytes.Buffer
-	if err := PrintRedacted(cfg, WithWriter(&buf)); err != nil {
+	err := PrintRedacted(cfg, WithWriter(&buf))
+	if err != nil {
 		t.Fatalf("PrintRedacted: %v", err)
 	}
 	output := buf.String()
@@ -1485,7 +1502,8 @@ func writeYAML(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, fmt.Sprintf("config-%d.yaml", time.Now().UnixNano()))
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	err := os.WriteFile(path, []byte(content), 0o644)
+	if err != nil {
 		t.Fatalf("writing yaml: %v", err)
 	}
 	return path

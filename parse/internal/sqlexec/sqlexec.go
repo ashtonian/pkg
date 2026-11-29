@@ -53,7 +53,8 @@ type executor struct {
 
 // request is the executor's request of operation name on table.
 func (e executor) request(table string, name core.Operation) backend.Request {
-	return e.observing.Request(table, name)
+	request := e.observing.Request(table, name)
+	return request
 }
 
 // in is the executor, as configured, sending its statements on conn.
@@ -116,32 +117,39 @@ type transaction struct {
 // request is the transaction's own request, whose stages are its commit
 // and rollback.
 func (t transaction) request() backend.Request {
-	return t.observing.Request("", core.OperationTransaction)
+	request := t.observing.Request("", core.OperationTransaction)
+	return request
 }
 
 // Commit commits the transaction as its commit stage, or rolls it back
 // when the observer panics before the COMMIT is sent.
 func (t transaction) Commit(ctx context.Context) error {
 	if t.settled == nil {
-		return t.tx.Commit(ctx)
+		err := t.tx.Commit(ctx)
+		return err
 	}
 	commit := func(ctx context.Context) error {
 		t.settled.Store(true)
-		return t.tx.Commit(ctx)
+		err := t.tx.Commit(ctx)
+		return err
 	}
-	return t.request().Settle(ctx, core.StageCommit, commit, t.rollback)
+	err := t.request().Settle(ctx, core.StageCommit, commit, t.rollback)
+	return err
 }
 
 func (t transaction) Rollback(ctx context.Context) error {
 	if t.settled == nil || t.settled.Load() {
-		return t.tx.Rollback(ctx)
+		err := t.tx.Rollback(ctx)
+		return err
 	}
-	return t.request().Settle(ctx, core.StageRollback, t.rollback, t.rollback)
+	err := t.request().Settle(ctx, core.StageRollback, t.rollback, t.rollback)
+	return err
 }
 
 // rollback rolls an observed transaction back; it is settled from then on,
 // whether the ROLLBACK succeeds or not.
 func (t transaction) rollback(ctx context.Context) error {
 	t.settled.Store(true)
-	return t.tx.Rollback(ctx)
+	err := t.tx.Rollback(ctx)
+	return err
 }

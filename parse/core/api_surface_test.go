@@ -94,7 +94,8 @@ func exportedReceiver(recv *ast.FieldList) bool {
 		case *ast.IndexListExpr:
 			typ = r.X
 		case *ast.Ident:
-			return r.IsExported()
+			isExported := r.IsExported()
+			return isExported
 		default:
 			return false
 		}
@@ -148,9 +149,11 @@ func exportedField(field *ast.Field) bool {
 		}
 		switch e := typ.(type) {
 		case *ast.Ident:
-			return e.IsExported()
+			isExported := e.IsExported()
+			return isExported
 		case *ast.SelectorExpr:
-			return e.Sel.IsExported()
+			isExported := e.Sel.IsExported()
+			return isExported
 		}
 		return false
 	}
@@ -168,13 +171,15 @@ func mentions(node ast.Node, pkg string) bool {
 	ast.Inspect(node, func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
-			return !found
+			matched := !found
+			return matched
 		}
 		ident, ok := sel.X.(*ast.Ident)
 		if ok && ident.Name == pkg {
 			found = true
 		}
-		return !found
+		matched := !found
+		return matched
 	})
 	return found
 }

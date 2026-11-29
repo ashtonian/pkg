@@ -34,7 +34,8 @@ func TestEncodedSchema_ConcurrentFirstRequestsBuildOnce(t *testing.T) {
 	require.NoError(t, err)
 	reg := NewSchemaRegistry()
 	require.NoError(t, RegisterResourceViews(reg, items, func(ctx context.Context) (*Resource[cachedItem], error) {
-		if ctx.Value(cachedView{}) == nil {
+		v := ctx.Value(cachedView{})
+		if v == nil {
 			return items, nil
 		}
 		return view, nil

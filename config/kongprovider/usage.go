@@ -34,17 +34,20 @@ const kongDefaultNegation = "_"
 // flag of the CLI writes into cfg.
 func UsageFlags[T any](k *kong.Kong, cfg *T) (config.PrintOption, error) {
 	if k == nil {
-		return nil, errors.New("kongprovider: nil Kong parser")
+		err := errors.New("kongprovider: nil Kong parser")
+		return nil, err
 	}
 	if cfg == nil {
-		return nil, errors.New("kongprovider: nil config")
+		err := errors.New("kongprovider: nil config")
+		return nil, err
 	}
 	fields, err := fieldsOfFlags(cfg, allFlags(k.Model.Node))
 	if err != nil {
 		return nil, err
 	}
 	if len(fields) == 0 {
-		return nil, errNoFlag(k.Model.Name)
+		err = errNoFlag(k.Model.Name)
+		return nil, err
 	}
 	names := make(map[string]string, len(fields))
 	for fl, f := range fields {
@@ -52,7 +55,11 @@ func UsageFlags[T any](k *kong.Kong, cfg *T) (config.PrintOption, error) {
 			names[f.Path] = flagUsage(fl)
 		}
 	}
-	return config.WithUsageColumn("Flag", func(e config.UsageEntry) string { return names[e.Key] }), nil
+	usageFlags := config.WithUsageColumn("Flag", func(e config.UsageEntry) string {
+		name := names[e.Key]
+		return name
+	})
+	return usageFlags, nil
 }
 
 // flagUsage names fl as Kong's help does, without its placeholder: its short

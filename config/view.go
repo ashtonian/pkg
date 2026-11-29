@@ -16,49 +16,63 @@ import (
 var configView = gowalker.MustNew(
 	gowalker.WithFieldResolver(configField),
 	gowalker.WithCaseFoldNames(),
-	gowalker.WithAtomicType(func(t reflect.Type) bool { return opaque(derefType(t)) }),
+	gowalker.WithAtomicType(func(t reflect.Type) bool {
+		classify := opaque(derefType(t))
+		return classify
+	}),
 	gowalker.WithUnboundedCache(),
 )
 
 func configField(sf reflect.StructField) (gowalker.FieldRule, error) {
 	if unexportedSquashedPointer(sf) {
-		return gowalker.FieldRule{}, fmt.Errorf("%w: field %s squashes a pointer to an unexported struct, which decoding cannot allocate; embed the struct itself, or export its type", ErrSchema, sf.Name)
+		err := fmt.Errorf("%w: field %s squashes a pointer to an unexported struct, which decoding cannot allocate; embed the struct itself, or export its type", ErrSchema, sf.Name)
+		return gowalker.FieldRule{}, err
 	}
 	key, skip := fieldKey(sf)
 	if skip {
-		return gowalker.FieldRule{Skip: true}, nil
+		field := gowalker.FieldRule{Skip: true}
+		return field, nil
 	}
-	if err := checkEnvRef(sf); err != nil {
+	err := checkEnvRef(sf)
+	if err != nil {
 		return gowalker.FieldRule{}, err
 	}
 	aliases := aliasNames(sf.Tag)
 	if key == "" {
-		if _, ok := sf.Tag.Lookup("alias"); ok {
-			return gowalker.FieldRule{}, fmt.Errorf("%w: field %s is squashed, so it has no key an alias could stand for", ErrSchema, sf.Name)
+		_, ok := sf.Tag.Lookup("alias")
+		if ok {
+			err = fmt.Errorf("%w: field %s is squashed, so it has no key an alias could stand for", ErrSchema, sf.Name)
+			return gowalker.FieldRule{}, err
 		}
-		return gowalker.FieldRule{Inline: isBranch(derefType(sf.Type)), Skip: !isBranch(derefType(sf.Type))}, nil
+		field := gowalker.FieldRule{Inline: isBranch(derefType(sf.Type)), Skip: !isBranch(derefType(sf.Type))}
+		return field, nil
 	}
 	problem := fieldKeyProblem(key)
 	if problem != "" {
-		return gowalker.FieldRule{}, fmt.Errorf("%w: field %s has key %q, which no key can spell: %s", ErrSchema, sf.Name, key, problem)
+		err = fmt.Errorf("%w: field %s has key %q, which no key can spell: %s", ErrSchema, sf.Name, key, problem)
+		return gowalker.FieldRule{}, err
 	}
 	for i, a := range aliases {
 		if !validFieldKey(a) || strings.EqualFold(a, key) {
-			return gowalker.FieldRule{}, fmt.Errorf("%w: field %s has alias %q; an alias is another key, of the key grammar", ErrSchema, sf.Name, a)
+			err = fmt.Errorf("%w: field %s has alias %q; an alias is another key, of the key grammar", ErrSchema, sf.Name, a)
+			return gowalker.FieldRule{}, err
 		}
 		for _, previous := range aliases[:i] {
 			if strings.EqualFold(previous, a) {
-				return gowalker.FieldRule{}, fmt.Errorf("%w: field %s repeats alias %q (ignoring case)", ErrSchema, sf.Name, a)
+				err = fmt.Errorf("%w: field %s repeats alias %q (ignoring case)", ErrSchema, sf.Name, a)
+				return gowalker.FieldRule{}, err
 			}
 		}
 	}
-	return gowalker.FieldRule{Name: key, Aliases: aliases}, nil
+	field := gowalker.FieldRule{Name: key, Aliases: aliases}
+	return field, nil
 }
 
 func compileView(t reflect.Type) (*gowalker.Schema, error) {
 	s, err := configView.CompileType(derefType(t))
 	if err != nil {
-		return nil, viewError(t, err)
+		err = viewError(t, err)
+		return nil, err
 	}
 	return s, nil
 }
@@ -68,15 +82,18 @@ func viewError(t reflect.Type, err error) error {
 	// A name conflict names its type and both fields; matching is case-folded.
 	collision, ok := errors.AsType[*gowalker.NameConflict](err)
 	if ok {
-		return fmt.Errorf("%w: %w (ignoring case)", ErrSchema, collision)
+		err = fmt.Errorf("%w: %w (ignoring case)", ErrSchema, collision)
+		return err
 	}
 	// A resolver error is config's own tag diagnostic; report it with its type
 	// rather than inside gowalker's wrapper.
 	var failure *gowalker.Error
 	if errors.As(err, &failure) && errors.Is(failure.Cause, ErrSchema) {
-		return fmt.Errorf("%w: %s: %w", ErrSchema, gowalker.TypeText(failure.Type), failure.Cause)
+		err = fmt.Errorf("%w: %s: %w", ErrSchema, gowalker.TypeText(failure.Type), failure.Cause)
+		return err
 	}
-	return fmt.Errorf("%w: %s: %w", ErrSchema, gowalker.TypeText(t), err)
+	err = fmt.Errorf("%w: %s: %w", ErrSchema, gowalker.TypeText(t), err)
+	return err
 }
 
 // fieldSensitive reports a field declared sf, reached through the squashed
@@ -95,7 +112,8 @@ func fieldSensitive(sf reflect.StructField, parents []reflect.StructField) bool 
 
 func shapeBase(s *gowalker.Shape) *gowalker.Shape {
 	for range maxPointerDepth {
-		if s.Kind() != reflect.Pointer {
+		kind := s.Kind()
+		if kind != reflect.Pointer {
 			break
 		}
 		s = s.Elem()
@@ -109,7 +127,8 @@ func (n *schemaNode) lookup(name string) (*schemaField, bool) {
 		return nil, false
 	}
 	field := n.byKey[f.Name()]
-	return field, !strings.EqualFold(name, field.key)
+	matched := !strings.EqualFold(name, field.key)
+	return field, matched
 }
 
 func (f *schemaField) value(v reflect.Value) (reflect.Value, error) {
@@ -120,5 +139,6 @@ func (f *schemaField) value(v reflect.Value) (reflect.Value, error) {
 	if got.State == gowalker.Missing {
 		return reflect.Value{}, gowalker.ErrMissing
 	}
-	return got.Reflect(), nil
+	gotReflect := got.Reflect()
+	return gotReflect, nil
 }

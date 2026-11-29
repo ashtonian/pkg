@@ -183,15 +183,17 @@ func BenchmarkEvaluate_PathDocuments(b *testing.B) {
 		"document": rows(func(raw json.RawMessage) any {
 			d, err := filter.DecodeDocument(raw)
 			require.NoError(b, err)
-			return &d
+			doc := &d
+			return doc
 		}),
 	} {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				for _, row := range rs {
-					if _, err := filter.Evaluate(parsed.Root, row); err != nil {
-						b.Fatal(err)
+					_, evaluateErr := filter.Evaluate(parsed.Root, row)
+					if evaluateErr != nil {
+						b.Fatal(evaluateErr)
 					}
 				}
 			}

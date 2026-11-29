@@ -61,16 +61,20 @@ func usageBoundsText(bounds []UsageBounds) string {
 		}
 		clauses = append(clauses, text)
 	}
-	return strings.Join(clauses, "; ")
+	boundsText := strings.Join(clauses, "; ")
+	return boundsText
 }
 
 func usageBoundText(target string, bound json.Number) string {
 	if target == "duration" {
-		if nanos, err := bound.Int64(); err == nil {
-			return time.Duration(nanos).String()
+		nanos, err := bound.Int64()
+		if err == nil {
+			boundText := time.Duration(nanos).String()
+			return boundText
 		}
 	}
-	return bound.String()
+	boundText := bound.String()
+	return boundText
 }
 
 func omissionSchema(t reflect.Type) (map[string]any, bool) {
@@ -79,7 +83,8 @@ func omissionSchema(t reflect.Type) (map[string]any, bool) {
 	if w.err != nil {
 		return nil, false
 	}
-	return map[string]any{"const": n.plain()}, true
+	entries := map[string]any{"const": n.plain()}
+	return entries, true
 }
 
 func usageConstraints(f Field) ([]string, []UsageBounds, error) {
@@ -121,15 +126,18 @@ func usageConstraints(f Field) ([]string, []UsageBounds, error) {
 func constraintEnums(s map[string]any) ([]any, bool) {
 	var values []any
 	finite := false
-	if e, ok := s["enum"].([]any); ok {
+	e, enumOK := s["enum"].([]any)
+	if enumOK {
 		values = slices.Clone(e)
 		finite = true
 	}
-	if v, ok := s["const"]; ok {
-		values = []any{v}
+	value, constOK := s["const"]
+	if constOK {
+		values = []any{value}
 		finite = true
 	}
-	if branches, ok := s["anyOf"].([]any); ok {
+	branches, ok := s["anyOf"].([]any)
+	if ok {
 		var union []any
 		bounded := true
 		for _, b := range branches {
@@ -139,7 +147,10 @@ func constraintEnums(s map[string]any) ([]any, bool) {
 				break
 			}
 			for _, v := range candidates {
-				if !slices.ContainsFunc(union, func(existing any) bool { return constraintEqual(existing, v) }) {
+				if !slices.ContainsFunc(union, func(existing any) bool {
+					matched := constraintEqual(existing, v)
+					return matched
+				}) {
 					union = append(union, v)
 				}
 			}
@@ -148,15 +159,20 @@ func constraintEnums(s map[string]any) ([]any, bool) {
 			values, finite = union, true
 		}
 	}
-	if clauses, ok := s["allOf"].([]any); ok {
+	clauses, allOfOK := s["allOf"].([]any)
+	if allOfOK {
 		for _, c := range clauses {
-			if candidates, ok := constraintEnums(c.(map[string]any)); ok && !finite {
+			candidates, constraintEnumsOK := constraintEnums(c.(map[string]any))
+			if constraintEnumsOK && !finite {
 				values, finite = candidates, true
 			}
 		}
 	}
 	if finite {
-		values = slices.DeleteFunc(values, func(v any) bool { return !matchesConstraint(s, v) })
+		values = slices.DeleteFunc(values, func(v any) bool {
+			del := !matchesConstraint(s, v)
+			return del
+		})
 	}
 	return values, finite
 }
@@ -167,13 +183,15 @@ func constraintEqual(a, b any) bool {
 	}
 	x, xok := constraintNumber(a)
 	y, yok := constraintNumber(b)
-	return xok && yok && x.Cmp(y) == 0
+	ok := xok && yok && x.Cmp(y) == 0
+	return ok
 }
 
 func constraintNumber(v any) (*big.Rat, bool) {
 	switch v.(type) {
 	case int, int64, uint64, float64, json.Number:
-		return new(big.Rat).SetString(fmt.Sprint(v))
+		setString, newSetString := new(big.Rat).SetString(fmt.Sprint(v))
+		return setString, newSetString
 	}
 	return nil, false
 }
@@ -184,13 +202,15 @@ func setBound(s map[string]any, key string, value any, minimum bool) {
 	if !ok {
 		return
 	}
-	if !had || minimum && after.Cmp(before) > 0 || !minimum && after.Cmp(before) < 0 {
+	matched := !had || minimum && after.Cmp(before) > 0 || !minimum && after.Cmp(before) < 0
+	if matched {
 		s[key] = value
 	}
 }
 
 func matchesConstraint(s map[string]any, v any) bool {
-	if bounds, ok := s["x-config-duration-bounds"].(map[string]any); ok {
+	bounds, durationBoundsOK := s["x-config-duration-bounds"].(map[string]any)
+	if durationBoundsOK {
 		text, ok := v.(string)
 		if !ok {
 			return false
@@ -200,26 +220,41 @@ func matchesConstraint(s map[string]any, v any) bool {
 			return false
 		}
 	}
-	if constant, ok := s["const"]; ok && !constraintEqual(constant, v) {
+	constConstant, constOK := s["const"]
+	if constOK && !constraintEqual(constConstant, v) {
 		return false
 	}
-	if enum, ok := s["enum"].([]any); ok && !slices.ContainsFunc(enum, func(e any) bool { return constraintEqual(e, v) }) {
+	enum, enumOK := s["enum"].([]any)
+	if enumOK && !slices.ContainsFunc(enum, func(e any) bool {
+		ok := constraintEqual(e, v)
+		return ok
+	}) {
 		return false
 	}
-	if not, ok := s["not"].(map[string]any); ok && matchesConstraint(not, v) {
+	not, matched := s["not"].(map[string]any)
+	if matched && matchesConstraint(not, v) {
 		return false
 	}
-	if branches, ok := s["anyOf"].([]any); ok && !slices.ContainsFunc(branches, func(b any) bool { return matchesConstraint(b.(map[string]any), v) }) {
+	branches, anyOfOK := s["anyOf"].([]any)
+	if anyOfOK && !slices.ContainsFunc(branches, func(b any) bool {
+		ok := matchesConstraint(b.(map[string]any), v)
+		return ok
+	}) {
 		return false
 	}
-	if clauses, ok := s["allOf"].([]any); ok && slices.ContainsFunc(clauses, func(c any) bool { return !matchesConstraint(c.(map[string]any), v) }) {
+	clauses, allOfOK := s["allOf"].([]any)
+	if allOfOK && slices.ContainsFunc(clauses, func(c any) bool {
+		ok := !matchesConstraint(c.(map[string]any), v)
+		return ok
+	}) {
 		return false
 	}
 	var size *big.Rat
 	minKey, maxKey := "minimum", "maximum"
 	switch s["type"] {
 	case "null":
-		return v == nil
+		ok := v == nil
+		return ok
 	case "string":
 		text, ok := v.(string)
 		if !ok {
@@ -253,17 +288,25 @@ func matchesConstraint(s map[string]any, v any) bool {
 	default:
 		return true
 	}
-	if n, ok := constraintNumber(s[minKey]); ok && size.Cmp(n) < 0 {
+	n, ok := constraintNumber(s[minKey])
+	matched = ok && size.Cmp(n) < 0
+	if matched {
 		return false
 	}
-	if n, ok := constraintNumber(s[maxKey]); ok && size.Cmp(n) > 0 {
+	n, ok = constraintNumber(s[maxKey])
+	matched = ok && size.Cmp(n) > 0
+	if matched {
 		return false
 	}
 	if minKey == "minimum" {
-		if n, ok := constraintNumber(s["exclusiveMinimum"]); ok && size.Cmp(n) <= 0 {
+		n, ok = constraintNumber(s["exclusiveMinimum"])
+		matched = ok && size.Cmp(n) <= 0
+		if matched {
 			return false
 		}
-		if n, ok := constraintNumber(s["exclusiveMaximum"]); ok && size.Cmp(n) >= 0 {
+		n, ok = constraintNumber(s["exclusiveMaximum"])
+		matched = ok && size.Cmp(n) >= 0
+		if matched {
 			return false
 		}
 	}
@@ -271,10 +314,12 @@ func matchesConstraint(s map[string]any, v any) bool {
 }
 
 func collectBounds(s map[string]any, zero any, hasZero, optional bool, out *[]UsageBounds) {
-	if not, ok := s["not"].(map[string]any); ok && matchesConstraint(not, zero) {
+	not, ok := s["not"].(map[string]any)
+	if ok && matchesConstraint(not, zero) {
 		hasZero = false
 	}
-	if bounds, ok := s["x-config-duration-bounds"].(map[string]any); ok {
+	bounds, ok := s["x-config-duration-bounds"].(map[string]any)
+	if ok {
 		start := len(*out)
 		collectBounds(bounds, int64(0), hasZero, optional, out)
 		for i := start; i < len(*out); i++ {
@@ -282,7 +327,8 @@ func collectBounds(s map[string]any, zero any, hasZero, optional bool, out *[]Us
 		}
 	}
 	if s["type"] == "integer" || s["type"] == "number" {
-		if v, ok := s["const"]; ok {
+		v, constOK := s["const"]
+		if constOK {
 			n := json.Number(fmt.Sprint(v))
 			*out = append(*out, UsageBounds{Target: "value", Minimum: n, Maximum: n, ZeroAllowed: optional})
 		}
@@ -291,18 +337,22 @@ func collectBounds(s map[string]any, zero any, hasZero, optional bool, out *[]Us
 		{"value", "minimum", "maximum"}, {"length", "minLength", "maxLength"}, {"items", "minItems", "maxItems"}, {"properties", "minProperties", "maxProperties"},
 	} {
 		b := UsageBounds{Target: axis.target, ZeroAllowed: optional}
-		if v, ok := s[axis.minimum]; ok {
+		v, matched := s[axis.minimum]
+		if matched {
 			b.Minimum = json.Number(fmt.Sprint(v))
 		}
-		if v, ok := s[axis.maximum]; ok {
+		v, ok = s[axis.maximum]
+		if ok {
 			b.Maximum = json.Number(fmt.Sprint(v))
 		}
 		if axis.target == "value" {
-			if v, ok := s["exclusiveMinimum"]; ok && tighterBound(v, b.Minimum, true) {
+			v, ok = s["exclusiveMinimum"]
+			if ok && tighterBound(v, b.Minimum, true) {
 				b.Minimum = json.Number(fmt.Sprint(v))
 				b.ExclusiveMinimum = true
 			}
-			if v, ok := s["exclusiveMaximum"]; ok && tighterBound(v, b.Maximum, false) {
+			v, ok = s["exclusiveMaximum"]
+			if ok && tighterBound(v, b.Maximum, false) {
 				b.Maximum = json.Number(fmt.Sprint(v))
 				b.ExclusiveMaximum = true
 			}
@@ -311,13 +361,18 @@ func collectBounds(s map[string]any, zero any, hasZero, optional bool, out *[]Us
 			*out = append(*out, b)
 		}
 	}
-	if clauses, ok := s["allOf"].([]any); ok {
+	clauses, ok := s["allOf"].([]any)
+	if ok {
 		for _, c := range clauses {
 			collectBounds(c.(map[string]any), zero, hasZero, optional, out)
 		}
 	}
-	if branches, ok := s["anyOf"].([]any); ok {
-		allowsZero := hasZero && slices.ContainsFunc(branches, func(b any) bool { return matchesConstraint(b.(map[string]any), zero) })
+	branches, ok := s["anyOf"].([]any)
+	if ok {
+		allowsZero := hasZero && slices.ContainsFunc(branches, func(b any) bool {
+			matched := matchesConstraint(b.(map[string]any), zero)
+			return matched
+		})
 		for _, b := range branches {
 			collectBounds(b.(map[string]any), zero, hasZero, optional || allowsZero, out)
 		}
@@ -333,5 +388,6 @@ func tighterBound(value any, current json.Number, minimum bool) bool {
 	if !ok || !had {
 		return false
 	}
-	return minimum && a.Cmp(b) >= 0 || !minimum && a.Cmp(b) <= 0
+	matched := minimum && a.Cmp(b) >= 0 || !minimum && a.Cmp(b) <= 0
+	return matched
 }

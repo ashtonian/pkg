@@ -50,7 +50,8 @@ func BenchmarkSchemaHandler(b *testing.B) {
 	}
 	reg := parse.NewSchemaRegistry()
 	err = parse.RegisterResourceViews(reg, devices, func(ctx context.Context) (*parse.Resource[benchCatalogDevice], error) {
-		if ctx.Value(benchTenant{}) == nil {
+		v := ctx.Value(benchTenant{})
+		if v == nil {
 			return devices, nil
 		}
 		return tenantView, nil
@@ -117,5 +118,6 @@ func benchServe(b *testing.B, handler http.HandlerFunc, r *http.Request) http.He
 	if rec.Code != http.StatusOK {
 		b.Fatalf("GET %s: %d %s", r.URL, rec.Code, rec.Body)
 	}
-	return rec.Header()
+	header := rec.Header()
+	return header
 }

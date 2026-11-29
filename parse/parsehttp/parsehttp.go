@@ -70,7 +70,8 @@ func newOptions(opts []Option) options {
 // fn runs on the request's goroutine, so it must be safe for concurrent use.
 // Without it, all of these are dropped; the responses are the same.
 func WithErrorHandler(fn func(*http.Request, error)) Option {
-	return func(o *options) { o.onError = fn }
+	option := func(o *options) { o.onError = fn }
+	return option
 }
 
 func (o options) report(r *http.Request, err error) {
@@ -125,7 +126,8 @@ func (o options) writeError(w http.ResponseWriter, r *http.Request, pe *core.Par
 func WriteJSON(w http.ResponseWriter, r *http.Request, status int, v any, opts ...Option) error {
 	body, err := httpjson.Encode(v)
 	if err != nil {
-		return fmt.Errorf("parsehttp: encoding %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+		err = fmt.Errorf("parsehttp: encoding %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+		return err
 	}
 	newOptions(opts).send(w, r, status, body)
 	return nil
@@ -139,7 +141,8 @@ func (o options) send(w http.ResponseWriter, r *http.Request, status int, body [
 	w.Header().Set("Content-Type", httpjson.MediaType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
-	if _, err := w.Write(body); err != nil {
+	_, err := w.Write(body)
+	if err != nil {
 		o.report(r, fmt.Errorf("parsehttp: writing %d response: %w", status, err))
 	}
 }
@@ -150,13 +153,15 @@ func encodableDetails(details map[string]any) (map[string]any, error) {
 	kept := make(map[string]any, len(details))
 	var dropped []error
 	for _, key := range slices.Sorted(maps.Keys(details)) {
-		if _, err := json.Marshal(details[key]); err != nil {
+		_, err := json.Marshal(details[key])
+		if err != nil {
 			dropped = append(dropped, fmt.Errorf("details[%q]: %w", key, err))
 			continue
 		}
 		kept[key] = details[key]
 	}
-	return kept, errors.Join(dropped...)
+	err := errors.Join(dropped...)
+	return kept, err
 }
 
 // mustEncode encodes a Body without Details, which holds only strings and an

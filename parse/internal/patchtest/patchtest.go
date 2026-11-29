@@ -41,7 +41,7 @@ func ChangeSchema() *patch.PatchSchema {
 	tags.GoType = reflect.TypeFor[[]string]()
 	raw := path(core.FieldTypeJSON, "raw")
 	raw.SQLType = core.SQLJSON
-	return schema("things", 50, map[string]*patch.PathSchema{
+	changeSchema := schema("things", 50, map[string]*patch.PathSchema{
 		"/name":       path(core.FieldTypeString, "name"),
 		"/email":      path(core.FieldTypeString, "email"),
 		"/mood":       path(core.FieldTypeString, "mood"),
@@ -57,6 +57,7 @@ func ChangeSchema() *patch.PatchSchema {
 		"/version":    path(core.FieldTypeInt, "version"),
 		"/updated_at": path(core.FieldTypeTimestamp, "updated_at"),
 	})
+	return changeSchema
 }
 
 // ChangePatch parses body against ChangeSchema: a JSON Patch when it is an
@@ -73,13 +74,18 @@ func ChangePatch(t testing.TB, body string) *patch.ParsedPatch {
 	return parsed
 }
 
-// FoldSchema models a row with an array column, a scalar column, a
-// server-managed timestamp and a server-moved version.
+// FoldSchema models a row with an array column whose elements a patch
+// names, a scalar column, a server-managed timestamp and a server-moved
+// version.
 func FoldSchema() *patch.PatchSchema {
-	return schema("items", 50, map[string]*patch.PathSchema{
+	foldSchema := schema("items", 50, map[string]*patch.PathSchema{
 		"/tags": {
 			AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove, patch.PatchOpArrayAppend},
 			DataType:   core.FieldTypeArray, SQLColumn: "tags",
+		},
+		"/tags/*": {
+			AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove},
+			DataType:   core.FieldTypeString,
 		},
 		"/name": {
 			AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove, patch.PatchOpMove, patch.PatchOpCopy, patch.PatchOpTest},
@@ -98,17 +104,19 @@ func FoldSchema() *patch.PatchSchema {
 			DataType:   core.FieldTypeString, SQLColumn: "meta",
 		},
 	})
+	return foldSchema
 }
 
 // MergeSchema is a schema whose /doc is a document column stored as
 // storage, taking at most 10 operations.
 func MergeSchema(storage core.SQLType) *patch.PatchSchema {
-	return schema("docs", 10, map[string]*patch.PathSchema{
+	patchSchema := schema("docs", 10, map[string]*patch.PathSchema{
 		"/doc": {
 			AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove},
 			DataType:   core.FieldTypeJSON, SQLType: storage, SQLColumn: "doc",
 		},
 	})
+	return patchSchema
 }
 
 // RankedVisit's patchable columns are database/sql's nullable wrappers.
@@ -119,7 +127,10 @@ type RankedVisit struct {
 }
 
 // RankedSeen is the seen_at a stored RankedVisit holds.
-func RankedSeen() time.Time { return time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC) }
+func RankedSeen() time.Time {
+	rankedSeen := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	return rankedSeen
+}
 
 // ApplyDims is ApplyRow's struct document, two of its members omitted when
 // zero.
@@ -145,7 +156,8 @@ type ApplyRow struct {
 }
 
 // MemberPatchSchema is ApplyRow's generated patch schema, with add,
-// replace and remove allowed on members of its documents.
+// replace and remove allowed on members of its documents and on its tags'
+// elements.
 func MemberPatchSchema(t testing.TB, gen *core.SchemaGenerator) *patch.PatchSchema {
 	t.Helper()
 	s, err := patch.GeneratePatchSchema[ApplyRow](gen)
@@ -154,5 +166,6 @@ func MemberPatchSchema(t testing.TB, gen *core.SchemaGenerator) *patch.PatchSche
 	for path, column := range map[string]string{"/meta/**": "meta", "/dims/*": "dims", "/labels/*": "labels"} {
 		require.NoError(t, s.AddPath(path, &patch.PathSchema{AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: column}))
 	}
+	require.NoError(t, s.AddPath("/tags/*", &patch.PathSchema{AllowedOps: ops, DataType: core.FieldTypeAny}))
 	return s
 }

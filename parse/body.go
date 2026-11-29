@@ -40,7 +40,8 @@ const (
 // read that fails is a *BodyReadError.
 func (r *resourceCore) ParsePatchRequest(contentType string, body io.Reader, opts ...PatchOption) (*patch.ParsedPatch, error) {
 	var grammar func([]byte, ...PatchOption) (*patch.ParsedPatch, error)
-	if media, _, err := mime.ParseMediaType(contentType); err == nil {
+	media, _, err := mime.ParseMediaType(contentType)
+	if err == nil {
 		switch media {
 		case MediaTypeMergePatch, httpjson.MediaType:
 			grammar = r.ParseMergePatch
@@ -49,14 +50,16 @@ func (r *resourceCore) ParsePatchRequest(contentType string, body io.Reader, opt
 		}
 	}
 	if grammar == nil {
-		return nil, core.NewError(patch.ECodeInvalidJSON, fmt.Sprintf("a patch body is %s, %s or %s", MediaTypeMergePatch, MediaTypeJSONPatch, httpjson.MediaType),
+		err = core.NewError(patch.ECodeInvalidJSON, fmt.Sprintf("a patch body is %s, %s or %s", MediaTypeMergePatch, MediaTypeJSONPatch, httpjson.MediaType),
 			core.WithParameter("content-type"))
+		return nil, err
 	}
 	data, err := r.readBody(body, r.cfg.PatchBodyLimit(), "patch")
 	if err != nil {
 		return nil, err
 	}
-	return grammar(data, opts...)
+	patchRequest, err := grammar(data, opts...)
+	return patchRequest, err
 }
 
 // readBody reads body up to limit bytes, which is positive (a request body
@@ -70,10 +73,12 @@ func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]by
 	}
 	data, err := io.ReadAll(io.LimitReader(body, int64(min(limit, math.MaxInt-1))+1))
 	if err != nil {
-		return nil, &BodyReadError{Table: r.table, Request: request, Err: err}
+		err = &BodyReadError{Table: r.table, Request: request, Err: err}
+		return nil, err
 	}
 	if len(data) > limit {
-		return nil, core.NewError(filter.ECodeInputTooLarge, fmt.Sprintf("%s body exceeds maximum %d bytes", request, limit))
+		err = core.NewError(filter.ECodeInputTooLarge, fmt.Sprintf("%s body exceeds maximum %d bytes", request, limit))
+		return nil, err
 	}
 	return data, nil
 }
@@ -105,8 +110,9 @@ func (r *resourceCore) ParseListBody(body io.Reader) (*ListRequest, error) {
 	var members map[string]json.RawMessage
 	err = r.codec.Decode(data, &members)
 	if err != nil || members == nil {
-		return nil, core.NewError(filter.ECodeInvalidJSON, "a list body is one JSON object, each member named once",
+		err = core.NewError(filter.ECodeInvalidJSON, "a list body is one JSON object, each member named once",
 			core.WithCause(err))
+		return nil, err
 	}
 	var in ListInput
 	// Sorted, so a body with several bad members reports the same one each
@@ -117,22 +123,26 @@ func (r *resourceCore) ParseListBody(body io.Reader) (*ListRequest, error) {
 			return nil, err
 		}
 	}
-	return r.ParseListInput(in)
+	listBody, err := r.ParseListInput(in)
+	return listBody, err
 }
 
 // listMember decodes one member of a list body into in; null is an absent
 // member.
 func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessage) error {
 	if !filter.IsListParam(name) {
-		return listParamError(name, fmt.Sprintf("a list body has no member %q", name))
+		err := listParamError(name, fmt.Sprintf("a list body has no member %q", name))
+		return err
 	}
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
 		return nil
 	}
 	decode := func(v any, want string) error {
 		err := r.codec.Decode(raw, v)
 		if err != nil {
-			return listParamError(name, fmt.Sprintf("%s must be %s", name, want))
+			err = listParamError(name, fmt.Sprintf("%s must be %s", name, want))
+			return err
 		}
 		return nil
 	}
@@ -146,11 +156,14 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 		in.Filter = string(raw)
 		return nil
 	case filter.ParamSort:
-		return decode(&in.Sort, "a string")
+		err := decode(&in.Sort, "a string")
+		return err
 	case filter.ParamCursor:
-		return decode(&in.Cursor, "a string")
+		err := decode(&in.Cursor, "a string")
+		return err
 	case filter.ParamSearch:
-		return decode(&in.Search, "a string")
+		err := decode(&in.Search, "a string")
+		return err
 	case filter.ParamPageSize:
 		var size int64
 		err := decode(&size, "a positive integer")
@@ -158,22 +171,29 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 			return err
 		}
 		if size <= 0 || int64(int(size)) != size {
-			return listParamError(name, fmt.Sprintf("page_size must be a positive integer, got %d", size))
+			err = listParamError(name, fmt.Sprintf("page_size must be a positive integer, got %d", size))
+			return err
 		}
 		in.PageSize = int(size)
 		return nil
 	case filter.ParamIncludeTotal:
-		return decode(&in.IncludeTotal, "a boolean")
+		err := decode(&in.IncludeTotal, "a boolean")
+		return err
 	case filter.ParamIncludeDeleted:
-		return decode(&in.IncludeDeleted, "a boolean")
+		err := decode(&in.IncludeDeleted, "a boolean")
+		return err
 	case filter.ParamFacets:
-		return decode(&in.Facets, "an array of field names")
+		err := decode(&in.Facets, "an array of field names")
+		return err
 	case filter.ParamInclude:
-		return decode(&in.Include, "an array of field names")
+		err := decode(&in.Include, "an array of field names")
+		return err
 	case filter.ParamFields:
-		return decode(&in.Fields, "an array of field names")
+		err := decode(&in.Fields, "an array of field names")
+		return err
 	case filter.ParamExpand:
-		return decode(&in.Expand, "an array of field names")
+		err := decode(&in.Expand, "an array of field names")
+		return err
 	}
 	relation, masks := filter.ExpandFieldsRelation(name)
 	if masks {
@@ -203,17 +223,24 @@ func (r *resourceCore) ParseListPost(query url.Values, contentType string, body 
 		case r.Accepts(name):
 			continue
 		case name == r.searchParam:
-			return nil, listParamError(name, fmt.Sprintf("a POST list takes its search in the body member %q, not the query parameter %q", filter.ParamSearch, name))
+			err := listParamError(name, fmt.Sprintf("a POST list takes its search in the body member %q, not the query parameter %q", filter.ParamSearch, name))
+			return nil, err
 		}
-		return nil, listParamError(name, fmt.Sprintf("a POST list takes %q in its body, not its query string", name))
+		err := listParamError(name, fmt.Sprintf("a POST list takes %q in its body, not its query string", name))
+		return nil, err
 	}
 	media, _, err := mime.ParseMediaType(contentType)
 	if err != nil || media != httpjson.MediaType {
-		return nil, listParamError("content-type", "a POST list body is application/json")
+		err = listParamError("content-type", "a POST list body is application/json")
+		return nil, err
 	}
-	return r.ParseListBody(body)
+	listPost, err := r.ParseListBody(body)
+	return listPost, err
 }
 
 // Accepts reports whether the endpoint reads query parameter name itself
 // (AcceptParams), so ParseList leaves it alone.
-func (r *resourceCore) Accepts(name string) bool { return slices.Contains(r.accepted, name) }
+func (r *resourceCore) Accepts(name string) bool {
+	accepts := slices.Contains(r.accepted, name)
+	return accepts
+}

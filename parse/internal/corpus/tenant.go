@@ -36,8 +36,14 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 		}
 		return p, db
 	}
-	id := func(name string) sqlColumn { return column[int64](name).required() }
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	id := func(name string) sqlColumn {
+		id := column[int64](name).required()
+		return id
+	}
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	untenanted := func(d parsetest.UntenantedDevice) int { return d.ID }
 
 	t.Run("an owner without a tenant binds a depth-two integer column and its pair tables", func(t *testing.T) {
@@ -123,11 +129,16 @@ func tenantIDs[T any](t *testing.T, b sqlBackend, db *sql.DB, r *parse.Resource[
 	req, err := r.ParseListInput(parse.ListInput{Filter: filterJSON})
 	require.NoError(t, err)
 	if b.engine == Memory {
-		return parsetest.ItemIDs(listPage(t, r, req, parse.Scope{Tenant: tenant}).Items, id)
+		iDs := parsetest.ItemIDs(listPage(t, r, req, parse.Scope{Tenant: tenant}).Items, id)
+		return iDs
 	}
 	plan, err := r.BuildList(req, parse.Scope{Tenant: tenant})
 	require.NoError(t, err)
-	return parsetest.ItemIDs(dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...), func(row []any) int { return int(asInt64(t, row[0])) })
+	iDs := parsetest.ItemIDs(dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...), func(row []any) int {
+		n := int(asInt64(t, row[0]))
+		return n
+	})
+	return iDs
 }
 
 func asInt64(t *testing.T, v any) int64 {
@@ -136,9 +147,11 @@ func asInt64(t *testing.T, v any) int64 {
 	case int64:
 		return n
 	case int32:
-		return int64(n)
+		count := int64(n)
+		return count
 	case int:
-		return int64(n)
+		count := int64(n)
+		return count
 	}
 	require.Fail(t, fmt.Sprintf("not an integer: %T %v", v, v))
 	return 0
@@ -162,8 +175,14 @@ type intTenantTag struct {
 // tenant floor would match them.
 func loadIntTenants(t *testing.T, b sqlBackend, db *sql.DB) {
 	t.Helper()
-	id := func(name string) sqlColumn { return column[int32](name).required().holding(Postgres, "INTEGER") }
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	id := func(name string) sqlColumn {
+		id := column[int32](name).required().holding(Postgres, "INTEGER")
+		return id
+	}
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	b.load(t, db, sqlTable{name: "devices", key: []string{"id"}, columns: []sqlColumn{id("id"), id("tenant_id"), text("name")}},
 		[][]any{{1, 1, "alpha"}, {2, 1, "beta"}, {3, 2, "gamma"}})
 	b.load(t, db, sqlTable{name: "commands", key: []string{"id"}, columns: []sqlColumn{id("id"), id("tenant_id"), id("device_id"), text("status")}},
@@ -199,10 +218,12 @@ func runIntegerTenantKeys(t *testing.T, b sqlBackend) {
 		t.Helper()
 		req, err := devices.ParseList(q)
 		require.NoError(t, err)
-		return listPage(t, devices, req, parse.Scope{Tenant: tenant})
+		page := listPage(t, devices, req, parse.Scope{Tenant: tenant})
+		return page
 	}
 	ids := func(page *filter.Page[intTenantDevice]) []int {
-		return parsetest.ItemIDs(page.Items, func(dev intTenantDevice) int { return dev.ID })
+		ids := parsetest.ItemIDs(page.Items, func(dev intTenantDevice) int { return dev.ID })
+		return ids
 	}
 
 	t.Run("lists and counts the tenant's rows", func(t *testing.T) {
@@ -272,10 +293,19 @@ type int32TenantDevice struct {
 func integerTenantKeysPairsHoldTheBoundKey(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		provider, db := b.open(t)
-		id := func(name string) sqlColumn { return column[int64](name).required() }
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		id := func(name string) sqlColumn {
+			id := column[int64](name).required()
+			return id
+		}
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		// untyped is a pair column SQLite declares no type for.
-		untyped := func(name string) sqlColumn { return column[int64](name).holding(SQLite, "") }
+		untyped := func(name string) sqlColumn {
+			untyped := column[int64](name).holding(SQLite, "")
+			return untyped
+		}
 		b.load(t, db, sqlTable{name: "devices", key: []string{"id"}, columns: []sqlColumn{id("id"), id("tenant_id"), text("name")}},
 			[][]any{{1, 44, "alpha"}})
 		b.load(t, db, sqlTable{name: "commands", key: []string{"id"}, columns: []sqlColumn{id("id"), id("tenant_id"), id("device_id"), text("status")}},

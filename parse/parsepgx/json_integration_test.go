@@ -38,7 +38,8 @@ var errStoredJSON = errors.New("stored JSON rejected")
 
 func (v *jsonDecoded) UnmarshalJSON(raw []byte) error {
 	v.Calls++
-	if err := json.Unmarshal(raw, &v.Value); err != nil {
+	err := json.Unmarshal(raw, &v.Value)
+	if err != nil {
 		return err
 	}
 	if v.Value == "reject" {
@@ -65,13 +66,14 @@ type jsonRecord struct {
 }
 
 func jsonResource(p *parse.Provider, opts ...parse.ResourceOption) *parse.Resource[jsonRecord] {
-	return parse.MustResource[jsonRecord](p, "documents", append([]parse.ResourceOption{
+	resource := parse.MustResource[jsonRecord](p, "documents", append([]parse.ResourceOption{
 		parse.ColumnType("document_text", core.SQLJSONB),
 		parse.ColumnType("document_bytes", core.SQLJSON),
 		parse.ColumnType("number", core.SQLJSONB),
 		parse.ColumnType("flag", core.SQLJSONB),
 		parse.ColumnType("pointer", core.SQLJSONB),
 	}, opts...)...)
+	return resource
 }
 
 func TestJSONStorage_QueryAndUpdateEveryExecMode(t *testing.T) {

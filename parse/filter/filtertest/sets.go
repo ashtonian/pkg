@@ -45,54 +45,99 @@ type setPick struct {
 	rows  string
 }
 
+// textFiller is a string set's ith filler, spelled with what an array
+// literal quotes or escapes, a quote, a backslash, a comma and braces, and
+// with the NULL it reads unquoted, so a set a provider binds as one
+// literal holds each filler as its text.
+func textFiller(i int) any {
+	filler := fmt.Sprintf(`set "member" %06d, \{NULL}`, i)
+	return filler
+}
+
 func setFields() []setField {
-	return []setField{
-		{field: "name", picks: []setPick{{"beta", "b"}, {"Ωmega", "g"}}, present: "abcefgh",
-			filler: func(i int) any { return fmt.Sprintf("set-member-%06d", i) }},
+	fields := []setField{
+		{field: "name", picks: []setPick{{"beta", "b"}, {"Ωmega", "g"}}, present: "abcefgh", filler: textFiller},
 		{field: "count", picks: []setPick{{int64(1), "a"}, {int64(9007199254740993), "e"}}, present: "abcefgh",
-			filler: func(i int) any { return int64(1_000_000_000 + i) }},
+			filler: func(i int) any {
+				filler := int64(1_000_000_000 + i)
+				return filler
+			}},
 		{field: "score", picks: []setPick{{2.5, "bh"}, {-1.0, "c"}}, present: "abcefgh",
-			filler: func(i int) any { return float64(1_000_000+i) + 0.25 }},
+			filler: func(i int) any {
+				filler := float64(1_000_000+i) + 0.25
+				return filler
+			}},
 		{field: "amount", picks: []setPick{{"10", "h"}, {"-1", "c"}}, present: "abcefgh",
-			filler: func(i int) any { return fmt.Sprintf("%d.125", 1_000_000+i) }},
+			filler: func(i int) any {
+				filler := fmt.Sprintf("%d.125", 1_000_000+i)
+				return filler
+			}},
 		{field: "active", picks: []setPick{{false, "be"}}, present: "abcefh",
 			filler: func(int) any { return false }},
 		{field: "at", picks: []setPick{{"2026-01-02T03:04:07Z", "b"}, {"2026-01-02T03:04:12Z", "g"}}, present: "abcefg",
-			filler: func(i int) any { return Base.Add(time.Duration(1_000_000+i) * time.Second).Format(time.RFC3339) }},
+			filler: func(i int) any {
+				filler := Base.Add(time.Duration(1_000_000+i) * time.Second).Format(time.RFC3339)
+				return filler
+			}},
 		{field: "ref", picks: []setPick{{"0198a3c2-7a1e-7c00-8000-000000000001", "a"}, {"0198a3c2-7a1e-7c00-8000-000000000006", "f"}}, present: "abcefg",
 			filler: fillerUUID},
 	}
+	return fields
 }
 
 func pathSetFields() []setField {
-	return []setField{
-		{field: "attrs.color", picks: []setPick{{"Red", "g"}, {"blue", "b"}}, present: "abg",
-			filler: func(i int) any { return fmt.Sprintf("set-member-%06d", i) }},
+	fields := []setField{
+		{field: "attrs.color", picks: []setPick{{"Red", "g"}, {"blue", "b"}}, present: "abg", filler: textFiller},
 		{field: "attrs.size", picks: []setPick{{int64(10), "b"}, {int64(9007199254740993), "e"}}, present: "abeg",
-			filler: func(i int) any { return int64(1_000_000_000 + i) }},
+			filler: func(i int) any {
+				filler := int64(1_000_000_000 + i)
+				return filler
+			}},
 		{field: "attrs.ratio", picks: []setPick{{0.1, "e"}, {-1.0, "g"}}, present: "abeg",
-			filler: func(i int) any { return float64(1_000_000+i) + 0.25 }},
+			filler: func(i int) any {
+				filler := float64(1_000_000+i) + 0.25
+				return filler
+			}},
 		{field: "attrs.price", picks: []setPick{{"9.5", "b"}, {"100", "g"}}, present: "abeg",
-			filler: func(i int) any { return fmt.Sprintf("%d.125", 1_000_000+i) }},
+			filler: func(i int) any {
+				filler := fmt.Sprintf("%d.125", 1_000_000+i)
+				return filler
+			}},
 		{field: "attrs.owner", picks: []setPick{{"0198a3c2-7a1e-7c00-8000-000000000003", "g"}, {"0198a3c2-7a1e-7c00-8000-000000000001", "a"}}, present: "abg",
 			filler: fillerUUID},
 	}
+	return fields
 }
 
-func fillerUUID(i int) any { return fmt.Sprintf("00000000-0000-4000-8000-%012x", i) }
+func fillerUUID(i int) any {
+	uuid := fmt.Sprintf("00000000-0000-4000-8000-%012x", i)
+	return uuid
+}
 
 // SetCases are `$in` and `$nin` over every scalar column of Records, one
 // case per size in SetSizes. Parse them under SetConfig.
-func SetCases() []Case { return slices.Clone(recordSetCases()) }
+func SetCases() []Case {
+	cases := slices.Clone(recordSetCases())
+	return cases
+}
 
 // PathSetCases are SetCases over PathRecords' typed paths: a string, int,
 // float, decimal and UUID member. Parse them under SetConfig.
-func PathSetCases() []Case { return slices.Clone(pathSetCases()) }
+func PathSetCases() []Case {
+	cases := slices.Clone(pathSetCases())
+	return cases
+}
 
 // The cases are generated once: the largest sets encode to megabytes.
 var (
-	recordSetCases = sync.OnceValue(func() []Case { return setCases(setFields()) })
-	pathSetCases   = sync.OnceValue(func() []Case { return setCases(pathSetFields()) })
+	recordSetCases = sync.OnceValue(func() []Case {
+		cases := setCases(setFields())
+		return cases
+	})
+	pathSetCases = sync.OnceValue(func() []Case {
+		cases := setCases(pathSetFields())
+		return cases
+	})
 )
 
 func setCases(fields []setField) []Case {
@@ -133,7 +178,8 @@ func setCase(field, op string, members []any, want string) Case {
 	if err != nil {
 		panic(fmt.Sprintf("filtertest: marshal %s %s set: %v", field, op, err)) // fixture values always encode
 	}
-	return Case{Name: fmt.Sprintf("%s %s %d", field, op, len(members)), Filter: string(body), Want: ids(want)}
+	c := Case{Name: fmt.Sprintf("%s %s %d", field, op, len(members)), Filter: string(body), Want: ids(want)}
+	return c
 }
 
 // RunSets evaluates every SetCases case on backend, which evaluates

@@ -68,13 +68,17 @@ func (e *NameConflict) Error() string {
 	first, second, owner := e.First.GoSelector(), e.Second.GoSelector(), TypeText(e.Owner)
 	switch {
 	case !e.firstAlias && !e.secondAlias:
-		return fmt.Sprintf("fields %s and %s of %s both use the name %q", first, second, owner, e.Name)
+		msg := fmt.Sprintf("fields %s and %s of %s both use the name %q", first, second, owner, e.Name)
+		return msg
 	case e.firstAlias && e.secondAlias:
-		return fmt.Sprintf("fields %s and %s of %s both have the alias %q", first, second, owner, e.Name)
+		msg := fmt.Sprintf("fields %s and %s of %s both have the alias %q", first, second, owner, e.Name)
+		return msg
 	case e.secondAlias:
-		return fmt.Sprintf("field %s of %s has the alias %q, which is the name of field %s", second, owner, e.Name, first)
+		msg := fmt.Sprintf("field %s of %s has the alias %q, which is the name of field %s", second, owner, e.Name, first)
+		return msg
 	default:
-		return fmt.Sprintf("field %s of %s uses the name %q, which is an alias of field %s", second, owner, e.Name, first)
+		msg := fmt.Sprintf("field %s of %s uses the name %q, which is an alias of field %s", second, owner, e.Name, first)
+		return msg
 	}
 }
 
@@ -107,7 +111,8 @@ func TypeText(t reflect.Type) string {
 		}
 		b.WriteByte(text[i])
 	}
-	return b.String()
+	typeText := b.String()
+	return typeText
 }
 
 func (e *Error) Error() string {
@@ -124,18 +129,24 @@ func (e *Error) Error() string {
 		b.WriteString(": ")
 		b.WriteString(e.Cause.Error())
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
-func (e *Error) Unwrap() error        { return e.Cause }
-func (e *Error) Is(target error) bool { return target == e.Kind }
+func (e *Error) Unwrap() error { return e.Cause }
+func (e *Error) Is(target error) bool {
+	ok := target == e.Kind
+	return ok
+}
 
 func failure(op string, kind error, t reflect.Type, p path.Path, step int, cause error) error {
-	if nested, ok := kind.(*Error); ok {
+	nested, ok := errors.AsType[*Error](kind)
+	if ok {
 		if cause == nil {
-			cause = nested
+			cause = kind
 		}
 		kind = nested.Kind
 	}
-	return &Error{Op: op, Kind: kind, Type: t, Path: p, Step: step, Cause: cause}
+	err := &Error{Op: op, Kind: kind, Type: t, Path: p, Step: step, Cause: cause}
+	return err
 }

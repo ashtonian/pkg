@@ -102,27 +102,32 @@ func (c *LookupCond) typed(types []core.TypeInfo) *LookupCond {
 
 // WhereEq selects rows whose column equals v.
 func WhereEq(column string, v any) *LookupCond {
-	return &LookupCond{Column: column, Op: LookupOpEq, Value: v}
+	whereEq := &LookupCond{Column: column, Op: LookupOpEq, Value: v}
+	return whereEq
 }
 
 // WhereIn selects rows whose column is one of vs; no values select no row.
 func WhereIn(column string, vs ...any) *LookupCond {
-	return &LookupCond{Column: column, Op: LookupOpIn, Values: vs}
+	whereIn := &LookupCond{Column: column, Op: LookupOpIn, Values: vs}
+	return whereIn
 }
 
 // WhereNull selects rows whose column is NULL.
 func WhereNull(column string) *LookupCond {
-	return &LookupCond{Column: column, Op: LookupOpNull}
+	whereNull := &LookupCond{Column: column, Op: LookupOpNull}
+	return whereNull
 }
 
 // WhereNotNull selects rows whose column is not NULL.
 func WhereNotNull(column string) *LookupCond {
-	return &LookupCond{Column: column, Op: LookupOpNotNull}
+	whereNotNull := &LookupCond{Column: column, Op: LookupOpNotNull}
+	return whereNotNull
 }
 
 // WhereMember selects rows whose column is among the values l projects.
 func WhereMember(column string, l *Lookup) *LookupCond {
-	return &LookupCond{Column: column, Op: LookupOpMember, Lookup: l}
+	whereMember := &LookupCond{Column: column, Op: LookupOpMember, Lookup: l}
+	return whereMember
 }
 
 // WhereKeyIn selects rows whose columns, together, equal one of keys, each a
@@ -142,10 +147,16 @@ func WhereKeyMember(columns []string, l *Lookup) *LookupCond {
 }
 
 // WhereAll selects rows every condition selects.
-func WhereAll(conds ...*LookupCond) *LookupCond { return &LookupCond{And: conds} }
+func WhereAll(conds ...*LookupCond) *LookupCond {
+	whereAll := &LookupCond{And: conds}
+	return whereAll
+}
 
 // WhereAny selects rows at least one condition selects.
-func WhereAny(conds ...*LookupCond) *LookupCond { return &LookupCond{Or: conds} }
+func WhereAny(conds ...*LookupCond) *LookupCond {
+	whereAny := &LookupCond{Or: conds}
+	return whereAny
+}
 
 var (
 	lookupIdent      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -154,18 +165,22 @@ var (
 
 func (l *Lookup) validate() error {
 	if l == nil {
-		return invalidLookup("a membership constraint needs a lookup")
+		err := invalidLookup("a membership constraint needs a lookup")
+		return err
 	}
 	if !lookupQualifiedT.MatchString(l.Table) {
-		return invalidLookup(fmt.Sprintf("lookup table %q is not an identifier", l.Table))
+		err := invalidLookup(fmt.Sprintf("lookup table %q is not an identifier", l.Table))
+		return err
 	}
 	if l.ProjectKey == nil {
 		if !lookupIdent.MatchString(l.Project) {
-			return invalidLookup(fmt.Sprintf("lookup column %q is not an identifier", l.Project))
+			err := invalidLookup(fmt.Sprintf("lookup column %q is not an identifier", l.Project))
+			return err
 		}
 	} else {
 		if l.Project != "" {
-			return invalidLookup(fmt.Sprintf("lookup on %s projects both Project and ProjectKey", l.Table))
+			err := invalidLookup(fmt.Sprintf("lookup on %s projects both Project and ProjectKey", l.Table))
+			return err
 		}
 		err := checkLookupKey(l.ProjectKey)
 		if err != nil {
@@ -173,12 +188,14 @@ func (l *Lookup) validate() error {
 		}
 	}
 	if l.Where != nil {
-		if err := l.Where.validate(); err != nil {
+		err := l.Where.validate()
+		if err != nil {
 			return err
 		}
 	}
 	if l.Filter != nil && l.Filter.ast != nil && hasRelation(l.Filter.ast.Root) {
-		return invalidLookup(fmt.Sprintf("lookup on %s filters by a relation; resolve it first", l.Table))
+		err := invalidLookup(fmt.Sprintf("lookup on %s filters by a relation; resolve it first", l.Table))
+		return err
 	}
 	return nil
 }
@@ -195,9 +212,11 @@ func (l *Lookup) validateProjecting(n int) error {
 		return nil
 	}
 	if n == 1 {
-		return invalidLookup(fmt.Sprintf("lookup on %s projects the key (%s); a membership tests one field", l.Table, strings.Join(projected, ", ")))
+		err = invalidLookup(fmt.Sprintf("lookup on %s projects the key (%s); a membership tests one field", l.Table, strings.Join(projected, ", ")))
+		return err
 	}
-	return invalidLookup(fmt.Sprintf("lookup on %s projects %d columns (%s) for a key of %d", l.Table, len(projected), strings.Join(projected, ", "), n))
+	err = invalidLookup(fmt.Sprintf("lookup on %s projects %d columns (%s) for a key of %d", l.Table, len(projected), strings.Join(projected, ", "), n))
+	return err
 }
 
 // projected are the columns l projects: Project alone, or ProjectKey.
@@ -213,14 +232,17 @@ func (l *Lookup) projected() []string {
 // than two, name a column twice or name one that is no identifier.
 func checkLookupKey(columns []string) error {
 	if len(columns) < 2 {
-		return invalidLookup(fmt.Sprintf("lookup key (%s) has %d columns; a key of one column is the column itself", strings.Join(columns, ", "), len(columns)))
+		err := invalidLookup(fmt.Sprintf("lookup key (%s) has %d columns; a key of one column is the column itself", strings.Join(columns, ", "), len(columns)))
+		return err
 	}
 	for i, c := range columns {
 		if !lookupIdent.MatchString(c) {
-			return invalidLookup(fmt.Sprintf("lookup column %q is not an identifier", c))
+			err := invalidLookup(fmt.Sprintf("lookup column %q is not an identifier", c))
+			return err
 		}
 		if slices.Contains(columns[:i], c) {
-			return invalidLookup(fmt.Sprintf("lookup key (%s) names %q twice", strings.Join(columns, ", "), c))
+			err := invalidLookup(fmt.Sprintf("lookup key (%s) names %q twice", strings.Join(columns, ", "), c))
+			return err
 		}
 	}
 	return nil
@@ -238,14 +260,17 @@ func (c *LookupCond) validateTypes() error {
 	case LookupOpKeyIn, LookupOpKeyMember:
 		compared = c.Columns
 	case LookupOpNull, LookupOpNotNull:
-		return invalidLookup(fmt.Sprintf("lookup column %q: a NULL test has no type to compare by", c.Column))
+		err := invalidLookup(fmt.Sprintf("lookup column %q: a NULL test has no type to compare by", c.Column))
+		return err
 	}
 	if len(c.Types) != len(compared) {
-		return invalidLookup(fmt.Sprintf("lookup condition on (%s) types %d of its %d columns", strings.Join(compared, ", "), len(c.Types), len(compared)))
+		err := invalidLookup(fmt.Sprintf("lookup condition on (%s) types %d of its %d columns", strings.Join(compared, ", "), len(c.Types), len(compared)))
+		return err
 	}
 	for i, t := range c.Types {
 		if !core.IsKeyType(t.Type) {
-			return invalidLookup(fmt.Sprintf("lookup column %q is typed %s; a comparison compares scalars", compared[i], t.Type))
+			err := invalidLookup(fmt.Sprintf("lookup column %q is typed %s; a comparison compares scalars", compared[i], t.Type))
+			return err
 		}
 	}
 	var values [][]any
@@ -275,7 +300,8 @@ func (c *LookupCond) validateTypes() error {
 			}
 			_, err = core.NormalizeScalar(c.Types[i].Type, c.Types[i].NumberKind, projectedValue(stored))
 			if err != nil {
-				return invalidLookup(fmt.Sprintf("lookup column %q: %v", compared[i], err))
+				err = invalidLookup(fmt.Sprintf("lookup column %q: %v", compared[i], err))
+				return err
 			}
 		}
 	}
@@ -286,7 +312,8 @@ func (c *LookupCond) validateTypes() error {
 // value per column, or its Lookup projecting as many columns.
 func (c *LookupCond) validateKey() error {
 	if c.Column != "" {
-		return invalidLookup(fmt.Sprintf("lookup key condition names column %q; a key's columns are its Columns", c.Column))
+		err := invalidLookup(fmt.Sprintf("lookup key condition names column %q; a key's columns are its Columns", c.Column))
+		return err
 	}
 	err := checkLookupKey(c.Columns)
 	if err != nil {
@@ -295,13 +322,16 @@ func (c *LookupCond) validateKey() error {
 	key := strings.Join(c.Columns, ", ")
 	if c.Op == LookupOpKeyMember {
 		if c.Lookup == nil {
-			return invalidLookup(fmt.Sprintf("lookup key (%s) is a member of no lookup", key))
+			err = invalidLookup(fmt.Sprintf("lookup key (%s) is a member of no lookup", key))
+			return err
 		}
-		return c.Lookup.validateProjecting(len(c.Columns))
+		err = c.Lookup.validateProjecting(len(c.Columns))
+		return err
 	}
 	for i, k := range c.Keys {
 		if len(k) != len(c.Columns) {
-			return invalidLookup(fmt.Sprintf("lookup key (%s): key %d has %d values", key, i, len(k)))
+			err = invalidLookup(fmt.Sprintf("lookup key (%s): key %d has %d values", key, i, len(k)))
+			return err
 		}
 		for j, v := range k {
 			stored, err := lookupStored(c.Columns[j], v)
@@ -309,7 +339,8 @@ func (c *LookupCond) validateKey() error {
 				return err
 			}
 			if stored == nil {
-				return invalidLookup(fmt.Sprintf("lookup key (%s): key %d holds NULL, which equals no row", key, i))
+				err = invalidLookup(fmt.Sprintf("lookup key (%s): key %d holds NULL, which equals no row", key, i))
+				return err
 			}
 		}
 	}
@@ -318,7 +349,8 @@ func (c *LookupCond) validateKey() error {
 
 func (c *LookupCond) validate() error {
 	if c == nil {
-		return invalidLookup("lookup condition is nil")
+		err := invalidLookup("lookup condition is nil")
+		return err
 	}
 	forms := 0
 	if c.Column != "" || len(c.Columns) > 0 || c.Op != "" {
@@ -331,11 +363,13 @@ func (c *LookupCond) validate() error {
 		forms++
 	}
 	if forms != 1 {
-		return invalidLookup("a lookup condition is exactly one of a comparison, And or Or")
+		err := invalidLookup("a lookup condition is exactly one of a comparison, And or Or")
+		return err
 	}
 	for _, g := range [][]*LookupCond{c.And, c.Or} {
 		for _, child := range g {
-			if err := child.validate(); err != nil {
+			err := child.validate()
+			if err != nil {
 				return err
 			}
 		}
@@ -348,13 +382,16 @@ func (c *LookupCond) validate() error {
 		return err
 	}
 	if c.Op == LookupOpKeyIn || c.Op == LookupOpKeyMember {
-		return c.validateKey()
+		err = c.validateKey()
+		return err
 	}
 	if c.Columns != nil {
-		return invalidLookup(fmt.Sprintf("lookup condition on %q is %s, which compares one column; Columns are a key condition's", c.Column, c.Op))
+		err = invalidLookup(fmt.Sprintf("lookup condition on %q is %s, which compares one column; Columns are a key condition's", c.Column, c.Op))
+		return err
 	}
 	if !lookupIdent.MatchString(c.Column) {
-		return invalidLookup(fmt.Sprintf("lookup column %q is not an identifier", c.Column))
+		err = invalidLookup(fmt.Sprintf("lookup column %q is not an identifier", c.Column))
+		return err
 	}
 	switch c.Op {
 	case LookupOpEq:
@@ -363,7 +400,8 @@ func (c *LookupCond) validate() error {
 			return err
 		}
 		if stored == nil {
-			return invalidLookup(fmt.Sprintf("lookup column %q compares with NULL; use WhereNull", c.Column))
+			err = invalidLookup(fmt.Sprintf("lookup column %q compares with NULL; use WhereNull", c.Column))
+			return err
 		}
 	case LookupOpIn:
 		for _, v := range c.Values {
@@ -372,17 +410,21 @@ func (c *LookupCond) validate() error {
 				return err
 			}
 			if stored == nil {
-				return invalidLookup(fmt.Sprintf("lookup column %q lists NULL; use WhereNull", c.Column))
+				err = invalidLookup(fmt.Sprintf("lookup column %q lists NULL; use WhereNull", c.Column))
+				return err
 			}
 		}
 	case LookupOpNull, LookupOpNotNull:
 	case LookupOpMember:
 		if c.Lookup == nil {
-			return invalidLookup(fmt.Sprintf("lookup column %q is a member of no lookup", c.Column))
+			invalidLookupErr := invalidLookup(fmt.Sprintf("lookup column %q is a member of no lookup", c.Column))
+			return invalidLookupErr
 		}
-		return c.Lookup.validateProjecting(1)
+		validateProjectingErr := c.Lookup.validateProjecting(1)
+		return validateProjectingErr
 	default:
-		return invalidLookup(fmt.Sprintf("lookup column %q has unknown operator %q", c.Column, c.Op))
+		invalidLookupErr := invalidLookup(fmt.Sprintf("lookup column %q has unknown operator %q", c.Column, c.Op))
+		return invalidLookupErr
 	}
 	return nil
 }
@@ -390,7 +432,8 @@ func (c *LookupCond) validate() error {
 // invalidLookup is a membership lookup that cannot be built or answered.
 // Only a policy declares one, so it is the server's fault.
 func invalidLookup(msg string) error {
-	return fmt.Errorf("%w: %s", ErrPolicyInvalid, msg)
+	err := fmt.Errorf("%w: %s", ErrPolicyInvalid, msg)
+	return err
 }
 
 // memberNode is the AST node of a membership constraint on field.
@@ -400,8 +443,10 @@ func memberNode(field *FieldSchema, l *Lookup) (*FilterNode, error) {
 		return nil, err
 	}
 	if !core.IsKeyType(field.DataType) {
-		return nil, invalidLookup(fmt.Sprintf("membership on %s field '%s'; a membership tests a scalar field",
+		err = invalidLookup(fmt.Sprintf("membership on %s field '%s'; a membership tests a scalar field",
 			field.DataType, field.ExternalName))
+		return nil, err
 	}
-	return &FilterNode{Field: field, Op: OpMember, Member: l}, nil
+	node := &FilterNode{Field: field, Op: OpMember, Member: l}
+	return node, nil
 }

@@ -25,7 +25,8 @@ func jsonCodesItself(t reflect.Type) bool {
 			return true
 		}
 	}
-	return jsontextMethod(t, "MarshalJSONTo", "Encoder") || jsontextMethod(t, "UnmarshalJSONFrom", "Decoder")
+	ok := jsontextMethod(t, "MarshalJSONTo", "Encoder") || jsontextMethod(t, "UnmarshalJSONFrom", "Decoder")
+	return ok
 }
 
 // jsontextMethod reports t or *t having the method name with
@@ -38,11 +39,13 @@ func jsontextMethod(t reflect.Type, name, param string) bool {
 		}
 		// A concrete type's method takes its receiver first.
 		signature := method.Type
-		if signature.NumIn() != 2 || signature.NumOut() != 1 || signature.Out(0) != reflect.TypeFor[error]() {
+		matched := signature.NumIn() != 2 || signature.NumOut() != 1 || signature.Out(0) != reflect.TypeFor[error]()
+		if matched {
 			continue
 		}
 		arg := signature.In(1)
-		if arg.Kind() == reflect.Pointer && arg.Elem().PkgPath() == "encoding/json/jsontext" && arg.Elem().Name() == param {
+		matched = arg.Kind() == reflect.Pointer && arg.Elem().PkgPath() == "encoding/json/jsontext" && arg.Elem().Name() == param
+		if matched {
 			return true
 		}
 	}
@@ -56,11 +59,13 @@ func jsontextMethod(t reflect.Type, name, param string) bool {
 // 1.27's encoding/json/v2). An untagged one still promotes its fields.
 func jsonDropsPrivateEmbed(sf reflect.StructField, tag string) bool {
 	t := sf.Type
-	if t.Kind() == reflect.Pointer {
+	kind := t.Kind()
+	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
 	if jsonCodesItself(t) {
 		return true
 	}
-	return jsonTagOption(tag, "omitzero") && implementsText(t, reflect.TypeFor[interface{ IsZero() bool }]())
+	ok := jsonTagOption(tag, "omitzero") && implementsText(t, reflect.TypeFor[interface{ IsZero() bool }]())
+	return ok
 }

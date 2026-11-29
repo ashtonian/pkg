@@ -20,7 +20,10 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // EscapeLike returns s as a `$like` pattern matching s literally; append `%`
 // for a prefix match.
-func EscapeLike(s string) string { return likeEscaper.Replace(s) }
+func EscapeLike(s string) string {
+	escapeLike := likeEscaper.Replace(s)
+	return escapeLike
+}
 
 // errLikeTrailingEscape rejects a pattern PostgreSQL would reject at
 // execution ("LIKE pattern must not end with escape character").
@@ -110,7 +113,8 @@ func likeToGlob(pattern string) (string, error) {
 			}
 		}
 	}
-	return b.String(), nil
+	toGlob := b.String()
+	return toGlob, nil
 }
 
 // MatchLike reports whether s matches the LIKE pattern, comparing each
@@ -120,7 +124,8 @@ func likeToGlob(pattern string) (string, error) {
 // rejects it first). It reads the pattern in place, since an evaluator
 // matches one pattern against every row it reads.
 func MatchLike(s, pattern string, fold bool) bool {
-	if checkLike(pattern) != nil {
+	err := checkLike(pattern)
+	if err != nil {
 		return false
 	}
 	si, pi := 0, 0
@@ -160,5 +165,6 @@ func MatchLike(s, pattern string, fold bool) bool {
 }
 
 func runesEqual(a, b rune, fold bool) bool {
-	return a == b || fold && unicode.ToLower(a) == unicode.ToLower(b)
+	ok := a == b || fold && unicode.ToLower(a) == unicode.ToLower(b)
+	return ok
 }

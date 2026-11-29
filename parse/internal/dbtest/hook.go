@@ -21,7 +21,8 @@ type statementHookKey struct{}
 // A test ends or stalls an executor's context at a statement of its choice
 // this way, inside a transaction the executor holds as it would any other.
 func OnStatement(ctx context.Context, hook func(ctx context.Context, query string)) context.Context {
-	return context.WithValue(ctx, statementHookKey{}, hook)
+	valueCtx := context.WithValue(ctx, statementHookKey{}, hook)
+	return valueCtx
 }
 
 // SQLiteDSN is one in-memory SQLite database whose transactions begin
@@ -36,7 +37,8 @@ const SQLiteDSN = ":memory:?_txlock=immediate"
 // do not.
 func Hooked(t testing.TB, d driver.Driver, dsn string) *sql.DB {
 	t.Helper()
-	return HookedPool(t, d, dsn, 1)
+	hooked := HookedPool(t, d, dsn, 1)
+	return hooked
 }
 
 // HookedPool is Hooked on up to conns connections, all kept open, for a
@@ -87,7 +89,8 @@ func (c hookedConn) ExecContext(ctx context.Context, query string, args []driver
 	if !ok {
 		return nil, driver.ErrSkip
 	}
-	return execer.ExecContext(ctx, query, args)
+	execContext, err := execer.ExecContext(ctx, query, args)
+	return execContext, err
 }
 
 func (c hookedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
@@ -99,15 +102,18 @@ func (c hookedConn) QueryContext(ctx context.Context, query string, args []drive
 	if !ok {
 		return nil, driver.ErrSkip
 	}
-	return queryer.QueryContext(ctx, query, args)
+	queryerContext, err := queryer.QueryContext(ctx, query, args)
+	return queryerContext, err
 }
 
 func (c hookedConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	preparer, ok := c.Conn.(driver.ConnPrepareContext)
 	if !ok {
-		return c.Prepare(query)
+		prepareContext, err := c.Prepare(query)
+		return prepareContext, err
 	}
-	return preparer.PrepareContext(ctx, query)
+	prepareContext, err := preparer.PrepareContext(ctx, query)
+	return prepareContext, err
 }
 
 func (c hookedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
@@ -115,7 +121,8 @@ func (c hookedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.
 	if !ok {
 		return nil, errNoBeginTx
 	}
-	return beginner.BeginTx(ctx, opts)
+	beginTx, err := beginner.BeginTx(ctx, opts)
+	return beginTx, err
 }
 
 func (c hookedConn) Ping(ctx context.Context) error {
@@ -123,7 +130,8 @@ func (c hookedConn) Ping(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	return pinger.Ping(ctx)
+	err := pinger.Ping(ctx)
+	return err
 }
 
 func (c hookedConn) ResetSession(ctx context.Context) error {
@@ -131,12 +139,14 @@ func (c hookedConn) ResetSession(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	return resetter.ResetSession(ctx)
+	err := resetter.ResetSession(ctx)
+	return err
 }
 
 func (c hookedConn) IsValid() bool {
 	validator, ok := c.Conn.(driver.Validator)
-	return !ok || validator.IsValid()
+	isValid := !ok || validator.IsValid()
+	return isValid
 }
 
 // Announce calls the hook OnStatement put in ctx, if it has one, with query,
@@ -150,5 +160,6 @@ func Announce(ctx context.Context, query string) error {
 		return nil
 	}
 	hook(ctx, query)
-	return ctx.Err()
+	err := ctx.Err()
+	return err
 }

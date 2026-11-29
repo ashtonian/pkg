@@ -32,7 +32,8 @@ func (o *indexingObserver) StageStart(ctx context.Context, s parse.Stage) contex
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.stages = append(o.stages, s.Name)
-	return context.WithValue(ctx, stageKey{}, len(o.stages)-1)
+	stageStart := context.WithValue(ctx, stageKey{}, len(o.stages)-1)
+	return stageStart
 }
 
 func (o *indexingObserver) StageEnd(context.Context, parse.Stage, parse.StageEnd) {}

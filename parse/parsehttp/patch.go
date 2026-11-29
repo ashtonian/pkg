@@ -15,5 +15,6 @@ import (
 // E2086 and a longer body E2063; a body that could not be read is a
 // *parse.BodyReadError, which WriteError declines.
 func ParsePatch[T any](r *http.Request, res *parse.Resource[T], opts ...parse.PatchOption) (*patch.ParsedPatch, error) {
-	return res.ParsePatchRequest(r.Header.Get("Content-Type"), r.Body, opts...)
+	patchRequest, err := res.ParsePatchRequest(r.Header.Get("Content-Type"), r.Body, opts...)
+	return patchRequest, err
 }

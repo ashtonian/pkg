@@ -67,13 +67,16 @@ func Merge(ours, base, theirs string, markerSize int, st Style, l Labels) (Resul
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
-		return Result{Text: string(out)}, nil
+		merge := Result{Text: string(out)}
+		return merge, nil
 	case errors.As(err, &exit) && exit.ExitCode() >= 1 && exit.ExitCode() <= 127:
 		// The exit status is the number of conflicts.
 	default:
-		return Result{}, fmt.Errorf("git merge-file: %w: %s", err, strings.TrimSpace(stderr.String()))
+		err = fmt.Errorf("git merge-file: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return Result{}, err
 	}
-	return resolve(string(out), inner, markerSize, anchored, st, l)
+	merge, err := resolve(string(out), inner, markerSize, anchored, st, l)
+	return merge, err
 }
 
 // longestMarkerRun is the longest run of one marker character starting a line of b.
@@ -103,7 +106,8 @@ func resolve(merged string, inner, markerSize int, anchored bool, st Style, l La
 	)
 	isMarker := func(line string, c byte) bool {
 		rest, ok := strings.CutPrefix(line, strings.Repeat(string(c), inner))
-		return ok && (rest == "" || rest == "\n" || rest[0] == ' ')
+		isMarker := ok && (rest == "" || rest == "\n" || rest[0] == ' ')
+		return isMarker
 	}
 	var (
 		r            Result
@@ -126,7 +130,8 @@ func resolve(merged string, inner, markerSize int, anchored bool, st Style, l La
 				continue
 			}
 			if isMarker(line, '=') {
-				return Result{}, errors.New("a conflict without its common-ancestor section")
+				err := errors.New("a conflict without its common-ancestor section")
+				return Result{}, err
 			}
 			o = append(o, line)
 		case inBase:
@@ -145,7 +150,8 @@ func resolve(merged string, inner, markerSize int, anchored bool, st Style, l La
 		}
 	}
 	if state != outside {
-		return Result{}, errors.New("an unterminated conflict")
+		err := errors.New("an unterminated conflict")
+		return Result{}, err
 	}
 	r.Text = out.String()
 	return r, nil

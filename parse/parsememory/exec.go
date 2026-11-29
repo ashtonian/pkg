@@ -22,7 +22,8 @@ type executor struct {
 // request is the executor's request of operation name on table, reported
 // to the database's observer.
 func (e executor) request(table string, name core.Operation) backend.Request {
-	return e.db.observing.Request(table, name)
+	request := e.db.observing.Request(table, name)
+	return request
 }
 
 // hold runs the executor's request alone in its transaction, after the
@@ -30,10 +31,12 @@ func (e executor) request(table string, name core.Operation) backend.Request {
 // returned release; outside a transaction it holds nothing.
 func (e executor) hold() (release func()) {
 	if e.txn == nil {
-		return func() {}
+		release = func() {}
+		return release
 	}
 	e.txn.mu.Lock()
-	return e.txn.mu.Unlock
+	release = e.txn.mu.Unlock
+	return release
 }
 
 // view is what the executor's reads read: the transaction's write, or the
@@ -45,7 +48,8 @@ func (e executor) view() (view, error) {
 		return nil, err
 	}
 	if e.txn == nil {
-		return e.db.store.read(), nil
+		p := e.db.store.read()
+		return p, nil
 	}
 	err = e.txn.live()
 	if err != nil {
@@ -72,7 +76,8 @@ func (e executor) write(ctx context.Context, op backend.Request, apply func(*wri
 		return err
 	}
 	if e.txn != nil {
-		return e.underSavepoint(ctx, op, apply)
+		err = e.underSavepoint(ctx, op, apply)
+		return err
 	}
 	var w *write
 	settled := false
@@ -92,7 +97,8 @@ func (e executor) write(ctx context.Context, op backend.Request, apply func(*wri
 		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, core.StageBegin, "", err)
+		err = parse.StatementFailed(op.Table, core.StageBegin, "", err)
+		return err
 	}
 	err = apply(w)
 	if err != nil {
@@ -102,9 +108,11 @@ func (e executor) write(ctx context.Context, op backend.Request, apply func(*wri
 	// A commit releases the writer whether or not it publishes.
 	commit := func(context.Context) error {
 		settled = true
-		return w.commit()
+		commitErr := w.commit()
+		return commitErr
 	}
-	return parse.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, abort))
+	err = parse.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, abort))
+	return err
 }
 
 // underSavepoint runs apply in the executor's transaction, which it holds
@@ -141,7 +149,8 @@ func (e executor) underSavepoint(ctx context.Context, op backend.Request, apply 
 		return nil
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
+		err = parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
+		return err
 	}
 	err = apply(w)
 	returned = true
@@ -174,7 +183,8 @@ func runStage(ctx context.Context, op backend.Request, name core.StageName, rela
 	if err == nil || refused {
 		return err
 	}
-	return parse.StatementFailed(op.Table, name, relation, err)
+	err = parse.StatementFailed(op.Table, name, relation, err)
+	return err
 }
 
 // refusal is the provider's refusal of a request, which it finds only as a
@@ -185,7 +195,10 @@ func runStage(ctx context.Context, op backend.Request, name core.StageName, rela
 // so it names no stage (runStage).
 type refusal struct{ err error }
 
-func (r *refusal) Error() string { return r.err.Error() }
+func (r *refusal) Error() string {
+	msg := r.err.Error()
+	return msg
+}
 func (r *refusal) Unwrap() error { return r.err }
 
 // refuse marks err, a refusal of the request, as one; nil for nil.
@@ -199,7 +212,8 @@ func refuse(err error) error {
 
 func (e executor) Query(_ context.Context, req backend.QueryRequest, _ backend.QuerySink) error {
 	unsupported := &parse.UnsupportedError{Provider: Name, Capability: backend.Query.String()}
-	return fmt.Errorf("parse: %s: %w", req.Resource.Table, unsupported)
+	err := fmt.Errorf("parse: %s: %w", req.Resource.Table, unsupported)
+	return err
 }
 
 // database is the provider's database as a backend.DB, which declares the
@@ -214,7 +228,8 @@ func newDatabase(db *Database) database {
 }
 
 func (d database) Declare(res *backend.Resource) error {
-	return d.db.catalog.declare(res)
+	err := d.db.catalog.declare(res)
+	return err
 }
 
 // Begin begins a transaction that lasts until Commit or Rollback, waiting
@@ -237,7 +252,8 @@ func (d database) Begin(ctx context.Context) (backend.Tx, error) {
 		return err
 	})
 	if err != nil {
-		return nil, parse.StatementFailed("", core.StageBegin, "", err)
+		err = parse.StatementFailed("", core.StageBegin, "", err)
+		return nil, err
 	}
 	handed = true
 	begun := transaction{executor: executor{db: d.db, txn: txn}, op: op}
@@ -270,12 +286,15 @@ type transaction struct {
 // when the observer panics before the commit runs, so the writer is
 // released either way.
 func (t transaction) Commit(ctx context.Context) error {
-	return t.op.Settle(ctx, core.StageCommit, t.txn.Commit, t.txn.Rollback)
+	err := t.op.Settle(ctx, core.StageCommit, t.txn.Commit, t.txn.Rollback)
+	return err
 }
 
 func (t transaction) Rollback(ctx context.Context) error {
 	if !t.op.Observed() || t.txn.done() {
-		return t.txn.Rollback(ctx)
+		err := t.txn.Rollback(ctx)
+		return err
 	}
-	return t.op.Settle(ctx, core.StageRollback, t.txn.Rollback, t.txn.Rollback)
+	err := t.op.Settle(ctx, core.StageRollback, t.txn.Rollback, t.txn.Rollback)
+	return err
 }

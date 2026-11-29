@@ -35,7 +35,8 @@ func assertParseCode(t *testing.T, err error, code core.Code) {
 	if !errors.As(err, &pe) {
 		t.Fatalf("expected *core.ParseError, got %T: %v", err, err)
 	}
-	if pe.Code != code.String() {
+	codeString := code.String()
+	if pe.Code != codeString {
 		t.Fatalf("expected code %s, got %s (%v)", code.String(), pe.Code, err)
 	}
 }
@@ -94,7 +95,8 @@ type loweredNames struct{}
 func (loweredNames) MapColumn(table, column string, _ core.FieldType) string {
 	expr := `"` + table + `"."` + column + `"`
 	if column == "name" {
-		return "lower(" + expr + ")"
+		mapColumn := "lower(" + expr + ")"
+		return mapColumn
 	}
 	return expr
 }
@@ -297,7 +299,11 @@ func TestCursorPlanToken_MirrorsBuildKeys(t *testing.T) {
 	if token.Fields[1].Direction != filter.SortDesc {
 		t.Errorf("expected tie-breaker to inherit primary direction, got %s", token.Fields[1].Direction)
 	}
-	if _, err := plan.Token(false, func(string) (any, error) { return nil, fmt.Errorf("boom") }); err == nil {
+	_, err = plan.Token(false, func(string) (any, error) {
+		boomErr := fmt.Errorf("boom")
+		return nil, boomErr
+	})
+	if err == nil {
 		t.Fatal("getter error must surface")
 	}
 }

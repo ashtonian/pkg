@@ -13,7 +13,7 @@ import (
 // configuration decoding and unknown-key checks are unchanged. Calls accumulate.
 func WithKnownVariables(names ...string) Option {
 	owned := append([]string(nil), names...)
-	return func(o *options) {
+	option := func(o *options) {
 		if o.knownVariables == nil {
 			o.knownVariables = map[string]bool{}
 		}
@@ -21,13 +21,15 @@ func WithKnownVariables(names ...string) Option {
 			o.knownVariables[name] = true
 		}
 	}
+	return option
 }
 
 // WithVariableFilter claims otherwise unmatched environment variable names for
 // which claimed returns true. It sees names only, never values. A nil predicate
 // clears the filter. The last call wins.
 func WithVariableFilter(claimed func(name string) bool) Option {
-	return func(o *options) { o.variableFilter = claimed }
+	option := func(o *options) { o.variableFilter = claimed }
+	return option
 }
 
 func checkEnvRef(f reflect.StructField) error {
@@ -38,7 +40,8 @@ func checkEnvRef(f reflect.StructField) error {
 	t := derefType(f.Type)
 	valid := t.Kind() == reflect.String || t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.String
 	if (value != "true" && value != "false") || !valid {
-		return fmt.Errorf("%w: field %s has envref:%q; want true or false on a string or []string", ErrSchema, f.Name, value)
+		err := fmt.Errorf("%w: field %s has envref:%q; want true or false on a string or []string", ErrSchema, f.Name, value)
+		return err
 	}
 	return nil
 }
@@ -73,11 +76,14 @@ func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool
 					continue
 				}
 				if err != nil {
-					return fmt.Errorf("%w: reading environment references: %w", ErrSchema, err)
+					err = fmt.Errorf("%w: reading environment references: %w", ErrSchema, err)
+					return err
 				}
-				if f.sf.Tag.Get("envref") == "true" {
+				envref := f.sf.Tag.Get("envref")
+				if envref == "true" {
 					ref := derefValue(fv)
-					switch ref.Kind() {
+					kind := ref.Kind()
+					switch kind {
 					case reflect.String:
 						names[ref.String()] = true
 					case reflect.Slice:
@@ -86,12 +92,14 @@ func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool
 						}
 					}
 				}
-				if err := walk(f.node, fv); err != nil {
+				err = walk(f.node, fv)
+				if err != nil {
 					return err
 				}
 			}
 		case nodeMap, nodeList:
-			if v.Kind() != reflect.Array {
+			kind := v.Kind()
+			if kind != reflect.Array {
 				if v.IsNil() {
 					return nil
 				}
@@ -105,13 +113,15 @@ func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool
 			if n.kind == nodeMap {
 				it := v.MapRange()
 				for it.Next() {
-					if err := walk(n.elem, it.Value()); err != nil {
+					err := walk(n.elem, it.Value())
+					if err != nil {
 						return err
 					}
 				}
 			} else {
 				for i := range v.Len() {
-					if err := walk(n.elem, v.Index(i)); err != nil {
+					err := walk(n.elem, v.Index(i))
+					if err != nil {
 						return err
 					}
 				}

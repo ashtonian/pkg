@@ -122,7 +122,8 @@ func TestJSONFieldsOf_NamesWhatEncodingJSONWrites(t *testing.T) {
 			assert.ElementsMatch(t, slices.Collect(maps.Keys(written)), named)
 
 			for f := range walk.Fields() {
-				if f.Type().Kind() != reflect.Int {
+				kind := f.Type().Kind()
+				if kind != reflect.Int {
 					continue
 				}
 				var seven any = 7
@@ -170,13 +171,19 @@ func TestJSONFieldsOf_RefusesUnreadableTags(t *testing.T) {
 // it inherits neither MarshalJSON and encoding/json writes it by its fields.
 type docSelfA struct{ X int }
 
-func (docSelfA) MarshalJSON() ([]byte, error) { return []byte(`"a"`), nil }
+func (docSelfA) MarshalJSON() ([]byte, error) {
+	data := []byte(`"a"`)
+	return data, nil
+}
 
 type docSelfB struct {
 	Y int `json:"y"`
 }
 
-func (docSelfB) MarshalJSON() ([]byte, error) { return []byte(`"b"`), nil }
+func (docSelfB) MarshalJSON() ([]byte, error) {
+	data := []byte(`"b"`)
+	return data, nil
+}
 
 type docCollide struct {
 	docSelfA

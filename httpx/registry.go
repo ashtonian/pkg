@@ -36,7 +36,8 @@ func (r *registry[V]) load(name string) (V, bool) {
 func (r *registry[V]) names() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return slices.Sorted(maps.Keys(r.m))
+	names := slices.Sorted(maps.Keys(r.m))
+	return names
 }
 
 // compressorFactories holds a factory per encoding, so every transport gets
@@ -59,12 +60,14 @@ func GetCompressor(encoding string) (Compressor, bool) {
 	if !ok {
 		return nil, false
 	}
-	return factory(), true
+	compressor := factory()
+	return compressor, true
 }
 
 // RegisteredEncodings returns the registered encoding names, sorted.
 func RegisteredEncodings() []string {
-	return compressorFactories.names()
+	registeredEncodings := compressorFactories.names()
+	return registeredEncodings
 }
 
 // HasCompressor reports whether a compressor is registered for the encoding.
@@ -101,7 +104,8 @@ func (r *codecRegistry) store(key string, c Codec) {
 func (r *codecRegistry) keyList() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return slices.Clone(r.keys)
+	keyList := slices.Clone(r.keys)
+	return keyList
 }
 
 func (r *codecRegistry) load(key string) (Codec, bool) {
@@ -151,13 +155,15 @@ func GetCodec(contentType string) (Codec, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return codecs.load(key)
+	codec, ok := codecs.load(key)
+	return codec, ok
 }
 
 // RegisteredCodecs returns the registered codecs sorted by media type, so
 // the Accept header built from them is the same on every request.
 func RegisteredCodecs() []Codec {
-	return codecs.values()
+	registeredCodecs := codecs.values()
+	return registeredCodecs
 }
 
 // HasCodec reports whether a codec is registered for the media type.
@@ -176,8 +182,10 @@ func mediaTypeKey(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, subtype, ok := strings.Cut(mediaType, "/"); !ok || subtype == "" {
-		return "", fmt.Errorf("media type %q has no subtype", value)
+	_, subtype, ok := strings.Cut(mediaType, "/")
+	if !ok || subtype == "" {
+		err = fmt.Errorf("media type %q has no subtype", value)
+		return "", err
 	}
 	return mediaType, nil
 }
@@ -189,9 +197,11 @@ func codecKey(c Codec) (string, error) {
 	key, err := mediaTypeKey(contentType)
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("codec content type %q: %w", contentType, err)
+		err = fmt.Errorf("codec content type %q: %w", contentType, err)
+		return "", err
 	case strings.Contains(key, "*"):
-		return "", fmt.Errorf("codec content type %q is a media range, not a media type", contentType)
+		err = fmt.Errorf("codec content type %q is a media range, not a media type", contentType)
+		return "", err
 	}
 	return key, nil
 }

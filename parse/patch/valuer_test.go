@@ -28,7 +28,10 @@ func (a *amount) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (a amount) MarshalJSON() ([]byte, error) { return []byte(`"` + a.text + `"`), nil }
+func (a amount) MarshalJSON() ([]byte, error) {
+	data := []byte(`"` + a.text + `"`)
+	return data, nil
+}
 
 func (a amount) Value() (driver.Value, error) { return a.text, nil }
 

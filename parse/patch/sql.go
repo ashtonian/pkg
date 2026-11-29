@@ -134,12 +134,14 @@ type patchSQLConfig struct {
 // n+1, as with filter.WithStartParam, so one zero-based offset composes
 // both builders. Default 0 (first placeholder $1).
 func WithStartParam(n int) PatchSQLOption {
-	return func(c *patchSQLConfig) { c.startParam = n }
+	patchSQLOption := func(c *patchSQLConfig) { c.startParam = n }
+	return patchSQLOption
 }
 
 // WithAutoTimestamp adds an automatic timestamp column to the SET clause.
 func WithAutoTimestamp(col string) PatchSQLOption {
-	return func(c *patchSQLConfig) { c.autoTimestamp = col }
+	patchSQLOption := func(c *patchSQLConfig) { c.autoTimestamp = col }
+	return patchSQLOption
 }
 
 // WithAutoTimestampSQL is WithAutoTimestamp with the column set to a SQL
@@ -147,25 +149,29 @@ func WithAutoTimestamp(col string) PatchSQLOption {
 // repository whose other writes stamp the database's clock: two clocks make
 // timestamps incomparable once they skew.
 func WithAutoTimestampSQL(col, expr string) PatchSQLOption {
-	return func(c *patchSQLConfig) { c.autoTimestamp, c.autoTimestampSQL = col, expr }
+	patchSQLOption := func(c *patchSQLConfig) { c.autoTimestamp, c.autoTimestampSQL = col, expr }
+	return patchSQLOption
 }
 
 // WithIncrement also sets col to one more than it holds — a version the
 // server moves on every write (once, even if the patch sets it). Each
 // WithIncrement adds a column.
 func WithIncrement(col string) PatchSQLOption {
-	return func(c *patchSQLConfig) { c.increments = append(c.increments, col) }
+	patchSQLOption := func(c *patchSQLConfig) { c.increments = append(c.increments, col) }
+	return patchSQLOption
 }
 
 // WithTimeFunc overrides the function used to generate timestamps.
 func WithTimeFunc(fn func() time.Time) PatchSQLOption {
-	return func(c *patchSQLConfig) { c.timeFunc = fn }
+	patchSQLOption := func(c *patchSQLConfig) { c.timeFunc = fn }
+	return patchSQLOption
 }
 
 // WithChangePredicate also renders PatchSQLResult.ChangePredicate, the
 // condition under which the SET clause changes a row.
 func WithChangePredicate() PatchSQLOption {
-	return func(c *patchSQLConfig) { c.changePredicate = true }
+	patchSQLOption := func(c *patchSQLConfig) { c.changePredicate = true }
+	return patchSQLOption
 }
 
 // newPatchSQLConfig is the configuration opts make.
@@ -180,9 +186,11 @@ func newPatchSQLConfig(opts []PatchSQLOption) *patchSQLConfig {
 // now is the time the configuration stamps a row with.
 func (cfg *patchSQLConfig) now() time.Time {
 	if cfg.timeFunc == nil {
-		return time.Now().UTC()
+		now := time.Now().UTC()
+		return now
 	}
-	return cfg.timeFunc()
+	now := cfg.timeFunc()
+	return now
 }
 
 // BuildPatchSQL converts a ParsedPatch into a SQL SET clause and a list
@@ -191,8 +199,9 @@ func (cfg *patchSQLConfig) now() time.Time {
 //
 // Scalar-column operations fold, in order, into ONE assignment per column:
 // replace/add set the column to the value, remove sets it to NULL,
-// array_append appends and an RFC 7396 merge merges into whatever the
-// column holds at that point in the sequence. One assignment per operation
+// array_append and an add at a native array's end ("/tags/-") append, and
+// an RFC 7396 merge merges into whatever the column holds at that point in
+// the sequence. One assignment per operation
 // would lose every write but the last to a repeated column (SQLite keeps
 // the last duplicate assignment). Operations before a column's final
 // replace/add/remove are overwritten and bind no placeholder. Columns appear
@@ -215,9 +224,9 @@ func (cfg *patchSQLConfig) now() time.Time {
 // reports it.
 //
 // Operations SQL cannot express are rejected, never skipped: test (E2068),
-// move/copy, an array element and a member whose name reads as an array
-// index where the document's type does not make its parent an object
-// (E2070). Apply those through the typed document path instead. What the
+// move/copy, an array element other than an add at a native array's end,
+// and a member whose name reads as an array index where the document's
+// type does not make its parent an object (E2070). Apply those through the typed document path instead. What the
 // composition refuses is refused before anything is rendered, so a patch
 // every store refuses is refused alike whatever dialect it is rendered for.
 func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
@@ -226,7 +235,8 @@ func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOptio
 	if err != nil {
 		return nil, err
 	}
-	return c.render(dialect, cfg)
+	patchSQL, err := c.render(dialect, cfg)
+	return patchSQL, err
 }
 
 // SQL renders the update for d with the rendering options, WithStartParam
@@ -236,9 +246,11 @@ func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOptio
 func (c *ComposedPatch) SQL(d SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
 	if cfg.autoTimestamp != "" || len(cfg.increments) > 0 || cfg.timeFunc != nil {
-		return nil, errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
+		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
+		return nil, err
 	}
-	return c.render(d, cfg)
+	sql, err := c.render(d, cfg)
+	return sql, err
 }
 
 // render is the update's SQL for d, its placeholders after cfg.startParam.
@@ -258,7 +270,8 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 		if cfg.changePredicate {
 			changed, err := changedSQL(d, d.QuoteIdent(ch.column), write)
 			if err != nil {
-				return nil, dialectError("change predicate", fieldPath(ch.ops[0]), err)
+				err = dialectError("change predicate", fieldPath(ch.ops[0]), err)
+				return nil, err
 			}
 			changes = append(changes, changed)
 		}
@@ -288,7 +301,7 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 	for i, assignment := range b.assignments {
 		clauses[i] = d.QuoteIdent(assignment.Column) + " = " + assignment.Expression
 	}
-	return &PatchSQLResult{
+	patchSQLResult := &PatchSQLResult{
 		SetClause:       strings.Join(clauses, ", "),
 		Assignments:     b.assignments,
 		Args:            b.args,
@@ -298,7 +311,8 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 		Preconditions:   slices.Clone(c.preconditions),
 		Empty:           len(b.assignments) == 0 && len(c.relations) == 0,
 		RelationOps:     slices.Clone(c.relations),
-	}, nil
+	}
+	return patchSQLResult, nil
 }
 
 // changedSQL is the null-safe condition, one or more terms to OR, that col
@@ -307,15 +321,18 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 func changedSQL(d SQLDialect, col string, w columnWrite) (string, error) {
 	switch {
 	case w.members:
-		return d.ChangedDocumentCondition(col, w.expr)
+		sql, err := d.ChangedDocumentCondition(col, w.expr)
+		return sql, err
 	case w.expr == "NULL":
-		return col + " IS NOT NULL", nil
+		sql := col + " IS NOT NULL"
+		return sql, nil
 	}
 	var t core.TypeInfo
 	if w.schema != nil {
 		t = pathType(w.schema)
 	}
-	return d.ChangedCondition(col, w.expr, t)
+	sql, err := d.ChangedCondition(col, w.expr, t)
+	return sql, err
 }
 
 // dialectError is err, which the dialect returned rendering what of the
@@ -323,7 +340,8 @@ func changedSQL(d SQLDialect, col string, w columnWrite) (string, error) {
 // else wrapped with what and path.
 func dialectError(what, path string, err error) error {
 	if !errors.Is(err, core.CodeOpNotSQLCompilable) {
-		return fmt.Errorf("%s for %s: %w", what, path, err)
+		err = fmt.Errorf("%s for %s: %w", what, path, err)
+		return err
 	}
 	why := err.Error()
 	refusal, ok := errors.AsType[*core.ParseError](err)
@@ -335,13 +353,28 @@ func dialectError(what, path string, err error) error {
 	return pe
 }
 
+// storageError is err, from writing the value at path as its column stores
+// it, as the write's error: a value no provider stores
+// (core.ErrIntegerBeyondStorage) is the request's E2077 naming path, before
+// any statement runs; anything else is the server's.
+func storageError(path string, err error) error {
+	if errors.Is(err, core.ErrIntegerBeyondStorage) {
+		err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("value for %s: %v", path, err),
+			core.WithPath(path), core.WithCause(err))
+		return err
+	}
+	err = fmt.Errorf("marshaling value for %s: %w", path, err)
+	return err
+}
+
 // fieldPath is the path of the field op writes, or a member of.
 func fieldPath(op *PatchOperation) string {
 	tokens, err := core.ParsePointer(op.Path)
 	if err != nil || len(tokens) == 0 {
 		return op.Path
 	}
-	return core.FormatPointer(tokens[0])
+	path := core.FormatPointer(tokens[0])
+	return path
 }
 
 // serverColumns are the columns the server writes on every update: the
@@ -350,21 +383,25 @@ func serverColumns(cfg *patchSQLConfig) (map[string]bool, error) {
 	cols := map[string]bool{}
 	add := func(col string) error {
 		if !core.IsIdentifier(col) {
-			return fmt.Errorf("patch: server column %q is not an identifier", col)
+			err := fmt.Errorf("patch: server column %q is not an identifier", col)
+			return err
 		}
 		if cols[col] {
-			return fmt.Errorf("patch: server column %q is named twice", col)
+			err := fmt.Errorf("patch: server column %q is named twice", col)
+			return err
 		}
 		cols[col] = true
 		return nil
 	}
 	if cfg.autoTimestamp != "" {
-		if err := add(cfg.autoTimestamp); err != nil {
+		err := add(cfg.autoTimestamp)
+		if err != nil {
 			return nil, err
 		}
 	}
 	for _, col := range cfg.increments {
-		if err := add(col); err != nil {
+		err := add(col)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -378,18 +415,23 @@ func checkSQLCompilable(op *PatchOperation) error {
 		// A caller sending [test, replace] means the replace to be
 		// conditional, and the compiled UPDATE cannot make it so: dropping
 		// the test would leave that intent unenforced, so it is refused.
-		return core.NewError(ECodeTestOpSQL, fmt.Sprintf("test op for %s cannot be compiled to SQL; conditional update is not supported — verify with a read or use ApplyValidatedPatch", op.Path),
+		err := core.NewError(ECodeTestOpSQL, fmt.Sprintf("test op for %s cannot be compiled to SQL; conditional update is not supported — verify with a read or use ApplyValidatedPatch", op.Path),
 			core.WithPath(op.Path))
+		return err
 	case PatchOpMove, PatchOpCopy:
-		return core.NewError(ECodeOpNotSQLCompilable, fmt.Sprintf("%s op for %s cannot be compiled to SQL — apply via ApplyValidatedPatch", op.Op, op.Path),
+		err := core.NewError(ECodeOpNotSQLCompilable, fmt.Sprintf("%s op for %s cannot be compiled to SQL — apply via ApplyValidatedPatch", op.Op, op.Path),
 			core.WithPath(op.Path))
+		return err
 	case PatchOpReplace, PatchOpAdd, PatchOpRemove, PatchOpArrayAppend:
 	default:
-		return core.NewError(ECodeOpNotSQLCompilable, fmt.Sprintf("op %q for %s cannot be compiled to SQL", op.Op, op.Path),
+		err := core.NewError(ECodeOpNotSQLCompilable, fmt.Sprintf("op %q for %s cannot be compiled to SQL", op.Op, op.Path),
 			core.WithPath(op.Path))
+		return err
 	}
-	if op.Op == PatchOpArrayAppend && strings.Contains(strings.TrimPrefix(op.Path, "/"), "/") {
-		return notCompilable(op, fmt.Sprintf("array_append on %s, below a field, compiles to SQL only for a native array column", op.Path))
+	matched := op.Op == PatchOpArrayAppend && strings.Contains(strings.TrimPrefix(op.Path, "/"), "/")
+	if matched {
+		err := notCompilable(op, fmt.Sprintf("array_append on %s, below a field, compiles to SQL only for a native array column", op.Path))
+		return err
 	}
 	return nil
 }
@@ -448,10 +490,10 @@ type SQLDialect interface {
 	// merges as {} (RFC 7396 §2).
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
 
-	// ArrayAppend appends element to the native array expression array, a
-	// NULL array as an empty one, so the first append to a fresh column
-	// yields a one-element array.
-	ArrayAppend(array string, element any, bind func(any) string) (string, error)
+	// ArrayAppend appends element, a value of the array's element type t,
+	// to the native array expression array, a NULL array as an empty one,
+	// so the first append to a fresh column yields a one-element array.
+	ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
 
 	// MemberDocument is the JSON document column expression expr holds,
 	// as the member methods read and write it.
@@ -508,17 +550,25 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		op := ch.ops[0]
 		expr, err := b.dialect.MergePatch(col, ch.merge, b.bind)
 		if err != nil {
-			return columnWrite{}, dialectError(string(op.Op), op.Path, err)
+			err = dialectError(string(op.Op), op.Path, err)
+			return columnWrite{}, err
 		}
 		merged := columnWrite{expr: expr, schema: ch.schema}
 		return merged, nil
 	case changeAppend:
 		expr := col
+		array := pathType(ch.ops[0].columnSchema())
+		elem := core.TypeInfo{Type: array.Elem, NumberKind: array.NumberKind}
 		for _, op := range ch.appends {
 			var err error
-			expr, err = b.dialect.ArrayAppend(expr, op.Value, b.bind)
+			expr, err = b.dialect.ArrayAppend(expr, op.appended(), elem, b.bind)
+			if errors.Is(err, core.ErrIntegerBeyondStorage) {
+				err = storageError(op.Path, err)
+				return columnWrite{}, err
+			}
 			if err != nil {
-				return columnWrite{}, dialectError(string(op.Op), op.Path, err)
+				err = dialectError(string(op.Op), op.Path, err)
+				return columnWrite{}, err
 			}
 		}
 		appended := columnWrite{expr: expr, schema: ch.schema}
@@ -526,7 +576,8 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	case changeMembers:
 		doc, err := b.dialect.MemberDocument(col)
 		if err != nil {
-			return columnWrite{}, dialectError("document", fieldPath(ch.ops[0]), err)
+			err = dialectError("document", fieldPath(ch.ops[0]), err)
+			return columnWrite{}, err
 		}
 		for _, e := range ch.edits {
 			if e.op.Op == PatchOpRemove {
@@ -535,7 +586,8 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 				doc, err = b.dialect.SetMember(doc, e.member, e.value, b.bind)
 			}
 			if err != nil {
-				return columnWrite{}, dialectError(string(e.op.Op), e.op.Path, err)
+				err = dialectError(string(e.op.Op), e.op.Path, err)
+				return columnWrite{}, err
 			}
 		}
 		members := columnWrite{expr: doc, members: true}
@@ -547,7 +599,8 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	}
 	val, err := b.dialect.MarshalValue(ch.value, pathType(ch.base.Schema))
 	if err != nil {
-		return columnWrite{}, fmt.Errorf("marshaling value for %s: %w", ch.base.Path, err)
+		err = storageError(ch.base.Path, err)
+		return columnWrite{}, err
 	}
 	bound := columnWrite{expr: b.bind(val), schema: ch.schema}
 	return bound, nil
@@ -559,16 +612,18 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 func buildRelationPatchOp(op *PatchOperation) (RelationPatchOp, error) {
 	verb, err := relationVerbFromOp(op.Op)
 	if err != nil {
-		return RelationPatchOp{}, core.NewError(ECodeRelationVerbNotAllowed, fmt.Sprintf("op %q not allowed on relation path %q", op.Op, op.Path),
+		err = core.NewError(ECodeRelationVerbNotAllowed, fmt.Sprintf("op %q not allowed on relation path %q", op.Op, op.Path),
 			core.WithPath(op.Path))
+		return RelationPatchOp{}, err
 	}
 	values, _ := core.AnySlice(op.Value)
-	return RelationPatchOp{
+	relationPatchOp := RelationPatchOp{
 		Field:  strings.TrimPrefix(op.Path, "/"),
 		Schema: op.Schema.Relation,
 		Verb:   verb,
 		Values: values,
-	}, nil
+	}
+	return relationPatchOp, nil
 }
 
 func relationVerbFromOp(op PatchOp) (RelationVerb, error) {
@@ -580,14 +635,17 @@ func relationVerbFromOp(op PatchOp) (RelationVerb, error) {
 	case PatchOpRemove:
 		return RelationVerbRemove, nil
 	default:
-		return "", fmt.Errorf("op %q has no relation-verb mapping", op)
+		err := fmt.Errorf("op %q has no relation-verb mapping", op)
+		return "", err
 	}
 }
 
 func columnName(op *PatchOperation) (string, error) {
-	if op.Schema != nil && op.Schema.SQLColumn != "" {
-		return op.Schema.SQLColumn, nil
+	schema := op.columnSchema()
+	if schema != nil && schema.SQLColumn != "" {
+		return schema.SQLColumn, nil
 	}
 	// The request's path text is never a SQL identifier.
-	return "", fmt.Errorf("path %s: %w", op.Path, ErrSQLColumnMissing)
+	err := fmt.Errorf("path %s: %w", op.Path, ErrSQLColumnMissing)
+	return "", err
 }

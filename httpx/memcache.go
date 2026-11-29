@@ -39,13 +39,15 @@ type MemoryCacheOption func(*MemoryCache)
 
 // WithMaxEntries caps the number of stored responses.
 func WithMaxEntries(n int) MemoryCacheOption {
-	return func(c *MemoryCache) { c.maxEntries = n }
+	memoryCacheOption := func(c *MemoryCache) { c.maxEntries = n }
+	return memoryCacheOption
 }
 
 // WithMaxBytes caps the total size of stored bodies and headers. A single
 // response larger than the cap is not stored.
 func WithMaxBytes(n int64) MemoryCacheOption {
-	return func(c *MemoryCache) { c.maxBytes = n }
+	memoryCacheOption := func(c *MemoryCache) { c.maxBytes = n }
+	return memoryCacheOption
 }
 
 // NewMemoryCache creates a bounded in-memory cache. Defaults:
@@ -67,7 +69,8 @@ func NewMemoryCache(opts ...MemoryCacheOption) (*MemoryCache, error) {
 	if c.maxBytes < 1 {
 		errs = append(errs, invalidConfig("memory cache: WithMaxBytes must be >= 1, got %d", c.maxBytes))
 	}
-	if err := errors.Join(errs...); err != nil {
+	err := errors.Join(errs...)
+	if err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -75,12 +78,14 @@ func NewMemoryCache(opts ...MemoryCacheOption) (*MemoryCache, error) {
 
 // Get returns the stored response for key, if it has not expired.
 func (c *MemoryCache) Get(ctx context.Context, key string) (*CachedResponse, bool, error) {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return nil, false, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	err = ctx.Err()
+	if err != nil {
 		return nil, false, err
 	}
 	el, ok := c.items[key]
@@ -88,7 +93,8 @@ func (c *MemoryCache) Get(ctx context.Context, key string) (*CachedResponse, boo
 		return nil, false, nil
 	}
 	e := el.Value.(*memoryCacheEntry)
-	if !e.expires.IsZero() && time.Now().After(e.expires) {
+	matched := !e.expires.IsZero() && time.Now().After(e.expires)
+	if matched {
 		c.remove(el)
 		return nil, false, nil
 	}
@@ -99,16 +105,19 @@ func (c *MemoryCache) Get(ctx context.Context, key string) (*CachedResponse, boo
 // Set stores value under key for ttl; ttl <= 0 means no expiry (the entry
 // still leaves on eviction). Stored values must not be modified afterwards.
 func (c *MemoryCache) Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return err
 	}
 	size := responseSize(key, value)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	err = ctx.Err()
+	if err != nil {
 		return err
 	}
-	if el, ok := c.items[key]; ok {
+	el, ok := c.items[key]
+	if ok {
 		c.remove(el)
 	}
 	if size > c.maxBytes {
@@ -128,15 +137,18 @@ func (c *MemoryCache) Set(ctx context.Context, key string, value *CachedResponse
 
 // Delete removes key.
 func (c *MemoryCache) Delete(ctx context.Context, key string) error {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	err = ctx.Err()
+	if err != nil {
 		return err
 	}
-	if el, ok := c.items[key]; ok {
+	el, ok := c.items[key]
+	if ok {
 		c.remove(el)
 	}
 	return nil
@@ -146,7 +158,8 @@ func (c *MemoryCache) Delete(ctx context.Context, key string) error {
 func (c *MemoryCache) Len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.order.Len()
+	order := c.order.Len()
+	return order
 }
 
 // Bytes returns the accounted size of stored responses.

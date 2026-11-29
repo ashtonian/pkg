@@ -26,7 +26,8 @@ type DBSection struct {
 // a root config's — so Kong is the only caller.
 func (d *DBSection) Validate() error {
 	if d.Host == "unreachable" {
-		return errors.New("db.host is unreachable")
+		err := errors.New("db.host is unreachable")
+		return err
 	}
 	return nil
 }
@@ -44,7 +45,8 @@ type ServeConfig struct {
 // Kong's defaults alone make.
 func (c *ServeConfig) Validate() error {
 	if c.Port == 8080 && c.DB.Host == "localhost" {
-		return errors.New("refusing the all-default config")
+		err := errors.New("refusing the all-default config")
+		return err
 	}
 	return nil
 }
@@ -106,7 +108,8 @@ func parseLoadCLI(t *testing.T, environ []string, args ...string) (*loadCLI, *ko
 	)
 	require.NoError(t, err)
 	kctx, err := parser.Parse(args)
-	return &cli, kctx, err
+	p := &cli
+	return p, kctx, err
 }
 
 // The issue's repro: an environment-only invocation passes the config's
@@ -133,7 +136,8 @@ func TestLoad_InvalidLoadedConfigFailsTheLoad(t *testing.T) {
 	var cli loadCLI
 	parser, err := kong.New(&cli,
 		Load(t.Context(), &cli.Serve.ServeConfig, []string{"APP"}, func(*kong.Context) ([]config.Option, error) {
-			return []config.Option{config.WithEnviron(func() []string { return nil })}, nil
+			opts := []config.Option{config.WithEnviron(func() []string { return nil })}
+			return opts, nil
 		}),
 		kong.Writers(&bytes.Buffer{}, &stderr),
 		kong.Exit(func(code int) { exit = code }),
@@ -248,10 +252,11 @@ func TestLoad_KongValidatesThePostLoadValue(t *testing.T) {
 		} `cmd:""`
 	}
 	parser, err := kong.New(&cli, Load(t.Context(), &cli.Serve.normalized, nil, func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithPostLoad(func(_ context.Context, c *normalized) error {
+		opts := []config.Option{config.WithPostLoad(func(_ context.Context, c *normalized) error {
 			c.Level = strings.ToLower(c.Level)
 			return nil
-		})}, nil
+		})}
+		return opts, nil
 	}))
 	require.NoError(t, err)
 	_, err = parser.Parse([]string{"serve", "--level", "DEBUG"})
@@ -264,8 +269,10 @@ type normalized struct {
 }
 
 func (n *normalized) Validate() error {
-	if n.Level != strings.ToLower(n.Level) {
-		return errors.New("level is not normalized")
+	lower := strings.ToLower(n.Level)
+	if n.Level != lower {
+		err := errors.New("level is not normalized")
+		return err
 	}
 	return nil
 }
@@ -282,7 +289,8 @@ func TestLoad_PointerSectionKeepsKongsAllocation(t *testing.T) {
 	}
 	var cli withPointer
 	parser, err := kong.New(&cli, Load(t.Context(), &cli, nil, func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithDefaults(map[string]any{"db.port": 5432})}, nil
+		opts := []config.Option{config.WithDefaults(map[string]any{"db.port": 5432})}
+		return opts, nil
 	}))
 	require.NoError(t, err)
 	allocated := cli.DB
@@ -312,7 +320,11 @@ func TestLoad_KongResolverDoesNotOverrideTheLoad(t *testing.T) {
 	})
 	parser, err := kong.New(&cli, kong.Resolvers(resolver),
 		Load(t.Context(), &cli.Serve.ServeConfig, []string{"APP"}, func(*kong.Context) ([]config.Option, error) {
-			return []config.Option{config.WithEnviron(func() []string { return []string{"APP_PORT=9000"} })}, nil
+			opts := []config.Option{config.WithEnviron(func() []string {
+				environ := []string{"APP_PORT=9000"}
+				return environ
+			})}
+			return opts, nil
 		}))
 	require.NoError(t, err)
 	_, err = parser.Parse([]string{"serve"})
@@ -328,7 +340,8 @@ func TestLoad_OnePrefixListForHelpAndLoad(t *testing.T) {
 	}
 	environ := []string{"APP_WORKER_PORT=9001", "APP_PORT=9002", "OTHER_PORT=9003"}
 	parser, err := kong.New(&cli, Load(t.Context(), &cli.ServeConfig, []string{"APP_WORKER", "APP"}, func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithEnvPrefix("OTHER"), config.WithEnviron(func() []string { return environ })}, nil
+		opts := []config.Option{config.WithEnvPrefix("OTHER"), config.WithEnviron(func() []string { return environ })}
+		return opts, nil
 	}))
 	require.NoError(t, err)
 	for _, fl := range parser.Model.Flags {
@@ -389,7 +402,8 @@ func TestLoadReloader(t *testing.T) {
 		Serve reloadCmd `cmd:""`
 	}
 	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, nil, func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithRequiredFile(path)}, nil
+		opts := []config.Option{config.WithRequiredFile(path)}
+		return opts, nil
 	}))
 	require.NoError(t, err)
 	kctx, err := parser.Parse([]string{"serve", "--db-host", "flag-host"})
@@ -473,7 +487,11 @@ func TestLoadReloader_BindsNoStaticConfig(t *testing.T) {
 		Serve serveCmd `cmd:""`
 	}
 	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, []string{"APP"}, func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithEnviron(func() []string { return []string{"APP_PORT=9000"} })}, nil
+		opts := []config.Option{config.WithEnviron(func() []string {
+			environ := []string{"APP_PORT=9000"}
+			return environ
+		})}
+		return opts, nil
 	}))
 	require.NoError(t, err)
 	kctx, err := parser.Parse([]string{"serve"})
@@ -540,7 +558,8 @@ func TestLoadReloader_ReportsAFlagShadowingAFileKey(t *testing.T) {
 		Serve reloadCmd `cmd:""`
 	}
 	parser, err := kong.New(&cli, LoadReloader(t.Context(), &cli.Serve.ServeConfig, nil, func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithRequiredFile(path)}, nil
+		opts := []config.Option{config.WithRequiredFile(path)}
+		return opts, nil
 	}))
 	require.NoError(t, err)
 	kctx, err := parser.Parse([]string{"serve", "--level", "debug"})

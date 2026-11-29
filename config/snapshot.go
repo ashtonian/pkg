@@ -227,7 +227,8 @@ func Diagnose(err error) *Problem {
 			break
 		}
 	}
-	return &Problem{Kind: kind, Message: err.Error()}
+	diagnose := &Problem{Kind: kind, Message: err.Error()}
+	return diagnose
 }
 
 // ReloadResult is what one reload published: the snapshot it produced, the

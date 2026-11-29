@@ -16,16 +16,16 @@ plan, err := products.BuildUpdate(parsed, parse.ByID(id), scope)   // its statem
 
 A field tagged `parse:"server"` is a column only the server sets — a credential's fingerprint, a flag the issuer flips. `ParseMergePatch` refuses it, so no request body reaches it; `products.ParseServerMergePatch(body)` admits it alongside the patchable fields, for the server's own writes, and the result applies through `ApplyValidatedPatch` and `BuildPatchSQL` like any patch. A server field the field-name tag hides (`json:"-"`) is addressed by its column and can only be set by a top-level replace.
 
-`BuildPatchSQL` folds each column's ordered operations into one expression; merge-patch objects merge into the stored document (nested nulls delete keys, siblings survive); `add`, `replace` and `remove` on a member of a JSON document write that member of the stored document (siblings survive) under RFC 6902's preconditions; `array_append` appends atomically. Operations SQL cannot express — `move`, `copy`, `test`, an array element below a field — fail with E2068 / E2070 and apply through `ApplyValidatedPatch`. See [SQL compilation](#sql-compilation).
+`BuildPatchSQL` folds each column's ordered operations into one expression; merge-patch objects merge into the stored document (nested nulls delete keys, siblings survive); `add`, `replace` and `remove` on a member of a JSON document write that member of the stored document (siblings survive) under RFC 6902's preconditions; `array_append`, and an `add` at a native array's end (`/tags/-`), append atomically. Operations SQL cannot express — `move`, `copy`, `test`, any other write of an array element — fail with E2068 / E2070 and apply through `ApplyValidatedPatch`. See [SQL compilation](#sql-compilation).
 
 | Need | Use | Execution |
 |---|---|---|
 | Update a resource's rows, scoped to the tenant, live rows and policy | `ParseMergePatch` / `ParsePatch`, then `Resource.BuildUpdate` | One `UPDATE … RETURNING` (plus relation statements in its transaction) |
 | Update selected fields or recursively merge object members | `ParseMergePatch` | SQL or typed apply, within supported typed-document shapes |
 | Replace a complete JSON document | JSON Patch `replace` | SQL or typed apply |
-| Append one native array element atomically | JSON Patch `array_append` | SQL or typed apply |
+| Append one native array element atomically | JSON Patch `array_append`, or an `add` at the array's end (`/tags/-`) on an element path the schema allows (`/tags/*`) ([appending](#appending-to-an-array)) | SQL or typed apply |
 | Add, replace or remove one member of a JSON document, siblings kept | JSON Patch on a path pattern the schema allows (`/attrs/*`) | SQL, failing as RFC 6902 does where the stored document lacks the member ([document members](#document-members)), or typed apply |
-| Test a value, copy/move a value, or edit an array element below a field | `ParsePatch` then `ApplyValidatedPatch` | Go application; persist with appropriate concurrency control |
+| Test a value, copy/move a value, or insert, replace or remove an array element | `ParsePatch` then `ApplyValidatedPatch` | Go application; persist with appropriate concurrency control |
 | Set server-owned fields | `ParseServerMergePatch` | Trusted server code only |
 
 ### Reading a patch request
@@ -112,9 +112,13 @@ Default operations per type. `remove` follows nullability: it is dropped for non
 
 <!-- END rendered patch-operations -->
 
+A merge patch is bounded like the JSON Patch it stands for: a member nested `d` objects deep is a `d`-segment pointer (`MaxDepth`, E2074), and each top-level member and each nested object that merges counts as one operation against `MaxOperations` (E2066). Scalar and array members do not count — however many an object holds, they compile to one bound value.
+
+### Appending to an array
+
 `array_append` is an extension operation: it appends one element to an array, initializing a missing or null array. A Go fixed-size array (`[2]int`) cannot grow, so it is not given `array_append` and declaring it in `patch_ops` fails schema generation. A null appended element is valid only when the element type is nullable: `[]*int` can contain null, `[]int` cannot. Nullable pointer elements are also preserved during whole-array replacement.
 
-A merge patch is bounded like the JSON Patch it stands for: a member nested `d` objects deep is a `d`-segment pointer (`MaxDepth`, E2074), and each top-level member and each nested object that merges counts as one operation against `MaxOperations` (E2066). Scalar and array members do not count — however many an object holds, they compile to one bound value.
+RFC 6902's own append, an `add` at the end of a native array field (`/tags/-`), is that `array_append`. The schema allows it as it allows any path below a field, by a path for the elements (`/tags/*`, added with `AddPath` or in `parse.CustomizeSchemas`), whose operations and validators it passes. It is then the array's `array_append` of its value, whatever operations the array's own path allows: the value normalizes as the array's element and the array's validators judge it, E2077 otherwise; it compiles to the same SQL, folds with the column's other operations as an `array_append` does, and starts a missing or null array empty, where RFC 6902 would fail an add to null, in SQL, in a [composed update](#composed-updates) and in `ApplyValidatedPatch` alike. An element no provider stores, an integer above int64 for a `[]uint64`, is E2077 naming the `add` ([integer storage](providers.md#integer-storage)). Any other write of a native array's element — an `add` at an index (`/tags/0`, `/tags/3`), a `replace` or `remove` of one — is E2070 in SQL and applies through `ApplyValidatedPatch`; so is an `add` at the end of an array inside a document (`/attrs/list/-`) or of a slice the field stores as a document (`[]decimal.Decimal`).
 
 ## SQL compilation
 
@@ -124,10 +128,10 @@ A merge patch is bounded like the JSON Patch it stands for: a member nested `d` 
 |---|---|
 | replace / add | `col = $n` (documents bound as JSON) |
 | remove, or a null value | `col = NULL`; a slice or map field stores its empty value — slice and map columns are usually NOT NULL with an empty default |
-| array_append | `array_append(COALESCE(col, '{}'), $n)` (PostgreSQL), `json_insert(COALESCE(col, '[]'), '$[#]', json(?n))` with the element bound as JSON (SQLite), so booleans, numbers and strings keep their JSON types; after a replace the result binds as one array |
+| array_append, or add at a native array's end (`/tags/-`) | `array_append(COALESCE(col, '{}'), $n)` (PostgreSQL), `json_insert(COALESCE(col, '[]'), '$[#]', json(?n))` with the element bound as JSON (SQLite), so booleans, numbers and strings keep their JSON types; after a replace the result binds as one array |
 | merge-patch object | SQLite `json_patch(COALESCE(col, '{}'), ?n)`; PostgreSQL, per object level, the target as an object (else `{}`) `- $deleted::text[] \|\| $members::jsonb` plus one two-argument `jsonb_build_object($key, …)` per nested object — a level with nested objects names its target once in a scalar subquery that its children read, so the SQL and its arguments grow linearly with the patch and no call nears PostgreSQL's 100-argument limit; a `json` column (declared `core.SQLJSON`) is read as `jsonb` and the result stored back. A merge patch writes its column with one operation, so nothing else folds with it |
 | add / replace / remove on a member of a JSON document | PostgreSQL `jsonb_set(col::jsonb, $p::text[], $v::jsonb, true)` / `(col::jsonb #- $p::text[])`, SQLite `json_set(col, ?p, json(?v))` / `json_remove(col, ?p)`, one call per operation, nested in patch order; after a whole-field replace, add or remove in the same patch, the members apply in Go to the value it leaves (a map field's cleared value is `{}`, so `remove /meta` then `add /meta/x` stores `{"x":…}`, as Apply does) and one document binds. Each operation's RFC 6902 precondition the patch does not settle itself goes into `Precondition` ([document members](#document-members)) |
-| move, copy, an array element below a field, `array_append` below a field or on a JSON document | E2070 |
+| move, copy, a native array's element other than an add at its end (`/tags/0`, `replace` or `remove` of `/tags/0`), an array element in a JSON document, `array_append` below a field or on a JSON document | E2070 |
 | test | E2068 |
 
 ### Document members
@@ -145,7 +149,7 @@ The single statement enforces the preconditions as a WHERE guard: a row that fai
 
 A member is addressed by object keys only. PostgreSQL's `#>` and `jsonb_set` read a token that looks like an integer as an array index, so a member whose name reads as an index (`/attrs/0`, `/attrs/-`) is E2070 unless the field's Go type makes its parent an object (a struct or a map, `map[int]T` included); a member of an array is E2070 always. A member whose name holds `"` or `\` is written as any other: SQLite's JSON path quotes the label with its escapes, which every SQLite `parsesql.New` opens a provider on reads as the member ([supported SQLite](../parsesql/README.md#supported-sqlite)), and PostgreSQL binds the names as text. A member below a type that codes itself as JSON (`core.CustomJSON`: `MarshalJSON` or `UnmarshalJSON`, or encoding/json/v2's `MarshalJSONTo` or `UnmarshalJSONFrom`, on the value or its pointer) is E2070, since only its decoder can judge the stored document. Below any other declared Go type, `ParsePatch` holds the member to it, for SQL and `ApplyValidatedPatch` alike: a struct member by its exact JSON name, a map key as encoding/json writes it (`/sizes/07` for `map[int]T` is refused; name it `/sizes/7`), an added or replacing value that decodes as the member, its tag options applied, and a `remove` only of a struct member the type leaves out at its zero value (`omitempty` or `omitzero`): SQL deletes the member, which the type would write again, so `remove /dims/w` of a plain `W int` is refused, as a merge patch's `{"dims":{"w":null}}` is; replace it with `0`. Each is E2077.
 
-Values bind through the dialect's `MarshalValue(value, core.TypeInfo)` (the `SQLDialect` interface): documents as JSON text; on PostgreSQL an array as a typed Go slice — UUIDs as their canonical text — which pgx encodes in every query mode, and on SQLite as JSON text; a timestamp on SQLite as its canonical text ([timestamps](schema-configuration.md#timestamps)); a date and a timestamp as their columns hold them, a `driver.Valuer` read as the value it writes and one that writes nil as NULL (`core.StoredScalar`). A hand-built `PathSchema` naming no Go type binds an array typed by its elements. SQLite's `MarshalValue` is `core.StorageValue`, the one form a row stores a value in, which [composed updates](#composed-updates) read and write.
+Values bind through the dialect's `MarshalValue(value, core.TypeInfo)` (the `SQLDialect` interface): documents as JSON text; on PostgreSQL a scalar as its canonical text (`core.CanonicalText`; a float as the shortest text that reads back as the same float64, NaN and the infinities as `float8` spells them) and an array as one array literal of its elements' texts, written as PostgreSQL writes an array (`{a,"b c"}`), which the column's own type reads, so pgx sends each in every query mode and the column stores what its input reads, whatever type it has (a date a text column holds as `2026-01-02`); on SQLite an array as JSON text and a timestamp as its canonical text ([timestamps](schema-configuration.md#timestamps)); a `driver.Valuer` read as the value it writes and one that writes nil as NULL (`core.StoredScalar`). An integer above int64, which no provider stores ([integer storage](providers.md#integer-storage)), is E2077 naming the path before any statement runs. A hand-built `PathSchema` naming no Go type binds an array typed by its elements. SQLite's `MarshalValue` is `core.StorageValue`, the one form a row stores a value in, which [composed updates](#composed-updates) read and write.
 
 `parse.ColumnType` / `core.WithColumnTypes` carries the physical storage profile into patch paths and binding. A declared JSON string, byte slice or scalar slice binds its Go JSON encoding; native SQL arrays keep their array representation. Declared JSON uses this encoding even when the Go value implements `driver.Valuer`; native database values keep their driver binding.
 
@@ -237,7 +241,7 @@ if len(res.Changed)+len(res.Unchanged) == 0 {
 
 A patch with columns and relations changes the memberships of every target row, changed and unchanged: `Update` renders the relation statements for the keys of both, in the same transaction. A membership change alone moves no stamp or counter, with the option or without it.
 
-"Unchanged" means the write would leave the column reading as it does: the stored value is compared with the value the update assigns — the expression the SET clause computes, so a merge that sets what a document already holds is unchanged and an `array_append` never is. A false "changed" costs a write; the comparisons are built never to report a false "unchanged".
+"Unchanged" means the write would leave the column reading as it does: the stored value is compared with the value the update assigns — the expression the SET clause computes, so a merge that sets what a document already holds is unchanged and an append never is. A false "changed" costs a write; the comparisons are built never to report a false "unchanged".
 
 | Column | PostgreSQL | SQLite |
 |---|---|---|
@@ -288,7 +292,7 @@ A row's values are in the form a row stores them, `core.StorageValue`'s, which i
 |---|---|
 | A value, or a clear | The value in that form for the type its path declares; NULL, or the path's empty value for a slice or map field |
 | A merge patch | RFC 7396 over the stored document, a NULL or non-object one as `{}` |
-| `array_append` with no earlier whole write | The elements after the stored array's, a NULL one as `[]` |
+| `array_append`, or an add at the array's end, with no earlier whole write | The elements after the stored array's, a NULL one as `[]` |
 | Members of a document | Each add, replace and remove over the stored document, in patch order |
 | The stamp | Its instant's canonical text (`core.FormatTimestamp`) |
 | A counter | One more than it holds; NULL stays NULL |

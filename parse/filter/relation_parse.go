@@ -20,21 +20,26 @@ const (
 // the target's own filter, parsed against the target's schema.
 func (p *FilterParser) parseRelated(field *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
 	if isScalarArray(field) {
-		return p.parseScalarElements(field, op, value, depth)
+		related, err := p.parseScalarElements(field, op, value, depth)
+		return related, err
 	}
 	if field.Elements != nil && field.Relation == nil {
-		return p.parseElements(field, op, value, depth)
+		related, err := p.parseElements(field, op, value, depth)
+		return related, err
 	}
 	if field.Relation == nil || field.Related == nil {
-		return nil, unresolvableRelation(field, "has no target resource to filter")
+		err := unresolvableRelation(field, "has no target resource to filter")
+		return nil, err
 	}
-	if err := p.nestRelation(field); err != nil {
+	err := p.nestRelation(field)
+	if err != nil {
 		return nil, err
 	}
 	obj, ok := value.(map[string]any)
 	if !ok {
-		return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s on '%s' requires the target's filter object", op, field.ExternalName),
+		err = core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s on '%s' requires the target's filter object", op, field.ExternalName),
 			core.WithField(field.ExternalName))
+		return nil, err
 	}
 	nested := &FilterParser{schema: field.Related, config: p.config, codec: p.codec, now: p.now, relDepth: p.relDepth + 1}
 	child, err := nested.parseNode(obj, depth+1)
@@ -58,8 +63,9 @@ func (p *FilterParser) nestRelation(field *FieldSchema) error {
 	if p.relDepth < MaxRelationDepth {
 		return nil
 	}
-	return core.NewError(ECodeDepthExceeded, fmt.Sprintf("relation predicates nest at most %d deep", MaxRelationDepth),
+	err := core.NewError(ECodeDepthExceeded, fmt.Sprintf("relation predicates nest at most %d deep", MaxRelationDepth),
 		core.WithField(field.ExternalName))
+	return err
 }
 
 // relatedShorthand is the request's key comparison on a relation as the
@@ -68,11 +74,13 @@ func (p *FilterParser) nestRelation(field *FieldSchema) error {
 // short its spelling.
 func (p *FilterParser) relatedShorthand(n *FilterNode) (*FilterNode, error) {
 	if n.Field != nil && n.Field.Relation != nil {
-		if err := p.nestRelation(n.Field); err != nil {
+		err := p.nestRelation(n.Field)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return relatedShorthand(n)
+	shorthand, err := relatedShorthand(n)
+	return shorthand, err
 }
 
 // relatedShorthand turns a key comparison on a relation with a target
@@ -89,12 +97,15 @@ func relatedShorthand(n *FilterNode) (*FilterNode, error) {
 	}
 	switch n.Op {
 	case OpNull:
-		return &FilterNode{Field: f, Op: OpNone}, nil
+		shorthand := &FilterNode{Field: f, Op: OpNone}
+		return shorthand, nil
 	case OpNotNull:
-		return &FilterNode{Field: f, Op: OpSome}, nil
+		shorthand := &FilterNode{Field: f, Op: OpSome}
+		return shorthand, nil
 	}
 	if len(f.Relation.TargetColumns) != 1 {
-		return nil, invalidRelation(f, fmt.Sprintf("compares a key of several columns, which $%s cannot name; filter its target with $some", n.Op))
+		err := invalidRelation(f, fmt.Sprintf("compares a key of several columns, which $%s cannot name; filter its target with $some", n.Op))
+		return nil, err
 	}
 	key, err := relatedKeyField(f, 0)
 	if err != nil {
@@ -102,13 +113,17 @@ func relatedShorthand(n *FilterNode) (*FilterNode, error) {
 	}
 	switch n.Op {
 	case OpEq, OpIn:
-		return &FilterNode{Field: f, Op: OpSome, Children: []*FilterNode{{Field: key, Op: n.Op, Value: n.Value}}}, nil
+		shorthand := &FilterNode{Field: f, Op: OpSome, Children: []*FilterNode{{Field: key, Op: n.Op, Value: n.Value}}}
+		return shorthand, nil
 	case OpNe:
-		return &FilterNode{Field: f, Op: OpNone, Children: []*FilterNode{{Field: key, Op: OpEq, Value: n.Value}}}, nil
+		shorthand := &FilterNode{Field: f, Op: OpNone, Children: []*FilterNode{{Field: key, Op: OpEq, Value: n.Value}}}
+		return shorthand, nil
 	case OpNin:
-		return &FilterNode{Field: f, Op: OpNone, Children: []*FilterNode{{Field: key, Op: OpIn, Value: n.Value}}}, nil
+		shorthand := &FilterNode{Field: f, Op: OpNone, Children: []*FilterNode{{Field: key, Op: OpIn, Value: n.Value}}}
+		return shorthand, nil
 	}
-	return nil, invalidRelation(f, fmt.Sprintf("does not compare its key with $%s", n.Op))
+	err = invalidRelation(f, fmt.Sprintf("does not compare its key with $%s", n.Op))
+	return nil, err
 }
 
 // relatedKeyField is the field, in the target's schema, of the target key
@@ -116,19 +131,23 @@ func relatedShorthand(n *FilterNode) (*FilterNode, error) {
 func relatedKeyField(f *FieldSchema, i int) (*FieldSchema, error) {
 	rel := f.Relation
 	if f.Related == nil {
-		return nil, unresolvableRelation(f, "has no target resource to type its key")
+		err := unresolvableRelation(f, "has no target resource to type its key")
+		return nil, err
 	}
 	name := rel.TargetColumns[i]
 	if rel.TargetTable != "" {
 		name = rel.TargetKeys[i]
 	}
-	if k, ok := f.Related.SystemFields[name]; ok {
+	k, ok := f.Related.SystemFields[name]
+	if ok {
 		return k, nil
 	}
-	if k, ok := f.Related.Fields[name]; ok && k.Relation == nil {
+	k, ok = f.Related.Fields[name]
+	if ok && k.Relation == nil {
 		return k, nil
 	}
-	return nil, unresolvableRelation(f, fmt.Sprintf("has a target, %s, that declares no key field %q", rel.RelatedTable(), name))
+	err := unresolvableRelation(f, fmt.Sprintf("has a target, %s, that declares no key field %q", rel.RelatedTable(), name))
+	return nil, err
 }
 
 // parseElements parses `$some` / `$none` on a JSON array document: the
@@ -136,8 +155,9 @@ func relatedKeyField(f *FieldSchema, i int) (*FieldSchema, error) {
 func (p *FilterParser) parseElements(field *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
 	obj, ok := value.(map[string]any)
 	if !ok {
-		return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s on '%s' requires a filter of its element paths", op, field.ExternalName),
+		err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s on '%s' requires a filter of its element paths", op, field.ExternalName),
 			core.WithField(field.ExternalName))
+		return nil, err
 	}
 	nested := &FilterParser{schema: field.Elements, config: p.config, codec: p.codec, now: p.now, relDepth: p.relDepth}
 	child, err := nested.parseNode(obj, depth+1)
@@ -157,8 +177,9 @@ func (p *FilterParser) parseElements(field *FieldSchema, op FilterOperator, valu
 func (p *FilterParser) parseScalarElements(field *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
 	obj, ok := value.(map[string]any)
 	if !ok {
-		return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s on '%s' requires a condition on its elements, such as {\"$in\": [...]}", op, field.ExternalName),
+		err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s on '%s' requires a condition on its elements, such as {\"$in\": [...]}", op, field.ExternalName),
 			core.WithField(field.ExternalName))
+		return nil, err
 	}
 	child, err := p.parseElementCondition(elementOf(field), obj, depth+1)
 	if err != nil {
@@ -176,7 +197,8 @@ func (p *FilterParser) parseScalarElements(field *FieldSchema, op FilterOperator
 // $and / $or / $not of such conditions. Nil for {}.
 func (p *FilterParser) parseElementCondition(elem *FieldSchema, obj map[string]any, depth int) (*FilterNode, error) {
 	if depth > p.config.MaxDepth {
-		return nil, core.NewError(ECodeDepthExceeded, fmt.Sprintf("filter depth exceeds maximum %d", p.config.MaxDepth))
+		err := core.NewError(ECodeDepthExceeded, fmt.Sprintf("filter depth exceeds maximum %d", p.config.MaxDepth))
+		return nil, err
 	}
 	var children []*FilterNode
 	for _, key := range slices.Sorted(maps.Keys(obj)) { // deterministic SQL text
@@ -190,10 +212,12 @@ func (p *FilterParser) parseElementCondition(elem *FieldSchema, obj map[string]a
 		case OpNot:
 			inner, ok := value.(map[string]any)
 			if !ok {
-				return nil, core.NewError(ECodeInvalidJSON, "$not requires an object value", core.WithField(elem.ExternalName))
+				err = core.NewError(ECodeInvalidJSON, "$not requires an object value", core.WithField(elem.ExternalName))
+				return nil, err
 			}
 			var child *FilterNode
-			if child, err = p.parseElementCondition(elem, inner, depth+1); err == nil && child == nil {
+			child, err = p.parseElementCondition(elem, inner, depth+1)
+			if err == nil && child == nil {
 				err = core.NewError(ECodeInvalidJSON, "$not requires a non-empty object", core.WithField(elem.ExternalName))
 			}
 			node = &FilterNode{Op: OpNot, Children: []*FilterNode{child}}
@@ -209,22 +233,26 @@ func (p *FilterParser) parseElementCondition(elem *FieldSchema, obj map[string]a
 	case 0:
 		return nil, nil
 	case 1:
-		return children[0], nil
+		elementCondition := children[0]
+		return elementCondition, nil
 	}
-	return &FilterNode{Op: OpAnd, Children: children}, nil
+	elementCondition := &FilterNode{Op: OpAnd, Children: children}
+	return elementCondition, nil
 }
 
 // parseElementLogical parses $and / $or over element conditions.
 func (p *FilterParser) parseElementLogical(elem *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
 	arr, ok := value.([]any)
 	if !ok {
-		return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires an array value", op), core.WithField(elem.ExternalName))
+		err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires an array value", op), core.WithField(elem.ExternalName))
+		return nil, err
 	}
 	var children []*FilterNode
 	for _, item := range arr {
 		obj, ok := item.(map[string]any)
 		if !ok {
-			return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s array items must be objects", op), core.WithField(elem.ExternalName))
+			err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s array items must be objects", op), core.WithField(elem.ExternalName))
+			return nil, err
 		}
 		child, err := p.parseElementCondition(elem, obj, depth+1)
 		if err != nil {
@@ -235,7 +263,9 @@ func (p *FilterParser) parseElementLogical(elem *FieldSchema, op FilterOperator,
 		}
 	}
 	if len(children) == 0 {
-		return nil, core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires at least one non-empty condition", op), core.WithField(elem.ExternalName))
+		err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s requires at least one non-empty condition", op), core.WithField(elem.ExternalName))
+		return nil, err
 	}
-	return &FilterNode{Op: op, Children: children}, nil
+	elementLogical := &FilterNode{Op: op, Children: children}
+	return elementLogical, nil
 }

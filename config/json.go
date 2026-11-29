@@ -29,13 +29,15 @@ func (jsonParser) Unmarshal(b []byte) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return v.(map[string]any), nil
+	entries := v.(map[string]any)
+	return entries, nil
 }
 
 // parseJSON reads b as one JSON value of any kind — a format:"json" field's
 // string — as jsonParser reads a file.
 func parseJSON(b []byte) (any, error) {
-	return readJSON(b, jsonReader.only)
+	v, err := readJSON(b, jsonReader.only)
+	return v, err
 }
 
 func readJSON[T any](b []byte, read func(jsonReader) (T, error)) (any, error) {
@@ -43,13 +45,15 @@ func readJSON[T any](b []byte, read func(jsonReader) (T, error)) (any, error) {
 	dec.UseNumber()
 	v, err := read(jsonReader{dec: dec})
 	if err != nil {
-		return nil, fmt.Errorf("line %d: %w", jsonLine(b, dec.InputOffset()), err)
+		err = fmt.Errorf("line %d: %w", jsonLine(b, dec.InputOffset()), err)
+		return nil, err
 	}
 	return v, nil
 }
 
 func (jsonParser) Marshal(m map[string]any) ([]byte, error) {
-	return json.Marshal(m)
+	data, err := json.Marshal(m)
+	return data, err
 }
 
 type jsonReader struct {
@@ -64,7 +68,8 @@ func (r jsonReader) document() (map[string]any, error) {
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return nil, errors.New("a config file holds a JSON object")
+		err = errors.New("a config file holds a JSON object")
+		return nil, err
 	}
 	return m, nil
 }
@@ -75,11 +80,13 @@ func (r jsonReader) only() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.dec.Token(); err != io.EOF {
+	_, err = r.dec.Token()
+	if !errors.Is(err, io.EOF) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, errors.New("data after the JSON value")
+		err = errors.New("data after the JSON value")
+		return nil, err
 	}
 	return v, nil
 }
@@ -95,7 +102,8 @@ func (r jsonReader) token() (json.Token, error) {
 
 func (r jsonReader) value(depth int) (any, error) {
 	if depth >= jsonMaxDepth {
-		return nil, fmt.Errorf("JSON nested more than %d deep", jsonMaxDepth)
+		err := fmt.Errorf("JSON nested more than %d deep", jsonMaxDepth)
+		return nil, err
 	}
 	tok, err := r.token()
 	if err != nil {
@@ -104,14 +112,21 @@ func (r jsonReader) value(depth int) (any, error) {
 	switch t := tok.(type) {
 	case json.Delim:
 		if t == '{' {
-			return r.object(depth)
+			var object map[string]any
+			object, err = r.object(depth)
+			return object, err
 		}
 		if t == '[' {
-			return r.array(depth)
+			var array []any
+			array, err = r.array(depth)
+			return array, err
 		}
-		return nil, fmt.Errorf("unexpected %q", rune(t))
+		err = fmt.Errorf("unexpected %q", rune(t))
+		return nil, err
 	case json.Number:
-		return jsonNumber(t)
+		var number any
+		number, err = jsonNumber(t)
+		return number, err
 	default: // string, bool, nil
 		return t, nil
 	}
@@ -126,16 +141,21 @@ func (r jsonReader) object(depth int) (map[string]any, error) {
 		}
 		key, ok := tok.(string)
 		if !ok {
-			return nil, fmt.Errorf("unexpected %v where an object key belongs", tok)
+			err = fmt.Errorf("unexpected %v where an object key belongs", tok)
+			return nil, err
 		}
-		if _, dup := m[key]; dup {
-			return nil, fmt.Errorf("key %q is set twice in one object", key)
+		_, dup := m[key]
+		if dup {
+			err = fmt.Errorf("key %q is set twice in one object", key)
+			return nil, err
 		}
-		if m[key], err = r.value(depth + 1); err != nil {
+		m[key], err = r.value(depth + 1)
+		if err != nil {
 			return nil, err
 		}
 	}
-	if _, err := r.token(); err != nil { // the closing brace
+	_, err := r.token() // the closing brace
+	if err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -150,7 +170,8 @@ func (r jsonReader) array(depth int) ([]any, error) {
 		}
 		list = append(list, v)
 	}
-	if _, err := r.token(); err != nil { // the closing bracket
+	_, err := r.token() // the closing bracket
+	if err != nil {
 		return nil, err
 	}
 	return list, nil
@@ -161,21 +182,26 @@ func (r jsonReader) array(depth int) ([]any, error) {
 // for decimal or exponent notation. Larger integer literals are refused.
 func jsonNumber(n json.Number) (any, error) {
 	s := string(n)
-	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+	i, err := strconv.ParseInt(s, 10, 64)
+	if err == nil {
 		if int64(int(i)) == i {
-			return int(i), nil
+			number := int(i)
+			return number, nil
 		}
 		return i, nil
 	}
-	if u, err := strconv.ParseUint(s, 10, 64); err == nil {
+	u, err := strconv.ParseUint(s, 10, 64)
+	if err == nil {
 		return u, nil
 	}
 	if !strings.ContainsAny(s, ".eE") {
-		return nil, errors.New("integer out of range")
+		err = errors.New("integer out of range")
+		return nil, err
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil {
-		return nil, errors.New("number out of range")
+		err = errors.New("number out of range")
+		return nil, err
 	}
 	return f, nil
 }
@@ -189,5 +215,6 @@ func jsonLine(b []byte, off int64) int {
 	for i < len(b) && strings.IndexByte(" \t\r\n,:", b[i]) >= 0 {
 		i++
 	}
-	return bytes.Count(b[:i], []byte("\n")) + 1
+	line := bytes.Count(b[:i], []byte("\n")) + 1
+	return line
 }

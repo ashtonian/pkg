@@ -43,7 +43,10 @@ func TestPointerCycle_WalksEnd(t *testing.T) {
 			return err
 		}},
 		{"Load again", func(ctx context.Context) error { _, err := Load[selfPointerCfg](ctx); return err }},
-		{"CheckKey", func(ctx context.Context) error { return CheckKey[selfPointerCfg](ctx, "name", "y") }},
+		{"CheckKey", func(ctx context.Context) error {
+			err := CheckKey[selfPointerCfg](ctx, "name", "y")
+			return err
+		}},
 		{"NewReloader", func(ctx context.Context) error {
 			r, err := NewReloader[selfPointerCfg](ctx, nil)
 			if r != nil {
@@ -54,7 +57,8 @@ func TestPointerCycle_WalksEnd(t *testing.T) {
 		{"Usage", func(context.Context) error { _, err := Usage[selfPointerCfg]("APP"); return err }},
 		{"JSONSchema", func(context.Context) error { _, err := JSONSchema[selfPointerCfg]("APP"); return err }},
 		{"PrintEnv", func(context.Context) error {
-			return PrintEnv(&selfPointerCfg{}, "APP", WithWriter(&bytes.Buffer{}))
+			err := PrintEnv(&selfPointerCfg{}, "APP", WithWriter(&bytes.Buffer{}))
+			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

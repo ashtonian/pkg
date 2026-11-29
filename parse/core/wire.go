@@ -35,13 +35,15 @@ func (f *Field) Quoted() bool {
 		return false
 	}
 	t := f.typ
-	if t.Name() == "" && t.Kind() == reflect.Pointer {
+	matched := t.Name() == "" && t.Kind() == reflect.Pointer
+	if matched {
 		t = t.Elem()
 	}
 	if MarshalsJSON(t) || implementsOnValueOrPointer(t, textMarshalerType) {
 		return false
 	}
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
@@ -60,10 +62,12 @@ func (f *Field) Wire() Wire {
 		return ""
 	}
 	t := f.typ
-	if t.Name() == "" && t.Kind() == reflect.Pointer {
+	matched := t.Name() == "" && t.Kind() == reflect.Pointer
+	if matched {
 		t = t.Elem()
 	}
-	if t.Kind() == reflect.String {
+	kind := t.Kind()
+	if kind == reflect.String {
 		return ""
 	}
 	return WireString
@@ -79,7 +83,8 @@ func (g *SchemaGenerator) MemberWire(t reflect.Type, path []string) (Wire, error
 		for t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}
-		if t.Kind() != reflect.Struct {
+		kind := t.Kind()
+		if kind != reflect.Struct {
 			return "", nil
 		}
 		walk, err := g.StructFields(t)
@@ -91,7 +96,8 @@ func (g *SchemaGenerator) MemberWire(t reflect.Type, path []string) (Wire, error
 			return "", nil
 		}
 		if i == len(path)-1 {
-			return member.Wire(), nil
+			memberWire := member.Wire()
+			return memberWire, nil
 		}
 		t = member.typ
 	}
@@ -117,24 +123,30 @@ func FromWire(w Wire, t FieldType, v any) (any, error) {
 	}
 	switch x := v.(type) {
 	case string:
-		return unquote(t, x)
+		value, err := unquote(t, x)
+		return value, err
 	case json.Number:
-		return nil, fmt.Errorf("expected the value as a JSON string holding it (json:\",string\"), got the bare number %s", x)
+		err := fmt.Errorf("expected the value as a JSON string holding it (json:\",string\"), got the bare number %s", x)
+		return nil, err
 	case bool,
 		int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64,
 		float32, float64:
 		return v, nil
 	}
-	return nil, fmt.Errorf("expected the value as a JSON string holding it (json:\",string\"), got %s", jsonKind(v))
+	err := fmt.Errorf("expected the value as a JSON string holding it (json:\",string\"), got %s", jsonKind(v))
+	return nil, err
 }
 
 func unquote(t FieldType, s string) (any, error) {
 	switch t {
 	case FieldTypeInt, FieldTypeFloat:
-		if _, ok := scanNumber(s); !ok {
-			return nil, fmt.Errorf("%q does not hold a JSON number", s)
+		_, ok := scanNumber(s)
+		if !ok {
+			err := fmt.Errorf("%q does not hold a JSON number", s)
+			return nil, err
 		}
-		return json.Number(s), nil
+		number := json.Number(s)
+		return number, nil
 	case FieldTypeBool:
 		switch s {
 		case "true":
@@ -142,9 +154,11 @@ func unquote(t FieldType, s string) (any, error) {
 		case "false":
 			return false, nil
 		}
-		return nil, fmt.Errorf("%q does not hold true or false", s)
+		err := fmt.Errorf("%q does not hold true or false", s)
+		return nil, err
 	}
-	return nil, fmt.Errorf("a %s field has no string wire form", t)
+	err := fmt.Errorf("a %s field has no string wire form", t)
+	return nil, err
 }
 
 // ToWire is the canonical value v (int64, uint64, float64 or bool, as
@@ -157,15 +171,20 @@ func ToWire(w Wire, v any) (any, error) {
 	}
 	switch x := v.(type) {
 	case int64:
-		return strconv.FormatInt(x, 10), nil
+		wire := strconv.FormatInt(x, 10)
+		return wire, nil
 	case uint64:
-		return strconv.FormatUint(x, 10), nil
+		wire := strconv.FormatUint(x, 10)
+		return wire, nil
 	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64), nil
+		wire := strconv.FormatFloat(x, 'g', -1, 64)
+		return wire, nil
 	case bool:
-		return strconv.FormatBool(x), nil
+		wire := strconv.FormatBool(x)
+		return wire, nil
 	}
-	return nil, fmt.Errorf("%s has no string wire form", gowalker.TypeText(reflect.TypeOf(v)))
+	err := fmt.Errorf("%s has no string wire form", gowalker.TypeText(reflect.TypeOf(v)))
+	return nil, err
 }
 
 // jsonKind names a decoded JSON value's kind for messages.
@@ -176,5 +195,6 @@ func jsonKind(v any) string {
 	case []any:
 		return "an array"
 	}
-	return gowalker.TypeText(reflect.TypeOf(v))
+	kind := gowalker.TypeText(reflect.TypeOf(v))
+	return kind
 }

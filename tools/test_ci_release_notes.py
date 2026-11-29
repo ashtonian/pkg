@@ -36,9 +36,8 @@ class ReleaseNotesCheck(unittest.TestCase):
         self.assertNotIn("release-notes.yml", CI)
 
     def test_it_checks_the_pull_requests_whole_range_for_the_owner(self):
-        # ci's scope adds only the skip of a release commit's push
-        # (test_ci_release_commit.py).
-        self.assertTrue(gate(CI, "scope").startswith(gate(NOTES, "commits") + " && "))
+        # The pull requests ci's scope runs for.
+        self.assertEqual(gate(NOTES, "commits"), gate(CI, "scope"))
         self.assertIn("fetch-depth: 0", NOTES)
         self.assertIn("uses: ./.github/actions/release-please-tool", NOTES)
         self.assertIn('--base "origin/$BASE_REF" --head "$HEAD_SHA" --body-file "$RUNNER_TEMP/description.md"', NOTES)

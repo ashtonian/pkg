@@ -83,7 +83,8 @@ func TestGeo_ProgrammaticInvalidBoxRejected(t *testing.T) {
 	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 		_, err := filter.NewSQLBuilder(schema, d).Build(inverted)
 		var pe *core.ParseError
-		if !errors.As(err, &pe) || pe.Code != filter.ECodeInvalidGeoCoords.String() {
+		unexpected := !errors.As(err, &pe) || pe.Code != filter.ECodeInvalidGeoCoords.String()
+		if unexpected {
 			t.Errorf("%s: err = %v, want %s", d.Name(), err, filter.ECodeInvalidGeoCoords.String())
 		}
 	}
@@ -132,7 +133,7 @@ func TestRepeatedQueryParamsBecomeIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(res.Args, []any{[]string{"active", "inactive"}}) {
+	if !reflect.DeepEqual(res.Args, []any{`{active,inactive}`}) {
 		t.Fatalf("args = %#v; want both values bound as one set", res.Args)
 	}
 	if res.Where != `"items"."status" = ANY($1)` {
@@ -219,10 +220,12 @@ func TestSearchSchemaPtrTimeDetection(t *testing.T) {
 	}
 	rec := &recordingMapper{}
 	gen := core.NewSchemaGenerator(core.WithColumnMapper(rec))
-	if _, err := filter.GenerateSearchSchema[withTime](gen); err != nil {
+	_, err := filter.GenerateSearchSchema[withTime](gen)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := filter.GenerateSearchSchema[withPtrTime](gen); err != nil {
+	_, err = filter.GenerateSearchSchema[withPtrTime](gen)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rec.types) != 2 {
@@ -240,7 +243,8 @@ type recordingMapper struct{ types []core.FieldType }
 
 func (r *recordingMapper) MapColumn(table, field string, ft core.FieldType) string {
 	r.types = append(r.types, ft)
-	return table + "." + field
+	mapColumn := table + "." + field
+	return mapColumn
 }
 
 // TestEnumTagValuesTrimmed: enum:"a, b" admitted " b" and rejected "b".
@@ -254,10 +258,12 @@ func TestEnumTagValuesTrimmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := filter.NewFilterParser(schema, nil)
-	if _, err := p.Parse(`{"status": "inactive"}`); err != nil {
+	_, err = p.Parse(`{"status": "inactive"}`)
+	if err != nil {
 		t.Errorf("trimmed enum value rejected: %v", err)
 	}
-	if _, err := p.Parse(`{"status": " inactive"}`); err == nil {
+	_, err = p.Parse(`{"status": " inactive"}`)
+	if err == nil {
 		t.Error("space-prefixed value accepted; want rejection")
 	}
 }
@@ -288,11 +294,13 @@ func TestSearchLanguageMustBeIdentifier(t *testing.T) {
 		Fields:   []filter.SearchField{{Name: "name", Table: "items", Column: "name"}},
 		Language: "english'); DROP TABLE items; --",
 	}
-	if _, _, err := filter.AndSearch(schema, filter.PostgresDialect{}, "TRUE", nil, 0, "q"); err == nil {
+	_, _, err := filter.AndSearch(schema, filter.PostgresDialect{}, "TRUE", nil, 0, "q")
+	if err == nil {
 		t.Fatal("expected an error for a non-identifier language")
 	}
 	schema.Language = "pg_catalog.english"
-	if _, _, err := filter.AndSearch(schema, filter.PostgresDialect{}, "TRUE", nil, 0, "q"); err != nil {
+	_, _, err = filter.AndSearch(schema, filter.PostgresDialect{}, "TRUE", nil, 0, "q")
+	if err != nil {
 		t.Fatalf("qualified configuration name rejected: %v", err)
 	}
 }

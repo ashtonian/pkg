@@ -89,7 +89,10 @@ func TestNormalizeScalar_NamedStrings(t *testing.T) {
 // pointerText marshals to text through its pointer only.
 type pointerText struct{ s string }
 
-func (p *pointerText) MarshalText() ([]byte, error) { return []byte(p.s), nil }
+func (p *pointerText) MarshalText() ([]byte, error) {
+	text := []byte(p.s)
+	return text, nil
+}
 
 // A value read from a row is a copy, which keeps no pointer method: a
 // string column's codec marshals to its text on the value or its pointer.

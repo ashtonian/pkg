@@ -45,7 +45,8 @@ func (r *record) value(i int) any {
 	if read {
 		return d.stored
 	}
-	return r.values[i]
+	v := r.values[i]
+	return v
 }
 
 // read is the row's value of the column at position i as a filter, a sort
@@ -57,9 +58,11 @@ func (r *record) read(i int) any {
 	}
 	d, read := r.values[i].(*document)
 	if read {
-		return &d.doc
+		doc := &d.doc
+		return doc
 	}
-	return r.values[i]
+	v := r.values[i]
+	return v
 }
 
 // document is a document's, a geo shape's or an array's JSON text as a
@@ -125,8 +128,12 @@ type tree = btree.BTreeG[*record]
 // key is fixed by the table's first declaration, so every later definition
 // orders alike.
 func newTree() *tree {
-	less := func(a, b *record) bool { return compareKeys(a.keys, b.keys) < 0 }
-	return btree.NewBTreeGOptions(less, btree.Options{NoLocks: true})
+	less := func(a, b *record) bool {
+		less := compareKeys(a.keys, b.keys) < 0
+		return less
+	}
+	bTreeGOptions := btree.NewBTreeGOptions(less, btree.Options{NoLocks: true})
+	return bTreeGOptions
 }
 
 // compareKeys orders two keys of a table's rows (record.keys) column by
@@ -142,7 +149,8 @@ func compareKeys(a, b []core.Scalar) int {
 			return c
 		}
 	}
-	return cmp.Compare(len(b), len(a))
+	keys := cmp.Compare(len(b), len(a))
+	return keys
 }
 
 // snapshot is one published state of the database: every table's rows as
@@ -152,7 +160,10 @@ type snapshot struct {
 	tables map[string]*tree
 }
 
-func (s *snapshot) rows(table string) *tree { return s.tables[table] }
+func (s *snapshot) rows(table string) *tree {
+	bTreeG := s.tables[table]
+	return bTreeG
+}
 
 // view is what a read reads rows from: a published snapshot, or a write in
 // progress, whose reads see its own writes.
@@ -180,20 +191,26 @@ func newStore(maxRows int) *store {
 
 // read is the published snapshot: a list reads its page, count, facets and
 // includes from one.
-func (s *store) read() *snapshot { return s.head.Load() }
+func (s *store) read() *snapshot {
+	head := s.head.Load()
+	return head
+}
 
 // begin takes the writer, waiting under ctx for the write that holds it,
 // and starts a write on the published snapshot. A ctx already done takes
 // nothing, whether or not the writer is free. The write holds the writer
 // until it commits or aborts, whatever happens to ctx after.
 func (s *store) begin(ctx context.Context) (*write, error) {
-	if ctx.Err() != nil {
-		return nil, fmt.Errorf("parsememory: waiting for the writer: %w", context.Cause(ctx))
+	err := ctx.Err()
+	if err != nil {
+		err = fmt.Errorf("parsememory: waiting for the writer: %w", context.Cause(ctx))
+		return nil, err
 	}
 	select {
 	case s.writer <- struct{}{}:
 	case <-ctx.Done():
-		return nil, fmt.Errorf("parsememory: waiting for the writer: %w", context.Cause(ctx))
+		err = fmt.Errorf("parsememory: waiting for the writer: %w", context.Cause(ctx))
+		return nil, err
 	}
 	w := &write{store: s, base: s.read(), copied: map[string]*tree{}}
 	return w, nil
@@ -222,7 +239,8 @@ func (w *write) rows(table string) *tree {
 	if ok {
 		return t
 	}
-	return w.base.tables[table]
+	bTreeG := w.base.tables[table]
+	return bTreeG
 }
 
 // mutable is def's table for the write to change: a copy of the
@@ -248,8 +266,10 @@ func (w *write) mutable(def *tableDef) *tree {
 // past the store's limit is ErrRowLimit.
 func (w *write) put(def *tableDef, t *tree, rec *record) error {
 	_, replaced := t.Set(rec)
-	if !replaced && t.Len() > w.store.maxRows {
-		return fmt.Errorf("parsememory: table %q: more than %d rows: %w", def.name, w.store.maxRows, ErrRowLimit)
+	matched := !replaced && t.Len() > w.store.maxRows
+	if matched {
+		err := fmt.Errorf("parsememory: table %q: more than %d rows: %w", def.name, w.store.maxRows, ErrRowLimit)
+		return err
 	}
 	return nil
 }

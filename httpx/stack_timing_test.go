@@ -35,7 +35,8 @@ func (o *countingOrigin) RoundTrip(r *http.Request) (*http.Response, error) {
 	if o.status != nil {
 		code = o.status()
 	}
-	return &http.Response{StatusCode: code, Header: h, Body: io.NopCloser(strings.NewReader("response-" + strconv.Itoa(int(n)))), Request: r}, nil
+	roundTrip := &http.Response{StatusCode: code, Header: h, Body: io.NopCloser(strings.NewReader("response-" + strconv.Itoa(int(n)))), Request: r}
+	return roundTrip, nil
 }
 
 // clientGet returns the status, Cache-Status and body of a GET through c, or
@@ -47,7 +48,9 @@ func clientGet(c *http.Client) (int, string, string, error) {
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
-	return resp.StatusCode, resp.Header.Get("Cache-Status"), string(body), err
+	cacheStatus := resp.Header.Get("Cache-Status")
+	s := string(body)
+	return resp.StatusCode, cacheStatus, s, err
 }
 
 // The breaker opens after its failures, stays open for its timeout, then
@@ -68,22 +71,26 @@ func TestClientCircuitRecovers(t *testing.T) {
 		for range 2 {
 			clientGet(c)
 		}
-		if _, _, _, err := clientGet(c); !errors.Is(err, ErrCircuitOpen) {
+		_, _, _, err := clientGet(c)
+		if !errors.Is(err, ErrCircuitOpen) {
 			t.Fatalf("after two failures: err = %v, want ErrCircuitOpen", err)
 		}
 		time.Sleep(25 * time.Millisecond)
-		if _, _, _, err := clientGet(c); !errors.Is(err, ErrCircuitOpen) {
+		_, _, _, err = clientGet(c)
+		if !errors.Is(err, ErrCircuitOpen) {
 			t.Fatalf("halfway through the open timeout: err = %v, want ErrCircuitOpen", err)
 		}
 
 		failing.Store(false)
 		time.Sleep(26 * time.Millisecond) // past the open timeout
 		for i := range 3 {
-			if code, _, _, err := clientGet(c); err != nil || code != http.StatusOK {
-				t.Fatalf("request %d after the open timeout: %d, %v", i, code, err)
+			code, _, _, clientGetErr := clientGet(c)
+			if clientGetErr != nil || code != http.StatusOK {
+				t.Fatalf("request %d after the open timeout: %d, %v", i, code, clientGetErr)
 			}
 		}
-		if n := up.requests.Load(); n != 5 {
+		n := up.requests.Load()
+		if n != 5 {
 			t.Errorf("origin saw %d requests, want the 2 failures and 3 after recovery", n)
 		}
 	})
@@ -107,14 +114,17 @@ func TestClientServesStaleWhileRevalidating(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stale != first || time.Since(start) != 0 {
+		unexpected := stale != first || time.Since(start) != 0
+		if unexpected {
 			t.Errorf("got %q after %v, want the stale %q at once", stale, time.Since(start), first)
 		}
 		synctest.Wait()
-		if n := up.requests.Load(); n != 2 {
+		n := up.requests.Load()
+		if n != 2 {
 			t.Fatalf("origin saw %d requests, want one revalidation", n)
 		}
-		if _, _, fresh, _ := clientGet(c); fresh != "response-2" {
+		_, _, fresh, _ := clientGet(c)
+		if fresh != "response-2" {
 			t.Errorf("after revalidation got %q, want the refreshed response-2", fresh)
 		}
 	})
@@ -163,7 +173,8 @@ func TestClientRetryHonoursRetryAfter(t *testing.T) {
 		if err != nil || code != http.StatusOK {
 			t.Fatalf("got %d, %v; want 200 after the retry", code, err)
 		}
-		if got := up.attemptTimes(); len(got) != 2 || got[1] != time.Second {
+		got := up.attemptTimes()
+		if len(got) != 2 || got[1] != time.Second {
 			t.Errorf("attempts at %v, want [0s 1s]", got)
 		}
 	})

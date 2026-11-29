@@ -49,7 +49,10 @@ func TestDeclaredJSONReplacementOmissionMatchesJSON(t *testing.T) {
 
 type omitEmptyText string
 
-func (omitEmptyText) MarshalJSON() ([]byte, error) { return []byte(`"encoded"`), nil }
+func (omitEmptyText) MarshalJSON() ([]byte, error) {
+	data := []byte(`"encoded"`)
+	return data, nil
+}
 
 // jsonFieldOmitted's omitempty is encoding/json's: false, 0, a nil pointer
 // or interface, and an empty array, slice, map or string, whatever the value

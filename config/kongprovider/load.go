@@ -51,7 +51,7 @@ import (
 // config. A CLI none of whose flags writes into cfg fails when Kong builds
 // the parser.
 func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error)) kong.Option {
-	return wire(cfg, envPrefixes, opts, func(kctx *kong.Context, loadOpts []config.Option) (*T, error) {
+	option := wire(cfg, envPrefixes, opts, func(kctx *kong.Context, loadOpts []config.Option) (*T, error) {
 		loaded, err := config.Load[T](ctx, loadOpts...)
 		if err != nil {
 			return nil, err
@@ -59,6 +59,7 @@ func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*k
 		kctx.Bind(cfg)
 		return loaded, nil
 	})
+	return option
 }
 
 // LoadReloader is [Load] for a service that reloads. From the same sources,
@@ -89,7 +90,7 @@ func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*k
 // the process.
 func LoadReloader[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error), reloadOpts ...config.ReloadOption) kong.Option {
 	reloadOpts = slices.Clone(reloadOpts)
-	return wire(cfg, envPrefixes, opts, func(kctx *kong.Context, loadOpts []config.Option) (*T, error) {
+	reloader := wire(cfg, envPrefixes, opts, func(kctx *kong.Context, loadOpts []config.Option) (*T, error) {
 		r, err := config.NewReloader[T](ctx, loadOpts, reloadOpts...)
 		if err != nil {
 			return nil, err
@@ -97,17 +98,20 @@ func LoadReloader[T any](ctx context.Context, cfg *T, envPrefixes []string, opts
 		kctx.Bind(r)
 		// Published configs are shared and immutable; *cfg is the caller's.
 		startup := deepcopy.Value(reflect.ValueOf(r.Config()).Elem()).Interface().(T)
-		return &startup, nil
+		p := &startup
+		return p, nil
 	})
+	return reloader
 }
 
 // wire is Load and LoadReloader without the load itself: the help, the
 // check that the CLI writes into cfg, and the hook that loads during Parse.
 func wire[T any](cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error), load func(*kong.Context, []config.Option) (*T, error)) kong.Option {
 	envPrefixes = slices.Clone(envPrefixes)
-	return kong.OptionFunc(func(k *kong.Kong) error {
+	optionFunc := kong.OptionFunc(func(k *kong.Kong) error {
 		if cfg == nil {
-			return errors.New("kongprovider: nil config")
+			err := errors.New("kongprovider: nil config")
+			return err
 		}
 		build := kong.PostBuild(func(k *kong.Kong) error {
 			fields, err := describeFlags(k, cfg, envPrefixes)
@@ -115,7 +119,8 @@ func wire[T any](cfg *T, envPrefixes []string, opts func(*kong.Context) ([]confi
 				return err
 			}
 			if len(fields) == 0 {
-				return errNoFlag(k.Model.Name)
+				err = errNoFlag(k.Model.Name)
+				return err
 			}
 			return nil
 		})
@@ -127,15 +132,18 @@ func wire[T any](cfg *T, envPrefixes []string, opts func(*kong.Context) ([]confi
 			if at != kctx.Path[len(kctx.Path)-1] {
 				return nil
 			}
-			return loadInto(kctx, cfg, envPrefixes, opts, load)
+			err := loadInto(kctx, cfg, envPrefixes, opts, load)
+			return err
 		})
 		for _, o := range []kong.Option{build, hook} {
-			if err := o.Apply(k); err != nil {
+			err := o.Apply(k)
+			if err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	return optionFunc
 }
 
 // loadInto loads T for the parse kctx records, when its command path holds
@@ -157,12 +165,14 @@ func loadInto[T any](kctx *kong.Context, cfg *T, envPrefixes []string, opts func
 	}
 	// Applying what Kong parsed now, which its Apply repeats, gives opts the
 	// CLI's own values and WithOverridesFromStruct the typed flags'.
-	if _, err := kctx.Apply(); err != nil {
-		return err
+	_, applyErr := kctx.Apply()
+	if applyErr != nil {
+		return applyErr
 	}
 	var loadOpts []config.Option
 	if opts != nil {
-		if loadOpts, err = opts(kctx); err != nil {
+		loadOpts, err = opts(kctx)
+		if err != nil {
 			return err
 		}
 	}
@@ -180,12 +190,14 @@ func loadInto[T any](kctx *kong.Context, cfg *T, envPrefixes []string, opts func
 		if el.Flag == nil {
 			continue
 		}
-		if _, ok := fields[el.Flag]; !ok {
+		_, ok := fields[el.Flag]
+		if !ok {
 			continue
 		}
 		parsed := kctx.Value(el)
 		if !parsed.CanSet() {
-			return fmt.Errorf("kongprovider: Kong's parsed value of --%s cannot be replaced with the loaded one; this Kong version is not supported", el.Flag.Name)
+			err = fmt.Errorf("kongprovider: Kong's parsed value of --%s cannot be replaced with the loaded one; this Kong version is not supported", el.Flag.Name)
+			return err
 		}
 		parsed.Set(el.Flag.Target)
 	}
@@ -201,7 +213,8 @@ func selected(path []*kong.Path, fields map[*kong.Flag]config.Field) bool {
 			continue
 		}
 		for _, fl := range n.Flags {
-			if _, ok := fields[fl]; ok {
+			_, ok := fields[fl]
+			if ok {
 				return true
 			}
 		}
@@ -233,7 +246,8 @@ type assigner struct {
 func (a *assigner) assign(dst, src reflect.Value) {
 	switch {
 	case dst.Kind() == reflect.Pointer && !src.IsNil() && a.leads(dst, map[uintptr]bool{}):
-		if a.seen[dst.Pointer()] {
+		pointer := dst.Pointer()
+		if a.seen[pointer] {
 			return
 		}
 		a.seen[dst.Pointer()] = true
@@ -252,21 +266,29 @@ func (a *assigner) assign(dst, src reflect.Value) {
 // leads reports whether v, an addressable struct or a pointer to one, holds
 // a flag's field or reaches one through the struct pointers it holds.
 func (a *assigner) leads(v reflect.Value, visiting map[uintptr]bool) bool {
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Pointer:
-		if v.IsNil() || v.Type().Elem().Kind() != reflect.Struct || visiting[v.Pointer()] {
+		matched := v.IsNil() || v.Type().Elem().Kind() != reflect.Struct || visiting[v.Pointer()]
+		if matched {
 			return false
 		}
 		visiting[v.Pointer()] = true
-		return a.leads(v.Elem(), visiting)
+		leads := a.leads(v.Elem(), visiting)
+		return leads
 	case reflect.Struct:
 		addr, size := v.UnsafeAddr(), v.Type().Size()
-		if slices.ContainsFunc(a.targets, func(t uintptr) bool { return t >= addr && t < addr+size }) {
+		if slices.ContainsFunc(a.targets, func(t uintptr) bool {
+			ok := t >= addr && t < addr+size
+			return ok
+		}) {
 			return true
 		}
 		// A nested struct lies within v's bytes; only pointers lead outside.
 		for i := range v.NumField() {
-			if f := v.Field(i); f.Kind() == reflect.Pointer && a.leads(f, visiting) {
+			f := v.Field(i)
+			fKind := f.Kind()
+			if fKind == reflect.Pointer && a.leads(f, visiting) {
 				return true
 			}
 		}
@@ -275,5 +297,6 @@ func (a *assigner) leads(v reflect.Value, visiting map[uintptr]bool) bool {
 }
 
 func errNoFlag(cli string) error {
-	return fmt.Errorf("kongprovider: no flag of the CLI %s writes a field of the supplied config; pass a pointer into the parsed CLI struct", cli)
+	err := fmt.Errorf("kongprovider: no flag of the CLI %s writes a field of the supplied config; pass a pointer into the parsed CLI struct", cli)
+	return err
 }

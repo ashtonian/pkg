@@ -51,12 +51,14 @@ func buildReloadOptions(opts []ReloadOption) *reloadOptions {
 func (o *reloadOptions) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.onSuccess {
 		if h.target != cfg {
-			return fmt.Errorf("config: WithOnReloadSuccess callback %d is for %s, the reloader loads %s", i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			err := fmt.Errorf("config: WithOnReloadSuccess callback %d is for %s, the reloader loads %s", i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			return err
 		}
 	}
 	for _, a := range o.appliers {
 		if a.target != cfg {
-			return fmt.Errorf("config: WithApplier %q is for %s, the reloader loads %s", a.name, gowalker.TypeText(a.target), gowalker.TypeText(cfg))
+			err := fmt.Errorf("config: WithApplier %q is for %s, the reloader loads %s", a.name, gowalker.TypeText(a.target), gowalker.TypeText(cfg))
+			return err
 		}
 	}
 	return nil
@@ -69,7 +71,8 @@ func (o *reloadOptions) checkHookTypes(cfg reflect.Type) error {
 // each post-load hook, per load. It needs [NewReloader]'s pipeline:
 // NewReloaderFunc refuses it.
 func WithProvenance() ReloadOption {
-	return func(o *reloadOptions) { o.provenance = true }
+	reloadOption := func(o *reloadOptions) { o.provenance = true }
+	return reloadOption
 }
 
 // DefaultFileWatchDebounce is the [WithFileWatch] debounce window applied
@@ -93,9 +96,10 @@ func WithOnReloadSuccess[T any](fn func(ctx context.Context, ev ReloadEvent[T]))
 		target: reflect.TypeFor[*T](),
 		run:    func(ctx context.Context, ev any) { fn(ctx, ev.(ReloadEvent[T])) },
 	}
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.onSuccess = append(o.onSuccess, hook)
 	}
+	return reloadOption
 }
 
 // WithOnReloadError registers a callback invoked after every failed reload,
@@ -107,9 +111,10 @@ func WithOnReloadSuccess[T any](fn func(ctx context.Context, ev ReloadEvent[T]))
 // Reloads that reach no verdict — [ErrReloadInProgress], [ErrReloaderStopped],
 // or a reload abandoned because its context ended — do not invoke it.
 func WithOnReloadError(fn func(trigger string, err error)) ReloadOption {
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.onError = append(o.onError, fn)
 	}
+	return reloadOption
 }
 
 // WithFileWatch reloads when a watched file changes: the config files of a
@@ -148,10 +153,11 @@ func WithOnReloadError(fn func(trigger string, err error)) ReloadOption {
 //     macOS, being re-pointed. Those belong to the OS; watching / would hold a
 //     descriptor per entry on kqueue and can block on automount points.
 func WithFileWatch(debounce time.Duration) ReloadOption {
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.fileWatch = true
 		o.debounce = debounce
 	}
+	return reloadOption
 }
 
 // WithWatchedFiles adds files the file watch covers, and that Run compares
@@ -161,9 +167,10 @@ func WithFileWatch(debounce time.Duration) ReloadOption {
 // copied when WithWatchedFiles is called.
 func WithWatchedFiles(paths ...string) ReloadOption {
 	owned := slices.Clone(paths)
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.watched = append(o.watched, owned...)
 	}
+	return reloadOption
 }
 
 // WithPollInterval reloads every interval: the fallback for sources without
@@ -171,9 +178,10 @@ func WithWatchedFiles(paths ...string) ReloadOption {
 // whose events are unreliable (NFS, some container runtimes). Every tick runs
 // the whole pipeline, secrets included.
 func WithPollInterval(interval time.Duration) ReloadOption {
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.pollInterval = interval
 	}
+	return reloadOption
 }
 
 // WithSignalReload reloads when the process receives one of signals,
@@ -181,9 +189,10 @@ func WithPollInterval(interval time.Duration) ReloadOption {
 // called.
 func WithSignalReload(signals ...os.Signal) ReloadOption {
 	owned := slices.Clone(signals)
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.signals = append(o.signals, owned...)
 	}
+	return reloadOption
 }
 
 // WithReloadLogger sets the logger for reload events. Without it, a
@@ -192,8 +201,9 @@ func WithSignalReload(signals ...os.Signal) ReloadOption {
 // line is written, so a reloader built before the process logger is
 // configured logs through the configured one.
 func WithReloadLogger(logger *slog.Logger) ReloadOption {
-	return func(o *reloadOptions) {
+	reloadOption := func(o *reloadOptions) {
 		o.logger = logger
 		o.loggerSet = true
 	}
+	return reloadOption
 }

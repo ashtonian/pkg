@@ -45,12 +45,18 @@ type StructFields struct {
 func (s *StructFields) Type() reflect.Type { return s.typ }
 
 // Len returns the number of fields.
-func (s *StructFields) Len() int { return len(s.fields) }
+func (s *StructFields) Len() int {
+	n := len(s.fields)
+	return n
+}
 
 // Fields yields the fields in declaration order, an embedded struct's
 // promoted fields in place of it. slices.Collect gives the caller a slice of
 // its own, to reorder or keep.
-func (s *StructFields) Fields() iter.Seq[*Field] { return slices.Values(s.fields) }
+func (s *StructFields) Fields() iter.Seq[*Field] {
+	fields := slices.Values(s.fields)
+	return fields
+}
 
 // External returns the field named name under the field-name tag.
 func (s *StructFields) External(name string) (*Field, bool) {
@@ -103,7 +109,10 @@ func (f *Field) Type() reflect.Type { return f.typ }
 // the embedded structs it is promoted from, as reflect.Value.FieldByIndex
 // takes it. Each call allocates the caller a copy; Value and Settable follow
 // the route without one.
-func (f *Field) Route() []int { return slices.Clone(f.route) }
+func (f *Field) Route() []int {
+	route := slices.Clone(f.route)
+	return route
+}
 
 // External returns the field's name under the field-name tag, by
 // encoding/json's rule (the tag's name, else the Go name). It is empty
@@ -117,15 +126,24 @@ func (f *Field) Tags() Tags { return f.tags }
 
 // Enum returns the values the field's enum tag allows, nil when it has
 // none. Each call allocates the caller a copy.
-func (f *Field) Enum() []string { return slices.Clone(f.enum) }
+func (f *Field) Enum() []string {
+	enum := slices.Clone(f.enum)
+	return enum
+}
 
 // Bounds returns the field's minlen, maxlen, min, max, minitems and maxitems
 // tags. Each call allocates the caller a copy of each length it declares.
-func (f *Field) Bounds() Bounds { return f.bounds.Clone() }
+func (f *Field) Bounds() Bounds {
+	bounds := f.bounds.Clone()
+	return bounds
+}
 
 // Hidden reports a field the field-name tag hides: it has columns, but no
 // name a request can use (relations and server fields name themselves).
-func (f *Field) Hidden() bool { return f.external == "" }
+func (f *Field) Hidden() bool {
+	hidden := f.external == ""
+	return hidden
+}
 
 // RelationName returns the name filters and patches address a relation
 // field by: its External name, or, when the field-name tag hides it (a
@@ -136,7 +154,8 @@ func (f *Field) RelationName() string {
 	if f.tags.Relation == "" {
 		return ""
 	}
-	return cmp.Or(f.external, f.tags.RelationName, SnakeCase(f.goName))
+	relationName := cmp.Or(f.external, f.tags.RelationName, SnakeCase(f.goName))
+	return relationName
 }
 
 // CheckWritable refuses a field promoted through an unexported embedded
@@ -150,11 +169,13 @@ func (f *Field) CheckWritable() error { return f.unwritable }
 // embedded pointer on the route is an error: the field is not there.
 func (f *Field) Value(v reflect.Value) (reflect.Value, error) {
 	if len(f.route) == 1 {
-		return v.Field(f.route[0]), nil
+		field := v.Field(f.route[0])
+		return field, nil
 	}
 	fv, err := v.FieldByIndexErr(f.route)
 	if err != nil {
-		return reflect.Value{}, fmt.Errorf("field %s: %w", f.goName, err)
+		err = fmt.Errorf("field %s: %w", f.goName, err)
+		return reflect.Value{}, err
 	}
 	return fv, nil
 }
@@ -163,7 +184,8 @@ func (f *Field) Value(v reflect.Value) (reflect.Value, error) {
 // struct type, for writing: nil embedded pointers on the route are
 // allocated, as encoding/json allocates them when decoding.
 func (f *Field) Settable(v reflect.Value) (reflect.Value, error) {
-	return f.SettableThrough(v, allocateEmbedded)
+	settable, err := f.SettableThrough(v, allocateEmbedded)
+	return settable, err
 }
 
 // SettableThrough is Settable with the caller deciding what each embedded
@@ -173,10 +195,12 @@ func (f *Field) Settable(v reflect.Value) (reflect.Value, error) {
 // it shares points the pointer at a copy.
 func (f *Field) SettableThrough(v reflect.Value, parent func(embedded reflect.Value) error) (reflect.Value, error) {
 	for i, x := range f.route {
-		if i > 0 && v.Kind() == reflect.Pointer {
+		matched := i > 0 && v.Kind() == reflect.Pointer
+		if matched {
 			err := parent(v)
 			if err != nil {
-				return reflect.Value{}, fmt.Errorf("field %s: %w", f.goName, err)
+				err = fmt.Errorf("field %s: %w", f.goName, err)
+				return reflect.Value{}, err
 			}
 			v = v.Elem()
 		}
@@ -190,7 +214,8 @@ func allocateEmbedded(p reflect.Value) error {
 		return nil
 	}
 	if !p.CanSet() {
-		return fmt.Errorf("allocating the unexported embedded %s it is promoted from: reflection cannot set it", gowalker.TypeText(p.Type().Elem()))
+		err := fmt.Errorf("allocating the unexported embedded %s it is promoted from: reflection cannot set it", gowalker.TypeText(p.Type().Elem()))
+		return err
 	}
 	p.Set(reflect.New(p.Type().Elem()))
 	return nil
@@ -271,13 +296,15 @@ func (c Capabilities) Has(capability Capability) bool {
 func parseCapabilities(tag string) (Capabilities, error) {
 	var c Capabilities
 	if tag == "-" {
-		return Capabilities{Excluded: true}, nil
+		capabilities := Capabilities{Excluded: true}
+		return capabilities, nil
 	}
 	if tag == "" {
 		return c, nil
 	}
 	for part := range strings.SplitSeq(tag, ",") {
-		switch Capability(strings.TrimSpace(part)) {
+		trimmed := strings.TrimSpace(part)
+		switch Capability(trimmed) {
 		case "":
 		case CapabilityFilter:
 			c.Filter = true
@@ -294,7 +321,8 @@ func parseCapabilities(tag string) (Capabilities, error) {
 		case CapabilityServer:
 			c.Server = true
 		default:
-			return Capabilities{}, fmt.Errorf("unknown parse capability %q", strings.TrimSpace(part))
+			err := fmt.Errorf("unknown parse capability %q", strings.TrimSpace(part))
+			return Capabilities{}, err
 		}
 	}
 	return c, nil
@@ -333,7 +361,8 @@ func (g *SchemaGenerator) StructFields(t reflect.Type) (*StructFields, error) {
 		}
 	}
 	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
+		err = errors.Join(errs...)
+		return nil, err
 	}
 	return s, nil
 }
@@ -343,8 +372,10 @@ func StructFieldsOf(t reflect.Type, nameTag, columnTag string) (*StructFields, e
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected struct type, got %s", t.Kind())
+	kind := t.Kind()
+	if kind != reflect.Struct {
+		err := fmt.Errorf("expected struct type, got %s", t.Kind())
+		return nil, err
 	}
 	c, err := fieldsCache(fieldsKey{nameTag, columnTag})
 	if err != nil {
@@ -352,13 +383,15 @@ func StructFieldsOf(t reflect.Type, nameTag, columnTag string) (*StructFields, e
 	}
 	s, err := c.Get(t)
 	if err != nil {
-		return nil, shapes.WalkError(t, err)
+		err = shapes.WalkError(t, err)
+		return nil, err
 	}
 	return s, nil
 }
 
 func fieldsCache(k fieldsKey) (*gowalker.TypeCache[*StructFields], error) {
-	if c, ok := fieldCaches.Load(k); ok {
+	c, ok := fieldCaches.Load(k)
+	if ok {
 		cache, _ := c.(*gowalker.TypeCache[*StructFields]) // the only type stored
 		return cache, nil
 	}
@@ -367,7 +400,8 @@ func fieldsCache(k fieldsKey) (*gowalker.TypeCache[*StructFields], error) {
 		return nil, err
 	}
 	cache := gowalker.NewTypeCache(engine, func(s *gowalker.Schema) (*StructFields, error) {
-		return buildStructFields(s, k)
+		structFields, buildStructFieldsErr := buildStructFields(s, k)
+		return structFields, buildStructFieldsErr
 	})
 	actual, _ := fieldCaches.LoadOrStore(k, cache)
 	stored, _ := actual.(*gowalker.TypeCache[*StructFields])
@@ -379,7 +413,8 @@ func fieldsCache(k fieldsKey) (*gowalker.TypeCache[*StructFields], error) {
 // elements, walk its type themselves). A field the tag hides is kept without
 // a name, so its column survives.
 func fieldEngine(nameTag string) (*gowalker.Engine, error) {
-	if e, ok := fieldEngines.Load(nameTag); ok {
+	e, ok := fieldEngines.Load(nameTag)
+	if ok {
 		engine, _ := e.(*gowalker.Engine) // the only type stored
 		return engine, nil
 	}
@@ -388,7 +423,8 @@ func fieldEngine(nameTag string) (*gowalker.Engine, error) {
 		gowalker.WithUnboundedCache(),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("field walk engine: %w", err)
+		err = fmt.Errorf("field walk engine: %w", err)
+		return nil, err
 	}
 	actual, _ := fieldEngines.LoadOrStore(nameTag, engine)
 	stored, _ := actual.(*gowalker.Engine)
@@ -396,10 +432,12 @@ func fieldEngine(nameTag string) (*gowalker.Engine, error) {
 }
 
 func isStructType(t reflect.Type) bool {
-	if t.Kind() == reflect.Pointer && t.Name() == "" {
+	matched := t.Kind() == reflect.Pointer && t.Name() == ""
+	if matched {
 		t = t.Elem()
 	}
-	return t.Kind() == reflect.Struct
+	ok := t.Kind() == reflect.Struct
+	return ok
 }
 
 // buildStructFields lists the named fields and the ones the field-name tag
@@ -408,8 +446,10 @@ func buildStructFields(s *gowalker.Schema, k fieldsKey) (*StructFields, error) {
 	out := &StructFields{typ: s.Type(), external: map[string]*Field{}, columnTagged: map[string]*Field{}, view: s.Root()}
 	for _, d := range s.Root().Declarations() {
 		sf := d.GoField
-		if sf.Anonymous && isStructType(sf.Type) && sf.Tag.Get(k.name) == "-" {
-			return nil, fmt.Errorf("field %s: an embedded struct hidden by %s:\"-\" has no fields encoding/json writes; hide its fields one by one", sf.Name, k.name)
+		matched := sf.Anonymous && isStructType(sf.Type) && sf.Tag.Get(k.name) == "-"
+		if matched {
+			err := fmt.Errorf("field %s: an embedded struct hidden by %s:\"-\" has no fields encoding/json writes; hide its fields one by one", sf.Name, k.name)
+			return nil, err
 		}
 		if d.State != gowalker.Named && d.State != gowalker.Unnamed {
 			continue
@@ -417,15 +457,18 @@ func buildStructFields(s *gowalker.Schema, k fieldsKey) (*StructFields, error) {
 		// gowalker names it, as encoding/json writes it; a row reads every
 		// field's value.
 		if d.State == gowalker.Named && !sf.IsExported() {
-			return nil, fmt.Errorf("field %s: %s:%q names the unexported embedded %s, which reflection cannot read; export the type or remove the name", sf.Name, k.name, sf.Tag.Get(k.name), gowalker.TypeText(sf.Type))
+			err := fmt.Errorf("field %s: %s:%q names the unexported embedded %s, which reflection cannot read; export the type or remove the name", sf.Name, k.name, sf.Tag.Get(k.name), gowalker.TypeText(sf.Type))
+			return nil, err
 		}
 		tags, err := readTags(sf, k)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", sf.Name, err)
+			err = fmt.Errorf("field %s: %w", sf.Name, err)
+			return nil, err
 		}
 		enum, bounds, err := readConstraints(sf)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", sf.Name, err)
+			err = fmt.Errorf("field %s: %w", sf.Name, err)
+			return nil, err
 		}
 		out.misspelt = append(out.misspelt, misspeltTagKeys(d, k)...)
 		f := &Field{goName: sf.Name, typ: sf.Type, route: d.Index, tags: tags, enum: enum, bounds: bounds, unwritable: shapes.CheckWritable(d.Field)}
@@ -433,9 +476,12 @@ func buildStructFields(s *gowalker.Schema, k fieldsKey) (*StructFields, error) {
 			f.external = d.Field.Name()
 			out.external[f.external] = f
 		}
-		if col, _, _ := strings.Cut(tags.Column, ","); col != "" && col != "-" {
-			if prev, dup := out.columnTagged[col]; dup {
-				return nil, fmt.Errorf("fields %s and %s both have column %q", prev.goName, f.goName, col)
+		col, _, _ := strings.Cut(tags.Column, ",")
+		if col != "" && col != "-" {
+			prev, dup := out.columnTagged[col]
+			if dup {
+				err = fmt.Errorf("fields %s and %s both have column %q", prev.goName, f.goName, col)
+				return nil, err
 			}
 			out.columnTagged[col] = f
 		}
@@ -517,7 +563,8 @@ func readConstraints(sf reflect.StructField) (enum []string, bounds Bounds, err 
 	if text != "" {
 		enum, err = ParseEnumTag(text)
 		if err != nil {
-			return nil, Bounds{}, fmt.Errorf("%s:%q: %w", ConstraintEnum, text, err)
+			err = fmt.Errorf("%s:%q: %w", ConstraintEnum, text, err)
+			return nil, Bounds{}, err
 		}
 	}
 	bounds, err = readBounds(sf.Tag)
@@ -550,7 +597,8 @@ func ParseEnumTag(tag string) ([]string, error) {
 			for {
 				j := strings.IndexByte(rest[i:], '\'')
 				if j < 0 {
-					return nil, fmt.Errorf("value %d: unterminated quote", len(values)+1)
+					err := fmt.Errorf("value %d: unterminated quote", len(values)+1)
+					return nil, err
 				}
 				b.WriteString(rest[i : i+j])
 				i += j + 1
@@ -562,7 +610,8 @@ func ParseEnumTag(tag string) ([]string, error) {
 			}
 			v, rest = b.String(), strings.TrimLeftFunc(rest[i:], unicode.IsSpace)
 			if rest != "" && rest[0] != ',' {
-				return nil, fmt.Errorf("value %d: text after its closing quote", len(values)+1)
+				err := fmt.Errorf("value %d: text after its closing quote", len(values)+1)
+				return nil, err
 			}
 		} else {
 			end := strings.IndexByte(rest, ',')
@@ -571,7 +620,8 @@ func ParseEnumTag(tag string) ([]string, error) {
 			}
 			v, rest = strings.TrimSpace(rest[:end]), rest[end:]
 			if v == "" {
-				return nil, fmt.Errorf("value %d is empty; '' declares the empty string", len(values)+1)
+				err := fmt.Errorf("value %d is empty; '' declares the empty string", len(values)+1)
+				return nil, err
 			}
 		}
 		values = append(values, v)
@@ -588,26 +638,30 @@ func ParseEnumTag(tag string) ([]string, error) {
 // grammars decide membership by it, so each accepts what the other does
 // and what the schema document lists.
 func EnumAllows(values []string, value string) bool {
-	return slices.Contains(values, value)
+	enumAllows := slices.Contains(values, value)
+	return enumAllows
 }
 
 // boolTag reads a tag that is "true", "false" or absent, so a misspelt
 // value fails schema generation instead of reading as false.
 func boolTag(tag reflect.StructTag, key string) (bool, error) {
-	switch v, ok := tag.Lookup(key); {
+	v, ok := tag.Lookup(key)
+	switch {
 	case !ok || v == "false":
 		return false, nil
 	case v == "true":
 		return true, nil
 	default:
-		return false, fmt.Errorf("%s: %q is neither true nor false", key, v)
+		err := fmt.Errorf("%s: %q is neither true nor false", key, v)
+		return false, err
 	}
 }
 
 // HasFieldNameOption reports whether the field-name tag carries option
 // (omitempty, omitzero, ...).
 func (f *Field) HasFieldNameOption(option string) bool {
-	return slices.Contains(strings.Split(f.tags.FieldNameOptions, ","), option)
+	hasFieldNameOption := slices.Contains(strings.Split(f.tags.FieldNameOptions, ","), option)
+	return hasFieldNameOption
 }
 
 // FieldColumn is the field's column: the column tag's name, else the

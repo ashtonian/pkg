@@ -63,13 +63,14 @@ func newClient[T, P any](t *testing.T, api *API, path string, opts ...ClientOpti
 // answer is a handler that answers every request with status, contentType
 // and body.
 func answer(status int, contentType, body string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
+	handlerFunc := func(w http.ResponseWriter, _ *http.Request) {
 		if contentType != "" {
 			w.Header().Set("Content-Type", contentType)
 		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}
+	return handlerFunc
 }
 
 func encode(t *testing.T, v any) string {
@@ -78,7 +79,8 @@ func encode(t *testing.T, v any) string {
 	if err != nil {
 		t.Fatalf("encoding %T: %v", v, err)
 	}
-	return string(b)
+	s := string(b)
+	return s
 }
 
 // jsonValue is data's JSON value, its numbers kept as their text.
@@ -98,7 +100,8 @@ func sameJSON(a, b []byte) bool {
 		return false
 	}
 	bv, err := jsonValue(b)
-	return err == nil && reflect.DeepEqual(av, bv)
+	ok := err == nil && reflect.DeepEqual(av, bv)
+	return ok
 }
 
 // checkJSON fails unless got and want are the same JSON value.
@@ -140,7 +143,8 @@ func checkErrorHas(t *testing.T, err error, parts ...string) {
 		t.Fatalf("got no error, want one holding %q", parts)
 	}
 	for _, part := range parts {
-		if !strings.Contains(err.Error(), part) {
+		msg := err.Error()
+		if !strings.Contains(msg, part) {
 			t.Errorf("error %q does not hold %q", err, part)
 		}
 	}
@@ -169,5 +173,6 @@ func prefix(context []any) string {
 	if len(context) == 0 {
 		return ""
 	}
-	return strings.TrimSpace(fmt.Sprintln(context...)) + ": "
+	s := strings.TrimSpace(fmt.Sprintln(context...)) + ": "
+	return s
 }

@@ -40,7 +40,8 @@ type clientOptions struct {
 // Without it the name is the path's last segment, for a collection served
 // under its registry name.
 func WithSchemaName(name string) ClientOption {
-	return func(o *clientOptions) { o.schemaName = name }
+	clientOption := func(o *clientOptions) { o.schemaName = name }
+	return clientOption
 }
 
 // NewClient is the collection at path below api's base URL. path is escaped
@@ -48,14 +49,17 @@ func WithSchemaName(name string) ClientOption {
 // "tenants/t1/work-orders" with WithSchemaName("work_orders").
 func NewClient[T, P any](api *API, path string, opts ...ClientOption) (*Client[T, P], error) {
 	if api == nil {
-		return nil, errors.New("resource: a client needs the API its collection is below")
+		err := errors.New("resource: a client needs the API its collection is below")
+		return nil, err
 	}
 	collection, err := pathBelow(path)
 	if err != nil {
-		return nil, fmt.Errorf("resource: collection path %q: %w", path, err)
+		err = fmt.Errorf("resource: collection path %q: %w", path, err)
+		return nil, err
 	}
 	if collection == "" {
-		return nil, fmt.Errorf("resource: collection path %q names no collection", path)
+		err = fmt.Errorf("resource: collection path %q names no collection", path)
+		return nil, err
 	}
 	var o clientOptions
 	for _, opt := range opts {
@@ -67,7 +71,8 @@ func NewClient[T, P any](api *API, path string, opts ...ClientOption) (*Client[T
 		name, _ = url.PathUnescape(collection[strings.LastIndexByte(collection, '/')+1:])
 	}
 	if strings.Contains(name, "/") {
-		return nil, fmt.Errorf("resource: schema name %q is one path segment, a registry name", name)
+		err = fmt.Errorf("resource: schema name %q is one path segment, a registry name", name)
+		return nil, err
 	}
 	c := &Client[T, P]{api: api, collection: collection, url: joinURL(api.base, collection), schemaName: name}
 	return c, nil
@@ -86,7 +91,8 @@ func (c *Client[T, P]) List(ctx context.Context, p client.ListParams) (client.Pa
 func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Page[T], request, error) {
 	q, err := p.Values()
 	if err != nil {
-		return client.Page[T]{}, request{}, fmt.Errorf("resource: listing %s: %w", c.collection, err)
+		err = fmt.Errorf("resource: listing %s: %w", c.collection, err)
+		return client.Page[T]{}, request{}, err
 	}
 	r := request{method: http.MethodGet, url: withQuery(c.url, q)}
 	if c.api.maxURLLength > 0 && len(r.url) > c.api.maxURLLength {
@@ -94,7 +100,8 @@ func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Pa
 		// where Values did not.
 		body, err := p.Body()
 		if err != nil {
-			return client.Page[T]{}, request{}, fmt.Errorf("resource: listing %s: %w", c.collection, err)
+			err = fmt.Errorf("resource: listing %s: %w", c.collection, err)
+			return client.Page[T]{}, request{}, err
 		}
 		r = request{method: http.MethodPost, url: c.url, body: body, contentType: jsonMediaType}
 	}
@@ -115,7 +122,7 @@ func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Pa
 // first iteration. Each range over the sequence is a walk of its own from
 // p.Cursor, so it may be ranged again, and from several goroutines at once.
 func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2[client.Page[T], error] {
-	return func(yield func(client.Page[T], error) bool) {
+	pages := func(yield func(client.Page[T], error) bool) {
 		// The walk's own copy: the cursor it advances is never p's.
 		walk := p
 		for {
@@ -139,6 +146,7 @@ func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2
 			walk.Cursor = next
 		}
 	}
+	return pages
 }
 
 // FacetParams is a facets request: the fields to count values of, over the
@@ -159,7 +167,8 @@ type FacetParams struct {
 func (c *Client[T, P]) Facets(ctx context.Context, p FacetParams) (client.FacetsAnswer, error) {
 	q, err := client.ListParams{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets}.Values()
 	if err != nil {
-		return client.FacetsAnswer{}, fmt.Errorf("resource: counting facets of %s: %w", c.collection, err)
+		err = fmt.Errorf("resource: counting facets of %s: %w", c.collection, err)
+		return client.FacetsAnswer{}, err
 	}
 	var answer client.FacetsAnswer
 	err = c.api.call(ctx, request{method: http.MethodOptions, url: withQuery(c.url, q)}, &answer, facetsShape)
@@ -181,7 +190,8 @@ func (c *Client[T, P]) Schema(ctx context.Context) (client.Schema, error) {
 		return client.Schema{}, err
 	}
 	if doc.Resource != c.schemaName {
-		return client.Schema{}, fmt.Errorf("resource: %s %s: %w", r.method, r.path(), &SchemaResourceError{Requested: c.schemaName, Resource: doc.Resource})
+		err = fmt.Errorf("resource: %s %s: %w", r.method, r.path(), &SchemaResourceError{Requested: c.schemaName, Resource: doc.Resource})
+		return client.Schema{}, err
 	}
 	return doc, nil
 }
@@ -196,9 +206,11 @@ func (c *Client[T, P]) Do(ctx context.Context, method string, key Key, call Call
 	if key != nil {
 		item, err := client.ItemPath(key...)
 		if err != nil {
-			return fmt.Errorf("resource: %s %s: %w", method, c.url, err)
+			err = fmt.Errorf("resource: %s %s: %w", method, c.url, err)
+			return err
 		}
 		target = joinURL(c.url, item)
 	}
-	return c.api.do(ctx, method, target, call, out)
+	err := c.api.do(ctx, method, target, call, out)
+	return err
 }

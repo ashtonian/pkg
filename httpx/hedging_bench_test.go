@@ -14,7 +14,8 @@ import (
 // full sample window.
 func BenchmarkHedgingRoundTrip(b *testing.B) {
 	upstream := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}
+		return response, nil
 	})
 	for _, tt := range []struct {
 		name string

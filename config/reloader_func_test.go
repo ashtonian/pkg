@@ -27,7 +27,8 @@ func TestNewReloaderFunc_SwapsOnlyOnSuccess(t *testing.T) {
 			if fail.Load() {
 				return nil, failing
 			}
-			return &portCfg{Port: int(next.Add(1))}, nil
+			cfg := &portCfg{Port: int(next.Add(1))}
+			return cfg, nil
 		},
 		WithOnReloadSuccess(func(context.Context, ReloadEvent[portCfg]) { swaps.Add(1) }),
 		WithReloadLogger(discardLogger()),
@@ -72,7 +73,8 @@ func TestNewReloaderFunc_WatchesNamedFiles(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return &portCfg{Port: len(strings.TrimSpace(string(b)))}, nil
+		port := &portCfg{Port: len(strings.TrimSpace(string(b)))}
+		return port, nil
 	}
 	clk := newFakeClock()
 	onReload, reloads := reloadEvents[portCfg]()

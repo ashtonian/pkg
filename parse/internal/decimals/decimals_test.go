@@ -146,7 +146,10 @@ func TestKeyOrdersAsTheDecimals(t *testing.T) {
 	}
 
 	byKey := slices.Clone(texts)
-	slices.SortStableFunc(byKey, func(a, b string) int { return bytes.Compare(Key(a), Key(b)) })
+	slices.SortStableFunc(byKey, func(a, b string) int {
+		cmp := bytes.Compare(Key(a), Key(b))
+		return cmp
+	})
 	byValue := slices.Clone(texts)
 	slices.SortStableFunc(byValue, func(a, b string) int {
 		c, ok := core.CompareDecimals(a, b)
@@ -173,10 +176,12 @@ func randomDecimal(t *testing.T, r *rand.Rand) string {
 		for range n {
 			b.WriteByte(byte('0' + r.IntN(10)))
 		}
-		return b.String()
+		digits := b.String()
+		return digits
 	}
 	var b strings.Builder
-	if r.IntN(2) == 0 {
+	intN := r.IntN(2)
+	if intN == 0 {
 		b.WriteByte('-')
 	}
 	intPart := strings.TrimLeft(digits(1+r.IntN(20)), "0")
@@ -184,15 +189,19 @@ func randomDecimal(t *testing.T, r *rand.Rand) string {
 		intPart = "0"
 	}
 	b.WriteString(intPart)
-	if r.IntN(3) > 0 {
+	n := r.IntN(3)
+	if n > 0 {
 		b.WriteString("." + digits(1+r.IntN(20)))
 	}
-	if r.IntN(4) == 0 {
+	rIntN := r.IntN(4)
+	if rIntN == 0 {
 		b.WriteString("e")
-		if r.IntN(2) == 0 {
+		intN = r.IntN(2)
+		if intN == 0 {
 			b.WriteByte('-')
 		}
 		b.WriteString(strconv.Itoa(r.IntN(40)))
 	}
-	return b.String()
+	decimal := b.String()
+	return decimal
 }

@@ -11,21 +11,26 @@ import (
 func (p *FilterParser) validateAST(root *FilterNode) error {
 	depth := measureDepth(root, 0)
 	if depth > p.config.MaxDepth {
-		return core.NewError(ECodeDepthExceeded, fmt.Sprintf("filter depth %d exceeds maximum %d", depth, p.config.MaxDepth))
+		err := core.NewError(ECodeDepthExceeded, fmt.Sprintf("filter depth %d exceeds maximum %d", depth, p.config.MaxDepth))
+		return err
 	}
 
-	if n := countRelations(root); n > MaxRelationPredicates {
-		return core.NewError(ECodeMaxConditions, fmt.Sprintf("relation predicate count %d exceeds maximum %d", n, MaxRelationPredicates))
+	n := countRelations(root)
+	if n > MaxRelationPredicates {
+		err := core.NewError(ECodeMaxConditions, fmt.Sprintf("relation predicate count %d exceeds maximum %d", n, MaxRelationPredicates))
+		return err
 	}
 
 	conditions := countConditions(root)
 	if conditions > p.config.MaxConditions {
-		return core.NewError(ECodeMaxConditions, fmt.Sprintf("condition count %d exceeds maximum %d", conditions, p.config.MaxConditions))
+		err := core.NewError(ECodeMaxConditions, fmt.Sprintf("condition count %d exceeds maximum %d", conditions, p.config.MaxConditions))
+		return err
 	}
 
 	cost := estimateCost(root, &defaultCostFactors)
 	if cost > p.config.MaxCost {
-		return core.NewError(ECodeQueryTooExpensive, fmt.Sprintf("query cost %d exceeds maximum %d", cost, p.config.MaxCost))
+		err := core.NewError(ECodeQueryTooExpensive, fmt.Sprintf("query cost %d exceeds maximum %d", cost, p.config.MaxCost))
+		return err
 	}
 
 	return nil
@@ -79,10 +84,12 @@ func estimateCost(node *FilterNode, factors *costFactors) int {
 		for _, child := range node.Children {
 			cost += estimateCost(child, factors)
 		}
-		return cost * factors.OrMultiplier
+		n := cost * factors.OrMultiplier
+		return n
 	case OpNot:
 		if len(node.Children) > 0 {
-			return estimateCost(node.Children[0], factors)
+			cost := estimateCost(node.Children[0], factors)
+			return cost
 		}
 		return 0
 	case OpSome, OpNone:
@@ -101,7 +108,8 @@ func estimateCost(node *FilterNode, factors *costFactors) int {
 		}
 		return cost
 	default:
-		return estimateLeafCost(node, factors)
+		cost := estimateLeafCost(node, factors)
+		return cost
 	}
 }
 
@@ -128,7 +136,8 @@ func estimateLeafCost(node *FilterNode, factors *costFactors) int {
 	}
 	switch node.Op {
 	case OpLike, OpILike:
-		if s, ok := node.Value.(string); ok {
+		s, ok := node.Value.(string)
+		if ok {
 			if strings.HasPrefix(s, "%") || strings.HasPrefix(s, "_") {
 				cost += factors.LeadingWildcardCost
 			}

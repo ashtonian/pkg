@@ -64,7 +64,8 @@ func (s *listSink[T]) Keys() ([]core.Key, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.r.ownerKeys(keys)
+	ownerKeys, err := s.r.ownerKeys(keys)
+	return ownerKeys, err
 }
 
 func (s *listSink[T]) Include(field string, rows filter.IncludeRows) {
@@ -72,9 +73,13 @@ func (s *listSink[T]) Include(field string, rows filter.IncludeRows) {
 }
 
 func (s *listSink[T]) Expanded(field string, rows backend.Rows) error {
-	i := slices.IndexFunc(s.expand, func(e listExpansion) bool { return e.name == field })
+	i := slices.IndexFunc(s.expand, func(e listExpansion) bool {
+		ok := e.name == field
+		return ok
+	})
 	if i < 0 {
-		return fmt.Errorf("parse: %s: related rows of %q, which the list does not expand", s.r.table, field)
+		err := fmt.Errorf("parse: %s: related rows of %q, which the list does not expand", s.r.table, field)
+		return err
 	}
 	e := s.expand[i]
 	read, err := e.exp.target.expandedRows(rows, e.columns, e.mask)
@@ -195,7 +200,9 @@ func (s *updateSink[T]) Keys() (changed, unchanged []core.Key, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return owners[:len(s.changed)], owners[len(s.changed):], nil
+	changed = owners[:len(s.changed)]
+	unchanged = owners[len(s.changed):]
+	return changed, unchanged, nil
 }
 
 func (s *updateSink[T]) RelationRows(n int64) { s.relations += n }
@@ -241,7 +248,8 @@ func (s *batchSink[T]) Check() error {
 		}
 		err = kc.checkTargets(part.keys, keys)
 		if err != nil {
-			return fmt.Errorf("parse: %s: %w", s.r.table, err)
+			err = fmt.Errorf("parse: %s: %w", s.r.table, err)
+			return err
 		}
 	}
 	return nil
@@ -249,7 +257,8 @@ func (s *batchSink[T]) Check() error {
 
 func (s *batchSink[T]) Changed(part int, rows backend.Rows) error {
 	if part < 0 || part >= len(s.parts) {
-		return fmt.Errorf("parse: %s: update batch part %d of %d", s.r.table, part, len(s.parts))
+		err := fmt.Errorf("parse: %s: update batch part %d of %d", s.r.table, part, len(s.parts))
+		return err
 	}
 	// A part writes at most the targets it read.
 	items, err := s.r.scanRowsOver(rows, nil, len(s.parts[part].targets))

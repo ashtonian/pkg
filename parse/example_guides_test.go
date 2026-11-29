@@ -77,7 +77,8 @@ func showFilter[T any](resource func(*parse.Provider) *parse.Resource[T], f stri
 }
 
 func guideOrders(p *parse.Provider) *parse.Resource[Order] {
-	return parse.MustResource[Order](p, "orders")
+	orders := parse.MustResource[Order](p, "orders")
+	return orders
 }
 
 // Example_arraysOfScalars: a condition on one element of an array column
@@ -123,7 +124,8 @@ type Note struct {
 }
 
 func noteResource(p *parse.Provider) *parse.Resource[Note] {
-	return parse.MustResource[Note](p, "notes", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+	resource := parse.MustResource[Note](p, "notes", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+	return resource
 }
 
 // A governed list reads the rows a governance tree admits, of any tenant:
@@ -256,7 +258,10 @@ type Product struct {
 // products is the resource the examples share, on p, with a fixed clock so
 // relative times print the same every run.
 func products(p *parse.Provider) *parse.Resource[Product] {
-	clock := func() time.Time { return time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC) }
+	clock := func() time.Time {
+		clock := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
+		return clock
+	}
 	tp, err := parse.NewResource[Product](p, "products", parse.ParserOptions(core.WithClock(clock)))
 	if err != nil {
 		panic(err)
@@ -284,8 +289,8 @@ func Example_filterOperators() {
 	showFilter(products, `{"name":{"$ilike":"%pro%"},"created_at":{"$gte":"now-7d"}}`)
 	// Output:
 	// {"category":"tools","name":{"$in":["saw","drill"]}}
-	// postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools [saw drill]]
-	// sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT value AS v FROM json_each(?2))) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools ["saw","drill"]]
+	// postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools {saw,drill}]
+	// sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT +value AS v FROM json_each(?2))) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools ["saw","drill"]]
 	// {"price":{"$gte":10,"$lt":100},"stock":{"$null":false}}
 	// postgres WHERE (("products"."price" >= $1 AND "products"."price" < $2) AND "products"."stock" IS NOT NULL) ORDER BY "products"."created_at" DESC, "products"."id" DESC [10 100]
 	// sqlite   WHERE (("products"."price" >= ?1 AND "products"."price" < ?2) AND "products"."stock" IS NOT NULL) ORDER BY "products"."created_at" DESC, "products"."id" DESC [10 100]
@@ -342,7 +347,8 @@ func Example_keysetPages() {
 		{ID: uuid.MustParse("0190f3c2-0000-7000-8000-000000000013"), Price: 70},
 	}
 	page, err := filter.NewPage(rows, first.Limit, first.Cursor, func(p Product, col string) (any, error) {
-		return filter.CursorValueByTag(p, "db", col)
+		cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(p, "db", col)
+		return cursorValueByTag, cursorValueByTagErr
 	})
 	if err != nil {
 		panic(err)
@@ -394,8 +400,8 @@ func Example_relations() {
 	// postgres WHERE EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = $1) ORDER BY "products"."created_at" DESC, "products"."id" DESC [0190f3c2-0000-7000-8000-000000000001]
 	// sqlite   WHERE EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = ?1) ORDER BY "products"."created_at" DESC, "products"."id" DESC [0190f3c2-0000-7000-8000-000000000001]
 	// {"collections":{"$nin":["0190f3c2-0000-7000-8000-000000000001"]}}
-	// postgres WHERE NOT EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = ANY($1)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [[0190f3c2-0000-7000-8000-000000000001]]
-	// sqlite   WHERE NOT EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" IN (SELECT value AS v FROM json_each(?1))) ORDER BY "products"."created_at" DESC, "products"."id" DESC [["0190f3c2-0000-7000-8000-000000000001"]]
+	// postgres WHERE NOT EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" = ANY($1)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [{0190f3c2-0000-7000-8000-000000000001}]
+	// sqlite   WHERE NOT EXISTS (SELECT 1 FROM "product_collections" WHERE "product_collections"."product_id" = "products"."id" AND "product_collections"."collection_id" IN (SELECT +value AS v FROM json_each(?1))) ORDER BY "products"."created_at" DESC, "products"."id" DESC [["0190f3c2-0000-7000-8000-000000000001"]]
 	// {"reviews":{"$null":false}}
 	// postgres WHERE EXISTS (SELECT 1 FROM "reviews" WHERE "reviews"."product_id" = "products"."id") ORDER BY "products"."created_at" DESC, "products"."id" DESC []
 	// sqlite   WHERE EXISTS (SELECT 1 FROM "reviews" WHERE "reviews"."product_id" = "products"."id") ORDER BY "products"."created_at" DESC, "products"."id" DESC []
@@ -416,8 +422,8 @@ func Example_include() {
 	fmt.Println(q.SQL)
 	fmt.Println(q.Args)
 	// Output:
-	// SELECT CAST(include__.owner_pk AS TEXT), CAST(include__.target_id AS TEXT) FROM (SELECT owner_pk, target_id, ROW_NUMBER() OVER (PARTITION BY owner_pk ORDER BY target_id) AS include_rank FROM (SELECT DISTINCT "j"."product_id" AS owner_pk, "j"."collection_id" AS target_id FROM "product_collections" j WHERE "j"."product_id" = ANY($1)) pairs__) include__ WHERE include_rank <= 101 ORDER BY include__.owner_pk, include__.target_id
-	// [[0190f3c2-0000-7000-8000-000000000011 0190f3c2-0000-7000-8000-000000000012]]
+	// SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT) FROM unnest(COALESCE($1, ARRAY[(NULL::"product_collections")."product_id"])) AS "owners__"("parse__owner") CROSS JOIN LATERAL (SELECT DISTINCT ON (parse__target) "j"."collection_id" AS parse__target FROM "product_collections" j WHERE "j"."product_id" = "owners__"."parse__owner" ORDER BY parse__target LIMIT 101) include__ ORDER BY "owners__"."parse__owner", include__.parse__target
+	// [{0190f3c2-0000-7000-8000-000000000011,0190f3c2-0000-7000-8000-000000000012}]
 }
 
 // Example_jsonDocuments: a JSON column is compared or contained as a whole
@@ -434,8 +440,8 @@ func Example_jsonDocuments() {
 	// postgres WHERE "products"."attrs" @> $1::jsonb ORDER BY "products"."created_at" DESC, "products"."id" DESC [{"color":"red","dims":{"w":10}}]
 	// sqlite   WHERE (CASE WHEN "products"."attrs" IS NULL THEN NULL ELSE (CASE WHEN json_type("products"."attrs") = 'object' THEN (EXISTS (SELECT 1 FROM json_each("products"."attrs") je1 WHERE je1.key = ?1 AND (je1.type = 'text' AND je1.atom = ?2)) AND EXISTS (SELECT 1 FROM json_each("products"."attrs") je2 WHERE je2.key = ?3 AND (CASE WHEN je2.type = 'object' THEN (EXISTS (SELECT 1 FROM json_each(je2.value) je3 WHERE je3.key = ?4 AND (je3.type IN ('integer', 'real') AND je3.atom = ?5))) ELSE 0 END))) ELSE 0 END) END) ORDER BY "products"."created_at" DESC, "products"."id" DESC [color red dims w 10]
 	// {"tags":{"$contains":["sale"]}}
-	// postgres WHERE "products"."tags" @> $1 ORDER BY "products"."created_at" DESC, "products"."id" DESC [[sale]]
-	// sqlite   WHERE (CASE WHEN "products"."tags" IS NULL THEN NULL WHEN json_type("products"."tags") = 'array' THEN ((SELECT count(DISTINCT (CASE WHEN elem1__.type = 'text' THEN elem1__.value END)) FROM json_each(CASE WHEN json_type("products"."tags") = 'array' THEN "products"."tags" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT value AS v FROM json_each(?1))) = (SELECT count(DISTINCT v) FROM (SELECT value AS v FROM json_each(?1)) AS elem1__set)) ELSE 0 END) ORDER BY "products"."created_at" DESC, "products"."id" DESC [["sale"]]
+	// postgres WHERE "products"."tags" @> $1 ORDER BY "products"."created_at" DESC, "products"."id" DESC [{sale}]
+	// sqlite   WHERE (CASE WHEN "products"."tags" IS NULL THEN NULL WHEN json_type("products"."tags") = 'array' THEN ((SELECT count(DISTINCT (CASE WHEN elem1__.type = 'text' THEN elem1__.value END)) FROM json_each(CASE WHEN json_type("products"."tags") = 'array' THEN "products"."tags" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT +value AS v FROM json_each(?1))) = (SELECT count(DISTINCT v) FROM (SELECT +value AS v FROM json_each(?1)) AS elem1__set)) ELSE 0 END) ORDER BY "products"."created_at" DESC, "products"."id" DESC [["sale"]]
 	// {"attrs.color":"red"}
 	// [E2071] field 'attrs.color' is not filterable
 }
@@ -474,7 +480,7 @@ func Example_patches() {
 	fmt.Println(err)
 	// Output:
 	// {"name":"Cordless drill","stock":null,"attrs":{"color":"blue","legacy":null}}
-	// postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [[legacy] {"color":"blue"} Cordless drill]
+	// postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [{legacy} {"color":"blue"} Cordless drill]
 	// sqlite   SET "attrs" = json_patch(COALESCE("attrs", '{}'), ?1), "name" = ?2, "stock" = NULL [{"color":"blue","legacy":null} Cordless drill]
 	// [{"op":"array_append","path":"/tags","value":"clearance"},{"op":"replace","path":"/price","value":19.99}]
 	// postgres SET "tags" = array_append(COALESCE("tags", '{}'), $1), "price" = $2 [clearance 19.99]
@@ -499,7 +505,7 @@ func TestParseRequestFilter(t *testing.T) {
 	res, err := lq.Build(filter.ListFilterAST(parsed.AST()))
 	require.NoError(t, err)
 	assert.Equal(t, `("products"."category" = $1 AND "products"."price" >= $2)`, res.Where)
-	assert.Equal(t, []any{"tools", float64(10)}, res.Args)
+	assert.Equal(t, []any{"tools", "10"}, res.Args)
 
 	// Each part is affordable alone; together they are not.
 	strict, err := parse.NewResource[Product](onPostgres, "products", parse.ParserOptions(core.WithMaxCost(25)))

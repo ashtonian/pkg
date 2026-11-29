@@ -23,21 +23,27 @@ type controlledCacheStore struct {
 
 func (s *controlledCacheStore) Get(ctx context.Context, key string) (*CachedResponse, bool, error) {
 	if s.get != nil {
-		return s.get(ctx, key)
+		cachedResponse, matched, err := s.get(ctx, key)
+		return cachedResponse, matched, err
 	}
-	return s.CacheStore.Get(ctx, key)
+	cacheStore, matched, err := s.CacheStore.Get(ctx, key)
+	return cacheStore, matched, err
 }
 func (s *controlledCacheStore) Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error {
 	if s.set != nil {
-		return s.set(ctx, key, value, ttl)
+		err := s.set(ctx, key, value, ttl)
+		return err
 	}
-	return s.CacheStore.Set(ctx, key, value, ttl)
+	err := s.CacheStore.Set(ctx, key, value, ttl)
+	return err
 }
 func (s *controlledCacheStore) Delete(ctx context.Context, key string) error {
 	if s.del != nil {
-		return s.del(ctx, key)
+		err := s.del(ctx, key)
+		return err
 	}
-	return s.CacheStore.Delete(ctx, key)
+	err := s.CacheStore.Delete(ctx, key)
+	return err
 }
 
 func TestPersistentCacheContextAndCancellation(t *testing.T) {
@@ -47,25 +53,37 @@ func TestPersistentCacheContextAndCancellation(t *testing.T) {
 				type key struct{}
 				entered := make(chan struct{})
 				block := func(ctx context.Context) error {
-					if ctx.Value(key{}) != "scope" {
+					v := ctx.Value(key{})
+					if v != "scope" {
 						t.Error("context value missing")
 					}
 					close(entered)
 					<-ctx.Done()
-					return ctx.Err()
+					err := ctx.Err()
+					return err
 				}
 				store := &controlledCacheStore{CacheStore: must(NewMemoryCache())}
 				switch op {
 				case CacheRead:
-					store.get = func(ctx context.Context, _ string) (*CachedResponse, bool, error) { return nil, false, block(ctx) }
+					store.get = func(ctx context.Context, _ string) (*CachedResponse, bool, error) {
+						err := block(ctx)
+						return nil, false, err
+					}
 				case CacheWrite:
-					store.set = func(ctx context.Context, _ string, _ *CachedResponse, _ time.Duration) error { return block(ctx) }
+					store.set = func(ctx context.Context, _ string, _ *CachedResponse, _ time.Duration) error {
+						err := block(ctx)
+						return err
+					}
 				case CacheDelete:
-					store.del = func(ctx context.Context, _ string) error { return block(ctx) }
+					store.del = func(ctx context.Context, _ string) error {
+						err := block(ctx)
+						return err
+					}
 				}
 				observed := make(chan *CacheError, 1)
 				base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
-					return reply(200, "received", "Cache-Control", "max-age=60"), nil
+					response := reply(200, "received", "Cache-Control", "max-age=60")
+					return response, nil
 				})
 				cache := must(NewCacheTransport(base, store, WithOnCacheError(func(_ context.Context, e *CacheError) { observed <- e })))
 				defer cache.Close()
@@ -88,7 +106,8 @@ func TestPersistentCacheContextAndCancellation(t *testing.T) {
 						t.Errorf("acknowledged response lost: %v %v", resp, err)
 					}
 					if resp != nil {
-						if strings.Contains(resp.Header.Get("Cache-Status"), "; stored") {
+						cacheStatus := resp.Header.Get("Cache-Status")
+						if strings.Contains(cacheStatus, "; stored") {
 							t.Error("canceled persistence reported stored")
 						}
 						resp.Body.Close()
@@ -114,7 +133,10 @@ func TestPersistentCacheStripeWaitIsCancelable(t *testing.T) {
 			<-release
 			return nil, false, nil
 		}}
-		base := stubRoundTripper(func(*http.Request) (*http.Response, error) { return reply(200, "received"), nil })
+		base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
+			response := reply(200, "received")
+			return response, nil
+		})
 		cache := must(NewCacheTransport(base, store))
 		defer cache.Close()
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, itemsURL, nil)
@@ -133,7 +155,8 @@ func TestPersistentCacheStripeWaitIsCancelable(t *testing.T) {
 		go func() { _, err := cache.RoundTrip(req.WithContext(ctx)); second <- err }()
 		synctest.Wait()
 		cancel()
-		if err := <-second; !errors.Is(err, context.Canceled) {
+		err := <-second
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		close(release)
@@ -150,7 +173,8 @@ func TestPersistentCacheFailuresAreDistinctFromDelivery(t *testing.T) {
 			calls := 0
 			base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
 				calls++
-				return reply(200, "received", "Cache-Control", "max-age=60"), nil
+				response := reply(200, "received", "Cache-Control", "max-age=60")
+				return response, nil
 			})
 			cache := must(NewCacheTransport(base, store, WithOnCacheError(func(_ context.Context, e *CacheError) { events = append(events, e) })))
 			defer cache.Close()
@@ -174,10 +198,12 @@ func TestPersistentCacheFailuresAreDistinctFromDelivery(t *testing.T) {
 				t.Fatal(resp, err)
 			}
 			resp.Body.Close()
-			if op != CacheRead && strings.Contains(resp.Header.Get("Cache-Status"), "; stored") {
+			unexpected := op != CacheRead && strings.Contains(resp.Header.Get("Cache-Status"), "; stored")
+			if unexpected {
 				t.Fatal("failed maintenance reported stored")
 			}
-			if len(events) != 1 || !errors.Is(events[0], cause) || strings.Contains(events[0].Error(), "private") {
+			unexpected = len(events) != 1 || !errors.Is(events[0], cause) || strings.Contains(events[0].Error(), "private")
+			if unexpected {
 				t.Fatalf("events=%v", events)
 			}
 			if op == CacheDelete {
@@ -188,7 +214,8 @@ func TestPersistentCacheFailuresAreDistinctFromDelivery(t *testing.T) {
 			}
 			if op == CacheRead {
 				status, _, headers := get(t, cache, itemsURL, "Cache-Control", "only-if-cached")
-				if status != 504 || !strings.Contains(headers.Get("Cache-Status"), "store-error") || calls != 2 {
+				unexpected = status != 504 || !strings.Contains(headers.Get("Cache-Status"), "store-error") || calls != 2
+				if unexpected {
 					t.Fatalf("only-if-cached status=%d calls=%d", status, calls)
 				}
 			}
@@ -201,7 +228,8 @@ func TestPersistentCacheBackgroundWriteStopsOnClose(t *testing.T) {
 		entered := make(chan context.Context, 1)
 		store := &controlledCacheStore{CacheStore: must(NewMemoryCache())}
 		base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
-			return reply(200, "received", "Cache-Control", "max-age=0, stale-while-revalidate=60"), nil
+			response := reply(200, "received", "Cache-Control", "max-age=0, stale-while-revalidate=60")
+			return response, nil
 		})
 		cache := must(NewCacheTransport(base, store))
 		defer cache.Close()
@@ -209,7 +237,8 @@ func TestPersistentCacheBackgroundWriteStopsOnClose(t *testing.T) {
 		store.set = func(ctx context.Context, _ string, _ *CachedResponse, _ time.Duration) error {
 			entered <- ctx
 			<-ctx.Done()
-			return ctx.Err()
+			err := ctx.Err()
+			return err
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, itemsURL, nil)
@@ -220,14 +249,17 @@ func TestPersistentCacheBackgroundWriteStopsOnClose(t *testing.T) {
 		resp.Body.Close()
 		cancel()
 		background := <-entered
-		if background.Err() != nil {
+		err = background.Err()
+		if err != nil {
 			t.Fatal("foreground cancellation ended revalidation")
 		}
-		if _, ok := background.Deadline(); !ok {
+		_, deadlineOK := background.Deadline()
+		if !deadlineOK {
 			t.Fatal("background I/O unbounded")
 		}
 		cache.Close()
-		if !errors.Is(background.Err(), context.Canceled) {
+		err = background.Err()
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(background.Err())
 		}
 	})
@@ -243,7 +275,8 @@ func TestPersistentCacheFailed304CannotReuseOldFreshness(t *testing.T) {
 			base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
 				calls++
 				if calls == 1 {
-					return reply(200, "body", "Cache-Control", "max-age=60", "ETag", `"old"`), nil
+					response := reply(200, "body", "Cache-Control", "max-age=60", "ETag", `"old"`)
+					return response, nil
 				}
 				resp := reply(304, "", "Cache-Control", "no-cache", "ETag", `"new"`)
 				if canceled {
@@ -255,7 +288,8 @@ func TestPersistentCacheFailed304CannotReuseOldFreshness(t *testing.T) {
 			defer cache.Close()
 			get(t, cache, itemsURL)
 			store.set = func(context.Context, string, *CachedResponse, time.Duration) error {
-				return errors.New("storage unavailable")
+				err := errors.New("storage unavailable")
+				return err
 			}
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, itemsURL, nil)
 			req.Header.Set("Cache-Control", "no-cache")
@@ -264,7 +298,8 @@ func TestPersistentCacheFailed304CannotReuseOldFreshness(t *testing.T) {
 				t.Fatal(err)
 			}
 			resp.Body.Close()
-			if !strings.Contains(resp.Header.Get("Cache-Status"), "store-error") {
+			cacheStatus := resp.Header.Get("Cache-Status")
+			if !strings.Contains(cacheStatus, "store-error") {
 				t.Fatal(resp.Header)
 			}
 			get(t, cache, itemsURL)
@@ -279,13 +314,16 @@ func TestMemoryCacheHonorsCanceledContext(t *testing.T) {
 	cache := must(NewMemoryCache())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := cache.Get(ctx, "key"); !errors.Is(err, context.Canceled) {
+	_, _, err := cache.Get(ctx, "key")
+	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if err := cache.Set(ctx, "key", stored("body"), time.Hour); !errors.Is(err, context.Canceled) {
+	err = cache.Set(ctx, "key", stored("body"), time.Hour)
+	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if err := cache.Delete(ctx, "key"); !errors.Is(err, context.Canceled) {
+	err = cache.Delete(ctx, "key")
+	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -297,5 +335,6 @@ type cancelOnCloseBody struct {
 
 func (b *cancelOnCloseBody) Close() error {
 	b.cancel()
-	return b.ReadCloser.Close()
+	err := b.ReadCloser.Close()
+	return err
 }

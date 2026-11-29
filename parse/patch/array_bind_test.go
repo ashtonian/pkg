@@ -25,30 +25,34 @@ type arrayRow struct {
 	Names  []string    `json:"names"  db:"names"  parse:"patch"`
 }
 
-// A replaced array binds as a typed slice on PostgreSQL — UUIDs as their
-// text — so pgx encodes it in every query mode, including the exec and
-// simple-protocol modes that never learn the column's type.
-func TestBuildPatchSQL_ArraysBindTyped(t *testing.T) {
+// A replaced array binds on PostgreSQL as one array literal of its
+// elements' canonical texts, which the column's array type reads, so pgx
+// sends one text in every query mode, including the exec and
+// simple-protocol modes that never learn the column's type. The literal is
+// written as PostgreSQL writes the array: an element that is empty, spells
+// NULL or holds a delimiter, a brace, a quote, a backslash or a space
+// quoted, the rest bare.
+func TestBuildPatchSQL_ArraysBindAsText(t *testing.T) {
 	schema, err := patch.GeneratePatchSchema[arrayRow](core.NewSchemaGenerator())
 	require.NoError(t, err)
 	parsed, err := patch.ParseMergePatch([]byte(`{
 		"ids":["0190f3c2-0000-7000-8000-000000000001"],
 		"counts":[1,2],"big":[9007199254740993],"ratios":[1.5],"flags":[true],
-		"times":["2026-10-14T01:00:00Z"],"names":["a"]}`), schema, nil)
+		"times":["2026-10-14T01:00:00Z"],"names":["a","NULL","null","b,{c}","two words","say \"hi\"","back\\slash",""]}`), schema, nil)
 	require.NoError(t, err)
 	set, err := patch.BuildPatchSQL(parsed, filter.PostgresDialect{})
 	require.NoError(t, err)
 
 	want := map[string]any{
-		"ids":    []string{"0190f3c2-0000-7000-8000-000000000001"},
-		"counts": []int64{1, 2},
-		"big":    []int64{9007199254740993},
-		"ratios": []float64{1.5},
-		"flags":  []bool{true},
-		"times":  []time.Time{time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)},
-		"names":  []string{"a"},
+		"ids":    `{0190f3c2-0000-7000-8000-000000000001}`,
+		"counts": `{1,2}`,
+		"big":    `{9007199254740993}`,
+		"ratios": `{1.5}`,
+		"flags":  `{true}`,
+		"times":  `{2026-10-14T01:00:00.000000000Z}`,
+		"names":  `{a,"NULL","null","b,{c}","two words","say \"hi\"","back\\slash",""}`,
 	}
-	assert.ElementsMatch(t, values(want), set.Args, "every array binds as a typed slice, never []any")
+	assert.ElementsMatch(t, values(want), set.Args, "every array binds as one literal of its elements' texts, never []any")
 }
 
 func values(m map[string]any) []any {

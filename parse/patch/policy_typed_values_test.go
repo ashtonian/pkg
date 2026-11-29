@@ -24,13 +24,14 @@ type typedRole struct {
 // caller of ParseOps or ParseMergePatchMap may give as typed Go values.
 func typedValuesSchema() *patch.PatchSchema {
 	ops := []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove}
-	return newSchema("items", 20, map[string]*patch.PathSchema{
+	valuesSchema := newSchema("items", 20, map[string]*patch.PathSchema{
 		"/doc":     {AllowedOps: ops, DataType: core.FieldTypeJSON, SQLColumn: "doc"},
 		"/doc/**":  {AllowedOps: ops, DataType: core.FieldTypeAny},
 		"/any":     {AllowedOps: ops, DataType: core.FieldTypeAny, GoType: reflect.TypeFor[any](), SQLColumn: "any"},
 		"/meta":    {AllowedOps: ops, DataType: core.FieldTypeObject, GoType: reflect.TypeFor[map[string]any](), SQLColumn: "meta"},
 		"/meta/**": {AllowedOps: ops, DataType: core.FieldTypeAny},
 	})
+	return valuesSchema
 }
 
 // A value constraint judges a typed Go value by its JSON document, which is
@@ -38,7 +39,8 @@ func typedValuesSchema() *patch.PatchSchema {
 // wherever the value stands.
 func TestPolicy_JudgesTypedValuesByTheirDocument(t *testing.T) {
 	deny := func(path string) *patch.PatchPolicyConstraints {
-		return mustPolicy(t, patch.ConstrainValues(path, patch.ValueConstraint{DeniedValues: []any{"admin"}}))
+		deny := mustPolicy(t, patch.ConstrainValues(path, patch.ValueConstraint{DeniedValues: []any{"admin"}}))
+		return deny
 	}
 	op := func(path string, value any) []patch.RawPatchOp {
 		ops := []patch.RawPatchOp{{Op: "replace", Path: path, Value: value, HasValue: true}}

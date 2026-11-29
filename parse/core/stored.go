@@ -31,14 +31,16 @@ func Deref(v any) (any, error) {
 			return nil, nil
 		}
 		if depth == maxDerefDepth {
-			return nil, fmt.Errorf("dereferencing %s: more than %d pointers and interfaces", gowalker.TypeText(reflect.TypeOf(v)), maxDerefDepth)
+			err := fmt.Errorf("dereferencing %s: more than %d pointers and interfaces", gowalker.TypeText(reflect.TypeOf(v)), maxDerefDepth)
+			return nil, err
 		}
 		rv = rv.Elem()
 	}
 	if !rv.IsValid() {
 		return nil, nil
 	}
-	return rv.Interface(), nil
+	deref := rv.Interface()
+	return deref, nil
 }
 
 // StoredValue is the value the database holds for v, as a driver binds it:
@@ -69,7 +71,8 @@ func StoredValue(v any) (value any, null bool, err error) {
 		if v == nil {
 			return nil, true, nil
 		}
-		if typedScalar(reflect.TypeOf(v)) {
+		typeOf := reflect.TypeOf(v)
+		if typedScalar(typeOf) {
 			return v, false, nil
 		}
 		valuer, ok := valuerOf(v)
@@ -77,11 +80,13 @@ func StoredValue(v any) (value any, null bool, err error) {
 			return v, false, nil
 		}
 		if depth == maxValuerDepth {
-			return nil, false, fmt.Errorf("reading the value of %s: more than %d Valuers in a chain", gowalker.TypeText(reflect.TypeOf(v)), maxValuerDepth)
+			err = fmt.Errorf("reading the value of %s: more than %d Valuers in a chain", gowalker.TypeText(reflect.TypeOf(v)), maxValuerDepth)
+			return nil, false, err
 		}
 		next, err := valuer.Value()
 		if err != nil {
-			return nil, false, fmt.Errorf("reading the value of %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+			err = fmt.Errorf("reading the value of %s: %w", gowalker.TypeText(reflect.TypeOf(v)), err)
+			return nil, false, err
 		}
 		v = next
 	}
@@ -110,7 +115,8 @@ func typedScalar(t reflect.Type) bool {
 	if ok {
 		return true
 	}
-	return t == timeType || IsUUIDType(t) || IsDecimalType(t)
+	matched := t == timeType || IsUUIDType(t) || IsDecimalType(t)
+	return matched
 }
 
 // valuerOf is v's driver.Valuer, its pointer's for a pointer-receiver
@@ -122,7 +128,9 @@ func valuerOf(v any) (driver.Valuer, bool) {
 		return valuer, true
 	}
 	rv := reflect.ValueOf(v)
-	if !reflect.PointerTo(rv.Type()).Implements(reflect.TypeFor[driver.Valuer]()) {
+	pointerTo := reflect.PointerTo(rv.Type())
+	typeFor := reflect.TypeFor[driver.Valuer]()
+	if !pointerTo.Implements(typeFor) {
 		return nil, false
 	}
 	valuer, ok = addressable(rv).Interface().(driver.Valuer)

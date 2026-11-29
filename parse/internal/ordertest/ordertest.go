@@ -264,5 +264,6 @@ func Cases() []Case {
 // Stored is v's canonical value as its case's column holds it: what a
 // statement binds to store it.
 func (c Case) Stored(v Value) (any, error) {
-	return core.NormalizeScalar(c.Type.Type, c.Type.NumberKind, v.Spellings[0])
+	stored, err := core.NormalizeScalar(c.Type.Type, c.Type.NumberKind, v.Spellings[0])
+	return stored, err
 }
