@@ -23,10 +23,10 @@ const MaxIncludes = 3
 
 // ComputedColumnPrefix begins the name of every column an include's or an
 // expansion's statement computes beside the rows it reads, and no column
-// an expansion reads (ExpandColumn) may begin with it: on PostgreSQL a
-// has-many's expansion reads its columns in the subquery that computes the
-// pairs', where a column of a computed column's name would be two columns
-// of one name. BuildExpandQuery refuses such a column, and
+// an expansion reads (ExpandColumn) may begin with it: on PostgreSQL an
+// expansion reads its columns in the subquery that computes the pairs',
+// where a column of a computed column's name would be two columns of one
+// name. BuildExpandQuery refuses such a column, and
 // parse.NewResource a declared column beginning with it, in any case.
 const ComputedColumnPrefix = "parse__"
 
@@ -277,27 +277,31 @@ func (q ExpandQuery) Pairs() *ExpandPairs {
 // A row tenant's owner row (RelationScope.RowTenant) joins the owners there,
 // once an owner, outside the subquery reading the terms. A relation with a
 // target table — a many-to-many, and a belongs-to, which parse reads as a
-// many-to-many through the owner's own table — joins the target's rows its
-// pairs name by key, compared as a relation join compares it, reads
-// columns over them and orders them by their keys:
+// many-to-many through the owner's own table — reads its columns in that
+// subquery too, over the target rows its pairs join to be named and
+// scoped, the target under its own name; the junction stands there as a
+// subquery passing on its related key columns alone, so a term's bare
+// column names the target's. The rows come in their keys' order:
 //
-//	SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, <term>, …
-//	FROM <the include's owners> CROSS JOIN LATERAL (
-//	  SELECT parse__target, parse__target_o, <the rank and the flag, as above>
-//	  FROM (<the include's distinct pairs of the owner, to cap+1>) pairs__
+//	SELECT … the same, include__.<name>, …
+//	FROM <the include's owners> [JOIN <owner> owner__ ON <the owner's key>] CROSS JOIN LATERAL (
+//	  SELECT pairs__.*, <the rank and the flag, as above>
+//	  FROM (SELECT DISTINCT ON (parse__target_o) <target>.<key> AS parse__target,
+//	               j.parse__pair COLLATE pg_c_utf8 AS parse__target_o, <term>, …
+//	        FROM (SELECT j.<pair column> AS parse__pair FROM <junction> j WHERE <the include's correlation and the junction's scope>) j
+//	        JOIN <target> ON <target>.<key> = j.parse__pair <and the target's scope>
+//	        ORDER BY parse__target_o LIMIT <cap+1>) pairs__
 //	  WINDOW w AS (ORDER BY parse__target_o)) include__
-//	JOIN <target> ON <target>.<key> = include__.parse__target
 //	WHERE include__.parse__rank <= <cap>
-//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, <target>.<key> COLLATE pg_c_utf8
+//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target COLLATE pg_c_utf8
 //
 // Two pairs spelling one row's key apart name the row twice, on adjacent
 // rows, which ExpandPairs.Scan names once (pairSpelling).
 //
-// Each related row is read once, and the rows are at most the owners times
-// the cap: the pair one past the cap only flags its owner, read from the
-// junction's index for a many-to-many and as the one row more for a
-// has-many, whose terms it computes too. No column's name may begin with
-// ComputedColumnPrefix. SQLite reads each owner's first pairs as a
+// Each related row is read once, with the pair that names it, and the rows
+// are at most the owners times the cap: the pair one past the cap only
+// flags its owner, its terms computed with it. No column's name may begin
+// with ComputedColumnPrefix. SQLite reads each owner's first pairs as a
 // correlated list, the related rows by key in it, compared as the
 // target's key column compares (its collation), and whether the owner has
 // more from the pairs alone (Dialect), and reads columns over the related
@@ -605,31 +609,47 @@ func (k relatedKey) listed() string {
 // names the rows by their keys as it reads them (sqliteKeyedRows).
 func (p ownerPairs) keys(alias string) []relatedKey {
 	rel := p.field.Relation
+	junction := make([]string, len(rel.TargetColumns))
+	for i, c := range rel.TargetColumns {
+		junction[i] = qualified(p.dialect, alias, c)
+	}
+	return p.pairKeys(junction, targetAlias)
+}
+
+// pairKeys are the related key columns of pairs whose junction holds key
+// column i as junction[i], as keys reads them, a relation with a target
+// table read spellingsNamed naming each pair by the key of its target row
+// under target.
+func (p ownerPairs) pairKeys(junction []string, target string) []relatedKey {
+	rel := p.field.Relation
 	named := rel.TargetTable != "" && p.dialect.pairSpelling() == spellingsNamed
 	out := make([]relatedKey, len(rel.TargetColumns))
 	for i, c := range rel.TargetColumns {
-		column := qualified(p.dialect, alias, c)
 		if !named {
-			out[i] = readRelatedKey(p.dialect, c, column, rel.TargetTypes[i])
+			out[i] = readRelatedKey(p.dialect, c, junction[i], rel.TargetTypes[i])
 			continue
 		}
-		out[i] = readPairKey(p.dialect, c, qualified(p.dialect, targetAlias, rel.TargetKeys[i]), column, rel.TargetTypes[i])
+		out[i] = readPairKey(p.dialect, c, qualified(p.dialect, target, rel.TargetKeys[i]), junction[i], rel.TargetTypes[i])
 	}
 	return out
 }
 
-// keyOrder orders an include's pairs, read under prefix, by their target
-// rows' keys: a text key by the code-point value an include projects it as
-// (projected), any other by the pairs' order, which orders a key equal to
-// its pair's value alike.
+// keyOrder orders the pairs, read under prefix, by their target rows' keys:
+// a text key by its code points, the value an include projects it as and
+// the order of the operand an expansion projects (projected), any other by
+// the pairs' order, which orders a key equal to its pair's value alike.
 func (p ownerPairs) keyOrder(prefix string) []string {
 	types := p.field.Relation.TargetTypes
 	out := make([]string, len(p.targets))
-	for i := range p.targets {
-		out[i] = prefix + p.orders[i]
+	for i, target := range p.targets {
+		order := prefix + p.orders[i]
 		if types[i].Type == core.FieldTypeString {
-			out[i] = prefix + p.targets[i]
+			order = prefix + target
 		}
+		if types[i].Type == core.FieldTypeString && p.operands {
+			order = p.dialect.CodePointOrder(order)
+		}
+		out[i] = order
 	}
 	return out
 }
@@ -645,7 +665,11 @@ func (p ownerPairs) projected(k relatedKey) string {
 // columns are the pairs' columns over the junction under alias, each
 // "<expr> AS <alias>", in passed's order.
 func (p ownerPairs) columns(alias string) []string {
-	keys := p.keys(alias)
+	return p.columnsOf(p.keys(alias))
+}
+
+// columnsOf are the pairs' columns over keys, as columns projects them.
+func (p ownerPairs) columnsOf(keys []relatedKey) []string {
 	out := make([]string, 0, len(p.passed))
 	for i, k := range keys {
 		out = append(out, p.projected(k)+" AS "+p.targets[i])
@@ -803,6 +827,50 @@ func (p ownerPairs) body(alias string, owners []string, ownerRowJoined bool) (st
 	}
 	b.WriteString(spelling)
 	return b.String(), nil
+}
+
+// targetBody is the FROM and WHERE of one owner's pairs through a target
+// table, as PostgreSQL's expansion reads them with the columns of the rows
+// they name (pgExpand): the junction, held to the owner whose operands are
+// owners and to its own scope, in a subquery passing on its related key
+// columns alone, under pairColumn's names (includeColumns), so a term's
+// bare column can name the target's alone; and the target under its own
+// name, table, joined on them and held to its visible rows. keys are the
+// pairs' related key columns, each named by the target row's key
+// (pairKeys). A row tenant's owner row (ownerRow) joins the owners outside
+// it, as for a has-many.
+func (p ownerPairs) targetBody(table string, owners []string) (string, []relatedKey, error) {
+	rel, d := p.field.Relation, p.dialect
+	bind := p.s.binder(d)
+	scope := p.cfg.scope
+	if scope.row.column != "" {
+		scope = scope.over(d, p.cfg.owner)
+		scope.row.expr = qualified(d, includeOwnerAlias, scope.row.column)
+	}
+	pairs := includeColumns(pairColumn, len(rel.TargetColumns))
+	passed := make([]string, len(pairs))
+	junction := make([]string, len(pairs))
+	for i, c := range rel.TargetColumns {
+		passed[i] = qualified(d, junctionAlias, c) + " AS " + pairs[i]
+		junction[i] = qualified(d, junctionAlias, pairs[i])
+	}
+	live, err := p.junctionScope(junctionAlias, scope, bind)
+	if err != nil {
+		return "", nil, err
+	}
+	visible, err := targetScope(p.field, d, scope, bind, table)
+	if err != nil {
+		return "", nil, err
+	}
+	policy, err := policyScope(p.field, targetExprs(p.field), d, scope, p.cfg.related, p.s, table, junctionAlias)
+	if err != nil {
+		return "", nil, err
+	}
+	var b strings.Builder
+	b.WriteString(" FROM (SELECT " + strings.Join(passed, ", ") + " FROM " + d.QuoteIdent(rel.JoinTable) + " " + junctionAlias +
+		" WHERE " + p.correlate(junctionAlias, owners) + live + ") " + junctionAlias)
+	b.WriteString(" JOIN " + d.QuoteIdent(table) + " ON " + correlation(d, table, rel.TargetKeys, junctionAlias, pairs, rel.TargetTypes) + visible + policy)
+	return b.String(), p.pairKeys(junction, table), nil
 }
 
 // ownerRow is the JOIN of the owner's row a row tenant reads

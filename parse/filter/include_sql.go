@@ -20,13 +20,16 @@ const (
 
 // The columns an include's and an expansion's statements compute, each
 // under ComputedColumnPrefix: the related key, a column per key column
-// (includeColumns), the owner's key, and an expansion's rank of each pair
-// within its owner and whether the owner has pairs past the cap.
+// (includeColumns), the owner's key, an expansion's rank of each pair
+// within its owner and whether the owner has pairs past the cap, and the
+// junction's related key columns as PostgreSQL's expansion through a target
+// table reads them (ownerPairs.targetBody).
 const (
 	targetColumn = ComputedColumnPrefix + "target"
 	ownerColumn  = ComputedColumnPrefix + "owner"
 	rankColumn   = ComputedColumnPrefix + "rank"
 	moreColumn   = ComputedColumnPrefix + "more"
+	pairColumn   = ComputedColumnPrefix + "pair"
 )
 
 // pairSpelling is how a dialect's reads of a relation with a target table
@@ -136,59 +139,63 @@ func pgInclude(d Dialect, r *pairRead) (string, error) {
 // pgExpand reads each owner's first pairs as pgInclude does, one past the
 // cap, and ranks them in the LATERAL subquery, which orders no partition:
 // the pair past the cap only flags the owner (moreColumn, on the pair at
-// the cap). A has-many's pairs are its related rows, so the subquery reads
-// the expansion's columns with them, from the table alone under its own
-// name, and the owner's row a row tenant reads joins the owners instead;
-// joining the rows back by key would read each a second time, through the
-// key's index. Any other relation joins the related rows of the pairs
-// within the cap, by the keys of the rows the pairs name, reads the columns
-// over them and orders them by their keys, as pgInclude does.
+// the cap). The subquery reads the expansion's columns with the pairs,
+// over the related rows under their table's own name, so each row is read
+// once: a has-many's pairs are its related rows (body), and any other
+// relation's pairs join the target rows they name, which the scope already
+// reads (targetBody). Joining the rows back by key after the cap would
+// read each a second time, through the key's index. The owner's row a row
+// tenant reads joins the owners. The rows come in their keys' order: a
+// has-many's pairs' own, any other relation's the target rows' keys', as
+// pgInclude's.
 func pgExpand(d Dialect, r *pairRead) (string, error) {
 	owners, err := pgOwners(d, r)
 	if err != nil {
 		return "", err
 	}
 	p := r.pairs
-	rows := p.field.Relation.TargetTable == ""
-	alias, passed := junctionAlias, strings.Join(p.passed, ", ")
-	if rows {
-		alias, passed = r.table, pairsAlias+".*"
-	}
-	body, err := p.body(alias, owners.operands, rows)
+	body, keys, err := pgExpandPairs(p, r.table, owners.operands)
 	if err != nil {
 		return "", err
 	}
-	read, projected := p.columns(alias), make([]string, len(r.columns))
+	read, projected := p.columnsOf(keys), make([]string, len(r.columns))
 	for i, c := range r.columns {
-		projected[i] = c.Term
-		if rows {
-			read = append(read, c.Term)
-			projected[i] = "include__." + d.QuoteIdent(c.Name)
-		}
+		read = append(read, c.Term)
+		projected[i] = "include__." + d.QuoteIdent(c.Name)
 	}
 	orders := strings.Join(p.orders, ", ")
 	limit := strconv.Itoa(r.limit)
 	var b strings.Builder
 	b.WriteString("SELECT " + includeText(d, owners.texts(d)) + ", " + includeText(d, prefixed("include__.", p.texts)) + ", include__." + moreColumn + ", " + strings.Join(projected, ", "))
-	b.WriteString(" FROM " + owners.from)
-	if rows {
-		b.WriteString(p.ownerRow(owners.operands))
-	}
-	b.WriteString(" CROSS JOIN LATERAL (SELECT " + passed + ", " + pgRanked(limit))
+	b.WriteString(" FROM " + owners.from + p.ownerRow(owners.operands))
+	b.WriteString(" CROSS JOIN LATERAL (SELECT " + pairsAlias + ".*, " + pgRanked(limit))
 	b.WriteString(" FROM (SELECT DISTINCT ON (" + orders + ") " + strings.Join(read, ", ") + body +
 		" ORDER BY " + orders + " LIMIT " + strconv.Itoa(r.limit+1) + ") " + pairsAlias + " WINDOW w AS (ORDER BY " + orders + ")) include__")
-	order := prefixed("include__.", p.orders)
-	if !rows {
-		keys := r.tableKeys()
-		on := make([]string, len(keys))
-		for i, k := range keys {
-			on[i], order[i] = k.operand+" = include__."+p.targets[i], k.order
-		}
-		b.WriteString(" JOIN " + d.QuoteIdent(r.table) + " ON " + strings.Join(on, " AND "))
-	}
 	b.WriteString(" WHERE include__." + rankColumn + " <= " + limit)
+	// A has-many's pairs are its rows, in their keys' order; any other
+	// relation's come in the junction's.
+	order := prefixed("include__.", p.orders)
+	if p.field.Relation.TargetTable != "" {
+		order = p.keyOrder("include__.")
+	}
 	b.WriteString(" ORDER BY " + strings.Join(append(owners.order(d, owners.values), order...), ", "))
 	return b.String(), nil
+}
+
+// pgExpandPairs is the FROM and WHERE of one owner's pairs as pgExpand
+// reads them with their rows' columns, table being the related rows', and
+// the pairs' related key columns there: a has-many's over its table
+// (body), any other relation's over its junction and the target rows it
+// joins (targetBody).
+func pgExpandPairs(p ownerPairs, table string, owners []string) (string, []relatedKey, error) {
+	if p.field.Relation.TargetTable != "" {
+		return p.targetBody(table, owners)
+	}
+	body, err := p.body(table, owners, true)
+	if err != nil {
+		return "", nil, err
+	}
+	return body, p.keys(table), nil
 }
 
 // pgRanked are the computed columns of an expansion's pairs, window w

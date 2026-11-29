@@ -101,15 +101,18 @@ func TestBuildExpandQuery(t *testing.T) {
 		q, err := filter.BuildExpandQuery(field, filter.PostgresDialect{}, []core.Key{{"d1"}}, zones, unscoped, filter.WithMaxIncludePerRelation(2))
 		require.NoError(t, err)
 		// Each pair is named by its zone's key and counted by the junction's
-		// spelling, in the junction's order; the zones come in their keys'.
-		assert.Equal(t, `SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, "zones"."id", lower(name) AS "label" `+
+		// spelling, in the junction's order, and the zone it joins is read
+		// once, its columns with it, where the junction's columns are out of
+		// reach of the bare name; the zones come in their keys' order.
+		assert.Equal(t, `SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, include__."id", include__."label" `+
 			`FROM unnest(COALESCE($1, ARRAY[(NULL::"device_zones")."device_id"])) AS "owners__"("parse__owner") `+
-			`CROSS JOIN LATERAL (SELECT parse__target, parse__target_o, ROW_NUMBER() OVER w AS parse__rank, (ROW_NUMBER() OVER w = 2 AND LEAD(1) OVER w IS NOT NULL) AS parse__more `+
-			`FROM (SELECT DISTINCT ON (parse__target_o) "target__"."id" AS parse__target, "j"."zone_id" COLLATE pg_c_utf8 AS parse__target_o FROM "device_zones" j `+
-			`JOIN "zones" target__ ON "target__"."id" = "j"."zone_id" `+
-			`WHERE "j"."device_id" = "owners__"."parse__owner" ORDER BY parse__target_o LIMIT 3) pairs__ WINDOW w AS (ORDER BY parse__target_o)) include__ `+
-			`JOIN "zones" ON "zones"."id" = include__.parse__target WHERE include__.parse__rank <= 2 `+
-			`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, "zones"."id" COLLATE pg_c_utf8`,
+			`CROSS JOIN LATERAL (SELECT pairs__.*, ROW_NUMBER() OVER w AS parse__rank, (ROW_NUMBER() OVER w = 2 AND LEAD(1) OVER w IS NOT NULL) AS parse__more `+
+			`FROM (SELECT DISTINCT ON (parse__target_o) "zones"."id" AS parse__target, "j"."parse__pair" COLLATE pg_c_utf8 AS parse__target_o, "zones"."id", lower(name) AS "label" `+
+			`FROM (SELECT "j"."zone_id" AS parse__pair FROM "device_zones" j WHERE "j"."device_id" = "owners__"."parse__owner") j `+
+			`JOIN "zones" ON "zones"."id" = "j"."parse__pair" `+
+			`ORDER BY parse__target_o LIMIT 3) pairs__ WINDOW w AS (ORDER BY parse__target_o)) include__ `+
+			`WHERE include__.parse__rank <= 2 `+
+			`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target COLLATE pg_c_utf8`,
 			q.SQL)
 		assert.Equal(t, "zones", q.Table)
 	})

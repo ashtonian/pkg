@@ -63,9 +63,10 @@ func belongsToOf(child, parent string) *core.RelationSchema {
 // the owner and then the related key in code-point order orders them: an
 // owner with two thousand children or pairs reads as many junction rows as
 // one with the cap, and a belongs-to reads each owner's one row by its
-// key. The expansion's rows are at most the cap per owner, each read once
-// by its key, and it names what the include names. PostgreSQL's executed
-// plan counts the rows each statement reads of each table; SQLite's plan
+// key. The expansion's rows are at most the cap per owner, and it names
+// what the include names. PostgreSQL's executed plan counts the rows each
+// statement reads of each table, an expansion reading each related row
+// once, with the pair that names it, under any alias; SQLite's plan
 // reads each owner's first pairs by a search of the index, with no sort
 // that would read them all first, and every other table by a search.
 func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
@@ -163,9 +164,11 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 				switch b.engine {
 				case Postgres:
 					assert.LessOrEqual(t, pgRowsRead(t, db, include.SQL, include.Args, "j"), readsAtMost, include.SQL)
-					assert.LessOrEqual(t, pgRowsRead(t, db, expand.SQL, expand.Args, tc.junction), readsAtMost, expand.SQL)
+					pairsRead := pgRowsRead(t, db, expand.SQL, expand.Args, tc.junction)
+					assert.LessOrEqual(t, pairsRead, readsAtMost, expand.SQL)
 					if tc.junction != tc.table {
-						assert.LessOrEqual(t, pgRowsRead(t, db, expand.SQL, expand.Args, tc.table), float64(rows), "each related row read once by its key: %s", expand.SQL)
+						assert.LessOrEqual(t, pgPlan(t, db, expand.SQL, expand.Args).relationRowsRead(tc.table), pairsRead,
+							"each related row read once, with the pair naming it: %s", expand.SQL)
 					}
 				case SQLite:
 					// A has-many's include reads the junction's rows of its
@@ -353,35 +356,79 @@ func expandReadsTermsReadTheTableAlone(t *testing.T, engine Engine) {
 // A table column named as a column an expansion's statement computes never
 // reads as either: an expansion refuses to read a column of such a name,
 // and the table's own columns of those names, unread, leave its pairs and
-// rows alone.
+// rows alone, whichever relation reads them: a has-many's table, and a
+// many-to-many's and a belongs-to's junction and target, whose columns
+// PostgreSQL reads beside the ones it computes.
 func expandReadsTableColumnsOfComputedNames(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
-		text := func(name string) sqlColumn { return column[string](name).required() }
-		b.load(t, db, sqlTable{name: "clash_children", key: []string{"id"}, columns: []sqlColumn{
-			text("id"), text("owner_id"), text("state"), text("parse__target"), text("parse__rank"), text("parse__more"),
-		}}, [][]any{
-			{"a1", "a", "on", "x", "x", "x"}, {"a2", "a", "off", "x", "x", "x"}, {"a3", "a", "on", "x", "x", "x"},
-			{"b1", "b", "off", "x", "x", "x"},
-		})
-		field := pairField("clash_owners", hasManyOf("clash_children"))
-		owners := []core.Key{{"a"}, {"b"}}
+		q := b.dialect.QuoteIdent
+		// computed are the names of the columns the statements compute, a
+		// column of each on every table holding "x", no row's key.
+		computed := []string{"parse__target", "parse__target_o", "parse__owner", "parse__rank", "parse__more", "parse__pair"}
+		table := func(name string, key []string, columns ...string) sqlTable {
+			out := sqlTable{name: name, key: key}
+			for _, c := range append(columns, computed...) {
+				out.columns = append(out.columns, column[string](c).required())
+			}
+			return out
+		}
+		row := func(values ...any) []any {
+			for range computed {
+				values = append(values, "x")
+			}
+			return values
+		}
+		id := []string{"id"}
+		b.load(t, db, table("clash_owners", id, "id", "state"), [][]any{row("a", "on"), row("b", "off")})
+		b.load(t, db, table("clash_children", id, "id", "owner_id", "state"),
+			[][]any{row("a1", "a", "on"), row("a2", "a", "off"), row("a3", "a", "on"), row("b1", "b", "off")})
+		b.load(t, db, table("clash_targets", id, "id", "state"), [][]any{row("k1", "on"), row("k2", "off"), row("k3", "on")})
+		b.load(t, db, table("clash_pairs", nil, "owner_id", "target_id"), [][]any{row("a", "k1"), row("a", "k2"), row("a", "k3"), row("b", "k2")})
 		capped := filter.WithMaxIncludePerRelation(2)
-		want := filter.IncludeRows{IDs: map[string][]string{"a": {"a1", "a2"}, "b": {"b1"}}, Truncated: []string{"a"}}
 
-		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, capped)
-		require.NoError(t, err)
-		assert.Equal(t, want, includeRows(t, db, include))
+		for _, tc := range []struct {
+			name   string
+			field  *filter.FieldSchema
+			owners []core.Key
+			// table is the related rows'; states are their state column's
+			// values in the expansion's order.
+			table  string
+			want   filter.IncludeRows
+			states [][]string
+		}{
+			{
+				name: "has-many", field: pairField("clash_owners", hasManyOf("clash_children")), owners: []core.Key{{"a"}, {"b"}}, table: "clash_children",
+				want:   filter.IncludeRows{IDs: map[string][]string{"a": {"a1", "a2"}, "b": {"b1"}}, Truncated: []string{"a"}},
+				states: [][]string{{"on"}, {"off"}, {"off"}},
+			},
+			{
+				name: "many-to-many", field: pairField("clash_owners", manyToManyOf("clash_pairs", "clash_targets")), owners: []core.Key{{"a"}, {"b"}}, table: "clash_targets",
+				want:   filter.IncludeRows{IDs: map[string][]string{"a": {"k1", "k2"}, "b": {"k2"}}, Truncated: []string{"a"}},
+				states: [][]string{{"on"}, {"off"}, {"off"}},
+			},
+			{
+				name: "belongs-to", field: pairField("clash_children", belongsToOf("clash_children", "clash_owners")), owners: []core.Key{{"a1"}, {"b1"}}, table: "clash_owners",
+				want:   filter.IncludeRows{IDs: map[string][]string{"a1": {"a"}, "b1": {"b"}}},
+				states: [][]string{{"on"}, {"off"}},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				include, err := filter.BuildIncludeQuery(tc.field, b.dialect, tc.owners, capped)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, includeRows(t, db, include))
 
-		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "state", Term: `"clash_children"."state"`}}, capped)
-		require.NoError(t, err)
-		expanded, values, err := expandedPairs(t, db, expand, 1)
-		require.NoError(t, err, expand.SQL)
-		assert.Equal(t, want, expanded)
-		assert.Equal(t, [][]string{{"on"}, {"off"}, {"off"}}, values, "the table's own column")
+				expand, err := filter.BuildExpandQuery(tc.field, b.dialect, tc.owners, []filter.ExpandColumn{{Name: "state", Term: q(tc.table) + "." + q("state")}}, capped)
+				require.NoError(t, err)
+				expanded, values, err := expandedPairs(t, db, expand, 1)
+				require.NoError(t, err, expand.SQL)
+				assert.Equal(t, tc.want, expanded)
+				assert.Equal(t, tc.states, values, "the table's own column")
 
-		_, err = filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "parse__more", Term: `"clash_children"."parse__more"`}}, capped)
-		require.ErrorContains(t, err, "begins with parse__")
+				_, err = filter.BuildExpandQuery(tc.field, b.dialect, tc.owners, []filter.ExpandColumn{{Name: "parse__more", Term: q(tc.table) + "." + q("parse__more")}}, capped)
+				require.ErrorContains(t, err, "begins with parse__")
+			})
+		}
 	})
 }
 
@@ -560,6 +607,7 @@ func expandedPairs(t *testing.T, db *sql.DB, q filter.ExpandQuery, n int) (filte
 // FORMAT JSON)): the rows it returned and removed, per loop, and its loops.
 type pgPlanNode struct {
 	Alias            string       `json:"Alias"`
+	Relation         string       `json:"Relation Name"`
 	ActualRows       float64      `json:"Actual Rows"`
 	ActualLoops      float64      `json:"Actual Loops"`
 	RemovedByFilter  float64      `json:"Rows Removed by Filter"`
@@ -580,9 +628,22 @@ func (n pgPlanNode) rowsRead(alias string) float64 {
 	return read
 }
 
-// pgRowsRead runs query on db as PostgreSQL's EXPLAIN ANALYZE and counts
-// the rows its scans of alias read.
-func pgRowsRead(t *testing.T, db *sql.DB, query string, args []any, alias string) float64 {
+// relationRowsRead are the rows every scan of the table relation under n
+// read, whatever its alias, as rowsRead counts them.
+func (n pgPlanNode) relationRowsRead(relation string) float64 {
+	var read float64
+	if n.Relation == relation {
+		read = (n.ActualRows + n.RemovedByFilter + n.RemovedByRecheck) * n.ActualLoops
+	}
+	for _, child := range n.Plans {
+		read += child.relationRowsRead(relation)
+	}
+	return read
+}
+
+// pgPlan runs query on db as PostgreSQL's EXPLAIN ANALYZE: its executed
+// plan.
+func pgPlan(t *testing.T, db *sql.DB, query string, args []any) pgPlanNode {
 	t.Helper()
 	var doc []byte
 	require.NoError(t, db.QueryRowContext(t.Context(), "EXPLAIN (ANALYZE, FORMAT JSON) "+query, args...).Scan(&doc), query)
@@ -591,8 +652,15 @@ func pgRowsRead(t *testing.T, db *sql.DB, query string, args []any, alias string
 	}
 	require.NoError(t, json.Unmarshal(doc, &plans), string(doc))
 	require.Len(t, plans, 1)
-	read := plans[0].Plan.rowsRead(alias)
-	require.Positive(t, read, "the plan reads %s: %s", alias, doc)
+	return plans[0].Plan
+}
+
+// pgRowsRead runs query on db as PostgreSQL's EXPLAIN ANALYZE and counts
+// the rows its scans of alias read.
+func pgRowsRead(t *testing.T, db *sql.DB, query string, args []any, alias string) float64 {
+	t.Helper()
+	read := pgPlan(t, db, query, args).rowsRead(alias)
+	require.Positive(t, read, "the plan of %s reads %s", query, alias)
 	return read
 }
 
