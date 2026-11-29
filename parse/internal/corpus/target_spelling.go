@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/dbtest"
 	"github.com/ashtonian/pkg/parse/patch"
@@ -31,11 +32,23 @@ type spellingTag struct {
 	ID string `json:"id" db:"id" parse:"filter,sort"`
 }
 
+// spellingNote belongs to a spellingTag by its tag_id.
+type spellingNote struct {
+	ID    string `json:"id" db:"id" parse:"filter,sort"`
+	TagID string `json:"tag_id" db:"tag_id"`
+}
+
 // spellingShape is the type of a case-insensitive target key column and
 // of the junction's column pairing it, which compares as the key does or
-// byte for byte.
+// byte for byte. joins is whether the relation's join of the two takes a
+// spelling otherwise than the row's as the row: PostgreSQL compares citext
+// with text as text. countsRows is whether a read's cap counts each row an
+// owner pairs once however many spellings the junction holds of it, as
+// SQLite's reads and a citext junction's DISTINCT do; a DISTINCT by code
+// point counts each spelling.
 type spellingShape struct {
-	name, key, pair string
+	name, key, pair   string
+	joins, countsRows bool
 }
 
 // spellingShapes are the case-insensitive keys engine has, with the
@@ -44,15 +57,15 @@ type spellingShape struct {
 func spellingShapes(engine Kind) []spellingShape {
 	if engine == SQLite {
 		nocase := []spellingShape{
-			{name: "a NOCASE key over a TEXT junction", key: "TEXT COLLATE NOCASE", pair: "TEXT"},
-			{name: "a NOCASE key over a NOCASE junction", key: "TEXT COLLATE NOCASE", pair: "TEXT COLLATE NOCASE"},
+			{name: "a NOCASE key over a TEXT junction", key: "TEXT COLLATE NOCASE", pair: "TEXT", joins: true, countsRows: true},
+			{name: "a NOCASE key over a NOCASE junction", key: "TEXT COLLATE NOCASE", pair: "TEXT COLLATE NOCASE", joins: true, countsRows: true},
 		}
 		return nocase
 	}
 	postgres := []spellingShape{
-		{name: "a citext key over a citext junction", key: "citext", pair: "citext"},
+		{name: "a citext key over a citext junction", key: "citext", pair: "citext", joins: true, countsRows: true},
 		{name: "a citext key over a text junction", key: "citext", pair: "TEXT"},
-		{name: "a key of no case over a junction of no case", key: "TEXT COLLATE no_case", pair: "TEXT COLLATE no_case"},
+		{name: "a key of no case over a junction of no case", key: "TEXT COLLATE no_case", pair: "TEXT COLLATE no_case", joins: true},
 	}
 	return postgres
 }
@@ -91,6 +104,93 @@ func spellingPairRow(t *testing.T, b sqlBackend, db *sql.DB, table, owner, key s
 		" AND "+b.dialect.CodePointOrder("CAST("+q("tag_id")+" AS TEXT)")+" = "+b.dialect.Placeholder(2), owner, key)
 	require.Len(t, rows, 1, "%s holds one pair of %s spelled %q", table, owner, key)
 	return rows[0]
+}
+
+// A junction written outside parse, or by an older version, may spell a
+// target row's key otherwise than the row does ("ABC" for "abc"), and one
+// row twice ("ABC" and "Abc"). An include, an expansion and a belongs-to's
+// expansion name each row its spellings join by the row's own key, once an
+// owner. Where the cap counts rows (spellingShape.countsRows) they are
+// exact; where it counts spellings, an owner's rows fall short of the cap
+// while the owner is reported truncated, and none is named twice. Facets
+// bucket the pairs by the junction's spelling. The memory provider compares
+// keys byte for byte, so no spelling names another row there.
+func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		for _, s := range spellingShapes(b.engine) {
+			t.Run(s.name, func(t *testing.T) {
+				p, db := b.open(t)
+				spellingTypes(t, b, db)
+				text := func(name string) sqlColumn { return column[string](name).required() }
+				b.load(t, db, sqlTable{name: "spelled_owners", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"o1"}, {"o2"}, {"o3"}})
+				b.load(t, db, sqlTable{name: "spelled_tags", key: []string{"id"}, columns: []sqlColumn{text("id").holding(b.engine, s.key)}}, [][]any{{"abc"}, {"def"}, {"ghi"}})
+				// No unique index: one comparing as the key does would refuse
+				// o1's second spelling of abc.
+				b.load(t, db, sqlTable{name: "spelled_owner_tags", columns: []sqlColumn{text("owner_id"), text("tag_id").holding(b.engine, s.pair)}},
+					[][]any{{"o1", "ABC"}, {"o1", "Abc"}, {"o1", "def"}, {"o2", "GHI"}, {"o3", "abc"}, {"o3", "def"}, {"o3", "ghi"}})
+				b.load(t, db, sqlTable{name: "spelled_notes", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tag_id").holding(b.engine, s.pair)}},
+					[][]any{{"n1", "ABC"}, {"n2", "def"}, {"n3", "XYZ"}})
+				owners := parse.MustResource[spellingOwner](p, "spelled_owners")
+				tags := parse.MustResource[spellingTag](p, "spelled_tags")
+				notes := parse.MustResource[spellingNote](p, "spelled_notes")
+				owners.MustRelate("tags", parse.ManyToMany(tags, parse.Through("spelled_owner_tags", "owner_id", "tag_id"),
+					parse.Includable(), parse.Facetable(), parse.Expandable(), parse.ExpandLimit(2)))
+				notes.MustRelate("tag", parse.BelongsTo(tags, "tag_id", parse.Expandable()))
+
+				// Each owner's rows, uncapped and at a cap of two.
+				all := map[string][]string{"o1": {"abc", "def"}, "o2": {"ghi"}, "o3": {"abc", "def", "ghi"}}
+				capped := map[string][]string{"o1": {"abc", "def"}, "o2": {"ghi"}, "o3": {"abc", "def"}}
+				truncated := []string{"o3"}
+				rows := `{"abc":{"id":"abc"},"def":{"id":"def"},"ghi":{"id":"ghi"}}`
+				noted, notedRows := map[string][]string{"n1": {"abc"}, "n2": {"def"}}, `{"abc":{"id":"abc"},"def":{"id":"def"}}`
+				buckets := map[string]int64{"ABC": 1, "Abc": 1, "GHI": 1, "abc": 1, "def": 2, "ghi": 1}
+				switch {
+				case !s.joins:
+					all, capped = map[string][]string{"o1": {"def"}, "o3": {"abc", "def", "ghi"}}, map[string][]string{"o1": {"def"}, "o3": {"abc", "def"}}
+					rows = `{"abc":{"id":"abc"},"def":{"id":"def"}}`
+					noted, notedRows = map[string][]string{"n2": {"def"}}, `{"def":{"id":"def"}}`
+					buckets = map[string]int64{"abc": 1, "def": 2, "ghi": 1}
+				case !s.countsRows:
+					// o1's ABC and Abc spend the cap on abc, and def is past it.
+					capped["o1"], truncated = []string{"abc"}, []string{"o1", "o3"}
+				}
+
+				list := func(values url.Values) expandedPage {
+					t.Helper()
+					req, err := owners.ParseList(values)
+					require.NoError(t, err)
+					return encodedExpansion(t, listPage(t, owners, req, parse.Scope{}))
+				}
+				got := list(url.Values{filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
+				assert.Equal(t, all, got.Relations["tags"], "the include names each row once, by its own key")
+				assert.Empty(t, got.Truncated)
+
+				got = list(url.Values{filter.ParamExpand: {"tags"}, filter.ParamSort: {"id"}})
+				assert.Equal(t, capped, got.Relations["tags"], "the expansion names each row once, by its own key")
+				assert.Equal(t, map[string][]string{"tags": truncated}, got.Truncated)
+				assertExpanded(t, map[string]string{"tags": rows}, got)
+
+				field := owners.FilterSchema().Fields["tags"]
+				require.NotNil(t, field)
+				include := b.includeOf(t, db, field, []core.Key{{"o1"}, {"o2"}, {"o3"}}, filter.WithMaxIncludePerRelation(2))
+				assert.Equal(t, filter.IncludeRows{IDs: capped, Truncated: truncated}, include, "the include's cap is the expansion's")
+
+				req, err := owners.ParseList(url.Values{filter.ParamFacets: {"tags"}})
+				require.NoError(t, err)
+				counts := map[string]int64{}
+				for _, bucket := range listPage(t, owners, req, parse.Scope{}).Facets["tags"] {
+					counts[bucket.Key] = bucket.Count
+				}
+				assert.Equal(t, buckets, counts, "the facet buckets the pairs by the junction's spelling")
+
+				noteReq, err := notes.ParseList(url.Values{filter.ParamExpand: {"tag"}, filter.ParamSort: {"id"}})
+				require.NoError(t, err)
+				gotNotes := encodedExpansion(t, listPage(t, notes, noteReq, parse.Scope{}))
+				assert.Equal(t, noted, gotNotes.Relations["tag"], "a belongs-to names its row by the row's own key")
+				assertExpanded(t, map[string]string{"tag": notedRows}, gotNotes)
+			})
+		}
+	})
 }
 
 // A membership change names target rows by their key, compared as the

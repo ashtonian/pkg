@@ -168,9 +168,16 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 						assert.LessOrEqual(t, pgRowsRead(t, db, expand.SQL, expand.Args, tc.table), float64(rows), "each related row read once by its key: %s", expand.SQL)
 					}
 				case SQLite:
+					// A has-many's include reads the junction's rows of its
+					// pairs (pair__); any other names its target rows by key,
+					// as its expansion reads them.
+					named := "pair__"
+					if tc.field.Relation.TargetTable != "" {
+						named = tc.table
+					}
 					includePlan := sqlitePlan(t, db, include.SQL, include.Args)
 					searchesEachOwnersFirstPairs(t, includePlan, tc.search)
-					searchesOnly(t, includePlan, "pair__")
+					searchesOnly(t, includePlan, named)
 					expandPlan := sqlitePlan(t, db, expand.SQL, expand.Args)
 					searchesEachOwnersFirstPairs(t, expandPlan, tc.search)
 					searchesOnly(t, expandPlan, tc.table)
@@ -454,10 +461,10 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 	})
 }
 
-// On SQLite an expansion reads the related rows by their key as the key
-// columns compare, by their own collation, as the include's join admits
-// the pairs: a pair spelled "w1"/"abc" names the target row "W1"/"ABC" of
-// a NOCASE key, which the expansion reads and names by the row's own
+// On SQLite an include and an expansion read the related rows by their key
+// as the key columns compare, by their own collation, as the relation's
+// join admits the pairs: a pair spelled "w1"/"abc" names the target row
+// "W1"/"ABC" of a NOCASE key, which both read and name by the row's own
 // spelling, the key's index serving the lookup.
 func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
@@ -475,17 +482,17 @@ func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
 		})
 		owners := []core.Key{{"o1"}, {"o2"}}
 
+		named := filter.IncludeRows{IDs: map[string][]string{"o1": {`["W1","ABC"]`, `["W1","DEF"]`}, "o2": {`["W2","ABC"]`}}}
 		include, err := filter.BuildIncludeQuery(field, b.dialect, owners)
 		require.NoError(t, err)
-		assert.Equal(t, filter.IncludeRows{IDs: map[string][]string{"o1": {`["W1","DEF"]`, `["w1","abc"]`}, "o2": {`["W2","abc"]`}}}, includeRows(t, db, include),
-			"the include names the pairs as the junction spells them")
+		assert.Equal(t, named, includeRows(t, db, include), "the include names each row by its own key")
+		searchesOnly(t, sqlitePlan(t, db, include.SQL, include.Args), "nocase_stock")
 
 		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "qty", Term: `"nocase_stock"."qty"`}})
 		require.NoError(t, err)
 		expanded, values, err := expandedPairs(t, db, expand, 1)
 		require.NoError(t, err, expand.SQL)
-		assert.Equal(t, filter.IncludeRows{IDs: map[string][]string{"o1": {`["W1","ABC"]`, `["W1","DEF"]`}, "o2": {`["W2","ABC"]`}}}, expanded,
-			"the expansion names each row by its own key")
+		assert.Equal(t, named, expanded, "the expansion names each row by its own key")
 		assert.Equal(t, [][]string{{"1"}, {"2"}, {"3"}}, values)
 		searchesOnly(t, sqlitePlan(t, db, expand.SQL, expand.Args), "nocase_stock")
 	})

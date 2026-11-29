@@ -148,7 +148,29 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 // (`CREATE INDEX … (<source>, <target> COLLATE pg_c_utf8)`), on SQLite
 // BINARY, its default. SQLite, which has no LATERAL, reads each owner's
 // first pairs as a correlated list and the junction's rows by them
-// (Dialect). The owner keys bind as one parameter per source column on
+// (Dialect).
+//
+// A relation with a target table names each pair by the key of the row it
+// joins, which a case-insensitive key lets a pair spell otherwise
+// (pairSpelling). On PostgreSQL the owner's pairs are counted and cut in
+// the junction's order, as above, and ranked, so the pairs within the cap
+// come in their rows' keys' order and the pair past the cap after them:
+//
+//	SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT)
+//	FROM <the owners> CROSS JOIN LATERAL (
+//	  SELECT pairs__.*, ROW_NUMBER() OVER (ORDER BY parse__target_o) AS parse__rank FROM (
+//	    SELECT DISTINCT ON (parse__target_o) target__.<key> COLLATE pg_c_utf8 AS parse__target,
+//	           j.<target> COLLATE pg_c_utf8 AS parse__target_o
+//	    FROM <junction> j JOIN <target> target__ ON target__.<key> = j.<target>
+//	    WHERE j.<source> = "owners__"."parse__owner" [AND <scope>]
+//	    ORDER BY parse__target_o LIMIT <cap+1>) pairs__) include__
+//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__rank > <cap>, include__.parse__target
+//
+// SQLite holds each row an owner pairs to one spelling before the cap
+// counts it and reads the rows its first pairs name by key, as its
+// expansion does, an owner with more ending with a row of no key.
+//
+// The owner keys bind as one parameter per source column on
 // PostgreSQL, each of its column's own type (PostgresDialect.KeyIn), and
 // as one JSON parameter on SQLite, so the statement's text does not vary
 // with the page; the owners' rows hold their keys alone, and each distinct
@@ -179,6 +201,9 @@ func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key
 
 	s := &buildState{args: make([]any, 0, 2)}
 	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, false), owners: ownerKeys, limit: cfg.maxPerOwner + 1}
+	if rel.TargetTable != "" {
+		read.table, read.keys = rel.TargetTable, rel.TargetKeys
+	}
 	sql, err := dialect.includeSQL(read)
 	if err != nil {
 		return IncludeQuery{}, fmt.Errorf("BuildIncludeQuery: field %q: %w", field.ExternalName, err)
@@ -253,8 +278,8 @@ func (q ExpandQuery) Pairs() *ExpandPairs {
 // once an owner, outside the subquery reading the terms. A relation with a
 // target table — a many-to-many, and a belongs-to, which parse reads as a
 // many-to-many through the owner's own table — joins the target's rows its
-// pairs name by key, compared as a relation join compares it, and reads
-// columns over them:
+// pairs name by key, compared as a relation join compares it, reads
+// columns over them and orders them by their keys:
 //
 //	SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, <term>, …
 //	FROM <the include's owners> CROSS JOIN LATERAL (
@@ -263,7 +288,10 @@ func (q ExpandQuery) Pairs() *ExpandPairs {
 //	  WINDOW w AS (ORDER BY parse__target_o)) include__
 //	JOIN <target> ON <target>.<key> = include__.parse__target
 //	WHERE include__.parse__rank <= <cap>
-//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target_o
+//	ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, <target>.<key> COLLATE pg_c_utf8
+//
+// Two pairs spelling one row's key apart name the row twice, on adjacent
+// rows, which ExpandPairs.Scan names once (pairSpelling).
 //
 // Each related row is read once, and the rows are at most the owners times
 // the cap: the pair one past the cap only flags its owner, read from the
@@ -343,7 +371,10 @@ type ExpandPairs struct {
 }
 
 // Scan scans the current row of rows, a row of the expansion's statement:
-// its pair into p, the related row's columns into dest.
+// its pair into p, the related row's columns into dest. A row naming the
+// key its owner's previous row named is the same related row, read through
+// a second spelling of its key (pairSpelling): its pair is named once, and
+// a caller holding the rows by key holds it once.
 func (p *ExpandPairs) Scan(rows Rows, dest ...any) error {
 	p.dest = append(append(p.dest[:0], &p.owner, &p.target, &p.more), dest...)
 	err := rows.Scan(p.dest...)
@@ -351,11 +382,22 @@ func (p *ExpandPairs) Scan(rows Rows, dest ...any) error {
 		return err
 	}
 	owner := core.KeyText(core.Key{p.owner})
-	p.keys[owner] = append(p.keys[owner], core.KeyText(core.Key{p.target}))
+	p.keys[owner] = appendNamed(p.keys[owner], core.KeyText(core.Key{p.target}))
 	if p.more {
 		p.truncated[owner] = true
 	}
 	return nil
+}
+
+// appendNamed appends key to an owner's keys unless it is the last of
+// them: a statement's rows of one owner come in key order, so two rows of
+// one target row are adjacent.
+func appendNamed(keys []string, key string) []string {
+	n := len(keys)
+	if n > 0 && keys[n-1] == key {
+		return keys
+	}
+	return append(keys, key)
 }
 
 // Include is the include the scanned pairs name, as IncludeQuery.Scan reads
@@ -383,9 +425,10 @@ type pairRead struct {
 	// include, which Scan cuts, and the cap for an expansion, which flags
 	// an owner with more instead of reading a row for it.
 	limit int
-	// table and keys are an expansion's related rows' table and its key
-	// columns, paired with the relation's target columns, and columns what
-	// the expansion reads of each row.
+	// table and keys are the related rows' table and its key columns,
+	// paired with the relation's target columns: an expansion's, and an
+	// include's of a relation with a target table, whose rows name its
+	// pairs. columns are what an expansion reads of each row.
 	table   string
 	keys    []string
 	columns []ExpandColumn
@@ -533,6 +576,17 @@ func readRelatedKey(d Dialect, name, column string, t core.TypeInfo) relatedKey 
 	return k
 }
 
+// readPairKey is a related key column of a relation with a target table,
+// valued and compared as the target row's key column named reads it and
+// ordered as the junction's column ordered reads it: a pair is named by
+// the row it joins, and its owner's pairs are read in the order the
+// junction's index holds them.
+func readPairKey(d Dialect, name, named, ordered string, t core.TypeInfo) relatedKey {
+	k := readRelatedKey(d, name, named, t)
+	k.order = readRelatedKey(d, name, ordered, t).order
+	return k
+}
+
 // listed is what a list of an owner's pairs holds the key as, compared with
 // the column's operand: a string by code point, so the list's DISTINCT and
 // limit count keys as the include does, and any other key as its operand.
@@ -543,12 +597,39 @@ func (k relatedKey) listed() string {
 	return k.operand
 }
 
-// keys are the related key columns of the junction under alias.
+// keys are the related key columns of the pairs, the junction under alias:
+// the junction's own, or, for a relation with a target table read
+// spellingsNamed, the key of the target row each pair joins (targetAlias,
+// body), ordered by the junction's (readPairKey). A dialect reading
+// spellingsFirst keeps the junction's spelling, one per target row, and
+// names the rows by their keys as it reads them (sqliteKeyedRows).
 func (p ownerPairs) keys(alias string) []relatedKey {
 	rel := p.field.Relation
+	named := rel.TargetTable != "" && p.dialect.pairSpelling() == spellingsNamed
 	out := make([]relatedKey, len(rel.TargetColumns))
 	for i, c := range rel.TargetColumns {
-		out[i] = readRelatedKey(p.dialect, c, qualified(p.dialect, alias, c), rel.TargetTypes[i])
+		column := qualified(p.dialect, alias, c)
+		if !named {
+			out[i] = readRelatedKey(p.dialect, c, column, rel.TargetTypes[i])
+			continue
+		}
+		out[i] = readPairKey(p.dialect, c, qualified(p.dialect, targetAlias, rel.TargetKeys[i]), column, rel.TargetTypes[i])
+	}
+	return out
+}
+
+// keyOrder orders an include's pairs, read under prefix, by their target
+// rows' keys: a text key by the code-point value an include projects it as
+// (projected), any other by the pairs' order, which orders a key equal to
+// its pair's value alike.
+func (p ownerPairs) keyOrder(prefix string) []string {
+	types := p.field.Relation.TargetTypes
+	out := make([]string, len(p.targets))
+	for i := range p.targets {
+		out[i] = prefix + p.orders[i]
+		if types[i].Type == core.FieldTypeString {
+			out[i] = prefix + p.targets[i]
+		}
 	}
 	return out
 }
@@ -580,6 +661,89 @@ func (p ownerPairs) columns(alias string) []string {
 	return out
 }
 
+// firstSpelling holds the pairs under alias, joined to their target rows
+// under targetAlias, to one spelling of each row an owner pairs, the owner
+// being owners and the scope the pairs' (body), for a dialect reading
+// spellingsFirst: a junction may spell a text key as the row's key column
+// compares it rather than byte for byte (a case-insensitive key's "ABC" for
+// the row "abc"), and two spellings of a row would read it twice and spend
+// two places of the cap. A pair spelling its row's key byte for byte stands
+// for the row; a pair spelling it otherwise stands for it only where the
+// owner has no such pair and none spelling the row lower in the pairs'
+// order, so the pairs of a row keep one spelling before the cap counts
+// them. A pair spelling its row's key byte for byte, which every pair of a
+// key compared byte for byte does, takes neither lookup; the first finds
+// the byte-for-byte spelling by the junction's index on the owner and the
+// key in its order, and the second reads the owner's pairs below the pair,
+// so a junction misspelling each of an owner's L pairs costs O(L²). Empty
+// for a relation without a target table or a text key column, and for a
+// dialect reading spellingsNamed.
+func (p ownerPairs) firstSpelling(alias string, owners []string, scope relationScope, bind func(any) string) (string, error) {
+	rel, d := p.field.Relation, p.dialect
+	if d.pairSpelling() != spellingsFirst || rel.TargetTable == "" {
+		return "", nil
+	}
+	if !slices.ContainsFunc(rel.TargetTypes, func(t core.TypeInfo) bool { return t.Type == core.FieldTypeString }) {
+		return "", nil
+	}
+	var verbatim, spelled, others, below []string
+	for i, c := range rel.TargetColumns {
+		t := rel.TargetTypes[i]
+		pair, other, target := qualified(d, alias, c), qualified(d, spellingAlias, c), qualified(d, targetAlias, rel.TargetKeys[i])
+		otherOrder := readRelatedKey(d, c, other, t).order
+		spelled = append(spelled, otherOrder+" = "+readRelatedKey(d, c, target, t).order)
+		others, below = append(others, otherOrder), append(below, readRelatedKey(d, c, pair, t).order)
+		if t.Type == core.FieldTypeString {
+			verbatim = append(verbatim, sameText(d, pair, target))
+			spelled = append(spelled, sameText(d, other, target))
+		}
+	}
+	junction, err := p.junctionScope(spellingAlias, scope, bind)
+	if err != nil {
+		return "", err
+	}
+	from := " FROM " + d.QuoteIdent(rel.JoinTable) + " " + spellingAlias + " WHERE " + p.correlate(spellingAlias, owners) + junction
+	verbatimOther := "NOT EXISTS (SELECT 1" + from + " AND " + strings.Join(spelled, " AND ") + ")"
+	lowerOther := "NOT EXISTS (SELECT 1" + from + " AND " + rowValue(others) + " < " + rowValue(below) +
+		" AND " + correlation(d, targetAlias, rel.TargetKeys, spellingAlias, rel.TargetColumns, rel.TargetTypes) + ")"
+	spelledVerbatim := strings.Join(verbatim, " AND ")
+	if len(verbatim) > 1 {
+		spelledVerbatim = "(" + spelledVerbatim + ")"
+	}
+	return " AND (" + spelledVerbatim + " OR (" + verbatimOther + " AND " + lowerOther + "))", nil
+}
+
+// sameText is whether the text columns a and b hold the same bytes, which
+// a comparison under their own collation may equate with other bytes.
+func sameText(d Dialect, a, b string) string {
+	return d.CodePointOrder(d.textKey(a)) + " = " + d.CodePointOrder(d.textKey(b))
+}
+
+// rowValue is exprs as one operand of a comparison: one expression itself,
+// several a row value, which compares column by column.
+func rowValue(exprs []string) string {
+	if len(exprs) == 1 {
+		return exprs[0]
+	}
+	return "(" + strings.Join(exprs, ", ") + ")"
+}
+
+// junctionScope is the predicate holding the junction under alias to the
+// pairs scope reads (relationScope.clause) that are live; the target's own
+// scope, which a pair of the same target row meets as it does, is not
+// repeated.
+func (p ownerPairs) junctionScope(alias string, scope relationScope, bind func(any) string) (string, error) {
+	rel, d := p.field.Relation, p.dialect
+	clause, err := scope.clause(d, rel.JoinTable, rel.TenantColumn, alias, joinTenantType(p.field), bind)
+	if err != nil {
+		return "", err
+	}
+	if rel.DeletedColumn != "" {
+		clause += " AND " + qualified(d, alias, rel.DeletedColumn) + " IS NULL"
+	}
+	return clause, nil
+}
+
 // correlate holds the junction under alias to one owner: each source
 // column's operand equal to the owner's (ownerRows.operands).
 func (p ownerPairs) correlate(alias string, owners []string) string {
@@ -603,13 +767,14 @@ func (p ownerPairs) sources(alias string) []string {
 }
 
 // body is the FROM and WHERE of one owner's pairs: the junction under
-// alias, or under its own name where alias is it, held to the owner by
-// owner (correlate), joined to the target where the relation has one and,
-// for a row tenant, to the owner's row (ownerRow) unless the statement
-// joins it beside its owners (ownerRowJoined), and scoped to the visible
-// related rows. Each call binds the scope's values anew, so a statement
+// alias, or under its own name where alias is it, held to the owner whose
+// operands are owners (correlate), joined to the target where the relation
+// has one and, for a row tenant, to the owner's row (ownerRow) unless the
+// statement joins it beside its owners (ownerRowJoined), scoped to the
+// visible related rows, and held to one spelling of each target row
+// (firstSpelling). Each call binds the scope's values anew, so a statement
 // reading the pairs twice renders the body twice.
-func (p ownerPairs) body(alias, owner string, ownerRowJoined bool) (string, error) {
+func (p ownerPairs) body(alias string, owners []string, ownerRowJoined bool) (string, error) {
 	rel, d := p.field.Relation, p.dialect
 	bind := p.s.binder(d)
 	var b strings.Builder
@@ -626,12 +791,17 @@ func (p ownerPairs) body(alias, owner string, ownerRowJoined bool) (string, erro
 		scope = scope.over(d, p.cfg.owner)
 		scope.row.expr = qualified(d, includeOwnerAlias, scope.row.column)
 	}
-	b.WriteString(" WHERE " + owner)
+	b.WriteString(" WHERE " + p.correlate(alias, owners))
 	relScope, err := relatedScope(p.field, d, scope, p.cfg.related, p.s, bind, alias, targetAlias)
 	if err != nil {
 		return "", err
 	}
 	b.WriteString(relScope)
+	spelling, err := p.firstSpelling(alias, owners, scope, bind)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(spelling)
 	return b.String(), nil
 }
 
@@ -849,12 +1019,15 @@ func VisibleRelated(field *FieldSchema, dialect Dialect, alias string, scope Rel
 }
 
 // Aliases the relation statements of includes and relation facets read
-// the junction table, the related target rows and, for an include scoped
-// to each owner row's tenant, the owner rows by.
+// the junction table, the related target rows, for an include scoped to
+// each owner row's tenant, the owner rows, and the other pairs of an
+// owner an include reads to keep one spelling of each target row
+// (ownerPairs.firstSpelling) by.
 const (
 	junctionAlias     = "j"
 	targetAlias       = "target__"
 	includeOwnerAlias = "owner__"
+	spellingAlias     = "spelling__"
 )
 
 // relatedJoin is the JOIN of a many-to-many's target onto its pair table
@@ -867,22 +1040,27 @@ func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) strin
 }
 
 // Scan reads the (owner, related key) rows of q, grouped by owner key as
-// text: an owner with more than q.Limit IDs keeps the first Limit and is
-// listed in Truncated, in key order. Caller owns the iterator's Close.
+// text: an owner with more than q.Limit rows keeps the keys of the first
+// Limit and is listed in Truncated, in key order. A row naming the key
+// its owner's previous row named is a second spelling of one target row
+// (pairSpelling) and names it once, its place of the cap spent. Caller
+// owns the iterator's Close.
 func (q IncludeQuery) Scan(rows Rows) (IncludeRows, error) {
 	out := IncludeRows{IDs: make(map[string][]string)}
 	truncated := make(map[string]bool)
+	read := make(map[string]int)
 	for rows.Next() {
 		var ownerPK, targetID any
 		if err := rows.Scan(&ownerPK, &targetID); err != nil {
 			return IncludeRows{}, fmt.Errorf("scanning include row: %w", err)
 		}
 		owner := core.KeyText(core.Key{ownerPK})
-		if q.Limit > 0 && len(out.IDs[owner]) == q.Limit {
+		if q.Limit > 0 && read[owner] == q.Limit {
 			truncated[owner] = true
 			continue
 		}
-		out.IDs[owner] = append(out.IDs[owner], core.KeyText(core.Key{targetID}))
+		read[owner]++
+		out.IDs[owner] = appendNamed(out.IDs[owner], core.KeyText(core.Key{targetID}))
 	}
 	if err := rows.Err(); err != nil {
 		return IncludeRows{}, err

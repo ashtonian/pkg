@@ -100,14 +100,16 @@ func TestBuildExpandQuery(t *testing.T) {
 		zones := []filter.ExpandColumn{{Name: "id", Term: `"zones"."id"`}, {Name: "label", Term: `lower(name) AS "label"`}}
 		q, err := filter.BuildExpandQuery(field, filter.PostgresDialect{}, []core.Key{{"d1"}}, zones, unscoped, filter.WithMaxIncludePerRelation(2))
 		require.NoError(t, err)
+		// Each pair is named by its zone's key and counted by the junction's
+		// spelling, in the junction's order; the zones come in their keys'.
 		assert.Equal(t, `SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT), include__.parse__more, "zones"."id", lower(name) AS "label" `+
 			`FROM unnest(COALESCE($1, ARRAY[(NULL::"device_zones")."device_id"])) AS "owners__"("parse__owner") `+
 			`CROSS JOIN LATERAL (SELECT parse__target, parse__target_o, ROW_NUMBER() OVER w AS parse__rank, (ROW_NUMBER() OVER w = 2 AND LEAD(1) OVER w IS NOT NULL) AS parse__more `+
-			`FROM (SELECT DISTINCT ON (parse__target_o) "j"."zone_id" AS parse__target, "j"."zone_id" COLLATE pg_c_utf8 AS parse__target_o FROM "device_zones" j `+
+			`FROM (SELECT DISTINCT ON (parse__target_o) "target__"."id" AS parse__target, "j"."zone_id" COLLATE pg_c_utf8 AS parse__target_o FROM "device_zones" j `+
 			`JOIN "zones" target__ ON "target__"."id" = "j"."zone_id" `+
 			`WHERE "j"."device_id" = "owners__"."parse__owner" ORDER BY parse__target_o LIMIT 3) pairs__ WINDOW w AS (ORDER BY parse__target_o)) include__ `+
 			`JOIN "zones" ON "zones"."id" = include__.parse__target WHERE include__.parse__rank <= 2 `+
-			`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target_o`,
+			`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, "zones"."id" COLLATE pg_c_utf8`,
 			q.SQL)
 		assert.Equal(t, "zones", q.Table)
 	})
@@ -121,9 +123,20 @@ func TestBuildExpandQuery(t *testing.T) {
 		stock := []filter.ExpandColumn{{Name: "qty", Term: `"stock"."qty"`}}
 		q, err := filter.BuildExpandQuery(field, filter.SQLiteDialect{}, []core.Key{{"d1"}}, stock, unscoped)
 		require.NoError(t, err)
+		others := `SELECT 1 FROM "device_stock" spelling__ WHERE "spelling__"."device_id" = %[1]s AND `
+		spelling := `AND ((CAST("j"."warehouse_id" AS TEXT) COLLATE BINARY = CAST("target__"."warehouse" AS TEXT) COLLATE BINARY AND ` +
+			`CAST("j"."sku" AS TEXT) COLLATE BINARY = CAST("target__"."code" AS TEXT) COLLATE BINARY) OR (` +
+			`NOT EXISTS (` + others + `"spelling__"."warehouse_id" COLLATE BINARY = "target__"."warehouse" COLLATE BINARY AND ` +
+			`CAST("spelling__"."warehouse_id" AS TEXT) COLLATE BINARY = CAST("target__"."warehouse" AS TEXT) COLLATE BINARY AND ` +
+			`"spelling__"."sku" COLLATE BINARY = "target__"."code" COLLATE BINARY AND CAST("spelling__"."sku" AS TEXT) COLLATE BINARY = CAST("target__"."code" AS TEXT) COLLATE BINARY) AND ` +
+			`NOT EXISTS (` + others + `("spelling__"."warehouse_id" COLLATE BINARY, "spelling__"."sku" COLLATE BINARY) < ("j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY) AND ` +
+			`"target__"."warehouse" = "spelling__"."warehouse_id" AND "target__"."code" = "spelling__"."sku"))) `
+		// The list holds one spelling of each stock row a device pairs: a pair
+		// spelling its row's key byte for byte, or else the lowest pair that
+		// joins the row.
 		first := `SELECT DISTINCT "j"."warehouse_id" COLLATE BINARY AS parse__target, "j"."sku" COLLATE BINARY AS parse__target_1 FROM "device_stock" j ` +
 			`JOIN "stock" target__ ON "target__"."warehouse" = "j"."warehouse_id" AND "target__"."code" = "j"."sku" ` +
-			`WHERE "j"."device_id" = %s ORDER BY "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY `
+			`WHERE "j"."device_id" = %[1]s ` + spelling + `ORDER BY "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY `
 		assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT +"keys__"."value" AS parse__owner, `+
 			`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `+"keys__"."value"`)+`LIMIT 1 OFFSET 100)) AS parse__more FROM json_each(?1) AS "keys__") `+
 			`SELECT CAST(owners__.parse__owner AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), owners__.parse__more, "stock"."qty" `+
@@ -199,11 +212,56 @@ func (r *pairRows) Scan(dest ...any) error {
 	return nil
 }
 
+// An include of a relation with a target table names each pair by the key
+// of the row it joins. On PostgreSQL the owner's pairs are counted and cut
+// in the junction's order and ranked, so the pairs within the cap come in
+// their rows' keys' order with the pair past the cap after them; SQLite
+// reads the rows of one spelling each of the owner's first pairs, as its
+// expansion does, and marks an owner with more by a last row of no key.
+func TestBuildIncludeQuery_TargetTable(t *testing.T) {
+	field := expandField(&core.RelationSchema{
+		Kind: core.ManyToMany, JoinTable: "device_zones", SourceColumns: []string{"device_id"}, SourceTypes: stringKeys(1),
+		TargetColumns: []string{"zone_id"}, TargetTypes: stringKeys(1), TargetTable: "zones", TargetKeys: []string{"id"},
+	})
+	unscoped := filter.WithIncludeRelationScope(filter.RelationScope{Unscoped: true})
+	capped := filter.WithMaxIncludePerRelation(2)
+
+	q, err := filter.BuildIncludeQuery(field, filter.PostgresDialect{}, []core.Key{{"d1"}}, unscoped, capped)
+	require.NoError(t, err)
+	assert.Equal(t, `SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT) `+
+		`FROM unnest(COALESCE($1, ARRAY[(NULL::"device_zones")."device_id"])) AS "owners__"("parse__owner") `+
+		`CROSS JOIN LATERAL (SELECT pairs__.*, ROW_NUMBER() OVER (ORDER BY parse__target_o) AS parse__rank `+
+		`FROM (SELECT DISTINCT ON (parse__target_o) "target__"."id" COLLATE pg_c_utf8 AS parse__target, "j"."zone_id" COLLATE pg_c_utf8 AS parse__target_o FROM "device_zones" j `+
+		`JOIN "zones" target__ ON "target__"."id" = "j"."zone_id" `+
+		`WHERE "j"."device_id" = "owners__"."parse__owner" ORDER BY parse__target_o LIMIT 3) pairs__) include__ `+
+		`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__rank > 2, include__.parse__target`,
+		q.SQL)
+
+	q, err = filter.BuildIncludeQuery(field, filter.SQLiteDialect{}, []core.Key{{"d1"}}, unscoped, capped)
+	require.NoError(t, err)
+	others := `SELECT 1 FROM "device_zones" spelling__ WHERE "spelling__"."device_id" = %[1]s AND `
+	first := `SELECT DISTINCT "j"."zone_id" COLLATE BINARY AS parse__target FROM "device_zones" j JOIN "zones" target__ ON "target__"."id" = "j"."zone_id" ` +
+		`WHERE "j"."device_id" = %[1]s AND (CAST("j"."zone_id" AS TEXT) COLLATE BINARY = CAST("target__"."id" AS TEXT) COLLATE BINARY OR (` +
+		`NOT EXISTS (` + others + `"spelling__"."zone_id" COLLATE BINARY = "target__"."id" COLLATE BINARY AND CAST("spelling__"."zone_id" AS TEXT) COLLATE BINARY = CAST("target__"."id" AS TEXT) COLLATE BINARY) AND ` +
+		`NOT EXISTS (` + others + `"spelling__"."zone_id" COLLATE BINARY < "j"."zone_id" COLLATE BINARY AND "target__"."id" = "spelling__"."zone_id"))) ` +
+		`ORDER BY "j"."zone_id" COLLATE BINARY `
+	assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT +"keys__"."value" AS parse__owner, `+
+		`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `+"keys__"."value"`)+`LIMIT 1 OFFSET 2)) AS parse__more FROM json_each(?1) AS "keys__") `+
+		`SELECT CAST(include__.parse__owner AS TEXT), CAST(include__.parse__target AS TEXT) `+
+		`FROM (SELECT owners__.parse__owner AS parse__owner, "zones"."id" COLLATE BINARY AS parse__target, 0 AS parse__rank `+
+		`FROM owners__ JOIN "zones" ON "zones"."id" IN (SELECT parse__target FROM (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 2)) `+
+		`UNION ALL SELECT owners__.parse__owner AS parse__owner, NULL AS parse__target, 1 AS parse__rank FROM owners__ WHERE owners__.parse__more) include__ `+
+		`ORDER BY include__.parse__owner COLLATE BINARY, include__.parse__rank, include__.parse__target`,
+		q.SQL)
+}
+
 // Each owner's keys are its rows' in the order the statement gives them,
-// and a row flagged as having more marks its owner truncated.
+// a row naming its owner's previous key (a second spelling of the row's
+// key) names it once, and a row flagged as having more marks its owner
+// truncated.
 func TestExpandPairs(t *testing.T) {
 	rows := &pairRows{rows: []pairRow{
-		{"d1", "c1", false, "ok"}, {"d1", "c2", false, "worn"},
+		{"d1", "c1", false, "ok"}, {"d1", "c1", false, "ok"}, {"d1", "c2", false, "worn"},
 		{"d2", "c4", false, "ok"}, {"d2", "c7", true, "worn"},
 	}}
 	pairs := filter.ExpandQuery{Limit: 2}.Pairs()
@@ -213,7 +271,7 @@ func TestExpandPairs(t *testing.T) {
 		require.NoError(t, pairs.Scan(rows, &state))
 		states = append(states, state)
 	}
-	assert.Equal(t, []string{"ok", "worn", "ok", "worn"}, states, "each row's own columns reach the scan")
+	assert.Equal(t, []string{"ok", "ok", "worn", "ok", "worn"}, states, "each row's own columns reach the scan")
 	assert.Equal(t, filter.IncludeRows{
 		IDs:       map[string][]string{"d1": {"c1", "c2"}, "d2": {"c4", "c7"}},
 		Truncated: []string{"d2"},

@@ -196,6 +196,9 @@ type Dialect interface {
 	// first pairs of each owner, each with r's columns of the related row
 	// its key names, read once per pair, and whether the owner has more.
 	expandSQL(r *pairRead) (string, error)
+	// pairSpelling is how includeSQL and expandSQL read a junction that
+	// spells a target row's key otherwise than the row does.
+	pairSpelling() pairSpelling
 
 	// search renders a free-text search of schema's fields for query, its
 	// parameters numbered after startIdx.

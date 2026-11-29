@@ -186,6 +186,26 @@ func TestIncludeQueryScan_GroupsByOwnerAndReportsTruncation(t *testing.T) {
 	}
 }
 
+// Two rows of one owner naming one key are two spellings of one target
+// row: Scan names it once, and both spend a place of the cap.
+func TestIncludeQueryScan_NamesARowOfTwoSpellingsOnce(t *testing.T) {
+	rows := &fakeRows{rows: [][2]string{
+		{"w1", "abc"}, {"w1", "abc"}, {"w1", "def"},
+		{"w2", "abc"}, {"w2", "abc"},
+	}}
+	out, err := filter.IncludeQuery{Limit: 2}.Scan(rows)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	want := map[string][]string{"w1": {"abc"}, "w2": {"abc"}}
+	if !reflect.DeepEqual(out.IDs, want) {
+		t.Errorf("IDs = %v, want %v", out.IDs, want)
+	}
+	if !slices.Equal(out.Truncated, []string{"w1"}) {
+		t.Errorf("Truncated = %v, want [w1]", out.Truncated)
+	}
+}
+
 func TestBuildIncludeQuery_CapsInSQL(t *testing.T) {
 	schema, err := filter.GenerateFilterSchema[widgetIncludable](core.NewSchemaGenerator())
 	if err != nil {
