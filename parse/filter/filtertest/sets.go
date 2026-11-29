@@ -45,13 +45,18 @@ type setPick struct {
 	rows  string
 }
 
+// textFiller is a string set's ith filler, spelled with what an array
+// literal quotes or escapes, a quote, a backslash, a comma and braces, and
+// with the NULL it reads unquoted, so a set a provider binds as one
+// literal holds each filler as its text.
+func textFiller(i int) any {
+	filler := fmt.Sprintf(`set "member" %06d, \{NULL}`, i)
+	return filler
+}
+
 func setFields() []setField {
 	fields := []setField{
-		{field: "name", picks: []setPick{{"beta", "b"}, {"Ωmega", "g"}}, present: "abcefgh",
-			filler: func(i int) any {
-				filler := fmt.Sprintf("set-member-%06d", i)
-				return filler
-			}},
+		{field: "name", picks: []setPick{{"beta", "b"}, {"Ωmega", "g"}}, present: "abcefgh", filler: textFiller},
 		{field: "count", picks: []setPick{{int64(1), "a"}, {int64(9007199254740993), "e"}}, present: "abcefgh",
 			filler: func(i int) any {
 				filler := int64(1_000_000_000 + i)
@@ -82,11 +87,7 @@ func setFields() []setField {
 
 func pathSetFields() []setField {
 	fields := []setField{
-		{field: "attrs.color", picks: []setPick{{"Red", "g"}, {"blue", "b"}}, present: "abg",
-			filler: func(i int) any {
-				filler := fmt.Sprintf("set-member-%06d", i)
-				return filler
-			}},
+		{field: "attrs.color", picks: []setPick{{"Red", "g"}, {"blue", "b"}}, present: "abg", filler: textFiller},
 		{field: "attrs.size", picks: []setPick{{int64(10), "b"}, {int64(9007199254740993), "e"}}, present: "abeg",
 			filler: func(i int) any {
 				filler := int64(1_000_000_000 + i)

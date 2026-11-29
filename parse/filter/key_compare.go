@@ -236,12 +236,12 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any) string) (string, error) {
 	arrays, quoted := make([]string, len(s.fields)), make([]string, len(s.fields))
 	for i, f := range s.fields {
-		texts, err := pgColumnTexts(f, s.position(i))
+		array, err := pgColumnArray(f, s.position(i))
 		if err != nil {
 			err = fmt.Errorf("key set on %s: %w", s.table, err)
 			return "", err
 		}
-		arrays[i], quoted[i] = pgColumnTyped(d, s.table, f.ExternalName, bind(texts), true), d.QuoteIdent(names[i])
+		arrays[i], quoted[i] = pgColumnTyped(d, s.table, f.ExternalName, bind(array), true), d.QuoteIdent(names[i])
 	}
 	pgRows := "unnest(" + strings.Join(arrays, ", ") + ") AS " + d.QuoteIdent(alias) + "(" + strings.Join(quoted, ", ") + ")"
 	return pgRows, nil
@@ -264,36 +264,38 @@ func pgColumnTyped(d Dialect, table, column, param string, array bool) string {
 	return columnTyped
 }
 
-// pgColumnTexts are members, values of f, as their canonical text
-// (core.CanonicalText), which a parameter typed as the column binds
-// (pgColumnTyped, or the operand of `= ANY`): the column's input reads the
-// text whatever type stores the field (a date in a text column), where pgx
-// encodes a typed Go value only into its own type's column.
-func pgColumnTexts(f *FieldSchema, members []any) ([]string, error) {
+// pgColumnArray is members, values of f, as one array literal (pgArray) of
+// their canonical text (core.CanonicalText), which a parameter typed as an
+// array of the column binds (pgColumnTyped, or the operand of `= ANY`):
+// the column's input reads each text whatever type stores the field (a
+// date in a text column), where pgx encodes a typed Go value only into its
+// own type's column.
+func pgColumnArray(f *FieldSchema, members []any) (string, error) {
 	t := core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}
 	texts := make([]string, len(members))
 	for i, v := range members {
 		text, err := core.CanonicalText(t, v)
 		if err != nil {
 			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
-			return nil, err
+			return "", err
 		}
 		texts[i] = text
 	}
-	return texts, nil
+	array := pgArray(texts)
+	return array, nil
 }
 
 // pgSetParam binds a set's members, values of f, as the array `= ANY`
-// compares f's operand with: their canonical text (pgColumnTexts), which
+// compares f's operand with: their canonical text (pgColumnArray), which
 // PostgreSQL types as an array of the operand's own type, so the column's
 // input reads each member whatever type stores the field (a date in a text
 // column), as a scalar comparison's canonical value is read.
 func pgSetParam(f *FieldSchema, members []any, bind func(any) string) (string, error) {
-	texts, err := pgColumnTexts(f, members)
+	array, err := pgColumnArray(f, members)
 	if err != nil {
 		return "", err
 	}
-	setParam := bind(texts)
+	setParam := bind(array)
 	return setParam, nil
 }
 

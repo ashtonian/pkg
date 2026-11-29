@@ -76,7 +76,7 @@ func TestBuildIncludeQuery_Postgres_TenantScoped(t *testing.T) {
 		`WHERE "j"."widget_id" = "owners__"."parse__owner" AND "j"."tenant_id" = $2 ORDER BY parse__target LIMIT 101) include__ `+
 		`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target`, q.SQL,
 		"each owner's pairs to the default cap and one past it, in the tenant")
-	require.Equal(t, []any{[]string{"w1", "w2"}, "tenant-A"}, q.Args, "one owner set and the tenant")
+	require.Equal(t, []any{`{w1,w2}`, "tenant-A"}, q.Args, "one owner set and the tenant")
 }
 
 // A tenant-scoped include with no tenant bound fails closed; the predicate

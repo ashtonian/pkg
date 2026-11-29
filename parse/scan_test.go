@@ -320,7 +320,7 @@ func TestStoredValues_FacetsCursorsAndRelationsAgree(t *testing.T) {
 			require.NoError(t, err, "relation")
 			require.Len(t, stmts, 1)
 			bound := stmts[0].Args[len(stmts[0].Args)-1]
-			assert.Equal(t, []string{tc.want}, bound, "relation: the targets bind as one array of their canonical text")
+			assert.Equal(t, "{"+tc.want+"}", bound, "relation: the targets bind as one array of their canonical text")
 		})
 	}
 }
@@ -661,21 +661,87 @@ func TestSQLTextValueDeclarations(t *testing.T) {
 }
 
 // boundText is the text of each bound argument, with the elements of an
-// array argument and of a JSON array text, which SQLite binds sets as.
+// array literal, which PostgreSQL binds sets and arrays as, and of a JSON
+// array text, which SQLite binds sets as.
 func boundText(args []any) []string {
 	var out []string
 	for _, arg := range args {
-		switch v := arg.(type) {
-		case string:
-			out = append(out, v)
-			var items []string
-			err := json.Unmarshal([]byte(v), &items)
-			if err == nil {
-				out = append(out, items...)
-			}
-		case []string:
-			out = append(out, v...)
+		v, ok := arg.(string)
+		if !ok {
+			continue
+		}
+		out = append(out, v)
+		var items []string
+		err := json.Unmarshal([]byte(v), &items)
+		if err == nil {
+			out = append(out, items...)
+		}
+		elements, ok := arrayLiteralElements(v)
+		if ok {
+			out = append(out, elements...)
 		}
 	}
 	return out
+}
+
+// arrayLiteralElements are the elements of literal, a one-dimensional
+// array literal of bare and quoted elements (`{a,"b c","d\"e"}`), and
+// whether it is one.
+func arrayLiteralElements(literal string) ([]string, bool) {
+	inner, ok := strings.CutPrefix(literal, "{")
+	if !ok {
+		return nil, false
+	}
+	inner, ok = strings.CutSuffix(inner, "}")
+	if !ok {
+		return nil, false
+	}
+	var elements []string
+	for inner != "" {
+		element, rest, ok := arrayLiteralElement(inner)
+		if !ok {
+			return nil, false
+		}
+		elements = append(elements, element)
+		next, more := strings.CutPrefix(rest, ",")
+		if !more && rest != "" {
+			return nil, false
+		}
+		inner = next
+	}
+	return elements, true
+}
+
+// arrayLiteralElement is the element literal starts with, bare up to the
+// next comma or quoted, the rest of literal after it, and whether literal
+// starts with one.
+func arrayLiteralElement(literal string) (string, string, bool) {
+	rest, quoted := strings.CutPrefix(literal, `"`)
+	if !quoted {
+		end := strings.IndexAny(literal, `,"{}\`)
+		if end < 0 {
+			end = len(literal)
+		}
+		if end == 0 || (end < len(literal) && literal[end] != ',') {
+			return "", "", false
+		}
+		bare, after := literal[:end], literal[end:]
+		return bare, after, true
+	}
+	var element strings.Builder
+	for rest != "" {
+		c := rest[0]
+		rest = rest[1:]
+		switch {
+		case c == '\\' && rest != "":
+			element.WriteByte(rest[0])
+			rest = rest[1:]
+		case c == '"':
+			text := element.String()
+			return text, rest, true
+		default:
+			element.WriteByte(c)
+		}
+	}
+	return "", "", false
 }

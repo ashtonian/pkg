@@ -79,7 +79,7 @@ func TestPolicyConstraints_ListsAreUnbounded(t *testing.T) {
 	}
 	res, err := buildPolicy(t, policyListQuery(t, PostgresDialect{}), &PolicyConstraint{Field: "id", Operator: OpIn, Value: ids})
 	require.NoError(t, err)
-	assert.Equal(t, []any{ids}, res.Args, "one parameter holds the whole set")
+	assert.Equal(t, []any{pgArray(ids)}, res.Args, "one parameter holds the whole set")
 }
 
 // A policy the schema cannot compile is the server's fault: ErrPolicyInvalid,

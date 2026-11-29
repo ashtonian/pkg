@@ -126,7 +126,7 @@ func TestFilterParser_InOperator(t *testing.T) {
 		t.Fatal(err)
 	}
 	assert.Equal(t, `"items"."status" = ANY($1)`, result.Where)
-	assert.Equal(t, []any{[]string{"active", "inactive"}}, result.Args, "the set binds as one parameter")
+	assert.Equal(t, []any{`{active,inactive}`}, result.Args, "the set binds as one parameter")
 }
 
 func TestFilterParser_UnknownField(t *testing.T) {

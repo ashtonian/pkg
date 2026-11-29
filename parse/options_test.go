@@ -734,7 +734,7 @@ func TestColumnStorage_JSONFilterAndPatchBinding(t *testing.T) {
 		})
 	}
 
-	assert.Contains(t, update(t, r, `{"native":["one","two"]}`).Owner.Args, []string{"one", "two"})
+	assert.Contains(t, update(t, r, `{"native":["one","two"]}`).Owner.Args, `{one,two}`)
 	assert.Contains(t, update(t, lite, `{"native":["one","two"]}`).Owner.Args, `["one","two"]`)
 
 	p, err := r.ParseServerMergePatch([]byte(`{"private_document":"hidden"}`))

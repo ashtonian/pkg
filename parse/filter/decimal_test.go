@@ -88,7 +88,7 @@ func TestDecimal_SQLBindsExactNumbers(t *testing.T) {
 		where   string
 		args    []any
 	}{
-		{filter.PostgresDialect{}, `("priceds"."price" > $1::numeric AND "priceds"."fee" = ANY($2))`, []any{"9.5", []string{"1", "2.25"}}},
+		{filter.PostgresDialect{}, `("priceds"."price" > $1::numeric AND "priceds"."fee" = ANY($2))`, []any{"9.5", `{1,2.25}`}},
 		{filter.SQLiteDialect{}, `(parse_decimal_key("priceds"."price") > parse_decimal_key(?1) AND parse_decimal_key("priceds"."fee") IN (SELECT parse_decimal_key(value) FROM json_each(?2)))`, []any{"9.5", `["1","2.25"]`}},
 	}
 	for _, tt := range tests {
@@ -108,7 +108,7 @@ func TestDecimal_QueryParams(t *testing.T) {
 	res, err := filter.NewSQLBuilder(fs, filter.PostgresDialect{}).Build(ast)
 	require.NoError(t, err)
 	assert.Equal(t, `("priceds"."cost" = ANY($1) AND "priceds"."price" >= $2::numeric)`, res.Where)
-	assert.Equal(t, []any{[]string{"1", "2"}, "10.5"}, res.Args)
+	assert.Equal(t, []any{`{1,2}`, "10.5"}, res.Args)
 }
 
 // Keys order as numbers, across signs, magnitudes and scales, and never as

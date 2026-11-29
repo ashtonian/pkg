@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/parse/core"
@@ -116,13 +117,13 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 			err = unsupportedOperator(field, op)
 			return "", err
 		}
-		texts, err := pgTexts(core.TypeInfo{Type: field.Elem, NumberKind: field.NumberKind}, value)
+		array, err := pgTextArray(core.TypeInfo{Type: field.Elem, NumberKind: field.NumberKind}, value)
 		if err != nil {
 			err = fmt.Errorf("field %s: %w", field.ExternalName, err)
 			return "", err
 		}
 		// The parameter takes the column's array type, which reads the texts.
-		condition := expr + " @> " + bind(texts)
+		condition := expr + " @> " + bind(array)
 		return condition, nil
 	}
 
@@ -225,31 +226,31 @@ func (d PostgresDialect) setRows(field *FieldSchema, members []any, bind func(an
 		err := fmt.Errorf("field %s: a set is read as rows only for a path", field.ExternalName)
 		return "", err
 	}
-	var set string
-	var arr []string
-	var err error
+	var text func(any) (string, error)
+	cast := ""
 	switch field.DataType {
 	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal:
 		// Exact decimal text, cast as the path's number is.
-		arr, err = typedSlice(members, core.DecimalText)
-		set = "unnest(" + bind(arr) + "::text[])::numeric"
+		text, cast = core.DecimalText, "::numeric"
 	case core.FieldTypeBool:
-		arr, err = typedSlice(members, func(v any) (string, error) {
+		text = func(v any) (string, error) {
 			conv, canonicalTextErr := core.CanonicalText(core.TypeInfo{Type: core.FieldTypeBool}, v)
 			return conv, canonicalTextErr
-		})
-		set = "unnest(" + bind(arr) + "::text[])::boolean"
+		}
+		cast = "::boolean"
 	default: // string, timestamp and UUID members compare as their canonical text
-		arr, err = typedSlice(members, func(v any) (string, error) {
+		text = func(v any) (string, error) {
 			conv, textValueErr := textValue(OpIn, v)
 			return conv, textValueErr
-		})
-		set = "unnest(" + bind(arr) + "::text[])"
+		}
 	}
+	texts, err := typedSlice(members, text)
 	if err != nil {
 		err = fmt.Errorf("field %s: %w", field.ExternalName, err)
 		return "", err
 	}
+	array := pgArray(texts)
+	set := "unnest(" + bind(array) + "::text[])" + cast
 	setRows := "SELECT " + set + " AS v"
 	return setRows, nil
 }
@@ -315,7 +316,8 @@ func (d PostgresDialect) TwoValuedCondition(field *FieldSchema, op FilterOperato
 			err = fmt.Errorf("field %s: %w", field.ExternalName, err)
 			return "", false, err
 		}
-		s := p.document(d) + " @> ANY(" + bind(fragments) + "::jsonb[])"
+		array := pgArray(fragments)
+		s := p.document(d) + " @> ANY(" + bind(array) + "::jsonb[])"
 		return s, true, nil
 	}
 	return "", false, nil
@@ -429,29 +431,87 @@ func pgFloatText(f float64) string {
 	return floatText
 }
 
-// pgTexts is value, a list of elem values, as the text array a parameter
-// of the column's array type reads: each element's text (pgValueText). No
-// element type has a text for NULL, so a NULL element is an error.
-func pgTexts(elem core.TypeInfo, value any) ([]string, error) {
+// pgTextArray is value, a list of elem values, as the array literal
+// (pgArray) a parameter of the column's array type reads: each element's
+// text (pgValueText). No element type has a text for NULL, so a NULL
+// element is an error.
+func pgTextArray(elem core.TypeInfo, value any) (string, error) {
 	items, ok := core.AnySlice(value)
 	if !ok {
 		err := fmt.Errorf("an array column requires an array value, got %s", gowalker.TypeText(reflect.TypeOf(value)))
-		return nil, err
+		return "", err
 	}
 	texts := make([]string, len(items))
 	for i, v := range items {
 		text, present, err := pgValueText(elem, v)
 		if err != nil {
 			err = fmt.Errorf("array element %d: %w", i, err)
-			return nil, err
+			return "", err
 		}
 		if !present {
 			err = fmt.Errorf("array element %d is NULL, which a %s array parameter cannot hold", i, elem.Type)
-			return nil, err
+			return "", err
 		}
 		texts[i] = text
 	}
-	return texts, nil
+	literal := pgArray(texts)
+	return literal, nil
+}
+
+// pgArray is texts as one array literal, written as PostgreSQL writes an
+// array (array_out): an element quoted, its quotes and backslashes
+// escaped, where it is empty, spells NULL or holds a delimiter, a brace, a
+// quote, a backslash or white space, and bare otherwise (`{a,"b c",""}`).
+// Every array parameter binds as one, a string, which pgx sends in the
+// text format a parameter of any array type reads; a []string bound for an
+// array of another type (bigint[], uuid[]) pgx encodes in binary first,
+// which fails, formatting the whole slice into an error it discards before
+// it sends the text. The simple protocol writes the literal into the
+// statement untyped, where a change predicate's `(param)::text` is the
+// literal's own text: written as array_out writes it, it is the text of a
+// column holding those elements.
+func pgArray(texts []string) string {
+	size := len("{}")
+	for _, text := range texts {
+		size += len(`"",`) + len(text)
+	}
+	var b strings.Builder
+	b.Grow(size)
+	b.WriteByte('{')
+	for i, text := range texts {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if !pgArrayQuotes(text) {
+			b.WriteString(text)
+			continue
+		}
+		b.WriteByte('"')
+		// A quote and a backslash are single bytes no UTF-8 sequence
+		// holds otherwise, so the text is escaped byte by byte.
+		for j := range len(text) {
+			c := text[j]
+			if c == '"' || c == '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(c)
+		}
+		b.WriteByte('"')
+	}
+	b.WriteByte('}')
+	literal := b.String()
+	return literal
+}
+
+// pgArrayQuotes reports whether array_out quotes text as an element: empty,
+// NULL in any case, or holding a quote, a backslash, a brace, the comma
+// delimiter or white space as PostgreSQL's scanner reads it.
+func pgArrayQuotes(text string) bool {
+	if text == "" || strings.EqualFold(text, "NULL") {
+		return true
+	}
+	quoted := strings.ContainsAny(text, "\"\\{}, \t\n\r\v\f")
+	return quoted
 }
 
 // elementType is the one scalar type every normalized element of value has,
@@ -640,8 +700,8 @@ func (d PostgresDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
 		if !core.IsKeyType(elem.Type) {
 			return value, nil
 		}
-		texts, err := pgTexts(elem, held)
-		return texts, err
+		array, err := pgTextArray(elem, held)
+		return array, err
 	}
 	return value, nil
 }
@@ -839,7 +899,8 @@ func (d PostgresDialect) containsElement(f *FieldSchema, cond *FilterNode, bind 
 			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
 			return "", false, err
 		}
-		s := "(" + p.document(d) + " IS NOT NULL AND " + p.document(d) + " @> ANY(" + bind(frags) + "::jsonb[]))"
+		array := pgArray(frags)
+		s := "(" + p.document(d) + " IS NOT NULL AND " + p.document(d) + " @> ANY(" + bind(array) + "::jsonb[]))"
 		return s, true, nil
 	}
 	return "", false, nil

@@ -353,5 +353,5 @@ func TestRelationValueLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.Equal(t, []string{"ta", "tb", "tc"}, stmts[0].Args[1], "the replace's keys bind once")
+	assert.Equal(t, `{ta,tb,tc}`, stmts[0].Args[1], "the replace's keys bind once")
 }
