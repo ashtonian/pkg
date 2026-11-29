@@ -163,8 +163,11 @@ var ErrTableNotFound = errors.New("the database has no such table")
 // CITEXT or a domain-typed column. Call Provider.Check once every resource
 // is built and related, then build. A request checks its resource itself
 // before it compiles, so it never returns this; PostgreSQL and SQLite type
-// every parameter themselves and never return it either
-// (core.ErrCatalogUnchecked).
+// every parameter themselves and never return it either. SQL an application
+// compiles for filter.CockroachDialect itself returns it too, from each
+// render that needs a column's type over a table the dialect's catalog
+// lacks: read one with parsecrdb.ReadCatalog and type the dialect with it
+// (filter.Dialect.WithCatalog) (core.ErrCatalogUnchecked).
 var ErrCatalogUnchecked = core.ErrCatalogUnchecked
 
 // CatalogPanicError is a read of the database's catalog (Provider.Check)

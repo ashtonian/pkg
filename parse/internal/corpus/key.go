@@ -248,8 +248,9 @@ func runValuerKeys(t *testing.T, b sqlBackend) {
 	b.sqlOnly(t, "runs the statements patch.RenderRelationOp writes")
 	rel := &core.RelationSchema{JoinTable: "sku_tags", SourceColumns: []string{"tag_id"}, TargetColumns: []string{"sku_id"},
 		SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeString}}}
+	typed := patchDialectOn(t, b, db)
 	members, err := patch.RenderRelationOp(patch.RelationPatchOp{Field: "items", Schema: rel, Verb: patch.RelationVerbRemove, Values: []any{skuCode("ab")}},
-		b.dialect, []core.Key{{"t1"}}, patch.RenderRelationOpOptions{})
+		typed, []core.Key{{"t1"}}, patch.RenderRelationOpOptions{})
 	require.NoError(t, err)
 	require.Len(t, members, 1)
 	removed, err := db.ExecContext(ctx, members[0].SQL, members[0].Args...)
@@ -536,7 +537,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 
 	t.Run("resolved outside SQL", func(t *testing.T) {
 		b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
-		store, lookups := resolvedStores(t, db, b.dialect, "kt_prices", "kt_notes", "kt_tags", "kt_price_tags",
+		store, lookups := resolvedStores(t, db, b, "kt_prices", "kt_notes", "kt_tags", "kt_price_tags",
 			"kt_ticks", "kt_tick_tags", "kt_readings", "kt_alerts", "kt_reading_tags")
 		assertResolvedFilters(t, store, lookups, g.prices,
 			`{"tags":"blue"}`, `{"notes":{"$some":{"id":"n3"}}}`, `{"notes":{"$none":{}}}`)

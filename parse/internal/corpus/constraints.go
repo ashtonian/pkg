@@ -273,6 +273,7 @@ func policyStoredValues(t *testing.T, engine Engine) {
 		// Each sku as the driver stored it.
 		rows := []stockItem{{"w1", "A", 1}, {"w1", "B", 2}, {"w2", "A", 3}, {"w2", "B", 4}}
 		b.load(t, db, stockTable(), recordRows(t, stockTable(), rows))
+		b = b.typed(t, db)
 		key := []string{"warehouse_id", "sku"}
 		scanned := func(v any) *any { return &v }
 		for _, tc := range []struct {

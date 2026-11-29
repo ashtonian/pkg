@@ -239,7 +239,10 @@ func pgSetParam(d postgresFamily, f *FieldSchema, members []any, bind func(any) 
 	if err != nil {
 		return "", err
 	}
-	param := d.castArray(f, bind(arr))
+	param, err := d.castArray(f, bind(arr))
+	if err != nil {
+		return "", err
+	}
 	return param, nil
 }
 

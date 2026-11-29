@@ -39,11 +39,21 @@ type patchDialect interface {
 }
 
 // patchDialectOf is b's dialect as patch compiles for it.
-func patchDialectOf(t *testing.T, b sqlBackend) patchDialect {
+func patchDialectOf(t testing.TB, b sqlBackend) patchDialect {
 	t.Helper()
 	d, ok := b.dialect.(patchDialect)
 	require.True(t, ok, "%T compiles no patch", b.dialect)
 	return d
+}
+
+// patchDialectOn is b's dialect as patch compiles a write of db's tables
+// for it, typed by their catalog (sqlBackend.typed) as a provider's update
+// is: the tables must exist, and each patch rendered for it names the one
+// it writes (patch.WithTable).
+func patchDialectOn(t testing.TB, b sqlBackend, db *sql.DB) patchDialect {
+	t.Helper()
+	typed := b.typed(t, db)
+	return patchDialectOf(t, typed)
 }
 
 // changeTable is the things table the change cases patch on an engine.
@@ -202,13 +212,14 @@ func changeCases() []changeCase {
 // a nondeterministic collation, and a json column has no equality operator.
 func buildPatchSQLChangePredicate(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db, d, table := b.db(t), patchDialectOf(t, b), changeTableOn(b.engine)
+		db, table := b.db(t), changeTableOn(b.engine)
 		ctx := t.Context()
 		for _, stmt := range table.setup {
 			_, err := db.ExecContext(ctx, stmt)
 			require.NoError(t, err, stmt)
 		}
-		stamps := []patch.PatchSQLOption{patch.WithAutoTimestampSQL("updated_at", "CURRENT_TIMESTAMP"), patch.WithIncrement("version")}
+		d := patchDialectOn(t, b, db)
+		stamps := []patch.PatchSQLOption{patch.WithTable("things"), patch.WithAutoTimestampSQL("updated_at", "CURRENT_TIMESTAMP"), patch.WithIncrement("version")}
 		for _, tc := range changeCases() {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := t.Context()
@@ -217,7 +228,7 @@ func buildPatchSQLChangePredicate(t *testing.T, engine Engine) {
 				_, err = db.ExecContext(ctx, `INSERT INTO things (id) VALUES (1)`)
 				require.NoError(t, err)
 				if tc.seed != "" {
-					seed, err := patch.BuildPatchSQL(patchtest.ChangePatch(t, tc.seed), d)
+					seed, err := patch.BuildPatchSQL(patchtest.ChangePatch(t, tc.seed), d, patch.WithTable("things"))
 					require.NoError(t, err)
 					stmt := "UPDATE things SET " + seed.SetClause + " WHERE id = " + d.Placeholder(seed.ParamCount+1)
 					_, err = db.ExecContext(ctx, stmt, append(seed.Args, 1)...)
@@ -359,7 +370,9 @@ func foldCases() []foldCase {
 // repeated column assignment.
 func buildPatchSQLFoldsOrderedOps(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db, d, table := b.db(t), patchDialectOf(t, b), foldTableOn(b.engine)
+		db, table := b.db(t), foldTableOn(b.engine)
+		resetFoldTable(t, db, table)
+		d, items := patchDialectOn(t, b, db), patch.WithTable("items")
 		parser := patch.NewParser(patchtest.FoldSchema(), nil)
 		update := func(t *testing.T, res *patch.PatchSQLResult) {
 			t.Helper()
@@ -372,7 +385,7 @@ func buildPatchSQLFoldsOrderedOps(t *testing.T, engine Engine) {
 				resetFoldTable(t, db, table)
 				parsed, err := parser.Parse([]byte(tc.ops))
 				require.NoError(t, err)
-				res, err := patch.BuildPatchSQL(parsed, d)
+				res, err := patch.BuildPatchSQL(parsed, d, items)
 				require.NoError(t, err)
 				assert.Len(t, res.Args, tc.wantArgs, "SET %s", res.SetClause)
 				update(t, res)
@@ -388,7 +401,7 @@ func buildPatchSQLFoldsOrderedOps(t *testing.T, engine Engine) {
 			parsed, err := parser.Parse([]byte(`[{"op":"replace","path":"/updated_at","value":"2001-01-01T00:00:00Z"},{"op":"replace","path":"/name","value":"n"}]`))
 			require.NoError(t, err)
 			fixed := time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC)
-			res, err := patch.BuildPatchSQL(parsed, d,
+			res, err := patch.BuildPatchSQL(parsed, d, items,
 				patch.WithAutoTimestamp("updated_at"), patch.WithTimeFunc(func() time.Time { return fixed }))
 			require.NoError(t, err)
 			assert.Equal(t, 1, strings.Count(res.SetClause, `"updated_at" =`), res.SetClause)
@@ -400,7 +413,7 @@ func buildPatchSQLFoldsOrderedOps(t *testing.T, engine Engine) {
 			resetFoldTable(t, db, table)
 			parsed, err := parser.Parse([]byte(`[{"op":"replace","path":"/updated_at","value":"2001-01-01T00:00:00Z"},{"op":"replace","path":"/name","value":"n"}]`))
 			require.NoError(t, err)
-			res, err := patch.BuildPatchSQL(parsed, d, patch.WithAutoTimestampSQL("updated_at", "CURRENT_TIMESTAMP"))
+			res, err := patch.BuildPatchSQL(parsed, d, items, patch.WithAutoTimestampSQL("updated_at", "CURRENT_TIMESTAMP"))
 			require.NoError(t, err)
 			assert.Contains(t, res.SetClause, `"updated_at" = CURRENT_TIMESTAMP`)
 			assert.Equal(t, 1, strings.Count(res.SetClause, `"updated_at" =`), res.SetClause)
@@ -412,7 +425,7 @@ func buildPatchSQLFoldsOrderedOps(t *testing.T, engine Engine) {
 			resetFoldTable(t, db, table)
 			parsed, err := parser.Parse([]byte(`[{"op":"replace","path":"/version","value":99},{"op":"replace","path":"/name","value":"n"}]`))
 			require.NoError(t, err)
-			res, err := patch.BuildPatchSQL(parsed, d, patch.WithAutoTimestampSQL("updated_at", "CURRENT_TIMESTAMP"), patch.WithIncrement("version"))
+			res, err := patch.BuildPatchSQL(parsed, d, items, patch.WithAutoTimestampSQL("updated_at", "CURRENT_TIMESTAMP"), patch.WithIncrement("version"))
 			require.NoError(t, err)
 			assert.Equal(t, 1, strings.Count(res.SetClause, `"version" =`), res.SetClause)
 			assert.Len(t, res.Args, 1, "only the name is bound")
@@ -427,7 +440,7 @@ func buildPatchSQLFoldsOrderedOps(t *testing.T, engine Engine) {
 		t.Run("a patch writing only server columns writes nothing", func(t *testing.T) {
 			parsed, err := parser.Parse([]byte(`[{"op":"replace","path":"/version","value":99},{"op":"replace","path":"/updated_at","value":"2001-01-01T00:00:00Z"}]`))
 			require.NoError(t, err)
-			res, err := patch.BuildPatchSQL(parsed, d, patch.WithAutoTimestamp("updated_at"), patch.WithIncrement("version"))
+			res, err := patch.BuildPatchSQL(parsed, d, items, patch.WithAutoTimestamp("updated_at"), patch.WithIncrement("version"))
 			require.NoError(t, err)
 			assert.True(t, res.Empty)
 			assert.Empty(t, res.SetClause)
@@ -486,14 +499,22 @@ func docTablesOn(engine Kind) []docTable {
 }
 
 // onDocTables runs fn on a fresh database of b for each document column
-// b's engine holds a document in.
+// b's engine holds a document in, its docs table created, for the dialect
+// its catalog types: a patch fn renders names the table (docsTable).
 func onDocTables(t *testing.T, engine Engine, fn func(t *testing.T, db *sql.DB, d patchDialect, table docTable)) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		for _, table := range docTablesOn(b.engine) {
-			t.Run(table.name, func(t *testing.T) { fn(t, b.db(t), patchDialectOf(t, b), table) })
+			t.Run(table.name, func(t *testing.T) {
+				db := b.db(t)
+				resetDoc(t, db, table, "")
+				fn(t, db, patchDialectOn(t, b, db), table)
+			})
 		}
 	})
 }
+
+// docsTable names the docs table a document case's patch writes.
+func docsTable() patch.PatchSQLOption { return patch.WithTable("docs") }
 
 // resetDoc creates table afresh in db holding start ("" is NULL) in row 1.
 func resetDoc(t *testing.T, db *sql.DB, table docTable, start string) {
@@ -634,7 +655,7 @@ func buildPatchSQLMembers(t *testing.T, engine Engine) {
 					resetDoc(t, db, table, tc.start)
 					merge, err := patch.ParseMergePatch([]byte(tc.merge), patchtest.MergeSchema(table.storage), nil)
 					require.NoError(t, err)
-					mergeRes, err := patch.BuildPatchSQL(merge, d)
+					mergeRes, err := patch.BuildPatchSQL(merge, d, docsTable())
 					require.NoError(t, err)
 					_, err = db.ExecContext(t.Context(), "UPDATE docs SET "+mergeRes.SetClause+" WHERE id = "+d.Placeholder(mergeRes.ParamCount+1), append(mergeRes.Args, 1)...)
 					require.NoError(t, err)
@@ -643,7 +664,7 @@ func buildPatchSQLMembers(t *testing.T, engine Engine) {
 
 				parsed, err := parser.Parse([]byte(tc.ops))
 				require.NoError(t, err)
-				res, err := patch.BuildPatchSQL(parsed, d)
+				res, err := patch.BuildPatchSQL(parsed, d, docsTable())
 				if tc.want == "" && err != nil {
 					pe, ok := errors.AsType[*core.ParseError](err)
 					require.True(t, ok, "%v is no ParseError", err)
@@ -777,7 +798,7 @@ func buildPatchSQLMerge(t *testing.T, engine Engine) {
 				resetDoc(t, db, table, tc.start)
 				parsed, err := patch.ParseMergePatch([]byte(tc.body), patchtest.MergeSchema(table.storage), nil)
 				require.NoError(t, err)
-				res, err := patch.BuildPatchSQL(parsed, d)
+				res, err := patch.BuildPatchSQL(parsed, d, docsTable())
 				require.NoError(t, err)
 				stmt := fmt.Sprintf("UPDATE docs SET %s WHERE id = %s", res.SetClause, d.Placeholder(res.ParamCount+1))
 				_, err = db.ExecContext(t.Context(), stmt, append(res.Args, 1)...)
@@ -1035,10 +1056,11 @@ func patchNullableWrapperColumns(t *testing.T, engine Engine) {
 			runWrapperUpdates(t, b)
 			return
 		}
-		db, d, table := b.db(t), patchDialectOf(t, b), wrapperTableOn(b.engine)
+		db, table := b.db(t), wrapperTableOn(b.engine)
 		ctx := t.Context()
 		_, err := db.ExecContext(ctx, "CREATE TABLE ranked_visits (id BIGINT PRIMARY KEY, score BIGINT, seen_at "+table.timestampType+")")
 		require.NoError(t, err)
+		d := patchDialectOn(t, b, db)
 		gen := core.NewSchemaGenerator()
 		schema, err := patch.GeneratePatchSchema[patchtest.RankedVisit](gen)
 		require.NoError(t, err)
@@ -1061,7 +1083,7 @@ func patchNullableWrapperColumns(t *testing.T, engine Engine) {
 				}
 				require.NoError(t, err)
 
-				built, err := patch.BuildPatchSQL(parsed, d)
+				built, err := patch.BuildPatchSQL(parsed, d, patch.WithTable("ranked_visits"))
 				require.NoError(t, err)
 				stmt := "UPDATE ranked_visits SET " + built.SetClause + " WHERE id = 1"
 				_, err = db.ExecContext(ctx, stmt, built.Args...)

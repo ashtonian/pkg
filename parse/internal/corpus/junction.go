@@ -39,8 +39,9 @@ type widget struct {
 }
 
 // widgetDB is a fresh database of b holding the widgets: t1 owns w1, w2 and
-// w3 (untagged), t2 owns w9, tagged only with t2's tag.
-func widgetDB(t *testing.T, b sqlBackend) *sql.DB {
+// w3 (untagged), t2 owns w9, tagged only with t2's tag. b is returned
+// typed by their catalog (sqlBackend.typed).
+func widgetDB(t *testing.T, b sqlBackend) (*sql.DB, sqlBackend) {
 	t.Helper()
 	db := b.db(t)
 	text := func(name string) sqlColumn { return column[string](name).required() }
@@ -50,7 +51,8 @@ func widgetDB(t *testing.T, b sqlBackend) *sql.DB {
 		[][]any{{"tag-foo", "t1", "foo"}, {"tag-bar", "t1", "bar"}, {"tag-baz", "t1", "baz"}, {"tag-other", "t2", "other"}})
 	b.load(t, db, sqlTable{name: "widget_tags", key: []string{"widget_id", "tag_id"}, columns: []sqlColumn{text("widget_id"), text("tag_id"), text("tenant_id")}},
 		[][]any{{"w1", "tag-foo", "t1"}, {"w1", "tag-bar", "t1"}, {"w2", "tag-bar", "t1"}, {"w2", "tag-baz", "t1"}, {"w9", "tag-other", "t2"}})
-	return db
+	typed := b.typed(t, db)
+	return db, typed
 }
 
 func widgetSchema(t *testing.T) (*filter.ResourceSchema, *patch.PatchSchema) {
@@ -88,12 +90,12 @@ func widgetTags(t *testing.T, db *sql.DB) []string {
 // junction row carries tenant_id=t2.
 func relationE2EFilterTenantScopedJunction(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db := widgetDB(t, b)
+		db, b := widgetDB(t, b)
 		rs, _ := widgetSchema(t)
 		ast := &filter.FilterAST{Root: &filter.FilterNode{
 			Field: rs.Fields["tags"], Op: filter.OpIn, Value: []any{"tag-foo", "tag-bar"},
 		}}
-		got, err := b.scopedIDs(db, rs, filter.RelationScope{Tenant: "t1"})(t, filter.NewParsedFilter(ast))
+		got, err := b.scopedIDs(t, db, rs, filter.RelationScope{Tenant: "t1"})(t, filter.NewParsedFilter(ast))
 		require.NoError(t, err)
 		slices.Sort(got)
 		assert.Equal(t, []string{"w1", "w2"}, got)
@@ -105,12 +107,12 @@ func relationE2EFilterTenantScopedJunction(t *testing.T, engine Engine) {
 // it; no outer tenant_id filter is needed for this proof.
 func relationE2EFilterCrossTenantBlocked(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db := widgetDB(t, b)
+		db, b := widgetDB(t, b)
 		rs, _ := widgetSchema(t)
 		ast := &filter.FilterAST{Root: &filter.FilterNode{
 			Field: rs.Fields["tags"], Op: filter.OpEq, Value: "tag-other",
 		}}
-		got, err := b.scopedIDs(db, rs, filter.RelationScope{Tenant: "t1"})(t, filter.NewParsedFilter(ast))
+		got, err := b.scopedIDs(t, db, rs, filter.RelationScope{Tenant: "t1"})(t, filter.NewParsedFilter(ast))
 		require.NoError(t, err)
 		assert.Empty(t, got, "junction tenant scope leaked across tenants")
 	})
@@ -120,7 +122,7 @@ func relationE2EFilterCrossTenantBlocked(t *testing.T, engine Engine) {
 // and removes one, each as the statements RenderRelationOp writes.
 func relationE2EPatchReplaceAddRemoveAtomic(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db := widgetDB(t, b)
+		db, b := widgetDB(t, b)
 		_, ps := widgetSchema(t)
 		d, ok := b.dialect.(patch.RelationDialect)
 		require.True(t, ok, "%T renders relation patches", b.dialect)
@@ -164,7 +166,7 @@ func relationE2EPatchReplaceAddRemoveAtomic(t *testing.T, engine Engine) {
 // (w1), bar=2 (w1,w2), baz=1 (w2).
 func relationE2EFacetTenantScoped(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db := widgetDB(t, b)
+		db, b := widgetDB(t, b)
 		rs, _ := widgetSchema(t)
 		results := facetsOfTenant(t, b, db, rs, "t1", filter.RelationScope{Tenant: "t1"}, filter.FacetRequest{Field: "tags"})
 		require.Len(t, results, 1)
@@ -176,7 +178,7 @@ func relationE2EFacetTenantScoped(t *testing.T, engine Engine) {
 // owner without junction rows is absent.
 func relationE2EIncludeTenantScoped(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db := widgetDB(t, b)
+		db, b := widgetDB(t, b)
 		rs, _ := widgetSchema(t)
 		res := b.includeOf(t, db, rs.Fields["tags"], []core.Key{{"w1"}, {"w2"}, {"w3"}},
 			filter.WithIncludeRelationScope(filter.RelationScope{Tenant: "t1"}))
@@ -187,7 +189,7 @@ func relationE2EIncludeTenantScoped(t *testing.T, engine Engine) {
 // The per-owner cap keeps each owner's lowest target IDs.
 func relationE2EIncludeCapPerOwner(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		db := widgetDB(t, b)
+		db, b := widgetDB(t, b)
 		rs, _ := widgetSchema(t)
 		res := b.includeOf(t, db, rs.Fields["tags"], []core.Key{{"w1"}, {"w2"}},
 			filter.WithIncludeRelationScope(filter.RelationScope{Tenant: "t1"}), filter.WithMaxIncludePerRelation(1))

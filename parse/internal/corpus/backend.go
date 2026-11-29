@@ -79,6 +79,12 @@ type Engine struct {
 	// it on PostgreSQL and CockroachDB: a prepared statement's, and on
 	// CockroachDB every plan, its EXPLAIN taking no parameter.
 	SimpleQuery func(ctx context.Context, conn *sql.Conn, query string, args []any) ([]string, error)
+	// ReadCatalog reads on conn what the database's catalog declares of
+	// the columns of every table conn's schema holds
+	// (parsecrdb.ReadCatalog), which types the dialect a case compiles its
+	// own statements for (sqlBackend.typed). Nil for an engine whose
+	// dialect needs no catalog.
+	ReadCatalog func(ctx context.Context, conn *sql.Conn) (core.Catalog, error)
 	// matrix is the capability matrix, which Run builds once for its cases.
 	matrix *capabilityMatrix
 }
@@ -196,6 +202,28 @@ func (b sqlBackend) openSettling(t testing.TB, settle time.Duration) (*parse.Pro
 		v.ContainmentMaxValues = d.ContainmentMaxValues
 	}
 	return b.opener.Open(t, v)
+}
+
+// typed is b compiling for its dialect typed by the catalog of every table
+// in db, which holds the case's fixtures, as a provider's check types it
+// (filter.Dialect.WithCatalog): what a case that renders its own
+// statements compiles for once its tables exist. An engine that reads no
+// catalog (Engine.ReadCatalog) compiles for b's dialect as it is.
+func (b sqlBackend) typed(t testing.TB, db *sql.DB) sqlBackend {
+	t.Helper()
+	if b.opener.ReadCatalog == nil {
+		return b
+	}
+	ctx := t.Context()
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+	catalog, err := b.opener.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	d, ok := b.dialect.WithCatalog(catalog).(sqlDialect)
+	require.True(t, ok, "%T typed by a catalog marshals values", b.dialect)
+	b.dialect = d
+	return b
 }
 
 // postgresFamily reports whether b reads PostgreSQL's SQL and holds each
@@ -619,31 +647,36 @@ func (b sqlBackend) insert(t testing.TB, db *sql.DB, table sqlTable, rows ...[]a
 }
 
 // filterIDs is a filtertest backend over schema's table in db: the ids of
-// the rows each filter's WHERE selects there.
-func (b sqlBackend) filterIDs(db *sql.DB, schema *filter.ResourceSchema) filtertest.Backend {
+// the rows each filter's WHERE selects there, compiled for b's dialect
+// typed by db's tables as they stand (sqlBackend.typed).
+func (b sqlBackend) filterIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema) filtertest.Backend {
+	t.Helper()
 	if b.engine == Memory {
 		return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
 			return storeOf(t, db).Select(t.Context(), schema, f, filter.RelationScope{}, "id")
 		}
 	}
-	return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-		res, err := filter.NewSQLBuilder(schema, b.dialect).Build(f.AST())
-		if err != nil {
-			return nil, err
-		}
-		return dbtest.QueryRows[string](t, db, "SELECT id FROM "+schema.Name+" WHERE "+res.Where, res.Args...), nil
-	}
+	return b.selectedIDs(t, db, schema)
 }
 
 // scopedIDs is filterIDs with schema's relations held to scope.
-func (b sqlBackend) scopedIDs(db *sql.DB, schema *filter.ResourceSchema, scope filter.RelationScope) filtertest.Backend {
+func (b sqlBackend) scopedIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema, scope filter.RelationScope) filtertest.Backend {
+	t.Helper()
 	if b.engine == Memory {
 		return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
 			return storeOf(t, db).Select(t.Context(), schema, f, scope, "id")
 		}
 	}
+	return b.selectedIDs(t, db, schema, filter.WithRelationScope(scope))
+}
+
+// selectedIDs is the ids of the rows of schema's table in db each filter's
+// WHERE selects, compiled with opts for b's dialect typed by db's tables.
+func (b sqlBackend) selectedIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema, opts ...filter.SQLBuilderOption) filtertest.Backend {
+	t.Helper()
+	typed := b.typed(t, db)
 	return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-		res, err := filter.NewSQLBuilder(schema, b.dialect, filter.WithRelationScope(scope)).Build(f.AST())
+		res, err := filter.NewSQLBuilder(schema, typed.dialect, opts...).Build(f.AST())
 		if err != nil {
 			return nil, err
 		}
@@ -658,7 +691,8 @@ func (b sqlBackend) scopedIDs(db *sql.DB, schema *filter.ResourceSchema, scope f
 func (b sqlBackend) selectedInts(t *testing.T, db *sql.DB, schema *filter.ResourceSchema, ast *filter.FilterAST, column string) []int64 {
 	t.Helper()
 	if b.engine != Memory {
-		res, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
+		typed := b.typed(t, db)
+		res, err := filter.NewSQLBuilder(schema, typed.dialect).Build(ast)
 		require.NoError(t, err)
 		return dbtest.QueryRows[int64](t, db, "SELECT "+column+" FROM "+schema.Name+" WHERE "+res.Where+" ORDER BY "+column, res.Args...)
 	}
@@ -684,7 +718,8 @@ func (b sqlBackend) includeOf(t *testing.T, db *sql.DB, field *filter.FieldSchem
 		require.NoError(t, err)
 		return rows
 	}
-	q, err := filter.BuildIncludeQuery(field, b.dialect, owners, opts...)
+	typed := b.typed(t, db)
+	q, err := filter.BuildIncludeQuery(field, typed.dialect, owners, opts...)
 	require.NoError(t, err)
 	return includeRows(t, db, q)
 }

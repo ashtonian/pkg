@@ -185,8 +185,9 @@ func (rdb relationDB) pairs(t *testing.T) []string {
 // statements whose arguments do not grow with either.
 func renderRelationOpExecutes(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		rdb := relationDB{db: b.db(t), dialect: patchDialectOf(t, b), tables: relationTablesOn(b.engine)}
+		rdb := relationDB{db: b.db(t), tables: relationTablesOn(b.engine)}
 		rdb.create(t)
+		rdb.dialect = patchDialectOn(t, b, rdb.db)
 		for _, tc := range relationOpCases() {
 			t.Run(tc.name, func(t *testing.T) {
 				rdb.reset(t)

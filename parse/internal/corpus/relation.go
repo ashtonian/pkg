@@ -315,7 +315,7 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 
 	t.Run("resolved outside SQL", func(t *testing.T) {
 		b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
-		store, lookups := resolvedStores(t, db, b.dialect, "crx_bins", "crx_stock", "crx_moves", "crx_tags", "crx_stock_tags")
+		store, lookups := resolvedStores(t, db, b, "crx_bins", "crx_stock", "crx_moves", "crx_tags", "crx_stock_tags")
 		assertResolvedFilters(t, store, lookups, g.stock,
 			`{"moves":{"$some":{"code":"in"}}}`, `{"moves":{"$none":{}}}`, `{"tags":{"$some":{"label":"Blue"}}}`,
 			`{"tags":{"$none":{"id":"red"}}}`, `{"tags":"red"}`, `{"tags":{"$nin":["red"]}}`, `{"tags":{"$null":true}}`,
@@ -418,7 +418,7 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 
 		t.Run("resolved outside SQL", func(t *testing.T) {
 			b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
-			store, lookups := resolvedStores(t, db, b.dialect, "crx_tags", "crx_stock_tags")
+			store, lookups := resolvedStores(t, db, b, "crx_tags", "crx_stock_tags")
 			assertResolvedFilters(t, store, lookups, tags, `{"stock":{"$null":false}}`, `{"stock":{"$null":true}}`)
 			assertResolvedIncludes(t, lookups, tags, "stock")
 		})
@@ -579,7 +579,8 @@ func declaredRelations(t *testing.T, engine Engine) {
 func declaredRelationsMemberships(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, db := loadRelations(t, b)
-		runRelationMemberships(t, parsetest.RelationResources(t, p), b.dialect, db)
+		typed := b.typed(t, db)
+		runRelationMemberships(t, parsetest.RelationResources(t, p), typed.dialect, db)
 	})
 }
 
@@ -1136,16 +1137,18 @@ type resolvedLookup interface {
 	filter.IncludeLookup
 }
 
-// resolvedStores loads tables into memory and names each lookup.
-func resolvedStores(t *testing.T, db *sql.DB, d filter.Dialect, tables ...string) (governedMemory, map[string]resolvedLookup) {
+// resolvedStores loads tables into memory and names each lookup: the SQL
+// lookup's compiled for b's dialect typed by their catalog.
+func resolvedStores(t *testing.T, db *sql.DB, b sqlBackend, tables ...string) (governedMemory, map[string]resolvedLookup) {
 	t.Helper()
 	store := governedMemory{}
 	for _, table := range tables {
-		store[table] = append(store[table], dbtest.QueryRows[map[string]any](t, db, "SELECT * FROM "+d.QuoteIdent(table))...)
+		store[table] = append(store[table], dbtest.QueryRows[map[string]any](t, db, "SELECT * FROM "+b.dialect.QuoteIdent(table))...)
 	}
+	typed := b.typed(t, db)
 	lookups := map[string]resolvedLookup{
 		"memory": store,
-		"sql":    sqlMembershipLookup{t: t, d: d, db: db},
+		"sql":    sqlMembershipLookup{t: t, d: typed.dialect, db: db},
 	}
 	return store, lookups
 }

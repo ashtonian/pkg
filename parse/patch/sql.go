@@ -141,7 +141,8 @@ func WithStartParam(n int) PatchSQLOption {
 // WithTable names the table whose columns the SET clause writes, so the
 // dialect binds each value written whole as the table's column takes it
 // (SQLDialect.AssignedParam). Without it each binds as the database types
-// it.
+// it, and a dialect that must be told a column's type
+// (filter.CockroachDialect) refuses the write.
 func WithTable(table string) PatchSQLOption {
 	return func(c *patchSQLConfig) { c.table = table }
 }
@@ -285,7 +286,11 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 		if value == "" {
 			// Canonical text: SQLite compares it as text, pgx binds it to
 			// timestamptz.
-			value = b.assigned(c.stamp, core.FormatTimestamp(c.stampAt))
+			value, err = b.assigned(c.stamp, core.FormatTimestamp(c.stampAt))
+			if err != nil {
+				err = fmt.Errorf("auto timestamp: %w", err)
+				return nil, err
+			}
 		}
 		b.assignments = append(b.assignments, ColumnAssignment{Column: c.stamp, Expression: value})
 	}
@@ -440,8 +445,9 @@ type SQLDialect interface {
 	// column of table (WithTable; "" when unnamed), as the database must be
 	// told it is typed to take it: the parse/filter dialect a catalog types
 	// casts what its database types otherwise (filter.Dialect.WithCatalog),
-	// and any other dialect returns param.
-	AssignedParam(table, column, param string) string
+	// and refuses a table its catalog lacks, "" included, with an error
+	// wrapping core.ErrCatalogUnchecked; any other dialect returns param.
+	AssignedParam(table, column, param string) (string, error)
 
 	// ChangedCondition is the null-safe condition, one or more terms to
 	// OR, that column, written whole, set to expr reads back other than it
@@ -469,7 +475,7 @@ type SQLDialect interface {
 	// yields a one-element array. array is column of table, or appends to
 	// it already rendered (WithTable; table "" when unnamed), so a dialect
 	// typed by its database's catalog appends as the column's type takes
-	// it.
+	// it, and refuses a table its catalog lacks as AssignedParam does.
 	ArrayAppend(table, column, array string, element any, bind func(any) string) (string, error)
 
 	// MemberDocument is the JSON document column expression expr holds,
@@ -508,10 +514,13 @@ func (b *setBuilder) bind(v any) string {
 
 // assigned binds v, the value column is written whole, as the column takes
 // it (SQLDialect.AssignedParam).
-func (b *setBuilder) assigned(column string, v any) string {
+func (b *setBuilder) assigned(column string, v any) (string, error) {
 	ph := b.bind(v)
-	typed := b.dialect.AssignedParam(b.table, column, ph)
-	return typed
+	typed, err := b.dialect.AssignedParam(b.table, column, ph)
+	if err != nil {
+		return "", err
+	}
+	return typed, nil
 }
 
 // columnWrite is what one column's operations fold to: the expression the
@@ -578,7 +587,11 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	if err != nil {
 		return columnWrite{}, fmt.Errorf("marshaling value for %s: %w", ch.base.Path, err)
 	}
-	bound := columnWrite{expr: b.assigned(ch.column, val), schema: ch.schema}
+	expr, err := b.assigned(ch.column, val)
+	if err != nil {
+		return columnWrite{}, dialectError("write", ch.base.Path, err)
+	}
+	bound := columnWrite{expr: expr, schema: ch.schema}
 	return bound, nil
 }
 

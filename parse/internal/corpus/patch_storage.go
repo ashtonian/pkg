@@ -710,8 +710,8 @@ func (f *storedPatchFixture) applyStored(tc storedPatchCase, parsed *patch.Parse
 // resource makes.
 func (f *storedPatchFixture) guardedUpdate(t *testing.T, parsed *patch.ParsedPatch) (bool, error) {
 	t.Helper()
-	d := patchDialectOf(t, f.b)
-	res, err := patch.BuildPatchSQL(parsed, d, patch.WithChangePredicate())
+	d := patchDialectOn(t, f.b, f.db)
+	res, err := patch.BuildPatchSQL(parsed, d, patch.WithTable("patch_rows"), patch.WithChangePredicate())
 	require.NoError(t, err)
 	stmt := "UPDATE patch_rows SET " + res.SetClause + " WHERE id = " + d.Placeholder(res.ParamCount+1) + " AND " + res.ChangePredicate
 	out, err := f.db.ExecContext(t.Context(), stmt, append(res.Args, 1)...)

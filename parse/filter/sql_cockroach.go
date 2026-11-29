@@ -50,8 +50,14 @@ import (
 // itself, and a cast to STRING would refuse an enum's. The catalog tells
 // it a CITEXT[] column apart too, which CockroachDB appends to through no
 // function, in any mode (ArrayAppend). Without the catalog of a table it
-// can tell none of these apart, so the SQL providers compile no statement
-// over a table its catalog lacks (Typed).
+// can tell none of these apart, so each render that may need the cast
+// over a table its catalog lacks, the zero value's included, is an error
+// wrapping core.ErrCatalogUnchecked (columnType): an array of text
+// compared with a column's values, a value written whole and an append.
+// The SQL providers compile no statement over such a table at all
+// (Typed). Every other render needs no column's type and works without a
+// catalog. A caller compiling for the dialect itself reads one with
+// parsecrdb.ReadCatalog.
 type CockroachDialect struct {
 	dialect.Cockroach
 	ContainmentMaxValues int
@@ -69,18 +75,13 @@ func (d CockroachDialect) WithCatalog(catalog core.Catalog) Dialect {
 
 // Typed is nil once the dialect's catalog (WithCatalog) holds each of
 // tables, and otherwise an error wrapping core.ErrCatalogUnchecked that
-// names the tables it lacks: without what the catalog declares of a
-// table's columns the dialect cannot tell a CITEXT or a domain-typed one
-// apart, and would bind a parameter CockroachDB types itself, as it
-// refuses to in some execution mode (CockroachDialect).
+// names the tables it lacks: the providers' check, before they compile a
+// statement, that no render over tables will need a column's type the
+// catalog cannot give (columnType), asked through the same lookup.
 func (d CockroachDialect) Typed(tables iter.Seq[string]) error {
-	var catalog core.Catalog
-	if d.catalog != nil {
-		catalog = *d.catalog
-	}
 	var unchecked []string
 	for table := range tables {
-		_, held := catalog[table]
+		_, held := d.catalogTable(table)
 		if !held {
 			unchecked = append(unchecked, table)
 		}
@@ -88,65 +89,116 @@ func (d CockroachDialect) Typed(tables iter.Seq[string]) error {
 	if len(unchecked) == 0 {
 		return nil
 	}
-	slices.Sort(unchecked)
-	unchecked = slices.Compact(unchecked)
-	named := "table " + unchecked[0]
-	if len(unchecked) > 1 {
-		named = "tables " + strings.Join(unchecked, ", ")
+	return uncheckedTables(unchecked)
+}
+
+// catalogTable is what the dialect's catalog declares of table's columns,
+// and whether it holds table: none without a catalog. It is the one lookup
+// columnType and Typed both read, so a render and the providers' check
+// cannot disagree on which tables the dialect can type.
+func (d CockroachDialect) catalogTable(table string) (map[string]core.CatalogColumn, bool) {
+	if d.catalog == nil {
+		return nil, false
+	}
+	columns, held := (*d.catalog)[table]
+	return columns, held
+}
+
+// columnType is what the dialect's catalog declares of column of table,
+// for a render whose SQL depends on it: none for a column the table lacks,
+// which fails the statement that names it whatever it binds, and an error
+// wrapping core.ErrCatalogUnchecked when the catalog lacks table, whose
+// columns the dialect cannot tell apart (CockroachDialect).
+func (d CockroachDialect) columnType(table, column string) (core.CatalogColumn, error) {
+	columns, held := d.catalogTable(table)
+	if !held {
+		refused := uncheckedTables([]string{table})
+		return core.CatalogColumn{}, refused
+	}
+	return columns[column], nil
+}
+
+// uncheckedTables is core.ErrCatalogUnchecked naming tables, those the
+// dialect's catalog lacks, each once and in order; "" is the table a
+// statement left unnamed (patch.WithTable).
+func uncheckedTables(tables []string) error {
+	slices.Sort(tables)
+	tables = slices.Compact(tables)
+	names := make([]string, len(tables))
+	for i, table := range tables {
+		names[i] = table
+		if table == "" {
+			names[i] = `""`
+		}
+	}
+	named := "table " + names[0]
+	if len(names) > 1 {
+		named = "tables " + strings.Join(names, ", ")
 	}
 	refused := fmt.Errorf("%s: %w", named, core.ErrCatalogUnchecked)
 	return refused
 }
 
-// column is what the dialect's catalog declares of column of table: none
-// without a catalog, or for a column it does not hold.
-func (d CockroachDialect) column(table, column string) (core.CatalogColumn, bool) {
-	if d.catalog == nil {
-		return core.CatalogColumn{}, false
-	}
-	return d.catalog.Column(table, column)
-}
-
-// declared is what the dialect's catalog declares of the column f reads
-// as stored (FieldSchema.storedColumn): none for a field that reads a path
-// or an expression, or without a catalog.
-func (d CockroachDialect) declared(f *FieldSchema) (core.CatalogColumn, bool) {
-	ref, ok := f.storedColumn()
-	if !ok {
-		return core.CatalogColumn{}, false
-	}
-	return d.column(ref.Table, ref.Column)
-}
-
 // castArray is param, an array bound to compare with f's values, cast to
 // CITEXT[] where the catalog declares f's column CITEXT or CITEXT[],
-// directly or through a domain (CockroachDialect).
-func (d CockroachDialect) castArray(f *FieldSchema, param string) string {
-	declared, ok := d.declared(f)
-	if !ok {
-		return param
+// directly or through a domain (CockroachDialect). Only an array of text
+// can be compared with a CITEXT column's values, so param binds as it is,
+// with no catalog asked, for any other (boundAsText), and for a field that
+// reads a path or an expression, which compares no column.
+func (d CockroachDialect) castArray(f *FieldSchema, param string) (string, error) {
+	ref, stored := f.storedColumn()
+	if !stored || !boundAsText(f) {
+		return param, nil
+	}
+	declared, err := d.columnType(ref.Table, ref.Column)
+	if err != nil {
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return "", err
 	}
 	switch declared.Base {
 	case "citext", "citext[]":
-		return param + "::CITEXT[]"
+		cast := param + "::CITEXT[]"
+		return cast, nil
 	}
-	return param
+	return param, nil
+}
+
+// boundAsText reports whether the array castArray binds for f may hold
+// text: f's values, or an array column's elements. Only a type that never
+// binds as text, a number or a timestamp say, rules it out; a string, a
+// document or an undeclared type may.
+func boundAsText(f *FieldSchema) bool {
+	bound := f.DataType
+	if bound == core.FieldTypeArray {
+		bound = f.Elem
+	}
+	switch bound {
+	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal, core.FieldTypeBool,
+		core.FieldTypeTimestamp, core.FieldTypeDate, core.FieldTypeTime, core.FieldTypeInterval,
+		core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr, core.FieldTypeUUID, core.FieldTypeGeo:
+		return false
+	}
+	return true
 }
 
 // AssignedParam is param cast to the domain's base type when the catalog
 // declares column of table a domain, and to CITEXT[] when it declares the
-// column CITEXT[] (CockroachDialect); param otherwise.
-func (d CockroachDialect) AssignedParam(table, column, param string) string {
-	declared, ok := d.column(table, column)
-	switch {
-	case !ok:
-		return param
-	case declared.Domain:
-		return param + "::" + declared.Base
-	case declared.Base == "citext[]":
-		return param + "::CITEXT[]"
+// column CITEXT[] (CockroachDialect); param for any other column.
+func (d CockroachDialect) AssignedParam(table, column, param string) (string, error) {
+	declared, err := d.columnType(table, column)
+	if err != nil {
+		err = fmt.Errorf("column %s: %w", column, err)
+		return "", err
 	}
-	return param
+	switch {
+	case declared.Domain:
+		cast := param + "::" + declared.Base
+		return cast, nil
+	case declared.Base == "citext[]":
+		cast := param + "::CITEXT[]"
+		return cast, nil
+	}
+	return param, nil
 }
 
 // postgresFamily is a dialect of a database that reads PostgreSQL's SQL:
@@ -175,8 +227,9 @@ type postgresFamily interface {
 	numberMember(kind, text string) string
 	// castArray is param, an array bound to compare with f's values (a set,
 	// a key set, an array column's containment), as the database must be
-	// told it is typed: param itself where the database types it.
-	castArray(f *FieldSchema, param string) string
+	// told it is typed: param itself where the database types it, and an
+	// error where the dialect cannot tell how it must be typed.
+	castArray(f *FieldSchema, param string) (string, error)
 }
 
 func (d CockroachDialect) containmentMaxValues() int {
@@ -723,7 +776,11 @@ func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func
 // declares CITEXT[] (WithCatalog): CockroachDB appends to one through no
 // function or operator, so it is appended to as STRING[] and cast back.
 func (d CockroachDialect) ArrayAppend(table, column, array string, element any, bind func(any) string) (string, error) {
-	declared, _ := d.column(table, column)
+	declared, err := d.columnType(table, column)
+	if err != nil {
+		err = fmt.Errorf("column %s: %w", column, err)
+		return "", err
+	}
 	if declared.Base != "citext[]" {
 		return pgArrayAppend(array, element, bind)
 	}

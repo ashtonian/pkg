@@ -461,6 +461,8 @@ func includeOwners(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, bi
 		}
 		source := keyField(rel.SourceColumns[0], "", rel.SourceTypes[0])
 		source.Table, source.Expr = junctionAlias, ""
+		// Read through the junction's alias, typed as the junction's column.
+		source.stored = ColumnRef{Table: rel.JoinTable, Column: rel.SourceColumns[0]}
 		in, err := dialect.Condition(source, OpIn, values, bind)
 		if err != nil {
 			return "", fmt.Errorf("owner keys: %w", err)

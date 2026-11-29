@@ -38,8 +38,9 @@ func refusesMember(member []string, name string) error {
 
 func (providerDialect) MarshalValue(value any, _ core.TypeInfo) (any, error) { return value, nil }
 
-func (providerDialect) AssignedParam(table, column, param string) string {
-	return "assigned(" + table + "." + column + ", " + param + ")"
+func (providerDialect) AssignedParam(table, column, param string) (string, error) {
+	assigned := "assigned(" + table + "." + column + ", " + param + ")"
+	return assigned, nil
 }
 
 func (providerDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {

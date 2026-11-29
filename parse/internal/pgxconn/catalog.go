@@ -3,7 +3,10 @@ package pgxconn
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 	"github.com/ashtonian/pkg/parse/internal/sqlexec"
 )
@@ -66,9 +69,32 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 	return catalog, nil
 }
 
+// Querier is what QueryCatalog sends its read on: a pgx pool, connection
+// or transaction.
+type Querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// QueryCatalog is ReadCatalog's read of the columns of tables, its
+// statement and its decoding, sent on q as an application's own statement:
+// it reports no stage, and ctx is its only bound.
+func QueryCatalog(ctx context.Context, q Querier, tables []string) (core.Catalog, error) {
+	rows, err := q.Query(ctx, catalogSQL, tables)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	catalog := core.Catalog{}
+	err = scanCatalog(rows, catalog)
+	if err != nil {
+		return nil, err
+	}
+	return catalog, nil
+}
+
 // scanCatalog adds the rows of catalogSQL to catalog: each present table,
 // with each of its columns.
-func scanCatalog(rows backend.Rows, catalog core.Catalog) error {
+func scanCatalog(rows filter.Rows, catalog core.Catalog) error {
 	for rows.Next() {
 		var (
 			table, column string

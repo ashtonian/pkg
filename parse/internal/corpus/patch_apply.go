@@ -109,7 +109,8 @@ func applierAgreesWithTheDatabase(t *testing.T, engine Engine) {
 
 				db := b.db(t)
 				loadApplySeed(t, b, db)
-				res, err := patch.BuildPatchSQL(parsed, d)
+				typed := patchDialectOn(t, b, db)
+				res, err := patch.BuildPatchSQL(parsed, typed, patch.WithTable(applyTable().name))
 				require.NoError(t, err)
 				stmt := "UPDATE apply_rows SET " + res.SetClause + " WHERE id = " + d.Placeholder(res.ParamCount+1)
 				if res.Precondition != "" {
@@ -148,7 +149,8 @@ func applierFailingMemberOperationAgreesWithTheDatabase(t *testing.T, engine Eng
 		ctx := t.Context()
 		db := b.db(t)
 		loadApplySeed(t, b, db)
-		res, err := patch.BuildPatchSQL(parsed, d)
+		typed := patchDialectOn(t, b, db)
+		res, err := patch.BuildPatchSQL(parsed, typed, patch.WithTable(applyTable().name))
 		require.NoError(t, err)
 		stmt := "UPDATE apply_rows SET " + res.SetClause + " WHERE id = " + d.Placeholder(res.ParamCount+1) + " AND " + res.Precondition
 		result, err := db.ExecContext(ctx, stmt, append(res.Args, seed.ID)...)

@@ -14,8 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
+	"github.com/ashtonian/pkg/parse/parsecrdb"
 	"github.com/ashtonian/pkg/parse/parsecrdb/internal/crdbtest"
+	"github.com/ashtonian/pkg/parse/patch"
 )
 
 // person is a row of the columns whose parameters CockroachDB cannot type
@@ -205,6 +208,94 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 	require.NoError(t, p.Check(crdbtest.Context(t)))
 	_, err = r.BuildList(req, parse.Scope{})
 	require.NoError(t, err)
+}
+
+// A CockroachDialect an application renders for itself renders, without a
+// catalog, what needs no column's type: a scalar comparison, which runs.
+// What does need one it refuses with ErrCatalogUnchecked, rather than bind
+// a parameter CockroachDB would type itself: a CITEXT $in, a write to a
+// domain-typed column and an append to a CITEXT[] column. Typed by the
+// catalog ReadCatalog reads, it renders each cast, and each runs under the
+// simple protocol, where pgx writes an array as an untyped literal.
+func TestCockroachDialect_RendersWhatNeedsAColumnsTypeOnlyByACatalog(t *testing.T) {
+	config := people(t)
+	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	g := core.NewSchemaGenerator(core.WithSQLTableName("people"))
+	filters, err := filter.GenerateFilterSchema[person](g)
+	require.NoError(t, err)
+	patches, err := patch.GeneratePatchSchema[person](g)
+	require.NoError(t, err)
+	where := func(t *testing.T, d filter.Dialect, query string) (*filter.SQLResult, error) {
+		t.Helper()
+		ast, err := filter.NewFilterParser(filters, nil).Parse(query)
+		require.NoError(t, err)
+		return filter.NewSQLBuilder(filters, d).Build(ast)
+	}
+	set := func(t *testing.T, d patch.SQLDialect, body string) (*patch.PatchSQLResult, error) {
+		t.Helper()
+		parsed, err := patch.NewParser(patches, nil).Parse([]byte(body))
+		require.NoError(t, err)
+		return patch.BuildPatchSQL(parsed, d, patch.WithTable("people"))
+	}
+	selected := func(t *testing.T, res *filter.SQLResult) int {
+		t.Helper()
+		stmt := parse.Statement{SQL: "SELECT id FROM people WHERE " + res.Where, Args: res.Args}
+		return countRows(t, pool, stmt)
+	}
+	written := func(t *testing.T, res *patch.PatchSQLResult) int64 {
+		t.Helper()
+		tag, err := pool.Exec(crdbtest.Context(t), "UPDATE people SET "+res.SetClause+" WHERE id = 'a'", res.Args...)
+		require.NoError(t, err)
+		return tag.RowsAffected()
+	}
+	const (
+		citextIn     = `{"name":{"$in":["bob","CAROL"]}}`
+		domainWrite  = `[{"op":"replace","path":"/code","value":"x1"}]`
+		citextAppend = `[{"op":"array_append","path":"/tags","value":"Y"}]`
+	)
+
+	untyped := filter.CockroachDialect{}
+	scalar, err := where(t, untyped, `{"name":"BOB"}`)
+	require.NoError(t, err)
+	assert.Equal(t, 1, selected(t, scalar), "a CITEXT column compared with one value")
+	seen := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	_, err = pool.Exec(crdbtest.Context(t), "UPDATE people SET seen_at = $1 WHERE id = 'b'", seen)
+	require.NoError(t, err)
+	seenAt := &filter.FieldSchema{ExternalName: "seen_at", Table: "people", Column: "seen_at", DataType: core.FieldTypeTimestamp}
+	times, err := filter.NewSQLBuilder(filters, untyped).Build(&filter.FilterAST{Root: &filter.FilterNode{
+		Field: seenAt, Op: filter.OpIn, Value: []any{seen.Format(time.RFC3339), seen.Add(time.Hour).Format(time.RFC3339)},
+	}})
+	require.NoError(t, err, "a set no CITEXT column can hold needs no catalog")
+	assert.Equal(t, 1, selected(t, times))
+	_, err = where(t, untyped, citextIn)
+	require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
+	require.ErrorContains(t, err, "field name: table people: not yet read by a catalog check")
+	_, err = set(t, untyped, domainWrite)
+	require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
+	require.ErrorContains(t, err, "column code: table people: not yet read by a catalog check")
+	_, err = set(t, untyped, citextAppend)
+	require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
+	require.ErrorContains(t, err, "column tags: table people: not yet read by a catalog check")
+
+	catalog, err := parsecrdb.ReadCatalog(crdbtest.Context(t), pool, "people", "absent")
+	require.NoError(t, err)
+	assert.NotContains(t, catalog, "absent", "a table the search path finds none of")
+	typed := untyped.WithCatalog(catalog)
+	in, err := where(t, typed, citextIn)
+	require.NoError(t, err)
+	assert.Contains(t, in.Where, "::CITEXT[]")
+	assert.Equal(t, 2, selected(t, in), "the $in compares as CITEXT")
+	domain, err := set(t, typed, domainWrite)
+	require.NoError(t, err)
+	assert.Contains(t, domain.SetClause, "::text", "the domain's base type")
+	assert.Equal(t, int64(1), written(t, domain))
+	appended, err := set(t, typed, citextAppend)
+	require.NoError(t, err)
+	assert.Contains(t, appended.SetClause, "::CITEXT[]")
+	assert.Equal(t, int64(1), written(t, appended))
 }
 
 // CITEXT columns, scalar and array, a domain-typed one and an enum,

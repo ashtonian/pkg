@@ -246,7 +246,7 @@ type Dialect interface {
 	// append, a JSON document member's read, set, removal and
 	// preconditions, and the rows a pair table's insert reads when no
 	// target table holds its values.
-	AssignedParam(table, column, param string) string
+	AssignedParam(table, column, param string) (string, error)
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	ChangedDocumentCondition(column, doc string) (string, error)
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)

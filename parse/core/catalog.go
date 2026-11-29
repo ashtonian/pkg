@@ -10,7 +10,10 @@ import (
 // a table no read of the catalog has found: its parameters would bind as
 // the database types them, which it refuses in some pgx execution mode for
 // a CITEXT or a domain-typed column. The SQL providers refuse to compile
-// one (filter.Dialect.Typed). A SQL builder (parse.Resource.BuildList,
+// one (filter.Dialect.Typed), and the dialect refuses each render whose SQL
+// depends on a column's type over such a table, a CITEXT set or a write
+// to a domain-typed column, when an application compiles for it itself
+// (filter.CockroachDialect). A SQL builder (parse.Resource.BuildList,
 // BuildUpdate, BuildUpdateBatch, ListQuery) called before parse.Provider.Check
 // has read the resource's tables is the usual cause; a request checks them
 // itself before it compiles.

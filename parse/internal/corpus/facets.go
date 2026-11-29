@@ -36,7 +36,7 @@ func runArrayMatrix(t *testing.T, b sqlBackend) {
 	table := schemaTable(schema)
 	b.load(t, db, table, recordRows(t, table, filtertest.ArrayRecords()))
 	t.Run("cases", func(t *testing.T) {
-		filtertest.RunArrays(t, schema, b.filterIDs(db, schema))
+		filtertest.RunArrays(t, schema, b.filterIDs(t, db, schema))
 	})
 	t.Run("facets", func(t *testing.T) {
 		got := facetCounts(t, db, b.dialect, schema, slices.Sorted(maps.Keys(filtertest.ArrayFacets))...)

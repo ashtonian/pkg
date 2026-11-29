@@ -481,7 +481,7 @@ func runTimestamps(t *testing.T, b sqlBackend, provider *parse.Provider, db *sql
 		assert.Equal(t, map[string]map[string]int64{"at": filtertest.TimestampFacets}, got)
 	})
 
-	selected := b.filterIDs(db, schema)
+	selected := b.filterIDs(t, db, schema)
 	for _, doc := range slices.Sorted(maps.Keys(filtertest.TimestampFilters)) {
 		t.Run("filter "+doc, func(t *testing.T) {
 			f, err := res.ParseFilter(doc)
@@ -603,7 +603,8 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 			require.Len(t, res.Changed, 1)
 			assert.Equal(t, int64(9007199254740993), res.Changed[0].Big)
 		} else {
-			res, err := patch.BuildPatchSQL(parsed, b.dialect)
+			typed := patchDialectOn(t, b, db)
+			res, err := patch.BuildPatchSQL(parsed, typed, patch.WithTable("numeric_entities"))
 			require.NoError(t, err)
 			require.Equal(t, []any{int64(9007199254740993)}, res.Args)
 			_, err = db.ExecContext(t.Context(), "UPDATE numeric_entities SET "+res.SetClause+" WHERE id = 1", res.Args...)
@@ -651,7 +652,7 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 		t.Run("a filter by "+name+" selects the exact row", func(t *testing.T) {
 			ast, err := parseFn()
 			require.NoError(t, err)
-			ids, err := b.filterIDs(db, r.FilterSchema())(t, filter.NewParsedFilter(ast))
+			ids, err := b.filterIDs(t, db, r.FilterSchema())(t, filter.NewParsedFilter(ast))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"2"}, ids)
 		})

@@ -117,7 +117,10 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 		}
 		// The parameter takes the column's array type; the typed Go slice
 		// encodes into it.
-		param := d.castArray(field, bind(arr))
+		param, err := d.castArray(field, bind(arr))
+		if err != nil {
+			return "", err
+		}
 		return expr + " @> " + param, nil
 	}
 
@@ -904,10 +907,10 @@ func (d PostgresDialect) WithCatalog(core.Catalog) Dialect { return d }
 func (PostgresDialect) Typed(iter.Seq[string]) error { return nil }
 
 // castArray is param: PostgreSQL types an array by the column it meets.
-func (PostgresDialect) castArray(_ *FieldSchema, param string) string { return param }
+func (PostgresDialect) castArray(_ *FieldSchema, param string) (string, error) { return param, nil }
 
 // AssignedParam is param: PostgreSQL types a written value by its column.
-func (PostgresDialect) AssignedParam(_, _, param string) string { return param }
+func (PostgresDialect) AssignedParam(_, _, param string) (string, error) { return param, nil }
 
 // nanLast is expr: float8 and numeric order NaN after +Infinity.
 func (PostgresDialect) nanLast(expr string, _ core.FieldType) string { return expr }

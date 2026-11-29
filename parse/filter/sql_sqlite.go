@@ -33,7 +33,7 @@ func (SQLiteDialect) Typed(iter.Seq[string]) error { return nil }
 
 // AssignedParam is param: SQLite stores a written value as its column's
 // affinity takes it.
-func (SQLiteDialect) AssignedParam(_, _, param string) string { return param }
+func (SQLiteDialect) AssignedParam(_, _, param string) (string, error) { return param, nil }
 
 // Condition renders one predicate; see Dialect.Condition.
 func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
