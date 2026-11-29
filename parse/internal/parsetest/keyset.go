@@ -13,17 +13,27 @@ import (
 )
 
 // ResumeKeyValue is the value a cursor minted at raw resumes from: raw's
-// KeyValue, encoded, decoded and validated against key.
+// key value (KeyValue), encoded, decoded and validated against key.
 func ResumeKeyValue(t *testing.T, key filter.CursorKey, raw any) any {
 	t.Helper()
-	v, err := filter.KeyValue(key, raw)
-	require.NoError(t, err, "%#v", raw)
+	v := KeyValue(t, key, raw)
 	encoded, err := filter.EncodeCursor(&filter.PageToken{Fields: []filter.CursorField{{Name: key.Name, Value: v, Direction: key.Direction}}})
 	require.NoError(t, err, "%#v", raw)
 	token, err := filter.DecodeCursor(encoded)
 	require.NoError(t, err, "%#v", raw)
 	require.NoError(t, filter.ValidateCursor(token, []filter.CursorKey{key}), "%#v minted %#v", raw, v)
 	return token.Fields[0].Value
+}
+
+// KeyValue is raw's value for key, as a cursor minted at raw carries it:
+// read by the key's order and boxed (filter.KeyValueOrder.Value).
+func KeyValue(t *testing.T, key filter.CursorKey, raw any) any {
+	t.Helper()
+	order, err := filter.NewKeyValueOrder(key)
+	require.NoError(t, err)
+	v, err := order.Read(raw)
+	require.NoError(t, err, "%#v", raw)
+	return order.Value(v)
 }
 
 // MeasureRow is a row whose document's number member n a float path sorts

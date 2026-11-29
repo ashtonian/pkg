@@ -77,6 +77,7 @@ func sqlCases() []sqlCase {
 		{name: "PathMatrix", run: pathMatrix},
 		{name: "PolicyMatrix", run: policyMatrix},
 		{name: "QuotedMatrix", run: quotedMatrix},
+		{name: "RefusedLeaf", run: refusedLeaf},
 		{name: "SetMatrix", run: setMatrix},
 
 		{name: "CoveredByMatchesPostGIS", only: []Kind{Postgres}, run: coveredByMatchesPostGIS},

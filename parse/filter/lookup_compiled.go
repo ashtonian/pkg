@@ -1,181 +1,195 @@
 package filter
 
-import "github.com/ashtonian/pkg/parse/core"
+import (
+	"errors"
+	"fmt"
+	"strings"
 
-// CompiledLookupCond is a lookup condition prepared to match many rows:
-// MatchLookupRow's answer on every row, with each typed WhereIn and
-// WhereKeyIn (LookupCond.Types) indexed once by its values' canonical
-// values (core.CanonicalValue), the identity a typed condition compares
-// by, so a row's value is found among them by one lookup a column, where
-// MatchLookupRow compares it with each. An untyped condition matches as
-// MatchLookupRow matches it. A CompiledLookupCond is safe for concurrent
-// use.
-type CompiledLookupCond struct {
-	cond   *LookupCond
-	values map[*LookupCond]typedValues
-	keys   map[*LookupCond]*typedKeys
+	"github.com/ashtonian/pkg/parse/core"
+)
+
+// ColumnTypes reports the type a store declares a column of a lookup's
+// table as, and false for a column the table does not hold.
+type ColumnTypes func(column ColumnRef) (t core.TypeInfo, ok bool)
+
+// CompileLookup compiles the rows of l.Table that l selects — those both
+// l.Where and l.Filter select — into a CompiledFilter: a row l selects is
+// one the filter evaluates True on (Evaluate, a ColumnRow of the table's
+// columns). Each condition of l.Where compares its column as SQL compares
+// a column with a bound value, as the column's type: the type the
+// condition gives it (LookupCond.Types), or the type the store declares
+// (types). A column the store declares no type for (the zero TypeInfo), a
+// pair table's tenant column whose owner and target declare none, compares
+// as the scalar each value is, a number, a text or a boolean, as the store
+// keys it (core.CompareCanonical of no type): a value stored in another
+// spelling than the lookup's, a UUID's upper case, is another value there,
+// where MatchLookupRow reads both in the lookup value's Go type. Its values
+// are read once, and a set or a key set indexed once, so a row is decided
+// by its own values alone. A comparison with a NULL
+// column or value selects nothing, as in SQL; with no negation in a
+// condition, a row it leaves unknown is a row it does not select.
+//
+// A condition is refused here, before any row is read, with
+// ErrPolicyInvalid where MatchLookupRow fails on every row: a column the
+// table does not hold, a member of an unanswered lookup
+// (ResolveMemberships answers it), a key of another width than its
+// columns, and an unknown operator. A value its column's type cannot read
+// is refused too, where SQL would fail binding it, and l.Filter is refused
+// as CompileFilter refuses it.
+func CompileLookup(l *Lookup, types ColumnTypes) (CompiledFilter, error) {
+	return compileLookup(l, nil, types)
 }
 
-// CompileLookupCond compiles cond, nil for the condition that selects
-// every row. A typed set holding a value the database cannot read
-// (lookupStored), or a key of another width than its columns, matches as
-// MatchLookupRow matches it, so it fails as MatchLookupRow fails.
-func CompileLookupCond(cond *LookupCond) *CompiledLookupCond {
-	c := &CompiledLookupCond{cond: cond}
-	c.compile(cond)
-	return c
-}
-
-// Match reports whether the condition selects a row, given its column
-// values, as MatchLookupRow reports it.
-func (c *CompiledLookupCond) Match(column func(name string) (value any, ok bool)) (bool, error) {
-	return c.match(c.cond, column)
-}
-
-func (c *CompiledLookupCond) compile(cond *LookupCond) {
-	if cond == nil {
-		return
+// CompileLookupAt is CompileLookup for rows read by position (EvaluateAt),
+// as CompileFilterAt is CompileFilter's.
+func CompileLookupAt(l *Lookup, positions ColumnPositions, types ColumnTypes) (CompiledFilter, error) {
+	if positions == nil {
+		return CompiledFilter{}, errors.New("filter: compiling a lookup by position: no column positions")
 	}
-	if len(cond.And) > 0 || len(cond.Or) > 0 {
-		for _, child := range cond.And {
-			c.compile(child)
-		}
-		for _, child := range cond.Or {
-			c.compile(child)
-		}
-		return
+	return compileLookup(l, positions, types)
+}
+
+func compileLookup(l *Lookup, positions ColumnPositions, types ColumnTypes) (CompiledFilter, error) {
+	if l == nil {
+		return CompiledFilter{}, errors.New("filter: compiling a lookup: no lookup")
+	}
+	if types == nil {
+		return CompiledFilter{}, fmt.Errorf("filter: compiling a lookup of %q: no column types", l.Table)
+	}
+	where, err := lookupNode(l.Table, l.Where, types)
+	if err != nil {
+		return CompiledFilter{}, err
+	}
+	var filtered *FilterNode
+	if l.Filter != nil && l.Filter.AST() != nil {
+		filtered = l.Filter.AST().Root
+	}
+	root := where
+	switch {
+	case where == nil:
+		root = filtered
+	case filtered != nil:
+		root = &FilterNode{Op: OpAnd, Children: []*FilterNode{where, filtered}}
+	}
+	return compilePlan(root, compiler{positions: positions, untyped: true})
+}
+
+// lookupNode is cond, a condition on table's rows, as the filter node that
+// selects the rows it selects; nil for a nil cond, which selects every
+// row.
+func lookupNode(table string, cond *LookupCond, types ColumnTypes) (*FilterNode, error) {
+	if cond == nil {
+		return nil, nil
+	}
+	switch {
+	case len(cond.And) > 0:
+		return lookupGroup(OpAnd, table, cond.And, types)
+	case len(cond.Or) > 0:
+		return lookupGroup(OpOr, table, cond.Or, types)
 	}
 	switch cond.Op {
-	case LookupOpIn:
-		c.compileValues(cond)
+	case LookupOpEq, LookupOpIn, LookupOpNull, LookupOpNotNull:
 	case LookupOpKeyIn:
-		c.compileKeys(cond)
+		return keyInNode(table, cond, types)
+	case LookupOpMember:
+		return nil, invalidLookup(fmt.Sprintf("lookup column %q is a member of an unanswered lookup; ResolveMemberships answers it", cond.Column))
+	case LookupOpKeyMember:
+		return nil, invalidLookup(fmt.Sprintf("lookup key (%s) is a member of an unanswered lookup; ResolveMemberships answers it", strings.Join(cond.Columns, ", ")))
+	default:
+		return nil, invalidLookup(fmt.Sprintf("lookup column %q has unknown operator %q", cond.Column, cond.Op))
 	}
-}
-
-// valueSet is cond's compiled WhereIn, nil when it has none or c is nil.
-func (c *CompiledLookupCond) valueSet(cond *LookupCond) typedValues {
-	if c == nil {
-		return nil
-	}
-	return c.values[cond]
-}
-
-// keySet is cond's compiled WhereKeyIn, nil when it has none or c is nil.
-func (c *CompiledLookupCond) keySet(cond *LookupCond) *typedKeys {
-	if c == nil {
-		return nil
-	}
-	return c.keys[cond]
-}
-
-// typedValues are a typed WhereIn's values by canonical value. A value
-// that is NULL, or has no canonical value as the column's type, equals no
-// row's value (equalAs) and is left out.
-type typedValues map[any]struct{}
-
-func (c *CompiledLookupCond) compileValues(cond *LookupCond) {
-	if len(cond.Types) == 0 {
-		return
-	}
-	values := make(typedValues, len(cond.Values))
-	for _, value := range cond.Values {
-		want, err := lookupStored(cond.Column, value)
-		if err != nil {
-			return
-		}
-		if want == nil {
-			continue
-		}
-		key, err := core.CanonicalValue(cond.Types[0], projectedValue(want))
-		if err != nil {
-			continue
-		}
-		values[key] = struct{}{}
-	}
-	if c.values == nil {
-		c.values = map[*LookupCond]typedValues{}
-	}
-	c.values[cond] = values
-}
-
-// holds reports v, a row's stored value (lookupStored), nil for NULL, equal
-// to one of the values as equalAs compares them, as the column's type t.
-func (s typedValues) holds(t core.TypeInfo, v any) bool {
-	if v == nil {
-		return false
-	}
-	key, err := core.CanonicalValue(t, projectedValue(v))
+	f, err := lookupField(table, cond, 0, cond.Column, types)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	_, ok := s[key]
-	return ok
+	n := &FilterNode{Field: f}
+	switch cond.Op {
+	case LookupOpEq:
+		n.Op, n.Value = OpEq, cond.Value
+	case LookupOpIn:
+		n.Op, n.Value = OpIn, valueList(cond.Values)
+	case LookupOpNull:
+		n.Op = OpNull
+	case LookupOpNotNull:
+		n.Op = OpNotNull
+	}
+	return n, nil
 }
 
-// typedKeys are a typed WhereKeyIn's keys by their values' canonical
-// values, as each column's type. A key holding a value that is NULL, or
-// has no canonical value, equals no row's key (equalAs) and is left out.
-type typedKeys struct {
-	types []core.TypeInfo
-	keys  map[keyValues]struct{}
-}
-
-func (c *CompiledLookupCond) compileKeys(cond *LookupCond) {
-	width := len(cond.Columns)
-	if width == 0 || width > maxKeySetColumns || len(cond.Types) != width {
-		return
-	}
-	keys := make(map[keyValues]struct{}, len(cond.Keys))
-	for _, k := range cond.Keys {
-		if len(k) != width {
-			return
-		}
-		var at keyValues
-		matchable := true
-		for i, value := range k {
-			want, err := lookupStored(cond.Columns[i], value)
-			if err != nil {
-				return
-			}
-			if want == nil {
-				matchable = false
-				continue
-			}
-			canonical, err := core.CanonicalValue(cond.Types[i], projectedValue(want))
-			if err != nil {
-				matchable = false
-				continue
-			}
-			at[i] = canonical
-		}
-		if matchable {
-			keys[at] = struct{}{}
-		}
-	}
-	if c.keys == nil {
-		c.keys = map[*LookupCond]*typedKeys{}
-	}
-	c.keys[cond] = &typedKeys{types: cond.Types, keys: keys}
-}
-
-// match is matchKey's answer for a row: its key columns, read as matchKey
-// reads them, found among the keys by their canonical values.
-func (k *typedKeys) match(cond *LookupCond, column func(name string) (value any, ok bool)) (bool, error) {
-	var held keyValues
-	width := len(cond.Columns)
-	ok, err := readKeyColumns(cond.Columns, column, held[:width])
-	if err != nil || !ok {
-		return false, err
-	}
-	var at keyValues
-	for i := range width {
-		canonical, err := core.CanonicalValue(k.types[i], projectedValue(held[i]))
+// lookupGroup is the AND or OR (op) of conds. A nil condition selects every
+// row: an AND leaves it out, and an OR holding one selects every row.
+func lookupGroup(op FilterOperator, table string, conds []*LookupCond, types ColumnTypes) (*FilterNode, error) {
+	n := &FilterNode{Op: op, Children: make([]*FilterNode, 0, len(conds))}
+	every := false
+	for _, cond := range conds {
+		child, err := lookupNode(table, cond, types)
 		if err != nil {
-			return false, nil
+			return nil, err
 		}
-		at[i] = canonical
+		if child == nil {
+			every = true
+			continue
+		}
+		n.Children = append(n.Children, child)
 	}
-	_, found := k.keys[at]
-	return found, nil
+	if len(n.Children) == 0 || op == OpOr && every {
+		return nil, nil
+	}
+	return n, nil
+}
+
+// keyInNode is a WhereKeyIn: an `$in` of its one column's values, or a key
+// set of several columns, each key a value per column; no keys select no
+// row.
+func keyInNode(table string, cond *LookupCond, types ColumnTypes) (*FilterNode, error) {
+	if len(cond.Columns) == 0 {
+		return nil, invalidLookup("lookup key has no columns")
+	}
+	fields := make([]*FieldSchema, len(cond.Columns))
+	for i, column := range cond.Columns {
+		f, err := lookupField(table, cond, i, column, types)
+		if err != nil {
+			return nil, err
+		}
+		fields[i] = f
+	}
+	for _, k := range cond.Keys {
+		if len(k) != len(fields) {
+			return nil, invalidLookup(fmt.Sprintf("lookup key (%s) has a key of %d values", strings.Join(cond.Columns, ", "), len(k)))
+		}
+	}
+	n := &FilterNode{Op: OpKeyIn, Keys: &KeySet{Table: table, Fields: fields, Keys: cond.Keys}}
+	if len(fields) == 1 || len(cond.Keys) == 0 {
+		values := make([]any, len(cond.Keys))
+		for i, k := range cond.Keys {
+			values[i] = k[0]
+		}
+		n = &FilterNode{Op: OpIn, Field: fields[0], Value: values}
+	}
+	return n, nil
+}
+
+// lookupField is the field a condition compares column of table as, the
+// i-th column it compares: typed as the condition types it
+// (LookupCond.Types), or as the store declares the column.
+func lookupField(table string, cond *LookupCond, i int, column string, types ColumnTypes) (*FieldSchema, error) {
+	declared, ok := types(ColumnRef{Table: table, Column: column})
+	if !ok {
+		return nil, invalidLookup(fmt.Sprintf("lookup row has no column %q", column))
+	}
+	t := declared
+	if i < len(cond.Types) && cond.Types[i] != (core.TypeInfo{}) {
+		t = cond.Types[i]
+	}
+	f := &FieldSchema{ExternalName: column, Table: table, Column: column, DataType: t.Type, NumberKind: t.NumberKind, Elem: t.Elem}
+	return f, nil
+}
+
+// valueList is an `$in`'s values, never nil, so no values are an empty set
+// rather than a NULL operand.
+func valueList(values []any) []any {
+	if values == nil {
+		return []any{}
+	}
+	return values
 }

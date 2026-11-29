@@ -283,6 +283,18 @@ var facetKeyTypes = map[core.FieldType]bool{
 	core.FieldTypeUUID: true, core.FieldTypeMACAddr: true,
 }
 
+// checkFacetKeys refuses a terms facet on f whose values have no key every
+// backend reads alike (facetKeyTypes). It is checked once, as a facet is
+// built or FacetKeys is asked, so no row looks its type up.
+func checkFacetKeys(f *FieldSchema) error {
+	t := facetValueType(f)
+	if !facetKeyTypes[t] {
+		err := fmt.Errorf("%s values have no facet key every backend reads alike", t)
+		return err
+	}
+	return nil
+}
+
 // CheckFacets refuses each facetable field of schema whose facet d does not
 // count as the other dialects do (Dialect.checkTermsFacet), naming the
 // field, wrapping ErrUnsupportedDialect: a resource checks its schema when
@@ -327,8 +339,9 @@ func (f *FieldSchema) facetConfig() *FacetSchema {
 func checkFacet(f *FieldSchema, cfg *FacetSchema) error {
 	switch cfg.Type {
 	case FacetTerms:
-		if t := facetValueType(f); !facetKeyTypes[t] {
-			return fmt.Errorf("%s values have no facet key every backend reads alike", t)
+		err := checkFacetKeys(f)
+		if err != nil {
+			return err
 		}
 	case FacetTypeRange:
 		switch {

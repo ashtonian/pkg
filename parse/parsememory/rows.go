@@ -87,40 +87,26 @@ func (r *rows) Err() error { return nil }
 // resource's row contract decodes as it decodes SQLite's.
 func (r *rows) Documents() []string { return nil }
 
-// rowReader reads the rows of def's table, one at a time: as a filter
-// reads a row (filter.ColumnRow), by column of this table, and as a lookup
-// condition or a patch does, by bare column. A scan builds one and points
-// it at each row it reads, so no row allocates a reader of its own.
+// rowReader reads the rows of def's table, one at a time: as a filter or a
+// lookup reads a row, by position (filter.PositionRow, record.read), and as
+// a patch does, by bare column. A scan builds one and points it at each row
+// it reads, so no row allocates a reader of its own.
 type rowReader struct {
 	def  *tableDef
 	rec  *record
-	row  filter.ColumnRow
+	at   filter.PositionRow
 	bare func(string) (any, bool)
 }
 
 func newRowReader(def *tableDef) *rowReader {
 	r := &rowReader{def: def}
-	r.row = r.ofTable
+	r.at = r.read
 	r.bare = r.column
 	return r
 }
 
-// ofTable reads a column of this table, bare or qualified by its name, as
-// a filter reads it (record.read). A row holds no other table's column,
-// and no computed one, which the provider refuses before anything runs.
-func (r *rowReader) ofTable(c filter.ColumnRef) (any, bool) {
-	if c.Expr != "" {
-		return nil, false
-	}
-	if c.Table != "" && c.Table != r.def.name {
-		return nil, false
-	}
-	at, ok := r.def.index[c.Column]
-	if !ok {
-		return nil, false
-	}
-	return r.rec.read(at), true
-}
+// read is the value the row holds at position i, as a filter reads it.
+func (r *rowReader) read(i int) any { return r.rec.read(i) }
 
 // column reads a column by bare name, in its storage form (record.value).
 func (r *rowReader) column(name string) (any, bool) {
@@ -131,40 +117,61 @@ func (r *rowReader) column(name string) (any, bool) {
 	return r.rec.value(at), true
 }
 
-// of is the reader pointed at rec as a filter reads it, valid until it is
-// pointed at another row.
-func (r *rowReader) of(rec *record) filter.ColumnRow {
-	r.rec = rec
-	return r.row
-}
-
 // bareOf is the reader pointed at rec by bare column
-// (filter.MatchLookupRow, patch.ComposedPatch.Apply), valid until it is
-// pointed at another row.
+// (patch.ComposedPatch.Apply), valid until it is pointed at another row.
 func (r *rowReader) bareOf(rec *record) func(string) (any, bool) {
 	r.rec = rec
 	return r.bare
 }
 
+// truth is where's truth on rec, a filter compiled for the table's rows
+// (compiled).
+func (r *rowReader) truth(where filter.CompiledFilter, rec *record) (filter.Truth, error) {
+	r.rec = rec
+	return where.EvaluateAt(r.at)
+}
+
 // evaluate reports whether where selects rec: True, as a WHERE clause
-// admits a row. A nil where selects every row.
-func (r *rowReader) evaluate(where *filter.CompiledFilter, rec *record) (bool, error) {
-	if where == nil {
-		return true, nil
-	}
-	truth, err := where.Evaluate(r.of(rec))
+// admits a row. The zero CompiledFilter selects every row.
+func (r *rowReader) evaluate(where filter.CompiledFilter, rec *record) (bool, error) {
+	truth, err := r.truth(where, rec)
 	if err != nil {
 		return false, err
 	}
 	return truth == filter.True, nil
 }
 
-// compiled is ast compiled to evaluate a scan's rows, nil for no filter.
-func compiled(ast *filter.FilterAST) *filter.CompiledFilter {
-	if ast == nil || ast.Root == nil {
-		return nil
+// compiled is ast compiled to evaluate the rows of def's table, the zero
+// CompiledFilter for no filter.
+func compiled(def *tableDef, ast *filter.FilterAST) (filter.CompiledFilter, error) {
+	if ast == nil {
+		return filter.CompiledFilter{}, nil
 	}
-	return filter.CompileFilter(ast.Root)
+	return compiledRoot(def, ast.Root)
+}
+
+// compiledRoot is root compiled to evaluate the rows of def's table, each
+// column read at its position. A filter the SQL builders refuse is
+// refused (refuse) before any row is read, as theirs is before any
+// statement runs.
+func compiledRoot(def *tableDef, root *filter.FilterNode) (filter.CompiledFilter, error) {
+	where, err := filter.CompileFilterAt(root, def.filterAt)
+	if err != nil {
+		return filter.CompiledFilter{}, refuse(err)
+	}
+	return where, nil
+}
+
+// compiledLookup is l, a lookup of def's table, compiled to evaluate its
+// rows: l.Where's columns read at their positions and compared as the
+// table declares them, and l.Filter. A lookup the store refuses is
+// refused (refuse) before any row is read.
+func compiledLookup(def *tableDef, l *filter.Lookup) (filter.CompiledFilter, error) {
+	where, err := filter.CompileLookupAt(l, def.filterAt, def.typeOf)
+	if err != nil {
+		return filter.CompiledFilter{}, refuse(err)
+	}
+	return where, nil
 }
 
 // errRawSQL is a filter holding a policy constraint of raw SQL
@@ -208,7 +215,8 @@ type lookup struct {
 
 // selected are the rows of l.Table that l.Where and l.Filter select: of
 // the key ranges l.Where holds the table to, or of the whole table
-// (tableDef.lookupRows).
+// (tableDef.lookupRows), each decided by l compiled once
+// (compiledLookup).
 func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*record, error) {
 	def, ok := lk.catalog.table(l.Table)
 	if !ok {
@@ -224,13 +232,19 @@ func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*
 			return nil, nil, err
 		}
 	}
+	if selectsNone(l.Where) {
+		_, err := compiled(def, ast)
+		return def, nil, err
+	}
+	where, err := compiledLookup(def, l)
+	if err != nil {
+		return nil, nil, err
+	}
 	t := lk.view.rows(l.Table)
-	if t == nil || selectsNone(l.Where) {
+	if t == nil {
 		return def, nil, nil
 	}
-	where, matches := compiled(ast), filter.CompileLookupCond(l.Where)
 	var out []*record
-	var err error
 	n := 0
 	reader := newRowReader(def)
 	def.lookupRows(t, l.Where, func(rec *record) bool {
@@ -242,10 +256,7 @@ func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*
 			}
 		}
 		var ok bool
-		ok, err = matches.Match(reader.bareOf(rec))
-		if err == nil && ok {
-			ok, err = reader.evaluate(where, rec)
-		}
+		ok, err = reader.evaluate(where, rec)
 		if err != nil {
 			return false
 		}

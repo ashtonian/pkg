@@ -3,7 +3,10 @@
 package core_test
 
 import (
+	"cmp"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -14,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/internal/ordertest"
 )
 
 // Each value has one Scalar: two Scalars are equal (==), and a ScalarSet
@@ -115,6 +119,44 @@ func TestScalarSetAgreesWithCompareScalars(t *testing.T) {
 	}
 }
 
+// A set grown for the members it is given holds them as a set that grew
+// member by member does, and growing it again keeps them; it allocates
+// its index once, not at each doubling, since a resolved membership's
+// `$in` may hold thousands of members.
+func TestScalarSet_Grow(t *testing.T) {
+	for name, member := range map[string]func(i int) core.Scalar{
+		"numbers":  func(i int) core.Scalar { return core.IntScalar(int64(i)) },
+		"texts":    func(i int) core.Scalar { return core.TextScalar(fmt.Sprint(i)) },
+		"decimals": func(i int) core.Scalar { return core.DecimalScalar(fmt.Sprint(i, ".5")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			members := make([]core.Scalar, 2000)
+			for i := range members {
+				members[i] = member(i)
+			}
+			build := func(grow bool) core.ScalarSet {
+				var set core.ScalarSet
+				for i, s := range members {
+					if grow {
+						set.Grow(s, len(members)-i)
+					}
+					set.Add(s)
+				}
+				return set
+			}
+			grown := build(true)
+			grown.Grow(members[0], 10)
+			for _, s := range members {
+				require.True(t, grown.Has(s), "%v", s)
+			}
+			assert.False(t, grown.Has(member(len(members))))
+			once := testing.AllocsPerRun(10, func() { _ = build(true) })
+			doubling := testing.AllocsPerRun(10, func() { _ = build(false) })
+			assert.Less(t, once, doubling)
+		})
+	}
+}
+
 // CompareCanonical orders the values it is given as CompareScalars orders
 // their Scalars, for every reading of a value: numbers, a float32 column's
 // at its precision, NaN, decimals, text types in any spelling and
@@ -145,6 +187,28 @@ func TestCompareCanonicalAgreesWithScalars(t *testing.T) {
 	}
 }
 
+// OrderScalars orders any two Scalars: as CompareScalars orders two of one
+// kind, NaN after every number, and two of different kinds by kind,
+// numbers, decimals, texts, booleans, then the zero Scalar.
+func TestOrderScalars_IsTotal(t *testing.T) {
+	ascending := []core.Scalar{
+		core.FloatScalar(math.Inf(-1)), core.IntScalar(-1), core.FloatScalar(2.5), core.UintScalar(math.MaxUint64), core.FloatScalar(math.NaN()),
+		core.DecimalScalar("-Infinity"), core.DecimalScalar("-1"), core.DecimalScalar("10"), core.DecimalScalar("NaN"),
+		core.TextScalar(""), core.TextScalar("B"), core.TextScalar("a"),
+		core.BoolScalar(false), core.BoolScalar(true),
+		{},
+	}
+	for i, a := range ascending {
+		for j, b := range ascending {
+			assert.Equal(t, cmp.Compare(i, j), core.OrderScalars(a, b), "%d vs %d", i, j)
+			c, ok := core.CompareScalars(a, b)
+			if ok {
+				assert.Equal(t, c, core.OrderScalars(a, b), "%d vs %d", i, j)
+			}
+		}
+	}
+}
+
 // A Scalar boxed as its column's type holds it (Value) is the value
 // StoredScalar reads, so a reader that compares Scalars and one that
 // compares boxed values read the same values.
@@ -169,6 +233,183 @@ func TestScalarValue(t *testing.T) {
 		assert.Equal(t, tt.want, s.Value(tt.t), "%s %v", tt.t.Type, tt.v)
 	}
 	assert.Nil(t, core.Scalar{}.Value(core.TypeInfo{Type: core.FieldTypeInt}))
+}
+
+// StoredScalarOf reads every value a row may hold as StoredScalar's value
+// read by ScalarOf, its canonical forms without normalizing them among
+// them: NULL however held, pointers and Valuers, NaN and the infinities,
+// integers of each kind's range, unsigned kinds, numbers held as text,
+// SQLite's 0 and 1 for a boolean, and text types in any spelling,
+// canonical or not, valid or not.
+func TestStoredScalarOfAgreesWithStoredScalar(t *testing.T) {
+	ints := core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}
+	floats := core.TypeInfo{Type: core.FieldTypeFloat, NumberKind: reflect.Float64}
+	ten := int64(10)
+	values := map[core.TypeInfo][]any{
+		ints:                      {nil, int64(-3), int64(math.MaxInt64), int8(4), &ten, (*int64)(nil), "12", "x", 2.0, 2.5, sql.NullInt64{Int64: 5, Valid: true}, sql.NullInt64{}},
+		{Type: core.FieldTypeInt}: {int64(math.MinInt64), uint64(math.MaxUint64), json.Number("7")},
+		{Type: core.FieldTypeInt, NumberKind: reflect.Int}:    {int64(math.MinInt64), int64(7)},
+		{Type: core.FieldTypeInt, NumberKind: reflect.Int32}:  {int64(7), int64(math.MaxInt32) + 1},
+		{Type: core.FieldTypeInt, NumberKind: reflect.Uint64}: {int64(5), int64(-1), uint64(math.MaxUint64)},
+		floats:                      {0.5, math.NaN(), math.Inf(-1), math.Inf(1), math.Copysign(0, -1), float64(1 << 63), 1e300, int64(3), "2.5", float32(0.25)},
+		{Type: core.FieldTypeFloat}: {0.5, math.NaN()},
+		{Type: core.FieldTypeFloat, NumberKind: reflect.Float32}:  {0.1, 16777217.0, 1e300, math.NaN(), math.Inf(1)},
+		{Type: core.FieldTypeDecimal}:                             {"1.50", "-2", "NaN", "Infinity", "-Infinity", "1e2", "abc", int64(3), 2.5, json.Number("0.10")},
+		{Type: core.FieldTypeUUID}:                                {"0198a3c2-7a1e-7c00-8000-000000000001", "0198A3C2-7A1E-7C00-8000-000000000001", "0198a3c27a1e7c008000000000000001", "x"},
+		{Type: core.FieldTypeTimestamp}:                           {"2026-01-02T03:04:05.000000000Z", "2026-01-02T03:04:05Z", "2026-01-02T04:04:05+01:00", "2026-02-30T00:00:00.000000000Z", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
+		{Type: core.FieldTypeDate}:                                {"2026-01-02", time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
+		{Type: core.FieldTypeTime}:                                {"03:04:05", "03:04:05.250000", "25:00:00"},
+		{Type: core.FieldTypeInterval, SQLType: core.SQLInterval}: {"P7D", "P1W", "PT60M"},
+		{Type: core.FieldTypeInet, SQLType: core.SQLInet}:         {"10.0.0.1", "10.0.0.1/32", "2001:DB8::1"},
+		{Type: core.FieldTypeMACAddr}:                             {"08:00:2b:01:02:03", "08-00-2B-01-02-03"},
+		{Type: core.FieldTypeString}:                              {"b", "", sql.NullString{String: "s", Valid: true}, sql.NullString{}, []byte("t")},
+		{Type: core.FieldTypeBool}:                                {true, false, int64(0), int64(1), int64(2), "true"},
+	}
+	for typ, vs := range values {
+		for _, v := range vs {
+			got, present, err := core.StoredScalarOf(typ, v)
+			held, wantPresent, wantErr := core.StoredScalar(typ.Type, typ.NumberKind, v)
+			var want core.Scalar
+			if wantErr == nil && wantPresent {
+				want, wantErr = core.ScalarOf(typ, held)
+			}
+			if wantErr != nil {
+				require.EqualError(t, err, wantErr.Error(), "%s %#v", typ.Type, v)
+				continue
+			}
+			require.NoError(t, err, "%s %#v", typ.Type, v)
+			assert.Equal(t, wantPresent, present, "%s %#v present", typ.Type, v)
+			assert.Equal(t, want, got, "%s %#v", typ.Type, v)
+		}
+	}
+}
+
+// A value's Scalar writes the canonical text of the value it holds
+// (Scalar.CanonicalText) as CanonicalText writes the value StoredScalar
+// reads, so a reader that keys Scalars, a terms facet, keys a row as one
+// that keys boxed values and as a statement does. Each case's text is the
+// encoding itself; every order case's spellings are held to it too, and a
+// value either form refuses is refused by both.
+func TestScalarCanonicalText_IsTheStoredText(t *testing.T) {
+	ints := core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}
+	unsigned := core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Uint64}
+	floats := core.TypeInfo{Type: core.FieldTypeFloat, NumberKind: reflect.Float64}
+	float32s := core.TypeInfo{Type: core.FieldTypeFloat, NumberKind: reflect.Float32}
+	decimal := core.TypeInfo{Type: core.FieldTypeDecimal}
+	uuid := core.TypeInfo{Type: core.FieldTypeUUID}
+	text := core.TypeInfo{Type: core.FieldTypeString}
+	boolean := core.TypeInfo{Type: core.FieldTypeBool}
+	type textCase struct {
+		name string
+		typ  core.TypeInfo
+		v    any
+		want string
+	}
+	cases := []textCase{
+		{"int64 min", ints, int64(math.MinInt64), "-9223372036854775808"},
+		{"int64 max", ints, int64(math.MaxInt64), "9223372036854775807"},
+		{"int32 min", core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int32}, int32(math.MinInt32), "-2147483648"},
+		{"uint64 max", unsigned, uint64(math.MaxUint64), "18446744073709551615"},
+		{"int held as float", ints, 2.0, "2"},
+		{"float fraction", floats, 2.5, "2.5"},
+		{"float negative zero", floats, math.Copysign(0, -1), "0"},
+		{"float integral", floats, 10.0, "10"},
+		// A float's text is its shortest decimal, whichever integer
+		// FloatScalar holds it as.
+		{"float 2^63", floats, float64(1 << 63), "9223372036854776000"},
+		{"float 2^64", floats, float64(1<<63) * 2, "18446744073709552000"},
+		{"float 1e21", floats, 1e21, "1000000000000000000000"},
+		{"float held as int", floats, int64(3), "3"},
+		{"float32 tenth", float32s, float32(0.1), "0.1"},
+		{"float32 column float64", float32s, 0.1, "0.1"},
+		{"float32 2^24+1", float32s, 16777217.0, "16777216"},
+		{"decimal trailing zero", decimal, "1.50", "1.5"},
+		{"decimal integer scale", decimal, "100.000", "100"},
+		{"decimal exponent", decimal, "1e2", "100"},
+		{"decimal negative zero", decimal, "-0.00", "0"},
+		{"decimal small", decimal, "0.000001", "0.000001"},
+		{"decimal json number", decimal, json.Number("12.340"), "12.34"},
+		{"decimal float", decimal, 2.5, "2.5"},
+		{"decimal int", decimal, int64(-7), "-7"},
+		{"uuid lower", uuid, "0f8fad5b-d9cb-469f-a165-70867728950e", "0f8fad5b-d9cb-469f-a165-70867728950e"},
+		{"uuid upper", uuid, "0F8FAD5B-D9CB-469F-A165-70867728950E", "0f8fad5b-d9cb-469f-a165-70867728950e"},
+		{"uuid unhyphenated", uuid, "0f8fad5bd9cb469fa16570867728950e", "0f8fad5b-d9cb-469f-a165-70867728950e"},
+		{"bool true", boolean, true, "true"},
+		{"bool false", boolean, false, "false"},
+		{"bool held as int", boolean, int64(1), "true"},
+		{"empty string", text, "", ""},
+		{"string", text, "Ab é", "Ab é"},
+		{"timestamp", core.TypeInfo{Type: core.FieldTypeTimestamp}, time.Date(2026, 1, 2, 4, 4, 5, 6, time.FixedZone("+01:00", 3600)), "2026-01-02T03:04:05.000000006Z"},
+		{"date", core.TypeInfo{Type: core.FieldTypeDate}, "2026-01-02", "2026-01-02"},
+		{"macaddr", core.TypeInfo{Type: core.FieldTypeMACAddr}, "08-00-2B-01-02-03", "08:00:2b:01:02:03"},
+	}
+	for _, c := range ordertest.Cases() {
+		for _, v := range c.Values {
+			for i, spelling := range v.Spellings {
+				name := fmt.Sprintf("%s %s spelling %d", c.Name, v.Text, i)
+				cases = append(cases, textCase{name, c.Type, spelling, v.Text})
+			}
+		}
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			stored, present, err := core.StoredScalar(tt.typ.Type, tt.typ.NumberKind, tt.v)
+			if err != nil {
+				_, _, scalarErr := core.StoredScalarOf(tt.typ, tt.v)
+				assert.Error(t, scalarErr, "StoredScalar refuses %#v", tt.v)
+				return
+			}
+			require.True(t, present)
+			storedText, err := core.CanonicalText(tt.typ, stored)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, storedText, "stored form")
+
+			s, present, err := core.StoredScalarOf(tt.typ, tt.v)
+			require.NoError(t, err)
+			require.True(t, present)
+			scalarText, err := s.CanonicalText(tt.typ)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, scalarText, "Scalar form")
+			assert.False(t, s.NonFinite())
+		})
+	}
+}
+
+// A float's or a decimal's NaN and infinities have no canonical text in
+// either form, and each form reports the value non-finite (NonFinite,
+// Scalar.NonFinite), so a terms facet keys none of them.
+func TestScalarCanonicalText_NonFinite(t *testing.T) {
+	floats := core.TypeInfo{Type: core.FieldTypeFloat, NumberKind: reflect.Float64}
+	float32s := core.TypeInfo{Type: core.FieldTypeFloat, NumberKind: reflect.Float32}
+	decimal := core.TypeInfo{Type: core.FieldTypeDecimal}
+	for _, tt := range []struct {
+		typ core.TypeInfo
+		v   any
+	}{
+		{floats, math.NaN()},
+		{floats, math.Inf(1)},
+		{floats, math.Inf(-1)},
+		{float32s, float32(math.Inf(1))},
+		{decimal, "NaN"},
+		{decimal, "Infinity"},
+		{decimal, "-Infinity"},
+	} {
+		stored, present, err := core.StoredScalar(tt.typ.Type, tt.typ.NumberKind, tt.v)
+		require.NoError(t, err)
+		require.True(t, present)
+		s, present, err := core.StoredScalarOf(tt.typ, tt.v)
+		require.NoError(t, err)
+		require.True(t, present)
+		assert.True(t, core.NonFinite(tt.typ.Type, stored), "%s %v stored", tt.typ.Type, tt.v)
+		assert.True(t, s.NonFinite(), "%s %v Scalar", tt.typ.Type, tt.v)
+
+		_, err = core.CanonicalText(tt.typ, stored)
+		require.Error(t, err, "%s %v stored", tt.typ.Type, tt.v)
+		_, err = s.CanonicalText(tt.typ)
+		require.Error(t, err, "%s %v Scalar", tt.typ.Type, tt.v)
+	}
+	_, err := core.Scalar{}.CanonicalText(floats)
+	assert.Error(t, err, "the zero Scalar holds no value")
 }
 
 func mustScalar(t *testing.T, typ core.TypeInfo, v any) core.Scalar {

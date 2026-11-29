@@ -104,7 +104,10 @@ func BenchmarkKeysetWalk(b *testing.B) {
 func BenchmarkKeysetWalkCanonical(b *testing.B) {
 	const rows = 1000
 	for _, w := range keysetWalks(rows) {
-		order := filter.NewKeyValueOrder(w.key)
+		order, err := filter.NewKeyValueOrder(w.key)
+		if err != nil {
+			b.Fatal(err)
+		}
 		read := make([]filter.SortValue, rows)
 		for i, v := range w.values {
 			sv, err := order.Read(v)

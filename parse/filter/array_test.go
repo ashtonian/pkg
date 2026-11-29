@@ -5,6 +5,7 @@ package filter
 import (
 	"math"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,7 +33,7 @@ func heldElements(t *testing.T, f *FieldSchema, d *Document) []any {
 		s, present, err := a.scalar(i)
 		require.NoError(t, err)
 		require.True(t, present)
-		out = append(out, a.elementRow(s).Element)
+		out = append(out, s.Value(elementInfo(f)))
 	}
 	return out
 }
@@ -97,10 +98,14 @@ func TestArrayDocument(t *testing.T) {
 				assert.Equal(t, of, s, "element %d (%v) is the Scalar its value compares as", i, v)
 				key, keyed, err := a.key(i)
 				require.NoError(t, err)
-				wantKey, wantKeyed, err := valueFacetKey(v, tt.field.Elem, tt.field.NumberKind)
+				nonFinite := core.NonFinite(tt.field.Elem, v)
+				assert.Equal(t, !nonFinite, keyed, "element %d (%v) keyed", i, v)
+				if nonFinite {
+					continue
+				}
+				wantKey, err := core.CanonicalText(elementInfo(tt.field), v)
 				require.NoError(t, err)
-				assert.Equal(t, wantKeyed, keyed, "element %d (%v) keyed", i, v)
-				assert.Equal(t, wantKey, key, "element %d (%v) facet key", i, v)
+				assert.Equal(t, wantKey, key, "element %d (%v) facet key is its canonical text", i, v)
 			}
 		})
 	}
@@ -127,13 +132,13 @@ func TestArrayDocument_NonFiniteFloats(t *testing.T) {
 	assert.Equal(t, []string{"3"}, keys)
 	nan, _, err := a.scalar(0)
 	require.NoError(t, err)
-	assert.True(t, sameScalar(nan, core.FloatScalar(math.NaN())))
+	assert.Equal(t, core.FloatScalar(math.NaN()), nan)
 	inf, _, err := a.scalar(1)
 	require.NoError(t, err)
 	order, ok := core.CompareScalars(nan, inf)
 	assert.True(t, ok)
 	assert.Equal(t, 1, order, "NaN after +Inf")
-	assert.True(t, math.IsNaN(boxedScalar(nan, elem, readColumn).(float64)))
+	assert.True(t, math.IsNaN(nan.Value(elem).(float64)))
 }
 
 // The element type's domain values a Document is laid out from are checked
@@ -178,6 +183,12 @@ func TestArrayDocument_ReadsWithoutAllocating(t *testing.T) {
 		v, ok := columns[c.Column]
 		return v, ok
 	})
+	order := []string{"labels", "scores", "weights"}
+	positions := func(c ColumnRef) (int, bool) {
+		at := slices.Index(order, c.Column)
+		return at, at >= 0
+	}
+	byPosition := PositionRow(func(i int) any { return columns[order[i]] })
 	element := func(array *FieldSchema, op FilterOperator, v any) *FilterNode {
 		n := &FilterNode{Field: elementOf(array), Op: op, Value: v}
 		return n
@@ -207,7 +218,8 @@ func TestArrayDocument_ReadsWithoutAllocating(t *testing.T) {
 		}}), True},
 		{"none unequal", some(OpNone, scores, &FilterNode{Op: OpNot, Children: []*FilterNode{element(scores, OpEq, int64(1))}}), False},
 	} {
-		compiled := CompileFilter(tc.node)
+		compiled, err := CompileFilter(tc.node)
+		require.NoError(t, err, tc.name)
 		truth, err := compiled.Evaluate(row)
 		require.NoError(t, err, tc.name)
 		require.Equal(t, tc.want, truth, tc.name)
@@ -216,6 +228,14 @@ func TestArrayDocument_ReadsWithoutAllocating(t *testing.T) {
 		require.Equal(t, tc.want, uncompiled, tc.name)
 		allocs := testing.AllocsPerRun(100, func() { _, _ = compiled.Evaluate(row) })
 		assert.Zero(t, allocs, tc.name)
+
+		at, err := CompileFilterAt(tc.node, positions)
+		require.NoError(t, err, tc.name)
+		truth, err = at.EvaluateAt(byPosition)
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.want, truth, tc.name)
+		allocs = testing.AllocsPerRun(100, func() { _, _ = at.EvaluateAt(byPosition) })
+		assert.Zero(t, allocs, "%s, by position", tc.name)
 	}
 
 	schema := &ResourceSchema{Name: "t", Fields: map[string]*FieldSchema{"labels": labels, "scores": scores}}
@@ -231,29 +251,20 @@ func TestArrayDocument_ReadsWithoutAllocating(t *testing.T) {
 	assert.Equal(t, map[string]int64{"x": 102, "y": 102, "0198a3c2": 102}, counts[0].counts)
 }
 
-// A `$contains` listing NULL holds on no array, as no element equals NULL;
-// one listing a value its element type does not hold is an error. Both
-// hold whether the array is a Document or a []any.
+// A `$contains` listing NULL holds on no array, as no element equals NULL,
+// whether the array is a Document or a []any; one listing a value its
+// element type does not hold is refused as it is compiled.
 func TestArrayDocument_ContainsOperands(t *testing.T) {
 	scores := &FieldSchema{ExternalName: "scores", Column: "scores", DataType: core.FieldTypeArray, Elem: core.FieldTypeInt, NumberKind: reflect.Int64}
 	doc, err := DecodeArray(scores, `[1,2]`)
 	require.NoError(t, err)
 	for _, held := range []any{&doc, []any{int64(1), int64(2)}} {
-		row := valueRow(held)
-		for _, compiled := range []bool{false, true} {
-			evaluate := func(n *FilterNode) (Truth, error) {
-				if compiled {
-					return CompileFilter(n).Evaluate(row)
-				}
-				return Evaluate(n, row)
-			}
-			truth, err := evaluate(&FilterNode{Field: scores, Op: OpContains, Value: []any{int64(1), nil}})
-			require.NoError(t, err)
-			assert.Equal(t, False, truth, "%T, compiled %v", held, compiled)
-			_, err = evaluate(&FilterNode{Field: scores, Op: OpContains, Value: []any{"one"}})
-			require.ErrorContains(t, err, "field scores", "%T, compiled %v", held, compiled)
-		}
+		truth, err := Evaluate(&FilterNode{Field: scores, Op: OpContains, Value: []any{int64(1), nil}}, valueRow(held))
+		require.NoError(t, err)
+		assert.Equal(t, False, truth, "%T", held)
 	}
+	_, err = CompileFilter(&FilterNode{Field: scores, Op: OpContains, Value: []any{"one"}})
+	require.ErrorContains(t, err, "field scores")
 }
 
 // DecodeArray refuses a field that is no column array of an ordered

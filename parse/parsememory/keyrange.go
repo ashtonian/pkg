@@ -10,9 +10,9 @@ import (
 )
 
 // keyRange is the rows of a table whose first width key columns hold one
-// prefix. probe holds the prefix in storage form and NULL in every later
-// column, so it orders after every row of the range: NULL orders last, and
-// no key holds one.
+// prefix. probe holds the prefix's Scalars alone, and so NULL in every later
+// column, so it orders after every row of the range (compareKeys): NULL
+// orders last, and no key holds one.
 type keyRange struct {
 	probe *record
 	width int
@@ -29,16 +29,18 @@ func (def *tableDef) prefixRange(prefix core.Key) (keyRange, error) {
 	if err != nil {
 		return keyRange{}, err
 	}
-	probe := &record{values: make([]any, len(def.columns))}
-	for i, v := range normalized {
-		at := def.key[i]
-		probe.values[at], err = core.StorageValue(def.columns[at].typ, v)
-		if err != nil {
-			return keyRange{}, fmt.Errorf("key column %s: %w", def.columns[at].name, err)
-		}
+	keys, err := def.normalizedKey(normalized)
+	if err != nil {
+		return keyRange{}, err
 	}
-	r := keyRange{probe: probe, width: len(prefix)}
-	return r, nil
+	return scalarRange(keys), nil
+}
+
+// scalarRange is the range of rows whose first len(prefix) key columns
+// hold prefix, the Scalars they are keyed by.
+func scalarRange(prefix []core.Scalar) keyRange {
+	r := keyRange{probe: &record{keys: prefix}, width: len(prefix)}
+	return r
 }
 
 // eachInRange calls visit with r's rows of t, from the last in key order
@@ -49,10 +51,9 @@ func (def *tableDef) eachInRange(t *tree, r keyRange, visit func(*record) bool) 
 		rec, ok := t.Get(r.probe)
 		return !ok || visit(rec)
 	}
-	key, types := def.key[:r.width], def.keyTypes()[:r.width]
 	through := true
 	t.Descend(r.probe, func(rec *record) bool {
-		if compareKeys(key, types, rec, r.probe) != 0 {
+		if compareKeys(rec.keys[:r.width], r.probe.keys) != 0 {
 			return false
 		}
 		through = visit(rec)
@@ -100,9 +101,7 @@ func (def *tableDef) lookupRanges(cond *filter.LookupCond, rows int) ([]keyRange
 	if len(ranges) == 0 {
 		return ranges, true
 	}
-	width := ranges[0].width
-	key, types := def.key[:width], def.keyTypes()[:width]
-	cmp := func(a, b keyRange) int { return compareKeys(key, types, a.probe, b.probe) }
+	cmp := func(a, b keyRange) int { return compareKeys(a.probe.keys, b.probe.keys) }
 	slices.SortFunc(ranges, cmp)
 	ranges = slices.CompactFunc(ranges, func(a, b keyRange) bool { return cmp(a, b) == 0 })
 	return ranges, true
@@ -110,12 +109,14 @@ func (def *tableDef) lookupRanges(cond *filter.LookupCond, rows int) ([]keyRange
 
 // keyPrefixes are the prefixes of def's key cond holds its rows to: the
 // values of a filter.WhereEq, WhereIn or WhereKeyIn on the first key
-// columns, in key order, alone or a conjunct of a filter.WhereAll, typed
-// as the table types those columns (LookupCond.Types). A comparison typed
-// so holds a row exactly when the table's key order (core.CompareCanonical)
-// holds the row's key equal to a value; an untyped one compares by its
-// values' Go types, so ok is false for it, as it is for a condition that
-// pins no key prefix. ok is false too for a condition of so many values
+// columns, in key order, alone or a conjunct of a filter.WhereAll, each
+// column of a declared type the condition compares it as: its own type
+// (LookupCond.Types), when it agrees, or none, which compiles as the
+// declared type (filter.CompileLookup). A comparison so typed holds a row
+// exactly when the table's key order (core.CompareCanonical) holds the
+// row's key equal to a value. ok is false for a column of no declared
+// type, for one compared as another type, and for a condition that pins
+// no key prefix. ok is false too for a condition of so many values
 // that finding each one's range in a table of rows rows costs more than
 // reading the rows, before any prefix is built.
 func (def *tableDef) keyPrefixes(cond *filter.LookupCond, rows int) ([]core.Key, bool) {
@@ -146,13 +147,15 @@ func (def *tableDef) keyPrefixes(cond *filter.LookupCond, rows int) ([]core.Key,
 	if count*bits.Len(uint(rows)) >= rows {
 		return nil, false
 	}
-	if len(columns) == 0 || len(columns) > len(def.key) || len(cond.Types) != len(columns) {
+	if len(columns) == 0 || len(columns) > len(def.key) {
 		return nil, false
 	}
 	for i, name := range columns {
 		c := def.columns[def.key[i]]
-		typed := c.typ != (core.TypeInfo{}) && cond.Types[i] != (core.TypeInfo{})
-		if c.name != name || !typed || !typesAgree(c.typ, cond.Types[i]) {
+		if c.name != name || c.typ == (core.TypeInfo{}) {
+			return nil, false
+		}
+		if i < len(cond.Types) && !typesAgree(c.typ, cond.Types[i]) {
 			return nil, false
 		}
 	}

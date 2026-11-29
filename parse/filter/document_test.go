@@ -33,16 +33,12 @@ func TestDocument_ReadsAsItsJSON(t *testing.T) {
 			assert.Equal(t, wantPresent, gotPresent, "%s %s", r.ID, name)
 
 			key := filter.CursorKey{Name: name, DataType: f.DataType, NumberKind: f.NumberKind, Path: f.Path}
-			wantKey, wantErr := filter.KeyValue(key, r.Attrs)
-			gotKey, gotErr := filter.KeyValue(key, &doc)
-			assert.Equal(t, wantErr, gotErr, "%s key %s", r.ID, name)
-			assert.Equal(t, wantKey, gotKey, "%s key %s", r.ID, name)
-
-			order := filter.NewKeyValueOrder(key)
+			order, err := filter.NewKeyValueOrder(key)
+			require.NoError(t, err)
 			wantSort, wantErr := order.Read(r.Attrs)
 			gotSort, gotErr := order.Read(&doc)
 			assert.Equal(t, wantErr, gotErr, "%s sort key %s", r.ID, name)
-			assert.Equal(t, wantSort.Value(), gotSort.Value(), "%s sort key %s", r.ID, name)
+			assert.Equal(t, order.Value(wantSort), order.Value(gotSort), "%s sort key %s", r.ID, name)
 			assert.Equal(t, wantSort.Null(), gotSort.Null(), "%s sort key %s", r.ID, name)
 			if wantErr == nil {
 				c, err := order.Compare(wantSort, gotSort)

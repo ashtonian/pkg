@@ -208,11 +208,15 @@ func partsDecimal(coefficient *big.Int, exponent int32) (string, error) {
 	return text, nil
 }
 
+// errNonFiniteDecimal refuses a NaN or an infinity a canonical decimal text
+// is asked of.
+var errNonFiniteDecimal = errors.New("decimal must be finite")
+
 // floatDecimal renders a finite float's shortest decimal at its precision
 // (bits 32 or 64).
 func floatDecimal(f float64, bits int) (string, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return "", errors.New("decimal must be finite")
+		return "", errNonFiniteDecimal
 	}
 	return parseDecimal(strconv.FormatFloat(f, 'g', -1, bits))
 }

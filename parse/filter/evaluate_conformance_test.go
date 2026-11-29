@@ -301,19 +301,26 @@ func TestEvaluatePathConformance(t *testing.T) {
 	})
 }
 
-// evaluateOver is a filtertest.Backend selecting the rows whose filter
-// Evaluate holds True.
+// evaluateOver is a filtertest.Backend selecting the rows whose compiled
+// filter holds True. A row stored by column is read as its columns hold
+// their values and, again, as a Row of the domain values ColumnRow.Value
+// reads, which must agree.
 func evaluateOver[R any](records []R, row func(R) (string, filter.Row)) filtertest.Backend {
 	return func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-		root := f.AST().Root
-		compiled := filter.CompileFilter(root)
+		compiled, err := filter.CompileFilter(f.AST().Root)
+		if err != nil {
+			return nil, err
+		}
 		var ids []string
 		for _, r := range records {
 			id, rw := row(r)
-			truth, err := filter.Evaluate(root, rw)
-			compiledTruth, compiledErr := compiled.Evaluate(rw)
-			require.Equal(t, err != nil, compiledErr != nil, "row %s: Evaluate's error %v, the compiled filter's %v", id, err, compiledErr)
-			require.Equal(t, truth, compiledTruth, "row %s: the compiled filter's truth", id)
+			truth, err := compiled.Evaluate(rw)
+			cols, stored := rw.(filter.ColumnRow)
+			if stored {
+				domainTruth, domainErr := compiled.Evaluate(filter.RowFunc(cols.Value))
+				require.Equal(t, err != nil, domainErr != nil, "row %s: the stored row's error %v, the domain row's %v", id, err, domainErr)
+				require.Equal(t, truth, domainTruth, "row %s: the domain row's truth", id)
+			}
 			if err != nil {
 				return nil, err
 			}

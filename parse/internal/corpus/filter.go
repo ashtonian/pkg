@@ -5,6 +5,7 @@ package corpus
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -726,6 +727,53 @@ func quotedMatrix(t *testing.T, engine Engine) {
 // and in filter.Evaluate (runNullOperands).
 func nullOperands(t *testing.T, engine Engine) {
 	runOn(t, engine, runNullOperands)
+}
+
+// A condition the SQL builders refuse is refused on every engine, with
+// their error, whatever rows the filter reads: under a sibling that
+// decides every row, over a table of rows and over one of none. The Memory
+// engine refuses it as it compiles the filter (filter.CompileFilter),
+// before it reads a row, as a SQL engine's builder does before a
+// statement runs.
+func refusedLeaf(t *testing.T, engine Engine) {
+	runOn(t, engine, runRefusedLeaf)
+}
+
+func runRefusedLeaf(t *testing.T, b sqlBackend) {
+	db := b.db(t)
+	const refused = `operator "gt" is not defined for json field "doc"`
+	for name, rows := range map[string][][]any{"empty": nil, "rows": {{int64(1), `{"n":1}`}, {int64(2), `{"n":2}`}}} {
+		t.Run(name, func(t *testing.T) {
+			table := "refused_leaf_" + name
+			b.load(t, db, sqlTable{name: table, key: []string{"id"}, columns: []sqlColumn{column[int64]("id"), column[json.RawMessage]("doc")}}, rows)
+			id := &filter.FieldSchema{ExternalName: "id", Table: table, Column: "id", DataType: core.FieldTypeInt, NumberKind: reflect.Int64}
+			doc := &filter.FieldSchema{ExternalName: "doc", Table: table, Column: "doc", DataType: core.FieldTypeJSON}
+			schema := &filter.ResourceSchema{Name: table, Fields: map[string]*filter.FieldSchema{"id": id, "doc": doc}}
+			gt := &filter.FilterNode{Field: doc, Op: filter.OpGt, Value: int64(1)}
+			selected := b.filterIDs(db, schema)
+			for _, root := range []*filter.FilterNode{
+				{Op: filter.OpOr, Children: []*filter.FilterNode{{Field: id, Op: filter.OpNotNull}, gt}},
+				{Op: filter.OpAnd, Children: []*filter.FilterNode{{Field: id, Op: filter.OpNull}, gt}},
+			} {
+				_, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: root}))
+				require.Error(t, err, "%s, decided by its first child", root.Op)
+				assert.Equal(t, refused, innermost(err).Error(), "%s: %v", root.Op, err)
+				_, err = filter.CompileFilter(root)
+				require.EqualError(t, err, refused, "filter.CompileFilter")
+			}
+		})
+	}
+}
+
+// innermost is the error err's chain starts from.
+func innermost(err error) error {
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
+	}
 }
 
 // nullColumn is a column the NULL operand cases compare: its field type,

@@ -9,7 +9,7 @@ import (
 
 // Document is a JSON document read once, for a backend that reads its
 // paths many times. PathValue, ColumnValue, ColumnRow, DocumentElements,
-// KeyValue, KeyValueOrder, FacetKeys, FacetCount and Evaluate read a
+// KeyValueOrder, FacetKeys, FacetCount and Evaluate read a
 // Document where they would read JSON text on every read, and ElementRow
 // reads one as the element it holds. Hand them a *Document: a Document
 // value is copied to the heap on each read.
@@ -37,9 +37,6 @@ type Document struct {
 	nodes []node
 	// text is the length of the JSON text that starts data.
 	text uint32
-	// root is the entry of the document's value. A Document of no entries
-	// is the JSON null document.
-	root uint32
 }
 
 // nodeKind is a JSON value's kind.
@@ -123,14 +120,10 @@ func (d *Document) entry(i uint32) (*node, bool) {
 	return &d.nodes[i], true
 }
 
-// top is the entry of the document's value. A nil Document, SQL NULL, has
-// no entries, so every read of its top finds none.
-func (d *Document) top() uint32 {
-	if d == nil {
-		return 0
-	}
-	return d.root
-}
+// top is the entry of the document's value, the first. A Document of no
+// entries is the JSON null document, and a nil Document, SQL NULL, has
+// none, so every read of its top finds none.
+func (d *Document) top() uint32 { return 0 }
 
 // kindAt is entry i's kind; a Document of no entries is JSON null.
 func (d *Document) kindAt(i uint32) nodeKind {
@@ -181,7 +174,13 @@ func (d *Document) member(obj uint32, key string) (uint32, bool) {
 // path is the entry at segs below the document's root; ok is false when a
 // segment is missing or crosses a value that is no object.
 func (d *Document) path(segs []string) (uint32, bool) {
-	at := d.top()
+	return d.pathFrom(d.top(), segs)
+}
+
+// pathFrom is the entry at segs below entry at, as path finds one below
+// the root: a JSON array document's element reads its members from its own
+// entry.
+func (d *Document) pathFrom(at uint32, segs []string) (uint32, bool) {
 	for _, seg := range segs {
 		next, ok := d.member(at, seg)
 		if !ok {
@@ -190,14 +189,6 @@ func (d *Document) path(segs []string) (uint32, bool) {
 		at = next
 	}
 	return at, len(d.nodes) > 0
-}
-
-// element is the document entry i as a Document of its own, sharing d's
-// text and entries.
-func (d *Document) element(i uint32) Document {
-	e := *d
-	e.root = i
-	return e
 }
 
 // decoded is entry i decoded to generic JSON as decodeJSON decodes text —

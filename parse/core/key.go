@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -113,24 +112,14 @@ func KeyTextOf(types []TypeInfo, key Key) (string, error) {
 }
 
 // normalizedText is the text of a normalized key value n of type t
-// (CanonicalText).
+// (CanonicalText), written as its Scalar writes it (Scalar.CanonicalText).
 func normalizedText(t TypeInfo, n any) (string, error) {
-	switch x := n.(type) {
-	case string:
-		return x, nil
-	case bool:
-		return strconv.FormatBool(x), nil
-	case int64:
-		return strconv.FormatInt(x, 10), nil
-	case uint64:
-		return strconv.FormatUint(x, 10), nil
-	case float64:
-		if t.NumberKind == reflect.Float32 {
-			return DecimalText(float32(x))
-		}
-		return DecimalText(x)
+	s, ok := normalizedScalar(t.Type, n)
+	if !ok {
+		err := fmt.Errorf("%s value %s has no canonical text", t.Type, gowalker.TypeText(reflect.TypeOf(n)))
+		return "", err
 	}
-	return "", fmt.Errorf("%s value %s has no canonical text", t.Type, gowalker.TypeText(reflect.TypeOf(n)))
+	return s.CanonicalText(t)
 }
 
 func joinKeyTexts(texts []string) string {

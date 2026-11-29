@@ -384,24 +384,18 @@ func hasMember(n *FilterNode) bool {
 // column the row lacks is an error, so a misspelt column cannot silently
 // select nothing.
 //
-// MatchLookupRow compares a row with each of a condition's values; a
-// backend matching many rows compiles the condition once
-// (CompileLookupCond).
+// MatchLookupRow types an untyped comparison by its values alone, as no
+// store declares the row's columns: it compares a row with each of a
+// condition's values. A store that declares its columns' types compiles a
+// lookup once instead (CompileLookup), comparing each column as its type.
 func MatchLookupRow(cond *LookupCond, column func(name string) (value any, ok bool)) (bool, error) {
-	var uncompiled *CompiledLookupCond
-	return uncompiled.match(cond, column)
-}
-
-// match is MatchLookupRow, each typed set c compiled read through its
-// index; a nil c compiled none.
-func (c *CompiledLookupCond) match(cond *LookupCond, column func(name string) (value any, ok bool)) (bool, error) {
 	if cond == nil {
 		return true, nil
 	}
 	switch {
 	case len(cond.And) > 0:
 		for _, child := range cond.And {
-			ok, err := c.match(child, column)
+			ok, err := MatchLookupRow(child, column)
 			if err != nil || !ok {
 				return false, err
 			}
@@ -409,7 +403,7 @@ func (c *CompiledLookupCond) match(cond *LookupCond, column func(name string) (v
 		return true, nil
 	case len(cond.Or) > 0:
 		for _, child := range cond.Or {
-			ok, err := c.match(child, column)
+			ok, err := MatchLookupRow(child, column)
 			if err != nil || ok {
 				return ok, err
 			}
@@ -418,10 +412,6 @@ func (c *CompiledLookupCond) match(cond *LookupCond, column func(name string) (v
 	}
 	switch cond.Op {
 	case LookupOpKeyIn:
-		keys := c.keySet(cond)
-		if keys != nil {
-			return keys.match(cond, column)
-		}
 		return matchKey(cond, column)
 	case LookupOpKeyMember:
 		return false, invalidLookup(fmt.Sprintf("lookup key (%s) is a member of an unanswered lookup; ResolveMemberships answers it", strings.Join(cond.Columns, ", ")))
@@ -448,10 +438,6 @@ func (c *CompiledLookupCond) match(cond *LookupCond, column func(name string) (v
 		}
 		return equalAs(cond.Types, 0, v, want), nil
 	case LookupOpIn:
-		values := c.valueSet(cond)
-		if values != nil {
-			return values.holds(cond.Types[0], v), nil
-		}
 		for _, value := range cond.Values {
 			want, err := lookupStored(cond.Column, value)
 			if err != nil {

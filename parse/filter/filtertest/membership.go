@@ -170,11 +170,27 @@ func MembershipCases() []MembershipCase {
 
 // Lookups resolves the cases' memberships over LookupTables with
 // filter.MatchLookupRow: the in-memory answer to every lookup. Each row is
-// matched by the compiled condition too (filter.CompileLookupCond), and a
-// lookup fails where the two disagree.
+// matched by the lookup compiled with its columns' declared types too
+// (filter.CompileLookup), and a lookup fails where the two disagree.
 func Lookups() filter.MembershipLookup { return tableLookup(LookupTables()) }
 
 type tableLookup []LookupTable
+
+// column is the position of the table's column name, -1 for none.
+func (t LookupTable) column(name string) int {
+	return slices.IndexFunc(t.Columns, func(c LookupColumn) bool { return c.Name == name })
+}
+
+// columnType is the type the table declares column c as
+// (filter.ColumnTypes).
+func (t LookupTable) columnType(c filter.ColumnRef) (core.TypeInfo, bool) {
+	at := t.column(c.Column)
+	if at < 0 || c.Expr != "" || c.Table != "" && c.Table != t.Name {
+		return core.TypeInfo{}, false
+	}
+	typ := core.TypeInfo{Type: t.Columns[at].Type}
+	return typ, true
+}
 
 func (ts tableLookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any, error) {
 	if err := ctx.Err(); err != nil {
@@ -191,25 +207,29 @@ func (ts tableLookup) LookupValues(ctx context.Context, l *filter.Lookup) ([]any
 	}
 	project := make([]int, len(projected))
 	for j, name := range projected {
-		project[j] = slices.IndexFunc(t.Columns, func(c LookupColumn) bool { return c.Name == name })
+		project[j] = t.column(name)
 		if project[j] < 0 {
 			return nil, fmt.Errorf("filtertest: table %q has no column %q", l.Table, name)
 		}
 	}
-	compiled := filter.CompileLookupCond(l.Where)
+	compiled, err := filter.CompileLookup(&filter.Lookup{Table: l.Table, Where: l.Where}, t.columnType)
+	if err != nil {
+		return nil, fmt.Errorf("filtertest: lookup of %q: %w", l.Table, err)
+	}
 	var out []any
 	for _, row := range t.Rows {
 		column := func(name string) (any, bool) {
-			c := slices.IndexFunc(t.Columns, func(c LookupColumn) bool { return c.Name == name })
+			c := t.column(name)
 			if c < 0 {
 				return nil, false
 			}
 			return row[c], true
 		}
 		ok, err := filter.MatchLookupRow(l.Where, column)
-		compiledOK, compiledErr := compiled.Match(column)
+		truth, compiledErr := compiled.Evaluate(filter.ColumnRow(func(ref filter.ColumnRef) (any, bool) { return column(ref.Column) }))
+		compiledOK := truth == filter.True
 		if ok != compiledOK || (err == nil) != (compiledErr == nil) {
-			return nil, fmt.Errorf("filtertest: lookup of %q: the compiled condition answers %v, MatchLookupRow %v: %w", l.Table, compiledOK, ok, errors.Join(compiledErr, err))
+			return nil, fmt.Errorf("filtertest: lookup of %q: the compiled lookup answers %v, MatchLookupRow %v: %w", l.Table, compiledOK, ok, errors.Join(compiledErr, err))
 		}
 		if err != nil {
 			return nil, err

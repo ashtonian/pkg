@@ -56,7 +56,7 @@ func TestDecodeDocument_ReadsAsEncodingJSON(t *testing.T) {
 				}
 				require.NoError(t, err, name)
 				assert.Equal(t, text, doc.Text(), name)
-				assert.Equal(t, canonicalNumbers(want), entryTree(t, &doc, doc.root), name)
+				assert.Equal(t, canonicalNumbers(want), entryTree(t, &doc, doc.top()), name)
 			}
 		})
 	}
@@ -64,7 +64,7 @@ func TestDecodeDocument_ReadsAsEncodingJSON(t *testing.T) {
 	for _, text := range []string{"", " ", "\n\t", "null"} {
 		doc, err := DecodeDocumentString(text)
 		require.NoError(t, err, text)
-		assert.Equal(t, nodeNull, doc.kindAt(doc.root), "%q is the JSON null document", text)
+		assert.Equal(t, nodeNull, doc.kindAt(doc.top()), "%q is the JSON null document", text)
 	}
 }
 
@@ -87,7 +87,7 @@ func TestDecodeDocument_Numbers(t *testing.T) {
 		t.Run(label(text), func(t *testing.T) {
 			doc, err := DecodeDocumentString(`[` + text + `]`)
 			require.NoError(t, err)
-			n := &doc.nodes[doc.nodes[doc.root].at]
+			n := &doc.nodes[doc.nodes[doc.top()].at]
 			require.Equal(t, nodeNumber, n.kind)
 
 			canonical, err := core.ParseDecimal(text)
@@ -141,7 +141,6 @@ func TestDocument_ComparesAsDecodedJSON(t *testing.T) {
 		`{"a":1.0}`, `{"b":[2]}`, `{"b":[{"c":"x"}]}`, `{"b":[[1]]}`, `[1]`, `[[3]]`, `[{"k":2.0}]`, `{"a":"1"}`, `{"d":null}`,
 		`{"a":1,"a":2}`, `{"a":2}`, `["a","k"]`,
 	}
-	f := &FieldSchema{ExternalName: "doc", DataType: core.FieldTypeJSON}
 	for _, text := range texts {
 		tree, err := encodingJSON(text)
 		require.NoError(t, err, text)
@@ -157,22 +156,19 @@ func TestDocument_ComparesAsDecodedJSON(t *testing.T) {
 			}
 			for _, lit := range lits {
 				for _, op := range []FilterOperator{OpEq, OpNe, OpContains} {
-					want, wantErr := compareDocument(f, op, lit, tree)
-					got, gotErr := compareDocument(f, op, lit, &doc)
-					assert.Equal(t, wantErr, gotErr, "%s $%s %s", text, op, needle)
-					assert.Equal(t, want, got, "%s $%s %s (%T)", text, op, needle, lit)
+					want := documentTruth(op, lit, "", tree)
+					assert.Equal(t, want, documentTruth(op, lit, "", &doc), "%s $%s %s (%T)", text, op, needle, lit)
 				}
 			}
 		}
 		for _, key := range []string{"a", "k", "x", "1", ""} {
-			want, wantErr := compareDocument(f, OpHasKey, key, tree)
-			got, gotErr := compareDocument(f, OpHasKey, key, &doc)
-			assert.Equal(t, wantErr, gotErr, "%s $has_key %q", text, key)
-			assert.Equal(t, want, got, "%s $has_key %q", text, key)
+			want := documentTruth(OpHasKey, key, key, tree)
+			assert.Equal(t, want, documentTruth(OpHasKey, key, key, &doc), "%s $has_key %q", text, key)
 		}
-		_, err = compareDocument(f, OpHasKey, 1, &doc)
-		assert.Error(t, err, "$has_key takes a string")
 	}
+	f := &FieldSchema{ExternalName: "doc", Column: "doc", DataType: core.FieldTypeJSON}
+	_, err := CompileFilter(&FilterNode{Field: f, Op: OpHasKey, Value: 1})
+	require.EqualError(t, err, "$has_key requires a string value, got int", "$has_key takes a string")
 }
 
 // esc is the JSON escape of the UTF-16 code unit hex.

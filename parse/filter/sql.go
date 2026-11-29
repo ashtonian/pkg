@@ -159,7 +159,8 @@ type Dialect interface {
 	// or infinity (core.NonFinite) where a decimal column holds none.
 	readsAsNull(t core.FieldType, v any) bool
 	// pathNumberBound renders a seek's bound for an int or float path key,
-	// bound at ph as the member's canonical decimal text (KeyValue), as the
+	// bound at ph as the member's canonical decimal text
+	// (KeyValueOrder.Value), as the
 	// dialect compares the member the key orders by.
 	pathNumberBound(ph string) string
 	// nanLast renders what orders expr, a float or decimal column's value
@@ -331,9 +332,9 @@ func comparison(expr string, op FilterOperator, value any, bind func(any) string
 // pointer or a NULL Valuer — makes a miss Unknown, as it does in
 // `x IN (…, NULL)`, on every dialect: no typed array need hold it.
 func membership(op FilterOperator, value any, render func(members []any, in bool) (string, error)) (string, error) {
-	arr, ok := core.AnySlice(value)
-	if !ok {
-		return "", fmt.Errorf("$%s requires an array value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	arr, err := memberList(op, value)
+	if err != nil {
+		return "", err
 	}
 	if len(arr) == 0 {
 		if op == OpIn {
@@ -362,6 +363,42 @@ func membership(op FilterOperator, value any, render func(members []any, in bool
 		return "(" + sql + " OR NULL)", nil
 	}
 	return "(" + sql + " AND NULL)", nil
+}
+
+// memberList is a `$in` / `$nin`'s members: its value, a list.
+func memberList(op FilterOperator, value any) ([]any, error) {
+	members, ok := core.AnySlice(value)
+	if !ok {
+		return nil, fmt.Errorf("$%s requires an array value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	}
+	return members, nil
+}
+
+// errNilNode, noChildren, checkNot, noFieldSchema and noElements refuse a
+// filter whose shape no statement renders and no plan evaluates
+// (CompileFilter): the parser never builds one, a programmatic AST can.
+var errNilNode = errors.New("filter: nil AST node")
+
+func noChildren(n *FilterNode) error {
+	return fmt.Errorf("filter: %s node has no children", n.Op)
+}
+
+func checkNot(n *FilterNode) error {
+	switch len(n.Children) {
+	case 1:
+		return nil
+	case 0:
+		return errors.New("filter: $not node has no children")
+	}
+	return fmt.Errorf("filter: $not node has %d children, want 1", len(n.Children))
+}
+
+func noFieldSchema(n *FilterNode) error {
+	return fmt.Errorf("filter: $%s condition has no field schema", n.Op)
+}
+
+func noElements(n *FilterNode) error {
+	return fmt.Errorf("filter: $%s on %s: the field has no elements", n.Op, n.Field.ExternalName)
 }
 
 // isOrdering reports the range operators; on strings they compare by code
@@ -688,7 +725,7 @@ func (b *SQLBuilder) build(ast *FilterAST, exprs columnExprs) (*SQLResult, error
 
 func (b *SQLBuilder) buildNode(s *buildState, node *FilterNode) (string, error) {
 	if node == nil { // backstop: the parser rejects nil-producing inputs, but programmatic ASTs may not
-		return "", errors.New("filter: nil AST node")
+		return "", errNilNode
 	}
 	switch node.Op {
 	case OpAnd:
@@ -743,7 +780,7 @@ func (b *SQLBuilder) buildRawSQL(s *buildState, node *FilterNode) (string, error
 
 func (b *SQLBuilder) buildLogical(s *buildState, node *FilterNode, joiner string) (string, error) {
 	if len(node.Children) == 0 { // never emit `()` — parser rejects these; programmatic ASTs fail loud
-		return "", fmt.Errorf("filter: %s node has no children", node.Op)
+		return "", noChildren(node)
 	}
 	if len(node.Children) == 1 {
 		return b.buildNode(s, node.Children[0])
@@ -765,8 +802,9 @@ func (b *SQLBuilder) buildLogical(s *buildState, node *FilterNode, joiner string
 }
 
 func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
-	if len(node.Children) == 0 { // parser guarantees one child; programmatic ASTs fail loud
-		return "", errors.New("filter: $not node has no children")
+	err := checkNot(node) // parser guarantees one child; programmatic ASTs fail loud
+	if err != nil {
+		return "", err
 	}
 	s.negated = !s.negated
 	sql, err := b.buildNode(s, node.Children[0])
@@ -779,10 +817,13 @@ func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
 
 func (b *SQLBuilder) buildCondition(s *buildState, node *FilterNode) (string, error) {
 	if node.Field == nil {
-		return "", errors.New("condition node has no field schema")
+		return "", noFieldSchema(node)
 	}
 	node = b.computed(node)
-	if (node.Field.Elements != nil || isScalarArray(node.Field)) && node.Field.Relation == nil && (node.Op == OpSome || node.Op == OpNone) {
+	if node.Field.Relation == nil && (node.Op == OpSome || node.Op == OpNone) {
+		if node.Field.Elements == nil && !isScalarArray(node.Field) {
+			return "", noElements(node)
+		}
 		return b.buildElements(s, node)
 	}
 	if node.Field.Relation != nil {

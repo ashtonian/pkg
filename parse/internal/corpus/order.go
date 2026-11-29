@@ -192,9 +192,7 @@ func runCanonicalOrderMemory(t *testing.T, b sqlBackend, cases []ordertest.Case)
 			}
 			held := make([]any, null)
 			for i, s := range stored {
-				var err error
-				held[i], err = filter.KeyValue(key, s)
-				require.NoError(t, err, "%#v", s)
+				held[i] = parsetest.KeyValue(t, key, s)
 				resumed := parsetest.ResumeKeyValue(t, key, scanned[i])
 				got, err := filter.CompareKeyValues(key, resumed, held[i])
 				require.NoError(t, err, "%#v resumed as %#v", scanned[i], resumed)

@@ -212,24 +212,24 @@ func (e executor) updater(w *write, res *backend.Resource, scope filter.Relation
 // and memberships resolved under the update's scope and compiled, so each
 // row is evaluated without a lookup. A filter holding raw SQL is refused
 // (refuse).
-func (u *updater) resolve(ctx context.Context, where *filter.FilterAST) (*filter.CompiledFilter, error) {
+func (u *updater) resolve(ctx context.Context, where *filter.FilterAST) (filter.CompiledFilter, error) {
 	if where == nil {
-		return nil, nil
+		return filter.CompiledFilter{}, nil
 	}
 	err := checkEvaluable(u.res.Table, where.Root)
 	if err != nil {
-		return nil, refuse(err)
+		return filter.CompiledFilter{}, refuse(err)
 	}
 	resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(u.res.Schema, where), u.lookup, filter.ResolveRelationScope(u.scope))
 	if err != nil {
-		return nil, err
+		return filter.CompiledFilter{}, err
 	}
-	return compiled(resolved.AST()), nil
+	return compiled(u.def, resolved.AST())
 }
 
 // targets are the rows where selects, in key order: those of keys, each
 // looked up by key, or, for no keys, those a scan of the table finds.
-func (u *updater) targets(ctx context.Context, where *filter.CompiledFilter, keys []core.Key) ([]*record, error) {
+func (u *updater) targets(ctx context.Context, where filter.CompiledFilter, keys []core.Key) ([]*record, error) {
 	t := u.w.rows(u.def.name)
 	if t == nil {
 		return nil, nil
@@ -245,8 +245,7 @@ func (u *updater) targets(ctx context.Context, where *filter.CompiledFilter, key
 				out = append(out, rec)
 			}
 		}
-		key, types := u.def.key, u.def.keyTypes()
-		cmp := func(a, b *record) int { return compareKeys(key, types, a, b) }
+		cmp := func(a, b *record) int { return compareKeys(a.keys, b.keys) }
 		slices.SortFunc(out, cmp)
 		return slices.CompactFunc(out, func(a, b *record) bool { return cmp(a, b) == 0 }), nil
 	}
@@ -278,7 +277,7 @@ func (u *updater) targets(ctx context.Context, where *filter.CompiledFilter, key
 }
 
 // target is the row of key that where selects, nil for none.
-func (u *updater) target(where *filter.CompiledFilter, key core.Key) (*record, error) {
+func (u *updater) target(where filter.CompiledFilter, key core.Key) (*record, error) {
 	t := u.w.rows(u.def.name)
 	if t == nil {
 		return nil, nil
@@ -348,8 +347,9 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 // rewritten is rec with values at the positions at, each a value in its
 // column's storage form that the column can hold (checkHolds).
 func (def *tableDef) rewritten(rec *record, at []int, values []any) (*record, error) {
-	next := &record{values: make([]any, len(def.columns))}
+	next := &record{values: make([]any, len(def.columns)), keys: rec.keys}
 	copy(next.values, rec.values)
+	rekeyed := false
 	for i, pos := range at {
 		c := def.columns[pos]
 		err := checkHolds(c.typ, values[i])
@@ -357,6 +357,14 @@ func (def *tableDef) rewritten(rec *record, at []int, values []any) (*record, er
 			return nil, fmt.Errorf("column %s: %w", c.name, err)
 		}
 		next.values[pos] = holding(c.typ, values[i])
+		rekeyed = rekeyed || slices.Contains(def.key, pos)
+	}
+	if rekeyed {
+		keys, err := def.keyOf(next)
+		if err != nil {
+			return nil, err
+		}
+		next.keys = keys
 	}
 	return next, nil
 }

@@ -361,9 +361,8 @@ func TestStoredValues_FacetsCursorsAndRelationsAgree(t *testing.T) {
 			assert.Equal(t, []string{tc.want}, facets, "facet")
 
 			key := filter.CursorKey{Name: "f", Column: "f", DataType: tc.typ}
-			value, err := filter.KeyValue(key, tc.v)
+			token, err := filter.CursorPlan{Keys: []filter.CursorKey{key}}.Token(false, func(string) (any, error) { return tc.v, nil })
 			require.NoError(t, err, "cursor")
-			token := &filter.PageToken{Fields: []filter.CursorField{{Name: "f", Value: value}}}
 			require.NoError(t, filter.ValidateCursor(token, []filter.CursorKey{key}), "cursor")
 			cursorText, err := core.CanonicalText(info, token.Fields[0].Value)
 			require.NoError(t, err, "cursor")

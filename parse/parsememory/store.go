@@ -1,6 +1,7 @@
 package parsememory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,11 +25,14 @@ var ErrClosed = errors.New("parsememory: database closed")
 
 // record is one row: a value per column of its table's definition, by
 // position, each in its storage form, a JSON column's held with its reading
-// (holding).
-// A position past the end is NULL: the column was declared after the row
-// was written.
+// (holding). A position past the end is NULL: the column was declared after
+// the row was written. keys are its key columns' values as the Scalars the
+// table's tree orders them by, in key order (tableDef.keyOf), read once as
+// the row is written, so comparing two keys reads no value; a probe holds
+// keys alone.
 type record struct {
 	values []any
+	keys   []core.Scalar
 }
 
 // value is the row's value of the column at position i, in its storage
@@ -117,28 +121,28 @@ func holding(t core.TypeInfo, v any) any {
 // tree is one table's rows, ordered by key.
 type tree = btree.BTreeG[*record]
 
-// newTree is an empty table of def, ordered by its key: column by column,
-// each in its type's order (core.CompareCanonical). The key is fixed by the
-// table's first declaration, so every later definition orders alike.
-func newTree(def *tableDef) *tree {
-	key, types := def.key, def.keyTypes()
-	less := func(a, b *record) bool { return compareKeys(key, types, a, b) < 0 }
+// newTree is an empty table, ordered by its rows' keys (compareKeys). The
+// key is fixed by the table's first declaration, so every later definition
+// orders alike.
+func newTree() *tree {
+	less := func(a, b *record) bool { return compareKeys(a.keys, b.keys) < 0 }
 	return btree.NewBTreeGOptions(less, btree.Options{NoLocks: true})
 }
 
-// compareKeys orders two rows of a table by their values at the key
-// positions, typed by types. Every key a table holds was checked when it
-// was written (tableDef.record), so no comparison of two fails; were one to, the
-// rows would order as equal, which a tree cannot hold apart, rather than
-// at random.
-func compareKeys(key []int, types []core.TypeInfo, a, b *record) int {
-	for i, at := range key {
-		c, err := core.CompareCanonical(types[i], a.value(at), b.value(at))
-		if err != nil || c != 0 {
+// compareKeys orders two keys of a table's rows (record.keys) column by
+// column, each in its type's order, core.CompareCanonical's, which
+// core.OrderScalars gives the Scalars a column's values read as: a total
+// order, so no two rows a column of no declared type keys by a number and
+// a text order as one. A probe of the first columns of a key holds NULL
+// in every later column, which orders after every value.
+func compareKeys(a, b []core.Scalar) int {
+	for i := range min(len(a), len(b)) {
+		c := core.OrderScalars(a[i], b[i])
+		if c != 0 {
 			return c
 		}
 	}
-	return 0
+	return cmp.Compare(len(b), len(a))
 }
 
 // snapshot is one published state of the database: every table's rows as
@@ -234,7 +238,7 @@ func (w *write) mutable(def *tableDef) *tree {
 	if ok {
 		t = base.Copy()
 	} else {
-		t = newTree(def)
+		t = newTree()
 	}
 	w.copied[def.name] = t
 	return t

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -161,6 +162,79 @@ func (s Scalar) Value(t TypeInfo) any {
 	return nil
 }
 
+// CanonicalText is the canonical text (CanonicalText) of the value s holds
+// as a column of type t holds it (Value): a text type's text, a decimal's
+// canonical text, a boolean as true or false, an int column's number in
+// decimal digits and a float column's as its canonical decimal text at the
+// column's precision. It is the one encoding of a value's text, which
+// CanonicalText and KeyTextOf write a normalized value through, so a
+// reader that holds Scalars keys a value by the text a statement keys it
+// by without boxing it. A float's or a decimal's NaN or infinity
+// (NonFinite), and the zero Scalar, have none.
+func (s Scalar) CanonicalText(t TypeInfo) (string, error) {
+	switch s.kind {
+	case scalarText:
+		return s.text, nil
+	case scalarDecimal:
+		if s.bits != 0 {
+			return "", errNonFiniteDecimal
+		}
+		return s.text, nil
+	case scalarBool:
+		text := strconv.FormatBool(s.bits == 1)
+		return text, nil
+	case scalarSigned, scalarUnsigned, scalarFloat:
+		return s.numberText(t)
+	}
+	err := fmt.Errorf("a %s value has no canonical text", t.Type)
+	return "", err
+}
+
+// numberText is a number's canonical text: an int column's in decimal
+// digits, and a float column's, which FloatScalar may hold as an integer,
+// as its canonical decimal text at the column's precision (DecimalText). A
+// float beyond the integers is one whatever its column.
+func (s Scalar) numberText(t TypeInfo) (string, error) {
+	if t.Type != FieldTypeFloat && s.kind != scalarFloat {
+		if s.kind == scalarUnsigned {
+			text := strconv.FormatUint(s.bits, 10)
+			return text, nil
+		}
+		text := strconv.FormatInt(int64(s.bits), 10)
+		return text, nil
+	}
+	f := s.float()
+	if t.NumberKind == reflect.Float32 {
+		return floatDecimal(float64(float32(f)), 32)
+	}
+	return floatDecimal(f, 64)
+}
+
+// float is a number Scalar's value as a float64, exactly for one
+// FloatScalar folded into an integer.
+func (s Scalar) float() float64 {
+	switch s.kind {
+	case scalarSigned:
+		return float64(int64(s.bits))
+	case scalarUnsigned:
+		return float64(s.bits)
+	}
+	return math.Float64frombits(s.bits)
+}
+
+// NonFinite reports s is a float's NaN or infinity, or a decimal's
+// (NonFinite): a value no request names and a terms facet has no key for.
+func (s Scalar) NonFinite() bool {
+	switch s.kind {
+	case scalarFloat:
+		f := math.Float64frombits(s.bits)
+		return math.IsNaN(f) || math.IsInf(f, 0)
+	case scalarDecimal:
+		return s.bits != 0
+	}
+	return false
+}
+
 func operandScalar(o operand) Scalar {
 	switch o.kind {
 	case operandUnsigned:
@@ -219,6 +293,33 @@ func CompareScalars(a, b Scalar) (c int, ok bool) {
 	return 0, false
 }
 
+// OrderScalars orders any two Scalars, a total order a tree of keys can
+// hold: two CompareScalars orders as it orders them, and two of different
+// kinds, which a column of no declared type may hold in two rows, by kind —
+// numbers, decimals, texts, booleans, and the zero Scalar last.
+func OrderScalars(a, b Scalar) int {
+	c, ok := CompareScalars(a, b)
+	if ok {
+		return c
+	}
+	return cmp.Compare(a.rank(), b.rank())
+}
+
+// rank is the place of s's kind in OrderScalars: every number's one.
+func (s Scalar) rank() int {
+	switch {
+	case s.number():
+		return 1
+	case s.kind == scalarDecimal:
+		return 2
+	case s.kind == scalarText:
+		return 3
+	case s.kind == scalarBool:
+		return 4
+	}
+	return 5
+}
+
 // ScalarOf is v, a value of a column of type t, as the Scalar CompareCanonical
 // compares it: read as the database holds it (StoredValue), then as t reads
 // it — a number of an int or float column by value, a float32 column's at
@@ -242,6 +343,112 @@ func ScalarOf(t TypeInfo, v any) (Scalar, error) {
 		return Scalar{}, fmt.Errorf("%s does not hold a %s value", gowalker.TypeText(reflect.TypeOf(x)), t.Type)
 	}
 	return s, nil
+}
+
+// StoredScalarOf is v, the value a row holds for a column of type t, as the
+// Scalar it compares as: StoredScalar's value read by ScalarOf, and false
+// for SQL NULL. A value a store holds in its canonical form
+// (canonicalReading), or a decimal's text, is read without normalizing it
+// first, since a filter and a sort key read one on every row; any other
+// is normalized once, and its Scalar read from the canonical value
+// (normalizedScalar).
+func StoredScalarOf(t TypeInfo, v any) (Scalar, bool, error) {
+	if v == nil {
+		return Scalar{}, false, nil
+	}
+	s, canonical := canonicalReading(t.Type, t.NumberKind, v)
+	if canonical {
+		return s, true, nil
+	}
+	text, isText := v.(string)
+	if isText && t.Type == FieldTypeDecimal {
+		s, err := storedDecimal(text)
+		return s, err == nil, err
+	}
+	x, present, err := StoredScalar(t.Type, t.NumberKind, v)
+	if err != nil || !present {
+		return Scalar{}, false, err
+	}
+	s, canonical = normalizedScalar(t.Type, x)
+	if canonical {
+		return s, true, nil
+	}
+	s, err = ScalarOf(t, x)
+	if err != nil {
+		return Scalar{}, false, err
+	}
+	return s, true, nil
+}
+
+// normalizedScalar is x, the value StoredScalar normalized for a column of
+// type dt, as its Scalar, read by its form alone since it is canonical: an
+// int column's int64 or uint64, a float column's float64 at its column's
+// precision, a decimal's canonical, NaN or infinity text, a bool, any other
+// key type's canonical text. ok is false for a type whose value ScalarOf
+// reduces (an object's, an untyped key's).
+func normalizedScalar(dt FieldType, x any) (s Scalar, ok bool) {
+	switch v := x.(type) {
+	case int64:
+		return IntScalar(v), dt == FieldTypeInt
+	case uint64:
+		return UintScalar(v), dt == FieldTypeInt
+	case float64:
+		return FloatScalar(v), dt == FieldTypeFloat
+	case bool:
+		return BoolScalar(v), dt == FieldTypeBool
+	case string:
+		switch {
+		case dt == FieldTypeDecimal:
+			return DecimalScalar(v), true
+		case dt != FieldTypeBool && TextOrdered(dt):
+			return TextScalar(v), true
+		}
+	}
+	return Scalar{}, false
+}
+
+// canonicalReading is v, a value a row holds for a column of type dt and
+// number kind kind, as its Scalar where v is already the canonical form
+// StoredScalar reads it into, so a reader takes it as it is: a string of a
+// string column, or a UUID's or timestamp's canonical text; an int64 of an
+// int column of a signed 64-bit kind; a float64 of a float column of no
+// float32 kind, NaN and the infinities included; a bool of a bool column.
+// ok is false for any other value, which StoredScalar normalizes.
+func canonicalReading(dt FieldType, kind reflect.Kind, v any) (s Scalar, ok bool) {
+	switch x := v.(type) {
+	case string:
+		if dt == FieldTypeString || dt == FieldTypeUUID && canonicalUUID(x) || dt == FieldTypeTimestamp && canonicalTimestamp(x) {
+			return TextScalar(x), true
+		}
+	case int64:
+		lo, hi := intRange(kind)
+		if dt == FieldTypeInt && !isUnsignedKind(kind) && lo == math.MinInt64 && hi == math.MaxInt64 {
+			return IntScalar(x), true
+		}
+	case float64:
+		if dt == FieldTypeFloat && kind != reflect.Float32 {
+			return FloatScalar(x), true
+		}
+	case bool:
+		if dt == FieldTypeBool {
+			return BoolScalar(x), true
+		}
+	}
+	return Scalar{}, false
+}
+
+// storedDecimal is s, the text a decimal column holds, as its Scalar: a
+// non-finite value (NonFinite) by its rank, any other by its canonical text.
+func storedDecimal(s string) (Scalar, error) {
+	rank := decimalTextRank(s)
+	if rank != 0 {
+		return decimalScalar("", rank), nil
+	}
+	text, err := DecimalText(s)
+	if err != nil {
+		return Scalar{}, err
+	}
+	return decimalScalar(text, 0), nil
 }
 
 // scalarOf reduces x, a stored value other than NULL, as a value of type t;
@@ -366,6 +573,28 @@ func (set *ScalarSet) Add(s Scalar) {
 			set.bits = map[uint64]uint8{}
 		}
 		set.bits[s.bits] |= 1 << s.kind
+	}
+}
+
+// Grow makes room for n Scalars of s's kind, which the values of one
+// column's type share, so a set whose members are counted before they are
+// added (a `$in`'s) allocates its index once rather than growing it member
+// by member. It does nothing to a set that already holds a Scalar of that
+// kind.
+func (set *ScalarSet) Grow(s Scalar, n int) {
+	switch {
+	case s.kind == scalarText:
+		if set.texts == nil {
+			set.texts = make(map[string]struct{}, n)
+		}
+	case s.kind == scalarDecimal && s.bits == 0:
+		if set.decimals == nil {
+			set.decimals = make(map[string]struct{}, n)
+		}
+	default:
+		if set.bits == nil {
+			set.bits = make(map[uint64]uint8, n)
+		}
 	}
 }
 

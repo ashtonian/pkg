@@ -167,19 +167,32 @@ func (ks *KeySet) expand() *FilterNode {
 	return disjunction
 }
 
+// checkKeySet refuses a key set no statement renders and no plan
+// evaluates (CompileFilter): one of no table, of fewer than two columns,
+// of no keys, or of columns of several tables.
+func checkKeySet(ks *KeySet) error {
+	if ks == nil || len(ks.Fields) < 2 || len(ks.Keys) == 0 || ks.Table == "" {
+		return fmt.Errorf("%w: key set node has no table, columns or keys", ErrPolicyInvalid)
+	}
+	for _, f := range ks.Fields {
+		if f.Table != ks.Fields[0].Table {
+			return fmt.Errorf("%w: key set spans %s and %s", ErrPolicyInvalid, ks.Fields[0].Table, f.Table)
+		}
+	}
+	return nil
+}
+
 // buildKeySet compiles an OpKeyIn node: the row value of its columns IN the
 // set, bound as one parameter whatever its length (Dialect.KeyIn).
 func (b *SQLBuilder) buildKeySet(s *buildState, node *FilterNode) (string, error) {
 	ks := node.Keys
-	if ks == nil || len(ks.Fields) < 2 || len(ks.Keys) == 0 || ks.Table == "" {
-		return "", fmt.Errorf("%w: key set node has no table, columns or keys", ErrPolicyInvalid)
+	err := checkKeySet(ks)
+	if err != nil {
+		return "", err
 	}
 	columns := make([]string, len(ks.Fields))
 	types := make([]core.TypeInfo, len(ks.Fields))
 	for i, f := range ks.Fields {
-		if f.Table != ks.Fields[0].Table {
-			return "", fmt.Errorf("%w: key set spans %s and %s", ErrPolicyInvalid, ks.Fields[0].Table, f.Table)
-		}
 		if b.exprs.computes(f) {
 			return "", fmt.Errorf("%w: key set column %s is computed", ErrPolicyInvalid, f.ExternalName)
 		}

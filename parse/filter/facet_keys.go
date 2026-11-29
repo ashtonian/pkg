@@ -3,7 +3,6 @@ package filter
 import (
 	"fmt"
 	"reflect"
-	"strconv"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/parse/core"
@@ -21,8 +20,19 @@ import (
 // path member's exactly as written, a float32 field's at float32
 // precision — a date as YYYY-MM-DD, a timestamp as core.FormatTimestamp and
 // a UUID lower-case and hyphenated, however it is spelled. A float's or a
-// decimal's NaN or infinity has none.
+// decimal's NaN or infinity has none. A field whose values have no key
+// every backend reads alike is refused, as BuildFacetQuery refuses it.
 func FacetKeys(v any, f *FieldSchema) ([]string, error) {
+	err := checkFacetKeys(f)
+	if err != nil {
+		return nil, facetKeyError(f, err)
+	}
+	return facetKeys(v, f)
+}
+
+// facetKeys is FacetKeys of a field whose facet keys are checked
+// (checkFacetKeys).
+func facetKeys(v any, f *FieldSchema) ([]string, error) {
 	if f.Path != nil {
 		return pathFacetKeys(v, f)
 	}
@@ -46,7 +56,6 @@ func FacetKeys(v any, f *FieldSchema) ([]string, error) {
 	case isSlice:
 		a.items = items
 	default:
-		var err error
 		a, err = columnArray(f, v)
 		if err != nil {
 			return nil, fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
@@ -94,41 +103,44 @@ func pathFacetKeys(doc any, f *FieldSchema) ([]string, error) {
 
 // memberFacetKey is s's key as a member of type t reads it (pathMember):
 // its canonical text (core.CanonicalText), a number member exactly as
-// written, read without boxing it where the member's text is its key
-// (typedMember).
+// written, read without boxing it where the member's Scalar writes its key
+// (typedMember, core.Scalar.CanonicalText).
 func memberFacetKey(s jsonScalar, t core.FieldType) (string, bool, error) {
 	m, present, err := readPathScalar(s, t)
 	if err != nil || !present {
 		return "", false, err
 	}
-	switch {
-	case t == core.FieldTypeBool:
-		return strconv.FormatBool(m.Bool()), true, nil
-	case typedMember(t):
-		return m.Text(), true, nil
+	info := memberType(t)
+	if !typedMember(t) {
+		text, err := core.CanonicalText(info, boxedMember(m, t))
+		if err != nil {
+			return "", false, err
+		}
+		return text, true, nil
 	}
-	text, err := core.CanonicalText(memberType(t), boxedMember(m, t))
+	key, err := m.CanonicalText(info)
 	if err != nil {
 		return "", false, err
 	}
-	return text, true, nil
+	return key, true, nil
 }
 
-// valueFacetKey is a column value's key as a field of type t holds it: its
-// canonical text (core.CanonicalText), the text a terms facet's statement
-// keys the column by; kind is its Go numeric kind (reflect.Float32 keys at
-// float32 precision). The value is read as the column holds it
-// (core.StoredScalar). NULL and a float's or a decimal's NaN or infinity
-// (core.NonFinite) have none.
-func valueFacetKey(v any, t core.FieldType, kind reflect.Kind) (string, bool, error) {
-	if !facetKeyTypes[t] {
-		return "", false, fmt.Errorf("%s values have no facet key every backend reads alike", t)
-	}
-	stored, present, err := core.StoredScalar(t, kind, v)
-	if err != nil || !present || core.NonFinite(t, stored) {
+// valueFacetKey is a column value's key as a column of type info holds it:
+// its canonical text (core.CanonicalText), the text a terms facet's
+// statement keys the column by, a float32 column's at float32 precision.
+// The value is read as the column holds it into its Scalar
+// (core.StoredScalarOf), and keyed by the Scalar's text
+// (core.Scalar.CanonicalText): a facet counts every row, and a text held
+// in its canonical form is its own key, neither normalized nor copied.
+// NULL and a float's or a decimal's NaN or infinity (core.NonFinite) have
+// none. The type is one a facet keys (checkFacetKeys), checked once for
+// every row it keys.
+func valueFacetKey(info core.TypeInfo, v any) (string, bool, error) {
+	s, present, err := core.StoredScalarOf(info, v)
+	if err != nil || !present || s.NonFinite() {
 		return "", false, err
 	}
-	key, err := core.CanonicalText(core.TypeInfo{Type: t, NumberKind: kind}, stored)
+	key, err := s.CanonicalText(info)
 	if err != nil {
 		return "", false, err
 	}
@@ -138,7 +150,7 @@ func valueFacetKey(v any, t core.FieldType, kind reflect.Kind) (string, bool, er
 // columnFacetKey is the facet key of v, the value of f's column of a
 // scalar type, and false for none (NULL, or a non-finite number).
 func columnFacetKey(v any, f *FieldSchema) (string, bool, error) {
-	key, ok, err := valueFacetKey(v, f.DataType, f.NumberKind)
+	key, ok, err := valueFacetKey(scalarInfo(f), v)
 	return key, ok, facetKeyError(f, err)
 }
 

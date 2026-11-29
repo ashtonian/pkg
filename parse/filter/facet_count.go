@@ -162,7 +162,8 @@ func (c *FacetCount) Add(v any) error {
 			return c.addMember(doc)
 		}
 	}
-	keys, err := FacetKeys(v, c.Field)
+	// NewFacetCounts checked the field's keys (checkFacet).
+	keys, err := facetKeys(v, c.Field)
 	if err != nil {
 		return err
 	}
