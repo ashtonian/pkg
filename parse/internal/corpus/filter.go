@@ -135,6 +135,7 @@ func runElementCases(t *testing.T, b sqlBackend, orders *parse.Resource[parsetes
 			}
 			req, err := orders.ParseList(q)
 			require.NoError(t, err)
+			parsetest.Checked(t, orders.Provider())
 			plan, err := orders.BuildList(req, parse.Scope{})
 			require.NoError(t, err)
 			got := rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))

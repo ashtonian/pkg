@@ -307,6 +307,7 @@ func providerCapabilities(t *testing.T, engine Engine) {
 // list's rows read by hand.
 func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 	widgets, _ := widgetStore(t, b)
+	parsetest.Checked(t, widgets.Provider())
 	scope := parse.Scope{Tenant: "t1"}
 	req, err := widgets.ParseList(url.Values{filter.ParamInclude: {"tags"}})
 	require.NoError(t, err)
@@ -331,6 +332,7 @@ func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 
 	provider, _ := loadGadgets(t, b)
 	gadgets := parsetest.Gadgets(t, provider)
+	parsetest.Checked(t, provider)
 	rename, err := gadgets.ParseMergePatch([]byte(`{"name":"x"}`))
 	require.NoError(t, err)
 	_, updateErr := gadgets.BuildUpdate(rename, parse.ByID("g1"), scope)

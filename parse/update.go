@@ -184,8 +184,10 @@ func (p *UpdatePlan) HasRelations() bool { return p.compiled != nil && p.compile
 // is ErrNoTarget, and a key the key columns cannot hold ErrKeyInvalid;
 // Governance or IncludeDeleted is ErrUpdateScope. Update runs the plan;
 // the SQL is the provider's dialect's, typed as BuildList's is by the
-// catalog the provider's checks have read, and a provider that compiles no
-// SQL refuses it (ErrUnsupported).
+// catalog the provider's checks have read, and refused as BuildList is
+// with ErrCatalogUnchecked on CockroachDB before Provider.Check has read
+// the resource's tables; a provider that compiles no SQL refuses it
+// (ErrUnsupported).
 func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {

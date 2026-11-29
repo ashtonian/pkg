@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"reflect"
 	"slices"
@@ -898,6 +899,9 @@ func (PostgresDialect) numberMember(kind, text string) string { return pgNumberM
 // untyped literal (the simple protocol's) by the column it meets, a domain
 // parameter as its base type is read.
 func (d PostgresDialect) WithCatalog(core.Catalog) Dialect { return d }
+
+// Typed is nil: PostgreSQL types every parameter itself (WithCatalog).
+func (PostgresDialect) Typed(iter.Seq[string]) error { return nil }
 
 // castArray is param: PostgreSQL types an array by the column it meets.
 func (PostgresDialect) castArray(_ *FieldSchema, param string) string { return param }

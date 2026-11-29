@@ -56,8 +56,11 @@ func (u *Update) HasRelations() bool { return len(u.relations) > 0 }
 // target row it does not apply to fails the update rather than being
 // skipped.
 func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, error) {
-	d := untyped.WithCatalog(req.Catalog)
 	res := req.Resource
+	d, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
 	sql, err := sqlOf(res)
 	if err != nil {
 		return nil, err
@@ -184,8 +187,11 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 	if len(plan.relations) == 0 || len(owners) == 0 {
 		return nil, nil
 	}
-	d := untyped.WithCatalog(req.Catalog)
 	res := req.Resource
+	d, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
 	var out []patch.RenderedRelationStatement
 	for _, op := range plan.relations {
 		opts := patch.RenderRelationOpOptions{Owner: patch.RelationOwner{Table: res.Table, Key: slices.Clone(res.Key), Tenant: res.Tenant}}
@@ -196,7 +202,8 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 				return filter.VisibleRelated(field, d, alias, req.Relations, bind)
 			}
 		}
-		stmts, err := patch.RenderRelationOp(op, d, owners, opts)
+		var stmts []patch.RenderedRelationStatement
+		stmts, err = patch.RenderRelationOp(op, d, owners, opts)
 		if err != nil {
 			return nil, fmt.Errorf("parse: %s: relation %q: %w", res.Table, op.Field, err)
 		}
@@ -222,7 +229,10 @@ func Reread(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, own
 	if len(plan.relations) == 0 || !res.Computed || len(owners) == 0 {
 		return nil, nil
 	}
-	d := untyped.WithCatalog(req.Catalog)
+	d, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
 	sql, err := sqlOf(res)
 	if err != nil {
 		return nil, err

@@ -20,6 +20,16 @@ func ResourceRows[T any](t testing.TB, r *parse.Resource[T], st parse.Statement)
 	return rows
 }
 
+// Checked runs p's catalog check (Provider.Check), as main runs it once
+// every resource is built and related: the SQL builders type their
+// statements by what it reads, and on CockroachDB refuse a resource whose
+// tables it has not read (parse.ErrCatalogUnchecked).
+func Checked(t testing.TB, p *parse.Provider) {
+	t.Helper()
+	err := p.Check(t.Context())
+	require.NoError(t, err)
+}
+
 // JoinColumns is a SELECT list.
 func JoinColumns(columns []string) string { return strings.Join(columns, ", ") }
 

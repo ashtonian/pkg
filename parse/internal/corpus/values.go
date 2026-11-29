@@ -347,6 +347,7 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			if b.engine == Memory {
 				return listPage(t, resource, query, parse.Scope{}).Items
 			}
+			parsetest.Checked(t, resource.Provider())
 			plan, err := resource.BuildList(query, parse.Scope{})
 			require.NoError(t, err)
 			return parsetest.ResourceRows(t, resource, plan.Page)
@@ -406,6 +407,7 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			require.NoError(t, err)
 			updated = res.Changed
 		} else {
+			parsetest.Checked(t, resource.Provider())
 			update, err := resource.BuildUpdate(patch, parse.ByID("b"), parse.Scope{})
 			require.NoError(t, err)
 			updated = parsetest.ResourceRows(t, resource, update.Owner)

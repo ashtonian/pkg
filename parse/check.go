@@ -487,15 +487,7 @@ func checkSubjectOf(desc *backend.Resource) checkSubject {
 			s.columns = append(s.columns, checkedColumn{table: desc.Table, column: c.Name, enum: c.Type.Enum})
 		}
 	}
-	relations := map[string]*core.RelationSchema{}
-	if desc.Schema != nil {
-		for name, f := range desc.Schema.Fields {
-			if f.Relation != nil {
-				relations[name] = f.Relation
-			}
-		}
-	}
-	maps.Copy(relations, desc.PatchRelations)
+	relations := maps.Collect(desc.Relations())
 	for _, name := range slices.Sorted(maps.Keys(relations)) {
 		s.addRelation(name, relations[name])
 	}

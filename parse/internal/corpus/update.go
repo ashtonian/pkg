@@ -358,6 +358,7 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	opts := []parse.UpdateOption{parse.SkipUnchanged(), parse.Stamp("updated_at", stamp), parse.Increment("version")}
 	limits := parse.UpdateBatchLimits{MaxParameters: 40}
 	if b.engine != Memory {
+		parsetest.Checked(t, r.Provider())
 		plan, err := r.BuildUpdateBatch(requests, parse.Scope{Tenant: "t1"}, limits, opts...)
 		require.NoError(t, err)
 		require.Greater(t, len(plan.Chunks), 1)
@@ -520,6 +521,7 @@ func ownerRows(t *testing.T, b sqlBackend, r *parse.Resource[parsetest.Gadget], 
 		require.NoError(t, err)
 		return append(res.Changed, res.Unchanged...)
 	}
+	parsetest.Checked(t, r.Provider())
 	plan, err := r.BuildUpdate(p, target, scope, opts...)
 	require.NoError(t, err)
 	require.True(t, plan.Writes)
@@ -665,6 +667,7 @@ func buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched(t *testing.T, engine E
 		p, err := r.ParseMergePatch([]byte(`{"tags":["blue","green"]}`))
 		require.NoError(t, err)
 		if b.engine != Memory {
+			parsetest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, parse.ByIDs("g1", "h1", "g3"), parse.Scope{Tenant: "t1"})
 			require.NoError(t, err)
 			assert.True(t, plan.Writes)
@@ -695,6 +698,7 @@ func buildUpdateColumnsAndRelationsTogether(t *testing.T, engine Engine) {
 		p, err := r.ParseMergePatch([]byte(`{"name":"both","tags":["blue"]}`))
 		require.NoError(t, err)
 		if b.engine != Memory {
+			parsetest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, parse.ByID("g1"), parse.Scope{Tenant: "t1"})
 			require.NoError(t, err)
 			assert.True(t, strings.HasPrefix(plan.Owner.SQL, `UPDATE "gadgets" SET `))
@@ -716,6 +720,7 @@ func buildUpdateAnEmptyPatchIsAScopedRead(t *testing.T, engine Engine) {
 		p, err := r.ParseMergePatch([]byte(`{}`))
 		require.NoError(t, err)
 		if b.engine != Memory {
+			parsetest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, parse.ByIDs("g1", "h1"), parse.Scope{Tenant: "t1"})
 			require.NoError(t, err)
 			assert.False(t, plan.Writes)
@@ -738,6 +743,7 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 	ctx := t.Context()
 	p, err := r.ParseMergePatch([]byte(`{"tags":["blue"]}`))
 	require.NoError(t, err)
+	parsetest.Checked(t, provider)
 	plan, err := r.BuildUpdate(p, parse.ByID("g1"), parse.Scope{Tenant: "t1"})
 	require.NoError(t, err)
 

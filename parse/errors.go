@@ -155,6 +155,18 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 // provider is open is found by the next check.
 var ErrTableNotFound = errors.New("the database has no such table")
 
+// ErrCatalogUnchecked is a SQL builder (BuildList, BuildFacets,
+// IncludeQueries, ListQuery, BuildUpdate, BuildUpdateBatch) called on a
+// CockroachDB resource whose tables no read of the catalog has found: the
+// builder refuses rather than build statements whose parameters CockroachDB
+// would type itself, which it refuses in some pgx execution mode for a
+// CITEXT or a domain-typed column. Call Provider.Check once every resource
+// is built and related, then build. A request checks its resource itself
+// before it compiles, so it never returns this; PostgreSQL and SQLite type
+// every parameter themselves and never return it either
+// (core.ErrCatalogUnchecked).
+var ErrCatalogUnchecked = core.ErrCatalogUnchecked
+
 // CatalogPanicError is a read of the database's catalog (Provider.Check)
 // that panicked, as an observer's panic in its stage does. The read
 // answers every caller waiting on it: the caller that started it panics

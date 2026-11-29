@@ -65,6 +65,7 @@ func widgetList(t *testing.T, b sqlBackend, r *parse.Resource[pagedWidget], quer
 	if b.engine == Memory {
 		return listPage(t, r, req, s), nil
 	}
+	parsetest.Checked(t, r.Provider())
 	plan, err := r.BuildList(req, s)
 	require.NoError(t, err)
 	page, err := r.Page(parsetest.ResourceRows(t, r, plan.Page), plan)
@@ -217,6 +218,7 @@ func runWidgetLists(t *testing.T, b sqlBackend) {
 		r, _ := widgetStore(t, b)
 		req, err := r.ParseList(url.Values{"page_size": {"2"}})
 		require.NoError(t, err)
+		parsetest.Checked(t, r.Provider())
 		plan, err := r.BuildList(req, parse.Scope{Tenant: "t1"})
 		require.NoError(t, err)
 		var ptrs []*pagedWidget
@@ -240,6 +242,7 @@ func runWidgetLists(t *testing.T, b sqlBackend) {
 			assert.JSONEq(t, `{"items":[],"page_info":{"has_next_page":false,"has_prev_page":false}}`, string(got))
 			return
 		}
+		parsetest.Checked(t, r.Provider())
 		plan, err := r.BuildList(req, parse.Scope{Tenant: "t1"})
 		require.NoError(t, err)
 		scanned := parsetest.ResourceRows(t, r, plan.Page)
@@ -298,14 +301,15 @@ func runRequestViewPaths(t *testing.T, b sqlBackend) {
 
 	req, err := view.ParseList(q)
 	require.NoError(t, err)
+	b.load(t, db, sqlTable{name: "custom_items", key: []string{"id"}, columns: []sqlColumn{column[string]("id"), column[json.RawMessage]("custom")}},
+		[][]any{{"a", `{"tier":"gold"}`}, {"b", `{"tier":"silver"}`}, {"c", `{"tier":"bronze"}`}, {"d", `{}`}, {"e", nil}})
 	if b.engine != Memory {
+		parsetest.Checked(t, view.Provider())
 		plan, err := view.BuildList(req, parse.Scope{})
 		require.NoError(t, err)
 		require.NotNil(t, plan.Facets, "the view's path facets in a statement")
 	}
 
-	b.load(t, db, sqlTable{name: "custom_items", key: []string{"id"}, columns: []sqlColumn{column[string]("id"), column[json.RawMessage]("custom")}},
-		[][]any{{"a", `{"tier":"gold"}`}, {"b", `{"tier":"silver"}`}, {"c", `{"tier":"bronze"}`}, {"d", `{}`}, {"e", nil}})
 	page, err := view.List(t.Context(), req, parse.Scope{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"b", "a"}, parsetest.ItemIDs(page.Items, func(it customItem) string { return it.ID }), "silver then gold; bronze filtered out, absent tiers never match $ne")

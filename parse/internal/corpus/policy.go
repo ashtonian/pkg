@@ -217,6 +217,7 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 				// it writes; its Owner statement holds the scope by itself
 				// too, run alone on a fresh database.
 				r, db = loadRawPolicy(t, b)
+				parsetest.Checked(t, r.Provider())
 				plan, err := r.BuildUpdateBatch([]parse.RowUpdate{{Key: parse.Key{tc.key}, Patch: rename(t, r)}}, rawPolicyScope(), parse.UpdateBatchLimits{})
 				require.NoError(t, err)
 				require.Len(t, plan.Chunks, 1)

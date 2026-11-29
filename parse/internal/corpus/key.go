@@ -348,6 +348,7 @@ func runUUIDKeyRanges(t *testing.T, b sqlBackend) {
 			if b.engine == Memory {
 				page = listPage(t, r, req, parse.Scope{}).Items
 			} else {
+				parsetest.Checked(t, r.Provider())
 				plan, err := r.BuildList(req, parse.Scope{})
 				require.NoError(t, err)
 				page = parsetest.ResourceRows(t, r, plan.Page)
@@ -698,6 +699,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 	t.Run("batch lock order", func(t *testing.T) {
 		b.sqlOnly(t, "reads a batch's rows through its Current statement (Resource.BuildUpdateBatch)")
 		db, g := setup(t)
+		parsetest.Checked(t, g.prices.Provider())
 		rename := func(r parse.Key) parse.RowUpdate {
 			update := parse.RowUpdate{Key: r, Patch: ktPatch(t, g.prices, `{"name":"n"}`)}
 			return update

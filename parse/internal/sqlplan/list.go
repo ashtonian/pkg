@@ -27,7 +27,10 @@ type List struct {
 // CompileList compiles req's composed list for d (filter.ComposedList.Compile)
 // over the resource's projection.
 func CompileList(untyped filter.Dialect, req backend.ListRequest) (*List, error) {
-	d := untyped.WithCatalog(req.Catalog)
+	d, err := Typed(untyped, req.Catalog, req.Resource)
+	if err != nil {
+		return nil, err
+	}
 	sql, err := sqlOf(req.Resource)
 	if err != nil {
 		return nil, err
@@ -77,12 +80,16 @@ func Includes(untyped filter.Dialect, req backend.ListRequest, owners []core.Key
 	if len(req.Include) == 0 || len(owners) == 0 {
 		return nil, nil
 	}
-	d := untyped.WithCatalog(req.Catalog)
+	d, err := Typed(untyped, req.Catalog, req.Resource)
+	if err != nil {
+		return nil, err
+	}
 	schema := req.Resource.Schema
 	opts := []filter.IncludeQueryOption{filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(schema)}
 	out := make([]filter.IncludeQuery, 0, len(req.Include))
 	for _, name := range req.Include {
-		q, err := filter.BuildIncludeQuery(schema.Fields[name], d, owners, opts...)
+		var q filter.IncludeQuery
+		q, err = filter.BuildIncludeQuery(schema.Fields[name], d, owners, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -110,20 +117,33 @@ func Expansions(untyped filter.Dialect, req backend.ListRequest, owners []core.K
 	if len(req.Expand) == 0 || len(owners) == 0 {
 		return nil, nil
 	}
-	d := untyped.WithCatalog(req.Catalog)
+	d, err := Typed(untyped, req.Catalog, req.Resource)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Expansion, len(req.Expand))
 	for i, e := range req.Expand {
-		sql, err := sqlOf(e.Target)
+		out[i], err = expansion(d, req, e, owners)
 		if err != nil {
 			return nil, err
 		}
-		q, err := filter.BuildExpandQuery(e.Relation, d, owners,
-			filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(req.Resource.Schema),
-			filter.WithMaxIncludePerRelation(e.PerOwner))
-		if err != nil {
-			return nil, err
-		}
-		out[i] = Expansion{Query: q, Statement: Statement{SQL: q.SQL(projectionOf(e.Target, sql, e.Columns)), Args: q.Args}}
 	}
 	return out, nil
+}
+
+// expansion is the statement of req's expansion e for owners, compiled for
+// d (Expansions).
+func expansion(d filter.Dialect, req backend.ListRequest, e backend.Expansion, owners []core.Key) (Expansion, error) {
+	sql, err := sqlOf(e.Target)
+	if err != nil {
+		return Expansion{}, err
+	}
+	q, err := filter.BuildExpandQuery(e.Relation, d, owners,
+		filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(req.Resource.Schema),
+		filter.WithMaxIncludePerRelation(e.PerOwner))
+	if err != nil {
+		return Expansion{}, err
+	}
+	compiled := Expansion{Query: q, Statement: Statement{SQL: q.SQL(projectionOf(e.Target, sql, e.Columns)), Args: q.Args}}
+	return compiled, nil
 }

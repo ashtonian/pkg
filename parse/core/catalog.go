@@ -1,6 +1,20 @@
 package core
 
-import "maps"
+import (
+	"errors"
+	"maps"
+)
+
+// ErrCatalogUnchecked is a statement compiled for a dialect that types
+// what its database cannot type itself by the catalog (CockroachDB's), over
+// a table no read of the catalog has found: its parameters would bind as
+// the database types them, which it refuses in some pgx execution mode for
+// a CITEXT or a domain-typed column. The SQL providers refuse to compile
+// one (filter.Dialect.Typed). A SQL builder (parse.Resource.BuildList,
+// BuildUpdate, BuildUpdateBatch, ListQuery) called before parse.Provider.Check
+// has read the resource's tables is the usual cause; a request checks them
+// itself before it compiles.
+var ErrCatalogUnchecked = errors.New("not yet read by a catalog check: call Provider.Check before building statements")
 
 // Catalog is what a database's catalog declares of the columns of tables:
 // by table, by the name statements quote it by, each table's columns by

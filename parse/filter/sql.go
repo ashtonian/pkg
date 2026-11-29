@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"reflect"
 	"regexp"
 	"slices"
@@ -109,6 +110,16 @@ type Dialect interface {
 	// types it. CockroachDialect casts what CockroachDB types otherwise; a
 	// dialect whose database types every parameter is itself.
 	WithCatalog(catalog core.Catalog) Dialect
+
+	// Typed reports whether the dialect binds the parameters of a
+	// statement over tables as its database takes them in every execution
+	// mode: nil for a dialect whose database types every parameter itself,
+	// and for CockroachDialect once its catalog (WithCatalog) holds each of
+	// tables; otherwise an error wrapping core.ErrCatalogUnchecked that
+	// names each table it lacks. The SQL providers compile no statement over
+	// a resource's tables that it refuses. tables may name a table more
+	// than once.
+	Typed(tables iter.Seq[string]) error
 
 	// elementRows is a FROM item yielding a row aliased alias per element
 	// of the array f holds — a JSON array document, an array path member or

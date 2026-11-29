@@ -3,6 +3,7 @@ package filter
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
 	"math"
 	"reflect"
@@ -26,6 +27,9 @@ type SQLiteDialect struct{ dialect.SQLite }
 // parameter by, and reads every value it binds as its column's affinity
 // takes it.
 func (d SQLiteDialect) WithCatalog(core.Catalog) Dialect { return d }
+
+// Typed is nil: SQLite needs no catalog to bind a parameter (WithCatalog).
+func (SQLiteDialect) Typed(iter.Seq[string]) error { return nil }
 
 // AssignedParam is param: SQLite stores a written value as its column's
 // affinity takes it.

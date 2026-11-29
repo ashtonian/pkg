@@ -263,6 +263,7 @@ func lastPageLen(n int) int {
 // presentation order (plus, going forwards, the last page's start cursor).
 func walkTrack(t *testing.T, d filter.Dialect, p *parse.Resource[trackItem], sortParam, cursor string, backward bool) (string, string) {
 	t.Helper()
+	parsetest.Checked(t, p.Provider())
 	lq, err := p.ListQuery()
 	require.NoError(t, err)
 	var pages []string

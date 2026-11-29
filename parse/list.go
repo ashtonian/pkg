@@ -594,8 +594,10 @@ type ListPlan struct {
 // column, the cursor's seek, search, and the count and facets when asked.
 // The SQL is the provider's dialect's, its parameters typed by the catalog
 // the provider's checks have read (Provider.Check), so that CockroachDB
-// takes them in every pgx execution mode; a statement built before any
-// check binds them as the database types them. A nil req is a first page
+// takes them in every pgx execution mode: on CockroachDB, a resource whose
+// tables no check has read yet is ErrCatalogUnchecked, never a statement
+// binding parameters CockroachDB types itself, so call Provider.Check once
+// every resource is built and related, then build. A nil req is a first page
 // with no filter; a request another resource parsed, a WithPaths view's or
 // its base's included, is ErrForeign. A provider that compiles no SQL
 // refuses it (ErrUnsupported). A request that expands relations (Expand)
@@ -889,15 +891,19 @@ func (r *resourceCore) ParseSort(sortParam string) (*filter.SortResult, error) {
 // fields, a ListSearch query composes the dialect's search predicate. A
 // computed column (ReadExpr) compiles as its expression. Its parameters are
 // typed as BuildList's are, by the catalog the provider's checks have read
-// when it is called (Provider.Check). The error is filter.NewListQuery's,
-// for a key the list cannot end its keyset on, or ErrUnsupported on a
-// provider that compiles no SQL.
+// when it is called, and on CockroachDB it is ErrCatalogUnchecked until
+// Provider.Check has read the resource's tables. The error is otherwise
+// filter.NewListQuery's, for a key the list cannot end its keyset on, or
+// ErrUnsupported on a provider that compiles no SQL.
 func (r *resourceCore) ListQuery() (*filter.ListQuery, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
 	}
-	typed := r.dialect.WithCatalog(r.provider.typing())
+	typed, err := sqlplan.Typed(r.dialect, r.provider.typing(), r.desc)
+	if err != nil {
+		return nil, err
+	}
 	return newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, typed, r.cfg)
 }
 

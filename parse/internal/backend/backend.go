@@ -17,6 +17,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"time"
@@ -162,6 +163,44 @@ type Resource struct {
 	// SQL is the SQL text the resource's statements are compiled around;
 	// nil on a provider without a dialect.
 	SQL *SQLResource
+}
+
+// Relations yields the relations res's statements reach, by field name:
+// Schema's relation fields, then PatchRelations, in no order.
+func (r *Resource) Relations() iter.Seq2[string, *core.RelationSchema] {
+	return func(yield func(string, *core.RelationSchema) bool) {
+		if r.Schema != nil {
+			for name, f := range r.Schema.Fields {
+				if f.Relation != nil && !yield(name, f.Relation) {
+					return
+				}
+			}
+		}
+		for name, rel := range r.PatchRelations {
+			if !yield(name, rel) {
+				return
+			}
+		}
+	}
+}
+
+// Tables yields the tables res's statements name: its own, then each
+// relation's (Relations) join table and target table, a table several
+// relations name once for each.
+func (r *Resource) Tables() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if !yield(r.Table) {
+			return
+		}
+		for _, rel := range r.Relations() {
+			if !yield(rel.JoinTable) {
+				return
+			}
+			if rel.TargetTable != "" && !yield(rel.TargetTable) {
+				return
+			}
+		}
+	}
 }
 
 // Column is one column of a resource's table and the type its values hold.

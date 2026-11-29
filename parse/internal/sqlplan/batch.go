@@ -33,7 +33,10 @@ type Chunk struct {
 // conservative budget when zero). A row that changes relations, or writes
 // a member of a JSON document the stored row must decide, is refused.
 func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batch, error) {
-	d := untyped.WithCatalog(req.Catalog)
+	d, err := Typed(untyped, req.Catalog, req.Resource)
+	if err != nil {
+		return nil, err
+	}
 	sql, err := sqlOf(req.Resource)
 	if err != nil {
 		return nil, err

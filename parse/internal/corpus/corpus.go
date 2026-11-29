@@ -71,6 +71,7 @@ func sqlCases() []sqlCase {
 	cases := []sqlCase{
 		{name: "ProviderCapabilities", covers: []Capability{Search, DatabaseStamps, SQLBuilders, Statements, ComputedColumns}, run: providerCapabilities},
 
+		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogBuildersBeforeCheck},
 		{name: "CatalogCheck_ConcurrentFirstRequestsShareOneRead", only: []Kind{Postgres, Cockroach}, run: catalogSharedRead},
 		{name: "CatalogCheck_FindsATableCreatedLater", only: []Kind{Postgres, Cockroach}, run: catalogTableCreatedLater},
 		{name: "CatalogCheck_NothingToCheckWithoutACatalog", only: []Kind{SQLite, Memory}, run: catalogNothingToCheck},

@@ -3,7 +3,9 @@ package filter
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +49,9 @@ import (
 // column, or a domain's compared with a value, types every parameter
 // itself, and a cast to STRING would refuse an enum's. The catalog tells
 // it a CITEXT[] column apart too, which CockroachDB appends to through no
-// function, in any mode (ArrayAppend).
+// function, in any mode (ArrayAppend). Without the catalog of a table it
+// can tell none of these apart, so the SQL providers compile no statement
+// over a table its catalog lacks (Typed).
 type CockroachDialect struct {
 	dialect.Cockroach
 	ContainmentMaxValues int
@@ -61,6 +65,37 @@ type CockroachDialect struct {
 func (d CockroachDialect) WithCatalog(catalog core.Catalog) Dialect {
 	d.catalog = &catalog
 	return d
+}
+
+// Typed is nil once the dialect's catalog (WithCatalog) holds each of
+// tables, and otherwise an error wrapping core.ErrCatalogUnchecked that
+// names the tables it lacks: without what the catalog declares of a
+// table's columns the dialect cannot tell a CITEXT or a domain-typed one
+// apart, and would bind a parameter CockroachDB types itself, as it
+// refuses to in some execution mode (CockroachDialect).
+func (d CockroachDialect) Typed(tables iter.Seq[string]) error {
+	var catalog core.Catalog
+	if d.catalog != nil {
+		catalog = *d.catalog
+	}
+	var unchecked []string
+	for table := range tables {
+		_, held := catalog[table]
+		if !held {
+			unchecked = append(unchecked, table)
+		}
+	}
+	if len(unchecked) == 0 {
+		return nil
+	}
+	slices.Sort(unchecked)
+	unchecked = slices.Compact(unchecked)
+	named := "table " + unchecked[0]
+	if len(unchecked) > 1 {
+		named = "tables " + strings.Join(unchecked, ", ")
+	}
+	refused := fmt.Errorf("%s: %w", named, core.ErrCatalogUnchecked)
+	return refused
 }
 
 // column is what the dialect's catalog declares of column of table: none

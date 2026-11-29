@@ -135,6 +135,7 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 
 	var lq *filter.ListQuery
 	if b.engine != Memory {
+		parsetest.Checked(t, provider)
 		var err error
 		lq, err = p.ListQuery()
 		require.NoError(t, err)
@@ -706,6 +707,7 @@ func relationList[T any](t *testing.T, b sqlBackend, r *parse.Resource[T], db *s
 	if b.engine == Memory {
 		return parsetest.ItemIDs(listPage(t, r, req, s).Items, id)
 	}
+	parsetest.Checked(t, r.Provider())
 	plan, err := r.BuildList(req, s)
 	require.NoError(t, err)
 	return rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))
@@ -723,6 +725,7 @@ func runRelationMemberships(t *testing.T, r parsetest.RelResources, d filter.Dia
 		t.Run(tc.name, func(t *testing.T) {
 			q := url.Values{filter.ParamFilter: {tc.filter}, filter.ParamPageSize: {"50"}}
 			scope := parsetest.RelationScopeT1()
+			parsetest.Checked(t, r.Devices.Provider())
 			var plan *parse.ListPlan
 			if tc.assets {
 				scope = parse.Scope{Tenant: "t1"}
@@ -894,6 +897,7 @@ func runRelationIncludes(t *testing.T, b sqlBackend, r parsetest.RelResources, d
 		assert.ErrorIs(t, err, filter.ErrRelatedPolicyRequired, "a policy-scoped include needs the target's policy")
 		return
 	}
+	parsetest.Checked(t, r.Devices.Provider())
 	plan, err := r.Devices.BuildList(req, parsetest.RelationScopeT1())
 	require.NoError(t, err)
 	queries, err := r.Devices.IncludeQueries(plan, []parse.Key{{"d1"}, {"d2"}, {"d3"}, {"d4"}})
@@ -933,6 +937,7 @@ func runRelationFacets(t *testing.T, b sqlBackend, r parsetest.RelResources, db 
 		assert.Equal(t, want, pageCounts(listPage(t, r.Devices, req, parsetest.RelationScopeT1()).Facets))
 		return
 	}
+	parsetest.Checked(t, r.Devices.Provider())
 	plan, err := r.Devices.BuildList(req, parsetest.RelationScopeT1())
 	require.NoError(t, err)
 	require.NotNil(t, plan.Facets)
@@ -982,12 +987,14 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 		return scope
 	}
 	list := func(t *testing.T, owner interface {
+		Provider() *parse.Provider
 		ParseList(url.Values) (*parse.ListRequest, error)
 		BuildList(*parse.ListRequest, parse.Scope) (*parse.ListPlan, error)
 	}, q url.Values, s parse.Scope) *parse.ListPlan {
 		t.Helper()
 		req, err := owner.ParseList(q)
 		require.NoError(t, err)
+		parsetest.Checked(t, owner.Provider())
 		plan, err := owner.BuildList(req, s)
 		require.NoError(t, err)
 		return plan
@@ -1061,6 +1068,7 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 			assert.ErrorIs(t, err, parse.ErrUnsupported, "raw policy SQL runs on no table of a provider that runs no SQL")
 			return
 		}
+		parsetest.Checked(t, assets.Provider())
 		_, err = assets.BuildList(req, raw)
 		assert.ErrorContains(t, err, "raw SQL cannot be applied to the aliased relation table")
 	})

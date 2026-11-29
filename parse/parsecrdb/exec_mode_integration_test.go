@@ -124,6 +124,89 @@ func mergePatch[T any](t *testing.T, r *parse.Resource[T], body string) *parse.R
 	return update
 }
 
+// A SQL builder on a resource whose tables no catalog check has read is
+// refused with ErrCatalogUnchecked, which names Provider.Check, rather than
+// building statements whose parameters CockroachDB would type itself. Once
+// Check has read the tables, the same call builds the typed statements,
+// which run under the simple protocol, where an untyped CITEXT array
+// compared or written fails. A relation to a table no check has read
+// refuses them again, until Check reads it.
+func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
+	config := people(t)
+	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	p, _ := crdbtest.ProviderOn(t, pool)
+	r := parse.MustResource[person](p, "people")
+	req, err := r.ParseList(url.Values{filter.ParamFilter: {`{"name":{"$in":["bob","CAROL"]}}`}})
+	require.NoError(t, err)
+	tags := mergePatch(t, r, `{"tags":["Bob","x"]}`)
+	tags.Key = parse.Key{"a"}
+	// Each builder's statements, which select or write the rows wanted.
+	builders := map[string]struct {
+		build func() ([]parse.Statement, error)
+		want  int
+	}{
+		"BuildList": {func() ([]parse.Statement, error) {
+			plan, err := r.BuildList(req, parse.Scope{})
+			if err != nil {
+				return nil, err
+			}
+			statements := []parse.Statement{plan.Page}
+			return statements, nil
+		}, 2},
+		"BuildUpdate": {func() ([]parse.Statement, error) {
+			plan, err := r.BuildUpdate(tags.Patch, parse.ByID("a"), parse.Scope{})
+			if err != nil {
+				return nil, err
+			}
+			statements := []parse.Statement{plan.Owner}
+			return statements, nil
+		}, 1},
+		"BuildUpdateBatch": {func() ([]parse.Statement, error) {
+			plan, err := r.BuildUpdateBatch([]parse.RowUpdate{*tags}, parse.Scope{}, parse.UpdateBatchLimits{})
+			if err != nil {
+				return nil, err
+			}
+			require.Len(t, plan.Chunks, 1)
+			require.NotNil(t, plan.Chunks[0].Owner)
+			statements := []parse.Statement{*plan.Chunks[0].Owner}
+			return statements, nil
+		}, 1},
+		"ListQuery": {func() ([]parse.Statement, error) {
+			_, err := r.ListQuery()
+			return nil, err
+		}, 0},
+	}
+	for name, b := range builders {
+		_, err := b.build()
+		require.ErrorIs(t, err, parse.ErrCatalogUnchecked, name)
+		require.ErrorContains(t, err, "parse: people: table people: not yet read by a catalog check: call Provider.Check before building statements", name)
+	}
+
+	require.NoError(t, p.Check(crdbtest.Context(t)))
+	for name, b := range builders {
+		statements, err := b.build()
+		require.NoError(t, err, name)
+		for _, stmt := range statements {
+			assert.Equal(t, b.want, countRows(t, pool, stmt), "%s: %s", name, stmt.SQL)
+		}
+	}
+	list, err := builders["BuildList"].build()
+	require.NoError(t, err)
+	assert.Contains(t, list[0].SQL, "::CITEXT[]", "the $in is typed")
+
+	handles := parse.MustResource[handle](p, "handles")
+	r.MustRelate("handles", parse.HasMany(handles, "person_id", parse.Indexed()))
+	_, err = r.BuildList(req, parse.Scope{})
+	require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
+	require.ErrorContains(t, err, "parse: people: table handles: not yet read by a catalog check")
+	require.NoError(t, p.Check(crdbtest.Context(t)))
+	_, err = r.BuildList(req, parse.Scope{})
+	require.NoError(t, err)
+}
+
 // CITEXT columns, scalar and array, a domain-typed one and an enum,
 // filtered, sought and written in every pgx execution mode, directly,
 // through a relation and through one to the table itself, which reads the

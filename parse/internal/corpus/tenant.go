@@ -86,6 +86,7 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 			assert.ErrorIs(t, err, parse.ErrTenantInvalid, "commands.tenant_id cannot hold it")
 			return
 		}
+		parsetest.Checked(t, devices.Provider())
 		_, err := devices.BuildList(nil, parse.Scope{Tenant: "3000000000"})
 		assert.ErrorIs(t, err, parse.ErrTenantInvalid, "commands.tenant_id cannot hold it")
 	})
@@ -125,6 +126,7 @@ func tenantIDs[T any](t *testing.T, b sqlBackend, db *sql.DB, r *parse.Resource[
 	if b.engine == Memory {
 		return parsetest.ItemIDs(listPage(t, r, req, parse.Scope{Tenant: tenant}).Items, id)
 	}
+	parsetest.Checked(t, r.Provider())
 	plan, err := r.BuildList(req, parse.Scope{Tenant: tenant})
 	require.NoError(t, err)
 	return parsetest.ItemIDs(dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...), func(row []any) int { return int(asInt64(t, row[0])) })

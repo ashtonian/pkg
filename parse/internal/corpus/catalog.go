@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/filter"
+	"github.com/ashtonian/pkg/parse/internal/parsetest"
 )
 
 // The catalog check (parse.Provider.Check): PostgreSQL's and CockroachDB's
@@ -297,6 +300,67 @@ func catalogTableCreatedLater(t *testing.T, engine Engine) {
 		require.NoError(t, p.Check(t.Context()))
 		require.NoError(t, listOf(t.Context(), t, res))
 		assert.Equal(t, []string{"cc_later"}, checkReads(recorder.take(t)))
+	})
+}
+
+// catalogBuildersBeforeCheck: a SQL builder types its statements by what
+// the catalog check has read. CockroachDB, which cannot type every
+// parameter itself, refuses to build over a table no read has found, the
+// resource's own or a relation's, until Check reads it
+// (parse.ErrCatalogUnchecked); PostgreSQL and SQLite build without one.
+// Each statement built selects the rows the filter admits.
+func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		levelType(t, db, b, "cc_level")
+		catalogLevelTable(t, db, "cc_first")
+		catalogLevelTable(t, db, "cc_second")
+		_, err := db.ExecContext(t.Context(), "CREATE TABLE cc_pairs (first_n bigint, second_n bigint, PRIMARY KEY (first_n, second_n))")
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), "INSERT INTO cc_first (n, level) VALUES (1, 'high'), (2, 'low'), (3, 'medium')")
+		require.NoError(t, err)
+		first := parse.MustResource[leveled](p, "cc_first", parse.PrimaryKey("n"))
+		req, err := first.ParseList(url.Values{filter.ParamFilter: {`{"level":{"$in":["high","medium"]}}`}})
+		require.NoError(t, err)
+		listed := func(t *testing.T) ([]int64, error) {
+			t.Helper()
+			plan, err := first.BuildList(req, parse.Scope{})
+			if err != nil {
+				return nil, err
+			}
+			rows := parsetest.ResourceRows(t, first, plan.Page)
+			ns := parsetest.ItemIDs(rows, func(l leveled) int64 { return l.N })
+			return ns, nil
+		}
+		refuses := b.engine == Cockroach
+
+		ns, err := listed(t)
+		if refuses {
+			require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
+			require.EqualError(t, err, "parse: cc_first: table cc_first: not yet read by a catalog check: call Provider.Check before building statements")
+		} else {
+			require.NoError(t, err, "a database that types every parameter itself needs no check")
+			assert.Equal(t, []int64{1, 3}, ns)
+		}
+		require.NoError(t, p.Check(t.Context()))
+		ns, err = listed(t)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{1, 3}, ns)
+
+		second := parse.MustResource[leveled](p, "cc_second", parse.PrimaryKey("n"))
+		require.NoError(t, first.Relate("seconds", parse.ManyToMany(second, parse.Through("cc_pairs", "first_n", "second_n"))))
+		ns, err = listed(t)
+		if refuses {
+			require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
+			require.EqualError(t, err, "parse: cc_first: tables cc_pairs, cc_second: not yet read by a catalog check: call Provider.Check before building statements")
+		} else {
+			require.NoError(t, err)
+			assert.Equal(t, []int64{1, 3}, ns)
+		}
+		require.NoError(t, p.Check(t.Context()))
+		ns, err = listed(t)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{1, 3}, ns)
 	})
 }
 

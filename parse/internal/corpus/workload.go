@@ -20,6 +20,7 @@ import (
 
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/filter"
+	"github.com/ashtonian/pkg/parse/internal/parsetest"
 )
 
 // The workload is the corpus's benchmark half: the catalog of
@@ -114,6 +115,7 @@ func openWorkload(t testing.TB, engine Engine) wlWorld {
 	p, db := b.open(t)
 	w := wlWorld{engine: engine, catalog: wlResources(t, p), db: db}
 	wlSeed(t, b, db)
+	parsetest.Checked(t, p)
 	return w
 }
 
