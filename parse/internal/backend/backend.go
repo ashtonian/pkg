@@ -216,6 +216,12 @@ type ListRequest struct {
 	// Expand are the relations whose related rows the page carries beside
 	// their keys; none of them is in Include.
 	Expand []Expansion
+	// Catalog is what the database's catalog declares of the tables the
+	// request's statements name, as the provider's check read it: a SQL
+	// executor compiles for its dialect typed by it
+	// (filter.Dialect.WithCatalog). Nil where the provider reads no
+	// catalog, or has read none yet.
+	Catalog core.Catalog
 }
 
 // Expansion is a relation a list expands (parse.Expandable): the related
@@ -261,6 +267,8 @@ type UpdateRequest struct {
 	Relations filter.RelationScope
 	Patch     *patch.ParsedPatch
 	Options   UpdateOptions
+	// Catalog types the update's statements (ListRequest.Catalog).
+	Catalog core.Catalog
 }
 
 // UpdateOptions are what an update writes beyond its patch.
@@ -295,6 +303,8 @@ type UpdateBatchRequest struct {
 	// that binds parameters sends; zero is its own default.
 	MaxParameters int
 	Options       UpdateOptions
+	// Catalog types the batch's statements (ListRequest.Catalog).
+	Catalog core.Catalog
 }
 
 // BatchRow is one row of an update batch: its key, its column patch, and

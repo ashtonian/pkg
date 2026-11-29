@@ -30,9 +30,88 @@ import (
 // (memberIn, containsAny), as PostgresDialect.ContainmentMaxValues bounds
 // containment: 0 is DefaultContainmentMaxValues, and a negative value
 // compares no set so.
+//
+// CockroachDB types a parameter from where it stands, and types two kinds
+// of column so that a parameter pgx binds cannot reach them in every
+// execution mode: under the simple protocol pgx writes an array as an
+// untyped literal ('{bob,CAROL}'), which CockroachDB types as STRING, and
+// no array of a CITEXT column, nor a CITEXT[] column, compares with or
+// takes a STRING; in the other modes it types a parameter written to a
+// domain-typed column (SET code = $1) as the domain, and reads a domain
+// parameter in no format pgx sends. The dialect a catalog types
+// (WithCatalog) casts those parameters to the type the catalog declares:
+// an array compared with a CITEXT column's values, or a CITEXT[] column,
+// to CITEXT[] (castArray), and a value written whole to a domain-typed
+// column to the domain's base type, or one written to a CITEXT[] column to
+// CITEXT[] (AssignedParam). It casts nothing else: an enum or a STRING
+// column, or a domain's compared with a value, types every parameter
+// itself, and a cast to STRING would refuse an enum's. The catalog tells
+// it a CITEXT[] column apart too, which CockroachDB appends to through no
+// function, in any mode (ArrayAppend).
 type CockroachDialect struct {
 	dialect.Cockroach
 	ContainmentMaxValues int
+	// catalog is the catalog the dialect types parameters by, nil for
+	// none: a pointer, so the dialect stays comparable.
+	catalog *core.Catalog
+}
+
+// WithCatalog is the dialect typing the parameters CockroachDB cannot
+// type itself by catalog (CockroachDialect).
+func (d CockroachDialect) WithCatalog(catalog core.Catalog) Dialect {
+	d.catalog = &catalog
+	return d
+}
+
+// column is what the dialect's catalog declares of column of table: none
+// without a catalog, or for a column it does not hold.
+func (d CockroachDialect) column(table, column string) (core.CatalogColumn, bool) {
+	if d.catalog == nil {
+		return core.CatalogColumn{}, false
+	}
+	return d.catalog.Column(table, column)
+}
+
+// declared is what the dialect's catalog declares of the column f reads
+// as stored (FieldSchema.storedColumn): none for a field that reads a path
+// or an expression, or without a catalog.
+func (d CockroachDialect) declared(f *FieldSchema) (core.CatalogColumn, bool) {
+	ref, ok := f.storedColumn()
+	if !ok {
+		return core.CatalogColumn{}, false
+	}
+	return d.column(ref.Table, ref.Column)
+}
+
+// castArray is param, an array bound to compare with f's values, cast to
+// CITEXT[] where the catalog declares f's column CITEXT or CITEXT[],
+// directly or through a domain (CockroachDialect).
+func (d CockroachDialect) castArray(f *FieldSchema, param string) string {
+	declared, ok := d.declared(f)
+	if !ok {
+		return param
+	}
+	switch declared.Base {
+	case "citext", "citext[]":
+		return param + "::CITEXT[]"
+	}
+	return param
+}
+
+// AssignedParam is param cast to the domain's base type when the catalog
+// declares column of table a domain, and to CITEXT[] when it declares the
+// column CITEXT[] (CockroachDialect); param otherwise.
+func (d CockroachDialect) AssignedParam(table, column, param string) string {
+	declared, ok := d.column(table, column)
+	switch {
+	case !ok:
+		return param
+	case declared.Domain:
+		return param + "::" + declared.Base
+	case declared.Base == "citext[]":
+		return param + "::CITEXT[]"
+	}
+	return param
 }
 
 // postgresFamily is a dialect of a database that reads PostgreSQL's SQL:
@@ -59,6 +138,10 @@ type postgresFamily interface {
 	// numberMember holds for a number member (decimals.Number) of jsonb
 	// kind kind (jsonb_typeof) and text text (->>).
 	numberMember(kind, text string) string
+	// castArray is param, an array bound to compare with f's values (a set,
+	// a key set, an array column's containment), as the database must be
+	// told it is typed: param itself where the database types it.
+	castArray(f *FieldSchema, param string) string
 }
 
 func (d CockroachDialect) containmentMaxValues() int {
@@ -601,9 +684,20 @@ func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func
 	return pgMergePatch(d, doc, patch, bind)
 }
 
-// ArrayAppend is PostgresDialect.ArrayAppend: CockroachDB reads the same SQL.
-func (CockroachDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
-	return pgArrayAppend(array, element, bind)
+// ArrayAppend is PostgresDialect.ArrayAppend, but for a column the catalog
+// declares CITEXT[] (WithCatalog): CockroachDB appends to one through no
+// function or operator, so it is appended to as STRING[] and cast back.
+func (d CockroachDialect) ArrayAppend(table, column, array string, element any, bind func(any) string) (string, error) {
+	declared, _ := d.column(table, column)
+	if declared.Base != "citext[]" {
+		return pgArrayAppend(array, element, bind)
+	}
+	appended, err := pgArrayAppend(array+"::STRING[]", element, bind)
+	if err != nil {
+		return "", err
+	}
+	typed := appended + "::CITEXT[]"
+	return typed, nil
 }
 
 // MemberDocument is PostgresDialect.MemberDocument: CockroachDB reads the same SQL.

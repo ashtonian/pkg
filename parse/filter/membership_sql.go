@@ -124,6 +124,7 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		if err != nil {
 			return "", err
 		}
+		column.stored = ColumnRef{Table: lookupTable, Column: c.Column}
 		sql, err := b.dialect.memberSet(column, members, true, bind)
 		if err != nil {
 			// The lookup is the server's: its values are no request's fault.

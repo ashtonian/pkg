@@ -1,6 +1,10 @@
 package backend
 
-import "context"
+import (
+	"context"
+
+	"github.com/ashtonian/pkg/parse/core"
+)
 
 // CatalogReader reads the catalog of a provider's database, which declares
 // the type of each column of the tables the application created: the root
@@ -17,24 +21,5 @@ type CatalogReader interface {
 	// provider's catalog timeout. A table the database lacks is absent
 	// from the catalog; a failure is the stage's
 	// (parse.StatementFailed).
-	ReadCatalog(ctx context.Context, table string, tables []string) (Catalog, error)
-}
-
-// Catalog is the columns of the tables a read covered, by table, each
-// table's by column name.
-type Catalog map[string]map[string]ColumnType
-
-// ColumnType is a column's type as the database's catalog declares it.
-type ColumnType struct {
-	// Type is the column's type, as the database names it.
-	Type string
-	// Domain reports that Type is a domain, whose values are Base's.
-	Domain bool
-	// Base is the type of the column's values: Type, or the type the
-	// domain Type is over, through any domain that is over in turn.
-	Base string
-	// Enum reports that Base is an enum, whose labels Labels holds in
-	// their sort order.
-	Enum   bool
-	Labels []string
+	ReadCatalog(ctx context.Context, table string, tables []string) (core.Catalog, error)
 }

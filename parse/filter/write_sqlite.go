@@ -58,7 +58,7 @@ func (SQLiteDialect) MergePatch(doc string, patch map[string]any, bind func(any)
 // element is bound as its JSON encoding — the one a full replace writes —
 // and read back through json(): a bound SQL value would be inserted as a
 // SQL scalar, so a Go true would land as the integer 1.
-func (SQLiteDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
+func (SQLiteDialect) ArrayAppend(_, _, array string, element any, bind func(any) string) (string, error) {
 	data, err := json.Marshal(element)
 	if err != nil {
 		return "", fmt.Errorf("encoding the appended element: %w", err)

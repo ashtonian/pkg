@@ -52,10 +52,10 @@ LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 // one statement, the stage core.StageCatalog of op, sent as any other
 // statement is, its acquire included, and bounded by the catalog timeout
 // under ctx (sqlexec.Catalog).
-func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.Catalog, error) {
+func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (core.Catalog, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.cfg.CatalogTimeout)
 	defer cancel()
-	catalog := backend.Catalog{}
+	catalog := core.Catalog{}
 	read := func(rows backend.Rows) error {
 		return scanCatalog(rows, catalog)
 	}
@@ -68,12 +68,12 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 
 // scanCatalog adds the rows of catalogSQL to catalog: each present table,
 // with each of its columns.
-func scanCatalog(rows backend.Rows, catalog backend.Catalog) error {
+func scanCatalog(rows backend.Rows, catalog core.Catalog) error {
 	for rows.Next() {
 		var (
 			table, column string
 			present       bool
-			c             backend.ColumnType
+			c             core.CatalogColumn
 		)
 		err := rows.Scan(&table, &present, &column, &c.Type, &c.Domain, &c.Base, &c.Enum, &c.Labels)
 		if err != nil {
@@ -84,7 +84,7 @@ func scanCatalog(rows backend.Rows, catalog backend.Catalog) error {
 		}
 		columns, ok := catalog[table]
 		if !ok {
-			columns = map[string]backend.ColumnType{}
+			columns = map[string]core.CatalogColumn{}
 			catalog[table] = columns
 		}
 		if column != "" {

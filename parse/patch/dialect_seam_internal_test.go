@@ -38,6 +38,10 @@ func refusesMember(member []string, name string) error {
 
 func (providerDialect) MarshalValue(value any, _ core.TypeInfo) (any, error) { return value, nil }
 
+func (providerDialect) AssignedParam(table, column, param string) string {
+	return "assigned(" + table + "." + column + ", " + param + ")"
+}
+
 func (providerDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	if t.Type == core.FieldTypeDecimal {
 		return "", refused("compare a decimal")
@@ -57,8 +61,8 @@ func (providerDialect) MergePatch(doc string, p map[string]any, bind func(any) s
 	return "merge(" + doc + ", " + bind(string(text)) + ")", nil
 }
 
-func (providerDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
-	return "append(" + array + ", " + bind(element) + ")", nil
+func (providerDialect) ArrayAppend(table, column, array string, element any, bind func(any) string) (string, error) {
+	return "append(" + table + "." + column + ", " + array + ", " + bind(element) + ")", nil
 }
 
 func (providerDialect) MemberDocument(expr string) (string, error) { return "doc(" + expr + ")", nil }
@@ -144,9 +148,17 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 			changed: `(changed("raw", merge("raw", ?1), json))`,
 			args:    []any{`{"a":1}`}},
 		{name: "an append", body: `[{"op":"array_append","path":"/tags","value":"x"}]`,
-			set:     `"tags" = append("tags", ?1)`,
-			changed: `(changed("tags", append("tags", ?1), array))`,
+			set:     `"tags" = append(things.tags, "tags", ?1)`,
+			changed: `(changed("tags", append(things.tags, "tags", ?1), array))`,
 			args:    []any{"x"}},
+		{name: "two appends", body: `[{"op":"array_append","path":"/tags","value":"x"},{"op":"array_append","path":"/tags","value":"y"}]`,
+			set:     `"tags" = append(things.tags, append(things.tags, "tags", ?1), ?2)`,
+			changed: `(changed("tags", append(things.tags, append(things.tags, "tags", ?1), ?2), array))`,
+			args:    []any{"x", "y"}},
+		{name: "a column written whole", body: `{"tags":["x"]}`,
+			set:     `"tags" = assigned(things.tags, ?1)`,
+			changed: `(changed("tags", assigned(things.tags, ?1), array))`,
+			args:    []any{[]any{"x"}}},
 		{name: "a member added", body: `[{"op":"add","path":"/doc/b/c","value":1}]`,
 			set:     `"doc" = set(doc("doc"), ?1, ?2)`,
 			pre:     `(object(doc("doc"), ?3))`,
@@ -167,7 +179,7 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 				parsed, err = ParseMergePatch([]byte(tc.body), seamSchema(t), nil)
 			}
 			require.NoError(t, err)
-			res, err := BuildPatchSQL(parsed, providerDialect{}, WithChangePredicate())
+			res, err := BuildPatchSQL(parsed, providerDialect{}, WithTable("things"), WithChangePredicate())
 			require.NoError(t, err)
 			assert.Equal(t, tc.set, res.SetClause)
 			assert.Equal(t, tc.pre, res.Precondition)

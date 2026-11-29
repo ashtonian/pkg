@@ -206,6 +206,8 @@ func rebaseField(f *FieldSchema, table, alias string, computed columnExprs, move
 		p.Table = alias
 		c.Path = &p
 	case f.Expr == "" && f.Table == table && !computed.computes(f):
+		// The alias reads the table's column, whose type it compares.
+		c.stored, _ = f.storedColumn()
 	default:
 		return nil, fmt.Errorf("field %s is not a column of %s and cannot be filtered through a relation", f.ExternalName, table)
 	}

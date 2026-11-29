@@ -9,11 +9,12 @@ import (
 	"github.com/ashtonian/pkg/parse/patch"
 )
 
-// A resource composes each request it runs (composeList, composeUpdate,
-// composeBatch), awaits its check against the database's catalog the
-// first time (checked), hands the request to its provider's executor with
-// a sink (sink.go), and builds the result from the rows the sink scanned
-// into T. Which statements run, in which order and round trips, is the
+// A resource awaits its check against the database's catalog the first
+// time it runs a request (checked), composes the request (composeList,
+// composeUpdate, composeBatch) with the catalog that check read, which
+// types its statements, hands it to its provider's executor with a sink
+// (sink.go), and builds the result from the rows the sink scanned into T.
+// Which statements run, in which order and round trips, is the
 // executor's: the SQL providers' is internal/sqlexec.
 
 // Provider is the provider the resource was built on (NewResource).
@@ -103,6 +104,10 @@ func listOptions(list *backend.ListRequest, opts []ListOption) {
 // facets and includes must describe exactly the page's rows under
 // concurrent writes.
 func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
+	err := r.checked(ctx)
+	if err != nil {
+		return nil, err
+	}
 	list, err := r.composeList(req, s)
 	if err != nil {
 		return nil, err
@@ -119,6 +124,10 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 // parsehttp.MaskPage narrows a List page. Without a mask it reads every
 // column, and each item carries every field.
 func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
+	err := r.checked(ctx)
+	if err != nil {
+		return nil, err
+	}
 	list, err := r.composeList(req, s)
 	if err != nil {
 		return nil, err
@@ -137,22 +146,18 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 }
 
 // list runs the composed list, which expands expand, on the resource's
-// executor and builds its page, once the resource and each resource it
-// expands are checked (checked): an expansion reads and orders the
-// target's rows.
+// executor and builds its page, once each resource it expands is checked
+// (checked), as the resource itself is before it composes the list: an
+// expansion reads and orders the target's rows.
 func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
-	err := r.checked(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for _, e := range expand {
-		err = e.exp.target.checked(ctx)
+		err := e.exp.target.checked(ctx)
 		if err != nil {
 			return nil, err
 		}
 	}
 	sink := &listSink[T]{r: r, list: list, expand: expand}
-	err = r.exec.List(ctx, list, sink)
+	err := r.exec.List(ctx, list, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -163,11 +168,11 @@ func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand
 // BuildFacets does, and counts the rows it matches by each facet it names;
 // nil when it names none.
 func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
-	list, err := r.composeList(req, s)
+	err := r.checked(ctx)
 	if err != nil {
 		return nil, err
 	}
-	err = r.checked(ctx)
+	list, err := r.composeList(req, s)
 	if err != nil {
 		return nil, err
 	}
@@ -219,11 +224,11 @@ func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
 // with computed columns (ReadExpr), reads those rows again, so a column
 // over a relation's pairs reads them as the update left them.
 func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target Target, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
-	req, err := r.composeUpdate(p, target, s, opts)
+	err := r.checked(ctx)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	err = r.checked(ctx)
+	req, err := r.composeUpdate(p, target, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
@@ -244,11 +249,11 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 // chunk by chunk, and as Unchanged the locked rows a SkipUnchanged owner
 // left as they were.
 func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, limits UpdateBatchLimits, opts ...UpdateOption) (UpdateResult[T], error) {
-	req, err := r.composeBatch(rows, s, limits, opts)
+	err := r.checked(ctx)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	err = r.checked(ctx)
+	req, err := r.composeBatch(rows, s, limits, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}

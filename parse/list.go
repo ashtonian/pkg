@@ -592,12 +592,15 @@ type ListPlan struct {
 // tenant floor (or governance), soft-delete masking and policy ANDed with
 // the request's filter, the request's sort with the key as the final keyset
 // column, the cursor's seek, search, and the count and facets when asked.
-// The SQL is the provider's dialect's. A nil req is a first page with no
-// filter; a request another resource parsed, a WithPaths view's or its
-// base's included, is ErrForeign. A provider that compiles no SQL refuses
-// it (ErrUnsupported). A request that expands relations (Expand) is
-// refused: List and ListPartial read an expansion's rows, which BuildList
-// compiles no statement for.
+// The SQL is the provider's dialect's, its parameters typed by the catalog
+// the provider's checks have read (Provider.Check), so that CockroachDB
+// takes them in every pgx execution mode; a statement built before any
+// check binds them as the database types them. A nil req is a first page
+// with no filter; a request another resource parsed, a WithPaths view's or
+// its base's included, is ErrForeign. A provider that compiles no SQL
+// refuses it (ErrUnsupported). A request that expands relations (Expand)
+// is refused: List and ListPartial read an expansion's rows, which
+// BuildList compiles no statement for.
 func (r *resourceCore) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
 	if len(req.expansions()) > 0 {
 		return nil, fmt.Errorf("parse: %s: BuildList: the list request expands %s, whose rows List and ListPartial read", r.table, strings.Join(req.Expand(), ", "))
@@ -636,9 +639,10 @@ func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
 // composeList composes req under scope s (BuildList) as the provider's
 // executor runs it: the floor, governance and policy merged into the
 // request's filter (filter.ComposeConstraints), the keyset, cursor, limit,
-// search, count and facets, at the request's instant, and the scope its
-// relations are reached under. A search on a provider without search is
-// ErrUnsupported.
+// search, count and facets, at the request's instant, the scope its
+// relations are reached under, and the catalog its statements are typed
+// by, what the provider's checks have read so far (Provider.typing). A
+// search on a provider without search is ErrUnsupported.
 func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListRequest, error) {
 	if req == nil {
 		req = &ListRequest{pageSize: r.pageSize, now: r.cfg.Now(), schema: r.filterSchema}
@@ -703,7 +707,7 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 	include := slices.DeleteFunc(slices.Clone(req.include), func(name string) bool {
 		return slices.ContainsFunc(req.expand, func(e listExpansion) bool { return e.name == name })
 	})
-	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand)}
+	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand), Catalog: r.provider.typing()}
 	return composed, nil
 }
 
@@ -883,15 +887,18 @@ func (r *resourceCore) ParseSort(sortParam string) (*filter.SortResult, error) {
 // parser's config, so ListFilter input is held to the same limits, codec
 // and clock as ParseFilter. When the type declares `parse:"...,search"`
 // fields, a ListSearch query composes the dialect's search predicate. A
-// computed column (ReadExpr) compiles as its expression. The error is
-// filter.NewListQuery's, for a key the list cannot end its keyset on, or
-// ErrUnsupported on a provider that compiles no SQL.
+// computed column (ReadExpr) compiles as its expression. Its parameters are
+// typed as BuildList's are, by the catalog the provider's checks have read
+// when it is called (Provider.Check). The error is filter.NewListQuery's,
+// for a key the list cannot end its keyset on, or ErrUnsupported on a
+// provider that compiles no SQL.
 func (r *resourceCore) ListQuery() (*filter.ListQuery, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
 	}
-	return newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, r.dialect, r.cfg)
+	typed := r.dialect.WithCatalog(r.provider.typing())
+	return newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, typed, r.cfg)
 }
 
 func newListQuery(fs *filter.ResourceSchema, ss *filter.SortSchema, search *filter.SearchSchema, d filter.Dialect, cfg *core.ParserConfig) (*filter.ListQuery, error) {

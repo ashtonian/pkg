@@ -183,8 +183,9 @@ func (p *UpdatePlan) HasRelations() bool { return p.compiled != nil && p.compile
 // ByFilter filter the resource did not parse is ErrForeign; a zero Target
 // is ErrNoTarget, and a key the key columns cannot hold ErrKeyInvalid;
 // Governance or IncludeDeleted is ErrUpdateScope. Update runs the plan;
-// the SQL is the provider's dialect's, and a provider that compiles no SQL
-// refuses it (ErrUnsupported).
+// the SQL is the provider's dialect's, typed as BuildList's is by the
+// catalog the provider's checks have read, and a provider that compiles no
+// SQL refuses it (ErrUnsupported).
 func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
@@ -214,7 +215,8 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 // composeUpdate composes p for target under scope s (BuildUpdate) as the
 // provider's executor runs it: the target's keys as the key columns hold
 // them, the WHERE's filter (updateFilter), the scope its relations are
-// reached under, and the options.
+// reached under, the options, and the catalog its statements are typed by
+// (composeList).
 func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scope, opts []UpdateOption) (backend.UpdateRequest, error) {
 	err := r.ownsPatch(p, "patch")
 	if err != nil {
@@ -246,7 +248,7 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options}
+	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, Catalog: r.provider.typing()}
 	return req, nil
 }
 
@@ -503,11 +505,11 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 }
 
 // BuildUpdateBatch compiles distinct column patches through the same typed
-// expressions, tenant/live floors and options as BuildUpdate. A row's patch
-// the resource did not parse is ErrForeign, and a row key the key column
-// cannot hold ErrKeyInvalid; relation changes and identity-column writes
-// fail before a plan is returned. UpdateBatch runs the plan; a provider
-// that compiles no SQL refuses it (ErrUnsupported).
+// expressions, tenant/live floors, options and catalog as BuildUpdate. A
+// row's patch the resource did not parse is ErrForeign, and a row key the
+// key column cannot hold ErrKeyInvalid; relation changes and
+// identity-column writes fail before a plan is returned. UpdateBatch runs
+// the plan; a provider that compiles no SQL refuses it (ErrUnsupported).
 func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, limits UpdateBatchLimits, opts ...UpdateOption) (*UpdateBatchPlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
@@ -531,9 +533,9 @@ func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, limits Up
 
 // composeBatch composes rows under scope within limits (BuildUpdateBatch)
 // as the provider's executor runs them: one scope and one instant for every
-// row, each row's key as the database holds it, the rows in key order, and
+// row, each row's key as the database holds it, the rows in key order,
 // each row's filter, the floor and policy ANDed with its own policy and
-// its key.
+// its key, and the catalog its statements are typed by (composeList).
 func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, limits UpdateBatchLimits, opts []UpdateOption) (backend.UpdateBatchRequest, error) {
 	common, err := r.bindUpdateScope(scope)
 	if err != nil {
@@ -602,7 +604,7 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, limits Update
 		}
 		batch[i] = backend.BatchRow{Key: row.Key, Patch: row.Patch, Where: where}
 	}
-	req := backend.UpdateBatchRequest{Resource: r.desc, Rows: batch, Relations: common.relations(), MaxParameters: limits.MaxParameters, Options: options}
+	req := backend.UpdateBatchRequest{Resource: r.desc, Rows: batch, Relations: common.relations(), MaxParameters: limits.MaxParameters, Options: options, Catalog: r.provider.typing()}
 	return req, nil
 }
 

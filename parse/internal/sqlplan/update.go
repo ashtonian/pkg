@@ -55,7 +55,8 @@ func (u *Update) HasRelations() bool { return len(u.relations) > 0 }
 // operations as well, and is compiled with Current and Conflict, so a
 // target row it does not apply to fails the update rather than being
 // skipped.
-func CompileUpdate(d filter.Dialect, req backend.UpdateRequest) (*Update, error) {
+func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, error) {
+	d := untyped.WithCatalog(req.Catalog)
 	res := req.Resource
 	sql, err := sqlOf(res)
 	if err != nil {
@@ -69,7 +70,7 @@ func CompileUpdate(d filter.Dialect, req backend.UpdateRequest) (*Update, error)
 	if err != nil {
 		return nil, err
 	}
-	set, err := update.SQL(d, renderOptions(req.Options)...)
+	set, err := update.SQL(d, renderOptions(res, req.Options)...)
 	if err != nil {
 		return nil, err
 	}
@@ -179,10 +180,11 @@ func compileWhere(d filter.Dialect, res *backend.Resource, where *filter.FilterA
 // A replace or an add writes one junction row per owner and value, so a
 // filter-targeted update that matches many rows writes as many pairs as its
 // rows times the patch's values: bound the target as the batch it is.
-func Relations(d filter.Dialect, req backend.UpdateRequest, plan *Update, owners []core.Key) ([]patch.RenderedRelationStatement, error) {
+func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, owners []core.Key) ([]patch.RenderedRelationStatement, error) {
 	if len(plan.relations) == 0 || len(owners) == 0 {
 		return nil, nil
 	}
+	d := untyped.WithCatalog(req.Catalog)
 	res := req.Resource
 	var out []patch.RenderedRelationStatement
 	for _, op := range plan.relations {
@@ -215,11 +217,12 @@ func Relations(d filter.Dialect, req backend.UpdateRequest, plan *Update, owners
 // The rows are held to the update's tenant and nothing else: the keys are
 // the rows the update wrote, which RETURNING reports whatever their deleted
 // column or the policy now say.
-func Reread(d filter.Dialect, req backend.UpdateRequest, plan *Update, owners []core.Key) (*Statement, error) {
+func Reread(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, owners []core.Key) (*Statement, error) {
 	res := req.Resource
 	if len(plan.relations) == 0 || !res.Computed || len(owners) == 0 {
 		return nil, nil
 	}
+	d := untyped.WithCatalog(req.Catalog)
 	sql, err := sqlOf(res)
 	if err != nil {
 		return nil, err
@@ -241,13 +244,14 @@ func Reread(d filter.Dialect, req backend.UpdateRequest, plan *Update, owners []
 	return stmt, nil
 }
 
-// renderOptions are the options an update's SQL is rendered with beyond
-// its placeholders' offset: the change predicate, for an update that skips
-// the rows it leaves unchanged.
-func renderOptions(o backend.UpdateOptions) []patch.PatchSQLOption {
+// renderOptions are the options an update of res's SQL is rendered with
+// beyond its placeholders' offset: the table it writes, whose columns the
+// dialect types the values it binds by, and the change predicate, for an
+// update that skips the rows it leaves unchanged.
+func renderOptions(res *backend.Resource, o backend.UpdateOptions) []patch.PatchSQLOption {
+	opts := []patch.PatchSQLOption{patch.WithTable(res.Table)}
 	if o.SkipUnchanged {
-		opts := []patch.PatchSQLOption{patch.WithChangePredicate()}
-		return opts
+		opts = append(opts, patch.WithChangePredicate())
 	}
-	return nil
+	return opts
 }

@@ -232,6 +232,27 @@ type FieldSchema struct {
 	// builder or an evaluator binds them to one element. It is unexported so
 	// that no declared column, whatever its name, reads as one.
 	role elementRole
+	// stored is the table column a field that reads one through something
+	// else holds its values in (storedColumn): the column of a key or a
+	// lookup read through its qualified name, of a field moved onto an
+	// alias of its table, or the array column of an element.
+	stored ColumnRef
+}
+
+// storedColumn is the table column whose values the field compares, the
+// one a database's catalog types (Dialect.WithCatalog): Column of Table,
+// or the column the field reads through an expression or an alias of it
+// (stored). A field that reads a path, or an expression of its own (a
+// column mapper's, a computed column's), compares no stored column.
+func (f *FieldSchema) storedColumn() (ColumnRef, bool) {
+	switch {
+	case f.stored != (ColumnRef{}):
+		return f.stored, true
+	case f.Path != nil || f.Expr != "" || f.Table == "":
+		return ColumnRef{}, false
+	}
+	ref := ColumnRef{Table: f.Table, Column: f.Column}
+	return ref, true
 }
 
 // AllowsOperator checks whether op is in the field's allowed operators list.

@@ -1,4 +1,4 @@
-//go:build unit
+//go:build unit || concurrency
 
 package parse
 
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
@@ -22,8 +23,8 @@ type checkedItem struct {
 }
 
 // itemsCatalog is the catalog of the items table.
-func itemsCatalog() backend.Catalog {
-	read := backend.Catalog{"items": {"id": {Type: "text", Base: "text"}}}
+func itemsCatalog() core.Catalog {
+	read := core.Catalog{"items": {"id": {Type: "text", Base: "text"}}}
 	return read
 }
 
@@ -32,10 +33,10 @@ func itemsCatalog() backend.Catalog {
 type scriptedReader struct {
 	mu    sync.Mutex
 	reads int
-	read  func(ctx context.Context, n int) (backend.Catalog, error)
+	read  func(ctx context.Context, n int) (core.Catalog, error)
 }
 
-func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, _ []string) (backend.Catalog, error) {
+func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, _ []string) (core.Catalog, error) {
 	s.mu.Lock()
 	s.reads++
 	n := s.reads
@@ -58,7 +59,7 @@ func checkedItems(t *testing.T, reader backend.CatalogReader) *Resource[checkedI
 // caller.
 func TestCheck_AnAbandonedReadAnswersNoOneElse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		reader := &scriptedReader{read: func(ctx context.Context, n int) (backend.Catalog, error) {
+		reader := &scriptedReader{read: func(ctx context.Context, n int) (core.Catalog, error) {
 			if n == 1 {
 				<-ctx.Done()
 				return nil, ctx.Err()
@@ -87,7 +88,7 @@ func TestCheck_AnAbandonedReadAnswersNoOneElse(t *testing.T) {
 func TestCheck_APanickingReadLeavesTheCheckPending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
-		reader := &scriptedReader{read: func(_ context.Context, n int) (backend.Catalog, error) {
+		reader := &scriptedReader{read: func(_ context.Context, n int) (core.Catalog, error) {
 			if n == 1 {
 				<-release
 				panic("an observer that panics")
@@ -120,7 +121,7 @@ func TestCheck_APanickingReadLeavesTheCheckPending(t *testing.T) {
 func TestCheck_ADeclarationDuringAReadIsReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
-		reader := &scriptedReader{read: func(_ context.Context, n int) (backend.Catalog, error) {
+		reader := &scriptedReader{read: func(_ context.Context, n int) (core.Catalog, error) {
 			if n == 1 {
 				<-release
 			}
@@ -145,7 +146,7 @@ func TestCheck_AFailedReadReachesEveryWaiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lost := errors.New("connection lost")
 		release := make(chan struct{})
-		reader := &scriptedReader{read: func(_ context.Context, n int) (backend.Catalog, error) {
+		reader := &scriptedReader{read: func(_ context.Context, n int) (core.Catalog, error) {
 			if n == 1 {
 				<-release
 				return nil, lost

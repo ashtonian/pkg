@@ -91,13 +91,30 @@ type catalog struct {
 	// so neither grows past the resources still in question.
 	unchecked map[*resourceCheck]struct{}
 	refused   map[*resourceCheck]struct{}
+	// columns are the tables every read so far found, each as the latest
+	// read of it found it, which the resources' statements are typed by
+	// (backend.ListRequest.Catalog): never nil, and replaced, never
+	// changed, so a request holds one for its life. It holds the tables
+	// the provider's resources name, and grows with them alone.
+	columns atomic.Pointer[core.Catalog]
 }
 
 // newCatalog is the check of the resources of provider, whose database's
 // catalog reader reads.
 func newCatalog(provider string, reader backend.CatalogReader) *catalog {
 	c := &catalog{provider: provider, reader: reader, unchecked: map[*resourceCheck]struct{}{}, refused: map[*resourceCheck]struct{}{}}
+	c.columns.Store(&core.Catalog{})
 	return c
+}
+
+// typing is the catalog the provider's statements are typed by
+// (catalog.columns): what the reads so far found, nil for a provider that
+// reads no catalog.
+func (p *Provider) typing() core.Catalog {
+	if p.catalog == nil {
+		return nil
+	}
+	return *p.catalog.columns.Load()
 }
 
 // resourceCheck is one resource's check, shared by every view of it (In,
@@ -293,10 +310,16 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 // settle answers each check f covers from read, the catalog f read, or
 // leaves it pending when the read failed with err, when the resource was
 // declared again since f was claimed, or when the catalog lacks a table it
-// names; then it ends f.
-func (c *catalog) settle(f *catalogFlight, read backend.Catalog, err error, abandoned bool) {
+// names; then it ends f. The tables read found join the catalog the
+// resources' statements are typed by (columns) before any verdict is
+// published, so a request that sees its resource's verdict sees them.
+func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, abandoned bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err == nil {
+		merged := c.columns.Load().Merged(read)
+		c.columns.Store(&merged)
+	}
 	for check, declared := range f.covers {
 		check.flight = nil
 		if err != nil || check.declared != declared {
@@ -438,7 +461,7 @@ func (s *checkSubject) addTable(table, relation string) {
 
 // judge is the verdict read, the catalog, gives the check of resource's
 // subject s; or, when the catalog lacks a table s names, why it gives none.
-func (s checkSubject) judge(resource string, read backend.Catalog) (*checkVerdict, error) {
+func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, error) {
 	var missing []error
 	for _, t := range s.tables {
 		_, ok := read[t.name]
@@ -478,7 +501,7 @@ func tableNotFound(resource string, t checkedTable) error {
 // mismatch is the *EnumMismatchError of c, a column of resource's, when
 // what the resource declares of it disagrees with declared, the catalog's
 // type of it; nil when they agree.
-func (c checkedColumn) mismatch(resource string, declared backend.ColumnType) error {
+func (c checkedColumn) mismatch(resource string, declared core.CatalogColumn) error {
 	if c.enum == nil && !declared.Enum {
 		return nil
 	}

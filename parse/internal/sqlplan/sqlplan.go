@@ -8,7 +8,10 @@
 // IncludeQueries, BuildUpdate, BuildUpdateBatch) return it. It reads a
 // resource through its descriptor (backend.Resource) and its SQL text
 // (backend.SQLResource), and imports neither the root package nor the
-// executor.
+// executor. Every entry point compiles for the dialect the request's
+// catalog types (backend.ListRequest.Catalog, filter.Dialect.WithCatalog),
+// so whoever compiles a request binds its parameters as its database takes
+// them.
 package sqlplan
 
 import (

@@ -25,8 +25,8 @@ var rawPlaceholderRe = regexp.MustCompile(`\$(\d+)`)
 // lists, facets and includes here, for patches (the methods
 // patch.SQLDialect and patch.RelationDialect name), and for a row scan
 // (StoresAsText). Nothing chooses SQL by which dialect it has, so a SQL
-// provider is one type implementing Dialect; PostgresDialect and
-// SQLiteDialect are the two there are.
+// provider is one type implementing Dialect; PostgresDialect,
+// CockroachDialect and SQLiteDialect are the three there are.
 type Dialect interface {
 	dialect.Dialect
 
@@ -99,6 +99,16 @@ type Dialect interface {
 	// column of type t: composite values (arrays, documents) as the
 	// database's driver takes them.
 	MarshalValue(value any, t core.TypeInfo) (any, error)
+
+	// WithCatalog is the dialect binding the parameters its database
+	// cannot type itself as catalog, the database's own catalog of the
+	// columns statements compare them with or write them to, declares
+	// those columns typed: a SQL provider compiles each request for the
+	// dialect its check's catalog types (parse.Provider.Check), and a
+	// statement compiled for the dialect without one binds as the database
+	// types it. CockroachDialect casts what CockroachDB types otherwise; a
+	// dialect whose database types every parameter is itself.
+	WithCatalog(catalog core.Catalog) Dialect
 
 	// elementRows is a FROM item yielding a row aliased alias per element
 	// of the array f holds — a JSON array document, an array path member or
@@ -219,15 +229,17 @@ type Dialect interface {
 	search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error)
 
 	// The SQL a patch writes, documented method by method where patch
-	// consumes it (patch.SQLDialect, patch.RelationDialect): a changed
-	// column's condition, written whole or by its members, an RFC 7396
-	// merge, a native array append, a JSON document member's read, set,
-	// removal and preconditions, and the rows a pair table's insert reads
-	// when no target table holds its values.
+	// consumes it (patch.SQLDialect, patch.RelationDialect): a value
+	// written whole as its column takes it, a changed column's condition,
+	// written whole or by its members, an RFC 7396 merge, a native array
+	// append, a JSON document member's read, set, removal and
+	// preconditions, and the rows a pair table's insert reads when no
+	// target table holds its values.
+	AssignedParam(table, column, param string) string
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	ChangedDocumentCondition(column, doc string) (string, error)
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
-	ArrayAppend(array string, element any, bind func(any) string) (string, error)
+	ArrayAppend(table, column, array string, element any, bind func(any) string) (string, error)
 	MemberDocument(expr string) (string, error)
 	SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error)
 	RemoveMember(doc string, member []string, bind func(any) string) (string, error)

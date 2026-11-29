@@ -22,6 +22,15 @@ import (
 // json_each predicates with PostgreSQL jsonb semantics.
 type SQLiteDialect struct{ dialect.SQLite }
 
+// WithCatalog is d: SQLite has no catalog of column types to type a
+// parameter by, and reads every value it binds as its column's affinity
+// takes it.
+func (d SQLiteDialect) WithCatalog(core.Catalog) Dialect { return d }
+
+// AssignedParam is param: SQLite stores a written value as its column's
+// affinity takes it.
+func (SQLiteDialect) AssignedParam(_, _, param string) string { return param }
+
 // Condition renders one predicate; see Dialect.Condition.
 func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
 	expr := FieldExpr(d, field)

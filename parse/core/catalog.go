@@ -1,0 +1,48 @@
+package core
+
+import "maps"
+
+// Catalog is what a database's catalog declares of the columns of tables:
+// by table, by the name statements quote it by, each table's columns by
+// name. A provider whose database has a catalog (PostgreSQL, CockroachDB)
+// reads it to check its resources against it (parse.Provider.Check), and a
+// dialect types the parameters its database cannot type itself by it
+// (filter.Dialect.WithCatalog). A Catalog handed on is not changed after.
+type Catalog map[string]map[string]CatalogColumn
+
+// CatalogColumn is a column's type as the database's catalog declares it.
+// Type names are as the database writes them (format_type): text, citext,
+// citext[], timestamp with time zone, an enum's or a domain's own name.
+type CatalogColumn struct {
+	// Type is the column's type.
+	Type string
+	// Domain reports that Type is a domain, whose values are Base's.
+	Domain bool
+	// Base is the type of the column's values: Type, or the type the
+	// domain Type is over, through any domain that is over in turn.
+	Base string
+	// Enum reports that Base is an enum, whose labels Labels holds in
+	// their sort order.
+	Enum   bool
+	Labels []string
+}
+
+// Column is what c declares of column of table, and whether it declares it.
+func (c Catalog) Column(table, column string) (CatalogColumn, bool) {
+	columns, ok := c[table]
+	if !ok {
+		return CatalogColumn{}, false
+	}
+	declared, ok := columns[column]
+	return declared, ok
+}
+
+// Merged is c with every table of read, which replaces c's of the same
+// name: c as a later read of the tables read names found them. Neither c
+// nor read is changed.
+func (c Catalog) Merged(read Catalog) Catalog {
+	merged := make(Catalog, len(c)+len(read))
+	maps.Copy(merged, c)
+	maps.Copy(merged, read)
+	return merged
+}

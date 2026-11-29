@@ -127,6 +127,7 @@ func newKeySet(table string, read func(column string) string, columns []string, 
 			return keySetOn{}, fmt.Errorf("key set on %s: column %s is %s; a key set compares scalar columns", table, c, types[i].Type)
 		}
 		fields[i] = keyField(c, read(c), types[i])
+		fields[i].stored = ColumnRef{Table: table, Column: c}
 	}
 	normalized := make([]core.Key, len(keys))
 	for i, k := range keys {
@@ -194,7 +195,7 @@ func pgKeyInRead(d postgresFamily, table string, read func(column string) string
 		return "", err
 	}
 	if len(s.fields) == 1 {
-		param, err := pgSetParam(s.fields[0], s.position(0), bind)
+		param, err := pgSetParam(d, s.fields[0], s.position(0), bind)
 		if err != nil {
 			return "", fmt.Errorf("key set on %s: %w", table, err)
 		}
@@ -224,8 +225,9 @@ func pgKeyInRead(d postgresFamily, table string, read func(column string) string
 
 // pgSetParam binds a set's members as the array `= ANY` compares f with:
 // a decimal's as numeric from their canonical text, any other type's as
-// its typed array (pgArray).
-func pgSetParam(f *FieldSchema, members []any, bind func(any) string) (string, error) {
+// its typed array (pgArray), as the dialect must be told it is typed
+// (castArray).
+func pgSetParam(d postgresFamily, f *FieldSchema, members []any, bind func(any) string) (string, error) {
 	if f.DataType == core.FieldTypeDecimal {
 		arr, err := typedSlice(members, core.DecimalText)
 		if err != nil {
@@ -237,7 +239,8 @@ func pgSetParam(f *FieldSchema, members []any, bind func(any) string) (string, e
 	if err != nil {
 		return "", err
 	}
-	return bind(arr), nil
+	param := d.castArray(f, bind(arr))
+	return param, nil
 }
 
 // KeyIn renders the key columns of table, each qualified by alias and

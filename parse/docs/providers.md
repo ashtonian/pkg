@@ -56,7 +56,8 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 - a key of inet or cidr values refused, since CockroachDB orders an `INET` by its prefix length before its network;
 - geo filters decided in exact SQL, native geo storage refused;
 - `SERIALIZABLE` transactions with retries, and follower reads;
-- not rendered around yet: a `$in` on a `CITEXT` column under pgx's simple protocol, and an update assigning a domain-typed column in its other execution modes, which CockroachDB refuses.
+- the parameters CockroachDB cannot type itself in some pgx execution modes, an array compared with a `CITEXT` column and a value written to a domain-typed or a `CITEXT[]` column, cast to the types the catalog check read, so every mode runs every statement;
+- an append to a `CITEXT[]` column, which CockroachDB serves through no function, made to it as `STRING[]` and cast back.
 
 ## Choosing
 

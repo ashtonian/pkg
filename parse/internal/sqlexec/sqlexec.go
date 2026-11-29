@@ -44,7 +44,7 @@ type Config struct {
 // tables, in one statement, a stage of op (core.StageCatalog), bounded by
 // the provider's catalog timeout (backend.CatalogReader).
 type Catalog interface {
-	ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.Catalog, error)
+	ReadCatalog(ctx context.Context, op backend.Request, tables []string) (core.Catalog, error)
 }
 
 // Provider is the backend.Provider of the SQL provider cfg describes. A
@@ -68,7 +68,7 @@ type catalogReader struct {
 	catalog   Catalog
 }
 
-func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (backend.Catalog, error) {
+func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (core.Catalog, error) {
 	op := c.observing.Request(table, core.OperationCheck)
 	return c.catalog.ReadCatalog(ctx, op, tables)
 }

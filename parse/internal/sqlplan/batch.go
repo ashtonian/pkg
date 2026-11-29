@@ -32,7 +32,8 @@ type Chunk struct {
 // statements bind at most req.MaxParameters parameters (the dialect's
 // conservative budget when zero). A row that changes relations, or writes
 // a member of a JSON document the stored row must decide, is refused.
-func CompileBatch(d filter.Dialect, req backend.UpdateBatchRequest) (*Batch, error) {
+func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batch, error) {
+	d := untyped.WithCatalog(req.Catalog)
 	sql, err := sqlOf(req.Resource)
 	if err != nil {
 		return nil, err
@@ -41,7 +42,7 @@ func CompileBatch(d filter.Dialect, req backend.UpdateBatchRequest) (*Batch, err
 	if maxParameters == 0 {
 		maxParameters = d.MaxParams()
 	}
-	options := renderOptions(req.Options)
+	options := renderOptions(req.Resource, req.Options)
 	batch := &Batch{Chunks: []Chunk{}}
 	var compiled []compiledRow
 	var offset int

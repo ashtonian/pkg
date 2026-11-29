@@ -26,7 +26,8 @@ type List struct {
 
 // CompileList compiles req's composed list for d (filter.ComposedList.Compile)
 // over the resource's projection.
-func CompileList(d filter.Dialect, req backend.ListRequest) (*List, error) {
+func CompileList(untyped filter.Dialect, req backend.ListRequest) (*List, error) {
+	d := untyped.WithCatalog(req.Catalog)
 	sql, err := sqlOf(req.Resource)
 	if err != nil {
 		return nil, err
@@ -72,10 +73,11 @@ func projectionOf(res *backend.Resource, sql *backend.SQLResource, columns []str
 // includes, its related keys for owners, the page's rows' keys normalized
 // (backend.ListSink.Keys), scoped as the list was. A field with nothing to
 // read compiles to no statement, and no owners need none.
-func Includes(d filter.Dialect, req backend.ListRequest, owners []core.Key) ([]filter.IncludeQuery, error) {
+func Includes(untyped filter.Dialect, req backend.ListRequest, owners []core.Key) ([]filter.IncludeQuery, error) {
 	if len(req.Include) == 0 || len(owners) == 0 {
 		return nil, nil
 	}
+	d := untyped.WithCatalog(req.Catalog)
 	schema := req.Resource.Schema
 	opts := []filter.IncludeQueryOption{filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(schema)}
 	out := make([]filter.IncludeQuery, 0, len(req.Include))
@@ -104,10 +106,11 @@ type Expansion struct {
 // normalized (backend.ListSink.Keys), scoped as the list was
 // (filter.BuildExpandQuery), each reading its target's columns. No owners
 // need none.
-func Expansions(d filter.Dialect, req backend.ListRequest, owners []core.Key) ([]Expansion, error) {
+func Expansions(untyped filter.Dialect, req backend.ListRequest, owners []core.Key) ([]Expansion, error) {
 	if len(req.Expand) == 0 || len(owners) == 0 {
 		return nil, nil
 	}
+	d := untyped.WithCatalog(req.Catalog)
 	out := make([]Expansion, len(req.Expand))
 	for i, e := range req.Expand {
 		sql, err := sqlOf(e.Target)

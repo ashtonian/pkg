@@ -3,13 +3,12 @@
 package parsecrdb_test
 
 import (
-	"errors"
 	"maps"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,12 +18,26 @@ import (
 	"github.com/ashtonian/pkg/parse/parsecrdb/internal/crdbtest"
 )
 
-// person is a row whose name is a CITEXT column and whose code a column of
-// a domain over STRING.
+// person is a row of the columns whose parameters CockroachDB cannot type
+// itself in some execution mode: a CITEXT name, a code and a stamp of
+// domains, over STRING and TIMESTAMPTZ, and CITEXT[] tags; and of an enum
+// mood, which it types, and which a parameter typed as STRING could not be
+// written to.
 type person struct {
-	ID   string `json:"id"   db:"id"   parse:"filter,sort"`
-	Name string `json:"name" db:"name" parse:"filter,sort,patch"`
-	Code string `json:"code" db:"code" parse:"filter,sort,patch"`
+	ID       string     `json:"id"        db:"id"        parse:"filter,sort"`
+	Name     string     `json:"name"      db:"name"      parse:"filter,sort,patch"`
+	Code     string     `json:"code"      db:"code"      parse:"filter,sort,patch"`
+	Tags     []string   `json:"tags"      db:"tags"      parse:"filter,patch"`
+	Mood     string     `json:"mood"      db:"mood"      parse:"filter,sort,patch" storage:"enum" enum:"sad,ok,happy"`
+	MentorID *string    `json:"mentor_id" db:"mentor_id" parse:"filter"`
+	SeenAt   *time.Time `json:"seen_at"   db:"seen_at"`
+}
+
+// handle is a person's handle, keyed by a CITEXT column.
+type handle struct {
+	ID       string `json:"id"        db:"id"        parse:"filter,sort"`
+	PersonID string `json:"person_id" db:"person_id" parse:"filter"`
+	Note     string `json:"note"      db:"note"      parse:"patch"`
 }
 
 // execModes are pgx's query execution modes, by name.
@@ -39,7 +52,8 @@ func execModes() map[string]pgx.QueryExecMode {
 	return modes
 }
 
-// people is a fresh schema holding three people, and its pool config.
+// people is a fresh schema holding three people, each the next one's
+// mentor, and two handles, and its pool config.
 func people(t *testing.T) *pgxpool.Config {
 	t.Helper()
 	config := crdbtest.PoolConfig(t)
@@ -48,8 +62,17 @@ func people(t *testing.T) *pgxpool.Config {
 	t.Cleanup(pool.Close)
 	for _, stmt := range []string{
 		`CREATE DOMAIN short_code AS STRING CHECK (length(VALUE) <= 8)`,
-		`CREATE TABLE people (id STRING PRIMARY KEY, name CITEXT NOT NULL, code short_code NOT NULL)`,
-		`INSERT INTO people VALUES ('a', 'Bob', 'x1'), ('b', 'Carol', 'x2'), ('c', 'dave', 'x3')`,
+		`CREATE DOMAIN seen_stamp AS TIMESTAMPTZ`,
+		`CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')`,
+		`CREATE TABLE people (id STRING PRIMARY KEY, name CITEXT NOT NULL, code short_code NOT NULL,
+			tags CITEXT[] NOT NULL, mood mood NOT NULL, mentor_id STRING, seen_at seen_stamp)`,
+		`INSERT INTO people VALUES
+			('a', 'Bob', 'x1', '{Bob,x}'::CITEXT[], 'happy', NULL, NULL),
+			('b', 'Carol', 'x2', '{carol}'::CITEXT[], 'ok', 'a', NULL),
+			('c', 'dave', 'x3', '{}'::CITEXT[], 'sad', 'b', NULL)`,
+		`CREATE TABLE handles (id CITEXT PRIMARY KEY, person_id STRING NOT NULL, note STRING NOT NULL DEFAULT '',
+			INDEX (person_id))`,
+		`INSERT INTO handles VALUES ('bob-h', 'a', ''), ('Carol-H', 'b', '')`,
 	} {
 		_, err = pool.Exec(crdbtest.Context(t), stmt)
 		require.NoError(t, err, stmt)
@@ -59,7 +82,7 @@ func people(t *testing.T) *pgxpool.Config {
 
 // listIDs lists r's rows for the query's values, every page of it, and
 // returns their ids in the order the pages hold them.
-func listIDs(t *testing.T, r *parse.Resource[person], query url.Values) ([]string, error) {
+func listIDs(t *testing.T, r *parse.Resource[person], query url.Values) []string {
 	t.Helper()
 	values := maps.Clone(query)
 	var ids []string
@@ -67,72 +90,85 @@ func listIDs(t *testing.T, r *parse.Resource[person], query url.Values) ([]strin
 		req, err := r.ParseList(values)
 		require.NoError(t, err)
 		page, err := r.List(crdbtest.Context(t), req, parse.Scope{})
-		if err != nil {
-			return ids, err
-		}
+		require.NoError(t, err)
 		for _, p := range page.Items {
 			ids = append(ids, p.ID)
 		}
 		if !page.PageInfo.HasNextPage {
-			return ids, nil
+			return ids
 		}
 		values.Set(filter.ParamCursor, string(page.PageInfo.EndCursor))
 	}
 }
 
-// refusedIn is the SQLSTATE CockroachDB answers a case with in each
-// execution mode it refuses the case in, by the mode's name.
-type refusedIn map[string]string
-
-// assertRunsOrRefused holds err to what the case does in mode: no error,
-// or CockroachDB's refusal with the SQLSTATE refused names.
-func assertRunsOrRefused(t *testing.T, refused refusedIn, mode string, err error) bool {
+// countRows runs stmt on pool and counts the rows it returns.
+func countRows(t *testing.T, pool *pgxpool.Pool, stmt parse.Statement) int {
 	t.Helper()
-	code, isRefused := refused[mode]
-	if !isRefused {
-		return assert.NoError(t, err)
+	rows, err := pool.Query(crdbtest.Context(t), stmt.SQL, stmt.Args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		n++
 	}
-	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	require.True(t, ok, "refused in %s with a server error: %v", mode, err)
-	assert.Equal(t, code, pgErr.Code, pgErr.Message)
-	return false
+	require.NoError(t, rows.Err())
+	return n
 }
 
-// A CITEXT column and a domain-typed one, filtered, sought and updated in
-// every pgx execution mode. CockroachDB v26.4 refuses two of them:
-//   - a CITEXT $in in the simple protocol, where pgx writes the set as an
-//     untyped array literal ('{bob,CAROL}') CockroachDB does not type as
-//     CITEXT[] (22023);
-//   - an update writing a domain-typed column in every mode but the simple
-//     protocol: CockroachDB types SET code = $1's parameter as the domain,
-//     and reads a domain parameter in no format pgx sends (XX000). The
-//     guarded update binds the same parameter in its change predicate too,
-//     which types it as STRING.
+// mergePatch is body parsed as r's merge patch.
+func mergePatch[T any](t *testing.T, r *parse.Resource[T], body string) *parse.RowUpdate {
+	t.Helper()
+	parsed, err := r.ParseMergePatch([]byte(body))
+	require.NoError(t, err)
+	update := &parse.RowUpdate{Patch: parsed}
+	return update
+}
+
+// CITEXT columns, scalar and array, a domain-typed one and an enum,
+// filtered, sought and written in every pgx execution mode, directly,
+// through a relation and through one to the table itself, which reads the
+// target under an alias. CockroachDB v26.4 types none of these parameters
+// itself in every mode: under the simple protocol pgx writes an array as an
+// untyped literal ('{bob,CAROL}'), which CockroachDB does not type as
+// CITEXT[]; in the other modes it types a parameter assigned to a domain
+// column (SET code = $1) as the domain, and reads a domain parameter in no
+// format pgx sends. The provider types each from the catalog its check
+// read: a request's, which runs before it compiles, or Provider.Check's,
+// before a statement is built. The catalog tells it a CITEXT[] column
+// apart too, which CockroachDB appends to through no function in any mode.
 func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 	config := people(t)
-	extended := refusedIn{"cache statement": "XX000", "cache describe": "XX000", "describe exec": "XX000", "exec": "XX000"}
 	lists := []struct {
-		name    string
-		values  url.Values
-		want    []string
-		refused refusedIn
+		name   string
+		values url.Values
+		want   []string
 	}{
-		{"citext $eq", url.Values{filter.ParamFilter: {`{"name":"BOB"}`}}, []string{"a"}, nil},
-		{"citext $in", url.Values{filter.ParamFilter: {`{"name":{"$in":["bob","CAROL"]}}`}}, []string{"a", "b"}, refusedIn{"simple protocol": "22023"}},
-		{"citext seek", url.Values{filter.ParamSort: {"name"}, filter.ParamPageSize: {"1"}}, []string{"a", "b", "c"}, nil},
-		{"domain $eq", url.Values{filter.ParamFilter: {`{"code":"x1"}`}}, []string{"a"}, nil},
-		{"domain $in", url.Values{filter.ParamFilter: {`{"code":{"$in":["x1","x2"]}}`}}, []string{"a", "b"}, nil},
-		{"domain seek", url.Values{filter.ParamSort: {"-code"}, filter.ParamPageSize: {"1"}}, []string{"c", "b", "a"}, nil},
+		{"citext $eq", url.Values{filter.ParamFilter: {`{"name":"BOB"}`}}, []string{"a"}},
+		{"citext $in", url.Values{filter.ParamFilter: {`{"name":{"$in":["bob","CAROL"]}}`}}, []string{"a", "b"}},
+		{"citext $nin", url.Values{filter.ParamFilter: {`{"name":{"$nin":["BOB"]}}`}}, []string{"b", "c"}},
+		{"citext seek", url.Values{filter.ParamSort: {"name"}, filter.ParamPageSize: {"1"}}, []string{"a", "b", "c"}},
+		{"citext array $contains", url.Values{filter.ParamFilter: {`{"tags":{"$contains":["BOB"]}}`}}, []string{"a"}},
+		{"citext array element $in", url.Values{filter.ParamFilter: {`{"tags":{"$some":{"$in":["BOB","CAROL"]}}}`}}, []string{"a", "b"}},
+		{"domain $eq", url.Values{filter.ParamFilter: {`{"code":"x1"}`}}, []string{"a"}},
+		{"domain $in", url.Values{filter.ParamFilter: {`{"code":{"$in":["x1","x2"]}}`}}, []string{"a", "b"}},
+		{"domain seek", url.Values{filter.ParamSort: {"-code"}, filter.ParamPageSize: {"1"}}, []string{"c", "b", "a"}},
+		{"enum $in", url.Values{filter.ParamFilter: {`{"mood":{"$in":["ok","sad"]}}`}}, []string{"b", "c"}},
+		{"enum seek", url.Values{filter.ParamSort: {"mood"}, filter.ParamPageSize: {"1"}}, []string{"c", "b", "a"}},
+		{"citext $in through a relation", url.Values{filter.ParamFilter: {`{"handles":{"$some":{"id":{"$in":["BOB-H"]}}}}`}}, []string{"a"}},
+		{"citext $in through an aliased relation", url.Values{filter.ParamFilter: {`{"mentor":{"$is":{"name":{"$in":["BOB"]}}}}`}}, []string{"b"}},
 	}
+	seen := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	updates := []struct {
 		name, patch string
 		opts        []parse.UpdateOption
-		refused     refusedIn
 	}{
-		{"citext update", `{"name":"Bob"}`, nil, nil},
-		{"citext guarded update", `{"name":"Bob"}`, []parse.UpdateOption{parse.SkipUnchanged()}, nil},
-		{"domain update", `{"code":"x1"}`, nil, extended},
-		{"domain guarded update", `{"code":"x1"}`, []parse.UpdateOption{parse.SkipUnchanged()}, nil},
+		{"citext update", `{"name":"Bob"}`, nil},
+		{"citext guarded update", `{"name":"Bob"}`, []parse.UpdateOption{parse.SkipUnchanged()}},
+		{"citext array update", `{"tags":["Bob","x"]}`, nil},
+		{"domain update", `{"code":"x1"}`, nil},
+		{"domain guarded update", `{"code":"x1"}`, []parse.UpdateOption{parse.SkipUnchanged()}},
+		{"domain stamp", `{"name":"Bob"}`, []parse.UpdateOption{parse.Stamp("seen_at", seen)}},
+		{"enum update", `{"mood":"happy"}`, nil},
 	}
 	for mode, execMode := range execModes() {
 		t.Run(mode, func(t *testing.T) {
@@ -143,22 +179,66 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 			t.Cleanup(pool.Close)
 			p, _ := crdbtest.ProviderOn(t, pool)
 			r := parse.MustResource[person](p, "people")
+			handles := parse.MustResource[handle](p, "handles")
+			r.MustRelate("handles", parse.HasMany(handles, "person_id", parse.Indexed()))
+			r.MustRelate("mentor", parse.BelongsTo(r, "mentor_id"))
 			for _, l := range lists {
 				t.Run(l.name, func(t *testing.T) {
-					ids, err := listIDs(t, r, l.values)
-					if assertRunsOrRefused(t, l.refused, mode, err) {
-						assert.Equal(t, l.want, ids)
-					}
+					assert.Equal(t, l.want, listIDs(t, r, l.values))
 				})
 			}
 			for _, u := range updates {
 				t.Run(u.name, func(t *testing.T) {
-					parsed, err := r.ParseMergePatch([]byte(u.patch))
+					update := mergePatch(t, r, u.patch)
+					res, err := r.Update(crdbtest.Context(t), update.Patch, parse.ByID("a"), parse.Scope{}, u.opts...)
 					require.NoError(t, err)
-					_, err = r.Update(crdbtest.Context(t), parsed, parse.ByID("a"), parse.Scope{}, u.opts...)
-					assertRunsOrRefused(t, u.refused, mode, err)
+					rows := len(res.Changed) + len(res.Unchanged)
+					assert.Equal(t, 1, rows)
 				})
 			}
+			t.Run("domain batch update", func(t *testing.T) {
+				first := mergePatch(t, r, `{"code":"x1"}`)
+				first.Key = parse.Key{"a"}
+				second := mergePatch(t, r, `{"code":"x2"}`)
+				second.Key = parse.Key{"b"}
+				rows := []parse.RowUpdate{*first, *second}
+				res, err := r.UpdateBatch(crdbtest.Context(t), rows, parse.Scope{}, parse.UpdateBatchLimits{})
+				require.NoError(t, err)
+				assert.Len(t, res.Changed, 2)
+			})
+			for name, opts := range map[string][]parse.UpdateOption{"citext array append": nil, "citext array guarded append": {parse.SkipUnchanged()}} {
+				t.Run(name, func(t *testing.T) {
+					appended, err := r.ParsePatch([]byte(`[{"op":"array_append","path":"/tags","value":"Y"},{"op":"array_append","path":"/tags","value":"z"}]`))
+					require.NoError(t, err)
+					res, err := r.Update(crdbtest.Context(t), appended, parse.ByID("c"), parse.Scope{}, opts...)
+					require.NoError(t, err)
+					require.Len(t, res.Changed, 1)
+					tags := res.Changed[0].Tags
+					assert.Equal(t, []string{"Y", "z"}, tags[len(tags)-2:])
+				})
+			}
+			t.Run("citext key set update", func(t *testing.T) {
+				update := mergePatch(t, handles, `{"note":"seen"}`)
+				res, err := handles.Update(crdbtest.Context(t), update.Patch, parse.ByIDs("BOB-H", "carol-h"), parse.Scope{})
+				require.NoError(t, err)
+				rows := len(res.Changed) + len(res.Unchanged)
+				assert.Equal(t, 2, rows, "the keys compare as CITEXT")
+			})
+			t.Run("statements built after Check", func(t *testing.T) {
+				built, _ := crdbtest.ProviderOn(t, pool)
+				b := parse.MustResource[person](built, "people")
+				err := built.Check(crdbtest.Context(t))
+				require.NoError(t, err)
+				req, err := b.ParseList(url.Values{filter.ParamFilter: {`{"name":{"$in":["bob","CAROL"]}}`}})
+				require.NoError(t, err)
+				list, err := b.BuildList(req, parse.Scope{})
+				require.NoError(t, err)
+				assert.Equal(t, 2, countRows(t, pool, list.Page), "a citext $in")
+				update := mergePatch(t, b, `{"code":"x1"}`)
+				plan, err := b.BuildUpdate(update.Patch, parse.ByID("a"), parse.Scope{})
+				require.NoError(t, err)
+				assert.Equal(t, 1, countRows(t, pool, plan.Owner), "a domain update")
+			})
 		})
 	}
 }

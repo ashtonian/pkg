@@ -151,7 +151,7 @@ func hasNestedObject(patch map[string]any) bool {
 // '{}', which takes the column's array type, so BIGINT[] and UUID[] columns
 // append as well as TEXT[]. It keeps element order; the UPDATE's row lock
 // serialises concurrent appenders without losing values.
-func (PostgresDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
+func (PostgresDialect) ArrayAppend(_, _, array string, element any, bind func(any) string) (string, error) {
 	return pgArrayAppend(array, element, bind)
 }
 

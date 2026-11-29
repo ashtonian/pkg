@@ -116,7 +116,8 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 		}
 		// The parameter takes the column's array type; the typed Go slice
 		// encodes into it.
-		return expr + " @> " + bind(arr), nil
+		param := d.castArray(field, bind(arr))
+		return expr + " @> " + param, nil
 	}
 
 	switch op {
@@ -192,19 +193,9 @@ func pgMemberSet(d postgresFamily, field *FieldSchema, members []any, in bool, b
 		}
 		return expr + " NOT IN (" + set + ")", nil
 	}
-	var param string
-	if field.DataType == core.FieldTypeDecimal {
-		arr, err := typedSlice(members, core.DecimalText)
-		if err != nil {
-			return "", fmt.Errorf("field %s: %w", field.ExternalName, err)
-		}
-		param = bind(arr) + "::text[]::numeric[]"
-	} else {
-		arr, err := pgFieldArray(field, field.DataType, members)
-		if err != nil {
-			return "", err
-		}
-		param = bind(arr)
+	param, err := pgSetParam(d, field, members, bind)
+	if err != nil {
+		return "", err
 	}
 	if in {
 		return expr + " = ANY(" + param + ")", nil
@@ -815,6 +806,8 @@ func (PostgresDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema 
 func pgScalarElement(f *FieldSchema, alias string) *FieldSchema {
 	e := bound(elementOf(f))
 	if f.Path == nil {
+		// Each element is a value of the array column, which types it.
+		e.stored, _ = f.storedColumn()
 		e.Table, e.Column, e.Expr = "", "", alias+".v"
 		return &e
 	}
@@ -900,6 +893,17 @@ func (PostgresDialect) enumOrder(expr string, _ *core.Enum) string { return expr
 
 // numberMember is pgNumberMember: jsonb writes a number plain.
 func (PostgresDialect) numberMember(kind, text string) string { return pgNumberMember(kind, text) }
+
+// WithCatalog is d: PostgreSQL types every parameter pgx binds itself, an
+// untyped literal (the simple protocol's) by the column it meets, a domain
+// parameter as its base type is read.
+func (d PostgresDialect) WithCatalog(core.Catalog) Dialect { return d }
+
+// castArray is param: PostgreSQL types an array by the column it meets.
+func (PostgresDialect) castArray(_ *FieldSchema, param string) string { return param }
+
+// AssignedParam is param: PostgreSQL types a written value by its column.
+func (PostgresDialect) AssignedParam(_, _, param string) string { return param }
 
 // nanLast is expr: float8 and numeric order NaN after +Infinity.
 func (PostgresDialect) nanLast(expr string, _ core.FieldType) string { return expr }
