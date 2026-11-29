@@ -6,14 +6,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/jsonvalue"
 	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/jsonkeys"
 )
 
@@ -26,7 +30,8 @@ var errJSONDecode = errors.New("custom JSON decoder rejected value")
 
 func (v *decodedJSON) UnmarshalJSON(raw []byte) error {
 	v.Calls++
-	if err := json.Unmarshal(raw, &v.Value); err != nil {
+	err := json.Unmarshal(raw, &v.Value)
+	if err != nil {
 		return err
 	}
 	if v.Value == "reject" {
@@ -35,52 +40,343 @@ func (v *decodedJSON) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// columnOf is the JSON column of target's field, its key validator
-// compiled for the field's type, as a scan's rules compile it.
-func columnOf(t *testing.T, target any) jsonColumn {
+// decodeHeld decodes src, a driver's value of a document column, into
+// target's zero value as a row scan does: held through the driver's scan,
+// then decoded.
+func decodeHeld(t *testing.T, target any, src any) error {
 	t.Helper()
 	field := reflect.ValueOf(target).Elem()
 	keys, err := jsonkeys.ValidatorFor(field.Type())
 	require.NoError(t, err)
-	column := jsonColumn{target: field, keys: keys}
-	return column
-}
-
-func TestJSONColumn_ReplacesOnlyAfterDecodeAndKeyValidation(t *testing.T) {
-	value := map[int]string{9: "retained"}
-	scan := columnOf(t, &value)
-	require.NoError(t, scan.Scan(`{"1":"one"}`))
-	assert.Equal(t, map[int]string{1: "one"}, value)
-	for _, input := range []string{`{"01":"lossy"}`, `{"1":"one","01":"collision"}`, `{"1":"one","1":"duplicate"}`, `{"2":`} {
-		require.Error(t, scan.Scan(input))
-		assert.Equal(t, map[int]string{1: "one"}, value)
+	held := heldDocument{column: &rowColumn{name: "doc", keys: keys}}
+	held.point(field)
+	err = held.Scan(src)
+	if err != nil {
+		return err
 	}
-	require.Error(t, scan.Scan(`null`))
-	assert.Equal(t, map[int]string{1: "one"}, value)
-	require.NoError(t, scan.Scan(nil))
-	assert.Nil(t, value)
-	assert.ErrorContains(t, scan.Scan(7), "JSON scan source must be string or []byte, got int")
+	return held.decode()
 }
 
-func TestJSONColumn_CustomDecoderAndPresence(t *testing.T) {
-	value := decodedJSON{Value: "old", Calls: 7}
-	scan := columnOf(t, &value)
-	require.NoError(t, scan.Scan([]byte(`"accepted"`)))
+func TestHeldDocument_DecodesOnlyPresentCanonicalDocuments(t *testing.T) {
+	var value map[int]string
+	require.NoError(t, decodeHeld(t, &value, `{"1":"one"}`))
+	assert.Equal(t, map[int]string{1: "one"}, value)
+	for _, input := range []string{`{"01":"lossy"}`, `{"1":"one","01":"collision"}`, `{"1":"one","1":"duplicate"}`, `{"2":`, `null`} {
+		var value map[int]string
+		require.Error(t, decodeHeld(t, &value, input), input)
+	}
+	var null map[int]string
+	require.NoError(t, decodeHeld(t, &null, nil))
+	assert.Nil(t, null)
+	assert.ErrorContains(t, decodeHeld(t, &null, 7), "JSON scan source must be string or []byte, got int")
+}
+
+func TestHeldDocument_CustomDecoderAndPresence(t *testing.T) {
+	var value decodedJSON
+	require.NoError(t, decodeHeld(t, &value, []byte(`"accepted"`)))
 	assert.Equal(t, decodedJSON{Value: "accepted", Calls: 1}, value)
-	require.ErrorIs(t, scan.Scan(`"reject"`), errJSONDecode)
-	assert.Equal(t, decodedJSON{Value: "accepted", Calls: 1}, value)
+	var rejected decodedJSON
+	require.ErrorIs(t, decodeHeld(t, &rejected, `"reject"`), errJSONDecode)
 
 	var raw json.RawMessage
-	require.NoError(t, columnOf(t, &raw).Scan(`null`))
+	require.NoError(t, decodeHeld(t, &raw, `null`))
 	assert.Equal(t, json.RawMessage(`null`), raw)
-	var dynamic any = "retained"
-	require.Error(t, columnOf(t, &dynamic).Scan(`null`))
-	assert.Equal(t, "retained", dynamic)
-	var pointer = new("retained")
-	require.Error(t, columnOf(t, &pointer).Scan(`null`))
-	assert.Equal(t, "retained", *pointer)
-	require.NoError(t, columnOf(t, &pointer).Scan(nil))
+	var dynamic any
+	require.Error(t, decodeHeld(t, &dynamic, `null`))
+	var pointer *string
+	require.Error(t, decodeHeld(t, &pointer, `null`))
+	require.NoError(t, decodeHeld(t, &pointer, nil))
 	assert.Nil(t, pointer)
+}
+
+// pgx hands a json or jsonb column's bytes, its own memory, to ScanBytes;
+// the document decoded from them shares none of it.
+func TestHeldDocument_ScanBytesCopiesTheDriversMemory(t *testing.T) {
+	var raw json.RawMessage
+	field := reflect.ValueOf(&raw).Elem()
+	held := heldDocument{column: &rowColumn{name: "doc"}}
+	held.point(field)
+	driver := []byte(`{"a":1}`)
+	require.NoError(t, held.ScanBytes(driver))
+	copy(driver, `{"b":2}`)
+	require.NoError(t, held.decode())
+	assert.JSONEq(t, `{"a":1}`, string(raw))
+
+	held.point(field)
+	require.NoError(t, held.ScanBytes(nil))
+	require.NoError(t, held.decode())
+}
+
+type scannedDocRow struct {
+	ID   string          `json:"id"   db:"id"`
+	Raw  json.RawMessage `json:"raw"  db:"raw"`
+	Tags []string        `json:"tags" db:"tags"`
+	At   time.Time       `json:"at"   db:"at"`
+}
+
+// handOver is how a fake driver hands a column's text to the scan.
+type handOver int
+
+const (
+	// asString hands it over as a string, as modernc.org/sqlite does TEXT.
+	asString handOver = iota
+	// asReusedBytes hands it to Scan as bytes in one buffer every column
+	// overwrites, which database/sql allows a driver's []byte.
+	asReusedBytes
+	// asScanBytes hands a document to ScanBytes in that buffer, as pgx does
+	// its read buffer.
+	asScanBytes
+)
+
+func (h handOver) String() string {
+	return [...]string{"string", "reused bytes", "ScanBytes"}[h]
+}
+
+// bytesScanner is pgx's pgtype.BytesScanner, which pgx plans ahead of
+// sql.Scanner for a json or jsonb column.
+type bytesScanner interface{ ScanBytes(v []byte) error }
+
+// fakeDriver scans rows of text into a scan's destinations: a holder's
+// column handed over as mode says, through buf, which every column of
+// every row reuses; a field's column as the string it is.
+type fakeDriver struct {
+	mode handOver
+	buf  []byte
+}
+
+func newFakeDriver(mode handOver) *fakeDriver {
+	driver := &fakeDriver{mode: mode, buf: make([]byte, 0, 256)}
+	return driver
+}
+
+func (d *fakeDriver) scan(row []any, dest []any) error {
+	for i, src := range row {
+		err := d.column(src, dest[i])
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *fakeDriver) column(src any, dest any) error {
+	field, isField := dest.(*string)
+	if isField {
+		*field = src.(string)
+		return nil
+	}
+	holder, takesBytes := dest.(bytesScanner)
+	if takesBytes && d.mode == asScanBytes {
+		return holder.ScanBytes(d.reuse(src))
+	}
+	scanner := dest.(sql.Scanner)
+	if d.mode == asString || src == nil {
+		return scanner.Scan(src)
+	}
+	return scanner.Scan(d.reuse(src))
+}
+
+// reuse copies src's text over the buffer's previous text; nil stays nil.
+func (d *fakeDriver) reuse(src any) []byte {
+	if src == nil {
+		return nil
+	}
+	d.buf = append(d.buf[:0], src.(string)...)
+	return d.buf
+}
+
+// clobber overwrites the whole buffer, as a driver's next read would.
+func (d *fakeDriver) clobber() {
+	d.buf = d.buf[:cap(d.buf)]
+	for i := range d.buf {
+		d.buf[i] = 'x'
+	}
+}
+
+// docRows are a result the fake driver scans, of rows of text.
+type docRows struct {
+	driver *fakeDriver
+	rows   [][]any
+	next   int
+}
+
+func (r *docRows) Next() bool {
+	r.next++
+	return r.next <= len(r.rows)
+}
+
+func (r *docRows) Scan(dest ...any) error {
+	return r.driver.scan(r.rows[r.next-1], dest)
+}
+
+func (*docRows) Err() error { return nil }
+
+func (*docRows) Documents() []string { return nil }
+
+// A result's rows reuse one scan's destinations and document buffers, and
+// the driver reuses its own buffer, yet no row's document shares memory
+// with either: every row reads as its text was after the rows after it are
+// scanned and the driver's buffer is overwritten, however the driver hands
+// the text over. A row whose document fails fails the result.
+func TestScanRowsOver_RowsShareNoDocumentMemory(t *testing.T) {
+	r := MustResource[scannedDocRow](compiling(filter.SQLiteDialect{}), "scanned_docs")
+	require.Equal(t, []string{"id", "raw", "tags", "at"}, r.ColumnNames())
+	at := time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC)
+	text := core.FormatTimestamp(at)
+	// Longest first: a later row's shorter text would show through an
+	// earlier row aliasing a buffer.
+	result := [][]any{
+		{"a", `{"n":1,"note":"the longest document of the result"}`, `["x","y","w"]`, text},
+		{"b", `{"n":22}`, `["z"]`, text},
+		{"c", nil, nil, text},
+		{"d", `{"n":3}`, `[]`, text},
+	}
+	for _, mode := range []handOver{asString, asReusedBytes, asScanBytes} {
+		t.Run(mode.String(), func(t *testing.T) {
+			driver := newFakeDriver(mode)
+			items, err := r.scanRowsOver(&docRows{driver: driver, rows: result}, nil)
+			require.NoError(t, err)
+			driver.clobber()
+			require.Len(t, items, 4)
+			assert.JSONEq(t, `{"n":1,"note":"the longest document of the result"}`, string(items[0].Raw))
+			assert.Equal(t, []string{"x", "y", "w"}, items[0].Tags)
+			assert.JSONEq(t, `{"n":22}`, string(items[1].Raw))
+			assert.Equal(t, []string{"z"}, items[1].Tags)
+			assert.Nil(t, items[2].Raw)
+			assert.Nil(t, items[2].Tags)
+			assert.JSONEq(t, `{"n":3}`, string(items[3].Raw))
+			assert.Equal(t, []string{}, items[3].Tags)
+			for _, item := range items {
+				assert.Equal(t, at, item.At)
+			}
+		})
+	}
+
+	failing := [][]any{{"a", `{"n":1}`, `["x"]`, text}, {"b", `{"n":`, `[]`, text}}
+	items, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: failing}, nil)
+	require.ErrorContains(t, err, "column raw")
+	assert.Nil(t, items)
+}
+
+// Scans through one RowScanner from many goroutines at once each take a
+// pooled state of their own: every row reads as its own driver wrote it,
+// after every goroutine's scans and with each driver's buffer overwritten.
+func TestRowScanner_ConcurrentScansShareNoState(t *testing.T) {
+	r := MustResource[scannedDocRow](compiling(filter.SQLiteDialect{}), "scanned_docs")
+	scanner, err := r.RowScanner()
+	require.NoError(t, err)
+	text := core.FormatTimestamp(time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC))
+	const goroutines, rowsEach = 8, 50
+	scanned := make([][]scannedDocRow, goroutines)
+	failures := make([]error, goroutines)
+	var wg sync.WaitGroup
+	for g := range goroutines {
+		wg.Go(func() {
+			driver := newFakeDriver(handOver(g % 3))
+			for i := range rowsEach {
+				id := fmt.Sprintf("%d-%d", g, i)
+				row := []any{id, fmt.Sprintf(`{"g":%d,"i":%d}`, g, i), fmt.Sprintf(`[%q]`, id), text}
+				item, err := scanner.Scan(func(dest ...any) error { return driver.scan(row, dest) })
+				if err != nil {
+					failures[g] = err
+					return
+				}
+				scanned[g] = append(scanned[g], item)
+			}
+			driver.clobber()
+		})
+	}
+	wg.Wait()
+	for g := range goroutines {
+		require.NoError(t, failures[g])
+		require.Len(t, scanned[g], rowsEach)
+		for i, item := range scanned[g] {
+			id := fmt.Sprintf("%d-%d", g, i)
+			assert.Equal(t, id, item.ID)
+			assert.JSONEq(t, fmt.Sprintf(`{"g":%d,"i":%d}`, g, i), string(item.Raw))
+			assert.Equal(t, []string{id}, item.Tags)
+		}
+	}
+}
+
+type rawDocRow struct {
+	ID  string          `json:"id"  db:"id"`
+	Raw json.RawMessage `json:"raw" db:"raw"`
+	At  time.Time       `json:"at"  db:"at"`
+}
+
+// A row scan allocates only what decoding the row's document allocates,
+// and none of its destinations or holders: a result of ten times the rows
+// allocates that decode's allocations a row more, beside the result's
+// growth. The decode's own count is measured, as encoding/json and
+// jsonvalue make it.
+func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
+	r := MustResource[rawDocRow](compiling(filter.SQLiteDialect{}), "raw_docs")
+	decode := rawDocDecodeAllocs(t)
+	var scanErr error
+	allocs := func(n int) float64 {
+		result := make([][]any, n)
+		for i := range result {
+			result[i] = rawDocText()
+		}
+		return testing.AllocsPerRun(20, func() {
+			_, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: result}, nil)
+			if err != nil {
+				scanErr = err
+			}
+		})
+	}
+	few, many := allocs(10), allocs(100)
+	require.NoError(t, scanErr)
+	perRow := (many - few) / 90
+	assert.LessOrEqual(t, perRow, decode+0.1, "allocations a row: %.0f for 10 rows, %.0f for 100, %.0f a decode", few, many, decode)
+}
+
+// A row scanned on its own through a RowScanner allocates only what
+// decoding its document allocates: its destinations, its holders and the
+// row it is scanned into come from the scanner's pool.
+func TestRowScanner_AllocatesOnlyTheRowsValues(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates, and sync.Pool drops entries at random")
+	}
+	r := MustResource[rawDocRow](compiling(filter.SQLiteDialect{}), "raw_docs")
+	scanner, err := r.RowScanner()
+	require.NoError(t, err)
+	decode := rawDocDecodeAllocs(t)
+	driver := newFakeDriver(asString)
+	row := rawDocText()
+	scanRow := func(dest ...any) error { return driver.scan(row, dest) }
+	var scanErr error
+	perRow := testing.AllocsPerRun(100, func() {
+		_, scanErr = scanner.Scan(scanRow)
+	})
+	require.NoError(t, scanErr)
+	assert.LessOrEqual(t, perRow, decode, "allocations a row: %.0f, %.0f a decode", perRow, decode)
+}
+
+// rawDocText is a rawDocRow's columns as SQLite's text.
+func rawDocText() []any {
+	at := core.FormatTimestamp(time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC))
+	row := []any{"id", `{"n":1}`, at}
+	return row
+}
+
+// rawDocDecodeAllocs is the allocations decoding rawDocText's document
+// into a zero field takes, as encoding/json and jsonvalue make them.
+func rawDocDecodeAllocs(t *testing.T) float64 {
+	t.Helper()
+	doc := []byte(rawDocText()[1].(string))
+	var decoded json.RawMessage
+	var decodeErr error
+	decode := testing.AllocsPerRun(20, func() {
+		decoded = nil
+		decodeErr = jsonvalue.UnmarshalPresent(doc, &decoded)
+	})
+	require.NoError(t, decodeErr)
+	return decode
 }
 
 // A timestamp column answers in UTC, whatever location the driver's

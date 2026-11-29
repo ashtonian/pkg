@@ -3,6 +3,7 @@ package parse
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
@@ -240,25 +241,28 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 // columns the resource reads, or over every one when columns is nil. A
 // provider that reports which of the result's columns are documents
 // (backend.Rows.Documents) does so once the first row is read; they decode
-// as stored documents, so their rules are built then.
+// as stored documents, so their rules, and the scan every row reuses, are
+// built then. Each row is scanned in place, into the result's next element.
 func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, error) {
 	var (
-		out   []T
-		rules *rowRules
+		out  []T
+		scan *rowScan
 	)
 	for rows.Next() {
-		if rules == nil {
-			var err error
-			rules, err = r.rulesFor(columns, rows.Documents())
+		if scan == nil {
+			rules, err := r.rulesFor(columns, rows.Documents())
 			if err != nil {
 				return nil, err
 			}
+			scan = newRowScan(rules)
 		}
-		item, err := scanRow[T](rules, rows.Scan)
+		var zero T
+		out = append(out, zero)
+		item := reflect.ValueOf(&out[len(out)-1]).Elem()
+		err := scan.row(item, rows.Scan)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, item)
 	}
 	err := rows.Err()
 	if err != nil {

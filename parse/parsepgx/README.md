@@ -152,9 +152,9 @@ Use a direct connection or a pooler in transaction (or session) mode for the sec
 
 Declared JSON columns and inferred PostgreSQL JSON/JSONB results decode as typed Go values: a stored JSON string becomes a Go string, and JSON-encoded bytes become the decoded byte slice. Native text, bytea and array columns retain pgx's normal codecs.
 
-SQL NULL resets the destination field. A present JSON document decodes into a fresh candidate, with custom JSON decoders called once; canonical map keys and recognized struct-member names are checked before assignment. Lossy spellings such as `{"01":1}` into `map[int]int` are rejected. Custom JSON subtrees, interfaces and `json.RawMessage` retain their documented opaque representation.
+SQL NULL leaves the destination field zero. A present JSON document decodes into its field once the row's scan has returned, with custom JSON decoders called once, and its canonical map keys and recognized struct-member names are checked; pgx hands the column's bytes over without copying them first (`pgtype.BytesScanner`), and the scan holds them in a buffer it reuses from row to row. Lossy spellings such as `{"01":1}` into `map[int]int` are rejected. Custom JSON subtrees, interfaces and `json.RawMessage` retain their documented opaque representation.
 
-A present JSON `null` cannot be represented by a nil map, slice, pointer or interface without losing its distinction from SQL NULL; use `json.RawMessage` to retain that document. Decoding and key-validation failures preserve the prior destination. Lists, empty-patch reads and update results use the same decoding boundary.
+A present JSON `null` cannot be represented by a nil map, slice, pointer or interface without losing its distinction from SQL NULL; use `json.RawMessage` to retain that document. A row whose document fails to decode or its key check is not returned: the read fails with an error naming the column. Lists, empty-patch reads and update results use the same decoding boundary.
 
 ## Consistency
 
