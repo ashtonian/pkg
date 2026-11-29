@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/ashtonian/pkg/compare/parse/parsesql/v0.21.0...parse/parsesql/v0.21.1) (2026-11-29)
+
+
+### Miscellaneous Chores
+
+* **parse/parsesql:** Synchronize parse versions
+
 ## [0.21.0](https://github.com/ashtonian/pkg/compare/parse/parsesql/v0.20.0...parse/parsesql/v0.21.0) (2026-11-29)
 
 

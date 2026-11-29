@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/ashtonian/pkg/compare/config/v0.14.0...config/v0.14.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* adopt the pinned Go lint release and apply its statement rules ([#482](https://github.com/ashtonian/pkg/issues/482)) ([40358e5](https://github.com/ashtonian/pkg/commit/40358e57f80defa57627d77fa05a102fe56d6a42))
+
 ## [0.14.0](https://github.com/ashtonian/pkg/compare/config/v0.13.1...config/v0.14.0) (2026-11-23)
 
 

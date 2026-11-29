@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/ashtonian/pkg/compare/state/v0.2.0...state/v0.2.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* adopt the pinned Go lint release and apply its statement rules ([#482](https://github.com/ashtonian/pkg/issues/482)) ([40358e5](https://github.com/ashtonian/pkg/commit/40358e57f80defa57627d77fa05a102fe56d6a42))
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/state/v0.1.0...state/v0.2.0) (2026-11-08)
 
 

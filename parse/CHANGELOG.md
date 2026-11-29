@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/ashtonian/pkg/compare/parse/v0.21.0...parse/v0.21.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* adopt the pinned Go lint release and apply its statement rules ([#482](https://github.com/ashtonian/pkg/issues/482)) ([40358e5](https://github.com/ashtonian/pkg/commit/40358e57f80defa57627d77fa05a102fe56d6a42))
+
 ## [0.21.0](https://github.com/ashtonian/pkg/compare/parse/v0.20.0...parse/v0.21.0) (2026-11-29)
 
 
