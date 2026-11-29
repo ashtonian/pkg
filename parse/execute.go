@@ -203,7 +203,7 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	sink := &updateSink[T]{r: r}
+	sink := &updateSink[T]{r: r, keys: len(req.Keys)}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
 		return UpdateResult[T]{}, err
@@ -234,7 +234,7 @@ func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope
 
 // scanRows scans rows, a result's over Columns, through the row contract.
 func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
-	return r.scanRowsOver(rows, nil)
+	return r.scanRowsOver(rows, nil, 0)
 }
 
 // scanRowsOver scans rows, a result's over columns, a subsequence of the
@@ -243,7 +243,12 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 // (backend.Rows.Documents) does so once the first row is read; they decode
 // as stored documents, so their rules, and the scan every row reuses, are
 // built then. Each row is scanned in place, into the result's next element.
-func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, error) {
+//
+// capacity is the rows the result is allocated for when its first row
+// arrives: no more than the caller knows the result can hold, so a result
+// that holds them never grows, and one that holds more grows as append
+// grows it. An empty result allocates nothing.
+func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string, capacity int) ([]T, error) {
 	var (
 		out  []T
 		scan *rowScan
@@ -255,6 +260,7 @@ func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, er
 				return nil, err
 			}
 			scan = newRowScan(rules)
+			out = make([]T, 0, capacity)
 		}
 		var zero T
 		out = append(out, zero)

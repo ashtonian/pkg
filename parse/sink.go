@@ -40,7 +40,8 @@ type pageInclude struct {
 }
 
 func (s *listSink[T]) Page(rows backend.Rows) error {
-	items, err := s.r.scanRowsOver(rows, s.list.Columns)
+	capacity := s.r.pageCapacity(s.list.List.Limit())
+	items, err := s.r.scanRowsOver(rows, s.list.Columns, capacity)
 	s.items = items
 	return err
 }
@@ -139,6 +140,9 @@ func (s *querySink[T]) Rows(rows backend.Rows) error {
 // updateSink splits an update's target rows (backend.UpdateSink).
 type updateSink[T any] struct {
 	r *Resource[T]
+	// keys counts the target's keys, the most rows each of the update's
+	// results holds; none for a filter's target.
+	keys int
 	// targets are the rows Targets read, every target as it stood, once
 	// targetsRead.
 	targets     []T
@@ -149,19 +153,19 @@ type updateSink[T any] struct {
 }
 
 func (s *updateSink[T]) Targets(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.targets, s.targetsRead = items, true
 	return err
 }
 
 func (s *updateSink[T]) Changed(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.changed = items
 	return err
 }
 
 func (s *updateSink[T]) Unchanged(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.unchanged = items
 	return err
 }
@@ -196,7 +200,7 @@ func (s *updateSink[T]) Keys() (changed, unchanged []core.Key, err error) {
 
 func (s *updateSink[T]) RelationRows(n int64) { s.relations += n }
 
-func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r} }
+func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r, keys: s.keys} }
 
 func (s *updateSink[T]) result() UpdateResult[T] {
 	res := UpdateResult[T]{Changed: s.changed, Unchanged: s.unchanged, RelationRows: s.relations}
@@ -220,7 +224,8 @@ type batchPart[T any] struct {
 }
 
 func (s *batchSink[T]) Targets(keys []core.Key, rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	// A part reads at most its keys' rows, a chunk's (UpdateBatchLimits).
+	items, err := s.r.scanRowsOver(rows, nil, len(keys))
 	s.parts = append(s.parts, batchPart[T]{keys: keys, targets: items})
 	return err
 }
@@ -246,7 +251,8 @@ func (s *batchSink[T]) Changed(part int, rows backend.Rows) error {
 	if part < 0 || part >= len(s.parts) {
 		return fmt.Errorf("parse: %s: update batch part %d of %d", s.r.table, part, len(s.parts))
 	}
-	items, err := s.r.scanRows(rows)
+	// A part writes at most the targets it read.
+	items, err := s.r.scanRowsOver(rows, nil, len(s.parts[part].targets))
 	s.parts[part].changed = items
 	return err
 }

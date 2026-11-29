@@ -234,7 +234,7 @@ func TestScanRowsOver_RowsShareNoDocumentMemory(t *testing.T) {
 	for _, mode := range []handOver{asString, asReusedBytes, asScanBytes} {
 		t.Run(mode.String(), func(t *testing.T) {
 			driver := newFakeDriver(mode)
-			items, err := r.scanRowsOver(&docRows{driver: driver, rows: result}, nil)
+			items, err := r.scanRowsOver(&docRows{driver: driver, rows: result}, nil, 0)
 			require.NoError(t, err)
 			driver.clobber()
 			require.Len(t, items, 4)
@@ -253,7 +253,7 @@ func TestScanRowsOver_RowsShareNoDocumentMemory(t *testing.T) {
 	}
 
 	failing := [][]any{{"a", `{"n":1}`, `["x"]`, text}, {"b", `{"n":`, `[]`, text}}
-	items, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: failing}, nil)
+	items, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: failing}, nil, 0)
 	require.ErrorContains(t, err, "column raw")
 	assert.Nil(t, items)
 }
@@ -306,10 +306,11 @@ type rawDocRow struct {
 }
 
 // A row scan allocates only what decoding the row's document allocates,
-// and none of its destinations or holders: a result of ten times the rows
-// allocates that decode's allocations a row more, beside the result's
-// growth. The decode's own count is measured, as encoding/json and
-// jsonvalue make it.
+// and none of its destinations or holders, and a result allocated for its
+// rows never grows: a result of ten times the rows, each allocated for its
+// rows, allocates that decode's allocations a row more and nothing else.
+// The decode's own count is measured, as encoding/json and jsonvalue make
+// it.
 func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -323,7 +324,7 @@ func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
 			result[i] = rawDocText()
 		}
 		return testing.AllocsPerRun(20, func() {
-			_, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: result}, nil)
+			_, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: result}, nil, n)
 			if err != nil {
 				scanErr = err
 			}
@@ -332,7 +333,7 @@ func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
 	few, many := allocs(10), allocs(100)
 	require.NoError(t, scanErr)
 	perRow := (many - few) / 90
-	assert.LessOrEqual(t, perRow, decode+0.1, "allocations a row: %.0f for 10 rows, %.0f for 100, %.0f a decode", few, many, decode)
+	assert.LessOrEqual(t, perRow, decode, "allocations a row: %.0f for 10 rows, %.0f for 100, %.0f a decode", few, many, decode)
 }
 
 // A row scanned on its own through a RowScanner allocates only what
