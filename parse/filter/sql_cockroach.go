@@ -242,6 +242,10 @@ func (CockroachDialect) checkKeyType(t core.FieldType) error {
 // a network key.
 func (CockroachDialect) networkOrder(expr string, _ core.FieldType) string { return expr }
 
+// enumOrder is PostgresDialect.enumOrder: CockroachDB orders an ENUM by
+// its labels' declared order too.
+func (CockroachDialect) enumOrder(expr string, _ *core.Enum) string { return expr }
+
 // ReadColumn reads network and interval values as text, as
 // PostgresDialect.ReadColumn does, an interval through intervalText.
 func (d CockroachDialect) ReadColumn(column string, t core.SQLType) string {

@@ -109,6 +109,9 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			if err != nil {
 				return nil, fmt.Errorf("field %s: %w", field.GoName(), err)
 			}
+			if info.Enum != nil {
+				defaults = enumOnly(defaults)
+			}
 			allowedOps = defaults
 		}
 
@@ -124,6 +127,7 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			Indexed:          tags.Indexed,
 			Immutable:        tags.Immutable,
 			EnumValues:       enum,
+			Enum:             info.Enum,
 			Label:            tags.Label,
 			Description:      tags.Description,
 			Group:            tags.Group,
@@ -170,6 +174,7 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 				// normalize and advertise as the key's type, not "array".
 				fs.DataType = rel.TargetTypes[0].Type
 				fs.NumberKind = rel.TargetTypes[0].NumberKind
+				fs.Enum = rel.TargetTypes[0].Enum
 				if tags.FilterOps == "" {
 					fs.AllowedOperators = []FilterOperator{OpEq, OpNe, OpIn, OpNin, OpNull, OpNotNull}
 				}
@@ -336,6 +341,7 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 			Expr:       expr,
 			DataType:   fieldType,
 			NumberKind: kind,
+			Enum:       info.Enum,
 			Nullable:   nullable,
 			Indexed:    tags.Indexed,
 		}

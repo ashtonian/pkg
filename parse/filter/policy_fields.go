@@ -101,6 +101,7 @@ func policyFieldSchema(g *core.SchemaGenerator, table string, field *core.Field,
 		NumberKind:   info.NumberKind,
 		Elem:         info.Elem,
 		EnumValues:   field.Enum(),
+		Enum:         info.Enum,
 	}
 	if tags.Geo != "" {
 		fs.DataType = core.FieldTypeGeo
@@ -119,7 +120,7 @@ func policyFieldSchema(g *core.SchemaGenerator, table string, field *core.Field,
 	if err := applyStorage(g, fs, field); err != nil {
 		return nil, err
 	}
-	fs.AllowedOperators = OperatorsFor(fs.DataType, false)
+	fs.AllowedOperators = FieldOperators(fs)
 	if isScalarArray(fs) {
 		fs.Element = newElement(fs)
 	}

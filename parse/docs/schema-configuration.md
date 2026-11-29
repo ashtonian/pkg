@@ -11,9 +11,9 @@ Construct one `parse.Resource[T]` for each resource at startup. Schema generatio
 | `parse` | `"filter,sort,patch,facet,search,include"` | all | Subsystems the field joins; `"-"` excludes it. `server` admits the field to `ParseServerMergePatch` only: a column only the server sets. Any other value fails schema generation |
 | `json` | `"name"` | all | External field name, as Go 1.27's encoding/json reads it: the tag's name, else the Go name; `"-"` hides the field from requests; `"-,"` names it `-` (`core.WithFieldNameTag` picks another tag) |
 | `db` | `"name"` | all | SQL column; must be an identifier; options after `,` are ignored; `"-"` is not a column. Default: snake_case of the external name, or of the Go name for a field `json:"-"` hides (`core.WithColumnTag` picks another tag) |
-| `filter_ops` | `"eq,ne,in"` | filter | Allowed operators; each must apply to the field's type (`filter.OperatorsFor`) |
+| `filter_ops` | `"eq,ne,in"` | filter | Allowed operators; each must apply to the field (`filter.FieldOperators`: its type's, `filter.OperatorsFor`, and a [database enum](#database-enums)'s equality, sets and NULL tests alone) |
 | `patch_ops` | `"replace,remove"` | patch | Allowed operations; `remove` requires a type that holds NULL (`core.IsNullableType`: a pointer, slice, map, interface or a type such as `sql.NullInt64`), and not a slice `minitems` keeps non-empty |
-| `enum` | `"active,offline"`, `"'net 30, eom',' padded'"` | filter, patch | Allowed values of a string field, or of each element of an array of strings, a struct member's path included. Plain values are comma-separated and trimmed; a value in single quotes keeps its commas and edge spaces, a doubled quote inside it is one quote (`'it''s'`), and `''` is the empty string. An empty plain value, an unterminated quote, or an enum on any other type fails generation |
+| `enum` | `"active,offline"`, `"'net 30, eom',' padded'"` | filter, patch | Allowed values of a string field, or of each element of an array of strings, a struct member's path included. Plain values are comma-separated and trimmed; a value in single quotes keeps its commas and edge spaces, a doubled quote inside it is one quote (`'it''s'`), and `''` is the empty string. An empty plain value, an unterminated quote, or an enum on any other type fails generation. Beside `storage:"enum"` it lists a [database enum](#database-enums)'s labels in the order its type declares them |
 | `minlen`, `maxlen` | `"3"` | patch | Fewest and most characters of a string, inclusive (per element on array fields). Characters are Unicode code points, as a `CHAR(n)` / `VARCHAR(n)` column and `char_length` count them. A non-negative integer; `minlen` above `maxlen`, or either on a field that is not a string or an array of strings, fails schema generation |
 | `min`, `max` | `"0.01"`, `"1e6"` | patch | Least and greatest number, inclusive (per element on array fields). A decimal literal compared exactly with an int or decimal value, and at the field's precision with a float (`max:"0.1"` admits a `float32` field's 0.1). `min` above `max`, or either on a field that is not a number or an array of numbers, fails schema generation |
 | `minitems`, `maxitems` | `"1"`, `"8"` | patch | Fewest and most elements of an array, inclusive, as PostgreSQL's `cardinality` counts them. Checked on an array a `replace` or `add` sets whole; an element added, appended or removed is left to the store. A slice field with `minitems` above zero is not nullable: null and `remove` would empty it, so the schema drops `remove` and refuses null (E2077), while a pointer to a slice still clears to NULL. A non-negative integer; `minitems` above `maxitems`, either on a field that is not an array, or on a relation, fails schema generation |
@@ -25,7 +25,7 @@ Construct one `parse.Resource[T]` for each resource at startup. Schema generatio
 | `facet` | `"terms:20"`, `"range:0-50,50-100,100+"` | facet | Facet aggregation, on a field (or struct member) with the `facet` capability. `terms[:<limit>]` counts values of a type every backend keys alike: string, bool, int, float, decimal, date, timestamp, time, uuid, macaddr, or an array of one; the limit is at least 1 and has no cap, as a tag is not request input (a request's own limit is). `range:<lo>-<hi>,…,<lo>+` buckets a scalar int, float or decimal field: each range holds values from its minimum, inclusive, to its maximum, exclusive; bounds are finite, each minimum below its maximum, and no two ranges overlap. Anything else fails generation, and `BuildFacetQuery` refuses the same on a hand-built schema |
 | `elements` | `"by:string;priority:int"` | filter | Typed members of each element of a JSON array, filtered together with `$some` / `$none` ([array elements](queries.md#array-elements)); a slice-of-struct document derives them from its element type's members tagged `parse:"filter"` |
 | `paths` | `"color:string:filter+sort+facet;size:int:filter+indexed;dims.w:float;tags:[]string"` | filter, sort, facet | Typed members of a map / `any` document, filterable (with `sort` sortable, with `facet` a terms facet) as `<field>.<member>` ([JSON paths](queries.md#json-paths)); `[]<type>` declares an array of that type, filtered by `$contains` and its elements by `$some` / `$none` ([array elements](queries.md#array-elements)), never sorted, faceted by terms only; struct documents derive theirs from members tagged `parse:"filter"` / `parse:"sort"` / `parse:"facet"` |
-| `storage` | `"jsonb"` (default), `"json"`, `"text"`, `"scalar:decimal"` | filter, sort | How a document column holds its JSON; `scalar:<type>` marks a struct the database holds as that scalar — `string`, `int`, `float`, `decimal`, `bool`, `timestamp` or `uuid` — which filters and sorts as one (no paths). A struct sort key (a `driver.Valuer` or `encoding.TextMarshaler`) must declare it, or generation fails naming the field and this tag: undeclared, the database would order the column by its own rules, PostgreSQL a text column by its collation, while a cursor compares the value by code point |
+| `storage` | `"jsonb"` (default), `"json"`, `"text"`, `"scalar:decimal"`, `"enum"` | filter, sort | `enum` declares a string field's column a [database enum](#database-enums), its labels in the `enum` tag. Otherwise, how a document column holds its JSON; `scalar:<type>` marks a struct the database holds as that scalar — `string`, `int`, `float`, `decimal`, `bool`, `timestamp` or `uuid` — which filters and sorts as one (no paths). A struct sort key (a `driver.Valuer` or `encoding.TextMarshaler`) must declare it, or generation fails naming the field and this tag: undeclared, the database would order the column by its own rules, PostgreSQL a text column by its collation, while a cursor compares the value by code point |
 | `geo` | `"jsonb"`, `"geography"`, `"geometry"` | filter | Geo field storage |
 | `geo_srid` | `"3857"` | filter | SRID of a native `geometry` column (jsonb / geography are 4326) |
 | `geo_lat`, `geo_lon` | `"$.latitude"` | filter | Members of a JSONB point |
@@ -76,7 +76,7 @@ A resource's key is the columns `parse.PrimaryKey` names, in key order: `"id"` a
 | Where | One column | Several columns |
 |---|---|---|
 | Lists | The keyset ends on the key column, unless the sort names it | The keyset ends on each key column the sort does not name, in key order and in the sort's direction, so pages are stable under every sort; a cursor minted under another key is refused (E2082) |
-| Requests | The key column is a request field, tagged or not, taking `eq`, the ranges and `in` as its type does (`filter.KeyOperators`: no range on a boolean or network key) | Every key column is a request field, each taking its own type's |
+| Requests | The key column is a request field, tagged or not, taking `eq`, the ranges and `in` as its type does (`filter.KeyOperators`: no range on a boolean, network or [database enum](#database-enums) key) | Every key column is a request field, each taking its own type's |
 | A row's key | `Resource.Key(item)` is a `parse.Key` of one value | A `parse.Key` of a value per column, in key order |
 | Updates | `ByID(id)`, `ByIDs(ids...)`, or `ByKey` / `ByKeys` with one-value keys | `ByKey(k)`, `ByKeys(ks...)`; a key of another length than the key is `ErrKeyInvalid`, naming both lengths. One key compiles to the AND of its columns' equalities, a set of keys to the row value of the columns `IN` the set, bound as one parameter whatever its size |
 | Update batches | `RowUpdate.Key`: one-value keys | `RowUpdate.Key`: a value per column; rows lock in key order, column by column |
@@ -90,7 +90,7 @@ A key column is of any scalar type (`core.IsKeyType`) but an interval: a string,
 | Updates by key, key sets (`ByKeys`, a relation's `$in`), relation joins, include and facet owner sets, membership lookups | Each column through the operand a filter's equality on its type uses: a decimal by value (`parse_decimal_key` on SQLite, `numeric` on PostgreSQL), so a stored `"1.50"` is the key `1.5` and two 20-digit keys one apart stay apart; a date by its day; a timestamp at its instant. A set binds as one parameter |
 | Include and facet keys | The key's canonical text (`core.KeyTextOf`), which the statement writes per row: `1.5` for a stored `1.50`, a timestamp as its fixed-width UTC text, a key of several columns as the JSON array of its columns' texts |
 | Go identity (an update batch's duplicate and `CheckCurrent` checks, include grouping) | `core.KeyTextOf` of the normalized key: equal exactly when the database holds the keys equal; `-0` is `0`, NaN and the infinities are no key |
-| Update batch lock order | `filter.KeyOrder`, which `core.CompareCanonical` mirrors in Go: decimals and numbers by value, timestamps by instant, strings by code point; a network value, which no sort orders, in PostgreSQL's network order ([network keys](#network-keys)) |
+| Update batch lock order | `filter.KeyOrder`, which `core.CompareCanonical` mirrors in Go: decimals and numbers by value, timestamps by instant, strings by code point; a network value, which no sort orders, in PostgreSQL's network order ([network keys](#network-keys)); a database enum's label by its position ([database enums](#database-enums)) |
 
 ### Network keys
 
@@ -314,6 +314,38 @@ type Session struct {
 Equality and sets compare values, which the canonical text names one-to-one: `192.168.0.5` and `192.168.0.5/24` are different inet values, as in PostgreSQL. PostgreSQL's own interval equality treats a month as 30 days and a day as 24 hours, so an interval filter compares the canonical text there, field by field, as SQLite does: `P30D` does not match `P1M`. Text order is not the order of an interval or an address, so interval, inet, cidr and macaddr offer no range operator and cannot be sorted; a key of inet or cidr values pages in PostgreSQL's network order ([network keys](#network-keys)). An interval, inet or cidr field cannot be a facet: PostgreSQL's text of those values is not the canonical text, so the backends would key its buckets differently. A time or macaddr field can. A slice of a value type is a native array (`INET[]`); its element conditions take the element's operators.
 
 Each type's `Scan` reads the text drivers return: PostgreSQL's output, pgx's text (`10:30:00.500000`, an inet host as `/32`, an interval as `14 mon 3 day 04:05:06.500000`), the server's default `postgres` IntervalStyle and `abbrev()`'s IPv4-compatible dotted form, and the canonical text SQLite holds. An `Interval` column reads as its ISO 8601 text on PostgreSQL under any IntervalStyle: it implies `ColumnType(column, core.SQLInterval)`. A column of a value type may declare only the storage that type reads through (`SQLInet` for an `Inet`, `SQLCIDR` for a `CIDR`, `SQLInterval` for an `Interval`, the array types for their slices) or a JSON type. An infinite PostgreSQL interval has no ISO 8601 form and is refused on read.
+
+## Database enums
+
+A string field whose column is a database enum declares it with `storage:"enum"`, and lists the type's labels in its `enum` tag in the order the type declares them. A relation whose one target key column is an enum declares it the same way on its field, and a relation `Relate` declares takes it from the target resource's key:
+
+```go
+type Ticket struct {
+    ID       int64    `json:"id"       db:"id"       parse:"filter,sort"`
+    Priority string   `json:"priority" db:"priority" parse:"filter,sort,facet,patch" storage:"enum" enum:"low,medium,high,'it''s urgent'"`
+    Levels   []string `json:"levels"   db:"-"        parse:"filter,include,facet" relation:"ticket_levels,ticket_id,level" storage:"enum" enum:"low,medium,high,'it''s urgent'"`
+}
+```
+
+```sql
+-- PostgreSQL and CockroachDB
+CREATE TYPE priority AS ENUM ('low', 'medium', 'high', 'it''s urgent');
+-- SQLite: the label as text
+CREATE TABLE tickets (id INTEGER PRIMARY KEY, priority TEXT CHECK (priority IN ('low', 'medium', 'high', 'it''s urgent')));
+```
+
+Values order by their label's position, not their text, on every provider: `low`, `medium`, `high`, `it's urgent`, where text order puts `high` first. That one order is a sort's and a keyset's, a key's pages and an update batch's lock order, an include's targets for each owner, and the order of a terms facet's buckets of one count.
+
+| Provider | Column | Order |
+|---|---|---|
+| PostgreSQL | The enum type | The column's own (`ORDER BY priority`): an index on the column serves sorts and seeks, and a key's primary key index its pages, forwards and backwards (`TestKeyPlans_EnumKeysReadThePrimaryKey`) |
+| CockroachDB | The enum type | The column's own |
+| SQLite | `TEXT` holding the label | `CASE priority WHEN 'low' THEN 0 WHEN 'medium' THEN 1 … END`, the labels in the tag's order, which an index on that expression serves ([index design](operations.md#index-and-query-design)); a text that is no label orders as NULL, so a `CHECK` keeps it out |
+| Memory | Declared by the resource with the tag's labels | `core.CompareCanonical`, by position (`core.Enum`) |
+
+Filters take equality, sets and the NULL tests of its labels (default `eq ne in nin`; `null` and `not_null` when declared in `filter_ops`). A value that is no label is E2087; a range or a pattern in `filter_ops` fails generation, as does `search` on the field, since text order and parts of a label mean nothing to the type. A key of the type takes `eq` and `in`, and an update by a key that is no label is `ErrKeyInvalid`. A patch writes a label, which the `enum` tag validates (E2077 otherwise); the database binds it as the enum.
+
+The tag must list the type's labels in its order: PostgreSQL and CockroachDB order by the type, SQLite and the memory provider by the tag. A label added to the type goes into the tag, in its place, in the same release, and on SQLite the `CASE` index is recreated with it. Generation refuses `storage:"enum"` on a field that holds no string, on a relation whose target key is not one string column, and without labels or with a label listed twice; `parse.ColumnType` declares no enum (`core.SQLEnum` is refused there) and no other type for such a column.
 
 ## Decimals
 

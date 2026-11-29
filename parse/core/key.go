@@ -71,7 +71,7 @@ func (e *KeyValueError) Error() string { return fmt.Sprintf("key value %d: %v", 
 func (e *KeyValueError) Unwrap() error { return e.Err }
 
 // normalizeKeyValue is one value of a key in its column's canonical form
-// (NormalizeKey).
+// (NormalizeKey): a database enum's (t.Enum) one of its labels.
 func normalizeKeyValue(t TypeInfo, v any) (any, error) {
 	if !IsKeyType(t.Type) {
 		return nil, fmt.Errorf("a %s value is no key value", t.Type)
@@ -81,7 +81,15 @@ func normalizeKeyValue(t TypeInfo, v any) (any, error) {
 		return nil, err
 	}
 	// NULL is nil here, which NormalizeScalar refuses for every key type.
-	return NormalizeScalar(t.Type, t.NumberKind, stored)
+	normalized, err := NormalizeScalar(t.Type, t.NumberKind, stored)
+	if err != nil || t.Enum == nil {
+		return normalized, err
+	}
+	_, err = ScalarOf(t, normalized)
+	if err != nil {
+		return nil, err
+	}
+	return normalized, nil
 }
 
 // KeyTextOf is KeyText of key, each value read as its column's type,

@@ -101,6 +101,11 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 			// time. A ColumnMapper owns its expression and may make one.
 			return nil, fmt.Errorf("field %s: only string fields are searchable, not %s", field.GoName(), fieldType)
 		}
+		if info.Enum != nil {
+			// A label is a value, compared whole as a pattern filter is
+			// not (enumOperators); full text over it would match parts.
+			return nil, fmt.Errorf("field %s: a database enum field is not searchable; filter it by its labels", field.GoName())
+		}
 		expr, err := g.MappedExpr(tableName, fieldName, fieldType, field.Tags().Column)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", field.GoName(), err)

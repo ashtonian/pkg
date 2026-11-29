@@ -24,13 +24,13 @@ JSON filters (`{"status":"active","price":{"$gte":10}}`) and flat query paramete
 
 A field's object value is an operator object when one of its keys is an operator or every key starts with `$`; any other object is a JSON document compared for equality. A misspelt operator (`{"meta":{"$contain":{…}}}`) is therefore E2072, never a document no row equals, and a document whose keys all start with `$` is written as the operand of `$eq` (`{"meta":{"$eq":{"$ref":"x"}}}`).
 
-Both forms name the same fields (`ResourceSchema.RequestField`, enumerated by `RequestFields`, which the schema document lists): the request fields (`parse:"filter"`) and the resource's key, with the operators its type takes of `eq`, `gt`, `gte`, `lt`, `lte` and `in` (the *As the key* column [below](#type-capabilities), `filter.KeyOperators`): a boolean or network key takes `eq` and `in` alone, as a field of its type takes no range. The tenant and soft-delete columns are system fields only a [server policy](#policy-fields) names; a request reaches deleted rows through `include_deleted` alone, and a filter on either column is E2071 in both forms. Flat parameters ANDed together build one operator map per field, so two that set the same operator are E2072 naming both: `status=a&status=b` coalesces to `$in`, and `status_in=c` beside it would otherwise replace it. `status=a&status_in=c` keeps both predicates.
+Both forms name the same fields (`ResourceSchema.RequestField`, enumerated by `RequestFields`, which the schema document lists): the request fields (`parse:"filter"`) and the resource's key, with the operators its type takes of `eq`, `gt`, `gte`, `lt`, `lte` and `in` (the *As the key* column [below](#type-capabilities), `filter.KeyOperators`): a boolean, network or [database enum](schema-configuration.md#database-enums) key takes `eq` and `in` alone, as a field of its type takes no range. The tenant and soft-delete columns are system fields only a [server policy](#policy-fields) names; a request reaches deleted rows through `include_deleted` alone, and a filter on either column is E2071 in both forms. Flat parameters ANDed together build one operator map per field, so two that set the same operator are E2072 naming both: `status=a&status=b` coalesces to `$in`, and `status_in=c` beside it would otherwise replace it. `status=a&status_in=c` keeps both predicates.
 
 Values normalize before any SQL is built: integers exactly (range-checked against the Go kind, floats beyond ±2^53 rejected), decimals to their canonical exact text ([decimals](schema-configuration.md#decimals)), UUIDs to canonical form, timestamps to RFC 3339 UTC with relative tokens (`now-7d`) resolved against the parser clock, JSON documents to a canonical form (their numbers within int64, or decimals a float64 holds exactly — E2073 otherwise, since SQLite would round them). See the sections below and [relations](relations.md).
 
 ## Type capabilities
 
-`filter_ops` (and `core.GeneratorOptions.DefaultFilterOps`) may name only the operators `OperatorsFor(type, relation)` returns; anything else fails schema generation:
+`filter_ops` (and `core.GeneratorOptions.DefaultFilterOps`) may name only the operators the field takes, `filter.FieldOperators(field)`: its type's (`OperatorsFor(type, relation)`), and a [database enum](schema-configuration.md#database-enums)'s equality, sets and NULL tests alone. Anything else fails schema generation:
 
 <!-- BEGIN rendered operators: edit the code, then go test -tags=unit -run TestDocTables -update -->
 
@@ -54,6 +54,7 @@ Values normalize before any SQL is built: integers exactly (range-checked agains
 | object | eq ne contains has_key null not_null exists | none | not a key |
 | any | null not_null exists | none | not a key |
 | geo | near within intersects null not_null exists | near within | not a key |
+| string, `storage:"enum"` | eq ne in nin null not_null exists | eq ne in nin | eq in |
 | relation | the target ID type's operators, without contains | eq ne in nin null not_null | not a key |
 
 <!-- END rendered operators -->

@@ -346,6 +346,12 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	if len(keys) == 1 {
 		key := core.TypeOf(keys[0].Type)
 		field.DataType, field.NumberKind, field.Wire = key.Type, key.NumberKind, keys[0].Wire
+		// A database enum's target keys are its labels, ordered by
+		// position, and a filter names no other.
+		field.Enum = rs.TargetTypes[0].Enum
+		if field.Enum != nil {
+			field.EnumValues = field.Enum.Labels()
+		}
 	} else {
 		// A key of several columns is no one value: the field compares
 		// none, and includes and facets name each key by its text.
@@ -421,16 +427,18 @@ func (r *resourceCore) correlationFields(columns []string) []*filter.FieldSchema
 // filter field over the column, or one typed from T.
 func (r *resourceCore) correlationField(column string) *filter.FieldSchema {
 	fs := r.filterSchema
-	if f, ok := fs.SystemFields[column]; ok {
-		return f
+	system, ok := fs.SystemFields[column]
+	if ok {
+		return system
 	}
 	for _, f := range fs.Fields {
 		if f.Relation == nil && f.Path == nil && f.RowColumn() == column {
 			return f
 		}
 	}
-	info := core.TypeOf(r.tableColumns[column])
-	return &filter.FieldSchema{ExternalName: column, Table: r.table, Column: column, DataType: info.Type, NumberKind: info.NumberKind}
+	info := r.columnTypeInfo(column)
+	field := &filter.FieldSchema{ExternalName: column, Table: r.table, Column: column, DataType: info.Type, NumberKind: info.NumberKind, Enum: info.Enum}
+	return field
 }
 
 // checkRelationKeys refuses a relation whose rows correlate on a column

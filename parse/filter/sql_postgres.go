@@ -892,6 +892,12 @@ func (PostgresDialect) networkOrder(expr string, t core.FieldType) string {
 	return "(" + expr + ")::" + string(t)
 }
 
+// enumOrder is expr: PostgreSQL orders an enum by its labels' sort order,
+// the order its type declares them in, so the column itself orders and
+// its index, the primary key's included, serves the order. A bound is
+// read as the column's enum type.
+func (PostgresDialect) enumOrder(expr string, _ *core.Enum) string { return expr }
+
 // numberMember is pgNumberMember: jsonb writes a number plain.
 func (PostgresDialect) numberMember(kind, text string) string { return pgNumberMember(kind, text) }
 

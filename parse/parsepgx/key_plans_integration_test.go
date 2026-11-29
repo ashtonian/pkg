@@ -94,6 +94,68 @@ func TestKeyPlans_NetworkKeysReadThePrimaryKey(t *testing.T) {
 	}
 }
 
+// enumKeyed is a row keyed by a level, a label of a database enum, and n.
+type enumKeyed struct {
+	Level string `json:"level" db:"level" parse:"filter,sort" storage:"enum" enum:"low,medium,high,urgent"`
+	N     int64  `json:"n"     db:"n"     parse:"filter,sort"`
+}
+
+// A page keyed by a database enum orders by the bare column, which
+// PostgreSQL orders by label position, so its primary key's index serves
+// each page, forwards and backwards, from the first row and from a cursor,
+// custom and generic. The labels' code-point order is not theirs.
+func TestKeyPlans_EnumKeysReadThePrimaryKey(t *testing.T) {
+	ctx := t.Context()
+	conn, err := pgx.ConnectConfig(ctx, pgtest.PostgresConfig(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+	for _, stmt := range []string{
+		"CREATE TYPE plan_level AS ENUM ('low', 'medium', 'high', 'urgent')",
+		"CREATE TABLE enum_keyed (level plan_level, n bigint, PRIMARY KEY (level, n))",
+		"INSERT INTO enum_keyed SELECT (enum_range(NULL::plan_level))[1 + g % 4], g FROM generate_series(1, 50000) g",
+		"ANALYZE enum_keyed",
+		"SET max_parallel_workers_per_gather = 0",
+	} {
+		_, err := conn.Exec(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+	schema, err := filter.GenerateFilterSchema[enumKeyed](core.NewSchemaGenerator(core.WithSQLTableName("enum_keyed")))
+	require.NoError(t, err)
+	schema.PrimaryKey = []string{"level", "n"}
+	lq, err := filter.NewListQuery(schema, nil, filter.PostgresDialect{})
+	require.NoError(t, err)
+	cursor := func(reverse bool) string {
+		fields := []filter.CursorField{
+			{Name: "level", Value: "high", Direction: filter.SortAsc},
+			{Name: "n", Value: int64(25002), Direction: filter.SortAsc},
+		}
+		c, err := filter.EncodeCursor(&filter.PageToken{Fields: fields, Reverse: reverse})
+		require.NoError(t, err)
+		return c
+	}
+	for _, page := range []struct {
+		name, cursor, scan, seek string
+	}{
+		{"the first page", "", "Index Only Scan using enum_keyed_pkey", ""},
+		{"after a cursor", cursor(false), "Index Only Scan using enum_keyed_pkey", "Index Cond: (ROW(level, n) > ROW("},
+		{"before a cursor", cursor(true), "Index Only Scan Backward using enum_keyed_pkey", "Index Cond: (ROW(level, n) < ROW("},
+	} {
+		t.Run(page.name, func(t *testing.T) {
+			res, err := lq.Build(filter.ListLimit(10), filter.ListCursor(page.cursor))
+			require.NoError(t, err)
+			query := "SELECT level, n FROM enum_keyed " + res.Fragment
+			custom, generic := keyPlans(t, conn, query, res.Args)
+			for _, plan := range []string{custom, generic} {
+				assert.Contains(t, plan, page.scan, query)
+				assert.Contains(t, plan, page.seek, "the cursor bounds the index scan: %s", query)
+				assert.NotContains(t, plan, "Sort", query)
+				assert.NotContains(t, plan, "Seq Scan", query)
+			}
+		})
+	}
+}
+
 // keyedSchema is T's filter schema for table, keyed by its key column.
 func keyedSchema[T any](t *testing.T, table string) *filter.ResourceSchema {
 	t.Helper()

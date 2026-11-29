@@ -424,9 +424,13 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 }
 
 // facetValueOrder renders what orders f's values as their type does
-// (CompareKeyValues): a number exactly by value. It is "" for a type whose
-// key text (termsKeyExpr) orders by code point as its values do.
+// (CompareKeyValues): a number exactly by value, a database enum's label by
+// its position. It is "" for a type whose key text (termsKeyExpr) orders
+// by code point as its values do.
 func facetValueOrder(f *FieldSchema, dialect Dialect) string {
+	if f.Enum != nil && f.Path == nil {
+		return dialect.enumOrder(FieldExpr(dialect, f), f.Enum)
+	}
 	switch f.DataType {
 	case core.FieldTypeInt, core.FieldTypeFloat:
 		return FieldExpr(dialect, f)
@@ -539,6 +543,10 @@ func termsKeyExpr(field *FieldSchema, dialect Dialect) string {
 	expr := FieldExpr(dialect, field)
 	switch field.DataType {
 	case core.FieldTypeString:
+		if field.Enum != nil {
+			// A PostgreSQL enum is no TEXT, which the branches share.
+			return dialect.textKey(expr)
+		}
 		return expr
 	case core.FieldTypeBool:
 		// The JSON literals: a text cast is "1" / "0" on SQLite.

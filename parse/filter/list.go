@@ -115,10 +115,10 @@ func listKey(fs *ResourceSchema, ss *SortSchema, name string) (CursorKey, error)
 	switch {
 	case sf != nil:
 		key.Table, key.Column, key.Expr, key.DataType = sf.Table, sf.RowColumn(), sf.Expr, sf.DataType
-		key.NumberKind, key.Nullable = sf.NumberKind, sf.Nullable
+		key.NumberKind, key.Enum, key.Nullable = sf.NumberKind, sf.Enum, sf.Nullable
 	case ff != nil:
 		key.Table, key.Column, key.Expr, key.DataType = ff.Table, ff.RowColumn(), ff.Expr, ff.DataType
-		key.NumberKind = ff.NumberKind
+		key.NumberKind, key.Enum = ff.NumberKind, ff.Enum
 	default:
 		return CursorKey{}, fmt.Errorf("key %q is no sort, filter or system field", name)
 	}

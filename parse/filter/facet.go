@@ -82,7 +82,7 @@ func FacetBuckets(field *FieldSchema, counts map[string]int64, limit int) []Face
 	}
 	keyType := core.TypeInfo{Type: core.FieldTypeString}
 	if field != nil {
-		keyType = core.TypeInfo{Type: facetValueType(field), NumberKind: field.NumberKind}
+		keyType = core.TypeInfo{Type: facetValueType(field), NumberKind: field.NumberKind, Enum: field.Enum}
 	}
 	slices.SortFunc(out, func(a, b FacetBucket) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), compareFacetKeys(keyType, a.Key, b.Key))

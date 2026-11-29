@@ -69,13 +69,17 @@ const (
 	SQLTextArray     SQLType = "text[]"
 	SQLInt32Array    SQLType = "integer[]"
 	SQLUUIDArray     SQLType = "uuid[]"
+	// SQLEnum is a string column of a database enum type, which its
+	// field declares with storage:"enum" (StorageEnum) and its labels,
+	// in the type's order, in the enum tag (TypeInfo.Enum).
+	SQLEnum SQLType = "enum"
 )
 
 // Valid reports whether t is one of the SQLType constants.
 func (t SQLType) Valid() bool {
 	switch t {
 	case SQLDate, SQLInet, SQLCIDR, SQLInterval, SQLInetArray, SQLCIDRArray, SQLIntervalArray,
-		SQLJSON, SQLJSONB, SQLTextArray, SQLInt32Array, SQLUUIDArray:
+		SQLJSON, SQLJSONB, SQLTextArray, SQLInt32Array, SQLUUIDArray, SQLEnum:
 		return true
 	}
 	return false

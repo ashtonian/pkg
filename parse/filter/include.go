@@ -358,7 +358,7 @@ func rankPairs(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, cfg *i
 			value = dialect.CodePointOrder(value)
 		}
 		order := value
-		if !storedCanonical(t.Type) {
+		if !storedCanonical(t) {
 			order = KeyOrder(dialect, column, t)
 		}
 		named := value
@@ -373,7 +373,7 @@ func rankPairs(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, cfg *i
 		}
 		// A string, UUID or integer operand casts to the text an include
 		// names it by; any other type's text is its own expression.
-		if !storedCanonical(t.Type) && named != value {
+		if !storedCanonical(t) && named != value {
 			texts[i] = targets[i] + "_t"
 			passed = append(passed, texts[i])
 			selected = append(selected, named+" AS "+texts[i])
@@ -419,11 +419,11 @@ func includeColumns(name string, n int) []string {
 
 // includeKey is a key column of the junction, read as column and typed t,
 // as an include projects it: a string, UUID or integer column itself, any
-// other type's its canonical text (keyValueText), equal exactly where the
-// values are, so DISTINCT and the per-owner partition take equal values as
-// one.
+// other type's, a database enum's label among them, its canonical text
+// (keyValueText), equal exactly where the values are, so DISTINCT and the
+// per-owner partition take equal values as one.
 func includeKey(dialect Dialect, column string, t core.TypeInfo) string {
-	if storedCanonical(t.Type) {
+	if storedCanonical(t) {
 		return column
 	}
 	return keyValueText(dialect, column, t)

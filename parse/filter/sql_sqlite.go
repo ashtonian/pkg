@@ -511,6 +511,24 @@ func (SQLiteDialect) networkOrder(expr string, _ core.FieldType) string {
 	return dialect.SQLiteNetworkKeyFunc + "(" + expr + ")"
 }
 
+// enumOrder is expr's label's position among e's labels: SQLite holds an
+// enum's labels as text, which orders by code point. The CASE names the
+// labels as literals, so an index on the same expression serves the
+// order; a text that is no label is NULL.
+func (SQLiteDialect) enumOrder(expr string, e *core.Enum) string {
+	var b strings.Builder
+	b.WriteString("CASE ")
+	b.WriteString(expr)
+	for i, label := range e.Labels() {
+		b.WriteString(" WHEN '")
+		b.WriteString(escapeSQLString(label))
+		b.WriteString("' THEN ")
+		b.WriteString(strconv.Itoa(i))
+	}
+	b.WriteString(" END")
+	return b.String()
+}
+
 // nanLast is expr: SQLite stores a float's NaN as NULL, and a decimal
 // column holds no NaN (readsAsNull).
 func (SQLiteDialect) nanLast(expr string, _ core.FieldType) string { return expr }

@@ -12,9 +12,13 @@ import (
 
 // storedCanonical reports a key type whose stored value is its canonical
 // value on every backend: its columns compare, order and cast to text as
-// its keys do, so a statement reads them as they are.
-func storedCanonical(t core.FieldType) bool {
-	switch t {
+// its keys do, so a statement reads them as they are. A database enum's
+// labels order by position, not as their text does.
+func storedCanonical(t core.TypeInfo) bool {
+	if t.Enum != nil {
+		return false
+	}
+	switch t.Type {
 	case core.FieldTypeString, core.FieldTypeUUID, core.FieldTypeInt:
 		return true
 	}
@@ -23,7 +27,7 @@ func storedCanonical(t core.FieldType) bool {
 
 // keyField is a key column, read as expr, typed t.
 func keyField(name, expr string, t core.TypeInfo) *FieldSchema {
-	field := &FieldSchema{ExternalName: name, Column: name, Expr: expr, DataType: t.Type, NumberKind: t.NumberKind}
+	field := &FieldSchema{ExternalName: name, Column: name, Expr: expr, DataType: t.Type, NumberKind: t.NumberKind, Enum: t.Enum}
 	return field
 }
 
@@ -72,17 +76,17 @@ func keyValueText(d Dialect, expr string, t core.TypeInfo) string {
 // KeyOrder renders what orders a key column, read as expr and typed t, in
 // CompareKeyValues' order on every dialect: the keyset's order (text by
 // code point, decimals through Dialect.DecimalOrder, a date by its
-// calendar day, an inet or cidr as core.NetworkKey orders it), so a key
-// walks and locks in one order. An interval, which no key holds
-// (core.ErrIntervalKey) and whose stored order is not its canonical
-// text's, orders by that text's code points, as CompareKeyValues orders
-// it. A statement that locks rows in key order orders by it, so its order
-// and a sort in Go agree.
+// calendar day, an inet or cidr as core.NetworkKey orders it, a database
+// enum's labels by position), so a key walks and locks in one order. An
+// interval, which no key holds (core.ErrIntervalKey) and whose stored
+// order is not its canonical text's, orders by that text's code points, as
+// CompareKeyValues orders it. A statement that locks rows in key order
+// orders by it, so its order and a sort in Go agree.
 func KeyOrder(d Dialect, expr string, t core.TypeInfo) string {
 	if t.Type == core.FieldTypeInterval {
 		return d.CodePointOrder(keyValueText(d, expr, t))
 	}
-	k := CursorKey{Expr: expr, DataType: t.Type, NumberKind: t.NumberKind}
+	k := CursorKey{Expr: expr, DataType: t.Type, NumberKind: t.NumberKind, Enum: t.Enum}
 	return keyExpr(d, k)
 }
 

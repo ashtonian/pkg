@@ -194,6 +194,10 @@ type Dialect interface {
 	// does: the family, the network address, the prefix length, then the
 	// address.
 	networkOrder(expr string, t core.FieldType) string
+	// enumOrder renders expr, a label of database enum e (a column of it,
+	// or a bound of one), as what orders it by its position among e's
+	// labels.
+	enumOrder(expr string, e *core.Enum) string
 	// numberKey renders an int, float or decimal field's value as its
 	// terms facet key: the canonical decimal text (core.DecimalText)
 	// FacetKeys gives the same value.

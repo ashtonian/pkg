@@ -38,3 +38,32 @@ func TestParseEnumTag(t *testing.T) {
 		})
 	}
 }
+
+// A database enum's labels hold their positions, the empty label among
+// them; no labels, a label listed twice and NUL, which no database's text
+// holds, are refused.
+func TestNewEnum(t *testing.T) {
+	e, err := core.NewEnum([]string{"low", "", "it's urgent"})
+	require.NoError(t, err)
+	at, ok := e.Position("it's urgent")
+	assert.True(t, ok)
+	assert.Equal(t, 2, at)
+	_, ok = e.Position("high")
+	assert.False(t, ok)
+	same, err := core.NewEnum([]string{"low", "", "it's urgent"})
+	require.NoError(t, err)
+	assert.True(t, e.Equal(same))
+	reordered, err := core.NewEnum([]string{"", "low", "it's urgent"})
+	require.NoError(t, err)
+	assert.False(t, e.Equal(reordered))
+	for name, labels := range map[string][]string{
+		"no labels":            nil,
+		"a label listed twice": {"low", "high", "low"},
+		"NUL":                  {"low", "hi\x00gh"},
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			_, err := core.NewEnum(labels)
+			assert.Error(t, err)
+		})
+	}
+}

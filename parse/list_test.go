@@ -1472,7 +1472,7 @@ func TestPolicy_UntypedFieldsKeepTheirErrors(t *testing.T) {
 		field   string
 		wantErr string
 	}{
-		{"a visible field by name", "tags", "field Tags: storage applies to json and object fields, not array"},
+		{"a visible field by name", "tags", `field Tags: storage "jsonb" applies to json and object fields, not array`},
 		{"a hidden field by column", "spot", `field Spot: geo storage "plane"`},
 	}
 	for _, tt := range tests {

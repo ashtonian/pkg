@@ -140,14 +140,17 @@ func CanonicalValue(t TypeInfo, v any) (any, error) {
 // CompareCanonicalTexts orders a and b, two canonical texts (CanonicalText)
 // of values of type t, as CompareCanonical orders the values: a number's
 // text, which is a decimal's, by value, PostgreSQL's NaN and infinities
-// among them (NonFinite); an inet's or cidr's by its NetworkKey; and any
-// other type's by code point, which is its values' order, since each
-// type's canonical text is chosen to order as they do (a UUID's lower-case
-// hexadecimal, a timestamp's fixed width). Text that names no value of a
-// number or network type, and a type of no scalar, are errors. A terms
-// facet orders its keys by it.
+// among them (NonFinite); an inet's or cidr's by its NetworkKey; a database
+// enum's labels by their position (t.Enum); and any other type's by code
+// point, which is its values' order, since each type's canonical text is
+// chosen to order as they do (a UUID's lower-case hexadecimal, a
+// timestamp's fixed width). Text that names no value of a number or
+// network type, or no label of an enum, and a type of no scalar, are
+// errors. A terms facet orders its keys by it.
 func CompareCanonicalTexts(t TypeInfo, a, b string) (int, error) {
 	switch {
+	case t.Enum != nil:
+		return CompareCanonical(t, a, b)
 	case TextOrdered(t.Type):
 		return strings.Compare(a, b), nil
 	case IsNetworkType(t.Type):

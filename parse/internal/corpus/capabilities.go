@@ -53,6 +53,7 @@ const (
 	CompositeKeys   Capability = "Composite primary keys"
 	NetworkKeys     Capability = "Primary keys of inet or cidr values"
 	IntervalKeys    Capability = "Primary keys of interval values"
+	EnumColumns     Capability = "Database enum columns (`storage:\"enum\"`), keys among them"
 	Totals          Capability = "Totals (`include_total`)"
 	Search          Capability = "Full-text search (`search`)"
 	Facets          Capability = "Terms and range facets"
@@ -154,6 +155,7 @@ func capabilityTables() []capabilityTable {
 			// interval's equality (core.ErrIntervalKey).
 			{capability: NetworkKeys, support: refusedBy(Cockroach)},
 			{capability: IntervalKeys, support: refusedBy(kinds()...)},
+			{capability: EnumColumns},
 			{capability: Totals},
 			{capability: Search, needs: backend.Search, support: refusedBy(Memory)},
 			{capability: Facets},

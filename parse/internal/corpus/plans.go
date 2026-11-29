@@ -256,6 +256,65 @@ func keysetSeekSQLiteNetworkKeySearchesItsIndex(t *testing.T, engine Engine) {
 	}
 }
 
+// planLevel is a SQLite row holding a level, a label of a database enum,
+// as text.
+type planLevel struct {
+	ID    int64  `json:"id"    db:"id"    parse:"filter,sort"`
+	Level string `json:"level" db:"level" parse:"filter,sort" storage:"enum" enum:"low,medium,high,'it''s urgent'"`
+}
+
+// SQLite orders and seeks a database enum by its label's position, a CASE
+// that names the labels, so the expression index the parsesql guide
+// recommends, the CASE and then the keyset's tiebreaker, serves its sorts
+// and keyset seeks without a sort of their own. Equality compares the
+// column's text, which an index on the column serves.
+func keysetSeekSQLiteEnumOrderSearchesItsIndex(t *testing.T, engine Engine) {
+	b := sqlBackendOf(engine)
+	db := b.db(t)
+	g := core.NewSchemaGenerator(core.WithSQLTableName("plan_levels"))
+	schema, err := filter.GenerateFilterSchema[planLevel](g)
+	require.NoError(t, err)
+	schema.PrimaryKey = []string{"id"}
+	sorts, err := filter.GenerateSortSchema[planLevel](g)
+	require.NoError(t, err)
+	dbtest.Exec(t, db,
+		`CREATE TABLE plan_levels (id INTEGER PRIMARY KEY, level TEXT NOT NULL)`,
+		`INSERT INTO plan_levels WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < 20000) SELECT n, CASE n % 4 WHEN 0 THEN 'low' WHEN 1 THEN 'medium' WHEN 2 THEN 'high' ELSE 'it''s urgent' END FROM g`,
+		`CREATE INDEX plan_levels_order ON plan_levels (CASE level WHEN 'low' THEN 0 WHEN 'medium' THEN 1 WHEN 'high' THEN 2 WHEN 'it''s urgent' THEN 3 END, id)`,
+		`CREATE INDEX plan_levels_level ON plan_levels (level)`,
+		`ANALYZE`)
+	lq := mustListQuery(t, schema, sorts, b.dialect)
+	plan := func(t *testing.T, opts ...filter.ListOption) string {
+		t.Helper()
+		res, err := lq.Build(opts...)
+		require.NoError(t, err)
+		return queryPlan(t, db, "SELECT id FROM plan_levels "+res.Fragment, res.Args)
+	}
+	// The query reads only the level and id, so the index covers it.
+	ordered := func(t *testing.T, p string) {
+		t.Helper()
+		assert.Contains(t, p, " USING COVERING INDEX plan_levels_order", p)
+		assert.NotContains(t, p, "TEMP B-TREE", "the index orders the page")
+	}
+	level := filter.CursorField{Name: "level", Value: "high", Direction: filter.SortAsc}
+	id := filter.CursorField{Name: "id", Value: int64(1500), Direction: filter.SortAsc}
+
+	t.Run("a sort", func(t *testing.T) {
+		ordered(t, plan(t, filter.ListSort("level")))
+		ordered(t, plan(t, filter.ListSort("-level")))
+	})
+	t.Run("a keyset seek", func(t *testing.T) {
+		for _, reverse := range []bool{false, true} {
+			p := plan(t, filter.ListSort("level"), filter.ListCursor(mintCursor(t, reverse, level, id)))
+			assert.Contains(t, p, "SEARCH plan_levels USING COVERING INDEX plan_levels_order (<expr>", p)
+			ordered(t, p)
+		}
+	})
+	t.Run("equality", func(t *testing.T) {
+		assert.Contains(t, plan(t, filter.ListFilter(`{"level":"high"}`)), "SEARCH plan_levels USING COVERING INDEX plan_levels_level (level=?)")
+	})
+}
+
 // queryPlan is SQLite's EXPLAIN QUERY PLAN of query, one detail per line.
 func queryPlan(t *testing.T, db *sql.DB, query string, args []any) string {
 	t.Helper()

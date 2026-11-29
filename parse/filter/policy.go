@@ -333,7 +333,7 @@ func policyValue(norm *FilterParser, field *FieldSchema, op FilterOperator, valu
 		}
 		return OpNotNull, nil, nil
 	}
-	if field.DataType != "" && !slices.Contains(OperatorsFor(field.DataType, field.Relation != nil), op) {
+	if field.DataType != "" && !slices.Contains(FieldOperators(field), op) {
 		return "", nil, core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' does not apply to %s field '%s'", op, field.DataType, field.ExternalName),
 			core.WithField(field.ExternalName))
 	}

@@ -176,8 +176,13 @@ type FieldSchema struct {
 	// EnumValues are the values a string field, or each element of an
 	// array of strings, may take; generation refuses them on other types.
 	EnumValues []string
-	Validate   func(value any) error
-	Relation   *core.RelationSchema
+	// Enum is the database enum a string field's column holds
+	// (storage:"enum", core.SQLEnum): its labels, EnumValues, order its
+	// values by position on every dialect, and the field takes equality,
+	// sets and NULL tests alone (FieldOperators). Nil for any other field.
+	Enum     *core.Enum
+	Validate func(value any) error
+	Relation *core.RelationSchema
 	// Related is the relation target's filter schema: requests filter the
 	// related rows with it (`$some`, `$none`, `$is`, `$is_not`). Nil for a
 	// relation compared by key alone.
@@ -381,6 +386,9 @@ type SortFieldSchema struct {
 	DataType core.FieldType
 	// NumberKind is the Go numeric kind used to range-check cursor values.
 	NumberKind reflect.Kind
+	// Enum is the database enum the key's column holds (FieldSchema.Enum),
+	// whose labels order its values by position; nil for any other key.
+	Enum *core.Enum
 	// Nullable marks keys that can hold NULL; they order NULL-greatest with
 	// explicit NULLS FIRST/LAST and a NULL-aware keyset predicate.
 	Nullable bool

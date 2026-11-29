@@ -103,6 +103,9 @@ type TypeInfo struct {
 	// NumberKind is the Go numeric kind of Type, or of Elem for an array;
 	// reflect.Invalid when not numeric.
 	NumberKind reflect.Kind
+	// Enum is the labels of a string column declared a database enum
+	// (SQLType SQLEnum), which order its values; nil for any other column.
+	Enum *Enum
 }
 
 // TypeOf classifies the Go type of a field's column (pointers stripped).
