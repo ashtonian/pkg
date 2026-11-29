@@ -6,9 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -107,112 +105,6 @@ func TestHeldDocument_ScanBytesCopiesTheDriversMemory(t *testing.T) {
 	require.NoError(t, held.decode())
 }
 
-type scannedDocRow struct {
-	ID   string          `json:"id"   db:"id"`
-	Raw  json.RawMessage `json:"raw"  db:"raw"`
-	Tags []string        `json:"tags" db:"tags"`
-	At   time.Time       `json:"at"   db:"at"`
-}
-
-// handOver is how a fake driver hands a column's text to the scan.
-type handOver int
-
-const (
-	// asString hands it over as a string, as modernc.org/sqlite does TEXT.
-	asString handOver = iota
-	// asReusedBytes hands it to Scan as bytes in one buffer every column
-	// overwrites, which database/sql allows a driver's []byte.
-	asReusedBytes
-	// asScanBytes hands a document to ScanBytes in that buffer, as pgx does
-	// its read buffer.
-	asScanBytes
-)
-
-func (h handOver) String() string {
-	return [...]string{"string", "reused bytes", "ScanBytes"}[h]
-}
-
-// bytesScanner is pgx's pgtype.BytesScanner, which pgx plans ahead of
-// sql.Scanner for a json or jsonb column.
-type bytesScanner interface{ ScanBytes(v []byte) error }
-
-// fakeDriver scans rows of text into a scan's destinations: a holder's
-// column handed over as mode says, through buf, which every column of
-// every row reuses; a field's column as the string it is.
-type fakeDriver struct {
-	mode handOver
-	buf  []byte
-}
-
-func newFakeDriver(mode handOver) *fakeDriver {
-	driver := &fakeDriver{mode: mode, buf: make([]byte, 0, 256)}
-	return driver
-}
-
-func (d *fakeDriver) scan(row []any, dest []any) error {
-	for i, src := range row {
-		err := d.column(src, dest[i])
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (d *fakeDriver) column(src any, dest any) error {
-	field, isField := dest.(*string)
-	if isField {
-		*field = src.(string)
-		return nil
-	}
-	holder, takesBytes := dest.(bytesScanner)
-	if takesBytes && d.mode == asScanBytes {
-		return holder.ScanBytes(d.reuse(src))
-	}
-	scanner := dest.(sql.Scanner)
-	if d.mode == asString || src == nil {
-		return scanner.Scan(src)
-	}
-	return scanner.Scan(d.reuse(src))
-}
-
-// reuse copies src's text over the buffer's previous text; nil stays nil.
-func (d *fakeDriver) reuse(src any) []byte {
-	if src == nil {
-		return nil
-	}
-	d.buf = append(d.buf[:0], src.(string)...)
-	return d.buf
-}
-
-// clobber overwrites the whole buffer, as a driver's next read would.
-func (d *fakeDriver) clobber() {
-	d.buf = d.buf[:cap(d.buf)]
-	for i := range d.buf {
-		d.buf[i] = 'x'
-	}
-}
-
-// docRows are a result the fake driver scans, of rows of text.
-type docRows struct {
-	driver *fakeDriver
-	rows   [][]any
-	next   int
-}
-
-func (r *docRows) Next() bool {
-	r.next++
-	return r.next <= len(r.rows)
-}
-
-func (r *docRows) Scan(dest ...any) error {
-	return r.driver.scan(r.rows[r.next-1], dest)
-}
-
-func (*docRows) Err() error { return nil }
-
-func (*docRows) Documents() []string { return nil }
-
 // A result's rows reuse one scan's destinations and document buffers, and
 // the driver reuses its own buffer, yet no row's document shares memory
 // with either: every row reads as its text was after the rows after it are
@@ -256,47 +148,6 @@ func TestScanRowsOver_RowsShareNoDocumentMemory(t *testing.T) {
 	items, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: failing}, nil, 0)
 	require.ErrorContains(t, err, "column raw")
 	assert.Nil(t, items)
-}
-
-// Scans through one RowScanner from many goroutines at once each take a
-// pooled state of their own: every row reads as its own driver wrote it,
-// after every goroutine's scans and with each driver's buffer overwritten.
-func TestRowScanner_ConcurrentScansShareNoState(t *testing.T) {
-	r := MustResource[scannedDocRow](compiling(filter.SQLiteDialect{}), "scanned_docs")
-	scanner, err := r.RowScanner()
-	require.NoError(t, err)
-	text := core.FormatTimestamp(time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC))
-	const goroutines, rowsEach = 8, 50
-	scanned := make([][]scannedDocRow, goroutines)
-	failures := make([]error, goroutines)
-	var wg sync.WaitGroup
-	for g := range goroutines {
-		wg.Go(func() {
-			driver := newFakeDriver(handOver(g % 3))
-			for i := range rowsEach {
-				id := fmt.Sprintf("%d-%d", g, i)
-				row := []any{id, fmt.Sprintf(`{"g":%d,"i":%d}`, g, i), fmt.Sprintf(`[%q]`, id), text}
-				item, err := scanner.Scan(func(dest ...any) error { return driver.scan(row, dest) })
-				if err != nil {
-					failures[g] = err
-					return
-				}
-				scanned[g] = append(scanned[g], item)
-			}
-			driver.clobber()
-		})
-	}
-	wg.Wait()
-	for g := range goroutines {
-		require.NoError(t, failures[g])
-		require.Len(t, scanned[g], rowsEach)
-		for i, item := range scanned[g] {
-			id := fmt.Sprintf("%d-%d", g, i)
-			assert.Equal(t, id, item.ID)
-			assert.JSONEq(t, fmt.Sprintf(`{"g":%d,"i":%d}`, g, i), string(item.Raw))
-			assert.Equal(t, []string{id}, item.Tags)
-		}
-	}
 }
 
 type rawDocRow struct {
