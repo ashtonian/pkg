@@ -396,7 +396,10 @@ func TestDoNegotiatesOnACopyOfTheRequest(t *testing.T) {
 			response := &http.Response{StatusCode: 204, Header: http.Header{}, Body: http.NoBody, Request: r}
 			return response, nil
 		})}
-		_, _, err := Do[named](client, req)
+		_, resp, err := Do[named](client, req)
+		if resp != nil {
+			resp.Body.Close()
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

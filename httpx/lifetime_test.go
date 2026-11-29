@@ -183,7 +183,10 @@ func TestHedgingCancelsAttemptsWithTheCaller(t *testing.T) {
 			time.Sleep(5 * time.Millisecond) // after the hedge launched
 			cancel()
 		}()
-		_, err := ht.RoundTrip(req)
+		resp, err := ht.RoundTrip(req)
+		if resp != nil {
+			resp.Body.Close()
+		}
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("got %v", err)
 		}
@@ -216,7 +219,10 @@ func TestLimiterHoldsSlotUntilBodyDone(t *testing.T) {
 		if inFlight != 1 {
 			t.Fatalf("in flight = %d while the body is open", lt.InFlight())
 		}
-		_, err = get()
+		second, err := get()
+		if second != nil {
+			second.Body.Close()
+		}
 		if !errors.Is(err, ErrLimiterTimeout) {
 			t.Fatalf("second request should wait out the timeout while the first body is open, got %v", err)
 		}

@@ -546,7 +546,7 @@ jobs:
           cache-dependency-path: "**/go.sum"
           test-input-mtimes: off
       - name: Install pinned lint toolchain
-        uses: ashtonian/golangci-lint@9d453f2444ce07718bbc13292462a929925d99ad # toolchain-v0.1.0
+        uses: ashtonian/golangci-lint@361334fa617e451e5d6a5b9adaa79c73dce2aaf6 # toolchain-v0.1.2
       # Vet type-checks every package and test, so on the declared floor it is
       # also the floor's build check.
       - name: actionlint, go vet on the declared Go floor, staticcheck and golangci-lint on Go 1.27.4

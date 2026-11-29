@@ -521,7 +521,7 @@ func ownerRows(t *testing.T, b sqlBackend, r *parse.Resource[parsetest.Gadget], 
 	if b.engine == Memory {
 		res, err := r.Update(t.Context(), p, target, scope, opts...)
 		require.NoError(t, err)
-		rows := append(res.Changed, res.Unchanged...)
+		rows := slices.Concat(res.Changed, res.Unchanged)
 		return rows
 	}
 	plan, err := r.BuildUpdate(p, target, scope, opts...)

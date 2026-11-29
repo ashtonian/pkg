@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -78,8 +79,13 @@ func TestLoggingURLPolicyErrorTraversal(t *testing.T) {
 				errors.New("proxy https://proxy.test/download/private-marker?token=private-marker"))
 			transport := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) { return nil, original }), hook, WithURLRedactor(privateRoute)))
 			req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://provider.test/download/private-marker", nil)
-			_, err := transport.RoundTrip(req)
-			unexpected := err != original || !errors.Is(err, io.EOF) || !strings.Contains(err.Error(), secret)
+			resp, err := transport.RoundTrip(req)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			returned := reflect.ValueOf(err)
+			expected := reflect.ValueOf(original)
+			unexpected := !returned.Equal(expected) || !errors.Is(err, io.EOF) || !strings.Contains(err.Error(), secret)
 			if unexpected {
 				t.Fatal("caller error changed")
 			}
@@ -154,7 +160,10 @@ func TestLoggingURLPolicyDetachment(t *testing.T) {
 	transport := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) { return response, nil }), hook, WithURLRedactor(policy)))
 	req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://user:private-marker@provider.test/%70rivate-marker?token=private-marker#private-marker", nil)
 	req.Header.Set("X-Test", "wire")
-	_, err := transport.RoundTrip(req)
+	resp, err := transport.RoundTrip(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +199,10 @@ func TestLoggingURLPolicyConcurrent(t *testing.T) {
 	for range 20 {
 		group.Go(func() {
 			req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://provider.test/private-marker", nil)
-			_, err := transport.RoundTrip(req)
+			resp, err := transport.RoundTrip(req)
+			if resp != nil {
+				resp.Body.Close()
+			}
 			if err != nil {
 				t.Error(err)
 			}

@@ -28,7 +28,13 @@ func encodedResponse(status int, encoding string, body io.ReadCloser) http.Round
 	return response
 }
 
-func roundTripBody(t *testing.T, rt http.RoundTripper, method string) (*http.Response, string) {
+type decodedBody struct {
+	text         string
+	encoding     string
+	uncompressed bool
+}
+
+func roundTripBody(t *testing.T, rt http.RoundTripper, method string) decodedBody {
 	t.Helper()
 	req, _ := http.NewRequest(method, "https://api.example.com/x", nil)
 	resp, err := rt.RoundTrip(req)
@@ -40,8 +46,8 @@ func roundTripBody(t *testing.T, rt http.RoundTripper, method string) (*http.Res
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(b)
-	return resp, s
+	result := decodedBody{text: string(b), encoding: resp.Header.Get("Content-Encoding"), uncompressed: resp.Uncompressed}
+	return result
 }
 
 const payload = "the quick brown fox jumps over the lazy dog"
@@ -52,9 +58,9 @@ func TestDeflateCodingIsZlib(t *testing.T) {
 	zw.Write([]byte(payload))
 	zw.Close()
 	ct := must(NewCompressionTransport(encodedResponse(200, EncodingDeflate, io.NopCloser(&zlibbed))))
-	_, got := roundTripBody(t, ct, http.MethodGet)
-	if got != payload {
-		t.Fatalf("zlib deflate body decoded to %q", got)
+	got := roundTripBody(t, ct, http.MethodGet)
+	if got.text != payload {
+		t.Fatalf("zlib deflate body decoded to %q", got.text)
 	}
 
 	out, err := ct.Compress([]byte(payload), EncodingDeflate)
@@ -77,9 +83,9 @@ func TestDeflateAcceptsRawDeflate(t *testing.T) {
 	fw.Write([]byte(payload))
 	fw.Close()
 	ct := must(NewCompressionTransport(encodedResponse(200, EncodingDeflate, io.NopCloser(&raw))))
-	_, got := roundTripBody(t, ct, http.MethodGet)
-	if got != payload {
-		t.Fatalf("raw deflate body decoded to %q", got)
+	got := roundTripBody(t, ct, http.MethodGet)
+	if got.text != payload {
+		t.Fatalf("raw deflate body decoded to %q", got.text)
 	}
 }
 
@@ -89,10 +95,10 @@ func TestCompressionMatchesEncodingCaseInsensitively(t *testing.T) {
 	gw.Write([]byte(payload))
 	gw.Close()
 	ct := must(NewCompressionTransport(encodedResponse(200, " GZIP ", io.NopCloser(&gz))))
-	resp, got := roundTripBody(t, ct, http.MethodGet)
-	unexpected := got != payload || resp.Header.Get("Content-Encoding") != "" || !resp.Uncompressed
+	got := roundTripBody(t, ct, http.MethodGet)
+	unexpected := got.text != payload || got.encoding != "" || !got.uncompressed
 	if unexpected {
-		t.Fatalf("body %q, Content-Encoding %q, Uncompressed %v", got, resp.Header.Get("Content-Encoding"), resp.Uncompressed)
+		t.Fatalf("body %q, Content-Encoding %q, Uncompressed %v", got.text, got.encoding, got.uncompressed)
 	}
 }
 
@@ -110,10 +116,10 @@ func TestCompressionPassesBodilessResponses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ct := must(NewCompressionTransport(encodedResponse(tt.status, EncodingGzip, io.NopCloser(strings.NewReader("")))))
-			resp, got := roundTripBody(t, ct, tt.method)
-			unexpected := got != "" || resp.Header.Get("Content-Encoding") != EncodingGzip
+			got := roundTripBody(t, ct, tt.method)
+			unexpected := got.text != "" || got.encoding != EncodingGzip
 			if unexpected {
-				t.Fatalf("a bodiless response must pass through untouched: body %q, Content-Encoding %q", got, resp.Header.Get("Content-Encoding"))
+				t.Fatalf("a bodiless response must pass through untouched: body %q, Content-Encoding %q", got.text, got.encoding)
 			}
 		})
 	}

@@ -98,7 +98,7 @@ func (t *RateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 			err = fmt.Errorf("httpx: rate limit wait for %s: %w", origin, ctxErr)
 			return nil, err
 		}
-		err = fmt.Errorf("%w: %s: %v", ErrRateLimited, origin, err)
+		err = fmt.Errorf("%w: %s: %w", ErrRateLimited, origin, err)
 		return nil, err
 	}
 	roundTrip, err := t.base.RoundTrip(req)

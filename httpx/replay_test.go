@@ -256,7 +256,10 @@ func TestRejectionsCloseTheRequestBody(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			body := &trackedBody{Reader: strings.NewReader("payload")}
 			req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/x", body)
-			_, roundTripErr := rt.RoundTrip(req)
+			resp, roundTripErr := rt.RoundTrip(req)
+			if resp != nil {
+				resp.Body.Close()
+			}
 			if roundTripErr == nil {
 				t.Fatal("expected a rejection")
 			}

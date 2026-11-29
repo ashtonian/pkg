@@ -56,7 +56,8 @@ func TestOriginEquality(t *testing.T) {
 	}
 	for _, p := range same {
 		o := origin(p[0])
-		if o != origin(p[1]) {
+		peer := origin(p[1])
+		if o != peer {
 			t.Errorf("%s and %s should be the same origin", p[0], p[1])
 		}
 	}
@@ -68,7 +69,8 @@ func TestOriginEquality(t *testing.T) {
 	}
 	for _, p := range different {
 		o := origin(p[0])
-		if o == origin(p[1]) {
+		peer := origin(p[1])
+		if o == peer {
 			t.Errorf("%s and %s should be different origins", p[0], p[1])
 		}
 	}

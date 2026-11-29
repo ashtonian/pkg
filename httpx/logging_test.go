@@ -107,7 +107,10 @@ func TestLoggingReportsTransportErrors(t *testing.T) {
 	lt := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) { return nil, boom }), hook))
 
 	req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/", nil)
-	_, err := lt.RoundTrip(req)
+	resp, err := lt.RoundTrip(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
 	if !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
 	}
@@ -129,7 +132,10 @@ func TestLoggingRedactsUnparseableQuery(t *testing.T) {
 	}), hook))
 
 	req := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: "https", Host: "h", RawQuery: "token=%zz"}, Header: http.Header{}}
-	_, err := lt.RoundTrip(req)
+	resp, err := lt.RoundTrip(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

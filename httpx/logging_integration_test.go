@@ -63,7 +63,14 @@ func TestLoggingTransportReportsDialErrors(t *testing.T) {
 	hook := &capturingLogHook{}
 	client := must(NewClient(WithLogging(hook), WithTimeout(time.Second)))
 
-	_, err := client.Get("http://127.0.0.1:1")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
 	if err == nil {
 		t.Fatal("expected a dial error")
 	}

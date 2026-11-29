@@ -888,7 +888,9 @@ func (l sqlMembershipLookup) LookupPairs(ctx context.Context, lk *filter.Lookup,
 				return
 			}
 			value := part(row, owner)
-			if !yield(filter.IncludePair{Owner: value, Target: part(row, lookupColumns(lk))}, nil) {
+			target := part(row, lookupColumns(lk))
+			pair := filter.IncludePair{Owner: value, Target: target}
+			if !yield(pair, nil) {
 				return
 			}
 		}

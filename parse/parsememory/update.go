@@ -158,7 +158,10 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				}
 			}
 			span.SetRows(int64(len(targets)))
-			scanErr := u.scan(func(rows backend.Rows) error { return sink.Targets(keys, rows) }, targets)
+			scanErr := u.scan(func(rows backend.Rows) error {
+				err := sink.Targets(keys, rows)
+				return err
+			}, targets)
 			return scanErr
 		})
 		if err != nil {
@@ -181,7 +184,10 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				changed = append(changed, written...)
 			}
 			span.SetRows(int64(len(changed)))
-			scanErr := u.scan(func(rows backend.Rows) error { return sink.Changed(0, rows) }, changed)
+			scanErr := u.scan(func(rows backend.Rows) error {
+				err := sink.Changed(0, rows)
+				return err
+			}, changed)
 			return scanErr
 		})
 		if err != nil {

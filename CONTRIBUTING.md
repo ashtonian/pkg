@@ -284,6 +284,11 @@ CI and `make lint` use the native lint release pinned by version and manifest SH
 configuration. Repository options live in `.lint-overlay.json`. Inspect the composed
 policy with `tools/lint-toolchain effective-config`.
 
+The filter conformance package keeps its assignable `Now` clock and memoizes its two
+100,000-operand test corpora. The overlay exempts those three declarations from
+`gochecknoglobals`. HTTP log redaction walks every branch of an error tree and checks each node directly
+for a URL. The overlay exempts that exact type assertion from the wrapping check.
+
 The lint target uses the same packages and build tags as vet and staticcheck. It reports
 findings introduced since the merge base with `origin/main`. Run `make lint LINT_ALL=1`
 to include existing findings. CI fetches full history for this comparison.

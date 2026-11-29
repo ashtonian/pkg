@@ -56,7 +56,7 @@ const conformanceCorpusPath = "testdata/filter_conformance.json"
 
 // confClock pins the parser's now-anchor so relative time tokens (now-7d)
 // resolve to a fixed RFC3339 string — the corpus must be byte-stable.
-var confClock = func() time.Time {
+func confClock() time.Time {
 	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	return clock
 }

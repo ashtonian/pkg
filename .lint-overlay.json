@@ -2,6 +2,34 @@
   "config": {
     "issues": {
       "new-from-merge-base": "origin/main"
+    },
+    "linters": {
+      "exclusions": {
+        "rules": [
+          {
+            "path": "^parse/filter/filtertest/filtertest\\.go$",
+            "linters": [
+              "gochecknoglobals"
+            ],
+            "text": "^Now is a global variable$"
+          },
+          {
+            "path": "^parse/filter/filtertest/sets\\.go$",
+            "linters": [
+              "gochecknoglobals"
+            ],
+            "text": "^(recordSetCases|pathSetCases) is a global variable$"
+          },
+          {
+            "path": "^httpx/logging\\.go$",
+            "linters": [
+              "errorlint"
+            ],
+            "text": "^type assertion on error",
+            "source": "^\\s*urlErr, ok := current\\.\\(\\*url\\.Error\\)$"
+          }
+        ]
+      }
     }
   }
 }

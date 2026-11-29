@@ -138,7 +138,10 @@ func BenchmarkTransport(b *testing.B) {
 		})
 		transport := must(httpx.NewCircuitTransport(down, httpx.WithFailureThreshold(1)))
 		trip, _ := http.NewRequest(http.MethodGet, "http://example.com", nil)
-		_, err := transport.RoundTrip(trip)
+		resp, err := transport.RoundTrip(trip)
+		if resp != nil {
+			resp.Body.Close()
+		}
 		if err == nil {
 			b.Fatal("the failing base should have tripped the circuit")
 		}
@@ -146,7 +149,10 @@ func BenchmarkTransport(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			req, _ := http.NewRequest(http.MethodGet, "http://example.com", nil)
-			_, err = transport.RoundTrip(req)
+			resp, err = transport.RoundTrip(req)
+			if resp != nil {
+				resp.Body.Close()
+			}
 			if !errors.Is(err, httpx.ErrCircuitOpen) {
 				b.Fatal("expected circuit to be open")
 			}
