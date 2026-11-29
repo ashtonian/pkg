@@ -495,9 +495,13 @@ func relationKeyColumns(rel *core.RelationSchema, dialect Dialect) []string {
 		if rel.TargetTypes[i].Type == core.FieldTypeString {
 			// Grouped by code point, as an include names the keys: a column
 			// collation that equates two texts must not merge their buckets.
+			// The column's text is collated, not the column: the facet's key
+			// is this expression's text (relationKeyExpr), and PostgreSQL
+			// applies a cast of a collated citext beneath its COLLATE, so a
+			// key of the collated column would not be the grouped expression.
 			// Parenthesized, since the key's text casts it (PostgreSQL's
 			// :: binds tighter than COLLATE).
-			key = "(" + dialect.CodePointOrder(key) + ")"
+			key = "(" + dialect.CodePointOrder(dialect.textKey(key)) + ")"
 		}
 		out[i] = key
 	}
