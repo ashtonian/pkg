@@ -99,7 +99,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildFacetQuery_RoundTrip_PerFacetLimit", run: buildFacetQueryRoundTripPerFacetLimit},
 		{name: "BuildFacetQuery_RoundTrip_TenantScoped", run: buildFacetQueryRoundTripTenantScoped},
 		{name: "NumberKeys", run: numberKeys},
-		{name: "RangeFacet_FractionalBounds", run: rangeFacetFractionalBounds},
+		{name: "RangeFacet_FractionalBounds", covers: []Capability{Facets}, run: rangeFacetFractionalBounds},
 		{name: "PathFacets", covers: []Capability{PathFacets}, run: pathFacets},
 
 		{name: "DecimalMatrix", covers: []Capability{filterOn(core.FieldTypeDecimal), Facets}, run: decimalMatrix},
@@ -263,7 +263,7 @@ func sqlCases() []sqlCase {
 		{name: "DecimalSQL", run: decimalSQL},
 		{name: "DecimalSQL_PostgresIsExact", only: Postgres, run: decimalSQLPostgresIsExact},
 		{name: "ExactIntegers", run: exactIntegers},
-		{name: "IntegersBeyondStorage", run: integersBeyondStorage},
+		{name: "IntegersBeyondStorage", covers: []Capability{filterOn(core.FieldTypeInt), MergePatch, patchOp(patch.PatchOpArrayAppend)}, run: integersBeyondStorage},
 		{name: "Float32FilterAndPatchSQLiteParity", only: SQLite, run: float32FilterAndPatchSQLiteParity},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},
