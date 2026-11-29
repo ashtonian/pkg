@@ -285,7 +285,11 @@ func mapKey(key any, target reflect.Type) (reflect.Value, error) {
 		return zero, nil
 	}
 	vType := v.Type()
-	if !vType.AssignableTo(target) || !v.Comparable() || key != key {
+	if !vType.AssignableTo(target) || !v.Comparable() {
+		return reflect.Value{}, ErrKey
+	}
+	// A key containing NaN cannot look itself up in a map.
+	if key != key {
 		return reflect.Value{}, ErrKey
 	}
 	return v, nil

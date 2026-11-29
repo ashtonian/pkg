@@ -311,8 +311,7 @@ func (v *keyValidator) memberName() ([]byte, error) {
 		return nil, errInvalidJSONDocument
 	}
 	quoted := raw[1 : len(raw)-1]
-	indexByte := bytes.IndexByte(quoted, '\\')
-	if indexByte < 0 && (v.strict || utf8.Valid(quoted)) {
+	if !bytes.Contains(quoted, []byte{'\\'}) && (v.strict || utf8.Valid(quoted)) {
 		return quoted, nil
 	}
 	// The decoder has read the name, so the only error left is invalid

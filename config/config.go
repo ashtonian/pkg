@@ -488,7 +488,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		stageErr := stage(Source{Kind: SourceSecrets}, func() error {
 			secretsErr := o.secrets(ctx, cfg)
 			if secretsErr != nil {
-				return fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, secretsErr)
+				secretsErr = fmt.Errorf("populating secrets: %w: %w", ErrSecretProvider, secretsErr)
+				return secretsErr
 			}
 			return nil
 		})
@@ -503,7 +504,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		stageErr := stage(positionSource(SourcePostLoad, i), func() error {
 			runErr := hook.run(ctx, cfg)
 			if runErr != nil {
-				return fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, runErr)
+				runErr = fmt.Errorf("%w: hook %d: %w", ErrPostLoad, i, runErr)
+				return runErr
 			}
 			return nil
 		})

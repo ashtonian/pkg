@@ -81,7 +81,10 @@ func TestLoggingURLPolicyErrorTraversal(t *testing.T) {
 			req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://provider.test/download/private-marker", nil)
 			resp, err := transport.RoundTrip(req)
 			if resp != nil {
-				resp.Body.Close()
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Error(closeErr)
+				}
 			}
 			returned := reflect.ValueOf(err)
 			expected := reflect.ValueOf(original)
@@ -162,7 +165,10 @@ func TestLoggingURLPolicyDetachment(t *testing.T) {
 	req.Header.Set("X-Test", "wire")
 	resp, err := transport.RoundTrip(req)
 	if resp != nil {
-		resp.Body.Close()
+		closeErr := resp.Body.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +207,10 @@ func TestLoggingURLPolicyConcurrent(t *testing.T) {
 			req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://provider.test/private-marker", nil)
 			resp, err := transport.RoundTrip(req)
 			if resp != nil {
-				resp.Body.Close()
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Error(closeErr)
+				}
 			}
 			if err != nil {
 				t.Error(err)

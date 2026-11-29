@@ -8,5 +8,6 @@ import (
 )
 
 func lockController(*os.File) error {
-	return errors.New("local controller ownership requires Linux or macOS")
+	err := errors.New("local controller ownership requires Linux or macOS")
+	return err
 }

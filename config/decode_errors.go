@@ -72,10 +72,8 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 		// Only the decoder's immediate error is safe to describe. A wrapper
 		// may add the source value to its message.
 		cause := u.Unwrap()
-		causeType := reflect.TypeOf(cause)
-		unconvertibleType := reflect.TypeFor[*mapstructure.UnconvertibleTypeError]()
-		if causeType == unconvertibleType {
-			unconvertible, _ := errors.AsType[*mapstructure.UnconvertibleTypeError](cause)
+		unconvertible, ok := cause.(*mapstructure.UnconvertibleTypeError)
+		if ok {
 			// mapstructure prints both types whole, an unnamed struct's tags
 			// included.
 			expected, given := unconvertible.Expected.Type(), reflect.TypeOf(unconvertible.Value)

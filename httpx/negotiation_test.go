@@ -398,7 +398,10 @@ func TestDoNegotiatesOnACopyOfTheRequest(t *testing.T) {
 		})}
 		_, resp, err := Do[named](client, req)
 		if resp != nil {
-			resp.Body.Close()
+			closeErr := resp.Body.Close()
+			if closeErr != nil {
+				t.Error(closeErr)
+			}
 		}
 		if err != nil {
 			t.Fatal(err)

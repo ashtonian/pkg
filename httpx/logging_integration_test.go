@@ -69,7 +69,10 @@ func TestLoggingTransportReportsDialErrors(t *testing.T) {
 	}
 	resp, err := client.Do(req)
 	if resp != nil {
-		resp.Body.Close()
+		closeErr := resp.Body.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
 	}
 	if err == nil {
 		t.Fatal("expected a dial error")

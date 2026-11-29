@@ -46,7 +46,7 @@ func Encode[T any](payload T, opts ...EncodeOption) (string, error) {
 	}
 	data, err := msgpack.Marshal(envelope[T]{Generation: cfg.generation, Payload: payload})
 	if err != nil {
-		err = fmt.Errorf("%w: msgpack encode: %w", ErrInvalidCursor, err)
+		err = fmt.Errorf("%w: msgpack encode: %s", ErrInvalidCursor, err.Error())
 		return "", err
 	}
 	rawURLEncoding := base64.RawURLEncoding.EncodeToString(data)
@@ -96,7 +96,7 @@ func Decode[T any](cur string, opts ...DecodeOption) (T, error) {
 	}
 	data, err := base64.RawURLEncoding.DecodeString(cur)
 	if err != nil {
-		err = fmt.Errorf("%w: base64 decode: %w", ErrInvalidCursor, err)
+		err = fmt.Errorf("%w: base64 decode: %s", ErrInvalidCursor, err.Error())
 		return zero, err
 	}
 	env, err := readEnvelope(data)

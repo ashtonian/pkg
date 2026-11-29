@@ -82,8 +82,9 @@ func (n *schemaNode) members(a, b side, whole bool) iter.Seq2[member, [2]reflect
 	members := func(yield func(member, [2]reflect.Value) bool) {
 		for i, f := range n.fields {
 			m := member{kind: memberField, seg: segment{kind: segField, name: f.key}, ord: ordSeg{n: i}, field: f}
-			v := fieldOf(a, f)
-			if !yield(m, [2]reflect.Value{v, fieldOf(b, f)}) {
+			left := fieldOf(a, f)
+			right := fieldOf(b, f)
+			if !yield(m, [2]reflect.Value{left, right}) {
 				return
 			}
 		}

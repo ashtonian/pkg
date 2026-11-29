@@ -26,8 +26,7 @@ var ErrInvalidText = errors.New("invalid text")
 // match differently on another. Request values are checked where they are
 // read; values the server stored are not.
 func CheckText(s string) error {
-	indexByte := strings.IndexByte(s, 0)
-	if indexByte >= 0 {
+	if strings.Contains(s, "\x00") {
 		err := fmt.Errorf("%w: it holds U+0000, which no backend compares as written", ErrInvalidText)
 		return err
 	}

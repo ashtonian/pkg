@@ -197,7 +197,10 @@ func TestRetryBackoffEndsWithTheRequestContext(t *testing.T) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.com/x", nil)
 		resp, err := rt.RoundTrip(req)
 		if resp != nil {
-			resp.Body.Close()
+			closeErr := resp.Body.Close()
+			if closeErr != nil {
+				t.Error(closeErr)
+			}
 		}
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)

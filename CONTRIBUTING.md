@@ -287,7 +287,10 @@ policy with `tools/lint-toolchain effective-config`.
 The filter conformance package keeps its assignable `Now` clock and memoizes its two
 100,000-operand test corpora. The overlay exempts those three declarations from
 `gochecknoglobals`. HTTP log redaction walks every branch of an error tree and checks each node directly
-for a URL. The overlay exempts that exact type assertion from the wrapping check.
+for a URL. Config redaction checks a decoder’s immediate cause before including its
+message. The overlay exempts those two type assertions from the wrapping check.
+Map key validation checks reflexivity to reject NaN and composite keys containing NaN.
+The overlay exempts its self-comparison from go-critic’s duplicate-operand check.
 
 The lint target uses the same packages and build tags as vet and staticcheck. It reports
 findings introduced since the merge base with `origin/main`. Run `make lint LINT_ALL=1`

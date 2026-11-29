@@ -27,6 +27,22 @@
             ],
             "text": "^type assertion on error",
             "source": "^\\s*urlErr, ok := current\\.\\(\\*url\\.Error\\)$"
+          },
+          {
+            "path": "^gowalker/schema\\.go$",
+            "linters": [
+              "gocritic"
+            ],
+            "text": "^dupSubExpr:",
+            "source": "^\\s*if key != key \\{$"
+          },
+          {
+            "path": "^config/decode_errors\\.go$",
+            "linters": [
+              "errorlint"
+            ],
+            "text": "^type assertion on error",
+            "source": "^\\s*unconvertible, ok := cause\\.\\(\\*mapstructure\\.UnconvertibleTypeError\\)$"
           }
         ]
       }
