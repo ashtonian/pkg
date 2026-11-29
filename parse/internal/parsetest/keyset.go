@@ -34,7 +34,8 @@ func KeyValue(t *testing.T, key filter.CursorKey, raw any) any {
 	require.NoError(t, err)
 	v, err := order.Read(raw)
 	require.NoError(t, err, "%#v", raw)
-	return order.Value(v)
+	keyValue := order.Value(v)
+	return keyValue
 }
 
 // MeasureRow is a row whose document's number member n a float path sorts

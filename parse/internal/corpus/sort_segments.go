@@ -119,7 +119,10 @@ func tenantedSeeds() []tenantedSeed {
 }
 
 // tenantedID names a tenanted row: its tenant, then its id.
-func tenantedID(tenant, id int64) int64 { return tenant*10 + id }
+func tenantedID(tenant, id int64) int64 {
+	n := tenant*10 + id
+	return n
+}
 
 // A list of a table keyed by two columns reads its CockroachDB segments'
 // rows by both, a row value IN its segments' keys, and keeps a filter
@@ -185,7 +188,10 @@ func tenantedWalks(t *testing.T, b sqlBackend) {
 			assert.Equal(t, boundaryText(want), boundaryText(f.Value), "row %d/%d's %s", row.TenantID, row.ID, f.Name)
 		}
 	}
-	w := queryWalk(mustListQuery(t, schema, sorts, s.dialect), query, func(r tenantedRow) int64 { return tenantedID(r.TenantID, r.ID) },
+	w := queryWalk(mustListQuery(t, schema, sorts, s.dialect), query, func(r tenantedRow) int64 {
+		id := tenantedID(r.TenantID, r.ID)
+		return id
+	},
 		filter.ListFilter(`{"status":"kept"}`))
 	for _, tc := range []struct {
 		sort string
@@ -245,7 +251,8 @@ func (s segmentedDB) stored(score any) any {
 	case math.IsInf(f, -1):
 		return "-Infinity"
 	}
-	return s.operand(f)
+	stored := s.operand(f)
+	return stored
 }
 
 // list lists the segmented table, sortable by its nullable score and
@@ -266,7 +273,8 @@ func (s segmentedDB) list(t *testing.T) *filter.ListQuery {
 		"score": {Table: "segmented", Column: "score", DataType: s.field, NumberKind: s.kind(), Nullable: true},
 		"label": {Table: "segmented", Column: "label", DataType: core.FieldTypeString, Nullable: true},
 	}}
-	return mustListQuery(t, schema, sorts, s.dialect)
+	listQuery := mustListQuery(t, schema, sorts, s.dialect)
+	return listQuery
 }
 
 func (s segmentedDB) query(t *testing.T, res *filter.ListResult) []segmentedRow {
@@ -310,14 +318,18 @@ func boundaryText(v any) string {
 	case nil:
 		return "NULL"
 	case float64:
-		return strconv.FormatFloat(v, 'g', -1, 64)
+		text := strconv.FormatFloat(v, 'g', -1, 64)
+		return text
 	case string:
-		return strconv.Quote(v)
+		text := strconv.Quote(v)
+		return text
 	}
-	switch reflect.ValueOf(v).Kind() {
+	kind := reflect.ValueOf(v).Kind()
+	switch kind {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return fmt.Sprint(v)
+		text := fmt.Sprint(v)
+		return text
 	}
 	panic(fmt.Sprintf("corpus: no boundary text for a %T", v))
 }

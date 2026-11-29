@@ -111,7 +111,8 @@ func (r *replayed) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
 func (r *replayed) Exec() (pgconn.CommandTag, error) {
 	err := r.errs[r.next]
 	r.next++
-	return pgconn.NewCommandTag(""), err
+	commandTag := pgconn.NewCommandTag("")
+	return commandTag, err
 }
 
 // Close runs each statement's callback in order, stopping at the first that

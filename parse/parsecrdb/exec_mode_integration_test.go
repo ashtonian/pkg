@@ -90,7 +90,8 @@ func assertRunsOrRefused(t *testing.T, refused refusedIn, mode string, err error
 	t.Helper()
 	code, isRefused := refused[mode]
 	if !isRefused {
-		return assert.NoError(t, err)
+		noError := assert.NoError(t, err)
+		return noError
 	}
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	require.True(t, ok, "refused in %s with a server error: %v", mode, err)

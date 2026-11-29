@@ -40,7 +40,8 @@ const maxKeySetColumns = 8
 // too. An operand its field's type does not hold is refused as well,
 // where SQL would fail as the statement runs.
 func CompileFilter(root *FilterNode) (CompiledFilter, error) {
-	return compileFilter(root, nil)
+	compiledFilter, err := compileFilter(root, nil)
+	return compiledFilter, err
 }
 
 // CompileFilterAt is CompileFilter for rows read by position
@@ -49,13 +50,16 @@ func CompileFilter(root *FilterNode) (CompiledFilter, error) {
 // the error a ColumnRow's missing column gives.
 func CompileFilterAt(root *FilterNode, positions ColumnPositions) (CompiledFilter, error) {
 	if positions == nil {
-		return CompiledFilter{}, errors.New("filter: compiling a filter by position: no column positions")
+		err := errors.New("filter: compiling a filter by position: no column positions")
+		return CompiledFilter{}, err
 	}
-	return compileFilter(root, positions)
+	compileFilterAt, err := compileFilter(root, positions)
+	return compileFilterAt, err
 }
 
 func compileFilter(root *FilterNode, positions ColumnPositions) (CompiledFilter, error) {
-	return compilePlan(root, compiler{positions: positions})
+	compiledFilter, err := compilePlan(root, compiler{positions: positions})
+	return compiledFilter, err
 }
 
 // compilePlan compiles root with c, a compiler holding no plan yet.
@@ -84,7 +88,8 @@ func (c CompiledFilter) Evaluate(row Row) (Truth, error) {
 	if stored {
 		fr = frame{cols: cols}
 	}
-	return c.plan.truth(0, &fr)
+	truth, err := c.plan.truth(0, &fr)
+	return truth, err
 }
 
 // EvaluateAt is the filter's truth on row, a row read by position, for a
@@ -95,8 +100,10 @@ func (c CompiledFilter) EvaluateAt(row PositionRow) (Truth, error) {
 		return True, nil
 	}
 	if !c.positioned {
-		return False, errors.New("filter: evaluating a row by position: the filter was compiled without column positions (CompileFilterAt)")
+		err := errors.New("filter: evaluating a row by position: the filter was compiled without column positions (CompileFilterAt)")
+		return False, err
 	}
 	fr := frame{at: row}
-	return c.plan.truth(0, &fr)
+	evaluateAt, err := c.plan.truth(0, &fr)
+	return evaluateAt, err
 }

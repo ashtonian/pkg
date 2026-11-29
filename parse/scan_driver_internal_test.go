@@ -30,7 +30,8 @@ const (
 )
 
 func (h handOver) String() string {
-	return [...]string{"string", "reused bytes", "ScanBytes"}[h]
+	s := [...]string{"string", "reused bytes", "ScanBytes"}[h]
+	return s
 }
 
 // bytesScanner is pgx's pgtype.BytesScanner, which pgx plans ahead of
@@ -68,13 +69,16 @@ func (d *fakeDriver) column(src any, dest any) error {
 	}
 	holder, takesBytes := dest.(bytesScanner)
 	if takesBytes && d.mode == asScanBytes {
-		return holder.ScanBytes(d.reuse(src))
+		err := holder.ScanBytes(d.reuse(src))
+		return err
 	}
 	scanner := dest.(sql.Scanner)
 	if d.mode == asString || src == nil {
-		return scanner.Scan(src)
+		err := scanner.Scan(src)
+		return err
 	}
-	return scanner.Scan(d.reuse(src))
+	err := scanner.Scan(d.reuse(src))
+	return err
 }
 
 // reuse copies src's text over the buffer's previous text; nil stays nil.
@@ -103,11 +107,13 @@ type docRows struct {
 
 func (r *docRows) Next() bool {
 	r.next++
-	return r.next <= len(r.rows)
+	ok := r.next <= len(r.rows)
+	return ok
 }
 
 func (r *docRows) Scan(dest ...any) error {
-	return r.driver.scan(r.rows[r.next-1], dest)
+	err := r.driver.scan(r.rows[r.next-1], dest)
+	return err
 }
 
 func (*docRows) Err() error { return nil }

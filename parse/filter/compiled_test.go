@@ -30,9 +30,13 @@ func evaluateEach(t *testing.T, node *FilterNode, row map[string]any) (Truth, er
 	})
 	positions := func(c ColumnRef) (int, bool) {
 		at := slices.Index(names, c.Column)
-		return at, at >= 0
+		ok := at >= 0
+		return at, ok
 	}
-	byPosition := PositionRow(func(i int) any { return row[names[i]] })
+	byPosition := PositionRow(func(i int) any {
+		v := row[names[i]]
+		return v
+	})
 
 	want, wantErr := Evaluate(node, cols)
 	at, err := CompileFilterAt(node, positions)
@@ -229,9 +233,13 @@ func TestCompiledFilter_ReadsARowWithoutAllocating(t *testing.T) {
 	})
 	positions := func(c ColumnRef) (int, bool) {
 		at := slices.Index(names, c.Column)
-		return at, at >= 0
+		ok := at >= 0
+		return at, ok
 	}
-	byPosition := PositionRow(func(i int) any { return row[names[i]] })
+	byPosition := PositionRow(func(i int) any {
+		v := row[names[i]]
+		return v
+	})
 	for _, tc := range []struct {
 		name string
 		node *FilterNode

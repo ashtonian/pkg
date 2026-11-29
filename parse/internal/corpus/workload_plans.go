@@ -108,7 +108,8 @@ func (bud wlBudget) judge(t testing.TB, label string, plan wlPlan) {
 	used := map[string]bool{}
 	for _, s := range plan.scans {
 		used[s.index] = true
-		if !s.full || slices.Contains(wlLookupTables(), s.table) {
+		matched := !s.full || slices.Contains(wlLookupTables(), s.table)
+		if matched {
 			continue
 		}
 		_, byTable := bud.full[s.table]
@@ -188,10 +189,14 @@ func (x wlExplainer) plans(t testing.TB, query string, args []any) map[string]wl
 		return lines
 	}
 	explain, read := "EXPLAIN (ANALYZE, BUFFERS OFF, FORMAT JSON) ", func(lines []string, generic bool) wlPlan {
-		return postgresPlan(t, strings.Join(lines, "\n"), generic)
+		plan := postgresPlan(t, strings.Join(lines, "\n"), generic)
+		return plan
 	}
 	if x.engine.Kind == Cockroach {
-		explain, read = "EXPLAIN ANALYZE ", func(lines []string, generic bool) wlPlan { return cockroachPlan(t, lines, generic) }
+		explain, read = "EXPLAIN ANALYZE ", func(lines []string, generic bool) wlPlan {
+			plan := cockroachPlan(t, lines, generic)
+			return plan
+		}
 	}
 
 	out := map[string]wlPlan{}
@@ -226,7 +231,10 @@ func (x wlExplainer) plans(t testing.TB, query string, args []any) map[string]wl
 	lines := simple(explain+execute, args)
 	// CockroachDB's plan says its type; PostgreSQL counts the generic plans
 	// a prepared statement ran.
-	generic := slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, "plan type: generic") })
+	generic := slices.ContainsFunc(lines, func(line string) bool {
+		hasPrefix := strings.HasPrefix(line, "plan type: generic")
+		return hasPrefix
+	})
 	if x.engine.Kind == Postgres {
 		counts := simple("SELECT generic_plans FROM pg_prepared_statements WHERE name = 'wl_plan'", nil)
 		require.Len(t, counts, 1)
@@ -262,7 +270,8 @@ func wlTextArray(text string) []string {
 			element.WriteRune(r)
 		}
 	}
-	return append(out, element.String())
+	out = append(out, element.String())
+	return out
 }
 
 func wlFirstColumn(t testing.TB, rows *sql.Rows) []string {
@@ -360,7 +369,8 @@ func (n pgNode) blocking() bool {
 	case "Sort", "Hash":
 		return true
 	case "Aggregate":
-		return n.Strategy != "Sorted"
+		blocking := n.Strategy != "Sorted"
+		return blocking
 	}
 	return false
 }
@@ -454,11 +464,13 @@ func cockroachPlan(t testing.TB, lines []string, generic bool) wlPlan {
 	var open []*crdbNode
 	number := func(s string) (float64, bool) {
 		f, err := strconv.ParseFloat(strings.ReplaceAll(strings.Fields(s)[0], ",", ""), 64)
-		return f, err == nil
+		ok := err == nil
+		return f, ok
 	}
 	for _, line := range lines {
 		prefix, name, isNode := strings.Cut(line, "• ")
-		if isNode && strings.Trim(prefix, "│├└─ ") == "" {
+		matched := isNode && strings.Trim(prefix, "│├└─ ") == ""
+		if matched {
 			n := &crdbNode{name: name, column: len([]rune(prefix))}
 			for len(open) > 0 && open[len(open)-1].column >= n.column {
 				open = open[:len(open)-1]
@@ -484,7 +496,8 @@ func cockroachPlan(t testing.TB, lines []string, generic bool) wlPlan {
 			continue
 		}
 		n := nodes[len(nodes)-1]
-		switch key, value := m[1], m[2]; key {
+		key, value := m[1], m[2]
+		switch key {
 		case "table":
 			n.table, n.index, _ = strings.Cut(value, "@")
 		case "spans":

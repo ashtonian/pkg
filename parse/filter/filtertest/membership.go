@@ -191,7 +191,10 @@ type tableLookup []LookupTable
 
 // column is the position of the table's column name, -1 for none.
 func (t LookupTable) column(name string) int {
-	column := slices.IndexFunc(t.Columns, func(c LookupColumn) bool { return c.Name == name })
+	column := slices.IndexFunc(t.Columns, func(c LookupColumn) bool {
+		ok := c.Name == name
+		return ok
+	})
 	return column
 }
 

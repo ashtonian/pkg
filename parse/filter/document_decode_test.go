@@ -46,8 +46,14 @@ func TestDecodeDocument_ReadsAsEncodingJSON(t *testing.T) {
 		t.Run(label(text), func(t *testing.T) {
 			want, wantErr := encodingJSON(text)
 			for name, read := range map[string]func() (Document, error){
-				"bytes":  func() (Document, error) { return DecodeDocument([]byte(text)) },
-				"string": func() (Document, error) { return DecodeDocumentString(text) },
+				"bytes": func() (Document, error) {
+					document, err := DecodeDocument([]byte(text))
+					return document, err
+				},
+				"string": func() (Document, error) {
+					documentString, err := DecodeDocumentString(text)
+					return documentString, err
+				},
 			} {
 				doc, err := read()
 				if wantErr != nil {
@@ -151,7 +157,8 @@ func TestDocument_ComparesAsDecodedJSON(t *testing.T) {
 			require.NoError(t, err, needle)
 			lits := []any{exact}
 			var float any
-			if json.Unmarshal([]byte(needle), &float) == nil { // 1e400 is no float64
+			err = json.Unmarshal([]byte(needle), &float) // 1e400 is no float64
+			if err == nil {
 				lits = append(lits, float)
 			}
 			for _, lit := range lits {
@@ -172,7 +179,10 @@ func TestDocument_ComparesAsDecodedJSON(t *testing.T) {
 }
 
 // esc is the JSON escape of the UTF-16 code unit hex.
-func esc(hex string) string { return `\` + "u" + hex }
+func esc(hex string) string {
+	s := `\` + "u" + hex
+	return s
+}
 
 // encodingJSON is text as encoding/json's Decoder decodes one value, its
 // numbers as json.Number.
@@ -205,7 +215,8 @@ func canonicalNumbers(v any) any {
 		if err != nil {
 			return x
 		}
-		return json.Number(canonical)
+		numbers := json.Number(canonical)
+		return numbers
 	}
 	return v
 }
@@ -226,9 +237,11 @@ func entryTree(t *testing.T, d *Document, i uint32) any {
 	case nodeTrue:
 		return true
 	case nodeNumber:
-		return json.Number(d.str(n))
+		tree := json.Number(d.str(n))
+		return tree
 	case nodeString:
-		return d.str(n)
+		tree := d.str(n)
+		return tree
 	case nodeArray:
 		out := make([]any, 0, n.n)
 		for e := n.at; e < n.at+n.n; e++ {
@@ -237,7 +250,10 @@ func entryTree(t *testing.T, d *Document, i uint32) any {
 		return out
 	}
 	members := d.nodes[n.at : n.at+n.n]
-	assert.True(t, slices.IsSortedFunc(members, func(a, b node) int { return strings.Compare(d.key(&a), d.key(&b)) }), "members are sorted")
+	assert.True(t, slices.IsSortedFunc(members, func(a, b node) int {
+		cmp := strings.Compare(d.key(&a), d.key(&b))
+		return cmp
+	}), "members are sorted")
 	out := make(map[string]any, n.n)
 	for e := n.at; e < n.at+n.n; e++ {
 		key := d.key(&d.nodes[e])
@@ -254,10 +270,15 @@ func entryTree(t *testing.T, d *Document, i uint32) any {
 func label(text string) string {
 	const most = 40
 	if len(text) > most {
-		return fmt.Sprintf("%q (%d bytes)", text[:most], len(text))
+		s := fmt.Sprintf("%q (%d bytes)", text[:most], len(text))
+		return s
 	}
-	if text == "" || !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r > '~' }) {
-		return fmt.Sprintf("%q", text)
+	if text == "" || !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool {
+		ok := r < ' ' || r > '~'
+		return ok
+	}) {
+		s := fmt.Sprintf("%q", text)
+		return s
 	}
 	return text
 }

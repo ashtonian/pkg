@@ -71,13 +71,15 @@ func elementInfo(f *FieldSchema) core.TypeInfo {
 // columnElements, so every reader reads its elements so.
 func arrayDocument(elem core.TypeInfo, text string, elements []any) (Document, error) {
 	if uint64(len(text)) > maxDocumentBytes {
-		return Document{}, fmt.Errorf("read array: %d bytes, above the %d a document holds", len(text), uint64(maxDocumentBytes))
+		err := fmt.Errorf("read array: %d bytes, above the %d a document holds", len(text), uint64(maxDocumentBytes))
+		return Document{}, err
 	}
 	b := arrayBuilder{text: text, nodes: make([]node, 1, 1+len(elements))}
 	for i, e := range elements {
 		n, err := b.element(elem, e)
 		if err != nil {
-			return Document{}, fmt.Errorf("read array: element %d: %w", i, err)
+			err = fmt.Errorf("read array: element %d: %w", i, err)
+			return Document{}, err
 		}
 		b.nodes = append(b.nodes, n)
 	}
@@ -85,7 +87,8 @@ func arrayDocument(elem core.TypeInfo, text string, elements []any) (Document, e
 	data := text
 	if len(b.arena) > 0 {
 		if uint64(len(text))+uint64(len(b.arena)) > maxDocumentBytes {
-			return Document{}, fmt.Errorf("read array: %d bytes read, above the %d a document holds", len(text)+len(b.arena), uint64(maxDocumentBytes))
+			err := fmt.Errorf("read array: %d bytes read, above the %d a document holds", len(text)+len(b.arena), uint64(maxDocumentBytes))
+			return Document{}, err
 		}
 		var s strings.Builder
 		s.Grow(len(text) + len(b.arena))
@@ -118,7 +121,8 @@ func (b *arrayBuilder) element(elem core.TypeInfo, e any) (node, error) {
 	case core.FieldTypeBool:
 		x, ok := e.(bool)
 		if !ok {
-			return node{}, elementTypeError(elem, e)
+			err := elementTypeError(elem, e)
+			return node{}, err
 		}
 		n := node{kind: nodeFalse}
 		if x {
@@ -126,7 +130,8 @@ func (b *arrayBuilder) element(elem core.TypeInfo, e any) (node, error) {
 		}
 		return n, nil
 	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal:
-		return b.number(elem, e)
+		element, err := b.number(elem, e)
+		return element, err
 	}
 	s, err := core.ScalarOf(elem, e)
 	if err != nil {
@@ -145,12 +150,14 @@ func (b *arrayBuilder) number(elem core.TypeInfo, e any) (node, error) {
 	switch x := e.(type) {
 	case int64:
 		if elem.Type != core.FieldTypeInt {
-			return node{}, elementTypeError(elem, e)
+			err := elementTypeError(elem, e)
+			return node{}, err
 		}
 		n.flags, n.value = numberInt, uint64(x)
 	case uint64:
 		if elem.Type != core.FieldTypeInt {
-			return node{}, elementTypeError(elem, e)
+			err := elementTypeError(elem, e)
+			return node{}, err
 		}
 		n.flags, n.value = numberUint, x
 		if x <= math.MaxInt64 {
@@ -158,19 +165,22 @@ func (b *arrayBuilder) number(elem core.TypeInfo, e any) (node, error) {
 		}
 	case float64:
 		if elem.Type != core.FieldTypeFloat {
-			return node{}, elementTypeError(elem, e)
+			err := elementTypeError(elem, e)
+			return node{}, err
 		}
 		n.flags, n.value = numberFloat, math.Float64bits(x)
 	case string:
 		if elem.Type != core.FieldTypeDecimal {
-			return node{}, elementTypeError(elem, e)
+			err := elementTypeError(elem, e)
+			return node{}, err
 		}
 		if core.NonFinite(elem.Type, x) {
 			n.at, n.n = b.span(x)
 			return n, nil
 		}
 	default:
-		return node{}, elementTypeError(elem, e)
+		err := elementTypeError(elem, e)
+		return node{}, err
 	}
 	if core.NonFinite(elem.Type, e) {
 		return n, nil
@@ -185,7 +195,8 @@ func (b *arrayBuilder) number(elem core.TypeInfo, e any) (node, error) {
 }
 
 func elementTypeError(elem core.TypeInfo, e any) error {
-	return fmt.Errorf("a %s element is held as %s", elem.Type, gowalker.TypeText(reflect.TypeOf(e)))
+	err := fmt.Errorf("a %s element is held as %s", elem.Type, gowalker.TypeText(reflect.TypeOf(e)))
+	return err
 }
 
 // span is where the Document's data holds s: in the text, where it is
@@ -196,17 +207,22 @@ func (b *arrayBuilder) span(s string) (uint32, uint32) {
 	if k >= 0 {
 		at := b.at + k
 		b.at = at + len(s)
-		return uint32(at), uint32(len(s))
+		n := uint32(at)
+		count := uint32(len(s))
+		return n, count
 	}
 	at := len(b.text) + len(b.arena)
 	b.arena = append(b.arena, s...)
-	return uint32(at), uint32(len(s))
+	n := uint32(at)
+	count := uint32(len(s))
+	return n, count
 }
 
 // columnElements reports d is an array column's Document (arrayDocument).
 func (d *Document) columnElements() bool {
 	n, ok := d.entry(d.top())
-	return ok && n.flags&columnElements != 0
+	matched := ok && n.flags&columnElements != 0
+	return matched
 }
 
 // columnScalar is n, an element entry of an array column's Document, as
@@ -215,21 +231,28 @@ func (d *Document) columnElements() bool {
 func (d *Document) columnScalar(n *node) core.Scalar {
 	switch n.kind {
 	case nodeTrue:
-		return core.BoolScalar(true)
+		columnScalar := core.BoolScalar(true)
+		return columnScalar
 	case nodeFalse:
-		return core.BoolScalar(false)
+		columnScalar := core.BoolScalar(false)
+		return columnScalar
 	case nodeString:
-		return core.TextScalar(d.str(n))
+		columnScalar := core.TextScalar(d.str(n))
+		return columnScalar
 	}
 	switch {
 	case n.flags&numberInt != 0:
-		return core.IntScalar(int64(n.value))
+		columnScalar := core.IntScalar(int64(n.value))
+		return columnScalar
 	case n.flags&numberUint != 0:
-		return core.UintScalar(n.value)
+		columnScalar := core.UintScalar(n.value)
+		return columnScalar
 	case n.flags&numberFloat != 0:
-		return core.FloatScalar(math.Float64frombits(n.value))
+		columnScalar := core.FloatScalar(math.Float64frombits(n.value))
+		return columnScalar
 	}
-	return core.DecimalScalar(d.str(n))
+	columnScalar := core.DecimalScalar(d.str(n))
+	return columnScalar
 }
 
 // columnKey is n's facet key, an element entry of an array column's
@@ -242,11 +265,13 @@ func (d *Document) columnKey(n *node, elem core.TypeInfo) (string, bool) {
 		if n.flags&numberDecimal == 0 {
 			return "", false
 		}
-		return d.str(n), true
+		str := d.str(n)
+		return str, true
 	}
 	s := d.columnScalar(n)
 	key, err := s.CanonicalText(elem)
-	return key, err == nil
+	ok := err == nil
+	return key, ok
 }
 
 // scalarArray is the elements of field, a scalar array, read as reading
@@ -274,7 +299,8 @@ func columnArray(f *FieldSchema, v any) (scalarArray, error) {
 	}
 	d, held := asDocument(v)
 	if !held || !d.columnElements() {
-		return scalarArray{}, fmt.Errorf("field %s: elements of %s: a Row holds an array as ColumnValue reads it, a Document or a []any of its elements", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("field %s: elements of %s: a Row holds an array as ColumnValue reads it, a Document or a []any of its elements", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		return scalarArray{}, err
 	}
 	root := &d.nodes[d.top()]
 	a.doc, a.from, a.to = d, root.at, root.at+root.n
@@ -297,11 +323,13 @@ func memberArray(f *FieldSchema, doc *Document, i uint32, found bool) scalarArra
 // holds it, a []any of its members of its element type.
 func readArray(f *FieldSchema, v any) (scalarArray, error) {
 	if f.Path == nil {
-		return columnArray(f, v)
+		array, err := columnArray(f, v)
+		return array, err
 	}
 	items, ok := v.([]any)
 	if !ok {
-		return scalarArray{}, fmt.Errorf("field %s: elements of %s: a Row holds an array path as PathValue reads it, a []any", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("field %s: elements of %s: a Row holds an array path as PathValue reads it, a []any", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		return scalarArray{}, err
 	}
 	a := scalarArray{items: items, field: f, reading: readMember}
 	return a, nil
@@ -309,9 +337,11 @@ func readArray(f *FieldSchema, v any) (scalarArray, error) {
 
 func (a *scalarArray) len() int {
 	if a.doc != nil {
-		return int(a.to - a.from)
+		n := int(a.to - a.from)
+		return n
 	}
-	return len(a.items)
+	n := len(a.items)
+	return n
 }
 
 // scalar is element i as the array's reading reads it. present is false
@@ -321,19 +351,23 @@ func (a *scalarArray) scalar(i int) (s core.Scalar, present bool, err error) {
 	if a.doc != nil {
 		e := a.from + uint32(i)
 		if a.reading == readMember {
-			return readPathScalar(a.doc.scalarAt(e), a.field.Elem)
+			s, present, err = readPathScalar(a.doc.scalarAt(e), a.field.Elem)
+			return s, present, err
 		}
-		return a.doc.columnScalar(&a.doc.nodes[e]), true, nil
+		s = a.doc.columnScalar(&a.doc.nodes[e])
+		return s, true, nil
 	}
 	item := a.items[i]
 	if a.reading == readMember {
-		return readPathScalar(scalarOf(item), a.field.Elem)
+		s, present, err = readPathScalar(scalarOf(item), a.field.Elem)
+		return s, present, err
 	}
 	if item == nil {
 		return core.Scalar{}, false, nil
 	}
 	s, err = core.ScalarOf(elementInfo(a.field), item)
-	return s, err == nil, err
+	present = err == nil
+	return s, present, err
 }
 
 // key is element i's facet key as FacetKeys keys it; ok is false for an
@@ -342,15 +376,18 @@ func (a *scalarArray) key(i int) (string, bool, error) {
 	if a.doc != nil {
 		e := a.from + uint32(i)
 		if a.reading == readMember {
-			return memberFacetKey(a.doc.scalarAt(e), a.field.Elem)
+			facetKey, key, err := memberFacetKey(a.doc.scalarAt(e), a.field.Elem)
+			return facetKey, key, err
 		}
 		key, ok := a.doc.columnKey(&a.doc.nodes[e], elementInfo(a.field))
 		return key, ok, nil
 	}
 	if a.reading == readMember {
-		return memberFacetKey(scalarOf(a.items[i]), a.field.Elem)
+		facetKey, key, err := memberFacetKey(scalarOf(a.items[i]), a.field.Elem)
+		return facetKey, key, err
 	}
-	return valueFacetKey(elementInfo(a.field), a.items[i])
+	facetKey, key, err := valueFacetKey(elementInfo(a.field), a.items[i])
+	return facetKey, key, err
 }
 
 // present reports the array holds an element of a value of its type.

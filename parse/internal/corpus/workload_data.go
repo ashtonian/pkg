@@ -89,12 +89,16 @@ func wlHash(i uint64) uint64 {
 	z := i + 0x9e3779b97f4a7c15
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-	return z ^ (z >> 31)
+	hash := z ^ (z >> 31)
+	return hash
 }
 
 // wlEpoch is the earliest creation time. Times are whole seconds, which
 // every engine's timestamp holds exactly.
-func wlEpoch() time.Time { return time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC) }
+func wlEpoch() time.Time {
+	epoch := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	return epoch
+}
 
 // The catalog's vocabularies. Names mix cases and a non-ASCII letter, so a
 // text sort's order is code point order only under parse's collation.
@@ -120,7 +124,8 @@ func wlWords() []string {
 // wlStatus is a product's status: three in five active, a quarter draft,
 // the rest archived.
 func wlStatus(h uint64) string {
-	switch n := h % 20; {
+	n := h % 20
+	switch {
 	case n < 12:
 		return "active"
 	case n < 17:
@@ -131,7 +136,10 @@ func wlStatus(h uint64) string {
 
 // wlTenantOf is the tenant product id belongs to: the tenants' products
 // interleave, as rows inserted over time by every tenant do.
-func wlTenantOf(id int64) int64 { return (id-1)%wlTenants + 1 }
+func wlTenantOf(id int64) int64 {
+	tenantOf := (id-1)%wlTenants + 1
+	return tenantOf
+}
 
 // wlProducts is every product of the catalog, by id.
 func wlProducts() []wlProduct {
@@ -192,8 +200,14 @@ func wlProductTags(products []wlProduct) [][]any {
 
 // wlTables are the catalog's tables, as the resources read them.
 func wlTables() (products, suppliers, tags, pairs sqlTable) {
-	id := func(name string) sqlColumn { return column[int64](name).required() }
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	id := func(name string) sqlColumn {
+		id := column[int64](name).required()
+		return id
+	}
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	products = sqlTable{name: "wl_products", key: []string{"id"}, columns: []sqlColumn{
 		id("id"), id("tenant_id"), id("supplier_id"), text("name"), text("status"),
 		column[float64]("price").required(), column[*float64]("rating"),
@@ -226,19 +240,22 @@ func wlIndexes(engine Kind) []string {
 	}
 	switch engine {
 	case SQLite:
-		return append(common,
+		common = append(common,
 			"CREATE INDEX wl_products_name ON wl_products (tenant_id, name, id)",
 			"CREATE INDEX wl_products_rating ON wl_products (tenant_id, rating, id)")
+		return common
 	case Postgres:
-		return append(common,
+		common = append(common,
 			"CREATE INDEX wl_products_name ON wl_products (tenant_id, name COLLATE pg_c_utf8, id)",
 			"CREATE INDEX wl_products_rating ON wl_products (tenant_id, rating NULLS LAST, id)",
 			"CREATE INDEX wl_products_attrs ON wl_products USING gin (attrs jsonb_path_ops)")
+		return common
 	case Cockroach:
-		return append(common,
+		common = append(common,
 			"CREATE INDEX wl_products_name ON wl_products (tenant_id, name, id)",
 			"CREATE INDEX wl_products_rating ON wl_products (tenant_id, rating, id)",
 			"CREATE INVERTED INDEX wl_products_attrs ON wl_products (attrs)")
+		return common
 	}
 	return nil
 }

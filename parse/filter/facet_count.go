@@ -111,7 +111,8 @@ func NewFacetCounts(schema *ResourceSchema, facets []FacetRequest) ([]*FacetCoun
 			limit = 0
 		}
 		c := &FacetCount{Field: f, Relation: f.Relation != nil, cfg: cfg, limit: limit, counts: map[string]int64{}}
-		if cfg.Type == FacetTypeRange && f.Path != nil && memberType(f.DataType).Type == core.FieldTypeDecimal {
+		matched := cfg.Type == FacetTypeRange && f.Path != nil && memberType(f.DataType).Type == core.FieldTypeDecimal
+		if matched {
 			bounds, ok := decimalBounds(cfg.Ranges)
 			if ok {
 				c.bounds = bounds
@@ -158,14 +159,17 @@ func (c *FacetCount) Add(v any) error {
 		}
 		a, err := columnArray(c.Field, value)
 		if err != nil {
-			return facetKeyError(c.Field, err)
+			err = facetKeyError(c.Field, err)
+			return err
 		}
-		return c.addElements(&a)
+		err = c.addElements(&a)
+		return err
 	}
 	if c.Field.typedMember() {
 		doc, held := asDocument(v)
 		if held {
-			return c.addMember(doc)
+			err := c.addMember(doc)
+			return err
 		}
 	}
 	// NewFacetCounts checked the field's keys (checkFacet).
@@ -192,10 +196,12 @@ func (c *FacetCount) addMember(doc *Document) error {
 		if ok {
 			c.counts[key]++
 		}
-		return facetKeyError(f, err)
+		err = facetKeyError(f, err)
+		return err
 	}
 	a := memberArray(f, doc, i, found)
-	return c.addElements(&a)
+	err := c.addElements(&a)
+	return err
 }
 
 // addElements counts a row by a, its list's elements, each distinct key
@@ -209,7 +215,8 @@ func (c *FacetCount) addElements(a *scalarArray) error {
 	for i := range a.len() {
 		key, ok, err := a.key(i)
 		if err != nil {
-			return facetKeyError(c.Field, err)
+			err = facetKeyError(c.Field, err)
+			return err
 		}
 		_, counted := c.seen[key]
 		if !ok || counted {
@@ -232,16 +239,20 @@ func (c *FacetCount) memberRangeKey(doc *Document) (string, bool, error) {
 	}
 	m, present, err := readPathScalar(doc.scalarAt(i), f.DataType)
 	if err != nil || !present {
-		return "", false, facetKeyError(f, err)
+		err = facetKeyError(f, err)
+		return "", false, err
 	}
 	for k, r := range c.bounds {
-		if r.min != "" && core.CompareDecimalTexts(m.Text(), r.min) < 0 {
+		matched := r.min != "" && core.CompareDecimalTexts(m.Text(), r.min) < 0
+		if matched {
 			continue
 		}
-		if r.max != "" && core.CompareDecimalTexts(m.Text(), r.max) >= 0 {
+		matched = r.max != "" && core.CompareDecimalTexts(m.Text(), r.max) >= 0
+		if matched {
 			continue
 		}
-		return c.cfg.Ranges[k].Key, true, nil
+		key := c.cfg.Ranges[k].Key
+		return key, true, nil
 	}
 	return "", false, nil
 }
@@ -270,7 +281,8 @@ func (c *FacetCount) rangeKey(v any) (string, bool, error) {
 	if c.bounds != nil {
 		doc, held := asDocument(v)
 		if held {
-			return c.memberRangeKey(doc)
+			memberRangeKey, rangeKey, err := c.memberRangeKey(doc)
+			return memberRangeKey, rangeKey, err
 		}
 	}
 	read := ColumnValue

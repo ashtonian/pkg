@@ -49,7 +49,8 @@ func keyOrderCases() []keyOrderCase {
 			{"-Infinity"}, {"-1", "-1.0"}, {"0", "-0"}, {"1.5", "1.50"}, {"Infinity"}, {"NaN"},
 		}},
 	}
-	return append(cases, nonFinite...)
+	cases = append(cases, nonFinite...)
+	return cases
 }
 
 // A table's tree orders its rows' keys as core.CompareCanonical orders
@@ -96,7 +97,10 @@ func TestTree_OrdersKeysAsCompareCanonical(t *testing.T) {
 			require.Equal(t, len(c.values), tr.Len(), "a value in two spellings is one key")
 			var scanned []int
 			tr.Scan(func(rec *record) bool {
-				i := slices.IndexFunc(rows, func(w written) bool { return w.rec == rec })
+				i := slices.IndexFunc(rows, func(w written) bool {
+					ok := w.rec == rec
+					return ok
+				})
 				scanned = append(scanned, rows[i].rank)
 				return true
 			})
@@ -112,7 +116,10 @@ func TestTree_OrdersKeysAsCompareCanonical(t *testing.T) {
 					require.NoError(t, err, "%#v", v)
 					rec, found := tr.Get(probe)
 					require.True(t, found, "%#v", v)
-					i := slices.IndexFunc(rows, func(w written) bool { return w.rec == rec })
+					i := slices.IndexFunc(rows, func(w written) bool {
+						ok := w.rec == rec
+						return ok
+					})
 					assert.Equal(t, rank, rows[i].rank, "%#v", v)
 				}
 			}

@@ -91,7 +91,10 @@ func TestRowScanner_ConcurrentScansShareNoState(t *testing.T) {
 			for i := range rowsEach {
 				id := fmt.Sprintf("%d-%d", g, i)
 				row := []any{id, fmt.Sprintf(`{"g":%d,"i":%d}`, g, i), fmt.Sprintf(`[%q]`, id), text}
-				item, err := scanner.Scan(func(dest ...any) error { return driver.scan(row, dest) })
+				item, err := scanner.Scan(func(dest ...any) error {
+					scanErr := driver.scan(row, dest)
+					return scanErr
+				})
 				if err != nil {
 					failures[g] = err
 					return

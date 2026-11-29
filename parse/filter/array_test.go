@@ -19,7 +19,8 @@ func mustDocument(t *testing.T, text string) *Document {
 	t.Helper()
 	d, err := DecodeDocumentString(text)
 	require.NoError(t, err)
-	return &d
+	document := &d
+	return document
 }
 
 // heldElements are d's elements, an array column f's Document, boxed as
@@ -172,7 +173,8 @@ func TestArrayDocument_ReadsWithoutAllocating(t *testing.T) {
 	read := func(f *FieldSchema, text string) any {
 		doc, err := DecodeArray(f, text)
 		require.NoError(t, err)
-		return &doc
+		document := &doc
+		return document
 	}
 	columns := map[string]any{
 		"labels":  read(labels, `["x","y","0198a3c2"]`),
@@ -186,9 +188,13 @@ func TestArrayDocument_ReadsWithoutAllocating(t *testing.T) {
 	order := []string{"labels", "scores", "weights"}
 	positions := func(c ColumnRef) (int, bool) {
 		at := slices.Index(order, c.Column)
-		return at, at >= 0
+		ok := at >= 0
+		return at, ok
 	}
-	byPosition := PositionRow(func(i int) any { return columns[order[i]] })
+	byPosition := PositionRow(func(i int) any {
+		column := columns[order[i]]
+		return column
+	})
 	element := func(array *FieldSchema, op FilterOperator, v any) *FilterNode {
 		n := &FilterNode{Field: elementOf(array), Op: op, Value: v}
 		return n

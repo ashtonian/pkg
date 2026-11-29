@@ -204,7 +204,8 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 			l.keyAt[i] = at
 			l.orders[i], err = filter.NewKeyValueOrder(k)
 			if err != nil {
-				return nil, fmt.Errorf("parsememory: table %q: %w", table, err)
+				err = fmt.Errorf("parsememory: table %q: %w", table, err)
+				return nil, err
 			}
 		}
 		token := q.cursor

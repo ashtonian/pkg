@@ -101,7 +101,8 @@ func documentElements(g *core.SchemaGenerator, field *core.Field, doc *FieldSche
 // that is not an object, a string included, has no members.
 func DocumentElements(doc any) ([]any, error) {
 	d, held := asDocument(doc)
-	if held && d.kindAt(d.top()) != nodeArray {
+	matched := held && d.kindAt(d.top()) != nodeArray
+	if matched {
 		return nil, nil
 	}
 	root, err := decodedDocument(doc)

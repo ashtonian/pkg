@@ -35,7 +35,8 @@ func (t lookupTable) types(c ColumnRef) (core.TypeInfo, bool) {
 	if !ok {
 		return core.TypeInfo{}, false
 	}
-	return t[i].typ, true
+	typ := t[i].typ
+	return typ, true
 }
 
 // lookupColumnTypes are the types of the lookup tables' int64 and text
@@ -144,7 +145,10 @@ func TestCompileLookup_AgreesWithMatchLookupRow(t *testing.T) {
 					return v, ok
 				}
 				want, wantErr := MatchLookupRow(tt.cond, column)
-				truth, err := compiled.Evaluate(ColumnRow(func(c ColumnRef) (any, bool) { return column(c.Column) }))
+				truth, err := compiled.Evaluate(ColumnRow(func(c ColumnRef) (any, bool) {
+					v, ok := column(c.Column)
+					return v, ok
+				}))
 				if wantErr != nil {
 					require.Error(t, err, "%v", row)
 					continue
@@ -207,7 +211,10 @@ func TestCompileLookupAt_MatchesWithoutAllocating(t *testing.T) {
 	lookupInts, lookupStrings := lookupColumnTypes()
 	columns := lookupTable{{"v", lookupInts}, {"a", lookupInts}, {"b", lookupStrings}, {"tenant", lookupStrings}, {"untyped", core.TypeInfo{}}}
 	row := []any{int64(2997), int64(2), "y", "t1", "t1"}
-	at := PositionRow(func(i int) any { return row[i] })
+	at := PositionRow(func(i int) any {
+		v := row[i]
+		return v
+	})
 	for name, cond := range map[string]*LookupCond{
 		"values":  WhereAll(WhereEq("tenant", "t1"), WhereIn("v", values...)),
 		"keys":    WhereKeyIn([]string{"a", "b"}, core.Key{int64(1), "x"}, core.Key{int64(2), "y"}).typed([]core.TypeInfo{lookupInts, lookupStrings}),

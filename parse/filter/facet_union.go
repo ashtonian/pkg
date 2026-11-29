@@ -173,7 +173,8 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 		f = columnExprs(exprs).field(f)
 		err = checkDialectFacet(dialect, req.Field, f, fcfg)
 		if err != nil {
-			return FacetQuery{}, fmt.Errorf("BuildFacetQuery: %w", err)
+			err = fmt.Errorf("BuildFacetQuery: %w", err)
+			return FacetQuery{}, err
 		}
 		var owner []string
 		if f.Relation != nil {

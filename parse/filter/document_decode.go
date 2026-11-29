@@ -28,10 +28,12 @@ import (
 // surrogate that is not half of a pair, read as U+FFFD. Its error names
 // the offset of the text it refuses.
 func DecodeDocument(data []byte) (Document, error) {
-	if len(bytes.TrimSpace(data)) == 0 {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
 		return Document{}, nil
 	}
-	return readDocumentText(string(data))
+	document, err := readDocumentText(string(data))
+	return document, err
 }
 
 // DecodeDocumentString is DecodeDocument of text, which the Document shares
@@ -40,10 +42,12 @@ func DecodeDocument(data []byte) (Document, error) {
 // written with escapes, a number written other than canonically — the
 // Document holds a copy of text beside what reading it adds.
 func DecodeDocumentString(text string) (Document, error) {
-	if strings.TrimSpace(text) == "" {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
 		return Document{}, nil
 	}
-	return readDocumentText(text)
+	documentString, err := readDocumentText(text)
+	return documentString, err
 }
 
 // maxDocumentDepth is the most objects and arrays a document nests, as
@@ -63,7 +67,11 @@ const (
 	maxPooledArena = 1 << 20
 )
 
-var documentParsers = sync.Pool{New: func() any { return new(documentParser) }} //nolint:gochecknoglobals // scratch parsers reused across reads, as encoding/json pools its encoders; no read sees another's state
+//nolint:gochecknoglobals // scratch parsers reused across reads, as encoding/json pools its encoders; no read sees another's state
+var documentParsers = sync.Pool{New: func() any {
+	p := new(documentParser)
+	return p
+}}
 
 // documentParser reads one JSON text into a Document's entries. It is
 // pooled, so a write that reads a document allocates the Document alone.
@@ -85,7 +93,8 @@ var errDocumentEnd = errors.New("unexpected end of JSON input")
 
 func readDocumentText(text string) (Document, error) {
 	if uint64(len(text)) > maxDocumentBytes {
-		return Document{}, fmt.Errorf("decode document: %d bytes, above the %d a document holds", len(text), uint64(maxDocumentBytes))
+		err := fmt.Errorf("decode document: %d bytes, above the %d a document holds", len(text), uint64(maxDocumentBytes))
+		return Document{}, err
 	}
 	p, _ := documentParsers.Get().(*documentParser)
 	defer p.release()
@@ -95,13 +104,15 @@ func readDocumentText(text string) (Document, error) {
 	// one value.
 	root, err := p.value()
 	if err != nil {
-		return Document{}, fmt.Errorf("decode document: %w", err)
+		err = fmt.Errorf("decode document: %w", err)
+		return Document{}, err
 	}
 	p.nodes[0] = root
 	data := text
 	if len(p.arena) > 0 {
 		if uint64(len(text))+uint64(len(p.arena)) > maxDocumentBytes {
-			return Document{}, fmt.Errorf("decode document: %d bytes read, above the %d a document holds", len(text)+len(p.arena), uint64(maxDocumentBytes))
+			err = fmt.Errorf("decode document: %d bytes read, above the %d a document holds", len(text)+len(p.arena), uint64(maxDocumentBytes))
+			return Document{}, err
 		}
 		var b strings.Builder
 		b.Grow(len(text) + len(p.arena))
@@ -123,7 +134,10 @@ func (p *documentParser) release() {
 	documentParsers.Put(p)
 }
 
-func isJSONSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+func isJSONSpace(c byte) bool {
+	ok := c == ' ' || c == '\t' || c == '\n' || c == '\r'
+	return ok
+}
 
 func (p *documentParser) skipSpace() {
 	for p.pos < len(p.text) && isJSONSpace(p.text[p.pos]) {
@@ -134,7 +148,8 @@ func (p *documentParser) skipSpace() {
 // refuse is the error for the byte at offset at, which the text holds where
 // context says it may not.
 func (p *documentParser) refuse(at int, context string) error {
-	return fmt.Errorf("invalid character %s %s at offset %d", quoteChar(p.text[at]), context, at)
+	err := fmt.Errorf("invalid character %s %s at offset %d", quoteChar(p.text[at]), context, at)
+	return err
 }
 
 // quoteChar quotes c as encoding/json's errors do.
@@ -146,7 +161,8 @@ func quoteChar(c byte) string {
 		return `'"'`
 	}
 	s := strconv.Quote(string(rune(c)))
-	return "'" + s[1:len(s)-1] + "'"
+	char := "'" + s[1:len(s)-1] + "'"
+	return char
 }
 
 // value reads the value at p.pos.
@@ -155,28 +171,39 @@ func (p *documentParser) value() (node, error) {
 	if p.pos >= len(p.text) {
 		return node{}, errDocumentEnd
 	}
-	switch c := p.text[p.pos]; {
+	c := p.text[p.pos]
+	switch {
 	case c == '{':
-		return p.container(nodeObject)
+		container, err := p.container(nodeObject)
+		return container, err
 	case c == '[':
-		return p.container(nodeArray)
+		container, err := p.container(nodeArray)
+		return container, err
 	case c == '"':
 		at, n, err := p.string()
 		s := node{kind: nodeString, at: at, n: n}
 		return s, err
 	case c == 't':
-		return p.literal("true", nodeTrue)
+		literal, err := p.literal("true", nodeTrue)
+		return literal, err
 	case c == 'f':
-		return p.literal("false", nodeFalse)
+		literal, err := p.literal("false", nodeFalse)
+		return literal, err
 	case c == 'n':
-		return p.literal("null", nodeNull)
+		literal, err := p.literal("null", nodeNull)
+		return literal, err
 	case c == '-' || isDigit(c):
-		return p.number()
+		number, err := p.number()
+		return number, err
 	}
-	return node{}, p.refuse(p.pos, "looking for beginning of value")
+	err := p.refuse(p.pos, "looking for beginning of value")
+	return node{}, err
 }
 
-func isDigit(c byte) bool { return '0' <= c && c <= '9' }
+func isDigit(c byte) bool {
+	ok := '0' <= c && c <= '9'
+	return ok
+}
 
 // container reads an object or an array. Its members or elements are read
 // onto pending, then laid out as one run of entries when it closes: an
@@ -186,7 +213,8 @@ func (p *documentParser) container(kind nodeKind) (node, error) {
 	p.pos++
 	p.depth++
 	if p.depth > maxDocumentDepth {
-		return node{}, p.refuse(start, "exceeded max depth")
+		err := p.refuse(start, "exceeded max depth")
+		return node{}, err
 	}
 	mark := len(p.pending)
 	closing, after := byte(']'), "after array element"
@@ -213,7 +241,8 @@ func (p *documentParser) container(kind nodeKind) (node, error) {
 				break
 			}
 			if c != ',' {
-				return node{}, p.refuse(p.pos-1, after)
+				err = p.refuse(p.pos-1, after)
+				return node{}, err
 			}
 		}
 	}
@@ -233,14 +262,16 @@ func (p *documentParser) container(kind nodeKind) (node, error) {
 // with its key.
 func (p *documentParser) containedValue(kind nodeKind) (node, error) {
 	if kind == nodeArray {
-		return p.value()
+		containedValue, err := p.value()
+		return containedValue, err
 	}
 	p.skipSpace()
 	if p.pos >= len(p.text) {
 		return node{}, errDocumentEnd
 	}
 	if p.text[p.pos] != '"' {
-		return node{}, p.refuse(p.pos, "looking for beginning of object key string")
+		err := p.refuse(p.pos, "looking for beginning of object key string")
+		return node{}, err
 	}
 	keyAt, keyLen, err := p.string()
 	if err != nil {
@@ -251,7 +282,8 @@ func (p *documentParser) containedValue(kind nodeKind) (node, error) {
 		return node{}, errDocumentEnd
 	}
 	if p.text[p.pos] != ':' {
-		return node{}, p.refuse(p.pos, "after object key")
+		err = p.refuse(p.pos, "after object key")
+		return node{}, err
 	}
 	p.pos++
 	v, err := p.value()
@@ -276,41 +308,53 @@ func (p *documentParser) setKey(v *node, at, n uint32) {
 }
 
 func appendUint32(b []byte, v uint32) []byte {
-	return append(b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+	b = append(b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+	return b
 }
 
 // arenaOffset is the offset in data of the arena's next byte.
-func (p *documentParser) arenaOffset() uint32 { return uint32(len(p.text) + len(p.arena)) }
+func (p *documentParser) arenaOffset() uint32 {
+	arenaOffset := uint32(len(p.text) + len(p.arena))
+	return arenaOffset
+}
 
 // span is data[at:at+n] while the document is read: the text's, or the
 // arena's, copied.
 func (p *documentParser) span(at, n uint32) string {
 	if int(at) < len(p.text) {
-		return p.text[at : at+n]
+		span := p.text[at : at+n]
+		return span
 	}
 	at -= uint32(len(p.text))
-	return string(p.arena[at : at+n])
+	span := string(p.arena[at : at+n])
+	return span
 }
 
 func (p *documentParser) key(v *node) string {
 	if v.flags&keyLong == 0 {
-		return p.span(v.keyAt, uint32(v.keyLen))
+		key := p.span(v.keyAt, uint32(v.keyLen))
+		return key
 	}
 	record := p.span(v.keyAt, 8)
-	return p.span(uint32At(record, 0), uint32At(record, 4))
+	key := p.span(uint32At(record, 0), uint32At(record, 4))
+	return key
 }
 
 // members sorts an object's members by key, stably, and keeps the last of
 // a duplicated key's, as encoding/json and jsonb keep it. Members written
 // in key order, as encoding/json writes a map's, are left as they are.
 func (p *documentParser) members(run []node) []node {
-	byKey := func(a, b node) int { return strings.Compare(p.key(&a), p.key(&b)) }
+	byKey := func(a, b node) int {
+		compare := strings.Compare(p.key(&a), p.key(&b))
+		return compare
+	}
 	if !slices.IsSortedFunc(run, byKey) {
 		slices.SortStableFunc(run, byKey)
 	}
 	kept := run[:0]
 	for i := range run {
-		if i+1 < len(run) && p.key(&run[i]) == p.key(&run[i+1]) {
+		matched := i+1 < len(run) && p.key(&run[i]) == p.key(&run[i+1])
+		if matched {
 			continue
 		}
 		kept = append(kept, run[i])
@@ -326,7 +370,8 @@ func (p *documentParser) literal(word string, kind nodeKind) (node, error) {
 			return node{}, errDocumentEnd
 		}
 		if p.text[at] != word[i] {
-			return node{}, p.refuse(at, fmt.Sprintf("in literal %s (expecting %s)", word, quoteChar(word[i])))
+			err := p.refuse(at, fmt.Sprintf("in literal %s (expecting %s)", word, quoteChar(word[i])))
+			return node{}, err
 		}
 	}
 	p.pos += len(word)
@@ -346,10 +391,13 @@ func (p *documentParser) string() (uint32, uint32, error) {
 		c := p.text[i]
 		if c == '"' {
 			p.pos = i + 1
-			return uint32(start), uint32(i - start), nil
+			n := uint32(start)
+			count := uint32(i - start)
+			return n, count, nil
 		}
 		if c == '\\' || c < 0x20 || c >= utf8.RuneSelf {
-			return p.unescaped(start, i)
+			unescaped, pUnescaped, err := p.unescaped(start, i)
+			return unescaped, pUnescaped, err
 		}
 		i++
 	}
@@ -374,10 +422,14 @@ func (p *documentParser) unescaped(start, i int) (uint32, uint32, error) {
 		case c == '"':
 			p.pos = i + 1
 			if out < 0 {
-				return uint32(start), uint32(i - start), nil
+				n := uint32(start)
+				count := uint32(i - start)
+				return n, count, nil
 			}
 			p.arena = append(p.arena, p.text[from:i]...)
-			return uint32(len(p.text) + out), uint32(len(p.arena) - out), nil
+			n := uint32(len(p.text) + out)
+			count := uint32(len(p.arena) - out)
+			return n, count, nil
 		case c == '\\':
 			diverge(i)
 			next, err := p.escape(i)
@@ -386,7 +438,8 @@ func (p *documentParser) unescaped(start, i int) (uint32, uint32, error) {
 			}
 			i, from = next, next
 		case c < 0x20:
-			return 0, 0, p.refuse(i, "in string literal")
+			err := p.refuse(i, "in string literal")
+			return 0, 0, err
 		case c < utf8.RuneSelf:
 			i++
 		default:
@@ -408,7 +461,8 @@ func (p *documentParser) escape(i int) (int, error) {
 	if i+1 >= len(p.text) {
 		return 0, errDocumentEnd
 	}
-	switch c := p.text[i+1]; c {
+	c := p.text[i+1]
+	switch c {
 	case '"', '\\', '/':
 		p.arena = append(p.arena, c)
 	case 'b':
@@ -438,9 +492,11 @@ func (p *documentParser) escape(i int) (int, error) {
 		p.arena = utf8.AppendRune(p.arena, r)
 		return next, nil
 	default:
-		return 0, p.refuse(i+1, "in string escape code")
+		err := p.refuse(i+1, "in string escape code")
+		return 0, err
 	}
-	return i + 2, nil
+	escape := i + 2
+	return escape, nil
 }
 
 // hex4 reads the four hexadecimal digits of a \u escape at at.
@@ -452,7 +508,8 @@ func (p *documentParser) hex4(at int) (rune, error) {
 		}
 		d, ok := hexDigit(p.text[k])
 		if !ok {
-			return 0, p.refuse(k, `in \u hexadecimal character escape`)
+			err := p.refuse(k, `in \u hexadecimal character escape`)
+			return 0, err
 		}
 		r = r<<4 | d
 	}
@@ -479,11 +536,14 @@ func (p *documentParser) escapedHex4(at int) (rune, bool) {
 func hexDigit(c byte) (rune, bool) {
 	switch {
 	case '0' <= c && c <= '9':
-		return rune(c - '0'), true
+		n := rune(c - '0')
+		return n, true
 	case 'a' <= c && c <= 'f':
-		return rune(c-'a') + 10, true
+		n := rune(c-'a') + 10
+		return n, true
 	case 'A' <= c && c <= 'F':
-		return rune(c-'A') + 10, true
+		n := rune(c-'A') + 10
+		return n, true
 	}
 	return 0, false
 }
@@ -499,13 +559,15 @@ func (p *documentParser) number() (node, error) {
 	if i >= len(p.text) {
 		return node{}, errDocumentEnd
 	}
-	switch c := p.text[i]; {
+	c := p.text[i]
+	switch {
 	case c == '0':
 		i++
 	case isDigit(c):
 		i = p.digits(i)
 	default:
-		return node{}, p.refuse(i, "in numeric literal")
+		err := p.refuse(i, "in numeric literal")
+		return node{}, err
 	}
 	if i < len(p.text) && p.text[i] == '.' {
 		i++
@@ -513,7 +575,8 @@ func (p *documentParser) number() (node, error) {
 			return node{}, errDocumentEnd
 		}
 		if !isDigit(p.text[i]) {
-			return node{}, p.refuse(i, "after decimal point in numeric literal")
+			err := p.refuse(i, "after decimal point in numeric literal")
+			return node{}, err
 		}
 		i = p.digits(i)
 	}
@@ -526,12 +589,14 @@ func (p *documentParser) number() (node, error) {
 			return node{}, errDocumentEnd
 		}
 		if !isDigit(p.text[i]) {
-			return node{}, p.refuse(i, "in exponent of numeric literal")
+			err := p.refuse(i, "in exponent of numeric literal")
+			return node{}, err
 		}
 		i = p.digits(i)
 	}
 	p.pos = i
-	return p.numberValue(start, p.text[start:i]), nil
+	number := p.numberValue(start, p.text[start:i])
+	return number, nil
 }
 
 func (p *documentParser) digits(i int) int {
@@ -584,11 +649,14 @@ func (p *documentParser) numberValue(start int, text string) node {
 func (p *documentParser) decimalSpan(start int, text, canonical string) (uint32, uint32) {
 	k := strings.Index(text, canonical)
 	if k >= 0 {
-		return uint32(start + k), uint32(len(canonical))
+		n := uint32(start + k)
+		count := uint32(len(canonical))
+		return n, count
 	}
 	at := p.arenaOffset()
 	p.arena = append(p.arena, canonical...)
-	return at, uint32(len(canonical))
+	n := uint32(len(canonical))
+	return at, n
 }
 
 // decodeJSON decodes text as encoding/json decodes a document, numbers as
@@ -599,7 +667,8 @@ func decodeJSON(text string) (any, error) {
 	var out any
 	err := dec.Decode(&out)
 	if err != nil {
-		return nil, fmt.Errorf("decode document: %w", err)
+		err = fmt.Errorf("decode document: %w", err)
+		return nil, err
 	}
 	return out, nil
 }

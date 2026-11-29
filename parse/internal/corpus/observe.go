@@ -169,7 +169,8 @@ func (r *retryInjector) StageStart(ctx context.Context, s parse.Stage) context.C
 			r.err = errors.Join(r.err, err)
 		}
 	}
-	return r.stageRecorder.StageStart(ctx, s)
+	stageStart := r.stageRecorder.StageStart(ctx, s)
+	return stageStart
 }
 
 // attemptStages are stages' names, each led by its attempt's number ("2

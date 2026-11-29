@@ -38,7 +38,8 @@ const followerReadCapability = "updates in a follower read"
 // back, or commit it, when the reads are done.
 func FollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Duration) (*parse.Tx, error) {
 	if staleness < 0 {
-		return nil, fmt.Errorf("parsecrdb: follower read staleness %s: must not be negative", staleness)
+		err := fmt.Errorf("parsecrdb: follower read staleness %s: must not be negative", staleness)
+		return nil, err
 	}
 	begin := "BEGIN TRANSACTION AS OF SYSTEM TIME follower_read_timestamp()"
 	if staleness > 0 {
@@ -51,10 +52,12 @@ func FollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Durati
 	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint})
 	tx, err := db.BeginTx(ctx, unobserved, pgx.TxOptions{BeginQuery: begin})
 	if err != nil {
-		return nil, fmt.Errorf("parsecrdb: follower read: %w", err)
+		err = fmt.Errorf("parsecrdb: follower read: %w", err)
+		return nil, err
 	}
 	follower := followerTx{Tx: sqlexec.NewTx(tx)}
-	return parse.NewTx(backend.Transaction{Provider: Name, Tx: follower}), nil
+	followerRead := parse.NewTx(backend.Transaction{Provider: Name, Tx: follower})
+	return followerRead, nil
 }
 
 // followerTx is a follower read's transaction, which a resource joins
@@ -70,16 +73,19 @@ type readOnly struct {
 }
 
 func (readOnly) Update(_ context.Context, req backend.UpdateRequest, _ backend.UpdateSink) error {
-	return refused(req.Resource.Table)
+	err := refused(req.Resource.Table)
+	return err
 }
 
 func (readOnly) UpdateBatch(_ context.Context, req backend.UpdateBatchRequest, _ backend.BatchSink) error {
-	return refused(req.Resource.Table)
+	err := refused(req.Resource.Table)
+	return err
 }
 
 // refused is a write in a follower read to table's resource, refused as the
 // capability the read lacks.
 func refused(table string) error {
 	unsupported := &parse.UnsupportedError{Provider: Name, Capability: followerReadCapability}
-	return fmt.Errorf("parse: %s: %w", table, unsupported)
+	err := fmt.Errorf("parse: %s: %w", table, unsupported)
+	return err
 }

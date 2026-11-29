@@ -33,7 +33,10 @@ func canonicalOrder(t *testing.T, engine Engine) {
 		case SQLite:
 			columnType = func(c ordertest.Case) string { return c.SQLite }
 		case Cockroach:
-			columnType = func(c ordertest.Case) string { return cmp.Or(c.Cockroach, c.Postgres) }
+			columnType = func(c ordertest.Case) string {
+				s := cmp.Or(c.Cockroach, c.Postgres)
+				return s
+			}
 		}
 		runCanonicalOrderSQL(t, b.db(t), b.dialect, ordertest.Cases(), columnType)
 	})
@@ -150,7 +153,8 @@ func refusesFloat32Terms(d filter.Dialect, t core.TypeInfo) bool {
 	if elem == core.FieldTypeArray {
 		elem = t.Elem
 	}
-	return cockroach && elem == core.FieldTypeFloat && t.NumberKind == reflect.Float32
+	ok := cockroach && elem == core.FieldTypeFloat && t.NumberKind == reflect.Float32
+	return ok
 }
 
 // runCanonicalOrderMemory holds the Memory engine to each case's order as

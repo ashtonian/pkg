@@ -21,7 +21,8 @@ func ServerProduct(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 	var version string
 	err := pool.QueryRow(ctx, "SELECT version()").Scan(&version)
 	if err != nil {
-		return "", fmt.Errorf("reading the server's version: %w", err)
+		err = fmt.Errorf("reading the server's version: %w", err)
+		return "", err
 	}
 	product, _, _ := strings.Cut(version, " ")
 	return product, nil
@@ -35,9 +36,11 @@ func ServerProduct(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 func CheckServer(ctx context.Context, pool *pgxpool.Pool, name, want string) (string, error) {
 	product, err := ServerProduct(ctx, pool)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", name, err)
+		err = fmt.Errorf("%s: %w", name, err)
+		return "", err
 	}
-	return product, checkProduct(name, want, product)
+	err = checkProduct(name, want, product)
+	return product, err
 }
 
 // checkProduct refuses, for the provider package name compiling for want, a
@@ -47,7 +50,8 @@ func checkProduct(name, want, product string) error {
 	if product == want || other == "" {
 		return nil
 	}
-	return fmt.Errorf("%s: the server is %s, not %s; open it with %s", name, product, want, other)
+	err := fmt.Errorf("%s: the server is %s, not %s; open it with %s", name, product, want, other)
+	return err
 }
 
 // providerFor is the pgx provider package that compiles for product, ""

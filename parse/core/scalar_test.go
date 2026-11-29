@@ -125,9 +125,18 @@ func TestScalarSetAgreesWithCompareScalars(t *testing.T) {
 // `$in` may hold thousands of members.
 func TestScalarSet_Grow(t *testing.T) {
 	for name, member := range map[string]func(i int) core.Scalar{
-		"numbers":  func(i int) core.Scalar { return core.IntScalar(int64(i)) },
-		"texts":    func(i int) core.Scalar { return core.TextScalar(fmt.Sprint(i)) },
-		"decimals": func(i int) core.Scalar { return core.DecimalScalar(fmt.Sprint(i, ".5")) },
+		"numbers": func(i int) core.Scalar {
+			intScalar := core.IntScalar(int64(i))
+			return intScalar
+		},
+		"texts": func(i int) core.Scalar {
+			textScalar := core.TextScalar(fmt.Sprint(i))
+			return textScalar
+		},
+		"decimals": func(i int) core.Scalar {
+			decimalScalar := core.DecimalScalar(fmt.Sprint(i, ".5"))
+			return decimalScalar
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			members := make([]core.Scalar, 2000)

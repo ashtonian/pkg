@@ -96,7 +96,8 @@ func (d *tableDef) columnType(c filter.ColumnRef) (core.TypeInfo, bool) {
 	if !ok {
 		return core.TypeInfo{}, false
 	}
-	return d.columns[at].typ, true
+	typ := d.columns[at].typ
+	return typ, true
 }
 
 // keyNames are the key columns, in key order.

@@ -43,7 +43,8 @@ func (l *ledger) cockroachDSN(t *testing.T) string {
 	if strings.Contains(rest, "?") {
 		sep = "&"
 	}
-	return "cockroach://" + rest + sep + "search_path=" + url.QueryEscape(l.config.ConnConfig.RuntimeParams["search_path"])
+	cockroachDSN := "cockroach://" + rest + sep + "search_path=" + url.QueryEscape(l.config.ConnConfig.RuntimeParams["search_path"])
+	return cockroachDSN
 }
 
 // Open reads a cockroach:// URL, opens a pool with the configured limits,

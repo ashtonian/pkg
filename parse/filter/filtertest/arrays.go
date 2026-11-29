@@ -54,7 +54,8 @@ type FloatsPastPrecision []float64
 // pastPrecision appends.
 func (f FloatsPastPrecision) MarshalJSON() ([]byte, error) {
 	if f == nil {
-		return []byte("null"), nil
+		data := []byte("null")
+		return data, nil
 	}
 	const pastPrecision = "0000000000000000001"
 	out := []byte{'['}
@@ -68,7 +69,8 @@ func (f FloatsPastPrecision) MarshalJSON() ([]byte, error) {
 		}
 		out = append(out, text+pastPrecision...)
 	}
-	return append(out, ']'), nil
+	out = append(out, ']')
+	return out, nil
 }
 
 // ArrayRecords is the fixture data. An array member's value is its

@@ -37,31 +37,37 @@ type ColumnTypes func(column ColumnRef) (t core.TypeInfo, ok bool)
 // is refused too, where SQL would fail binding it, and l.Filter is refused
 // as CompileFilter refuses it.
 func CompileLookup(l *Lookup, types ColumnTypes) (CompiledFilter, error) {
-	return compileLookup(l, nil, types)
+	compiledFilter, err := compileLookup(l, nil, types)
+	return compiledFilter, err
 }
 
 // CompileLookupAt is CompileLookup for rows read by position (EvaluateAt),
 // as CompileFilterAt is CompileFilter's.
 func CompileLookupAt(l *Lookup, positions ColumnPositions, types ColumnTypes) (CompiledFilter, error) {
 	if positions == nil {
-		return CompiledFilter{}, errors.New("filter: compiling a lookup by position: no column positions")
+		err := errors.New("filter: compiling a lookup by position: no column positions")
+		return CompiledFilter{}, err
 	}
-	return compileLookup(l, positions, types)
+	compileLookupAt, err := compileLookup(l, positions, types)
+	return compileLookupAt, err
 }
 
 func compileLookup(l *Lookup, positions ColumnPositions, types ColumnTypes) (CompiledFilter, error) {
 	if l == nil {
-		return CompiledFilter{}, errors.New("filter: compiling a lookup: no lookup")
+		err := errors.New("filter: compiling a lookup: no lookup")
+		return CompiledFilter{}, err
 	}
 	if types == nil {
-		return CompiledFilter{}, fmt.Errorf("filter: compiling a lookup of %q: no column types", l.Table)
+		err := fmt.Errorf("filter: compiling a lookup of %q: no column types", l.Table)
+		return CompiledFilter{}, err
 	}
 	where, err := lookupNode(l.Table, l.Where, types)
 	if err != nil {
 		return CompiledFilter{}, err
 	}
 	var filtered *FilterNode
-	if l.Filter != nil && l.Filter.AST() != nil {
+	matched := l.Filter != nil && l.Filter.AST() != nil
+	if matched {
 		filtered = l.Filter.AST().Root
 	}
 	root := where
@@ -71,7 +77,8 @@ func compileLookup(l *Lookup, positions ColumnPositions, types ColumnTypes) (Com
 	case filtered != nil:
 		root = &FilterNode{Op: OpAnd, Children: []*FilterNode{where, filtered}}
 	}
-	return compilePlan(root, compiler{positions: positions, untyped: true})
+	compiledFilter, err := compilePlan(root, compiler{positions: positions, untyped: true})
+	return compiledFilter, err
 }
 
 // lookupNode is cond, a condition on table's rows, as the filter node that
@@ -83,20 +90,26 @@ func lookupNode(table string, cond *LookupCond, types ColumnTypes) (*FilterNode,
 	}
 	switch {
 	case len(cond.And) > 0:
-		return lookupGroup(OpAnd, table, cond.And, types)
+		group, err := lookupGroup(OpAnd, table, cond.And, types)
+		return group, err
 	case len(cond.Or) > 0:
-		return lookupGroup(OpOr, table, cond.Or, types)
+		group, err := lookupGroup(OpOr, table, cond.Or, types)
+		return group, err
 	}
 	switch cond.Op {
 	case LookupOpEq, LookupOpIn, LookupOpNull, LookupOpNotNull:
 	case LookupOpKeyIn:
-		return keyInNode(table, cond, types)
+		inNode, err := keyInNode(table, cond, types)
+		return inNode, err
 	case LookupOpMember:
-		return nil, invalidLookup(fmt.Sprintf("lookup column %q is a member of an unanswered lookup; ResolveMemberships answers it", cond.Column))
+		err := invalidLookup(fmt.Sprintf("lookup column %q is a member of an unanswered lookup; ResolveMemberships answers it", cond.Column))
+		return nil, err
 	case LookupOpKeyMember:
-		return nil, invalidLookup(fmt.Sprintf("lookup key (%s) is a member of an unanswered lookup; ResolveMemberships answers it", strings.Join(cond.Columns, ", ")))
+		err := invalidLookup(fmt.Sprintf("lookup key (%s) is a member of an unanswered lookup; ResolveMemberships answers it", strings.Join(cond.Columns, ", ")))
+		return nil, err
 	default:
-		return nil, invalidLookup(fmt.Sprintf("lookup column %q has unknown operator %q", cond.Column, cond.Op))
+		err := invalidLookup(fmt.Sprintf("lookup column %q has unknown operator %q", cond.Column, cond.Op))
+		return nil, err
 	}
 	f, err := lookupField(table, cond, 0, cond.Column, types)
 	if err != nil {
@@ -143,7 +156,8 @@ func lookupGroup(op FilterOperator, table string, conds []*LookupCond, types Col
 // row.
 func keyInNode(table string, cond *LookupCond, types ColumnTypes) (*FilterNode, error) {
 	if len(cond.Columns) == 0 {
-		return nil, invalidLookup("lookup key has no columns")
+		err := invalidLookup("lookup key has no columns")
+		return nil, err
 	}
 	fields := make([]*FieldSchema, len(cond.Columns))
 	for i, column := range cond.Columns {
@@ -155,7 +169,8 @@ func keyInNode(table string, cond *LookupCond, types ColumnTypes) (*FilterNode, 
 	}
 	for _, k := range cond.Keys {
 		if len(k) != len(fields) {
-			return nil, invalidLookup(fmt.Sprintf("lookup key (%s) has a key of %d values", strings.Join(cond.Columns, ", "), len(k)))
+			err := invalidLookup(fmt.Sprintf("lookup key (%s) has a key of %d values", strings.Join(cond.Columns, ", "), len(k)))
+			return nil, err
 		}
 	}
 	n := &FilterNode{Op: OpKeyIn, Keys: &KeySet{Table: table, Fields: fields, Keys: cond.Keys}}
@@ -175,7 +190,8 @@ func keyInNode(table string, cond *LookupCond, types ColumnTypes) (*FilterNode, 
 func lookupField(table string, cond *LookupCond, i int, column string, types ColumnTypes) (*FieldSchema, error) {
 	declared, ok := types(ColumnRef{Table: table, Column: column})
 	if !ok {
-		return nil, invalidLookup(fmt.Sprintf("lookup row has no column %q", column))
+		err := invalidLookup(fmt.Sprintf("lookup row has no column %q", column))
+		return nil, err
 	}
 	t := declared
 	if i < len(cond.Types) && cond.Types[i] != (core.TypeInfo{}) {

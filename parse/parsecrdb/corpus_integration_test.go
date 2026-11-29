@@ -53,7 +53,8 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { pgxtest.ClosePool(t, pool) })
-	return crdbtest.ProviderOn(t, pool,
+	providerOn, db := crdbtest.ProviderOn(t, pool,
 		parsecrdb.ContainmentMaxValues(v.ContainmentMaxValues), parsecrdb.SettleTimeout(v.Settle),
 		parsecrdb.Observer(v.Observer))
+	return providerOn, db
 }

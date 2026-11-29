@@ -90,7 +90,8 @@ type selfAddressed struct{ Receiver *selfAddressed }
 
 func (v *selfAddressed) UnmarshalJSON([]byte) error {
 	if v.Receiver != nil {
-		return errors.New("receiver was not zero")
+		err := errors.New("receiver was not zero")
+		return err
 	}
 	v.Receiver = v
 	return nil

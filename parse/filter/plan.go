@@ -180,17 +180,23 @@ func matchOf(op FilterOperator) match {
 func (m match) ordered(c int) bool {
 	switch m {
 	case matchEq:
-		return c == 0
+		ordered := c == 0
+		return ordered
 	case matchNe:
-		return c != 0
+		ordered := c != 0
+		return ordered
 	case matchGt:
-		return c > 0
+		ordered := c > 0
+		return ordered
 	case matchGte:
-		return c >= 0
+		ordered := c >= 0
+		return ordered
 	case matchLt:
-		return c < 0
+		ordered := c < 0
+		return ordered
 	}
-	return c <= 0
+	ordered := c <= 0
+	return ordered
 }
 
 // keySetPlan is a key set's keys, each a Scalar per column, NULL the zero
@@ -256,7 +262,8 @@ func (c *compiler) compile(n *FilterNode, sc scope) error {
 			return err
 		}
 		if !indexedKeySet(n.Keys) {
-			return c.compile(n.Keys.expand(), sc)
+			err = c.compile(n.Keys.expand(), sc)
+			return err
 		}
 	}
 	i := len(c.plan)
@@ -287,7 +294,8 @@ func (c *compiler) compile(n *FilterNode, sc scope) error {
 
 func (c *compiler) logical(i int, n *FilterNode, sc scope) error {
 	if len(n.Children) == 0 {
-		return noChildren(n)
+		err := noChildren(n)
+		return err
 	}
 	c.plan[i].kind = planAnd
 	if n.Op == OpOr {
@@ -309,16 +317,20 @@ func (c *compiler) logical(i int, n *FilterNode, sc scope) error {
 func (c *compiler) condition(i int, n *FilterNode, sc scope) error {
 	f := n.Field
 	if f == nil {
-		return noFieldSchema(n)
+		err := noFieldSchema(n)
+		return err
 	}
 	if sc.inDoc && isElement(f) && sc.elements == nil {
-		return notElementPath(f)
+		err := notElementPath(f)
+		return err
 	}
 	if f.Relation != nil {
-		return unresolvableRelation(f, "is evaluated outside SQL only once resolved (ResolveMemberships)")
+		err := unresolvableRelation(f, "is evaluated outside SQL only once resolved (ResolveMemberships)")
+		return err
 	}
 	if n.Op == OpSome || n.Op == OpNone {
-		return c.elements(i, n, sc)
+		err := c.elements(i, n, sc)
+		return err
 	}
 	p := planNode{node: n, field: f, source: sourceOf(f, sc), shape: shapeOf(f)}
 	var err error
@@ -360,7 +372,8 @@ func (c *compiler) defines(f *FieldSchema, op FilterOperator) bool {
 		}
 		return false
 	}
-	return slices.Contains(typeOperators[f.DataType], op)
+	defines := slices.Contains(typeOperators[f.DataType], op)
+	return defines
 }
 
 // sourceOf is where a condition on f within sc reads its value. A field
@@ -394,9 +407,11 @@ func (c *compiler) position(f *FieldSchema) (int32, error) {
 	ref := f.ColumnRef()
 	at, ok := c.positions(ref)
 	if !ok || ref.Column == "" && ref.Expr == "" {
-		return 0, columnError(f, ref)
+		err := columnError(f, ref)
+		return 0, err
 	}
-	return int32(at), nil
+	position := int32(at)
+	return position, nil
 }
 
 // presence makes p a node its value's presence decides.
@@ -414,9 +429,11 @@ func operandType(p *planNode, sc scope) (core.TypeInfo, bool) {
 		member = sc.elements.Path != nil
 	}
 	if member {
-		return memberType(f.DataType), true
+		typeInfo := memberType(f.DataType)
+		return typeInfo, true
 	}
-	return scalarInfo(f), false
+	info := scalarInfo(f)
+	return info, false
 }
 
 // operandOf is lit, a filter value compared with a value of field f, read
@@ -424,14 +441,16 @@ func operandType(p *planNode, sc scope) (core.TypeInfo, bool) {
 func operandOf(f *FieldSchema, t core.TypeInfo, lit any) (s core.Scalar, null bool, err error) {
 	stored, null, err := core.StoredValue(lit)
 	if err != nil {
-		return core.Scalar{}, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return core.Scalar{}, false, err
 	}
 	if null {
 		return core.Scalar{}, true, nil
 	}
 	s, err = core.ScalarOf(t, stored)
 	if err != nil {
-		return core.Scalar{}, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return core.Scalar{}, false, err
 	}
 	return s, false, nil
 }
@@ -457,7 +476,8 @@ func scalarLeaf(p *planNode, sc scope) error {
 		}
 		return err
 	case OpIn, OpNin:
-		return setLeaf(p, t)
+		err := setLeaf(p, t)
+		return err
 	}
 	pattern, err := textValue(n.Op, n.Value)
 	if err != nil {
@@ -493,7 +513,8 @@ func setLeaf(p *planNode, t core.TypeInfo) error {
 	for j, m := range members {
 		stored, null, err := core.StoredValue(m)
 		if err != nil {
-			return fmt.Errorf("$%s member %d: %w", n.Op, j, err)
+			err = fmt.Errorf("$%s member %d: %w", n.Op, j, err)
+			return err
 		}
 		if null {
 			p.null = true
@@ -501,7 +522,8 @@ func setLeaf(p *planNode, t core.TypeInfo) error {
 		}
 		s, err := core.ScalarOf(t, stored)
 		if err != nil {
-			return fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return err
 		}
 		// The members left are at most the set's size: a resolved
 		// membership's set may hold thousands.
@@ -511,7 +533,8 @@ func setLeaf(p *planNode, t core.TypeInfo) error {
 		if p.extra != nil {
 			m, err := core.ScalarOf(memberType(f.DataType), stored)
 			if err != nil {
-				return fmt.Errorf("field %s: %w", f.ExternalName, err)
+				err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+				return err
 			}
 			p.extra.members.Grow(m, len(members)-j)
 			p.extra.members.Add(m)
@@ -531,7 +554,8 @@ func setLeaf(p *planNode, t core.TypeInfo) error {
 func untypedLeaf(p *planNode) error {
 	n := p.node
 	if n.Op == OpIn || n.Op == OpNin {
-		return setLeaf(p, core.TypeInfo{})
+		err := setLeaf(p, core.TypeInfo{})
+		return err
 	}
 	operand, null, err := operandOf(p.field, core.TypeInfo{}, n.Value)
 	if err != nil || null {
@@ -565,7 +589,8 @@ func documentLeaf(p *planNode) error {
 func containsLeaf(p *planNode) error {
 	n, f := p.node, p.field
 	if !core.IsKeyType(f.Elem) {
-		return fmt.Errorf("field %s: type %q has no scalar comparison", f.ExternalName, f.Elem)
+		err := fmt.Errorf("field %s: type %q has no scalar comparison", f.ExternalName, f.Elem)
+		return err
 	}
 	t := elementInfo(f)
 	if f.Path != nil {
@@ -598,8 +623,9 @@ func geoLeaf(p *planNode) error {
 	}
 	cfg := f.GeoConfig
 	if cfg != nil && cfg.StorageType != GeoStorageJSONB {
-		return core.NewError(ECodeGeoNotSupported, fmt.Sprintf("geo operator '%s' on native %s storage is not supported by the reference evaluator", n.Op, cfg.StorageType),
+		err = core.NewError(ECodeGeoNotSupported, fmt.Sprintf("geo operator '%s' on native %s storage is not supported by the reference evaluator", n.Op, cfg.StorageType),
 			core.WithField(f.ExternalName))
+		return err
 	}
 	holds, err := geoPredicate(n.Op, n.Value)
 	if err != nil {
@@ -636,7 +662,8 @@ func (c *compiler) elements(i int, n *FilterNode, sc scope) error {
 			inner.elements = f
 		}
 	default:
-		return noElements(n)
+		err := noElements(n)
+		return err
 	}
 	err := c.locate(&p)
 	if err != nil {
@@ -646,7 +673,8 @@ func (c *compiler) elements(i int, n *FilterNode, sc scope) error {
 	if child == nil {
 		return nil
 	}
-	return c.compile(child, inner)
+	err = c.compile(child, inner)
+	return err
 }
 
 // indexedKeySet reports a key set whose keys a plan indexes: at most
@@ -679,7 +707,8 @@ func (c *compiler) keySet(i int, n *FilterNode) error {
 	}
 	for ki, key := range ks.Keys {
 		if len(key) != len(ks.Fields) {
-			return fmt.Errorf("%w: key %d has %d values for %d columns", ErrPolicyInvalid, ki, len(key), len(ks.Fields))
+			err := fmt.Errorf("%w: key %d has %d values for %d columns", ErrPolicyInvalid, ki, len(key), len(ks.Fields))
+			return err
 		}
 		null := false
 		for j, f := range ks.Fields {
@@ -723,13 +752,15 @@ func (pl plan) truth(i int32, fr *frame) (Truth, error) {
 	case planConstant:
 		return p.present, nil
 	case planAnd, planOr:
-		return pl.logical(i, fr)
+		truth, err := pl.logical(i, fr)
+		return truth, err
 	case planNot:
 		t, err := pl.truth(i+1, fr)
 		if err != nil {
 			return False, err
 		}
-		return negated(t), nil
+		truth := negated(t)
+		return truth, nil
 	case planPresence:
 		present, err := fr.present(p)
 		if err != nil {
@@ -740,7 +771,8 @@ func (pl plan) truth(i int32, fr *frame) (Truth, error) {
 		}
 		return p.absent, nil
 	case planCompare, planSet, planText:
-		return fr.scalarTruth(p)
+		truth, err := fr.scalarTruth(p)
+		return truth, err
 	case planDocument:
 		v, present, err := fr.documentValue(p)
 		if err != nil {
@@ -749,19 +781,26 @@ func (pl plan) truth(i int32, fr *frame) (Truth, error) {
 		if !present {
 			return Unknown, nil
 		}
-		return documentTruth(p.node.Op, p.node.Value, p.operand.Text(), v), nil
+		truth := documentTruth(p.node.Op, p.node.Value, p.operand.Text(), v)
+		return truth, nil
 	case planContains:
-		return fr.containsTruth(p)
+		truth, err := fr.containsTruth(p)
+		return truth, err
 	case planElements:
-		return pl.elements(i, fr)
+		truth, err := pl.elements(i, fr)
+		return truth, err
 	case planDocElements:
-		return pl.docElements(i, fr)
+		truth, err := pl.docElements(i, fr)
+		return truth, err
 	case planKeySet:
-		return fr.keySetTruth(p.extra.keys)
+		truth, err := fr.keySetTruth(p.extra.keys)
+		return truth, err
 	case planGeo:
-		return fr.geoTruth(p)
+		truth, err := fr.geoTruth(p)
+		return truth, err
 	}
-	return False, fmt.Errorf("filter: plan node %d of kind %d", i, p.kind)
+	err := fmt.Errorf("filter: plan node %d of kind %d", i, p.kind)
+	return False, err
 }
 
 // logical folds an `$and`'s or an `$or`'s children by Kleene's logic.
@@ -780,20 +819,23 @@ func (pl plan) logical(i int32, fr *frame) (Truth, error) {
 			return t, nil
 		}
 	}
-	return k.undecided(), nil
+	logical := k.undecided()
+	return logical, nil
 }
 
 // scalarTruth is a comparison's, a set's or a text match's truth: Unknown
 // on a NULL or absent value.
 func (fr *frame) scalarTruth(p *planNode) (Truth, error) {
 	if p.source == sourceRowElement {
-		return fr.rowElementTruth(p)
+		scalarTruth, err := fr.rowElementTruth(p)
+		return scalarTruth, err
 	}
 	s, present, err := fr.scalar(p)
 	if err != nil || !present {
 		return Unknown, err
 	}
-	return p.decide(s, p.operand, &p.set)
+	scalarTruth, err := p.decide(s, p.operand, &p.set)
+	return scalarTruth, err
 }
 
 // decide is p's truth on s, a present value, against operand or set.
@@ -808,23 +850,29 @@ func (p *planNode) decide(s, operand core.Scalar, set *core.ScalarSet) (Truth, e
 	case planCompare:
 		c, ok := core.CompareScalars(s, operand)
 		if !ok {
-			return False, fmt.Errorf("field %s: a %s value and its operand are incomparable", p.field.ExternalName, p.field.DataType)
+			err := fmt.Errorf("field %s: a %s value and its operand are incomparable", p.field.ExternalName, p.field.DataType)
+			return False, err
 		}
-		return truthOf(p.match.ordered(c)), nil
+		decide := truthOf(p.match.ordered(c))
+		return decide, nil
 	case planSet:
 		in := set.Has(s)
 		if !in && p.null {
 			return Unknown, nil
 		}
-		return truthOf(in != p.negate), nil
+		decide := truthOf(in != p.negate)
+		return decide, nil
 	}
 	switch p.match {
 	case matchContains:
-		return truthOf(strings.Contains(s.Text(), operand.Text())), nil
+		decide := truthOf(strings.Contains(s.Text(), operand.Text()))
+		return decide, nil
 	case matchLike:
-		return truthOf(MatchLike(s.Text(), operand.Text(), false)), nil
+		decide := truthOf(MatchLike(s.Text(), operand.Text(), false))
+		return decide, nil
 	}
-	return truthOf(MatchLike(s.Text(), operand.Text(), true)), nil
+	decide := truthOf(MatchLike(s.Text(), operand.Text(), true))
+	return decide, nil
 }
 
 // checkedInstant refuses s, a timestamp member read by its shape
@@ -834,7 +882,8 @@ func (p *planNode) decide(s, operand core.Scalar, set *core.ScalarSet) (Truth, e
 func checkedInstant(f *FieldSchema, s core.Scalar) error {
 	_, err := core.ScalarOf(core.TypeInfo{Type: core.FieldTypeTimestamp}, s.Text())
 	if err != nil {
-		return fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return err
 	}
 	return nil
 }
@@ -853,37 +902,45 @@ func (fr *frame) rowElementTruth(p *planNode) (Truth, error) {
 	if member {
 		m, _, err := heldMember(v, f.DataType)
 		if err != nil {
-			return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return False, err
 		}
-		return p.decide(m, p.extra.member, &p.extra.members)
+		rowElementTruth, err := p.decide(m, p.extra.member, &p.extra.members)
+		return rowElementTruth, err
 	}
 	s, err := core.ScalarOf(scalarInfo(f), v)
 	if err != nil {
-		return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return False, err
 	}
-	return p.decide(s, p.operand, &p.set)
+	rowElementTruth, err := p.decide(s, p.operand, &p.set)
+	return rowElementTruth, err
 }
 
 // rowValue is p's field's value in Row's domain: the Row's, or a stored
 // row's column read by ColumnValue.
 func (fr *frame) rowValue(p *planNode) (any, bool, error) {
 	if fr.row != nil {
-		return fr.row.Value(p.field)
+		row, ok, err := fr.row.Value(p.field)
+		return row, ok, err
 	}
 	raw, err := fr.raw(p.field, p.at)
 	if err != nil {
 		return nil, false, err
 	}
-	return ColumnValue(p.field, raw)
+	columnValue, ok, err := ColumnValue(p.field, raw)
+	return columnValue, ok, err
 }
 
 // raw is the Go value a stored row holds in f's column, at position at of
 // a PositionRow.
 func (fr *frame) raw(f *FieldSchema, at int32) (any, error) {
 	if fr.at != nil {
-		return fr.at(int(at)), nil
+		raw := fr.at(int(at))
+		return raw, nil
 	}
-	return fr.cols.column(f)
+	raw, err := fr.cols.column(f)
+	return raw, err
 }
 
 // scalar is p's field's value, present false for NULL or a member of
@@ -895,10 +952,12 @@ func (fr *frame) scalar(p *planNode) (core.Scalar, bool, error) {
 	case sourceElement:
 		return fr.elem, true, nil
 	case sourceElementPath:
-		return fr.elementMember(f)
+		elementMember, member, err := fr.elementMember(f)
+		return elementMember, member, err
 	}
 	if f.Path == nil {
-		return fr.columnScalar(f, p.at)
+		columnScalar, scalar, err := fr.columnScalar(f, p.at)
+		return columnScalar, scalar, err
 	}
 	if fr.row != nil {
 		v, present, err := fr.row.Value(f)
@@ -907,7 +966,8 @@ func (fr *frame) scalar(p *planNode) (core.Scalar, bool, error) {
 		}
 		m, present, err := heldMember(v, f.DataType)
 		if err != nil {
-			return core.Scalar{}, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return core.Scalar{}, false, err
 		}
 		return m, present, nil
 	}
@@ -921,7 +981,8 @@ func (fr *frame) scalar(p *planNode) (core.Scalar, bool, error) {
 	}
 	m, present, err := readPathScalar(doc.scalarAt(i), f.DataType)
 	if err != nil {
-		return core.Scalar{}, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return core.Scalar{}, false, err
 	}
 	return m, present, nil
 }
@@ -936,7 +997,8 @@ func (fr *frame) columnScalar(f *FieldSchema, at int32) (core.Scalar, bool, erro
 		}
 		s, err := core.ScalarOf(scalarInfo(f), v)
 		if err != nil {
-			return core.Scalar{}, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return core.Scalar{}, false, err
 		}
 		return s, true, nil
 	}
@@ -944,7 +1006,8 @@ func (fr *frame) columnScalar(f *FieldSchema, at int32) (core.Scalar, bool, erro
 	if err != nil {
 		return core.Scalar{}, false, err
 	}
-	return storedScalar(f, raw)
+	scalar, ok, err := storedScalar(f, raw)
+	return scalar, ok, err
 }
 
 // storedScalar is raw, the Go value a row stores in scalar column f, as
@@ -964,7 +1027,8 @@ func storedScalar(f *FieldSchema, raw any) (core.Scalar, bool, error) {
 	}
 	s, present, err := core.StoredScalarOf(scalarInfo(f), raw)
 	if err != nil {
-		return core.Scalar{}, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return core.Scalar{}, false, err
 	}
 	return s, present, nil
 }
@@ -973,7 +1037,8 @@ func storedScalar(f *FieldSchema, raw any) (core.Scalar, bool, error) {
 // column in, read as PathValue reads it; nil for SQL NULL.
 func (fr *frame) pathDocument(f *FieldSchema, at int32) (*Document, error) {
 	if isElementPath(f) {
-		return nil, fmt.Errorf("field %s is an element path: read it on an element with ElementRow", f.ExternalName)
+		err := fmt.Errorf("field %s is an element path: read it on an element with ElementRow", f.ExternalName)
+		return nil, err
 	}
 	raw, err := fr.raw(f, at)
 	if err != nil {
@@ -981,7 +1046,8 @@ func (fr *frame) pathDocument(f *FieldSchema, at int32) (*Document, error) {
 	}
 	doc, err := readDocument(raw)
 	if err != nil {
-		return nil, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return nil, err
 	}
 	return doc, nil
 }
@@ -1022,7 +1088,8 @@ func (fr *frame) elementMember(f *FieldSchema) (core.Scalar, bool, error) {
 	}
 	m, present, err := readPathScalar(s, f.DataType)
 	if err != nil {
-		return core.Scalar{}, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return core.Scalar{}, false, err
 	}
 	return m, present, nil
 }
@@ -1036,7 +1103,8 @@ func decodedMember(f *FieldSchema, element any) (any, bool, error) {
 		if isDecodedJSON(element) {
 			return nil, false, nil
 		}
-		return nil, false, fmt.Errorf("field %s: element %s is not decoded JSON", f.ExternalName, gowalker.TypeText(reflect.TypeOf(element)))
+		err := fmt.Errorf("field %s: element %s is not decoded JSON", f.ExternalName, gowalker.TypeText(reflect.TypeOf(element)))
+		return nil, false, err
 	}
 	v, found := memberAt(obj, f.Path.Segments)
 	return v, found, nil
@@ -1065,7 +1133,8 @@ func (fr *frame) array(p *planNode) (a scalarArray, null bool, err error) {
 			return scalarArray{}, false, err
 		}
 		i, found := doc.path(f.Path.Segments)
-		return memberArray(f, doc, i, found), false, nil
+		a = memberArray(f, doc, i, found)
+		return a, false, nil
 	}
 	raw, err := fr.raw(f, p.at)
 	if err != nil {
@@ -1084,7 +1153,8 @@ func (fr *frame) array(p *planNode) (a scalarArray, null bool, err error) {
 func (fr *frame) elementArray(f *FieldSchema) (scalarArray, error) {
 	if fr.doc != nil {
 		i, found := fr.doc.pathFrom(fr.docAt, f.Path.Segments)
-		return memberArray(f, fr.doc, i, found), nil
+		elementArray := memberArray(f, fr.doc, i, found)
+		return elementArray, nil
 	}
 	v, found, err := decodedMember(f, fr.decoded)
 	if err != nil {
@@ -1109,7 +1179,8 @@ func arrayPresent(f *FieldSchema, a *scalarArray, null bool) (bool, error) {
 	}
 	present, err := a.present()
 	if err != nil {
-		return false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return false, err
 	}
 	return present, nil
 }
@@ -1118,13 +1189,15 @@ func arrayPresent(f *FieldSchema, a *scalarArray, null bool) (bool, error) {
 // holds it.
 func (fr *frame) documentValue(p *planNode) (any, bool, error) {
 	if fr.row != nil {
-		return fr.row.Value(p.field)
+		row, ok, err := fr.row.Value(p.field)
+		return row, ok, err
 	}
 	raw, err := fr.raw(p.field, p.at)
 	if err != nil {
 		return nil, false, err
 	}
-	return ColumnValue(p.field, raw)
+	columnValue, ok, err := ColumnValue(p.field, raw)
+	return columnValue, ok, err
 }
 
 // present reports p's value present, reading no more of it than its
@@ -1136,7 +1209,8 @@ func (fr *frame) present(p *planNode) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return arrayPresent(p.field, &a, null)
+		present, err := arrayPresent(p.field, &a, null)
+		return present, err
 	case p.shape == shapeDocument, p.source == sourceRowElement:
 		_, present, err := fr.rowValue(p)
 		return present, err
@@ -1178,7 +1252,8 @@ func (p *planNode) holds(a *scalarArray, w core.Scalar) (bool, error) {
 	for i := range a.len() {
 		e, present, err := a.scalar(i)
 		if err != nil {
-			return false, fmt.Errorf("field %s: %w", p.field.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", p.field.ExternalName, err)
+			return false, err
 		}
 		if !present {
 			continue
@@ -1218,7 +1293,8 @@ func (pl plan) elements(i int32, fr *frame) (Truth, error) {
 	for e := range a.len() {
 		s, present, err := a.scalar(e)
 		if err != nil {
-			return False, fmt.Errorf("field %s: %w", p.field.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", p.field.ExternalName, err)
+			return False, err
 		}
 		if !present {
 			continue
@@ -1237,7 +1313,8 @@ func (pl plan) elements(i int32, fr *frame) (Truth, error) {
 			break
 		}
 	}
-	return truthOf(found != p.negate), nil
+	elements := truthOf(found != p.negate)
+	return elements, nil
 }
 
 // docElements is `$some` / `$none` on a JSON array document: EXISTS / NOT
@@ -1253,14 +1330,16 @@ func (pl plan) docElements(i int32, fr *frame) (Truth, error) {
 	child := i + 1
 	found := false
 	if !present {
-		return truthOf(found != p.negate), nil
+		docElements := truthOf(found != p.negate)
+		return docElements, nil
 	}
 	sub := *fr
 	d, held := asDocument(v)
 	if held {
 		top, ok := d.entry(d.top())
 		if !ok || top.kind != nodeArray {
-			return truthOf(found != p.negate), nil
+			docElements := truthOf(found != p.negate)
+			return docElements, nil
 		}
 		sub.doc, sub.decoded = d, nil
 		for e := top.at; e < top.at+top.n && !found; e++ {
@@ -1275,7 +1354,8 @@ func (pl plan) docElements(i int32, fr *frame) (Truth, error) {
 			}
 			found = t == True
 		}
-		return truthOf(found != p.negate), nil
+		docElements := truthOf(found != p.negate)
+		return docElements, nil
 	}
 	items, err := documentArray(p.field, v)
 	if err != nil {
@@ -1300,7 +1380,8 @@ func (pl plan) docElements(i int32, fr *frame) (Truth, error) {
 			break
 		}
 	}
-	return truthOf(found != p.negate), nil
+	docElements := truthOf(found != p.negate)
+	return docElements, nil
 }
 
 // keySetTruth is the key set's truth on the row: True where its columns
@@ -1319,7 +1400,8 @@ func (fr *frame) keySetTruth(k *keySetPlan) (Truth, error) {
 	}
 	if exact && !k.nullKeys {
 		_, in := k.index[row]
-		return truthOf(in), nil
+		keySetTruth := truthOf(in)
+		return keySetTruth, nil
 	}
 	if exact {
 		_, in := k.index[row]
@@ -1333,7 +1415,8 @@ func (fr *frame) keySetTruth(k *keySetPlan) (Truth, error) {
 		conj := True
 		for j := range k.fields {
 			if failed[j] != nil {
-				return False, failed[j]
+				err := failed[j]
+				return False, err
 			}
 			if absent[j] || key[j] == (core.Scalar{}) {
 				conj = Unknown
@@ -1367,12 +1450,14 @@ func (fr *frame) geoTruth(p *planNode) (Truth, error) {
 	}
 	doc, err := readDocument(v)
 	if err != nil {
-		return False, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return False, err
 	}
 	g := &p.extra.geo
 	pt, ok := doc.point(g.lat, g.lon)
 	if !ok {
 		return Unknown, nil
 	}
-	return truthOf(g.holds(pt)), nil
+	geoTruth := truthOf(g.holds(pt))
+	return geoTruth, nil
 }

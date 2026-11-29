@@ -62,7 +62,10 @@ type sortSplit struct {
 // key, a key is no column of table an index holds (an expression, a
 // document member), or the combinations pass maxSortSegments.
 func splitSort(d Dialect, table string, keys, pk []CursorKey) *sortSplit {
-	if slices.ContainsFunc(pk, func(k CursorKey) bool { return !tableColumn(d, table, k) }) {
+	if slices.ContainsFunc(pk, func(k CursorKey) bool {
+		ok := !tableColumn(d, table, k)
+		return ok
+	}) {
 		return nil
 	}
 	s := &sortSplit{d: d, table: table, keys: keys, pk: pk, classes: make([][]keyClass, len(keys)), segments: [][]int{nil}}
@@ -95,7 +98,8 @@ func tableColumn(d Dialect, table string, k CursorKey) bool {
 	if k.Expr != "" || k.Path != nil || (k.Table != "" && k.Table != table) {
 		return false
 	}
-	return keyValue(d, k) == k.sql(d)
+	ok := keyValue(d, k) == k.sql(d)
+	return ok
 }
 
 // extend appends a key to every segment: unsplit for n < 0, else each of
@@ -164,9 +168,11 @@ func (s *sortSplit) in(where []string, reverse bool, b *seekBounds, limit int) (
 		selected = "(" + selected + ")"
 	}
 	if len(segments) == 1 {
-		return selected + " IN (" + segments[0] + ")", nil
+		text := selected + " IN (" + segments[0] + ")"
+		return text, nil
 	}
-	return selected + " IN ((" + strings.Join(segments, ") UNION ALL (") + "))", nil
+	text := selected + " IN ((" + strings.Join(segments, ") UNION ALL (") + "))"
+	return text, nil
 }
 
 // orderBy is a segment's ORDER BY: each key by its values' order, which
@@ -180,7 +186,8 @@ func (s *sortSplit) orderBy(seg []int, reverse bool) string {
 			continue
 		}
 		direction := " ASC"
-		if effectiveDirection(k, reverse) == SortDesc {
+		sortDirection := effectiveDirection(k, reverse)
+		if sortDirection == SortDesc {
 			direction = " DESC"
 		}
 		terms = append(terms, valueOrder(s.d, k)+direction)
@@ -188,7 +195,8 @@ func (s *sortSplit) orderBy(seg []int, reverse bool) string {
 	if len(terms) == 0 {
 		return ""
 	}
-	return "ORDER BY " + strings.Join(terms, ", ")
+	orderBy := "ORDER BY " + strings.Join(terms, ", ")
+	return orderBy
 }
 
 // seek renders a segment's rows past the boundary b. The keys compare as
@@ -212,8 +220,9 @@ func (s *sortSplit) seek(seg []int, reverse bool, b *seekBounds) (predicate stri
 		if c >= 0 {
 			at, classed := s.classOf(i, b.values[i])
 			if !classed {
-				return "", false, core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name),
+				err = core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name),
 					core.WithCause(errors.New("no class of the sort holds it")))
+				return "", false, err
 			}
 			if at != c {
 				after := c > at
@@ -234,9 +243,11 @@ func (s *sortSplit) seek(seg []int, reverse bool, b *seekBounds) (predicate stri
 		exprs, bounds, directions = append(exprs, expr), append(bounds, bound), append(directions, direction)
 	}
 	if len(exprs) == 0 {
-		return "", !strict, nil
+		follows = !strict
+		return "", follows, nil
 	}
-	return compareRows(exprs, bounds, directions, strict), true, nil
+	predicate = compareRows(exprs, bounds, directions, strict)
+	return predicate, true, nil
 }
 
 // classOf is the index among key i's classes of the class holding v, the
@@ -250,8 +261,12 @@ func (s *sortSplit) classOf(i int, v any) (at int, classed bool) {
 	case core.IsNaN(s.keys[i].DataType, v):
 		kind = classNaN
 	}
-	at = slices.IndexFunc(s.classes[i], func(c keyClass) bool { return c.kind == kind })
-	return at, at >= 0
+	at = slices.IndexFunc(s.classes[i], func(c keyClass) bool {
+		ok := c.kind == kind
+		return ok
+	})
+	classed = at >= 0
+	return at, classed
 }
 
 // compareRows renders exprs after bounds lexicographically, each in its
@@ -270,11 +285,16 @@ func compareRows(exprs, bounds []string, directions []SortDirection, strict bool
 		}
 		return " <= "
 	}
-	if !slices.ContainsFunc(directions, func(d SortDirection) bool { return d != directions[0] }) {
+	if !slices.ContainsFunc(directions, func(d SortDirection) bool {
+		ok := d != directions[0]
+		return ok
+	}) {
 		if len(exprs) == 1 {
-			return exprs[0] + op(directions[0], strict) + bounds[0]
+			rows := exprs[0] + op(directions[0], strict) + bounds[0]
+			return rows
 		}
-		return "(" + strings.Join(exprs, ", ") + ")" + op(directions[0], strict) + "(" + strings.Join(bounds, ", ") + ")"
+		rows := "(" + strings.Join(exprs, ", ") + ")" + op(directions[0], strict) + "(" + strings.Join(bounds, ", ") + ")"
+		return rows
 	}
 	branches := make([]string, 0, len(exprs)+1)
 	for i := range exprs {
@@ -292,5 +312,6 @@ func compareRows(exprs, bounds []string, directions []SortDirection, strict bool
 		}
 		branches = append(branches, "("+strings.Join(equal, " AND ")+")")
 	}
-	return "(" + strings.Join(branches, " OR ") + ")"
+	rows := "(" + strings.Join(branches, " OR ") + ")"
+	return rows
 }
