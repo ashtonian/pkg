@@ -9,13 +9,18 @@
 // is held to the same cases. A case that asks a SQL database for what the
 // memory provider does not hold (statements of its own, the SQL builders,
 // constraints, query plans) names why (sqlCase.sqlOnly), and the Memory
-// engine skips it. The fixtures the root package's and filter's own tests
-// also use live in internal/parsetest.
+// engine skips it. Each case names the capabilities it executes, which
+// docs/capabilities.md renders against each engine (TestCapabilityMatrix).
+// The fixtures the root package's and filter's own tests also use live in
+// internal/parsetest.
 package corpus
 
 import (
 	"slices"
 	"testing"
+
+	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/patch"
 )
 
 // sqlCase is one case of the corpus: a subtest of Run.
@@ -27,13 +32,45 @@ type sqlCase struct {
 	// sqlOnly is why the case needs a SQL database, which the Memory
 	// engine skips it for; empty runs it there too.
 	sqlOnly string
-	run     func(t *testing.T, engine Engine)
+	// covers are the capabilities of the matrix the case executes, or
+	// whose refusal it asserts, on every engine it runs on: the case is
+	// the test each of their cells links on those engines.
+	covers []Capability
+	run    func(t *testing.T, engine Engine)
+}
+
+// listedOn reports whether the case is a subtest of Run on an engine of
+// kind k: every case but one for another engine alone (only).
+func (c sqlCase) listedOn(k Kind) bool { return c.only == "" || c.only == k }
+
+// runsOn reports whether the case runs on an engine of kind k: listed
+// there, and not skipped for needing SQL the Memory engine has none of.
+func (c sqlCase) runsOn(k Kind) bool { return c.listedOn(k) && (k != Memory || c.sqlOnly == "") }
+
+// filtersOn is the capabilities of filtering fields of each type in types.
+func filtersOn(types ...core.FieldType) []Capability {
+	out := make([]Capability, len(types))
+	for i, ft := range types {
+		out[i] = filterOn(ft)
+	}
+	return out
+}
+
+// patchOps is the capabilities of updating rows by each operation in ops.
+func patchOps(ops ...patch.PatchOp) []Capability {
+	out := make([]Capability, len(ops))
+	for i, op := range ops {
+		out[i] = patchOp(op)
+	}
+	return out
 }
 
 // sqlCases are the corpus's cases, grouped by the file that holds them
 // and sorted by name within it.
 func sqlCases() []sqlCase {
 	cases := []sqlCase{
+		{name: "ProviderCapabilities", covers: []Capability{Search, DatabaseStamps, SQLBuilders, Statements, ComputedColumns}, run: providerCapabilities},
+
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
 		{name: "ComposeConstraints", run: composeConstraints},
 		{name: "KeyConstraint_EmptySetAdmitsNoRow", run: keyConstraintEmptySetAdmitsNoRow},
@@ -43,14 +80,14 @@ func sqlCases() []sqlCase {
 		{name: "ExecutorContract", run: executorContract},
 		{name: "Observer", run: observer},
 
-		{name: "Expand_Caps", run: expandCaps},
-		{name: "Expand_Governed", run: expandGoverned},
-		{name: "Expand_Masks", run: expandMasks},
-		{name: "Expand_Relations", run: expandRelations},
-		{name: "Expand_SelfRelations", run: expandSelfRelations},
+		{name: "Expand_Caps", covers: []Capability{Expansions}, run: expandCaps},
+		{name: "Expand_Governed", covers: []Capability{Expansions}, run: expandGoverned},
+		{name: "Expand_Masks", covers: []Capability{Expansions, FieldMasks}, run: expandMasks},
+		{name: "Expand_Relations", covers: []Capability{Expansions}, run: expandRelations},
+		{name: "Expand_SelfRelations", covers: []Capability{Expansions}, run: expandSelfRelations},
 
-		{name: "ArrayMatrix", run: arrayMatrix},
-		{name: "BuildFacetQuery_RelationFacet_KeysByCodePoint", run: buildFacetQueryRelationFacetKeysByCodePoint},
+		{name: "ArrayMatrix", covers: []Capability{filterOn(core.FieldTypeArray)}, run: arrayMatrix},
+		{name: "BuildFacetQuery_RelationFacet_KeysByCodePoint", covers: []Capability{RelationFacets}, run: buildFacetQueryRelationFacetKeysByCodePoint},
 		{name: "BuildFacetQuery_RelationFacet_NumbersTieByValue", run: buildFacetQueryRelationFacetNumbersTieByValue},
 		{name: "BuildFacetQuery_RelationFacet_TargetKeyOfSeveralColumns", run: buildFacetQueryRelationFacetTargetKeyOfSeveralColumns},
 		{name: "BuildFacetQuery_RelationFacets_OwnKeyEach", run: buildFacetQueryRelationFacetsOwnKeyEach},
@@ -58,33 +95,34 @@ func sqlCases() []sqlCase {
 		{name: "BuildFacetQuery_RoundTrip_FacetFrom", sqlOnly: "facets the rows of a caller's FROM clause (filter.WithFacetFrom)", run: buildFacetQueryRoundTripFacetFrom},
 		{name: "BuildFacetQuery_RoundTrip_ListElements", run: buildFacetQueryRoundTripListElements},
 		{name: "BuildFacetQuery_RoundTrip_NumbersTieByValue", run: buildFacetQueryRoundTripNumbersTieByValue},
-		{name: "BuildFacetQuery_RoundTrip_Order", run: buildFacetQueryRoundTripOrder},
+		{name: "BuildFacetQuery_RoundTrip_Order", covers: []Capability{Facets}, run: buildFacetQueryRoundTripOrder},
 		{name: "BuildFacetQuery_RoundTrip_PerFacetLimit", run: buildFacetQueryRoundTripPerFacetLimit},
 		{name: "BuildFacetQuery_RoundTrip_TenantScoped", run: buildFacetQueryRoundTripTenantScoped},
 		{name: "NumberKeys", run: numberKeys},
 		{name: "RangeFacet_FractionalBounds", run: rangeFacetFractionalBounds},
-		{name: "PathFacets", run: pathFacets},
+		{name: "PathFacets", covers: []Capability{PathFacets}, run: pathFacets},
 
-		{name: "DecimalMatrix", run: decimalMatrix},
+		{name: "DecimalMatrix", covers: []Capability{filterOn(core.FieldTypeDecimal), Facets}, run: decimalMatrix},
 		{name: "ElementPredicates", run: elementPredicates},
-		{name: "FilterMatrix", run: filterMatrix},
-		{name: "FoldMatrix", run: foldMatrix},
-		{name: "GeoMatrix", run: geoMatrix},
-		{name: "HasKey", run: hasKey},
+		{name: "FilterMatrix", covers: filtersOn(core.FieldTypeString, core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal, core.FieldTypeBool, core.FieldTypeTimestamp, core.FieldTypeUUID, core.FieldTypeJSON, core.FieldTypeArray, core.FieldTypeGeo), run: filterMatrix},
+		{name: "FoldMatrix", covers: []Capability{filterOn(core.FieldTypeString)}, run: foldMatrix},
+		{name: "GeoMatrix", covers: []Capability{filterOn(core.FieldTypeGeo)}, run: geoMatrix},
+		{name: "HasKey", covers: []Capability{filterOn(core.FieldTypeJSON)}, run: hasKey},
 		{name: "JSONIntegerEdges_SameRowsOnEveryBackend", run: jsonIntegerEdgesSameRowsOnEveryBackend},
 		{name: "LookupSets", run: lookupSets},
-		{name: "MembershipMatrix", run: membershipMatrix},
+		{name: "MembershipMatrix", covers: []Capability{Memberships}, run: membershipMatrix},
 		{name: "NullOperands", run: nullOperands},
-		{name: "PathMatrix", run: pathMatrix},
-		{name: "PolicyMatrix", run: policyMatrix},
+		{name: "PathMatrix", covers: []Capability{JSONPaths}, run: pathMatrix},
+		{name: "PolicyMatrix", covers: []Capability{FieldPolicies}, run: policyMatrix},
 		{name: "QuotedMatrix", run: quotedMatrix},
 		{name: "SetMatrix", run: setMatrix},
+		{name: "StructAndBinaryFilters", covers: filtersOn(core.FieldTypeObject, core.FieldTypeAny), run: structAndBinaryFilters},
 
 		{name: "CoveredByMatchesPostGIS", only: Postgres, run: coveredByMatchesPostGIS},
 		{name: "CoveredByMatchesPostGISConstantPolygon", only: Postgres, run: coveredByMatchesPostGISConstantPolygon},
 		{name: "DistanceMatchesPostGIS", only: Postgres, run: distanceMatchesPostGIS},
 
-		{name: "ReservedIdentifiers", run: reservedIdentifiers},
+		{name: "ReservedIdentifiers", covers: []Capability{Search}, run: reservedIdentifiers},
 
 		{name: "BuildIncludeQuery_TextKeysUseCodePointOrder", run: buildIncludeQueryTextKeysUseCodePointOrder},
 		{name: "ExpandReads_TableColumnsOfComputedNames", sqlOnly: "runs an expansion's statement over a table holding columns of its computed columns' names", run: expandReadsTableColumnsOfComputedNames},
@@ -95,36 +133,36 @@ func sqlCases() []sqlCase {
 		{name: "IncludeReads_KeyColumnsAlone", only: Postgres, run: includeReadsKeyColumnsAlone},
 		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
-		{name: "RelationE2E_Facet_TenantScoped", run: relationE2EFacetTenantScoped},
-		{name: "RelationE2E_Filter_CrossTenantBlocked", run: relationE2EFilterCrossTenantBlocked},
-		{name: "RelationE2E_Filter_TenantScopedJunction", run: relationE2EFilterTenantScopedJunction},
-		{name: "RelationE2E_Include_CapPerOwner", run: relationE2EIncludeCapPerOwner},
-		{name: "RelationE2E_Include_TenantScoped", run: relationE2EIncludeTenantScoped},
+		{name: "RelationE2E_Facet_TenantScoped", covers: []Capability{RelationFacets}, run: relationE2EFacetTenantScoped},
+		{name: "RelationE2E_Filter_CrossTenantBlocked", covers: []Capability{Tenants}, run: relationE2EFilterCrossTenantBlocked},
+		{name: "RelationE2E_Filter_TenantScopedJunction", covers: []Capability{RelationFilters}, run: relationE2EFilterTenantScopedJunction},
+		{name: "RelationE2E_Include_CapPerOwner", covers: []Capability{Includes}, run: relationE2EIncludeCapPerOwner},
+		{name: "RelationE2E_Include_TenantScoped", covers: []Capability{Includes}, run: relationE2EIncludeTenantScoped},
 		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: relationE2EPatchReplaceAddRemoveAtomic},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
-		{name: "CompositeKeyPaging", run: compositeKeyPaging},
-		{name: "CompositeKeyUpdates", run: compositeKeyUpdates},
+		{name: "CompositeKeyPaging", covers: []Capability{CompositeKeys}, run: compositeKeyPaging},
+		{name: "CompositeKeyUpdates", covers: []Capability{CompositeKeys}, run: compositeKeyUpdates},
 		{name: "KeyTypes", run: keyTypes},
 		{name: "UUIDKeyRanges", run: uuidKeyRangesCase},
 		{name: "ValuerKeys", run: valuerKeys},
 
-		{name: "Integration_CursorWalkNoLossNoDup", run: integrationCursorWalkNoLossNoDup},
+		{name: "Integration_CursorWalkNoLossNoDup", covers: []Capability{SortsAndPages}, run: integrationCursorWalkNoLossNoDup},
 		{name: "KeysetRender", sqlOnly: "orders and seeks a statement of its own by a computed key (filter.OrderByKeys, filter.SeekPredicate)", run: keysetRender},
 		// NOCASE and an expression's own COLLATE are SQLite's; PostgreSQL's
 		// counterpart is KeysetWalk_LinguisticCollationWalksByCodePoint.
 		{name: "KeysetSeek_SQLiteCollatedExpressionWalksByCodePoint", only: SQLite, run: keysetSeekSQLiteCollatedExpressionWalksByCodePoint},
 		{name: "KeysetSeek_SQLiteNoCaseKeyWalksByCodePoint", only: SQLite, run: keysetSeekSQLiteNoCaseKeyWalksByCodePoint},
-		{name: "KeysetWalk", run: keysetWalk},
+		{name: "KeysetWalk", covers: []Capability{SortsAndPages}, run: keysetWalk},
 		{name: "KeysetWalk_LinguisticCollationWalksByCodePoint", only: Postgres, run: keysetWalkLinguisticCollationWalksByCodePoint},
 		{name: "ListQuery_CompositeKeyBreaksTies", run: listQueryCompositeKeyBreaksTies},
 		{name: "ListQuery_KeyBreaksTies", run: listQueryKeyBreaksTies},
-		{name: "PathWalks", run: pathWalks},
+		{name: "PathWalks", covers: []Capability{SortsAndPages}, run: pathWalks},
 
 		{name: "GovernedLists", run: governedLists},
 		{name: "GovernedLists_Memory", run: governedListsMemory},
 		{name: "GovernedMixedTypes", run: governedMixedTypes},
-		{name: "ListBodyTransport", run: listBodyTransport},
+		{name: "ListBodyTransport", covers: []Capability{ListBodies}, run: listBodyTransport},
 		{name: "ListOffsetDoesNotOffsetStandaloneQueries", sqlOnly: "numbers the parameters of a list's statements", run: listOffsetDoesNotOffsetStandaloneQueries},
 
 		{name: "QuoteLiteral_ReadsAsItself", sqlOnly: "selects each literal a SQL dialect quotes (Dialect.QuoteLiteral)", run: quoteLiteralReadsAsItself},
@@ -135,6 +173,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildPatchSQL_Members", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLMembers},
 		{name: "BuildPatchSQL_Merge", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLMerge},
 		{name: "BuildPatchSQL_SQLiteWritesAQuoteOrBackslashInAMember", only: SQLite, run: buildPatchSQLSQLiteWritesAQuoteOrBackslashInAMember},
+		{name: "PatchOperations", covers: patchOps(patch.Ops()...), run: patchOperations},
 		{name: "Patch_NullableWrapperColumns", run: patchNullableWrapperColumns},
 		{name: "PathLabels_ReachTheMemberEncodingJSONNames", sqlOnly: "escapes a member's label into the SQL a filter and patch.BuildPatchSQL write", run: pathLabelsReachTheMemberEncodingJSONNames},
 
@@ -142,7 +181,7 @@ func sqlCases() []sqlCase {
 		{name: "Applier_FailingMemberOperationAgreesWithTheDatabase", sqlOnly: "holds the Applier to the precondition SQL patch.RenderPreconditions writes", run: applierFailingMemberOperationAgreesWithTheDatabase},
 		{name: "Applier_MergesIntoARawMessageMember", sqlOnly: "holds the Applier to the statements patch.BuildPatchSQL writes", run: applierMergesIntoARawMessageMember},
 
-		{name: "ComposedPatch_ApplyAgreesWithTheDatabase", sqlOnly: "holds ComposedPatch.Apply, which the memory engine's updates run, to the update a SQL database runs", run: composedPatchApplyAgreesWithTheDatabase},
+		{name: "ComposedPatch_ApplyAgreesWithTheDatabase", sqlOnly: "holds ComposedPatch.Apply, which the memory engine's updates run, to the update a SQL database runs", covers: patchOps(patch.Ops()...), run: composedPatchApplyAgreesWithTheDatabase},
 
 		{name: "RenderRelationOp_Executes", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpExecutes},
 		{name: "RenderRelationOp_FindsKeysByTheirColumnsText", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpFindsKeysByTheirColumnsText},
@@ -155,80 +194,80 @@ func sqlCases() []sqlCase {
 		{name: "KeysetSeek_SQLiteDecimalKeySearchesItsIndex", only: SQLite, run: keysetSeekSQLiteDecimalKeySearchesItsIndex},
 		{name: "KeysetSeek_SQLiteSearchesTheSortIndex", only: SQLite, run: keysetSeekSQLiteSearchesTheSortIndex},
 		{name: "RequestViewPaths", run: requestViewPaths},
-		{name: "WidgetLists", run: widgetLists},
+		{name: "WidgetLists", covers: []Capability{Search, SoftDeletes}, run: widgetLists},
 
 		{name: "SetPlans_SQLiteDecimalKeyIndex", only: SQLite, run: setPlansSQLiteDecimalKeyIndex},
 
-		{name: "PolicyServerFields", run: policyServerFields},
-		{name: "RawPolicy", run: rawPolicy},
+		{name: "PolicyServerFields", covers: []Capability{FieldPolicies}, run: policyServerFields},
+		{name: "RawPolicy", covers: []Capability{RawPolicies}, run: rawPolicy},
 
-		{name: "Integration_Facets", run: integrationFacets},
+		{name: "Integration_Facets", covers: []Capability{Facets}, run: integrationFacets},
 		{name: "Integration_InOperator", run: integrationInOperator},
-		{name: "Integration_ListQuery_PolicyConstraints", run: integrationListQueryPolicyConstraints},
+		{name: "Integration_ListQuery_PolicyConstraints", covers: []Capability{FieldPolicies}, run: integrationListQueryPolicyConstraints},
 		{name: "Integration_ListQuery_SortAndLimit", run: integrationListQuerySortAndLimit},
-		{name: "Integration_ListQuery_WithCount", run: integrationListQueryWithCount},
-		{name: "Integration_MultiCondition", run: integrationMultiCondition},
-		{name: "Integration_NotOperator", run: integrationNotOperator},
-		{name: "Integration_OrOperator", run: integrationOrOperator},
+		{name: "Integration_ListQuery_WithCount", covers: []Capability{Totals}, run: integrationListQueryWithCount},
+		{name: "Integration_MultiCondition", covers: []Capability{Logical}, run: integrationMultiCondition},
+		{name: "Integration_NotOperator", covers: []Capability{Logical}, run: integrationNotOperator},
+		{name: "Integration_OrOperator", covers: []Capability{Logical}, run: integrationOrOperator},
 		{name: "Integration_SimpleEq", run: integrationSimpleEq},
 		{name: "Integration_WithStartParam", sqlOnly: "numbers a WHERE after an UPDATE's SET parameters (filter.WithStartParam)", run: integrationWithStartParam},
 
-		{name: "ReadExpr", run: readExpr},
-		{name: "ReadExpr_RelationIncludesCompileTheTargetsPolicy", run: readExprRelationIncludesCompileTheTargetsPolicy},
-		{name: "ReadExpr_UpdateRereadsAfterRelationChanges", run: readExprUpdateRereadsAfterRelationChanges},
+		{name: "ReadExpr", covers: []Capability{ComputedColumns}, run: readExpr},
+		{name: "ReadExpr_RelationIncludesCompileTheTargetsPolicy", covers: []Capability{ComputedColumns}, run: readExprRelationIncludesCompileTheTargetsPolicy},
+		{name: "ReadExpr_UpdateRereadsAfterRelationChanges", covers: []Capability{ComputedColumns}, run: readExprUpdateRereadsAfterRelationChanges},
 
-		{name: "CompositeKeyRelations", run: compositeKeyRelations},
-		{name: "DeclaredRelations", run: declaredRelations},
-		{name: "DeclaredRelations_Facets", run: declaredRelationsFacets},
-		{name: "DeclaredRelations_Includes", run: declaredRelationsIncludes},
+		{name: "CompositeKeyRelations", covers: []Capability{CompositeKeys, RelationWrites}, run: compositeKeyRelations},
+		{name: "DeclaredRelations", covers: []Capability{RelationFilters}, run: declaredRelations},
+		{name: "DeclaredRelations_Facets", covers: []Capability{RelationFacets}, run: declaredRelationsFacets},
+		{name: "DeclaredRelations_Includes", covers: []Capability{Includes}, run: declaredRelationsIncludes},
 		{name: "DeclaredRelations_Memberships", sqlOnly: "answers memberships with the subqueries SQL renders for them (sqlMembershipLookup)", run: declaredRelationsMemberships},
 		{name: "DeclaredRelations_UnknownPolicy", run: declaredRelationsUnknownPolicy},
-		{name: "DeclaredRelations_Writes", run: declaredRelationsWrites},
-		{name: "RelationAlgebra", run: relationAlgebra},
+		{name: "DeclaredRelations_Writes", covers: []Capability{RelationWrites}, run: declaredRelationsWrites},
+		{name: "RelationAlgebra", covers: []Capability{RelationFilters}, run: relationAlgebra},
 
 		{name: "List_NamesAScanFailureOnce", run: listNamesAScanFailureOnce},
-		{name: "ListPartial_ReadsTheMaskAndWhatThePageNeeds", run: listPartialReadsTheMaskAndWhatThePageNeeds},
+		{name: "ListPartial_ReadsTheMaskAndWhatThePageNeeds", covers: []Capability{FieldMasks}, run: listPartialReadsTheMaskAndWhatThePageNeeds},
 		{name: "RowScanner_EmbeddedStructs", run: rowScannerEmbeddedStructs},
 		{name: "RowScanner_RefusesWhatTheRowCannotHold", run: rowScannerRefusesWhatTheRowCannotHold},
 		{name: "RowScanner_Storage", run: rowScannerStorage},
 
-		{name: "IntegerTenantKeys", run: integerTenantKeys},
+		{name: "IntegerTenantKeys", covers: []Capability{Tenants}, run: integerTenantKeys},
 		{name: "IntegerTenantKeys_PairsHoldTheBoundKey", run: integerTenantKeysPairsHoldTheBoundKey},
-		{name: "TenantKeyGraph", run: tenantKeyGraph},
+		{name: "TenantKeyGraph", covers: []Capability{Tenants}, run: tenantKeyGraph},
 
-		{name: "In_TransactionsOfItsProvider", run: inTransactionsOfItsProvider},
-		{name: "OneSnapshot_ListsInTransactionsThatHoldOne", run: oneSnapshotListsInTransactionsThatHoldOne},
+		{name: "In_TransactionsOfItsProvider", covers: []Capability{ProviderTx, ApplicationTx}, run: inTransactionsOfItsProvider},
+		{name: "OneSnapshot_ListsInTransactionsThatHoldOne", covers: []Capability{OneSnapshot}, run: oneSnapshotListsInTransactionsThatHoldOne},
 
 		{name: "BuildUpdate_AnEmptyPatchIsAScopedRead", run: buildUpdateAnEmptyPatchIsAScopedRead},
 		{name: "BuildUpdate_ChangesOnlyTheScopedTargetRows", run: buildUpdateChangesOnlyTheScopedTargetRows},
 		{name: "BuildUpdate_ColumnsAndRelationsTogether", run: buildUpdateColumnsAndRelationsTogether},
-		{name: "BuildUpdate_Increments", run: buildUpdateIncrements},
+		{name: "BuildUpdate_Increments", covers: []Capability{Counters}, run: buildUpdateIncrements},
 		{name: "BuildUpdate_RelationChangeLocksItsOwners", only: Postgres, run: buildUpdateRelationChangeLocksItsOwners},
 		{name: "BuildUpdate_RelationsChangeOnlyTheRowsTheOwnerMatched", run: buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched},
-		{name: "BuildUpdate_Stamps", run: buildUpdateStamps},
-		{name: "MergePatch_MapKeys", run: mergePatchMapKeys},
-		{name: "PathPatches", run: pathPatches},
-		{name: "SkipUnchanged_Relations", run: skipUnchangedRelations},
-		{name: "SkipUnchanged_RowKeys", run: skipUnchangedRowKeys},
-		{name: "SkipUnchanged_WritesOnlyRowsThePatchChanges", run: skipUnchangedWritesOnlyRowsThePatchChanges},
-		{name: "TypedMergePatchPreservesSiblings", run: typedMergePatchPreservesSiblings},
-		{name: "UpdateBatchDatabase", run: updateBatchDatabase},
-		{name: "UpdateBatch_CanonicalKeys", run: updateBatchCanonicalKeys},
+		{name: "BuildUpdate_Stamps", covers: []Capability{Stamps, DatabaseStamps}, run: buildUpdateStamps},
+		{name: "MergePatch_MapKeys", covers: []Capability{MergePatch}, run: mergePatchMapKeys},
+		{name: "PathPatches", covers: []Capability{DocumentMembers}, run: pathPatches},
+		{name: "SkipUnchanged_Relations", covers: []Capability{SkipUnchanged}, run: skipUnchangedRelations},
+		{name: "SkipUnchanged_RowKeys", covers: []Capability{SkipUnchanged}, run: skipUnchangedRowKeys},
+		{name: "SkipUnchanged_WritesOnlyRowsThePatchChanges", covers: []Capability{SkipUnchanged}, run: skipUnchangedWritesOnlyRowsThePatchChanges},
+		{name: "TypedMergePatchPreservesSiblings", covers: []Capability{MergePatch}, run: typedMergePatchPreservesSiblings},
+		{name: "UpdateBatchDatabase", covers: []Capability{Batches, DatabaseStamps}, run: updateBatchDatabase},
+		{name: "UpdateBatch_CanonicalKeys", covers: []Capability{Batches}, run: updateBatchCanonicalKeys},
 		{name: "UpdateBatch_MissingTargetNamesItsResourceOnce", run: updateBatchMissingTargetNamesItsResourceOnce},
 		{name: "UpdateClock_MembershipAtThePlansInstant", run: updateClockMembershipAtThePlansInstant},
-		{name: "Update_Members", run: updateMembers},
+		{name: "Update_Members", covers: []Capability{DocumentMembers}, run: updateMembers},
 
-		{name: "CivilDateSQL", run: civilDateSQL},
+		{name: "CivilDateSQL", covers: []Capability{filterOn(core.FieldTypeDate)}, run: civilDateSQL},
 		{name: "DecimalSQL", run: decimalSQL},
 		{name: "DecimalSQL_PostgresIsExact", only: Postgres, run: decimalSQLPostgresIsExact},
 		{name: "ExactIntegers", run: exactIntegers},
 		{name: "IntegersBeyondStorage", run: integersBeyondStorage},
 		{name: "Float32FilterAndPatchSQLiteParity", only: SQLite, run: float32FilterAndPatchSQLiteParity},
 		{name: "RowContract", run: rowContract},
-		{name: "SQLTextValuesSQL", run: sqlTextValuesSQL},
+		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},
 		{name: "Sets_MatchAsEqualityMatches", only: Postgres, run: setsMatchAsEqualityMatches},
 		{name: "Sets_MatchAsEqualityMatchesUnderAffinity", only: SQLite, run: setsMatchAsEqualityMatchesUnderAffinity},
-		{name: "Timestamps", run: timestamps},
+		{name: "Timestamps", covers: []Capability{filterOn(core.FieldTypeTimestamp)}, run: timestamps},
 		{name: "TypedDocumentSQLiteParity", only: SQLite, run: typedDocumentSQLiteParity},
 
 		{name: "CodedWalks", run: codedWalks},
@@ -244,8 +283,8 @@ func sqlCases() []sqlCase {
 		{name: "NonFiniteFloatWalk", only: SQLite, run: nonFiniteFloatWalk},
 		{name: "NonFiniteWalk", only: Postgres, run: nonFiniteWalk},
 		{name: "NullableWrappers", run: nullableWrappers},
-		{name: "PathNumberFacets", run: pathNumberFacets},
-		{name: "PathNumberFilters", run: pathNumberFilters},
+		{name: "PathNumberFacets", covers: []Capability{PathFacets}, run: pathNumberFacets},
+		{name: "PathNumberFilters", covers: []Capability{JSONPaths}, run: pathNumberFilters},
 		{name: "PathNumberWalk", run: pathNumberWalk},
 		{name: "PathNumberWalk_PostgresResumesAFloat64TokenFromItsRoundedValue", only: Postgres, run: pathNumberWalkPostgresResumesAFloat64TokenFromItsRoundedValue},
 
@@ -262,19 +301,20 @@ func sqlCases() []sqlCase {
 func Run(t *testing.T, engine Engine) {
 	t.Helper()
 	switch {
-	case !slices.Contains([]Kind{SQLite, Postgres, Memory}, engine.Kind):
+	case !slices.Contains(kinds(), engine.Kind):
 		t.Fatalf("corpus: no engine %q", engine.Kind)
 	case engine.Kind == Memory && engine.OpenStore == nil:
 		t.Fatalf("corpus: the memory engine has no OpenStore")
 	case engine.Kind != Memory && (engine.Open == nil || engine.CallerTx == nil):
 		t.Fatalf("corpus: the %s engine has no Open or no CallerTx", engine.Kind)
 	}
+	engine.matrix = newCapabilityMatrix()
 	for _, c := range sqlCases() {
-		if c.only != "" && c.only != engine.Kind {
+		if !c.listedOn(engine.Kind) {
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {
-			if engine.Kind == Memory && c.sqlOnly != "" {
+			if !c.runsOn(engine.Kind) {
 				t.Skip("needs SQL: " + c.sqlOnly)
 			}
 			c.run(t, engine)

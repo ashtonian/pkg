@@ -1,0 +1,272 @@
+// The go.work.sum lines a release requires (README.md, "go.work.sum"), and the
+// checks that a release PR's merge holds them before it happens and that its
+// release commit holds them after. It imports nothing of release-please, so
+// the release commit checks run with Node.js and git alone.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { posix } from 'node:path';
+import { goModSum, parseGoMod, parseGoWork, readGoSum } from './gomod.mjs';
+
+const WORKSPACE = 'go.work';
+export const WORKSPACE_SUMS = 'go.work.sum';
+const MANIFEST = '.release-please-manifest.json';
+
+// requiredSums returns a go.mod checksum, {path, version, sum, heldIn}, for
+// each released module version whose go.mod the go command checks in
+// workspace mode once the release is tagged: each version a workspace
+// module's go.mod requires, through the workspace's replacements
+// (workspaceReplacement), that the release tags. go.work.sum holds its line,
+// unless heldIn names a workspace module's go.sum that holds it: the go
+// command keeps no go.work.sum line for a version one of those holds. read(path)
+// resolves to a file's content as the release leaves it, or undefined;
+// releases are {path, version}, a release path and the version it is tagged
+// at, without the v. A go.work use the go command could not load (a directory
+// outside the repository, without a go.mod, or whose go.mod it refuses), and a
+// workspace go.sum holding another checksum for a released go.mod, throw.
+export async function requiredSums(read, releases) {
+  const workspace = await read(WORKSPACE);
+  if (workspace === undefined) return [];
+  const work = parseGoWork(workspace, WORKSPACE);
+  const released = new Map();
+  for (const { path, version } of releases) {
+    const file = posix.join(path, 'go.mod');
+    const goMod = await read(file);
+    if (goMod === undefined) continue;
+    released.set(parseGoMod(goMod, file).module, { version: `v${version}`, sum: goModSum(goMod) });
+  }
+  const modules = [];
+  for (const dir of work.uses) {
+    const file = posix.join(dir, 'go.mod');
+    if (posix.isAbsolute(dir) || file.startsWith('../')) throw new Error(`${WORKSPACE}: use ${dir} is outside the repository`);
+    const goMod = await read(file);
+    if (goMod === undefined) throw new Error(`${WORKSPACE}: use ${dir} has no go.mod`);
+    modules.push({ file, ...parseGoMod(goMod, file) });
+  }
+  const replace = workspaceReplacement(work.replaces, modules);
+  const heldIn = await workspaceSums(read, modules);
+  const sums = new Map();
+  for (const { requires } of modules) {
+    for (const [module, version] of requires) {
+      const loaded = replace(module, version);
+      if (loaded === null) continue;
+      const release = released.get(loaded.path);
+      if (release === undefined || release.version !== loaded.version) continue;
+      const entry = { path: loaded.path, version: `${loaded.version}/go.mod`, sum: release.sum };
+      sums.set(`${entry.path} ${entry.version}`, { ...entry, heldIn: heldIn(entry) });
+    }
+  }
+  return [...sums.values()];
+}
+
+// workspaceSums reads the workspace modules' go.sum files and returns
+// heldIn({path, version, sum}): the first that holds the module version, or
+// undefined. The go command reads each beside go.work.sum and writes no
+// go.work.sum line for a version one holds (cmd/go/internal/modfetch's
+// tidyGoSum, sumInWorkspaceModulesLocked); another h1: checksum one holds for
+// it fails every build (haveModSumLocked), so it throws.
+async function workspaceSums(read, modules) {
+  const files = [];
+  for (const { file } of modules) {
+    const sumFile = posix.join(posix.dirname(file), 'go.sum');
+    const text = await read(sumFile);
+    if (text !== undefined) files.push({ file: sumFile, entries: readGoSum(text, sumFile) });
+  }
+  return ({ path, version, sum }) => {
+    let holder;
+    for (const { file, entries } of files) {
+      const held = entries.get(`${path} ${version}`);
+      if (held === undefined) continue;
+      const other = held.sums.find(h => h !== sum && h.startsWith('h1:'));
+      if (other !== undefined) {
+        throw new Error(`${file}: ${path} ${version} ${other} is not the checksum of the go.mod the release tags, ${sum}; the go command refuses it`);
+      }
+      holder ??= file;
+    }
+    return holder;
+  };
+}
+
+// workspaceReplacement returns what the go command loads for module@version
+// in workspace mode: the module version {path, version} it checks the go.mod
+// checksum of, or null for a directory, which has none. go.work's replacement
+// comes first; then the workspace modules' go.mod files', except for a module
+// go.work replaces at any version. Each takes a replacement for the version
+// before one for every version. As cmd/go/internal/modload's makeMainModules
+// does, two modules replacing the same module version with different modules
+// or directories (each relative to its go.mod) is an error.
+export function workspaceReplacement(workReplaces, modules) {
+  const keyOf = (path, version) => (version === undefined ? path : `${path} ${version}`);
+  const work = new Map(workReplaces.map(r => [keyOf(r.path, r.version), r]));
+  const workPaths = new Set(workReplaces.map(r => r.path));
+  const own = new Map();
+  for (const { file, replaces } of modules) {
+    for (const r of replaces) {
+      if (workPaths.has(r.path)) continue;
+      const key = keyOf(r.path, r.version);
+      const loads = r.dir === undefined ? `${r.target.path} ${r.target.version}` : posix.join(posix.dirname(file), r.dir);
+      const prev = own.get(key);
+      if (prev !== undefined && prev.loads !== loads) {
+        throw new Error(`conflicting replacements for ${key}: ${prev.loads} (${prev.file}) and ${loads} (${file}); replace it in go.work`);
+      }
+      own.set(key, { ...r, file, loads });
+    }
+  }
+  const lookup = (byKey, path, version) => byKey.get(keyOf(path, version)) ?? byKey.get(path);
+  return (path, version) => {
+    const found = lookup(work, path, version) ?? lookup(own, path, version);
+    if (found === undefined) return { path, version };
+    return found.dir === undefined ? found.target : null;
+  };
+}
+
+// releasesBetween returns the release paths whose version two manifests'
+// contents differ in, each {path, version} at the later one's version.
+export function releasesBetween(before, after) {
+  const was = JSON.parse(before ?? '{}');
+  return Object.entries(JSON.parse(after)).filter(([path, version]) => was[path] !== version).map(([path, version]) => ({ path, version }));
+}
+
+// corrections compares go.work.sum's content with the checksums requiredSums
+// returns: the lines to add, and the other lines it holds for those versions,
+// every line for a version a workspace go.sum holds included.
+export function corrections(workSum, sums) {
+  const entries = readGoSum(workSum ?? '', WORKSPACE_SUMS);
+  const add = [];
+  const remove = [];
+  for (const { path, version, sum, heldIn } of sums) {
+    const held = entries.get(`${path} ${version}`)?.sums ?? [];
+    if (heldIn !== undefined) {
+      remove.push(...held.map(other => `${path} ${version} ${other}`));
+      continue;
+    }
+    if (!held.includes(sum)) add.push(`${path} ${version} ${sum}`);
+    // The go command refuses any other h1: checksum for the version.
+    remove.push(...held.filter(other => other !== sum).map(other => `${path} ${version} ${other}`));
+  }
+  return { add, remove };
+}
+
+const gitIn = repoDir => (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 });
+
+// treeReader reads the files of treeish, a commit or a tree, by repository
+// path; a path it lacks reads as undefined.
+export function treeReader(repoDir, treeish) {
+  const git = gitIn(repoDir);
+  const paths = new Set(git('ls-tree', '-r', '--full-tree', '--name-only', '-z', treeish).split('\0'));
+  return async path => (paths.has(path) ? git('show', `${treeish}:${path}`) : undefined);
+}
+
+// The go.work.sum entries a release requires of tree, a commit or a merge's
+// tree, against parent's manifest, and the corrections its go.work.sum
+// needs. A version the manifest changes that carried(release) reports was
+// released before is listed in carried, not released.
+async function releaseSums(repoDir, tree, parent, carried = () => false) {
+  const read = treeReader(repoDir, tree);
+  const parentManifest = await treeReader(repoDir, parent)(MANIFEST);
+  const releases = [];
+  const earlier = [];
+  for (const release of releasesBetween(parentManifest, await read(MANIFEST))) {
+    if (carried(release)) earlier.push(release);
+    else releases.push(release);
+  }
+  const sums = await requiredSums(read, releases);
+  return { sums, releases, carried: earlier, ...corrections(await read(WORKSPACE_SUMS), sums) };
+}
+
+// releaseTag is the tag of a release {path, version}: its directory's Go
+// module tag, which release-please-config.json's include-component-in-tag,
+// tag-separator and include-v-in-tag give each package, its component its
+// path.
+export const releaseTag = ({ path, version }) => (path === '.' ? `v${version}` : `${path}/v${version}`);
+
+// taggedBefore reports whether release's tag names a commit that commit
+// descends from: a merge that carries in an earlier release, such as a
+// branch's merge of main, changes the manifest without releasing it again. A
+// tag the clone lacks counts as none, so the version is checked.
+function taggedBefore(repoDir, release, commit) {
+  const tag = spawnSync('git', ['-C', repoDir, 'rev-parse', '--verify', '--quiet', `refs/tags/${releaseTag(release)}^{commit}`], { encoding: 'utf8' });
+  const tagged = tag.stdout.trim();
+  if (tag.status !== 0 || tagged === commit) return false;
+  const ancestor = spawnSync('git', ['-C', repoDir, 'merge-base', '--is-ancestor', tagged, commit], { encoding: 'utf8' });
+  // Exit status 1 is not an ancestor; anything else is an error.
+  if (ancestor.status !== 0 && ancestor.status !== 1) {
+    throw new Error(`git merge-base --is-ancestor ${tagged} ${commit}: ${`${ancestor.stderr ?? ''}${ancestor.error?.message ?? ''}`.trim()}`);
+  }
+  return ancestor.status === 0;
+}
+
+// requireMergeTree refuses a git older than 2.38, the first whose merge-tree
+// writes a merge's tree (--write-tree) without a work tree or index.
+export function requireMergeTree(version) {
+  const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(version) ?? [];
+  if (major === undefined || Number(major) < 2 || (Number(major) === 2 && Number(minor) < 38)) {
+    throw new Error(`git 2.38 or later is required for git merge-tree --write-tree; found ${version.trim()}`);
+  }
+}
+
+// fetchBranches fetches each branch from remote, as it is there now, and
+// returns its commit. A shallow clone fetches the whole history first, which
+// merge-tree needs to find the branches' merge base.
+function fetchBranches(repoDir, remote, branches) {
+  const git = gitIn(repoDir);
+  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') fetch(repoDir, `the history of ${remote}`, '--unshallow', remote);
+  return branches.map(branch => {
+    fetch(repoDir, `${branch} from ${remote}`, remote, `refs/heads/${branch}`);
+    return git('rev-parse', '--verify', 'FETCH_HEAD^{commit}').trim();
+  });
+}
+
+// fetch runs git fetch with args, its errors as what it could not fetch.
+function fetch(repoDir, what, ...args) {
+  const run = spawnSync('git', ['-C', repoDir, 'fetch', '--quiet', '--no-tags', ...args], { encoding: 'utf8' });
+  if (run.status === 0) return;
+  const detail = `${run.stderr ?? ''}${run.error?.message ?? ''}`.trim();
+  throw new Error(`fetching ${what}: ${/couldn't find remote ref/.test(detail) ? 'no such branch' : detail}`);
+}
+
+// checkReleasePullRequest checks the release PR on releaseBranch before it
+// merges into branch, both as remote has them now. It computes the tree the
+// merge commit will get (git merge-tree --write-tree): its release is what
+// the merge changes in the manifest, and its go.work.sum must hold the lines
+// that release requires of the merged go.mod files, whatever the ancestry of
+// the two heads. A merge that conflicts, or that releases nothing, is
+// reported as such; a branch or history it cannot fetch throws.
+export async function checkReleasePullRequest(repoDir, { remote = 'origin', branch = 'main', releaseBranch }) {
+  const git = gitIn(repoDir);
+  requireMergeTree(git('version'));
+  const [target, head] = fetchBranches(repoDir, remote, [branch, releaseBranch]);
+  const merge = spawnSync('git', ['-C', repoDir, 'merge-tree', '--write-tree', '--no-messages', target, head], { encoding: 'utf8' });
+  // Exit status 1 is a conflict; anything else is an error.
+  if (merge.status === 1) return { head, target, conflict: true };
+  if (merge.status !== 0) throw new Error(`git merge-tree ${target} ${head}: ${merge.stderr.trim()}`);
+  const tree = merge.stdout.split('\n')[0];
+  return { head, target, tree, conflict: false, ...(await releaseSums(repoDir, tree, target)) };
+}
+
+// pushedReleaseCommits lists the release commits a push brought, oldest
+// first: each commit on after's first-parent chain since before whose
+// manifest differs from its first parent's. A shallow clone fetches the whole
+// history first, and the tags checkReleaseCommit reads; a before or after the
+// history lacks (a force push's) throws.
+export function pushedReleaseCommits(repoDir, { remote = 'origin', before, after }) {
+  const git = gitIn(repoDir);
+  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
+    fetch(repoDir, `the history of ${remote}`, '--unshallow', remote);
+    fetch(repoDir, `the tags of ${remote}`, remote, 'refs/tags/*:refs/tags/*');
+  }
+  for (const [name, revision] of [['before', before], ['after', after]]) {
+    if (spawnSync('git', ['-C', repoDir, 'cat-file', '-e', `${revision}^{commit}`]).status !== 0) {
+      throw new Error(`the push's ${name} commit ${revision} is not in the history; check each release commit with --release-commit`);
+    }
+  }
+  return git('rev-list', '--first-parent', '--reverse', `${before}..${after}`, '--', MANIFEST).split('\n').filter(Boolean);
+}
+
+// checkReleaseCommit checks a release commit, the release PR's merge, after
+// its release is tagged: its go.work.sum must hold the lines that the go.mod
+// files its tags serve require. The release is what the merge changed in the
+// manifest against its first parent, less the versions tagged on a commit it
+// descends from (carried), which an earlier release commit holds to its own.
+export async function checkReleaseCommit(repoDir, commit) {
+  const sha = gitIn(repoDir)('rev-parse', '--verify', `${commit}^{commit}`).trim();
+  return { commit: sha, ...(await releaseSums(repoDir, sha, `${sha}^1`, release => taggedBefore(repoDir, release, sha))) };
+}

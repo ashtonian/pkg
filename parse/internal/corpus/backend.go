@@ -40,6 +40,13 @@ const (
 	Memory Kind = "memory"
 )
 
+// kinds are the kinds of engine Run takes, each a column of the capability
+// matrix.
+func kinds() []Kind {
+	all := []Kind{SQLite, Postgres, Memory}
+	return all
+}
+
 // Engine is a database a provider package runs the corpus on: what kind of
 // database it is, and how a case opens one. The corpus imports no provider
 // and no driver; the provider's TestCorpus supplies the functions, Open and
@@ -61,6 +68,8 @@ type Engine struct {
 	// provider resources run on there, and the database's own tables, which
 	// the case's fixtures are written to.
 	OpenStore func(t *testing.T, v Variant) (*parse.Provider, Store)
+	// matrix is the capability matrix, which Run builds once for its cases.
+	matrix *capabilityMatrix
 }
 
 // Variant is what one case asks of the database an Engine opens.

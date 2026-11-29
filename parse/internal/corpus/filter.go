@@ -825,3 +825,55 @@ func nullOperandCases(field *filter.FieldSchema, c nullColumn) []nullOperandCase
 	}
 	return cases
 }
+
+// filteredDoc is a row of a struct document, a field of type object, and
+// a binary column, a field of type any, each filtered by every operator its
+// type takes (filter.OperatorsFor).
+type filteredDoc struct {
+	ID   string        `json:"id"   db:"id"   parse:"filter,sort"`
+	Dims *filteredDims `json:"dims" db:"dims" parse:"filter" filter_ops:"eq,ne,contains,has_key,null,not_null,exists"`
+	Blob []byte        `json:"blob" db:"blob" parse:"filter" filter_ops:"null,not_null,exists"`
+}
+
+type filteredDims struct {
+	W     int    `json:"w"`
+	Color string `json:"color,omitempty"`
+}
+
+// A struct document filters as the document encoding/json writes of it,
+// and a binary column by whether it holds a value, through a resource's
+// lists on each backend.
+func structAndBinaryFilters(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		b.load(t, db, sqlTable{name: "filtered_docs", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id"), column[*filteredDims]("dims"), column[[]byte]("blob").holding(SQLite, "BLOB").holding(Postgres, "BYTEA"),
+		}}, [][]any{
+			{"a", &filteredDims{W: 1, Color: "red"}, []byte{0, 1}},
+			{"b", &filteredDims{W: 2}, nil},
+			{"c", nil, []byte{}},
+		})
+		r := parse.MustResource[filteredDoc](p, "filtered_docs", parse.PageSize(10, 10))
+		for _, tc := range []struct {
+			filter string
+			want   []string
+		}{
+			{`{"dims":{"$eq":{"w":2}}}`, []string{"b"}},
+			{`{"dims":{"w":1,"color":"red"}}`, []string{"a"}},
+			{`{"dims":{"$ne":{"w":2}}}`, []string{"a"}},
+			{`{"dims":{"$contains":{"w":1}}}`, []string{"a"}},
+			{`{"dims":{"$has_key":"color"}}`, []string{"a"}},
+			{`{"dims":{"$null":true}}`, []string{"c"}},
+			{`{"dims":{"$not_null":true}}`, []string{"a", "b"}},
+			{`{"dims":{"$exists":false}}`, []string{"c"}},
+			{`{"blob":{"$null":true}}`, []string{"b"}},
+			{`{"blob":{"$not_null":true}}`, []string{"a", "c"}},
+			{`{"blob":{"$exists":true}}`, []string{"a", "c"}},
+		} {
+			req, err := r.ParseList(url.Values{filter.ParamFilter: {tc.filter}, filter.ParamSort: {"id"}})
+			require.NoError(t, err, tc.filter)
+			page := listPage(t, r, req, parse.Scope{})
+			assert.Equal(t, tc.want, parsetest.ItemIDs(page.Items, func(d filteredDoc) string { return d.ID }), tc.filter)
+		}
+	})
+}

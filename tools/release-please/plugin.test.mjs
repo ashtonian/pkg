@@ -9,7 +9,8 @@ import { buildStrategy } from 'release-please/build/src/factory.js';
 import { LinkedVersions } from 'release-please/build/src/plugins/linked-versions.js';
 import { TagName } from 'release-please/build/src/util/tag-name.js';
 import { Version } from 'release-please/build/src/version.js';
-import { FIRST_PARENT, FirstParentLinkedVersions, FirstParentPlugin, registerFirstParent } from './plugin.mjs';
+import { GO_WORK_SUM, GoWorkSumPlugin } from './go-work-sum.mjs';
+import { FIRST_PARENT, FirstParentLinkedVersions, FirstParentPlugin, registerFirstParent, runnerPlugins } from './plugin.mjs';
 
 const github = { repository: { owner: 'o', repo: 'r', defaultBranch: 'main' } };
 const quiet = { debug() {}, info() {}, warn() {}, error() {}, trace() {} };
@@ -485,4 +486,25 @@ test('the runner links versions through first-parent', () => {
   const wrapped = new FirstParentLinkedVersions(linked, firstParent);
   assert.ok(wrapped instanceof LinkedVersions);
   assert.deepEqual([wrapped.groupName, [...wrapped.components], wrapped.merge], ['g', ['parse'], false]);
+});
+
+test('the runner runs first-parent first and go-work-sum last, adding either the config does not name', () => {
+  const firstParent = new FirstParentPlugin(github, 'main', { parse: {} }, { mergeOf: new Map(), messageOf: new Map() }, quiet);
+  const goWorkSum = new GoWorkSumPlugin(github, 'main', { parse: {} }, quiet);
+  const linked = new LinkedVersions(github, 'main', { parse: {} }, 'g', ['parse'], { merge: false, logger: quiet });
+  const other = { run: async candidates => candidates };
+  const build = { [FIRST_PARENT]: () => firstParent, [GO_WORK_SUM]: () => goWorkSum };
+
+  const warned = [];
+  const named = runnerPlugins([goWorkSum, linked, firstParent, other], build, type => warned.push(type));
+  assert.equal(named.length, 4);
+  assert.equal(named[0], firstParent);
+  assert.ok(named[1] instanceof FirstParentLinkedVersions && named[1].firstParent === firstParent);
+  assert.equal(named[2], other);
+  assert.equal(named[3], goWorkSum);
+  assert.deepEqual(warned, []);
+
+  const added = runnerPlugins([other], build, type => warned.push(type));
+  assert.deepEqual(added, [firstParent, other, goWorkSum]);
+  assert.deepEqual(warned, [FIRST_PARENT, GO_WORK_SUM]);
 });

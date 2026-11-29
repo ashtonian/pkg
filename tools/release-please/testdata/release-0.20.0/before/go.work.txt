@@ -1,0 +1,27 @@
+go 1.27.0
+
+// Every published module, so a change to one is tested against the others'
+// working trees. The config cookbook, httpx Gin example and benchmarks,
+// Parse server example, and release tooling have separate dependency graphs
+// and checks.
+use (
+	./onepassword
+	./process
+	./state
+	./gowalker
+	./jsonvalue
+	./gitx
+	./parse
+	./parse/client
+	./parse/client/resource
+	./parse/parsememory
+	./parse/parsepgx
+	./parse/parsesql
+	./config
+	./config/kongprovider
+	./httpx
+	./httpx/oauth2
+	./httpx/codec/msgpack
+	./httpx/codec/proto
+	./httpx/compress/brotli
+)

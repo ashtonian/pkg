@@ -13,11 +13,16 @@ on:
   # nightly.yml: every suite at full scope, every unit test rerun rather than
   # replayed from the test cache, every parse unit test under the race
   # detector, and the benchmarks; nothing when main has not moved since the
-  # last green nightly (scope decides).
+  # last green nightly (scope decides). release-please.yml: a release commit,
+  # whose own push runs nothing, once its release job has tagged it.
   workflow_call:
     inputs:
       nightly:
         description: Rerun every unit test, every parse unit test under the race detector.
+        type: boolean
+        default: false
+      release:
+        description: Check a release commit, whose push skips CI, once release-please has tagged it, fetching the repository's own modules from their tags (GOPRIVATE).
         type: boolean
         default: false
     secrets:
@@ -35,9 +40,10 @@ permissions:
 # a push is measured from the last green run and reuses its pull request's
 # jobs only over that commit, so a cancelled push would hold the next one's
 # base back. A push waiting behind another is replaced by the next, which
-# covers both. Dispatched runs complete.
+# covers both. Dispatched runs complete, and so does a release commit's run
+# from release-please.yml: it is older than the pushes it would replace.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.release) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -49,11 +55,22 @@ env:
   # by the time the cache reports for each, and the runners' remote cache
   # reports when it copied the result into the job.
   UNIT_TEST_COUNT: ${{ inputs.nightly && '-count=1' || '' }}
+  # A release commit's run fetches the repository's own modules from their
+  # tags on GitHub, not through the module proxy and checksum database: it
+  # requires versions tagged moments before, which either may still answer
+  # as not found from a request made before the tag existed. Every other
+  # module, and every module in any other run, goes through both.
+  GOPRIVATE: ${{ inputs.release && 'github.com/ashtonian/pkg' || '' }}
 
 jobs:
   scope:
     name: CI change scope
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
+    # A release commit's push runs nothing, since every job needs this one:
+    # its go.mod files require versions that release-please tags only after
+    # the push. release-please.yml runs ci on the commit (release: true) once
+    # it has tagged them.
+    # Quoted: the subject holds a colon.
+    if: "github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.release || github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: release main'))"
     runs-on: arc-pkg
     timeout-minutes: 10
     permissions:
@@ -112,7 +129,7 @@ jobs:
           shared: |
             .github/**
             Makefile
-            tools/ci_release_checks.py
+            tools/ci_*.py
             tools/make_dry_run.py
             tools/private_references.py
             tools/test_ci_*.py
@@ -164,6 +181,7 @@ jobs:
               "parse/testdata/client_requests.json": ["./parse/client", "./parse/parsepgx", "./parse/parsesql"],
               "parse/core/code.go": ["./parse/client"],
               "parse/docs/*.md": ["./parse"],
+              "parse/docs/capabilities.md": ["./parse/internal/corpus"],
               "parse/parsepgx/*_test.go": ["./parse"],
               "parse/parsesql/*_test.go": ["./parse"]
             }
@@ -559,7 +577,7 @@ jobs:
           test-input-mtimes: off
       # Vet type-checks every package and test, so on the declared floor it is
       # also the floor's build check.
-      - name: go vet on the declared Go floor, staticcheck and golangci-lint on Go 1.27.4
+      - name: actionlint, go vet on the declared Go floor, staticcheck and golangci-lint on Go 1.27.4
         env:
           GOTOOLCHAIN: local
         run: |

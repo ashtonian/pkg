@@ -47,7 +47,7 @@ The Go toolchain, for `go work edit -json`. The tool itself uses the standard li
 ## Build, run and test
 
 ```bash
-make docs-check                                  # tidy, vet, race tests, staticcheck, then the check
+make docs-check                                  # tidy, vet, race tests, staticcheck, the check, then parse's rendered tables
 cd tools/doccheck && GOWORK=off go run . -root ../..
 cd tools/doccheck && GOWORK=off go test -race ./...
 ```
