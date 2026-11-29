@@ -38,12 +38,14 @@ type PatchPolicyConstraints struct {
 // ValueConstraint restricts the values written at a path. AllowedValues and
 // DeniedValues compare as the path's scalar type orders it
 // (core.CompareCanonical) — numbers by value, a UUID in any spelling, a
-// timestamp at its instant — and as JSON at a document path or one no
-// schema types (core.JSONEqual, numbers by value). DeniedValues also
-// denies a timestamp PostgreSQL holds as a listed one, in the same
-// microsecond (core.MicrosecondTimestamp), since a TIMESTAMPTZ column
-// would hold the write as the denied value. Pattern is a regular
-// expression a string must match; Min and Max bound a number.
+// timestamp at its instant, an interval by value as PostgreSQL compares
+// it, so denying P1M denies P30D and PT720H, and allowing P1M allows them —
+// and as JSON at a document path or one no schema types (core.JSONEqual,
+// numbers by value). DeniedValues also denies a timestamp PostgreSQL holds
+// as a listed one, in the same microsecond (core.MicrosecondTimestamp),
+// since a TIMESTAMPTZ column would hold the write as the denied value.
+// Pattern is a regular expression a string must match; Min and Max bound a
+// number.
 type ValueConstraint struct {
 	AllowedValues []any
 	DeniedValues  []any
@@ -435,9 +437,10 @@ func (j policyJudge) constrainedBelow(path string) bool {
 // valueOrder is how a value constraint compares the values written at a
 // path: as the scalar type the path holds — its schema's, an array path's
 // element type — in that type's one order (core.CompareCanonical), so a
-// UUID in any spelling and a timestamp in any zone are one value, as the
-// database holds them; and as JSON (core.JSONEqual, numbers by value) at a
-// document path or one no schema types.
+// UUID in any spelling, a timestamp in any zone and the intervals P1M and
+// P30D are each one value, as the database compares them; and as JSON
+// (core.JSONEqual, numbers by value) at a document path or one no schema
+// types.
 type valueOrder struct {
 	info  core.TypeInfo
 	typed bool

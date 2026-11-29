@@ -247,7 +247,8 @@ type KeyValueOrder struct {
 
 // NewKeyValueOrder compiles the order of k's values. A key of a type whose
 // values have no order — a document, an array, a geo shape, any value —
-// is refused.
+// is refused, as is an interval key, which no list keys by
+// (core.ErrIntervalKey).
 func NewKeyValueOrder(k CursorKey) (KeyValueOrder, error) {
 	t := k.valueType()
 	o := KeyValueOrder{key: k, t: t, codec: !core.IsKeyType(k.DataType)}
@@ -255,6 +256,11 @@ func NewKeyValueOrder(k CursorKey) (KeyValueOrder, error) {
 	// untyped key's order compares (core.CompareCanonical).
 	if o.codec && (k.Path != nil || k.DataType != core.FieldTypeObject && k.DataType != "") {
 		return KeyValueOrder{}, fmt.Errorf("cursor key %q: a %s value has no order", k.Name, k.DataType)
+	}
+	// An interval's Scalar is its IntervalKey, which no cursor value spells,
+	// and no list keys by an interval.
+	if k.DataType == core.FieldTypeInterval {
+		return KeyValueOrder{}, fmt.Errorf("cursor key %q is interval: %w", k.Name, core.ErrIntervalKey)
 	}
 	return o, nil
 }

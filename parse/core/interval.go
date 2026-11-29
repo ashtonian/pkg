@@ -14,9 +14,12 @@ import (
 )
 
 // Interval is a SQL INTERVAL, held as PostgreSQL holds one: months, days and
-// microseconds, three independent fields. A month is not 30 days, and a day
-// is not 24 hours, so two intervals are equal only when all three fields are
-// equal; there is no order between them.
+// microseconds, three independent fields, so 1 mon, 30 days and 720:00:00
+// are three values a column stores and reads back as written. Filters and
+// CompareCanonical compare intervals as PostgreSQL does, by one total that
+// counts a month as 30 days and a day as 24 hours (IntervalKey), so those
+// three are equal. Interval's own == compares the fields, as stored. No
+// sort, range or key orders intervals.
 //
 // Its canonical text is the ISO 8601 duration PostgreSQL writes under
 // IntervalStyle iso_8601. Months are written as years and months, the

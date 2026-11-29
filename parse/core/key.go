@@ -121,7 +121,13 @@ func KeyTextOf(types []TypeInfo, key Key) (string, error) {
 
 // normalizedText is the text of a normalized key value n of type t
 // (CanonicalText), written as its Scalar writes it (Scalar.CanonicalText).
+// An interval's Scalar is its IntervalKey, which spells no text, so its
+// text is the canonical text NormalizeScalar wrote.
 func normalizedText(t TypeInfo, n any) (string, error) {
+	interval, isText := n.(string)
+	if isText && t.Type == FieldTypeInterval {
+		return interval, nil
+	}
 	s, ok := normalizedScalar(t.Type, n)
 	if !ok {
 		err := fmt.Errorf("%s value %s has no canonical text", t.Type, gowalker.TypeText(reflect.TypeOf(n)))

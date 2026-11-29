@@ -23,6 +23,7 @@ const (
 	DecimalKeyFunc     = decimals.SQLiteKeyFunc
 	DecimalFloat32Func = decimals.SQLiteFloat32Func
 	NetworkKeyFunc     = dialect.SQLiteNetworkKeyFunc
+	IntervalKeyFunc    = dialect.SQLiteIntervalKeyFunc
 	GeoNearFunc        = geo.SQLiteNearFunc
 	GeoInBoxFunc       = geo.SQLiteInBoxFunc
 	GeoCoveredByFunc   = geo.SQLiteCoveredByFunc
@@ -46,6 +47,7 @@ var functions = [...]Function{
 	{DecimalKeyFunc, 1, func(a []driver.Value) (driver.Value, error) { return DecimalKey(a[0]) }},
 	{DecimalFloat32Func, 1, func(a []driver.Value) (driver.Value, error) { return DecimalFloat32(a[0]) }},
 	{NetworkKeyFunc, 1, func(a []driver.Value) (driver.Value, error) { return NetworkKey(a[0]) }},
+	{IntervalKeyFunc, 1, func(a []driver.Value) (driver.Value, error) { return IntervalKey(a[0]) }},
 	{GeoNearFunc, 6, func(a []driver.Value) (driver.Value, error) { return GeoNear(a[0], a[1], a[2], a[3], a[4], a[5]) }},
 	{GeoInBoxFunc, 7, func(a []driver.Value) (driver.Value, error) {
 		return GeoInBox(a[0], a[1], a[2], a[3], a[4], a[5], a[6])
@@ -60,13 +62,14 @@ var functions = [...]Function{
 func Functions() []Function { return slices.Clone(functions[:]) }
 
 // Register registers parse_decimal, parse_decimal_key,
-// parse_decimal_float32, parse_network_key, parse_geo_near,
-// parse_geo_in_box, parse_geo_covered_by and parse_canonical with
-// modernc.org/sqlite, for every connection the "sqlite" driver opens
-// afterwards; connections already open lack them. It registers once per
-// process: later calls, from any goroutine or package, return the first
-// call's result. When a name is already taken, the functions before it in
-// [Functions] are registered and the rest are not.
+// parse_decimal_float32, parse_network_key, parse_interval_key,
+// parse_geo_near, parse_geo_in_box, parse_geo_covered_by and
+// parse_canonical with modernc.org/sqlite, for every connection the
+// "sqlite" driver opens afterwards; connections already open lack them.
+// It registers once per process: later calls, from any goroutine or
+// package, return the first call's result. When a name is already taken,
+// the functions before it in [Functions] are registered and the rest are
+// not.
 func Register() error { return register() }
 
 var register = sync.OnceValue(func() error {
@@ -153,6 +156,27 @@ func NetworkKey(v driver.Value) (driver.Value, error) {
 	key, err := core.NetworkKey(text)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", NetworkKeyFunc, err)
+	}
+	return key, nil
+}
+
+// IntervalKey is parse_interval_key for one SQLite value: core.IntervalKey
+// of the interval's ISO 8601 text it holds, a BLOB equal exactly where
+// PostgreSQL holds the values equal (a month as 30 days and a day as 24
+// hours, so P1M, P30D and PT720H share one) and ordered bytewise as it
+// orders them, or nil (SQL NULL) for NULL and for any value that holds no
+// interval's text, which then equals no interval, as a filter on the
+// column finds no value there. It is exported for a SQLite driver other
+// than modernc.org/sqlite to register under IntervalKeyFunc.
+func IntervalKey(v driver.Value) (driver.Value, error) {
+	text, ok := v.(string)
+	if !ok {
+		return nil, nil
+	}
+	key, err := core.IntervalKey(text)
+	if err != nil {
+		// No interval: NULL, as a filter reads a value of no interval.
+		return nil, nil
 	}
 	return key, nil
 }

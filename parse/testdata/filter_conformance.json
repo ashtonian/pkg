@@ -2669,8 +2669,8 @@
           "PT2H30M"
         ]
       },
-      "sqlPostgres": "(SELECT CASE WHEN \"conf_entities\".\"span\" IS NULL THEN NULL WHEN NOT isfinite(\"conf_entities\".\"span\") THEN \"conf_entities\".\"span\"::text WHEN iso_y = 0 AND iso_mo = 0 AND iso_d = 0 AND iso_h = 0 AND iso_mi = 0 AND iso_s = 0 THEN 'PT0S' ELSE 'P' || CASE WHEN iso_y \u003c\u003e 0 THEN iso_y || 'Y' ELSE '' END || CASE WHEN iso_mo \u003c\u003e 0 THEN iso_mo || 'M' ELSE '' END || CASE WHEN iso_d \u003c\u003e 0 THEN iso_d || 'D' ELSE '' END || CASE WHEN iso_h \u003c\u003e 0 OR iso_mi \u003c\u003e 0 OR iso_s \u003c\u003e 0 THEN 'T' ELSE '' END || CASE WHEN iso_h \u003c\u003e 0 THEN iso_h || 'H' ELSE '' END || CASE WHEN iso_mi \u003c\u003e 0 THEN iso_mi || 'M' ELSE '' END || CASE WHEN iso_s \u003c\u003e 0 THEN trim_scale(iso_s) || 'S' ELSE '' END END FROM (SELECT extract(year FROM \"conf_entities\".\"span\") AS iso_y, extract(month FROM \"conf_entities\".\"span\") AS iso_mo, extract(day FROM \"conf_entities\".\"span\") AS iso_d, extract(hour FROM \"conf_entities\".\"span\") AS iso_h, extract(minute FROM \"conf_entities\".\"span\") AS iso_mi, extract(second FROM \"conf_entities\".\"span\") AS iso_s) AS iso_fields) = ANY($1)",
-      "sqlSqlite": "\"conf_entities\".\"span\" IN (SELECT value AS v FROM json_each(?1))"
+      "sqlPostgres": "\"conf_entities\".\"span\" = ANY($1::text[]::interval[])",
+      "sqlSqlite": "parse_interval_key(\"conf_entities\".\"span\") IN (SELECT parse_interval_key(value) AS v FROM json_each(?1))"
     },
     {
       "name": "err_interval_operator",

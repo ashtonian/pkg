@@ -78,13 +78,13 @@ func keyValueText(d Dialect, expr string, t core.TypeInfo) string {
 // code point, decimals through Dialect.DecimalOrder, a date by its
 // calendar day, an inet or cidr as core.NetworkKey orders it, a database
 // enum's labels by position), so a key walks and locks in one order. An
-// interval, which no key holds (core.ErrIntervalKey) and whose stored
-// order is not its canonical text's, orders by that text's code points, as
-// CompareKeyValues orders it. A statement that locks rows in key order
-// orders by it, so its order and a sort in Go agree.
+// interval, which no key holds (core.ErrIntervalKey), orders by value
+// (Dialect.intervalOrder), as CompareKeyValues orders it. A statement that
+// locks rows in key order orders by it, so its order and a sort in Go
+// agree.
 func KeyOrder(d Dialect, expr string, t core.TypeInfo) string {
 	if t.Type == core.FieldTypeInterval {
-		return d.CodePointOrder(keyValueText(d, expr, t))
+		return d.intervalOrder(intervalColumn(expr))
 	}
 	k := CursorKey{Expr: expr, DataType: t.Type, NumberKind: t.NumberKind, Enum: t.Enum}
 	return keyExpr(d, k)
@@ -224,9 +224,10 @@ func pgKeyInRead(d postgresFamily, table string, read func(column string) string
 }
 
 // pgSetParam binds a set's members as the array `= ANY` compares f with:
-// a decimal's as numeric from their canonical text, any other type's as
-// its typed array (pgArray), as the dialect must be told it is typed
-// (castArray).
+// a decimal's as numeric from their canonical text, an interval's canonical
+// texts as what compares them by value (intervalArrayOrder), any other
+// type's as its typed array (pgArray), as the dialect must be told it is
+// typed (castArray).
 func pgSetParam(d postgresFamily, f *FieldSchema, members []any, bind func(any) string) (string, error) {
 	if f.DataType == core.FieldTypeDecimal {
 		arr, err := typedSlice(members, core.DecimalText)
@@ -238,6 +239,10 @@ func pgSetParam(d postgresFamily, f *FieldSchema, members []any, bind func(any) 
 	arr, err := pgFieldArray(f, f.DataType, members)
 	if err != nil {
 		return "", err
+	}
+	if f.DataType == core.FieldTypeInterval {
+		set := d.intervalArrayOrder(intervalParam(bind(arr)))
+		return set, nil
 	}
 	param, err := d.castArray(f, bind(arr))
 	if err != nil {

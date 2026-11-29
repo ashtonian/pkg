@@ -18,13 +18,13 @@ import (
 // its canonical text (DecimalText) or PostgreSQL's NaN or infinities, the
 // canonical text of any other type whose text orders as its values do
 // (TextOrdered), an inet's or cidr's canonical text, which orders by its
-// NetworkKey, or a boolean. CompareCanonical reduces the values it
-// orders to Scalars (ScalarOf) and orders those (CompareScalars), so a
-// reader that holds its values unboxed, a Document's array elements,
-// compares them by the one order every reader is held to. Each value has
-// one Scalar, so two Scalars of one type are equal (==) exactly where
-// CompareScalars orders them equal, and a set of Scalars finds a value by
-// it. The zero Scalar is no value.
+// NetworkKey, an interval's IntervalKey, or a boolean. CompareCanonical
+// reduces the values it orders to Scalars (ScalarOf) and orders those
+// (CompareScalars), so a reader that holds its values unboxed, a
+// Document's array elements, compares them by the one order every reader
+// is held to. Each value has one Scalar, so two Scalars of one type are
+// equal (==) exactly where CompareScalars orders them equal, and a set of
+// Scalars finds a value by it. The zero Scalar is no value.
 type Scalar struct {
 	text string
 	bits uint64
@@ -46,6 +46,9 @@ const (
 	// scalarNetwork is an inet's or cidr's canonical text, which orders by
 	// its NetworkKey rather than by code point.
 	scalarNetwork
+	// scalarInterval is an interval's IntervalKey, which no one text
+	// spells: P1M and P30D are one value, and one Scalar.
+	scalarInterval
 	scalarBool
 	// scalarEnum is a database enum's label, its text, which orders by its
 	// position among the enum's labels, its bits (Enum).
@@ -100,6 +103,15 @@ func NetworkScalar(text string) Scalar {
 	return s
 }
 
+// IntervalScalar is key, the IntervalKey of a value of an interval column,
+// as the Scalar it compares as: the Text of the Scalar ScalarOf reads the
+// value into, which a reader that holds a value's key compares by without
+// reading the value again.
+func IntervalScalar(key string) Scalar {
+	s := Scalar{text: key, kind: scalarInterval}
+	return s
+}
+
 // BoolScalar is b, a value of a bool column.
 func BoolScalar(b bool) Scalar {
 	s := Scalar{kind: scalarBool}
@@ -128,7 +140,7 @@ func decimalScalar(text string, rank int) Scalar {
 }
 
 // Text is the text s holds: a decimal's canonical text, a text or network
-// type's, or an enum's label; "" for any other.
+// type's, an enum's label, or an interval's IntervalKey; "" for any other.
 func (s Scalar) Text() string { return s.text }
 
 // Bool is the boolean s holds, false for any other.
@@ -139,8 +151,10 @@ func (s Scalar) Bool() bool { return s.kind == scalarBool && s.bits == 1 }
 // unsigned kind or above math.MaxInt64; a float column's as a float64; a
 // decimal column's canonical text, or PostgreSQL's text for its NaN or an
 // infinity; a text type's text or an enum's label; a boolean. It is nil for
-// the zero Scalar. Boxing a number or a text allocates, so a reader that
-// compares Scalars boxes one only where a comparison takes a boxed value.
+// the zero Scalar and for an interval's, whose key no one text spells: a
+// reader reads an interval's text from the value, never from its Scalar.
+// Boxing a number or a text allocates, so a reader that compares Scalars
+// boxes one only where a comparison takes a boxed value.
 func (s Scalar) Value(t TypeInfo) any {
 	switch s.kind {
 	case scalarSigned:
@@ -184,7 +198,8 @@ func (s Scalar) Value(t TypeInfo) any {
 // CanonicalText and KeyTextOf write a normalized value through, so a
 // reader that holds Scalars keys a value by the text a statement keys it
 // by without boxing it. A float's or a decimal's NaN or infinity
-// (NonFinite), and the zero Scalar, have none.
+// (NonFinite), an interval's, whose key no one text spells, and the zero
+// Scalar have none.
 func (s Scalar) CanonicalText(t TypeInfo) (string, error) {
 	switch s.kind {
 	case scalarText, scalarNetwork, scalarEnum:
@@ -282,11 +297,12 @@ func (s Scalar) operand() operand {
 // CompareCanonical orders the values they hold, returning -1, 0 or +1:
 // numbers by value, exactly, a float column's NaN after every number and
 // equal to NaN; a decimal column's by value, -Infinity first and Infinity
-// then NaN last; text by code point; an inet or cidr by its NetworkKey;
-// false before true; an enum's labels by their position. ok is false for
-// two of different kinds (a number and a text, say), which no type holds
-// together but an object's or an untyped key's, for a network Scalar whose
-// text is no network value, and for the zero Scalar.
+// then NaN last; text by code point; an inet or cidr by its NetworkKey; an
+// interval by its IntervalKey; false before true; an enum's labels by their
+// position. ok is false for two of different kinds (a number and a text,
+// say), which no type holds together but an object's or an untyped key's,
+// for a network Scalar whose text is no network value, and for the zero
+// Scalar.
 func CompareScalars(a, b Scalar) (c int, ok bool) {
 	switch {
 	case a.number() && b.number():
@@ -301,7 +317,7 @@ func CompareScalars(a, b Scalar) (c int, ok bool) {
 			return compareDecimalText(a.text, b.text), true
 		}
 		return cmp.Compare(ar, br), true
-	case scalarText:
+	case scalarText, scalarInterval:
 		return strings.Compare(a.text, b.text), true
 	case scalarNetwork:
 		return compareNetworkTexts(a.text, b.text)
@@ -314,8 +330,8 @@ func CompareScalars(a, b Scalar) (c int, ok bool) {
 // OrderScalars orders any two Scalars, a total order a tree of keys can
 // hold: two CompareScalars orders as it orders them, and two of different
 // kinds, which a column of no declared type may hold in two rows, by kind —
-// numbers, decimals, texts, network values, booleans, enum labels, and the
-// zero Scalar last.
+// numbers, decimals, texts, network values, intervals, booleans, enum
+// labels, and the zero Scalar last.
 func OrderScalars(a, b Scalar) int {
 	c, ok := CompareScalars(a, b)
 	if ok {
@@ -335,22 +351,25 @@ func (s Scalar) rank() int {
 		return 3
 	case s.kind == scalarNetwork:
 		return 4
-	case s.kind == scalarBool:
+	case s.kind == scalarInterval:
 		return 5
-	case s.kind == scalarEnum:
+	case s.kind == scalarBool:
 		return 6
+	case s.kind == scalarEnum:
+		return 7
 	}
-	return 7
+	return 8
 }
 
 // ScalarOf is v, a value of a column of type t, as the Scalar CompareCanonical
 // compares it: read as the database holds it (StoredValue), then as t reads
 // it — a number of an int or float column by value, a float32 column's at
 // float32 precision; a decimal's canonical text; a database enum's label
-// by its position (t.Enum); any other key type's canonical text, in
-// whichever spelling it is written; a bool. An object's or an untyped key's
-// value is the scalar it reduces to. NULL, a value t cannot hold, an
-// enum's value that is no label, and a type with no order are errors.
+// by its position (t.Enum); an interval's IntervalKey; any other key type's
+// canonical text, in whichever spelling it is written; a bool. An object's
+// or an untyped key's value is the scalar it reduces to. NULL, a value t
+// cannot hold, an enum's value that is no label, and a type with no order
+// are errors.
 func ScalarOf(t TypeInfo, v any) (Scalar, error) {
 	x, null, err := StoredValue(v)
 	if err != nil {
@@ -413,9 +432,9 @@ func StoredScalarOf(t TypeInfo, v any) (Scalar, bool, error) {
 // type dt, as its Scalar, read by its form alone since it is canonical: an
 // int column's int64 or uint64, a float column's float64 at its column's
 // precision, a decimal's canonical, NaN or infinity text, a bool, an inet's
-// or cidr's canonical text as a network Scalar, any other key type's
-// canonical text. ok is false for a type whose value ScalarOf reduces (an
-// object's, an untyped key's).
+// or cidr's canonical text as a network Scalar, an interval's canonical
+// text as its IntervalKey, any other key type's canonical text. ok is false
+// for a type whose value ScalarOf reduces (an object's, an untyped key's).
 func normalizedScalar(dt FieldType, x any) (s Scalar, ok bool) {
 	switch v := x.(type) {
 	case int64:
@@ -432,6 +451,9 @@ func normalizedScalar(dt FieldType, x any) (s Scalar, ok bool) {
 			return DecimalScalar(v), true
 		case IsNetworkType(dt):
 			return NetworkScalar(v), true
+		case dt == FieldTypeInterval:
+			interval, err := intervalScalar(v)
+			return interval, err == nil
 		case dt != FieldTypeBool && TextOrdered(dt):
 			return TextScalar(v), true
 		}
@@ -511,13 +533,18 @@ func scalarOf(t TypeInfo, x any) (s Scalar, held bool, err error) {
 		}
 		text, err := DecimalText(x)
 		return decimalScalar(text, 0), err == nil, nil
-	case FieldTypeString, FieldTypeUUID, FieldTypeTimestamp, FieldTypeDate, FieldTypeTime,
-		FieldTypeInterval, FieldTypeMACAddr:
+	case FieldTypeString, FieldTypeUUID, FieldTypeTimestamp, FieldTypeDate, FieldTypeTime, FieldTypeMACAddr:
 		text, err := canonicalText(t.Type, plainString(x))
 		if err != nil {
 			return Scalar{}, false, err
 		}
 		return TextScalar(text), true, nil
+	case FieldTypeInterval:
+		s, err = intervalScalar(plainString(x))
+		if err != nil {
+			return Scalar{}, false, err
+		}
+		return s, true, nil
 	case FieldTypeInet, FieldTypeCIDR:
 		text, err := canonicalText(t.Type, plainString(x))
 		if err != nil {
@@ -590,15 +617,17 @@ func compareNumberValues(t TypeInfo, x, y any) (int, error) {
 }
 
 // ScalarSet is a set of Scalars of one type, which holds a value exactly
-// where == finds its Scalar: a text, a network value or a decimal by its
-// text, any other Scalar, an enum's label among them, by its bits, so a
+// where == finds its Scalar: a text, a network value, an interval or a
+// decimal by its text (an interval's is its IntervalKey), any other Scalar,
+// an enum's label among them, by its bits, so a
 // lookup hashes a string or a uint64 and never a Scalar. The zero
 // ScalarSet is empty and ready to use. Adding to it is not safe for
 // concurrent use; finding in it is.
 type ScalarSet struct {
-	texts    map[string]struct{}
-	networks map[string]struct{}
-	decimals map[string]struct{}
+	texts     map[string]struct{}
+	networks  map[string]struct{}
+	intervals map[string]struct{}
+	decimals  map[string]struct{}
 	// bits holds the bits of every other Scalar, with a bit set for each
 	// kind of Scalar the set holds of them.
 	bits map[uint64]uint16
@@ -606,13 +635,16 @@ type ScalarSet struct {
 
 // textIndex is the map the set holds s in by its text, one per kind of
 // Scalar so that two kinds of one text stay apart: a text's, a network
-// value's or a finite decimal's. It is nil for a Scalar held by its bits.
+// value's, an interval's or a finite decimal's. It is nil for a Scalar held
+// by its bits.
 func (set *ScalarSet) textIndex(s Scalar) *map[string]struct{} {
 	switch {
 	case s.kind == scalarText:
 		return &set.texts
 	case s.kind == scalarNetwork:
 		return &set.networks
+	case s.kind == scalarInterval:
+		return &set.intervals
 	case s.kind == scalarDecimal && s.bits == 0:
 		return &set.decimals
 	}

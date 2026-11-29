@@ -78,7 +78,7 @@ func TestFunctions(t *testing.T) {
 		names = append(names, fn.Name)
 	}
 	assert.Equal(t, []string{
-		parsesql.DecimalFunc, parsesql.DecimalKeyFunc, parsesql.DecimalFloat32Func, parsesql.NetworkKeyFunc,
+		parsesql.DecimalFunc, parsesql.DecimalKeyFunc, parsesql.DecimalFloat32Func, parsesql.NetworkKeyFunc, parsesql.IntervalKeyFunc,
 		parsesql.GeoNearFunc, parsesql.GeoInBoxFunc, parsesql.GeoCoveredByFunc, parsesql.CanonicalFunc,
 	}, names)
 
@@ -259,6 +259,36 @@ func TestNetworkKey(t *testing.T) {
 			var got any
 			err := d.db.QueryRowContext(t.Context(), "SELECT "+expr).Scan(&got)
 			assert.ErrorContains(t, err, parsesql.NetworkKeyFunc, d.name, expr)
+		}
+	}
+}
+
+// parse_interval_key equates intervals as PostgreSQL does, a month as 30
+// days and a day as 24 hours, orders them as it does, and is NULL for NULL
+// and for anything that holds no interval's ISO 8601 text. The key's bytes
+// are pinned against core.IntervalKey's golden vectors.
+func TestIntervalKey(t *testing.T) {
+	for _, expr := range []string{
+		"parse_interval_key('P1M') = parse_interval_key('P30D')",
+		"parse_interval_key('P30D') = parse_interval_key('PT720H')",
+		"parse_interval_key('P1DT-1H') = parse_interval_key('PT23H')",
+		"parse_interval_key('P1DT-0.000001S') = parse_interval_key('PT23H59M59.999999S')",
+		"parse_interval_key('P1M') < parse_interval_key('P1MT0.000001S')",
+		"parse_interval_key('PT-1H') < parse_interval_key('PT0S')",
+		"parse_interval_key('P-1M') < parse_interval_key('P-29D')",
+		"parse_interval_key('P1Y') > parse_interval_key('P359DT23H59M59.999999S')",
+		"hex(parse_interval_key('P1M')) = '800000000000001E0000000000000000'",
+		"hex(parse_interval_key('PT-0.000001S')) = '7FFFFFFFFFFFFFFF000000141DD75FFF'",
+		"parse_interval_key(NULL) IS NULL",
+		"parse_interval_key('1 mon') IS NULL",
+		"parse_interval_key('infinity') IS NULL",
+		"parse_interval_key(x'01') IS NULL",
+		"parse_interval_key(30) IS NULL",
+	} {
+		for _, d := range databases(t) {
+			var holds bool
+			require.NoError(t, d.db.QueryRowContext(t.Context(), "SELECT "+expr).Scan(&holds), d.name, expr)
+			assert.True(t, holds, d.name, expr)
 		}
 	}
 }

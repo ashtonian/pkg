@@ -201,6 +201,8 @@ func sqlCases() []sqlCase {
 		{name: "WidgetLists", covers: []Capability{Search, SoftDeletes}, run: widgetLists},
 
 		{name: "SetPlans_SQLiteDecimalKeyIndex", only: []Kind{SQLite}, run: setPlansSQLiteDecimalKeyIndex},
+		// SQLite's, PostgreSQL's and CockroachDB's plans, custom and generic.
+		{name: "IntervalPlans", only: []Kind{SQLite, Postgres, Cockroach}, run: intervalPlans},
 
 		{name: "PolicyServerFields", covers: []Capability{FieldPolicies}, run: policyServerFields},
 		{name: "RawPolicy", covers: []Capability{RawPolicies}, run: rawPolicy},
@@ -251,6 +253,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildUpdate_Stamps", covers: []Capability{Stamps, DatabaseStamps}, run: buildUpdateStamps},
 		{name: "MergePatch_MapKeys", covers: []Capability{MergePatch}, run: mergePatchMapKeys},
 		{name: "PathPatches", covers: []Capability{DocumentMembers}, run: pathPatches},
+		{name: "SkipUnchanged_IntervalsCompareStoredText", covers: []Capability{SkipUnchanged}, run: skipUnchangedIntervalsCompareStoredText},
 		{name: "SkipUnchanged_Relations", covers: []Capability{SkipUnchanged}, run: skipUnchangedRelations},
 		{name: "SkipUnchanged_RowKeys", covers: []Capability{SkipUnchanged}, run: skipUnchangedRowKeys},
 		{name: "SkipUnchanged_WritesOnlyRowsThePatchChanges", covers: []Capability{SkipUnchanged}, run: skipUnchangedWritesOnlyRowsThePatchChanges},
@@ -266,6 +269,7 @@ func sqlCases() []sqlCase {
 		{name: "DecimalSQL_PostgresIsExact", only: []Kind{Postgres, Cockroach}, run: decimalSQLPostgresIsExact},
 		{name: "ExactIntegers", run: exactIntegers},
 		{name: "Float32FilterAndPatchSQLiteParity", only: []Kind{SQLite}, run: float32FilterAndPatchSQLiteParity},
+		{name: "IntervalGridSQL", covers: filtersOn(core.FieldTypeInterval), run: intervalGridSQL},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},
 		{name: "Timestamps", covers: []Capability{filterOn(core.FieldTypeTimestamp)}, run: timestamps},

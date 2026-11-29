@@ -215,6 +215,13 @@ type Dialect interface {
 	// does: the family, the network address, the prefix length, then the
 	// address.
 	networkOrder(expr string, t core.FieldType) string
+	// intervalOrder renders o, an interval operand, as what compares
+	// intervals as PostgreSQL does, by value (core.IntervalKey): a month as
+	// 30 days and a day as 24 hours, so P1M, P30D and PT720H are equal, and
+	// in PostgreSQL's interval order. FieldExpr reads an interval through
+	// it, and filters compare its bound values through it, so an index on
+	// the column's rendering serves equality and sets.
+	intervalOrder(o intervalOperand) string
 	// enumOrder renders expr, a label of database enum e (a column of it,
 	// or a bound of one), as what orders it by its position among e's
 	// labels.
@@ -334,6 +341,44 @@ func decimalComparison(d Dialect, field *FieldSchema, op FilterOperator, value a
 	}
 	param := func(v any) string { return d.DecimalOrder(DecimalParam(bind(v))) }
 	return comparison(d.DecimalOrder(fieldDecimal(d, field)), op, value, param)
+}
+
+// intervalOperand is what an interval is compared from: a column, an array
+// column's element or an element path's member, as the database holds the
+// value (intervalColumn), or an expression holding an interval's canonical
+// ISO 8601 text, a bound parameter or a set's member (intervalParam). A
+// dialect renders either as what compares intervals by value
+// (Dialect.intervalOrder).
+type intervalOperand struct {
+	sql  string
+	text bool
+}
+
+// intervalColumn is the interval value expr reads as the database holds it.
+func intervalColumn(expr string) intervalOperand {
+	o := intervalOperand{sql: expr}
+	return o
+}
+
+// intervalParam is expr, which holds an interval's canonical ISO 8601 text
+// (core.Interval.String).
+func intervalParam(expr string) intervalOperand {
+	o := intervalOperand{sql: expr, text: true}
+	return o
+}
+
+// intervalComparison renders an interval field's equality: the field, which
+// FieldExpr reads through Dialect.intervalOrder, and the value's canonical
+// text, bound as a parameter and read through it too. ok is false for any
+// other operator.
+func intervalComparison(d Dialect, field *FieldSchema, op FilterOperator, value any, bind func(any) string) (sql string, ok bool, err error) {
+	switch op {
+	case OpEq, OpNe:
+	default:
+		return "", false, nil
+	}
+	param := func(v any) string { return d.intervalOrder(intervalParam(bind(v))) }
+	return comparison(FieldExpr(d, field), op, value, param)
 }
 
 // comparison renders the operators every dialect spells alike: equality,

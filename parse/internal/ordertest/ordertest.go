@@ -45,6 +45,11 @@ type Case struct {
 	Values                      []Value
 }
 
+// Keyed reports whether a key may hold c's values, so a cursor resumes at
+// one: every scalar type's but an interval's (core.ErrIntervalKey), whose
+// values compare by value while a key names its row by its canonical text.
+func (c Case) Keyed() bool { return c.Type.Type != core.FieldTypeInterval }
+
 // Value is one value of a case: its canonical text — the text the
 // database reads the column as — and Go values that each hold it. The
 // first spelling is canonical, the value a test stores.
@@ -215,15 +220,17 @@ func Cases() []Case {
 		{
 			Name: "interval", Type: core.TypeInfo{Type: core.FieldTypeInterval, SQLType: core.SQLInterval},
 			SQLite: "TEXT", Postgres: "interval",
-			// No sort orders an interval; a key of one locks in its text's
-			// order (filter.KeyOrder).
+			// No sort, range or key orders an interval; they compare by
+			// value (core.IntervalKey), a month as 30 days and a day as 24
+			// hours, as PostgreSQL's interval order does, which a lock
+			// order follows (filter.KeyOrder).
 			Values: []Value{
+				{"PT30M", []any{"PT30M"}},
+				{"PT1H", []any{"PT1H", "PT60M"}},
 				{"P1D", []any{"P1D"}},
+				{"P7D", []any{"P7D", "P1W", spelled("P1W")}},
 				{"P1M", []any{"P1M"}},
 				{"P1Y", []any{"P1Y", "P12M"}},
-				{"P7D", []any{"P7D", "P1W", spelled("P1W")}},
-				{"PT1H", []any{"PT1H", "PT60M"}},
-				{"PT30M", []any{"PT30M"}},
 			},
 		},
 		{

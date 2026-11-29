@@ -163,12 +163,34 @@ The corpus (`internal/corpus`) runs every case on CockroachDB as on PostgreSQL (
 | MAC addresses | No `MACADDR` type | Store a `STRING`: parse writes the canonical `08:00:2b:01:02:03`, filters compare that text, and a change predicate compares the canonical form, so another spelling of one address is unchanged ([change predicate cases](../internal/corpus/patch.go)) |
 | CIDR | No `CIDR` type | Store an `INET`; a network value reads back as its text |
 | Network keys | An `INET` orders by family, then prefix length, then address (`10.0.0.0/8` before `9.255.0.0/16`, every /31 before every host), where PostgreSQL orders by the network address before the prefix length; no `network()` function to order by | Refused: `NewResource` refuses a resource keyed by an inet or cidr column, and `filter.NewListQuery` such a key, with `filter.ErrUnsupportedDialect` naming the column, since its pages would walk another order than the other providers'. Filters on a network column, and a network column that is not the key, run as elsewhere; key such a table by another column ([`KeyTypeWalks`](../internal/corpus/key_walks.go), [`CanonicalOrder`](../internal/corpus/order.go), [network keys](../docs/schema-configuration.md#network-keys)) |
-| Intervals | No infinite interval | Read as canonical ISO 8601 text, its seconds exact |
+| Intervals | No infinite interval. Its own `=`, and so an index on the bare column, disagrees with PostgreSQL's on fields of mixed signs: on a grid of 56,862 values it called 42,534 pairs unequal that PostgreSQL calls equal (`P-1Y-1M-33DT7H` and `P-1Y-61DT-41H`, one value), and none the other way | Read as canonical ISO 8601 text, its seconds exact. `$eq`, `$ne`, `$in`, `$nin` and an array's `$contains` and element conditions compare the value as an exact `DECIMAL` of seconds, which gives PostgreSQL's answer whatever the plan; index the expression, not the column ([intervals](#intervals)) ([`IntervalGridSQL`](../internal/corpus/intervals.go), [interval equality](../docs/schema-configuration.md#interval-equality)) |
 | Timestamps | Rounds nanoseconds to the microsecond half up (PostgreSQL rounds half to even) | Key values are held as CockroachDB stores them (`filter.CockroachDialect.StoredKeyValue`), so a cursor resumes at the stored instant |
 | Geo filters | Its `ST_CoveredBy` and `ST_Intersects` miss points on some polygon vertices; its geography refuses a latitude beyond a pole | `$within`, `$intersects` and `$near` on a JSONB point are decided in SQL arithmetic CockroachDB evaluates exactly, giving PostGIS's answers and `filter.Evaluate`'s ([`GeoFilters_CockroachDecidesAsGo`](../internal/corpus/geo.go)). Native `geometry` / `geography` storage is refused (E2115) |
 | Sort indexes | An index serves `ORDER BY` only over plain columns: no index takes `NULLS LAST` (`CREATE INDEX … (x ASC NULLS LAST)` is unimplemented), and the optimizer takes no ordering from an expression index or an index on a virtual computed column ([cockroachdb/cockroach#98681](https://github.com/cockroachdb/cockroach/issues/98681)) | parse orders as every provider does — a nullable key's NULLs last ascending and first descending, a float's or decimal's NaN after `+Infinity`, an expression key (a `ColumnMapper`, a computed `CursorKey.Expr`, a document member) by its expression. A list whose sort keys are the table's columns reads its page as segments an index does order: a nullable key's values (`IS NOT NULL`) apart from its NULLs, a float's or decimal's numbers (`>= '-Infinity'`) apart from its NaNs, one segment per combination of the keys' classes, each the first page of its rows in index order, seeking past the cursor within it. The page is the first of those rows in the walk's order: `ListResult.Fragment` selects them as `(key) IN ((SELECT key … LIMIT n) UNION ALL …)` under the list's `WHERE … ORDER BY … LIMIT n`, so `EXPLAIN` shows a `top-k` of at most a page per segment over limited index spans, and a lookup join by the primary key. A sort past nine segments (three nullable float keys), or with an expression key, sorts the rows its filter selects on every page (`EXPLAIN` shows a `top-k` over a scan), and its seek bounds no index span. A sort of non-nullable columns of other types (a string read as plain `STRING`) is served by an index on its columns and the key, and its seek is an index span. Give each sort an index on its columns and the key, as on PostgreSQL (the workload's `list/rating`, `list/price-range`, `list/name` and `list/name-next`, [database workload](../docs/operations.md#database-workload)) |
 | Transactions | `SERIALIZABLE` by default, `READ COMMITTED` where the session chooses it; aborts with `40001`, after which a savepoint recovers a transaction only if nothing was read or written before it; `40003` for an ambiguous commit | Transactions run at the session's level, as on PostgreSQL. Owned updates and one-snapshot lists retry on `40001`; a caller's transaction gets `parse.ErrSerialization` and is aborted, unless the update was its first statement ([transactions](#transactions-and-retries)). A one-snapshot list's `REPEATABLE READ` runs `SERIALIZABLE`, at one timestamp ([one snapshot per list](#one-snapshot-per-list)) |
 | Follower reads | `AS OF SYSTEM TIME` | `FollowerRead`; one-snapshot lists served in one, updates refused ([follower reads](#follower-reads)) |
+
+### Intervals
+
+An interval filter compares by value as PostgreSQL does, a month as 30 days and a day as 24 hours ([interval equality](../docs/schema-configuration.md#interval-equality)). CockroachDB's own interval `=` does not: it calls `P-1Y-1M-33DT7H` and `P-1Y-61DT-41H` unequal, which are one value. So `filter.CockroachDialect` compares an interval as a `DECIMAL` of seconds, which CockroachDB computes exactly from the same total, and its sets and arrays the same way:
+
+```sql
+-- $eq, $ne
+("retention")::DECIMAL = $1::INTERVAL::DECIMAL
+-- $in, $nin
+("retention")::DECIMAL = ANY($1::STRING[]::INTERVAL[]::DECIMAL[])
+-- $contains on an INTERVAL[] column
+("spans")::DECIMAL[] @> $1::STRING[]::INTERVAL[]::DECIMAL[]
+```
+
+An index on the bare column serves none of these, and would return CockroachDB's answer if it did; index the expression the filter compares:
+
+```sql
+CREATE INDEX events_retention ON events ((retention::DECIMAL));
+CREATE INVERTED INDEX events_spans ON events ((spans::DECIMAL[]));
+```
+
+Under the default `plan_cache_mode` (`auto`), `$eq`, `$in` and `$contains` read through those indexes in the custom plan and in the plan the cache keeps. Under `plan_cache_mode = force_generic_plan`, `$eq` still does, but the generic plan of `$in` and `$contains` constrains no index span by a parameter's `= ANY` or `@>` and reads the table whole (`spans: FULL SCAN` under a `filter`); leave `plan_cache_mode` at `auto` where those filters run on large tables. [`IntervalPlans`](../internal/corpus/intervals.go) holds these plans, and [`IntervalGridSQL`](../internal/corpus/intervals.go) the answers, read through the expression indexes, through indexes on the bare columns and by a scan, to PostgreSQL's.
 
 ## Versions
 

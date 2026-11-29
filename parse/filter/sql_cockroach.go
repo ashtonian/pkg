@@ -222,6 +222,10 @@ type postgresFamily interface {
 	foldedLike(expr, pattern string, bind func(any) string) string
 	// intervalText reads an interval column as its canonical ISO 8601 text.
 	intervalText(column string) string
+	// intervalArrayOrder renders o, an interval array column or a bound
+	// array of canonical texts, as what an interval array's containment
+	// compares by value, element by element as intervalOrder compares one.
+	intervalArrayOrder(o intervalOperand) string
 	// numberMember holds for a number member (decimals.Number) of jsonb
 	// kind kind (jsonb_typeof) and text text (->>).
 	numberMember(kind, text string) string
@@ -412,6 +416,31 @@ func (CockroachDialect) checkKeyType(t core.FieldType) error {
 // core.NetworkKey's order: no key reaches it, since checkKeyType refuses
 // a network key.
 func (CockroachDialect) networkOrder(expr string, _ core.FieldType) string { return expr }
+
+// intervalOrder is an interval as DECIMAL, its PostgreSQL comparison value
+// in seconds, exact to the microsecond: CockroachDB's own interval equality
+// and order are not PostgreSQL's for values whose fields carry mixed signs,
+// in any plan, while the cast is plan-independent, and an expression index
+// on (column::DECIMAL) serves equality and sets. A bound text is read as
+// an INTERVAL first, which parses ISO 8601.
+func (CockroachDialect) intervalOrder(o intervalOperand) string {
+	if o.text {
+		return o.sql + "::INTERVAL::DECIMAL"
+	}
+	return "(" + o.sql + ")::DECIMAL"
+}
+
+// intervalArrayOrder is an interval array as DECIMAL[], each element its
+// comparison value (intervalOrder), so containment compares elements by
+// value and an inverted index on (column::DECIMAL[]) serves it. A bound
+// array of canonical texts is read as STRING[] first: pgx encodes a
+// []string as no INTERVAL[].
+func (CockroachDialect) intervalArrayOrder(o intervalOperand) string {
+	if o.text {
+		return o.sql + "::STRING[]::INTERVAL[]::DECIMAL[]"
+	}
+	return "(" + o.sql + ")::DECIMAL[]"
+}
 
 // enumOrder is PostgresDialect.enumOrder: CockroachDB orders an ENUM by
 // its labels' declared order too.

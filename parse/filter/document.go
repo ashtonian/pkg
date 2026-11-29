@@ -80,6 +80,11 @@ const (
 	// cidr values, which compares as a network Scalar (core.NetworkScalar)
 	// rather than as text.
 	networkText
+	// intervalKey marks a string element of an array column of intervals,
+	// its span the canonical text and its value the arena span of its
+	// core.IntervalKey (offset high, length low), which it compares by
+	// (core.IntervalScalar).
+	intervalKey
 )
 
 // node is one JSON value of a Document.
@@ -93,8 +98,9 @@ type node struct {
 	// canonical decimal text (or its own text), or a container's entries,
 	// nodes[at:at+n].
 	at, n uint32
-	// value is a number's value, as its flags say, or a container's JSON
-	// text: its offset in the high 32 bits and its length in the low.
+	// value is a number's value, as its flags say, a container's JSON
+	// text, or an interval element's key (intervalKey): a span, its offset
+	// in the high 32 bits and its length in the low.
 	value uint64
 }
 
@@ -155,7 +161,7 @@ func uint32At(s string, at uint32) uint32 {
 	return uint32(s[at]) | uint32(s[at+1])<<8 | uint32(s[at+2])<<16 | uint32(s[at+3])<<24
 }
 
-// raw is a container entry's JSON text.
+// raw is a container entry's JSON text, or an interval element's key.
 func (d *Document) raw(n *node) string {
 	at, length := uint32(n.value>>32), uint32(n.value)
 	return d.data[at : at+length]

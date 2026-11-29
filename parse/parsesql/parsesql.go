@@ -60,6 +60,16 @@
 //     NULL for NULL: a network key column's ORDER BY and keyset seeks
 //     compare it. Anything else is an error, which fails the statement.
 //
+// Nor has it an interval type, and PostgreSQL compares intervals by value,
+// a month as 30 days and a day as 24 hours, which no spelling's text does:
+//
+//   - parse_interval_key(x) is a BLOB equal exactly where PostgreSQL holds
+//     the intervals equal and ordered bytewise as it orders them
+//     (core.IntervalKey), for x an interval's ISO 8601 text, so P1M, P30D
+//     and PT720H share one; NULL for NULL and for anything else, which
+//     then equals no interval. An interval filter compares both sides
+//     through it.
+//
 // SQLite stores what another writer wrote as it was written, where
 // PostgreSQL's typed columns hold one text per value, so an update that
 // skips unchanged rows compares a column whose text can spell one value

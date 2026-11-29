@@ -115,6 +115,11 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 		if err != nil {
 			return "", err
 		}
+		if field.Elem == core.FieldTypeInterval {
+			column := d.intervalArrayOrder(intervalColumn(expr))
+			contained := d.intervalArrayOrder(intervalParam(bind(arr)))
+			return column + " @> " + contained, nil
+		}
 		// The parameter takes the column's array type; the typed Go slice
 		// encodes into it.
 		param, err := d.castArray(field, bind(arr))
@@ -157,10 +162,13 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 	var sql string
 	var ok bool
 	var err error
-	if field.DataType == core.FieldTypeDecimal {
+	switch field.DataType {
+	case core.FieldTypeDecimal:
 		compare = d.DecimalOrder(fieldDecimal(d, field))
 		sql, ok, err = decimalComparison(d, field, op, value, bind)
-	} else {
+	case core.FieldTypeInterval:
+		sql, ok, err = intervalComparison(d, field, op, value, bind)
+	default:
 		sql, ok, err = comparison(expr, op, value, bind)
 	}
 	switch {
@@ -405,8 +413,8 @@ func pgArray(elem core.FieldType, value any) (any, error) {
 			return time.Parse(time.RFC3339Nano, s)
 		})
 	case core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr:
-		// Canonical text, which the column's array type parses, and which an
-		// interval's canonical text array compares as written.
+		// Canonical text, which the column's array type parses; an
+		// interval's is read as interval[] (intervalArrayOrder).
 		return typedSlice(items, func(v any) (string, error) {
 			canonical, err := core.NormalizeScalar(elem, reflect.Invalid, v)
 			if err != nil {
@@ -887,6 +895,28 @@ func (PostgresDialect) checkKeyType(core.FieldType) error { return nil }
 // read as the type.
 func (PostgresDialect) networkOrder(expr string, t core.FieldType) string {
 	return "(" + expr + ")::" + string(t)
+}
+
+// intervalOrder is an interval column as it is: PostgreSQL compares its
+// own type by value (interval_cmp_value), so the column's index serves
+// equality and sets. A bound text is read as an interval, which parses ISO
+// 8601.
+func (PostgresDialect) intervalOrder(o intervalOperand) string {
+	if o.text {
+		return o.sql + "::interval"
+	}
+	return o.sql
+}
+
+// intervalArrayOrder is an interval array column as it is, whose
+// containment compares its elements by value, and a bound array of
+// canonical texts read as one: pgx sends a []string as text[], whose
+// elements interval parses.
+func (PostgresDialect) intervalArrayOrder(o intervalOperand) string {
+	if o.text {
+		return o.sql + "::text[]::interval[]"
+	}
+	return o.sql
 }
 
 // enumOrder is expr: PostgreSQL orders an enum by its labels' sort order,

@@ -10,12 +10,18 @@ import (
 )
 
 // FieldExpr is the SQL expression of a field's value: its column (a decimal
-// column as the dialect's exact decimal, an interval as its canonical text,
-// which compares field by field where PostgreSQL's interval equality equates
-// a month with 30 days), or for a path the dialect's typed extraction.
+// column as the dialect's exact decimal, an interval as what compares it by
+// value, its Dialect.intervalOrder, which no statement reads back), or for
+// a path the dialect's typed extraction, an interval element's through
+// intervalOrder too. An interval array column is the column itself, whose
+// containment compares its elements by value.
 func FieldExpr(d Dialect, f *FieldSchema) string {
 	if f.Path != nil {
-		return d.PathExpr(f.Path, f.DataType)
+		member := d.PathExpr(f.Path, f.DataType)
+		if f.DataType == core.FieldTypeInterval {
+			return d.intervalOrder(intervalColumn(member))
+		}
+		return member
 	}
 	column := f.sql(d)
 	switch {
@@ -24,9 +30,7 @@ func FieldExpr(d Dialect, f *FieldSchema) string {
 	case f.DataType == core.FieldTypeDecimal:
 		return d.DecimalValue(DecimalColumn(column))
 	case f.DataType == core.FieldTypeInterval:
-		return d.ReadColumn(column, core.SQLInterval)
-	case f.DataType == core.FieldTypeArray && f.Elem == core.FieldTypeInterval:
-		return d.ReadColumn(column, core.SQLIntervalArray)
+		return d.intervalOrder(intervalColumn(column))
 	}
 	return column
 }
