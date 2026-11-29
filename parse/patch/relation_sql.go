@@ -60,11 +60,11 @@ const relationTarget = "target__"
 // one parameter, so a statement's parameter count is independent of both
 // counts; pairs written are owners times values.
 //
-//	replace with values:  DELETE FROM j WHERE <source in owners> [AND tenant = t] AND <target not in values> <visible>
+//	replace with values:  DELETE FROM j WHERE <source in owners> [AND tenant = t] AND <target not in values>
 //	                      INSERT INTO j (source, target [, tenant]) SELECT … owners × values … ON CONFLICT DO NOTHING
-//	replace with none:    DELETE FROM j WHERE <source in owners> [AND tenant = t] <visible>
+//	replace with none:    DELETE FROM j WHERE <source in owners> [AND tenant = t]
 //	add:                  INSERT … ON CONFLICT DO NOTHING
-//	remove:               DELETE FROM j WHERE <source in owners> [AND tenant = t] AND <target in values> <visible>
+//	remove:               DELETE FROM j WHERE <source in owners> [AND tenant = t] AND <target in values>
 //
 // A set of keys is the row value of its columns IN / NOT IN the keys,
 // bound as one parameter (RelationDialect.KeyIn): each column and each
@@ -74,9 +74,14 @@ const relationTarget = "target__"
 // one-column target key, a core.Key of a value per target column for a
 // longer one. Every key is written in its type's canonical form
 // (core.NormalizeScalar), the form the pair table's unique key compares.
-// With a target table (RelationSchema.TargetTable) the insert selects the
-// owner rows and the visible target rows, and <visible> holds a delete to
-// pairs whose target the request may see, so pairs it cannot see stay.
+// With a target table (RelationSchema.TargetTable) the values name target
+// rows, compared with the target's key as a filter compares its type: the
+// insert selects the owner rows and the visible target rows, writing each
+// pair with the target row's own key, and a delete's <target in values>
+// holds the pairs to the visible target rows they join whose keys the
+// values name (relationRenderer.joinedTargets), so pairs the request cannot
+// see stay, and a value spelling a case-insensitive key otherwise than its
+// row does names the row alike on both.
 // Without one, the insert reads the owners and the values as the rows the
 // dialect renders for them (RelationDialect.RelationRows), each key typed as
 // its column.
@@ -312,10 +317,11 @@ func columnList(column func(string) string, columns []string) string {
 // delete removes the owners' pairs, the tenant's when the pair table holds
 // one: those whose target is among the values (keep false, a remove), or
 // those whose target is not (keep true, a replace; with no values, every
-// pair). Through a target table it reaches only pairs to visible targets.
-// Each column is qualified by the pair table: SQLite reads an unqualified
-// quoted name that matches no column as a string, which would turn a
-// misspelt target column's NOT IN into every pair.
+// pair). Through a target table the values name target rows, which the
+// pairs are held to (joinedTargets). Each column is qualified by the pair
+// table: SQLite reads an unqualified quoted name that matches no column as
+// a string, which would turn a misspelt target column's NOT IN into every
+// pair.
 func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 	rel := r.rel
 	s := &statement{d: r.d}
@@ -334,32 +340,59 @@ func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 		}
 		sb.WriteString(" AND " + column(rel.TenantColumn) + " = " + tenant)
 	}
-	if !keep || len(r.values) > 0 {
+	if rel.TargetTable != "" {
+		joined, err := r.joinedTargets(s, column, keep)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
+		sb.WriteString(" AND " + joined)
+	} else if !keep || len(r.values) > 0 {
 		targets, err := s.in(rel.JoinTable, rel.JoinTable, rel.TargetColumns, rel.TargetTypes, r.values, !keep)
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
 		sb.WriteString(" AND " + targets)
 	}
-	if rel.TargetTable != "" {
-		visible, err := r.opts.TargetVisible(relationTarget, s.bind)
-		if err != nil {
-			return RenderedRelationStatement{}, err
-		}
-		target := func(name string) string { return r.qualified(relationTarget, name) }
-		pair := keyOperands(r.d, column, rel.TargetColumns, rel.TargetTypes)
-		row := strings.Join(pair, ", ")
-		if len(pair) > 1 {
-			row = "(" + row + ")"
-		}
-		sb.WriteString(" AND " + row + " IN (SELECT " + strings.Join(keyOperands(r.d, target, rel.TargetKeys, rel.TargetTypes), ", ") +
-			" FROM " + r.d.QuoteIdent(rel.TargetTable) + " " + relationTarget)
-		if visible != "" {
-			sb.WriteString(" WHERE " + strings.TrimPrefix(visible, " AND "))
-		}
-		sb.WriteByte(')')
-	}
 	return RenderedRelationStatement{SQL: sb.String(), Args: s.args}, nil
+}
+
+// joinedTargets holds a pair, its columns read by column, to a visible
+// target row it joins, as a read joins them (the target's key equal to the
+// pair's, compared as the target's key column compares them): a row whose
+// key is among the values for a remove (keep false), one whose key is not
+// for a replace (keep true), any row for a replace of no values. The values
+// compare with the target's key, as the insert's do, so a remove or a
+// replace reaches the pairs an add of the same values writes, and every
+// pair a read reads as that row, whatever the pair table's own column
+// compares: "ABC" removes the pair of the row "abc" under a case-insensitive
+// key, which the pair table's text column holds as "abc". A pair whose
+// target row is missing or hidden stays.
+//
+//	EXISTS (SELECT 1 FROM target target__ WHERE <target__.key = pair> <visible> [AND <target__.key [NOT] IN values>])
+func (r relationRenderer) joinedTargets(s *statement, column func(string) string, keep bool) (string, error) {
+	rel := r.rel
+	target := func(name string) string { return r.qualified(relationTarget, name) }
+	keys := keyOperands(r.d, target, rel.TargetKeys, rel.TargetTypes)
+	pair := keyOperands(r.d, column, rel.TargetColumns, rel.TargetTypes)
+	joins := make([]string, len(keys))
+	for i := range keys {
+		joins[i] = keys[i] + " = " + pair[i]
+	}
+	visible, err := r.opts.TargetVisible(relationTarget, s.bind)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	sb.WriteString("EXISTS (SELECT 1 FROM " + r.d.QuoteIdent(rel.TargetTable) + " " + relationTarget + " WHERE " + strings.Join(joins, " AND ") + visible)
+	if !keep || len(r.values) > 0 {
+		named, err := s.in(rel.TargetTable, relationTarget, rel.TargetKeys, rel.TargetTypes, r.values, !keep)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteString(" AND " + named)
+	}
+	sb.WriteByte(')')
+	return sb.String(), nil
 }
 
 // relationOwner is the alias the guarded insert reads owner rows by.
