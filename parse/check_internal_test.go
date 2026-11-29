@@ -26,34 +26,75 @@ type checkedItem struct {
 
 // itemsCatalog is the catalog of the items table.
 func itemsCatalog() core.Catalog {
-	read := core.Catalog{"items": {"id": {Type: "text", Base: "text"}}}
+	read := heldCatalog("items")
 	return read
 }
 
 // scriptedReader is a catalog reader whose read is the test's: read is
-// given the read's number, from 1.
+// given the read's number, from 1, and the tables it reads, which asked
+// records, read by read.
 type scriptedReader struct {
 	mu    sync.Mutex
 	reads int
-	read  func(ctx context.Context, n int) (core.Catalog, error)
+	asked [][]string
+	read  func(ctx context.Context, n int, tables []string) (core.Catalog, error)
 }
 
-func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, _ []string) (core.Catalog, error) {
+func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []string) (core.Catalog, error) {
 	s.mu.Lock()
 	s.reads++
 	n := s.reads
+	s.asked = append(s.asked, tables)
 	s.mu.Unlock()
-	return s.read(ctx, n)
+	return s.read(ctx, n, tables)
 }
 
-// checkedItems is the items resource on a provider whose catalog reader
-// is reader.
+// checkedItems is the items resource on a PostgreSQL provider whose
+// catalog reader is reader.
 func checkedItems(t *testing.T, reader backend.CatalogReader) *Resource[checkedItem] {
 	t.Helper()
-	p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
+	items := checkedItemsIn(t, reader, "postgres", filter.PostgresDialect{})
+	return items
+}
+
+// checkedItemsIn is the items resource on the provider name, of dialect,
+// whose catalog reader is reader.
+func checkedItemsIn(t *testing.T, reader backend.CatalogReader, name string, dialect filter.Dialect) *Resource[checkedItem] {
+	t.Helper()
+	p := NewProvider(backend.Provider{Name: name, Dialect: dialect, Capabilities: backend.AllCapabilities, Catalog: reader})
 	items, err := NewResource[checkedItem](p, "items")
 	require.NoError(t, err)
 	return items
+}
+
+// heldCatalog is what a database holding the items, grants and roles
+// tables answers a read of tables with: the columns of those it holds.
+func heldCatalog(tables ...string) core.Catalog {
+	held := core.Catalog{
+		"items":  {"id": {Type: "text", Base: "text"}},
+		"grants": {"person_id": {Type: "text", Base: "text"}},
+		"roles":  {"person_id": {Type: "text", Base: "text"}},
+	}
+	read := core.Catalog{}
+	for _, table := range tables {
+		columns, ok := held[table]
+		if ok {
+			read[table] = columns
+		}
+	}
+	return read
+}
+
+// lookingUp is a scope whose policy admits the ids each of tables
+// projects: a lookup of each, a table no resource names.
+func lookingUp(tables ...string) Scope {
+	policy := &filter.PolicyConstraints{}
+	for _, table := range tables {
+		lookup := &filter.Lookup{Table: table, Project: "person_id"}
+		policy.Constraints = append(policy.Constraints, &filter.PolicyConstraint{Field: "id", Member: lookup})
+	}
+	scope := Scope{Policy: policy}
+	return scope
 }
 
 // traceKey holds a value of the context of the caller that starts a read.
@@ -67,7 +108,7 @@ func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		var trace any
-		reader := &scriptedReader{read: func(ctx context.Context, _ int) (core.Catalog, error) {
+		reader := &scriptedReader{read: func(ctx context.Context, _ int, _ []string) (core.Catalog, error) {
 			trace = ctx.Value(traceKey{})
 			select {
 			case <-release:
@@ -117,7 +158,7 @@ func TestCheck_APanicNoCallerTakesEndsTheProcess(t *testing.T) {
 	mode := os.Getenv(crashEnv)
 	if mode == "1" {
 		release := make(chan struct{})
-		reader := &scriptedReader{read: func(context.Context, int) (core.Catalog, error) {
+		reader := &scriptedReader{read: func(context.Context, int, []string) (core.Catalog, error) {
 			<-release
 			panic("an observer that panics")
 		}}
@@ -154,7 +195,7 @@ func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		errObserverPanicked := errors.New("an observer that panics")
 		release := make(chan struct{})
-		reader := &scriptedReader{read: func(_ context.Context, n int) (core.Catalog, error) {
+		reader := &scriptedReader{read: func(_ context.Context, n int, _ []string) (core.Catalog, error) {
 			if n == 1 {
 				<-release
 				observerThatPanics(errObserverPanicked)
@@ -210,7 +251,7 @@ func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
 func TestCheck_ADeclarationDuringAReadIsReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
-		reader := &scriptedReader{read: func(_ context.Context, n int) (core.Catalog, error) {
+		reader := &scriptedReader{read: func(_ context.Context, n int, _ []string) (core.Catalog, error) {
 			if n == 1 {
 				<-release
 			}
@@ -235,7 +276,7 @@ func TestCheck_AFailedReadReachesEveryWaiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lost := errors.New("connection lost")
 		release := make(chan struct{})
-		reader := &scriptedReader{read: func(_ context.Context, n int) (core.Catalog, error) {
+		reader := &scriptedReader{read: func(_ context.Context, n int, _ []string) (core.Catalog, error) {
 			if n == 1 {
 				<-release
 				return nil, lost
@@ -258,4 +299,107 @@ func TestCheck_AFailedReadReachesEveryWaiter(t *testing.T) {
 		require.NoError(t, items.checked(t.Context()))
 		assert.Equal(t, 2, reader.reads)
 	})
+}
+
+// On CockroachDB, whose dialect types a lookup's comparisons by its table's
+// catalog, a request reads the catalog of its policy's lookup tables no
+// read has found before it compiles: one read of the tables no read is
+// reading, under the starting caller's values but not its cancellation,
+// which every caller needing one of them shares. A caller needing another
+// table besides reads that one alone. The tables found are kept, so the
+// next request reads nothing.
+func TestCheck_ALookupTableIsReadOnDemandOnceAndKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var trace any
+		reader := &scriptedReader{read: func(ctx context.Context, n int, tables []string) (core.Catalog, error) {
+			if n == 2 {
+				trace = ctx.Value(traceKey{})
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return heldCatalog(tables...), nil
+		}}
+		items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
+		require.NoError(t, items.ready(t.Context(), Scope{}))
+		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
+		var started error
+		var starter sync.WaitGroup
+		starter.Go(func() { started = items.ready(starting, lookingUp("grants")) })
+		synctest.Wait()
+		waited := make([]error, 2)
+		var waiters sync.WaitGroup
+		for i := range waited {
+			waiters.Go(func() { waited[i] = items.ready(t.Context(), lookingUp("roles", "grants")) })
+		}
+		synctest.Wait()
+		cancel()
+		starter.Wait()
+		require.ErrorIs(t, started, context.Canceled, "the starter returns as its context ends, before the read does")
+		require.EqualError(t, started, "parse: items: awaiting the catalog of tables grants: context canceled")
+		close(release)
+		waiters.Wait()
+		for _, err := range waited {
+			require.NoError(t, err)
+		}
+		assert.Equal(t, [][]string{{"items"}, {"grants"}, {"roles"}}, reader.asked, "one read of each table no read had found")
+		assert.Equal(t, "trace-1", trace, "the read keeps the starter's values")
+		assert.Equal(t, heldCatalog("items", "grants", "roles"), items.provider.typing(), "the tables found type the statements")
+
+		require.NoError(t, items.ready(t.Context(), lookingUp("grants", "roles")))
+		assert.Equal(t, 3, reader.reads, "the tables found are kept")
+		items.check.catalog.mu.Lock()
+		flights := len(items.check.catalog.tableFlights)
+		items.check.catalog.mu.Unlock()
+		assert.Zero(t, flights, "no read is under way")
+	})
+}
+
+// A lookup table the database lacks, and a read that fails, are not kept:
+// the request fails with ErrTableNotFound or the read's failure, and the
+// next one reads again. Check reads the tables it is given as a request
+// reads a scope's, so a SQL builder, which does no I/O, can build over
+// them.
+func TestCheck_ALookupTableNotFoundIsReadAgain(t *testing.T) {
+	lost := errors.New("connection lost")
+	reader := &scriptedReader{read: func(_ context.Context, n int, tables []string) (core.Catalog, error) {
+		if n == 2 {
+			return nil, lost
+		}
+		return heldCatalog(tables...), nil
+	}}
+	items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
+	require.NoError(t, items.ready(t.Context(), Scope{}))
+
+	err := items.ready(t.Context(), lookingUp("grants"))
+	require.ErrorIs(t, err, lost)
+	err = items.ready(t.Context(), lookingUp("grants"))
+	require.NoError(t, err, "the failed read is read again")
+	err = items.ready(t.Context(), lookingUp("absent", "grants"))
+	require.ErrorIs(t, err, ErrTableNotFound)
+	require.EqualError(t, err, "parse: items: table absent: the database has no such table")
+	err = items.ready(t.Context(), lookingUp("absent"))
+	require.ErrorIs(t, err, ErrTableNotFound, "the table not found is read again")
+	assert.Equal(t, [][]string{{"items"}, {"grants"}, {"grants"}, {"absent"}, {"absent"}}, reader.asked)
+
+	err = items.provider.Check(t.Context(), "absent", "roles")
+	require.ErrorIs(t, err, ErrTableNotFound)
+	require.EqualError(t, err, "parse: cockroachdb: table absent: the database has no such table")
+	assert.Equal(t, heldCatalog("items", "grants", "roles"), items.provider.typing())
+	require.NoError(t, items.provider.Check(t.Context(), "grants", "roles"))
+	assert.Equal(t, 6, reader.reads, "Check reads only the tables no read has found")
+}
+
+// PostgreSQL's dialect types no comparison by the catalog, so a request
+// reads no lookup table's.
+func TestCheck_ALookupTableOnPostgreSQLIsNotRead(t *testing.T) {
+	reader := &scriptedReader{read: func(_ context.Context, _ int, tables []string) (core.Catalog, error) {
+		return heldCatalog(tables...), nil
+	}}
+	items := checkedItems(t, reader)
+	require.NoError(t, items.ready(t.Context(), lookingUp("grants", "absent")))
+	assert.Equal(t, [][]string{{"items"}}, reader.asked)
 }

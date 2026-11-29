@@ -200,6 +200,47 @@ func (l *Lookup) validateProjecting(n int) error {
 	return invalidLookup(fmt.Sprintf("lookup on %s projects %d columns (%s) for a key of %d", l.Table, len(projected), strings.Join(projected, ", "), n))
 }
 
+// addTables adds the tables l reads to tables: its own, and those of the
+// lookups its condition and its filter test membership in
+// (PolicyConstraints.LookupTables). A nil l reads none.
+func (l *Lookup) addTables(tables *[]string) {
+	if l == nil {
+		return
+	}
+	*tables = append(*tables, l.Table)
+	l.Where.addTables(tables)
+	if l.Filter != nil && l.Filter.ast != nil {
+		addNodeLookupTables(l.Filter.ast.Root, tables)
+	}
+}
+
+// addTables adds the tables of the lookups c and its children test
+// membership in to tables.
+func (c *LookupCond) addTables(tables *[]string) {
+	if c == nil {
+		return
+	}
+	c.Lookup.addTables(tables)
+	for _, child := range c.And {
+		child.addTables(tables)
+	}
+	for _, child := range c.Or {
+		child.addTables(tables)
+	}
+}
+
+// addNodeLookupTables adds the tables of the lookups n and its children
+// test membership in to tables.
+func addNodeLookupTables(n *FilterNode, tables *[]string) {
+	if n == nil {
+		return
+	}
+	n.Member.addTables(tables)
+	for _, child := range n.Children {
+		addNodeLookupTables(child, tables)
+	}
+}
+
 // projected are the columns l projects: Project alone, or ProjectKey.
 func (l *Lookup) projected() []string {
 	if l.ProjectKey != nil {

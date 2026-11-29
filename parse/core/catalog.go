@@ -15,9 +15,10 @@ import (
 // to a domain-typed column, when an application compiles for it itself
 // (filter.CockroachDialect). A SQL builder (parse.Resource.BuildList,
 // BuildUpdate, BuildUpdateBatch, ListQuery) called before parse.Provider.Check
-// has read the resource's tables is the usual cause; a request checks them
-// itself before it compiles.
-var ErrCatalogUnchecked = errors.New("not yet read by a catalog check: call Provider.Check before building statements")
+// has read the resource's tables, or a policy lookup's table no resource
+// names, which Check reads when given it, is the usual cause; a request
+// reads both itself before it compiles.
+var ErrCatalogUnchecked = errors.New("not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements")
 
 // Catalog is what a database's catalog declares of the columns of tables:
 // by table, by the name statements quote it by, each table's columns by

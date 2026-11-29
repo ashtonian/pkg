@@ -185,7 +185,7 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 	for name, b := range builders {
 		_, err := b.build()
 		require.ErrorIs(t, err, parse.ErrCatalogUnchecked, name)
-		require.ErrorContains(t, err, "parse: people: table people: not yet read by a catalog check: call Provider.Check before building statements", name)
+		require.ErrorContains(t, err, "parse: people: table people: not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements", name)
 	}
 
 	require.NoError(t, p.Check(crdbtest.Context(t)))
@@ -415,4 +415,108 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A policy's membership lookup may read a table no resource names, which no
+// check of the resources reads. A request reads its catalog on demand, once,
+// so its lookup is typed as the resource's own columns are: a CITEXT set
+// compares case-insensitively under the simple protocol, where an untyped
+// array fails, whether the lookup names the table alone or with its
+// schema. A table the database lacks fails the request with
+// ErrTableNotFound, and is read again by the next one, which finds it once
+// created. A SQL builder does no I/O: it refuses a lookup table no read
+// has found with ErrCatalogUnchecked, which names the remedy, and builds
+// once Check has read the table.
+func TestPolicyLookup_OnATableNoResourceNames(t *testing.T) {
+	config := people(t)
+	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	for _, stmt := range []string{
+		`CREATE TABLE grants (person_id STRING NOT NULL, role STRING NOT NULL, handle CITEXT NOT NULL)`,
+		`INSERT INTO grants VALUES ('a', 'admin', 'Bob'), ('b', 'ops', 'carol'), ('c', 'viewer', 'dave')`,
+	} {
+		_, err = pool.Exec(crdbtest.Context(t), stmt)
+		require.NoError(t, err, stmt)
+	}
+	granted := func(table string, where *filter.LookupCond) parse.Scope {
+		scope := parse.Scope{Policy: &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{
+			{Field: "id", Member: &filter.Lookup{Table: table, Project: "person_id", Where: where}},
+		}}}
+		return scope
+	}
+	p, _ := crdbtest.ProviderOn(t, pool)
+	r := parse.MustResource[person](p, "people")
+	req, err := r.ParseList(url.Values{filter.ParamSort: {"id"}})
+	require.NoError(t, err)
+	list := func(t *testing.T, scope parse.Scope) ([]string, error) {
+		t.Helper()
+		page, err := r.List(crdbtest.Context(t), req, scope)
+		if err != nil {
+			return nil, err
+		}
+		var ids []string
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+		}
+		return ids, nil
+	}
+	for _, tc := range []struct {
+		name  string
+		where *filter.LookupCond
+		want  []string
+	}{
+		{"a text set", filter.WhereIn("role", "admin", "ops"), []string{"a", "b"}},
+		{"a CITEXT set", filter.WhereIn("handle", "BOB", "Carol"), []string{"a", "b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, err := list(t, granted("grants", tc.where))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, ids)
+		})
+	}
+
+	t.Run("a schema-qualified table", func(t *testing.T) {
+		var schema string
+		err := pool.QueryRow(crdbtest.Context(t), `SELECT current_schema()`).Scan(&schema)
+		require.NoError(t, err)
+		ids, err := list(t, granted(schema+".grants", filter.WhereIn("handle", "BOB", "Carol")))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, ids, "the set is typed by the table's catalog")
+	})
+
+	t.Run("a table the database lacks", func(t *testing.T) {
+		scope := granted("later_grants", filter.WhereEq("role", "admin"))
+		_, err := list(t, scope)
+		require.ErrorIs(t, err, parse.ErrTableNotFound)
+		require.ErrorContains(t, err, "parse: people: table later_grants: the database has no such table")
+		_, err = pool.Exec(crdbtest.Context(t), `CREATE TABLE later_grants (person_id STRING NOT NULL, role STRING NOT NULL)`)
+		require.NoError(t, err)
+		_, err = pool.Exec(crdbtest.Context(t), `INSERT INTO later_grants VALUES ('c', 'admin')`)
+		require.NoError(t, err)
+		ids, err := list(t, scope)
+		require.NoError(t, err, "the table not found is read again")
+		assert.Equal(t, []string{"c"}, ids)
+	})
+
+	t.Run("a SQL builder", func(t *testing.T) {
+		built, _ := crdbtest.ProviderOn(t, pool)
+		builder := parse.MustResource[person](built, "people")
+		require.NoError(t, built.Check(crdbtest.Context(t)))
+		builderReq, err := builder.ParseList(url.Values{filter.ParamSort: {"id"}})
+		require.NoError(t, err)
+		scope := granted("grants", filter.WhereIn("handle", "BOB", "Carol"))
+		_, err = builder.BuildList(builderReq, scope)
+		require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
+		require.ErrorContains(t, err, "table grants: not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements")
+		assert.Equal(t, []string{"grants"}, scope.Policy.LookupTables())
+		require.NoError(t, built.Check(crdbtest.Context(t), scope.Policy.LookupTables()...))
+		plan, err := builder.BuildList(builderReq, scope)
+		require.NoError(t, err)
+		assert.Contains(t, plan.Page.SQL, "::CITEXT[]", "the set is typed by the table's catalog")
+		assert.Equal(t, 2, countRows(t, pool, plan.Page))
+		err = built.Check(crdbtest.Context(t), "absent_grants")
+		require.ErrorIs(t, err, parse.ErrTableNotFound)
+	})
 }

@@ -556,6 +556,21 @@ type Scope struct {
 // filter.ComposeConstraints decides: a nil or empty tree does not.
 func (s Scope) governed() bool { return s.Governance != nil && !s.Governance.IsEmpty() }
 
+// lookupTables are the tables s's policies read through their membership
+// lookups (filter.PolicyConstraints.LookupTables), its governance's, its
+// policy's and each related table's, sorted, each once: tables no resource
+// need name, whose catalog a request reads before it compiles
+// (resourceCore.ready).
+func (s Scope) lookupTables() []string {
+	tables := slices.Concat(s.Governance.LookupTables(), s.Policy.LookupTables())
+	for _, related := range s.Related {
+		tables = append(tables, related.LookupTables()...)
+	}
+	slices.Sort(tables)
+	tables = slices.Compact(tables)
+	return tables
+}
+
 // Statement is one parameterized SQL statement.
 type Statement struct {
 	SQL  string

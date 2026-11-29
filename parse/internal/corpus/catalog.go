@@ -337,7 +337,7 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 		ns, err := listed(t)
 		if refuses {
 			require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
-			require.EqualError(t, err, "parse: cc_first: table cc_first: not yet read by a catalog check: call Provider.Check before building statements")
+			require.EqualError(t, err, "parse: cc_first: table cc_first: not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements")
 		} else {
 			require.NoError(t, err, "a database that types every parameter itself needs no check")
 			assert.Equal(t, []int64{1, 3}, ns)
@@ -352,7 +352,7 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 		ns, err = listed(t)
 		if refuses {
 			require.ErrorIs(t, err, parse.ErrCatalogUnchecked)
-			require.EqualError(t, err, "parse: cc_first: tables cc_pairs, cc_second: not yet read by a catalog check: call Provider.Check before building statements")
+			require.EqualError(t, err, "parse: cc_first: tables cc_pairs, cc_second: not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements")
 		} else {
 			require.NoError(t, err)
 			assert.Equal(t, []int64{1, 3}, ns)

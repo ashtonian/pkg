@@ -8,6 +8,7 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -64,11 +65,25 @@ import (
 // see takes a restart, as a change of provider does. A provider whose
 // database parse reads no catalog of (SQLite, memory) checks nothing, and
 // Check returns nil.
-func (p *Provider) Check(ctx context.Context) error {
+//
+// tables are tables no resource names whose columns statements compare,
+// a policy's membership lookup tables (filter.PolicyConstraints.LookupTables):
+// Check reads their catalog too, so a SQL builder (BuildList, BuildUpdate,
+// …) types a lookup over them as a request does, and returns
+// ErrTableNotFound for one the catalog lacks. A request reads the catalog
+// of its scope's lookup tables itself, once each, so only an application
+// that builds statements itself need name them.
+func (p *Provider) Check(ctx context.Context, tables ...string) error {
 	if p.catalog == nil {
 		return nil
 	}
-	return p.catalog.await(ctx, nil)
+	err := p.catalog.await(ctx, nil)
+	if len(tables) == 0 {
+		return err
+	}
+	read := p.catalog.awaitTables(ctx, p.catalog.provider, tables)
+	checked := errors.Join(err, read)
+	return checked
 }
 
 // checked is the resource's verdict (Provider.Check): nil once the catalog
@@ -83,6 +98,32 @@ func (r *resourceCore) checked(ctx context.Context) error {
 		return v.refusal
 	}
 	return r.check.catalog.await(ctx, r.check)
+}
+
+// ready is the resource's verdict (checked), then, where the dialect types
+// statements by the catalog (filter.Dialect.Typed), the catalog of the
+// tables s's policies read through their lookups (Scope.lookupTables) that
+// no read has found, read on demand and shared (catalog.awaitTables), so a
+// request's statements are typed over its lookups as over the resource's
+// own tables. A dialect typed over them already, as PostgreSQL's always
+// is, reads nothing.
+func (r *resourceCore) ready(ctx context.Context, s Scope) error {
+	err := r.checked(ctx)
+	if err != nil {
+		return err
+	}
+	if r.check == nil {
+		return nil
+	}
+	tables := s.lookupTables()
+	if len(tables) == 0 {
+		return nil
+	}
+	typed := r.dialect.WithCatalog(r.provider.typing()).Typed(slices.Values(tables))
+	if typed == nil {
+		return nil
+	}
+	return r.check.catalog.awaitTables(ctx, r.table, tables)
 }
 
 // catalog is a provider's check of its resources against its database's
@@ -101,16 +142,125 @@ type catalog struct {
 	// read of it found it, which the resources' statements are typed by
 	// (backend.ListRequest.Catalog): never nil, and replaced, never
 	// changed, so a request holds one for its life. It holds the tables
-	// the provider's resources name, and grows with them alone.
+	// the provider's resources name and the lookup tables requests and
+	// Check named that the database has (awaitTables), so it grows to the
+	// database's tables at most.
 	columns atomic.Pointer[core.Catalog]
+	// tableFlights are the reads of tables no resource names under way
+	// (awaitTables), by table, each removed as its read ends: no more than
+	// the tables being read.
+	tableFlights map[string]*catalogFlight
 }
 
 // newCatalog is the check of the resources of provider, whose database's
 // catalog reader reads.
 func newCatalog(provider string, reader backend.CatalogReader) *catalog {
-	c := &catalog{provider: provider, reader: reader, unchecked: map[*resourceCheck]struct{}{}, refused: map[*resourceCheck]struct{}{}}
+	c := &catalog{
+		provider: provider, reader: reader,
+		unchecked: map[*resourceCheck]struct{}{}, refused: map[*resourceCheck]struct{}{},
+		tableFlights: map[string]*catalogFlight{},
+	}
 	c.columns.Store(&core.Catalog{})
 	return c
+}
+
+// awaitTables reads the catalog of each of tables the columns lack, tables
+// no resource names (a policy's lookup tables, Check's tables), whose
+// columns type the statements over them: one read of those no read is
+// reading, which every caller needing one of them shares while it runs,
+// as await's read is shared, run under context.WithoutCancel(ctx) and
+// bounded by the catalog timeout alone. A table the read finds joins the
+// columns for the provider's life. A table it does not find
+// (ErrTableNotFound) and a read that fails are not kept, so the next caller
+// reads again. subject, a resource's table or the provider, names the
+// caller in its errors. Every table present costs one atomic load.
+func (c *catalog) awaitTables(ctx context.Context, subject string, tables []string) error {
+	columns := *c.columns.Load()
+	held := !slices.ContainsFunc(tables, func(table string) bool {
+		_, ok := columns[table]
+		return !ok
+	})
+	if held {
+		return nil
+	}
+	claim, flights := c.claimTables(tables)
+	if claim.started != nil {
+		readCtx := context.WithoutCancel(ctx)
+		go c.read(readCtx, claim.started)
+	}
+	err := c.wait(ctx, claim)
+	if err != nil {
+		missing := slices.Sorted(maps.Keys(flights))
+		failed := fmt.Errorf("parse: %s: awaiting the catalog of tables %s: %w", subject, strings.Join(missing, ", "), err)
+		return failed
+	}
+	return c.answerTables(subject, flights)
+}
+
+// claimTables claims, for one caller of awaitTables, one read of each of
+// tables the columns lack that no read is reading, and names the reads
+// reading the others: by table, the read each missing table waits for.
+func (c *catalog) claimTables(tables []string) (catalogClaim, map[string]*catalogFlight) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	columns := *c.columns.Load()
+	var claim catalogClaim
+	flights := map[string]*catalogFlight{}
+	waiting := map[*catalogFlight]bool{}
+	for _, table := range tables {
+		_, held := columns[table]
+		_, claimed := flights[table]
+		if held || claimed {
+			continue
+		}
+		f := c.tableFlights[table]
+		switch {
+		case f == nil:
+			if claim.started == nil {
+				claim.started = &catalogFlight{covers: map[*resourceCheck]uint64{}, done: make(chan struct{}), pending: map[*resourceCheck]error{}}
+			}
+			f = claim.started
+			f.tables = append(f.tables, table)
+			c.tableFlights[table] = f
+		case !waiting[f]:
+			waiting[f] = true
+			claim.waiting = append(claim.waiting, f)
+		}
+		flights[table] = f
+	}
+	if claim.started != nil {
+		slices.Sort(claim.started.tables)
+		if len(claim.started.tables) == 1 {
+			claim.started.table = claim.started.tables[0]
+		}
+	}
+	return claim, flights
+}
+
+// answerTables is what the reads of flights, each missing table's, came
+// to once they ended: each failed read's failure, once, and
+// ErrTableNotFound for each table a read that succeeded did not find,
+// joined; nil when the columns hold every table.
+func (c *catalog) answerTables(subject string, flights map[string]*catalogFlight) error {
+	columns := *c.columns.Load()
+	var errs []error
+	failed := map[*catalogFlight]bool{}
+	for _, table := range slices.Sorted(maps.Keys(flights)) {
+		f := flights[table]
+		if f.err != nil {
+			if !failed[f] {
+				failed[f] = true
+				errs = append(errs, f.err)
+			}
+			continue
+		}
+		_, held := columns[table]
+		if !held {
+			errs = append(errs, fmt.Errorf("parse: %s: table %s: %w", subject, table, ErrTableNotFound))
+		}
+	}
+	err := errors.Join(errs...)
+	return err
 }
 
 // typing is the catalog the provider's statements are typed by
@@ -375,9 +525,10 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 // settle answers each check f covers from read, the catalog f read, or
 // leaves it pending when the read failed with err, when the resource was
 // declared again since f was claimed, or when the catalog lacks a table it
-// names; then it ends f. The tables read found join the catalog the
-// resources' statements are typed by (columns) before any verdict is
-// published, so a request that sees its resource's verdict sees them.
+// names; then it ends f, a read of tables no resource names among them
+// (awaitTables). The tables read found join the catalog the resources'
+// statements are typed by (columns) before any verdict is published, so a
+// request that sees its resource's verdict sees them.
 // panicked is the read's panic, nil for none, and err then; raise reports
 // that the caller that started f has left, so the read's goroutine must
 // raise it.
@@ -387,6 +538,11 @@ func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicke
 	if err == nil {
 		merged := c.columns.Load().Merged(read)
 		c.columns.Store(&merged)
+	}
+	for _, table := range f.tables {
+		if c.tableFlights[table] == f {
+			delete(c.tableFlights, table)
+		}
 	}
 	for check, declared := range f.covers {
 		check.flight = nil

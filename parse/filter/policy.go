@@ -131,6 +131,36 @@ func (pc *PolicyConstraints) IsEmpty() bool {
 	return true
 }
 
+// LookupTables are the tables pc's membership lookups read, at every
+// depth: each constraint's Member, the lookups its conditions test
+// membership in (WhereMember, WhereKeyMember), and those of its Filter,
+// sorted, each once, as each Lookup names it (optionally
+// schema-qualified). A database whose catalog types statements types a
+// lookup's comparisons by these tables' columns (Dialect.WithCatalog),
+// which a provider reads on demand; nil for none, and for a nil pc.
+func (pc *PolicyConstraints) LookupTables() []string {
+	var tables []string
+	pc.addLookupTables(&tables)
+	slices.Sort(tables)
+	tables = slices.Compact(tables)
+	return tables
+}
+
+func (pc *PolicyConstraints) addLookupTables(tables *[]string) {
+	if pc == nil {
+		return
+	}
+	for _, c := range pc.Constraints {
+		c.Member.addTables(tables)
+	}
+	for _, g := range pc.And {
+		g.addLookupTables(tables)
+	}
+	for _, g := range pc.Or {
+		g.addLookupTables(tables)
+	}
+}
+
 // ApplyPolicyConstraints merges policy constraints into the filter AST.
 // Constraint values are normalized as request values are,
 // since dialects and the memory backend read canonical values only; request

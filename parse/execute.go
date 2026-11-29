@@ -104,7 +104,7 @@ func listOptions(list *backend.ListRequest, opts []ListOption) {
 // facets and includes must describe exactly the page's rows under
 // concurrent writes.
 func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
-	err := r.checked(ctx)
+	err := r.ready(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 // parsehttp.MaskPage narrows a List page. Without a mask it reads every
 // column, and each item carries every field.
 func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
-	err := r.checked(ctx)
+	err := r.ready(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand
 // BuildFacets does, and counts the rows it matches by each facet it names;
 // nil when it names none.
 func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
-	err := r.checked(ctx)
+	err := r.ready(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
 // with computed columns (ReadExpr), reads those rows again, so a column
 // over a relation's pairs reads them as the update left them.
 func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target Target, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
-	err := r.checked(ctx)
+	err := r.ready(ctx, s)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
@@ -249,7 +249,7 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 // chunk by chunk, and as Unchanged the locked rows a SkipUnchanged owner
 // left as they were.
 func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, limits UpdateBatchLimits, opts ...UpdateOption) (UpdateResult[T], error) {
-	err := r.checked(ctx)
+	err := r.ready(ctx, s)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}

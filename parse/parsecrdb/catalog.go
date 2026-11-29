@@ -19,7 +19,8 @@ type Querier interface {
 }
 
 // ReadCatalog reads what CockroachDB's catalog declares of the columns of
-// tables, named as statements quote them, by the statement
+// tables, named as statements name them, each optionally schema-qualified
+// as a lookup's table is (authz.grants), by the statement
 // parse.Provider.Check reads it with, sent on q. It is for SQL compiled for
 // filter.CockroachDialect outside a provider: the dialect it types
 // (filter.CockroachDialect.WithCatalog) casts the parameters CockroachDB
