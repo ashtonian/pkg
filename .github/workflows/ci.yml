@@ -123,7 +123,7 @@ jobs:
               "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsehttp", "./parse/parsememory", "./parse/parsesql"]},
               "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./gitx/..."]},
               "modules": ["**"],
-              "lint": {"paths": [".golangci.yml", "tools/gorules/**"], "go": ["./..."]}
+              "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
             }
           shared: |
             .github/**
@@ -159,8 +159,9 @@ jobs:
             tools/release-please/**
             tools/modarchive/**
             tools/doccheck/**
-            .golangci.yml
-            tools/gorules/**
+            .lint-overlay.json
+            .lint-toolchain.lock.json
+            tools/lint-toolchain
             config/examples/cookbook/**
             httpx/examples/gin/**
             httpx/internal/bench/**
@@ -537,13 +538,15 @@ jobs:
         with:
           persist-credentials: false
           # golangci-lint reports the issues new since the merge base with
-          # origin/main (.golangci.yml), which needs main's history.
+          # origin/main (.lint-overlay.json), which needs main's history.
           fetch-depth: 0
       - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.0'
           cache-dependency-path: "**/go.sum"
           test-input-mtimes: off
+      - name: Install pinned lint toolchain
+        uses: ashtonian/golangci-lint@9d453f2444ce07718bbc13292462a929925d99ad # toolchain-v0.1.0
       # Vet type-checks every package and test, so on the declared floor it is
       # also the floor's build check.
       - name: actionlint, go vet on the declared Go floor, staticcheck and golangci-lint on Go 1.27.4

@@ -1,0 +1,7 @@
+{
+  "config": {
+    "issues": {
+      "new-from-merge-base": "origin/main"
+    }
+  }
+}
