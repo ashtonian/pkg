@@ -62,6 +62,9 @@ type rowColumn struct {
 	name   string
 	field  *core.Field
 	decode rowDecode
+	// keys validates the member spelling of a decodeJSON column's
+	// documents, compiled for the field's type.
+	keys jsonkeys.Validator
 }
 
 type rowDecode uint8
@@ -144,6 +147,10 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 		switch c.decode {
 		case decodeJSON:
 			rules.documents++
+			c.keys, err = jsonkeys.ValidatorFor(f.Type())
+			if err != nil {
+				return rowRules{}, fmt.Errorf("column %s: %w", name, err)
+			}
 		case decodeDriverUTC:
 			rules.timestamps = append(rules.timestamps, i)
 		}
@@ -262,7 +269,7 @@ func (rr *rowRules) scan(v reflect.Value, scan func(dest ...any) error) error {
 		}
 		switch c.decode {
 		case decodeJSON:
-			documents = append(documents, heldDocument{column: c.name, target: jsonColumn{target: fv}})
+			documents = append(documents, heldDocument{column: c.name, target: jsonColumn{target: fv, keys: c.keys}})
 			dest[i] = &documents[len(documents)-1]
 		case decodeTimestamp:
 			dest[i] = timestampColumn{target: fv}
@@ -304,8 +311,12 @@ func (h *heldDocument) Scan(src any) error {
 	return nil
 }
 
-// jsonColumn decodes a stored document into target, a settable field.
-type jsonColumn struct{ target reflect.Value }
+// jsonColumn decodes a stored document into target, a settable field, its
+// member spelling validated by keys, the column's.
+type jsonColumn struct {
+	target reflect.Value
+	keys   jsonkeys.Validator
+}
 
 func (c jsonColumn) Scan(src any) error {
 	if src == nil {
@@ -324,10 +335,12 @@ func (c jsonColumn) Scan(src any) error {
 	// Presence and member spelling are checked on a fresh value, so a
 	// document that fails either never reaches the row.
 	fresh := reflect.New(c.target.Type())
-	if err := jsonvalue.UnmarshalPresent(raw, fresh.Interface()); err != nil {
+	err := jsonvalue.UnmarshalPresent(raw, fresh.Interface())
+	if err != nil {
 		return err
 	}
-	if err := jsonkeys.Validate(raw, fresh.Interface()); err != nil {
+	err = c.keys.Validate(raw)
+	if err != nil {
 		return err
 	}
 	c.target.Set(fresh.Elem())

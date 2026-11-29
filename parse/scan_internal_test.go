@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/internal/jsonkeys"
 )
 
 type decodedJSON struct {
@@ -34,11 +35,20 @@ func (v *decodedJSON) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func columnOf(target any) jsonColumn { return jsonColumn{target: reflect.ValueOf(target).Elem()} }
+// columnOf is the JSON column of target's field, its key validator
+// compiled for the field's type, as a scan's rules compile it.
+func columnOf(t *testing.T, target any) jsonColumn {
+	t.Helper()
+	field := reflect.ValueOf(target).Elem()
+	keys, err := jsonkeys.ValidatorFor(field.Type())
+	require.NoError(t, err)
+	column := jsonColumn{target: field, keys: keys}
+	return column
+}
 
 func TestJSONColumn_ReplacesOnlyAfterDecodeAndKeyValidation(t *testing.T) {
 	value := map[int]string{9: "retained"}
-	scan := columnOf(&value)
+	scan := columnOf(t, &value)
 	require.NoError(t, scan.Scan(`{"1":"one"}`))
 	assert.Equal(t, map[int]string{1: "one"}, value)
 	for _, input := range []string{`{"01":"lossy"}`, `{"1":"one","01":"collision"}`, `{"1":"one","1":"duplicate"}`, `{"2":`} {
@@ -54,22 +64,22 @@ func TestJSONColumn_ReplacesOnlyAfterDecodeAndKeyValidation(t *testing.T) {
 
 func TestJSONColumn_CustomDecoderAndPresence(t *testing.T) {
 	value := decodedJSON{Value: "old", Calls: 7}
-	scan := columnOf(&value)
+	scan := columnOf(t, &value)
 	require.NoError(t, scan.Scan([]byte(`"accepted"`)))
 	assert.Equal(t, decodedJSON{Value: "accepted", Calls: 1}, value)
 	require.ErrorIs(t, scan.Scan(`"reject"`), errJSONDecode)
 	assert.Equal(t, decodedJSON{Value: "accepted", Calls: 1}, value)
 
 	var raw json.RawMessage
-	require.NoError(t, columnOf(&raw).Scan(`null`))
+	require.NoError(t, columnOf(t, &raw).Scan(`null`))
 	assert.Equal(t, json.RawMessage(`null`), raw)
 	var dynamic any = "retained"
-	require.Error(t, columnOf(&dynamic).Scan(`null`))
+	require.Error(t, columnOf(t, &dynamic).Scan(`null`))
 	assert.Equal(t, "retained", dynamic)
 	var pointer = new("retained")
-	require.Error(t, columnOf(&pointer).Scan(`null`))
+	require.Error(t, columnOf(t, &pointer).Scan(`null`))
 	assert.Equal(t, "retained", *pointer)
-	require.NoError(t, columnOf(&pointer).Scan(nil))
+	require.NoError(t, columnOf(t, &pointer).Scan(nil))
 	assert.Nil(t, pointer)
 }
 
