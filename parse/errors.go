@@ -155,6 +155,38 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 // provider is open is found by the next check.
 var ErrTableNotFound = errors.New("the database has no such table")
 
+// CatalogPanicError is a read of the database's catalog (Provider.Check)
+// that panicked, as an observer's panic in its stage does. The read
+// answers every caller waiting on it: the caller that started it panics
+// with this error while it waits, every other caller returns it as soon as
+// the read ends, and no caller is answered with facts or a verdict, so the
+// next check reads again. Once the caller that started the read has stopped
+// waiting, its ctx ended, the read's own goroutine panics with it and the
+// process ends: a panic is never swallowed. Value is what the panic raised,
+// and Stack the read's goroutine's stack as it panicked, which a panic
+// raised again on another goroutine would lose; Error reports both.
+// errors.Is matches ErrStagePanicked under it, and Value when it is an
+// error.
+type CatalogPanicError struct {
+	// Provider is the name of the provider whose catalog was read.
+	Provider string
+	Value    any
+	Stack    []byte
+}
+
+func (e *CatalogPanicError) Error() string {
+	return fmt.Sprintf("parse: %s: reading the catalog: panicked: %v\n\n%s", e.Provider, e.Value, e.Stack)
+}
+
+func (e *CatalogPanicError) Unwrap() []error {
+	unwrapped := []error{ErrStagePanicked}
+	value, ok := e.Value.(error)
+	if ok {
+		unwrapped = append(unwrapped, value)
+	}
+	return unwrapped
+}
+
 // EnumMismatchError is a column the resource and the database's catalog
 // declare different enums of (Provider.Check): the database declares an
 // enum the resource does not, the resource declares one the database does

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -46,7 +47,9 @@ import (
 // that fails, a timeout, a lost connection or a catalog the database's
 // role may not read, which is a *StatementError of the catalog stage
 // (StageCatalog), reported to the provider's observer as a stage of
-// operation check (OperationCheck) as every other statement is.
+// operation check (OperationCheck) as every other statement is; and a read
+// that panics, as an observer's panic in it does, which reaches every
+// caller waiting on it as a *CatalogPanicError.
 //
 // A resource Check has not answered checks itself on its first request,
 // before anything else runs, so an application that never calls Check is
@@ -177,11 +180,11 @@ type catalogFlight struct {
 	// pending holds why a check the read covered is left unanswered: a
 	// table the catalog lacks.
 	pending map[*resourceCheck]error
-	// panicked is what a panic in the read raised, which the caller that
-	// started the read raises again while it waits (await); left reports
-	// that it stopped waiting first, its ctx ended, so the read's own
-	// goroutine raises it.
-	panicked any
+	// panicked is the read's panic, nil for none, which err holds for every
+	// caller but the one that started the read: that one panics with it
+	// while it waits (wait), and left reports that it stopped waiting
+	// first, its ctx ended, so the read's own goroutine panics with it.
+	panicked *CatalogPanicError
 	left     bool
 }
 
@@ -227,8 +230,10 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 // wait waits for the reads claim is answered by, the one it started
 // included, until ctx ends, whose error it returns. A panic in the read
 // claim started is raised again here, in its caller's goroutine, as a
-// statement's is in its request's; a caller whose ctx ends first leaves
-// it to the read's goroutine.
+// statement's is in its request's, as the read's *CatalogPanicError; a
+// caller whose ctx ends first leaves it to the read's goroutine. A read
+// another caller started that panicked is its *CatalogPanicError here
+// (answer).
 func (c *catalog) wait(ctx context.Context, claim catalogClaim) error {
 	flights := claim.waiting
 	if claim.started != nil {
@@ -332,19 +337,28 @@ func (f *catalogFlight) name() {
 
 // read reads the catalog of the tables f names, in one statement under
 // ctx, and answers each check f covers from it (settle). A panic in the
-// read, an observer's, settles f as a failure as it unwinds, so no caller
-// waits on it, and is raised again by the caller that started f while it
-// waits (wait), or, once that caller has left, here: no caller remains to
-// receive it, and a panic is never swallowed.
+// read, an observer's, settles f as it unwinds with a *CatalogPanicError
+// holding the panic's value and this goroutine's stack, so every caller
+// waiting on f returns it at once, and the caller that started f panics
+// with it while it waits (wait), or, once that caller has left, this
+// goroutine does: no caller remains to receive it, and a panic is never
+// swallowed.
 func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 	settled := false
 	defer func() {
 		if settled {
 			return
 		}
-		panicked := recover()
-		failed := fmt.Errorf("parse: %s: reading the catalog: %w", c.provider, ErrStagePanicked)
-		raise := c.settle(f, nil, failed, panicked)
+		value := recover()
+		if value == nil {
+			// runtime.Goexit, which no recover stops: nothing to raise, but
+			// no caller may wait on f for an answer it will never get.
+			ended := fmt.Errorf("parse: %s: reading the catalog: %w", c.provider, ErrStagePanicked)
+			c.settle(f, nil, ended, nil)
+			return
+		}
+		panicked := &CatalogPanicError{Provider: c.provider, Value: value, Stack: debug.Stack()}
+		raise := c.settle(f, nil, panicked, panicked)
 		if raise {
 			panic(panicked)
 		}
@@ -364,10 +378,10 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 // names; then it ends f. The tables read found join the catalog the
 // resources' statements are typed by (columns) before any verdict is
 // published, so a request that sees its resource's verdict sees them.
-// panicked is what a panic in the read raised, nil for none (or for a
-// read that called runtime.Goexit); raise reports that the caller that
-// started f has left, so the read's goroutine must raise it.
-func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicked any) (raise bool) {
+// panicked is the read's panic, nil for none, and err then; raise reports
+// that the caller that started f has left, so the read's goroutine must
+// raise it.
+func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicked *CatalogPanicError) (raise bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {

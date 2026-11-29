@@ -136,38 +136,71 @@ func TestCheck_APanicNoCallerTakesEndsTheProcess(t *testing.T) {
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, "the process ends: %s", out)
 	assert.Contains(t, string(out), "panic: an observer that panics")
+	assert.Contains(t, string(out), "reading the catalog: panicked: an observer that panics", "it ends with the read's *CatalogPanicError")
 }
 
-// A read that panics, as an observer's panic in it does, ends the read for
-// the callers waiting on it with ErrStagePanicked and caches nothing, so
-// the next caller reads again.
-func TestCheck_APanickingReadLeavesTheCheckPending(t *testing.T) {
+// observerThatPanics panics with value as an observer's StageEnd that
+// panics does, in a frame the read's stack names.
+func observerThatPanics(value error) {
+	panic(value)
+}
+
+// A read that panics, as an observer's panic in it does, panics the caller
+// that started it and fails every other caller waiting on it as soon as it
+// ends, all with one *CatalogPanicError holding the panic's value and the
+// read's stack. It answers no check and types no statement, so the next
+// caller reads again.
+func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		errObserverPanicked := errors.New("an observer that panics")
 		release := make(chan struct{})
 		reader := &scriptedReader{read: func(_ context.Context, n int) (core.Catalog, error) {
 			if n == 1 {
 				<-release
-				panic("an observer that panics")
+				observerThatPanics(errObserverPanicked)
 			}
 			return itemsCatalog(), nil
 		}}
 		items := checkedItems(t, reader)
-		var panicked any
-		var waited error
-		var wg sync.WaitGroup
-		wg.Go(func() {
-			defer func() { panicked = recover() }()
+		var raised any
+		var starter sync.WaitGroup
+		starter.Go(func() {
+			defer func() { raised = recover() }()
 			_ = items.checked(t.Context())
 		})
 		synctest.Wait()
-		wg.Go(func() { waited = items.checked(t.Context()) })
+		waited := make([]error, 2)
+		var waiters sync.WaitGroup
+		for i := range waited {
+			waiters.Go(func() { waited[i] = items.checked(t.Context()) })
+		}
 		synctest.Wait()
 		close(release)
-		wg.Wait()
-		assert.Equal(t, "an observer that panics", panicked)
-		require.ErrorIs(t, waited, ErrStagePanicked)
+		// In the bubble a caller left waiting on a read that never ends is
+		// a deadlock synctest reports, so both Waits returning is every
+		// caller returning.
+		starter.Wait()
+		waiters.Wait()
+
+		panicked, ok := raised.(*CatalogPanicError)
+		require.True(t, ok, "the starter panics with the read's *CatalogPanicError, got %#v", raised)
+		assert.Equal(t, errObserverPanicked, panicked.Value)
+		assert.Contains(t, string(panicked.Stack), "observerThatPanics", "the stack is the read's, where it panicked")
+		assert.Contains(t, panicked.Error(), "parse: postgres: reading the catalog: panicked: an observer that panics")
+		for _, err := range waited {
+			var got *CatalogPanicError
+			require.ErrorAs(t, err, &got)
+			assert.Same(t, panicked, got, "every waiter returns the read's one error")
+			require.ErrorIs(t, err, ErrStagePanicked)
+			require.ErrorIs(t, err, errObserverPanicked)
+		}
+		assert.Equal(t, 1, reader.reads, "the waiters start no read of their own")
+		assert.Nil(t, items.check.verdict.Load(), "the panicked read answers no check")
+		assert.Empty(t, items.provider.typing(), "the panicked read types no statement")
+
 		require.NoError(t, items.checked(t.Context()))
-		assert.Equal(t, 2, reader.reads)
+		assert.Equal(t, 2, reader.reads, "nothing was cached: the next caller reads again")
+		assert.Equal(t, itemsCatalog(), items.provider.typing())
 	})
 }
 
