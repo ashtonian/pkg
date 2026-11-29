@@ -51,6 +51,9 @@ type Config struct {
 	// Retry runs each transaction of the database's own, an update's
 	// (Transact) or a one-snapshot read's (Snapshot); nil runs each once.
 	Retry Retry
+	// CatalogTimeout bounds each read of the database's catalog
+	// (ReadCatalog), under its caller's context; it must be positive.
+	CatalogTimeout time.Duration
 }
 
 // Retry runs attempt, a transaction from its acquire to its end, until

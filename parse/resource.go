@@ -108,6 +108,10 @@ type resourceCore struct {
 	// doc caches the schema document of the resource's schemas
 	// (SchemaRegistry.EncodedSchemaForContext).
 	doc *documentCache
+	// check is the resource's check against its database's catalog
+	// (Provider.Check), shared by its views; nil on a provider without
+	// one.
+	check *resourceCheck
 
 	// provider is the provider the resource was built on, and dialect its
 	// dialect, nil for one that compiles no SQL; exec runs the resource's
@@ -181,18 +185,26 @@ func NewResource[T any](p *Provider, table string, opts ...ResourceOption) (*Res
 }
 
 // declare declares desc's tables to the provider's database when the
-// database holds its tables itself (backend.Declarer): the last step of
-// building or relating a resource, so a refusal leaves nothing declared
-// that the resource does not hold.
+// database holds its tables itself (backend.Declarer), and makes them what
+// the resource's check reads when it has a catalog (Provider.Check): the
+// last step of building or relating a resource, so a refusal leaves
+// nothing declared that the resource does not hold.
 func (r *resourceCore) declare(desc *backend.Resource) error {
 	d, ok := r.provider.db.(backend.Declarer)
-	if !ok {
+	if ok {
+		err := d.Declare(desc)
+		if err != nil {
+			return fmt.Errorf("parse: %s: declaring the table: %w", r.table, err)
+		}
+	}
+	c := r.provider.catalog
+	if c == nil {
 		return nil
 	}
-	err := d.Declare(desc)
-	if err != nil {
-		return fmt.Errorf("parse: %s: declaring the table: %w", r.table, err)
+	if r.check == nil {
+		r.check = &resourceCheck{catalog: c, table: r.table}
 	}
+	c.declare(r.check, checkSubjectOf(desc))
 	return nil
 }
 

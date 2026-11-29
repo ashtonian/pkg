@@ -170,7 +170,7 @@ func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*
 	if err != nil {
 		return nil, err
 	}
-	p := parse.NewProvider(sqlexec.Provider(Name, filter.SQLiteDialect{}, database{db: db}, o.settle, o.observer))
+	p := parse.NewProvider(sqlexec.Provider(sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}))
 	return p, nil
 }
 

@@ -46,7 +46,7 @@ type storedPatchRow struct {
 	ID        int64               `json:"id" db:"id"`
 	Name      string              `json:"name" db:"name" parse:"patch"`
 	Email     string              `json:"email" db:"email" parse:"patch"`
-	Mood      string              `json:"mood" db:"mood" parse:"patch"`
+	Mood      string              `json:"mood" db:"mood" parse:"patch" storage:"enum" enum:"sad,ok,happy"`
 	Note      *string             `json:"note" db:"note" parse:"patch" patch_ops:"replace,add,remove,test,move,copy"`
 	Rank      int64               `json:"rank" db:"rank" parse:"patch"`
 	Ratio     float64             `json:"ratio" db:"ratio" parse:"patch"`

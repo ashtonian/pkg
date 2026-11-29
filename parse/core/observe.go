@@ -56,6 +56,10 @@ const (
 	// OperationTransaction is the begin, commit and rollback of a
 	// transaction a provider began (parse.Provider.Begin).
 	OperationTransaction Operation = "transaction"
+	// OperationCheck is the read of the database's catalog that checks
+	// what resources declare of their columns (parse.Provider.Check, and
+	// a resource's first request).
+	OperationCheck Operation = "check"
 )
 
 // StageName is what a stage does: the statement a SQL provider sends, or
@@ -95,6 +99,9 @@ const (
 	StageRollbackToSavepoint StageName = "rollback to savepoint"
 	StageRollback            StageName = "rollback"
 	StageCommit              StageName = "commit"
+	// StageCatalog reads the database's catalog of the columns of the
+	// tables a check covers (OperationCheck).
+	StageCatalog StageName = "catalog"
 )
 
 // Stage is one stage a provider runs. Every field is the provider's,

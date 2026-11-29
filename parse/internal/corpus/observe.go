@@ -597,11 +597,13 @@ func runObserver(t *testing.T, b sqlBackend) {
 	})
 
 	t.Run("a failure in a batch ends the statements sent after it as not run", func(t *testing.T) {
-		b.sqlOnly(t, "lists a table no fixture created")
-		r, _, rec := open(t)
+		b.sqlOnly(t, "lists a table dropped after the check")
+		r, db, rec := open(t)
 		missing := parse.MustResource[execMissing](r.Provider(), "exec_missing", parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
 		req, err := missing.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
 		require.NoError(t, err)
+		droppedAfterCheck(t, b, r.Provider(), db)
+		rec.take(t)
 		_, err = missing.List(t.Context(), req, execScope())
 		require.Error(t, err)
 		stages := rec.take(t)
@@ -687,6 +689,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 			r, db, rec := open(t)
 			panics := execPanics(r.Provider())
 			b.load(t, db, execPanicTable(), [][]any{execPanicRow()})
+			require.NoError(t, r.Provider().Check(t.Context()))
 			rec.take(t)
 			assert.PanicsWithValue(t, execPanicked, func() { tc.run(t, panics) })
 			stages := rec.take(t)

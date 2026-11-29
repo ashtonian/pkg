@@ -1,0 +1,95 @@
+package pgxconn
+
+import (
+	"context"
+
+	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/internal/backend"
+	"github.com/ashtonian/pkg/parse/internal/sqlexec"
+)
+
+// catalogSQL reads the columns of the tables its one parameter names, a
+// text array of the names the resources' statements quote: one row for
+// each column, and one with no column for a table the search path finds
+// none of. Each column's type is resolved through any domains it is over
+// (typbasetype, recursively) to the base its values are, and an enum
+// base's labels are read in their sort order. PostgreSQL and CockroachDB
+// answer it alike.
+const catalogSQL = `WITH RECURSIVE
+named AS (
+	SELECT n.name, to_regclass(quote_ident(n.name)) AS rel
+	FROM unnest($1::text[]) AS n (name)
+),
+cols AS (
+	SELECT named.name, a.attname::text AS col, a.atttypid AS of_type
+	FROM named JOIN pg_catalog.pg_attribute AS a ON a.attrelid = named.rel
+	WHERE a.attnum > 0 AND NOT a.attisdropped
+),
+bases (of_type, base) AS (
+	SELECT DISTINCT of_type, of_type FROM cols
+	UNION ALL
+	SELECT bases.of_type, t.typbasetype
+	FROM bases JOIN pg_catalog.pg_type AS t ON t.oid = bases.base
+	WHERE t.typtype = 'd'
+),
+resolved AS (
+	SELECT bases.of_type, bases.base, t.typtype = 'e' AS enum
+	FROM bases JOIN pg_catalog.pg_type AS t ON t.oid = bases.base
+	WHERE t.typtype <> 'd'
+)
+SELECT named.name, named.rel IS NOT NULL,
+	COALESCE(cols.col, ''),
+	COALESCE(format_type(cols.of_type, NULL), ''),
+	COALESCE(resolved.base <> cols.of_type, false),
+	COALESCE(format_type(resolved.base, NULL), ''),
+	COALESCE(resolved.enum, false),
+	(SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_catalog.pg_enum AS e WHERE resolved.enum AND e.enumtypid = resolved.base)
+FROM named
+LEFT JOIN cols ON cols.name = named.name
+LEFT JOIN resolved ON resolved.of_type = cols.of_type`
+
+// ReadCatalog reads the columns of tables from the database's catalog in
+// one statement, the stage core.StageCatalog of op, sent as any other
+// statement is, its acquire included, and bounded by the catalog timeout
+// under ctx (sqlexec.Catalog).
+func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.Catalog, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.cfg.CatalogTimeout)
+	defer cancel()
+	catalog := backend.Catalog{}
+	read := func(rows backend.Rows) error {
+		return scanCatalog(rows, catalog)
+	}
+	err := d.Send(ctx, op, sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{tables}, Read: read})
+	if err != nil {
+		return nil, err
+	}
+	return catalog, nil
+}
+
+// scanCatalog adds the rows of catalogSQL to catalog: each present table,
+// with each of its columns.
+func scanCatalog(rows backend.Rows, catalog backend.Catalog) error {
+	for rows.Next() {
+		var (
+			table, column string
+			present       bool
+			c             backend.ColumnType
+		)
+		err := rows.Scan(&table, &present, &column, &c.Type, &c.Domain, &c.Base, &c.Enum, &c.Labels)
+		if err != nil {
+			return err
+		}
+		if !present {
+			continue
+		}
+		columns, ok := catalog[table]
+		if !ok {
+			columns = map[string]backend.ColumnType{}
+			catalog[table] = columns
+		}
+		if column != "" {
+			columns[column] = c
+		}
+	}
+	return rows.Err()
+}

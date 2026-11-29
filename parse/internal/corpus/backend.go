@@ -108,6 +108,10 @@ type Variant struct {
 	// connections; 0 for the pool's default. SQLite's in-memory database
 	// is one connection whatever it says.
 	MaxConns int32
+	// CatalogTimeout bounds each read of the catalog by the PostgreSQL
+	// and CockroachDB providers (parsepgx.CatalogTimeout,
+	// parsecrdb.CatalogTimeout); 0 for their default.
+	CatalogTimeout time.Duration
 }
 
 // sqlStateError is a database error that carries its SQLSTATE code, as
@@ -276,6 +280,23 @@ func observing(o parse.Observer) sqlBackendOption {
 // wedges the next request.
 func oneConnection() sqlBackendOption {
 	return on(Postgres, func(b *sqlBackend) { b.variant.MaxConns = 1 })
+}
+
+// onePooledConnection opens PostgreSQL's and CockroachDB's pools with one
+// connection, which the test's own handle shares, so a connection it holds
+// leaves the provider none.
+func onePooledConnection() sqlBackendOption {
+	return func(b *sqlBackend) {
+		if b.postgresFamily() {
+			b.variant.MaxConns = 1
+		}
+	}
+}
+
+// catalogTimeout bounds each read of the catalog by the PostgreSQL and
+// CockroachDB providers by d.
+func catalogTimeout(d time.Duration) sqlBackendOption {
+	return func(b *sqlBackend) { b.variant.CatalogTimeout = d }
 }
 
 // hooked opens SQLite through the driver that reports each statement to the

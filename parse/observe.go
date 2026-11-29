@@ -35,6 +35,7 @@ const (
 	OperationUpdate      = core.OperationUpdate
 	OperationUpdateBatch = core.OperationUpdateBatch
 	OperationTransaction = core.OperationTransaction
+	OperationCheck       = core.OperationCheck
 )
 
 // StageName is what a stage does (core.StageName).
@@ -62,6 +63,7 @@ const (
 	StageRollbackToSavepoint = core.StageRollbackToSavepoint
 	StageRollback            = core.StageRollback
 	StageCommit              = core.StageCommit
+	StageCatalog             = core.StageCatalog
 )
 
 // ErrStageNotRun is the end of a stage of a pipelined batch whose result

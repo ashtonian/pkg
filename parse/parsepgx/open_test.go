@@ -15,10 +15,12 @@ import (
 	"github.com/ashtonian/pkg/parse/parseprovider"
 )
 
-// The settle timeout's default tag is parse's default, so configuration
-// and New agree.
+// The settle and catalog timeouts' default tags are parse's defaults, so
+// configuration and New agree.
 func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
-	assert.Equal(t, parse.DefaultSettleTimeout, providertest.Defaults[parsepgx.Config](t).SettleTimeout)
+	defaults := providertest.Defaults[parsepgx.Config](t)
+	assert.Equal(t, parse.DefaultSettleTimeout, defaults.SettleTimeout)
+	assert.Equal(t, parse.DefaultCatalogTimeout, defaults.CatalogTimeout)
 }
 
 // Open refuses every setting it checks before it connects, naming it.
@@ -31,6 +33,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 	}{
 		{"no DSN", func(c *parsepgx.Config) { c.DSN = "" }, "parsepgx: dsn: empty"},
 		{"no settle timeout", func(c *parsepgx.Config) { c.SettleTimeout = 0 }, "parsepgx: settle_timeout: 0s: must be positive"},
+		{"no catalog timeout", func(c *parsepgx.Config) { c.CatalogTimeout = 0 }, "parsepgx: catalog_timeout: 0s: must be positive"},
 		{"a SQLite DSN", func(c *parsepgx.Config) { c.DSN = "./app.db" }, "parsepgx: dsn: a sqlite connection string"},
 		{"CockroachDB", func(c *parsepgx.Config) { c.DSN = "cockroach://root:" + secret + "@db:26257/app" }, "parsepgx: dsn: a cockroachdb connection string; open CockroachDB with parsecrdb"},
 		{"no PostgreSQL connection string", func(c *parsepgx.Config) { c.DSN = "host=db port=notaport password=" + secret }, "parsepgx: dsn: not a PostgreSQL connection string pgx reads"},

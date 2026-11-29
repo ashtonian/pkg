@@ -146,6 +146,7 @@ func TestList_OneSnapshotRetriesAnAmbiguousCommit(t *testing.T) {
 			pool, ambiguous := l.ambiguous(t)
 			tr := &trail{}
 			r := labelledAccounts(t, pool, retries(2), parsecrdb.Observer(tr))
+			tr.checked(t)
 			ambiguous.arm(tc.ambiguous)
 
 			page, err := r.List(crdbtest.Context(t), labelsList(t, r), parse.Scope{}, parse.OneSnapshot())
@@ -190,6 +191,7 @@ func TestUpdate_StopsAtAnAmbiguousCommit(t *testing.T) {
 	pool, ambiguous := l.ambiguous(t)
 	tr := &trail{}
 	r := accounts(t, pool, retries(3), parsecrdb.Observer(tr))
+	tr.checked(t)
 	ambiguous.arm(1)
 
 	_, err := r.Update(t.Context(), balancePatch(t, r, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))

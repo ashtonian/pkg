@@ -3,6 +3,7 @@ package parse
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ashtonian/pkg/parse/core"
 )
@@ -148,6 +149,57 @@ func (e *UnsupportedError) Error() string {
 
 func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 
+// ErrTableNotFound is a table a resource's statements name that the
+// database's catalog lacks (Provider.Check): the resource's own, or a
+// relation's. It is not cached, so a table a migration creates once the
+// provider is open is found by the next check.
+var ErrTableNotFound = errors.New("the database has no such table")
+
+// EnumMismatchError is a column the resource and the database's catalog
+// declare different enums of (Provider.Check): the database declares an
+// enum the resource does not, the resource declares one the database does
+// not, or the two list other labels or the same labels in another order.
+// The resource is refused for its life.
+type EnumMismatchError struct {
+	// Resource is the table of the resource whose declaration it is, and
+	// Relation the relation field whose table holds the column; empty for
+	// a column of the resource's own table.
+	Resource string
+	Relation string
+	// Table and Column name the column.
+	Table  string
+	Column string
+	// Declared are the labels the resource declares (storage:"enum"), in
+	// their order; nil when it declares no enum.
+	Declared []string
+	// Type is the type of the column's values in the database: the
+	// column's type, or the type the domain it is is over. Enum reports
+	// whether that is an enum, and Labels are its labels in their order.
+	Type   string
+	Enum   bool
+	Labels []string
+}
+
+func (e *EnumMismatchError) Error() string {
+	var b strings.Builder
+	b.WriteString("parse: ")
+	if e.Relation != "" {
+		b.WriteString(e.Resource + ": relation " + e.Relation + ": ")
+	}
+	b.WriteString(e.Table + "." + e.Column + ": ")
+	labels := strings.Join(e.Labels, ", ")
+	switch {
+	case e.Declared == nil:
+		fmt.Fprintf(&b, `the database declares enum %s (%s), and the resource declares no labels; declare it storage:"enum" with enum:"%s"`,
+			e.Type, labels, core.FormatEnumTag(e.Labels))
+	case !e.Enum:
+		fmt.Fprintf(&b, "the resource declares enum labels (%s), and the database's column is %s, not an enum", strings.Join(e.Declared, ", "), e.Type)
+	default:
+		fmt.Fprintf(&b, "enum labels (%s) differ from the database's %s (%s) in members or order", strings.Join(e.Declared, ", "), e.Type, labels)
+	}
+	return b.String()
+}
+
 // StatementError is the failure of one statement a resource ran on its
 // provider, as the database or the scan of its rows reported it. Statement
 // names it: a list's page, count, facets, include <field> or expand
@@ -156,11 +208,14 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 // savepoint, release savepoint, rollback to savepoint, rollback or commit;
 // or a step of the read a list asking for one snapshot runs in
 // (OneSnapshot): begin, snapshot (the check that a transaction holds one),
-// commit or rollback. Every provider names its statements so, for a log
-// attribute or a metric label.
+// commit or rollback; or the read of the database's catalog that checks
+// what the resources declare (Provider.Check): catalog. A provider with a
+// pool names its wait for a connection acquire. Every provider names its
+// statements so, for a log attribute or a metric label.
 type StatementError struct {
 	// Table is the table of the resource whose statement it is; empty for
-	// a transaction's own begin, commit or rollback (Provider.Begin, Tx).
+	// a transaction's own begin, commit or rollback (Provider.Begin, Tx),
+	// and for a read of the catalog that checks several resources.
 	Table     string
 	Statement string
 	Err       error

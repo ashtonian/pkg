@@ -630,6 +630,24 @@ func ParseEnumTag(tag string) ([]string, error) {
 	}
 }
 
+// FormatEnumTag is the enum tag that lists values, which ParseEnumTag reads
+// back as values: a value is quoted when it is empty, holds a comma,
+// begins with a quote or has a space at either edge, and written plain
+// otherwise.
+func FormatEnumTag(values []string) string {
+	written := make([]string, len(values))
+	for i, v := range values {
+		trimmed := strings.TrimSpace(v)
+		plain := v != "" && trimmed == v && !strings.Contains(v, ",") && !strings.HasPrefix(v, "'")
+		if plain {
+			written[i] = v
+			continue
+		}
+		written[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+	}
+	return strings.Join(written, ",")
+}
+
 // EnumAllows reports whether value is one of values, an enum tag's values
 // as ParseEnumTag gives them, compared exactly: nothing is trimmed or
 // folded, so a quoted value keeps its edge spaces. The filter and patch

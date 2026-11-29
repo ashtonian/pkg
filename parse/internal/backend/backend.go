@@ -39,6 +39,9 @@ type Provider struct {
 	Storage      Storage
 	DB           DB
 	Capabilities Capabilities
+	// Catalog reads the database's catalog; nil for a database parse
+	// reads none of (CatalogReader).
+	Catalog CatalogReader
 }
 
 // Storage is how a provider's database stores column values, as a row scan

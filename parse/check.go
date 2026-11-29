@@ -1,0 +1,496 @@
+package parse
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"github.com/ashtonian/pkg/parse/core"
+	"github.com/ashtonian/pkg/parse/internal/backend"
+)
+
+// A resource declares its columns' types in its struct tags, and a database
+// with a catalog (PostgreSQL, CockroachDB) declares them in the schema the
+// application created. Where the two disagree a statement can run and
+// answer wrongly: a database enum orders its values by its labels, so a
+// resource that does not declare the enum, or declares other labels,
+// orders, seeks and compares cursors by an order the database does not
+// keep. The provider checks each resource against the catalog once
+// (Provider.Check, or the resource's first request) and caches the verdict
+// for the resource's life.
+
+// Check checks what the resources built on the provider declare of their
+// columns against the database's catalog, as database/sql's Ping checks a
+// connection: call it in main once every resource is built and related,
+// and before serving, so a declaration the schema contradicts fails
+// startup rather than a request. It reads the catalog for every resource
+// no read has answered yet — one built since the last Check, or given a
+// relation since (Resource.Relate) — in one statement, bounded by the
+// provider's catalog timeout, and returns nil when every resource built
+// on the provider agrees with it. It refuses, with an
+// *EnumMismatchError, a column of a resource's table or of a relation's
+// whose values the database declares an enum, directly or through a
+// domain, and the resource declares no enum (storage:"enum"); one the
+// resource declares an enum the database's column is not; and one whose
+// labels differ from the database's in members or order. A refusal is
+// cached: the resource is refused for its life, by every Check and every
+// request of it, and the catalog is not read again for it.
+//
+// What is not a verdict is not cached, and the next Check or request
+// reads again: a table the catalog lacks (ErrTableNotFound), and a read
+// that fails, a timeout, a lost connection or a catalog the database's
+// role may not read, which is a *StatementError of the catalog stage
+// (StageCatalog), reported to the provider's observer as a stage of
+// operation check (OperationCheck) as every other statement is.
+//
+// A resource Check has not answered checks itself on its first request,
+// before anything else runs, so an application that never calls Check is
+// held to the same verdict: one read, shared by every request that
+// arrives while it runs, each of which returns its failure. Each caller
+// waits as long as its ctx allows; a read ended by its caller's ctx
+// answers no one else, and the next caller reads again. The verdict is
+// the catalog's when it was read, so a schema change the resources must
+// see takes a restart, as a change of provider does. A provider whose
+// database parse reads no catalog of (SQLite, memory) checks nothing, and
+// Check returns nil.
+func (p *Provider) Check(ctx context.Context) error {
+	if p.catalog == nil {
+		return nil
+	}
+	return p.catalog.await(ctx, nil)
+}
+
+// checked is the resource's verdict (Provider.Check): nil once the catalog
+// agrees with it, which is one atomic load on every request after the
+// first; on a request before it, the resource's check, read or awaited.
+func (r *resourceCore) checked(ctx context.Context) error {
+	if r.check == nil {
+		return nil
+	}
+	v := r.check.verdict.Load()
+	if v != nil {
+		return v.refusal
+	}
+	return r.check.catalog.await(ctx, r.check)
+}
+
+// catalog is a provider's check of its resources against its database's
+// catalog (Provider.Check).
+type catalog struct {
+	provider string
+	reader   backend.CatalogReader
+	mu       sync.Mutex
+	// unchecked are the checks no read has answered, and refused the ones
+	// a read answered with a refusal: Check reads for the first and
+	// reports the second. A check answered with no refusal is in neither,
+	// so neither grows past the resources still in question.
+	unchecked map[*resourceCheck]struct{}
+	refused   map[*resourceCheck]struct{}
+}
+
+// newCatalog is the check of the resources of provider, whose database's
+// catalog reader reads.
+func newCatalog(provider string, reader backend.CatalogReader) *catalog {
+	c := &catalog{provider: provider, reader: reader, unchecked: map[*resourceCheck]struct{}{}, refused: map[*resourceCheck]struct{}{}}
+	return c
+}
+
+// resourceCheck is one resource's check, shared by every view of it (In,
+// WithPaths): pending until a read of the catalog answers it, then its
+// verdict.
+type resourceCheck struct {
+	catalog *catalog
+	// table is the resource's.
+	table string
+	// verdict is nil until a read answers the check.
+	verdict atomic.Pointer[checkVerdict]
+
+	// The rest is guarded by catalog.mu.
+	subject checkSubject
+	// declared counts the resource's declarations (declare): a read
+	// claimed before the last one answers none of it.
+	declared uint64
+	// flight is the read answering the check; nil when none is.
+	flight *catalogFlight
+}
+
+// checkVerdict is a read's answer to a check: refusal is nil when the
+// resource agrees with the catalog.
+type checkVerdict struct {
+	refusal error
+}
+
+// declare makes subject, from the resource's latest declaration, what rc
+// checks: the resource's table and columns as it was built, or as a
+// relation it gained adds to them. The check is pending again until a read
+// answers it.
+func (c *catalog) declare(rc *resourceCheck, subject checkSubject) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rc.subject = subject
+	rc.declared++
+	rc.verdict.Store(nil)
+	delete(c.refused, rc)
+	c.unchecked[rc] = struct{}{}
+}
+
+// catalogFlight is one read of the catalog, which every caller awaiting a
+// check it covers waits for.
+type catalogFlight struct {
+	// covers are the checks the read answers, each with its declaration
+	// count when the read was claimed; tables are the tables they name,
+	// sorted, and table the one check's resource's table, which the read's
+	// stage names, "" for several.
+	covers map[*resourceCheck]uint64
+	tables []string
+	table  string
+	done   chan struct{}
+
+	// The rest is set before done is closed.
+	// err is the read's failure; nil when the catalog answered.
+	err error
+	// abandoned reports that the read ended with its caller's context: it
+	// answers no other caller, and each reads again.
+	abandoned bool
+	// pending holds why a check the read covered is left unanswered: a
+	// table the catalog lacks.
+	pending map[*resourceCheck]error
+}
+
+// catalogClaim is what one caller of await waits for: the checks it
+// awaits, the read answering each that was pending, the read it runs
+// itself, if any, and the others' reads.
+type catalogClaim struct {
+	checks  []*resourceCheck
+	flights map[*resourceCheck]*catalogFlight
+	started *catalogFlight
+	waiting []*catalogFlight
+}
+
+// await answers rc's check, or every check the provider holds when rc is
+// nil (Provider.Check): it reads the catalog for the pending checks no
+// read is answering, in one statement under ctx, waits for the reads
+// answering the others, and returns the verdicts' refusals and the reads'
+// failures, joined.
+func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
+	for {
+		claim := c.claim(rc)
+		if claim.started != nil {
+			c.read(ctx, claim.started)
+		}
+		if claim.started != nil && claim.started.abandoned {
+			// The read ended with ctx: it answers no one else, and its
+			// failure, the stage's that ctx ended, is this caller's.
+			return claim.started.err
+		}
+		for _, f := range claim.waiting {
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return c.awaitFailed(rc, ctx.Err())
+			}
+		}
+		again, err := c.answer(claim)
+		if !again {
+			return err
+		}
+		if ctx.Err() != nil {
+			return c.awaitFailed(rc, ctx.Err())
+		}
+	}
+}
+
+// awaitFailed is err, the end of await's caller's ctx, as the failure of
+// rc's check, or of the provider's (rc nil).
+func (c *catalog) awaitFailed(rc *resourceCheck, err error) error {
+	name := c.provider
+	if rc != nil {
+		name = rc.table
+	}
+	failed := fmt.Errorf("parse: %s: awaiting the catalog check: %w", name, err)
+	return failed
+}
+
+// claim claims, for one caller of await, the read of every check it awaits
+// that is pending and that no read is answering, and names the reads
+// answering the rest: rc's check, or every unchecked or refused check when
+// rc is nil, in their tables' order.
+func (c *catalog) claim(rc *resourceCheck) catalogClaim {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	checks := []*resourceCheck{rc}
+	if rc == nil {
+		checks = slices.Concat(slices.Collect(maps.Keys(c.unchecked)), slices.Collect(maps.Keys(c.refused)))
+		slices.SortFunc(checks, func(a, b *resourceCheck) int { return cmp.Compare(a.table, b.table) })
+	}
+	claim := catalogClaim{checks: checks, flights: map[*resourceCheck]*catalogFlight{}}
+	waiting := map[*catalogFlight]bool{}
+	for _, check := range checks {
+		if check.verdict.Load() != nil {
+			continue
+		}
+		if check.flight == nil {
+			if claim.started == nil {
+				claim.started = &catalogFlight{covers: map[*resourceCheck]uint64{}, done: make(chan struct{}), pending: map[*resourceCheck]error{}}
+			}
+			claim.started.covers[check] = check.declared
+			check.flight = claim.started
+		}
+		claim.flights[check] = check.flight
+		if check.flight != claim.started && !waiting[check.flight] {
+			waiting[check.flight] = true
+			claim.waiting = append(claim.waiting, check.flight)
+		}
+	}
+	if claim.started != nil {
+		claim.started.name()
+	}
+	return claim
+}
+
+// name names the tables f reads, from the subjects of the checks it
+// covers as they were claimed, and the table its stage names.
+func (f *catalogFlight) name() {
+	for check := range f.covers {
+		f.table = check.table
+		for _, t := range check.subject.tables {
+			f.tables = append(f.tables, t.name)
+		}
+	}
+	if len(f.covers) > 1 {
+		f.table = ""
+	}
+	slices.Sort(f.tables)
+	f.tables = slices.Compact(f.tables)
+}
+
+// read reads the catalog of the tables f names, in one statement under
+// ctx, and answers each check f covers from it (settle). A panic in the
+// read, an observer's, settles f as a failure as it unwinds, so no caller
+// waits on it.
+func (c *catalog) read(ctx context.Context, f *catalogFlight) {
+	settled := false
+	defer func() {
+		if !settled {
+			c.settle(f, nil, fmt.Errorf("parse: %s: reading the catalog: %w", c.provider, ErrStagePanicked), false)
+		}
+	}()
+	read, err := c.reader.ReadCatalog(ctx, f.table, f.tables)
+	abandoned := err != nil && ctx.Err() != nil
+	if err != nil && f.table == "" {
+		// The stage's failure names no table: name the provider.
+		err = fmt.Errorf("parse: %s: %w", c.provider, err)
+	}
+	c.settle(f, read, err, abandoned)
+	settled = true
+}
+
+// settle answers each check f covers from read, the catalog f read, or
+// leaves it pending when the read failed with err, when the resource was
+// declared again since f was claimed, or when the catalog lacks a table it
+// names; then it ends f.
+func (c *catalog) settle(f *catalogFlight, read backend.Catalog, err error, abandoned bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for check, declared := range f.covers {
+		check.flight = nil
+		if err != nil || check.declared != declared {
+			continue
+		}
+		verdict, pending := check.subject.judge(check.table, read)
+		if pending != nil {
+			f.pending[check] = pending
+			continue
+		}
+		check.verdict.Store(verdict)
+		delete(c.unchecked, check)
+		if verdict.refusal != nil {
+			c.refused[check] = struct{}{}
+		}
+	}
+	f.err, f.abandoned = err, abandoned
+	close(f.done)
+}
+
+// answer is what claim's checks come to once the reads it waited for have
+// ended: their refusals and the reads' failures, joined; or again, when a
+// check is still pending with nothing to say why, as when the read that
+// covered it was abandoned by its caller, and await must claim again.
+func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var errs []error
+	failed := map[*catalogFlight]bool{}
+	for _, check := range claim.checks {
+		v := check.verdict.Load()
+		if v != nil {
+			errs = append(errs, v.refusal)
+			continue
+		}
+		f := claim.flights[check]
+		switch {
+		case f == nil, f.abandoned:
+			again = true
+		case f.err != nil:
+			if !failed[f] {
+				failed[f] = true
+				errs = append(errs, f.err)
+			}
+		case f.pending[check] != nil:
+			errs = append(errs, f.pending[check])
+		default:
+			again = true
+		}
+	}
+	err = errors.Join(errs...)
+	return again, err
+}
+
+// checkSubject is what a resource's check reads and judges: the tables its
+// statements name, and the columns among them whose types it declares.
+type checkSubject struct {
+	tables  []checkedTable
+	columns []checkedColumn
+}
+
+// checkedTable is a table a resource's statements name: its own, or a
+// relation's (relation names the field).
+type checkedTable struct {
+	name     string
+	relation string
+}
+
+// checkedColumn is a column a resource's check judges: one of its table's,
+// or of the table of the relation field relation, and the enum the
+// resource declares of it, nil for none.
+type checkedColumn struct {
+	relation string
+	table    string
+	column   string
+	enum     *core.Enum
+}
+
+// checkSubjectOf is what the resource desc describes checks: its table's
+// columns but for the ones it computes (ReadExpr), which it reads through
+// an expression, and the key columns of each relation's pair or target
+// table, which its statements compare and order by.
+func checkSubjectOf(desc *backend.Resource) checkSubject {
+	var s checkSubject
+	computed := map[string]bool{}
+	if desc.Schema != nil {
+		for _, c := range desc.Schema.Computed {
+			computed[c.Column] = true
+		}
+	}
+	s.addTable(desc.Table, "")
+	for _, c := range desc.TableColumns {
+		if !computed[c.Name] {
+			s.columns = append(s.columns, checkedColumn{table: desc.Table, column: c.Name, enum: c.Type.Enum})
+		}
+	}
+	relations := map[string]*core.RelationSchema{}
+	if desc.Schema != nil {
+		for name, f := range desc.Schema.Fields {
+			if f.Relation != nil {
+				relations[name] = f.Relation
+			}
+		}
+	}
+	maps.Copy(relations, desc.PatchRelations)
+	for _, name := range slices.Sorted(maps.Keys(relations)) {
+		s.addRelation(name, relations[name])
+	}
+	return s
+}
+
+// addRelation adds the tables rel's statements name, and their key
+// columns, to s.
+func (s *checkSubject) addRelation(name string, rel *core.RelationSchema) {
+	s.addTable(rel.JoinTable, name)
+	for i, c := range rel.SourceColumns {
+		s.columns = append(s.columns, checkedColumn{relation: name, table: rel.JoinTable, column: c, enum: rel.SourceTypes[i].Enum})
+	}
+	for i, c := range rel.TargetColumns {
+		s.columns = append(s.columns, checkedColumn{relation: name, table: rel.JoinTable, column: c, enum: rel.TargetTypes[i].Enum})
+	}
+	if rel.TargetTable == "" {
+		return
+	}
+	s.addTable(rel.TargetTable, name)
+	for i, c := range rel.TargetKeys {
+		s.columns = append(s.columns, checkedColumn{relation: name, table: rel.TargetTable, column: c, enum: rel.TargetTypes[i].Enum})
+	}
+}
+
+// addTable adds table, named by relation's statements ("" for the
+// resource's own), to s once.
+func (s *checkSubject) addTable(table, relation string) {
+	named := slices.ContainsFunc(s.tables, func(t checkedTable) bool { return t.name == table })
+	if !named {
+		s.tables = append(s.tables, checkedTable{name: table, relation: relation})
+	}
+}
+
+// judge is the verdict read, the catalog, gives the check of resource's
+// subject s; or, when the catalog lacks a table s names, why it gives none.
+func (s checkSubject) judge(resource string, read backend.Catalog) (*checkVerdict, error) {
+	var missing []error
+	for _, t := range s.tables {
+		_, ok := read[t.name]
+		if ok {
+			continue
+		}
+		missing = append(missing, tableNotFound(resource, t))
+	}
+	if len(missing) > 0 {
+		return nil, errors.Join(missing...)
+	}
+	var refusals []error
+	for _, c := range s.columns {
+		declared, ok := read[c.table][c.column]
+		if !ok {
+			// A column the table lacks fails the statements that name it.
+			continue
+		}
+		mismatch := c.mismatch(resource, declared)
+		if mismatch != nil {
+			refusals = append(refusals, mismatch)
+		}
+	}
+	verdict := &checkVerdict{refusal: errors.Join(refusals...)}
+	return verdict, nil
+}
+
+// tableNotFound is ErrTableNotFound for t, a table resource's statements
+// name.
+func tableNotFound(resource string, t checkedTable) error {
+	if t.relation == "" {
+		return fmt.Errorf("parse: %s: table %s: %w", resource, t.name, ErrTableNotFound)
+	}
+	return fmt.Errorf("parse: %s: relation %s: table %s: %w", resource, t.relation, t.name, ErrTableNotFound)
+}
+
+// mismatch is the *EnumMismatchError of c, a column of resource's, when
+// what the resource declares of it disagrees with declared, the catalog's
+// type of it; nil when they agree.
+func (c checkedColumn) mismatch(resource string, declared backend.ColumnType) error {
+	if c.enum == nil && !declared.Enum {
+		return nil
+	}
+	if c.enum != nil && declared.Enum && slices.Equal(c.enum.Labels(), declared.Labels) {
+		return nil
+	}
+	mismatch := &EnumMismatchError{
+		Resource: resource, Relation: c.relation, Table: c.table, Column: c.column,
+		Type: declared.Base, Enum: declared.Enum, Labels: declared.Labels,
+	}
+	if c.enum != nil {
+		mismatch.Declared = c.enum.Labels()
+	}
+	return mismatch
+}

@@ -10,10 +10,11 @@ import (
 )
 
 // A resource composes each request it runs (composeList, composeUpdate,
-// composeBatch), hands it to its provider's executor with a sink
-// (sink.go), and builds the result from the rows the sink scanned into T.
-// Which statements run, in which order and round trips, is the executor's:
-// the SQL providers' is internal/sqlexec.
+// composeBatch), awaits its check against the database's catalog the
+// first time (checked), hands the request to its provider's executor with
+// a sink (sink.go), and builds the result from the rows the sink scanned
+// into T. Which statements run, in which order and round trips, is the
+// executor's: the SQL providers' is internal/sqlexec.
 
 // Provider is the provider the resource was built on (NewResource).
 func (r *resourceCore) Provider() *Provider { return r.provider }
@@ -136,10 +137,22 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 }
 
 // list runs the composed list, which expands expand, on the resource's
-// executor and builds its page.
+// executor and builds its page, once the resource and each resource it
+// expands are checked (checked): an expansion reads and orders the
+// target's rows.
 func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
+	err := r.checked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range expand {
+		err = e.exp.target.checked(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	sink := &listSink[T]{r: r, list: list, expand: expand}
-	err := r.exec.List(ctx, list, sink)
+	err = r.exec.List(ctx, list, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +164,10 @@ func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand
 // nil when it names none.
 func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
 	list, err := r.composeList(req, s)
+	if err != nil {
+		return nil, err
+	}
+	err = r.checked(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +185,10 @@ func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (m
 // (ErrUnsupported).
 func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
 	err := r.provider.supports(r.table, backend.Query)
+	if err != nil {
+		return nil, err
+	}
+	err = r.checked(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +223,10 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
+	err = r.checked(ctx)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
 	sink := &updateSink[T]{r: r}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
@@ -220,6 +245,10 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 // left as they were.
 func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, limits UpdateBatchLimits, opts ...UpdateOption) (UpdateResult[T], error) {
 	req, err := r.composeBatch(rows, s, limits, opts)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
+	err = r.checked(ctx)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}

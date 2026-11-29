@@ -39,6 +39,28 @@ func TestParseEnumTag(t *testing.T) {
 	}
 }
 
+// FormatEnumTag writes a tag ParseEnumTag reads back as the values it
+// lists, quoting only the values a plain one cannot hold.
+func TestFormatEnumTag(t *testing.T) {
+	for _, tc := range []struct {
+		values []string
+		want   string
+	}{
+		{[]string{"low", "it's urgent"}, "low,it's urgent"},
+		{[]string{"net 30, eom", "b"}, "'net 30, eom',b"},
+		{[]string{" padded", "trailing "}, "' padded','trailing '"},
+		{[]string{"'quoted'", ""}, "'''quoted''',''"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			tag := core.FormatEnumTag(tc.values)
+			assert.Equal(t, tc.want, tag)
+			read, err := core.ParseEnumTag(tag)
+			require.NoError(t, err)
+			assert.Equal(t, tc.values, read)
+		})
+	}
+}
+
 // A database enum's labels hold their positions, the empty label among
 // them; no labels, a label listed twice and NUL, which no database's text
 // holds, are refused.

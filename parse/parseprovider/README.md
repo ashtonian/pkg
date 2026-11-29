@@ -37,8 +37,8 @@ This package has no settings of its own. The application holds the provider's na
 |---|---|---|---|
 | `provider` (the application's) | string | the application's | The provider to open: a `Choice`'s name, `parsesql.Name` (`sqlite`), `parsepgx.Name` (`postgres`), `parsecrdb.Name` (`cockroachdb`) or `parsememory.Name` (`memory`). `Open` refuses one no choice has, listing those the binary links. |
 | `sqlite.*` | `parsesql.Config` | in-memory SQLite | [parsesql's settings](../parsesql/README.md#configuration): `dsn`, `max_open_conns`, `busy_timeout`, `settle_timeout`. |
-| `postgres.*` | `parsepgx.Config` | no DSN | [parsepgx's settings](../parsepgx/README.md#configuration): `dsn`, `settle_timeout`, `collation`, `containment_max_values`, the pool's limits and `connect_timeout`. |
-| `cockroachdb.*` | `parsecrdb.Config` | no DSN | [parsecrdb's settings](../parsecrdb/README.md#configuration): `dsn`, `settle_timeout`, `containment_max_values`, `max_attempts`, `retry_backoff`, `retry_backoff_max`, `follower_read_staleness`, the pool's limits and `connect_timeout`. |
+| `postgres.*` | `parsepgx.Config` | no DSN | [parsepgx's settings](../parsepgx/README.md#configuration): `dsn`, `settle_timeout`, `catalog_timeout`, `collation`, `containment_max_values`, the pool's limits and `connect_timeout`. |
+| `cockroachdb.*` | `parsecrdb.Config` | no DSN | [parsecrdb's settings](../parsecrdb/README.md#configuration): `dsn`, `settle_timeout`, `catalog_timeout`, `containment_max_values`, `max_attempts`, `retry_backoff`, `retry_backoff_max`, `follower_read_staleness`, the pool's limits and `connect_timeout`. |
 | `memory.*` | `parsememory.Config` | `max_rows` 100000 | [parsememory's settings](../parsememory/README.md#configuration): `max_rows`. |
 
 Only the named provider's settings are read: the others' `Open` never runs, so an unset PostgreSQL DSN beside a SQLite configuration is not an error. Each provider checks its own settings in `Open`, naming the key it refuses (`parsesql: max_open_conns: 2: …`).

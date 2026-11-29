@@ -331,7 +331,23 @@ func openExec(t *testing.T, b sqlBackend) (*parse.Resource[parsetest.ExecItem], 
 		return r, db
 	}
 	dbtest.Exec(t, db, execFixture(b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp}))...)
-	return parsetest.ExecItems(p), db
+	r := parsetest.ExecItems(p)
+	require.NoError(t, p.Check(t.Context()), "the contract's resource agrees with the catalog")
+	return r, db
+}
+
+// droppedAfterCheck creates the tables execMissing's resources on p name,
+// has p check them, then drops the tables: the resources' statements fail,
+// each naming itself, where a check would refuse the tables it found
+// missing before any statement ran.
+func droppedAfterCheck(t *testing.T, b sqlBackend, p *parse.Provider, db *sql.DB) {
+	t.Helper()
+	timestamp := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
+	dbtest.Exec(t, db,
+		`CREATE TABLE exec_missing (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, version BIGINT NOT NULL DEFAULT 1, deleted_at `+timestamp+`)`,
+		`CREATE TABLE exec_missing_tags (item_id TEXT NOT NULL, tag_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (item_id, tag_id, tenant_id))`)
+	require.NoError(t, p.Check(t.Context()))
+	dbtest.Exec(t, db, `DROP TABLE exec_missing_tags`, `DROP TABLE exec_missing`)
 }
 
 // runExecutorContract runs every case on a fresh database of b.
@@ -436,12 +452,12 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		assert.Equal(t, []string{"red"}, tags(t, db, "e1"))
 	})
 
-	// The resource on a missing table fails at its first statement, and a
-	// list's include over a missing junction table, or its expansion of a
-	// missing table's rows, once the page has read.
+	// The resource on a table dropped since its check fails at its first
+	// statement, and a list's include over a dropped junction table, or its
+	// expansion of a dropped table's rows, once the page has read.
 	t.Run("a statement that fails is named", func(t *testing.T) {
-		b.sqlOnly(t, "fails statements on tables no fixture created, where a memory resource declares its own")
-		r, _ := setup(t)
+		b.sqlOnly(t, "fails statements on tables dropped after the check, where a memory resource declares its own")
+		r, db := setup(t)
 		on := func(table string) *parse.Resource[execMissing] {
 			return parse.MustResource[execMissing](r.Provider(), table, parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
 		}
@@ -454,6 +470,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		expanding.MustRelate("missing", parse.HasMany(missing, "name", parse.Expandable()))
 		expand, err := expanding.ParseList(url.Values{filter.ParamExpand: {"missing"}})
 		require.NoError(t, err)
+		droppedAfterCheck(t, b, r.Provider(), db)
 		facets, err := missing.ParseFacets(url.Values{filter.ParamFacets: {"name"}})
 		require.NoError(t, err)
 		lock := "owner"

@@ -143,21 +143,40 @@ func (l *ledger) labelsOf(t *testing.T, id string) []string {
 	return labels
 }
 
+// accounts is the accounts resource on a provider over pool, checked
+// against the catalog (Provider.Check) before it is returned, so its
+// requests' stages and connections are their own: an observer sees the
+// check first (trail.checked).
 func accounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option) *parse.Resource[account] {
 	t.Helper()
-	p, err := parsecrdb.New(crdbtest.Context(t), pool, opts...)
-	require.NoError(t, err)
-	return parse.MustResource[account](p, "accounts")
+	r := uncheckedAccounts(t, pool, opts...)
+	checked(t, r)
+	return r
 }
 
 // labelledAccounts is accounts with their labels, a writable, includable
 // relation over the account_labels pairs.
 func labelledAccounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option) *parse.Resource[account] {
 	t.Helper()
-	r := accounts(t, pool, opts...)
+	r := uncheckedAccounts(t, pool, opts...)
 	labels := parse.MustResource[label](r.Provider(), "labels")
 	r.MustRelate("labels", parse.ManyToMany(labels, parse.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, parse.Writable(), parse.Includable()))
+	checked(t, r)
 	return r
+}
+
+func uncheckedAccounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Option) *parse.Resource[account] {
+	t.Helper()
+	p, err := parsecrdb.New(crdbtest.Context(t), pool, opts...)
+	require.NoError(t, err)
+	return parse.MustResource[account](p, "accounts")
+}
+
+// checked checks the resources on r's provider against the catalog.
+func checked(t *testing.T, r *parse.Resource[account]) {
+	t.Helper()
+	err := r.Provider().Check(crdbtest.Context(t))
+	require.NoError(t, err)
 }
 
 // trail is an observer that keeps each stage as it ends, in the order the
@@ -240,6 +259,17 @@ func (tr *trail) take(t *testing.T) ([]string, []trailed) {
 		steps[i] = step(s.Stage)
 	}
 	return steps, stages
+}
+
+// checked takes the stages of the check accounts and labelledAccounts run
+// before they return: one read of the catalog, on a connection of its own.
+func (tr *trail) checked(t *testing.T) {
+	t.Helper()
+	steps, stages := tr.take(t)
+	assert.Equal(t, []string{"1 acquire", "1 catalog"}, steps, "the resources' check reads once")
+	for _, s := range stages {
+		assert.Equal(t, parse.OperationCheck, s.Operation, "stage %s", step(s.Stage))
+	}
 }
 
 func balancePatch(t *testing.T, r *parse.Resource[account], balance int64) parse.RowUpdate {
@@ -366,6 +396,7 @@ func TestUpdate_RetriesReportEachAttemptsStages(t *testing.T) {
 			pool, injected := l.injecting(t, tc.setting)
 			tr := &trail{}
 			r := accounts(t, pool, retries(2), parsecrdb.Observer(tr))
+			tr.checked(t)
 			injected.arm(1)
 
 			res, err := r.Update(t.Context(), balancePatch(t, r, 5).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))

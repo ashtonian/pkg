@@ -30,7 +30,7 @@ var ErrNoDatabase = errors.New("providertest: a compile-only provider has no dat
 // transaction of that name, with none under it, runs as its database
 // does.
 func Compile(d filter.Dialect) *parse.Provider {
-	p := sqlexec.Provider(d.Name(), d, noDatabase{}, parse.DefaultSettleTimeout, nil)
+	p := sqlexec.Provider(sqlexec.Config{Name: d.Name(), Dialect: d, DB: noDatabase{}, Settle: parse.DefaultSettleTimeout})
 	p.DB = compiling{DB: p.DB}
 	return parse.NewProvider(p)
 }

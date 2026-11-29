@@ -68,6 +68,7 @@ func observedLedger(t *testing.T, l *ledger, pool *pgxpool.Pool, opts ...parsecr
 	writer := &writeBetween{pool: l.pool}
 	tr := &trail{ended: writer.ended}
 	r := labelledAccounts(t, pool, append(opts, parsecrdb.Observer(tr))...)
+	tr.checked(t)
 	return r, tr, writer
 }
 
@@ -335,6 +336,7 @@ func TestList_OneSnapshotStopsAtItsAttempts(t *testing.T) {
 			pool, injected := l.injecting(t, tc.setting)
 			tr := &trail{}
 			r := labelledAccounts(t, pool, retries(2), parsecrdb.Observer(tr))
+			tr.checked(t)
 			injected.arm(1000)
 
 			page, err := r.List(crdbtest.Context(t), labelsList(t, r), parse.Scope{}, parse.OneSnapshot())

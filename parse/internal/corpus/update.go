@@ -320,7 +320,8 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	r := parsetest.UpdateBatchResource(t, provider)
 	if b.engine != Memory {
 		jsonType := b.columnType(core.TypeInfo{Type: core.FieldTypeJSON})
-		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT)`)
+		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT)`,
+			`CREATE TABLE batch_tags (row_id BIGINT NOT NULL, tag_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (row_id, tag_id, tenant_id))`)
 	}
 	table := sqlTable{name: "batch_rows", key: []string{"id"}, columns: []sqlColumn{
 		column[int64]("id").required(), column[string]("tenant_id").required(), column[*string]("reference"), column[int64]("version").required(),
