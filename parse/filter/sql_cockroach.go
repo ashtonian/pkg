@@ -69,7 +69,8 @@ func (d CockroachDialect) containmentMaxValues() int {
 }
 
 // memberIn compares the member, read by `->`, with each member's JSON
-// value: `doc -> 'k' = ANY(values::JSONB[])`, which an inverted index on doc
+// value, the values bound as one array literal (pgArray):
+// `doc -> 'k' = ANY(values::JSONB[])`, which an inverted index on doc
 // serves, and which CockroachDB estimates from the index's statistics, so
 // it reads the index for a rare set and the sort's index for a common one.
 // JSON equality is containment's on a scalar member: numbers by value, a
@@ -90,18 +91,21 @@ func (d CockroachDialect) memberIn(p *JSONPath, members []any, bind func(any) st
 	if err != nil {
 		return "", err
 	}
-	memberIn := pgMember(d, p.document(d), p.Segments) + " = ANY(" + bind(values) + "::JSONB[])"
+	array := pgArray(values)
+	memberIn := pgMember(d, p.document(d), p.Segments) + " = ANY(" + bind(array) + "::JSONB[])"
 	return memberIn, nil
 }
 
-// containsAny tests the fragments of one bound array each by containment,
+// containsAny tests the fragments of one bound array literal (pgArray)
+// each by containment,
 // `doc @> (fragments)[1] OR … OR doc @> (fragments)[n]`, a disjunction
 // CockroachDB serves by the union of an inverted index's spans and
 // estimates fragment by fragment, so it reads the index for a rare set and
 // the sort's index for a common one (memberIn). n is at most
 // ContainmentMaxValues.
 func (CockroachDialect) containsAny(doc string, fragments []string, bind func(any) string) string {
-	array := "(" + bind(fragments) + "::JSONB[])"
+	literal := pgArray(fragments)
+	array := "(" + bind(literal) + "::JSONB[])"
 	terms := make([]string, len(fragments))
 	for i := range fragments {
 		terms[i] = doc + " @> " + array + "[" + strconv.Itoa(i+1) + "]"
@@ -342,9 +346,10 @@ func (d CockroachDialect) TwoValuedCondition(field *FieldSchema, op FilterOperat
 // latitude beyond a pole, which PostGIS reflects, so `$near` reflects it
 // first (crdbGeodeticLat) and measures with ST_DWithin, whose spheroid
 // distance is PostGIS's. A coordinate is read as PostgreSQL's float8 reads
-// it (crdbCoordinate). A NULL point is NULL; one with NaN or an infinity is
-// near, in and on nothing. Native geometry and geography storage would
-// need CockroachDB's predicates: E2115.
+// it (crdbCoordinate); the operand's coordinates and distance bind as
+// PostgreSQL's do (pgFloatParam). A NULL point is NULL; one with NaN or an
+// infinity is near, in and on nothing. Native geometry and geography
+// storage would need CockroachDB's predicates: E2115.
 func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
 	err := validateGeoValue(field, value)
 	if err != nil {
@@ -353,6 +358,10 @@ func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, va
 	if field.GeoConfig != nil && field.GeoConfig.StorageType != GeoStorageJSONB {
 		err = geoUnsupported(d, field, op, "native "+string(field.GeoConfig.StorageType)+" storage")
 		return "", err
+	}
+	number := func(f float64) string {
+		number := pgFloatParam(f, bind)
+		return number
 	}
 	switch v := value.(type) {
 	case *GeoDistance:
@@ -364,7 +373,7 @@ func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, va
 			return "", err
 		}
 		near := "ST_DWithin(ST_SetSRID(ST_MakePoint(parse_pt.lon, " + crdbGeodeticLat("parse_pt.r") + "), 4326)::geography, " +
-			"ST_SetSRID(ST_MakePoint(" + bind(v.Lon) + ", " + bind(v.Lat) + "), 4326)::geography, " + bind(meters) + ")"
+			"ST_SetSRID(ST_MakePoint(" + number(v.Lon) + ", " + number(v.Lat) + "), 4326)::geography, " + number(meters) + ")"
 		geoCondition := d.pointPredicate(field, near, true)
 		return geoCondition, nil
 	case *GeoBoundingBox:
@@ -372,8 +381,8 @@ func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, va
 			break
 		}
 		box := geoBox(v)
-		covers := "parse_pt.lat >= " + bind(box.South) + " AND parse_pt.lat <= " + bind(box.North) +
-			" AND parse_pt.lon >= " + bind(box.West) + " AND parse_pt.lon <= " + bind(box.East)
+		covers := "parse_pt.lat >= " + number(box.South) + " AND parse_pt.lat <= " + number(box.North) +
+			" AND parse_pt.lon >= " + number(box.West) + " AND parse_pt.lon <= " + number(box.East)
 		geoCondition := d.pointPredicate(field, covers, false)
 		return geoCondition, nil
 	case *GeoPolygon:
@@ -420,26 +429,33 @@ func crdbGeodeticLat(r string) string {
 }
 
 // crdbCoveredBy is geo.CoveredBy of the point parse_pt by ring: the ring's
-// edges are bound as four float8 arrays, a repeated point's edge dropped,
-// and each edge whose latitudes span the point's adds its winding (the
-// cross product's sign, its two products each rounded as CockroachDB
-// rounds every float8 operation) or puts the point on the edge.
+// edges are bound as four float8 array literals (pgArray) of each
+// coordinate's text, which float8's input reads back bit for bit
+// (pgFloatText), a repeated point's edge dropped, and each edge whose
+// latitudes span the point's adds its winding (the cross product's sign,
+// its two products each rounded as CockroachDB rounds every float8
+// operation) or puts the point on the edge.
 func crdbCoveredBy(ring []geo.Point, bind func(any) string) string {
-	var aLat, aLon, bLat, bLon []float64
+	var aLat, aLon, bLat, bLon []string
 	for i, a := range ring {
 		b := ring[(i+1)%len(ring)]
 		if a == b {
 			continue
 		}
-		aLat, aLon, bLat, bLon = append(aLat, a.Lat), append(aLon, a.Lon), append(bLat, b.Lat), append(bLon, b.Lon)
+		aLat = append(aLat, pgFloatText(a.Lat))
+		aLon = append(aLon, pgFloatText(a.Lon))
+		bLat = append(bLat, pgFloatText(b.Lat))
+		bLon = append(bLon, pgFloatText(b.Lon))
 	}
+	edges := bind(pgArray(aLat)) + "::FLOAT8[], " + bind(pgArray(aLon)) + "::FLOAT8[], " +
+		bind(pgArray(bLat)) + "::FLOAT8[], " + bind(pgArray(bLon)) + "::FLOAT8[]"
 	onEdge := "e.a_lon <= parse_pt.lon AND parse_pt.lon < e.b_lon OR e.a_lon >= parse_pt.lon AND parse_pt.lon > e.b_lon" +
 		" OR e.a_lat <= parse_pt.lat AND parse_pt.lat < e.b_lat OR e.a_lat >= parse_pt.lat AND parse_pt.lat > e.b_lat"
 	winding := "CASE WHEN e.side < 0 AND e.a_lat <= parse_pt.lat AND parse_pt.lat < e.b_lat THEN 1" +
 		" WHEN e.side > 0 AND e.b_lat <= parse_pt.lat AND parse_pt.lat < e.a_lat THEN -1 ELSE 0 END"
 	coveredBy := "COALESCE((SELECT bool_or(e.side = 0 AND (" + onEdge + ")) OR sum(" + winding + ") <> 0" +
 		" FROM (SELECT a_lat, a_lon, b_lat, b_lon, (parse_pt.lon - a_lon) * (b_lat - a_lat) - (b_lon - a_lon) * (parse_pt.lat - a_lat) AS side" +
-		" FROM unnest(" + bind(aLat) + "::FLOAT8[], " + bind(aLon) + "::FLOAT8[], " + bind(bLat) + "::FLOAT8[], " + bind(bLon) + "::FLOAT8[]) AS edges(a_lat, a_lon, b_lat, b_lon)" +
+		" FROM unnest(" + edges + ") AS edges(a_lat, a_lon, b_lat, b_lon)" +
 		" WHERE parse_pt.lat <= greatest(a_lat, b_lat) AND parse_pt.lat >= least(a_lat, b_lat)) AS e), false)"
 	return coveredBy
 }

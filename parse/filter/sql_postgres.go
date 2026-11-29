@@ -475,6 +475,13 @@ func pgFloatText(f float64) string {
 	return floatText
 }
 
+// pgFloatParam binds f, a geo filter's coordinate or distance, as the text
+// float8 reads back as f (pgFloatText), cast since no column types it.
+func pgFloatParam(f float64, bind func(any) string) string {
+	param := bind(pgFloatText(f)) + "::double precision"
+	return param
+}
+
 // pgTextArray is value, a list of elem values, as the array literal
 // (pgArray) a parameter of the column's array type reads: each element's
 // text (pgValueText). No element type has a text for NULL, so a NULL
@@ -615,10 +622,8 @@ func pgGeoCondition(d postgresFamily, field *FieldSchema, op FilterOperator, val
 	if err != nil {
 		return "", err
 	}
-	// A coordinate or a distance is a float8 its text names exactly
-	// (pgFloatText), cast since no column types it.
 	number := func(f float64) string {
-		number := bind(pgFloatText(f)) + "::double precision"
+		number := pgFloatParam(f, bind)
 		return number
 	}
 	switch v := value.(type) {

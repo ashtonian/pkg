@@ -253,6 +253,37 @@ func TestGeoSQL_Postgres_WithinPolygon(t *testing.T) {
 	assert.Equal(t, []any{"POLYGON((0 0, 1 1, 1 0, 0 0))"}, result.Args)
 }
 
+// --- SQL: CockroachDB ---
+
+// CockroachDB binds a geo operand as PostgreSQL does: each coordinate and
+// the distance as the text float8 reads back exactly, and a polygon's edges
+// as four array literals of that text (each edge's start latitudes and
+// longitudes, then its end's).
+func TestGeoSQL_Cockroach_BindsText(t *testing.T) {
+	schema := geoTestSchema()
+	schema.Fields["location"].AllowedOperators = []filter.FilterOperator{filter.OpNear, filter.OpWithin, filter.OpIntersects}
+	tests := []struct {
+		name, input string
+		args        []any
+	}{
+		{"near", `{"location":{"$near":{"lat":40.7128,"lon":-74.006,"distance":"5km"}}}`,
+			[]any{"-74.006", "40.7128", "5000"}},
+		{"within a box", `{"location":{"$within":{"top_left":{"lat":40.80,"lon":-74.10},"bottom_right":{"lat":40.65,"lon":-73.70}}}}`,
+			[]any{"40.65", "40.8", "-74.1", "-73.7"}},
+		{"within a polygon", `{"location":{"$within":{"points":[{"lat":0,"lon":0},{"lat":1,"lon":1},{"lat":0.5,"lon":1e-7}]}}}`,
+			[]any{"{0,1,0.5}", "{0,1,1e-07}", "{1,0.5,0}", "{1,1e-07,0}"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ast, err := filter.NewFilterParser(schema, nil).Parse(tt.input)
+			require.NoError(t, err)
+			result, err := filter.NewSQLBuilder(schema, filter.CockroachDialect{}).Build(ast)
+			require.NoError(t, err)
+			assert.Equal(t, tt.args, result.Args)
+		})
+	}
+}
+
 // --- SQL: SQLite, through parsesql's geo functions ---
 
 // SQLite passes a JSONB point's text and member names to a parse_geo
