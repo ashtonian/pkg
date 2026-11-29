@@ -169,7 +169,9 @@ func designatorNumber(s string, fraction bool) (int64, int64, error) {
 		return 0, 0, err
 	}
 	if negative {
-		return -n, -micros, nil
+		n = -n
+		micros = -micros
+		return n, micros, nil
 	}
 	return n, micros, nil
 }

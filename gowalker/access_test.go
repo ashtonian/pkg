@@ -146,7 +146,8 @@ func TestRootBinding(t *testing.T) {
 			t.Fatal(v, err)
 		}
 	}
-	if v, err := accessor(t, iface, "").Get(nil); err != nil || v.State != gowalker.Nil || v.DynamicType != nil {
+	v, err = accessor(t, iface, "").Get(nil)
+	if err != nil || v.State != gowalker.Nil || v.DynamicType != nil {
 		t.Fatal(v, err)
 	}
 }
@@ -197,8 +198,13 @@ func TestTypedKeysAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := a.Get(map[named]int{"key": 7}); err != nil || v.Interface() != 7 {
-		t.Fatal(v, err)
+	resolved, err := a.Get(map[named]int{"key": 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := resolved.Interface()
+	if value != 7 {
+		t.Fatal(value)
 	}
 	_, resolveTextErr := s.ResolveText("[\"key\"]")
 	if !errors.Is(resolveTextErr, gowalker.ErrKey) {
@@ -236,7 +242,8 @@ func TestTypedKeysAndBounds(t *testing.T) {
 	if !errors.Is(resolveErr, gowalker.ErrIndex) {
 		t.Fatal(resolveErr)
 	}
-	if _, err := slice.Resolve(path.Of(path.Step{})); !errors.Is(err, gowalker.ErrPath) {
+	_, err = slice.Resolve(path.Of(path.Step{}))
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
 }

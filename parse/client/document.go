@@ -128,7 +128,10 @@ func NewReference[K any](name string) Reference[K] {
 
 // Is matches rows whose referenced row f matches. f's fields are the
 // target's.
-func (r Reference[K]) Is(f Filter) Filter { return nested(r.name, opIs, f) }
+func (r Reference[K]) Is(f Filter) Filter {
+	matched := nested(r.name, opIs, f)
+	return matched
+}
 
 // IsNot matches rows whose referenced row f does not match, or that
 // reference none.

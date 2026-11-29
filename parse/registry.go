@@ -168,7 +168,8 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 			err = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
 			return registryEntry{}, err
 		}
-		return resourceEntry(&v.resourceCore), nil
+		viewEntry := resourceEntry(&v.resourceCore)
+		return viewEntry, nil
 	}
 	addErr := r.add(entry)
 	return addErr

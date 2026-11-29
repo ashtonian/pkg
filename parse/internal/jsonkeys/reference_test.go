@@ -113,7 +113,8 @@ func referenceMapKeys(raw []byte, value reflect.Value, path string) error {
 	for _, member := range members {
 		memberPath := referenceMemberPath(path, member.name)
 		if seen[member.name] {
-			return fmt.Errorf("duplicate JSON map member %q in %s", memberPath, value.Type())
+			duplicateErr := fmt.Errorf("duplicate JSON map member %q in %s", memberPath, value.Type())
+			return duplicateErr
 		}
 		seen[member.name] = true
 		key, ok := keys[member.name]

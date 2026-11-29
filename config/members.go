@@ -152,8 +152,11 @@ func (n *schemaNode) collectedMap(s side) reflect.Value {
 	}
 	out := reflect.MakeMapWithSize(held.v.Type(), held.v.Len())
 	for it := held.v.MapRange(); it.Next(); {
-		if n.collects(memberSegment(entryText(n.remain.keys, it.Key()))) {
-			out.SetMapIndex(it.Key(), it.Value())
+		key := it.Key()
+		name := entryText(n.remain.keys, key)
+		seg := memberSegment(name)
+		if n.collects(seg) {
+			out.SetMapIndex(key, it.Value())
 		}
 	}
 	outLen := out.Len()
@@ -308,7 +311,8 @@ func (m member) site(s site) site {
 // owned by the remain field and spelled section[*].
 func (m member) cursor(c cursor) cursor {
 	if m.kind == memberField {
-		return c.intoField(m.field)
+		fieldCursor := c.intoField(m.field)
+		return fieldCursor
 	}
 	r := m.branch.remain
 	if m.seg.kind == segAny {

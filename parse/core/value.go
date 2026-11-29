@@ -590,7 +590,8 @@ func boolean(v any) (bool, bool) {
 	rv := reflect.ValueOf(v)
 	matched := rv.IsValid() && rv.Kind() == reflect.Bool
 	if matched {
-		return rv.Bool(), true
+		b = rv.Bool()
+		return b, true
 	}
 	return false, false
 }

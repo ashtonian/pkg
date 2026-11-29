@@ -337,11 +337,13 @@ func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata)
 		if array {
 			token, tokenErr := decoder.Token()
 			if tokenErr != nil || token != json.Delim(']') {
-				return nil, errors.New("native vault item batch is incomplete")
+				coverageErr := errors.New("native vault item batch is incomplete")
+				return nil, coverageErr
 			}
 		}
 		if count != len(batch) || !completeJSON(decoder) {
-			return nil, errors.New("native vault item batch lacks complete exact selected-ID coverage")
+			coverageErr := errors.New("native vault item batch lacks complete exact selected-ID coverage")
+			return nil, coverageErr
 		}
 	}
 	err := ctx.Err()

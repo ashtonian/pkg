@@ -502,8 +502,9 @@ func TestReloader_SecondRunIsRefused(t *testing.T) {
 		if stopErr != nil {
 			t.Fatalf("Stop: %v", stopErr)
 		}
-		if err := <-next; err != nil {
-			t.Fatalf("next Run = %v, want nil after Stop", err)
+		nextRunErr := <-next
+		if nextRunErr != nil {
+			t.Fatalf("next Run = %v, want nil after Stop", nextRunErr)
 		}
 	})
 }

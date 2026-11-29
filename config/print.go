@@ -286,7 +286,10 @@ type visit struct {
 	typ reflect.Type
 }
 
-func visitOf(v reflect.Value) visit { return visit{ptr: v.Pointer(), typ: v.Type()} }
+func visitOf(v reflect.Value) visit {
+	mapped := visit{ptr: v.Pointer(), typ: v.Type()}
+	return mapped
+}
 
 // site is where a value sits: the field name or map key a sensitive-name
 // check reads, the description to print, and whether an enclosing tag or

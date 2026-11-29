@@ -26,8 +26,9 @@ func (s *ResourceSchema) PolicyField(name string) (field *FieldSchema, ok bool, 
 	if matched {
 		return f, true, nil
 	}
-	if err, ok := s.policyRefused[name]; ok {
-		return nil, true, err
+	refusal, refused := s.policyRefused[name]
+	if refused {
+		return nil, true, refusal
 	}
 	request, inFields := s.Fields[name]
 	policy, inPolicy := s.PolicyFields[name]

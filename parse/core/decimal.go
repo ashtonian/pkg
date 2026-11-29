@@ -131,7 +131,8 @@ func DecimalText(v any) (string, error) {
 		decimalText, parseDecimalErr := parseDecimal(rv.String())
 		return decimalText, parseDecimalErr
 	}
-	return "", fmt.Errorf("expected a decimal number or numeric string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	err = fmt.Errorf("expected a decimal number or numeric string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	return "", err
 }
 
 // CompareDecimals compares two decimals exactly, returning -1, 0 or +1.

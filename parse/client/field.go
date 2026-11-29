@@ -30,7 +30,10 @@ func (f Field[V]) Ne(v V) Filter {
 }
 
 // In matches rows whose field is one of vs.
-func (f Field[V]) In(vs ...V) Filter { return condition(f.name, opIn, list(vs)) }
+func (f Field[V]) In(vs ...V) Filter {
+	matched := condition(f.name, opIn, list(vs))
+	return matched
+}
 
 // Nin matches rows whose field is none of vs.
 func (f Field[V]) Nin(vs ...V) Filter {

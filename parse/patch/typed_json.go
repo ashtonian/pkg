@@ -513,7 +513,8 @@ func jsonFieldOmitted(field *core.Field, value reflect.Value) bool {
 				return true
 			}
 			zero, ok := value.Interface().(interface{ IsZero() bool })
-			return ok && zero.IsZero()
+			isZero := ok && zero.IsZero()
+			return isZero
 		}
 		pointerTo := reflect.PointerTo(value.Type())
 		if pointerTo.Implements(zeroer) {

@@ -61,7 +61,8 @@ func TestDefaultValidator_ReloaderRefusesUnreadableRules(t *testing.T) {
 	assert.Nil(t, r)
 
 	r, err = NewReloaderFunc(t.Context(), func(ctx context.Context) (*misspeltRuleCfg, error) {
-		return Load[misspeltRuleCfg](ctx)
+		loaded, loadErr := Load[misspeltRuleCfg](ctx)
+		return loaded, loadErr
 	})
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Nil(t, r)

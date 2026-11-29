@@ -372,8 +372,9 @@ func TestCompileErrorsAndBudgets(t *testing.T) {
 	if !errors.Is(e, gowalker.ErrType) {
 		t.Fatal(e)
 	}
-	if _, err := engine(t).CompileType(nil); !errors.Is(err, gowalker.ErrType) {
-		t.Fatal(err)
+	_, nilTypeErr := engine(t).CompileType(nil)
+	if !errors.Is(nilTypeErr, gowalker.ErrType) {
+		t.Fatal(nilTypeErr)
 	}
 	for _, limits := range []gowalker.Limits{
 		{MaxTypes: 1, MaxFields: 100, MaxDepth: 10, MaxPathSteps: 10},

@@ -263,7 +263,8 @@ func parseKeyPath(s string) (keyPath, error) {
 func parseSelector(s string) (segment, int, error) {
 	switch {
 	case strings.HasPrefix(s, "[*]"):
-		return segment{kind: segAny}, 3, nil
+		wildcard := segment{kind: segAny}
+		return wildcard, 3, nil
 	case strings.HasPrefix(s, `["`):
 		quoted, err := strconv.QuotedPrefix(s[1:])
 		if err != nil {
@@ -279,7 +280,9 @@ func parseSelector(s string) (segment, int, error) {
 			err = fmt.Errorf("map key %s is not followed by \"]\"", quoted)
 			return segment{}, 0, err
 		}
-		return segment{kind: segKey, name: name}, n + 1, nil
+		key := segment{kind: segKey, name: name}
+		consumed := n + 1
+		return key, consumed, nil
 	}
 	end := strings.IndexByte(s, ']')
 	if end < 0 {
@@ -293,7 +296,9 @@ func parseSelector(s string) (segment, int, error) {
 		err = fmt.Errorf("selector [%s] is neither an index, a quoted map key nor [*]", digits)
 		return segment{}, 0, err
 	}
-	return segment{kind: segIndex, index: i}, end + 1, nil
+	index := segment{kind: segIndex, index: i}
+	consumed := end + 1
+	return index, consumed, nil
 }
 
 // validFieldKey reports whether name can be a struct field's key segment.

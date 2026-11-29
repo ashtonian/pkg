@@ -342,7 +342,8 @@ func TestCacheBypassesRangeHeadAndConditionalRequests(t *testing.T) {
 		if count != 200 || body != "full-body" {
 			t.Fatalf("a full request after a range must not see the partial body: %d %q", count, body)
 		}
-		if status, body, _ := get(t, ct, itemsURL, "Range", "bytes=0-2"); status != 206 || body != "par" {
+		status, body, _ := get(t, ct, itemsURL, "Range", "bytes=0-2")
+		if status != 206 || body != "par" {
 			t.Fatalf("a range request must not be answered with the stored full body: %d %q", status, body)
 		}
 		get(t, ct, itemsURL, "If-None-Match", `"caller"`)

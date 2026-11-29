@@ -811,7 +811,8 @@ func stockStatements(t *testing.T, b sqlBackend, db *sql.DB) func(sort string, s
 			return nil, err
 		}
 		statements, err := filter.NewPage(fetch(res), res.Limit, res.Cursor, func(it stockItem, col string) (any, error) {
-			return filter.CursorValueByTag(it, "db", col)
+			value, valueErr := filter.CursorValueByTag(it, "db", col)
+			return value, valueErr
 		})
 		return statements, err
 	}

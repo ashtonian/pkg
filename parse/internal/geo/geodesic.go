@@ -681,13 +681,15 @@ func remquo90(x float64) (float64, int) {
 // [-45, 45] before converting it to radians.
 func sincosd(x float64) (float64, float64) {
 	r, q := remquo90(x)
-	return quadrant(r*degree, q, x)
+	sine, cosine := quadrant(r*degree, q, x)
+	return sine, cosine
 }
 
 // sincosde is sincosd of x + t, t a small correction to x.
 func sincosde(x, t float64) (float64, float64) {
 	r, q := remquo90(x)
-	return quadrant(angRound(r+t)*degree, q, x)
+	sine, cosine := quadrant(angRound(r+t)*degree, q, x)
+	return sine, cosine
 }
 
 func quadrant(r float64, q int, x float64) (sinx, cosx float64) {

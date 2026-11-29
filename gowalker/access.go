@@ -141,7 +141,8 @@ func (a *Accessor) Get(root any) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	return a.GetValue(v)
+	value, err := a.GetValue(v)
+	return value, err
 }
 
 func (s *Schema) readRoot(root any, p path.Path, op string) (reflect.Value, error) {
@@ -270,7 +271,8 @@ func (a *Accessor) GetValue(root reflect.Value) (Value, error) {
 		err := failure("get", ErrAccess, v.Type(), a.path, len(a.steps)-1, nil)
 		return Value{}, err
 	}
-	return reachedValue(v, a.path), nil
+	reached := reachedValue(v, a.path)
+	return reached, nil
 }
 
 func reachedValue(v reflect.Value, p path.Path) Value {

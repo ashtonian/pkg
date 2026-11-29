@@ -95,7 +95,7 @@ func callerTx(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query f
 		}
 		tx := parsepgx.Tx(announced{Tx: pgxTx})
 		defer func() { err = errors.Join(err, tx.Rollback(context.WithoutCancel(ctx))) }()
-		return fn(tx, func(stmt string) ([]string, error) {
+		err = fn(tx, func(stmt string) ([]string, error) {
 			rows, err := pgxTx.Query(ctx, stmt)
 			if err != nil {
 				return nil, err
@@ -103,6 +103,7 @@ func callerTx(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query f
 			query, err := pgx.CollectRows(rows, pgx.RowTo[string])
 			return query, err
 		})
+		return err
 	})
 	return err
 }

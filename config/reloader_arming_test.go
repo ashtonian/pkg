@@ -133,8 +133,9 @@ func TestArm_QueuedArmHonoursItsContext(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if err := <-first; err != nil {
-		t.Fatalf("first Arm: %v", err)
+	firstArmErr := <-first
+	if firstArmErr != nil {
+		t.Fatalf("first Arm: %v", firstArmErr)
 	}
 	stopErr := r.Stop(context.Background())
 	if stopErr != nil {
@@ -181,8 +182,9 @@ func TestStop_BoundedWhileArmWaits(t *testing.T) {
 		t.Fatalf("Arm waiting when Stop was called = %v, want ErrReloaderStopped", e)
 	}
 	close(release)
-	if err := <-manual; err != nil {
-		t.Fatal(err)
+	manualReloadErr := <-manual
+	if manualReloadErr != nil {
+		t.Fatal(manualReloadErr)
 	}
 	stopErr = r.Stop(context.Background())
 	if stopErr != nil {

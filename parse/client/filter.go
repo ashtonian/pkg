@@ -202,9 +202,11 @@ func Not(f Filter) Filter {
 	case f.err != nil:
 		return f
 	case f.n == nil:
-		return Filter{err: ErrNegatedEmpty}
+		invalid := Filter{err: ErrNegatedEmpty}
+		return invalid
 	}
-	return Filter{n: &node{op: opNot, children: []*node{f.n}}}
+	negated := Filter{n: &node{op: opNot, children: []*node{f.n}}}
+	return negated
 }
 
 func logical(op string, children []*node) Filter {
@@ -237,9 +239,11 @@ func nested(field, op string, f Filter) Filter {
 	}
 	element, _ := f.n.conditions()
 	if element {
-		return Filter{err: ErrElementCondition}
+		invalid := Filter{err: ErrElementCondition}
+		return invalid
 	}
-	return condition(field, op, f)
+	matched := condition(field, op, f)
+	return matched
 }
 
 // list encodes no values as [] rather than null, and copies vs, so a value

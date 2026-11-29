@@ -652,7 +652,8 @@ func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 	want := editConfig{Addresses: map[string]editServer{"first": {"a", 9}, "second": {"b", 2}}, Primary: editServer{"p", 6}}
 	for name, load := range map[string]func() (*editConfig, error){
 		"WithDefaults": func() (*editConfig, error) {
-			return Load[editConfig](t.Context(), WithDefaults(typed), WithFile(file))
+			loaded, loadErr := Load[editConfig](t.Context(), WithDefaults(typed), WithFile(file))
+			return loaded, loadErr
 		},
 		"SetDefaults": func() (*editConfig, error) {
 			got, err := Load[editDefaulted](t.Context(), WithFile(file))
@@ -663,7 +664,8 @@ func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 			return config, nil
 		},
 		"base provider": func() (*editConfig, error) {
-			return Load[editConfig](t.Context(), WithBaseProvider(provider, nil), WithFile(file))
+			loaded, loadErr := Load[editConfig](t.Context(), WithBaseProvider(provider, nil), WithFile(file))
+			return loaded, loadErr
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

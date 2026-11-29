@@ -16,7 +16,8 @@ import (
 type runnerFunc func(context.Context, process.Command) (process.Result, error)
 
 func (r runnerFunc) Run(ctx context.Context, command process.Command) (process.Result, error) {
-	return r(ctx, command)
+	result, err := r(ctx, command)
+	return result, err
 }
 
 func TestExactSelectedBatchCoverageAndWireFormats(t *testing.T) {

@@ -299,7 +299,9 @@ func numberOperand(v any) (operand, bool) {
 	rv := reflect.ValueOf(v)
 	matched := rv.Kind() == reflect.Float32 || rv.Kind() == reflect.Float64
 	if matched {
-		return floatOperand(rv.Float())
+		number := rv.Float()
+		converted, valid := floatOperand(number)
+		return converted, valid
 	}
 	return operand{}, false
 }
