@@ -167,8 +167,18 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 					pairsRead := pgRowsRead(t, db, expand.SQL, expand.Args, tc.junction)
 					assert.LessOrEqual(t, pairsRead, readsAtMost, expand.SQL)
 					if tc.junction != tc.table {
-						assert.LessOrEqual(t, pgPlan(t, db, expand.SQL, expand.Args).relationRowsRead(tc.table), pairsRead,
-							"each related row read once, with the pair naming it: %s", expand.SQL)
+						// Each pair the expansion keeps, and each truncated
+						// owner's one past the cap, looks its related row up
+						// once by key, and a lookup reads that row alone.
+						// Loops are exact on every server version; rows per
+						// loop are rounded before PostgreSQL 18 (rowsRead).
+						plan := pgPlan(t, db, expand.SQL, expand.Args)
+						lookups := plan.relationLoops(tc.table)
+						pairsNamed := float64(rows + len(tc.want.Truncated))
+						assert.LessOrEqual(t, lookups, pairsNamed,
+							"each related row looked up once, by the pair naming it: %s", expand.SQL)
+						assert.LessOrEqual(t, plan.relationRowsRead(tc.table), lookups,
+							"each lookup reads its related row alone: %s", expand.SQL)
 					}
 				case SQLite:
 					// A has-many's include reads the junction's rows of its
@@ -616,7 +626,10 @@ type pgPlanNode struct {
 }
 
 // rowsRead are the rows the scans of alias under n read: those they
-// returned and those their filters removed, over every loop.
+// returned and those their filters removed, over every loop. Before
+// PostgreSQL 18, EXPLAIN rounds a node's rows per loop to an integer, so
+// the count can be off by up to half its loops: compare it only with a
+// bound that has that margin, and compare loops where it must be exact.
 func (n pgPlanNode) rowsRead(alias string) float64 {
 	var read float64
 	if n.Alias == alias {
@@ -639,6 +652,19 @@ func (n pgPlanNode) relationRowsRead(relation string) float64 {
 		read += child.relationRowsRead(relation)
 	}
 	return read
+}
+
+// relationLoops are the times every scan of the table relation under n
+// ran, an exact count on every server version.
+func (n pgPlanNode) relationLoops(relation string) float64 {
+	var loops float64
+	if n.Relation == relation {
+		loops = n.ActualLoops
+	}
+	for _, child := range n.Plans {
+		loops += child.relationLoops(relation)
+	}
+	return loops
 }
 
 // pgPlan runs query on db as PostgreSQL's EXPLAIN ANALYZE: its executed
