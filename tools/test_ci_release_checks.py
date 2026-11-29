@@ -351,9 +351,11 @@ class Scope(unittest.TestCase):
             self.assertTrue(any(glob(pattern).match(path) for pattern in shared), path)
 
     def test_the_nightly_is_ci_at_full_scope(self):
+        # A scheduled run's base is the scope's own: nightly.yml's last green
+        # scheduled run, whatever the workflow input names.
         self.assertIn("uses: ./.github/workflows/ci.yml", NIGHTLY)
         self.assertIn("nightly: true", NIGHTLY)
-        self.assertIn("workflow: ci.yml", job("scope"))
+        self.assertIn("  schedule:\n", NIGHTLY)
 
 
 class PnpmContract(unittest.TestCase):

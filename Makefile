@@ -54,6 +54,8 @@ RACE := -race -gcflags='modernc.org/...=-race=false -d=checkptr=0'
 # Every published module's release check; CI passes only the changed ones.
 RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check parse-release-check parse-client-release-check parse-client-resource-release-check
 MODULE_PATH := github.com/ashtonian/pkg
+# The GitHub repository, owner/name, that the release tools read GitHub's API for.
+GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
 # The packages the test and lint targets cover: "all", or the import paths CI's
 # change scope reaches (go-ci-actions scope's go-args).
 PACKAGES ?= all
@@ -85,7 +87,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -334,12 +336,23 @@ release-please-check:
 	cd tools/release-please && pnpm install --frozen-lockfile && node --test
 
 ## release-pr-check: the open release PR's merge into main, as origin has both branches now
-## (tools/release-please/check-release-sums.mjs, git 2.38 or later): it is clean, releases something, and its
-## go.work.sum holds the go.mod checksums that release requires. Run it immediately before merging the release PR,
-## with gh pr merge --match-head-commit set to the head it prints.
+## (tools/release-please/check-release-sums.mjs): it is release-please's build on main's current head, its commits
+## made by GitHub for release-please's account, releases something, and its go.work.sum holds the go.mod checksums
+## that release requires. It changes nothing: make release-merge runs the same check and merges. It reads GitHub's
+## API with GITHUB_TOKEN, else gh auth token's.
 release-pr-check:
 	node tools/check-pnpm.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && node check-release-sums.mjs --pull-request
+	cd tools/release-please && pnpm install --frozen-lockfile && \
+		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
+
+## release-merge: merge the open release PR (tools/release-please/release-merge.mjs): release-pr-check's check, then
+## gh pr merge --merge --match-head-commit at the head it passed, with the subject "<title> (#N)" and an empty body.
+## It merges nothing the check refuses, or when GitHub shows the release PR at another head.
+## RELEASE_MERGE_DRY_RUN=1 prints the gh command instead of running it.
+release-merge:
+	node tools/check-pnpm.mjs
+	cd tools/release-please && pnpm install --frozen-lockfile && \
+		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
 
 ## ci: everything CI runs
 ci: lint lint-cookbook test release-check parse-sdk-release-check parse-sdk-registry-check cookbook-check parse-example-check tool-check release-please-check docs-check
