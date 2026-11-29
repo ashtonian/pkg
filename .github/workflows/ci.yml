@@ -1,8 +1,6 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
   pull_request:
   # The repository's Actions policy runs workflows for the owner only, so a
   # pull request a bot opens (Dependabot's, or a release PR opened with
@@ -13,16 +11,16 @@ on:
   # nightly.yml: every suite at full scope, every unit test rerun rather than
   # replayed from the test cache, every parse unit test under the race
   # detector, and the benchmarks; nothing when main has not moved since the
-  # last green nightly (scope decides). release-please.yml: a release commit,
-  # whose own push runs nothing, once its release job has tagged it.
+  # last green nightly (scope decides). release-please.yml: every push to
+  # main, once its release-please job has tagged what the push released.
   workflow_call:
     inputs:
       nightly:
         description: Rerun every unit test, every parse unit test under the race detector.
         type: boolean
         default: false
-      release:
-        description: Check a release commit, whose push skips CI, once release-please has tagged it, fetching the repository's own modules from their tags (GOPRIVATE).
+      publishes:
+        description: The push's run publishes a Parse release once this passes, so no later push's run replaces it.
         type: boolean
         default: false
     secrets:
@@ -36,14 +34,17 @@ permissions:
   contents: read
   actions: read
 
-# A newer run of the same PR cancels the older one. Runs on main all finish:
-# a push is measured from the last green run and reuses its pull request's
-# jobs only over that commit, so a cancelled push would hold the next one's
-# base back. A push waiting behind another is replaced by the next, which
-# covers both. Dispatched runs complete, and so does a release commit's run
-# from release-please.yml: it is older than the pushes it would replace.
+# A newer run of the same PR cancels the older one. A run on main is never
+# cancelled once started: a push is measured from the last green
+# release-please.yml run and reuses its pull request's jobs only over that
+# commit, so a cancelled push would hold the next one's base back. A push's
+# run still waiting behind another's is replaced by the next push's, which
+# covers both; its release-please.yml run then shows cancelled. A dispatched
+# run and a push's run that publishes, which publish waits for, each get a
+# group of their own and are never replaced. A called run's github context
+# is its caller's, so a push's group is ci-push-….
 concurrency:
-  group: ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.release) && github.run_id || github.ref }}
+  group: ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.publishes) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -55,22 +56,17 @@ env:
   # by the time the cache reports for each, and the runners' remote cache
   # reports when it copied the result into the job.
   UNIT_TEST_COUNT: ${{ inputs.nightly && '-count=1' || '' }}
-  # A release commit's run fetches the repository's own modules from their
-  # tags on GitHub, not through the module proxy and checksum database: it
-  # requires versions tagged moments before, which either may still answer
-  # as not found from a request made before the tag existed. Every other
-  # module, and every module in any other run, goes through both.
-  GOPRIVATE: ${{ inputs.release && 'github.com/ashtonian/pkg' || '' }}
+  # Every run fetches the repository's own modules from their tags on
+  # GitHub, not through the module proxy and checksum database: a push can
+  # require versions tagged moments before, which either may still answer as
+  # not found from a request made before the tag existed. go.sum and
+  # go.work.sum hold their checksums. Every other module goes through both.
+  GOPRIVATE: github.com/ashtonian/pkg
 
 jobs:
   scope:
     name: CI change scope
-    # A release commit's push runs nothing, since every job needs this one:
-    # its go.mod files require versions that release-please tags only after
-    # the push. release-please.yml runs ci on the commit (release: true) once
-    # it has tagged them.
-    # Quoted: the subject holds a colon.
-    if: "github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.release || github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore: release main'))"
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: arc-pkg
     timeout-minutes: 10
     permissions:
@@ -92,9 +88,9 @@ jobs:
           persist-credentials: false
       # Every runs-on label must be one a runner of this repository carries,
       # or the job waits until it is cancelled; macos-latest is GitHub's.
-      - uses: ashtonian/go-ci-actions/runner-labels@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions/runner-labels@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
       # Go for scope's package graph; nothing is built.
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.x'
           cache-mode: off
@@ -110,10 +106,13 @@ jobs:
       # packages. go-ignore lists what no workspace Go code reads; go-owners, the
       # files tests read outside their package. tools/test_ci_release_checks.py
       # keeps both, and the module lists, in step with the Makefile and tests.
+      # A push is measured from the last green release-please.yml run, whose
+      # ci job runs this; the jobs are this file's.
       - id: scope
-        uses: ashtonian/go-ci-actions/scope@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+        uses: ashtonian/go-ci-actions/scope@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
-          workflow: ci.yml
+          workflow: release-please.yml
+          jobs-workflow: ci.yml
           jobs: |
             {
               "test": {"go": ["./..."]},
@@ -199,11 +198,15 @@ jobs:
         run: python3 -B tools/ci_release_checks.py
       # A job is reused only when the pull request's run checked this merge,
       # GitHub shows the job passed there, and its selection covers this one.
+      # The receipts are this file's pull request runs'; the base's green run
+      # is release-please.yml's, as the scope's is.
       - id: accepted
         if: github.event_name == 'push'
-        uses: ashtonian/go-ci-actions/acceptance@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+        uses: ashtonian/go-ci-actions/acceptance@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           mode: verify
+          workflow: ci.yml
+          history-workflow: release-please.yml
           base: ${{ steps.scope.outputs.base }}
           required: ${{ steps.checks.outputs.required }}
           selections: ${{ steps.checks.outputs.selections }}
@@ -227,7 +230,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -287,7 +290,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -358,7 +361,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -401,7 +404,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -423,43 +426,9 @@ jobs:
           persist-credentials: false
       # Before pnpm: points pnpm at the runner's in-cluster npm cache when it answers,
       # and leaves npmjs otherwise.
-      - uses: ashtonian/go-ci-actions/npm-registry@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
-      # pnpm next: setup-node's pnpm cache asks pnpm for its store path. The version
-      # comes from the SDK's packageManager field.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: parse/sdk/ts/package.json
-      # package.json's engines floor, exactly: every check runs here.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22.13.0'
-          cache: pnpm
-          cache-dependency-path: parse/sdk/ts/pnpm-lock.yaml
-      - name: Check the engines floor is the Node.js under test
-        working-directory: parse/sdk/ts
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const floor = JSON.parse(fs.readFileSync('package.json', 'utf8')).engines.node;
-          if (floor !== `>=${process.versions.node}`) {
-            console.error(`::error::package.json engines.node is ${floor}; this leg runs Node.js ${process.versions.node}. Keep the two equal.`);
-            process.exit(1);
-          }
-          JS
-      - run: make test-parse-sdk
-      - name: Registry availability checks
-        run: make parse-sdk-registry-check
-      - name: Packed SDK consumer
-        run: make parse-sdk-release-check
-      # The newest LTS repeats only what the runtime decides, on the same build.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 'lts/*'
-      - name: Corpora and runtime tests on the newest LTS
-        working-directory: parse/sdk/ts
-        run: pnpm test
-      - name: Packed SDK consumer on the newest LTS
-        run: make parse-sdk-release-check
+      - uses: ashtonian/go-ci-actions/npm-registry@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
+      # The SDK's checks, which every publication runs at its tag too.
+      - uses: ./.github/actions/parse-sdk-checks
   parse-benchmarks:
     needs: scope
     name: parse benchmark artifacts
@@ -475,13 +444,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
       - name: Record every parse package's benchmarks and profiles
         run: tools/bench-parse.sh parse-benchmarks
-      - uses: ashtonian/go-ci-actions/upload-artifact@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions/upload-artifact@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           name: parse-benchmarks-${{ github.sha }}
           path: parse-benchmarks
@@ -498,7 +467,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.26.x'
           cache-dependency-path: "**/go.sum"
@@ -536,7 +505,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -570,7 +539,7 @@ jobs:
           # golangci-lint reports the issues new since the merge base with
           # origin/main (.golangci.yml), which needs main's history.
           fetch-depth: 0
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: '1.27.0'
           cache-dependency-path: "**/go.sum"
@@ -606,7 +575,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions/acceptance@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions/acceptance@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           mode: record
           results: ${{ toJSON(needs) }}
