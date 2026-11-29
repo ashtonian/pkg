@@ -162,13 +162,18 @@ func errRawSQL(table string) error {
 }
 
 // checkEvaluable refuses a filter the store cannot evaluate: one holding
-// raw SQL, which filter.Evaluate would take as unknown.
+// raw SQL, which filter.Evaluate would take as unknown. It refuses an
+// operand no provider stores as SQL refuses it (filter.CheckStoredOperand).
 func checkEvaluable(table string, n *filter.FilterNode) error {
 	if n == nil {
 		return nil
 	}
 	if n.Op == filter.OpRawSQL {
 		return errRawSQL(table)
+	}
+	err := filter.CheckStoredOperand(n)
+	if err != nil {
+		return err
 	}
 	for _, c := range n.Children {
 		err := checkEvaluable(table, c)

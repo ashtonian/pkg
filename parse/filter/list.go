@@ -446,11 +446,15 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 	whereParts := []string{filterSQL.Where}
 
 	if c.token != nil {
-		whereParts = append(whereParts, seekPredicate(d, keys, c.token, func(v any) string {
+		seek, err := seekPredicate(d, keys, c.token, func(v any) string {
 			paramIdx++
 			args = append(args, v)
 			return d.Placeholder(paramIdx)
-		}))
+		})
+		if err != nil {
+			return nil, err
+		}
+		whereParts = append(whereParts, seek)
 	}
 
 	// Search — WHERE-only, ANDed after filter + cursor. Never reorders the

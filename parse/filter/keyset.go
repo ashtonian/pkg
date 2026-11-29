@@ -453,7 +453,7 @@ func SeekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 	if err := ValidateCursor(token, keys); err != nil {
 		return "", err
 	}
-	return seekPredicate(d, keys, token, bind), nil
+	return seekPredicate(d, keys, token, bind)
 }
 
 // seekPredicate renders "rows strictly after the token" in the walk order.
@@ -468,8 +468,9 @@ func SeekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 // reused across depths. A boundary the database reads as NULL, a float's
 // NaN or a decimal's NaN or infinity on SQLite, is a NULL boundary
 // (readsAsNull); a number path's decimal text is read as the dialect
-// compares the member (pathNumberBound).
-func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any) string) string {
+// compares the member (pathNumberBound). Each bound binds as the dialect
+// binds a value of its key's column (Dialect.param).
+func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any) string) (string, error) {
 	values := make([]any, len(keys))
 	phs := make([]string, len(keys))
 	native := len(keys) > 1
@@ -480,7 +481,15 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 		}
 		values[i] = v
 		if v != nil {
-			phs[i] = bind(v)
+			t := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind}
+			if k.numberPath() {
+				t = core.TypeInfo{Type: core.FieldTypeDecimal} // its member's decimal text (KeyValue)
+			}
+			param, err := d.param(t, v)
+			if err != nil {
+				return "", core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name), core.WithCause(err))
+			}
+			phs[i] = bind(param)
 			switch {
 			case k.DataType == core.FieldTypeDecimal:
 				phs[i] = d.DecimalOrder(DecimalParam(phs[i]))
@@ -510,14 +519,14 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 		}
 		seek := "(" + strings.Join(exprs, ", ") + ") " + op + " (" + strings.Join(phs, ", ") + ")"
 		if bareColumn(d, keys[0]) {
-			return seek
+			return seek, nil
 		}
 		// SQLite seeks a row value's index only from a bare leading column;
 		// led by an expression, such as a decimal's parse_decimal_key, the
 		// comparison scans the index, and so does the OR expansion over
 		// three keys or more. The row value implies the bound, which an
 		// index on the expression seeks on every dialect.
-		return "(" + exprs[0] + " " + op + "= " + phs[0] + " AND " + seek + ")"
+		return "(" + exprs[0] + " " + op + "= " + phs[0] + " AND " + seek + ")", nil
 	}
 
 	var branches []string
@@ -538,14 +547,28 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 		branches = append(branches, "("+strings.Join(parts, " AND ")+")")
 	}
 	if len(branches) == 0 {
-		return "1=0"
+		return "1=0", nil
 	}
-	return "(" + strings.Join(branches, " OR ") + ")"
+	return "(" + strings.Join(branches, " OR ") + ")", nil
 }
 
 // readsAsNull reports false: float8 and numeric hold NaN and the
 // infinities, NaN after +Infinity and equal to NaN.
 func (PostgresDialect) readsAsNull(core.FieldType, any) bool { return false }
+
+// param is v, a value of a column of type t, as its canonical text
+// (pgParam), which the column's type reads in every query mode; a value of
+// a type with no scalar text is bound as it is.
+func (PostgresDialect) param(t core.TypeInfo, v any) (any, error) {
+	if !core.IsKeyType(t.Type) {
+		return v, nil
+	}
+	return pgParam(t, v)
+}
+
+// param is v itself: SQLite's driver binds a column's canonical value as it
+// is, and the column's affinity compares it.
+func (SQLiteDialect) param(_ core.TypeInfo, v any) (any, error) { return v, nil }
 
 // readsAsNull reports a float's NaN, which SQLite stores as NULL, and a
 // decimal key's NaN or infinity: a decimal column holds a number literal,
@@ -618,7 +641,8 @@ func ValidateCursor(token *PageToken, keys []CursorKey) error {
 
 // cursorKeyValue is a token's value for key k, normalized as a value k's
 // column holds (core.NormalizeStored): a float column's NaN or infinity,
-// on which a page may end, is kept.
+// on which a page may end, is kept, and an integer above int64, which no
+// column holds (core.ErrIntegerBeyondStorage), is an error.
 func cursorKeyValue(k CursorKey, raw any) (any, error) {
 	v, err := CursorValue(raw)
 	switch {
@@ -636,6 +660,13 @@ func cursorKeyValue(k CursorKey, raw any) (any, error) {
 	v, err = core.NormalizeStored(k.DataType, k.NumberKind, v)
 	if err != nil {
 		return nil, err
+	}
+	if k.DataType == core.FieldTypeInt {
+		// No row holds the bound, so parse minted no cursor with it.
+		err = core.StoredInteger(v)
+		if err != nil {
+			return nil, err
+		}
 	}
 	text, isText := v.(string)
 	if !isText {

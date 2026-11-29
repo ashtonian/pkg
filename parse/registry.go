@@ -41,6 +41,10 @@ type registryEntry struct {
 	// their fields (Resource.maskable); nil for a schema registered without
 	// one (Register).
 	mask map[string]maskField
+	// list is a registered resource's list bounds, which are positive; zero
+	// for a schema registered without one (Register). A value, so a view's
+	// entry, built per request, allocates nothing.
+	list ListSchemaResponse
 }
 
 func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema, doc *documentCache) registryEntry {
@@ -57,6 +61,7 @@ func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss 
 func resourceEntry(r *resourceCore) registryEntry {
 	e := newEntry(r.table, r.filterSchema, r.patchSchema, r.sortSchema, r.searchSchema, r.doc)
 	e.mask = r.maskable
+	e.list = ListSchemaResponse{DefaultPageSize: r.pageSize, MaxPageSize: r.maxPageSize, MaxExpandRows: r.maxExpand}
 	return e
 }
 
@@ -292,6 +297,27 @@ type SchemaResponse struct {
 	// registered without a resource (Register), whose mask it does not
 	// know.
 	Mask *MaskSchemaResponse `json:"mask,omitempty"`
+	// List is a list's page bounds. Absent for a schema registered without
+	// a resource (Register), whose lists it does not bound.
+	List *ListSchemaResponse `json:"list,omitempty"`
+}
+
+// ListSchemaResponse is the JSON representation of a resource's list
+// bounds: what a client needs to tell the page a request gets and the rows
+// each of its expansions carries per item.
+type ListSchemaResponse struct {
+	// DefaultPageSize is the rows of a page whose request names no page size
+	// (PageSize).
+	DefaultPageSize int `json:"default_page_size"`
+	// MaxPageSize is the most rows of a page; a larger page_size is clamped
+	// to it (PageSize).
+	MaxPageSize int `json:"max_page_size"`
+	// MaxExpandRows is the most related rows one page's expansions carry,
+	// shared evenly among them (MaxExpandRows). An item carries at most
+	// its share over the page's rows, at most the relation's ExpandLimit; a
+	// page too large to carry one row of each expansion per item is E2067 on
+	// page_size.
+	MaxExpandRows int `json:"max_expand_rows"`
 }
 
 // MaskSchemaResponse is the JSON representation of a resource's field
@@ -334,10 +360,14 @@ type FilterFieldResponse struct {
 	// beside their keys (`expand`), each the row of the relation's target
 	// resource (Relation.Target), whose schema lists the names the
 	// relation's field mask (`fields[name]`) may hold.
-	Expandable bool                    `json:"expandable,omitempty"`
-	Group      string                  `json:"group,omitempty"`
-	Order      int                     `json:"order,omitempty"`
-	GeoConfig  *GeoFieldConfigResponse `json:"geo_config,omitempty"`
+	Expandable bool `json:"expandable,omitempty"`
+	// ExpandLimit is the most related rows an expansion of an Expandable
+	// relation carries per item (ExpandLimit); fewer where the page's share
+	// of ListSchemaResponse.MaxExpandRows is smaller.
+	ExpandLimit int                     `json:"expand_limit,omitempty"`
+	Group       string                  `json:"group,omitempty"`
+	Order       int                     `json:"order,omitempty"`
+	GeoConfig   *GeoFieldConfigResponse `json:"geo_config,omitempty"`
 	// Relation describes a relation field: its kind and, for a declared
 	// relation, the target resource whose schema its `$some` / `$none` /
 	// `$is` / `$is_not` filters use.
@@ -566,6 +596,10 @@ func (e registryEntry) response() *SchemaResponse {
 	if fields != nil {
 		resp.Mask = &MaskSchemaResponse{Fields: fields}
 	}
+	if e.list != (ListSchemaResponse{}) {
+		list := e.list
+		resp.List = &list
+	}
 	if e.filter != nil {
 		resp.Filter = filterSchemaToResponse(e.filter)
 		resp.Key = slices.Clone(e.filter.PrimaryKey)
@@ -606,7 +640,8 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 		Name: f.ExternalName, Label: f.Label, Description: f.Description,
 		DataType: f.DataType, Wire: f.Wire, Operators: f.EffectiveOperators(), Indexed: f.Indexed,
 		Immutable: f.Immutable, EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
-		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, Group: f.Group, Order: f.Order,
+		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, ExpandLimit: f.ExpandLimit,
+		Group: f.Group, Order: f.Order,
 	}
 	if f.GeoConfig != nil {
 		resp.GeoConfig = &GeoFieldConfigResponse{

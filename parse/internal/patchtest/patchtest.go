@@ -73,13 +73,18 @@ func ChangePatch(t testing.TB, body string) *patch.ParsedPatch {
 	return parsed
 }
 
-// FoldSchema models a row with an array column, a scalar column, a
-// server-managed timestamp and a server-moved version.
+// FoldSchema models a row with an array column whose elements a patch
+// names, a scalar column, a server-managed timestamp and a server-moved
+// version.
 func FoldSchema() *patch.PatchSchema {
 	return schema("items", 50, map[string]*patch.PathSchema{
 		"/tags": {
 			AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove, patch.PatchOpArrayAppend},
 			DataType:   core.FieldTypeArray, SQLColumn: "tags",
+		},
+		"/tags/*": {
+			AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove},
+			DataType:   core.FieldTypeString,
 		},
 		"/name": {
 			AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove, patch.PatchOpMove, patch.PatchOpCopy, patch.PatchOpTest},
@@ -145,7 +150,8 @@ type ApplyRow struct {
 }
 
 // MemberPatchSchema is ApplyRow's generated patch schema, with add,
-// replace and remove allowed on members of its documents.
+// replace and remove allowed on members of its documents and on its tags'
+// elements.
 func MemberPatchSchema(t testing.TB, gen *core.SchemaGenerator) *patch.PatchSchema {
 	t.Helper()
 	s, err := patch.GeneratePatchSchema[ApplyRow](gen)
@@ -154,5 +160,6 @@ func MemberPatchSchema(t testing.TB, gen *core.SchemaGenerator) *patch.PatchSche
 	for path, column := range map[string]string{"/meta/**": "meta", "/dims/*": "dims", "/labels/*": "labels"} {
 		require.NoError(t, s.AddPath(path, &patch.PathSchema{AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: column}))
 	}
+	require.NoError(t, s.AddPath("/tags/*", &patch.PathSchema{AllowedOps: ops, DataType: core.FieldTypeAny}))
 	return s
 }

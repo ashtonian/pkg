@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/dbtest"
 	"github.com/ashtonian/pkg/parse/internal/parsetest"
 	"github.com/ashtonian/pkg/parse/parsesql"
@@ -59,7 +60,7 @@ func BenchmarkStages(b *testing.B) {
 func benchProvider(b *testing.B, opts ...parsesql.Option) *parse.Provider {
 	b.Helper()
 	db := parsesql.MemoryDB(b)
-	for _, table := range parsetest.ExpandBenchTables() {
+	for _, table := range parsetest.ExpandBenchTables(filter.SQLiteDialect{}.CodePointOrder) {
 		dbtest.Exec(b, db, table)
 	}
 	for insert, rows := range parsetest.ExpandBenchRows(func(n int) string { return "?" + strconv.Itoa(n) }) {

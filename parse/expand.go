@@ -98,6 +98,19 @@ func (r *resourceCore) checkExpandable(name string, rel Relation, rs *core.Relat
 	return nil
 }
 
+// limitOfExpansion is the most related rows an expansion of rel carries
+// per owner (ExpandLimit, DefaultExpandLimit unset); 0 for a relation that
+// is not Expandable.
+func (rel Relation) limitOfExpansion() int {
+	switch {
+	case !rel.expandable:
+		return 0
+	case rel.expandLimit != nil:
+		return *rel.expandLimit
+	}
+	return DefaultExpandLimit
+}
+
 // newExpansion is the expansion of field, the Expandable relation rel
 // declares (checkExpandable admitted it). A has-many or many-to-many is
 // read as its include is read. A belongs-to has no include: its related
@@ -120,11 +133,7 @@ func (r *resourceCore) newExpansion(field *filter.FieldSchema, rel Relation) *ex
 		}
 		read.RelatedBy = r.correlationFields(r.pk)
 	}
-	limit := DefaultExpandLimit
-	if rel.expandLimit != nil {
-		limit = *rel.expandLimit
-	}
-	e := &expansion{relation: &read, target: rel.target.relatedRows(), limit: limit}
+	e := &expansion{relation: &read, target: rel.target.relatedRows(), limit: field.ExpandLimit}
 	return e
 }
 
@@ -243,11 +252,10 @@ func backendExpansions(expand []listExpansion) []backend.Expansion {
 	return out
 }
 
-// agree holds an expansion's keys on page and its rows to each other. The
-// read returns the row of the key one past an owner's cap, which tells a
-// cut list and is no key of the page's; a store that reads a key's row
-// after the key can find none. The page drops both, so every key it names
-// for the relation has its row and every row is named.
+// agree holds an expansion's keys on page and its rows to each other: a
+// store that reads a key's row after the key can find none. The page drops
+// such a key, and any row no key names, so every key it names for the
+// relation has its row and every row is named.
 func agree[T any](page *filter.Page[T], field string, rows map[string]any) {
 	named := make(map[string]bool, len(rows))
 	owners := page.Relations[field]

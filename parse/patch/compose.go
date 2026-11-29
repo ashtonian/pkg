@@ -42,9 +42,10 @@ type ComposedPatch struct {
 // WithAutoTimestampSQL, WithIncrement and WithTimeFunc. The rendering
 // options, WithStartParam and WithChangePredicate, are SQL's: pass them to
 // ComposedPatch.SQL. It refuses what BuildPatchSQL refuses, with the same
-// errors: test (E2068), move and copy, an array element, a member whose
-// name reads as an array index where the document's type does not make its
-// parent an object, array_append below a field or on a document (E2070), a
+// errors: test (E2068), move and copy, an array element other than an add
+// at a native array's end, a member whose name reads as an array index
+// where the document's type does not make its parent an object,
+// array_append below a field or on a document (E2070), a
 // member operation the patch's own operations make fail (E2077), a relation
 // verb a relation does not take, and a patch no parser produced
 // (ErrUnparsed).
@@ -125,7 +126,8 @@ type columnChange struct {
 	// document, computed once.
 	merge         map[string]any
 	mergeDocument func() (any, error)
-	// appends are changeAppend's operations, each appending its value.
+	// appends are changeAppend's operations, each appending its element
+	// (PatchOperation.appended).
 	appends []*PatchOperation
 	// edits are changeMembers' member writes, in patch order.
 	edits []memberEdit
@@ -229,10 +231,11 @@ type folder struct {
 // merge applies to the stored column. Operations on members of a document
 // fold in document. Other JSON Patch operations fold: the last whole-value
 // operation (replace/add/remove) sets the base and earlier ones are
-// overwritten, and appends after it fold onto its value, so one value is
-// written; appends with no base apply to the stored column.
+// overwritten, and appends after it (array_append, or an add at a native
+// array's end) fold onto its value, so one value is written; appends with
+// no base apply to the stored column.
 func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error) {
-	last := ops[len(ops)-1].Schema
+	last := ops[len(ops)-1].columnSchema()
 	if slices.ContainsFunc(ops, func(op *PatchOperation) bool { return op.Merge }) {
 		if len(ops) != 1 {
 			return nil, fmt.Errorf("patch: column %s: a merge shares its column with another operation, which no parser produces", col)
@@ -251,14 +254,14 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 	}
 	start := -1
 	for i, op := range slices.Backward(ops) {
-		if op.Op != PatchOpArrayAppend {
+		if !op.appends() {
 			start = i
 			break
 		}
 	}
 	later := ops[start+1:]
 	for _, op := range later {
-		if op.Schema.DataType != "" && op.Schema.DataType != core.FieldTypeArray {
+		if op.Op == PatchOpArrayAppend && op.Schema.DataType != "" && op.Schema.DataType != core.FieldTypeArray {
 			// A JSON-document array (jsonb on PostgreSQL) has no native
 			// array_append; the document path applies it.
 			notNative := core.NewError(ECodeOpNotSQLCompilable, fmt.Sprintf("array_append on %s (a %s field) compiles to SQL only for native array columns — apply via ApplyValidatedPatch", op.Path, op.Schema.DataType),
@@ -281,7 +284,12 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 			}
 			elems = slices.Clone(arr)
 		}
-		elems = append(elems, op.Value)
+		// An element no store holds names the operation appending it.
+		err := core.StoredInteger(op.appended())
+		if err != nil {
+			return nil, storageError(op.Path, err)
+		}
+		elems = append(elems, op.appended())
 		value = elems
 	}
 	return setChange(col, ops, last, base, value), nil

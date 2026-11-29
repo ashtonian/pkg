@@ -3,6 +3,7 @@
 package filter_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,16 +70,21 @@ func TestSeekPredicate_RefusesAForeignToken(t *testing.T) {
 	}
 }
 
-// Every non-null value is bound once, in key order and normalized, and a
-// null boundary is matched with IS NULL, never bound.
+// Every non-null value is bound once, in key order, normalized and as the
+// text PostgreSQL reads as its column's type, a float's NaN and infinities
+// as float8 spells them, and a null boundary is matched with IS NULL, never
+// bound.
 func TestSeekPredicate_BindsEachValueOnce(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		token *filter.PageToken
 		want  []any
 	}{
-		{"every value", rankToken(float32(0.5), "a", "b"), []any{0.5, "a", "b"}},
-		{"a null label", rankToken(2.0, nil, "b"), []any{2.0, "b"}},
+		{"every value", rankToken(float32(0.5), "a", "b"), []any{"0.5", "a", "b"}},
+		{"a null label", rankToken(2.0, nil, "b"), []any{"2", "b"}},
+		{"a NaN score", rankToken(math.NaN(), "a", "b"), []any{"NaN", "a", "b"}},
+		{"an infinite score", rankToken(math.Inf(1), "a", "b"), []any{"Infinity", "a", "b"}},
+		{"a negative infinite score", rankToken(math.Inf(-1), "a", "b"), []any{"-Infinity", "a", "b"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var args []any

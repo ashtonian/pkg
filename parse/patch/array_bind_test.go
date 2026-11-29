@@ -25,10 +25,11 @@ type arrayRow struct {
 	Names  []string    `json:"names"  db:"names"  parse:"patch"`
 }
 
-// A replaced array binds as a typed slice on PostgreSQL — UUIDs as their
-// text — so pgx encodes it in every query mode, including the exec and
-// simple-protocol modes that never learn the column's type.
-func TestBuildPatchSQL_ArraysBindTyped(t *testing.T) {
+// A replaced array binds on PostgreSQL as its elements' canonical texts,
+// which the column's array type reads, so pgx sends one text in every query
+// mode, including the exec and simple-protocol modes that never learn the
+// column's type.
+func TestBuildPatchSQL_ArraysBindAsText(t *testing.T) {
 	schema, err := patch.GeneratePatchSchema[arrayRow](core.NewSchemaGenerator())
 	require.NoError(t, err)
 	parsed, err := patch.ParseMergePatch([]byte(`{
@@ -41,14 +42,14 @@ func TestBuildPatchSQL_ArraysBindTyped(t *testing.T) {
 
 	want := map[string]any{
 		"ids":    []string{"0190f3c2-0000-7000-8000-000000000001"},
-		"counts": []int64{1, 2},
-		"big":    []int64{9007199254740993},
-		"ratios": []float64{1.5},
-		"flags":  []bool{true},
-		"times":  []time.Time{time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)},
+		"counts": []string{"1", "2"},
+		"big":    []string{"9007199254740993"},
+		"ratios": []string{"1.5"},
+		"flags":  []string{"true"},
+		"times":  []string{"2026-10-14T01:00:00.000000000Z"},
 		"names":  []string{"a"},
 	}
-	assert.ElementsMatch(t, values(want), set.Args, "every array binds as a typed slice, never []any")
+	assert.ElementsMatch(t, values(want), set.Args, "every array binds as its elements' texts, never []any")
 }
 
 func values(m map[string]any) []any {

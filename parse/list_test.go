@@ -625,7 +625,7 @@ func TestParseList_AListParameterIsGivenOnce(t *testing.T) {
 	require.NoError(t, err)
 	plan, err := res.BuildList(req, parse.Scope{Tenant: "t1"})
 	require.NoError(t, err)
-	assert.Contains(t, plan.Page.SQL, `"widgets"."name" IN (SELECT value AS v FROM json_each(?1))`, "a repeated field filter is a set")
+	assert.Contains(t, plan.Page.SQL, `"widgets"."name" IN (SELECT +value AS v FROM json_each(?1))`, "a repeated field filter is a set")
 }
 
 func assertListParam(t *testing.T, err error, name string) {
@@ -1058,7 +1058,9 @@ func TestCursorValuesValidateAgainstActiveKeys(t *testing.T) {
 		{name: "boolean string", dt: core.FieldTypeBool, value: "true", invalid: true},
 		{name: "numeric string", dt: core.FieldTypeString, value: int64(42), invalid: true},
 		{name: "max integer", dt: core.FieldTypeInt, value: int64(math.MaxInt64), want: int64(math.MaxInt64)},
-		{name: "max unsigned", dt: core.FieldTypeInt, kind: reflect.Uint64, value: uint64(math.MaxUint64), want: uint64(math.MaxUint64)},
+		{name: "largest stored unsigned", dt: core.FieldTypeInt, kind: reflect.Uint64, value: uint64(math.MaxInt64), want: uint64(math.MaxInt64)},
+		// No row stores it, so parse minted no cursor holding it.
+		{name: "unsigned beyond storage", dt: core.FieldTypeInt, kind: reflect.Uint64, value: uint64(math.MaxInt64) + 1, invalid: true},
 		{name: "small unsigned", dt: core.FieldTypeInt, kind: reflect.Uint8, value: uint8(255), want: uint64(255)},
 		{name: "integral float", dt: core.FieldTypeInt, value: 42.0, want: int64(42)},
 		{name: "float", dt: core.FieldTypeFloat, value: 1.5, want: 1.5},
@@ -1273,11 +1275,11 @@ func TestPolicy_NamesColumnsRequestsCannotFilter(t *testing.T) {
 		wantSQL    string
 		wantArg    any
 	}{
-		{"a hidden field by column", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpEq, Value: 7}, `"documents"."owner_id" = $1`, int64(7)},
+		{"a hidden field by column", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpEq, Value: 7}, `"documents"."owner_id" = $1`, "7"},
 		{"a field without the filter capability by name", &filter.PolicyConstraint{Field: "region", Operator: filter.OpEq, Value: "eu"}, `"documents"."region_code" = $1`, "eu"},
 		{"the same field by column", &filter.PolicyConstraint{Field: "region_code", Operator: filter.OpEq, Value: "us"}, `"documents"."region_code" = $1`, "us"},
-		{"a filter field by column", &filter.PolicyConstraint{Field: "folder_id", Operator: filter.OpEq, Value: 3}, `"documents"."folder_id" = $1`, int64(3)},
-		{"an operator the field's request operators lack", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpIn, Value: []any{7, 8}}, `"documents"."owner_id" = ANY($1)`, []int64{7, 8}},
+		{"a filter field by column", &filter.PolicyConstraint{Field: "folder_id", Operator: filter.OpEq, Value: 3}, `"documents"."folder_id" = $1`, "3"},
+		{"an operator the field's request operators lack", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpIn, Value: []any{7, 8}}, `"documents"."owner_id" = ANY($1)`, []string{"7", "8"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

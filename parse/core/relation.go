@@ -212,14 +212,10 @@ type PairRows struct {
 	Where []string
 }
 
-// PairTenant is the tenant a relation insert writes its pairs for, in the
-// two forms a dialect may bind it: Value, as a statement binds a parameter,
-// and Record, as a JSON record of the pair table's row holds it — a
-// database scalar, or an error for a value that is none. Record is called
-// only by a dialect that reads the tenant from such a record.
+// PairTenant is the tenant a relation insert writes its pairs for: Value,
+// as a statement binds a parameter.
 type PairTenant struct {
-	Value  any
-	Record func() (any, error)
+	Value any
 }
 
 // ParseRelationTag parses a `relation:"…"` struct-tag value into a

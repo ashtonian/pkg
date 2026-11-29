@@ -95,11 +95,10 @@ func newValueChecker(schema *PatchSchema, codec core.Codec) valueChecker {
 // than replacing it, and a null reports that the field is not nullable
 // before that its remove is not allowed.
 func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, merge bool) (any, []stepFailure) {
-	invalid := func(err error) []stepFailure { return []stepFailure{{code: ECodePatchValueInvalid, cause: err}} }
 	notAllowed := []stepFailure{{code: ECodeOpNotAllowed}}
 	if merge {
 		if err := checkNullability(ps, op, value, depth); err != nil {
-			return nil, invalid(err)
+			return nil, invalidValue(err)
 		}
 		if !ps.AllowsOp(op) {
 			return nil, notAllowed
@@ -109,10 +108,28 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			return nil, notAllowed
 		}
 		if err := checkNullability(ps, op, value, depth); err != nil {
-			return nil, invalid(err)
+			return nil, invalidValue(err)
 		}
 	}
+	return c.checkValue(ps, op, value, depth, merge)
+}
 
+// appendedElement is the check an array_append of the native array ps
+// holds its value to, whatever operations ps allows: value normalizes as
+// the array's element and ps's validators pass. An append clears nothing
+// and sets no element count, so this is check past the permission.
+func (c valueChecker) appendedElement(ps *PathSchema, value any) (any, []stepFailure) {
+	return c.checkValue(ps, PatchOpArrayAppend, value, 1, false)
+}
+
+// invalidValue is the failure of a value err refuses: E2077.
+func invalidValue(err error) []stepFailure {
+	failures := []stepFailure{{code: ECodePatchValueInvalid, cause: err}}
+	return failures
+}
+
+// checkValue is check once the operation is allowed and its clear nullable.
+func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth int, merge bool) (any, []stepFailure) {
 	var failures []stepFailure
 	relation := ps.Relation != nil
 	if relation {
@@ -140,7 +157,7 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			err = core.CheckValueText(normalized)
 		}
 		if err != nil {
-			return nil, invalid(err)
+			return nil, invalidValue(err)
 		}
 		if relation {
 			var tooMany *stepFailure
@@ -153,7 +170,7 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			// A test keeps the document it compares; validators judge the
 			// value as a replace normalizes it.
 			if checked, err = normalizeOpValue(ps, PatchOpReplace, value, depth, c.codec); err != nil {
-				return nil, invalid(err)
+				return nil, invalidValue(err)
 			}
 		}
 		value = normalized

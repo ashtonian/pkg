@@ -149,13 +149,13 @@ A parse patch is RFC 7396 JSON Merge Patch (`application/merge-patch+json`, or `
 
 | Operation | parse | PostgREST | DRF | ent |
 |---|---|---|---|---|
-| `add` | A field: sets it, as `replace` does. A document member under a declared pattern (`/attrs/*`): sets the member, siblings kept; its parent must be an object. A `Writable()` relation: adds keys | — : a `PATCH` body sets whole columns | — : a partial update sets whole fields | An edge: `AddGroups(g1, g2)` |
+| `add` | A field: sets it, as `replace` does. A document member under a declared pattern (`/attrs/*`): sets the member, siblings kept; its parent must be an object. A native array's end (`/tags/-`) under a declared element path (`/tags/*`): appends, as `array_append` does. A `Writable()` relation: adds keys | — : a `PATCH` body sets whole columns | — : a partial update sets whole fields | An edge: `AddGroups(g1, g2)` |
 | `remove` | A field: NULL, or a slice's or map's empty value; a nullable field only. A document member: deletes it, and it must exist. A relation: removes keys | — : a `PATCH` body sets whole columns | — : a partial update sets whole fields | A field: `ClearPhone()`; an edge: `RemoveGroup(g2)` |
 | `replace` | Sets a field, an existing document member, or a relation's whole set | A `PATCH` body | `partial=True`: the fields given | `SetAge(30)` |
 | `move` | Applies to a Go value (`ApplyValidatedPatch`); E2070 in SQL | — | — | — |
 | `copy` | Applies to a Go value; E2070 in SQL | — | — | — |
 | `test` | Applies to a Go value; E2068 in SQL, where the update's target or policy is the condition (`parse.ByFilter`, `RowUpdate.Policy`) | The `PATCH`'s filters | — | `.Where(todo.Version(v))` on an update of one row; a failed condition is `ent.IsNotFound` |
-| `array_append` | Appends one element to a native array in one statement, a missing or NULL array starting empty | — | — | `AppendInts([]int{1})`, on a JSON array field |
+| `array_append` | Appends one element to a native array in one statement, a missing or NULL array starting empty; an `add` at the array's end (`/tags/-`) is the same append | — | — | `AppendInts([]int{1})`, on a JSON array field |
 
 <!-- END rendered mapping-patch-operations -->
 
@@ -180,7 +180,7 @@ What parse refuses that one of the others accepts:
 - **Repeated list parameters** (E2067) and repeated non-equality flat parameters (E2072), each of which another server might read as first or last.
 - **Search variants.** One search parameter per request, `plainto_tsquery` in the resource's language; no per-request language, no phrase or web-search syntax, no DRF prefix (`^`, `=`, `$`, `@`).
 - **Nested rows and other aggregates.** `include` returns related keys, `expand` the related rows one hop away beside the page's rows rather than nested in each, `facets` counts; no rows two hops away, sums or averages.
-- **Writes other than updates.** No insert, upsert or delete; `move`, `copy`, `test` and edits of an array element below a field apply to a Go value only (E2068 / E2070 in SQL).
+- **Writes other than updates.** No insert, upsert or delete; `move`, `copy`, `test` and writes of an array element other than an `add` at a native array's end apply to a Go value only (E2068 / E2070 in SQL).
 
 What parse offers that the cited documentation of the others does not:
 

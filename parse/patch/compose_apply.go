@@ -218,7 +218,7 @@ func (ch *columnChange) apply(r *storedRow) (any, error) {
 	}
 	v, err := ch.stored()
 	if err != nil {
-		return nil, fmt.Errorf("marshaling value for %s: %w", ch.base.Path, err)
+		return nil, storageError(ch.base.Path, err)
 	}
 	return v, nil
 }
@@ -239,11 +239,17 @@ func (ch *columnChange) appendTo(r *storedRow) (any, error) {
 		elems = arr
 	}
 	for _, op := range ch.appends {
-		elems = append(elems, op.Value)
+		// An element no store holds names the operation appending it, as
+		// the statement's append of it does.
+		err := core.StoredInteger(op.appended())
+		if err != nil {
+			return nil, storageError(op.Path, err)
+		}
+		elems = append(elems, op.appended())
 	}
-	v, err := core.StorageValue(pathType(ch.ops[0].Schema), elems)
+	v, err := core.StorageValue(pathType(ch.ops[0].columnSchema()), elems)
 	if err != nil {
-		return nil, fmt.Errorf("marshaling value for %s: %w", ch.ops[0].Path, err)
+		return nil, storageError(ch.ops[0].Path, err)
 	}
 	return v, nil
 }

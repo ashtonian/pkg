@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,13 +126,13 @@ func TestSetRendering(t *testing.T) {
 		{"pg path decimal set", PostgresDialect{}, &FilterNode{Field: decimalPath, Op: OpIn, Value: []any{"9.5", "100"}},
 			FieldExpr(PostgresDialect{}, decimalPath) + " IN (SELECT unnest($1::text[])::numeric AS v)", []any{[]string{"9.5", "100"}}},
 		{"pg path bool set", noContainment, &FilterNode{Field: boolPath, Op: OpIn, Value: []any{true}},
-			FieldExpr(PostgresDialect{}, boolPath) + " IN (SELECT unnest($1::boolean[]) AS v)", []any{[]bool{true}}},
+			FieldExpr(PostgresDialect{}, boolPath) + " IN (SELECT unnest($1::text[])::boolean AS v)", []any{[]string{"true"}}},
 		{"pg text storage keeps the typed set", PostgresDialect{}, &FilterNode{Field: textColor, Op: OpIn, Value: []any{"red"}},
 			FieldExpr(PostgresDialect{}, textColor) + " IN (SELECT unnest($1::text[]) AS v)", []any{[]string{"red"}}},
 		{"sqlite column", SQLiteDialect{}, &FilterNode{Field: statusField, Op: OpIn, Value: []any{"a", "b"}},
-			`"items"."status" IN (SELECT value AS v FROM json_each(?1))`, []any{`["a","b"]`}},
+			`"items"."status" IN (SELECT +value AS v FROM json_each(?1))`, []any{`["a","b"]`}},
 		{"sqlite floats are REAL", SQLiteDialect{}, &FilterNode{Field: &FieldSchema{ExternalName: "score", Table: "items", Column: "score", DataType: core.FieldTypeFloat}, Op: OpNin, Value: []any{2.5, 8.172340535545245e18, 1.0}},
-			`"items"."score" NOT IN (SELECT value AS v FROM json_each(?1))`, []any{`[2.5,8.172340535545245e+18,1]`}},
+			`"items"."score" NOT IN (SELECT +value AS v FROM json_each(?1))`, []any{`[2.5,8.172340535545245e+18,1.0]`}},
 		{"sqlite decimals", SQLiteDialect{}, &FilterNode{Field: &FieldSchema{ExternalName: "amount", Table: "items", Column: "amount", DataType: core.FieldTypeDecimal}, Op: OpIn, Value: []any{"9.5"}},
 			`parse_decimal_key("items"."amount") IN (SELECT parse_decimal_key(value) FROM json_each(?1))`, []any{`["9.5"]`}},
 	}
@@ -180,26 +181,36 @@ func TestContainmentOnlyWhereSelectionIsTwoValued(t *testing.T) {
 	}
 }
 
+// An unsigned operand above int64 is a value an integer column on no
+// provider holds (core.ErrIntegerBeyondStorage): each dialect refuses it,
+// alone, in a set or in an integer array's $contains, as the request's
+// E2073 naming the field, before a statement runs.
 func TestSetMembersOutsideTheDialect(t *testing.T) {
 	big := uint64(math.MaxInt64) + 1
-	count := &FieldSchema{ExternalName: "count", Table: "items", Column: "count", DataType: core.FieldTypeInt}
+	count := &FieldSchema{ExternalName: "count", Table: "items", Column: "count", DataType: core.FieldTypeInt, NumberKind: reflect.Uint64}
+	native := &FieldSchema{ExternalName: "counts", Table: "items", Column: "counts", DataType: core.FieldTypeArray, Elem: core.FieldTypeInt, NumberKind: reflect.Uint64}
+	for _, d := range []Dialect{PostgresDialect{}, SQLiteDialect{}} {
+		for name, node := range map[string]*FilterNode{
+			"eq":       {Field: count, Op: OpEq, Value: big},
+			"in":       {Field: count, Op: OpIn, Value: []any{uint64(1), big}},
+			"contains": {Field: native, Op: OpContains, Value: []any{uint64(1), big}},
+		} {
+			_, err := NewSQLBuilder(&ResourceSchema{Name: "items"}, d).Build(&FilterAST{Root: node})
+			assertValueMismatch(t, err, node.Field.ExternalName, d.Name()+" "+name)
+		}
+	}
 
-	res := buildWhere(t, PostgresDialect{}, &FilterNode{Field: count, Op: OpIn, Value: []any{uint64(1), big}})
-	assert.Equal(t, []any{[]uint64{1, big}}, res.Args, "unsigned members above int64 bind for a numeric column")
-
-	// Each is a value the request named and the dialect cannot hold: E2073,
-	// naming the field.
-	_, err := NewSQLBuilder(&ResourceSchema{Name: "items"}, PostgresDialect{}).Build(&FilterAST{Root: &FilterNode{Field: count, Op: OpIn, Value: []any{int64(-1), big}}})
-	assertValueMismatch(t, err, "count", "no PostgreSQL integer array holds both")
-
-	_, err = NewSQLBuilder(&ResourceSchema{Name: "items"}, SQLiteDialect{}).Build(&FilterAST{Root: &FilterNode{Field: count, Op: OpIn, Value: []any{big}}})
-	assertValueMismatch(t, err, "count", "SQLite integers end at int64")
-
-	// A document's integer array takes $contains as a set of its own.
+	// A document's number is no integer column's: PostgreSQL reads the
+	// member as numeric, which holds it, while SQLite's driver binds no
+	// integer above int64.
+	member := &FieldSchema{ExternalName: "doc.n", DataType: core.FieldTypeInt, NumberKind: reflect.Uint64,
+		Path: &JSONPath{Table: "items", Column: "doc", Segments: []string{"n"}, Storage: StorageJSONB}}
+	_, err := NewSQLBuilder(&ResourceSchema{Name: "items"}, PostgresDialect{}).Build(&FilterAST{Root: &FilterNode{Field: member, Op: OpGt, Value: big}})
+	require.NoError(t, err)
 	counts := &FieldSchema{ExternalName: "doc.counts", DataType: core.FieldTypeArray, Elem: core.FieldTypeInt,
 		Path: &JSONPath{Table: "items", Column: "doc", Segments: []string{"counts"}, Storage: StorageJSON}}
 	_, err = NewSQLBuilder(&ResourceSchema{Name: "items"}, SQLiteDialect{}).Build(&FilterAST{Root: &FilterNode{Field: counts, Op: OpContains, Value: []any{big}}})
-	assertValueMismatch(t, err, "doc.counts", "a document array's set ends at int64 too")
+	assertValueMismatch(t, err, "doc.counts", "a document array's set ends at int64 on SQLite")
 }
 
 func assertValueMismatch(t *testing.T, err error, field, msg string) {

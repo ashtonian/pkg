@@ -994,7 +994,9 @@ func checkSystemFields(fields map[string]*filter.FieldSchema) error {
 // resourceColumns lists T's columns in field order with the field holding
 // each, from the parser's field walk: a field's column tag name, else the
 // generator's convention on its name; a column tag of "-" has none. Two
-// fields with one column are an error.
+// fields with one column are an error, and so is a column beginning with
+// filter.ComputedColumnPrefix in any case: SQLite folds case, and an
+// expansion's statement names its computed columns beside the table's.
 func resourceColumns(gen *core.SchemaGenerator, walk *core.StructFields) ([]string, map[string]*core.Field, error) {
 	var order []string
 	byColumn := make(map[string]*core.Field, walk.Len())
@@ -1005,6 +1007,10 @@ func resourceColumns(gen *core.SchemaGenerator, walk *core.StructFields) ([]stri
 		}
 		if !ok {
 			continue
+		}
+		prefix := filter.ComputedColumnPrefix
+		if len(col) >= len(prefix) && strings.EqualFold(col[:len(prefix)], prefix) {
+			return nil, nil, fmt.Errorf("field %s: column %q begins with %q, which names the columns parse's statements compute", f.GoName(), col, prefix)
 		}
 		if prev, dup := byColumn[col]; dup {
 			return nil, nil, fmt.Errorf("fields %s and %s are both column %q", prev.GoName(), f.GoName(), col)

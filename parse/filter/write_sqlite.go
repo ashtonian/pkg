@@ -57,8 +57,15 @@ func (SQLiteDialect) MergePatch(doc string, patch map[string]any, bind func(any)
 // ArrayAppend inserts at '$[#]' of the JSON text array, a NULL one as []. The
 // element is bound as its JSON encoding — the one a full replace writes —
 // and read back through json(): a bound SQL value would be inserted as a
-// SQL scalar, so a Go true would land as the integer 1.
-func (SQLiteDialect) ArrayAppend(array string, element any, bind func(any) string) (string, error) {
+// SQL scalar, so a Go true would land as the integer 1. An integer element
+// above int64 is core.ErrIntegerBeyondStorage, as a whole array's is.
+func (SQLiteDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+	if t.Type == core.FieldTypeInt {
+		err := core.StoredInteger(element)
+		if err != nil {
+			return "", err
+		}
+	}
 	data, err := json.Marshal(element)
 	if err != nil {
 		return "", fmt.Errorf("encoding the appended element: %w", err)
@@ -107,10 +114,12 @@ func sqliteMemberPath(member []string, bind func(any) string) string {
 
 // RelationRows reads the owners and the values each from one bound JSON
 // array with json_each: a one-column key as each row's value, a longer
-// key's columns by position from each row's array. SQLite types values by
-// the column's affinity on insert, so no row type is needed. The tenant
-// binds as a parameter of its own, and the condition true makes a WHERE
-// that parts the upsert's ON CONFLICT from a join's ON.
+// key's columns by position from each row's array, each of no affinity
+// (sqliteMember). SQLite types values by the column's affinity on insert,
+// so no row type is needed, and a pair's column compares with them as with
+// a bound parameter. The tenant binds as a parameter of its own, and the
+// condition true makes a WHERE that parts the upsert's ON CONFLICT from a
+// join's ON.
 func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
 	bindKeys := func(keys []core.Key) (string, error) {
 		var doc any = keys
@@ -137,7 +146,7 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 	}
 	read := func(alias string, width int) []string {
 		if width == 1 {
-			columns := []string{alias + ".value"}
+			columns := []string{sqliteMember(alias + ".value")}
 			return columns
 		}
 		positions := make([]string, width)

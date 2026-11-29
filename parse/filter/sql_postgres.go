@@ -3,14 +3,11 @@ package filter
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"reflect"
 	"slices"
 	"strconv"
-	"time"
-	"uuid"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/parse/core"
@@ -75,6 +72,10 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 		sql, _, err := comparison(expr, op, nil, bind)
 		return sql, err
 	}
+	err := storedIntegers(field, value)
+	if err != nil {
+		return "", err
+	}
 	switch {
 	case field.DataType == core.FieldTypeGeo:
 		return d.geoCondition(field, op, value, bind)
@@ -106,13 +107,12 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 		if op != OpContains {
 			return "", unsupportedOperator(field, op)
 		}
-		arr, err := pgFieldArray(field, field.Elem, value)
+		texts, err := pgTexts(core.TypeInfo{Type: field.Elem, NumberKind: field.NumberKind}, value)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("field %s: %w", field.ExternalName, err)
 		}
-		// The parameter takes the column's array type; the typed Go slice
-		// encodes into it.
-		return expr + " @> " + bind(arr), nil
+		// The parameter takes the column's array type, which reads the texts.
+		return expr + " @> " + bind(texts), nil
 	}
 
 	switch op {
@@ -151,19 +151,27 @@ func (d PostgresDialect) Condition(field *FieldSchema, op FilterOperator, value 
 		}
 		return "", unsupportedOperator(field, op)
 	}
-	if sql, ok, err := comparison(expr, op, value, bind); ok {
+	operand := value
+	if core.IsKeyType(field.DataType) {
+		operand, err = pgParam(core.TypeInfo{Type: field.DataType, NumberKind: field.NumberKind}, value)
+		if err != nil {
+			return "", fmt.Errorf("field %s: %w", field.ExternalName, err)
+		}
+	}
+	sql, ok, err := comparison(expr, op, operand, bind)
+	if ok {
 		return sql, err
 	}
 	return "", unsupportedOperator(field, op)
 }
 
 // membership renders a set, bound as one array parameter. A column compares
-// with `= ANY`, the parameter taking the column's own array type, so the
-// column's equality applies and its index serves the set. A path's value
-// has the type PathExpr renders, so its set joins the array unnested to
-// that type (setRows): a hash serves it in every plan, where under a
-// generic plan `= ANY` probes a parameter's array member by member for each
-// row.
+// with `= ANY` its members' canonical text (pgSetParam), the parameter
+// taking the column's own array type, so the column's equality applies and
+// its index serves the set. A path's value has the type PathExpr renders,
+// so its set joins the array unnested to that type (setRows): a hash serves
+// it in every plan, where under a generic plan `= ANY` probes a parameter's
+// array member by member for each row.
 func (d PostgresDialect) memberSet(field *FieldSchema, members []any, in bool, bind func(any) string) (string, error) {
 	expr := FieldExpr(d, field)
 	if field.Path != nil {
@@ -176,19 +184,9 @@ func (d PostgresDialect) memberSet(field *FieldSchema, members []any, in bool, b
 		}
 		return expr + " NOT IN (" + set + ")", nil
 	}
-	var param string
-	if field.DataType == core.FieldTypeDecimal {
-		arr, err := typedSlice(members, core.DecimalText)
-		if err != nil {
-			return "", fmt.Errorf("field %s: %w", field.ExternalName, err)
-		}
-		param = bind(arr) + "::text[]::numeric[]"
-	} else {
-		arr, err := pgFieldArray(field, field.DataType, members)
-		if err != nil {
-			return "", err
-		}
-		param = bind(arr)
+	param, err := pgSetParam(field, members, bind)
+	if err != nil {
+		return "", err
 	}
 	if in {
 		return expr + " = ANY(" + param + ")", nil
@@ -196,14 +194,14 @@ func (d PostgresDialect) memberSet(field *FieldSchema, members []any, in bool, b
 	return expr + " <> ALL(" + param + ")", nil
 }
 
-// setRows is a path's set members, bound as one array parameter, unnested
-// to rows of v, the type PathExpr reads the path as.
+// setRows is a path's set members, bound as one text array parameter,
+// unnested to rows of v, the type PathExpr reads the path as.
 func (d PostgresDialect) setRows(field *FieldSchema, members []any, bind func(any) string) (string, error) {
 	if field.Path == nil {
 		return "", fmt.Errorf("field %s: a set is read as rows only for a path", field.ExternalName)
 	}
 	var set string
-	var arr any
+	var arr []string
 	var err error
 	switch field.DataType {
 	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal:
@@ -211,8 +209,8 @@ func (d PostgresDialect) setRows(field *FieldSchema, members []any, bind func(an
 		arr, err = typedSlice(members, core.DecimalText)
 		set = "unnest(" + bind(arr) + "::text[])::numeric"
 	case core.FieldTypeBool:
-		arr, err = pgArray(core.FieldTypeBool, members)
-		set = "unnest(" + bind(arr) + "::boolean[])"
+		arr, err = typedSlice(members, func(v any) (string, error) { return core.CanonicalText(core.TypeInfo{Type: core.FieldTypeBool}, v) })
+		set = "unnest(" + bind(arr) + "::text[])::boolean"
 	default: // string, timestamp and UUID members compare as their canonical text
 		arr, err = typedSlice(members, func(v any) (string, error) { return textValue(OpIn, v) })
 		set = "unnest(" + bind(arr) + "::text[])"
@@ -311,115 +309,96 @@ func containmentFragment(segs []string, value any) (string, error) {
 	return string(b), nil
 }
 
-// errNoCommonInteger is a set of integers no PostgreSQL integer array holds:
-// a negative value beside one above int64.
-var errNoCommonInteger = errors.New("no PostgreSQL integer type holds every value")
-
-// pgFieldArray is pgArray for a request operand of field: a set no
-// PostgreSQL integer array holds is the request's E2073, as a typed field's
-// Go kind refuses one of its values.
-func pgFieldArray(field *FieldSchema, elem core.FieldType, value any) (any, error) {
-	arr, err := pgArray(elem, value)
-	if errors.Is(err, errNoCommonInteger) {
-		return nil, valueMismatch(field, err)
+// pgParam is v, a value of a column of type t, as a PostgreSQL parameter
+// carries it: NULL, or the value's text (pgText), which the parameter's
+// type — the column's, or a cast's where no column types it — reads
+// whatever type stores the field (a date in a text column, an integer in
+// a text one). pgx encodes a typed Go value only into its own type's
+// column, and into another as a text that differs by query mode (a
+// time.Time's Go String in a text column), so no field value binds as one.
+func pgParam(t core.TypeInfo, v any) (any, error) {
+	text, present, err := pgValueText(t, v)
+	if err != nil || !present {
+		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("field %s: %w", field.ExternalName, err)
-	}
-	return arr, nil
+	return text, nil
 }
 
-// pgArray converts normalized array elements into the typed slice pgx
-// encodes as the column's array type. UUIDs bind as their canonical text:
-// pgx encodes a []string into uuid[] in every query mode, while a slice of a
-// UUID type needs a type registration the caller's connection may not have.
-func pgArray(elem core.FieldType, value any) (any, error) {
+// pgValueText is v, a value of a column of type t, as its text (pgText),
+// present false where v is NULL.
+func pgValueText(t core.TypeInfo, v any) (text string, present bool, err error) {
+	kind := t.NumberKind
+	if t.Type == core.FieldTypeFloat {
+		// The float as it is, not rounded to a float32 field's precision:
+		// pgText writes it exactly, which a real column then rounds.
+		kind = reflect.Invalid
+	}
+	held, present, err := core.StoredScalar(t.Type, kind, v)
+	if err != nil || !present {
+		return "", false, err
+	}
+	text, err = pgText(t, held)
+	if err != nil {
+		return "", false, err
+	}
+	return text, true, nil
+}
+
+// pgText is held, a value of a column of type t in its canonical form
+// (core.StoredScalar), as text: its canonical text (core.CanonicalText),
+// but a float's shortest text that reads back as the same float64
+// (strconv's 'g', -1), -0 kept, and the non-finite values float8 holds as
+// float8 and numeric spell them (NaN, Infinity, -Infinity), as is a
+// decimal column's (core.NonFinite).
+func pgText(t core.TypeInfo, held any) (string, error) {
+	switch {
+	case t.Type == core.FieldTypeFloat:
+		f, ok := held.(float64)
+		if !ok {
+			return "", fmt.Errorf("float value %s has no text", gowalker.TypeText(reflect.TypeOf(held)))
+		}
+		return pgFloatText(f), nil
+	case core.NonFinite(t.Type, held):
+		return held.(string), nil
+	}
+	return core.CanonicalText(t, held)
+}
+
+// pgFloatText is f as float8's input reads it back bit for bit: the
+// shortest decimal that rounds to f, NaN and the infinities as float8
+// spells them.
+func pgFloatText(f float64) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "Infinity"
+	case math.IsInf(f, -1):
+		return "-Infinity"
+	}
+	return strconv.FormatFloat(f, 'g', -1, 64)
+}
+
+// pgTexts is value, a list of elem values, as the text array a parameter
+// of the column's array type reads: each element's text (pgValueText). No
+// element type has a text for NULL, so a NULL element is an error.
+func pgTexts(elem core.TypeInfo, value any) ([]string, error) {
 	items, ok := core.AnySlice(value)
 	if !ok {
 		return nil, fmt.Errorf("an array column requires an array value, got %s", gowalker.TypeText(reflect.TypeOf(value)))
 	}
-	switch elem {
-	case core.FieldTypeString:
-		return typedSlice(items, func(v any) (string, error) { return textValue(OpContains, v) })
-	case core.FieldTypeUUID:
-		return typedSlice(items, func(v any) (string, error) {
-			s, err := textValue(OpContains, v)
-			if err != nil {
-				return "", err
-			}
-			id, err := uuid.Parse(s)
-			if err != nil {
-				return "", err
-			}
-			return id.String(), nil
-		})
-	case core.FieldTypeDate:
-		return typedSlice(items, func(v any) (time.Time, error) {
-			normalized, err := core.NormalizeScalar(core.FieldTypeDate, reflect.Invalid, v)
-			if err != nil {
-				return time.Time{}, err
-			}
-			return time.Parse(time.DateOnly, normalized.(string))
-		})
-	case core.FieldTypeTimestamp:
-		return typedSlice(items, func(v any) (time.Time, error) {
-			s, err := textValue(OpContains, v)
-			if err != nil {
-				return time.Time{}, err
-			}
-			return time.Parse(time.RFC3339Nano, s)
-		})
-	case core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr:
-		// Canonical text, which the column's array type parses, and which an
-		// interval's canonical text array compares as written.
-		return typedSlice(items, func(v any) (string, error) {
-			canonical, err := core.NormalizeScalar(elem, reflect.Invalid, v)
-			if err != nil {
-				return "", err
-			}
-			s, ok := canonical.(string)
-			if !ok {
-				return "", fmt.Errorf("array element %v has no %s text", v, elem)
-			}
-			return s, nil
-		})
-	case core.FieldTypeInt:
-		if i := slices.IndexFunc(items, func(v any) bool { n, ok := v.(uint64); return ok && n > math.MaxInt64 }); i >= 0 {
-			// An unsigned field's values above int64, for a numeric column.
-			return typedSlice(items, func(v any) (uint64, error) {
-				switch n := v.(type) {
-				case uint64:
-					return n, nil
-				case int64:
-					if n >= 0 {
-						return uint64(n), nil
-					}
-					return 0, fmt.Errorf("%w: %d and %v", errNoCommonInteger, n, items[i])
-				}
-				return 0, fmt.Errorf("array element %v is not an integer", v)
-			})
+	texts := make([]string, len(items))
+	for i, v := range items {
+		text, present, err := pgValueText(elem, v)
+		if err != nil {
+			return nil, fmt.Errorf("array element %d: %w", i, err)
 		}
-		return typedSlice(items, func(v any) (int64, error) {
-			switch n := v.(type) {
-			case int64:
-				return n, nil
-			case uint64:
-				return int64(n), nil // at most math.MaxInt64: checked above
-			}
-			return 0, fmt.Errorf("array element %v is not an integer", v)
-		})
-	case core.FieldTypeFloat:
-		return typedSlice(items, func(v any) (float64, error) { return core.NormalizeFloat(v, 0) })
-	case core.FieldTypeBool:
-		return typedSlice(items, func(v any) (bool, error) {
-			b, ok := v.(bool)
-			if !ok {
-				return false, fmt.Errorf("array element %v is not a boolean", v)
-			}
-			return b, nil
-		})
+		if !present {
+			return nil, fmt.Errorf("array element %d is NULL, which a %s array parameter cannot hold", i, elem.Type)
+		}
+		texts[i] = text
 	}
-	return nil, fmt.Errorf("arrays of %s have no PostgreSQL array type", elem)
+	return texts, nil
 }
 
 // elementType is the one scalar type every normalized element of value has,
@@ -474,6 +453,9 @@ func (d PostgresDialect) geoCondition(field *FieldSchema, op FilterOperator, val
 	if err != nil {
 		return "", err
 	}
+	// A coordinate or a distance is a float8 its text names exactly
+	// (pgFloatText), cast since no column types it.
+	number := func(f float64) string { return bind(pgFloatText(f)) + "::double precision" }
 	switch v := value.(type) {
 	case *GeoDistance:
 		if op != OpNear {
@@ -483,11 +465,11 @@ func (d PostgresDialect) geoCondition(field *FieldSchema, op FilterOperator, val
 		if err != nil {
 			return "", err
 		}
-		center := "ST_SetSRID(ST_MakePoint(" + bind(v.Lon) + ", " + bind(v.Lat) + "), 4326)::geography"
-		return "ST_DWithin(" + pgGeography(d, field) + ", " + center + ", " + bind(meters) + ")", nil
+		center := "ST_SetSRID(ST_MakePoint(" + number(v.Lon) + ", " + number(v.Lat) + "), 4326)::geography"
+		return "ST_DWithin(" + pgGeography(d, field) + ", " + center + ", " + number(meters) + ")", nil
 	case *GeoBoundingBox:
-		envelope := "ST_MakeEnvelope(" + bind(v.TopLeft.Lon) + ", " + bind(v.BottomRight.Lat) + ", " +
-			bind(v.BottomRight.Lon) + ", " + bind(v.TopLeft.Lat) + ", 4326)"
+		envelope := "ST_MakeEnvelope(" + number(v.TopLeft.Lon) + ", " + number(v.BottomRight.Lat) + ", " +
+			number(v.BottomRight.Lon) + ", " + number(v.TopLeft.Lat) + ", 4326)"
 		return pgShapePredicate(d, field, op, envelope)
 	case *GeoPolygon:
 		return pgShapePredicate(d, field, op, "ST_GeomFromText("+bind(polygonWKT(v))+", 4326)")
@@ -543,29 +525,27 @@ func pgJSONBPoint(d dialect.Dialect, field *FieldSchema) string {
 		field.sql(d), d.QuoteLiteral(lonKey), field.sql(d), d.QuoteLiteral(latKey))
 }
 
-// MarshalValue serializes a value for PostgreSQL parameter binding.
-//
-// pgx handles per-column-type encoding from Go values: Go slices like
-// []string / []int become native PG arrays (text[], int[], uuid[]),
-// while maps and unknown structs become JSONB via pgx's default codec.
-// Pre-marshaling to JSON text breaks native array columns, which reject
-// the JSON literal `"[]"` (PG expects `'{}'`).
-//
-// Map/object payloads still need an up-front JSON encode because pgx
-// can't decide between a hstore and a JSONB column for an arbitrary
-// map[string]any without an OID hint, and the project standardizes on
-// JSONB for those.
+// MarshalValue is value as a PostgreSQL parameter for a column of type t,
+// which types the parameter: a scalar's text (pgParam), a native array's
+// elements' texts, read by the column's array type, a document's JSON text.
+// One text in every query mode, whatever type stores the field: pgx
+// encodes a typed Go value only into its own type's column, and into any
+// other as a text that differs by mode. A Valuer of an array or a
+// document writes its own encoding. An integer, or an integer array's
+// element, above int64 is core.ErrIntegerBeyondStorage: no PostgreSQL
+// integer column holds it, so the write would fail once it ran.
 func (d PostgresDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
-	if t.Type == core.FieldTypeDate {
-		normalized, err := boundScalar(core.FieldTypeDate, value)
-		if err != nil || normalized == nil {
-			return normalized, err
+	if t.Type == core.FieldTypeInt || t.Type == core.FieldTypeArray && t.Elem == core.FieldTypeInt {
+		err := core.StoredInteger(value)
+		if err != nil {
+			return nil, err
 		}
-		return time.Parse(time.DateOnly, normalized.(string))
 	}
-
+	if core.IsKeyType(t.Type) {
+		return pgParam(t, value)
+	}
 	if _, ok := value.(driver.Valuer); ok && !t.SQLType.IsJSON() {
-		return value, nil // a database value the driver encodes, not a document
+		return value, nil
 	}
 	switch t.Type {
 	case core.FieldTypeJSON, core.FieldTypeObject:
@@ -575,20 +555,20 @@ func (d PostgresDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
 		}
 		return string(b), nil
 	case core.FieldTypeArray:
-		// A typed slice: pgx encodes it in every query mode, including
-		// QueryExecModeExec and the simple protocol, where no statement
-		// description tells it the column's type and []any cannot be encoded.
-		elem := t.Elem
-		if elem == "" {
-			elem = elementType(value) // a hand-built schema naming no element type
+		held, err := core.Deref(value)
+		if err != nil || held == nil {
+			return nil, err
 		}
-		if elem == "" {
+		elem := core.TypeInfo{Type: t.Elem, NumberKind: t.NumberKind}
+		if elem.Type == "" {
+			elem.Type = elementType(held) // a hand-built schema naming no element type
+		}
+		if !core.IsKeyType(elem.Type) {
 			return value, nil
 		}
-		return pgArray(elem, value)
-	default:
-		return value, nil
+		return pgTexts(elem, held)
 	}
+	return value, nil
 }
 
 // StoresAsText reports false: PostgreSQL stores every value in a type of

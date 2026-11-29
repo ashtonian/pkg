@@ -35,9 +35,9 @@ func TestBuildFacetQuery_Postgres(t *testing.T) {
 		"WITH base AS MATERIALIZED",
 		`"items"."status" AS facet__0`,
 		`"items"."owner_id"::text AS facet__1`,
-		`CASE WHEN "items"."price" >= $2 AND "items"."price" < $3 THEN '0-50'`,
-		`"items"."price" >= $4 AND "items"."price" < $5 THEN '50-100'`,
-		`"items"."price" >= $6 THEN '100+' END AS facet__2`,
+		`CASE WHEN "items"."price" >= $2::numeric AND "items"."price" < $3::numeric THEN '0-50'`,
+		`"items"."price" >= $4::numeric AND "items"."price" < $5::numeric THEN '50-100'`,
+		`"items"."price" >= $6::numeric THEN '100+' END AS facet__2`,
 		`FROM "items" WHERE "items"."tenant_id" = $1)`,
 		"SELECT 'status' AS facet_field",
 		"ORDER BY c DESC, facet__0 COLLATE pg_c_utf8 LIMIT 25",
@@ -62,6 +62,8 @@ func TestBuildFacetQuery_Postgres(t *testing.T) {
 	if q.Args[0] != "t1" {
 		t.Errorf("first arg = %v, want t1", q.Args[0])
 	}
+	// The bounds bind as their decimal text, compared as numeric by value.
+	assert.Equal(t, []any{"0", "50", "50", "100", "100"}, q.Args[1:])
 }
 
 func TestBuildFacetQuery_SQLite(t *testing.T) {

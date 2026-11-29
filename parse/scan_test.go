@@ -314,12 +314,8 @@ func TestStoredValues_FacetsCursorsAndRelationsAgree(t *testing.T) {
 			stmts, err := patch.RenderRelationOp(op, filter.PostgresDialect{}, []core.Key{{"w1"}}, patch.RenderRelationOpOptions{})
 			require.NoError(t, err, "relation")
 			require.Len(t, stmts, 1)
-			bound := reflect.ValueOf(stmts[0].Args[len(stmts[0].Args)-1])
-			require.Equal(t, reflect.Slice, bound.Kind(), "the targets bind as one array")
-			require.Equal(t, 1, bound.Len())
-			relationText, err := core.CanonicalText(info, bound.Index(0).Interface())
-			require.NoError(t, err, "relation")
-			assert.Equal(t, tc.want, relationText, "relation")
+			bound := stmts[0].Args[len(stmts[0].Args)-1]
+			assert.Equal(t, []string{tc.want}, bound, "relation: the targets bind as one array of their canonical text")
 		})
 	}
 }

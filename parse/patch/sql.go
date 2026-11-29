@@ -191,8 +191,9 @@ func (cfg *patchSQLConfig) now() time.Time {
 //
 // Scalar-column operations fold, in order, into ONE assignment per column:
 // replace/add set the column to the value, remove sets it to NULL,
-// array_append appends and an RFC 7396 merge merges into whatever the
-// column holds at that point in the sequence. One assignment per operation
+// array_append and an add at a native array's end ("/tags/-") append, and
+// an RFC 7396 merge merges into whatever the column holds at that point in
+// the sequence. One assignment per operation
 // would lose every write but the last to a repeated column (SQLite keeps
 // the last duplicate assignment). Operations before a column's final
 // replace/add/remove are overwritten and bind no placeholder. Columns appear
@@ -215,9 +216,9 @@ func (cfg *patchSQLConfig) now() time.Time {
 // reports it.
 //
 // Operations SQL cannot express are rejected, never skipped: test (E2068),
-// move/copy, an array element and a member whose name reads as an array
-// index where the document's type does not make its parent an object
-// (E2070). Apply those through the typed document path instead. What the
+// move/copy, an array element other than an add at a native array's end,
+// and a member whose name reads as an array index where the document's
+// type does not make its parent an object (E2070). Apply those through the typed document path instead. What the
 // composition refuses is refused before anything is rendered, so a patch
 // every store refuses is refused alike whatever dialect it is rendered for.
 func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
@@ -335,6 +336,18 @@ func dialectError(what, path string, err error) error {
 	return pe
 }
 
+// storageError is err, from writing the value at path as its column stores
+// it, as the write's error: a value no provider stores
+// (core.ErrIntegerBeyondStorage) is the request's E2077 naming path, before
+// any statement runs; anything else is the server's.
+func storageError(path string, err error) error {
+	if errors.Is(err, core.ErrIntegerBeyondStorage) {
+		return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("value for %s: %v", path, err),
+			core.WithPath(path), core.WithCause(err))
+	}
+	return fmt.Errorf("marshaling value for %s: %w", path, err)
+}
+
 // fieldPath is the path of the field op writes, or a member of.
 func fieldPath(op *PatchOperation) string {
 	tokens, err := core.ParsePointer(op.Path)
@@ -448,10 +461,10 @@ type SQLDialect interface {
 	// merges as {} (RFC 7396 §2).
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
 
-	// ArrayAppend appends element to the native array expression array, a
-	// NULL array as an empty one, so the first append to a fresh column
-	// yields a one-element array.
-	ArrayAppend(array string, element any, bind func(any) string) (string, error)
+	// ArrayAppend appends element, a value of the array's element type t,
+	// to the native array expression array, a NULL array as an empty one,
+	// so the first append to a fresh column yields a one-element array.
+	ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
 
 	// MemberDocument is the JSON document column expression expr holds,
 	// as the member methods read and write it.
@@ -514,9 +527,14 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		return merged, nil
 	case changeAppend:
 		expr := col
+		array := pathType(ch.ops[0].columnSchema())
+		elem := core.TypeInfo{Type: array.Elem, NumberKind: array.NumberKind}
 		for _, op := range ch.appends {
 			var err error
-			expr, err = b.dialect.ArrayAppend(expr, op.Value, b.bind)
+			expr, err = b.dialect.ArrayAppend(expr, op.appended(), elem, b.bind)
+			if errors.Is(err, core.ErrIntegerBeyondStorage) {
+				return columnWrite{}, storageError(op.Path, err)
+			}
 			if err != nil {
 				return columnWrite{}, dialectError(string(op.Op), op.Path, err)
 			}
@@ -547,7 +565,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	}
 	val, err := b.dialect.MarshalValue(ch.value, pathType(ch.base.Schema))
 	if err != nil {
-		return columnWrite{}, fmt.Errorf("marshaling value for %s: %w", ch.base.Path, err)
+		return columnWrite{}, storageError(ch.base.Path, err)
 	}
 	bound := columnWrite{expr: b.bind(val), schema: ch.schema}
 	return bound, nil
@@ -585,8 +603,9 @@ func relationVerbFromOp(op PatchOp) (RelationVerb, error) {
 }
 
 func columnName(op *PatchOperation) (string, error) {
-	if op.Schema != nil && op.Schema.SQLColumn != "" {
-		return op.Schema.SQLColumn, nil
+	schema := op.columnSchema()
+	if schema != nil && schema.SQLColumn != "" {
+		return schema.SQLColumn, nil
 	}
 	// The request's path text is never a SQL identifier.
 	return "", fmt.Errorf("path %s: %w", op.Path, ErrSQLColumnMissing)

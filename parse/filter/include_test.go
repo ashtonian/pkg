@@ -70,21 +70,13 @@ func TestBuildIncludeQuery_Postgres_TenantScoped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if !strings.Contains(q.SQL, `FROM "widget_tags" j`) {
-		t.Errorf("missing junction FROM clause: %s", q.SQL)
-	}
-	if !strings.Contains(q.SQL, `"j"."widget_id" = ANY($1)`) {
-		t.Errorf("missing the owner key set: %s", q.SQL)
-	}
-	if !strings.Contains(q.SQL, `"j"."tenant_id" = $2`) {
-		t.Errorf("expected tenant predicate after the key set, got: %s", q.SQL)
-	}
-	if !strings.Contains(q.SQL, "WHERE include_rank <= 101 ORDER BY include__.owner_pk, include__.target_id") {
-		t.Errorf("expected the default per-owner cap and a stable ORDER BY: %s", q.SQL)
-	}
-	if want := []any{[]string{"w1", "w2"}, "tenant-A"}; !reflect.DeepEqual(q.Args, want) {
-		t.Errorf("want one key set and the tenant %v, got %v", want, q.Args)
-	}
+	require.Equal(t, `SELECT CAST("owners__"."parse__owner" AS TEXT), CAST(include__.parse__target AS TEXT) `+
+		`FROM unnest(COALESCE($1, ARRAY[(NULL::"widget_tags")."widget_id"])) AS "owners__"("parse__owner") `+
+		`CROSS JOIN LATERAL (SELECT DISTINCT ON (parse__target) "j"."tag_id" COLLATE pg_c_utf8 AS parse__target FROM "widget_tags" j `+
+		`WHERE "j"."widget_id" = "owners__"."parse__owner" AND "j"."tenant_id" = $2 ORDER BY parse__target LIMIT 101) include__ `+
+		`ORDER BY "owners__"."parse__owner" COLLATE pg_c_utf8, include__.parse__target`, q.SQL,
+		"each owner's pairs to the default cap and one past it, in the tenant")
+	require.Equal(t, []any{[]string{"w1", "w2"}, "tenant-A"}, q.Args, "one owner set and the tenant")
 }
 
 // A tenant-scoped include with no tenant bound fails closed; the predicate
@@ -194,6 +186,26 @@ func TestIncludeQueryScan_GroupsByOwnerAndReportsTruncation(t *testing.T) {
 	}
 }
 
+// Two rows of one owner naming one key are two spellings of one target
+// row: Scan names it once, and both spend a place of the cap.
+func TestIncludeQueryScan_NamesARowOfTwoSpellingsOnce(t *testing.T) {
+	rows := &fakeRows{rows: [][2]string{
+		{"w1", "abc"}, {"w1", "abc"}, {"w1", "def"},
+		{"w2", "abc"}, {"w2", "abc"},
+	}}
+	out, err := filter.IncludeQuery{Limit: 2}.Scan(rows)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	want := map[string][]string{"w1": {"abc"}, "w2": {"abc"}}
+	if !reflect.DeepEqual(out.IDs, want) {
+		t.Errorf("IDs = %v, want %v", out.IDs, want)
+	}
+	if !slices.Equal(out.Truncated, []string{"w1"}) {
+		t.Errorf("Truncated = %v, want [w1]", out.Truncated)
+	}
+}
+
 func TestBuildIncludeQuery_CapsInSQL(t *testing.T) {
 	schema, err := filter.GenerateFilterSchema[widgetIncludable](core.NewSchemaGenerator())
 	if err != nil {
@@ -205,10 +217,14 @@ func TestBuildIncludeQuery_CapsInSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if !strings.Contains(q.SQL, "ROW_NUMBER() OVER (PARTITION BY owner_pk ORDER BY target_id)") || !strings.Contains(q.SQL, "include_rank <= 3") ||
-		!strings.Contains(q.SQL, `SELECT DISTINCT "j"."widget_id" AS owner_pk, "j"."tag_id" COLLATE BINARY AS target_id`) {
-		t.Errorf("expected a per-owner window cap of 2 over distinct pairs: %s", q.SQL)
-	}
+	require.Equal(t, `SELECT CAST(include__.parse__owner AS TEXT), CAST(include__.parse__target AS TEXT) `+
+		`FROM (SELECT DISTINCT +"keys__"."value" AS parse__owner, "pair__"."tag_id" COLLATE BINARY AS parse__target `+
+		`FROM json_each(?1) AS "keys__" JOIN "widget_tags" pair__ ON "pair__"."widget_id" = +"keys__"."value" `+
+		`WHERE "pair__"."tag_id" COLLATE BINARY IN (SELECT DISTINCT "j"."tag_id" COLLATE BINARY AS parse__target FROM "widget_tags" j `+
+		`WHERE "j"."widget_id" = +"keys__"."value" ORDER BY "j"."tag_id" COLLATE BINARY LIMIT 3)) include__ `+
+		`ORDER BY include__.parse__owner COLLATE BINARY, include__.parse__target`, q.SQL,
+		"a list of each owner's first distinct pairs, one past the cap of 2, and the junction's rows by it")
+	require.Equal(t, []any{`["w1"]`}, q.Args)
 }
 
 func TestParseIncludes(t *testing.T) {

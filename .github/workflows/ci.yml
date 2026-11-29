@@ -176,6 +176,7 @@ jobs:
               "parse/testdata/sdk_wire.json": ["./parse/client", "./parse/client/resource", "./parse/parsepgx", "./parse/parsesql"],
               "parse/testdata/error_codes.json": ["./parse/client"],
               "parse/testdata/schema_document.json": ["./parse/client"],
+              "parse/testdata/expand_conformance.json": ["./parse/client"],
               "parse/testdata/client_requests.json": ["./parse/client", "./parse/parsepgx", "./parse/parsesql"],
               "parse/core/code.go": ["./parse/client"],
               "parse/docs/*.md": ["./parse"],

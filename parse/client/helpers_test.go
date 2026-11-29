@@ -39,6 +39,7 @@ const (
 	filterConformancePath = "../testdata/filter_conformance.json"
 	patchConformancePath  = "../testdata/patch_conformance.json"
 	clientRequestsPath    = "../testdata/client_requests.json"
+	expandConformancePath = "../testdata/expand_conformance.json"
 )
 
 // readCorpus reads one of parse's corpora. Outside the repository, where a

@@ -141,6 +141,29 @@ func numberKeys(t *testing.T, engine Engine) {
 	})
 }
 
+// rangeBoundRecord is an integer column faceted into ranges whose bounds
+// are fractional.
+type rangeBoundRecord struct {
+	ID string `json:"id" db:"id" parse:"filter"`
+	N  int64  `json:"n"  db:"n"  parse:"filter,facet" facet:"range:0-2.5,2.5-7.5,7.5+"`
+}
+
+// A range facet compares an integer column with its bounds by value, the
+// bound neither truncated nor rounded to the column's type: 2 falls below
+// 2.5, 3 and 7 between 2.5 and 7.5, and 8 above it, on every backend.
+func rangeFacetFractionalBounds(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		_, db := b.open(t)
+		schema, err := filter.GenerateFilterSchema[rangeBoundRecord](core.NewSchemaGenerator())
+		require.NoError(t, err)
+		table := schemaTable(schema)
+		records := []rangeBoundRecord{{ID: "a", N: 2}, {ID: "b", N: 3}, {ID: "c", N: 7}, {ID: "d", N: 8}}
+		b.load(t, db, table, recordRows(t, table, records))
+		got := facetCounts(t, db, b.dialect, schema, "n")
+		assert.Equal(t, map[string]map[string]int64{"n": {"0-2.5": 1, "2.5-7.5": 2, "7.5+": 1}}, got)
+	})
+}
+
 // Facets over paths on each backend: every PathFacets facet over
 // PathRecords in one facet query, and each order's keys.
 func pathFacets(t *testing.T, engine Engine) {
@@ -386,10 +409,29 @@ func buildFacetQueryRelationFacetNumbersTieByValue(t *testing.T, engine Engine) 
 // memory provider compares by code point alone.
 func buildFacetQueryRelationFacetKeysByCodePoint(t *testing.T, engine Engine) {
 	b := sqlBackendOf(engine)
+	if b.engine != Postgres {
+		relationFacetKeysByCodePoint(t, b, caseInsensitiveText)
+		return
+	}
+	t.Run("a column of no case", func(t *testing.T) { relationFacetKeysByCodePoint(t, b, caseInsensitiveText) })
+	// citext casts to text by a conversion, where a collated text's cast
+	// to text is none.
+	t.Run("a citext column", func(t *testing.T) {
+		relationFacetKeysByCodePoint(t, b, func(t *testing.T, _ sqlBackend, db *sql.DB) string {
+			dbtest.Exec(t, db, `CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`)
+			return "citext"
+		})
+	})
+}
+
+// relationFacetKeysByCodePoint counts a relation facet over a junction
+// column of the type tagType creates, which compares case-insensitively on
+// a SQL engine.
+func relationFacetKeysByCodePoint(t *testing.T, b sqlBackend, tagType func(*testing.T, sqlBackend, *sql.DB) string) {
 	db := b.db(t)
 	tag := column[string]("tag").required()
 	if b.engine != Memory {
-		tag = tag.holding(b.engine, caseInsensitiveText(t, b, db))
+		tag = tag.holding(b.engine, tagType(t, b, db))
 	}
 	b.load(t, db, sqlTable{name: "items", key: []string{"id"}, columns: []sqlColumn{column[string]("id")}}, [][]any{{"a"}, {"b"}, {"c"}})
 	b.load(t, db, sqlTable{name: "item_tags", columns: []sqlColumn{column[string]("item_id").required(), tag}}, [][]any{{"a", "Red"}, {"b", "red"}, {"c", "red"}})
@@ -493,8 +535,8 @@ func buildFacetQueryRelationFacetTargetKeyOfSeveralColumns(t *testing.T, engine 
 			want    string
 			group   string
 		}{
-			{"postgres", filter.PostgresDialect{}, `array_to_json(ARRAY[`, `GROUP BY ("j"."warehouse_id" COLLATE pg_c_utf8), ("j"."sku" COLLATE pg_c_utf8)`},
-			{"sqlite", filter.SQLiteDialect{}, `json_array(`, `GROUP BY ("j"."warehouse_id" COLLATE BINARY), ("j"."sku" COLLATE BINARY)`},
+			{"postgres", filter.PostgresDialect{}, `array_to_json(ARRAY[`, `GROUP BY ("j"."warehouse_id"::text COLLATE pg_c_utf8), ("j"."sku"::text COLLATE pg_c_utf8)`},
+			{"sqlite", filter.SQLiteDialect{}, `json_array(`, `GROUP BY (CAST("j"."warehouse_id" AS TEXT) COLLATE BINARY), (CAST("j"."sku" AS TEXT) COLLATE BINARY)`},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				b.sqlOnly(t, "asserts the facet statement's SQL")

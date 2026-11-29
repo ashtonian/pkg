@@ -850,13 +850,16 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 				return err
 			}
 			i++
-		case op.Op == PatchOpArrayAppend:
-			// Translated to `add <path>/-`, preceded by `add <path> []` when
-			// the array is missing or null at this step: the SQL backends'
-			// COALESCE to empty.
-			steps := []map[string]any{addOp(op.Path+"/-", op.Value)}
-			if current, ok := pointerValue(doc, op.Path); !ok || current == nil {
-				steps = append([]map[string]any{addOp(op.Path, []any{})}, steps...)
+		case op.appends():
+			// An append, and an add at a native array's end, is `add
+			// <array>/-`, preceded by `add <array> []` when the array is
+			// missing or null at this step: the SQL backends' COALESCE to
+			// empty.
+			array := op.arrayPath()
+			steps := []map[string]any{addOp(array+"/-", op.appended())}
+			current, ok := pointerValue(doc, array)
+			if !ok || current == nil {
+				steps = append([]map[string]any{addOp(array, []any{})}, steps...)
 			}
 			doc, err = run.apply(doc, steps, slices.Repeat([]int{i}, len(steps)))
 			if err != nil {
@@ -869,7 +872,7 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 				wire    []map[string]any
 				indexes []int
 			)
-			for j < len(ops) && !ops[j].Merge && ops[j].Op != PatchOpTest && ops[j].Op != PatchOpArrayAppend && ops[j].Op != PatchOpCopy && ops[j].Op != PatchOpMove {
+			for j < len(ops) && !ops[j].Merge && ops[j].Op != PatchOpTest && !ops[j].appends() && ops[j].Op != PatchOpCopy && ops[j].Op != PatchOpMove {
 				w, err := wireOp(ops[j])
 				if err != nil {
 					return err

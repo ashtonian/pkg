@@ -39,12 +39,15 @@ const (
 )
 
 // ExpandBenchTables are bench_owners' and bench_children's CREATE TABLE
-// and the index an include of the children reads by owner.
-func ExpandBenchTables() []string {
+// and the index an include of the children reads each owner's first
+// children by: the owner, then the child's key in the code-point order
+// codePoint renders (filter.Dialect.CodePointOrder), the order an include
+// takes them in.
+func ExpandBenchTables(codePoint func(expr string) string) []string {
 	tables := []string{
 		"CREATE TABLE bench_owners (id TEXT PRIMARY KEY, name TEXT NOT NULL)",
 		"CREATE TABLE bench_children (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, state TEXT NOT NULL, note TEXT NOT NULL)",
-		"CREATE INDEX bench_children_owner ON bench_children (owner_id, id)",
+		"CREATE INDEX bench_children_owner ON bench_children (owner_id, " + codePoint("id") + ")",
 	}
 	return tables
 }

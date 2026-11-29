@@ -410,6 +410,12 @@ type PatchOperation struct {
 	Schema *PathSchema
 	// fromSchema is a move's or copy's source path schema.
 	fromSchema *PathSchema
+	// array is, for an add at the end of a native array field ("/tags/-"),
+	// the field's path schema, and element the value normalized as the
+	// field's element, as an array_append's value is: the add is an append
+	// to the field (BuildPatchSQL).
+	array   *PathSchema
+	element any
 
 	// Merge marks an op derived from an RFC 7396 merge patch whose value is
 	// an object — it requires RECURSIVE merge semantics, not whole-value
@@ -417,6 +423,35 @@ type PatchOperation struct {
 	// internal/jsonmerge; BuildPatchSQL compiles it to json_patch on SQLite
 	// and per-level jsonb construction on PostgreSQL, so sibling keys survive.
 	Merge bool
+}
+
+// appends reports whether op appends one element to a native array: an
+// array_append, or an add at the array's end.
+func (op *PatchOperation) appends() bool { return op.Op == PatchOpArrayAppend || op.array != nil }
+
+// appended is the element an appending op appends.
+func (op *PatchOperation) appended() any {
+	if op.array != nil {
+		return op.element
+	}
+	return op.Value
+}
+
+// arrayPath is the path of the array an appending op appends to.
+func (op *PatchOperation) arrayPath() string {
+	if op.array != nil {
+		return fieldPath(op)
+	}
+	return op.Path
+}
+
+// columnSchema is the path schema of the column op writes: the array's for
+// an add at its end, op.Schema otherwise.
+func (op *PatchOperation) columnSchema() *PathSchema {
+	if op.array != nil {
+		return op.array
+	}
+	return op.Schema
 }
 
 // ParsedPatch is a validated patch: what Parser.Parse and ParseOps make of a

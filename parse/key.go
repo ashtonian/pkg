@@ -96,8 +96,9 @@ func (kc keyColumns) columnError(sentinel, err error) error {
 // requested is a key a caller names a row by — a target's, a batch row's —
 // normalized, its texts valid UTF-8 without U+0000
 // (core.CheckText): a backend compares a key's text as written, and
-// PostgreSQL refuses either in a parameter. ErrKeyInvalid otherwise. Keys
-// read from stored rows are normalized without the check.
+// PostgreSQL refuses either in a parameter; its integers within the int64
+// every provider stores (core.ErrIntegerBeyondStorage). ErrKeyInvalid
+// otherwise. Keys read from stored rows are normalized without the check.
 func (kc keyColumns) requested(key Key) (Key, error) {
 	out, err := kc.normalize(key)
 	if err != nil {
@@ -105,6 +106,9 @@ func (kc keyColumns) requested(key Key) (Key, error) {
 	}
 	for i, v := range out {
 		err = core.CheckValueText(v)
+		if err == nil && kc.types[i].Type == core.FieldTypeInt {
+			err = core.StoredInteger(v)
+		}
 		if err != nil {
 			if len(kc.names) == 1 {
 				return nil, fmt.Errorf("%w: %w", ErrKeyInvalid, err)
@@ -194,9 +198,10 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 // its value's text: a string as itself, a UUID, decimal, date, time,
 // timestamp, interval or network address in any spelling NormalizeScalar
 // reads. The key is then normalized as ByKey's is, so ParseKey's key and
-// ByKey's name a row alike. A text its column cannot hold is ErrNoSuchKey
-// naming the column; another number of texts than key columns is the
-// caller's ErrKeyInvalid.
+// ByKey's name a row alike. A text its column cannot hold, or an integer
+// beyond the int64 every provider stores (core.ErrIntegerBeyondStorage), is
+// ErrNoSuchKey naming the column; another number of texts than key columns
+// is the caller's ErrKeyInvalid.
 func (r *resourceCore) ParseKey(texts ...string) (Key, error) {
 	kc := r.keyColumns()
 	if len(texts) != len(kc.names) {
@@ -244,7 +249,8 @@ func scalarText(info core.TypeInfo, text string) (any, error) {
 
 // integerText is text as an integer column of kind holds it: decimal digits
 // with an optional minus sign, the text an integer key is written as, and no
-// other spelling of it.
+// other spelling of it, within the int64 every provider stores
+// (core.ErrIntegerBeyondStorage): no row holds a value beyond it.
 func integerText(kind reflect.Kind, text string) (any, error) {
 	var (
 		n   any
@@ -261,5 +267,13 @@ func integerText(kind reflect.Kind, text string) (any, error) {
 	case err != nil:
 		return nil, fmt.Errorf("%q is not a decimal integer", text)
 	}
-	return core.NormalizeScalar(core.FieldTypeInt, kind, n)
+	v, err := core.NormalizeScalar(core.FieldTypeInt, kind, n)
+	if err != nil {
+		return nil, err
+	}
+	err = core.StoredInteger(v)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
 }

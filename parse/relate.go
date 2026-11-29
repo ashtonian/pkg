@@ -196,8 +196,8 @@ func ExpandLimit(n int) RelationOption { return func(r *Relation) { r.expandLimi
 
 // Writable lets a patch change a many-to-many's membership (replace, add,
 // remove of target keys): pairs are made only with targets the request may
-// relate, and removed only from them. The pair table must hold nothing but
-// the pairs (and their tenant).
+// relate, and removed only from them. A pair is written as its key columns
+// and tenant alone: any other column of the pair table takes its default.
 func Writable() RelationOption { return func(r *Relation) { r.writable = true } }
 
 // Describe gives the relation field the label and description schema
@@ -337,6 +337,7 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 		Includable:       rel.includable,
 		Facetable:        rel.facetable,
 		Expandable:       rel.expandable,
+		ExpandLimit:      rel.limitOfExpansion(),
 		Label:            rel.label,
 		Description:      rel.description,
 		Relation:         rs,

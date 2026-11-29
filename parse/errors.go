@@ -41,7 +41,8 @@ var ErrNoSuchKey = errors.New("no key of the key columns has this text")
 
 // ErrTenantInvalid is a Scope.Tenant a tenant column the request reaches
 // cannot hold: text that is not a UUID for a UUID column, or not a decimal
-// integer in range for an integer column. Like ErrTenantRequired, it is the
+// integer in the range of an integer column and of the int64 every provider
+// stores (core.ErrIntegerBeyondStorage). Like ErrTenantRequired, it is the
 // server's mistake, never the request's.
 var ErrTenantInvalid = errors.New("Scope.Tenant is not a value of the tenant column's type")
 

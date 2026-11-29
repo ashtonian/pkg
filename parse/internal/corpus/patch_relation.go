@@ -222,3 +222,67 @@ func renderRelationOpExecutes(t *testing.T, engine Engine) {
 		})
 	})
 }
+
+// A pair table's insert without a target table writes the pair and tenant
+// columns alone, each value read as its column's own type: a column the
+// pairs leave out takes its default though its type is a NOT NULL domain,
+// and a date key the table stores as text is written as the date's text.
+func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		dbtest.Exec(t, db,
+			"CREATE DOMAIN pair_code AS text NOT NULL CHECK (VALUE <> '')",
+			"CREATE DOMAIN pair_note AS text NOT NULL",
+			`CREATE TABLE dated_pairs (owner_id pair_code, day text NOT NULL, tenant_id pair_code, note pair_note DEFAULT 'kept',
+				PRIMARY KEY (owner_id, day, tenant_id))`,
+			`INSERT INTO dated_pairs (owner_id, day, tenant_id) VALUES ('o1', '2026-01-01', 't1')`)
+		d := patchDialectOf(t, b)
+		rel := &core.RelationSchema{
+			JoinTable: "dated_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"}, TenantColumn: "tenant_id",
+			SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeDate}},
+		}
+		for _, op := range []patch.RelationPatchOp{
+			{Field: "days", Schema: rel, Verb: patch.RelationVerbAdd, Values: []any{"2026-01-02", "2026-01-03"}},
+			{Field: "days", Schema: rel, Verb: patch.RelationVerbReplace, Values: []any{"2026-01-03", "2026-01-04"}},
+		} {
+			stmts, err := patch.RenderRelationOp(op, d, []core.Key{{"o1"}, {"o2"}}, patch.RenderRelationOpOptions{TenantValue: "t1"})
+			require.NoError(t, err)
+			rdb := relationDB{db: db, dialect: d}
+			rdb.execute(t, stmts)
+		}
+		got := dbtest.QueryRows[[]any](t, db, `SELECT owner_id, day, tenant_id, note FROM dated_pairs ORDER BY owner_id, day`)
+		assert.Equal(t, [][]any{
+			{"o1", "2026-01-03", "t1", "kept"}, {"o1", "2026-01-04", "t1", "kept"},
+			{"o2", "2026-01-03", "t1", "kept"}, {"o2", "2026-01-04", "t1", "kept"},
+		}, got)
+	})
+}
+
+// A relation's writes find its keys by the text their columns hold: an
+// integer owner and a date target text columns of the pair table hold, so a
+// replace keeps the pairs it names, their other columns as they were, and a
+// remove deletes the pairs it names.
+func renderRelationOpFindsKeysByTheirColumnsText(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		dbtest.Exec(t, db,
+			`CREATE TABLE dated_text_pairs (owner_id TEXT NOT NULL, day TEXT NOT NULL, note TEXT NOT NULL DEFAULT 'added', PRIMARY KEY (owner_id, day))`,
+			`INSERT INTO dated_text_pairs VALUES ('1', '2026-01-01', 'dropped'), ('1', '2026-01-02', 'kept')`)
+		d := patchDialectOf(t, b)
+		rel := &core.RelationSchema{
+			JoinTable: "dated_text_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"},
+			SourceTypes: []core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int64}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeDate}},
+		}
+		rdb := relationDB{db: db, dialect: d}
+		for _, op := range []patch.RelationPatchOp{
+			{Field: "days", Schema: rel, Verb: patch.RelationVerbReplace, Values: []any{"2026-01-02", "2026-01-03"}},
+			{Field: "days", Schema: rel, Verb: patch.RelationVerbRemove, Values: []any{"2026-01-03"}},
+		} {
+			stmts, err := patch.RenderRelationOp(op, d, []core.Key{{int64(1)}, {int64(2)}}, patch.RenderRelationOpOptions{})
+			require.NoError(t, err)
+			rdb.execute(t, stmts)
+		}
+		got := dbtest.QueryRows[[]any](t, db, `SELECT owner_id, day, note FROM dated_text_pairs ORDER BY owner_id, day`)
+		assert.Equal(t, [][]any{{"1", "2026-01-02", "kept"}, {"2", "2026-01-02", "added"}}, got)
+	})
+}

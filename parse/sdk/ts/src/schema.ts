@@ -36,6 +36,44 @@ export interface ResourceSchema {
    * server registered without a resource, whose mask the client does not check.
    */
   mask?: MaskSchema;
+  /**
+   * A list's page bounds. Absent for a schema the server registered
+   * without a resource, whose lists the client does not bound.
+   */
+  list?: ListSchema;
+}
+
+/** A resource's list bounds (mirrors Go parse.ListSchemaResponse). A parse
+ *  server's are positive integers, the default page size at most the
+ *  maximum; the client refuses others ({@link checkListBounds}). */
+export interface ListSchema {
+  /** The rows of a page that names no `page_size`. */
+  default_page_size: number;
+  /** The most rows of a page; a larger `page_size` is clamped to it. */
+  max_page_size: number;
+  /**
+   * The most related rows one page's expansions carry together, shared
+   * evenly among them: each item carries at most its relation's share over
+   * the page size, and a page too large to carry one row per item is
+   * E2067 on `page_size`.
+   */
+  max_expand_rows: number;
+}
+
+/** Throws `RangeError` for list bounds no parse server sends, under which a
+ *  page's share of the expanded rows is no number: a page size or expanded
+ *  rows that are not positive integers, or a default past the maximum. A
+ *  document without `list` bounds no list. */
+export function checkListBounds(schema: ResourceSchema): void {
+  const list = schema.list;
+  if (list === undefined) {
+    return;
+  }
+  const { default_page_size: page, max_page_size: maxPage, max_expand_rows: rows } = list;
+  if (Number.isInteger(page) && Number.isInteger(maxPage) && Number.isInteger(rows) && page > 0 && page <= maxPage && rows > 0) {
+    return;
+  }
+  throw new RangeError(`the schema document of ${schema.resource} bounds its lists with default_page_size ${String(page)}, max_page_size ${String(maxPage)} and max_expand_rows ${String(rows)}; a parse server's are positive, the default at most the maximum`);
 }
 
 /** A resource's field mask (mirrors Go parse.MaskSchemaResponse). */
