@@ -51,7 +51,8 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 - containment served by an inverted index;
 - MAC addresses stored as `STRING`, networks as `INET`, intervals read as ISO 8601 text, timestamps at microseconds rounded half up;
 - geo filters decided in exact SQL, native geo storage refused;
-- `SERIALIZABLE` transactions with retries, and follower reads.
+- `SERIALIZABLE` transactions with retries, and follower reads;
+- not rendered around yet: a `$in` on a `CITEXT` column under pgx's simple protocol, and an update assigning a domain-typed column in its other execution modes, which CockroachDB refuses.
 
 ## Choosing
 
