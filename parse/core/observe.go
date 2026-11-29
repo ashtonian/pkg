@@ -19,7 +19,9 @@ import (
 //
 // The provider calls StageStart before the stage runs and StageEnd once
 // with the context StageStart returned, from the goroutine that runs the
-// request; stages of concurrent requests are reported concurrently, so an
+// request, or, for the catalog check's read (OperationCheck), which
+// answers every request waiting on it, from a goroutine of its own;
+// stages of concurrent requests are reported concurrently, so an
 // Observer must be safe for concurrent use. A stage of a pipelined batch
 // (parsepgx, parsecrdb) starts when the batch is sent and ends when its
 // result is read, so the stages of one batch overlap. Neither method may
@@ -29,7 +31,10 @@ import (
 // in its sink would, and the provider still leaves nothing held: a
 // transaction the request began is rolled back, and a connection, the
 // memory provider's writer or a transaction's lock goes back as the panic
-// unwinds, so the next request proceeds. A nil Observer is none; a typed
+// unwinds, so the next request proceeds. A panic in the catalog check's
+// read panics the request that started the read, or, once that request
+// has stopped waiting, ends the process, since no request remains to take
+// it. A nil Observer is none; a typed
 // nil pointer is an Observer whose methods are called, and is a
 // programming error unless they are written for a nil receiver.
 type Observer interface {

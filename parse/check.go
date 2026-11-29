@@ -51,9 +51,12 @@ import (
 // A resource Check has not answered checks itself on its first request,
 // before anything else runs, so an application that never calls Check is
 // held to the same verdict: one read, shared by every request that
-// arrives while it runs, each of which returns its failure. Each caller
-// waits as long as its ctx allows; a read ended by its caller's ctx
-// answers no one else, and the next caller reads again. The verdict is
+// arrives while it runs, each of which returns its failure. The read is
+// bounded by the catalog timeout alone, not by the ctx of the caller that
+// started it, so it answers every caller waiting on it: each waits as long
+// as its own ctx allows and returns that ctx's error once it ends, while
+// the read goes on for the others. The read keeps the starting ctx's
+// values, so the observer sees its ids and trace. The verdict is
 // the catalog's when it was read, so a schema change the resources must
 // see takes a restart, as a change of provider does. A provider whose
 // database parse reads no catalog of (SQLite, memory) checks nothing, and
@@ -168,15 +171,18 @@ type catalogFlight struct {
 	table  string
 	done   chan struct{}
 
-	// The rest is set before done is closed.
+	// The rest is guarded by catalog.mu, and set before done is closed.
 	// err is the read's failure; nil when the catalog answered.
 	err error
-	// abandoned reports that the read ended with its caller's context: it
-	// answers no other caller, and each reads again.
-	abandoned bool
 	// pending holds why a check the read covered is left unanswered: a
 	// table the catalog lacks.
 	pending map[*resourceCheck]error
+	// panicked is what a panic in the read raised, which the caller that
+	// started the read raises again while it waits (await); left reports
+	// that it stopped waiting first, its ctx ended, so the read's own
+	// goroutine raises it.
+	panicked any
+	left     bool
 }
 
 // catalogClaim is what one caller of await waits for: the checks it
@@ -190,27 +196,23 @@ type catalogClaim struct {
 }
 
 // await answers rc's check, or every check the provider holds when rc is
-// nil (Provider.Check): it reads the catalog for the pending checks no
-// read is answering, in one statement under ctx, waits for the reads
-// answering the others, and returns the verdicts' refusals and the reads'
-// failures, joined.
+// nil (Provider.Check): it starts a read of the catalog for the pending
+// checks no read is answering, one statement, waits as long as ctx allows
+// for it and the reads answering the others, and returns the verdicts'
+// refusals and the reads' failures, joined. The read it starts answers
+// every caller that waits on it, so it runs to its own deadline, the
+// catalog timeout the reader sets, whatever ctx's: under
+// context.WithoutCancel(ctx), which keeps ctx's values, its ids and trace.
 func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 	for {
 		claim := c.claim(rc)
 		if claim.started != nil {
-			c.read(ctx, claim.started)
+			readCtx := context.WithoutCancel(ctx)
+			go c.read(readCtx, claim.started)
 		}
-		if claim.started != nil && claim.started.abandoned {
-			// The read ended with ctx: it answers no one else, and its
-			// failure, the stage's that ctx ended, is this caller's.
-			return claim.started.err
-		}
-		for _, f := range claim.waiting {
-			select {
-			case <-f.done:
-			case <-ctx.Done():
-				return c.awaitFailed(rc, ctx.Err())
-			}
+		err := c.wait(ctx, claim)
+		if err != nil {
+			return c.awaitFailed(rc, err)
 		}
 		again, err := c.answer(claim)
 		if !again {
@@ -219,6 +221,48 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 		if ctx.Err() != nil {
 			return c.awaitFailed(rc, ctx.Err())
 		}
+	}
+}
+
+// wait waits for the reads claim is answered by, the one it started
+// included, until ctx ends, whose error it returns. A panic in the read
+// claim started is raised again here, in its caller's goroutine, as a
+// statement's is in its request's; a caller whose ctx ends first leaves
+// it to the read's goroutine.
+func (c *catalog) wait(ctx context.Context, claim catalogClaim) error {
+	flights := claim.waiting
+	if claim.started != nil {
+		flights = append([]*catalogFlight{claim.started}, flights...)
+	}
+	for _, f := range flights {
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			c.leave(claim.started)
+			return ctx.Err()
+		}
+		if f == claim.started && f.panicked != nil {
+			panic(f.panicked)
+		}
+	}
+	return nil
+}
+
+// leave records that the caller that started f stops waiting for it, so a
+// panic in it is raised by its own goroutine; or, when the read has
+// already panicked, raises that panic here. A nil f is no read started.
+func (c *catalog) leave(f *catalogFlight) {
+	if f == nil {
+		return
+	}
+	c.mu.Lock()
+	panicked := f.panicked
+	if panicked == nil {
+		f.left = true
+	}
+	c.mu.Unlock()
+	if panicked != nil {
+		panic(panicked)
 	}
 }
 
@@ -289,21 +333,28 @@ func (f *catalogFlight) name() {
 // read reads the catalog of the tables f names, in one statement under
 // ctx, and answers each check f covers from it (settle). A panic in the
 // read, an observer's, settles f as a failure as it unwinds, so no caller
-// waits on it.
+// waits on it, and is raised again by the caller that started f while it
+// waits (wait), or, once that caller has left, here: no caller remains to
+// receive it, and a panic is never swallowed.
 func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 	settled := false
 	defer func() {
-		if !settled {
-			c.settle(f, nil, fmt.Errorf("parse: %s: reading the catalog: %w", c.provider, ErrStagePanicked), false)
+		if settled {
+			return
+		}
+		panicked := recover()
+		failed := fmt.Errorf("parse: %s: reading the catalog: %w", c.provider, ErrStagePanicked)
+		raise := c.settle(f, nil, failed, panicked)
+		if raise {
+			panic(panicked)
 		}
 	}()
 	read, err := c.reader.ReadCatalog(ctx, f.table, f.tables)
-	abandoned := err != nil && ctx.Err() != nil
 	if err != nil && f.table == "" {
 		// The stage's failure names no table: name the provider.
 		err = fmt.Errorf("parse: %s: %w", c.provider, err)
 	}
-	c.settle(f, read, err, abandoned)
+	c.settle(f, read, err, nil)
 	settled = true
 }
 
@@ -313,7 +364,10 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 // names; then it ends f. The tables read found join the catalog the
 // resources' statements are typed by (columns) before any verdict is
 // published, so a request that sees its resource's verdict sees them.
-func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, abandoned bool) {
+// panicked is what a panic in the read raised, nil for none (or for a
+// read that called runtime.Goexit); raise reports that the caller that
+// started f has left, so the read's goroutine must raise it.
+func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicked any) (raise bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
@@ -336,14 +390,17 @@ func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, abandon
 			c.refused[check] = struct{}{}
 		}
 	}
-	f.err, f.abandoned = err, abandoned
+	f.err, f.panicked = err, panicked
 	close(f.done)
+	raise = panicked != nil && f.left
+	return raise
 }
 
 // answer is what claim's checks come to once the reads it waited for have
 // ended: their refusals and the reads' failures, joined; or again, when a
-// check is still pending with nothing to say why, as when the read that
-// covered it was abandoned by its caller, and await must claim again.
+// check is still pending with nothing to say why, as when it was declared
+// again since the read that covered it was claimed, and await must claim
+// again.
 func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -357,7 +414,7 @@ func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 		}
 		f := claim.flights[check]
 		switch {
-		case f == nil, f.abandoned:
+		case f == nil:
 			again = true
 		case f.err != nil:
 			if !failed[f] {

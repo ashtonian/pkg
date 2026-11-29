@@ -70,8 +70,9 @@ func SettleTimeout(d time.Duration) Option {
 
 // CatalogTimeout bounds each read of the database's catalog that checks
 // what resources declare of their columns (parse.Provider.Check, and a
-// resource's first request), under the caller's context. It must be
-// positive; the default is parse.DefaultCatalogTimeout.
+// resource's first request): its only bound, since one read answers every
+// caller waiting on it, whatever the context of the one that started it.
+// It must be positive; the default is parse.DefaultCatalogTimeout.
 func CatalogTimeout(d time.Duration) Option {
 	return func(cfg *config) { cfg.catalog = d }
 }

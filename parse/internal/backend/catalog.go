@@ -18,8 +18,10 @@ type CatalogReader interface {
 	// resources' statements quote, in one statement: the stage
 	// core.StageCatalog of a request of operation core.OperationCheck on
 	// table's resource ("" for a check of several), bounded by the
-	// provider's catalog timeout. A table the database lacks is absent
-	// from the catalog; a failure is the stage's
-	// (parse.StatementFailed).
+	// provider's catalog timeout: its only bound, since one read answers
+	// every caller waiting on it and ctx, the starting caller's, carries
+	// its values but not its cancellation (context.WithoutCancel). A
+	// table the database lacks is absent from the catalog; a failure is
+	// the stage's (parse.StatementFailed).
 	ReadCatalog(ctx context.Context, table string, tables []string) (core.Catalog, error)
 }

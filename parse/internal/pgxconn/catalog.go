@@ -50,8 +50,8 @@ LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 
 // ReadCatalog reads the columns of tables from the database's catalog in
 // one statement, the stage core.StageCatalog of op, sent as any other
-// statement is, its acquire included, and bounded by the catalog timeout
-// under ctx (sqlexec.Catalog).
+// statement is, its acquire included, and bounded by the catalog timeout,
+// a deadline of its own: ctx carries no cancellation (sqlexec.Catalog).
 func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (core.Catalog, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.cfg.CatalogTimeout)
 	defer cancel()

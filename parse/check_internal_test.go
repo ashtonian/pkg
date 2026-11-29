@@ -5,6 +5,8 @@ package parse
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -54,32 +56,86 @@ func checkedItems(t *testing.T, reader backend.CatalogReader) *Resource[checkedI
 	return items
 }
 
-// A read its caller's context ends answers no other caller waiting on it:
-// the other reads again, and its own context's end reaches only its own
-// caller.
-func TestCheck_AnAbandonedReadAnswersNoOneElse(t *testing.T) {
+// traceKey holds a value of the context of the caller that starts a read.
+type traceKey struct{}
+
+// A read outlives the caller that started it: that caller's context ending
+// returns its error to that caller alone, while the read, under the
+// caller's values but not its cancellation, answers the callers still
+// waiting on it, which start no read of their own, and caches the facts.
+func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		reader := &scriptedReader{read: func(ctx context.Context, n int) (core.Catalog, error) {
-			if n == 1 {
-				<-ctx.Done()
+		release := make(chan struct{})
+		var trace any
+		reader := &scriptedReader{read: func(ctx context.Context, _ int) (core.Catalog, error) {
+			trace = ctx.Value(traceKey{})
+			select {
+			case <-release:
+			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
 			return itemsCatalog(), nil
 		}}
 		items := checkedItems(t, reader)
-		abandoning, abandon := context.WithCancel(t.Context())
-		var first, second error
-		var wg sync.WaitGroup
-		wg.Go(func() { first = items.checked(abandoning) })
+		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
+		var started error
+		var starter sync.WaitGroup
+		starter.Go(func() { started = items.checked(starting) })
 		synctest.Wait()
-		wg.Go(func() { second = items.checked(t.Context()) })
+		waited := make([]error, 2)
+		var waiters sync.WaitGroup
+		for i := range waited {
+			waiters.Go(func() { waited[i] = items.checked(t.Context()) })
+		}
 		synctest.Wait()
-		abandon()
-		wg.Wait()
-		require.ErrorIs(t, first, context.Canceled)
-		require.NoError(t, second)
-		assert.Equal(t, 2, reader.reads)
+		cancel()
+		starter.Wait()
+		require.ErrorIs(t, started, context.Canceled, "the starter returns as its context ends, before the read does")
+		close(release)
+		waiters.Wait()
+		for _, err := range waited {
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, reader.reads, "one query answers every waiter")
+		assert.Equal(t, "trace-1", trace, "the read keeps the starter's values")
+		require.NoError(t, items.checked(t.Context()))
+		assert.Equal(t, 1, reader.reads, "the verdict is cached")
+		assert.Equal(t, itemsCatalog(), items.provider.typing(), "the facts type the statements")
 	})
+}
+
+// crashEnv names the environment variable under which
+// TestCheck_APanicNoCallerTakesEndsTheProcess runs its read in a process
+// of its own.
+const crashEnv = "PARSE_CHECK_PANIC_IN_A_PROCESS_OF_ITS_OWN"
+
+// A read that panics once the caller that started it has stopped waiting
+// has no caller to raise the panic in, so its own goroutine raises it and
+// the process ends, as any goroutine's unrecovered panic ends it, rather
+// than the panic being swallowed.
+func TestCheck_APanicNoCallerTakesEndsTheProcess(t *testing.T) {
+	mode := os.Getenv(crashEnv)
+	if mode == "1" {
+		release := make(chan struct{})
+		reader := &scriptedReader{read: func(context.Context, int) (core.Catalog, error) {
+			<-release
+			panic("an observer that panics")
+		}}
+		items := checkedItems(t, reader)
+		gone, leave := context.WithCancel(t.Context())
+		leave()
+		err := items.checked(gone)
+		require.ErrorIs(t, err, context.Canceled)
+		close(release)
+		<-t.Context().Done()
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCheck_APanicNoCallerTakesEndsTheProcess$", "-test.timeout=60s")
+	cmd.Env = append(os.Environ(), crashEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, "the process ends: %s", out)
+	assert.Contains(t, string(out), "panic: an observer that panics")
 }
 
 // A read that panics, as an observer's panic in it does, ends the read for
