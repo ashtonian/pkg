@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/parse/client/v0.2.0...parse/client/v0.3.0) (2026-11-29)
+
+
+### Features
+
+* **parse:** bound includes and expansions per owner, and bind values as their columns compare them ([#481](https://github.com/ashtonian/pkg/issues/481)) ([4804724](https://github.com/ashtonian/pkg/commit/480472404c43341036bb5d2672ae55fa1c43b8df))
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/parse/client/v0.1.0...parse/client/v0.2.0) (2026-11-28)
 
 
