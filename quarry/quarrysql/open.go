@@ -28,7 +28,9 @@ import (
 // above 0 opens a read-only pool of the same file beside the database
 // (Reader), whose connections take the DSN's parameters and the busy
 // timeout, begin their transactions DEFERRED and write nothing
-// (PRAGMA query_only).
+// (PRAGMA query_only). Each connection of either pool keeps up to
+// StatementCacheSize of the statements it prepares for the next run of the
+// same SQL (Connector).
 type Config struct {
 	DSN              string        `koanf:"dsn" default:":memory:" validate:"required" sensitive:"true" desc:"SQLite database: a file path (absolute, ./ or ../, ending .db, .sqlite or .sqlite3), a file: URI or :memory:"`
 	MaxOpenConns     int           `koanf:"max_open_conns" default:"1" validate:"min=1" desc:"Connections the database holds open, all kept idle and never recycled; an in-memory database without cache=shared is one database per connection and needs 1"`
@@ -40,6 +42,9 @@ type Config struct {
 	// ReaderMaxOpenConns sizes the read-only pool Open opens on the
 	// database's file for reads outside a transaction (Reader).
 	ReaderMaxOpenConns int `koanf:"reader_max_open_conns" default:"0" validate:"min=0" desc:"Connections of a read-only pool on the database's file that lists, facets and gets outside a transaction read on, all kept idle and never recycled; 0 opens none and every read runs on the writer. Pays off on a file in WAL mode, where reads and the writer never wait for each other"`
+	// StatementCacheSize bounds the prepared statements each connection
+	// keeps, the writer's and the reader's (Connector).
+	StatementCacheSize int `koanf:"statement_cache_size" default:"128" validate:"min=0" desc:"Prepared statements each connection, the writer's and the reader's, keeps for the next run of the same SQL, the least recently run finalized to keep another; 0 keeps none"`
 }
 
 // Database is the provider Open opened and the SQLite database under it,
@@ -47,20 +52,38 @@ type Config struct {
 type Database struct {
 	provider *quarry.Provider
 	db       *sql.DB
-	// reader is the reader handle's pool; nil for none.
-	reader *sql.DB
+	// connector opened db's connections.
+	connector *Connector
+	// reader is the reader handle's pool, and readerConnector opened its
+	// connections; both nil for none.
+	reader          *sql.DB
+	readerConnector *Connector
 }
 
 // Provider is the provider to build resources on (quarry.New).
 func (d *Database) Provider() *quarry.Provider { return d.provider }
 
 // DB is the database, for the application's own SQL on it: its schema, its
-// own statements, a transaction it shares with quarry (Tx).
+// own statements, a transaction it shares with quarry (Tx). Its
+// connections are a Connector's.
 func (d *Database) DB() *sql.DB { return d.db }
 
 // Reader is the reader handle's pool, for the application's own reads on
 // it; nil when none was opened (Config.ReaderMaxOpenConns).
 func (d *Database) Reader() *sql.DB { return d.reader }
+
+// Statements counts how the statements run on the database's connections,
+// and on its reader's when one was opened, were served
+// (Connector.Statements).
+func (d *Database) Statements() StatementStats {
+	stats := d.connector.Statements()
+	if d.readerConnector == nil {
+		return stats
+	}
+	readerStats := d.readerConnector.Statements()
+	stats = stats.add(readerStats)
+	return stats
+}
 
 // Ping checks that the database answers, and its reader when one was
 // opened, for a readiness probe.
@@ -135,9 +158,9 @@ func ownedParams() []ownedParam {
 	return params
 }
 
-// Open opens the SQLite database cfg.DSN names through modernc.org/sqlite,
-// with quarry's SQL functions registered (Register) and the connection
-// limits cfg sets, a read-only pool of its file when
+// Open opens the SQLite database cfg.DSN names through a Connector, with
+// quarry's SQL functions registered (Register), and the connection limits
+// and statement cache cfg sets, a read-only pool of its file when
 // cfg.ReaderMaxOpenConns is above 0, and the provider on them (New,
 // Reader) under ctx, configured by cfg and then by opts, such as
 // Observer. It refuses, naming the setting, a DSN of another database or
@@ -153,7 +176,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := openPool(dsns.writer, cfg.MaxOpenConns)
+	db, connector, err := openPool(dsns.writer, cfg.MaxOpenConns, cfg.StatementCacheSize)
 	if err != nil {
 		err = fmt.Errorf("quarrysql: opening the database: %w", err)
 		return nil, err
@@ -163,8 +186,9 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 		configured = append(configured, SkipCatalogCheck())
 	}
 	var reader *sql.DB
+	var readerConnector *Connector
 	if dsns.reader != "" {
-		reader, err = openPool(dsns.reader, cfg.ReaderMaxOpenConns)
+		reader, readerConnector, err = openPool(dsns.reader, cfg.ReaderMaxOpenConns, cfg.StatementCacheSize)
 		if err != nil {
 			err = fmt.Errorf("quarrysql: opening the reader: %w", err)
 			err = errors.Join(err, closeAll(db, nil))
@@ -177,24 +201,26 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 		err = errors.Join(err, closeAll(db, reader))
 		return nil, err
 	}
-	opened := &Database{provider: p, db: db, reader: reader}
+	opened := &Database{provider: p, db: db, connector: connector, reader: reader, readerConnector: readerConnector}
 	return opened, nil
 }
 
-// openPool opens dsn through modernc.org/sqlite with conns connections.
-// SQLite's connections are in-process handles on a file, with no server
-// session or network path to refresh, and an in-memory database lives
-// only while a connection to it is open: every connection stays.
-func openPool(dsn string, conns int) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dsn)
+// openPool opens dsn through a Connector with conns connections, each
+// keeping up to cacheSize statements. SQLite's connections are in-process
+// handles on a file, with no server session or network path to refresh,
+// and an in-memory database lives only while a connection to it is open:
+// every connection stays.
+func openPool(dsn string, conns, cacheSize int) (*sql.DB, *Connector, error) {
+	connector, err := NewConnector(dsn, cacheSize)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(conns)
 	db.SetMaxIdleConns(conns)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	return db, nil
+	return db, connector, nil
 }
 
 // openDSNs are the DSNs Open opens: the writer's, and the reader's, ""
@@ -226,6 +252,9 @@ func (cfg Config) dsn() (openDSNs, error) {
 		return openDSNs{}, err
 	case cfg.ReaderMaxOpenConns < 0:
 		err := fmt.Errorf("quarrysql: reader_max_open_conns: %d: must not be negative", cfg.ReaderMaxOpenConns)
+		return openDSNs{}, err
+	case cfg.StatementCacheSize < 0:
+		err := fmt.Errorf("quarrysql: statement_cache_size: %d: must not be negative", cfg.StatementCacheSize)
 		return openDSNs{}, err
 	}
 	kind, err := dialect.KindOfDSN(cfg.DSN)

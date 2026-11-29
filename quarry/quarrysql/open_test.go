@@ -3,6 +3,7 @@
 package quarrysql_test
 
 import (
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,8 +49,8 @@ func TestOpen_DefaultsRunInMemory(t *testing.T) {
 	assert.Equal(t, "edited", page.Items[0].Body, "the one connection keeps the in-memory database")
 }
 
-// The settle and catalog timeouts' default tags are quarry's defaults, so
-// configuration and New agree.
+// The settle and catalog timeouts' and the statement cache's default tags
+// are the defaults the code names, so configuration and the code agree.
 func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	defaults := providertest.Defaults[quarrysql.Config](t)
 	assert.Equal(t, quarry.DefaultSettleTimeout, defaults.SettleTimeout)
@@ -57,6 +58,7 @@ func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	assert.False(t, defaults.SkipCatalogCheck)
 	assert.False(t, defaults.NoForeignKeys)
 	assert.Zero(t, defaults.ReaderMaxOpenConns, "no reader by default")
+	assert.Equal(t, quarrysql.DefaultStatementCacheSize, defaults.StatementCacheSize)
 }
 
 // Open's connections enforce the schema's foreign keys, which carry out a
@@ -146,6 +148,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"a malformed parameter", func(c *quarrysql.Config) { c.DSN = "./app.db?x=%zz" + secret }, "quarrysql: dsn: its parameters are no URL query"},
 		{"no connection", func(c *quarrysql.Config) { c.MaxOpenConns = 0 }, "quarrysql: max_open_conns: 0: must be at least 1"},
 		{"a negative busy timeout", func(c *quarrysql.Config) { c.BusyTimeout = -time.Second }, "quarrysql: busy_timeout: -1s: must not be negative"},
+		{"a negative statement cache", func(c *quarrysql.Config) { c.StatementCacheSize = -1 }, "quarrysql: statement_cache_size: -1: must not be negative"},
 		{"connections to a private in-memory database", func(c *quarrysql.Config) { c.MaxOpenConns = 2 }, "quarrysql: max_open_conns: 2: the DSN names an in-memory database without cache=shared"},
 		{"connections to a private in-memory URI", func(c *quarrysql.Config) {
 			c.DSN = "file:app?mode=memory"
@@ -219,4 +222,42 @@ func TestOpen_SharedInMemoryOnSeveralConnections(t *testing.T) {
 	opened, err := quarrysql.Open(t.Context(), cfg)
 	require.NoError(t, err)
 	require.NoError(t, opened.Close())
+}
+
+// Each connection of Open's database keeps the statements it runs, the
+// writer's and the reader's, and Statements counts them across both pools;
+// statement_cache_size 0 keeps none.
+func TestOpen_KeepsTheStatementsOfBothPools(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int
+		want quarrysql.StatementStats
+	}{
+		{name: "by default", size: quarrysql.DefaultStatementCacheSize, want: quarrysql.StatementStats{Hits: 2, Misses: 2}},
+		{name: "statement_cache_size 0", size: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := providertest.Defaults[quarrysql.Config](t)
+			cfg.DSN = filepath.Join(t.TempDir(), "app.db") + "?_pragma=journal_mode(WAL)"
+			cfg.ReaderMaxOpenConns = 1
+			cfg.StatementCacheSize = tc.size
+			opened, err := quarrysql.Open(t.Context(), cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, opened.Close()) })
+			before := opened.Statements()
+			for _, db := range []*sql.DB{opened.DB(), opened.DB(), opened.Reader(), opened.Reader()} {
+				var one int
+				err = db.QueryRowContext(t.Context(), `SELECT 1 AS run_on_each_pool_twice`).Scan(&one)
+				require.NoError(t, err)
+			}
+			after := opened.Statements()
+			ran := quarrysql.StatementStats{
+				Hits:      after.Hits - before.Hits,
+				Misses:    after.Misses - before.Misses,
+				Busy:      after.Busy - before.Busy,
+				Evictions: after.Evictions - before.Evictions,
+			}
+			assert.Equal(t, tc.want, ran, "one connection a pool: its second run is a hit")
+		})
+	}
 }

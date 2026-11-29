@@ -4,11 +4,18 @@ package quarrysql
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 )
+
+// statementCacheSizeEnv names the size of the Connector the test databases
+// open through, DefaultStatementCacheSize while it is unset: 0 runs the
+// tests, and the workload and its benchmark, without a statement cache.
+const statementCacheSizeEnv = "QUARRY_SQLITE_STATEMENT_CACHE_SIZE"
 
 // MemoryDB is a fresh in-memory database with quarry's functions, closed at
 // test cleanup, for quarrysql's tests in both their packages. One
@@ -16,7 +23,8 @@ import (
 // Transactions begin IMMEDIATE, as Open begins them.
 func MemoryDB(t testing.TB) *sql.DB {
 	t.Helper()
-	db := registeredHandle(t)
+	connector := testConnector(t, dbtest.SQLiteDSN)
+	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
@@ -26,13 +34,8 @@ func MemoryDB(t testing.TB) *sql.DB {
 // to the hook dbtest.OnStatement puts in its context (dbtest.Hooked).
 func HookedMemoryDB(t testing.TB) *sql.DB {
 	t.Helper()
-	// The handle only names the registered driver; it never connects.
-	handle := registeredHandle(t)
-	db := dbtest.Hooked(t, handle.Driver(), dbtest.SQLiteDSN)
-	err := handle.Close()
-	if err != nil {
-		t.Fatalf("closing the sqlite handle: %v", err)
-	}
+	connector := testConnector(t, dbtest.SQLiteDSN)
+	db := dbtest.Hooked(t, connector)
 	return db
 }
 
@@ -53,14 +56,8 @@ func ReaderFileDB(t testing.TB) (writer, reader *sql.DB) {
 // kept, closed at test cleanup.
 func fileHandle(t testing.TB, dsn string, conns int) *sql.DB {
 	t.Helper()
-	err := Register()
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		t.Fatalf("opening sqlite: %v", err)
-	}
+	connector := testConnector(t, dsn)
+	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(conns)
 	db.SetMaxIdleConns(conns)
 	t.Cleanup(func() { _ = db.Close() })
@@ -73,26 +70,27 @@ func fileHandle(t testing.TB, dsn string, conns int) *sql.DB {
 // test cleanup. Its transactions begin as dsn's _txlock says.
 func HookedFileDB(t testing.TB, dsn string, conns int) *sql.DB {
 	t.Helper()
-	handle := registeredHandle(t)
-	db := dbtest.HookedPool(t, handle.Driver(), dsn, conns)
-	err := handle.Close()
-	if err != nil {
-		t.Fatalf("closing the sqlite handle: %v", err)
-	}
+	connector := testConnector(t, dsn)
+	db := dbtest.HookedPool(t, connector, conns)
 	return db
 }
 
-// registeredHandle opens, without connecting, a handle on dbtest.SQLiteDSN
-// through the sqlite driver, quarry's functions registered on it first.
-func registeredHandle(t testing.TB) *sql.DB {
+// testConnector is the Connector to dsn the test databases open through,
+// of the size statementCacheSizeEnv names.
+func testConnector(t testing.TB, dsn string) *Connector {
 	t.Helper()
-	err := Register()
-	if err != nil {
-		t.Fatal(err)
+	size := DefaultStatementCacheSize
+	named, set := os.LookupEnv(statementCacheSizeEnv)
+	if set {
+		parsed, err := strconv.Atoi(named)
+		if err != nil {
+			t.Fatalf("%s: %v", statementCacheSizeEnv, err)
+		}
+		size = parsed
 	}
-	db, err := sql.Open("sqlite", dbtest.SQLiteDSN)
+	connector, err := NewConnector(dsn, size)
 	if err != nil {
-		t.Fatalf("opening sqlite: %v", err)
+		t.Fatalf("opening a connector: %v", err)
 	}
-	return db
+	return connector
 }

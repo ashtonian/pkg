@@ -5,6 +5,7 @@ package quarrysql_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net/url"
@@ -474,18 +475,20 @@ func TestOnDisk_OneSnapshot(t *testing.T) {
 }
 
 // onlineBackup copies db's database to dst through SQLite's online backup
-// API, which modernc.org/sqlite's connection offers (NewBackup).
+// API, which modernc.org/sqlite's connection offers (NewBackup), behind
+// the wrappers Unwrap sees through (quarrysql.Connector).
 func onlineBackup(t *testing.T, db *sql.DB, dst string) {
 	t.Helper()
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close()) }()
 	err = conn.Raw(func(driverConn any) error {
-		source, ok := driverConn.(interface {
+		own := driverOwn(driverConn)
+		source, ok := own.(interface {
 			NewBackup(dstURI string) (*sqlite.Backup, error)
 		})
 		if !ok {
-			driverConnectionErr := fmt.Errorf("the driver's connection %T has no online backup", driverConn)
+			driverConnectionErr := fmt.Errorf("the driver's connection %T has no online backup", own)
 			return driverConnectionErr
 		}
 		backup, err := source.NewBackup(dst)
@@ -500,6 +503,18 @@ func onlineBackup(t *testing.T, db *sql.DB, dst string) {
 		return err
 	})
 	require.NoError(t, err)
+}
+
+// driverOwn is the connection the driver opened behind driverConn, the
+// value sql.Conn.Raw passes, unwrapping each wrapper with an Unwrap method.
+func driverOwn(driverConn any) any {
+	for {
+		wrapper, wraps := driverConn.(interface{ Unwrap() driver.Conn })
+		if !wraps {
+			return driverConn
+		}
+		driverConn = wrapper.Unwrap()
+	}
 }
 
 // vacuumInto copies db's database to dst with VACUUM INTO.
