@@ -33,9 +33,10 @@ type StructFields struct {
 	fields       []*Field
 	external     map[string]*Field
 	columnTagged map[string]*Field
-	// misspelt are the walked fields' misspelt tag keys, which each
-	// generator refuses but for the ones it names as another library's.
-	misspelt []misspeltTagKey
+	// refusedKeys are the walked fields' misspelt and retired tag keys,
+	// which each generator refuses but for the ones it names as another
+	// library's.
+	refusedKeys []refusedTagKey
 	// view is the walked struct's compiled view, which matches a name the
 	// way encoding/json decodes it.
 	view *gowalker.Shape
@@ -244,7 +245,7 @@ type Tags struct {
 	Storage                string
 	Geo, GeoSRID           string
 	GeoLat, GeoLon         string
-	Indexed, Immutable     bool
+	Indexed                bool
 	Label, Description     string
 	Group, Order           string
 	SortDefault            string
@@ -252,23 +253,32 @@ type Tags struct {
 
 // Capability is a value of a field's `quarry` tag. A document's `paths`
 // tag grants its members the same filter, sort and facet capabilities.
+//
+// Three values say how a field is written, at most one per field: patch (a
+// client writes it on every write), create (a client writes it when it
+// creates the row, and never changes it after) and server (only the
+// server's own writes set it). A field with none is read-only to a client.
+// required, beside patch or create, makes a create or replace body name the
+// field.
 type Capability string
 
 const (
-	CapabilityFilter  Capability = "filter"
-	CapabilitySort    Capability = "sort"
-	CapabilityPatch   Capability = "patch"
-	CapabilitySearch  Capability = "search"
-	CapabilityFacet   Capability = "facet"
-	CapabilityInclude Capability = "include"
-	CapabilityServer  Capability = "server"
+	CapabilityFilter   Capability = "filter"
+	CapabilitySort     Capability = "sort"
+	CapabilityPatch    Capability = "patch"
+	CapabilityCreate   Capability = "create"
+	CapabilityRequired Capability = "required"
+	CapabilitySearch   Capability = "search"
+	CapabilityFacet    Capability = "facet"
+	CapabilityInclude  Capability = "include"
+	CapabilityServer   Capability = "server"
 )
 
 // Capabilities are the values of a field's `quarry` tag. Excluded is
 // `quarry:"-"`, which also keeps a document's declared paths out of sorts.
 type Capabilities struct {
-	Filter, Sort, Patch, Search, Facet, Include, Server bool
-	Excluded                                            bool
+	Filter, Sort, Patch, Create, Required, Search, Facet, Include, Server bool
+	Excluded                                                              bool
 }
 
 // Has reports whether c grants capability.
@@ -280,6 +290,10 @@ func (c Capabilities) Has(capability Capability) bool {
 		return c.Sort
 	case CapabilityPatch:
 		return c.Patch
+	case CapabilityCreate:
+		return c.Create
+	case CapabilityRequired:
+		return c.Required
 	case CapabilitySearch:
 		return c.Search
 	case CapabilityFacet:
@@ -295,7 +309,9 @@ func (c Capabilities) Has(capability Capability) bool {
 // parseCapabilities reads a `quarry` tag. "-" or an empty tag grants
 // nothing; any other value must be a list of known capabilities, so a
 // misspelt one fails schema generation instead of silently turning a
-// capability off.
+// capability off. A field is written one way (Capability): two of patch,
+// create and server, or required beside neither patch nor create, fail it
+// too.
 func parseCapabilities(tag string) (Capabilities, error) {
 	var c Capabilities
 	if tag == "-" {
@@ -315,6 +331,10 @@ func parseCapabilities(tag string) (Capabilities, error) {
 			c.Sort = true
 		case CapabilityPatch:
 			c.Patch = true
+		case CapabilityCreate:
+			c.Create = true
+		case CapabilityRequired:
+			c.Required = true
 		case CapabilitySearch:
 			c.Search = true
 		case CapabilityFacet:
@@ -328,7 +348,34 @@ func parseCapabilities(tag string) (Capabilities, error) {
 			return Capabilities{}, err
 		}
 	}
+	err := c.checkWritability()
+	if err != nil {
+		return Capabilities{}, err
+	}
 	return c, nil
+}
+
+// checkWritability refuses a tag that writes a field two ways, or requires
+// one no client body carries.
+func (c Capabilities) checkWritability() error {
+	var ways []string
+	for _, way := range []struct {
+		capability Capability
+		set        bool
+	}{{CapabilityPatch, c.Patch}, {CapabilityCreate, c.Create}, {CapabilityServer, c.Server}} {
+		if way.set {
+			ways = append(ways, string(way.capability))
+		}
+	}
+	if len(ways) > 1 {
+		err := fmt.Errorf("quarry tag names %s: a field is written one way, so name one of patch, create and server", strings.Join(ways, " and "))
+		return err
+	}
+	if c.Required && !c.Patch && !c.Create {
+		err := errors.New("quarry tag capability required needs patch or create: no client body carries the field otherwise")
+		return err
+	}
+	return nil
 }
 
 type fieldsKey struct{ name, column string }
@@ -351,14 +398,15 @@ var fieldCaches sync.Map // fieldsKey -> *gowalker.TypeCache[*StructFields]
 //
 // A walked field's tag key quarry does not read that misspells one it does
 // (gowalker.MisspeltTagKey) is an error naming the field, the key written
-// and the key meant, unless GeneratorOptions.ForeignTagKeys names it.
+// and the key meant, and one quarry no longer reads is an error naming what
+// replaced it, unless GeneratorOptions.ForeignTagKeys names it.
 func (g *SchemaGenerator) StructFields(t reflect.Type) (*StructFields, error) {
 	s, err := StructFieldsOf(t, g.FieldNameTag(), g.ColumnTagKey())
 	if err != nil {
 		return nil, err
 	}
 	var errs []error
-	for _, m := range s.misspelt {
+	for _, m := range s.refusedKeys {
 		if !slices.Contains(g.opts.ForeignTagKeys, m.written) {
 			errs = append(errs, m.err())
 		}
@@ -478,7 +526,7 @@ func buildStructFields(s *gowalker.Schema, k fieldsKey) (*StructFields, error) {
 			err = fmt.Errorf("field %s: %w", sf.Name, err)
 			return nil, err
 		}
-		out.misspelt = append(out.misspelt, misspeltTagKeys(d, k)...)
+		out.refusedKeys = append(out.refusedKeys, refusedTagKeys(d, k)...)
 		f := &Field{goName: sf.Name, typ: sf.Type, route: d.Index, tags: tags, enum: enum, dbEnum: dbEnum, bounds: bounds, unwritable: shapes.CheckWritable(d.Field)}
 		if d.State == gowalker.Named {
 			f.external = d.Field.Name()
@@ -540,7 +588,6 @@ func textTags(t *Tags) []taggedText {
 func boolTags(t *Tags) []taggedBool {
 	tags := []taggedBool{
 		{"indexed", &t.Indexed},
-		{"immutable", &t.Immutable},
 	}
 	return tags
 }

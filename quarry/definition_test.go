@@ -1,0 +1,292 @@
+//go:build unit
+
+package quarry_test
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/providertest"
+)
+
+type issue struct {
+	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
+	TenantID  string     `json:"tenant_id"  db:"tenant_id"`
+	Title     string     `json:"title"      db:"title"      quarry:"filter,patch,required"`
+	State     string     `json:"state"      db:"state"      quarry:"filter,patch" enum:"open,closed"`
+	Kind      string     `json:"kind"       db:"kind"       quarry:"filter,create"`
+	Note      *string    `json:"note"       db:"note"       quarry:"patch"`
+	Secret    string     `json:"secret"     db:"secret"     quarry:"server"`
+	Serial    int64      `json:"serial"     db:"serial"`
+	Version   int64      `json:"version"    db:"version"`
+	CreatedAt time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt *time.Time `json:"updated_at" db:"updated_at"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+// issueOptions are the declaration every issue test starts from.
+func issueOptions(opts ...quarry.ResourceOption) []quarry.ResourceOption {
+	base := []quarry.ResourceOption{
+		quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"),
+		quarry.CreatedAt("created_at"), quarry.UpdatedAt("updated_at"),
+	}
+	all := slices.Concat(base, opts)
+	return all
+}
+
+type issueKeys struct{}
+
+func (issueKeys) NewKey(context.Context) (quarry.Key, error) {
+	key := quarry.Key{"t-1"}
+	return key, nil
+}
+
+// A definition needs no provider: its schema document is the one a
+// resource bound from it registers, and each resource bound from it holds
+// schemas of its own, so a relation one declares reaches neither the
+// definition nor another resource.
+func TestDefinition_BindsResourcesOfTheirOwn(t *testing.T) {
+	def, err := quarry.Define[issue]("tickets", issueOptions()...)
+	require.NoError(t, err)
+	assert.Equal(t, "tickets", def.Table())
+	declared := def.Schema()
+
+	first, err := def.Bind(onPostgres)
+	require.NoError(t, err)
+	second, err := def.Bind(onPostgres)
+	require.NoError(t, err)
+	reg := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.RegisterResource(reg, second))
+	assert.Equal(t, declared, reg.SchemaFor("tickets"), "the definition's document is a bound resource's")
+
+	parts, err := quarry.New[schemaDocPart](onPostgres, "ticket_parts", quarry.TenantColumn("tenant_id"))
+	require.NoError(t, err)
+	require.NoError(t, first.Relate("parts", quarry.HasMany(parts, "entity_id")))
+	assert.Contains(t, first.FilterSchema().Fields, "parts")
+	assert.NotContains(t, second.FilterSchema().Fields, "parts", "another resource bound from the definition")
+	assert.NotContains(t, def.Schema().Filter.Fields, "parts", "the definition")
+
+	_, err = def.Bind(nil)
+	assert.ErrorContains(t, err, "quarry: tickets: no provider")
+}
+
+func TestMustDefine_PanicsWithDefinesError(t *testing.T) {
+	assert.PanicsWithError(t, `quarry: tickets: CreatedAt column "nope" is not a column of the resource`, func() {
+		quarry.MustDefine[issue]("tickets", quarry.CreatedAt("nope"))
+	})
+}
+
+// Binding refuses a declaration the provider cannot carry out: a column
+// the database fills needs a database that holds defaults, which a SQL
+// provider's does.
+func TestBind_RefusesColumnsTheDatabaseFillsWithoutDefaults(t *testing.T) {
+	bare := providertest.Bare("bare")
+	for _, opt := range []quarry.ResourceOption{quarry.DatabaseKeys(), quarry.DatabaseDefault("slug")} {
+		def, err := quarry.Define[bareNote]("notes", opt)
+		require.NoError(t, err)
+		_, err = def.Bind(onSQLite)
+		require.NoError(t, err)
+		_, err = def.Bind(bare)
+		requireUnsupported(t, err, "database defaults")
+	}
+}
+
+// Define holds every write declaration to the resource it declares,
+// naming the option and the column.
+func TestDefine_RefusesWriteDeclarations(t *testing.T) {
+	type written struct {
+		ID      string    `json:"id"      db:"id"`
+		Stamp   string    `json:"stamp"   db:"stamp"`
+		Patched time.Time `json:"patched" db:"patched" quarry:"patch"`
+	}
+	type twoWords struct {
+		ID   string `json:"id"   db:"id"`
+		Name string `json:"name" db:"name" quarry:"patch,create"`
+	}
+	type requiredAlone struct {
+		ID   string `json:"id"   db:"id"`
+		Name string `json:"name" db:"name" quarry:"filter,required"`
+	}
+	define := func(opts ...quarry.ResourceOption) func() error {
+		f := func() error {
+			_, err := quarry.Define[issue]("tickets", issueOptions(opts...)...)
+			return err
+		}
+		return f
+	}
+	for _, tc := range []struct {
+		name  string
+		build func() error
+		want  string
+	}{
+		{"a lifecycle column of no field", func() error {
+			_, err := quarry.Define[issue]("tickets", quarry.UpdatedAt("nope"))
+			return err
+		}, `UpdatedAt column "nope" is not a column of the resource`},
+		{"the key as a lifecycle column", func() error {
+			_, err := quarry.Define[written]("rows", quarry.CreatedAt("id"))
+			return err
+		}, `CreatedAt column "id" is the key, tenant or deleted column`},
+		{"the deleted column as a lifecycle column", func() error {
+			_, err := quarry.Define[issue]("tickets", quarry.DeletedColumn("deleted_at"), quarry.UpdatedAt("deleted_at"))
+			return err
+		}, `UpdatedAt column "deleted_at" is the key, tenant or deleted column`},
+		{"two lifecycle options on one column", func() error {
+			_, err := quarry.Define[issue]("tickets", quarry.CreatedAt("created_at"), quarry.UpdatedAt("created_at"))
+			return err
+		}, `CreatedAt and UpdatedAt both name column "created_at"`},
+		{"a stamp of text", func() error {
+			_, err := quarry.Define[written]("rows", quarry.UpdatedAt("stamp"))
+			return err
+		}, `UpdatedAt column "stamp" is string, not timestamp`},
+		{"a lifecycle column a client writes", func() error {
+			_, err := quarry.Define[written]("rows", quarry.UpdatedAt("patched"))
+			return err
+		}, `UpdatedAt column "patched" is tagged patch: quarry writes it`},
+		{"a computed lifecycle column", func() error {
+			_, err := quarry.Define[written]("rows", quarry.UpdatedAt("stamp"), quarry.ReadExpr("stamp", quarry.SQL("now()")))
+			return err
+		}, `UpdatedAt column "stamp" is computed (ReadExpr)`},
+		{"a generator of no keys", define(quarry.GenerateKeys(nil)), `GenerateKeys has no KeyGenerator`},
+		{"a default of a field no write sets", define(quarry.Default("serial", 1)), `Default column "serial" is a field no write sets`},
+		{"a default of a required field", define(quarry.Default("title", "x")), `Default column "title" is required, so a create never leaves it out`},
+		{"a default its field refuses", define(quarry.Default("state", "lost")), `Default column "state"`},
+		{"a default of the right type for another", define(quarry.Default("note", 7)), `Default column "note"`},
+		{"two defaults of one column", define(quarry.Default("state", "open"), quarry.DatabaseDefault("state")), `Default and DatabaseDefault both default column "state"`},
+		{"a default function of none", define(quarry.DefaultFunc("state", nil)), `DefaultFunc column "state" has no function`},
+		{"a default of a lifecycle column", define(quarry.Default("created_at", time.Time{})), `Default column "created_at" is the key, tenant, deleted or a lifecycle column`},
+		{"a database default of a written field", define(quarry.DatabaseDefault("note")), `DatabaseDefault column "note" is a field the resource writes`},
+		{"a database default of the key", define(quarry.DatabaseDefault("id")), `DatabaseDefault column "id" is the key, tenant, deleted or a lifecycle column`},
+		{"a constraint name no identifier", define(quarry.Unique("a-b", "title")), `Unique constraint name "a-b" is not a SQL identifier`},
+		{"a constraint declared twice", define(quarry.Unique("u", "title"), quarry.Unique("u", "kind")), `Unique constraint "u" is declared twice`},
+		{"a constraint of no column", define(quarry.Unique("u")), `Unique constraint "u" names no column`},
+		{"a constraint of no field", define(quarry.Unique("u", "nope")), `Unique constraint "u": column "nope" is not a column of the resource`},
+		{"a constraint naming a column twice", define(quarry.Unique("u", "title", "title")), `Unique constraint "u" names column "title" twice`},
+		{"a negative limit", define(quarry.WriteLimits(quarry.Limits{MaxRows: -1})), `WriteLimits: MaxRows -1 and MaxParameters 0 must not be negative`},
+		{"an operation not served", define(quarry.Operations(quarry.OperationCreate)), `Operations: the resource serves no "create" operation`},
+		{"an operation named twice", define(quarry.Operations(quarry.OperationList, quarry.OperationList)), `Operations: "list" is named twice`},
+		{"two writability words", func() error {
+			_, err := quarry.Define[twoWords]("rows")
+			return err
+		}, `field Name: quarry tag names patch and create: a field is written one way`},
+		{"required without a body", func() error {
+			_, err := quarry.Define[requiredAlone]("rows")
+			return err
+		}, `quarry tag capability required needs patch or create`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.ErrorContains(t, tc.build(), tc.want)
+		})
+	}
+}
+
+// The schema document states how a resource's rows are written: the
+// operations it serves, where a created row's key comes from, the create
+// and replace bodies with their required members and constant defaults,
+// and the verbs that take each field.
+func TestSchema_StatesTheWrites(t *testing.T) {
+	doc := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"), quarry.DefaultFunc("note", func(context.Context) (any, error) { return nil, nil }))...).Schema()
+	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationUpdate}, doc.Operations)
+	assert.Equal(t, quarry.KeySourceClient, doc.KeySource)
+
+	require.NotNil(t, doc.Create)
+	assert.ElementsMatch(t, []string{"id", "title", "state", "kind", "note"}, slices.Collect(maps.Keys(doc.Create.Fields)))
+	assert.True(t, doc.Create.Fields["id"].Required, "a client key")
+	assert.True(t, doc.Create.Fields["title"].Required)
+	assert.JSONEq(t, `"open"`, string(doc.Create.Fields["state"].Default))
+	assert.Nil(t, doc.Create.Fields["note"].Default, "a default computed per row")
+	require.NotNil(t, doc.Replace)
+	assert.ElementsMatch(t, []string{"title", "state", "note"}, slices.Collect(maps.Keys(doc.Replace.Fields)))
+	assert.JSONEq(t, `"open"`, string(doc.Replace.Fields["state"].Default))
+
+	every := []quarry.Operation{quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate}
+	fields := doc.Filter.Fields
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["id"].Writable)
+	assert.Equal(t, every, fields["title"].Writable)
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["kind"].Writable)
+
+	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GenerateKeys(issueKeys{}), quarry.Operations(quarry.OperationList))...).Schema()
+	assert.Equal(t, []quarry.Operation{quarry.OperationList}, generated.Operations)
+	assert.Equal(t, quarry.KeySourceGenerated, generated.KeySource)
+	assert.NotContains(t, generated.Create.Fields, "id", "a generated key is no member of a create body")
+	assert.Empty(t, generated.Filter.Fields["id"].Writable)
+	database := quarry.MustDefine[issue]("tickets", issueOptions(quarry.DatabaseKeys())...).Schema()
+	assert.Equal(t, quarry.KeySourceDatabase, database.KeySource)
+}
+
+// A call's stamps go beside the declared UpdatedAt stamp, a later stamp of
+// a column replacing an earlier one; the columns quarry writes itself take
+// none, and a counter column moves only when a call increments it.
+func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
+	at := time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return at }
+	r, err := quarry.New[issue](onPostgres, "tickets", issueOptions(quarry.ParserOptions(core.WithClock(clock)))...)
+	require.NoError(t, err)
+	p, err := r.ParseMergePatch([]byte(`{"title":"t"}`))
+	require.NoError(t, err)
+	scope := quarry.Scope{Tenant: "t1"}
+
+	plan, err := r.BuildUpdate(p, quarry.ByID("a"), scope)
+	require.NoError(t, err)
+	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = $2 `)
+	assert.Equal(t, core.FormatTimestamp(at), plan.Owner.Args[1], "the resource clock")
+
+	later := at.Add(time.Hour)
+	plan, err = r.BuildUpdate(p, quarry.ByID("a"), scope, quarry.Stamp("updated_at", later.Add(time.Hour)), quarry.Stamp("updated_at", later))
+	require.NoError(t, err)
+	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = $2 `)
+	assert.Equal(t, core.FormatTimestamp(later), plan.Owner.Args[1], "the call's last stamp of the column")
+
+	plan, err = r.BuildUpdate(p, quarry.ByID("a"), scope, quarry.Increment("version"))
+	require.NoError(t, err)
+	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = $2, "version" = "version" + 1 `, "a version column is data, moved by the call")
+
+	for _, tc := range []struct {
+		name string
+		opt  quarry.UpdateOption
+		want string
+	}{
+		{"the creation stamp", quarry.Stamp("created_at", at), `stamp: writes the CreatedAt column "created_at", which quarry writes`},
+		{"the deleted column", quarry.Stamp("deleted_at", at), `stamp: writes the deleted column "deleted_at"`},
+		{"the updated stamp as a counter", quarry.Increment("updated_at"), `increment: writes the UpdatedAt column "updated_at", which quarry writes`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := r.BuildUpdate(p, quarry.ByID("a"), scope, tc.opt)
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// A target of keys is bounded before anything is composed, and a filter's
+// bound reaches the plan: its reads stop a row past it.
+func TestBuildUpdate_BoundsItsTargets(t *testing.T) {
+	r, err := quarry.New[issue](onPostgres, "tickets", issueOptions(quarry.WriteLimits(quarry.Limits{MaxRows: 2}))...)
+	require.NoError(t, err)
+	p, err := r.ParseMergePatch([]byte(`{"title":"t"}`))
+	require.NoError(t, err)
+	scope := quarry.Scope{Tenant: "t1"}
+	_, err = r.BuildUpdate(p, quarry.ByIDs("a", "b", "c"), scope)
+	require.ErrorIs(t, err, quarry.ErrTooManyRows)
+	plan, err := r.BuildUpdate(p, quarry.ByIDs("a", "b"), scope)
+	require.NoError(t, err)
+	assert.Zero(t, plan.MaxRows, "a target of keys is bounded by its keys")
+
+	f, err := r.ParseFilterMap(map[string]any{"title": "x"})
+	require.NoError(t, err)
+	plan, err = r.BuildUpdate(p, quarry.ByFilter(f), scope)
+	require.NoError(t, err)
+	assert.Equal(t, 2, plan.MaxRows)
+	require.NotNil(t, plan.Lock)
+	assert.Contains(t, plan.Lock.SQL, " LIMIT 3 FOR UPDATE")
+	plan, err = r.BuildUpdate(p, quarry.ByFilter(f), scope, quarry.WithLimits(quarry.Limits{MaxRows: 5}))
+	require.NoError(t, err)
+	assert.Equal(t, 5, plan.MaxRows)
+}

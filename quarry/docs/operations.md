@@ -59,7 +59,7 @@ For read/modify/write patches (`test`, `copy`, `move`, nested pointers), protect
 
 ### Varied native update batches
 
-`Resource.UpdateBatch(ctx, []RowUpdate, scope, UpdateBatchLimits, options...)`
+`Resource.UpdateBatch(ctx, []RowUpdate, scope, options...)`
 applies distinct column patches to unique primary keys. Each `RowUpdate` has
 `Key`, `Patch` and an optional narrowing `Policy` for its exact revision and
 authorization predicate. The common scope's tenant, live-row and policy floors
@@ -85,9 +85,12 @@ counters — in `Unchanged`.
 statement and an optional `Owner` statement: what `UpdateBatch` runs, in that
 order, for a log or a review of a batch before it runs.
 
-`UpdateBatchLimits` defaults to 500 total rows and a parameter budget
-of 999 for SQLite or 65535 for PostgreSQL. Positive overrides configure these
-bounds; negative values refuse. Chunks contain batched statements, not one
+The batch is bounded by the resource's `quarry.WriteLimits`, overridden limit
+by limit by the call's `quarry.WithLimits` ([write limits](schema-configuration.md#write-limits)):
+500 rows (`quarry.DefaultMaxRows`) and a parameter budget of 999 for SQLite or
+65535 for PostgreSQL and CockroachDB unless either sets them. A batch of more
+rows than `MaxRows` fails with `ErrTooManyRows` before any statement runs; a
+negative limit refuses. Chunks contain batched statements, not one
 UPDATE per item. A single item exceeding the parameter budget refuses the whole
 plan. Empty input has no statements. Keys normalize by the one key rule
 (`core.NormalizeKey`), each value as its column's type; duplicate normalized

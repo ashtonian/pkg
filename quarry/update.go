@@ -1,7 +1,6 @@
 package quarry
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -70,50 +69,6 @@ func (t Target) empty() bool {
 	return empty
 }
 
-// UpdateOption configures BuildUpdate.
-type UpdateOption func(*updateConfig)
-
-type updateConfig struct {
-	stampColumn, stampSQL string
-	stampValue            time.Time
-	increments            []string
-	skipUnchanged         bool
-}
-
-// Stamp sets column to at on every update that writes a column. An update
-// has one stamp: a later Stamp or StampSQL replaces it.
-func Stamp(column string, at time.Time) UpdateOption {
-	stamp := func(c *updateConfig) { c.stampColumn, c.stampValue, c.stampSQL = column, at, "" }
-	return stamp
-}
-
-// StampSQL sets column to expr — the database's clock, such as NOW() — on
-// every update that writes a column. expr is trusted server SQL.
-func StampSQL(column, expr string) UpdateOption {
-	stampSQL := func(c *updateConfig) { c.stampColumn, c.stampSQL = column, expr }
-	return stampSQL
-}
-
-// Increment sets column, an integer column, to one more than it holds on
-// every update that writes a column: a version the server moves, whatever
-// the patch says. The statement's RETURNING reports the moved value. Each
-// Increment adds a column; it composes with the stamp.
-func Increment(column string) UpdateOption {
-	increment := func(c *updateConfig) { c.increments = append(c.increments, column) }
-	return increment
-}
-
-// SkipUnchanged updates only the target rows the patch's columns change: the
-// UPDATE's WHERE also requires one of them to read back other than it does,
-// so a row the patch leaves as it is keeps its stamp and counters, and
-// RETURNING reports only the rows that changed. UpdatePlan.Current, run
-// first, reads every target row, changed or not. A patch that assigns no
-// column is unaffected: its Owner returns every target row already.
-func SkipUnchanged() UpdateOption {
-	skipUnchanged := func(c *updateConfig) { c.skipUnchanged = true }
-	return skipUnchanged
-}
-
 // UpdatePlan is a patch compiled for its resource's provider
 // (BuildUpdate): the statements Update runs, in one transaction.
 type UpdatePlan struct {
@@ -159,6 +114,13 @@ type UpdatePlan struct {
 	// assigns, or a relation membership. False for an empty patch, whose
 	// Owner is a scoped read.
 	Writes bool
+	// MaxRows is the most rows a ByFilter target may hold (Limits), zero
+	// for a target of keys, which BuildUpdate bounds itself. Current or
+	// Lock, whichever the plan has, and an Owner that is a SELECT read at
+	// most one row more: a caller that runs the plan refuses the update
+	// when one reads more than MaxRows, before Owner writes, or when an
+	// UPDATE Owner returns more, and rolls back.
+	MaxRows int
 
 	// compiled is the plan as internal/sqlplan compiled it, which judges
 	// Conflict's operations and holds the relation changes.
@@ -221,6 +183,7 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 		Lock:     (*Statement)(compiled.Lock),
 		Conflict: (*Statement)(compiled.Conflict),
 		Writes:   compiled.Writes,
+		MaxRows:  compiled.MaxRows,
 		compiled: compiled,
 		table:    r.table,
 		computed: req.Resource.Computed,
@@ -246,6 +209,15 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 		err = fmt.Errorf("quarry: %s: %w", r.table, ErrNoTarget)
 		return backend.UpdateRequest{}, err
 	}
+	cfg := newUpdateConfig(opts)
+	limits, err := r.limits(cfg.limits)
+	if err != nil {
+		return backend.UpdateRequest{}, err
+	}
+	if len(target.keys) > limits.MaxRows {
+		err = fmt.Errorf("quarry: %s: the target names %d keys, more than %d: %w", r.table, len(target.keys), limits.MaxRows, ErrTooManyRows)
+		return backend.UpdateRequest{}, err
+	}
 	keys, err := r.targetKeys(target.keys)
 	if err != nil {
 		return backend.UpdateRequest{}, err
@@ -254,19 +226,23 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	options, err := r.updateOptions(opts)
+	options, err := r.updateOptions(cfg, scope.now)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	var targetFilter *filter.FilterAST
+	var (
+		targetFilter *filter.FilterAST
+		maxRows      int
+	)
 	if len(keys) == 0 {
 		targetFilter = target.filter.AST()
+		maxRows = limits.MaxRows
 	}
 	where, err := r.updateFilter(keys, targetFilter, scope)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, Catalog: r.provider.typing()}
+	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, MaxRows: maxRows, Catalog: r.provider.typing()}
 	return req, nil
 }
 
@@ -424,54 +400,28 @@ func (r *resourceCore) updateFilter(keys []Key, targetFilter *filter.FilterAST, 
 	return updateFilter, err
 }
 
-// updateOptions are opts as an update request carries them, each column
-// checked against the resource. A StampSQL on a provider that evaluates no
-// SQL is ErrUnsupported.
-func (r *resourceCore) updateOptions(opts []UpdateOption) (backend.UpdateOptions, error) {
+// newUpdateConfig is opts applied in order.
+func newUpdateConfig(opts []UpdateOption) updateConfig {
 	var cfg updateConfig
 	for _, opt := range opts {
-		opt(&cfg)
+		opt.applyUpdate(&cfg)
 	}
-	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged}
-	if cfg.stampColumn != "" {
-		_, ok := r.tableColumns[cfg.stampColumn]
-		if !ok || !core.IsIdentifier(cfg.stampColumn) {
-			err := fmt.Errorf("quarry: %s: stamp column %q is not a column of the resource", r.table, cfg.stampColumn)
-			return backend.UpdateOptions{}, err
-		}
-		if r.computed(cfg.stampColumn) {
-			err := r.readExprs.writeError(cfg.stampColumn, "is stamped")
-			return backend.UpdateOptions{}, err
-		}
-		if cfg.stampSQL == "" && cfg.stampValue.IsZero() {
-			err := fmt.Errorf("quarry: %s: stamp column %q has no time", r.table, cfg.stampColumn)
-			return backend.UpdateOptions{}, err
-		}
-		if cfg.stampSQL != "" {
-			err := r.provider.supports(r.table, backend.StampSQL)
-			if err != nil {
-				return backend.UpdateOptions{}, err
-			}
-		}
-		options.Stamp = &backend.Stamp{Column: cfg.stampColumn, At: cfg.stampValue, SQL: cfg.stampSQL}
+	return cfg
+}
+
+// updateOptions are cfg's options as an update at now carries them: the
+// declared lifecycle columns' stamp and increment beside the call's, each
+// column checked against the resource.
+func (r *resourceCore) updateOptions(cfg updateConfig, now time.Time) (backend.UpdateOptions, error) {
+	stamps, err := r.stamps(cfg.stamps, now)
+	if err != nil {
+		return backend.UpdateOptions{}, err
 	}
-	for _, col := range cfg.increments {
-		t, ok := r.tableColumns[col]
-		if !ok || !core.IsIdentifier(col) {
-			err := fmt.Errorf("quarry: %s: increment column %q is not a column of the resource", r.table, col)
-			return backend.UpdateOptions{}, err
-		}
-		if r.computed(col) {
-			err := r.readExprs.writeError(col, "is incremented")
-			return backend.UpdateOptions{}, err
-		}
-		typeOf := core.TypeOf(t)
-		if typeOf.Type != core.FieldTypeInt {
-			err := fmt.Errorf("quarry: %s: increment column %q is not an integer column", r.table, col)
-			return backend.UpdateOptions{}, err
-		}
-		options.Increments = append(options.Increments, col)
+	increments, err := r.increments(cfg.increments)
+	if err != nil {
+		return backend.UpdateOptions{}, err
 	}
+	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged, Stamps: stamps, Increments: increments}
 	return options, nil
 }
 
@@ -481,12 +431,6 @@ type RowUpdate struct {
 	Key    Key
 	Patch  *patch.ParsedPatch
 	Policy *filter.PolicyConstraints
-}
-
-// UpdateBatchLimits bounds total rows and parameters per statement. Zero uses
-// 500 rows and the dialect's conservative parameter budget; negative refuses.
-type UpdateBatchLimits struct {
-	MaxRows, MaxParameters int
 }
 
 // UpdateBatchPlan is a batch of row updates compiled for its resource's
@@ -543,16 +487,18 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 
 // BuildUpdateBatch compiles distinct column patches through the same typed
 // expressions, tenant/live floors, options and catalog as BuildUpdate. A
-// row's patch the resource did not parse is ErrForeign, and a row key the
-// key column cannot hold ErrKeyInvalid; relation changes and
-// identity-column writes fail before a plan is returned. UpdateBatch runs
+// batch of more rows than its MaxRows (Limits) is ErrTooManyRows; a row's
+// patch the resource did not parse is ErrForeign, and a row key the key
+// column cannot hold ErrKeyInvalid; relation changes and identity-column
+// writes fail before a plan is returned. Each statement binds at most the
+// batch's MaxParameters, the dialect's budget when zero. UpdateBatch runs
 // the plan; a provider that compiles no SQL refuses it (ErrUnsupported).
-func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, limits UpdateBatchLimits, opts ...UpdateOption) (*UpdateBatchPlan, error) {
+func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...UpdateOption) (*UpdateBatchPlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
 	}
-	req, err := r.composeBatch(rows, scope, limits, opts)
+	req, err := r.composeBatch(rows, scope, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -568,25 +514,27 @@ func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, limits Up
 	return plan, nil
 }
 
-// composeBatch composes rows under scope within limits (BuildUpdateBatch)
-// as the provider's executor runs them: one scope and one instant for every
-// row, each row's key as the database holds it, the rows in key order,
-// each row's filter, the floor and policy ANDed with its own policy and
-// its key, and the catalog its statements are typed by (composeList).
-func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, limits UpdateBatchLimits, opts []UpdateOption) (backend.UpdateBatchRequest, error) {
-	common, err := r.bindUpdateScope(scope)
-	if err != nil {
-		return backend.UpdateBatchRequest{}, err
-	}
-	limits, err = updateBatchLimits(limits)
+// composeBatch composes rows under scope within the call's limits
+// (BuildUpdateBatch) as the provider's executor runs them: one scope and
+// one instant for every row, each row's key as the database holds it, the
+// rows in key order, each row's filter, the floor and policy ANDed with its
+// own policy and its key, and the catalog its statements are typed by
+// (composeList).
+func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []UpdateOption) (backend.UpdateBatchRequest, error) {
+	cfg := newUpdateConfig(opts)
+	limits, err := r.limits(cfg.limits)
 	if err != nil {
 		return backend.UpdateBatchRequest{}, err
 	}
 	if len(rows) > limits.MaxRows {
-		err = fmt.Errorf("quarry: %s: update batch exceeds %d rows", r.table, limits.MaxRows)
+		err = fmt.Errorf("quarry: %s: the update batch holds %d rows, more than %d: %w", r.table, len(rows), limits.MaxRows, ErrTooManyRows)
 		return backend.UpdateBatchRequest{}, err
 	}
-	options, err := r.updateOptions(opts)
+	common, err := r.bindUpdateScope(scope)
+	if err != nil {
+		return backend.UpdateBatchRequest{}, err
+	}
+	options, err := r.updateOptions(cfg, common.now)
 	if err != nil {
 		return backend.UpdateBatchRequest{}, err
 	}
@@ -659,17 +607,4 @@ func updateRowPolicy(common, row *filter.PolicyConstraints) *filter.PolicyConstr
 	}
 	both := &filter.PolicyConstraints{And: []*filter.PolicyConstraints{common, row}}
 	return both
-}
-
-// updateBatchLimits refuses negative limits and gives MaxRows its default;
-// a zero MaxParameters is the executor's own budget.
-func updateBatchLimits(limits UpdateBatchLimits) (UpdateBatchLimits, error) {
-	if limits.MaxRows < 0 || limits.MaxParameters < 0 {
-		err := errors.New("quarry: update batch limits must not be negative")
-		return limits, err
-	}
-	if limits.MaxRows == 0 {
-		limits.MaxRows = 500
-	}
-	return limits, nil
 }

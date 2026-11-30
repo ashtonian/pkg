@@ -5,8 +5,11 @@ export type {
   MergeValue,
   PatchInput,
   PatchOp,
+  BodyFieldSchema,
+  BodySchema,
   PatchPathSchema,
   PatchResult,
   PatchSchema,
   RelationKeyColumn,
+  ValueSchema,
 } from "./types.js";

@@ -567,6 +567,15 @@ describe("schema", () => {
     expect(schema.version).toBe(SCHEMA_VERSION);
   });
 
+  it("reads how the Go package says a resource's rows are written", () => {
+    expect(schema.operations).toEqual(["list", "facets", "update"]);
+    expect(schema.key_source).toBe("client");
+    expect(schema.filter?.fields["id"]?.writable).toEqual(["create"]);
+    expect(schema.filter?.fields["name"]?.writable).toEqual(["create", "replace", "update"]);
+    expect(schema.create?.fields["id"]).toMatchObject({ data_type: "string", required: true });
+    expect(Object.keys(schema.replace?.fields ?? {})).not.toContain("id");
+  });
+
   it("sends the recorded schema requests and reads their answers", async () => {
     const server = replay(exchange("schema"), exchange("schemas"), exchange("schema_not_found"));
     const c = client(server.fetch);

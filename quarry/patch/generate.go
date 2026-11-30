@@ -12,30 +12,74 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
 )
 
-// GeneratePatchSchema generates a PatchSchema from struct tags on type T.
+// GeneratePatchSchema generates a PatchSchema from struct tags on type T:
+// a path for every field tagged `quarry:"patch"`.
 func GeneratePatchSchema[T any](g *core.SchemaGenerator) (*PatchSchema, error) {
-	t := reflect.TypeFor[T]()
-	kind := t.Kind()
-	if kind == reflect.Pointer {
-		t = t.Elem()
-	}
-	patchSchema, err := generatePatchSchema(g, t, false)
+	patchSchema, err := generatePatchSchema(g, structType[T](), schemaFields{})
 	return patchSchema, err
 }
 
 // GenerateServerPatchSchema generates the patch schema of the server's own
-// writes: every field GeneratePatchSchema admits, and every field tagged
-// `quarry:"server"` — a column only the server sets, such as a credential's
-// fingerprint, which a request body must never reach. A server field the
-// field-name tag hides (`json:"-"`) is addressed by its column.
+// writes: every field GeneratePatchSchema admits, every field tagged
+// `quarry:"create"`, which a client writes only when it creates the row, and
+// every field tagged `quarry:"server"` — a column only the server sets,
+// such as a credential's fingerprint, which a request body must never
+// reach. A server field the field-name tag hides (`json:"-"`) is addressed
+// by its column.
 func GenerateServerPatchSchema[T any](g *core.SchemaGenerator) (*PatchSchema, error) {
+	serverPatchSchema, err := generatePatchSchema(g, structType[T](), schemaFields{create: true, server: true})
+	return serverPatchSchema, err
+}
+
+// GenerateCreateSchema generates the schema of a create body's members:
+// every field GeneratePatchSchema admits, every field tagged
+// `quarry:"create"`, and the fields of keyColumns, the key columns a
+// client names when it creates a row, whatever their tags. Each path is
+// the one GeneratePatchSchema or GenerateServerPatchSchema generates for
+// its field.
+func GenerateCreateSchema[T any](g *core.SchemaGenerator, keyColumns ...string) (*PatchSchema, error) {
+	keys := make(map[string]bool, len(keyColumns))
+	for _, column := range keyColumns {
+		keys[column] = true
+	}
+	createSchema, err := generatePatchSchema(g, structType[T](), schemaFields{create: true, keys: keys})
+	return createSchema, err
+}
+
+// structType is T, or the struct a pointer T points to.
+func structType[T any]() reflect.Type {
 	t := reflect.TypeFor[T]()
 	kind := t.Kind()
 	if kind == reflect.Pointer {
 		t = t.Elem()
 	}
-	serverPatchSchema, err := generatePatchSchema(g, t, true)
-	return serverPatchSchema, err
+	return t
+}
+
+// schemaFields picks the fields a generated schema holds beside the
+// `quarry:"patch"` ones: those tagged create, those tagged server, and
+// those whose column keys names.
+type schemaFields struct {
+	create, server bool
+	keys           map[string]bool
+}
+
+// holds reports whether the schema holds field.
+func (s schemaFields) holds(g *core.SchemaGenerator, field *core.Field) (bool, error) {
+	caps := field.Tags().Quarry
+	switch {
+	case caps.Patch, s.create && caps.Create, s.server && caps.Server:
+		return true, nil
+	case len(s.keys) == 0:
+		return false, nil
+	}
+	column, ok, err := g.FieldColumn(field)
+	if err != nil {
+		err = fmt.Errorf("field %s: %w", field.GoName(), err)
+		return false, err
+	}
+	held := ok && s.keys[column]
+	return held, nil
 }
 
 // serverFieldName returns the patch path name of a server field: its
@@ -56,7 +100,7 @@ func serverFieldName(g *core.SchemaGenerator, field *core.Field) (name string, o
 	return col, ok
 }
 
-func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (*PatchSchema, error) {
+func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaFields) (*PatchSchema, error) {
 	kind := t.Kind()
 	if kind != reflect.Struct {
 		err := fmt.Errorf("expected struct type, got %s", t.Kind())
@@ -75,18 +119,16 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 
 	for field := range walk.Fields() {
 		tags := field.Tags()
-		serverField := server && tags.Quarry.Server
-		if !tags.Quarry.Patch && !serverField {
-			continue
-		}
-		bounds := field.Bounds()
-		if tags.Quarry.Patch && tags.Immutable {
-			// Nothing creates rows through a patch, so every patch of the
-			// field would change it. The server's own write is not a
-			// request's: a server field may stay immutable.
-			err = fmt.Errorf("field %s: an immutable field cannot have the patch capability", field.GoName())
+		var held bool
+		held, err = fields.holds(g, field)
+		if err != nil {
 			return nil, err
 		}
+		if !held {
+			continue
+		}
+		serverField := fields.server && tags.Quarry.Server
+		bounds := field.Bounds()
 		// Refused here rather than when a request writes it: the path would
 		// be offered and then fail every write. A value decodes into the
 		// field's type, so a member encoding/json cannot decode fails it too.
@@ -242,7 +284,9 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 			fieldErr := fmt.Errorf("field %s: duplicate patch path %q", field.GoName(), path)
 			return nil, fieldErr
 		}
+		required := tags.Quarry.Required || fields.keys[sqlColumn]
 		if membership != nil {
+			membership.Required = required
 			paths[path] = membership
 			continue
 		}
@@ -257,6 +301,7 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, server bool) (
 			EnumValues: enumValues,
 			Bounds:     bounds,
 			Relation:   relSchema,
+			Required:   required,
 		}
 	}
 

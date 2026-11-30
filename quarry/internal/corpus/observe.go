@@ -406,7 +406,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 			require.NoError(t, err)
 			rows = append(rows, quarry.RowUpdate{Key: quarry.Key{id}, Patch: p})
 		}
-		_, err := r.UpdateBatch(t.Context(), rows, execScope(), quarry.UpdateBatchLimits{})
+		_, err := r.UpdateBatch(t.Context(), rows, execScope())
 		require.NoError(t, err)
 		stages := rec.take(t)
 		assert.Equal(t, on(

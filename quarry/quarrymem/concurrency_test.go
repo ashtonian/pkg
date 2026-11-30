@@ -133,7 +133,7 @@ func TestConcurrentUpdates_ListsReadOneState(t *testing.T) {
 		workers.Go(func() {
 			for i := range memberRounds {
 				first := []string{"a", "b"}[(w+i)%2]
-				_, err := r.UpdateBatch(ctx, swap(patches, (w*memberRounds+i)%memberPairs, first), quarry.Scope{}, quarry.UpdateBatchLimits{})
+				_, err := r.UpdateBatch(ctx, swap(patches, (w*memberRounds+i)%memberPairs, first), quarry.Scope{})
 				if err != nil {
 					t.Error(err)
 					return
@@ -180,7 +180,7 @@ func TestConcurrentUpdates_AFailedUpdateWritesNothing(t *testing.T) {
 					t.Error("the update that removes a missing member succeeded")
 					return
 				}
-				_, err = r.UpdateBatch(ctx, swap(patches, w, []string{"a", "b"}[i%2]), quarry.Scope{}, quarry.UpdateBatchLimits{})
+				_, err = r.UpdateBatch(ctx, swap(patches, w, []string{"a", "b"}[i%2]), quarry.Scope{})
 				if err != nil {
 					t.Error(err)
 					return
@@ -306,7 +306,7 @@ func TestTxn_RunsConcurrentOperationsOneAtATime(t *testing.T) {
 						// worker moves.
 						k := 1 + (w*memberRounds+i)%(memberPairs-1)
 						first := []string{"a", "b"}[(w+i)%2]
-						_, err := scoped.UpdateBatch(ctx, swap(patches, k, first), quarry.Scope{}, quarry.UpdateBatchLimits{})
+						_, err := scoped.UpdateBatch(ctx, swap(patches, k, first), quarry.Scope{})
 						if err == nil {
 							err = putSwapped(ctx, txn, k, first)
 						}
@@ -340,7 +340,7 @@ func TestTxn_RunsConcurrentOperationsOneAtATime(t *testing.T) {
 			<-finished
 
 			require.ErrorIs(t, putSwapped(ctx, txn, 1, "a"), quarrymem.ErrTxnDone)
-			_, err = scoped.UpdateBatch(ctx, swap(patches, 1, "a"), quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err = scoped.UpdateBatch(ctx, swap(patches, 1, "a"), quarry.Scope{})
 			require.ErrorIs(t, err, quarrymem.ErrTxnDone)
 			require.ErrorIs(t, checkOneState(ctx, scoped), quarrymem.ErrTxnDone)
 			require.NoError(t, checkOneState(ctx, r))
@@ -379,7 +379,7 @@ func TestTxn_ItsContextBoundsIt(t *testing.T) {
 	cancel()
 	scoped, err := r.In(tx)
 	require.NoError(t, err)
-	_, err = scoped.UpdateBatch(t.Context(), swap(groupPatches(t, r), 0, "b"), quarry.Scope{}, quarry.UpdateBatchLimits{})
+	_, err = scoped.UpdateBatch(t.Context(), swap(groupPatches(t, r), 0, "b"), quarry.Scope{})
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit(t.Context()))
 	assert.Equal(t, "b", groupOf(t, r, 0))

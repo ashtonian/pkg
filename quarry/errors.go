@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
 // Code identifies a parse error without an application error catalog.
@@ -75,6 +76,11 @@ var ErrForeign = errors.New("not parsed by this resource")
 // reaches only its own tenant's live rows, so Governance and IncludeDeleted
 // do not apply to it.
 var ErrUpdateScope = errors.New("an update reaches only its tenant's live rows")
+
+// ErrTooManyRows is a multi-row write that reaches more rows than its
+// MaxRows (Limits): an update batch of more rows, a target naming more
+// keys, or a ByFilter target matching more rows. Nothing is written.
+var ErrTooManyRows = backend.ErrTooManyRows
 
 // ErrUpdateBatchTargets means the locked preimages do not match every named key.
 var ErrUpdateBatchTargets = errors.New("update batch targets did not match")

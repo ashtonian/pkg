@@ -156,7 +156,7 @@ func TestCapabilities_RefuseWhatNeedsSQL(t *testing.T) {
 		requireUnsupported(t, err, "Query")
 		_, err = notes.Update(ctx, patch, quarry.ByID(int64(1)), quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")
-		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
+		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")
 	})
 
@@ -173,7 +173,7 @@ func TestCapabilities_RefuseWhatNeedsSQL(t *testing.T) {
 		requireUnsupported(t, err, "SQL builders")
 		_, err = notes.BuildUpdate(patch, quarry.ByID(int64(1)), quarry.Scope{})
 		requireUnsupported(t, err, "SQL builders")
-		_, err = notes.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		_, err = notes.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{})
 		requireUnsupported(t, err, "SQL builders")
 	})
 
@@ -782,7 +782,7 @@ func TestCancelledContext_RunsNothing(t *testing.T) {
 	requireStatement(t, err, "facets")
 	_, err = notes.Update(done, p, quarry.ByID(int64(1)), quarry.Scope{})
 	requireStatement(t, err, "begin")
-	_, err = notes.UpdateBatch(done, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: p}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	_, err = notes.UpdateBatch(done, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: p}}, quarry.Scope{})
 	requireStatement(t, err, "begin")
 	require.ErrorIs(t, db.Put(done, "notes", row(2, "second")), context.Canceled)
 	_, err = db.Begin(done)

@@ -73,6 +73,8 @@ const (
 	Stamps          Capability = "Stamps (`quarry.Stamp`)"
 	DatabaseStamps  Capability = "Stamps the database evaluates (`quarry.StampSQL`)"
 	Counters        Capability = "Counters (`quarry.Increment`)"
+	Lifecycle       Capability = "Lifecycle columns (`quarry.UpdatedAt`)"
+	WriteLimits     Capability = "Row bounds (`quarry.WriteLimits`, `quarry.WithLimits`)"
 	Tenants         Capability = "Tenants (`quarry.TenantColumn`)"
 	SoftDeletes     Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
 	FieldPolicies   Capability = "Field policies (`filter.PolicyConstraint`)"
@@ -83,6 +85,7 @@ const (
 	SQLBuilders     Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
 	Statements      Capability = "The application's own statements (`Resource.Query`)"
 	ComputedColumns Capability = "Computed columns (`quarry.ReadExpr`)"
+	DatabaseFills   Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
 	// RelationFilters is the filters on a relation field, which take
 	// its target key's operators.
 	RelationFilters Capability = "relation"
@@ -184,6 +187,8 @@ func capabilityTables() []capabilityTable {
 			{capability: Stamps},
 			{capability: DatabaseStamps, needs: backend.StampSQL, support: refusedBy(Memory)},
 			{capability: Counters},
+			{capability: Lifecycle},
+			{capability: WriteLimits},
 		}...)},
 		{name: "capabilities-scopes", header: "Scope", rows: []capabilityRow{
 			{capability: Tenants},
@@ -200,6 +205,7 @@ func capabilityTables() []capabilityTable {
 			{capability: SQLBuilders, needs: backend.SQLBuilders, support: refusedBy(Memory)},
 			{capability: Statements, needs: backend.Query, support: refusedBy(Memory)},
 			{capability: ComputedColumns, needs: backend.ComputedColumns, support: refusedBy(Memory)},
+			{capability: DatabaseFills, needs: backend.DatabaseDefaults, support: refusedBy(Memory)},
 		}},
 	}
 	return tables
@@ -299,6 +305,10 @@ func providerCapabilities(t *testing.T, engine Engine) {
 				databaseStamps := databaseStampCalls(t, b)
 				return databaseStamps
 			},
+			DatabaseFills: func(t *testing.T) []call {
+				databaseFills := databaseDefaultCalls(t, b)
+				return databaseFills
+			},
 		}
 		held := 0
 		for _, table := range engine.matrix.tables {
@@ -361,7 +371,7 @@ func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 	rename, err := gadgets.ParseMergePatch([]byte(`{"name":"x"}`))
 	require.NoError(t, err)
 	_, updateErr := gadgets.BuildUpdate(rename, quarry.ByID("g1"), scope)
-	_, batchErr := gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope, quarry.UpdateBatchLimits{})
+	_, batchErr := gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope)
 	calls := []call{
 		{"BuildList", listErr}, {"BuildFacets", facetsErr}, {"IncludeQueries", includesErr}, {"Page", pageErr},
 		{"PagePointers", pointersErr}, {"ListQuery", queryErr}, {"BuildUpdate", updateErr}, {"BuildUpdateBatch", batchErr},
@@ -415,7 +425,7 @@ func databaseStampCalls(t *testing.T, b sqlBackend) []call {
 	require.NoError(t, err)
 	stamp := quarry.StampSQL("updated_at", b.clock())
 	_, updateErr := gadgets.Update(t.Context(), rename, quarry.ByID("g1"), scope, stamp)
-	_, batchErr := gadgets.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"g2"}, Patch: rename}}, scope, quarry.UpdateBatchLimits{}, stamp)
+	_, batchErr := gadgets.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"g2"}, Patch: rename}}, scope, stamp)
 	calls := []call{{"Update", updateErr}, {"UpdateBatch", batchErr}}
 	return calls
 }

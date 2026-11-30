@@ -10,7 +10,7 @@ import (
 // SchemaVersion is the schema document format this client reads
 // (quarry.SchemaVersion). The server raises it when a member is removed,
 // renamed or redefined; adding a member keeps it.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // SchemaVersionError is a schema document in a format version this client
 // does not read. Decoding a Schema, alone or in a SchemaList, refuses it.
@@ -40,11 +40,24 @@ type Schema struct {
 	Revision string `json:"revision"`
 	// Key are the key columns, in key order: an item path has a segment per
 	// column (ItemPath). Absent for a schema registered without a key.
-	Key    []string      `json:"key,omitempty"`
-	Filter *FilterSchema `json:"filter,omitempty"`
-	Patch  *PatchSchema  `json:"patch,omitempty"`
-	Sort   *SortSchema   `json:"sort,omitempty"`
-	Search *SearchSchema `json:"search,omitempty"`
+	Key []string `json:"key,omitempty"`
+	// Operations are the verbs the server serves for the resource ("list",
+	// "facets", "get", "create", "replace", "update", "delete",
+	// "restore"): offer only those. Absent for a schema the server
+	// registered without a resource.
+	Operations []string `json:"operations,omitempty"`
+	// KeySource is where a created row's key comes from: "client" (the
+	// create body names it), "generated" or "database". Absent for a
+	// schema the server registered without a resource.
+	KeySource string        `json:"key_source,omitempty"`
+	Filter    *FilterSchema `json:"filter,omitempty"`
+	Patch     *PatchSchema  `json:"patch,omitempty"`
+	// Create is a create body's members, absent when it has none.
+	Create *BodySchema `json:"create,omitempty"`
+	// Replace is a replace body's members, absent when it has none.
+	Replace *BodySchema   `json:"replace,omitempty"`
+	Sort    *SortSchema   `json:"sort,omitempty"`
+	Search  *SearchSchema `json:"search,omitempty"`
 	// Mask is what a list's field mask (ListParams.Fields) may name.
 	// Absent for a schema the server registered without a resource, whose
 	// mask it does not know.
@@ -223,9 +236,12 @@ type FilterFieldSchema struct {
 	Wire string `json:"wire,omitempty"`
 	// Operators are the operators the server takes on the field, without
 	// their $.
-	Operators  []string `json:"operators"`
-	Indexed    bool     `json:"indexed,omitempty"`
-	Immutable  bool     `json:"immutable,omitempty"`
+	Operators []string `json:"operators"`
+	Indexed   bool     `json:"indexed,omitempty"`
+	// Writable are the verbs that take the field from a client ("create",
+	// "replace", "update"); empty for a field no client writes, and on an
+	// element's fields, which are written with their field.
+	Writable   []string `json:"writable,omitempty"`
 	EnumValues []string `json:"enum_values,omitempty"`
 	Facetable  bool     `json:"facetable,omitempty"`
 	Searchable bool     `json:"searchable,omitempty"`
@@ -274,11 +290,33 @@ type PatchSchema struct {
 	MaxRelationValues int `json:"max_relation_values"`
 }
 
-// PatchPathSchema is one patchable path: what the server checks a value
-// against.
+// PatchPathSchema is one patchable path: the operations it takes and what
+// the server checks a value against.
 type PatchPathSchema struct {
 	AllowedOps []string `json:"allowed_ops"`
-	DataType   string   `json:"data_type"`
+	ValueSchema
+}
+
+// BodySchema is a create or a replace body's members, by JSON name.
+type BodySchema struct {
+	Fields map[string]BodyFieldSchema `json:"fields"`
+}
+
+// BodyFieldSchema is one member of a create or a replace body: what the
+// server checks its value against, whether the body must name it, and the
+// value it takes when absent.
+type BodyFieldSchema struct {
+	ValueSchema
+	Required bool `json:"required,omitempty"`
+	// Default is the value an absent member takes when the resource
+	// declares a constant one; empty otherwise.
+	Default json.RawMessage `json:"default,omitempty"`
+}
+
+// ValueSchema is what the server checks a patch path's or a body member's
+// value against.
+type ValueSchema struct {
+	DataType string `json:"data_type"`
 	// Wire is "string" for a path whose value is a JSON string holding a
 	// bool, integer or float (Quoted).
 	Wire string `json:"wire,omitempty"`

@@ -22,6 +22,15 @@ export type FieldType =
   | "geo";
 
 /**
+ * A verb the server serves a client for a resource (mirrors Go
+ * `quarry.Operation`), as a schema document's `operations` lists them.
+ */
+export type ResourceOperation = "list" | "get" | "facets" | "create" | "replace" | "update" | "delete" | "restore";
+
+/** A verb that takes a field's value from a client, as a filter field's `writable` lists them. */
+export type WriteOperation = "create" | "replace" | "update";
+
+/**
  * Error body a quarry-backed server returns (Go `quarryhttp.Body`): an E-code, a
  * message, the JSON Pointer of the patch member (`path`) and the position of
  * the JSON Patch operation (`index`) a patch error is about, and optional

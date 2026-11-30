@@ -1,11 +1,19 @@
 // Combined schema response (mirrors Go quarry.SchemaResponse).
 // This file imports from sub-packages to compose the full resource schema.
 
+import type { ResourceOperation } from "./core/types.js";
 import type { FilterSchema, SearchSchema, SortSchema } from "./filter/types.js";
-import type { PatchSchema } from "./patch/types.js";
+import type { BodySchema, PatchSchema } from "./patch/types.js";
 
 /** The schema document format this client reads (Go `quarry.SchemaVersion`). */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+/**
+ * Where a created row's key comes from (mirrors Go `quarry.KeySource`):
+ * the create body (`client`), the server's key generator (`generated`) or
+ * the database's defaults (`database`).
+ */
+export type KeySource = "client" | "generated" | "database";
 
 /** Combined schema for a single resource: the server's schema document. */
 export interface ResourceSchema {
@@ -27,8 +35,23 @@ export interface ResourceSchema {
    * list ends its keyset with them. Absent for a schema registered without a key.
    */
   key?: string[];
+  /**
+   * The verbs the server serves a client for the resource, so a client or
+   * admin interface offers only those. Absent for a schema registered
+   * without a resource.
+   */
+  operations?: ResourceOperation[];
+  /** Where a created row's key comes from. Absent for a schema registered without a resource. */
+  key_source?: KeySource;
   filter?: FilterSchema;
   patch?: PatchSchema;
+  /**
+   * A create body's members. It describes the declaration whichever verbs
+   * `operations` serves; absent when the body has none.
+   */
+  create?: BodySchema;
+  /** A replace body's members: the patch paths' fields. Absent when it has none. */
+  replace?: BodySchema;
   sort?: SortSchema;
   search?: SearchSchema;
   /**

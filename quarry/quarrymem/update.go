@@ -62,6 +62,12 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			if err != nil {
 				return err
 			}
+			// The writer is the only one, so the targets read are the ones
+			// written: the bound is checked once, before anything is.
+			if req.MaxRows > 0 && len(targets) > req.MaxRows {
+				err = backend.TooManyRows(res.Table, req.MaxRows)
+				return err
+			}
 			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged)
 			if err != nil {
 				return err

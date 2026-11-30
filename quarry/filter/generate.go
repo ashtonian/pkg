@@ -143,7 +143,6 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			Elem:             info.Elem,
 			AllowedOperators: allowedOps,
 			Indexed:          tags.Indexed,
-			Immutable:        tags.Immutable,
 			EnumValues:       enum,
 			Enum:             info.Enum,
 			Label:            tags.Label,

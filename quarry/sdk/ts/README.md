@@ -319,6 +319,8 @@ v.keyColumns();             // ["id"]: the key columns, in key order
 
 The document lists every name the server's filter accepts, the resource's key included whether or not it is tagged, and for each the operators the server takes on it: a field that declares one NULL test (`null`, `not_null`, `exists`) lists all three. `filterableFields()` and `operatorsFor()` read them as listed.
 
+The document also says how the resource's rows are written: `operations`, the verbs the server serves (`ResourceOperation`), so a UI offers only those; `key_source` (`KeySource`: `client`, `generated` or `database`), where a created row's key comes from; `create` and `replace` (`BodySchema`), the members of each body, each a `BodyFieldSchema` with its value's `ValueSchema`, `required` and constant `default`; and each filter field's `writable`, the verbs (`WriteOperation`) that take it from a client.
+
 The schema document carries its format version; the client reads version `SCHEMA_VERSION` and refuses any other with `SchemaVersionError`, so a document whose members changed meaning never validates a request. With `validateBeforeSend: true` the schema is fetched from the [cache](#the-schema-cache) and every filter, sort, include, expansion, facet, field mask, search and patch is validated first, by `list` and `facets` alike. Validation reads the JSON the request sends, encoded once and read by the transport too: a `Date` is checked as the RFC 3339 text it travels as, and an `undefined` member, which the wire never carries, is neither refused nor counted against `max_operations`; a search on a resource whose schema has no search enabled is E2067, as the server answers. A patch path is looked up as the server looks it up: its exact key, else the most specific `*` / `**` pattern that matches it. A filter's relation predicates (`$some`, `$none`, `$is`, `$is_not` on a field whose `relation.target` names another resource) validate against that resource's schema, which the client fetches the same way, two levels deep; a JSON array of objects' element filters validate against its `elements`, and a scalar array's element conditions (`{"$some": {"$gte": 5, "$lt": 10}}`, typed by `ElementCondition<E>`) against its `element`, as do its `$contains` members. A membership patch path whose relation targets a key of several columns lists them in `key` (`RelationKeyColumn`: `data_type`, `wire`, `number_kind`), and each of its values is an array of a value per column, in key order, validated as that column, repeats counted once. `validateFilter` (with an optional `RelatedSchemas` lookup), `relatedTargets`, `validateSort` and `validatePatch` are also exported for direct use.
 
 Concurrent calls that need a resource's schema share one request, sent with the first call's headers. It runs under the client's `timeout`, not any one call's `signal`: a call whose signal aborts rejects with the signal's reason while the others keep waiting, and the request is cancelled once every waiting call has aborted. A call with no signal always waits for the result. A failed, cancelled or refused fetch is retried by the next call; only a schema the client reads is cached.
@@ -408,9 +410,9 @@ Credentials go in `headers` (`Authorization`), sent with every request to `baseU
 | Import | Contents |
 |---|---|
 | `@ashtonian/quarry` | `createClient`, `SchemaValidator`, `SCHEMA_VERSION`, builders and combinators, validators, all types |
-| `@ashtonian/quarry/core` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError`, `ConstraintName`, `ConstraintFailure`, `ErrorBody`, `Payload`, `Problem`, `FieldError`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions`, `ResourceSendOptions` |
+| `@ashtonian/quarry/core` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError`, `ConstraintName`, `ConstraintFailure`, `ErrorBody`, `Payload`, `Problem`, `FieldError`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions`, `ResourceSendOptions`, `ResourceOperation`, `WriteOperation` |
 | `@ashtonian/quarry/filter` | `filter`, `and`, `or`, `not`, `sort`, `validateFilter`, `validateSort`, list / facet / schema types, `ResourceCapabilities`, `FieldCapability` and the types they derive |
-| `@ashtonian/quarry/patch` | `validatePatch`, patch schema and result types, `PatchInput`, `MergeDocument`, `MergeValue` |
+| `@ashtonian/quarry/patch` | `validatePatch`, patch schema and result types, `PatchInput`, `MergeDocument`, `MergeValue`, `ValueSchema`, `BodySchema`, `BodyFieldSchema` |
 
 ## Key Files
 
@@ -424,13 +426,13 @@ Credentials go in `headers` (`Authorization`), sent with every request to `baseU
 | `src/filter/capabilities.ts` | `ResourceCapabilities` and `FieldCapability`, the declarations of [typed resources](#typed-resources), and the filter, sort, include, facet, mask and expand types each `X` derives, row type or declaration |
 | `src/patch/validate.ts` | `validatePatch` — merge-patch semantics (null = remove) |
 | `src/patch/pattern.ts` | Patch path lookup: exact key, else the most specific `*` / `**` pattern, as `quarry/patch` resolves it |
-| `src/patch/types.ts` | Patch schema, result and input types: `PatchInput`, and the merge documents of JSON object fields (`MergeDocument`, `MergeValue`) |
-| `src/schema.ts` | `ResourceSchema` (the schema document), `SCHEMA_VERSION` |
+| `src/patch/types.ts` | Patch schema, result and input types: `PatchInput`, and the merge documents of JSON object fields (`MergeDocument`, `MergeValue`); `ValueSchema`, what a patch path's or a body member's value must be, and the create and replace bodies (`BodySchema`, `BodyFieldSchema`) |
+| `src/schema.ts` | `ResourceSchema` (the schema document), `SCHEMA_VERSION`, `KeySource` |
 | `src/core/errors.ts` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError` |
 | `src/core/json.ts` | `encodeJSON`, the one encoder of every JSON payload the client sends, refusing every value it would write as `null` that is not `null`; RFC 6901 pointer tokens |
 | `src/core/problem.ts` | RFC 9457 `Problem` and `FieldError`: recognition and normalization |
 | `src/core/wire.ts` | `Wire` and `fromWire`, a string-wire operand's value as Go's `core.FromWire` reads it; `trimSpace`, text trimmed as the server's `strings.TrimSpace` trims an include, expand or fields name and a search (U+0085 trimmed, U+FEFF kept, unlike `String.prototype.trim`) |
-| `src/core/types.ts` | Shared types: `ErrorBody`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions` and `ResourceSendOptions` (a `request`'s query, body and response) |
+| `src/core/types.ts` | Shared types: `ErrorBody`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions` and `ResourceSendOptions` (a `request`'s query, body and response), `ResourceOperation` and `WriteOperation` (the verbs a schema document names) |
 | `docs/generated-sdks.md` | What a generated SDK keeps and what it takes from this package |
 
 ## References

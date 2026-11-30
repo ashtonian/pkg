@@ -78,30 +78,29 @@ func TestUpdateBatchRefusals(t *testing.T) {
 	r := quarrytest.UpdateBatchResource(t, onPostgres)
 	patch := quarrytest.UpdateBatchPatch(t, r, `{"reference":"new"}`)
 	for _, test := range []struct {
-		name   string
-		rows   []quarry.RowUpdate
-		scope  quarry.Scope
-		limits quarry.UpdateBatchLimits
-		opts   []quarry.UpdateOption
+		name  string
+		rows  []quarry.RowUpdate
+		scope quarry.Scope
+		opts  []quarry.UpdateOption
 	}{
-		{"duplicate-normalized", []quarry.RowUpdate{{Key: quarry.Key{int32(1)}, Patch: patch}, {Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{}, nil},
-		{"missing-tenant", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{}, nil},
-		{"widened-scope", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1", IncludeDeleted: true}, quarry.UpdateBatchLimits{}, nil},
-		{"negative-limit", nil, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{MaxRows: -1}, nil},
-		{"row-limit", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}, {Key: quarry.Key{int64(2)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{MaxRows: 1}, nil},
-		{"parameter-limit", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{MaxParameters: 1}, nil},
-		{"invalid-key", []quarry.RowUpdate{{Key: quarry.Key{"not-an-integer"}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{}, nil},
-		{"relation", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"tags":["x"]}`)}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{}, nil},
-		{"key-write", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{}, []quarry.UpdateOption{quarry.Increment("id")}},
-		{"tenant-write", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{}, []quarry.UpdateOption{quarry.StampSQL("tenant_id", "'t2'")}},
+		{"duplicate-normalized", []quarry.RowUpdate{{Key: quarry.Key{int32(1)}, Patch: patch}, {Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, nil},
+		{"missing-tenant", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, nil},
+		{"widened-scope", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1", IncludeDeleted: true}, nil},
+		{"negative-limit", nil, quarry.Scope{Tenant: "t1"}, []quarry.UpdateOption{quarry.WithLimits(quarry.Limits{MaxRows: -1})}},
+		{"row-limit", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}, {Key: quarry.Key{int64(2)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, []quarry.UpdateOption{quarry.WithLimits(quarry.Limits{MaxRows: 1})}},
+		{"parameter-limit", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, []quarry.UpdateOption{quarry.WithLimits(quarry.Limits{MaxParameters: 1})}},
+		{"invalid-key", []quarry.RowUpdate{{Key: quarry.Key{"not-an-integer"}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, nil},
+		{"relation", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"tags":["x"]}`)}}, quarry.Scope{Tenant: "t1"}, nil},
+		{"key-write", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, []quarry.UpdateOption{quarry.Increment("id")}},
+		{"tenant-write", []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{Tenant: "t1"}, []quarry.UpdateOption{quarry.StampSQL("tenant_id", "'t2'")}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			plan, err := r.BuildUpdateBatch(test.rows, test.scope, test.limits, test.opts...)
+			plan, err := r.BuildUpdateBatch(test.rows, test.scope, test.opts...)
 			require.Error(t, err)
 			require.Nil(t, plan)
 		})
 	}
-	empty, err := r.BuildUpdateBatch(nil, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{})
+	empty, err := r.BuildUpdateBatch(nil, quarry.Scope{Tenant: "t1"})
 	require.NoError(t, err)
 	require.Empty(t, empty.Chunks)
 }
@@ -118,7 +117,7 @@ func TestUpdateBatchLocksInTheDialectsCodePointOrder(t *testing.T) {
 		require.NoError(t, err)
 		p, err := r.ParseMergePatch([]byte(`{"name":"new"}`))
 		require.NoError(t, err)
-		plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"b"}, Patch: p}, {Key: quarry.Key{"a"}, Patch: p}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"b"}, Patch: p}, {Key: quarry.Key{"a"}, Patch: p}}, quarry.Scope{})
 		require.NoError(t, err)
 		require.Contains(t, plan.Chunks[0].Current.SQL, " ORDER BY "+d.CodePointOrder(`"coded_rows"."code"`)+d.RowLock())
 	}
@@ -149,6 +148,7 @@ func TestBuildUpdate_ScopesRowsAsAListDoes(t *testing.T) {
 			_, where, found := strings.Cut(update.Current.SQL, " WHERE ")
 			require.True(t, found, update.Current.SQL)
 			where, _, _ = strings.Cut(where, " ORDER BY ")
+			where, _, _ = strings.Cut(where, " LIMIT ")
 			assert.True(t, strings.HasPrefix(list.Fragment, "WHERE "+where+" ORDER BY "),
 				"update: %s\nlist:   %s", where, list.Fragment)
 			require.GreaterOrEqual(t, len(list.Page.Args), len(update.Current.Args))
@@ -202,6 +202,8 @@ func TestBuildUpdate_LocksSeveralRowsInKeyOrder(t *testing.T) {
 	byTitle, err := pg.ParseFilterMap(map[string]any{"title": "one"})
 	require.NoError(t, err)
 	const ordered = ` ORDER BY "notes"."id" COLLATE pg_c_utf8 FOR UPDATE`
+	// A filter's reads stop one row past its MaxRows (DefaultMaxRows).
+	const bounded = ` ORDER BY "notes"."id" COLLATE pg_c_utf8 LIMIT 501 FOR UPDATE`
 	build := func(t *testing.T, r *quarry.Resource[quarrytest.Note], body string, target quarry.Target, opts ...quarry.UpdateOption) *quarry.UpdatePlan {
 		t.Helper()
 		p, err := r.ParseMergePatch([]byte(body))
@@ -211,13 +213,14 @@ func TestBuildUpdate_LocksSeveralRowsInKeyOrder(t *testing.T) {
 		return plan
 	}
 	for _, tc := range []struct {
-		name   string
-		target quarry.Target
-		suffix string
+		name    string
+		target  quarry.Target
+		suffix  string
+		several bool
 	}{
-		{"several keys", quarry.ByIDs("n2", "n1"), ordered},
-		{"a filter", quarry.ByFilter(byTitle), ordered},
-		{"one key", quarry.ByID("n1"), ") FOR UPDATE"},
+		{"several keys", quarry.ByIDs("n2", "n1"), ordered, true},
+		{"a filter", quarry.ByFilter(byTitle), bounded, true},
+		{"one key", quarry.ByID("n1"), ") FOR UPDATE", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			current := build(t, pg, `{"title":"x"}`, tc.target, quarry.SkipUnchanged()).Current
@@ -228,7 +231,7 @@ func TestBuildUpdate_LocksSeveralRowsInKeyOrder(t *testing.T) {
 
 			unguarded := build(t, pg, `{"title":"x"}`, tc.target)
 			assert.Nil(t, unguarded.Current)
-			if tc.suffix != ordered {
+			if !tc.several {
 				assert.Nil(t, unguarded.Lock, "one row's UPDATE locks it alone")
 				return
 			}
@@ -284,14 +287,14 @@ func TestBuildUpdateBatch_MembersTheStoredRowDecides(t *testing.T) {
 	r := quarrytest.GadgetAttrsResource(t, onPostgres)
 	member, err := r.ParsePatch([]byte(`[{"op":"remove","path":"/attrs/old"}]`))
 	require.NoError(t, err)
-	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: member}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: member}}, quarry.Scope{})
 	pe, ok := errors.AsType[*core.ParseError](err)
 	require.True(t, ok, "%v is no ParseError", err)
 	assert.Equal(t, patch.ECodeOpNotSQLCompilable.String(), pe.Code)
 
 	settled, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/attrs","value":{}},{"op":"add","path":"/attrs/new","value":1}]`))
 	require.NoError(t, err)
-	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: settled}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: settled}}, quarry.Scope{})
 	require.NoError(t, err)
 }
 
@@ -495,7 +498,7 @@ func TestClock_OneInstantPerUpdatePlan(t *testing.T) {
 			return p
 		}
 		rows := []quarry.RowUpdate{{Key: quarry.Key{"i1"}, Patch: rename("x")}, {Key: quarry.Key{"i2"}, Patch: rename("y")}}
-		plan, err := items.BuildUpdateBatch(rows, scope, quarry.UpdateBatchLimits{}, quarry.SkipUnchanged())
+		plan, err := items.BuildUpdateBatch(rows, scope, quarry.SkipUnchanged())
 		require.NoError(t, err)
 		read := at
 		require.Len(t, plan.Chunks, 1)

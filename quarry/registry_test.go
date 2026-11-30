@@ -113,37 +113,34 @@ func TestSchemaRegistry_NotFound(t *testing.T) {
 	}
 }
 
-// --- Immutable in SchemaResponse ---
-
-func TestSchemaRegistry_ImmutableField(t *testing.T) {
+// A schema registered without a resource gives each field the verbs its
+// tag word lets a client write it with, and the create and replace bodies
+// those fields make.
+func TestSchemaRegistry_WritableFromTags(t *testing.T) {
 	type Entity struct {
-		ID   string `json:"id"   quarry:"filter" filter_ops:"eq" immutable:"true"`
-		Name string `json:"name" quarry:"filter,patch" filter_ops:"eq" patch_ops:"replace"`
+		ID    string `json:"id"    quarry:"filter"`
+		Name  string `json:"name"  quarry:"filter,patch,required"`
+		Kind  string `json:"kind"  quarry:"filter,create"`
+		Token string `json:"token" quarry:"filter,server"`
 	}
-	reg := quarry.NewSchemaRegistry()
+	reg := quarry.NewSchemaRegistry(core.WithSQLTableName("entities"))
 	quarry.MustRegister[Entity](reg)
-	resp := reg.SchemaFor("entitys")
-	if resp == nil {
-		// Try with proper plural.
-		resp = reg.SchemaFor("entities")
-	}
-	if resp == nil {
-		t.Fatal("expected schema response")
-	}
-	idField := resp.Filter.Fields["id"]
-	if idField == nil {
-		t.Fatal("expected id field in filter schema")
-	}
-	if !idField.Immutable {
-		t.Error("expected id to be immutable in schema response")
-	}
-	nameField := resp.Filter.Fields["name"]
-	if nameField == nil {
-		t.Fatal("expected name field in filter schema")
-	}
-	if nameField.Immutable {
-		t.Error("expected name to NOT be immutable")
-	}
+	resp := reg.SchemaFor("entities")
+	require.NotNil(t, resp)
+	fields := resp.Filter.Fields
+	assert.Empty(t, fields["id"].Writable, "an untagged field")
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate}, fields["name"].Writable)
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["kind"].Writable)
+	assert.Empty(t, fields["token"].Writable, "a field only the server writes")
+
+	require.NotNil(t, resp.Create)
+	assert.ElementsMatch(t, []string{"name", "kind"}, slices.Collect(maps.Keys(resp.Create.Fields)))
+	assert.True(t, resp.Create.Fields["name"].Required)
+	assert.False(t, resp.Create.Fields["kind"].Required)
+	require.NotNil(t, resp.Replace)
+	assert.ElementsMatch(t, []string{"name"}, slices.Collect(maps.Keys(resp.Replace.Fields)))
+	assert.Empty(t, resp.Operations, "a schema without a resource states no operations")
+	assert.Empty(t, resp.KeySource)
 }
 
 func TestSchemaRegistrySnapshotOwnership(t *testing.T) {
@@ -575,9 +572,11 @@ const schemaDocumentPath = "testdata/schema_document.json"
 
 // schemaDocEntity exercises every member of the schema document: field metadata,
 // enums, bounds, facets, search, geo, JSON paths, array elements, a junction
-// relation, a declared relation (schemaDocPart), and patch paths of every kind.
+// relation, a declared relation (schemaDocPart), patch paths of every kind,
+// create and replace bodies with required members and a default, and the
+// version field.
 type schemaDocEntity struct {
-	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true" immutable:"true"`
+	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true"`
 	TenantID string          `json:"tenant_id" db:"tenant_id"`
 	Name     string          `json:"name"      db:"name"      quarry:"filter,sort,facet,search,patch" facet:"terms:10" label:"Name" description:"Display name" group:"general" order:"1" minlen:"1" maxlen:"64"`
 	Status   string          `json:"status"    db:"status"    quarry:"filter,patch" enum:"active,offline" patch_ops:"replace"`
@@ -589,6 +588,8 @@ type schemaDocEntity struct {
 	Lines    []schemaDocLine `json:"lines"     db:"lines"     quarry:"filter"`
 	Tags     []string        `json:"tags"      db:"-"         quarry:"filter,include,patch" relation:"doc_tags,entity_id,tag_id,id,tenant_id"`
 	Serial   int64           `json:"serial,string" db:"serial" quarry:"filter,sort,patch"`
+	Code     string          `json:"code"      db:"code"      quarry:"filter,create,required"`
+	Version  int64           `json:"version"   db:"version"`
 }
 
 type schemaDocLine struct {
@@ -612,7 +613,8 @@ type schemaDocPart struct {
 
 func schemaDocument(t *testing.T) *quarry.SchemaResponse {
 	t.Helper()
-	entities, err := quarry.New[schemaDocEntity](onSQLite, "doc_entities", quarry.TenantColumn("tenant_id"))
+	entities, err := quarry.New[schemaDocEntity](onSQLite, "doc_entities", quarry.TenantColumn("tenant_id"),
+		quarry.Default("status", "active"))
 	require.NoError(t, err)
 	parts, err := quarry.New[schemaDocPart](onSQLite, "doc_parts", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)

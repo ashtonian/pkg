@@ -137,7 +137,7 @@ func enumKeys(t *testing.T, engine Engine) {
 				require.NoError(t, err)
 				rows = append(rows, quarry.RowUpdate{Key: quarry.Key{key}, Patch: patched})
 			}
-			result, err := res.UpdateBatch(t.Context(), rows, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.SkipUnchanged())
+			result, err := res.UpdateBatch(t.Context(), rows, quarry.Scope{}, quarry.SkipUnchanged())
 			require.NoError(t, err)
 			written := map[string]int64{}
 			for _, r := range result.Changed {

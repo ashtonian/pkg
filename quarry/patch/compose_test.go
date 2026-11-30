@@ -150,6 +150,39 @@ func TestComposedPatch_ApplyCountsAndStamps(t *testing.T) {
 	assert.Equal(t, want, write, "the name it holds is unchanged; the stamp and counters move regardless")
 }
 
+// Each stamp option adds a column, in the order named: every clocked stamp
+// of one update holds the one instant the clock gave, and a fixed one its
+// own time. A column stamped twice is refused.
+func TestComposedPatch_StampsSeveralColumns(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	reads := 0
+	clock := func() time.Time {
+		reads++
+		later := at.Add(time.Duration(reads-1) * time.Second)
+		return later
+	}
+	parsed := composeParse(t, `[{"op":"replace","path":"/name","value":"x"}]`)
+	composed, err := patch.ComposePatch(parsed, patch.WithAutoTimestamp("updated_at"), patch.WithAutoTimestampSQL("seen_at", "NOW()"),
+		patch.WithAutoTimestamp("synced_at"), patch.WithTimeFunc(clock))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"name", "updated_at", "seen_at", "synced_at"}, composed.Columns())
+	assert.Equal(t, 1, reads, "the clock is read once for every bound stamp")
+	built, err := composed.SQL(filter.SQLiteDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, `"name" = ?1, "updated_at" = ?2, "seen_at" = NOW(), "synced_at" = ?3`, built.SetClause)
+	assert.Equal(t, []any{"x", "2026-11-27T12:00:00.000000000Z", "2026-11-27T12:00:00.000000000Z"}, built.Args)
+
+	synced := at.Add(-time.Hour)
+	fixed, err := patch.ComposePatch(parsed, patch.WithAutoTimestamp("updated_at"), patch.WithAutoTimestampAt("synced_at", synced), patch.WithTimeFunc(func() time.Time { return at }))
+	require.NoError(t, err)
+	write, err := fixed.Apply(storedRow(map[string]any{"name": "n"}))
+	require.NoError(t, err)
+	assert.Equal(t, []any{"x", "2026-11-27T12:00:00.000000000Z", "2026-11-27T11:00:00.000000000Z"}, write.Values)
+
+	_, err = patch.ComposePatch(parsed, patch.WithAutoTimestamp("updated_at"), patch.WithAutoTimestampSQL("updated_at", "NOW()"))
+	require.ErrorContains(t, err, `patch: server column "updated_at" is named twice`)
+}
+
 // Applying an update twice, or to two rows, writes each the same: a member
 // write into a value an earlier one set does not write into the composed
 // update's own.

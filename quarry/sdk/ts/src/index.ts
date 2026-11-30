@@ -27,7 +27,7 @@
 
 // Core (shared types and errors)
 export { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaValidationErrors, SchemaVersionError, UnencodableValueError } from "./core/index.js";
-export type { ErrorBody, FieldType, KeyValue, ListRequestOptions, Payload, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions } from "./core/index.js";
+export type { ErrorBody, FieldType, KeyValue, ListRequestOptions, Payload, RequestOptions, ResourceKey, ResourceOperation, ResourceSendOptions, SendOptions, WriteOperation } from "./core/index.js";
 export type { FieldError, Problem } from "./core/index.js";
 
 // Filter
@@ -86,17 +86,20 @@ export type {
   MergeValue,
   PatchInput,
   PatchOp,
+  BodyFieldSchema,
+  BodySchema,
   PatchPathSchema,
   PatchResult,
   PatchSchema,
   RelationKeyColumn,
+  ValueSchema,
 } from "./patch/index.js";
 
 // Combined (client + schema + validator)
 export { createClient } from "./client.js";
 export type { Client, ClientConfig, Resource } from "./client.js";
 export { SCHEMA_VERSION } from "./schema.js";
-export type { MaskSchema, ResourceSchema } from "./schema.js";
+export type { KeySource, MaskSchema, ResourceSchema } from "./schema.js";
 export { SchemaValidator } from "./validate.js";
 
 export type { ConstraintName, ConstraintFailure } from "./core/errors.js";

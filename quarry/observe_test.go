@@ -114,7 +114,7 @@ func TestDescribe(t *testing.T) {
 				p, err := accounts.ParseMergePatch([]byte(`{"name":"` + name + `"}`))
 				require.NoError(t, err)
 				rows := []quarry.RowUpdate{{Key: quarry.Key{77001}, Patch: p}, {Key: quarry.Key{77002}, Patch: p}}
-				plan, err := accounts.BuildUpdateBatch(rows, scope, quarry.UpdateBatchLimits{})
+				plan, err := accounts.BuildUpdateBatch(rows, scope)
 				require.NoError(t, err)
 				d := plan.Describe()
 				assert.Equal(t, quarry.OperationUpdateBatch, d.Operation)

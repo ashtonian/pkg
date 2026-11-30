@@ -322,7 +322,7 @@ func TestOnDisk_UpdatesHoldTheWriteLockFromTheirReadToTheirWrite(t *testing.T) {
 			return err
 		}},
 		{"a batch", "", func(ctx context.Context, t *testing.T, f lockFixture) error {
-			_, err := f.entries.UpdateBatch(ctx, []quarry.RowUpdate{*writeNote(t, f.entries, "mine")}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err := f.entries.UpdateBatch(ctx, []quarry.RowUpdate{*writeNote(t, f.entries, "mine")}, quarry.Scope{})
 			return err
 		}},
 		{"an update in a transaction the provider began", "", func(ctx context.Context, t *testing.T, f lockFixture) error {

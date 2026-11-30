@@ -229,8 +229,11 @@ func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
 // Current goes first when the plan has it (SkipUnchanged, or a patch of
 // document members), locking every target; then Conflict, whose row fails
 // the update before anything is written (E2077); then Lock, which takes a
-// multi-row target's rows in key order; then Owner. A patch that changes
-// relation memberships changes them for the keys of the rows Owner returned
+// multi-row target's rows in key order; then Owner. A ByFilter target
+// that matches more rows than its MaxRows (Limits) fails the update with
+// ErrTooManyRows, and nothing is written; a target naming more keys than
+// MaxRows is refused before anything runs. A patch that changes relation
+// memberships changes them for the keys of the rows Owner returned
 // (changed, then unchanged), never the requested keys, then, for a resource
 // with computed columns (ReadExpr), reads those rows again, so a column
 // over a relation's pairs reads them as the update left them.
@@ -252,20 +255,20 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 	return updateResult, nil
 }
 
-// UpdateBatch composes rows under scope s within limits, as
-// BuildUpdateBatch does, and applies them in one transaction, held as
-// Update holds its own. On a SQL provider every chunk's Current goes first,
+// UpdateBatch composes rows under scope s within the call's limits
+// (WithLimits, over the resource's WriteLimits), as BuildUpdateBatch does,
+// and applies them in one transaction, held as Update holds its own. On a SQL provider every chunk's Current goes first,
 // locking its targets in key order, and each chunk's rows must be exactly
 // its keys (ErrUpdateBatchTargets otherwise, and nothing is written); every
 // Owner then goes. The result holds as Changed the rows the owners wrote,
 // chunk by chunk, and as Unchanged the locked rows a SkipUnchanged owner
 // left as they were.
-func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, limits UpdateBatchLimits, opts ...UpdateOption) (UpdateResult[T], error) {
+func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
 	err := r.ready(ctx, s)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	req, err := r.composeBatch(rows, s, limits, opts)
+	req, err := r.composeBatch(rows, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}

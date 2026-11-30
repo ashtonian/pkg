@@ -171,7 +171,7 @@ func TestFollowerRead_RefusesUpdates(t *testing.T) {
 
 			_, err = scoped.Update(ctx, update.Patch, quarry.ByID("a"), quarry.Scope{})
 			requireFollowerRefusal(t, err)
-			_, err = scoped.UpdateBatch(ctx, []quarry.RowUpdate{update}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err = scoped.UpdateBatch(ctx, []quarry.RowUpdate{update}, quarry.Scope{})
 			requireFollowerRefusal(t, err)
 			balance, version := l.balance(t, "a")
 			assert.Equal(t, int64(10), balance)

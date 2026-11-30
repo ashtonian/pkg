@@ -26,6 +26,15 @@ type resourceConfig struct {
 	// search is the search mode SearchSubstring or SearchLanguage chose;
 	// nil keeps the generated schema's.
 	search *searchMode
+	// createdAt and updatedAt are the lifecycle columns.
+	createdAt, updatedAt string
+	keys                 keySource
+	defaults             []columnDefault
+	uniques              []uniqueConstraint
+	limits               Limits
+	// operations are the verbs Operations named; nil is every verb the
+	// resource serves.
+	operations []Operation
 }
 
 // searchMode is a search's Language: empty for substring search.
@@ -194,15 +203,23 @@ func SearchLanguage(lang string) ResourceOption {
 	return searchLanguage
 }
 
-// Schemas are the schemas New generates from T's struct tags, as
+// Schemas are the schemas Define generates from T's struct tags, as
 // CustomizeSchemas hands them over.
 type Schemas struct {
 	Filter *filter.ResourceSchema
 	Sort   *filter.SortSchema
 	// Search is nil when T has no search fields.
-	Search      *filter.SearchSchema
-	Patch       *patch.PatchSchema
+	Search *filter.SearchSchema
+	// Patch holds the `quarry:"patch"` fields: an update's and a replace's
+	// body.
+	Patch *patch.PatchSchema
+	// ServerPatch holds the fields a client or the server writes: Patch's,
+	// the `quarry:"create"` fields and the `quarry:"server"` fields
+	// (ParseServerMergePatch).
 	ServerPatch *patch.PatchSchema
+	// Create holds a create body's members: the `quarry:"patch"` and
+	// `quarry:"create"` fields, and the key columns under ClientKeys.
+	Create *patch.PatchSchema
 }
 
 // CustomizeSchemas changes the generated schemas while the resource is

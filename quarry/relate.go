@@ -42,13 +42,13 @@ func (r *resourceCore) liveFilterSchema() *filter.ResourceSchema { return r.filt
 
 func (r *resourceCore) isView() bool { return r.view }
 
-func (r *resourceCore) columnType(name string) (reflect.Type, bool) {
+func (r *declaration) columnType(name string) (reflect.Type, bool) {
 	t, ok := r.tableColumns[name]
 	return t, ok
 }
 
 // columnWire is the wire form of the field holding column (core.Field.Wire).
-func (r *resourceCore) columnWire(name string) core.Wire {
+func (r *declaration) columnWire(name string) core.Wire {
 	f, ok := r.columnFields[name]
 	if ok {
 		columnWire := f.Wire()
@@ -353,7 +353,7 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 			err = fmt.Errorf("quarry: %s: relation %q: the pair table's tenant cannot be taken from the owner or the target", r.table, name)
 			return err
 		}
-		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
+		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
 			_, taken := schema.Path(core.FormatPointer(name))
 			if taken {
 				err = fmt.Errorf("quarry: %s: relation %q names an existing patch path", r.table, name)
@@ -445,7 +445,7 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	if membership != nil {
 		// The name is an identifier the schemas do not hold (checked above),
 		// so adding its path cannot fail.
-		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
+		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
 			err = schema.AddPath(core.FormatPointer(name), membership)
 			if err != nil {
 				err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
@@ -475,7 +475,7 @@ func relationOperators(kind core.RelationKind, width int) []filter.FilterOperato
 
 // correlationFields are the owner's fields for columns, in order
 // (correlationField).
-func (r *resourceCore) correlationFields(columns []string) []*filter.FieldSchema {
+func (r *declaration) correlationFields(columns []string) []*filter.FieldSchema {
 	out := make([]*filter.FieldSchema, len(columns))
 	for i, c := range columns {
 		out[i] = r.correlationField(c)
@@ -485,7 +485,7 @@ func (r *resourceCore) correlationFields(columns []string) []*filter.FieldSchema
 
 // correlationField is the owner's field for column: its system field, a
 // filter field over the column, or one typed from T.
-func (r *resourceCore) correlationField(column string) *filter.FieldSchema {
+func (r *declaration) correlationField(column string) *filter.FieldSchema {
 	fs := r.filterSchema
 	systemField, ok := fs.SystemFields[column]
 	if ok {
@@ -511,7 +511,7 @@ func (r *resourceCore) correlationField(column string) *filter.FieldSchema {
 // the type compares. target is nil for a pair table declared by tag, whose
 // target keys the field's element type declares (filter.GenerateSchema
 // refuses one that is no scalar).
-func (r *resourceCore) checkRelationKeys(name string, rs *core.RelationSchema, target RelatedResource) error {
+func (r *declaration) checkRelationKeys(name string, rs *core.RelationSchema, target RelatedResource) error {
 	type column struct {
 		table, name string
 		typ         reflect.Type

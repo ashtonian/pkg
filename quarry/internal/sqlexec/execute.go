@@ -199,14 +199,18 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 }
 
 // updateTargets runs plan's statements up to its owner statement in tx.
-// Current goes first, in the same send as Owner unless a Conflict comes
-// between: its lock holds every target while the guarded update compares
-// them, so the rows it read and the update did not return are exactly the
-// unchanged ones. A Conflict row fails the update before Owner is sent.
+// Current goes first, in the same send as Owner unless a Conflict or a
+// bound comes between: its lock holds every target while the guarded
+// update compares them, so the rows it read and the update did not return
+// are exactly the unchanged ones. A Conflict row fails the update before
+// Owner is sent, and so does a filter target that reads more rows than its
+// bound (sqlplan.Update.MaxRows); an UPDATE that returns more, a row
+// committed between the two, fails it after.
 func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink) error {
+	bound := &targetBound{table: op.Table, max: plan.MaxRows}
 	var steps []Step
 	if plan.Current != nil {
-		steps = append(steps, rowsStep(core.StageCurrent, *plan.Current, sink.Targets))
+		steps = append(steps, rowsStep(core.StageCurrent, *plan.Current, bound.counted(sink.Targets)))
 	}
 	if plan.Conflict != nil {
 		var unmet *int64
@@ -233,10 +237,24 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 		steps = nil
 	}
 	if plan.Lock != nil {
-		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: func(rows backend.Rows) error {
+		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(func(rows backend.Rows) error {
+			for rows.Next() {
+			}
 			err := rows.Err()
 			return err
-		}})
+		})})
+	}
+	if bound.max > 0 && len(steps) > 0 {
+		err := tx.Send(ctx, op, steps...)
+		if err != nil {
+			return err
+		}
+		err = bound.check()
+		if err != nil {
+			return err
+		}
+		steps = nil
+		bound.read = 0
 	}
 	// The rows an UPDATE returns are the ones it wrote; a SELECT's are the
 	// targets it left.
@@ -244,9 +262,57 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 	if plan.Assigns {
 		owner = sink.Changed
 	}
-	steps = append(steps, rowsStep(core.StageOwner, plan.Owner, owner))
+	steps = append(steps, rowsStep(core.StageOwner, plan.Owner, bound.counted(owner)))
 	err := tx.Send(ctx, op, steps...)
+	if err != nil {
+		return err
+	}
+	err = bound.check()
 	return err
+}
+
+// targetBound counts the rows the statements that read a filter target
+// return, against its bound, max; zero bounds nothing.
+type targetBound struct {
+	table string
+	max   int
+	read  int
+}
+
+// counted is read, a step's, counting the rows it reads.
+func (b *targetBound) counted(read func(backend.Rows) error) func(backend.Rows) error {
+	if b.max == 0 {
+		return read
+	}
+	countedRead := func(rows backend.Rows) error {
+		counter := &countedRows{Rows: rows, n: &b.read}
+		err := read(counter)
+		return err
+	}
+	return countedRead
+}
+
+// check refuses a target that read more rows than its bound.
+func (b *targetBound) check() error {
+	if b.max == 0 || b.read <= b.max {
+		return nil
+	}
+	err := backend.TooManyRows(b.table, b.max)
+	return err
+}
+
+// countedRows counts the rows a read advances to.
+type countedRows struct {
+	backend.Rows
+	n *int
+}
+
+func (r *countedRows) Next() bool {
+	next := r.Rows.Next()
+	if next {
+		*r.n++
+	}
+	return next
 }
 
 // relationSteps are what an update that changes relations sends once its

@@ -16,6 +16,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"slices"
@@ -76,10 +77,14 @@ const (
 	// StampSQL stamps an update with an expression the database evaluates
 	// (quarry.StampSQL).
 	StampSQL
+	// DatabaseDefaults fills a column a create leaves out with the
+	// database's default and reads it back (quarry.DatabaseKeys,
+	// quarry.DatabaseDefault).
+	DatabaseDefaults
 )
 
 // AllCapabilities is every capability, as the SQL providers declare.
-const AllCapabilities = SQLBuilders | Query | LanguageSearch | ComputedColumns | StampSQL
+const AllCapabilities = SQLBuilders | Query | LanguageSearch | ComputedColumns | StampSQL | DatabaseDefaults
 
 // Has reports whether c holds every capability in want.
 func (c Capabilities) Has(want Capabilities) bool {
@@ -99,6 +104,7 @@ func (c Capabilities) String() string {
 		{LanguageSearch, "language search"},
 		{ComputedColumns, "computed columns"},
 		{StampSQL, "StampSQL"},
+		{DatabaseDefaults, "database defaults"},
 	}
 	var held []string
 	for _, n := range names {
@@ -314,16 +320,36 @@ type UpdateRequest struct {
 	Relations filter.RelationScope
 	Patch     *patch.ParsedPatch
 	Options   UpdateOptions
+	// MaxRows bounds a filter target, when Keys is nil: the executor reads
+	// at most MaxRows+1 of its rows, under the lock it takes, before it
+	// writes, and refuses the update with quarry.ErrTooManyRows when it
+	// finds more, as it does an update that would write more. Positive for
+	// a filter target; a key target names a row a key, and the resource
+	// bounds its keys before composing it.
+	MaxRows int
 	// Catalog types the update's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+}
+
+// ErrTooManyRows is a write whose target holds more rows than its bound
+// (UpdateRequest.MaxRows), refused with nothing written
+// (quarry.ErrTooManyRows).
+var ErrTooManyRows = errors.New("more rows than the write's MaxRows")
+
+// TooManyRows is ErrTooManyRows for an update of table bounded at max rows.
+func TooManyRows(table string, max int) error {
+	err := fmt.Errorf("quarry: %s: the target holds more than %d rows: %w", table, max, ErrTooManyRows)
+	return err
 }
 
 // UpdateOptions are what an update writes beyond its patch.
 type UpdateOptions struct {
 	// SkipUnchanged writes only the target rows the patch's columns change.
 	SkipUnchanged bool
-	// Stamp, when set, stamps a column on every update that writes one.
-	Stamp *Stamp
+	// Stamps are the columns stamped on every update that writes one, each
+	// named once, in the order the resource composed them: the declared
+	// UpdatedAt column, then the caller's.
+	Stamps []Stamp
 	// Increments are integer columns moved one up on every update that
 	// writes a column, in the order they were named.
 	Increments []string
@@ -498,18 +524,17 @@ type Tx interface {
 }
 
 // Compose is p composed for any executor under o's writes beyond the
-// patch: the stamp and the increments, in the order they were named
+// patch: the stamps and the increments, in the order they were named
 // (patch.ComposePatch). An executor renders it (patch.ComposedPatch.SQL),
 // or applies it to each target's stored values (patch.ComposedPatch.Apply).
 func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, error) {
 	var opts []patch.PatchSQLOption
-	if o.Stamp != nil {
-		if o.Stamp.SQL != "" {
-			opts = append(opts, patch.WithAutoTimestampSQL(o.Stamp.Column, o.Stamp.SQL))
-		} else {
-			at := o.Stamp.At
-			opts = append(opts, patch.WithAutoTimestamp(o.Stamp.Column), patch.WithTimeFunc(func() time.Time { return at }))
+	for _, stamp := range o.Stamps {
+		if stamp.SQL != "" {
+			opts = append(opts, patch.WithAutoTimestampSQL(stamp.Column, stamp.SQL))
+			continue
 		}
+		opts = append(opts, patch.WithAutoTimestampAt(stamp.Column, stamp.At))
 	}
 	for _, column := range o.Increments {
 		opts = append(opts, patch.WithIncrement(column))

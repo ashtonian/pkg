@@ -678,9 +678,13 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 		Scanned   scanOnly        `json:"scanned"    db:"scanned"`
 		Marked    markedNull      `json:"marked"     db:"marked"`
 	}
-	type immutablePatch struct {
-		ID   string `json:"id"   db:"id"`
-		Slug string `json:"slug" db:"slug" quarry:"filter,patch" immutable:"true"`
+	type createdKey struct {
+		ID   string `json:"id"   db:"id"   quarry:"create"`
+		Name string `json:"name" db:"name" quarry:"patch"`
+	}
+	type patchedDeleted struct {
+		ID        string     `json:"id"         db:"id"`
+		DeletedAt *time.Time `json:"deleted_at" db:"deleted_at" quarry:"patch"`
 	}
 	for _, tc := range []struct {
 		name  string
@@ -688,13 +692,19 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 		want  string
 	}{
 		{"a patched key", func() error { _, err := quarry.New[patchedKey](onPostgres, "docs"); return err },
-			`quarry: docs: patch path /id: writes the key column "id"`},
+			`quarry: docs: key column "id" is tagged patch: its key source writes it`},
 		{"a patched tenant column", func() error {
 			_, err := quarry.New[patchedTenant](onPostgres, "docs", quarry.TenantColumn("tenant_id"))
 			return err
-		}, `quarry: docs: patch path /tenant_id: writes the tenant column "tenant_id"`},
+		}, `quarry: docs: tenant column "tenant_id" is tagged patch: Scope.Tenant writes it`},
 		{"a server-patched key", func() error { _, err := quarry.New[serverKey](onPostgres, "docs"); return err },
-			`quarry: docs: patch path /id: writes the key column "id"`},
+			`quarry: docs: key column "id" is tagged server: its key source writes it`},
+		{"a key a create writes", func() error { _, err := quarry.New[createdKey](onPostgres, "docs"); return err },
+			`quarry: docs: key column "id" is tagged create: its key source writes it`},
+		{"a patched deleted column", func() error {
+			_, err := quarry.New[patchedDeleted](onPostgres, "docs", quarry.DeletedColumn("deleted_at"))
+			return err
+		}, `quarry: docs: deleted column "deleted_at" is tagged patch: quarry writes it`},
 		{"the key as the deleted column", func() error {
 			_, err := quarry.New[softDeleted](onPostgres, "odds", quarry.DeletedColumn("id"))
 			return err
@@ -729,8 +739,6 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 			_, err := quarry.New[softDeleted](onPostgres, "odds", quarry.DeletedColumn("marked"))
 			return err
 		}, `quarry: odds: deleted column "marked" is quarry_test.markedNull, which cannot hold NULL`},
-		{"an immutable patched field", func() error { _, err := quarry.New[immutablePatch](onPostgres, "imms"); return err },
-			`field Slug: an immutable field cannot have the patch capability`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.ErrorContains(t, tc.build(), tc.want)
@@ -745,8 +753,8 @@ func TestNew_AcceptsWhatARowCanBeServedBy(t *testing.T) {
 		At        *time.Time          `json:"at"         db:"at"`
 		NullTime  sql.NullTime        `json:"null_time"  db:"null_time"`
 		Generic   sql.Null[time.Time] `json:"generic"    db:"generic"`
-		Slug      string              `json:"slug"       db:"slug" quarry:"filter,server" immutable:"true"`
-		DeletedAt *time.Time          `json:"deleted_at" db:"deleted_at" quarry:"patch"`
+		Slug      string              `json:"slug"       db:"slug" quarry:"filter,server"`
+		DeletedAt *time.Time          `json:"deleted_at" db:"deleted_at"`
 	}
 	for _, deleted := range []string{"at", "null_time", "generic"} {
 		_, err := quarry.New[nullable](onPostgres, "rows", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn(deleted))
@@ -781,10 +789,9 @@ func TestNew_AcceptsWhatARowCanBeServedBy(t *testing.T) {
 	require.NoError(t, quarry.RegisterResource(reg, r))
 	doc := reg.SchemaFor("rows")
 	require.NotNil(t, doc.Patch)
-	assert.NotContains(t, doc.Patch.Paths, "/slug", "an immutable field is never a request patch path")
-	assert.Contains(t, doc.Patch.Paths, "/deleted_at", "a request may soft-delete a row the patch schema lists")
+	assert.NotContains(t, doc.Patch.Paths, "/slug", "a server field is never a request patch path")
 	_, err = r.ParseServerMergePatch([]byte(`{"slug":"rotated"}`))
-	assert.NoError(t, err, "the server may write an immutable field")
+	assert.NoError(t, err, "the server writes a server field")
 }
 
 // A soft-delete column of a nullable wrapper holds the wrapper's value: its
@@ -821,8 +828,8 @@ func TestDeletedColumn_AWrapperRowIsLiveWhileNull(t *testing.T) {
 }
 
 // Both update builders hold a write to the key or the tenant column to one
-// rule: a patch never names one (New refuses the path), and a server
-// column that does is refused by both alike.
+// rule: a patch never names one (New refuses the path), and a stamp or a
+// counter that does is refused by both alike.
 func TestUpdateBuilders_RefuseIdentityWritesAlike(t *testing.T) {
 	type versioned struct {
 		ID       int64  `json:"id"        db:"id"        quarry:"filter"`
@@ -853,7 +860,7 @@ func TestUpdateBuilders_RefuseIdentityWritesAlike(t *testing.T) {
 			}
 			require.NoError(t, err)
 			_, single := r.BuildUpdate(parsed, quarry.ByID(int64(1)), scope, tc.opts...)
-			_, batch := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: parsed}}, scope, quarry.UpdateBatchLimits{}, tc.opts...)
+			_, batch := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: parsed}}, scope, tc.opts...)
 			if tc.refuse == "" {
 				assert.NoError(t, single)
 				assert.NoError(t, batch)
@@ -986,7 +993,7 @@ func TestBuildUpdate_RefusesAFilterOrPatchItDidNotParse(t *testing.T) {
 
 	_, err = narrow.ApplyValidatedPatch(widePatch, narrowUser{})
 	require.ErrorIs(t, err, quarry.ErrForeign)
-	_, err = narrow.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"u1"}, Patch: ownPatch}, {Key: quarry.Key{"u2"}, Patch: widePatch}}, scope, quarry.UpdateBatchLimits{})
+	_, err = narrow.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"u1"}, Patch: ownPatch}, {Key: quarry.Key{"u2"}, Patch: widePatch}}, scope)
 	require.ErrorIs(t, err, quarry.ErrForeign)
 	require.ErrorContains(t, err, "update batch row 1 patch")
 

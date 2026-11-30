@@ -532,7 +532,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				return err
 			}},
 			{"a batch's current", "current", func(ctx context.Context) error {
-				_, err := missing.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: rename}}, execScope(), quarry.UpdateBatchLimits{})
+				_, err := missing.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: rename}}, execScope())
 				return err
 			}},
 		} {
@@ -820,7 +820,9 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				slices.Reverse(reversed)
 				// Each update parses its own patch, as two requests would.
 				patches := []*patch.ParsedPatch{parsed(t, r, tc.body), parsed(t, r, tc.body)}
-				opts := append([]quarry.UpdateOption{quarry.Increment("version")}, tc.opts...)
+				// The call raises its row bound to its keys, past the default.
+				limits := quarry.WithLimits(quarry.Limits{MaxRows: len(keys)})
+				opts := append([]quarry.UpdateOption{quarry.Increment("version"), limits}, tc.opts...)
 				targets := []quarry.Target{quarry.ByIDs(keys...), quarry.ByIDs(reversed...)}
 				scans := [][]string{
 					{"SET enable_indexscan = off", "SET enable_bitmapscan = off", "SET enable_indexonlyscan = off"},
@@ -875,7 +877,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 			}) {
 				updates = append(updates, quarry.RowUpdate{Key: quarry.Key{id}, Patch: parsed(t, r, rows[id])})
 			}
-			batch, err := r.UpdateBatch(t.Context(), updates, execScope(), quarry.UpdateBatchLimits{}, quarry.SkipUnchanged(), quarry.Increment("version"))
+			batch, err := r.UpdateBatch(t.Context(), updates, execScope(), quarry.SkipUnchanged(), quarry.Increment("version"))
 			return batch, err
 		}
 		res, err := batch(t, map[string]string{"e1": `{"name":"one"}`, "e2": `{"name":"new"}`})
@@ -933,7 +935,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				return err
 			}},
 			{"update batch", func(ctx context.Context) error {
-				_, err := r.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: foreign}}, execScope(), quarry.UpdateBatchLimits{})
+				_, err := r.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: foreign}}, execScope())
 				return err
 			}},
 			{"list", func(ctx context.Context) error {

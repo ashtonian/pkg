@@ -3,6 +3,7 @@ package sqlplan
 import (
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
@@ -25,6 +26,13 @@ type Update struct {
 	// Assigns reports whether Owner is an UPDATE: the patch assigns a
 	// column, so the rows it returns are the ones it wrote.
 	Assigns bool
+	// MaxRows is the most rows a filter target may hold
+	// (backend.UpdateRequest.MaxRows), zero for a key target: Current or
+	// Lock, whichever the plan has, reads at most one more, and so does an
+	// Owner that is a SELECT, so an executor that reads more refuses the
+	// update before Owner writes; one whose UPDATE returns more refuses it
+	// after.
+	MaxRows int
 
 	// preconditions are the operations Conflict judges (ConflictError).
 	preconditions []patch.Precondition
@@ -94,11 +102,19 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 	// overlapping rows lock in one order and neither holds a row the other
 	// waits for while it waits for one the other holds. A dialect without
 	// row locks serializes writers in their transaction instead.
-	locked := d.RowLock()
-	if locked != "" && len(req.Keys) != 1 {
-		locked = " ORDER BY " + keyOrder(d, res) + locked
+	lock := d.RowLock()
+	var order string
+	if lock != "" && len(req.Keys) != 1 {
+		order = " ORDER BY " + keyOrder(d, res)
 	}
-	plan := &Update{relations: set.RelationOps, table: res.Table}
+	// A filter target's reads stop one row past its bound: that row tells
+	// the executor the filter matches too many.
+	var bound string
+	if req.MaxRows > 0 {
+		bound = " LIMIT " + strconv.Itoa(req.MaxRows+1)
+	}
+	locked := order + bound + lock
+	plan := &Update{relations: set.RelationOps, table: res.Table, MaxRows: req.MaxRows}
 	switch {
 	case set.SetClause != "":
 		// where's root is a group, which renders parenthesized, or one
@@ -112,9 +128,10 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 		}
 		guardedByCurrent := req.Options.SkipUnchanged || set.Precondition != ""
 		// Without Current, the UPDATE would take its own locks in the order
-		// its plan reads the rows, so Lock takes them in key order first.
-		ordersLocks := d.RowLock() != "" && len(req.Keys) != 1
-		if guardedByCurrent || ordersLocks {
+		// its plan reads the rows, so Lock takes them in key order first,
+		// and counts a filter target's rows before the UPDATE writes them.
+		ordersLocks := lock != "" && len(req.Keys) != 1
+		if guardedByCurrent || ordersLocks || req.MaxRows > 0 {
 			bare, bareArgs, err := compileWhere(d, res, req.Where, req.Relations, 0)
 			if err != nil {
 				return nil, err
@@ -143,7 +160,7 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 		plan.Owner = Statement{SQL: "SELECT " + columns + " FROM " + table + " WHERE " + where + locked, Args: args}
 		plan.Writes = true
 	default:
-		plan.Owner = Statement{SQL: "SELECT " + columns + " FROM " + table + " WHERE " + where, Args: args}
+		plan.Owner = Statement{SQL: "SELECT " + columns + " FROM " + table + " WHERE " + where + bound, Args: args}
 	}
 	return plan, nil
 }

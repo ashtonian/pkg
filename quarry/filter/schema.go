@@ -218,7 +218,6 @@ type FieldSchema struct {
 	Order       int
 	Facetable   bool
 	Searchable  bool
-	Immutable   bool
 	// Includable opts a relation field into the `?_include=<field>`
 	// projection. Valid only when Relation is non-nil.
 	Includable bool

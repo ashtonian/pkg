@@ -1,12 +1,18 @@
 {
   "schemas": {
     "conf_bare": {
-      "version": 1,
+      "version": 2,
       "resource": "conf_bare",
-      "revision": "445e99c2002a21d351f6c31c3cc20a4b",
+      "revision": "068d8ff89985c2dd78327b52ea964e88",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "update"
+      ],
+      "key_source": "client",
       "filter": {
         "fields": {
           "id": {
@@ -20,7 +26,10 @@
               "lte",
               "in"
             ],
-            "indexed": true
+            "indexed": true,
+            "writable": [
+              "create"
+            ]
           }
         }
       },
@@ -28,6 +37,14 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        }
       },
       "mask": {
         "fields": [
@@ -41,12 +58,18 @@
       }
     },
     "conf_entities": {
-      "version": 1,
+      "version": 2,
       "resource": "conf_entities",
-      "revision": "fb260c2590fec786ada4c8aa9ed7cb91",
+      "revision": "1af2e33e113e885dabcfad7bdfdb428e",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "update"
+      ],
+      "key_source": "client",
       "filter": {
         "fields": {
           "active": {
@@ -141,6 +164,9 @@
               "ne",
               "in",
               "nin"
+            ],
+            "writable": [
+              "create"
             ]
           },
           "key": {
@@ -479,6 +505,14 @@
         "max_operations": 50,
         "max_relation_values": 1000
       },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        }
+      },
       "sort": {
         "fields": {
           "count": {},
@@ -525,12 +559,18 @@
       }
     },
     "owners": {
-      "version": 1,
+      "version": 2,
       "resource": "owners",
-      "revision": "73077fcaa70ade7d5adc1b04decc6b9d",
+      "revision": "ab3d9923881dabe432cbe2085bc4862d",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "update"
+      ],
+      "key_source": "client",
       "filter": {
         "fields": {
           "id": {
@@ -539,6 +579,9 @@
             "operators": [
               "eq",
               "in"
+            ],
+            "writable": [
+              "create"
             ]
           },
           "name": {
@@ -556,6 +599,14 @@
         "max_operations": 50,
         "max_relation_values": 1000
       },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        }
+      },
       "mask": {
         "fields": [
           "id",
@@ -569,12 +620,18 @@
       }
     },
     "parts": {
-      "version": 1,
+      "version": 2,
       "resource": "parts",
-      "revision": "e8e541bce33a0a3329f18a5baab300a9",
+      "revision": "a9bf64493062196d7cbe4e0ec2c9de87",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "update"
+      ],
+      "key_source": "client",
       "filter": {
         "fields": {
           "id": {
@@ -583,6 +640,9 @@
             "operators": [
               "eq",
               "in"
+            ],
+            "writable": [
+              "create"
             ]
           },
           "state": {
@@ -603,6 +663,14 @@
         "paths": {},
         "max_operations": 50,
         "max_relation_values": 1000
+      },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        }
       },
       "mask": {
         "fields": [

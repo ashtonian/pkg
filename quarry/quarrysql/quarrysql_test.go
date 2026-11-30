@@ -85,7 +85,7 @@ func TestUpdateBatch_EmptyRunsNothing(t *testing.T) {
 	ctx := dbtest.OnStatement(t.Context(), func(_ context.Context, query string) {
 		t.Errorf("an empty batch sent %s", query)
 	})
-	res, err := items.UpdateBatch(ctx, nil, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	res, err := items.UpdateBatch(ctx, nil, quarry.Scope{})
 	require.NoError(t, err)
 	assert.Zero(t, res)
 }

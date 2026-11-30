@@ -26,7 +26,7 @@ type RowWrite struct {
 	Values []any
 	// Changed reports whether a patch column reads back other than the row
 	// held it: the rows WithChangePredicate's condition holds for. The
-	// stamp and the increments are left out, so an update that skips
+	// stamps and the increments are left out, so an update that skips
 	// unchanged rows writes none of Values to a row it does not change.
 	Changed bool
 }
@@ -51,7 +51,7 @@ type RowWrite struct {
 //     non-object one as {};
 //   - appends onto the stored array, a NULL one as [];
 //   - member writes over the stored document, in patch order;
-//   - the stamp as its canonical timestamp text (core.FormatTimestamp), and
+//   - each stamp as its canonical timestamp text (core.FormatTimestamp), and
 //     each counter one more than it holds, a NULL one left NULL.
 //
 // Changed compares each patch column's stored and written values null-safe:
@@ -79,7 +79,7 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 			return RowWrite{}, err
 		}
 	}
-	write := RowWrite{Values: make([]any, 0, len(c.columns)+1+len(c.increments))}
+	write := RowWrite{Values: make([]any, 0, len(c.columns)+len(c.stamps)+len(c.increments))}
 	for _, ch := range c.columns {
 		before, err := r.value(ch.column)
 		if err != nil {
@@ -97,12 +97,12 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 		write.Changed = write.Changed || !same
 		write.Values = append(write.Values, after)
 	}
-	if c.stamp != "" {
-		if c.stampSQL != "" {
-			err := fmt.Errorf("patch: column %s is stamped by the SQL expression %s, which only a database evaluates", c.stamp, c.stampSQL)
+	for _, stamp := range c.stamps {
+		if stamp.sql != "" {
+			err := fmt.Errorf("patch: column %s is stamped by the SQL expression %s, which only a database evaluates", stamp.column, stamp.sql)
 			return RowWrite{}, err
 		}
-		write.Values = append(write.Values, core.FormatTimestamp(c.stampAt))
+		write.Values = append(write.Values, core.FormatTimestamp(stamp.at))
 	}
 	for _, col := range c.increments {
 		counted, err := r.increment(col)

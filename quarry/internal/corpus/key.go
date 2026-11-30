@@ -196,7 +196,8 @@ func testCompositeKeyUpdates(t *testing.T, b sqlBackend) {
 		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{
 			{Key: quarry.Key{"w3", "b"}, Patch: other},
 			{Key: quarry.Key{"w1", "b"}, Patch: setQty},
-		}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		}, quarry.Scope{})
+
 		require.NoError(t, err)
 		assert.Len(t, res.Changed, 2)
 		after := quantities(t, db)
@@ -722,7 +723,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		// PostgreSQL holds microseconds and rounds a finer key to them, so a
 		// key 400ns past t0 names t0's row there and no row on SQLite.
 		finer := []quarry.RowUpdate{{Key: quarry.Key{ktT0.Add(400 * time.Nanosecond)}, Patch: ktPatch(t, g.ticks, `{"name":"zéro"}`)}}
-		res, err := g.ticks.UpdateBatch(t.Context(), finer, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		res, err := g.ticks.UpdateBatch(t.Context(), finer, quarry.Scope{})
 		if b.postgresFamily() {
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
@@ -745,7 +746,8 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		}
 		prices, err := g.prices.BuildUpdateBatch([]quarry.RowUpdate{
 			rename(quarry.Key{"12345678901234567891"}), rename(quarry.Key{"2"}), rename(quarry.Key{"12345678901234567890"}), rename(quarry.Key{"1.50"}),
-		}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		}, quarry.Scope{})
+
 		require.NoError(t, err)
 		require.Len(t, prices.Chunks, 1)
 		chunk := prices.Chunks[0]
@@ -759,7 +761,8 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		}
 		readings, err := g.readings.BuildUpdateBatch([]quarry.RowUpdate{
 			revalue(quarry.Key{"d2", ktT0}), revalue(quarry.Key{"d1", t1Elsewhere}), revalue(quarry.Key{"d1", ktT0}),
-		}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		}, quarry.Scope{})
+
 		require.NoError(t, err)
 		require.Len(t, readings.Chunks, 1)
 		chunk = readings.Chunks[0]
@@ -906,7 +909,7 @@ func ktPatch[T any](t *testing.T, r *quarry.Resource[T], raw string) *patch.Pars
 // key names them, in the order the batch returns them.
 func ktBatch[T any](t *testing.T, r *quarry.Resource[T], rows []quarry.RowUpdate, key func(T) string) []string {
 	t.Helper()
-	res, err := r.UpdateBatch(t.Context(), rows, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	res, err := r.UpdateBatch(t.Context(), rows, quarry.Scope{})
 	require.NoError(t, err)
 	var out []string
 	for _, row := range res.Changed {

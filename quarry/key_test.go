@@ -322,12 +322,12 @@ func TestCompositeKey_BatchLocksRowsInKeyOrder(t *testing.T) {
 	one, err := r.ParseMergePatch([]byte(`{"qty":1}`))
 	require.NoError(t, err)
 	rows := []quarry.RowUpdate{{Key: quarry.Key{"w2", "a"}, Patch: one}, {Key: quarry.Key{"w1", "b"}, Patch: seven}}
-	batch, err := r.BuildUpdateBatch(rows, scope, quarry.UpdateBatchLimits{})
+	batch, err := r.BuildUpdateBatch(rows, scope)
 	require.NoError(t, err)
 	require.Len(t, batch.Chunks, 1)
 	assert.Equal(t, []quarry.Key{{"w1", "b"}, {"w2", "a"}}, batch.Chunks[0].Keys, "rows lock in key order")
 	assert.Contains(t, batch.Chunks[0].Current.SQL, `ORDER BY "stock_rows"."warehouse_id" COLLATE BINARY, "stock_rows"."sku" COLLATE BINARY`)
 
-	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"w1", "b"}, Patch: one}, {Key: quarry.Key{"w1", "b"}, Patch: seven}}, scope, quarry.UpdateBatchLimits{})
+	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"w1", "b"}, Patch: one}, {Key: quarry.Key{"w1", "b"}, Patch: seven}}, scope)
 	assert.ErrorContains(t, err, "update batch row 1 key: duplicate key")
 }

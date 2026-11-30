@@ -134,7 +134,7 @@ func TestSchema_RefusesListBoundsNoServerSends(t *testing.T) {
 		{"a negative page size", ListSchema{DefaultPageSize: -1, MaxPageSize: 200, MaxExpandRows: 500}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			doc := `{"version":1,"resource":"owners","list":` + encode(t, tt.list) + `}`
+			doc := `{"version":2,"resource":"owners","list":` + encode(t, tt.list) + `}`
 			want := fmt.Sprintf("client: the schema document of \"owners\" bounds its lists with default_page_size %d, max_page_size %d and max_expand_rows %d; "+
 				"a quarry server's are positive, the default at most the maximum", tt.list.DefaultPageSize, tt.list.MaxPageSize, tt.list.MaxExpandRows)
 			var decoded Schema
@@ -171,9 +171,9 @@ func TestSchema_RefusesAnotherVersion(t *testing.T) {
 		doc    string
 		want   SchemaVersionError
 	}{
-		{"a later version", schema, `{"version":2,"resource":"devices"}`, SchemaVersionError{Resource: "devices", Version: 2}},
+		{"a later version", schema, `{"version":3,"resource":"devices"}`, SchemaVersionError{Resource: "devices", Version: 3}},
 		{"no version", schema, `{"resource":"devices"}`, SchemaVersionError{Resource: "devices"}},
-		{"in a list", list, `{"schemas":[{"version":1,"resource":"a"},{"version":3,"resource":"b"}]}`, SchemaVersionError{Resource: "b", Version: 3}},
+		{"in a list", list, `{"schemas":[{"version":2,"resource":"a"},{"version":3,"resource":"b"}]}`, SchemaVersionError{Resource: "b", Version: 3}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

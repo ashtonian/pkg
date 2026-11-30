@@ -281,6 +281,41 @@ func TestStructFields_RefuseCapabilityAliases(t *testing.T) {
 	}
 }
 
+// A field is written one way: patch, create or server. required needs a
+// client body that carries the field, so it goes beside patch or create.
+func TestStructFields_ReadWritability(t *testing.T) {
+	for _, tc := range []struct {
+		tag  string
+		want core.Capabilities
+		err  string
+	}{
+		{tag: "filter,patch,required", want: core.Capabilities{Filter: true, Patch: true, Required: true}},
+		{tag: "create", want: core.Capabilities{Create: true}},
+		{tag: "create,required", want: core.Capabilities{Create: true, Required: true}},
+		{tag: "server", want: core.Capabilities{Server: true}},
+		{tag: "patch,create", err: "quarry tag names patch and create: a field is written one way, so name one of patch, create and server"},
+		{tag: "create,server", err: "quarry tag names create and server"},
+		{tag: "patch,server", err: "quarry tag names patch and server"},
+		{tag: "required", err: "quarry tag capability required needs patch or create"},
+		{tag: "server,required", err: "quarry tag capability required needs patch or create"},
+	} {
+		t.Run(tc.tag, func(t *testing.T) {
+			typ := reflect.StructOf([]reflect.StructField{{
+				Name: "Name", Type: reflect.TypeFor[string](),
+				Tag: reflect.StructTag(`json:"name" quarry:"` + tc.tag + `"`),
+			}})
+			walk, err := core.StructFieldsOf(typ, "json", "db")
+			if tc.err != "" {
+				require.ErrorContains(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			tags := slices.Collect(walk.Fields())[0].Tags()
+			assert.Equal(t, tc.want, tags.Quarry)
+		})
+	}
+}
+
 // A name two fields claim at one depth, which encoding/json drops, a
 // misspelt capability, an embedded struct hidden whole and an unexported one
 // named whole fail the walk with an error naming the fields.
@@ -324,19 +359,19 @@ func TestStructFields_AreSharedPerType(t *testing.T) {
 	assert.True(t, ok, "yaml names untagged fields by Go name")
 }
 
-// indexed and immutable are true, false or absent: anything else fails the
-// walk naming the field and the tag, as a misspelt capability does.
+// indexed is true, false or absent: anything else fails the walk naming
+// the field and the tag, as a misspelt capability does.
 func TestStructFields_ReadBooleanTagsStrictly(t *testing.T) {
 	for _, tc := range []struct {
-		typ                any
-		indexed, immutable bool
-		err                string
+		typ     any
+		indexed bool
+		err     string
 	}{
 		{typ: struct {
-			A int `indexed:"true" immutable:"true"`
-		}{}, indexed: true, immutable: true},
+			A int `indexed:"true"`
+		}{}, indexed: true},
 		{typ: struct {
-			A int `indexed:"false" immutable:"false"`
+			A int `indexed:"false"`
 		}{}},
 		{typ: struct{ A int }{}},
 		{typ: struct {
@@ -346,11 +381,11 @@ func TestStructFields_ReadBooleanTagsStrictly(t *testing.T) {
 			A int `indexed:"1"`
 		}{}, err: `field A: indexed: "1" is neither true nor false`},
 		{typ: struct {
-			A int `immutable:"TRUE"`
-		}{}, err: `field A: immutable: "TRUE" is neither true nor false`},
+			A int `indexed:"TRUE"`
+		}{}, err: `field A: indexed: "TRUE" is neither true nor false`},
 		{typ: struct {
-			A int `immutable:""`
-		}{}, err: `field A: immutable: "" is neither true nor false`},
+			A int `indexed:""`
+		}{}, err: `field A: indexed: "" is neither true nor false`},
 	} {
 		walk, err := core.StructFieldsOf(reflect.TypeOf(tc.typ), "json", "db")
 		if tc.err != "" {
@@ -360,7 +395,6 @@ func TestStructFields_ReadBooleanTagsStrictly(t *testing.T) {
 		require.NoError(t, err)
 		tags := slices.Collect(walk.Fields())[0].Tags()
 		assert.Equal(t, tc.indexed, tags.Indexed)
-		assert.Equal(t, tc.immutable, tags.Immutable)
 	}
 
 	type misspelt struct {
@@ -433,13 +467,14 @@ type misspeltRow struct {
 	Name   string `json:"name" db:"name" filter_op:"eq" bson:"name" yaml:"name" validate:"required"`
 	Secret string `json:"-" db:"secret" Patch_Ops:"replace"`
 	Route  string `json:"route" path:"route"`
+	Code   string `json:"code" immutable:"true"`
 }
 
 // Schema generation refuses each walked field's tag key that misspells one
 // quarry reads, through embedded structs and on hidden fields, naming the
-// field, the key written and the key meant; the keys named as another
-// library's, and the configured tags, are left alone. The walk itself
-// refuses nothing.
+// field, the key written and the key meant, and a key quarry reads no more,
+// naming what replaced it; the keys named as another library's, and the
+// configured tags, are left alone. The walk itself refuses nothing.
 func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 	typ := reflect.TypeFor[misspeltRow]()
 	_, err := core.NewSchemaGenerator().StructFields(typ)
@@ -449,6 +484,7 @@ func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 		`field Secret of core_test.misspeltRow has tag key "Patch_Ops"; did you mean "patch_ops"?`,
 		`field Tags of core_test.misspeltSection has tag key "minItems"; did you mean "minitems"?`,
 		`field Route of core_test.misspeltRow has tag key "path"; did you mean "paths"?`,
+		`field Code of core_test.misspeltRow has tag key "immutable", which quarry no longer reads: the schema document's writable lists the verbs that write a field; tag a field only a create sets quarry:"create"`,
 	} {
 		assert.Contains(t, err.Error(), want)
 	}
@@ -456,9 +492,9 @@ func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 		assert.NotContains(t, err.Error(), foreign)
 	}
 
-	_, err = core.NewSchemaGenerator(core.WithForeignTagKeys("filter_op"), core.WithForeignTagKeys("Patch_Ops", "minItems", "path")).StructFields(typ)
+	_, err = core.NewSchemaGenerator(core.WithForeignTagKeys("filter_op"), core.WithForeignTagKeys("Patch_Ops", "minItems", "path", "immutable")).StructFields(typ)
 	require.NoError(t, err)
-	_, err = core.NewSchemaGenerator(core.WithColumnTag("path"), core.WithForeignTagKeys("filter_op", "Patch_Ops", "minItems")).StructFields(typ)
+	_, err = core.NewSchemaGenerator(core.WithColumnTag("path"), core.WithForeignTagKeys("filter_op", "Patch_Ops", "minItems", "immutable")).StructFields(typ)
 	require.NoError(t, err, "path is the column tag")
 
 	_, err = core.StructFieldsOf(typ, "json", "db")

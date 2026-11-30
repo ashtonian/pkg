@@ -222,7 +222,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 			{"compiled move", update(`[{"op":"move","from":"/note","path":"/name"}]`), "name"},
 			{"batch member", func(t *testing.T) error {
 				rows := []RowUpdate{{Key: Key{int64(1)}, Patch: parsed(t, `[{"op":"remove","path":"/attrs/old"}]`)}}
-				_, err := items.BuildUpdateBatch(rows, Scope{}, UpdateBatchLimits{})
+				_, err := items.BuildUpdateBatch(rows, Scope{})
 				return err
 			}, "attrs"},
 		}},

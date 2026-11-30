@@ -189,7 +189,7 @@ func (c *computedColumns) resolve(d filter.Dialect) ([]filter.ComputedColumn, er
 
 // checkComputedPatches refuses a patch path, in either patch schema, that
 // writes a computed column.
-func (r *resourceCore) checkComputedPatches() error {
+func (r *declaration) checkComputedPatches() error {
 	if r.readExprs == nil {
 		return nil
 	}
@@ -209,7 +209,7 @@ func (r *resourceCore) checkComputedPatches() error {
 }
 
 // computed reports whether column is read through an expression.
-func (r *resourceCore) computed(column string) bool {
+func (r *declaration) computed(column string) bool {
 	computed := r.readExprs.has(column)
 	return computed
 }

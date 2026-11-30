@@ -362,7 +362,7 @@ func TestUpdateBatch_RetriesSerializationFailuresToSuccess(t *testing.T) {
 			a.Key, b.Key = quarry.Key{"a"}, quarry.Key{"b"}
 			injected.arm(1)
 
-			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{a, b}, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.Increment("version"))
+			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{a, b}, quarry.Scope{}, quarry.Increment("version"))
 			require.NoError(t, err)
 			assert.Len(t, res.Changed, 2)
 			assert.Equal(t, int64(2), injected.sent.begins.Load(), "an aborted attempt, then the one that committed")
@@ -464,7 +464,7 @@ func TestUpdateBatch_StopsAtItsAttempts(t *testing.T) {
 	a.Key, b.Key = quarry.Key{"a"}, quarry.Key{"b"}
 	injected.arm(1000)
 
-	_, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{a, b}, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.Increment("version"))
+	_, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{a, b}, quarry.Scope{}, quarry.Increment("version"))
 	requireExhausted(t, err, 2)
 	assert.Equal(t, int64(2), injected.sent.begins.Load())
 	for id, want := range map[string]int64{"a": 10, "b": 20} {

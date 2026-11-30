@@ -75,7 +75,7 @@ func patchOps(ops ...patch.PatchOp) []Capability {
 // and sorted by name within it.
 func sqlCases() []sqlCase {
 	cases := []sqlCase{
-		{name: "ProviderCapabilities", covers: []Capability{LanguageSearch, DatabaseStamps, SQLBuilders, Statements, ComputedColumns}, run: providerCapabilities},
+		{name: "ProviderCapabilities", covers: []Capability{LanguageSearch, DatabaseStamps, SQLBuilders, Statements, ComputedColumns, DatabaseFills}, run: providerCapabilities},
 		{name: "SearchSubstring", covers: []Capability{Search}, run: searchSubstring},
 		{name: "SearchFolds", covers: []Capability{Search}, run: searchFolds},
 		{name: "SearchLanguage", covers: []Capability{LanguageSearch}, run: searchLanguage},
@@ -273,6 +273,10 @@ func sqlCases() []sqlCase {
 
 		{name: "In_TransactionsOfItsProvider", covers: []Capability{ProviderTx, ApplicationTx}, run: inTransactionsOfItsProvider},
 		{name: "OneSnapshot_ListsInTransactionsThatHoldOne", covers: []Capability{OneSnapshot}, run: oneSnapshotListsInTransactionsThatHoldOne},
+
+		{name: "Definition_BindsEachProvider", run: definitionBindsEachProvider},
+		{name: "LifecycleColumns_OnUpdate", covers: []Capability{Lifecycle}, run: lifecycleColumnsOnUpdate},
+		{name: "WriteLimits_BoundUpdates", covers: []Capability{WriteLimits}, run: writeLimitsBoundUpdates},
 
 		{name: "BuildUpdate_AnEmptyPatchIsAScopedRead", run: buildUpdateAnEmptyPatchIsAScopedRead},
 		{name: "BuildUpdate_ChangesOnlyTheScopedTargetRows", run: buildUpdateChangesOnlyTheScopedTargetRows},

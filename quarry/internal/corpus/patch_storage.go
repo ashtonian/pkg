@@ -731,7 +731,7 @@ func (f *storedPatchFixture) apply(t *testing.T, tc storedPatchCase, parsed *pat
 // applyStored composes tc's update and applies it to stored, the row's
 // values as a store holds them.
 func (f *storedPatchFixture) applyStored(tc storedPatchCase, parsed *patch.ParsedPatch, stored map[string]any) (*patch.ComposedPatch, patch.RowWrite, error) {
-	options := backend.UpdateOptions{Stamp: &backend.Stamp{Column: "updated_at", At: f.at}, Increments: append([]string{"version"}, tc.increments...)}
+	options := backend.UpdateOptions{Stamps: []backend.Stamp{{Column: "updated_at", At: f.at}}, Increments: append([]string{"version"}, tc.increments...)}
 	update, err := options.Compose(parsed)
 	if err != nil {
 		return nil, patch.RowWrite{}, err

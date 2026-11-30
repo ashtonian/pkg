@@ -1,4 +1,4 @@
-import type { FieldType } from "../core/types.js";
+import type { FieldType, WriteOperation } from "../core/types.js";
 import type { Wire } from "../core/wire.js";
 import type { ExpandableField, ExpandFields, FilterExpression, IncludableField, ListFacetField, MaskField, SortableField, SortString } from "./capabilities.js";
 
@@ -124,7 +124,8 @@ export interface FilterFieldSchema {
   wire?: Wire;
   operators: FilterOperator[];
   indexed?: boolean;
-  immutable?: boolean;
+  /** The verbs that take the field's value from a client; absent for a field no client writes. */
+  writable?: WriteOperation[];
   enum_values?: string[];
   facetable?: boolean;
   searchable?: boolean;

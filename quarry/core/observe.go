@@ -50,16 +50,30 @@ type Observer interface {
 	StageEnd(ctx context.Context, s Stage, end StageEnd)
 }
 
-// Operation is the request a stage is part of.
+// Operation is a request: the verb a resource serves a client, as a schema
+// document lists it, and the request a stage is part of.
 type Operation string
 
-// The operations a provider reports stages of.
+// The operations. A provider reports stages of list, facets, query,
+// update, update batch, transaction and check.
 const (
 	OperationList        Operation = "list"
 	OperationFacets      Operation = "facets"
 	OperationQuery       Operation = "query"
 	OperationUpdate      Operation = "update"
 	OperationUpdateBatch Operation = "update batch"
+	// OperationGet reads one row by its key.
+	OperationGet Operation = "get"
+	// OperationCreate inserts a row from a create body.
+	OperationCreate Operation = "create"
+	// OperationReplace sets every replaceable field of a row from a
+	// replace body.
+	OperationReplace Operation = "replace"
+	// OperationDelete deletes a row, or soft-deletes it under a deleted
+	// column.
+	OperationDelete Operation = "delete"
+	// OperationRestore brings a soft-deleted row back.
+	OperationRestore Operation = "restore"
 	// OperationTransaction is the begin, commit and rollback of a
 	// transaction a provider began (quarry.Provider.Begin).
 	OperationTransaction Operation = "transaction"

@@ -66,7 +66,7 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 		requireUnsupported(t, err, "Query")
 		_, err = notes.Update(ctx, patch, quarry.ByID(int64(1)), quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")
-		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
+		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")
 	})
 
@@ -85,7 +85,7 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 		requireUnsupported(t, err, "SQL builders")
 		_, err = notes.BuildUpdate(patch, quarry.ByID(int64(1)), quarry.Scope{})
 		requireUnsupported(t, err, "SQL builders")
-		_, err = notes.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		_, err = notes.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{})
 		requireUnsupported(t, err, "SQL builders")
 	})
 
@@ -101,7 +101,7 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 		require.ErrorIs(t, err, providertest.ErrNoDatabase)
 		_, err = notes.Update(ctx, patch, quarry.ByID(int64(1)), quarry.Scope{}, quarry.Stamp("updated_at", time.Unix(1, 0)))
 		require.ErrorIs(t, err, providertest.ErrNoDatabase)
-		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{})
 		require.ErrorIs(t, err, providertest.ErrNoDatabase)
 
 		scoped, err := notes.In(quarry.NewTx(backend.Transaction{Provider: "bare"}))
@@ -114,7 +114,7 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 // A SQL provider supports every operation a provider may lack that its
 // dialect compiles: SQLite has no stemmed full-text search.
 func TestCapabilities_SQLProvidersSupportEvery(t *testing.T) {
-	assert.Equal(t, "SQL builders, Query, language search, computed columns, StampSQL", backend.AllCapabilities.String())
+	assert.Equal(t, "SQL builders, Query, language search, computed columns, StampSQL, database defaults", backend.AllCapabilities.String())
 	assert.Equal(t, "no capability", backend.Capabilities(0).String())
 	notes, err := quarry.New[bareNote](onSQLite, "notes", quarry.ReadExpr("slug", quarry.SQL("lower(title)")))
 	require.NoError(t, err)

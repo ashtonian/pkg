@@ -145,7 +145,7 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 		require.ErrorIs(t, err, quarry.ErrUnsupported, "list")
 		_, err = r.Update(t.Context(), rename(t, r), quarry.ByID("n2"), rawPolicyScope())
 		require.ErrorIs(t, err, quarry.ErrUnsupported, "update")
-		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"n2"}, Patch: rename(t, r)}}, rawPolicyScope(), quarry.UpdateBatchLimits{})
+		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"n2"}, Patch: rename(t, r)}}, rawPolicyScope())
 		require.ErrorIs(t, err, quarry.ErrUnsupported, "update batch")
 		related, err := r.ParseList(url.Values{filter.ParamFilter: {`{"labels":{"$some":{}}}`}})
 		require.NoError(t, err)
@@ -216,7 +216,7 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 		} {
 			t.Run(tc.key, func(t *testing.T) {
 				r, db := loadRawPolicy(t, b)
-				_, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{tc.key}, Patch: rename(t, r)}}, rawPolicyScope(), quarry.UpdateBatchLimits{})
+				_, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{tc.key}, Patch: rename(t, r)}}, rawPolicyScope())
 				if tc.wantErr != nil {
 					require.ErrorIs(t, err, tc.wantErr)
 				} else {
@@ -229,7 +229,7 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 				// too, run alone on a fresh database.
 				r, db = loadRawPolicy(t, b)
 				quarrytest.Checked(t, r.Provider())
-				plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{tc.key}, Patch: rename(t, r)}}, rawPolicyScope(), quarry.UpdateBatchLimits{})
+				plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{tc.key}, Patch: rename(t, r)}}, rawPolicyScope())
 				require.NoError(t, err)
 				require.Len(t, plan.Chunks, 1)
 				owner := plan.Chunks[0].Owner

@@ -390,7 +390,7 @@ func TestBuildUpdateBatch_RefusesAnInvalidTenantBeforeItsRows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := devices.BuildUpdateBatch(tt.rows, quarry.Scope{Tenant: "t-44"}, quarry.UpdateBatchLimits{})
+			_, err := devices.BuildUpdateBatch(tt.rows, quarry.Scope{Tenant: "t-44"})
 			assert.ErrorIs(t, err, quarry.ErrTenantInvalid)
 		})
 	}

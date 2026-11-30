@@ -1058,16 +1058,22 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
+          "ETag": "\"60d1a23179730102822f635fdb609692\""
         },
         "content_type": "application/json",
         "body": {
-          "version": 1,
+          "version": 2,
           "resource": "wire_items",
-          "revision": "e50486d588b0eea2ae33aaed2e05b2c6",
+          "revision": "60d1a23179730102822f635fdb609692",
           "key": [
             "id"
           ],
+          "operations": [
+            "list",
+            "facets",
+            "update"
+          ],
+          "key_source": "client",
           "filter": {
             "fields": {
               "id": {
@@ -1081,6 +1087,9 @@
                   "ilike",
                   "in",
                   "nin"
+                ],
+                "writable": [
+                  "create"
                 ]
               },
               "labels": {
@@ -1094,6 +1103,11 @@
                   "exists",
                   "null",
                   "not_null"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ]
               },
               "name": {
@@ -1104,6 +1118,11 @@
                   "ne",
                   "like",
                   "in"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ],
                 "enum_values": [
                   "alpha",
@@ -1190,6 +1209,54 @@
             },
             "max_operations": 50,
             "max_relation_values": 1000
+          },
+          "create": {
+            "fields": {
+              "id": {
+                "data_type": "string",
+                "required": true
+              },
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "replace": {
+            "fields": {
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            }
           },
           "sort": {
             "fields": {
@@ -1236,13 +1303,13 @@
         "method": "GET",
         "path": "/wire_items/schema",
         "header": {
-          "If-None-Match": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
+          "If-None-Match": "\"60d1a23179730102822f635fdb609692\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
+          "ETag": "\"60d1a23179730102822f635fdb609692\""
         }
       }
     },
@@ -1257,16 +1324,22 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"1d4f75c7693f543f1a20f1b96c13ef8c\""
+          "ETag": "\"72127be815da4b03ec8af5ea92803126\""
         },
         "content_type": "application/json",
         "body": {
-          "version": 1,
+          "version": 2,
           "resource": "wire_items",
-          "revision": "1d4f75c7693f543f1a20f1b96c13ef8c",
+          "revision": "72127be815da4b03ec8af5ea92803126",
           "key": [
             "id"
           ],
+          "operations": [
+            "list",
+            "facets",
+            "update"
+          ],
+          "key_source": "client",
           "filter": {
             "fields": {
               "id": {
@@ -1280,6 +1353,9 @@
                   "ilike",
                   "in",
                   "nin"
+                ],
+                "writable": [
+                  "create"
                 ]
               },
               "labels": {
@@ -1293,6 +1369,11 @@
                   "exists",
                   "null",
                   "not_null"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ]
               },
               "labels.env": {
@@ -1310,6 +1391,11 @@
                   "not_null",
                   "exists"
                 ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
+                ],
                 "facetable": true
               },
               "name": {
@@ -1320,6 +1406,11 @@
                   "ne",
                   "like",
                   "in"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ],
                 "enum_values": [
                   "alpha",
@@ -1407,6 +1498,54 @@
             "max_operations": 50,
             "max_relation_values": 1000
           },
+          "create": {
+            "fields": {
+              "id": {
+                "data_type": "string",
+                "required": true
+              },
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "replace": {
+            "fields": {
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            }
+          },
           "sort": {
             "fields": {
               "id": {},
@@ -1442,12 +1581,18 @@
         "body": {
           "schemas": [
             {
-              "version": 1,
+              "version": 2,
               "resource": "wire_items",
-              "revision": "e50486d588b0eea2ae33aaed2e05b2c6",
+              "revision": "60d1a23179730102822f635fdb609692",
               "key": [
                 "id"
               ],
+              "operations": [
+                "list",
+                "facets",
+                "update"
+              ],
+              "key_source": "client",
               "filter": {
                 "fields": {
                   "id": {
@@ -1461,6 +1606,9 @@
                       "ilike",
                       "in",
                       "nin"
+                    ],
+                    "writable": [
+                      "create"
                     ]
                   },
                   "labels": {
@@ -1474,6 +1622,11 @@
                       "exists",
                       "null",
                       "not_null"
+                    ],
+                    "writable": [
+                      "create",
+                      "replace",
+                      "update"
                     ]
                   },
                   "name": {
@@ -1484,6 +1637,11 @@
                       "ne",
                       "like",
                       "in"
+                    ],
+                    "writable": [
+                      "create",
+                      "replace",
+                      "update"
                     ],
                     "enum_values": [
                       "alpha",
@@ -1571,6 +1729,54 @@
                 "max_operations": 50,
                 "max_relation_values": 1000
               },
+              "create": {
+                "fields": {
+                  "id": {
+                    "data_type": "string",
+                    "required": true
+                  },
+                  "labels": {
+                    "data_type": "json",
+                    "nullable": true
+                  },
+                  "name": {
+                    "data_type": "string",
+                    "enum_values": [
+                      "alpha",
+                      "bravo",
+                      "charlie",
+                      "delta",
+                      "echo"
+                    ]
+                  },
+                  "unit/si~v": {
+                    "data_type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "replace": {
+                "fields": {
+                  "labels": {
+                    "data_type": "json",
+                    "nullable": true
+                  },
+                  "name": {
+                    "data_type": "string",
+                    "enum_values": [
+                      "alpha",
+                      "bravo",
+                      "charlie",
+                      "delta",
+                      "echo"
+                    ]
+                  },
+                  "unit/si~v": {
+                    "data_type": "string",
+                    "nullable": true
+                  }
+                }
+              },
               "sort": {
                 "fields": {
                   "id": {},
@@ -1593,12 +1799,18 @@
               }
             },
             {
-              "version": 1,
+              "version": 2,
               "resource": "wire_parts",
-              "revision": "632af38920996b45d923a08c8c18079e",
+              "revision": "30d9aeaf07350600d6d1dafbf9718673",
               "key": [
                 "id"
               ],
+              "operations": [
+                "list",
+                "facets",
+                "update"
+              ],
+              "key_source": "client",
               "filter": {
                 "fields": {
                   "id": {
@@ -1612,6 +1824,9 @@
                       "ilike",
                       "in",
                       "nin"
+                    ],
+                    "writable": [
+                      "create"
                     ]
                   },
                   "item_id": {
@@ -1651,6 +1866,14 @@
                 "max_operations": 50,
                 "max_relation_values": 1000
               },
+              "create": {
+                "fields": {
+                  "id": {
+                    "data_type": "string",
+                    "required": true
+                  }
+                }
+              },
               "mask": {
                 "fields": [
                   "id",
@@ -1665,13 +1888,19 @@
               }
             },
             {
-              "version": 1,
+              "version": 2,
               "resource": "wire_stock",
-              "revision": "78b226b3d203d34feceb93f60ab21f47",
+              "revision": "8dbdb24af55396fbf561e7edc858d77d",
               "key": [
                 "warehouse_id",
                 "sku"
               ],
+              "operations": [
+                "list",
+                "facets",
+                "update"
+              ],
+              "key_source": "client",
               "filter": {
                 "fields": {
                   "sku": {
@@ -1685,7 +1914,10 @@
                       "lte",
                       "in"
                     ],
-                    "indexed": true
+                    "indexed": true,
+                    "writable": [
+                      "create"
+                    ]
                   },
                   "warehouse_id": {
                     "name": "warehouse_id",
@@ -1698,7 +1930,10 @@
                       "lte",
                       "in"
                     ],
-                    "indexed": true
+                    "indexed": true,
+                    "writable": [
+                      "create"
+                    ]
                   }
                 }
               },
@@ -1714,6 +1949,30 @@
                 },
                 "max_operations": 50,
                 "max_relation_values": 1000
+              },
+              "create": {
+                "fields": {
+                  "qty": {
+                    "data_type": "int",
+                    "number_kind": "int"
+                  },
+                  "sku": {
+                    "data_type": "string",
+                    "required": true
+                  },
+                  "warehouse_id": {
+                    "data_type": "string",
+                    "required": true
+                  }
+                }
+              },
+              "replace": {
+                "fields": {
+                  "qty": {
+                    "data_type": "int",
+                    "number_kind": "int"
+                  }
+                }
               },
               "mask": {
                 "fields": [

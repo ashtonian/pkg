@@ -231,7 +231,7 @@ type batchPart[T any] struct {
 }
 
 func (s *batchSink[T]) Targets(keys []core.Key, rows backend.Rows) error {
-	// A part reads at most its keys' rows, a chunk's (UpdateBatchLimits).
+	// A part reads at most its keys' rows, a chunk's (Limits.MaxParameters).
 	items, err := s.r.scanRowsOver(rows, nil, len(keys))
 	s.parts = append(s.parts, batchPart[T]{keys: keys, targets: items})
 	return err

@@ -13,9 +13,29 @@ export interface PatchSchema {
   max_relation_values?: number;
 }
 
-/** A single patchable path (mirrors Go quarry.PatchPathResponse). */
-export interface PatchPathSchema {
+/** A single patchable path (mirrors Go quarry.PatchPathResponse): the operations it takes and what its value must be. */
+export interface PatchPathSchema extends ValueSchema {
   allowed_ops: PatchOp[];
+}
+
+/** A create or a replace body (mirrors Go quarry.BodySchemaResponse): the members it may name, by JSON name. */
+export interface BodySchema {
+  fields: Record<string, BodyFieldSchema>;
+}
+
+/** A member of a create or a replace body (mirrors Go quarry.BodyFieldResponse). */
+export interface BodyFieldSchema extends ValueSchema {
+  /** The body must name the member: a field tagged required, and in a create body a key the client names. */
+  required?: boolean;
+  /**
+   * The constant an absent member takes. Absent when the member has none,
+   * or when the server computes its default per row.
+   */
+  default?: unknown;
+}
+
+/** What a value of a patch path or a body member must be (mirrors Go quarry.ValueSchemaResponse). */
+export interface ValueSchema {
   data_type: FieldType;
   /**
    * "string" for a path whose value is a JSON string holding a bool,

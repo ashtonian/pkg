@@ -76,7 +76,7 @@ func TestUpdate_ReadCommittedKeepsEveryWrite(t *testing.T) {
 			_, errs[i] = r.Update(t.Context(), updates[i].Patch, quarry.ByID("a"), quarry.Scope{}, quarry.Increment("version"))
 		})
 		wg.Go(func() {
-			_, errs[writers+i] = r.UpdateBatch(t.Context(), batches[i], quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.Increment("version"))
+			_, errs[writers+i] = r.UpdateBatch(t.Context(), batches[i], quarry.Scope{}, quarry.Increment("version"))
 		})
 	}
 	wg.Wait()

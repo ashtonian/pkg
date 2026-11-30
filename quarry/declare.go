@@ -1,0 +1,653 @@
+package quarry
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/patch"
+)
+
+// CreatedAt names the column that holds when a row was created: a create
+// sets it to the resource clock's time (ParserOptions(core.WithClock)), and
+// no write changes it after. Its field is a timestamp, or a pointer to or
+// nullable wrapper of one.
+//
+// A lifecycle column (CreatedAt, UpdatedAt) is quarry's to write:
+// Define refuses one that is not a column of T, that is the key, tenant,
+// soft-delete or a computed column, that two lifecycle options name, or
+// whose field a client or the server writes (`quarry:"patch"`, `"create"`
+// or `"server"`), and a patch path a customized schema adds over one
+// (CustomizeSchemas).
+func CreatedAt(column string) ResourceOption {
+	createdAt := func(c *resourceConfig) { c.createdAt = column }
+	return createdAt
+}
+
+// UpdatedAt names the column that holds when a row last changed: a create
+// sets it, and so does every update that writes a row's columns, to the
+// resource clock's time, read once for every row and stamp of the write. An
+// update SkipUnchanged leaves a row unchanged keeps its stamp, and one that
+// writes no column stamps nothing. A per-call Stamp or StampSQL naming the
+// column stamps it instead, for that call: StampSQL("updated_at", "now()")
+// stamps the database's clock. Its field is a timestamp, or a pointer to or
+// nullable wrapper of one; Define holds it to CreatedAt's rules.
+func UpdatedAt(column string) ResourceOption {
+	updatedAt := func(c *resourceConfig) { c.updatedAt = column }
+	return updatedAt
+}
+
+// KeySource is where a created row's key comes from, as the schema
+// document names it (SchemaResponse.KeySource).
+type KeySource string
+
+const (
+	// KeySourceClient: the create body names the key (ClientKeys).
+	KeySourceClient KeySource = "client"
+	// KeySourceGenerated: quarry asks the resource's KeyGenerator for one
+	// (GenerateKeys).
+	KeySourceGenerated KeySource = "generated"
+	// KeySourceDatabase: the key columns' database defaults fill it
+	// (DatabaseKeys).
+	KeySourceDatabase KeySource = "database"
+)
+
+// KeyGenerator makes the keys of created rows (GenerateKeys). The
+// application implements it, with the clock and entropy it injects, so a
+// test's keys are deterministic: UUIDv7 from an injected clock, for
+// example. quarry ships none.
+type KeyGenerator interface {
+	// NewKey returns a new row's key: a value for each key column but the
+	// tenant column, which the scope fills, in key order.
+	NewKey(ctx context.Context) (Key, error)
+}
+
+// ClientKeys makes a create body carry the row's key, the default: every
+// key column but the tenant column, which the scope fills, is a required
+// member of the body.
+func ClientKeys() ResourceOption {
+	clientKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceClient} }
+	return clientKeys
+}
+
+// GenerateKeys makes quarry ask g for each created row's key (KeyGenerator),
+// and a create body naming a key column refused. Define refuses a nil g.
+func GenerateKeys(g KeyGenerator) ResourceOption {
+	generateKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceGenerated, generator: g} }
+	return generateKeys
+}
+
+// DatabaseKeys makes the key columns' database defaults (an identity
+// column, gen_random_uuid()) fill each created row's key, read back with
+// the row, and a create body naming a key column refused. Bind refuses it on
+// a provider whose database has no defaults, the memory provider
+// (ErrUnsupported).
+func DatabaseKeys() ResourceOption {
+	databaseKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceDatabase} }
+	return databaseKeys
+}
+
+// keySource is the key source an option chose; the zero value is
+// ClientKeys.
+type keySource struct {
+	source    KeySource
+	generator KeyGenerator
+}
+
+// kind is the source, the zero value's KeySourceClient.
+func (k keySource) kind() KeySource {
+	if k.source == "" {
+		return KeySourceClient
+	}
+	return k.source
+}
+
+// bodyColumns are the key columns a create body carries: every key column
+// but the tenant column under ClientKeys, none otherwise.
+func (k keySource) bodyColumns(pk []string, tenant string) []string {
+	source := k.kind()
+	if source != KeySourceClient {
+		return nil
+	}
+	var columns []string
+	for _, column := range pk {
+		if column != tenant {
+			columns = append(columns, column)
+		}
+	}
+	return columns
+}
+
+// Default fills column with value when a create leaves its member out, on
+// every provider alike, and a replace resets an absent optional member to
+// it. value is held to what a server patch of the column takes, its type,
+// enum, bounds and document schema included (ServerMergePatchMap), and
+// the schema document gives it as the member's default. The column is a
+// field a client or the server writes (`quarry:"patch"`, `"create"` or
+// `"server"`), not `required`, and has one default (Default, DefaultFunc
+// or DatabaseDefault); Define refuses any other.
+func Default(column string, value any) ResourceOption {
+	def := func(c *resourceConfig) {
+		c.defaults = append(c.defaults, columnDefault{column: column, value: value, kind: defaultValue})
+	}
+	return def
+}
+
+// DefaultFunc is Default with the value fn returns for each row a create
+// fills, such as a value derived from the request's context. Its value is
+// checked when the create runs, and the schema document gives the member no
+// default. Define refuses a nil fn and holds the column to Default's rules.
+func DefaultFunc(column string, fn func(ctx context.Context) (any, error)) ResourceOption {
+	def := func(c *resourceConfig) {
+		c.defaults = append(c.defaults, columnDefault{column: column, fn: fn, kind: defaultFunc})
+	}
+	return def
+}
+
+// DatabaseDefault leaves column, which the resource never writes, to the
+// database's default on create, and reads the value back with the row.
+// Define refuses a column a client or the server writes, the key (see
+// DatabaseKeys), the tenant, soft-delete or a lifecycle column, a computed
+// column, and a column with another default. Bind refuses it on a provider
+// whose database has no defaults, the memory provider (ErrUnsupported).
+// A database default on a column the resource writes is never consulted:
+// quarry always sends that column, so every provider stores the same row.
+func DatabaseDefault(column string) ResourceOption {
+	def := func(c *resourceConfig) {
+		c.defaults = append(c.defaults, columnDefault{column: column, kind: defaultDatabase})
+	}
+	return def
+}
+
+// defaultKind is which option declared a column's default.
+type defaultKind uint8
+
+const (
+	defaultValue defaultKind = iota + 1
+	defaultFunc
+	defaultDatabase
+)
+
+func (k defaultKind) option() string {
+	switch k {
+	case defaultValue:
+		return "Default"
+	case defaultFunc:
+		return "DefaultFunc"
+	}
+	return "DatabaseDefault"
+}
+
+// columnDefault is a column's default: value, fn's value, or the
+// database's. member is the member a body names the column by, and
+// document the value as the schema document gives it, for a value.
+type columnDefault struct {
+	column   string
+	value    any
+	fn       func(ctx context.Context) (any, error)
+	kind     defaultKind
+	member   string
+	document json.RawMessage
+}
+
+// Unique declares a unique constraint the table holds under name over
+// columns, which the application's migrations create: quarry creates no
+// constraint. Define refuses a name that is no SQL identifier or that two
+// declarations share, no column, a column named twice, and a column that is
+// not one of T's or is computed (ReadExpr).
+func Unique(name string, columns ...string) ResourceOption {
+	unique := func(c *resourceConfig) {
+		c.uniques = append(c.uniques, uniqueConstraint{name: name, columns: slices.Clone(columns)})
+	}
+	return unique
+}
+
+// uniqueConstraint is a declared unique constraint (Unique).
+type uniqueConstraint struct {
+	name    string
+	columns []string
+}
+
+// DefaultMaxRows is the most rows a multi-row write reaches when neither
+// the resource (WriteLimits) nor the call (WithLimits) bounds it.
+const DefaultMaxRows = 500
+
+// Limits bound a multi-row write: an update by a filter or by keys, and an
+// update batch. MaxRows is the most rows it reaches: a batch of more, a
+// key target naming more, or a filter matching more is refused with
+// ErrTooManyRows, and nothing is written. MaxParameters is the most
+// parameters one statement of a batch binds, which chunks it. Zero takes the
+// default: DefaultMaxRows rows, and the dialect's parameter budget. A
+// negative limit is refused.
+type Limits struct {
+	MaxRows, MaxParameters int
+}
+
+// WriteLimits sets the resource's Limits for every multi-row write; a
+// call's WithLimits overrides them limit by limit, and a limit neither sets
+// takes its default. Define refuses a negative limit.
+func WriteLimits(l Limits) ResourceOption {
+	writeLimits := func(c *resourceConfig) { c.limits = l }
+	return writeLimits
+}
+
+// check refuses a negative limit, naming what set it.
+func (l Limits) check(what string) error {
+	if l.MaxRows < 0 || l.MaxParameters < 0 {
+		err := fmt.Errorf("%s: MaxRows %d and MaxParameters %d must not be negative", what, l.MaxRows, l.MaxParameters)
+		return err
+	}
+	return nil
+}
+
+// over is l with each limit l leaves zero taken from base.
+func (l Limits) over(base Limits) Limits {
+	if l.MaxRows == 0 {
+		l.MaxRows = base.MaxRows
+	}
+	if l.MaxParameters == 0 {
+		l.MaxParameters = base.MaxParameters
+	}
+	return l
+}
+
+// Operations names the verbs the resource serves a client: the schema
+// document's operations (SchemaResponse.Operations), which clients and
+// admin interfaces offer. The default is every verb the resource serves,
+// listed in servedOperations' order. Define refuses an operation the
+// resource does not serve and one named twice. Code of the application's
+// own is not held to it: the server calls every verb.
+func Operations(ops ...Operation) ResourceOption {
+	operations := func(c *resourceConfig) { c.operations = slices.Clone(ops) }
+	return operations
+}
+
+// servedOperations are the verbs a resource serves a client, in the order
+// the schema document lists them.
+func servedOperations() []Operation {
+	ops := []Operation{OperationList, OperationFacets, OperationUpdate}
+	return ops
+}
+
+// writeDeclaration is how a resource's rows are written: what declareWrites
+// checked of the options.
+type writeDeclaration struct {
+	createdAt, updatedAt string
+	keys                 keySource
+	// defaults are the declared defaults, by column.
+	defaults map[string]columnDefault
+	uniques  []uniqueConstraint
+	// limits are the resource's (WriteLimits), each defaulted where it
+	// left one zero: MaxParameters zero is the executor's own budget.
+	limits Limits
+	// operations are the verbs the resource serves a client.
+	operations []Operation
+	// document is what the schema document states of the writes.
+	document *documentWrites
+}
+
+// lifecycleColumns are the lifecycle columns w declares, by column, each
+// with the option that named it.
+func (w writeDeclaration) lifecycleColumns() map[string]string {
+	columns := map[string]string{}
+	for _, l := range []struct{ option, column string }{{"CreatedAt", w.createdAt}, {"UpdatedAt", w.updatedAt}} {
+		if l.column != "" {
+			columns[l.column] = l.option
+		}
+	}
+	return columns
+}
+
+// databaseFills reports whether a create leaves a column to the database:
+// DatabaseKeys, or a DatabaseDefault.
+func (w writeDeclaration) databaseFills() bool {
+	source := w.keys.kind()
+	if source == KeySourceDatabase {
+		return true
+	}
+	for _, d := range w.defaults {
+		if d.kind == defaultDatabase {
+			return true
+		}
+	}
+	return false
+}
+
+// checkSupport refuses a declaration provider p cannot carry out.
+func (w writeDeclaration) checkSupport(p *Provider, table string) error {
+	if !w.databaseFills() {
+		return nil
+	}
+	err := p.supports(table, backend.DatabaseDefaults)
+	return err
+}
+
+// declareWrites checks the write declarations of cfg against r: the
+// lifecycle columns, the key source, the defaults, the unique constraints,
+// the limits and the operations.
+func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error) {
+	w := writeDeclaration{createdAt: cfg.createdAt, updatedAt: cfg.updatedAt, keys: cfg.keys}
+	err := r.checkLifecycleColumns(w)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		return writeDeclaration{}, err
+	}
+	source := w.keys.kind()
+	if source == KeySourceGenerated && w.keys.generator == nil {
+		err = fmt.Errorf("quarry: %s: GenerateKeys has no KeyGenerator", r.table)
+		return writeDeclaration{}, err
+	}
+	w.defaults, err = r.checkDefaults(cfg.defaults, w)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		return writeDeclaration{}, err
+	}
+	w.uniques, err = r.checkUniques(cfg.uniques)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		return writeDeclaration{}, err
+	}
+	err = cfg.limits.check("WriteLimits")
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		return writeDeclaration{}, err
+	}
+	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows})
+	w.operations, err = checkOperations(cfg.operations)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		return writeDeclaration{}, err
+	}
+	w.document = r.documentWrites(w)
+	return w, nil
+}
+
+// documentWrites is what the schema document states of w.
+func (r *declaration) documentWrites(w writeDeclaration) *documentWrites {
+	doc := &documentWrites{operations: w.operations, keySource: w.keys.kind()}
+	for _, d := range w.defaults {
+		if d.document == nil {
+			continue
+		}
+		if doc.defaults == nil {
+			doc.defaults = map[string]json.RawMessage{}
+		}
+		doc.defaults[d.member] = d.document
+	}
+	return doc
+}
+
+// checkWritableColumns refuses a writability tag on a column quarry writes
+// itself: a key column, whose writability is its key source, the tenant
+// column, which the scope fills, the soft-delete column and a lifecycle
+// column.
+func (r *declaration) checkWritableColumns(cfg resourceConfig) error {
+	owners := map[string]string{}
+	for _, column := range cfg.pk {
+		owners[column] = "key column %q is tagged %s: its key source writes it (ClientKeys, GenerateKeys, DatabaseKeys)"
+	}
+	if cfg.tenant != "" {
+		owners[cfg.tenant] = "tenant column %q is tagged %s: Scope.Tenant writes it"
+	}
+	if cfg.deleted != "" {
+		owners[cfg.deleted] = "deleted column %q is tagged %s: quarry writes it"
+	}
+	for _, l := range []struct{ option, column string }{{"CreatedAt", cfg.createdAt}, {"UpdatedAt", cfg.updatedAt}} {
+		if l.column != "" {
+			owners[l.column] = l.option + " column %q is tagged %s: quarry writes it"
+		}
+	}
+	for _, column := range r.columnOrder {
+		format, owned := owners[column]
+		if !owned {
+			continue
+		}
+		way := writability(r.columnFields[column].Tags().Quarry)
+		if way == "" {
+			continue
+		}
+		err := fmt.Errorf("quarry: %s: "+format, r.table, column, way)
+		return err
+	}
+	return nil
+}
+
+// writability is the one writability capability caps names, "" for none.
+func writability(caps core.Capabilities) core.Capability {
+	switch {
+	case caps.Patch:
+		return core.CapabilityPatch
+	case caps.Create:
+		return core.CapabilityCreate
+	case caps.Server:
+		return core.CapabilityServer
+	}
+	return ""
+}
+
+// checkLifecycleColumns refuses lifecycle columns that are not T's, are an
+// identity, soft-delete or computed column, share a column or hold the
+// wrong type, and a patch path, a customized schema's included, that
+// writes one or the soft-delete column.
+func (r *declaration) checkLifecycleColumns(w writeDeclaration) error {
+	seen := map[string]string{}
+	for _, l := range []struct {
+		option, column string
+		want           core.FieldType
+	}{{"CreatedAt", w.createdAt, core.FieldTypeTimestamp}, {"UpdatedAt", w.updatedAt, core.FieldTypeTimestamp}} {
+		if l.column == "" {
+			continue
+		}
+		t, ok := r.tableColumns[l.column]
+		if !ok || !core.IsIdentifier(l.column) {
+			err := fmt.Errorf("%s column %q is not a column of the resource", l.option, l.column)
+			return err
+		}
+		other, shared := seen[l.column]
+		if shared {
+			err := fmt.Errorf("%s and %s both name column %q", other, l.option, l.column)
+			return err
+		}
+		seen[l.column] = l.option
+		switch {
+		case slices.Contains(r.pk, l.column), l.column == r.tenant, l.column == r.deleted:
+			err := fmt.Errorf("%s column %q is the key, tenant or deleted column", l.option, l.column)
+			return err
+		case r.computed(l.column):
+			err := fmt.Errorf("%s column %q is computed (ReadExpr): there is no stored column to write", l.option, l.column)
+			return err
+		}
+		info := core.TypeOf(t)
+		if info.Type != l.want {
+			err := fmt.Errorf("%s column %q is %s, not %s", l.option, l.column, info.Type, l.want)
+			return err
+		}
+	}
+	if r.deleted != "" {
+		seen[r.deleted] = "DeletedColumn"
+	}
+	for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
+		for path, ps := range schema.Paths() {
+			option, lifecycle := seen[ps.SQLColumn]
+			if lifecycle {
+				err := fmt.Errorf("patch path %s writes the %s column %q, which quarry writes", path, option, ps.SQLColumn)
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkDefaults checks each declared default against r and w, and gives a
+// value its member and its document form.
+func (r *declaration) checkDefaults(decls []columnDefault, w writeDeclaration) (map[string]columnDefault, error) {
+	if len(decls) == 0 {
+		return nil, nil
+	}
+	lifecycle := w.lifecycleColumns()
+	members := r.serverMembers()
+	defaults := make(map[string]columnDefault, len(decls))
+	for _, d := range decls {
+		option := d.kind.option()
+		_, ok := r.tableColumns[d.column]
+		if !ok {
+			err := fmt.Errorf("%s column %q is not a column of the resource", option, d.column)
+			return nil, err
+		}
+		prev, twice := defaults[d.column]
+		if twice {
+			err := fmt.Errorf("%s and %s both default column %q", prev.kind.option(), option, d.column)
+			return nil, err
+		}
+		_, lifecycleColumn := lifecycle[d.column]
+		switch {
+		case slices.Contains(r.pk, d.column), d.column == r.tenant, d.column == r.deleted, lifecycleColumn:
+			err := fmt.Errorf("%s column %q is the key, tenant, deleted or a lifecycle column, which quarry writes", option, d.column)
+			return nil, err
+		case r.computed(d.column):
+			err := fmt.Errorf("%s column %q is computed (ReadExpr): there is no stored column to write", option, d.column)
+			return nil, err
+		}
+		member, written := members[d.column]
+		var err error
+		switch d.kind {
+		case defaultDatabase:
+			if written {
+				err = fmt.Errorf("DatabaseDefault column %q is a field the resource writes, so the database's default is never consulted", d.column)
+			}
+		case defaultFunc:
+			err = r.checkWrittenDefault(d, written)
+			if err == nil && d.fn == nil {
+				err = fmt.Errorf("DefaultFunc column %q has no function", d.column)
+			}
+		default:
+			err = r.checkWrittenDefault(d, written)
+			if err == nil {
+				d.document, err = r.defaultDocument(member, d)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.member = member
+		defaults[d.column] = d
+	}
+	return defaults, nil
+}
+
+// checkWrittenDefault refuses a Default or DefaultFunc on a column no write
+// sets from a body or the server (written false), and one a body must name.
+func (r *declaration) checkWrittenDefault(d columnDefault, written bool) error {
+	option := d.kind.option()
+	if !written {
+		err := fmt.Errorf("%s column %q is a field no write sets: tag it patch, create or server, or declare DatabaseDefault", option, d.column)
+		return err
+	}
+	f := r.columnFields[d.column]
+	required := f.Tags().Quarry.Required
+	if required {
+		err := fmt.Errorf("%s column %q is required, so a create never leaves it out", option, d.column)
+		return err
+	}
+	return nil
+}
+
+// defaultDocument holds d's value to what a server patch of its column,
+// member, takes, and returns its JSON.
+func (r *declaration) defaultDocument(member string, d columnDefault) (json.RawMessage, error) {
+	_, err := patch.ParseMergePatchMap(map[string]any{member: d.value}, r.serverPatchSchema, r.cfg)
+	if err != nil {
+		err = fmt.Errorf("Default column %q: %w", d.column, err)
+		return nil, err
+	}
+	doc, err := r.codec.Encode(d.value)
+	if err != nil {
+		err = fmt.Errorf("Default column %q: encoding the value: %w", d.column, err)
+		return nil, err
+	}
+	raw := json.RawMessage(doc)
+	return raw, nil
+}
+
+// serverMembers are the columns the server patch schema writes, each with
+// the member a body names it by: every field a client or the server
+// writes.
+func (r *declaration) serverMembers() map[string]string {
+	members := map[string]string{}
+	for path, ps := range r.serverPatchSchema.Paths() {
+		member, ok := pathMember(path)
+		if !ok || ps.SQLColumn == "" {
+			continue
+		}
+		members[ps.SQLColumn] = member
+	}
+	return members
+}
+
+// checkUniques checks the declared unique constraints against r's columns.
+func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint, error) {
+	names := map[string]bool{}
+	for _, u := range decls {
+		if !core.IsIdentifier(u.name) {
+			err := fmt.Errorf("Unique constraint name %q is not a SQL identifier", u.name)
+			return nil, err
+		}
+		if names[u.name] {
+			err := fmt.Errorf("Unique constraint %q is declared twice", u.name)
+			return nil, err
+		}
+		names[u.name] = true
+		if len(u.columns) == 0 {
+			err := fmt.Errorf("Unique constraint %q names no column", u.name)
+			return nil, err
+		}
+		seen := map[string]bool{}
+		for _, column := range u.columns {
+			_, ok := r.tableColumns[column]
+			switch {
+			case !ok:
+				err := fmt.Errorf("Unique constraint %q: column %q is not a column of the resource", u.name, column)
+				return nil, err
+			case seen[column]:
+				err := fmt.Errorf("Unique constraint %q names column %q twice", u.name, column)
+				return nil, err
+			case r.computed(column):
+				err := fmt.Errorf("Unique constraint %q: column %q is computed (ReadExpr)", u.name, column)
+				return nil, err
+			}
+			seen[column] = true
+		}
+	}
+	uniques := slices.Clone(decls)
+	return uniques, nil
+}
+
+// checkOperations is ops, the verbs Operations named, checked as verbs the
+// resource serves, each once; none named is every verb it serves.
+func checkOperations(ops []Operation) ([]Operation, error) {
+	served := servedOperations()
+	if ops == nil {
+		return served, nil
+	}
+	seen := map[Operation]bool{}
+	for _, op := range ops {
+		if !slices.Contains(served, op) {
+			err := fmt.Errorf("Operations: the resource serves no %q operation", op)
+			return nil, err
+		}
+		if seen[op] {
+			err := fmt.Errorf("Operations: %q is named twice", op)
+			return nil, err
+		}
+		seen[op] = true
+	}
+	// The document lists them in one order, whatever order they were named.
+	listed := slices.DeleteFunc(served, func(op Operation) bool {
+		named := !seen[op]
+		return named
+	})
+	return listed, nil
+}

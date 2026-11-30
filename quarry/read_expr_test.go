@@ -196,7 +196,7 @@ func TestReadExpr_RefusedDialect(t *testing.T) {
 			return err
 		}},
 		{"BuildUpdateBatch", func() error {
-			_, err := accounts.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{1}, Patch: rename}}, scope, quarry.UpdateBatchLimits{})
+			_, err := accounts.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{1}, Patch: rename}}, scope)
 			return err
 		}},
 	}
@@ -393,7 +393,7 @@ func TestReadExpr_UpdatesNeitherStampNorIncrementComputedColumns(t *testing.T) {
 				rename := computedPatch(t, accounts, `{"name":"x"}`)
 				_, err := accounts.BuildUpdate(rename, quarry.ByID(1), scope, tt.opt)
 				require.ErrorContains(t, err, tt.want, "BuildUpdate %s", d.dialect.Name())
-				_, err = accounts.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{1}, Patch: rename}}, scope, quarry.UpdateBatchLimits{}, tt.opt)
+				_, err = accounts.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{1}, Patch: rename}}, scope, tt.opt)
 				assert.ErrorContains(t, err, tt.want, "BuildUpdateBatch %s", d.dialect.Name())
 			}
 		})

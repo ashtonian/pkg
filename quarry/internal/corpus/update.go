@@ -358,16 +358,15 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		}
 		requests = append(requests, quarry.RowUpdate{Key: quarry.Key{id}, Patch: quarrytest.UpdateBatchPatch(t, r, raw), Policy: updateBatchVersion(3)})
 	}
-	opts := []quarry.UpdateOption{quarry.SkipUnchanged(), quarry.Stamp("updated_at", stamp), quarry.Increment("version")}
-	limits := quarry.UpdateBatchLimits{MaxParameters: 40}
+	opts := []quarry.UpdateOption{quarry.SkipUnchanged(), quarry.Stamp("updated_at", stamp), quarry.Increment("version"), quarry.WithLimits(quarry.Limits{MaxParameters: 40})}
 	if b.engine != Memory {
 		quarrytest.Checked(t, r.Provider())
-		plan, err := r.BuildUpdateBatch(requests, quarry.Scope{Tenant: "t1"}, limits, opts...)
+		plan, err := r.BuildUpdateBatch(requests, quarry.Scope{Tenant: "t1"}, opts...)
 		require.NoError(t, err)
 		require.Greater(t, len(plan.Chunks), 1)
 		require.Less(t, len(plan.Chunks), len(requests))
 	}
-	res, err := r.UpdateBatch(t.Context(), requests, quarry.Scope{Tenant: "t1"}, limits, opts...)
+	res, err := r.UpdateBatch(t.Context(), requests, quarry.Scope{Tenant: "t1"}, opts...)
 	require.NoError(t, err)
 	require.Len(t, res.Changed, 38)
 	for _, row := range res.Changed {
@@ -406,7 +405,7 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		{"server-stamp-owns-value", `{"reference":"stamp-conflict","meta":{"value":"stamp-control"}}`, "server-stamp", 4, 3, quarry.StampSQL("reference", "'server-stamp'")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{test.key}, Patch: quarrytest.UpdateBatchPatch(t, r, test.raw)}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{}, test.opt)
+			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{test.key}, Patch: quarrytest.UpdateBatchPatch(t, r, test.raw)}}, quarry.Scope{Tenant: "t1"}, test.opt)
 			if test.name == "server-stamp-owns-value" && !b.supports(DatabaseStamps) {
 				require.ErrorIs(t, err, quarry.ErrUnsupported, "the memory provider evaluates no StampSQL")
 				return
@@ -430,7 +429,10 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{
 				{Key: quarry.Key{int64(1)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"must-not-write"}`), Policy: updateBatchVersion(4)},
 				{Key: quarry.Key{test.key}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"also-refused"}`), Policy: updateBatchVersion(test.rev)},
-			}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{MaxParameters: 4}, quarry.SkipUnchanged())
+			}, quarry.Scope{Tenant: "t1"}, quarry.WithLimits(quarry.Limits{MaxParameters: 4}),
+
+				quarry.SkipUnchanged())
+
 			require.ErrorIs(t, err, quarry.ErrUpdateBatchTargets)
 			assert.Zero(t, res)
 			assert.Equal(t, "new-1", storedReference(t, b, db, 1), "no chunk wrote")
@@ -441,7 +443,10 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{
 			{Key: quarry.Key{int64(1)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"must-not-write"}`), Policy: updateBatchVersion(4)},
 			{Key: quarry.Key{int64(2)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"refused"}`), Policy: updateBatchVersion(4)},
-		}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{MaxParameters: 4}, quarry.SkipUnchanged())
+		}, quarry.Scope{Tenant: "t1"}, quarry.WithLimits(quarry.Limits{MaxParameters: 4}),
+
+			quarry.SkipUnchanged())
+
 		require.Error(t, err)
 		require.NotErrorIs(t, err, quarry.ErrUpdateBatchTargets, "every target was found; the second owner failed")
 		assert.Zero(t, res)
@@ -1114,16 +1119,16 @@ func updateBatchCanonicalKeys(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		p, err := r.ParseMergePatch([]byte(`{"name":"new"}`))
 		require.NoError(t, err)
-		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{id}, Patch: p}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{id}, Patch: p}}, quarry.Scope{})
 		require.NoError(t, err)
 		assert.Equal(t, []uuidRow{{ID: id, Name: "new"}}, res.Changed)
-		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{uuid.MustParse("018c018c-0123-7123-8123-0123456789ac")}, Patch: p}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{uuid.MustParse("018c018c-0123-7123-8123-0123456789ac")}, Patch: p}}, quarry.Scope{})
 		require.ErrorIs(t, err, quarry.ErrUpdateBatchTargets)
 		twice := []quarry.RowUpdate{{Key: quarry.Key{id}, Patch: p}, {Key: quarry.Key{strings.ToUpper(id.String())}, Patch: p}}
 		if b.engine == Memory {
-			_, err = r.UpdateBatch(t.Context(), twice, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err = r.UpdateBatch(t.Context(), twice, quarry.Scope{})
 		} else {
-			_, err = r.BuildUpdateBatch(twice, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err = r.BuildUpdateBatch(twice, quarry.Scope{})
 		}
 		require.Error(t, err)
 	})
@@ -1147,7 +1152,7 @@ func updateBatchMissingTargetNamesItsResourceOnce(t *testing.T, engine Engine) {
 		}})
 		rename, err := devices.ParseMergePatch([]byte(`{"name":"x"}`))
 		require.NoError(t, err)
-		_, err = devices.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: rename}}, quarry.Scope{Tenant: "1"}, quarry.UpdateBatchLimits{})
+		_, err = devices.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: rename}}, quarry.Scope{Tenant: "1"})
 		require.ErrorIs(t, err, quarry.ErrUpdateBatchTargets)
 		msg := err.Error()
 		assert.True(t, strings.HasPrefix(msg, "quarry: devices: "), msg)

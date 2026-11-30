@@ -92,11 +92,11 @@ func TestRootSentinels_OnePrefixShape(t *testing.T) {
 		{"a key holding U+0000", run(func() error { _, err := devices.BuildUpdate(rename, quarry.ByID("a\x00b"), tenant); return err }), quarry.ErrKeyInvalid},
 		{"a key of invalid UTF-8", run(func() error { _, err := devices.BuildUpdate(rename, quarry.ByIDs("a", "\xff"), tenant); return err }), quarry.ErrKeyInvalid},
 		{"a batch key holding U+0000", run(func() error {
-			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"a\x00"}, Patch: rename}}, tenant, quarry.UpdateBatchLimits{})
+			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"a\x00"}, Patch: rename}}, tenant)
 			return err
 		}), quarry.ErrKeyInvalid},
 		{"a batch key of another type", run(func() error {
-			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{7}, Patch: rename}}, tenant, quarry.UpdateBatchLimits{})
+			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{7}, Patch: rename}}, tenant)
 			return err
 		}), quarry.ErrKeyInvalid},
 		{"a widening scope", run(func() error {

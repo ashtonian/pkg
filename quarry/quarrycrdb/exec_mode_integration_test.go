@@ -168,7 +168,7 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 			return statements, nil
 		}, 1},
 		"BuildUpdateBatch": {func() ([]quarry.Statement, error) {
-			plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{*tags}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{*tags}, quarry.Scope{})
 			if err != nil {
 				return nil, err
 			}
@@ -381,7 +381,7 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 				second := mergePatch(t, r, `{"code":"x2"}`)
 				second.Key = quarry.Key{"b"}
 				rows := []quarry.RowUpdate{*first, *second}
-				res, err := r.UpdateBatch(crdbtest.Context(t), rows, quarry.Scope{}, quarry.UpdateBatchLimits{})
+				res, err := r.UpdateBatch(crdbtest.Context(t), rows, quarry.Scope{})
 				require.NoError(t, err)
 				assert.Len(t, res.Changed, 2)
 			})

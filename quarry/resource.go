@@ -23,7 +23,7 @@ import (
 // facet counts (Facets) and updates (Update, UpdateBatch). Its builds
 // (BuildList, BuildUpdate) compile the same statements for a caller who
 // wants the SQL. Build one per type at startup, on the application's
-// provider; it is safe for concurrent use.
+// provider (Definition.Bind, or New); it is safe for concurrent use.
 type Resource[T any] struct {
 	resourceCore
 	// applier applies either patch schema's patches to a T.
@@ -35,71 +35,17 @@ type Resource[T any] struct {
 // generic type's methods once for each type argument, so Resource[T]
 // keeps to the methods that read or write T's rows and embeds this for the
 // rest: an application's resource types do not each compile the parsers
-// and builders again.
+// and builders again. Its declaration is its own copy of the definition's
+// (declaration.clone); the rest is what the provider and the resource's
+// relations decide.
 type resourceCore struct {
-	// cfg is shared by every parser, so limits, codec and clock apply
-	// consistently through the resource API; gen generated the schemas.
-	cfg   *core.ParserConfig
-	gen   *core.SchemaGenerator
-	codec core.Codec
+	declaration
 
-	filterSchema *filter.ResourceSchema
-	sortSchema   *filter.SortSchema
-	searchSchema *filter.SearchSchema
-	patchSchema  *patch.PatchSchema
-	// serverPatchSchema admits the server's own writes: patchSchema's paths
-	// and the `quarry:"server"` fields (ParseServerMergePatch).
-	serverPatchSchema *patch.PatchSchema
-
-	// rowType is T, the type Key reads a row of.
-	rowType reflect.Type
-	table   string
-	// pk are the key columns, in key order.
-	pk          []string
-	tenant      string
-	deleted     string
-	pageSize    int
-	maxPageSize int
-	// maxExpand is the most related rows a page expands (MaxExpandRows),
-	// and expansions the Expandable relations, by field name.
-	maxExpand  int
+	// expansions are the Expandable relations, by field name.
 	expansions map[string]*expansion
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
-	// accepted are the query parameters the endpoint reads itself
-	// (AcceptParams).
-	accepted []string
-	// searchParam is the query parameter the search schema advertises when
-	// it is not filter.ParamSearch; ParseList reads the search from either.
-	searchParam string
-	// read are the columns the resource reads, in field order, and
-	// sqlTypes the declared database types among them (ColumnType);
-	// tableColumns is every column of T, columnOrder the same in field
-	// order, and columnFields the field holding each.
-	read         []string
-	sqlTypes     map[string]core.SQLType
-	tableColumns map[string]reflect.Type
-	columnOrder  []string
-	columnFields map[string]*core.Field
-	// scalars are the scalar types of the document columns their storage
-	// declares one for (filter.ScalarStorage): the type the column holds.
-	scalars map[string]core.TypeInfo
-	// enums are the database enums of the columns their fields declare
-	// one (storage:"enum"), by column: the labels that order its values.
-	enums map[string]*core.Enum
-	// undecodable holds why a read column's type, an sql.Scanner the
-	// resource does not declare JSON, cannot be decoded as a stored
-	// document (jsonkeys.CheckDecodable): RowScanner refuses ScanJSON on it.
-	undecodable map[string]error
-	// access is what a request may learn of each column of T (ReadColumns,
-	// QueryOnlyColumns).
-	access map[string]columnAccess
-	// maskable maps the names a list's field mask may name to their
-	// fields' JSON members and columns (maskableFields).
-	maskable map[string]maskField
-	// readExprs are the computed columns (ReadExpr); nil without any.
-	readExprs *computedColumns
 	// view marks a WithPaths view or a resource scoped to a transaction
 	// (In): a value for one request that shares its base's patch schemas
 	// and tenant graph, so it declares no relation and is no relation's
@@ -133,7 +79,7 @@ type resourceCore struct {
 
 // setSearchMode sets the search schema's Language to the mode
 // SearchSubstring or SearchLanguage chose; nil keeps the generated one.
-func (r *resourceCore) setSearchMode(mode *searchMode) error {
+func (r *declaration) setSearchMode(mode *searchMode) error {
 	if mode == nil {
 		return nil
 	}
@@ -145,11 +91,9 @@ func (r *resourceCore) setSearchMode(mode *searchMode) error {
 	return nil
 }
 
-// checkSearchMode refuses a search the provider cannot run: stemmed full
-// text where it has none, refused here rather than approximated by
-// substring search, and a Language that is no text search configuration
-// name.
-func (r *resourceCore) checkSearchMode() error {
+// checkSearchLanguage refuses a Language that is no text search
+// configuration name.
+func (r *declaration) checkSearchLanguage() error {
 	if r.searchSchema == nil {
 		return nil
 	}
@@ -162,17 +106,31 @@ func (r *resourceCore) checkSearchMode() error {
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return err
 	}
-	err = r.provider.supports(r.table, backend.LanguageSearch)
+	return nil
+}
+
+// checkSearchSupport refuses a search the provider cannot run: stemmed full
+// text where it has none, refused here rather than approximated by
+// substring search.
+func (r *resourceCore) checkSearchSupport() error {
+	if r.searchSchema == nil {
+		return nil
+	}
+	mode := r.searchSchema.Mode()
+	if mode != filter.SearchModeLanguage {
+		return nil
+	}
+	err := r.provider.supports(r.table, backend.LanguageSearch)
 	return err
 }
 
 // customizeSchemas runs fns over the generated schemas and keeps copies of
 // the result.
-func (r *resourceCore) customizeSchemas(fns []func(Schemas) error) error {
+func (r *declaration) customizeSchemas(fns []func(Schemas) error) error {
 	if len(fns) == 0 {
 		return nil
 	}
-	s := Schemas{Filter: r.filterSchema, Sort: r.sortSchema, Search: r.searchSchema, Patch: r.patchSchema, ServerPatch: r.serverPatchSchema}
+	s := Schemas{Filter: r.filterSchema, Sort: r.sortSchema, Search: r.searchSchema, Patch: r.patchSchema, ServerPatch: r.serverPatchSchema, Create: r.createSchema}
 	for _, fn := range fns {
 		if fn == nil {
 			err := errors.New("nil schema customization")
@@ -188,40 +146,24 @@ func (r *resourceCore) customizeSchemas(fns []func(Schemas) error) error {
 		return err
 	}
 	r.filterSchema, r.sortSchema, r.searchSchema = s.Filter.Clone(), s.Sort.Clone(), s.Search.Clone()
-	r.patchSchema, r.serverPatchSchema = s.Patch.Clone(), s.ServerPatch.Clone()
+	r.patchSchema, r.serverPatchSchema, r.createSchema = s.Patch.Clone(), s.ServerPatch.Clone(), s.Create.Clone()
 	return nil
 }
 
-// New builds the resource for T stored in table, on provider p for
-// its whole life. Identifiers are declared here, never taken from a
-// request: table and every column option must be SQL identifiers, and the
-// columns must be T's (a `db` tag, or the snake-case field name). What the
-// provider's dialect decides is decided here too: a computed column's
-// expression (ReadExpr) the dialect refuses, or a column type the
+// New builds the resource for T stored in table on provider p, for p's
+// whole life: Define, then Bind. Identifiers are declared here, never taken
+// from a request: table and every column option must be SQL identifiers,
+// and the columns must be T's (a `db` tag, or the snake-case field name).
+// What the provider's dialect decides is decided here too: a computed
+// column's expression (ReadExpr) the dialect refuses, or a column type the
 // dialect stores as text no row scan decodes, fails construction.
 func New[T any](p *Provider, table string, opts ...ResourceOption) (*Resource[T], error) {
-	c, err := newResourceCore(p, table, reflect.TypeFor[T](), generateSchemas[T], opts)
+	def, err := Define[T](table, opts...)
 	if err != nil {
 		return nil, err
 	}
-	applier, err := patch.NewApplier[T](c.gen, c.cfg)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	for _, schema := range []*patch.PatchSchema{c.patchSchema, c.serverPatchSchema} {
-		err = applier.CheckSchema(schema)
-		if err != nil {
-			err = fmt.Errorf("quarry: %s: %w", table, err)
-			return nil, err
-		}
-	}
-	r := &Resource[T]{resourceCore: *c, applier: applier}
-	err = r.declare(r.desc)
-	if err != nil {
-		return nil, err
-	}
-	return r, nil
+	r, err := def.Bind(p)
+	return r, err
 }
 
 // declare declares desc's tables to the provider's database when the
@@ -247,269 +189,6 @@ func (r *resourceCore) declare(desc *backend.Resource) error {
 	}
 	c.declare(r.check, checkSubjectOf(desc))
 	return nil
-}
-
-// newResourceCore is New's resource without what depends on T:
-// rowType is T, and generate generates the schemas T's struct tags declare.
-func newResourceCore(p *Provider, table string, rowType reflect.Type, generate func(*core.SchemaGenerator) (Schemas, error), opts []ResourceOption) (*resourceCore, error) {
-	cfg := resourceConfig{pk: []string{core.DefaultPrimaryKey}, pageSize: filter.DefaultListLimit, maxPage: filter.MaxListLimit, maxExpandRows: DefaultMaxExpandRows}
-	for _, opt := range opts {
-		opt(&cfg)
-	}
-	if !core.IsIdentifier(table) {
-		err := fmt.Errorf("quarry: resource table %q is not a SQL identifier", table)
-		return nil, err
-	}
-	if p == nil {
-		err := fmt.Errorf("quarry: %s: no provider", table)
-		return nil, err
-	}
-	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
-		err := fmt.Errorf("quarry: %s: page size %d must be positive and at most the maximum %d", table, cfg.pageSize, cfg.maxPage)
-		return nil, err
-	}
-	if cfg.maxExpandRows <= 0 {
-		err := fmt.Errorf("quarry: %s: MaxExpandRows %d is not positive", table, cfg.maxExpandRows)
-		return nil, err
-	}
-	parserOpts := append(cfg.parserOpts, func(pc *core.ParserConfig) {
-		types := make(map[string]core.SQLType, len(cfg.sqlTypes))
-		for _, declaration := range cfg.sqlTypes {
-			types[declaration.column] = declaration.t
-		}
-		pc.GeneratorOpts = append(pc.GeneratorOpts, core.WithSQLTableName(table), core.WithColumnTypes(types))
-	})
-	r := &resourceCore{
-		rowType:     rowType,
-		table:       table,
-		pk:          cfg.pk,
-		tenant:      cfg.tenant,
-		deleted:     cfg.deleted,
-		pageSize:    cfg.pageSize,
-		maxPageSize: cfg.maxPage,
-		maxExpand:   cfg.maxExpandRows,
-		expansions:  map[string]*expansion{},
-		accepted:    slices.Clone(cfg.accepted),
-		provider:    p,
-		dialect:     p.dialect,
-		exec:        p.db,
-		doc:         newDocumentCache(),
-	}
-	err := r.generateSchemas(parserOpts, generate)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	walk, err := r.gen.StructFields(rowType)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	order, fieldsByColumn, err := resourceColumns(r.gen, walk)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	columns := make(map[string]reflect.Type, len(order))
-	for name, f := range fieldsByColumn {
-		columns[name] = f.Type()
-	}
-	err = checkKeyColumns(cfg.pk, columns, rowType)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	for _, c := range []struct{ option, column string }{{"tenant", cfg.tenant}, {"deleted", cfg.deleted}} {
-		if c.column == "" {
-			continue
-		}
-		_, ok := columns[c.column]
-		if !ok {
-			err = fmt.Errorf("quarry: %s: %s column %q is not a column of %s", table, c.option, c.column, gowalker.TypeText(rowType))
-			return nil, err
-		}
-	}
-	err = checkDeletedColumn(cfg, columns[cfg.deleted])
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	err = r.setSearchMode(cfg.search)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	err = r.customizeSchemas(cfg.customize)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: customizing schemas: %w", table, err)
-		return nil, err
-	}
-	err = r.checkSearchMode()
-	if err != nil {
-		return nil, err
-	}
-	r.enums, err = enumColumns(r.gen, fieldsByColumn)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	r.filterSchema.SystemFields = systemFields(table, cfg, columns, fieldsByColumn, r.enums)
-	err = checkSystemFields(r.filterSchema.SystemFields)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	r.filterSchema.PrimaryKey = slices.Clone(cfg.pk)
-	r.setSearchParam()
-	err = r.checkQueryParams(r.filterSchema)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	var tenant *tenantColumn
-	if cfg.tenant != "" {
-		tenant, err = newTenantColumn(table, cfg.tenant, columns[cfg.tenant])
-		if err != nil {
-			err = fmt.Errorf("quarry: %s: %w", table, err)
-			return nil, err
-		}
-	}
-	r.tenantNode = newTenantNode(table, tenant)
-	r.tableColumns = columns
-	r.columnOrder = order
-	r.columnFields = fieldsByColumn
-	r.scalars, err = scalarColumns(r.gen, fieldsByColumn)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-
-	read, err := readColumns(table, cfg, columns)
-	if err != nil {
-		return nil, err
-	}
-	r.readExprs, err = newComputedColumns(table, cfg, columns, read)
-	if err != nil {
-		return nil, err
-	}
-	if r.readExprs != nil {
-		err = p.supports(table, backend.ComputedColumns)
-		if err != nil {
-			return nil, err
-		}
-	}
-	r.filterSchema.Computed, err = r.readExprs.resolve(r.dialect)
-	if err != nil {
-		return nil, err
-	}
-	r.computedSQL = r.filterSchema.ComputedSQL()
-	if r.dialect != nil {
-		err = filter.CheckKeys(r.filterSchema, r.dialect)
-		if err != nil {
-			unsupported := &UnsupportedError{Provider: p.name, Capability: "the key the schema declares"}
-			err = fmt.Errorf("quarry: %s: %w: %w", table, unsupported, err)
-			return nil, err
-		}
-		err = filter.CheckFacets(r.filterSchema, r.dialect)
-		if err != nil {
-			unsupported := &UnsupportedError{Provider: p.name, Capability: "the facets the schema declares"}
-			err = fmt.Errorf("quarry: %s: %w: %w", table, unsupported, err)
-			return nil, err
-		}
-	}
-	err = r.readExprs.checkDocuments(r.filterSchema, r.sortSchema)
-	if err != nil {
-		return nil, err
-	}
-	err = r.checkComputedPatches()
-	if err != nil {
-		return nil, err
-	}
-	err = r.checkIdentityPatches()
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range order {
-		if read == nil || read[name] {
-			r.read = append(r.read, name)
-		}
-	}
-	queryOnly, err := queryOnlyColumns(table, cfg, columns, read)
-	if err != nil {
-		return nil, err
-	}
-	r.access = columnAccesses(columns, read, queryOnly)
-	r.maskable, err = maskableFields(r.gen, walk, fieldsByColumn, r.access)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	r.sqlTypes, err = sqlTypes(table, cfg, columns)
-	if err != nil {
-		return nil, err
-	}
-	// A value type owns its SQL representation unless an explicit
-	// declaration stores the value as a JSON document instead.
-	for name, typ := range columns {
-		implied, ok := core.ImpliedSQLType(core.TypeOf(typ))
-		if !ok {
-			continue
-		}
-		_, declared := r.sqlTypes[name]
-		if declared {
-			continue
-		}
-		if r.sqlTypes == nil {
-			r.sqlTypes = make(map[string]core.SQLType)
-		}
-		r.sqlTypes[name] = implied
-	}
-	// A database enum's column declares no ColumnType (core.FieldType
-	// refuses one), so its field's storage tag is its declaration.
-	for name := range r.enums {
-		if r.sqlTypes == nil {
-			r.sqlTypes = make(map[string]core.SQLType)
-		}
-		r.sqlTypes[name] = core.SQLEnum
-	}
-	err = r.checkScannable()
-	if err != nil {
-		return nil, err
-	}
-	r.desc = r.descriptor()
-	r.scanRules, err = r.rowRules()
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-
-	err = r.checkUnreadColumns(r.filterSchema.Fields, sortKeys(r.sortSchema), searchFields(r.searchSchema))
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range r.filterSchema.Fields {
-		if f.Relation != nil && f.RelatedBy == nil {
-			owner := f.Relation.OwnerColumns()
-			for _, c := range owner {
-				_, ok := columns[c]
-				if !ok {
-					err = fmt.Errorf("quarry: %s: relation %q correlates on %q, which is not a column of %s", table, f.ExternalName, c, gowalker.TypeText(rowType))
-					return nil, err
-				}
-				if r.computed(c) {
-					err = computedCorrelation(table, f.ExternalName, c)
-					return nil, err
-				}
-			}
-			if (f.Includable || f.Facetable) && !slices.Equal(owner, r.pk) {
-				err = fmt.Errorf("quarry: %s: relation %q: an include or facet groups related keys by the owner's key (%s), and the relation correlates on %s",
-					table, f.ExternalName, strings.Join(r.pk, ", "), strings.Join(owner, ", "))
-				return nil, err
-			}
-			f.RelatedBy = r.correlationFields(owner)
-		}
-	}
-	return r, nil
 }
 
 // readColumns is the ReadColumns set, checked to be distinct columns of T
@@ -766,7 +445,7 @@ func jsonMembers(gen *core.SchemaGenerator, walk *core.StructFields) (func(*core
 // computed expression names no column ("") and passes: its SQL is the
 // application's own. Any other name must be a column of T, so a field whose
 // SQL reads a column T does not declare (`db:"-"`) cannot bypass the read set.
-func (r *resourceCore) admits(column string, need columnAccess) error {
+func (r *declaration) admits(column string, need columnAccess) error {
 	if column == "" {
 		return nil
 	}
@@ -792,7 +471,7 @@ func (r *resourceCore) admits(column string, need columnAccess) error {
 // their columns must be read. A filter or search discloses its column's
 // values by inference, which a query-only column admits. Relations are
 // checked as Relate checks them.
-func (r *resourceCore) checkUnreadColumns(fields map[string]*filter.FieldSchema, keys map[string]*filter.SortFieldSchema, search []filter.SearchField) error {
+func (r *declaration) checkUnreadColumns(fields map[string]*filter.FieldSchema, keys map[string]*filter.SortFieldSchema, search []filter.SearchField) error {
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
 		err := r.admits(keys[name].RowColumn(), columnRead)
 		if err != nil {
@@ -839,7 +518,7 @@ func (r *resourceCore) checkUnreadColumns(fields map[string]*filter.FieldSchema,
 // facets carry the correlation's values, so those columns must be read; a
 // filter by the relation discloses them by inference, which a query-only
 // column admits.
-func (r *resourceCore) checkRelation(name string, rs *core.RelationSchema, target RelatedResource, returnsValues bool) error {
+func (r *declaration) checkRelation(name string, rs *core.RelationSchema, target RelatedResource, returnsValues bool) error {
 	need := columnQueryOnly
 	if returnsValues {
 		need = columnRead
@@ -874,19 +553,19 @@ func MustNew[T any](p *Provider, table string, opts ...ResourceOption) *Resource
 }
 
 // Table is the table the resource reads.
-func (r *resourceCore) Table() string { return r.table }
+func (r *declaration) Table() string { return r.table }
 
 // PrimaryKeyColumns are the key columns, in key order.
-func (r *resourceCore) PrimaryKeyColumns() []string {
+func (r *declaration) PrimaryKeyColumns() []string {
 	primaryKeyColumns := slices.Clone(r.pk)
 	return primaryKeyColumns
 }
 
 // TenantColumnName is the tenant column; "" for a resource without tenants.
-func (r *resourceCore) TenantColumnName() string { return r.tenant }
+func (r *declaration) TenantColumnName() string { return r.tenant }
 
 // DeletedColumnName is the soft-delete column; "" without soft delete.
-func (r *resourceCore) DeletedColumnName() string { return r.deleted }
+func (r *declaration) DeletedColumnName() string { return r.deleted }
 
 // ColumnSQLType returns the SQL type a column is read and written as: its
 // declaration (ColumnType), or, for a value type that declares none, the
@@ -894,7 +573,7 @@ func (r *resourceCore) DeletedColumnName() string { return r.deleted }
 // an array of intervals). false means neither: the column holds its Go
 // type's own representation. The returned value cannot mutate the
 // resource's metadata.
-func (r *resourceCore) ColumnSQLType(column string) (core.SQLType, bool) {
+func (r *declaration) ColumnSQLType(column string) (core.SQLType, bool) {
 	t, ok := r.sqlTypes[column]
 	return t, ok
 }
@@ -978,7 +657,7 @@ func enumColumns(g *core.SchemaGenerator, fields map[string]*core.Field) (map[st
 // storedTypeInfo is the type of the values column holds: its field's
 // (columnTypeInfo), or the scalar its storage declares a document field's
 // column holds.
-func (r *resourceCore) storedTypeInfo(column string) core.TypeInfo {
+func (r *declaration) storedTypeInfo(column string) core.TypeInfo {
 	info := r.columnTypeInfo(column)
 	scalar, ok := r.scalars[column]
 	if ok {
@@ -1041,13 +720,13 @@ func (r *resourceCore) patchRelations() map[string]*core.RelationSchema {
 
 // ColumnNames is the unqualified name of each Columns entry, in the same
 // order: the name every row's value scans under.
-func (r *resourceCore) ColumnNames() []string {
+func (r *declaration) ColumnNames() []string {
 	names := slices.Clone(r.read)
 	return names
 }
 
 // Key reads the row's key from a model value or a pointer to one.
-func (r *resourceCore) Key(item any) (Key, error) {
+func (r *declaration) Key(item any) (Key, error) {
 	rv := reflect.ValueOf(item)
 	key := make(Key, len(r.pk))
 	for i, column := range r.pk {
@@ -1061,7 +740,7 @@ func (r *resourceCore) Key(item any) (Key, error) {
 }
 
 // columnValue resolves row pointers before reading the field's struct route.
-func (r *resourceCore) columnValue(rv reflect.Value, column string) (any, error) {
+func (r *declaration) columnValue(rv reflect.Value, column string) (any, error) {
 	f, ok := r.columnFields[column]
 	if !ok {
 		err := fmt.Errorf("quarry: %s has no column %q", r.table, column)
@@ -1122,7 +801,7 @@ func checkDeletedColumn(cfg resourceConfig, t reflect.Type) error {
 // and the row's key, so such a write would move the row out of its tenant
 // or away from every relation correlated on its key; a tenant transfer is
 // not a patch.
-func (r *resourceCore) checkIdentityPatches() error {
+func (r *declaration) checkIdentityPatches() error {
 	for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
 		if schema == nil {
 			continue
@@ -1140,7 +819,7 @@ func (r *resourceCore) checkIdentityPatches() error {
 
 // checkIdentityWrite refuses a write of column when it is the key or the
 // tenant column.
-func (r *resourceCore) checkIdentityWrite(column string) error {
+func (r *declaration) checkIdentityWrite(column string) error {
 	switch {
 	case column == "":
 		return nil
@@ -1333,7 +1012,7 @@ func (r *resourceCore) pathSchemas(decls []filter.PathDecl) (*filter.ResourceSch
 
 // generateSchemas builds the parser configuration from opts, and from it
 // the schemas T's struct tags declare (generate).
-func (r *resourceCore) generateSchemas(opts []core.Option, generate func(*core.SchemaGenerator) (Schemas, error)) error {
+func (r *declaration) generateSchemas(opts []core.Option, generate schemaGenerator, createKeys []string) error {
 	cfg := core.DefaultConfig()
 	for _, opt := range opts {
 		opt(cfg)
@@ -1345,19 +1024,20 @@ func (r *resourceCore) generateSchemas(opts []core.Option, generate func(*core.S
 	}
 	cfg = cfg.Effective()
 	gen := core.NewSchemaGenerator(cfg.GeneratorOpts...)
-	s, err := generate(gen)
+	s, err := generate(gen, createKeys)
 	if err != nil {
 		return err
 	}
 	r.filterSchema, r.sortSchema, r.searchSchema = s.Filter, s.Sort, s.Search
-	r.patchSchema, r.serverPatchSchema = s.Patch, s.ServerPatch
+	r.patchSchema, r.serverPatchSchema, r.createSchema = s.Patch, s.ServerPatch, s.Create
 	r.cfg, r.gen, r.codec = cfg, gen, cfg.GetCodec()
 	return nil
 }
 
-// generateSchemas generates the filter, sort, search and patch schemas T's
-// struct tags declare.
-func generateSchemas[T any](gen *core.SchemaGenerator) (Schemas, error) {
+// generateSchemas generates the filter, sort, search, patch and create
+// schemas T's struct tags declare, the create schema holding the fields of
+// createKeys too.
+func generateSchemas[T any](gen *core.SchemaGenerator, createKeys []string) (Schemas, error) {
 	var (
 		s   Schemas
 		err error
@@ -1377,6 +1057,11 @@ func generateSchemas[T any](gen *core.SchemaGenerator) (Schemas, error) {
 		err = fmt.Errorf("creating server patch schema: %w", err)
 		return Schemas{}, err
 	}
+	s.Create, err = patch.GenerateCreateSchema[T](gen, createKeys...)
+	if err != nil {
+		err = fmt.Errorf("creating create schema: %w", err)
+		return Schemas{}, err
+	}
 	s.Sort, err = filter.GenerateSortSchema[T](gen)
 	if err != nil {
 		err = fmt.Errorf("generating sort schema: %w", err)
@@ -1393,13 +1078,13 @@ func generateSchemas[T any](gen *core.SchemaGenerator) (Schemas, error) {
 // FilterSchema returns a copy of the filter schema: changing it changes
 // nothing the resource parses. Customize the schemas when the resource is
 // built (CustomizeSchemas).
-func (r *resourceCore) FilterSchema() *filter.ResourceSchema {
+func (r *declaration) FilterSchema() *filter.ResourceSchema {
 	filterSchema := r.filterSchema.Clone()
 	return filterSchema
 }
 
 // PatchSchema returns a copy of the patch schema; see FilterSchema.
-func (r *resourceCore) PatchSchema() *patch.PatchSchema {
+func (r *declaration) PatchSchema() *patch.PatchSchema {
 	patchSchema := r.patchSchema.Clone()
 	return patchSchema
 }
@@ -1407,20 +1092,20 @@ func (r *resourceCore) PatchSchema() *patch.PatchSchema {
 // ServerPatchSchema returns a copy of the schema of the server's own writes:
 // the patch schema's paths and the `quarry:"server"` fields. Build a patch
 // against it only for a write the server makes, never from a request.
-func (r *resourceCore) ServerPatchSchema() *patch.PatchSchema {
+func (r *declaration) ServerPatchSchema() *patch.PatchSchema {
 	serverPatchSchema := r.serverPatchSchema.Clone()
 	return serverPatchSchema
 }
 
 // SortSchema returns a copy of the sort schema; see FilterSchema.
-func (r *resourceCore) SortSchema() *filter.SortSchema {
+func (r *declaration) SortSchema() *filter.SortSchema {
 	sortSchema := r.sortSchema.Clone()
 	return sortSchema
 }
 
 // SearchSchema returns a copy of the search schema, nil when T has no
 // search fields; see FilterSchema.
-func (r *resourceCore) SearchSchema() *filter.SearchSchema {
+func (r *declaration) SearchSchema() *filter.SearchSchema {
 	searchSchema := r.searchSchema.Clone()
 	return searchSchema
 }

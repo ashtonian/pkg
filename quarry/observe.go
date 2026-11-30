@@ -24,16 +24,22 @@ type StageDescription = core.StageDescription
 // StageEnd is how a stage ended (core.StageEnd).
 type StageEnd = core.StageEnd
 
-// Operation is the request a stage is part of (core.Operation).
+// Operation is a request: a verb a resource serves, and the request a
+// stage is part of (core.Operation).
 type Operation = core.Operation
 
-// The operations a provider reports stages of (core.OperationList…).
+// The operations (core.OperationList…).
 const (
 	OperationList        = core.OperationList
 	OperationFacets      = core.OperationFacets
 	OperationQuery       = core.OperationQuery
 	OperationUpdate      = core.OperationUpdate
 	OperationUpdateBatch = core.OperationUpdateBatch
+	OperationGet         = core.OperationGet
+	OperationCreate      = core.OperationCreate
+	OperationReplace     = core.OperationReplace
+	OperationDelete      = core.OperationDelete
+	OperationRestore     = core.OperationRestore
 	OperationTransaction = core.OperationTransaction
 	OperationCheck       = core.OperationCheck
 )

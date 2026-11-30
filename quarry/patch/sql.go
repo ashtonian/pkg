@@ -122,13 +122,22 @@ type RelationPatchOp struct {
 type PatchSQLOption func(*patchSQLConfig)
 
 type patchSQLConfig struct {
-	startParam       int
-	table            string
-	autoTimestamp    string
-	autoTimestampSQL string
-	increments       []string
-	timeFunc         func() time.Time
-	changePredicate  bool
+	startParam int
+	table      string
+	// stamps are the stamped columns, in the order they were named.
+	stamps          []stampOption
+	increments      []string
+	timeFunc        func() time.Time
+	changePredicate bool
+}
+
+// stampOption is a column a stamp option stamps: with at when fixed
+// (WithAutoTimestampAt), with sql when it is set (WithAutoTimestampSQL),
+// and otherwise with the configuration's clock (WithAutoTimestamp).
+type stampOption struct {
+	column, sql string
+	at          time.Time
+	fixed       bool
 }
 
 // WithStartParam offsets the SET clause's placeholders by n: the first is
@@ -149,9 +158,21 @@ func WithTable(table string) PatchSQLOption {
 	return option
 }
 
-// WithAutoTimestamp adds an automatic timestamp column to the SET clause.
+// WithAutoTimestamp also sets col to the current time (WithTimeFunc), once,
+// even if the patch sets it. Each stamp option (WithAutoTimestamp,
+// WithAutoTimestampAt, WithAutoTimestampSQL) adds a column, and the clock
+// is read once for every WithAutoTimestamp column of one update.
 func WithAutoTimestamp(col string) PatchSQLOption {
-	patchSQLOption := func(c *patchSQLConfig) { c.autoTimestamp = col }
+	patchSQLOption := func(c *patchSQLConfig) { c.stamps = append(c.stamps, stampOption{column: col}) }
+	return patchSQLOption
+}
+
+// WithAutoTimestampAt is WithAutoTimestamp with col set to at, whatever the
+// clock reads: a time the caller read once for several writes.
+func WithAutoTimestampAt(col string, at time.Time) PatchSQLOption {
+	patchSQLOption := func(c *patchSQLConfig) {
+		c.stamps = append(c.stamps, stampOption{column: col, at: at, fixed: true})
+	}
 	return patchSQLOption
 }
 
@@ -160,7 +181,7 @@ func WithAutoTimestamp(col string) PatchSQLOption {
 // repository whose other writes stamp the database's clock: two clocks make
 // timestamps incomparable once they skew.
 func WithAutoTimestampSQL(col, expr string) PatchSQLOption {
-	patchSQLOption := func(c *patchSQLConfig) { c.autoTimestamp, c.autoTimestampSQL = col, expr }
+	patchSQLOption := func(c *patchSQLConfig) { c.stamps = append(c.stamps, stampOption{column: col, sql: expr}) }
 	return patchSQLOption
 }
 
@@ -256,7 +277,7 @@ func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOptio
 // ComposePatch's, and SQL refuses them.
 func (c *ComposedPatch) SQL(d SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
-	if cfg.autoTimestamp != "" || len(cfg.increments) > 0 || cfg.timeFunc != nil {
+	if len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil {
 		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
 		return nil, err
 	}
@@ -295,18 +316,18 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 	if err != nil {
 		return nil, err
 	}
-	if c.stamp != "" {
-		value := c.stampSQL
+	for _, stamp := range c.stamps {
+		value := stamp.sql
 		if value == "" {
 			// Canonical text: SQLite compares it as text, pgx binds it to
 			// timestamptz.
-			value, err = b.assigned(c.stamp, core.FormatTimestamp(c.stampAt))
+			value, err = b.assigned(stamp.column, core.FormatTimestamp(stamp.at))
 			if err != nil {
-				err = fmt.Errorf("auto timestamp: %w", err)
+				err = fmt.Errorf("auto timestamp %s: %w", stamp.column, err)
 				return nil, err
 			}
 		}
-		b.assignments = append(b.assignments, ColumnAssignment{Column: c.stamp, Expression: value})
+		b.assignments = append(b.assignments, ColumnAssignment{Column: stamp.column, Expression: value})
 	}
 	for _, col := range c.increments {
 		b.assignments = append(b.assignments, ColumnAssignment{Column: col, Expression: d.QuoteIdent(col) + " + 1"})
@@ -393,7 +414,7 @@ func fieldPath(op *PatchOperation) string {
 }
 
 // serverColumns are the columns the server writes on every update: the
-// auto-timestamp and the counters, each an identifier named once.
+// stamps and the counters, each an identifier named once.
 func serverColumns(cfg *patchSQLConfig) (map[string]bool, error) {
 	cols := map[string]bool{}
 	add := func(col string) error {
@@ -408,8 +429,8 @@ func serverColumns(cfg *patchSQLConfig) (map[string]bool, error) {
 		cols[col] = true
 		return nil
 	}
-	if cfg.autoTimestamp != "" {
-		err := add(cfg.autoTimestamp)
+	for _, stamp := range cfg.stamps {
+		err := add(stamp.column)
 		if err != nil {
 			return nil, err
 		}

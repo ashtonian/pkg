@@ -854,23 +854,3 @@ func TestFilterParser_IntAcceptsWholeFloat(t *testing.T) {
 		t.Fatal("expected non-nil root")
 	}
 }
-
-// --- Immutable Tag Tests ---
-
-func TestGenerateFilterSchema_Immutable(t *testing.T) {
-	type Entity struct {
-		ID   string `json:"id"   quarry:"filter" filter_ops:"eq" immutable:"true"`
-		Name string `json:"name" quarry:"filter" filter_ops:"eq"`
-	}
-	gen := core.NewSchemaGenerator()
-	schema, err := filter.GenerateFilterSchema[Entity](gen)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !schema.Fields["id"].Immutable {
-		t.Error("expected id to be immutable")
-	}
-	if schema.Fields["name"].Immutable {
-		t.Error("expected name to NOT be immutable")
-	}
-}

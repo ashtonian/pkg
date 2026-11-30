@@ -222,7 +222,7 @@ func rowDecodeOf(t reflect.Type, json bool, d backend.Storage) (rowDecode, error
 // encoding/json cannot decode a member of its type
 // (jsonkeys.CheckDecodable). An sql.Scanner's column is decoded as a
 // document only under ScanJSON, which RowScanner refuses on it.
-func (r *resourceCore) checkScannable() error {
+func (r *declaration) checkScannable() error {
 	for _, name := range r.read {
 		f := r.columnFields[name]
 		err := f.CheckWritable()

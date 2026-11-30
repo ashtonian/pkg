@@ -145,7 +145,7 @@ func TestNewClient_RefusesAPathNoCollectionIs(t *testing.T) {
 // option or its path's last segment, and the document must be that one's.
 func TestClient_SchemaIsTheNamedResourcesDocument(t *testing.T) {
 	var served atomic.Value
-	served.Store(`{"version":1,"resource":"work_orders"}`)
+	served.Store(`{"version":2,"resource":"work_orders"}`)
 	srv, rec := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		answer(http.StatusOK, jsonMediaType, served.Load().(string))(w, nil)
 	})
@@ -162,12 +162,12 @@ func TestClient_SchemaIsTheNamedResourcesDocument(t *testing.T) {
 	checkDeep(t, SchemaResourceError{Requested: "devices", Resource: "work_orders"}, *refused)
 	check(t, "/api/meta/devices/schema", rec.sent()[1].path)
 
-	served.Store(`{"version":2,"resource":"work_orders"}`)
+	served.Store(`{"version":3,"resource":"work_orders"}`)
 	_, err = orders.Schema(t.Context())
-	check(t, 2, errorAs[*client.SchemaVersionError](t, err).Version)
+	check(t, 3, errorAs[*client.SchemaVersionError](t, err).Version)
 	check(t, http.StatusOK, errorAs[*ResponseError](t, err).Status, "a version error is an answer the call cannot read")
 
-	served.Store(`{"version":1,"resource":"a","key":["id"]}`)
+	served.Store(`{"version":2,"resource":"a","key":["id"]}`)
 	_, err = api.Schemas(t.Context())
 	checkErrorHas(t, err, "the schema list has no schemas array")
 	check(t, "/api/meta/schemas", rec.sent()[3].path)

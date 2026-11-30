@@ -198,7 +198,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 			require.NoError(t, err)
 			rows = append(rows, quarry.RowUpdate{Key: quarry.Key{u.id}, Patch: parsed})
 		}
-		res, err := users.UpdateBatch(t.Context(), rows, quarry.Scope{Tenant: "1"}, quarry.UpdateBatchLimits{}, quarry.SkipUnchanged())
+		res, err := users.UpdateBatch(t.Context(), rows, quarry.Scope{Tenant: "1"}, quarry.SkipUnchanged())
 		require.NoError(t, err)
 		assert.Len(t, res.Changed, 2)
 		assert.Empty(t, res.Unchanged)
