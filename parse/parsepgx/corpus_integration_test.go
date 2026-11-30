@@ -57,8 +57,13 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	pool, err := pgxpool.NewWithConfig(pgtest.Context(t), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { pgxtest.ClosePool(t, pool) })
-	providerOn, db := pgtest.ProviderOn(t, pool,
+	opts := []parsepgx.Option{
 		parsepgx.Collation(v.Collation), parsepgx.ContainmentMaxValues(v.ContainmentMaxValues), parsepgx.SettleTimeout(v.Settle),
-		parsepgx.Observer(v.Observer))
+		parsepgx.Observer(v.Observer),
+	}
+	if v.CatalogTimeout > 0 {
+		opts = append(opts, parsepgx.CatalogTimeout(v.CatalogTimeout))
+	}
+	providerOn, db := pgtest.ProviderOn(t, pool, opts...)
 	return providerOn, db
 }

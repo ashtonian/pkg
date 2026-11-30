@@ -93,7 +93,10 @@ type Field struct {
 	external string
 	tags     Tags
 	enum     []string
-	bounds   Bounds
+	// dbEnum is the database enum the field's column holds, when its
+	// storage tag declares one (databaseEnum); nil otherwise.
+	dbEnum *Enum
+	bounds Bounds
 	// unwritable is CheckWritable's answer, decided when the walk is built
 	// (shapes.CheckWritable).
 	unwritable error
@@ -470,8 +473,13 @@ func buildStructFields(s *gowalker.Schema, k fieldsKey) (*StructFields, error) {
 			err = fmt.Errorf("field %s: %w", sf.Name, err)
 			return nil, err
 		}
+		dbEnum, err := databaseEnum(sf, tags, enum)
+		if err != nil {
+			err = fmt.Errorf("field %s: %w", sf.Name, err)
+			return nil, err
+		}
 		out.misspelt = append(out.misspelt, misspeltTagKeys(d, k)...)
-		f := &Field{goName: sf.Name, typ: sf.Type, route: d.Index, tags: tags, enum: enum, bounds: bounds, unwritable: shapes.CheckWritable(d.Field)}
+		f := &Field{goName: sf.Name, typ: sf.Type, route: d.Index, tags: tags, enum: enum, dbEnum: dbEnum, bounds: bounds, unwritable: shapes.CheckWritable(d.Field)}
 		if d.State == gowalker.Named {
 			f.external = d.Field.Name()
 			out.external[f.external] = f
@@ -574,6 +582,48 @@ func readConstraints(sf reflect.StructField) (enum []string, bounds Bounds, err 
 	return enum, bounds, nil
 }
 
+// databaseEnum is the database enum sf's storage tag declares its column
+// (StorageEnum), of labels, its enum tag's values in their order; nil when
+// the tag declares none. On a relation field, a slice of target keys, it
+// declares the target key's one column. The column holds a string, and the
+// enum tag lists every label, so a value is one exactly when the enum
+// holds it.
+func databaseEnum(sf reflect.StructField, tags Tags, labels []string) (*Enum, error) {
+	if tags.Storage != StorageEnum {
+		return nil, nil
+	}
+	if tags.Relation != "" {
+		keys := sf.Type
+		for keys.Kind() == reflect.Pointer {
+			keys = keys.Elem()
+		}
+		kind := keys.Kind()
+		if kind == reflect.Slice {
+			keys = keys.Elem()
+		}
+		key := TypeOf(keys)
+		if key.Type != FieldTypeString {
+			err := fmt.Errorf("storage:%q on a relation declares its target key's one column a database enum, which holds a string, not %s; a key of several columns declares each column's on the field holding it", StorageEnum, key.Type)
+			return nil, err
+		}
+	}
+	info := TypeOf(sf.Type)
+	if tags.Relation == "" && info.Type != FieldTypeString {
+		err := fmt.Errorf("storage:%q declares a database enum column, which holds a string, not %s", StorageEnum, info.Type)
+		return nil, err
+	}
+	if len(labels) == 0 {
+		err := fmt.Errorf("storage:%q declares a database enum column: list its labels in the %s tag, in the order its type declares them", StorageEnum, ConstraintEnum)
+		return nil, err
+	}
+	e, err := NewEnum(labels)
+	if err != nil {
+		err = fmt.Errorf("%s:%q: %w", ConstraintEnum, sf.Tag.Get(ConstraintEnum), err)
+		return nil, err
+	}
+	return e, nil
+}
+
 // ParseEnumTag reads an enum tag's comma-separated values. A plain value
 // is trimmed; a value in single quotes is kept as written, commas and edge
 // spaces included, a doubled quote inside it standing for one quote. The
@@ -630,6 +680,25 @@ func ParseEnumTag(tag string) ([]string, error) {
 		}
 		rest = rest[1:] // the comma
 	}
+}
+
+// FormatEnumTag is the enum tag that lists values, which ParseEnumTag reads
+// back as values: a value is quoted when it is empty, holds a comma,
+// begins with a quote or has a space at either edge, and written plain
+// otherwise.
+func FormatEnumTag(values []string) string {
+	written := make([]string, len(values))
+	for i, v := range values {
+		trimmed := strings.TrimSpace(v)
+		plain := v != "" && trimmed == v && !strings.Contains(v, ",") && !strings.HasPrefix(v, "'")
+		if plain {
+			written[i] = v
+			continue
+		}
+		written[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+	}
+	list := strings.Join(written, ",")
+	return list
 }
 
 // EnumAllows reports whether value is one of values, an enum tag's values

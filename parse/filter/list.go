@@ -33,19 +33,52 @@ type ListQuery struct {
 // among the rows, which ends every keyset so pages neither skip nor repeat
 // rows. Each key column must name a typed column through sortSchema, the
 // schema's Fields or its SystemFields; a schema without a key, or with a
-// key column that is repeated, computed, untyped or no field, is an error.
+// key column that is repeated, computed, untyped, an interval
+// (core.ErrIntervalKey), of a type dialect does not order as the other
+// dialects do (CheckKeys, ErrUnsupportedDialect) or no field, is an error.
 func NewListQuery(filterSchema *ResourceSchema, sortSchema *SortSchema, dialect Dialect) (*ListQuery, error) {
 	if filterSchema == nil {
 		err := errors.New("filter: a list query needs a filter schema")
 		return nil, err
 	}
 	keys, err := listKeys(filterSchema, sortSchema)
+	if err == nil && dialect != nil {
+		err = checkKeyTypes(dialect, keys)
+	}
 	if err != nil {
 		err = fmt.Errorf("filter: list of %s: %w", filterSchema.Name, err)
 		return nil, err
 	}
 	query := &ListQuery{filterSchema: filterSchema, sortSchema: sortSchema, dialect: dialect, keys: keys}
 	return query, nil
+}
+
+// CheckKeys refuses schema's key (PrimaryKey) when d does not order one of
+// its columns' values as the other dialects do (Dialect.checkKeyType),
+// naming the column and wrapping ErrUnsupportedDialect, as well as a key
+// NewListQuery refuses for any dialect: a resource checks its key when it
+// is built, so a provider's refusal comes before any request. NewListQuery
+// refuses the same keys.
+func CheckKeys(schema *ResourceSchema, d Dialect) error {
+	keys, err := listKeys(schema, nil)
+	if err != nil {
+		return err
+	}
+	err = checkKeyTypes(d, keys)
+	return err
+}
+
+// checkKeyTypes refuses the first of keys whose type d does not order as
+// the other dialects do.
+func checkKeyTypes(d Dialect, keys []CursorKey) error {
+	for _, k := range keys {
+		err := d.checkKeyType(k.DataType)
+		if err != nil {
+			err = fmt.Errorf("key column %q: %w", k.Name, err)
+			return err
+		}
+	}
+	return nil
 }
 
 // listKeys resolves the schema's key columns to the typed cursor keys that
@@ -89,16 +122,20 @@ func listKey(fs *ResourceSchema, ss *SortSchema, name string) (CursorKey, error)
 	switch {
 	case sf != nil:
 		key.Table, key.Column, key.Expr, key.DataType = sf.Table, sf.RowColumn(), sf.Expr, sf.DataType
-		key.NumberKind, key.Nullable = sf.NumberKind, sf.Nullable
+		key.NumberKind, key.Enum, key.Nullable = sf.NumberKind, sf.Enum, sf.Nullable
 	case ff != nil:
 		key.Table, key.Column, key.Expr, key.DataType = ff.Table, ff.RowColumn(), ff.Expr, ff.DataType
-		key.NumberKind = ff.NumberKind
+		key.NumberKind, key.Enum = ff.NumberKind, ff.Enum
 	default:
 		err := fmt.Errorf("key %q is no sort, filter or system field", name)
 		return CursorKey{}, err
 	}
 	if key.DataType == "" {
 		err := fmt.Errorf("key %q declares no type", name)
+		return CursorKey{}, err
+	}
+	if key.DataType == core.FieldTypeInterval {
+		err := fmt.Errorf("key %q is interval: %w", name, core.ErrIntervalKey)
 		return CursorKey{}, err
 	}
 	if key.Column == "" || fs.computes(key.Column) {

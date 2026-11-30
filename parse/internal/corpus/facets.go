@@ -36,7 +36,7 @@ func runArrayMatrix(t *testing.T, b sqlBackend) {
 	table := schemaTable(schema)
 	b.load(t, db, table, recordRows(t, table, filtertest.ArrayRecords()))
 	t.Run("cases", func(t *testing.T) {
-		filtertest.RunArrays(t, schema, b.filterIDs(db, schema))
+		filtertest.RunArrays(t, schema, b.filterIDs(t, db, schema))
 	})
 	t.Run("facets", func(t *testing.T) {
 		got := facetCounts(t, db, b.dialect, schema, slices.Sorted(maps.Keys(filtertest.ArrayFacets))...)
@@ -245,7 +245,8 @@ func facetsOfTenant(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Resou
 		require.NoError(t, err)
 		return results
 	}
-	q, err := filter.BuildFacetQuery(schema, b.dialect, schema.Name+".tenant_id = "+b.dialect.Placeholder(1), []any{tenant}, reqs,
+	typed := b.typed(t, db)
+	q, err := filter.BuildFacetQuery(schema, typed.dialect, schema.Name+".tenant_id = "+b.dialect.Placeholder(1), []any{tenant}, reqs,
 		filter.WithFacetRelationScope(scope))
 	require.NoError(t, err)
 	ofTenant := queryFacets(t, db, q.SQL, q.Args...)
@@ -471,14 +472,17 @@ func relationFacetKeysByCodePoint(t *testing.T, b sqlBackend, tagType func(*test
 }
 
 // relationFacets counts reqs, relation facets among them, over every row of
-// schema's table on db, its relations unscoped.
+// schema's table on db, its relations unscoped, compiled for the dialect
+// typed by db's catalog, which a relation's join reads its keys' types
+// from.
 func relationFacets(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, reqs []filter.FacetRequest) []filter.FacetResult {
 	t.Helper()
 	if b.engine == Memory {
 		facets := facetQuery(t, db, b.dialect, schema, reqs)
 		return facets
 	}
-	q, err := filter.BuildFacetQuery(schema, b.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
+	typed := b.typed(t, db)
+	q, err := filter.BuildFacetQuery(schema, typed.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
 	require.NoError(t, err)
 	facets := queryFacets(t, db, q.SQL, q.Args...)
 	return facets
@@ -517,7 +521,8 @@ func buildFacetQueryRelationFacetsOwnKeyEach(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "doc_labels", columns: []sqlColumn{text("doc_code"), text("label")}}, [][]any{{"d2", "one"}, {"c2", "two"}, {"c2", "three"}, {"d1", "none"}})
 		reqs := []filter.FacetRequest{{Field: "tags"}, {Field: "labels"}}
 		if b.engine != Memory {
-			q, err := filter.BuildFacetQuery(schema, b.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
+			typed := b.typed(t, db)
+			q, err := filter.BuildFacetQuery(schema, typed.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
 			require.NoError(t, err)
 			assert.Contains(t, q.SQL, `"docs"."id" AS __owner_pk, "docs"."code" AS __owner_pk_1`)
 		}

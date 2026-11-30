@@ -17,6 +17,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +40,9 @@ type Provider struct {
 	Storage      Storage
 	DB           DB
 	Capabilities Capabilities
+	// Catalog reads the database's catalog; nil for a database parse
+	// reads none of (CatalogReader).
+	Catalog CatalogReader
 }
 
 // Storage is how a provider's database stores column values, as a row scan
@@ -165,6 +169,46 @@ type Resource struct {
 	SQL *SQLResource
 }
 
+// Relations yields the relations res's statements reach, by field name:
+// Schema's relation fields, then PatchRelations, in no order.
+func (r *Resource) Relations() iter.Seq2[string, *core.RelationSchema] {
+	relations := func(yield func(string, *core.RelationSchema) bool) {
+		if r.Schema != nil {
+			for name, f := range r.Schema.Fields {
+				if f.Relation != nil && !yield(name, f.Relation) {
+					return
+				}
+			}
+		}
+		for name, rel := range r.PatchRelations {
+			if !yield(name, rel) {
+				return
+			}
+		}
+	}
+	return relations
+}
+
+// Tables yields the tables res's statements name: its own, then each
+// relation's (Relations) join table and target table, a table several
+// relations name once for each.
+func (r *Resource) Tables() iter.Seq[string] {
+	tables := func(yield func(string) bool) {
+		if !yield(r.Table) {
+			return
+		}
+		for _, rel := range r.Relations() {
+			if !yield(rel.JoinTable) {
+				return
+			}
+			if rel.TargetTable != "" && !yield(rel.TargetTable) {
+				return
+			}
+		}
+	}
+	return tables
+}
+
 // Column is one column of a resource's table and the type its values hold.
 type Column struct {
 	Name string
@@ -217,6 +261,12 @@ type ListRequest struct {
 	// Expand are the relations whose related rows the page carries beside
 	// their keys; none of them is in Include.
 	Expand []Expansion
+	// Catalog is what the database's catalog declares of the tables the
+	// request's statements name, as the provider's check read it: a SQL
+	// executor compiles for its dialect typed by it
+	// (filter.Dialect.WithCatalog). Nil where the provider reads no
+	// catalog, or has read none yet.
+	Catalog core.Catalog
 }
 
 // Expansion is a relation a list expands (parse.Expandable): the related
@@ -262,6 +312,8 @@ type UpdateRequest struct {
 	Relations filter.RelationScope
 	Patch     *patch.ParsedPatch
 	Options   UpdateOptions
+	// Catalog types the update's statements (ListRequest.Catalog).
+	Catalog core.Catalog
 }
 
 // UpdateOptions are what an update writes beyond its patch.
@@ -296,6 +348,8 @@ type UpdateBatchRequest struct {
 	// that binds parameters sends; zero is its own default.
 	MaxParameters int
 	Options       UpdateOptions
+	// Catalog types the batch's statements (ListRequest.Catalog).
+	Catalog core.Catalog
 }
 
 // BatchRow is one row of an update batch: its key, its column patch, and

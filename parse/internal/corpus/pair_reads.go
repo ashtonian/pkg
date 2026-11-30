@@ -118,6 +118,9 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+codePoint("target_id")+")",
 			// CockroachDB analyzes a table it is named.
 			"ANALYZE pair_owners", "ANALYZE pair_children", "ANALYZE pair_targets", "ANALYZE pair_owner_targets")
+		// The statements are typed by the tables' catalog, as a provider's
+		// are: CockroachDB's dialect compares no text key column without it.
+		b = b.typed(t, db)
 
 		ownChildren := map[string][]string{
 			"big": {"c0000", "c0001", "c0002"},
@@ -234,6 +237,7 @@ func includeReadsEachOwnerOnce(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "once_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"k1"}, {"k2"}})
 		b.load(t, db, sqlTable{name: "once_pairs", columns: []sqlColumn{text("owner_id"), text("target_id")}},
 			[][]any{{"a", "k1"}, {"a", "k2"}, {"b", "k2"}})
+		b = b.typed(t, db)
 		owners := []core.Key{{"a"}, {"b"}, {"a"}, {"b"}, {"a"}}
 		for _, tc := range []struct {
 			name    string
@@ -277,6 +281,7 @@ func includeReadsIntegerOwnersOfTextColumns(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "counted_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"k1"}, {"k2"}})
 		b.load(t, db, sqlTable{name: "counted_pairs", columns: []sqlColumn{text("owner_id"), text("target_id")}},
 			[][]any{{"1", "k1"}, {"1", "k2"}, {"2", "k2"}})
+		b = b.typed(t, db)
 		integerOwners := func(rel *core.RelationSchema) *filter.FieldSchema {
 			rel.SourceTypes = []core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int64}}
 			field := pairField("counted_owners", rel)
@@ -334,6 +339,7 @@ func expandReadsTermsReadTheTableAlone(t *testing.T, engine Engine) {
 		b.load(t, db, shared("bare_targets"), [][]any{{"k1", "t1", "Target One"}, {"k2", "t1", "Target Two"}})
 		b.load(t, db, sqlTable{name: "bare_pairs", columns: []sqlColumn{text("owner_id"), text("target_id"), text("tenant_id"), text("title")}},
 			[][]any{{"o1", "k1", "t1", "Pair"}, {"o1", "k2", "t1", "Pair"}, {"o2", "k1", "t1", "Pair"}})
+		b = b.typed(t, db)
 
 		// terms are the columns read of table: its key, its title lowered
 		// through a bare column name, and on PostgreSQL whether xmin reads
@@ -424,6 +430,7 @@ func expandReadsTableColumnsOfComputedNames(t *testing.T, engine Engine) {
 			[][]any{row("a1", "a", "on"), row("a2", "a", "off"), row("a3", "a", "on"), row("b1", "b", "off")})
 		b.load(t, db, table("clash_targets", id, "id", "state"), [][]any{row("k1", "on"), row("k2", "off"), row("k3", "on")})
 		b.load(t, db, table("clash_pairs", nil, "owner_id", "target_id"), [][]any{row("a", "k1"), row("a", "k2"), row("a", "k3"), row("b", "k2")})
+		b = b.typed(t, db)
 		capped := filter.WithMaxIncludePerRelation(2)
 
 		for _, tc := range []struct {

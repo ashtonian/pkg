@@ -28,6 +28,7 @@ func configOn(t *testing.T, dsn string) Config {
 func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	cfg := providertest.Defaults[Config](t)
 	assert.Equal(t, parse.DefaultSettleTimeout, cfg.SettleTimeout)
+	assert.Equal(t, parse.DefaultCatalogTimeout, cfg.CatalogTimeout)
 	assert.Equal(t, DefaultMaxAttempts, cfg.MaxAttempts)
 	assert.Equal(t, DefaultRetryBackoff, cfg.RetryBackoff)
 	assert.Equal(t, DefaultRetryBackoffMax, cfg.RetryBackoffMax)
@@ -73,6 +74,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"no connection string pgx reads", func(c *Config) { c.DSN = "host=db port=notaport password=" + secret }, "parsecrdb: dsn: not a PostgreSQL connection string pgx reads"},
 		{"the DSN's pool size", func(c *Config) { c.DSN = "cockroach://app:" + secret + "@db/app?pool_max_conns=50" }, "parsecrdb: dsn: pool_max_conns: the pool is set by the max_conns, min_conns and other pool settings"},
 		{"no settle timeout", func(c *Config) { c.SettleTimeout = 0 }, "parsecrdb: settle_timeout: 0s: must be positive"},
+		{"no catalog timeout", func(c *Config) { c.CatalogTimeout = 0 }, "parsecrdb: catalog_timeout: 0s: must be positive"},
 		{"no attempt", func(c *Config) { c.MaxAttempts = 0 }, "parsecrdb: max_attempts: 0: must be at least 1"},
 		{"no backoff", func(c *Config) { c.RetryBackoff = 0 }, "parsecrdb: retry_backoff: 0s: must be positive"},
 		{"a backoff bound below the backoff", func(c *Config) { c.RetryBackoffMax = c.RetryBackoff / 2 }, "parsecrdb: retry_backoff_max: 5ms: must be at least retry_backoff (10ms)"},
@@ -111,6 +113,8 @@ func TestNew_RefusesBeforeAnyStatement(t *testing.T) {
 	t.Cleanup(pool.Close)
 	_, err = New(t.Context(), pool, SettleTimeout(0))
 	require.EqualError(t, err, "parsecrdb: settle timeout 0s: must be positive")
+	_, err = New(t.Context(), pool, CatalogTimeout(0))
+	require.EqualError(t, err, "parsecrdb: catalog timeout 0s: must be positive")
 	_, err = New(t.Context(), pool, Retries(RetryPolicy{MaxAttempts: 0, Backoff: time.Millisecond, MaxBackoff: time.Second}))
 	require.EqualError(t, err, "parsecrdb: retry max attempts 0: must be at least 1")
 }

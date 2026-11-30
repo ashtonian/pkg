@@ -122,6 +122,10 @@ func TestSetRendering(t *testing.T) {
 	tagsPath := &FieldSchema{ExternalName: "attrs.tags", DataType: core.FieldTypeArray, Elem: core.FieldTypeString,
 		Path: &JSONPath{Table: "items", Column: "attrs", Segments: []string{"tags"}, Storage: StorageJSONB}}
 	noContainment := PostgresDialect{ContainmentMaxValues: -1}
+	// A column's set on CockroachDB is typed by the catalog: a STRING
+	// column's binds as it is, a CITEXT column's is cast to CITEXT[].
+	crdbText := CockroachDialect{}.WithCatalog(core.Catalog{"items": {"status": {Type: "text", Base: "text"}}})
+	crdbCitext := CockroachDialect{}.WithCatalog(core.Catalog{"items": {"status": {Type: "citext", Base: "citext"}}})
 	tests := []struct {
 		name  string
 		d     Dialect
@@ -153,8 +157,10 @@ func TestSetRendering(t *testing.T) {
 			FieldExpr(PostgresDialect{}, boolPath) + " IN (SELECT unnest($1::text[])::boolean AS v)", []any{`{true}`}},
 		{"pg text storage keeps the typed set", PostgresDialect{}, &FilterNode{Field: textColor, Op: OpIn, Value: []any{"red"}},
 			FieldExpr(PostgresDialect{}, textColor) + " IN (SELECT unnest($1::text[]) AS v)", []any{`{red}`}},
-		{"crdb column", CockroachDialect{}, &FilterNode{Field: statusField, Op: OpIn, Value: []any{"a", "b"}},
+		{"crdb column", crdbText, &FilterNode{Field: statusField, Op: OpIn, Value: []any{"a", "b"}},
 			`"items"."status" = ANY($1)`, []any{`{a,b}`}},
+		{"crdb citext column", crdbCitext, &FilterNode{Field: statusField, Op: OpIn, Value: []any{"a", "b"}},
+			`"items"."status" = ANY($1::CITEXT[])`, []any{`{a,b}`}},
 		{"crdb path string set by member", CockroachDialect{}, &FilterNode{Field: colorField, Op: OpIn, Value: []any{"red", "blue"}},
 			`"items"."attrs" -> 'color' = ANY($1::JSONB[])`, []any{`{"\"red\"","\"blue\""}`}},
 		{"crdb element set by containment", CockroachDialect{}, &FilterNode{Field: tagsPath, Op: OpSome,

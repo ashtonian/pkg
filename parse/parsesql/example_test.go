@@ -51,6 +51,13 @@ func Example_quickStart() {
 	}
 
 	devices := parse.MustResource[Device](db.Provider(), "devices", parse.TenantColumn("tenant_id"), parse.PageSize(25, 100))
+	// Once every resource is built, before serving: PostgreSQL's and
+	// CockroachDB's providers refuse a declaration their catalog contradicts.
+	err = db.Provider().Check(ctx)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	scope := parse.Scope{Tenant: "t1"}
 
 	q, _ := url.ParseQuery(`status=active&filter={"name":{"$ne":"spare"}}&sort=name&page_size=10`)

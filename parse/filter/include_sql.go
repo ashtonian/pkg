@@ -176,11 +176,15 @@ func pgExpand(d Dialect, r *pairRead) (string, error) {
 		read = append(read, c.Term)
 		projected[i] = "include__." + d.QuoteIdent(c.Name)
 	}
+	ownerRow, err := p.ownerRow(owners.values)
+	if err != nil {
+		return "", err
+	}
 	orders := strings.Join(p.orders, ", ")
 	limit := strconv.Itoa(r.limit)
 	var b strings.Builder
 	b.WriteString("SELECT " + includeText(d, owners.texts(d)) + ", " + includeText(d, prefixed("include__.", p.texts)) + ", include__." + moreColumn + ", " + strings.Join(projected, ", "))
-	b.WriteString(" FROM " + owners.from + p.ownerRow(owners.operands))
+	b.WriteString(" FROM " + owners.from + ownerRow)
 	b.WriteString(" CROSS JOIN LATERAL (SELECT " + pairsAlias + ".*, " + pgRanked(limit))
 	b.WriteString(" FROM (SELECT DISTINCT ON (" + orders + ") " + strings.Join(read, ", ") + body +
 		" ORDER BY " + orders + " LIMIT " + strconv.Itoa(r.limit+1) + ") " + pairsAlias + " WINDOW w AS (ORDER BY " + orders + ")) include__")

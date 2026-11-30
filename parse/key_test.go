@@ -122,8 +122,8 @@ func TestResource_ParseKeyTargetsAsByKey(t *testing.T) {
 }
 
 // A key field takes equality, the range operators and $in, those its type
-// takes: a key of a type without an order, such as an inet or an interval,
-// offers no range.
+// takes: a key of a type without an order, such as an inet, offers no
+// range.
 func TestKeyField_OperatorsFollowItsType(t *testing.T) {
 	ordered := []filter.FilterOperator{filter.OpEq, filter.OpGt, filter.OpLt, filter.OpGte, filter.OpLte, filter.OpIn}
 	unordered := []filter.FilterOperator{filter.OpEq, filter.OpIn}
@@ -158,9 +158,6 @@ func TestKeyField_OperatorsFollowItsType(t *testing.T) {
 		}], unordered},
 		{"macaddr", keyOperators[struct {
 			ID core.MACAddr `json:"id" db:"id"`
-		}], unordered},
-		{"interval", keyOperators[struct {
-			ID core.Interval `json:"id" db:"id"`
 		}], unordered},
 	}
 	for _, tt := range tests {
@@ -243,6 +240,14 @@ func TestPrimaryKey_RefusesBadKeys(t *testing.T) {
 	}
 	_, err := parse.NewResource[documentKeyed](onSQLite, "documents", parse.PrimaryKey("id", "spec"))
 	require.ErrorContains(t, err, `key column "spec" is json; a key column is a scalar`)
+	type intervalKeyed struct {
+		Retention core.Interval `json:"retention" db:"retention"`
+	}
+	for _, p := range []*parse.Provider{onSQLite, onPostgres} {
+		_, err = parse.NewResource[intervalKeyed](p, "retentions", parse.PrimaryKey("retention"))
+		require.ErrorIs(t, err, core.ErrIntervalKey, p.Name())
+		require.ErrorContains(t, err, `key column "retention" is interval`)
+	}
 	_, err = parse.NewResource[stockRow](onSQLite, "stock_rows", parse.PrimaryKey("warehouse_id", "counted_at"))
 	require.NoError(t, err, "a timestamp is a key column")
 	r, err := parse.NewResource[stockRow](onSQLite, "stock_rows", parse.PrimaryKey("tenant_id", "sku"), parse.TenantColumn("tenant_id"))

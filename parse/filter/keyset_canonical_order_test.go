@@ -67,6 +67,10 @@ func TestKeyValueOrder_OrdersAsCompareKeyValues(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			key := filter.CursorKey{Name: "v", Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind, Nullable: true, Direction: filter.SortAsc}
 			order, err := filter.NewKeyValueOrder(key)
+			if !c.Keyed() {
+				require.ErrorIs(t, err, core.ErrIntervalKey)
+				return
+			}
 			require.NoError(t, err)
 			read := make([][]filter.SortValue, len(c.Values))
 			for i, x := range c.Values {
@@ -113,6 +117,9 @@ func TestCompareKeyValues_RefusesWhatItsTypeCannotOrder(t *testing.T) {
 // lists.
 func TestKeyValueOrder_CursorsRoundTripEverySpelling(t *testing.T) {
 	for _, c := range ordertest.Cases() {
+		if !c.Keyed() {
+			continue // NewKeyValueOrder refuses its key (TestKeyValueOrder_OrdersAsCompareKeyValues)
+		}
 		t.Run(c.Name, func(t *testing.T) {
 			key := filter.CursorKey{Name: "v", Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind, Nullable: true, Direction: filter.SortAsc}
 			for _, x := range c.Values {

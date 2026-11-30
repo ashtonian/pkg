@@ -199,6 +199,16 @@ func (r *RelationSchema) checkColumns() error {
 	return nil
 }
 
+// KeyColumn is one side of an equality of key columns a statement renders,
+// such as a junction's column and its target's key: the column as the
+// database's catalog declares it, Column of Table, and Expr, the SQL that
+// reads it there, through an alias or a subquery's projection of it. A
+// side no column holds, a bound value's, names no Table.
+type KeyColumn struct {
+	Table, Column string
+	Expr          string
+}
+
 // PairRows is what a relation insert without a target table selects its
 // pairs from: every owner key crossed with every value key, each set bound
 // as one parameter and read back as rows (patch.RelationDialect.RelationRows).
@@ -320,7 +330,8 @@ func ParseRelationTag(tag string) (*RelationSchema, error) {
 // its columns from fields, the struct field is on: each source column as
 // the field holding the owner key column it pairs with (FieldType), and the
 // target key from field, a slice of target keys: one column as the slice's
-// element, several each as the field of the element struct holding it
+// element, a database enum's when field declares one (StorageEnum),
+// several each as the field of the element struct holding it
 // (RelationTargetFields). A column typed by no scalar (IsKeyType) is
 // refused, naming it.
 func (g *SchemaGenerator) RelationTag(fields *StructFields, field *Field) (*RelationSchema, error) {
@@ -350,8 +361,16 @@ func (g *SchemaGenerator) RelationTag(fields *StructFields, field *Field) (*Rela
 		return nil, err
 	}
 	if len(rel.TargetColumns) == 1 {
-		rel.TargetTypes = []TypeInfo{TypeOf(elem)}
+		target := TypeOf(elem)
+		if field.dbEnum != nil {
+			target.SQLType, target.Enum = SQLEnum, field.dbEnum
+		}
+		rel.TargetTypes = []TypeInfo{target}
 	} else {
+		if field.dbEnum != nil {
+			err := fmt.Errorf("relation tag: storage:%q declares one target column a database enum; a key of several columns declares each column's on the field holding it", StorageEnum)
+			return nil, err
+		}
 		targets, err := g.RelationTargetFields(field, rel)
 		if err != nil {
 			return nil, err

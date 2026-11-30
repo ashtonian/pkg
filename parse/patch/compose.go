@@ -40,19 +40,18 @@ type ComposedPatch struct {
 // ComposePatch composes p for any store, with the options that decide what
 // the update writes beyond the patch: WithAutoTimestamp,
 // WithAutoTimestampSQL, WithIncrement and WithTimeFunc. The rendering
-// options, WithStartParam and WithChangePredicate, are SQL's: pass them to
-// ComposedPatch.SQL. It refuses what BuildPatchSQL refuses, with the same
-// errors: test (E2068), move and copy, an array element other than an add
-// at a native array's end, a member whose name reads as an array index
-// where the document's type does not make its parent an object,
-// array_append below a field or on a document (E2070), a
-// member operation the patch's own operations make fail (E2077), a relation
-// verb a relation does not take, and a patch no parser produced
-// (ErrUnparsed).
+// options, WithStartParam, WithTable and WithChangePredicate, are SQL's:
+// pass them to ComposedPatch.SQL. It refuses what BuildPatchSQL refuses,
+// with the same errors: test (E2068), move and copy, an array element
+// other than an add at a native array's end, a member whose name reads as
+// an array index where the document's type does not make its parent an
+// object, array_append below a field or on a document (E2070), a member
+// operation the patch's own operations make fail (E2077), a relation verb
+// a relation does not take, and a patch no parser produced (ErrUnparsed).
 func ComposePatch(p *ParsedPatch, opts ...PatchSQLOption) (*ComposedPatch, error) {
 	cfg := newPatchSQLConfig(opts)
-	if cfg.startParam != 0 || cfg.changePredicate {
-		err := errors.New("patch: ComposePatch takes no rendering option; pass WithStartParam and WithChangePredicate to ComposedPatch.SQL")
+	if cfg.startParam != 0 || cfg.table != "" || cfg.changePredicate {
+		err := errors.New("patch: ComposePatch takes no rendering option; pass WithStartParam, WithTable and WithChangePredicate to ComposedPatch.SQL")
 		return nil, err
 	}
 	composePatch, err := compose(p, cfg)

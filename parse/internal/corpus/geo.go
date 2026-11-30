@@ -198,7 +198,7 @@ func geoFiltersCockroachDecidesAsGo(t *testing.T, engine Engine) {
 		}
 		table := schemaTable(schema)
 		b.load(t, db, table, recordRows(t, table, records))
-		selected := b.filterIDs(db, schema)
+		selected := b.filterIDs(t, db, schema)
 		decides := func(t *testing.T, query string, holds func(geo.Point) bool) {
 			t.Helper()
 			ast, err := filter.NewFilterParser(schema, nil).Parse(query)

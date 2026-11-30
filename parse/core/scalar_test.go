@@ -96,7 +96,8 @@ func TestScalarSetAgreesWithCompareScalars(t *testing.T) {
 		{"a UUID's spellings", core.TypeInfo{Type: core.FieldTypeUUID}, []any{"0198A3C2-7A1E-7C00-8000-000000000001", "0198a3c2-7a1e-7c00-8000-000000000001"}, "0198a3c2-7a1e-7c00-8000-000000000002"},
 		{"an inet's spellings", core.TypeInfo{Type: core.FieldTypeInet}, []any{"192.0.2.1", "192.0.2.1/32"}, "192.0.2.1/24"},
 		{"an IPv6 cidr's spellings", core.TypeInfo{Type: core.FieldTypeCIDR}, []any{"2001:DB8::/32", "2001:db8::/32", "2001:0db8:0000::/32"}, "2001:db8::/48"},
-		{"an interval's spellings", core.TypeInfo{Type: core.FieldTypeInterval}, []any{"P1D", "P0Y0M1DT0H0M0S", core.Interval{Days: 1}}, "P2D"},
+		{"an interval's spellings", core.TypeInfo{Type: core.FieldTypeInterval}, []any{"P1D", "P0Y0M1DT0H0M0S", core.Interval{Days: 1}, "PT24H", "P2DT-24H"}, "P1DT0.000001S"},
+		{"an interval's value", core.TypeInfo{Type: core.FieldTypeInterval}, []any{"P1M", "P30D", "PT720H", core.Interval{Months: 1}}, "P1M1D"},
 		{"a MAC address's spellings", core.TypeInfo{Type: core.FieldTypeMACAddr}, []any{"08:00:2B:01:02:03", "08-00-2b-01-02-03", "0800.2b01.0203"}, "08:00:2b:01:02:04"},
 		{"text bytewise", core.TypeInfo{Type: core.FieldTypeString}, []any{"é"}, "é"},
 		{"text by case", core.TypeInfo{Type: core.FieldTypeString}, []any{"a"}, "A"},
@@ -298,7 +299,9 @@ func TestStoredScalarOfAgreesWithStoredScalar(t *testing.T) {
 // reads, so a reader that keys Scalars, a terms facet, keys a row as one
 // that keys boxed values and as a statement does. Each case's text is the
 // encoding itself; every order case's spellings are held to it too, and a
-// value either form refuses is refused by both.
+// value either form refuses is refused by both. An interval's Scalar is its
+// IntervalKey, which P1M and P30D share, so it writes no text: an
+// interval's text is read from the value.
 func TestScalarCanonicalText_IsTheStoredText(t *testing.T) {
 	ints := core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}
 	unsigned := core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Uint64}
@@ -376,6 +379,11 @@ func TestScalarCanonicalText_IsTheStoredText(t *testing.T) {
 			s, present, err := core.StoredScalarOf(tt.typ, tt.v)
 			require.NoError(t, err)
 			require.True(t, present)
+			if tt.typ.Type == core.FieldTypeInterval {
+				_, err = s.CanonicalText(tt.typ)
+				require.Error(t, err, "an interval's Scalar is its IntervalKey, which no one text spells")
+				return
+			}
 			scalarText, err := s.CanonicalText(tt.typ)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, scalarText, "Scalar form")

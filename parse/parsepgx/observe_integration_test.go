@@ -138,7 +138,9 @@ func (s *stageTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEn
 
 // logged is the catalog's products on a pool of maxConns connections, each
 // with its own application name (observed), configured by configure, on a
-// provider that reports its stages to log.
+// provider that reports its stages to log, checked against the catalog
+// (parse.Provider.Check) as an application's main checks it, so log holds
+// the requests' stages alone.
 func (c *catalog) logged(t *testing.T, maxConns int32, log *stageLog, configure ...func(*pgxpool.Config)) observed {
 	t.Helper()
 	app := "parsepgx_" + strings.ToLower(rand.Text())
@@ -147,7 +149,11 @@ func (c *catalog) logged(t *testing.T, maxConns int32, log *stageLog, configure 
 		cfg.MaxConns = maxConns
 		cfg.ConnConfig.RuntimeParams["application_name"] = app
 	}}, configure...)...)
-	o := observed{pool: pool, app: app, products: newProducts(provider(t, ctx, pool, parsepgx.Observer(log)))}
+	p := provider(t, ctx, pool, parsepgx.Observer(log))
+	o := observed{pool: pool, app: app, products: newProducts(p)}
+	require.NoError(t, p.Check(ctx))
+	names, _ := log.take(t)
+	require.Equal(t, []string{"acquire", "catalog"}, names, "the check reads the catalog once")
 	return o
 }
 

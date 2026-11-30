@@ -45,6 +45,14 @@ type Case struct {
 	Values                      []Value
 }
 
+// Keyed reports whether a key may hold c's values, so a cursor resumes at
+// one: every scalar type's but an interval's (core.ErrIntervalKey), whose
+// values compare by value while a key names its row by its canonical text.
+func (c Case) Keyed() bool {
+	keyed := c.Type.Type != core.FieldTypeInterval
+	return keyed
+}
+
 // Value is one value of a case: its canonical text — the text the
 // database reads the column as — and Go values that each hold it. The
 // first spelling is canonical, the value a test stores.
@@ -215,36 +223,87 @@ func Cases() []Case {
 		{
 			Name: "interval", Type: core.TypeInfo{Type: core.FieldTypeInterval, SQLType: core.SQLInterval},
 			SQLite: "TEXT", Postgres: "interval",
-			// No sort orders an interval; a key of one locks in its text's
-			// order (filter.KeyOrder).
+			// No sort, range or key orders an interval; they compare by
+			// value (core.IntervalKey), a month as 30 days and a day as 24
+			// hours, as PostgreSQL's interval order does, which a lock
+			// order follows (filter.KeyOrder).
 			Values: []Value{
+				{"PT30M", []any{"PT30M"}},
+				{"PT1H", []any{"PT1H", "PT60M"}},
 				{"P1D", []any{"P1D"}},
+				{"P7D", []any{"P7D", "P1W", spelled("P1W")}},
 				{"P1M", []any{"P1M"}},
 				{"P1Y", []any{"P1Y", "P12M"}},
-				{"P7D", []any{"P7D", "P1W", spelled("P1W")}},
-				{"PT1H", []any{"PT1H", "PT60M"}},
-				{"PT30M", []any{"PT30M"}},
 			},
 		},
 		{
 			Name: "inet", Type: core.TypeInfo{Type: core.FieldTypeInet, SQLType: core.SQLInet},
 			SQLite: "TEXT", Postgres: "inet",
+			// PostgreSQL's inet order (core.NetworkKey): IPv4 before IPv6,
+			// an IPv4-mapped address IPv6; then the network address, the
+			// prefix length and the address, so 10.0.0.1/0 is among the
+			// /0 networks, 10.255.0.0/8 among the /8 ones, and the hosts
+			// 10.0.0.0 and 10.0.0.1 after 10.0.0.128/24, whose network
+			// they are in. Listed as PostgreSQL 18 orders them.
 			Values: []Value{
-				{"10.0.0.1", []any{"10.0.0.1", "10.0.0.1/32", netip.MustParseAddr("10.0.0.1")}},
-				{"10.0.0.1/24", []any{"10.0.0.1/24"}},
-				{"192.168.0.5", []any{"192.168.0.5", spelled("192.168.0.5/32")}},
-				{"2001:db8::1", []any{"2001:db8::1", "2001:DB8:0:0:0:0:0:1"}},
+				{"0.0.0.0/0", []any{"0.0.0.0/0"}},
+				{"10.0.0.1/0", []any{"10.0.0.1/0"}},
+				{"0.0.0.0", []any{"0.0.0.0", "0.0.0.0/32"}},
 				{"9.9.9.9", []any{"9.9.9.9"}},
+				{"9.255.0.0/16", []any{"9.255.0.0/16"}},
+				{"10.0.0.0/7", []any{"10.0.0.0/7"}},
+				{"10.0.0.0/8", []any{"10.0.0.0/8", netip.MustParsePrefix("10.0.0.0/8")}},
+				{"10.255.0.0/8", []any{"10.255.0.0/8"}},
+				{"10.0.0.0/16", []any{"10.0.0.0/16"}},
+				{"10.0.0.1/24", []any{"10.0.0.1/24"}},
+				{"10.0.0.128/24", []any{"10.0.0.128/24"}},
+				{"10.0.0.0", []any{"10.0.0.0"}},
+				{"10.0.0.1", []any{"10.0.0.1", "10.0.0.1/32", netip.MustParseAddr("10.0.0.1")}},
+				{"10.0.0.2/31", []any{"10.0.0.2/31"}},
+				{"10.0.0.3/31", []any{"10.0.0.3/31"}},
+				{"10.0.0.128/25", []any{"10.0.0.128/25"}},
+				{"10.0.5.0/24", []any{"10.0.5.0/24"}},
+				{"10.1.0.0/16", []any{"10.1.0.0/16"}},
+				{"11.0.0.0/8", []any{"11.0.0.0/8"}},
+				{"192.168.0.5", []any{"192.168.0.5", spelled("192.168.0.5/32")}},
+				{"255.255.255.255", []any{"255.255.255.255"}},
+				{"::/0", []any{"::/0"}},
+				{"2001:db8::1/0", []any{"2001:db8::1/0"}},
+				{"::", []any{"::", "::/128", "0:0:0:0:0:0:0:0"}},
+				{"::1", []any{"::1", "::1/128"}},
+				{"::ffff:0.0.0.0/96", []any{"::ffff:0.0.0.0/96"}},
+				{"::ffff:10.0.0.0/104", []any{"::ffff:10.0.0.0/104"}},
+				{"::ffff:10.0.0.1", []any{"::ffff:10.0.0.1", "::FFFF:10.0.0.1", "::ffff:a00:1"}},
+				{"::ffff:255.255.255.255", []any{"::ffff:255.255.255.255"}},
+				{"2001:db8::/32", []any{"2001:db8::/32"}},
+				{"2001:db8::5/64", []any{"2001:db8::5/64"}},
+				{"2001:db8::1", []any{"2001:db8::1", "2001:DB8:0:0:0:0:0:1"}},
+				{"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", []any{"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF/128"}},
 			},
 		},
 		{
 			Name: "cidr", Type: core.TypeInfo{Type: core.FieldTypeCIDR, SQLType: core.SQLCIDR},
 			// CockroachDB has no cidr type; its inet holds a prefix.
 			SQLite: "TEXT", Postgres: "cidr", Cockroach: "inet",
+			// PostgreSQL's cidr order, inet's (core.NetworkKey): a network
+			// before the longer prefixes within it. Listed as PostgreSQL
+			// 18 orders them.
 			Values: []Value{
+				{"0.0.0.0/0", []any{"0.0.0.0/0"}},
+				{"9.0.0.0/8", []any{"9.0.0.0/8"}},
+				{"10.0.0.0/7", []any{"10.0.0.0/7"}},
 				{"10.0.0.0/8", []any{"10.0.0.0/8", netip.MustParsePrefix("10.0.0.0/8")}},
+				{"10.0.0.0/16", []any{"10.0.0.0/16"}},
+				{"10.0.0.0/32", []any{"10.0.0.0/32"}},
+				{"10.1.0.0/16", []any{"10.1.0.0/16"}},
 				{"192.168.0.0/16", []any{"192.168.0.0/16", spelled("192.168.0.0/16")}},
+				{"255.255.255.255/32", []any{"255.255.255.255/32"}},
+				{"::/0", []any{"::/0"}},
+				{"::/128", []any{"::/128"}},
+				{"::ffff:0.0.0.0/96", []any{"::ffff:0.0.0.0/96"}},
+				{"::ffff:10.0.0.0/120", []any{"::ffff:10.0.0.0/120", "::FFFF:A00:0/120"}},
 				{"2001:db8::/32", []any{"2001:db8::/32", "2001:DB8::/32"}},
+				{"2001:db8::1/128", []any{"2001:db8::1/128"}},
 			},
 		},
 		{

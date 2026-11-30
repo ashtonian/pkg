@@ -89,6 +89,42 @@ func TestPolicy_Float32PathComparesAtItsPrecision(t *testing.T) {
 	require.NoError(t, patch.ApplyPatchPolicyConstraints(write(0.2), deny, nil), "0.2 is not denied")
 }
 
+// A listed interval is its value, as PostgreSQL compares intervals: a
+// month as 30 days and a day as 24 hours. Denying P1M denies every
+// respelling of it, which a denial a respelling evaded would not be, and
+// allowing it allows them; a value a microsecond off is another.
+func TestPolicy_ListedIntervalsCompareByValue(t *testing.T) {
+	schema := newSchema("items", 10, map[string]*patch.PathSchema{
+		"/retention": {AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeInterval, GoType: reflect.TypeFor[core.Interval](), SQLColumn: "retention"},
+	})
+	allow := mustPolicy(t, patch.ConstrainValues("/retention", patch.ValueConstraint{AllowedValues: []any{"P1M"}}))
+	deny := mustPolicy(t, patch.ConstrainValues("/retention", patch.ValueConstraint{DeniedValues: []any{core.Interval{Months: 1}}}))
+	for _, tc := range []struct {
+		written any
+		listed  bool
+	}{
+		{"P1M", true},
+		{"P30D", true},
+		{"PT720H", true},
+		{"P29DT24H", true},
+		{core.Interval{Days: 30}, true},
+		{"P1MT0.000001S", false},
+		{"P29D", false},
+	} {
+		parsed, err := patch.NewParser(schema, nil).ParseOps([]patch.RawPatchOp{{Op: "replace", Path: "/retention", Value: tc.written, HasValue: true}})
+		require.NoError(t, err, "%#v", tc.written)
+		allowed := patch.ApplyPatchPolicyConstraints(parsed, allow, nil)
+		denied := patch.ApplyPatchPolicyConstraints(parsed, deny, nil)
+		if tc.listed {
+			require.NoError(t, allowed, "%#v allowed by P1M", tc.written)
+			require.Error(t, denied, "%#v denied by P1M", tc.written)
+			continue
+		}
+		require.Error(t, allowed, "%#v not allowed by P1M", tc.written)
+		require.NoError(t, denied, "%#v not denied by P1M", tc.written)
+	}
+}
+
 // PostgreSQL holds a timestamp column at the microsecond, rounding a finer
 // value half to even, so a deny list refuses every write held as a listed
 // value there, while an allow list admits only the listed instant.

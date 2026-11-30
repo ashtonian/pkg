@@ -58,10 +58,12 @@ type RowWrite struct {
 // a document as PostgreSQL's jsonb text compares it (member order aside, a
 // number by its value and scale, exactly) and a native array element by
 // element, each by its type's value, in the forms SQLite's change
-// predicate compares (canonical.Text); a float with its zero's sign; and
-// any other value as its column's type orders it (core.CompareCanonical):
-// a timestamp by its instant, a decimal by its value. A scalar that holds
-// no value of its column's type compares as stored, as SQLite compares it.
+// predicate compares (canonical.Text); a float with its zero's sign; an
+// interval by its canonical text, so P30D written over a stored P1M, one
+// value, changes the row as it does on every SQL provider; and any other
+// value as its column's type orders it (core.CompareCanonical): a
+// timestamp by its instant, a decimal by its value. A scalar that holds no
+// value of its column's type compares as stored, as SQLite compares it.
 func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 	if !c.Assigns() {
 		return RowWrite{}, nil
@@ -312,6 +314,19 @@ func storedEqual(t core.TypeInfo, a, b any) (bool, error) {
 	case core.FieldTypeGeo, core.FieldTypeAny:
 		// No order: equal as stored.
 		ok := storedBytesEqual(a, b)
+		return ok, nil
+	case core.FieldTypeInterval:
+		// By its canonical text, as the SQL providers' change predicates
+		// compare it: P1M and P30D are one value, which PostgreSQL holds
+		// and reads back apart, so writing one over the other changes the
+		// row.
+		x, xerr := canonical.Text(kind, a)
+		y, yerr := canonical.Text(kind, b)
+		if xerr != nil || yerr != nil {
+			ok := storedBytesEqual(a, b)
+			return ok, nil
+		}
+		ok := x == y
 		return ok, nil
 	case core.FieldTypeFloat:
 		x, xok := a.(float64)

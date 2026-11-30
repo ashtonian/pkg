@@ -55,17 +55,62 @@ type ktGrid[K comparable] struct {
 	Labels   []K    `json:"labels"    db:"-"         parse:"filter,include,patch" relation:"kt_grid_labels,a+b,label,a+b,tenant_id"`
 }
 
+func (g ktGrid[K]) changed() string {
+	changed := fmt.Sprintf("%v/%v %d", g.A, g.B, g.Qty)
+	return changed
+}
+
+// ktEnumLabels are the labels of the enum kt_key, in the order it declares
+// them: the keys the matrix names (keyTypeMatrix's k), as the enum rows'
+// tags list them.
+const ktEnumLabels = "k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"
+
+// The rows of the matrix over enum keys: ktOwner's and its kin's, each key
+// column declared the database enum kt_key, its labels listed as
+// ktEnumLabels lists them, as the catalog check requires of a column the
+// database declares an enum.
+type ktEnumOwner struct {
+	ID       string   `json:"id"        db:"id"        parse:"filter,sort" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+	TenantID string   `json:"tenant_id" db:"tenant_id"`
+	Labels   []string `json:"labels"    db:"-"         parse:"filter,include,patch" relation:"kt_labels,owner_id,label,id,tenant_id" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+}
+
+type ktEnumChild struct {
+	ID       string `json:"id"        db:"id"        parse:"filter,sort" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+	OwnerID  string `json:"owner_id"  db:"owner_id"  parse:"filter" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+	TenantID string `json:"tenant_id" db:"tenant_id"`
+}
+
+type ktEnumTarget struct {
+	ID       string `json:"id"        db:"id"        parse:"filter,sort" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+	TenantID string `json:"tenant_id" db:"tenant_id"`
+}
+
+type ktEnumGrid struct {
+	A        string   `json:"a"         db:"a"         parse:"filter,sort" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+	B        string   `json:"b"         db:"b"         parse:"filter,sort" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+	TenantID string   `json:"tenant_id" db:"tenant_id"`
+	Qty      int64    `json:"qty"       db:"qty"       parse:"patch"`
+	Labels   []string `json:"labels"    db:"-"         parse:"filter,include,patch" relation:"kt_grid_labels,a+b,label,a+b,tenant_id" storage:"enum" enum:"k01,k02,k03,k10,k11,k12,k20,k21,k22,k30,k31,k32,k40,k41,k42,k43,k44,k45"`
+}
+
+func (g ktEnumGrid) changed() string {
+	changed := fmt.Sprintf("%s/%s %d", g.A, g.B, g.Qty)
+	return changed
+}
+
+// ktGridRow is a grid row as an update returns it, written "a/b qty".
+type ktGridRow interface {
+	changed() string
+}
+
 // keyType is a key column type of the matrix: the SQL type of the key
 // columns, the statements that create it, and the key value of each
-// number. An unordered type is one COLLATE refuses, an enum: parse orders
-// a string key by code point wherever it orders one (a list's page, an
-// include's owners and targets, the rows an update locks), so only the
-// statements that order no key run over it.
+// number.
 type keyType[K comparable] struct {
-	column    string
-	unordered bool
-	create    []string
-	key       func(n int) K
+	column string
+	create []string
+	key    func(n int) K
 }
 
 // tables are the matrix's tables. Each pair table holds a NOT NULL domain
@@ -91,25 +136,26 @@ func (kt keyType[K]) tables() []string {
 	return tables
 }
 
-// ktResources are the matrix's resources on one provider.
-type ktResources[K comparable] struct {
-	owners   *parse.Resource[ktOwner[K]]
-	children *parse.Resource[ktChild[K]]
-	grid     *parse.Resource[ktGrid[K]]
+// ktResources are the matrix's resources on one provider, of owner rows O,
+// child rows C and grid rows G.
+type ktResources[O, C, G any] struct {
+	owners   *parse.Resource[O]
+	children *parse.Resource[C]
+	grid     *parse.Resource[G]
 }
 
-func newKeyTypeResources[K comparable](p *parse.Provider) ktResources[K] {
+func newKeyTypeResources[O, C, T, G any](p *parse.Provider) ktResources[O, C, G] {
 	tenant := parse.TenantColumn("tenant_id")
-	owners := parse.MustResource[ktOwner[K]](p, "kt_owners", tenant)
-	children := parse.MustResource[ktChild[K]](p, "kt_children", tenant)
-	targets := parse.MustResource[ktTarget[K]](p, "kt_targets", tenant)
-	grid := parse.MustResource[ktGrid[K]](p, "kt_grid", tenant, parse.PrimaryKey("a", "b"))
+	owners := parse.MustResource[O](p, "kt_owners", tenant)
+	children := parse.MustResource[C](p, "kt_children", tenant)
+	targets := parse.MustResource[T](p, "kt_targets", tenant)
+	grid := parse.MustResource[G](p, "kt_grid", tenant, parse.PrimaryKey("a", "b"))
 	owners.MustRelate("children", parse.HasMany(children, "owner_id", parse.Indexed(), parse.Includable(), parse.Expandable()))
 	owners.MustRelate("targets", parse.ManyToMany(targets,
 		parse.Junction{Table: "kt_pairs", Source: []string{"owner_id"}, Target: []string{"target_id"}, Tenant: "tenant_id"},
 		parse.Indexed(), parse.Includable(), parse.Writable(), parse.Expandable()))
 	children.MustRelate("owner", parse.BelongsTo(owners, "owner_id", parse.Expandable()))
-	resources := ktResources[K]{owners: owners, children: children, grid: grid}
+	resources := ktResources[O, C, G]{owners: owners, children: children, grid: grid}
 	return resources
 }
 
@@ -190,20 +236,22 @@ func TestKeyTypes_EveryExecMode(t *testing.T) {
 		uuidKey := uuid.MustParse(fmt.Sprintf("00000000-0000-0000-0000-%012d", n))
 		return uuidKey
 	}
-	enumLabels := make([]string, 50)
-	for i := range enumLabels {
-		enumLabels[i] = fmt.Sprintf("'k%02d'", i)
+	labels := strings.Split(ktEnumLabels, ",")
+	quoted := make([]string, len(labels))
+	for i, label := range labels {
+		quoted[i] = "'" + label + "'"
 	}
 	t.Run("uuid", func(t *testing.T) { keyTypeMatrix(t, keyType[uuid.UUID]{column: "uuid", key: uuidKey}) })
 	t.Run("uuid NOT NULL domain", func(t *testing.T) {
 		keyTypeMatrix(t, keyType[uuid.UUID]{column: "kt_id", create: []string{`CREATE DOMAIN kt_id AS uuid NOT NULL`}, key: uuidKey})
 	})
 	t.Run("enum", func(t *testing.T) {
-		keyTypeMatrix(t, keyType[string]{column: "kt_key", unordered: true, create: []string{`CREATE TYPE kt_key AS ENUM (` + strings.Join(enumLabels, ", ") + `)`},
+		enum := keyType[string]{column: "kt_key", create: []string{`CREATE TYPE kt_key AS ENUM (` + strings.Join(quoted, ", ") + `)`},
 			key: func(n int) string {
 				key := fmt.Sprintf("k%02d", n)
 				return key
-			}})
+			}}
+		keyTypeMatrixOf[string, ktEnumOwner, ktEnumChild, ktEnumTarget, ktEnumGrid](t, enum)
 	})
 	t.Run("citext", func(t *testing.T) {
 		keyTypeMatrix(t, keyType[string]{column: "citext", create: []string{`CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`},
@@ -226,7 +274,16 @@ func TestKeyTypes_EveryExecMode(t *testing.T) {
 	})
 }
 
+// keyTypeMatrix runs the matrix over keys of kt's type, of the rows
+// ktOwner and its kin hold.
 func keyTypeMatrix[K comparable](t *testing.T, kt keyType[K]) {
+	keyTypeMatrixOf[K, ktOwner[K], ktChild[K], ktTarget[K], ktGrid[K]](t, kt)
+}
+
+// keyTypeMatrixOf runs the matrix over keys of kt's type, of owner rows O,
+// child rows C, target rows T and grid rows G: ktOwner and its kin, or rows
+// declaring their key columns as the database does (ktEnumOwner).
+func keyTypeMatrixOf[K comparable, O, C, T any, G ktGridRow](t *testing.T, kt keyType[K]) {
 	ctx := testContext(t)
 	config := pgtest.PostgresPoolConfig(t)
 	setup := openPool(t, ctx, config, pgx.QueryExecModeCacheStatement)
@@ -271,23 +328,21 @@ func keyTypeMatrix[K comparable](t *testing.T, kt keyType[K]) {
 		t.Run(name, func(t *testing.T) {
 			var log statementLog
 			pool := openPool(t, ctx, config, mode, func(cfg *pgxpool.Config) { cfg.ConnConfig.Tracer = &log })
-			r := newKeyTypeResources[K](provider(t, ctx, pool))
+			r := newKeyTypeResources[O, C, T, G](provider(t, ctx, pool))
 
-			if !kt.unordered {
-				owners, err := r.owners.List(ctx, listRequest(t, r.owners, "sort=id&include=children,targets,labels&expand=children,targets"), scope)
-				require.NoError(t, err)
-				assert.Equal(t, map[string]map[string][]string{
-					"children": {text(1): {text(10), text(11)}, text(2): {text(12)}},
-					"targets":  {text(1): {text(20), text(21)}, text(2): {text(21)}},
-					"labels":   {text(1): {text(30)}, text(2): {text(31)}},
-				}, owners.Relations)
-				assert.Equal(t, []string{text(10), text(11), text(12)}, expandedKeys[ktChild[K]](t, owners, "children"))
-				assert.Equal(t, []string{text(20), text(21)}, expandedKeys[ktTarget[K]](t, owners, "targets"))
+			owners, err := r.owners.List(ctx, listRequest(t, r.owners, "sort=id&include=children,targets,labels&expand=children,targets"), scope)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]map[string][]string{
+				"children": {text(1): {text(10), text(11)}, text(2): {text(12)}},
+				"targets":  {text(1): {text(20), text(21)}, text(2): {text(21)}},
+				"labels":   {text(1): {text(30)}, text(2): {text(31)}},
+			}, owners.Relations)
+			assert.Equal(t, []string{text(10), text(11), text(12)}, expandedKeys[C](t, owners, "children"))
+			assert.Equal(t, []string{text(20), text(21)}, expandedKeys[T](t, owners, "targets"))
 
-				children, err := r.children.List(ctx, listRequest(t, r.children, "sort=id&expand=owner"), scope)
-				require.NoError(t, err)
-				assert.Equal(t, []string{text(1), text(2)}, expandedKeys[ktOwner[K]](t, children, "owner"))
-			}
+			children, err := r.children.List(ctx, listRequest(t, r.children, "sort=id&expand=owner"), scope)
+			require.NoError(t, err)
+			assert.Equal(t, []string{text(1), text(2)}, expandedKeys[O](t, children, "owner"))
 
 			change, err := json.Marshal(map[string][]K{"labels": {k(30), k(32)}, "targets": {k(22)}})
 			require.NoError(t, err)
@@ -303,18 +358,13 @@ func keyTypeMatrix[K comparable](t *testing.T, kt keyType[K]) {
 			keys := []parse.Key{{k(40), k(41)}, {k(42), k(43)}}
 			want := []string{text(40) + "/" + text(41) + " 7", text(42) + "/" + text(43) + " 7"}
 			wantLabels := []string{text(40) + "/" + text(41) + " " + text(44) + " kept", text(40) + "/" + text(43) + " " + text(45) + " kept", text(42) + "/" + text(43) + " " + text(44) + " kept"}
-			if kt.unordered {
-				// Several keys' rows are locked in key order.
-				keys, want = keys[:1], want[:1]
-				wantLabels = wantLabels[:2]
-			}
 			gridChange, err := json.Marshal(map[string]any{"qty": 7, "labels": []K{k(44)}})
 			require.NoError(t, err)
 			updated, err := r.grid.Update(ctx, mergePatch(t, r.grid, string(gridChange)), parse.ByKeys(keys...), scope)
 			require.NoError(t, err)
 			got := make([]string, len(updated.Changed))
 			for i, row := range updated.Changed {
-				got[i] = fmt.Sprintf("%v/%v %d", row.A, row.B, row.Qty)
+				got[i] = row.changed()
 			}
 			assert.ElementsMatch(t, want, got)
 			rows, err := setup.Query(ctx, `SELECT a::text || '/' || b::text || ' ' || label::text || ' ' || note FROM kt_grid_labels ORDER BY 1`)
@@ -322,19 +372,17 @@ func keyTypeMatrix[K comparable](t *testing.T, kt keyType[K]) {
 			gridLabels, err := pgx.CollectRows(rows, pgx.RowTo[string])
 			require.NoError(t, err)
 			assert.Equal(t, wantLabels, gridLabels, "pairs of a key of two columns, the note at its default")
-			if !kt.unordered {
-				grid, err := r.grid.List(ctx, listRequest(t, r.grid, "sort=a,b&include=labels"), scope)
+			grid, err := r.grid.List(ctx, listRequest(t, r.grid, "sort=a,b&include=labels"), scope)
+			require.NoError(t, err)
+			gridKey := func(a, b int) string {
+				encoded, err := json.Marshal([]string{text(a), text(b)})
 				require.NoError(t, err)
-				gridKey := func(a, b int) string {
-					text, err := json.Marshal([]string{text(a), text(b)})
-					require.NoError(t, err)
-					gridKey := string(text)
-					return gridKey
-				}
-				assert.Equal(t, map[string]map[string][]string{
-					"labels": {gridKey(40, 41): {text(44)}, gridKey(40, 43): {text(45)}, gridKey(42, 43): {text(44)}},
-				}, grid.Relations, "owners of a key of two columns")
+				gridKey := string(encoded)
+				return gridKey
 			}
+			assert.Equal(t, map[string]map[string][]string{
+				"labels": {gridKey(40, 41): {text(44)}, gridKey(40, 43): {text(45)}, gridKey(42, 43): {text(44)}},
+			}, grid.Relations, "owners of a key of two columns")
 
 			replayed := openPool(t, ctx, config, mode)
 			db := stdlib.OpenDBFromPool(replayed)

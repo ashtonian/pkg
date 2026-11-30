@@ -180,6 +180,7 @@ func listRelated[T any](t *testing.T, b sqlBackend, r *parse.Resource[T], filter
 	req, err := r.ParseList(q)
 	require.NoError(t, err)
 	if b.engine != Memory {
+		parsetest.Checked(t, r.Provider())
 		plan, err := r.BuildList(req, scope)
 		require.NoError(t, err)
 		require.NotNil(t, plan.Count)

@@ -190,6 +190,7 @@ type Option func(*config)
 type config struct {
 	dialect  filter.CockroachDialect
 	settle   time.Duration
+	catalog  time.Duration
 	retry    RetryPolicy
 	observer parse.Observer
 }
@@ -211,6 +212,16 @@ func ContainmentMaxValues(n int) Option {
 func SettleTimeout(d time.Duration) Option {
 	settleTimeout := func(cfg *config) { cfg.settle = d }
 	return settleTimeout
+}
+
+// CatalogTimeout bounds each read of the database's catalog that checks
+// what resources declare of their columns (parse.Provider.Check, and a
+// resource's first request): its only bound, since one read answers every
+// caller waiting on it, whatever the context of the one that started it.
+// It must be positive; the default is parse.DefaultCatalogTimeout.
+func CatalogTimeout(d time.Duration) Option {
+	option := func(cfg *config) { cfg.catalog = d }
+	return option
 }
 
 // Retries sets how an update, or a one-snapshot list, in a transaction of
@@ -249,14 +260,19 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 		return nil, err
 	}
 	cfg := config{
-		settle: parse.DefaultSettleTimeout,
-		retry:  RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: DefaultRetryBackoff, MaxBackoff: DefaultRetryBackoffMax},
+		settle:  parse.DefaultSettleTimeout,
+		catalog: parse.DefaultCatalogTimeout,
+		retry:   RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: DefaultRetryBackoff, MaxBackoff: DefaultRetryBackoffMax},
 	}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 	if cfg.settle <= 0 {
 		err := fmt.Errorf("parsecrdb: settle timeout %s: must be positive", cfg.settle)
+		return nil, err
+	}
+	if cfg.catalog <= 0 {
+		err := fmt.Errorf("parsecrdb: catalog timeout %s: must be positive", cfg.catalog)
 		return nil, err
 	}
 	err := cfg.retry.check()
@@ -271,8 +287,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	if err != nil {
 		return nil, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run})
-	p := sqlexec.Provider(Name, cfg.dialect, db, cfg.settle, cfg.observer)
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run, CatalogTimeout: cfg.catalog})
+	p := sqlexec.Provider(sqlexec.Config{
+		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
+	})
 	p.DB = database{DB: p.DB}
 	provider := parse.NewProvider(p)
 	return provider, nil

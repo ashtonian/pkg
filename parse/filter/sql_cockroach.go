@@ -3,7 +3,9 @@ package filter
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,9 +32,184 @@ import (
 // (memberIn, containsAny), as PostgresDialect.ContainmentMaxValues bounds
 // containment: 0 is DefaultContainmentMaxValues, and a negative value
 // compares no set so.
+//
+// CockroachDB types a parameter from where it stands, and types two kinds
+// of column so that a parameter pgx binds cannot reach them in every
+// execution mode: under the simple protocol pgx writes an array, bound as
+// one array literal (pgArray), into the statement as an untyped string
+// ('{bob,CAROL}'), which CockroachDB types as STRING, and
+// no array of a CITEXT column, nor a CITEXT[] column, compares with or
+// takes a STRING; in the other modes it types a parameter written to a
+// domain-typed column (SET code = $1) as the domain, and reads a domain
+// parameter in no format pgx sends. The dialect a catalog types
+// (WithCatalog) casts those parameters to the type the catalog declares:
+// an array compared with a CITEXT column's values, or a CITEXT[] column,
+// to CITEXT[] (castArray), and a value written whole to a domain-typed
+// column to the domain's base type, or one written to a CITEXT[] column to
+// CITEXT[] (AssignedParam). It casts nothing else: an enum or a STRING
+// column, or a domain's compared with a value, types every parameter
+// itself, and a cast to STRING would refuse an enum's. The catalog tells
+// it a CITEXT[] column apart too, which CockroachDB appends to through no
+// function, in any mode (ArrayAppend). Without the catalog of a table it
+// can tell none of these apart, so each render that may need the cast
+// over a table its catalog lacks, the zero value's included, is an error
+// wrapping core.ErrCatalogUnchecked (columnType): an array of text
+// compared with a column's values, a value written whole and an append.
+// The SQL providers compile no statement over such a table at all
+// (Typed). Every other render needs no column's type and works without a
+// catalog. A caller compiling for the dialect itself reads one with
+// parsecrdb.ReadCatalog.
 type CockroachDialect struct {
 	dialect.Cockroach
 	ContainmentMaxValues int
+	// catalog is the catalog the dialect types parameters by, nil for
+	// none: a pointer, so the dialect stays comparable.
+	catalog *core.Catalog
+}
+
+// WithCatalog is the dialect typing the parameters CockroachDB cannot
+// type itself by catalog (CockroachDialect).
+func (d CockroachDialect) WithCatalog(catalog core.Catalog) Dialect {
+	d.catalog = &catalog
+	return d
+}
+
+// Typed is nil once the dialect's catalog (WithCatalog) holds each of
+// tables, and otherwise an error wrapping core.ErrCatalogUnchecked that
+// names the tables it lacks: the providers' check, before they compile a
+// statement, that no render over tables will need a column's type the
+// catalog cannot give (columnType), asked through the same lookup.
+func (d CockroachDialect) Typed(tables iter.Seq[string]) error {
+	var unchecked []string
+	for table := range tables {
+		_, held := d.catalogTable(table)
+		if !held {
+			unchecked = append(unchecked, table)
+		}
+	}
+	if len(unchecked) == 0 {
+		return nil
+	}
+	refused := uncheckedTables(unchecked)
+	return refused
+}
+
+// catalogTable is what the dialect's catalog declares of table's columns,
+// and whether it holds table: none without a catalog. It is the one lookup
+// columnType and Typed both read, so a render and the providers' check
+// cannot disagree on which tables the dialect can type.
+func (d CockroachDialect) catalogTable(table string) (map[string]core.CatalogColumn, bool) {
+	if d.catalog == nil {
+		return nil, false
+	}
+	columns, held := (*d.catalog)[table]
+	return columns, held
+}
+
+// columnType is what the dialect's catalog declares of column of table,
+// for a render whose SQL depends on it: none for a column the table lacks,
+// which fails the statement that names it whatever it binds, and an error
+// wrapping core.ErrCatalogUnchecked when the catalog lacks table, whose
+// columns the dialect cannot tell apart (CockroachDialect).
+func (d CockroachDialect) columnType(table, column string) (core.CatalogColumn, error) {
+	columns, held := d.catalogTable(table)
+	if !held {
+		refused := uncheckedTables([]string{table})
+		return core.CatalogColumn{}, refused
+	}
+	declared := columns[column]
+	return declared, nil
+}
+
+// uncheckedTables is core.ErrCatalogUnchecked naming tables, those the
+// dialect's catalog lacks, each once and in order; "" is the table a
+// statement left unnamed (patch.WithTable).
+func uncheckedTables(tables []string) error {
+	slices.Sort(tables)
+	tables = slices.Compact(tables)
+	names := make([]string, len(tables))
+	for i, table := range tables {
+		names[i] = table
+		if table == "" {
+			names[i] = `""`
+		}
+	}
+	named := "table " + names[0]
+	if len(names) > 1 {
+		named = "tables " + strings.Join(names, ", ")
+	}
+	refused := fmt.Errorf("%s: %w", named, core.ErrCatalogUnchecked)
+	return refused
+}
+
+// castArray is param, an array bound to compare with f's values, cast to
+// CITEXT[] where the catalog declares f's column CITEXT or CITEXT[],
+// directly or through a domain (CockroachDialect). Only an array of text
+// can be compared with a CITEXT column's values, so param binds as it is,
+// with no catalog asked, for any other (boundAsText), and for a field that
+// reads a path or an expression, which compares no column.
+func (d CockroachDialect) castArray(f *FieldSchema, param string) (string, error) {
+	ref, stored := f.storedColumn()
+	if !stored || !boundAsText(f) {
+		return param, nil
+	}
+	declared, err := d.columnType(ref.Table, ref.Column)
+	if err != nil {
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return "", err
+	}
+	switch declared.Base {
+	case "citext", "citext[]":
+		cast := param + "::CITEXT[]"
+		return cast, nil
+	}
+	return param, nil
+}
+
+// boundAsText reports whether the array castArray binds for f may hold
+// text: f's values, or an array column's elements (mayHoldText).
+func boundAsText(f *FieldSchema) bool {
+	bound := f.DataType
+	if bound == core.FieldTypeArray {
+		bound = f.Elem
+	}
+	text := mayHoldText(bound)
+	return text
+}
+
+// mayHoldText reports whether a column of type t may be a CITEXT one, the
+// only type whose catalog entry changes what CockroachDialect renders for
+// a comparison: only a type that never holds text, a number or a
+// timestamp say, rules it out; a string, a document or an undeclared type
+// may.
+func mayHoldText(t core.FieldType) bool {
+	switch t {
+	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal, core.FieldTypeBool,
+		core.FieldTypeTimestamp, core.FieldTypeDate, core.FieldTypeTime, core.FieldTypeInterval,
+		core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr, core.FieldTypeUUID, core.FieldTypeGeo:
+		return false
+	}
+	return true
+}
+
+// AssignedParam is param cast to the domain's base type when the catalog
+// declares column of table a domain, and to CITEXT[] when it declares the
+// column CITEXT[] (CockroachDialect); param for any other column.
+func (d CockroachDialect) AssignedParam(table, column, param string) (string, error) {
+	declared, err := d.columnType(table, column)
+	if err != nil {
+		err = fmt.Errorf("column %s: %w", column, err)
+		return "", err
+	}
+	switch {
+	case declared.Domain:
+		cast := param + "::" + declared.Base
+		return cast, nil
+	case declared.Base == "citext[]":
+		cast := param + "::CITEXT[]"
+		return cast, nil
+	}
+	return param, nil
 }
 
 // postgresFamily is a dialect of a database that reads PostgreSQL's SQL:
@@ -56,9 +233,18 @@ type postgresFamily interface {
 	foldedLike(expr, pattern string, bind func(any) string) string
 	// intervalText reads an interval column as its canonical ISO 8601 text.
 	intervalText(column string) string
+	// intervalArrayOrder renders o, an interval array column or a bound
+	// array of canonical texts, as what an interval array's containment
+	// compares by value, element by element as intervalOrder compares one.
+	intervalArrayOrder(o intervalOperand) string
 	// numberMember holds for a number member (decimals.Number) of jsonb
 	// kind kind (jsonb_typeof) and text text (->>).
 	numberMember(kind, text string) string
+	// castArray is param, an array bound to compare with f's values (a set,
+	// a key set, an array column's containment), as the database must be
+	// told it is typed: param itself where the database types it, and an
+	// error where the dialect cannot tell how it must be typed.
+	castArray(f *FieldSchema, param string) (string, error)
 }
 
 func (d CockroachDialect) containmentMaxValues() int {
@@ -243,6 +429,59 @@ func (CockroachDialect) checkTermsFacet(f *FieldSchema) error {
 	}
 	return nil
 }
+
+// checkKeyType refuses an inet or cidr key. CockroachDB orders an INET by
+// its family, prefix length and address, not by its network address
+// first, as PostgreSQL and core.NetworkKey do: 11.0.0.0/8 before
+// 9.255.0.0/16, and 9.9.9.9 after 10.0.0.3/31. It has no network function
+// to render that order from, and no index would serve the expression, so
+// a walk of the key would disagree with the other providers' and with the
+// cursor's.
+func (CockroachDialect) checkKeyType(t core.FieldType) error {
+	if core.IsNetworkType(t) {
+		err := fmt.Errorf("%s values have no key order cockroachdb renders as the other providers do: %w", t, ErrUnsupportedDialect)
+		return err
+	}
+	return nil
+}
+
+// networkOrder is expr as CockroachDB orders an INET, which is not
+// core.NetworkKey's order: no key reaches it, since checkKeyType refuses
+// a network key.
+func (CockroachDialect) networkOrder(expr string, _ core.FieldType) string { return expr }
+
+// intervalOrder is an interval as DECIMAL, its PostgreSQL comparison value
+// in seconds, exact to the microsecond: CockroachDB's own interval equality
+// and order are not PostgreSQL's for values whose fields carry mixed signs,
+// in any plan, while the cast is plan-independent, and an expression index
+// on (column::DECIMAL) serves equality and sets. A bound text is read as
+// an INTERVAL first, which parses ISO 8601.
+func (CockroachDialect) intervalOrder(o intervalOperand) string {
+	if o.text {
+		order := o.sql + "::INTERVAL::DECIMAL"
+		return order
+	}
+	order := "(" + o.sql + ")::DECIMAL"
+	return order
+}
+
+// intervalArrayOrder is an interval array as DECIMAL[], each element its
+// comparison value (intervalOrder), so containment compares elements by
+// value and an inverted index on (column::DECIMAL[]) serves it. A bound
+// array literal of canonical texts (pgArray) is read as STRING[] first,
+// which reads the literal, then as INTERVAL[], which parses each element.
+func (CockroachDialect) intervalArrayOrder(o intervalOperand) string {
+	if o.text {
+		order := o.sql + "::STRING[]::INTERVAL[]::DECIMAL[]"
+		return order
+	}
+	order := "(" + o.sql + ")::DECIMAL[]"
+	return order
+}
+
+// enumOrder is PostgresDialect.enumOrder: CockroachDB orders an ENUM by
+// its labels' declared order too.
+func (CockroachDialect) enumOrder(expr string, _ *core.Enum) string { return expr }
 
 // ReadColumn reads network and interval values as text, as
 // PostgresDialect.ReadColumn does, an interval through intervalText.
@@ -660,10 +899,28 @@ func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func
 	return mergePatch, err
 }
 
-// ArrayAppend is PostgresDialect.ArrayAppend: CockroachDB reads the same SQL.
-func (d CockroachDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
-	arrayAppend, err := pgArrayAppend(d, array, element, t, bind)
-	return arrayAppend, err
+// ArrayAppend is PostgresDialect.ArrayAppend, but for a column the catalog
+// declares CITEXT[] (WithCatalog): CockroachDB appends to one through no
+// function or operator, so it is appended to as STRING[] and cast back.
+func (d CockroachDialect) ArrayAppend(table, column, array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+	declared, err := d.columnType(table, column)
+	if err != nil {
+		err = fmt.Errorf("column %s: %w", column, err)
+		return "", err
+	}
+	citext := declared.Base == "citext[]"
+	if citext {
+		array += "::STRING[]"
+	}
+	appended, err := pgArrayAppend(d, array, element, t, bind)
+	if err != nil {
+		return "", err
+	}
+	if !citext {
+		return appended, nil
+	}
+	typed := appended + "::CITEXT[]"
+	return typed, nil
 }
 
 // MemberDocument is PostgresDialect.MemberDocument: CockroachDB reads the same SQL.
@@ -706,6 +963,36 @@ func (d CockroachDialect) RelationRows(rel *core.RelationSchema, owners, values 
 func (d CockroachDialect) KeyOperand(expr string, t core.TypeInfo) string {
 	operand := pgKeyOperand(d, expr, t)
 	return operand
+}
+
+// EquatedKey is c.Expr read as a STRING where the catalog declares c
+// CITEXT and other, the column c is equated with, of another type:
+// CockroachDB compares no CITEXT with a STRING (22023), and PostgreSQL
+// resolves citext = text as text = text, byte for byte. Two CITEXT
+// columns compare case-insensitively, as they are. A key of a type that
+// holds no text, an enum's, or a side no column holds needs no catalog.
+func (d CockroachDialect) EquatedKey(c, other core.KeyColumn, t core.TypeInfo) (string, error) {
+	if !mayHoldText(t.Type) || t.Enum != nil || c.Table == "" || other.Table == "" {
+		return c.Expr, nil
+	}
+	declared, err := d.columnType(c.Table, c.Column)
+	if err != nil {
+		err = fmt.Errorf("key column %s: %w", c.Column, err)
+		return "", err
+	}
+	if declared.Base != "citext" {
+		return c.Expr, nil
+	}
+	compared, err := d.columnType(other.Table, other.Column)
+	if err != nil {
+		err = fmt.Errorf("key column %s: %w", other.Column, err)
+		return "", err
+	}
+	if compared.Base == "citext" {
+		return c.Expr, nil
+	}
+	read := "(" + c.Expr + ")::STRING"
+	return read, nil
 }
 
 // KeyIn is PostgresDialect.KeyIn: CockroachDB reads the same SQL.

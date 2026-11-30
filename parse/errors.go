@@ -3,6 +3,7 @@ package parse
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ashtonian/pkg/parse/core"
 )
@@ -153,6 +154,111 @@ func (e *UnsupportedError) Error() string {
 
 func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 
+// ErrTableNotFound is a table a resource's statements name that the
+// database's catalog lacks (Provider.Check): the resource's own, a
+// relation's, or a policy lookup's a request or Check names. It is not
+// cached, so a table a migration creates once the provider is open is
+// found by the next check.
+var ErrTableNotFound = errors.New("the database has no such table")
+
+// ErrCatalogUnchecked is a SQL builder (BuildList, BuildFacets,
+// IncludeQueries, ListQuery, BuildUpdate, BuildUpdateBatch) called on a
+// CockroachDB resource whose tables no read of the catalog has found, or
+// under a scope whose policy looks up a table no read has found: the
+// builder refuses rather than build statements whose parameters CockroachDB
+// would type itself, which it refuses in some pgx execution mode for a
+// CITEXT or a domain-typed column, or compare a CITEXT key with a STRING
+// one, which it compares in no mode. Call Provider.Check once every
+// resource is built and related, naming the lookup tables no resource
+// names (filter.PolicyConstraints.LookupTables), then build. A request
+// reads both itself before it compiles, so it never returns this;
+// PostgreSQL and SQLite type every parameter themselves and never return
+// it either. SQL an application
+// compiles for filter.CockroachDialect itself returns it too, from each
+// render that needs a column's type over a table the dialect's catalog
+// lacks: read one with parsecrdb.ReadCatalog and type the dialect with it
+// (filter.Dialect.WithCatalog) (core.ErrCatalogUnchecked).
+var ErrCatalogUnchecked = core.ErrCatalogUnchecked
+
+// CatalogPanicError is a read of the database's catalog (Provider.Check)
+// that panicked, as an observer's panic in its stage does. The read
+// answers every caller waiting on it: the caller that started it panics
+// with this error while it waits, every other caller returns it as soon as
+// the read ends, and no caller is answered with facts or a verdict, so the
+// next check reads again. Once the caller that started the read has stopped
+// waiting, its ctx ended, the read's own goroutine panics with it and the
+// process ends: a panic is never swallowed. Value is what the panic raised,
+// and Stack the read's goroutine's stack as it panicked, which a panic
+// raised again on another goroutine would lose; Error reports both.
+// errors.Is matches ErrStagePanicked under it, and Value when it is an
+// error.
+type CatalogPanicError struct {
+	// Provider is the name of the provider whose catalog was read.
+	Provider string
+	Value    any
+	Stack    []byte
+}
+
+func (e *CatalogPanicError) Error() string {
+	msg := fmt.Sprintf("parse: %s: reading the catalog: panicked: %v\n\n%s", e.Provider, e.Value, e.Stack)
+	return msg
+}
+
+func (e *CatalogPanicError) Unwrap() []error {
+	unwrapped := []error{ErrStagePanicked}
+	value, ok := e.Value.(error)
+	if ok {
+		unwrapped = append(unwrapped, value)
+	}
+	return unwrapped
+}
+
+// EnumMismatchError is a column the resource and the database's catalog
+// declare different enums of (Provider.Check): the database declares an
+// enum the resource does not, the resource declares one the database does
+// not, or the two list other labels or the same labels in another order.
+// The resource is refused for its life.
+type EnumMismatchError struct {
+	// Resource is the table of the resource whose declaration it is, and
+	// Relation the relation field whose table holds the column; empty for
+	// a column of the resource's own table.
+	Resource string
+	Relation string
+	// Table and Column name the column.
+	Table  string
+	Column string
+	// Declared are the labels the resource declares (storage:"enum"), in
+	// their order; nil when it declares no enum.
+	Declared []string
+	// Type is the type of the column's values in the database: the
+	// column's type, or the type the domain it is is over. Enum reports
+	// whether that is an enum, and Labels are its labels in their order.
+	Type   string
+	Enum   bool
+	Labels []string
+}
+
+func (e *EnumMismatchError) Error() string {
+	var b strings.Builder
+	b.WriteString("parse: ")
+	if e.Relation != "" {
+		b.WriteString(e.Resource + ": relation " + e.Relation + ": ")
+	}
+	b.WriteString(e.Table + "." + e.Column + ": ")
+	labels := strings.Join(e.Labels, ", ")
+	switch {
+	case e.Declared == nil:
+		fmt.Fprintf(&b, `the database declares enum %s (%s), and the resource declares no labels; declare it storage:"enum" with enum:"%s"`,
+			e.Type, labels, core.FormatEnumTag(e.Labels))
+	case !e.Enum:
+		fmt.Fprintf(&b, "the resource declares enum labels (%s), and the database's column is %s, not an enum", strings.Join(e.Declared, ", "), e.Type)
+	default:
+		fmt.Fprintf(&b, "enum labels (%s) differ from the database's %s (%s) in members or order", strings.Join(e.Declared, ", "), e.Type, labels)
+	}
+	msg := b.String()
+	return msg
+}
+
 // StatementError is the failure of one statement a resource ran on its
 // provider, as the database or the scan of its rows reported it. Statement
 // names it: a list's page, count, facets, include <field> or expand
@@ -161,11 +267,14 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 // savepoint, release savepoint, rollback to savepoint, rollback or commit;
 // or a step of the read a list asking for one snapshot runs in
 // (OneSnapshot): begin, snapshot (the check that a transaction holds one),
-// commit or rollback. Every provider names its statements so, for a log
-// attribute or a metric label.
+// commit or rollback; or the read of the database's catalog that checks
+// what the resources declare (Provider.Check): catalog. A provider with a
+// pool names its wait for a connection acquire. Every provider names its
+// statements so, for a log attribute or a metric label.
 type StatementError struct {
 	// Table is the table of the resource whose statement it is; empty for
-	// a transaction's own begin, commit or rollback (Provider.Begin, Tx).
+	// a transaction's own begin, commit or rollback (Provider.Begin, Tx),
+	// and for a read of the catalog that checks several resources.
 	Table     string
 	Statement string
 	Err       error

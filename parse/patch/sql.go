@@ -123,6 +123,7 @@ type PatchSQLOption func(*patchSQLConfig)
 
 type patchSQLConfig struct {
 	startParam       int
+	table            string
 	autoTimestamp    string
 	autoTimestampSQL string
 	increments       []string
@@ -136,6 +137,16 @@ type patchSQLConfig struct {
 func WithStartParam(n int) PatchSQLOption {
 	patchSQLOption := func(c *patchSQLConfig) { c.startParam = n }
 	return patchSQLOption
+}
+
+// WithTable names the table whose columns the SET clause writes, so the
+// dialect binds each value written whole as the table's column takes it
+// (SQLDialect.AssignedParam). Without it each binds as the database types
+// it, and a dialect that must be told a column's type
+// (filter.CockroachDialect) refuses the write.
+func WithTable(table string) PatchSQLOption {
+	option := func(c *patchSQLConfig) { c.table = table }
+	return option
 }
 
 // WithAutoTimestamp adds an automatic timestamp column to the SET clause.
@@ -239,10 +250,10 @@ func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOptio
 	return patchSQL, err
 }
 
-// SQL renders the update for d with the rendering options, WithStartParam
-// and WithChangePredicate: BuildPatchSQL's result for the patch and the
-// options it was composed with. The composition options are ComposePatch's,
-// and SQL refuses them.
+// SQL renders the update for d with the rendering options, WithStartParam,
+// WithTable and WithChangePredicate: BuildPatchSQL's result for the patch
+// and the options it was composed with. The composition options are
+// ComposePatch's, and SQL refuses them.
 func (c *ComposedPatch) SQL(d SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
 	if cfg.autoTimestamp != "" || len(cfg.increments) > 0 || cfg.timeFunc != nil {
@@ -259,7 +270,7 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 		empty := &PatchSQLResult{Empty: true}
 		return empty, nil
 	}
-	b := &setBuilder{dialect: d, next: cfg.startParam + 1}
+	b := &setBuilder{dialect: d, table: cfg.table, next: cfg.startParam + 1}
 	var changes []string
 	for _, ch := range c.columns {
 		write, err := b.columnExpr(ch)
@@ -289,7 +300,11 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 		if value == "" {
 			// Canonical text: SQLite compares it as text, pgx binds it to
 			// timestamptz.
-			value = b.bind(core.FormatTimestamp(c.stampAt))
+			value, err = b.assigned(c.stamp, core.FormatTimestamp(c.stampAt))
+			if err != nil {
+				err = fmt.Errorf("auto timestamp: %w", err)
+				return nil, err
+			}
 		}
 		b.assignments = append(b.assignments, ColumnAssignment{Column: c.stamp, Expression: value})
 	}
@@ -469,6 +484,14 @@ type SQLDialect interface {
 	// literal".
 	MarshalValue(value any, t core.TypeInfo) (any, error)
 
+	// AssignedParam is param, the placeholder of a value written whole to
+	// column of table (WithTable; "" when unnamed), as the database must be
+	// told it is typed to take it: the parse/filter dialect a catalog types
+	// casts what its database types otherwise (filter.Dialect.WithCatalog),
+	// and refuses a table its catalog lacks, "" included, with an error
+	// wrapping core.ErrCatalogUnchecked; any other dialect returns param.
+	AssignedParam(table, column, param string) (string, error)
+
 	// ChangedCondition is the null-safe condition, one or more terms to
 	// OR, that column, written whole, set to expr reads back other than it
 	// does; t is the column's type and declared storage as the patch's
@@ -493,7 +516,11 @@ type SQLDialect interface {
 	// ArrayAppend appends element, a value of the array's element type t,
 	// to the native array expression array, a NULL array as an empty one,
 	// so the first append to a fresh column yields a one-element array.
-	ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
+	// array is column of table, or appends to it already rendered
+	// (WithTable; table "" when unnamed), so a dialect typed by its
+	// database's catalog appends as the column's type takes it, and refuses
+	// a table its catalog lacks as AssignedParam does.
+	ArrayAppend(table, column, array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
 
 	// MemberDocument is the JSON document column expression expr holds,
 	// as the member methods read and write it.
@@ -513,8 +540,10 @@ type SQLDialect interface {
 
 // setBuilder accumulates SET clauses and their bound arguments. Placeholders
 // are numbered as they are bound, so Args is always in placeholder order.
+// table is the table the clauses write (WithTable), "" when unnamed.
 type setBuilder struct {
 	dialect     SQLDialect
+	table       string
 	next        int
 	assignments []ColumnAssignment
 	args        []any
@@ -525,6 +554,17 @@ func (b *setBuilder) bind(v any) string {
 	b.next++
 	b.args = append(b.args, v)
 	return ph
+}
+
+// assigned binds v, the value column is written whole, as the column takes
+// it (SQLDialect.AssignedParam).
+func (b *setBuilder) assigned(column string, v any) (string, error) {
+	ph := b.bind(v)
+	typed, err := b.dialect.AssignedParam(b.table, column, ph)
+	if err != nil {
+		return "", err
+	}
+	return typed, nil
 }
 
 // columnWrite is what one column's operations fold to: the expression the
@@ -561,7 +601,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		elem := core.TypeInfo{Type: array.Elem, NumberKind: array.NumberKind}
 		for _, op := range ch.appends {
 			var err error
-			expr, err = b.dialect.ArrayAppend(expr, op.appended(), elem, b.bind)
+			expr, err = b.dialect.ArrayAppend(b.table, ch.column, expr, op.appended(), elem, b.bind)
 			if errors.Is(err, core.ErrIntegerBeyondStorage) {
 				err = storageError(op.Path, err)
 				return columnWrite{}, err
@@ -602,7 +642,12 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		err = storageError(ch.base.Path, err)
 		return columnWrite{}, err
 	}
-	bound := columnWrite{expr: b.bind(val), schema: ch.schema}
+	expr, err := b.assigned(ch.column, val)
+	if err != nil {
+		err = dialectError("write", ch.base.Path, err)
+		return columnWrite{}, err
+	}
+	bound := columnWrite{expr: expr, schema: ch.schema}
 	return bound, nil
 }
 

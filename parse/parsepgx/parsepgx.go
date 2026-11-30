@@ -40,6 +40,7 @@ type Option func(*config)
 type config struct {
 	dialect  filter.PostgresDialect
 	settle   time.Duration
+	catalog  time.Duration
 	observer parse.Observer
 }
 
@@ -70,6 +71,16 @@ func SettleTimeout(d time.Duration) Option {
 	return settleTimeout
 }
 
+// CatalogTimeout bounds each read of the database's catalog that checks
+// what resources declare of their columns (parse.Provider.Check, and a
+// resource's first request): its only bound, since one read answers every
+// caller waiting on it, whatever the context of the one that started it.
+// It must be positive; the default is parse.DefaultCatalogTimeout.
+func CatalogTimeout(d time.Duration) Option {
+	option := func(cfg *config) { cfg.catalog = d }
+	return option
+}
+
 // Observer reports every stage the provider runs to o: each statement of
 // a resource's requests, each that begins or settles a transaction or
 // savepoint, and each wait for a pool's connection (parse.StageAcquire)
@@ -94,13 +105,16 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 		err := errors.New("parsepgx: nil pool")
 		return nil, err
 	}
-	cfg := config{settle: parse.DefaultSettleTimeout}
+	cfg := config{settle: parse.DefaultSettleTimeout, catalog: parse.DefaultCatalogTimeout}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 	switch {
 	case cfg.settle <= 0:
 		err := fmt.Errorf("parsepgx: settle timeout %s: must be positive", cfg.settle)
+		return nil, err
+	case cfg.catalog <= 0:
+		err := fmt.Errorf("parsepgx: catalog timeout %s: must be positive", cfg.catalog)
 		return nil, err
 	case cfg.dialect.Collation != filter.CollationPgCUTF8 && cfg.dialect.Collation != filter.CollationC:
 		err := fmt.Errorf("parsepgx: collation %d: no such collation", cfg.dialect.Collation)
@@ -115,8 +129,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 	if err != nil {
 		return nil, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint})
-	p := parse.NewProvider(sqlexec.Provider(Name, cfg.dialect, db, cfg.settle, cfg.observer))
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, CatalogTimeout: cfg.catalog})
+	p := parse.NewProvider(sqlexec.Provider(sqlexec.Config{
+		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
+	}))
 	return p, nil
 }
 

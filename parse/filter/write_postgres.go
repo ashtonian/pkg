@@ -166,7 +166,7 @@ func hasNestedObject(patch map[string]any) bool {
 // element type (MarshalValue), which types the parameter. It keeps element
 // order; the UPDATE's row lock serialises concurrent appenders without
 // losing values.
-func (d PostgresDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+func (d PostgresDialect) ArrayAppend(_, _, array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
 	arrayAppend, err := pgArrayAppend(d, array, element, t, bind)
 	return arrayAppend, err
 }

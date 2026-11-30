@@ -39,8 +39,11 @@ type CursorKey struct {
 	DataType core.FieldType
 	// NumberKind retains the schema numeric range (Invalid uses int64/float64).
 	NumberKind reflect.Kind
-	Direction  SortDirection
-	Nullable   bool
+	// Enum is the database enum the key's column holds, whose labels order
+	// its values by position (Dialect.enumOrder); nil for any other key.
+	Enum      *core.Enum
+	Direction SortDirection
+	Nullable  bool
 	// Path is the document member the key orders by (SortFieldSchema.Path).
 	Path *JSONPath
 }
@@ -64,6 +67,7 @@ func Keyset(sort *SortResult, tieBreakers ...CursorKey) []CursorKey {
 				Expr:       f.Schema.Expr,
 				DataType:   f.Schema.DataType,
 				NumberKind: f.Schema.NumberKind,
+				Enum:       f.Schema.Enum,
 				Direction:  f.Direction,
 				Nullable:   f.Schema.Nullable || f.Schema.Path != nil,
 				Path:       f.Schema.Path,
@@ -275,7 +279,8 @@ type KeyValueOrder struct {
 
 // NewKeyValueOrder compiles the order of k's values. A key of a type whose
 // values have no order — a document, an array, a geo shape, any value —
-// is refused.
+// is refused, as is an interval key, which no list keys by
+// (core.ErrIntervalKey).
 func NewKeyValueOrder(k CursorKey) (KeyValueOrder, error) {
 	t := k.valueType()
 	o := KeyValueOrder{key: k, t: t, codec: !core.IsKeyType(k.DataType)}
@@ -283,6 +288,12 @@ func NewKeyValueOrder(k CursorKey) (KeyValueOrder, error) {
 	// untyped key's order compares (core.CompareCanonical).
 	if o.codec && (k.Path != nil || k.DataType != core.FieldTypeObject && k.DataType != "") {
 		err := fmt.Errorf("cursor key %q: a %s value has no order", k.Name, k.DataType)
+		return KeyValueOrder{}, err
+	}
+	// An interval's Scalar is its IntervalKey, which no cursor value spells,
+	// and no list keys by an interval.
+	if k.DataType == core.FieldTypeInterval {
+		err := fmt.Errorf("cursor key %q is interval: %w", k.Name, core.ErrIntervalKey)
 		return KeyValueOrder{}, err
 	}
 	return o, nil
@@ -443,13 +454,14 @@ func (k CursorKey) numberPath() bool {
 }
 
 // valueType is the type k's values are of: a path's member's (memberType),
-// a decimal for a number path, otherwise k's own.
+// a decimal for a number path, otherwise k's own, an enum's labels
+// included.
 func (k CursorKey) valueType() core.TypeInfo {
 	if k.Path != nil {
 		valueType := memberType(k.DataType)
 		return valueType
 	}
-	info := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind}
+	info := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind, Enum: k.Enum}
 	return info
 }
 
@@ -500,8 +512,9 @@ func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 
 // keyExpr is a key's ordering expression: text keys (codePointKey) order
 // by code point, as filters and the memory backend compare; decimals order
-// through Dialect.DecimalOrder; and a float or decimal column's NaN after
-// +Infinity (Dialect.nanLast).
+// through Dialect.DecimalOrder; network values as core.NetworkKey orders
+// them (networkKey); a database enum's labels by position (enumKey); and
+// a float or decimal column's NaN after +Infinity (Dialect.nanLast).
 func keyExpr(d Dialect, k CursorKey) string {
 	if codePointKey(k) {
 		expr := valueOrder(d, k)
@@ -512,19 +525,41 @@ func keyExpr(d Dialect, k CursorKey) string {
 }
 
 // valueOrder is what orders a key's values but NaN: text by code point,
-// decimals through Dialect.DecimalOrder, any other value as it is. A
-// segment that holds no NaN orders by it (sortSplit).
+// decimals through Dialect.DecimalOrder, network values through
+// Dialect.networkOrder, a database enum's labels through
+// Dialect.enumOrder, any other value as it is. A segment that holds no NaN
+// orders by it (sortSplit).
 func valueOrder(d Dialect, k CursorKey) string {
 	switch {
+	case enumKey(k):
+		order := d.enumOrder(keyValue(d, k), k.Enum)
+		return order
 	case codePointKey(k):
 		order := d.CodePointOrder(keyValue(d, k))
 		return order
 	case k.DataType == core.FieldTypeDecimal:
 		order := d.DecimalOrder(keyDecimal(d, k))
 		return order
+	case networkKey(k):
+		order := d.networkOrder(keyValue(d, k), k.DataType)
+		return order
 	}
 	order := keyValue(d, k)
 	return order
+}
+
+// networkKey reports whether k is a column of inet or cidr values, which
+// order as core.NetworkKey orders them on every dialect.
+func networkKey(k CursorKey) bool {
+	ok := k.Path == nil && core.IsNetworkType(k.DataType)
+	return ok
+}
+
+// enumKey reports whether k is a column of a database enum, whose labels
+// order by their position (core.Enum) on every dialect.
+func enumKey(k CursorKey) bool {
+	enum := k.Path == nil && k.Enum != nil
+	return enum
 }
 
 // nanLast is expr, k's value or a bound of it, ordered as Dialect.nanLast
@@ -551,9 +586,13 @@ func bareColumn(d Dialect, k CursorKey) bool {
 	return ok
 }
 
-// codePointKey reports whether k orders as text by code point: a string,
-// or a path's timestamp or UUID member, which a document holds as text.
+// codePointKey reports whether k orders as text by code point: a string
+// other than a database enum's label, or a path's timestamp or UUID
+// member, which a document holds as text.
 func codePointKey(k CursorKey) bool {
+	if enumKey(k) {
+		return false
+	}
 	ok := k.DataType == core.FieldTypeString || (k.Path != nil && (k.DataType == core.FieldTypeTimestamp || k.DataType == core.FieldTypeUUID))
 	return ok
 }
@@ -561,10 +600,11 @@ func codePointKey(k CursorKey) bool {
 // OrderByKeys renders the ORDER BY clause that walks keys forwards, or
 // backwards when reverse is set, in the keyset's order: NULL greatest on
 // nullable keys, text by code point, decimals through
-// Dialect.DecimalOrder. It is "" for no keys. ListQuery orders its pages
-// with it; a statement ListQuery does not build, such as one that also
-// orders by a computed key (a CursorKey whose Expr is the expression),
-// pages the same way with OrderByKeys and SeekPredicate.
+// Dialect.DecimalOrder, network values as core.NetworkKey orders them. It
+// is "" for no keys. ListQuery orders its pages with it; a statement
+// ListQuery does not build, such as one that also orders by a computed key
+// (a CursorKey whose Expr is the expression), pages the same way with
+// OrderByKeys and SeekPredicate.
 func OrderByKeys(d Dialect, keys []CursorKey, reverse bool) string {
 	if len(keys) == 0 {
 		return ""
@@ -636,8 +676,9 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 // predicate that seeks from it (seekFrom, sortSplit.seek): each key's value,
 // nil where the database reads it as NULL (readsAsNull), and each non-null
 // value's placeholder as the key's values compare, a decimal's through
-// Dialect.DecimalOrder and a number path's as pathNumberBound reads it,
-// NaN not ordered last.
+// Dialect.DecimalOrder, a network value's through Dialect.networkOrder, an
+// enum's label through Dialect.enumOrder and a number path's as
+// pathNumberBound reads it, NaN not ordered last.
 type seekBounds struct {
 	values []any
 	bounds []string
@@ -671,6 +712,10 @@ func bindSeek(d Dialect, keys []CursorKey, token *PageToken, bind func(any) stri
 		switch {
 		case k.DataType == core.FieldTypeDecimal:
 			ph = d.DecimalOrder(DecimalParam(ph))
+		case networkKey(k):
+			ph = d.networkOrder(ph, k.DataType)
+		case enumKey(k):
+			ph = d.enumOrder(ph, k.Enum)
 		case k.numberPath():
 			ph = d.pathNumberBound(ph)
 		}

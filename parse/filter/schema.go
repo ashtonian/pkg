@@ -178,8 +178,13 @@ type FieldSchema struct {
 	// EnumValues are the values a string field, or each element of an
 	// array of strings, may take; generation refuses them on other types.
 	EnumValues []string
-	Validate   func(value any) error
-	Relation   *core.RelationSchema
+	// Enum is the database enum a string field's column holds
+	// (storage:"enum", core.SQLEnum): its labels, EnumValues, order its
+	// values by position on every dialect, and the field takes equality,
+	// sets and NULL tests alone (FieldOperators). Nil for any other field.
+	Enum     *core.Enum
+	Validate func(value any) error
+	Relation *core.RelationSchema
 	// Related is the relation target's filter schema: requests filter the
 	// related rows with it (`$some`, `$none`, `$is`, `$is_not`). Nil for a
 	// relation compared by key alone.
@@ -232,6 +237,27 @@ type FieldSchema struct {
 	// builder or an evaluator binds them to one element. It is unexported so
 	// that no declared column, whatever its name, reads as one.
 	role elementRole
+	// stored is the table column a field that reads one through something
+	// else holds its values in (storedColumn): the column of a key or a
+	// lookup read through its qualified name, of a field moved onto an
+	// alias of its table, or the array column of an element.
+	stored ColumnRef
+}
+
+// storedColumn is the table column whose values the field compares, the
+// one a database's catalog types (Dialect.WithCatalog): Column of Table,
+// or the column the field reads through an expression or an alias of it
+// (stored). A field that reads a path, or an expression of its own (a
+// column mapper's, a computed column's), compares no stored column.
+func (f *FieldSchema) storedColumn() (ColumnRef, bool) {
+	switch {
+	case f.stored != (ColumnRef{}):
+		return f.stored, true
+	case f.Path != nil || f.Expr != "" || f.Table == "":
+		return ColumnRef{}, false
+	}
+	ref := ColumnRef{Table: f.Table, Column: f.Column}
+	return ref, true
 }
 
 // AllowsOperator checks whether op is in the field's allowed operators list.
@@ -393,6 +419,9 @@ type SortFieldSchema struct {
 	DataType core.FieldType
 	// NumberKind is the Go numeric kind used to range-check cursor values.
 	NumberKind reflect.Kind
+	// Enum is the database enum the key's column holds (FieldSchema.Enum),
+	// whose labels order its values by position; nil for any other key.
+	Enum *core.Enum
 	// Nullable marks keys that can hold NULL; they order NULL-greatest with
 	// explicit NULLS FIRST/LAST and a NULL-aware keyset predicate.
 	Nullable bool

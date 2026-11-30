@@ -85,6 +85,9 @@ type resourceCore struct {
 	// scalars are the scalar types of the document columns their storage
 	// declares one for (filter.ScalarStorage): the type the column holds.
 	scalars map[string]core.TypeInfo
+	// enums are the database enums of the columns their fields declare
+	// one (storage:"enum"), by column: the labels that order its values.
+	enums map[string]*core.Enum
 	// undecodable holds why a read column's type, an sql.Scanner the
 	// resource does not declare JSON, cannot be decoded as a stored
 	// document (jsonkeys.CheckDecodable): RowScanner refuses ScanJSON on it.
@@ -105,6 +108,10 @@ type resourceCore struct {
 	// doc caches the schema document of the resource's schemas
 	// (SchemaRegistry.EncodedSchemaForContext).
 	doc *documentCache
+	// check is the resource's check against its database's catalog
+	// (Provider.Check), shared by its views; nil on a provider without
+	// one.
+	check *resourceCheck
 
 	// provider is the provider the resource was built on, and dialect its
 	// dialect, nil for one that compiles no SQL; exec runs the resource's
@@ -183,19 +190,27 @@ func NewResource[T any](p *Provider, table string, opts ...ResourceOption) (*Res
 }
 
 // declare declares desc's tables to the provider's database when the
-// database holds its tables itself (backend.Declarer): the last step of
-// building or relating a resource, so a refusal leaves nothing declared
-// that the resource does not hold.
+// database holds its tables itself (backend.Declarer), and makes them what
+// the resource's check reads when it has a catalog (Provider.Check): the
+// last step of building or relating a resource, so a refusal leaves
+// nothing declared that the resource does not hold.
 func (r *resourceCore) declare(desc *backend.Resource) error {
 	d, ok := r.provider.db.(backend.Declarer)
-	if !ok {
+	if ok {
+		err := d.Declare(desc)
+		if err != nil {
+			err = fmt.Errorf("parse: %s: declaring the table: %w", r.table, err)
+			return err
+		}
+	}
+	c := r.provider.catalog
+	if c == nil {
 		return nil
 	}
-	err := d.Declare(desc)
-	if err != nil {
-		err = fmt.Errorf("parse: %s: declaring the table: %w", r.table, err)
-		return err
+	if r.check == nil {
+		r.check = &resourceCheck{catalog: c, table: r.table}
 	}
+	c.declare(r.check, checkSubjectOf(desc))
 	return nil
 }
 
@@ -289,7 +304,12 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		err = fmt.Errorf("parse: %s: customizing schemas: %w", table, err)
 		return nil, err
 	}
-	r.filterSchema.SystemFields = systemFields(table, cfg, columns, fieldsByColumn)
+	r.enums, err = enumColumns(r.gen, fieldsByColumn)
+	if err != nil {
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
+	}
+	r.filterSchema.SystemFields = systemFields(table, cfg, columns, fieldsByColumn, r.enums)
 	err = checkSystemFields(r.filterSchema.SystemFields)
 	if err != nil {
 		err = fmt.Errorf("parse: %s: %w", table, err)
@@ -340,6 +360,12 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	}
 	r.computedSQL = r.filterSchema.ComputedSQL()
 	if r.dialect != nil {
+		err = filter.CheckKeys(r.filterSchema, r.dialect)
+		if err != nil {
+			unsupported := &UnsupportedError{Provider: p.name, Capability: "the key the schema declares"}
+			err = fmt.Errorf("parse: %s: %w: %w", table, unsupported, err)
+			return nil, err
+		}
 		err = filter.CheckFacets(r.filterSchema, r.dialect)
 		if err != nil {
 			unsupported := &UnsupportedError{Provider: p.name, Capability: "the facets the schema declares"}
@@ -393,6 +419,14 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 			r.sqlTypes = make(map[string]core.SQLType)
 		}
 		r.sqlTypes[name] = implied
+	}
+	// A database enum's column declares no ColumnType (core.FieldType
+	// refuses one), so its field's storage tag is its declaration.
+	for name := range r.enums {
+		if r.sqlTypes == nil {
+			r.sqlTypes = make(map[string]core.SQLType)
+		}
+		r.sqlTypes[name] = core.SQLEnum
 	}
 	err = r.checkScannable()
 	if err != nil {
@@ -879,6 +913,24 @@ func scalarColumns(g *core.SchemaGenerator, fields map[string]*core.Field) (map[
 	return scalars, nil
 }
 
+// enumColumns are the database enums of the columns of fields, by column:
+// those whose fields declare one (core.StorageEnum), each the labels its
+// enum tag lists (core.SQLEnum).
+func enumColumns(g *core.SchemaGenerator, fields map[string]*core.Field) (map[string]*core.Enum, error) {
+	enums := map[string]*core.Enum{}
+	for name, f := range fields {
+		info, err := g.FieldType(f)
+		if err != nil {
+			err = fmt.Errorf("column %s: %w", name, err)
+			return nil, err
+		}
+		if info.Enum != nil {
+			enums[name] = info.Enum
+		}
+	}
+	return enums, nil
+}
+
 // storedTypeInfo is the type of the values column holds: its field's
 // (columnTypeInfo), or the scalar its storage declares a document field's
 // column holds.
@@ -1065,9 +1117,14 @@ func (r *resourceCore) checkIdentityWrite(column string) error {
 // its type orders and compares by (filter.KeyOperators), and is Indexed,
 // since a primary key is an index by construction, so a filter on it costs
 // as one.
-func systemFields(table string, cfg resourceConfig, columns map[string]reflect.Type, byColumn map[string]*core.Field) map[string]*filter.FieldSchema {
-	field := func(column string, ops ...filter.FilterOperator) *filter.FieldSchema {
+func systemFields(table string, cfg resourceConfig, columns map[string]reflect.Type, byColumn map[string]*core.Field, enums map[string]*core.Enum) map[string]*filter.FieldSchema {
+	columnType := func(column string) core.TypeInfo {
 		info := core.TypeOf(columns[column])
+		info.Enum = enums[column]
+		return info
+	}
+	field := func(column string, ops ...filter.FilterOperator) *filter.FieldSchema {
+		info := columnType(column)
 		var wire core.Wire
 		f, ok := byColumn[column]
 		if ok {
@@ -1075,13 +1132,16 @@ func systemFields(table string, cfg resourceConfig, columns map[string]reflect.T
 		}
 		field := &filter.FieldSchema{
 			ExternalName: column, Table: table, Column: column,
-			DataType: info.Type, NumberKind: info.NumberKind, Wire: wire, AllowedOperators: ops,
+			DataType: info.Type, NumberKind: info.NumberKind, Enum: info.Enum, Wire: wire, AllowedOperators: ops,
+		}
+		if info.Enum != nil {
+			field.EnumValues = info.Enum.Labels()
 		}
 		return field
 	}
 	fields := make(map[string]*filter.FieldSchema, len(cfg.pk)+2)
 	for _, column := range cfg.pk {
-		key := field(column, filter.KeyOperators(core.TypeOf(columns[column]).Type)...)
+		key := field(column, filter.KeyOperators(columnType(column))...)
 		key.Indexed = true
 		fields[column] = key
 	}

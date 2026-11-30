@@ -76,7 +76,7 @@ func (e *KeyValueError) Error() string {
 func (e *KeyValueError) Unwrap() error { return e.Err }
 
 // normalizeKeyValue is one value of a key in its column's canonical form
-// (NormalizeKey).
+// (NormalizeKey): a database enum's (t.Enum) one of its labels.
 func normalizeKeyValue(t TypeInfo, v any) (any, error) {
 	if !IsKeyType(t.Type) {
 		err := fmt.Errorf("a %s value is no key value", t.Type)
@@ -87,8 +87,15 @@ func normalizeKeyValue(t TypeInfo, v any) (any, error) {
 		return nil, err
 	}
 	// NULL is nil here, which NormalizeScalar refuses for every key type.
-	keyValue, err := NormalizeScalar(t.Type, t.NumberKind, stored)
-	return keyValue, err
+	normalized, err := NormalizeScalar(t.Type, t.NumberKind, stored)
+	if err != nil || t.Enum == nil {
+		return normalized, err
+	}
+	_, err = ScalarOf(t, normalized)
+	if err != nil {
+		return nil, err
+	}
+	return normalized, nil
 }
 
 // KeyTextOf is KeyText of key, each value read as its column's type,
@@ -137,7 +144,13 @@ func NormalizedKeyText(types []TypeInfo, key Key) (string, error) {
 
 // normalizedText is the text of a normalized key value n of type t
 // (CanonicalText), written as its Scalar writes it (Scalar.CanonicalText).
+// An interval's Scalar is its IntervalKey, which spells no text, so its
+// text is the canonical text NormalizeScalar wrote.
 func normalizedText(t TypeInfo, n any) (string, error) {
+	interval, isText := n.(string)
+	if isText && t.Type == FieldTypeInterval {
+		return interval, nil
+	}
 	s, ok := normalizedScalar(t.Type, n)
 	if !ok {
 		err := fmt.Errorf("%s value %s has no canonical text", t.Type, gowalker.TypeText(reflect.TypeOf(n)))

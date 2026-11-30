@@ -392,6 +392,11 @@ func fieldStorage(g *core.SchemaGenerator, field *core.Field) (string, error) {
 		}
 		return storage, nil
 	}
+	if tag == core.StorageEnum {
+		// The tag declares a database enum column, a relation's target
+		// key's among them, which the field walk checked: no document.
+		return "", nil
+	}
 	return tag, nil
 }
 
@@ -424,7 +429,7 @@ func applyStorage(g *core.SchemaGenerator, fs *FieldSchema, field *core.Field) e
 		return nil
 	}
 	if !core.IsDocument(fs.DataType) {
-		err = fmt.Errorf("storage applies to json and object fields, not %s", fs.DataType)
+		err = fmt.Errorf("storage %q applies to json and object fields, not %s; storage:%q declares a string field's database enum", tag, fs.DataType, core.StorageEnum)
 		return err
 	}
 	storage, scalar, err := storageOf(tag)

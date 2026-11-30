@@ -369,15 +369,27 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 					in.WriteString(" FROM base INNER JOIN ")
 					in.WriteString(dialect.QuoteIdent(rel.JoinTable))
 					in.WriteString(" " + junctionAlias + " ON ")
+					ownerColumns := rel.OwnerColumns()
 					for j, alias := range m.owner {
 						if j > 0 {
 							in.WriteString(" AND ")
 						}
-						t := rel.SourceTypes[j]
-						source := keyField(rel.SourceColumns[j], qualified(dialect, junctionAlias, rel.SourceColumns[j]), t)
-						in.WriteString(keyOperand(dialect, source) + " = " + keyOperand(dialect, keyField(alias, "base."+alias, t)))
+						// base projects the owner's key column under alias.
+						source := core.KeyColumn{Table: rel.JoinTable, Column: rel.SourceColumns[j], Expr: qualified(dialect, junctionAlias, rel.SourceColumns[j])}
+						owner := core.KeyColumn{Table: schema.Name, Column: ownerColumns[j], Expr: "base." + alias}
+						term, err := equated(dialect, source, owner, rel.SourceTypes[j])
+						if err != nil {
+							err = fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
+							return FacetQuery{}, err
+						}
+						in.WriteString(term)
 					}
-					in.WriteString(relatedJoin(dialect, rel, junctionAlias, targetAlias))
+					joined, err := relatedJoin(dialect, rel, junctionAlias, targetAlias)
+					if err != nil {
+						err = fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
+						return FacetQuery{}, err
+					}
+					in.WriteString(joined)
 					clause, err := relatedScope(m.field, dialect, scope, cfg.related, st, bindTenant, junctionAlias, targetAlias)
 					if err != nil {
 						err = fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
@@ -444,9 +456,14 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 }
 
 // facetValueOrder renders what orders f's values as their type does
-// (CompareKeyValues): a number exactly by value. It is "" for a type whose
-// key text (termsKeyExpr) orders by code point as its values do.
+// (CompareKeyValues): a number exactly by value, a database enum's label by
+// its position. It is "" for a type whose key text (termsKeyExpr) orders
+// by code point as its values do.
 func facetValueOrder(f *FieldSchema, dialect Dialect) string {
+	if f.Enum != nil && f.Path == nil {
+		order := dialect.enumOrder(FieldExpr(dialect, f), f.Enum)
+		return order
+	}
 	switch f.DataType {
 	case core.FieldTypeInt, core.FieldTypeFloat:
 		valueOrder := FieldExpr(dialect, f)
@@ -572,6 +589,11 @@ func termsKeyExpr(field *FieldSchema, dialect Dialect) string {
 	expr := FieldExpr(dialect, field)
 	switch field.DataType {
 	case core.FieldTypeString:
+		if field.Enum != nil {
+			// A PostgreSQL enum is no TEXT, which the branches share.
+			key := dialect.textKey(expr)
+			return key
+		}
 		return expr
 	case core.FieldTypeBool:
 		// The JSON literals: a text cast is "1" / "0" on SQLite.

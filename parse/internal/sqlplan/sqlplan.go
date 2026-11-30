@@ -8,13 +8,18 @@
 // IncludeQueries, BuildUpdate, BuildUpdateBatch) return it. It reads a
 // resource through its descriptor (backend.Resource) and its SQL text
 // (backend.SQLResource), and imports neither the root package nor the
-// executor.
+// executor. Every entry point compiles for the dialect the request's
+// catalog types (backend.ListRequest.Catalog, filter.Dialect.WithCatalog),
+// and refuses a request whose resource's tables that dialect cannot type
+// (Typed), so whoever compiles a request binds its parameters as its
+// database takes them in every execution mode.
 package sqlplan
 
 import (
 	"fmt"
 	"strings"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
@@ -23,6 +28,23 @@ import (
 type Statement struct {
 	SQL  string
 	Args []any
+}
+
+// Typed is untyped typed by catalog (filter.Dialect.WithCatalog): the
+// dialect every statement over res compiles for, or, when it cannot type a
+// table res's statements name (filter.Dialect.Typed), its refusal, which
+// wraps core.ErrCatalogUnchecked. A request's catalog is its check's, read
+// before it compiles, so only a SQL builder called before
+// parse.Provider.Check is refused; PostgreSQL's and SQLite's dialects type
+// every table.
+func Typed(untyped filter.Dialect, catalog core.Catalog, res *backend.Resource) (filter.Dialect, error) {
+	d := untyped.WithCatalog(catalog)
+	err := d.Typed(res.Tables())
+	if err != nil {
+		refused := fmt.Errorf("parse: %s: %w", res.Table, err)
+		return nil, refused
+	}
+	return d, nil
 }
 
 // sqlOf is the SQL text res's statements are compiled around, which the

@@ -77,6 +77,14 @@ func sqlCases() []sqlCase {
 	cases := []sqlCase{
 		{name: "ProviderCapabilities", covers: []Capability{Search, DatabaseStamps, SQLBuilders, Statements, ComputedColumns}, run: providerCapabilities},
 
+		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogBuildersBeforeCheck},
+		{name: "CatalogCheck_ConcurrentFirstRequestsShareOneRead", only: []Kind{Postgres, Cockroach}, run: catalogSharedRead},
+		{name: "CatalogCheck_FindsATableCreatedLater", only: []Kind{Postgres, Cockroach}, run: catalogTableCreatedLater},
+		{name: "CatalogCheck_NothingToCheckWithoutACatalog", only: []Kind{SQLite, Memory}, run: catalogNothingToCheck},
+		{name: "CatalogCheck_ReadsOnlyWhatIsNew", only: []Kind{Postgres, Cockroach}, run: catalogIncremental},
+		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
+		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
+
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
 		{name: "ComposeConstraints", run: composeConstraints},
 		{name: "KeyConstraint_EmptySetAdmitsNoRow", run: keyConstraintEmptySetAdmitsNoRow},
@@ -158,6 +166,9 @@ func sqlCases() []sqlCase {
 		{name: "CompositeKeyPaging", covers: []Capability{CompositeKeys}, run: compositeKeyPaging},
 		{name: "CompositeKeyUpdates", covers: []Capability{CompositeKeys}, run: compositeKeyUpdates},
 		{name: "KeyTypes", run: keyTypes},
+		{name: "KeyTypeWalks", covers: []Capability{NetworkKeys, IntervalKeys}, run: keyTypeWalks},
+		{name: "EnumKeys", covers: []Capability{EnumColumns}, run: enumKeys},
+		{name: "EnumColumns", covers: []Capability{EnumColumns}, run: enumColumns},
 		{name: "UUIDKeyRanges", run: uuidKeyRangesCase},
 		{name: "ValuerKeys", run: valuerKeys},
 
@@ -209,11 +220,15 @@ func sqlCases() []sqlCase {
 
 		// SQLite's query plans (EXPLAIN QUERY PLAN).
 		{name: "KeysetSeek_SQLiteDecimalKeySearchesItsIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteDecimalKeySearchesItsIndex},
+		{name: "KeysetSeek_SQLiteNetworkKeySearchesItsIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteNetworkKeySearchesItsIndex},
+		{name: "KeysetSeek_SQLiteEnumOrderSearchesItsIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteEnumOrderSearchesItsIndex},
 		{name: "KeysetSeek_SQLiteSearchesTheSortIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteSearchesTheSortIndex},
 		{name: "RequestViewPaths", run: requestViewPaths},
 		{name: "WidgetLists", covers: []Capability{Search, SoftDeletes}, run: widgetLists},
 
 		{name: "SetPlans_SQLiteDecimalKeyIndex", only: []Kind{SQLite}, run: setPlansSQLiteDecimalKeyIndex},
+		// SQLite's, PostgreSQL's and CockroachDB's plans, custom and generic.
+		{name: "IntervalPlans", only: []Kind{SQLite, Postgres, Cockroach}, run: intervalPlans},
 
 		{name: "PolicyServerFields", covers: []Capability{FieldPolicies}, run: policyServerFields},
 		{name: "RawPolicy", covers: []Capability{RawPolicies}, run: rawPolicy},
@@ -241,7 +256,7 @@ func sqlCases() []sqlCase {
 		{name: "DeclaredRelations_UnknownPolicy", run: declaredRelationsUnknownPolicy},
 		{name: "DeclaredRelations_Writes", covers: []Capability{RelationWrites}, run: declaredRelationsWrites},
 		{name: "RelationAlgebra", covers: []Capability{RelationFilters}, run: relationAlgebra},
-
+		{name: "Relation_CitextTargetOverATextJunction", only: []Kind{Postgres, Cockroach}, run: relationCitextTargetOverATextJunction},
 		{name: "List_NamesAScanFailureOnce", run: listNamesAScanFailureOnce},
 		{name: "ListPartial_ReadsTheMaskAndWhatThePageNeeds", covers: []Capability{FieldMasks}, run: listPartialReadsTheMaskAndWhatThePageNeeds},
 		{name: "RowScanner_EmbeddedStructs", run: rowScannerEmbeddedStructs},
@@ -264,6 +279,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildUpdate_Stamps", covers: []Capability{Stamps, DatabaseStamps}, run: buildUpdateStamps},
 		{name: "MergePatch_MapKeys", covers: []Capability{MergePatch}, run: mergePatchMapKeys},
 		{name: "PathPatches", covers: []Capability{DocumentMembers}, run: pathPatches},
+		{name: "SkipUnchanged_IntervalsCompareStoredText", covers: []Capability{SkipUnchanged}, run: skipUnchangedIntervalsCompareStoredText},
 		{name: "SkipUnchanged_Relations", covers: []Capability{SkipUnchanged}, run: skipUnchangedRelations},
 		{name: "SkipUnchanged_RowKeys", covers: []Capability{SkipUnchanged}, run: skipUnchangedRowKeys},
 		{name: "SkipUnchanged_WritesOnlyRowsThePatchChanges", covers: []Capability{SkipUnchanged}, run: skipUnchangedWritesOnlyRowsThePatchChanges},
@@ -280,6 +296,7 @@ func sqlCases() []sqlCase {
 		{name: "ExactIntegers", run: exactIntegers},
 		{name: "IntegersBeyondStorage", covers: []Capability{filterOn(core.FieldTypeInt), MergePatch, patchOp(patch.PatchOpAdd), patchOp(patch.PatchOpArrayAppend)}, run: integersBeyondStorage},
 		{name: "Float32FilterAndPatchSQLiteParity", only: []Kind{SQLite}, run: float32FilterAndPatchSQLiteParity},
+		{name: "IntervalGridSQL", covers: filtersOn(core.FieldTypeInterval), run: intervalGridSQL},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},
 		{name: "Sets_MatchAsEqualityMatches", only: []Kind{Postgres, Cockroach}, run: setsMatchAsEqualityMatches},

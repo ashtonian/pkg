@@ -75,6 +75,16 @@ func (k Kind) String() string {
 	return s
 }
 
+// SQLiteNetworkKeyFunc is the SQLite function filter.SQLiteDialect orders
+// an inet or cidr key through and parsesql registers: core.NetworkKey of
+// the value's text, as a BLOB.
+const SQLiteNetworkKeyFunc = "parse_network_key"
+
+// SQLiteIntervalKeyFunc is the SQLite function filter.SQLiteDialect
+// compares an interval through and parsesql registers: core.IntervalKey of
+// the value's ISO 8601 text, as a BLOB.
+const SQLiteIntervalKeyFunc = "parse_interval_key"
+
 // Unsupported is the error of a switch on a kind that has no case for k: a
 // bug, since every Dialect has one of the kinds the switch names.
 func Unsupported(k Kind, what string) error {
