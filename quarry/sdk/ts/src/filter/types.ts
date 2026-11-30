@@ -168,7 +168,19 @@ export interface SearchSchema {
   param: string;
   /** The list body member a POST list takes the search in: always `search`. */
   member: string;
+  /**
+   * How the server matches a search. `substring`: a row whose field holds the search as one
+   * string, case folded, so `rill` finds "cordless drill" and `drill cordless` does not.
+   * `language`: stemmed words under `language`, every word required, in any order, so `drills`
+   * finds "drill" and `rill` does not.
+   */
+  mode: SearchMode;
+  /** A `language` search's text search configuration, such as `english`; absent for `substring`. */
+  language?: string;
 }
+
+/** How a resource's search matches (mirrors Go filter.SearchMode). */
+export type SearchMode = "substring" | "language";
 
 /** A single aggregation bucket (mirrors Go filter.FacetBucket). */
 export interface FacetBucket {

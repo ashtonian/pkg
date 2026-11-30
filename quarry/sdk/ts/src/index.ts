@@ -70,6 +70,7 @@ export type {
   ListResult,
   NestedFilter,
   PageInfo,
+  SearchMode,
   SearchSchema,
   SortDirection,
   SortField,

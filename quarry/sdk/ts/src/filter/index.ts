@@ -37,6 +37,7 @@ export type {
   NestedFilter,
   ListResult,
   PageInfo,
+  SearchMode,
   SearchSchema,
   SortDirection,
   SortField,
