@@ -379,16 +379,23 @@ func (s keySetOn) sqliteArray() (string, error) {
 }
 
 // sqliteMembers are each column's member of a key json_each reads from
-// sqliteArray as value, each an expression of no affinity, as a bound
-// parameter is (sqliteMember): value itself for one column, its elements
-// for several, which json_extract reads.
+// sqliteArray as value (sqliteArrayMembers).
 func (s keySetOn) sqliteMembers(value string) []string {
-	out := make([]string, len(s.fields))
-	if len(s.fields) == 1 {
+	members := sqliteArrayMembers(value, len(s.fields))
+	return members
+}
+
+// sqliteArrayMembers are each of a key's n columns' member, json_each
+// reading the key from a JSON array as value, each an expression of no
+// affinity, as a bound parameter is (sqliteMember): value itself for one
+// column, its elements for several, which json_extract reads.
+func sqliteArrayMembers(value string, n int) []string {
+	out := make([]string, n)
+	if n == 1 {
 		out[0] = sqliteMember(value)
 		return out
 	}
-	for i := range s.fields {
+	for i := range n {
 		out[i] = "json_extract(" + value + ", '$[" + strconv.Itoa(i) + "]')"
 	}
 	return out
