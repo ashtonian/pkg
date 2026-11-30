@@ -143,11 +143,11 @@ func TestTagKeys(t *testing.T) {
 	}{
 		{tag: ``, keys: nil, offset: -1},
 		{tag: `json:"a"`, keys: []string{"json"}, offset: -1},
-		{tag: `json:"a" db:"b"  parse:"filter,sort" `, keys: []string{"json", "db", "parse"}, offset: -1},
+		{tag: `json:"a" db:"b"  quarry:"filter,sort" `, keys: []string{"json", "db", "quarry"}, offset: -1},
 		{tag: `json:"a"db:"b"`, keys: []string{"json", "db"}, offset: -1},
 		{tag: `x:"a\"b"`, keys: []string{"x"}, offset: -1},
-		{tag: `json:"a" parse: "filter"`, offset: 9},
-		{tag: `json:"a" parse`, offset: 9},
+		{tag: `json:"a" quarry: "filter"`, offset: 9},
+		{tag: `json:"a" quarry`, offset: 9},
 		{tag: `json:"a`, offset: 5},
 		{tag: `json:a`, offset: 0},
 		{tag: "json:\"a\"\tdb:\"b\"", offset: 8},
@@ -183,7 +183,7 @@ type tagKeysInner struct {
 // shadowed and skipped fields alike.
 func TestTagKeys_OnDeclarationsAndFields(t *testing.T) {
 	type row struct {
-		ID           int    `json:"id" db:"id,pk" parse:"filter"`
+		ID           int    `json:"id" db:"id,pk" quarry:"filter"`
 		Hidden       string `json:"-" db:"hidden"`
 		Plain        int
 		tagKeysInner `json:",inline" note:""`
@@ -192,7 +192,7 @@ func TestTagKeys_OnDeclarationsAndFields(t *testing.T) {
 	}
 	schema := schemaFor[row](t, engine(t, gowalker.WithJSONFields("json", gowalker.KeepHidden())))
 	want := map[string][]string{
-		"ID": {"json", "db", "parse"}, "Hidden": {"json", "db"}, "Plain": nil, "tagKeysInner": {"json", "note"},
+		"ID": {"json", "db", "quarry"}, "Hidden": {"json", "db"}, "Plain": nil, "tagKeysInner": {"json", "note"},
 		"row.Deep": {"json", "env"}, "tagKeysInner.Deep": {"env", "default"}, "_": {"db", "check"},
 	}
 	states := map[string]gowalker.DeclarationState{}
@@ -252,7 +252,7 @@ func TestTagKeys_OnDeclarationsAndFields(t *testing.T) {
 // reads, a skipped one included, naming the type and the field.
 func TestCompileRefusesUnreadableTags(t *testing.T) {
 	for _, field := range []reflect.StructField{
-		{Name: "A", Type: reflect.TypeFor[string](), Tag: `json:"a" parse: "filter,sort"`},
+		{Name: "A", Type: reflect.TypeFor[string](), Tag: `json:"a" quarry: "filter,sort"`},
 		{Name: "B", Type: reflect.TypeFor[string](), Tag: `json:"b" json:"c"`},
 		{Name: "C", Type: reflect.TypeFor[string](), Tag: `json:"-" default:"x`},
 		{Name: "d", Type: reflect.TypeFor[string](), PkgPath: "example.com/p", Tag: `db: "d"`},
