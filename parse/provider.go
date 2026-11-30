@@ -30,6 +30,9 @@ type Provider struct {
 	// capabilities are the operations the provider supports; the others
 	// are refused (supports).
 	capabilities backend.Capabilities
+	// catalog checks the resources against the database's catalog
+	// (Check); nil for a database parse reads no catalog of.
+	catalog *catalog
 }
 
 // NewProvider is for parse's provider packages, which open a provider for
@@ -38,6 +41,9 @@ func NewProvider(p backend.Provider) *Provider {
 	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, capabilities: p.Capabilities}
 	if provider.storage == nil && p.Dialect != nil {
 		provider.storage = p.Dialect
+	}
+	if p.Catalog != nil {
+		provider.catalog = newCatalog(p.Name, p.Catalog)
 	}
 	return provider
 }
@@ -131,3 +137,9 @@ func (tx *Tx) Rollback(ctx context.Context) error {
 // package takes the timeout as an option (parsesql.SettleTimeout,
 // parsepgx.SettleTimeout, parsecrdb.SettleTimeout).
 const DefaultSettleTimeout = 10 * time.Second
+
+// DefaultCatalogTimeout bounds each read of the database's catalog
+// (Provider.Check) when the PostgreSQL or CockroachDB provider is opened
+// without a catalog timeout (parsepgx.CatalogTimeout,
+// parsecrdb.CatalogTimeout).
+const DefaultCatalogTimeout = 5 * time.Second

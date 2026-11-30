@@ -125,11 +125,14 @@ func (d *tableDef) keyTypes() []core.TypeInfo {
 // untyped (a pair table's tenant column whose owner and target hold no
 // tenant). An integer's Go kind does not change what is stored, nor does a
 // storage declaration the type already implies (core.SQLDate on a date).
+// A database enum's labels, which order its values, agree too: both list
+// them alike, or neither declares one.
 func typesAgree(a, b core.TypeInfo) bool {
 	if a == (core.TypeInfo{}) || b == (core.TypeInfo{}) {
 		return true
 	}
-	ok := a.Type == b.Type && a.Elem == b.Elem && a.SQLType.IsJSON() == b.SQLType.IsJSON() && float32Column(a) == float32Column(b)
+	ok := a.Type == b.Type && a.Elem == b.Elem && a.SQLType.IsJSON() == b.SQLType.IsJSON() && float32Column(a) == float32Column(b) &&
+		a.Enum.Equal(b.Enum)
 	return ok
 }
 
@@ -150,6 +153,9 @@ func typeText(t core.TypeInfo) string {
 	}
 	if t.SQLType != "" {
 		text += " (" + string(t.SQLType) + ")"
+	}
+	if t.Enum != nil {
+		text += " of " + t.Enum.String()
 	}
 	if t.NumberKind != 0 && t.Type != core.FieldTypeArray {
 		text += " (" + t.NumberKind.String() + ")"

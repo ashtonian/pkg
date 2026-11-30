@@ -158,6 +158,17 @@ func (bud wlBudget) judge(t testing.TB, label string, plan wlPlan) {
 type wlExplainer struct {
 	engine Engine
 	db     *sql.DB
+	// forceGeneric reads the plan cache's plan under plan_cache_mode
+	// force_generic_plan, so it is the generic plan whatever auto would
+	// choose.
+	forceGeneric bool
+}
+
+// forcingGeneric is x reading the generic plan of every statement beside
+// its custom plan (forceGeneric).
+func (x wlExplainer) forcingGeneric() wlExplainer {
+	x.forceGeneric = true
+	return x
 }
 
 func newExplainer(t testing.TB, engine Engine, db *sql.DB) wlExplainer {
@@ -224,6 +235,11 @@ func (x wlExplainer) plans(t testing.TB, query string, args []any) map[string]wl
 		out["custom"] = read(simple(explain+query, args), false)
 	}
 
+	if x.forceGeneric {
+		simple("SET plan_cache_mode = force_generic_plan", nil)
+		// The connection returns to the pool after the read.
+		defer simple("RESET plan_cache_mode", nil)
+	}
 	simple("PREPARE wl_plan AS "+query, nil)
 	defer simple("DEALLOCATE wl_plan", nil)
 	// Each argument is written as a literal of the type the statement's

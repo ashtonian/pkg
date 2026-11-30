@@ -269,7 +269,7 @@ func operatorRows(t *testing.T, kept doctable.Kept) [][]string {
 	for _, ft := range fieldTypes(t) {
 		key := "not a key"
 		if core.IsKeyType(ft) {
-			key = words(filter.KeyOperators(ft))
+			key = words(filter.KeyOperators(core.TypeInfo{Type: ft}))
 		}
 		rows = append(rows, []string{string(ft), words(filter.OperatorsFor(ft, false)), words(defaults[ft]), key})
 		// The relation row says a relation compares its target's key with
@@ -282,6 +282,10 @@ func operatorRows(t *testing.T, kept doctable.Kept) [][]string {
 	}
 	schema, err := filter.GenerateFilterSchema[docRelationOwner](core.NewSchemaGenerator())
 	require.NoError(t, err)
+	level, ok := schema.RequestField("level")
+	require.True(t, ok)
+	levelKey := core.TypeInfo{Type: level.DataType, Enum: level.Enum}
+	rows = append(rows, []string{"string, `storage:\"enum\"`", words(filter.FieldOperators(level)), words(level.AllowedOperators), words(filter.KeyOperators(levelKey))})
 	tags, ok := schema.RequestField("tags")
 	require.True(t, ok)
 	rows = append(rows, []string{"relation", kept.Cell("relation", 1), words(tags.AllowedOperators), "not a key"})
@@ -305,10 +309,11 @@ func patchOperationRows(t *testing.T, _ doctable.Kept) [][]string {
 }
 
 // docRelationOwner has a relation the operator tables read their relation
-// row from.
+// row from, and a database enum the operators table reads its row from.
 type docRelationOwner struct {
-	ID   string   `json:"id"   db:"id"`
-	Tags []string `json:"tags" db:"-" parse:"filter,patch" relation:"owner_tags,owner_id,tag_id"`
+	ID    string   `json:"id"    db:"id"`
+	Tags  []string `json:"tags"  db:"-" parse:"filter,patch" relation:"owner_tags,owner_id,tag_id"`
+	Level string   `json:"level" db:"level" parse:"filter" storage:"enum" enum:"low,high"`
 }
 
 // parserOption is a row of the parser options table: the option, and the

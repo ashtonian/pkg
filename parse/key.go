@@ -51,13 +51,15 @@ func (r *resourceCore) keyColumns() keyColumns {
 }
 
 // columnTypeInfo is column's type with the storage it declares (SQLType),
-// which reads a network value's canonical text.
+// which reads a network value's canonical text, and a database enum's
+// labels, which order its values (core.TypeInfo.Enum).
 func (r *resourceCore) columnTypeInfo(column string) core.TypeInfo {
 	info := core.TypeOf(r.tableColumns[column])
 	t, ok := r.sqlTypes[column]
 	if ok {
 		info.SQLType = t
 	}
+	info.Enum = r.enums[column]
 	return info
 }
 
@@ -179,8 +181,9 @@ func (kc keyColumns) compare(a, b Key) (int, error) {
 }
 
 // checkKeyColumns refuses a key of no column, a key column listed twice,
-// one that is no column of model, and one of no scalar type
-// (core.IsKeyType), whose values have no equality to identify a row by.
+// one that is no column of model, one of no scalar type (core.IsKeyType),
+// whose values have no equality to identify a row by, and an interval,
+// whose equality the backends do not share (core.ErrIntervalKey).
 func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflect.Type) error {
 	if len(key) == 0 {
 		err := errors.New("the key names no column; PrimaryKey takes one or more")
@@ -199,6 +202,10 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 		info := core.TypeOf(t)
 		if !core.IsKeyType(info.Type) {
 			err := fmt.Errorf("key column %q is %s; a key column is a scalar", column, info.Type)
+			return err
+		}
+		if info.Type == core.FieldTypeInterval {
+			err := fmt.Errorf("key column %q is interval: %w; key the resource by another column", column, core.ErrIntervalKey)
 			return err
 		}
 	}

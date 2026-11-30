@@ -344,9 +344,11 @@ type store struct {
 	catalog
 }
 
-// openDB opens the database cfg names, builds the resources on it and seeds
-// them. The resources come first: on the memory provider they declare the
-// tables the seed writes.
+// openDB opens the database cfg names, builds the resources on it, seeds
+// them, and checks them against the database's catalog, so a declaration
+// the schema contradicts stops the server before it serves. The resources
+// come first: on the memory provider they declare the tables the seed
+// writes. The check comes last, once the seed has created the tables.
 func openDB(ctx context.Context, cfg dbSettings) (*store, error) {
 	db, err := parseprovider.Open(ctx, cfg.Provider,
 		parsesql.Choice(cfg.SQLite), parsepgx.Choice(cfg.Postgres), parsecrdb.Choice(cfg.Cockroach), parsememory.Choice(cfg.Memory))
@@ -356,6 +358,9 @@ func openDB(ctx context.Context, cfg dbSettings) (*store, error) {
 	cat, err := newCatalog(db.Provider())
 	if err == nil {
 		err = seed(ctx, db)
+	}
+	if err == nil {
+		err = db.Provider().Check(ctx)
 	}
 	if err != nil {
 		return nil, errors.Join(err, db.Close())

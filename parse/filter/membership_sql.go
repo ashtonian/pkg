@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -34,6 +35,19 @@ func (b *SQLBuilder) buildMember(s *buildState, node *FilterNode) (string, error
 	}
 	member := keyOperand(b.dialect, node.Field) + " IN " + sub
 	return member, nil
+}
+
+// lookupRenderFailed is err, the dialect's failure to render a lookup's
+// condition on subject (a column or a key's columns): a table whose catalog
+// the dialect lacks (core.ErrCatalogUnchecked) stays that, which reading
+// the catalog cures; anything else is the policy's fault (invalidLookup).
+func lookupRenderFailed(subject string, err error) error {
+	if errors.Is(err, core.ErrCatalogUnchecked) {
+		unchecked := fmt.Errorf("%s: %w", subject, err)
+		return unchecked
+	}
+	invalid := invalidLookup(fmt.Sprintf("%s: %v", subject, err))
+	return invalid
 }
 
 // lookupSQL renders a lookup as the subquery `(SELECT project FROM table
@@ -129,7 +143,7 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		}
 		sql, err := b.dialect.Condition(column, OpEq, values[0], bind)
 		if err != nil {
-			err = invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			err = lookupRenderFailed(fmt.Sprintf("lookup column %q", c.Column), err)
 			return "", err
 		}
 		return sql, nil
@@ -141,10 +155,11 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		if err != nil {
 			return "", err
 		}
+		column.stored = ColumnRef{Table: lookupTable, Column: c.Column}
 		sql, err := b.dialect.memberSet(column, members, true, bind)
 		if err != nil {
 			// The lookup is the server's: its values are no request's fault.
-			err = invalidLookup(fmt.Sprintf("lookup column %q: %v", c.Column, err))
+			err = lookupRenderFailed(fmt.Sprintf("lookup column %q", c.Column), err)
 			return "", err
 		}
 		return sql, nil
@@ -164,7 +179,7 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		}
 		sql, err := b.dialect.keyIn(lookupTable, q, c.Columns, types, keys, true, bind)
 		if err != nil {
-			err = invalidLookup(fmt.Sprintf("lookup key (%s): %v", strings.Join(c.Columns, ", "), err))
+			err = lookupRenderFailed(fmt.Sprintf("lookup key (%s)", strings.Join(c.Columns, ", ")), err)
 			return "", err
 		}
 		return sql, nil

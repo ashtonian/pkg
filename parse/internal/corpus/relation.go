@@ -136,6 +136,7 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 
 	var lq *filter.ListQuery
 	if b.engine != Memory {
+		parsetest.Checked(t, provider)
 		var err error
 		lq, err = p.ListQuery()
 		require.NoError(t, err)
@@ -324,7 +325,7 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 
 	t.Run("resolved outside SQL", func(t *testing.T) {
 		b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
-		store, lookups := resolvedStores(t, db, b.dialect, "crx_bins", "crx_stock", "crx_moves", "crx_tags", "crx_stock_tags")
+		store, lookups := resolvedStores(t, db, b, "crx_bins", "crx_stock", "crx_moves", "crx_tags", "crx_stock_tags")
 		assertResolvedFilters(t, store, lookups, g.stock,
 			`{"moves":{"$some":{"code":"in"}}}`, `{"moves":{"$none":{}}}`, `{"tags":{"$some":{"label":"Blue"}}}`,
 			`{"tags":{"$none":{"id":"red"}}}`, `{"tags":"red"}`, `{"tags":{"$nin":["red"]}}`, `{"tags":{"$null":true}}`,
@@ -428,7 +429,7 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 
 		t.Run("resolved outside SQL", func(t *testing.T) {
 			b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
-			store, lookups := resolvedStores(t, db, b.dialect, "crx_tags", "crx_stock_tags")
+			store, lookups := resolvedStores(t, db, b, "crx_tags", "crx_stock_tags")
 			assertResolvedFilters(t, store, lookups, tags, `{"stock":{"$null":false}}`, `{"stock":{"$null":true}}`)
 			assertResolvedIncludes(t, lookups, tags, "stock")
 		})
@@ -600,7 +601,8 @@ func declaredRelations(t *testing.T, engine Engine) {
 func declaredRelationsMemberships(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, db := loadRelations(t, b)
-		runRelationMemberships(t, parsetest.RelationResources(t, p), b.dialect, db)
+		typed := b.typed(t, db)
+		runRelationMemberships(t, parsetest.RelationResources(t, p), typed.dialect, db)
 	})
 }
 
@@ -732,6 +734,7 @@ func relationList[T any](t *testing.T, b sqlBackend, r *parse.Resource[T], db *s
 		itemIDs := parsetest.ItemIDs(listPage(t, r, req, s).Items, id)
 		return itemIDs
 	}
+	parsetest.Checked(t, r.Provider())
 	plan, err := r.BuildList(req, s)
 	require.NoError(t, err)
 	iDs := rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))
@@ -750,6 +753,7 @@ func runRelationMemberships(t *testing.T, r parsetest.RelResources, d filter.Dia
 		t.Run(tc.name, func(t *testing.T) {
 			q := url.Values{filter.ParamFilter: {tc.filter}, filter.ParamPageSize: {"50"}}
 			scope := parsetest.RelationScopeT1()
+			parsetest.Checked(t, r.Devices.Provider())
 			var plan *parse.ListPlan
 			if tc.assets {
 				scope = parse.Scope{Tenant: "t1"}
@@ -929,6 +933,7 @@ func runRelationIncludes(t *testing.T, b sqlBackend, r parsetest.RelResources, d
 		assert.ErrorIs(t, err, filter.ErrRelatedPolicyRequired, "a policy-scoped include needs the target's policy")
 		return
 	}
+	parsetest.Checked(t, r.Devices.Provider())
 	plan, err := r.Devices.BuildList(req, parsetest.RelationScopeT1())
 	require.NoError(t, err)
 	queries, err := r.Devices.IncludeQueries(plan, []parse.Key{{"d1"}, {"d2"}, {"d3"}, {"d4"}})
@@ -968,6 +973,7 @@ func runRelationFacets(t *testing.T, b sqlBackend, r parsetest.RelResources, db 
 		assert.Equal(t, want, pageCounts(listPage(t, r.Devices, req, parsetest.RelationScopeT1()).Facets))
 		return
 	}
+	parsetest.Checked(t, r.Devices.Provider())
 	plan, err := r.Devices.BuildList(req, parsetest.RelationScopeT1())
 	require.NoError(t, err)
 	require.NotNil(t, plan.Facets)
@@ -1017,12 +1023,14 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 		return scope
 	}
 	list := func(t *testing.T, owner interface {
+		Provider() *parse.Provider
 		ParseList(url.Values) (*parse.ListRequest, error)
 		BuildList(*parse.ListRequest, parse.Scope) (*parse.ListPlan, error)
 	}, q url.Values, s parse.Scope) *parse.ListPlan {
 		t.Helper()
 		req, err := owner.ParseList(q)
 		require.NoError(t, err)
+		parsetest.Checked(t, owner.Provider())
 		plan, err := owner.BuildList(req, s)
 		require.NoError(t, err)
 		return plan
@@ -1099,6 +1107,7 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r parsetest.RelResourc
 			assert.ErrorIs(t, err, parse.ErrUnsupported, "raw policy SQL runs on no table of a provider that runs no SQL")
 			return
 		}
+		parsetest.Checked(t, assets.Provider())
 		_, err = assets.BuildList(req, raw)
 		assert.ErrorContains(t, err, "raw SQL cannot be applied to the aliased relation table")
 	})
@@ -1166,16 +1175,18 @@ type resolvedLookup interface {
 	filter.IncludeLookup
 }
 
-// resolvedStores loads tables into memory and names each lookup.
-func resolvedStores(t *testing.T, db *sql.DB, d filter.Dialect, tables ...string) (governedMemory, map[string]resolvedLookup) {
+// resolvedStores loads tables into memory and names each lookup: the SQL
+// lookup's compiled for b's dialect typed by their catalog.
+func resolvedStores(t *testing.T, db *sql.DB, b sqlBackend, tables ...string) (governedMemory, map[string]resolvedLookup) {
 	t.Helper()
 	store := governedMemory{}
 	for _, table := range tables {
-		store[table] = append(store[table], dbtest.QueryRows[map[string]any](t, db, "SELECT * FROM "+d.QuoteIdent(table))...)
+		store[table] = append(store[table], dbtest.QueryRows[map[string]any](t, db, "SELECT * FROM "+b.dialect.QuoteIdent(table))...)
 	}
+	typed := b.typed(t, db)
 	lookups := map[string]resolvedLookup{
 		"memory": store,
-		"sql":    sqlMembershipLookup{t: t, d: d, db: db},
+		"sql":    sqlMembershipLookup{t: t, d: typed.dialect, db: db},
 	}
 	return store, lookups
 }

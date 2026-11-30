@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"reflect"
 	"regexp"
 	"slices"
@@ -25,8 +26,8 @@ var rawPlaceholderRe = regexp.MustCompile(`\$(\d+)`)
 // lists, facets and includes here, for patches (the methods
 // patch.SQLDialect and patch.RelationDialect name), and for a row scan
 // (StoresAsText). Nothing chooses SQL by which dialect it has, so a SQL
-// provider is one type implementing Dialect; PostgresDialect and
-// SQLiteDialect are the two there are.
+// provider is one type implementing Dialect; PostgresDialect,
+// CockroachDialect and SQLiteDialect are the three there are.
 type Dialect interface {
 	dialect.Dialect
 
@@ -100,6 +101,26 @@ type Dialect interface {
 	// database's driver takes them.
 	MarshalValue(value any, t core.TypeInfo) (any, error)
 
+	// WithCatalog is the dialect binding the parameters its database
+	// cannot type itself as catalog, the database's own catalog of the
+	// columns statements compare them with or write them to, declares
+	// those columns typed: a SQL provider compiles each request for the
+	// dialect its check's catalog types (parse.Provider.Check), and a
+	// statement compiled for the dialect without one binds as the database
+	// types it. CockroachDialect casts what CockroachDB types otherwise; a
+	// dialect whose database types every parameter is itself.
+	WithCatalog(catalog core.Catalog) Dialect
+
+	// Typed reports whether the dialect binds the parameters of a
+	// statement over tables as its database takes them in every execution
+	// mode: nil for a dialect whose database types every parameter itself,
+	// and for CockroachDialect once its catalog (WithCatalog) holds each of
+	// tables; otherwise an error wrapping core.ErrCatalogUnchecked that
+	// names each table it lacks. The SQL providers compile no statement over
+	// a resource's tables that it refuses. tables may name a table more
+	// than once.
+	Typed(tables iter.Seq[string]) error
+
 	// elementRows is a FROM item yielding a row aliased alias per element
 	// of the array f holds — a JSON array document, an array path member or
 	// an array column — and none when f holds no array. `$some` / `$none`,
@@ -147,6 +168,15 @@ type Dialect interface {
 	// a decimal through DecimalOrder and a date by its calendar day. Two
 	// key columns are equal where their operands are.
 	KeyOperand(expr string, t core.TypeInfo) string
+	// EquatedKey renders key column c, typed t, as a statement reads it
+	// where it equates c with other, before KeyOperand: c.Expr, but on
+	// CockroachDB, which compares no CITEXT with a STRING, a CITEXT
+	// column equated with a column of another type is read as a STRING,
+	// so the two compare as PostgreSQL resolves citext = text, byte for
+	// byte. A key of a type that holds no text, or a side no column holds,
+	// reads as it is; otherwise a CockroachDB dialect without the catalog
+	// of either column's table refuses it with core.ErrCatalogUnchecked.
+	EquatedKey(c, other core.KeyColumn, t core.TypeInfo) (string, error)
 
 	// StoredKeyValue is a key column of type t's canonical value
 	// (core.NormalizeScalar) as the database holds it, so two values the
@@ -194,6 +224,26 @@ type Dialect interface {
 	// cannot render as FacetKeys gives them, wrapping
 	// ErrUnsupportedDialect; nil for any facet it keys.
 	checkTermsFacet(f *FieldSchema) error
+	// checkKeyType refuses a key column of type t whose values the dialect
+	// cannot order as CompareKeyValues orders them, wrapping
+	// ErrUnsupportedDialect; nil for any key it orders.
+	checkKeyType(t core.FieldType) error
+	// networkOrder renders expr, an inet or cidr value of type t (a key
+	// column or a bound of one), as what orders it as core.NetworkKey
+	// does: the family, the network address, the prefix length, then the
+	// address.
+	networkOrder(expr string, t core.FieldType) string
+	// intervalOrder renders o, an interval operand, as what compares
+	// intervals as PostgreSQL does, by value (core.IntervalKey): a month as
+	// 30 days and a day as 24 hours, so P1M, P30D and PT720H are equal, and
+	// in PostgreSQL's interval order. FieldExpr reads an interval through
+	// it, and filters compare its bound values through it, so an index on
+	// the column's rendering serves equality and sets.
+	intervalOrder(o intervalOperand) string
+	// enumOrder renders expr, a label of database enum e (a column of it,
+	// or a bound of one), as what orders it by its position among e's
+	// labels.
+	enumOrder(expr string, e *core.Enum) string
 	// numberKey renders an int, float or decimal field's value as its
 	// terms facet key: the canonical decimal text (core.DecimalText)
 	// FacetKeys gives the same value.
@@ -227,15 +277,17 @@ type Dialect interface {
 	search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error)
 
 	// The SQL a patch writes, documented method by method where patch
-	// consumes it (patch.SQLDialect, patch.RelationDialect): a changed
-	// column's condition, written whole or by its members, an RFC 7396
-	// merge, a native array append, a JSON document member's read, set,
-	// removal and preconditions, and the rows a pair table's insert reads
-	// when no target table holds its values.
+	// consumes it (patch.SQLDialect, patch.RelationDialect): a value
+	// written whole as its column takes it, a changed column's condition,
+	// written whole or by its members, an RFC 7396 merge, a native array
+	// append, a JSON document member's read, set, removal and
+	// preconditions, and the rows a pair table's insert reads when no
+	// target table holds its values.
+	AssignedParam(table, column, param string) (string, error)
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	ChangedDocumentCondition(column, doc string) (string, error)
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
-	ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
+	ArrayAppend(table, column, array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
 	MemberDocument(expr string) (string, error)
 	SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error)
 	RemoveMember(doc string, member []string, bind func(any) string) (string, error)
@@ -330,6 +382,49 @@ func decimalComparison(d Dialect, field *FieldSchema, op FilterOperator, value a
 		return param
 	}
 	sql, ok, err = comparison(d.DecimalOrder(fieldDecimal(d, field)), op, value, param)
+	return sql, ok, err
+}
+
+// intervalOperand is what an interval is compared from: a column, an array
+// column's element or an element path's member, as the database holds the
+// value (intervalColumn), or an expression holding an interval's canonical
+// ISO 8601 text, a bound parameter or a set's member (intervalParam). A
+// dialect renders either as what compares intervals by value
+// (Dialect.intervalOrder).
+type intervalOperand struct {
+	sql  string
+	text bool
+}
+
+// intervalColumn is the interval value expr reads as the database holds it.
+func intervalColumn(expr string) intervalOperand {
+	o := intervalOperand{sql: expr}
+	return o
+}
+
+// intervalParam is expr, which holds an interval's canonical ISO 8601 text
+// (core.Interval.String).
+func intervalParam(expr string) intervalOperand {
+	o := intervalOperand{sql: expr, text: true}
+	return o
+}
+
+// intervalComparison renders an interval field's equality: the field, which
+// FieldExpr reads through Dialect.intervalOrder, and the value's canonical
+// text, bound as a parameter and read through it too. ok is false for any
+// other operator.
+func intervalComparison(d Dialect, field *FieldSchema, op FilterOperator, value any, bind func(any) string) (sql string, ok bool, err error) {
+	switch op {
+	case OpEq, OpNe:
+	default:
+		return "", false, nil
+	}
+	param := func(v any) string {
+		order := d.intervalOrder(intervalParam(bind(v)))
+		return order
+	}
+	expr := FieldExpr(d, field)
+	sql, ok, err = comparison(expr, op, value, param)
 	return sql, ok, err
 }
 
@@ -690,7 +785,11 @@ func checkStartParam(n int) error {
 
 // SQLBuilder generates parameterized SQL from a filter AST using a dialect.
 type SQLBuilder struct {
-	schema     *ResourceSchema
+	schema *ResourceSchema
+	// table is the table schema's rows are read from, as the catalog
+	// knows it, where the statement reads it through an alias, schema's
+	// Name: a relation's target under its predicate (rowsTable).
+	table      string
 	dialect    Dialect
 	startParam int
 	scope      relationScope
@@ -759,6 +858,24 @@ func NewSQLBuilder(schema *ResourceSchema, dialect Dialect, opts ...SQLBuilderOp
 		related:    cfg.related,
 	}
 	return sqlBuilder
+}
+
+// rowsTable is the table b's schema reads its rows from, as the catalog
+// knows it: the aliased table's (SQLBuilder.table), or the schema's Name.
+func (b *SQLBuilder) rowsTable() string {
+	if b.table != "" {
+		return b.table
+	}
+	return b.schema.Name
+}
+
+// targetTable is the table rel's target rows are read from: its target
+// table, or a has-many's join table, which holds them.
+func targetTable(rel *core.RelationSchema) string {
+	if rel.TargetTable != "" {
+		return rel.TargetTable
+	}
+	return rel.JoinTable
 }
 
 // Build walks the AST and generates a parameterized SQL WHERE clause. A

@@ -3,16 +3,20 @@
 package parsecrdb_test
 
 import (
+	"context"
 	"database/sql"
 	"flag"
+	"fmt"
 	"maps"
 	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/corpus"
 	"github.com/ashtonian/pkg/parse/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/parse/parsecrdb"
@@ -35,8 +39,62 @@ func TestCorpus(t *testing.T) {
 // corpusEngine is this provider as the corpus and its workload run it.
 func corpusEngine() corpus.Engine {
 	callerTx := pgxtest.CallerTx(parsecrdb.Tx)
-	engine := corpus.Engine{Kind: corpus.Cockroach, Open: openCorpusDB, CallerTx: callerTx, SimpleQuery: pgxtest.SimpleQuery}
+	engine := corpus.Engine{
+		Kind: corpus.Cockroach, Open: openCorpusDB, CallerTx: callerTx, SimpleQuery: pgxtest.SimpleQuery,
+		ReadCatalog: readCorpusCatalog,
+	}
 	return engine
+}
+
+// readCorpusCatalog reads the catalog of every table of conn's schema, on
+// conn, a database/sql connection on pgx's stdlib driver, as an
+// application compiling for filter.CockroachDialect itself reads it
+// (parsecrdb.ReadCatalog).
+func readCorpusCatalog(ctx context.Context, conn *sql.Conn) (core.Catalog, error) {
+	tables, err := corpusTables(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	var catalog core.Catalog
+	err = conn.Raw(func(driverConn any) error {
+		c, ok := driverConn.(*stdlib.Conn)
+		if !ok {
+			notPgx := fmt.Errorf("not a pgx stdlib connection: %T", driverConn)
+			return notPgx
+		}
+		var err error
+		catalog, err = parsecrdb.ReadCatalog(ctx, c.Conn(), tables...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return catalog, nil
+}
+
+// corpusTables names the tables and views of conn's current schema, which
+// a case's fixtures create.
+func corpusTables(ctx context.Context, conn *sql.Conn) ([]string, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()`)
+	if err != nil {
+		err = fmt.Errorf("listing the schema's tables: %w", err)
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var table string
+		err = rows.Scan(&table)
+		if err != nil {
+			return nil, err
+		}
+		tables = append(tables, table)
+	}
+	err = rows.Err()
+	if err != nil {
+		return nil, err
+	}
+	return tables, nil
 }
 
 // openCorpusDB opens a fresh schema of the CockroachDB test server, on a
@@ -53,8 +111,13 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { pgxtest.ClosePool(t, pool) })
-	providerOn, db := crdbtest.ProviderOn(t, pool,
+	opts := []parsecrdb.Option{
 		parsecrdb.ContainmentMaxValues(v.ContainmentMaxValues), parsecrdb.SettleTimeout(v.Settle),
-		parsecrdb.Observer(v.Observer))
+		parsecrdb.Observer(v.Observer),
+	}
+	if v.CatalogTimeout > 0 {
+		opts = append(opts, parsecrdb.CatalogTimeout(v.CatalogTimeout))
+	}
+	providerOn, db := crdbtest.ProviderOn(t, pool, opts...)
 	return providerOn, db
 }

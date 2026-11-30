@@ -612,6 +612,21 @@ func (s Scope) governed() bool {
 	return governed
 }
 
+// lookupTables are the tables s's policies read through their membership
+// lookups (filter.PolicyConstraints.LookupTables), its governance's, its
+// policy's and each related table's, sorted, each once: tables no resource
+// need name, whose catalog a request reads before it compiles
+// (resourceCore.ready).
+func (s Scope) lookupTables() []string {
+	tables := slices.Concat(s.Governance.LookupTables(), s.Policy.LookupTables())
+	for _, related := range s.Related {
+		tables = append(tables, related.LookupTables()...)
+	}
+	slices.Sort(tables)
+	tables = slices.Compact(tables)
+	return tables
+}
+
 // Statement is one parameterized SQL statement.
 type Statement struct {
 	SQL  string
@@ -648,12 +663,17 @@ type ListPlan struct {
 // tenant floor (or governance), soft-delete masking and policy ANDed with
 // the request's filter, the request's sort with the key as the final keyset
 // column, the cursor's seek, search, and the count and facets when asked.
-// The SQL is the provider's dialect's. A nil req is a first page with no
-// filter; a request another resource parsed, a WithPaths view's or its
-// base's included, is ErrForeign. A provider that compiles no SQL refuses
-// it (ErrUnsupported). A request that expands relations (Expand) is
-// refused: List and ListPartial read an expansion's rows, which BuildList
-// compiles no statement for.
+// The SQL is the provider's dialect's, its parameters typed by the catalog
+// the provider's checks have read (Provider.Check), so that CockroachDB
+// takes them in every pgx execution mode: on CockroachDB, a resource whose
+// tables no check has read yet is ErrCatalogUnchecked, never a statement
+// binding parameters CockroachDB types itself, so call Provider.Check once
+// every resource is built and related, then build. A nil req is a first page
+// with no filter; a request another resource parsed, a WithPaths view's or
+// its base's included, is ErrForeign. A provider that compiles no SQL
+// refuses it (ErrUnsupported). A request that expands relations (Expand)
+// is refused: List and ListPartial read an expansion's rows, which
+// BuildList compiles no statement for.
 func (r *resourceCore) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
 	expansions := req.expansions()
 	if len(expansions) > 0 {
@@ -695,9 +715,10 @@ func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
 // composeList composes req under scope s (BuildList) as the provider's
 // executor runs it: the floor, governance and policy merged into the
 // request's filter (filter.ComposeConstraints), the keyset, cursor, limit,
-// search, count and facets, at the request's instant, and the scope its
-// relations are reached under. A search on a provider without search is
-// ErrUnsupported.
+// search, count and facets, at the request's instant, the scope its
+// relations are reached under, and the catalog its statements are typed
+// by, what the provider's checks have read so far (Provider.typing). A
+// search on a provider without search is ErrUnsupported.
 func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListRequest, error) {
 	if req == nil {
 		req = &ListRequest{pageSize: r.pageSize, now: r.cfg.Now(), schema: r.filterSchema}
@@ -767,7 +788,7 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 		})
 		return del
 	})
-	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand)}
+	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand), Catalog: r.provider.typing()}
 	return composed, nil
 }
 
@@ -971,7 +992,10 @@ func (r *resourceCore) ParseSort(sortParam string) (*filter.SortResult, error) {
 // parser's config, so ListFilter input is held to the same limits, codec
 // and clock as ParseFilter. When the type declares `parse:"...,search"`
 // fields, a ListSearch query composes the dialect's search predicate. A
-// computed column (ReadExpr) compiles as its expression. The error is
+// computed column (ReadExpr) compiles as its expression. Its parameters are
+// typed as BuildList's are, by the catalog the provider's checks have read
+// when it is called, and on CockroachDB it is ErrCatalogUnchecked until
+// Provider.Check has read the resource's tables. The error is otherwise
 // filter.NewListQuery's, for a key the list cannot end its keyset on, or
 // ErrUnsupported on a provider that compiles no SQL.
 func (r *resourceCore) ListQuery() (*filter.ListQuery, error) {
@@ -979,7 +1003,11 @@ func (r *resourceCore) ListQuery() (*filter.ListQuery, error) {
 	if err != nil {
 		return nil, err
 	}
-	query, err := newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, r.dialect, r.cfg)
+	typed, err := sqlplan.Typed(r.dialect, r.provider.typing(), r.desc)
+	if err != nil {
+		return nil, err
+	}
+	query, err := newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, typed, r.cfg)
 	return query, err
 }
 

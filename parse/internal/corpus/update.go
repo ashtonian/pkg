@@ -323,7 +323,8 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	r := parsetest.UpdateBatchResource(t, provider)
 	if b.engine != Memory {
 		jsonType := b.columnType(core.TypeInfo{Type: core.FieldTypeJSON})
-		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT)`)
+		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT)`,
+			`CREATE TABLE batch_tags (row_id BIGINT NOT NULL, tag_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (row_id, tag_id, tenant_id))`)
 	}
 	table := sqlTable{name: "batch_rows", key: []string{"id"}, columns: []sqlColumn{
 		column[int64]("id").required(), column[string]("tenant_id").required(), column[*string]("reference"), column[int64]("version").required(),
@@ -360,6 +361,7 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	opts := []parse.UpdateOption{parse.SkipUnchanged(), parse.Stamp("updated_at", stamp), parse.Increment("version")}
 	limits := parse.UpdateBatchLimits{MaxParameters: 40}
 	if b.engine != Memory {
+		parsetest.Checked(t, r.Provider())
 		plan, err := r.BuildUpdateBatch(requests, parse.Scope{Tenant: "t1"}, limits, opts...)
 		require.NoError(t, err)
 		require.Greater(t, len(plan.Chunks), 1)
@@ -524,6 +526,7 @@ func ownerRows(t *testing.T, b sqlBackend, r *parse.Resource[parsetest.Gadget], 
 		rows := slices.Concat(res.Changed, res.Unchanged)
 		return rows
 	}
+	parsetest.Checked(t, r.Provider())
 	plan, err := r.BuildUpdate(p, target, scope, opts...)
 	require.NoError(t, err)
 	require.True(t, plan.Writes)
@@ -689,6 +692,7 @@ func buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched(t *testing.T, engine E
 		p, err := r.ParseMergePatch([]byte(`{"tags":["blue","green"]}`))
 		require.NoError(t, err)
 		if b.engine != Memory {
+			parsetest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, parse.ByIDs("g1", "h1", "g3"), parse.Scope{Tenant: "t1"})
 			require.NoError(t, err)
 			assert.True(t, plan.Writes)
@@ -719,6 +723,7 @@ func buildUpdateColumnsAndRelationsTogether(t *testing.T, engine Engine) {
 		p, err := r.ParseMergePatch([]byte(`{"name":"both","tags":["blue"]}`))
 		require.NoError(t, err)
 		if b.engine != Memory {
+			parsetest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, parse.ByID("g1"), parse.Scope{Tenant: "t1"})
 			require.NoError(t, err)
 			assert.True(t, strings.HasPrefix(plan.Owner.SQL, `UPDATE "gadgets" SET `))
@@ -740,6 +745,7 @@ func buildUpdateAnEmptyPatchIsAScopedRead(t *testing.T, engine Engine) {
 		p, err := r.ParseMergePatch([]byte(`{}`))
 		require.NoError(t, err)
 		if b.engine != Memory {
+			parsetest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, parse.ByIDs("g1", "h1"), parse.Scope{Tenant: "t1"})
 			require.NoError(t, err)
 			assert.False(t, plan.Writes)
@@ -762,6 +768,7 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 	ctx := t.Context()
 	p, err := r.ParseMergePatch([]byte(`{"tags":["blue"]}`))
 	require.NoError(t, err)
+	parsetest.Checked(t, provider)
 	plan, err := r.BuildUpdate(p, parse.ByID("g1"), parse.Scope{Tenant: "t1"})
 	require.NoError(t, err)
 

@@ -19,7 +19,9 @@ import (
 //
 // The provider calls StageStart before the stage runs and StageEnd once
 // with the context StageStart returned, from the goroutine that runs the
-// request; stages of concurrent requests are reported concurrently, so an
+// request, or, for the catalog check's read (OperationCheck), which
+// answers every request waiting on it, from a goroutine of its own;
+// stages of concurrent requests are reported concurrently, so an
 // Observer must be safe for concurrent use. A stage of a pipelined batch
 // (parsepgx, parsecrdb) starts when the batch is sent and ends when its
 // result is read, so the stages of one batch overlap. Neither method may
@@ -29,9 +31,14 @@ import (
 // in its sink would, and the provider still leaves nothing held: a
 // transaction the request began is rolled back, and a connection, the
 // memory provider's writer or a transaction's lock goes back as the panic
-// unwinds, so the next request proceeds. A nil Observer is none; a typed
-// nil pointer is an Observer whose methods are called, and is a
-// programming error unless they are written for a nil receiver.
+// unwinds, so the next request proceeds. A panic in the catalog check's
+// read panics the request that started the read and fails every other
+// request waiting on it with parse.CatalogPanicError, which holds the
+// panic's value and stack; once the request that started it has stopped
+// waiting, it ends the process, since no request remains to take it. A
+// nil Observer is none; a typed nil pointer is an Observer whose methods
+// are called, and is a programming error unless they are written for a
+// nil receiver.
 type Observer interface {
 	// StageStart returns the context the stage runs under: ctx, or ctx
 	// with a span or a start time added. A SQL provider runs a statement
@@ -56,6 +63,10 @@ const (
 	// OperationTransaction is the begin, commit and rollback of a
 	// transaction a provider began (parse.Provider.Begin).
 	OperationTransaction Operation = "transaction"
+	// OperationCheck is the read of the database's catalog that checks
+	// what resources declare of their columns (parse.Provider.Check, and
+	// a resource's first request).
+	OperationCheck Operation = "check"
 )
 
 // StageName is what a stage does: the statement a SQL provider sends, or
@@ -95,6 +106,9 @@ const (
 	StageRollbackToSavepoint StageName = "rollback to savepoint"
 	StageRollback            StageName = "rollback"
 	StageCommit              StageName = "commit"
+	// StageCatalog reads the database's catalog of the columns of the
+	// tables a check covers (OperationCheck).
+	StageCatalog StageName = "catalog"
 )
 
 // Stage is one stage a provider runs. Every field is the provider's,

@@ -325,7 +325,7 @@ func (l *lister) keyOrdered() bool {
 	}
 	for i, k := range l.keys {
 		typ := l.def.columns[l.def.key[i]].typ
-		keyType := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind}
+		keyType := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind, Enum: k.Enum}
 		if l.keyAt[i] != l.def.key[i] || k.Path != nil || k.Direction != l.keys[0].Direction || typ == (core.TypeInfo{}) || !typesAgree(typ, keyType) {
 			return false
 		}

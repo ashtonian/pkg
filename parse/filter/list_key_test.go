@@ -31,6 +31,7 @@ func TestNewListQuery_RequiresATypedKey(t *testing.T) {
 		"empty column":    {keyed(func(s *filter.ResourceSchema) { s.PrimaryKey = []string{"id", ""} }), nil, "empty key column"},
 		"second unknown":  {keyed(func(s *filter.ResourceSchema) { s.PrimaryKey = []string{"id", "nope"} }), nil, `key "nope" is no sort, filter or system field`},
 		"untyped":         {keyed(func(s *filter.ResourceSchema) { s.SystemFields["id"].DataType = "" }), nil, "declares no type"},
+		"interval":        {keyed(func(s *filter.ResourceSchema) { s.SystemFields["id"].DataType = core.FieldTypeInterval }), nil, `key "id" is interval`},
 		"computed": {keyed(func(*filter.ResourceSchema) {}), &filter.SortSchema{Fields: map[string]*filter.SortFieldSchema{
 			"id": {Expr: "lower(items.id)", DataType: core.FieldTypeString},
 		}}, "is computed"},

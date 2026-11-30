@@ -20,14 +20,58 @@ import (
 	"github.com/ashtonian/pkg/parse/internal/backend"
 )
 
-// Provider is the backend.Provider of a SQL provider named name, whose
-// statements compile for d and run on db, each statement that settles an
-// update bounded by settle (Settle), positive, and each stage reported to
-// o as name's, nil for none. A SQL provider supports every capability.
-func Provider(name string, d filter.Dialect, db DB, settle time.Duration, o core.Observer) backend.Provider {
-	e := executor{observing: backend.NewObserving(name, o), conn: db, dialect: d, settle: settle}
-	p := backend.Provider{Name: name, Dialect: d, DB: database{executor: e, db: db}, Capabilities: backend.AllCapabilities}
+// Config is a SQL provider's parts (Provider).
+type Config struct {
+	// Name is the provider's name (parse.Provider.Name), the one its
+	// stages are reported under.
+	Name string
+	// Dialect is the one the provider's statements compile for, and DB
+	// the database they run on.
+	Dialect filter.Dialect
+	DB      DB
+	// Settle bounds each statement that settles an update (Settle); it
+	// must be positive.
+	Settle time.Duration
+	// Observer is told of every stage; nil for none.
+	Observer core.Observer
+	// Catalog reads the database's catalog for the root package's check
+	// (backend.CatalogReader); nil for a database parse reads none of
+	// (SQLite).
+	Catalog Catalog
+}
+
+// Catalog reads the catalog of a provider's database: the columns of
+// tables, in one statement, a stage of op (core.StageCatalog), bounded by
+// the provider's catalog timeout (backend.CatalogReader).
+type Catalog interface {
+	ReadCatalog(ctx context.Context, op backend.Request, tables []string) (core.Catalog, error)
+}
+
+// Provider is the backend.Provider of the SQL provider cfg describes. A
+// SQL provider supports every capability.
+func Provider(cfg Config) backend.Provider {
+	observing := backend.NewObserving(cfg.Name, cfg.Observer)
+	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle}
+	p := backend.Provider{Name: cfg.Name, Dialect: cfg.Dialect, DB: database{executor: e, db: cfg.DB}, Capabilities: backend.AllCapabilities}
+	if cfg.Catalog != nil {
+		p.Catalog = catalogReader{observing: observing, catalog: cfg.Catalog}
+	}
 	return p
+}
+
+// catalogReader reads a database's catalog for the root package
+// (backend.CatalogReader): each read a request of operation check,
+// reported to the provider's observer as its other requests are.
+type catalogReader struct {
+	// observing is nil for a provider without an observer.
+	observing *backend.Observing
+	catalog   Catalog
+}
+
+func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (core.Catalog, error) {
+	op := c.observing.Request(table, core.OperationCheck)
+	read, err := c.catalog.ReadCatalog(ctx, op, tables)
+	return read, err
 }
 
 // NewTx is tx, a transaction of the application's own a provider package

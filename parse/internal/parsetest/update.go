@@ -204,6 +204,7 @@ func SkipUpdate(t *testing.T, r *parse.Resource[Note], body string, target parse
 	}
 	p, err := r.ParseMergePatch([]byte(body))
 	require.NoError(t, err)
+	Checked(t, r.Provider())
 	plan, err := r.BuildUpdate(p, target, parse.Scope{Tenant: "t1"}, opts...)
 	require.NoError(t, err)
 	return plan

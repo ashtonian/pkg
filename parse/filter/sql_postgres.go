@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"math"
 	"reflect"
 	"slices"
@@ -127,8 +128,18 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 			err = fmt.Errorf("field %s: %w", field.ExternalName, err)
 			return "", err
 		}
+		if field.Elem == core.FieldTypeInterval {
+			column := d.intervalArrayOrder(intervalColumn(expr))
+			contained := d.intervalArrayOrder(intervalParam(bind(array)))
+			condition := column + " @> " + contained
+			return condition, nil
+		}
 		// The parameter takes the column's array type, which reads the texts.
-		condition := expr + " @> " + bind(array)
+		param, err := d.castArray(field, bind(array))
+		if err != nil {
+			return "", err
+		}
+		condition := expr + " @> " + param
 		return condition, nil
 	}
 
@@ -170,10 +181,13 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 	compare := expr
 	var sql string
 	var ok bool
-	if field.DataType == core.FieldTypeDecimal {
+	switch field.DataType {
+	case core.FieldTypeDecimal:
 		compare = d.DecimalOrder(fieldDecimal(d, field))
 		sql, ok, err = decimalComparison(d, field, op, value, bind)
-	} else {
+	case core.FieldTypeInterval:
+		sql, ok, err = intervalComparison(d, field, op, value, bind)
+	default:
 		operand := value
 		if core.IsKeyType(field.DataType) {
 			operand, err = pgParam(core.TypeInfo{Type: field.DataType, NumberKind: field.NumberKind}, value)
@@ -223,7 +237,7 @@ func pgMemberSet(d postgresFamily, field *FieldSchema, members []any, in bool, b
 		memberSet := expr + " NOT IN (" + set + ")"
 		return memberSet, nil
 	}
-	param, err := pgSetParam(field, members, bind)
+	param, err := pgSetParam(d, field, members, bind)
 	if err != nil {
 		return "", err
 	}
@@ -975,6 +989,8 @@ func (PostgresDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema 
 func pgScalarElement(f *FieldSchema, alias string) *FieldSchema {
 	e := bound(elementOf(f))
 	if f.Path == nil {
+		// Each element is a value of the array column, which types it.
+		e.stored, _ = f.storedColumn()
 		e.Table, e.Column, e.Expr = "", "", alias+".v"
 		scalarElement := &e
 		return scalarElement
@@ -1053,11 +1069,68 @@ func pgTimestampKey(expr string) string {
 // checkTermsFacet keys every terms facet.
 func (PostgresDialect) checkTermsFacet(*FieldSchema) error { return nil }
 
+// checkKeyType orders every key type.
+func (PostgresDialect) checkKeyType(core.FieldType) error { return nil }
+
+// networkOrder is expr read as its type, inet or cidr, which PostgreSQL
+// orders as core.NetworkKey does (network_cmp). On a column of that type
+// the cast is no expression at all, so the column's index, the primary
+// key's included, serves the order; a text column holding the values is
+// read as the type.
+func (PostgresDialect) networkOrder(expr string, t core.FieldType) string {
+	order := "(" + expr + ")::" + string(t)
+	return order
+}
+
+// intervalOrder is an interval column as it is: PostgreSQL compares its
+// own type by value (interval_cmp_value), so the column's index serves
+// equality and sets. A bound text is read as an interval, which parses ISO
+// 8601.
+func (PostgresDialect) intervalOrder(o intervalOperand) string {
+	if o.text {
+		order := o.sql + "::interval"
+		return order
+	}
+	return o.sql
+}
+
+// intervalArrayOrder is an interval array column as it is, whose
+// containment compares its elements by value, and a bound array literal of
+// canonical texts (pgArray) read as one: text[] reads the literal, and
+// interval parses each element.
+func (PostgresDialect) intervalArrayOrder(o intervalOperand) string {
+	if o.text {
+		order := o.sql + "::text[]::interval[]"
+		return order
+	}
+	return o.sql
+}
+
+// enumOrder is expr: PostgreSQL orders an enum by its labels' sort order,
+// the order its type declares them in, so the column itself orders and
+// its index, the primary key's included, serves the order. A bound is
+// read as the column's enum type.
+func (PostgresDialect) enumOrder(expr string, _ *core.Enum) string { return expr }
+
 // numberMember is pgNumberMember: jsonb writes a number plain.
 func (PostgresDialect) numberMember(kind, text string) string {
 	numberMember := pgNumberMember(kind, text)
 	return numberMember
 }
+
+// WithCatalog is d: PostgreSQL types every parameter pgx binds itself, an
+// untyped literal (the simple protocol's) by the column it meets, a domain
+// parameter as its base type is read.
+func (d PostgresDialect) WithCatalog(core.Catalog) Dialect { return d }
+
+// Typed is nil: PostgreSQL types every parameter itself (WithCatalog).
+func (PostgresDialect) Typed(iter.Seq[string]) error { return nil }
+
+// castArray is param: PostgreSQL types an array by the column it meets.
+func (PostgresDialect) castArray(_ *FieldSchema, param string) (string, error) { return param, nil }
+
+// AssignedParam is param: PostgreSQL types a written value by its column.
+func (PostgresDialect) AssignedParam(_, _, param string) (string, error) { return param, nil }
 
 // nanLast is expr: float8 and numeric order NaN after +Infinity.
 func (PostgresDialect) nanLast(expr string, _ core.FieldType) string { return expr }

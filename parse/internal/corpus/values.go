@@ -342,6 +342,8 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 		insert("b", "09:00:00", core.Interval{Days: 30}, "2001:db8::1", "2001:db8::/32", core.MACAddr("08:00:2b:01:02:04"),
 			[]string{"P30D", "PT1H"}, "10.0.0.2")
 		insert("c", "23:59:59.999999", core.Interval{Days: 1, Microseconds: -3_600_000_000}, "192.168.0.5/24", "192.168.0.0/24", nil, nil)
+		// 720:00:00, a third spelling of P1M's value.
+		insert("d", "12:00:00", core.Interval{Microseconds: 720 * 3_600_000_000}, "10.9.9.9", "10.9.0.0/16", nil, []string{"PT720H"})
 
 		list := func(filterJSON, sort string) []parsetest.NetworkEvent {
 			t.Helper()
@@ -351,6 +353,7 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 				items := listPage(t, resource, query, parse.Scope{}).Items
 				return items
 			}
+			parsetest.Checked(t, resource.Provider())
 			plan, err := resource.BuildList(query, parse.Scope{})
 			require.NoError(t, err)
 			resourceRows := parsetest.ResourceRows(t, resource, plan.Page)
@@ -366,11 +369,19 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			filter string
 			want   []string
 		}{
-			// PostgreSQL's own interval equality matches P30D with P1M.
-			{`{"retention":"P30D"}`, []string{"b"}},
-			{`{"retention":{"$in":["P1M"]}}`, []string{"a"}},
-			{`{"retention":{"$ne":"P1M"}}`, []string{"b", "c"}},
+			// An interval compares by value, as PostgreSQL's own equality
+			// does: a month is 30 days and a day 24 hours, so 1 mon,
+			// 30 days and 720:00:00 are one value.
+			{`{"retention":"P30D"}`, []string{"a", "b", "d"}},
+			{`{"retention":"PT720H"}`, []string{"a", "b", "d"}},
+			{`{"retention":{"$in":["P1M"]}}`, []string{"a", "b", "d"}},
+			{`{"retention":{"$in":["P1M","P30D","PT23H"]}}`, []string{"a", "b", "c", "d"}},
+			{`{"retention":{"$ne":"P1M"}}`, []string{"c"}},
+			{`{"retention":{"$nin":["P30D"]}}`, []string{"c"}},
+			{`{"retention":{"$nin":["PT23H"]}}`, []string{"a", "b", "d"}},
 			{`{"retention":"P1DT-1H"}`, []string{"c"}},
+			{`{"retention":"PT23H"}`, []string{"c"}},
+			{`{"retention":"P1D"}`, nil},
 			// A host and the same address with a /24 prefix differ.
 			{`{"actor_ip":"192.168.0.5"}`, []string{"a"}},
 			{`{"actor_ip":"2001:0DB8::0001"}`, []string{"b"}},
@@ -378,27 +389,39 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			{`{"network":"2001:DB8::/32"}`, []string{"b"}},
 			{`{"device":"08-00-2B-01-02-03"}`, []string{"a"}},
 			{`{"device":{"$ne":"08:00:2b:01:02:03"}}`, []string{"b"}},
-			{`{"at":{"$gte":"10:30:00.500"}}`, []string{"a", "c"}},
+			{`{"at":{"$gte":"10:30:00.500"}}`, []string{"a", "c", "d"}},
 			{`{"at":{"$lt":"10:30:00.5"}}`, []string{"b"}},
 			{`{"allowed_ips":{"$contains":["2001:0db8::1"]}}`, []string{"a"}},
 			{`{"allowed_ips":{"$some":{"$in":["10.0.0.2","192.0.2.1"]}}}`, []string{"b"}},
-			{`{"allowed_ips":{"$none":{"$eq":"10.0.0.1"}}}`, []string{"b", "c"}},
-			// As for a scalar interval, P30D is not P1M.
-			{`{"spans":{"$contains":["P30D"]}}`, []string{"b"}},
-			{`{"spans":{"$some":{"$eq":"P1M"}}}`, []string{"a"}},
+			{`{"allowed_ips":{"$none":{"$eq":"10.0.0.1"}}}`, []string{"b", "c", "d"}},
+			// As for a scalar interval, P30D is P1M: a holds P1M, b P30D and
+			// PT1H, d PT720H. b holds both of two listed values, PT3600S
+			// as PT1H, and two listed spellings of one value need one
+			// element.
+			{`{"spans":{"$contains":["P30D"]}}`, []string{"a", "b", "d"}},
+			{`{"spans":{"$contains":["P1M","PT3600S"]}}`, []string{"b"}},
+			{`{"spans":{"$contains":["P1M","P30D","PT720H"]}}`, []string{"a", "b", "d"}},
+			{`{"spans":{"$some":{"$eq":"P1M"}}}`, []string{"a", "b", "d"}},
 			{`{"spans":{"$some":{"$in":["PT60M"]}}}`, []string{"b"}},
+			{`{"spans":{"$some":{"$ne":"P30D"}}}`, []string{"b"}},
+			{`{"spans":{"$some":{"$nin":["P1M","PT1H"]}}}`, nil},
+			{`{"spans":{"$none":{"$eq":"PT720H"}}}`, []string{"c"}},
 		} {
 			assert.Equal(t, tt.want, ids(tt.filter), tt.filter)
 		}
 
 		ordered := list(`{}`, "at")
-		require.Len(t, ordered, 3)
-		assert.Equal(t, []string{"b", "a", "c"}, []string{ordered[0].ID, ordered[1].ID, ordered[2].ID}, "time sorts chronologically")
+		require.Len(t, ordered, 4)
+		assert.Equal(t, []string{"b", "a", "d", "c"}, []string{ordered[0].ID, ordered[1].ID, ordered[2].ID, ordered[3].ID}, "time sorts chronologically")
 		wire, err := json.Marshal(ordered[1])
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"id":"a","at":"10:30:00.5","retention":"P1M","actor_ip":"192.168.0.5","network":"10.0.0.0/8",
 			"device":"08:00:2b:01:02:03","allowed_ips":["10.0.0.1","2001:db8::1"],"spans":["P1M"]}`, string(wire))
 		wire, err = json.Marshal(ordered[2])
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"id":"d","at":"12:00:00","retention":"PT720H","actor_ip":"10.9.9.9","network":"10.9.0.0/16",
+			"device":null,"allowed_ips":null,"spans":["PT720H"]}`, string(wire), "each spelling of one value reads back as stored")
+		wire, err = json.Marshal(ordered[3])
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"id":"c","at":"23:59:59.999999","retention":"P1DT-1H","actor_ip":"192.168.0.5/24","network":"192.168.0.0/24",
 			"device":null,"allowed_ips":null,"spans":null}`, string(wire))
@@ -412,6 +435,7 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			require.NoError(t, err)
 			updated = res.Changed
 		} else {
+			parsetest.Checked(t, resource.Provider())
 			update, err := resource.BuildUpdate(patch, parse.ByID("b"), parse.Scope{})
 			require.NoError(t, err)
 			updated = parsetest.ResourceRows(t, resource, update.Owner)
@@ -467,7 +491,7 @@ func setsMatchAsEqualityMatches(t *testing.T, engine Engine) {
 			t.Helper()
 			f, err := nums.ParseFilter(filterJSON)
 			require.NoError(t, err)
-			got, err := b.filterIDs(db, nums.FilterSchema())(t, f)
+			got, err := b.filterIDs(t, db, nums.FilterSchema())(t, f)
 			require.NoError(t, err)
 			slices.Sort(got)
 			return got
@@ -564,7 +588,7 @@ func setsMatchAsEqualityMatchesUnderAffinity(t *testing.T, engine Engine) {
 			t.Helper()
 			f, err := r.ParseFilter(filterJSON)
 			require.NoError(t, err)
-			got, err := b.filterIDs(db, r.FilterSchema())(t, f)
+			got, err := b.filterIDs(t, db, r.FilterSchema())(t, f)
 			require.NoError(t, err)
 			slices.Sort(got)
 			return got
@@ -670,7 +694,7 @@ func runTimestamps(t *testing.T, b sqlBackend, provider *parse.Provider, db *sql
 		assert.Equal(t, map[string]map[string]int64{"at": filtertest.TimestampFacets}, got)
 	})
 
-	selected := b.filterIDs(db, schema)
+	selected := b.filterIDs(t, db, schema)
 	for _, doc := range slices.Sorted(maps.Keys(filtertest.TimestampFilters)) {
 		t.Run("filter "+doc, func(t *testing.T) {
 			f, err := res.ParseFilter(doc)
@@ -795,7 +819,8 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 			require.Len(t, res.Changed, 1)
 			assert.Equal(t, int64(9007199254740993), res.Changed[0].Big)
 		} else {
-			res, err := patch.BuildPatchSQL(parsed, b.dialect)
+			typed := patchDialectOn(t, b, db)
+			res, err := patch.BuildPatchSQL(parsed, typed, patch.WithTable("numeric_entities"))
 			require.NoError(t, err)
 			// PostgreSQL and CockroachDB bind the integer's text, SQLite
 			// the integer.
@@ -853,7 +878,7 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 		t.Run("a filter by "+name+" selects the exact row", func(t *testing.T) {
 			ast, err := parseFn()
 			require.NoError(t, err)
-			ids, err := b.filterIDs(db, r.FilterSchema())(t, filter.NewParsedFilter(ast))
+			ids, err := b.filterIDs(t, db, r.FilterSchema())(t, filter.NewParsedFilter(ast))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"2"}, ids)
 		})

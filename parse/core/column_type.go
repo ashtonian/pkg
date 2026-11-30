@@ -17,21 +17,33 @@ func WithColumnTypes(types map[string]SQLType) GeneratorOption {
 // FieldType combines a field's Go representation with its declared storage.
 // JSON scalar and scalar-slice fields use document operators, while typed
 // objects retain their member schema and native arrays retain array semantics.
+// A field declared a database enum (StorageEnum) is a string of SQLType
+// SQLEnum whose Enum is its enum tag's labels; its column declares no other
+// type.
 func (g *SchemaGenerator) FieldType(field *Field) (TypeInfo, error) {
 	info := TypeOf(field.typ)
-	if len(g.opts.ColumnTypes) == 0 || field.tags.Relation != "" {
+	if field.tags.Relation != "" {
 		return info, nil
 	}
-	column, ok, err := g.FieldColumn(field)
+	column, storage, declared, err := g.declaredColumnType(field)
 	if err != nil {
 		return TypeInfo{}, err
 	}
-	if !ok {
+	if field.dbEnum != nil {
+		if declared {
+			err := fmt.Errorf("column %q declares type %s besides storage:%q", column, storage, StorageEnum)
+			return TypeInfo{}, err
+		}
+		info.SQLType, info.Enum = SQLEnum, field.dbEnum
 		return info, nil
 	}
-	storage, declared := g.opts.ColumnTypes[column]
 	if !declared {
 		return info, nil
+	}
+	if storage == SQLEnum {
+		err := fmt.Errorf("column %q declares %s: a database enum column is declared by its field, with storage:%q and its labels in the %s tag",
+			column, storage, StorageEnum, ConstraintEnum)
+		return TypeInfo{}, err
 	}
 	if !storage.Valid() {
 		err = fmt.Errorf("column %q declares type %q, which has no read rule", column, storage)
@@ -51,6 +63,21 @@ func (g *SchemaGenerator) FieldType(field *Field) (TypeInfo, error) {
 	}
 	info.SQLType = storage
 	return info, nil
+}
+
+// declaredColumnType is the type WithColumnTypes declares field's column,
+// and the column; declared is false for a field with no column or whose
+// column declares none.
+func (g *SchemaGenerator) declaredColumnType(field *Field) (column string, storage SQLType, declared bool, err error) {
+	if len(g.opts.ColumnTypes) == 0 {
+		return "", "", false, nil
+	}
+	column, ok, err := g.FieldColumn(field)
+	if err != nil || !ok {
+		return "", "", false, err
+	}
+	storage, declared = g.opts.ColumnTypes[column]
+	return column, storage, declared, nil
 }
 
 // valueStorage is the storage declaration a value type's column may make

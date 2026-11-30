@@ -28,6 +28,7 @@ import (
 type Config struct {
 	DSN                  string        `koanf:"dsn" sensitive:"true" desc:"PostgreSQL connection string: a postgres:// URL or a keyword/value string; required when the application runs on PostgreSQL"`
 	SettleTimeout        time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: an update's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
+	CatalogTimeout       time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks the resources' declared column types (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
 	Collation            string        `koanf:"collation" default:"pg_c_utf8" validate:"oneof=pg_c_utf8 C" desc:"Code-point collation string sorts and ranges compile under: pg_c_utf8 (PostgreSQL 17+) or C (PostgreSQL 14 to 16)"`
 	ContainmentMaxValues int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a jsonb path compares by containment; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
 	pgxconn.PoolSettings `koanf:",squash"`
@@ -75,6 +76,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 		Collation(collation),
 		ContainmentMaxValues(cfg.ContainmentMaxValues),
 		SettleTimeout(cfg.SettleTimeout),
+		CatalogTimeout(cfg.CatalogTimeout),
 	}
 	db, err := pgxconn.Open(ctx, "parsepgx", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*parse.Provider, error) {
 		provider, newErr := New(ctx, pool, append(configured, opts...)...)
@@ -108,6 +110,9 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 		return nil, err
 	case cfg.SettleTimeout <= 0:
 		err := fmt.Errorf("parsepgx: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		return nil, err
+	case cfg.CatalogTimeout <= 0:
+		err := fmt.Errorf("parsepgx: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
 		return nil, err
 	}
 	kind, kindErr := dialect.KindOfDSN(cfg.DSN)

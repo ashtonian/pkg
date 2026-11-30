@@ -10,8 +10,10 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/ashtonian/pkg/gowalker"
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/internal/canonical"
 	"github.com/ashtonian/pkg/parse/internal/decimals"
+	"github.com/ashtonian/pkg/parse/internal/dialect"
 	"github.com/ashtonian/pkg/parse/internal/geo"
 )
 
@@ -20,6 +22,8 @@ const (
 	DecimalFunc        = decimals.SQLiteValueFunc
 	DecimalKeyFunc     = decimals.SQLiteKeyFunc
 	DecimalFloat32Func = decimals.SQLiteFloat32Func
+	NetworkKeyFunc     = dialect.SQLiteNetworkKeyFunc
+	IntervalKeyFunc    = dialect.SQLiteIntervalKeyFunc
 	GeoNearFunc        = geo.SQLiteNearFunc
 	GeoInBoxFunc       = geo.SQLiteInBoxFunc
 	GeoCoveredByFunc   = geo.SQLiteCoveredByFunc
@@ -51,6 +55,14 @@ var functions = [...]Function{
 		decimalFloat32, err := DecimalFloat32(a[0])
 		return decimalFloat32, err
 	}},
+	{NetworkKeyFunc, 1, func(a []driver.Value) (driver.Value, error) {
+		networkKey, err := NetworkKey(a[0])
+		return networkKey, err
+	}},
+	{IntervalKeyFunc, 1, func(a []driver.Value) (driver.Value, error) {
+		intervalKey, err := IntervalKey(a[0])
+		return intervalKey, err
+	}},
 	{GeoNearFunc, 6, func(a []driver.Value) (driver.Value, error) {
 		geoNear, err := GeoNear(a[0], a[1], a[2], a[3], a[4], a[5])
 		return geoNear, err
@@ -78,12 +90,14 @@ func Functions() []Function {
 }
 
 // Register registers parse_decimal, parse_decimal_key,
-// parse_decimal_float32, parse_geo_near, parse_geo_in_box,
-// parse_geo_covered_by and parse_canonical with modernc.org/sqlite, for
-// every connection the "sqlite" driver opens afterwards; connections
-// already open lack them. It registers once per process: later calls, from
-// any goroutine or package, return the first call's result. When a name is already taken, the
-// functions before it in [Functions] are registered and the rest are not.
+// parse_decimal_float32, parse_network_key, parse_interval_key,
+// parse_geo_near, parse_geo_in_box, parse_geo_covered_by and
+// parse_canonical with modernc.org/sqlite, for every connection the
+// "sqlite" driver opens afterwards; connections already open lack them.
+// It registers once per process: later calls, from any goroutine or
+// package, return the first call's result. When a name is already taken,
+// the functions before it in [Functions] are registered and the rest are
+// not.
 func Register() error {
 	err := register()
 	return err
@@ -157,6 +171,52 @@ func DecimalFloat32(v driver.Value) (driver.Value, error) {
 		return nil, nil
 	}
 	return text, nil
+}
+
+// NetworkKey is parse_network_key for one SQLite value: core.NetworkKey of
+// the inet or cidr text it holds, a BLOB SQLite orders bytewise as
+// PostgreSQL orders the values, or nil (SQL NULL) for NULL. Any other
+// value, text that is no network value or a BLOB, is an error, which fails
+// the statement: a network key column holds its values' text, and a key
+// that read another value as NULL would order it apart from the memory
+// provider and PostgreSQL. It is exported for a SQLite driver other than
+// modernc.org/sqlite to register under NetworkKeyFunc.
+func NetworkKey(v driver.Value) (driver.Value, error) {
+	if v == nil {
+		return nil, nil
+	}
+	text, ok := v.(string)
+	if !ok {
+		err := fmt.Errorf("%s: want an inet or cidr value's text, got %s", NetworkKeyFunc, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
+	}
+	key, err := core.NetworkKey(text)
+	if err != nil {
+		err = fmt.Errorf("%s: %w", NetworkKeyFunc, err)
+		return nil, err
+	}
+	return key, nil
+}
+
+// IntervalKey is parse_interval_key for one SQLite value: core.IntervalKey
+// of the interval's ISO 8601 text it holds, a BLOB equal exactly where
+// PostgreSQL holds the values equal (a month as 30 days and a day as 24
+// hours, so P1M, P30D and PT720H share one) and ordered bytewise as it
+// orders them, or nil (SQL NULL) for NULL and for any value that holds no
+// interval's text, which then equals no interval, as a filter on the
+// column finds no value there. It is exported for a SQLite driver other
+// than modernc.org/sqlite to register under IntervalKeyFunc.
+func IntervalKey(v driver.Value) (driver.Value, error) {
+	text, ok := v.(string)
+	if !ok {
+		return nil, nil
+	}
+	key, err := core.IntervalKey(text)
+	if err != nil {
+		// No interval: NULL, as a filter reads a value of no interval.
+		return nil, nil
+	}
+	return key, nil
 }
 
 // Canonical is parse_canonical for one SQLite value of a column compared

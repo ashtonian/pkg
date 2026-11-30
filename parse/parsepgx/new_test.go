@@ -31,6 +31,8 @@ func TestNew_RefusesBeforeAnyStatement(t *testing.T) {
 		require.NoError(t, err)
 		_, err = parsepgx.New(t.Context(), pool, parsepgx.SettleTimeout(timeout))
 		require.EqualError(t, err, "parsepgx: settle timeout "+d+": must be positive")
+		_, err = parsepgx.New(t.Context(), pool, parsepgx.CatalogTimeout(timeout))
+		require.EqualError(t, err, "parsepgx: catalog timeout "+d+": must be positive")
 	}
 	_, err = parsepgx.New(t.Context(), pool, parsepgx.Collation(filter.PostgresCollation(9)))
 	require.EqualError(t, err, "parsepgx: collation 9: no such collation")

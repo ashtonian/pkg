@@ -12,9 +12,13 @@ import (
 
 // storedCanonical reports a key type whose stored value is its canonical
 // value on every backend: its columns compare, order and cast to text as
-// its keys do, so a statement reads them as they are.
-func storedCanonical(t core.FieldType) bool {
-	switch t {
+// its keys do, so a statement reads them as they are. A database enum's
+// labels order by position, not as their text does.
+func storedCanonical(t core.TypeInfo) bool {
+	if t.Enum != nil {
+		return false
+	}
+	switch t.Type {
 	case core.FieldTypeString, core.FieldTypeUUID, core.FieldTypeInt:
 		return true
 	}
@@ -23,7 +27,7 @@ func storedCanonical(t core.FieldType) bool {
 
 // keyField is a key column, read as expr, typed t.
 func keyField(name, expr string, t core.TypeInfo) *FieldSchema {
-	field := &FieldSchema{ExternalName: name, Column: name, Expr: expr, DataType: t.Type, NumberKind: t.NumberKind}
+	field := &FieldSchema{ExternalName: name, Column: name, Expr: expr, DataType: t.Type, NumberKind: t.NumberKind, Enum: t.Enum}
 	return field
 }
 
@@ -60,6 +64,59 @@ func (d SQLiteDialect) KeyOperand(expr string, t core.TypeInfo) string {
 	return operand
 }
 
+// EquatedKey is c.Expr: PostgreSQL compares any two key columns it holds
+// as it resolves their types' equality.
+func (PostgresDialect) EquatedKey(c, _ core.KeyColumn, _ core.TypeInfo) (string, error) {
+	return c.Expr, nil
+}
+
+// EquatedKey is c.Expr: SQLite compares any two values.
+func (SQLiteDialect) EquatedKey(c, _ core.KeyColumn, _ core.TypeInfo) (string, error) {
+	return c.Expr, nil
+}
+
+// equatedOperands are what key columns left and right, typed t, compare by
+// where a statement equates them: each read as the dialect reads it
+// against the other (Dialect.EquatedKey), as a filter compares t
+// (keyOperand).
+func equatedOperands(d Dialect, left, right core.KeyColumn, t core.TypeInfo) (string, string, error) {
+	l, err := d.EquatedKey(left, right, t)
+	if err != nil {
+		return "", "", err
+	}
+	r, err := d.EquatedKey(right, left, t)
+	if err != nil {
+		return "", "", err
+	}
+	lo := keyOperand(d, keyField(left.Column, l, t))
+	ro := keyOperand(d, keyField(right.Column, r, t))
+	return lo, ro, nil
+}
+
+// equated is "left = right", key columns typed t compared as the two are
+// equated (equatedOperands).
+func equated(d Dialect, left, right core.KeyColumn, t core.TypeInfo) (string, error) {
+	l, r, err := equatedOperands(d, left, right, t)
+	if err != nil {
+		return "", err
+	}
+	term := l + " = " + r
+	return term, nil
+}
+
+// keyColumnsOn are a key's columns as a statement reads them: columns of
+// table, the table as the catalog knows it, each qualified by alias.
+type keyColumnsOn struct {
+	table, alias string
+	columns      []string
+}
+
+// column is k's i-th column.
+func (k keyColumnsOn) column(d Dialect, i int) core.KeyColumn {
+	c := core.KeyColumn{Table: k.table, Column: k.columns[i], Expr: qualified(d, k.alias, k.columns[i])}
+	return c
+}
+
 // keyValueText renders a key column, read as expr and typed t, as its
 // canonical text (core.CanonicalText): a string, UUID or integer column's
 // text, a network value's display form (ReadColumn), and otherwise the text
@@ -80,33 +137,36 @@ func keyValueText(d Dialect, expr string, t core.TypeInfo) string {
 // KeyOrder renders what orders a key column, read as expr and typed t, in
 // CompareKeyValues' order on every dialect: the keyset's order (text by
 // code point, decimals through Dialect.DecimalOrder, a date by its
-// calendar day), and for an interval or a network value, whose stored
-// order is not its canonical text's, that text by code point. A statement
-// that locks rows in key order orders by it, so its order and a sort in Go
+// calendar day, an inet or cidr as core.NetworkKey orders it, a database
+// enum's labels by position), so a key walks and locks in one order. An
+// interval, which no key holds (core.ErrIntervalKey), orders by value
+// (Dialect.intervalOrder), as CompareKeyValues orders it. A statement that
+// locks rows in key order orders by it, so its order and a sort in Go
 // agree.
 func KeyOrder(d Dialect, expr string, t core.TypeInfo) string {
-	switch t.Type {
-	case core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR:
-		keyOrder := d.CodePointOrder(keyValueText(d, expr, t))
+	if t.Type == core.FieldTypeInterval {
+		keyOrder := d.intervalOrder(intervalColumn(expr))
 		return keyOrder
 	}
-	keyOrder := keyExpr(d, CursorKey{Expr: expr, DataType: t.Type, NumberKind: t.NumberKind})
+	k := CursorKey{Expr: expr, DataType: t.Type, NumberKind: t.NumberKind, Enum: t.Enum}
+	keyOrder := keyExpr(d, k)
 	return keyOrder
 }
 
 // correlation equates the key columns of left with those of right position
-// by position, each qualified by its alias and typed by types, compared as
-// a filter compares the type (keyOperand): a key of several columns
-// correlates as all of its columns.
-func correlation(d Dialect, leftAlias string, left []string, rightAlias string, right []string, types []core.TypeInfo) string {
-	terms := make([]string, len(left))
-	for i := range left {
-		l := keyField(left[i], qualified(d, leftAlias, left[i]), types[i])
-		r := keyField(right[i], qualified(d, rightAlias, right[i]), types[i])
-		terms[i] = keyOperand(d, l) + " = " + keyOperand(d, r)
+// by position, each typed by types and compared as the two are equated
+// (equated): a key of several columns correlates as all of its columns.
+func correlation(d Dialect, left, right keyColumnsOn, types []core.TypeInfo) (string, error) {
+	terms := make([]string, len(left.columns))
+	for i := range left.columns {
+		term, err := equated(d, left.column(d, i), right.column(d, i), types[i])
+		if err != nil {
+			return "", err
+		}
+		terms[i] = term
 	}
-	joined := strings.Join(terms, " AND ")
-	return joined
+	correlated := strings.Join(terms, " AND ")
+	return correlated, nil
 }
 
 // keySetOn is a key set's columns, each read as read renders it, and its keys
@@ -138,6 +198,7 @@ func newKeySet(table string, read func(column string) string, columns []string, 
 			return keySetOn{}, err
 		}
 		fields[i] = keyField(c, read(c), types[i])
+		fields[i].stored = ColumnRef{Table: table, Column: c}
 	}
 	normalized := make([]core.Key, len(keys))
 	for i, k := range keys {
@@ -220,7 +281,7 @@ func pgKeyInRead(d postgresFamily, table string, read func(column string) string
 		return "", err
 	}
 	if len(s.fields) == 1 {
-		param, err := pgSetParam(s.fields[0], s.position(0), bind)
+		param, err := pgSetParam(d, s.fields[0], s.position(0), bind)
 		if err != nil {
 			err = fmt.Errorf("key set on %s: %w", table, err)
 			return "", err
@@ -304,14 +365,23 @@ func pgColumnArray(f *FieldSchema, members []any) (string, error) {
 // compares f's operand with: their canonical text (pgColumnArray), which
 // PostgreSQL types as an array of the operand's own type, so the column's
 // input reads each member whatever type stores the field (a date in a text
-// column), as a scalar comparison's canonical value is read.
-func pgSetParam(f *FieldSchema, members []any, bind func(any) string) (string, error) {
+// column), as a scalar comparison's canonical value is read. An interval's
+// texts are read as what compares them by value (intervalArrayOrder), and
+// any other type's as the dialect must be told it is typed (castArray).
+func pgSetParam(d postgresFamily, f *FieldSchema, members []any, bind func(any) string) (string, error) {
 	array, err := pgColumnArray(f, members)
 	if err != nil {
 		return "", err
 	}
-	setParam := bind(array)
-	return setParam, nil
+	if f.DataType == core.FieldTypeInterval {
+		set := d.intervalArrayOrder(intervalParam(bind(array)))
+		return set, nil
+	}
+	param, err := d.castArray(f, bind(array))
+	if err != nil {
+		return "", err
+	}
+	return param, nil
 }
 
 // KeyIn renders the key columns of table, each qualified by alias and

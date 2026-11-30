@@ -45,14 +45,15 @@ type columnType struct {
 // A key of several columns is a Key of a value per column (ByKey, ByKeys,
 // Resource.Key), and a relation to or from the resource pairs a column
 // with each of them in key order (HasMany, BelongsTo, Through). A key
-// column is of any scalar type (core.IsKeyType): a string, UUID, integer,
-// float, decimal, boolean, date, time of day, timestamp, interval or
+// column is of any scalar type (core.IsKeyType) but an interval: a string,
+// UUID, integer, float, decimal, boolean, date, time of day, timestamp or
 // network value, or a pointer to or nullable wrapper (core.NullWrapperOf)
 // of one. Every statement compares it by value, as a filter
 // compares its type (a decimal stored as "1.50" is the key 1.5), and Go
 // tells keys apart by their canonical text (core.KeyTextOf). A document,
-// array or geometry column has no equality to identify a row by, and
-// NewResource refuses it as a key column.
+// array or geometry column has no equality to identify a row by, and an
+// interval none the backends share (core.ErrIntervalKey): NewResource
+// refuses either as a key column.
 func PrimaryKey(columns ...string) ResourceOption {
 	primaryKey := func(c *resourceConfig) { c.pk = slices.Clone(columns) }
 	return primaryKey

@@ -509,14 +509,17 @@ func (o ownerRows) texts(d Dialect) []string {
 
 // order is what orders the owners' rows apart, exprs being their values
 // or texts: each column's, a string's by code point, the cheapest order
-// whose ties are one owner. Sorting by owner and key costs less than
-// numbering the owners and sorting within each: one sort over the rows
-// beats one per owner, measured on PostgreSQL.
+// whose ties are one owner. A database enum's label orders as its value
+// is, by its position: an enum takes no collation, and equal labels are
+// one owner either way. Sorting by owner and key costs less than numbering
+// the owners and sorting within each: one sort over the rows beats one per
+// owner, measured on PostgreSQL.
 func (o ownerRows) order(d Dialect, exprs []string) []string {
 	out := make([]string, len(exprs))
 	for i, e := range exprs {
 		out[i] = e
-		if o.fields[i].DataType == core.FieldTypeString {
+		text := o.fields[i].DataType == core.FieldTypeString && o.fields[i].Enum == nil
+		if text {
 			out[i] = d.CodePointOrder(e)
 		}
 	}
@@ -562,7 +565,7 @@ func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig,
 		}
 		// A string, UUID or integer operand casts to the text an include
 		// names it by; any other type's text is its own expression.
-		if operands && !storedCanonical(k.t.Type) && k.value != k.operand {
+		if operands && !storedCanonical(k.t) && k.value != k.operand {
 			p.texts[i] = targets[i] + "_t"
 			p.passed = append(p.passed, p.texts[i])
 		}
@@ -589,7 +592,7 @@ func readRelatedKey(d Dialect, name, column string, t core.TypeInfo) relatedKey 
 		value = d.CodePointOrder(value)
 	}
 	order := value
-	if !storedCanonical(t.Type) {
+	if !storedCanonical(t) {
 		order = KeyOrder(d, column, t)
 	}
 	k := relatedKey{name: name, t: t, value: value, order: order, operand: keyOperand(d, keyField(name, column, t))}
@@ -653,17 +656,20 @@ func (p ownerPairs) pairKeys(junction []string, target string) []relatedKey {
 
 // keyOrder orders the pairs, read under prefix, by their target rows' keys:
 // a text key by its code points, the value an include projects it as and
-// the order of the operand an expansion projects (projected), any other by
-// the pairs' order, which orders a key equal to its pair's value alike.
+// the order of the operand an expansion projects (projected), any other,
+// a database enum's label among them, by the pairs' order, which orders a
+// key equal to its pair's value alike: an enum's by its label's position
+// (KeyOrder), which its text does not.
 func (p ownerPairs) keyOrder(prefix string) []string {
 	types := p.field.Relation.TargetTypes
 	out := make([]string, len(p.targets))
 	for i, target := range p.targets {
 		order := prefix + p.orders[i]
-		if types[i].Type == core.FieldTypeString {
+		text := types[i].Type == core.FieldTypeString && types[i].Enum == nil
+		if text {
 			order = prefix + target
 		}
-		if types[i].Type == core.FieldTypeString && p.operands {
+		if text && p.operands {
 			order = p.dialect.CodePointOrder(order)
 		}
 		out[i] = order
@@ -748,10 +754,14 @@ func (p ownerPairs) firstSpelling(alias string, owners []string, scope relationS
 	if err != nil {
 		return "", err
 	}
+	spelledRow, err := correlation(d, keyColumnsOn{rel.TargetTable, targetAlias, rel.TargetKeys}, keyColumnsOn{rel.JoinTable, spellingAlias, rel.TargetColumns}, rel.TargetTypes)
+	if err != nil {
+		return "", err
+	}
 	from := " FROM " + d.QuoteIdent(rel.JoinTable) + " " + spellingAlias + " WHERE " + p.correlate(spellingAlias, owners) + junction
 	verbatimOther := "NOT EXISTS (SELECT 1" + from + " AND " + strings.Join(spelled, " AND ") + ")"
 	lowerOther := "NOT EXISTS (SELECT 1" + from + " AND " + rowValue(others) + " < " + rowValue(below) +
-		" AND " + correlation(d, targetAlias, rel.TargetKeys, spellingAlias, rel.TargetColumns, rel.TargetTypes) + ")"
+		" AND " + spelledRow + ")"
 	spelledVerbatim := strings.Join(verbatim, " AND ")
 	if len(verbatim) > 1 {
 		spelledVerbatim = "(" + spelledVerbatim + ")"
@@ -810,9 +820,20 @@ func (p ownerPairs) correlate(alias string, owners []string) string {
 // compares them (keyOperand).
 func (p ownerPairs) sources(alias string) []string {
 	rel := p.field.Relation
+	columns := p.sourceColumns(alias)
+	out := make([]string, len(columns))
+	for i, c := range columns {
+		out[i] = keyOperand(p.dialect, keyField(rel.SourceColumns[i], c, rel.SourceTypes[i]))
+	}
+	return out
+}
+
+// sourceColumns are the junction's source columns under alias.
+func (p ownerPairs) sourceColumns(alias string) []string {
+	rel := p.field.Relation
 	out := make([]string, len(rel.SourceColumns))
 	for i, c := range rel.SourceColumns {
-		out[i] = keyOperand(p.dialect, keyField(c, qualified(p.dialect, alias, c), rel.SourceTypes[i]))
+		out[i] = qualified(p.dialect, alias, c)
 	}
 	return out
 }
@@ -833,11 +854,20 @@ func (p ownerPairs) body(alias string, owners []string, ownerRowJoined bool) (st
 	if alias != rel.JoinTable {
 		b.WriteString(" " + alias)
 	}
-	b.WriteString(relatedJoin(d, rel, alias, targetAlias))
+	joined, err := relatedJoin(d, rel, alias, targetAlias)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(joined)
 	scope := p.cfg.scope
 	if scope.row.column != "" {
 		if !ownerRowJoined {
-			b.WriteString(p.ownerRow(p.sources(alias)))
+			var ownerRow string
+			ownerRow, err = p.ownerRow(p.sourceColumns(alias))
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(ownerRow)
 		}
 		scope = scope.over(d, p.cfg.owner)
 		scope.row.expr = qualified(d, includeOwnerAlias, scope.row.column)
@@ -894,10 +924,21 @@ func (p ownerPairs) targetBody(table string, owners []string) (string, []related
 	if err != nil {
 		return "", nil, err
 	}
+	// The pairs' columns are the junction's related key columns, which the
+	// target's key is read against.
+	on := make([]string, len(pairs))
+	for i, key := range rel.TargetKeys {
+		row := core.KeyColumn{Table: table, Column: key, Expr: qualified(d, table, key)}
+		pair := core.KeyColumn{Table: rel.JoinTable, Column: rel.TargetColumns[i], Expr: junction[i]}
+		on[i], err = equated(d, row, pair, rel.TargetTypes[i])
+		if err != nil {
+			return "", nil, err
+		}
+	}
 	var b strings.Builder
 	b.WriteString(" FROM (SELECT " + strings.Join(passed, ", ") + " FROM " + d.QuoteIdent(rel.JoinTable) + " " + junctionAlias +
 		" WHERE " + p.correlate(junctionAlias, owners) + live + ") " + junctionAlias)
-	b.WriteString(" JOIN " + d.QuoteIdent(table) + " ON " + correlation(d, table, rel.TargetKeys, junctionAlias, pairs, rel.TargetTypes) + visible + policy)
+	b.WriteString(" JOIN " + d.QuoteIdent(table) + " ON " + strings.Join(on, " AND ") + visible + policy)
 	bString := b.String()
 	pairKeys := p.pairKeys(junction, table)
 	return bString, pairKeys, nil
@@ -905,19 +946,27 @@ func (p ownerPairs) targetBody(table string, owners []string) (string, []related
 
 // ownerRow is the JOIN of the owner's row a row tenant reads
 // (RelationScope.RowTenant), under includeOwnerAlias, on its key equal to
-// keys, each key column compared as a join compares it (keyOperand);
-// empty without a row tenant.
-func (p ownerPairs) ownerRow(keys []string) string {
+// keys, values of the junction's source columns, each key column compared
+// with its value as the two are equated (equated); empty without a row
+// tenant.
+func (p ownerPairs) ownerRow(keys []string) (string, error) {
 	if p.cfg.scope.row.column == "" {
-		return ""
+		return "", nil
 	}
 	rel, d := p.field.Relation, p.dialect
+	owner := p.cfg.owner.Name
 	terms := make([]string, len(keys))
 	for i, c := range rel.OwnerColumns() {
-		terms[i] = keyOperand(d, keyField(c, qualified(d, includeOwnerAlias, c), rel.SourceTypes[i])) + " = " + keys[i]
+		row := core.KeyColumn{Table: owner, Column: c, Expr: qualified(d, includeOwnerAlias, c)}
+		source := core.KeyColumn{Table: rel.JoinTable, Column: rel.SourceColumns[i], Expr: keys[i]}
+		term, err := equated(d, row, source, rel.SourceTypes[i])
+		if err != nil {
+			return "", err
+		}
+		terms[i] = term
 	}
-	ownerRow := " JOIN " + d.QuoteIdent(p.cfg.owner.Name) + " " + includeOwnerAlias + " ON " + strings.Join(terms, " AND ")
-	return ownerRow
+	ownerRow := " JOIN " + d.QuoteIdent(owner) + " " + includeOwnerAlias + " ON " + strings.Join(terms, " AND ")
+	return ownerRow, nil
 }
 
 // includeColumns are the aliases an include projects a key of n columns
@@ -933,11 +982,11 @@ func includeColumns(name string, n int) []string {
 
 // includeKey is a key column of the junction, read as column and typed t,
 // as an include projects it: a string, UUID or integer column itself, any
-// other type's its canonical text (keyValueText), equal exactly where the
-// values are, so DISTINCT and the per-owner partition take equal values as
-// one.
+// other type's, a database enum's label among them, its canonical text
+// (keyValueText), equal exactly where the values are, so DISTINCT and the
+// per-owner partition take equal values as one.
 func includeKey(dialect Dialect, column string, t core.TypeInfo) string {
-	if storedCanonical(t.Type) {
+	if storedCanonical(t) {
 		return column
 	}
 	key := keyValueText(dialect, column, t)
@@ -1095,7 +1144,7 @@ func policyScope(field *FieldSchema, exprs columnExprs, dialect Dialect, scope r
 	if err != nil {
 		return "", err
 	}
-	pb := &SQLBuilder{schema: &ResourceSchema{Name: alias}, dialect: dialect, scope: scope, related: related, depth: 1, visible: append(others, alias), exprs: exprs}
+	pb := &SQLBuilder{schema: &ResourceSchema{Name: alias}, table: targetTable(rel), dialect: dialect, scope: scope, related: related, depth: 1, visible: append(others, alias), exprs: exprs}
 	cond, err := pb.buildNode(s, root)
 	if err != nil {
 		return "", err
@@ -1150,12 +1199,16 @@ const (
 
 // relatedJoin is the JOIN of a many-to-many's target onto its pair table
 // (alias join), as target; empty for every other relation.
-func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) string {
+func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) (string, error) {
 	if rel.TargetTable == "" {
-		return ""
+		return "", nil
 	}
-	s := " JOIN " + d.QuoteIdent(rel.TargetTable) + " " + target + " ON " + correlation(d, target, rel.TargetKeys, join, rel.TargetColumns, rel.TargetTypes)
-	return s
+	on, err := correlation(d, keyColumnsOn{rel.TargetTable, target, rel.TargetKeys}, keyColumnsOn{rel.JoinTable, join, rel.TargetColumns}, rel.TargetTypes)
+	if err != nil {
+		return "", err
+	}
+	joined := " JOIN " + d.QuoteIdent(rel.TargetTable) + " " + target + " ON " + on
+	return joined, nil
 }
 
 // Scan reads the (owner, related key) rows of q, grouped by owner key as

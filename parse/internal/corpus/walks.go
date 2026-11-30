@@ -848,7 +848,7 @@ func selectedMeasures(t *testing.T, m measureDB, schema *filter.ResourceSchema, 
 	t.Helper()
 	var selected []int64
 	if m.b.engine == Memory {
-		ids, err := m.b.filterIDs(m.db, schema)(t, filter.NewParsedFilter(ast))
+		ids, err := m.b.filterIDs(t, m.db, schema)(t, filter.NewParsedFilter(ast))
 		require.NoError(t, err)
 		for _, id := range ids {
 			n, err := strconv.ParseInt(id, 10, 64)

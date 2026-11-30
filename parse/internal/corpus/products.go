@@ -115,7 +115,8 @@ func filteredProducts(t *testing.T, b sqlBackend, input string) []string {
 	schema := productSchema()
 	ast, err := filter.NewFilterParser(schema, nil).Parse(input)
 	require.NoError(t, err)
-	result, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
+	typed := b.typed(t, db)
+	result, err := filter.NewSQLBuilder(schema, typed.dialect).Build(ast)
 	require.NoError(t, err)
 	rows := dbtest.QueryRows[string](t, db, "SELECT name FROM products WHERE "+result.Where, result.Args...)
 	return rows

@@ -76,6 +76,8 @@ func TestSettings_DatabaseDefaultsToInMemorySQLite(t *testing.T) {
 	assert.Equal(t, "postgres", settings.DB.Provider)
 	assert.Equal(t, "postgres://app@db.example.com/app", settings.DB.Postgres.DSN)
 	assert.Equal(t, 10*time.Second, settings.DB.Postgres.SettleTimeout)
+	assert.Equal(t, 5*time.Second, settings.DB.Postgres.CatalogTimeout)
+	assert.Equal(t, 5*time.Second, settings.DB.Cockroach.CatalogTimeout)
 	assert.Equal(t, int32(4), settings.DB.Postgres.MaxConns)
 	assert.Equal(t, "C", settings.DB.Postgres.Collation)
 	assert.Equal(t, time.Hour, settings.DB.Postgres.MaxConnLifetime)

@@ -137,8 +137,34 @@ func (b *arrayBuilder) element(elem core.TypeInfo, e any) (node, error) {
 	if err != nil {
 		return node{}, err
 	}
+	if elem.Type == core.FieldTypeInterval {
+		interval, err := b.interval(elem, e, s)
+		return interval, err
+	}
 	n := node{kind: nodeString}
+	if core.IsNetworkType(elem.Type) {
+		n.flags = networkText
+	}
 	n.at, n.n = b.span(s.Text())
+	return n, nil
+}
+
+// interval is the entry of e, an interval element in its domain, its
+// canonical text, whose Scalar s holds its key: the text is the element's
+// span, as JSON reads it back, and the key is laid out in the arena, so a
+// comparison reads it without parsing the text again.
+func (b *arrayBuilder) interval(elem core.TypeInfo, e any, s core.Scalar) (node, error) {
+	text, ok := e.(string)
+	if !ok {
+		err := elementTypeError(elem, e)
+		return node{}, err
+	}
+	n := node{kind: nodeString, flags: intervalKey}
+	n.at, n.n = b.span(text)
+	key := s.Text()
+	at := len(b.text) + len(b.arena)
+	b.arena = append(b.arena, key...)
+	n.value = uint64(at)<<32 | uint64(len(key))
 	return n, nil
 }
 
@@ -237,6 +263,14 @@ func (d *Document) columnScalar(n *node) core.Scalar {
 		columnScalar := core.BoolScalar(false)
 		return columnScalar
 	case nodeString:
+		switch {
+		case n.flags&networkText != 0:
+			columnScalar := core.NetworkScalar(d.str(n))
+			return columnScalar
+		case n.flags&intervalKey != 0:
+			columnScalar := core.IntervalScalar(d.raw(n))
+			return columnScalar
+		}
 		columnScalar := core.TextScalar(d.str(n))
 		return columnScalar
 	}

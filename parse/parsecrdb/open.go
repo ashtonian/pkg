@@ -27,6 +27,7 @@ import (
 type Config struct {
 	DSN                   string        `koanf:"dsn" sensitive:"true" desc:"CockroachDB connection string: a postgresql://, cockroach://, cockroachdb:// or crdb:// URL, or a keyword/value string; required when the application runs on CockroachDB"`
 	SettleTimeout         time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: an update's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
+	CatalogTimeout        time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks the resources' declared column types (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
 	ContainmentMaxValues  int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a JSONB path compares in a form an inverted index serves; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
 	MaxAttempts           int           `koanf:"max_attempts" default:"5" validate:"min=1" desc:"Most times an update or a one-snapshot list in a transaction of its own runs, its first attempt included: again after a serialization failure (40001), and a list after a COMMIT whose outcome is unknown too; 1 never retries"`
 	RetryBackoff          time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before a retried update's or one-snapshot list's second attempt; each later bound doubles"`
@@ -80,6 +81,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	configured := []Option{
 		ContainmentMaxValues(cfg.ContainmentMaxValues),
 		SettleTimeout(cfg.SettleTimeout),
+		CatalogTimeout(cfg.CatalogTimeout),
 		Retries(retry),
 	}
 	db, err := pgxconn.Open(ctx, "parsecrdb", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*parse.Provider, error) {
@@ -104,6 +106,9 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 		return nil, err
 	case cfg.SettleTimeout <= 0:
 		err := fmt.Errorf("parsecrdb: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		return nil, err
+	case cfg.CatalogTimeout <= 0:
+		err := fmt.Errorf("parsecrdb: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
 		return nil, err
 	case cfg.MaxAttempts < 1:
 		err := fmt.Errorf("parsecrdb: max_attempts: %d: must be at least 1", cfg.MaxAttempts)

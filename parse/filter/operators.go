@@ -207,14 +207,49 @@ func OperatorsFor(dt core.FieldType, relation bool) []FilterOperator {
 	return ops
 }
 
-// KeyOperators returns the operators a key column of type dt takes in a
-// request filter: equality, the range operators and $in, those of them dt
-// takes (OperatorsFor). A type without an order, such as an inet or an
-// interval, takes no range on its key either.
-func KeyOperators(dt core.FieldType) []FilterOperator {
+// enumOperators returns the operators a database enum's field takes
+// (FieldSchema.Enum): equality, sets and NULL tests. PostgreSQL compares
+// an enum's labels by position, which a text comparison elsewhere does not
+// share, and matches no pattern on one.
+func enumOperators() []FilterOperator {
+	ops := []FilterOperator{OpEq, OpNe, OpIn, OpNin, OpNull, OpNotNull, OpExists}
+	return ops
+}
+
+// enumOnly is ops without those a database enum's field does not take
+// (enumOperators).
+func enumOnly(ops []FilterOperator) []FilterOperator {
+	taken := enumOperators()
+	kept := slices.DeleteFunc(ops, func(op FilterOperator) bool {
+		refused := !slices.Contains(taken, op)
+		return refused
+	})
+	return kept
+}
+
+// FieldOperators returns the operators fs may declare: its data type's
+// (OperatorsFor), a relation's without `$contains`, and a database enum's
+// (fs.Enum) equality, sets and NULL tests alone.
+func FieldOperators(fs *FieldSchema) []FilterOperator {
+	ops := OperatorsFor(fs.DataType, fs.Relation != nil)
+	if fs.Enum != nil {
+		ops = enumOnly(ops)
+	}
+	return ops
+}
+
+// KeyOperators returns the operators a key column of type t takes in a
+// request filter: equality, the range operators and $in, those of them t
+// takes (OperatorsFor). A type without an order, such as an inet, takes no
+// range on its key either, nor does a database enum (t.Enum), which
+// PostgreSQL orders by position.
+func KeyOperators(t core.TypeInfo) []FilterOperator {
 	// The operators a key column offers, in the order a key field lists them.
 	keyOperators := [...]FilterOperator{OpEq, OpGt, OpLt, OpGte, OpLte, OpIn}
-	allowed := typeOperators[dt]
+	allowed := typeOperators[t.Type]
+	if t.Enum != nil {
+		allowed = enumOperators()
+	}
 	ops := make([]FilterOperator, 0, len(keyOperators))
 	for _, op := range keyOperators {
 		if slices.Contains(allowed, op) {
@@ -224,17 +259,20 @@ func KeyOperators(dt core.FieldType) []FilterOperator {
 	return ops
 }
 
-// CheckOperators refuses an operator fs allows that does not apply to its
-// type (OperatorsFor), naming the operator and the type. Schema generation
+// CheckOperators refuses an operator fs allows that does not apply to it
+// (FieldOperators), naming the operator and the type. Schema generation
 // checks every field it generates; a schema completed by hand checks its
 // own.
 func CheckOperators(fs *FieldSchema) error {
-	allowed := OperatorsFor(fs.DataType, fs.Relation != nil)
+	allowed := FieldOperators(fs)
 	for _, op := range fs.AllowedOperators {
 		if !slices.Contains(allowed, op) {
 			kind := string(fs.DataType)
-			if fs.Relation != nil {
+			switch {
+			case fs.Relation != nil:
 				kind = "relation (" + kind + " target)"
+			case fs.Enum != nil:
+				kind = "database enum"
 			}
 			err := fmt.Errorf("operator %q does not apply to %s fields (allowed: %v)", op, kind, allowed)
 			return err

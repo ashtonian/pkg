@@ -73,6 +73,14 @@ func runCanonicalOrderSQL(t *testing.T, db *sql.DB, d filter.Dialect, cases []or
 		t.Run(c.Name, func(t *testing.T) {
 			ctx := t.Context()
 			table := "ordered_" + c.Name
+			if refusesNetworkKeys(d, c.Type) {
+				field := &filter.FieldSchema{ExternalName: "v", Table: table, Column: "v", DataType: c.Type.Type}
+				schema := &filter.ResourceSchema{Name: table, PrimaryKey: []string{"v"}, Fields: map[string]*filter.FieldSchema{"v": field}}
+				require.ErrorIs(t, filter.CheckKeys(schema, d), filter.ErrUnsupportedDialect)
+				_, err := filter.NewListQuery(schema, nil, d)
+				require.ErrorIs(t, err, filter.ErrUnsupportedDialect)
+				return
+			}
 			_, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id INTEGER NOT NULL, v "+columnType(c)+")")
 			require.NoError(t, err)
 			insert := "INSERT INTO " + table + " (id, v) VALUES (" + d.Placeholder(1) + ", " + d.Placeholder(2) + ")"
@@ -100,6 +108,12 @@ func runCanonicalOrderSQL(t *testing.T, db *sql.DB, d filter.Dialect, cases []or
 			// holding the value the database holds.
 			key := filter.CursorKey{Name: "v", Table: table, Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind, Nullable: true, Direction: filter.SortAsc}
 			for id, raw := range scannedValues(t, db, "SELECT id, "+d.ReadColumn(column, readType(c.Type))+" FROM "+table+" WHERE v IS NOT NULL") {
+				if !c.Keyed() {
+					got, err := filter.CompareKeyValues(key, raw, held[id])
+					require.NoError(t, err, "%#v", raw)
+					assert.Zero(t, got, "%#v read back as stored", raw)
+					continue
+				}
 				resumed := parsetest.ResumeKeyValue(t, key, raw)
 				got, err := filter.CompareKeyValues(key, resumed, held[id])
 				require.NoError(t, err, "%#v resumed as %#v", raw, resumed)
@@ -157,6 +171,15 @@ func refusesFloat32Terms(d filter.Dialect, t core.TypeInfo) bool {
 	return ok
 }
 
+// refusesNetworkKeys reports whether d refuses a key of type t's values:
+// CockroachDB, which orders an INET by its prefix length before its
+// network (filter.CockroachDialect), refuses an inet or cidr key.
+func refusesNetworkKeys(d filter.Dialect, t core.TypeInfo) bool {
+	_, cockroach := d.(filter.CockroachDialect)
+	refuses := cockroach && core.IsNetworkType(t.Type)
+	return refuses
+}
+
 // runCanonicalOrderMemory holds the Memory engine to each case's order as
 // runCanonicalOrderSQL holds a database: a table keyed by the value holds
 // its rows in the case's order; each row's value, read as a resource reads
@@ -199,6 +222,12 @@ func runCanonicalOrderMemory(t *testing.T, b sqlBackend, cases []ordertest.Case)
 			}
 			held := make([]any, null)
 			for i, s := range stored {
+				if !c.Keyed() {
+					got, err := filter.CompareKeyValues(key, scanned[i], s)
+					require.NoError(t, err, "%#v", scanned[i])
+					assert.Zero(t, got, "%#v read back as %#v", s, scanned[i])
+					continue
+				}
 				held[i] = parsetest.KeyValue(t, key, s)
 				resumed := parsetest.ResumeKeyValue(t, key, scanned[i])
 				got, err := filter.CompareKeyValues(key, resumed, held[i])

@@ -3,6 +3,7 @@ package filter
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
 	"reflect"
 	"slices"
@@ -20,6 +21,18 @@ import (
 // are stored as JSON text; document operators compile the needle into
 // json_each predicates with PostgreSQL jsonb semantics.
 type SQLiteDialect struct{ dialect.SQLite }
+
+// WithCatalog is d: SQLite has no catalog of column types to type a
+// parameter by, and reads every value it binds as its column's affinity
+// takes it.
+func (d SQLiteDialect) WithCatalog(core.Catalog) Dialect { return d }
+
+// Typed is nil: SQLite needs no catalog to bind a parameter (WithCatalog).
+func (SQLiteDialect) Typed(iter.Seq[string]) error { return nil }
+
+// AssignedParam is param: SQLite stores a written value as its column's
+// affinity takes it.
+func (SQLiteDialect) AssignedParam(_, _, param string) (string, error) { return param, nil }
 
 // Condition renders one predicate; see Dialect.Condition.
 func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
@@ -129,6 +142,14 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		err = unsupportedOperator(field, op)
 		return "", err
 	}
+	if field.DataType == core.FieldTypeInterval {
+		sql, ok, err := intervalComparison(d, field, op, value, bind)
+		if ok {
+			return sql, err
+		}
+		err = unsupportedOperator(field, op)
+		return "", err
+	}
 	sql, ok, err := comparison(expr, op, value, bind)
 	if ok {
 		return sql, err
@@ -141,7 +162,8 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 // compared as its equality is (decimalComparison): the field's key against
 // each member's, both read through DecimalOrder, so the index that serves
 // its ranges, sorts and seeks serves the set too. Any other set is its
-// rows (setRows).
+// rows (setRows), an interval's its members' keys, which the field's key
+// meets (intervalOrder).
 func (d SQLiteDialect) memberSet(field *FieldSchema, members []any, in bool, bind func(any) string) (string, error) {
 	keyword := " IN "
 	if !in {
@@ -166,13 +188,20 @@ func (d SQLiteDialect) memberSet(field *FieldSchema, members []any, in bool, bin
 // setRows is a set's members, bound as one JSON array, read back by
 // json_each as rows of v holding the values a scalar parameter binds:
 // integers as INTEGER, floats as REAL, booleans as 1 and 0, text as TEXT,
-// and decimals as their canonical text, the value FieldExpr reads a decimal
-// as. Each is read as a member of no affinity (sqliteMember), so the
-// column's affinity applies to it as to $eq's parameter.
-func (SQLiteDialect) setRows(field *FieldSchema, members []any, bind func(any) string) (string, error) {
+// decimals as their canonical text, the value FieldExpr reads a decimal
+// as, and intervals as their key (intervalOrder), as FieldExpr reads an
+// interval. Every other member is read as a member of no affinity
+// (sqliteMember), so the column's affinity applies to it as to $eq's
+// parameter.
+func (d SQLiteDialect) setRows(field *FieldSchema, members []any, bind func(any) string) (string, error) {
 	param, err := sqliteSetParam(field, members, bind)
 	if err != nil {
 		return "", err
+	}
+	if field.DataType == core.FieldTypeInterval {
+		key := d.intervalOrder(intervalParam("value"))
+		setRows := "SELECT " + key + " AS v FROM json_each(" + param + ")"
+		return setRows, nil
 	}
 	setRows := "SELECT " + sqliteMember("value") + " AS v FROM json_each(" + param + ")"
 	return setRows, nil
@@ -586,6 +615,46 @@ func (SQLiteDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema {
 
 // checkTermsFacet keys every terms facet.
 func (SQLiteDialect) checkTermsFacet(*FieldSchema) error { return nil }
+
+// checkKeyType orders every key type.
+func (SQLiteDialect) checkKeyType(core.FieldType) error { return nil }
+
+// networkOrder reads expr, a network value's text, through
+// parse_network_key (parsesql): core.NetworkKey as a BLOB, which SQLite
+// orders bytewise, so an index on the expression serves the order.
+func (SQLiteDialect) networkOrder(expr string, _ core.FieldType) string {
+	order := dialect.SQLiteNetworkKeyFunc + "(" + expr + ")"
+	return order
+}
+
+// intervalOrder reads o, an interval's ISO 8601 text, column and bound
+// value alike, through parse_interval_key (parsesql): core.IntervalKey as a
+// BLOB, equal exactly where the values are, so an index on
+// parse_interval_key(column) serves equality and sets. Text that is no
+// interval is NULL.
+func (SQLiteDialect) intervalOrder(o intervalOperand) string {
+	order := dialect.SQLiteIntervalKeyFunc + "(" + o.sql + ")"
+	return order
+}
+
+// enumOrder is expr's label's position among e's labels: SQLite holds an
+// enum's labels as text, which orders by code point. The CASE names the
+// labels as literals, so an index on the same expression serves the
+// order; a text that is no label is NULL.
+func (SQLiteDialect) enumOrder(expr string, e *core.Enum) string {
+	var b strings.Builder
+	b.WriteString("CASE ")
+	b.WriteString(expr)
+	for i, label := range e.Labels() {
+		b.WriteString(" WHEN '")
+		b.WriteString(escapeSQLString(label))
+		b.WriteString("' THEN ")
+		b.WriteString(strconv.Itoa(i))
+	}
+	b.WriteString(" END")
+	order := b.String()
+	return order
+}
 
 // nanLast is expr: SQLite stores a float's NaN as NULL, and a decimal
 // column holds no NaN (readsAsNull).

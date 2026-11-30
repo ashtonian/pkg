@@ -175,6 +175,31 @@ func TestMembership_TypedMemberComparesByValueOnSQLite(t *testing.T) {
 	assert.Equal(t, `"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE parse_decimal_key("t"."a") IN (SELECT parse_decimal_key("u"."x") FROM "u"))`, res.Where)
 }
 
+// A policy's lookup tables are every table its lookups read, at any depth:
+// a constraint's lookup, the lookups its conditions and its filter test
+// membership in, and those of nested groups, each once.
+func TestPolicyConstraints_LookupTables(t *testing.T) {
+	inner := &Lookup{Table: "authz.kinds", Project: "kind"}
+	filtered := NewParsedFilter(&FilterAST{Root: &FilterNode{Op: OpAnd, Children: []*FilterNode{
+		{Field: &FieldSchema{ExternalName: "team"}, Op: OpMember, Member: &Lookup{Table: "teams", Project: "id"}},
+	}}})
+	pc := &PolicyConstraints{
+		Constraints: []*PolicyConstraint{
+			{Field: "id", Member: &Lookup{Table: "grants", Project: "person_id", Where: WhereAll(WhereEq("role", "admin"), WhereMember("badge", inner))}},
+			{Field: "status", Operator: OpEq, Value: "open"},
+		},
+		Or: []*PolicyConstraints{{Constraints: []*PolicyConstraint{
+			{Field: "owner_id", Member: &Lookup{Table: "owners", Project: "id", Filter: filtered}},
+		}}},
+		And: []*PolicyConstraints{{Not: true, Constraints: []*PolicyConstraint{
+			{Field: "id", Member: &Lookup{Table: "grants", Project: "person_id"}},
+		}}},
+	}
+	assert.Equal(t, []string{"authz.kinds", "grants", "owners", "teams"}, pc.LookupTables())
+	assert.Empty(t, (*PolicyConstraints)(nil).LookupTables())
+	assert.Empty(t, (&PolicyConstraints{Constraints: []*PolicyConstraint{{Field: "id", Operator: OpEq, Value: "a"}}}).LookupTables())
+}
+
 func TestMembership_RefusesMalformedLookups(t *testing.T) {
 	for name, tc := range map[string]struct {
 		field string

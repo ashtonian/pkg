@@ -46,7 +46,7 @@ type storedPatchRow struct {
 	ID        int64               `json:"id" db:"id"`
 	Name      string              `json:"name" db:"name" parse:"patch"`
 	Email     string              `json:"email" db:"email" parse:"patch"`
-	Mood      string              `json:"mood" db:"mood" parse:"patch"`
+	Mood      string              `json:"mood" db:"mood" parse:"patch" storage:"enum" enum:"sad,ok,happy"`
 	Note      *string             `json:"note" db:"note" parse:"patch" patch_ops:"replace,add,remove,test,move,copy"`
 	Rank      int64               `json:"rank" db:"rank" parse:"patch"`
 	Ratio     float64             `json:"ratio" db:"ratio" parse:"patch"`
@@ -756,8 +756,8 @@ func (f *storedPatchFixture) applyStored(tc storedPatchCase, parsed *patch.Parse
 // resource makes.
 func (f *storedPatchFixture) guardedUpdate(t *testing.T, parsed *patch.ParsedPatch) (bool, error) {
 	t.Helper()
-	d := patchDialectOf(t, f.b)
-	res, err := patch.BuildPatchSQL(parsed, d, patch.WithChangePredicate())
+	d := patchDialectOn(t, f.b, f.db)
+	res, err := patch.BuildPatchSQL(parsed, d, patch.WithTable("patch_rows"), patch.WithChangePredicate())
 	require.NoError(t, err)
 	stmt := "UPDATE patch_rows SET " + res.SetClause + " WHERE id = " + d.Placeholder(res.ParamCount+1) + " AND " + res.ChangePredicate
 	out, err := f.db.ExecContext(t.Context(), stmt, append(res.Args, 1)...)

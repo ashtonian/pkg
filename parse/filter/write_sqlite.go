@@ -63,7 +63,7 @@ func (SQLiteDialect) MergePatch(doc string, patch map[string]any, bind func(any)
 // and read back through json(): a bound SQL value would be inserted as a
 // SQL scalar, so a Go true would land as the integer 1. An integer element
 // above int64 is core.ErrIntegerBeyondStorage, as a whole array's is.
-func (SQLiteDialect) ArrayAppend(array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
+func (SQLiteDialect) ArrayAppend(_, _, array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
 	if t.Type == core.FieldTypeInt {
 		err := core.StoredInteger(element)
 		if err != nil {

@@ -210,6 +210,113 @@ func keysetSeekSQLiteDecimalKeySearchesItsIndex(t *testing.T, engine Engine) {
 	}
 }
 
+// networkKeyed is a SQLite row keyed by an inet, which its TEXT column
+// holds as canonical text.
+type networkKeyed struct {
+	Key core.Inet `json:"key" db:"key" parse:"filter"`
+	N   int64     `json:"n"   db:"n"`
+}
+
+// A key of inet values orders through parse_network_key, which the TEXT
+// primary key's own index does not hold, so the index the parsesql guide
+// recommends, an expression index on parse_network_key(key), serves each
+// page: the plan SEARCHes it from a cursor, forwards and backwards, or
+// SCANs it in order for the first page, and needs no sort of its own. An
+// equality on the key compares its text, which the primary key's index
+// serves.
+func keysetSeekSQLiteNetworkKeySearchesItsIndex(t *testing.T, engine Engine) {
+	b := sqlBackendOf(engine)
+	db := b.db(t)
+	dbtest.Exec(t, db,
+		`CREATE TABLE network_keyed (key TEXT PRIMARY KEY, n INTEGER NOT NULL)`,
+		`INSERT INTO network_keyed WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < 20000) SELECT '10.' || (n / 65536) || '.' || (n / 256 % 256) || '.' || (n % 256) || CASE WHEN n % 3 = 0 THEN '/24' ELSE '' END, n FROM g`,
+		`CREATE INDEX network_keyed_key ON network_keyed (parse_network_key(key))`,
+		`ANALYZE`)
+	g := core.NewSchemaGenerator(core.WithSQLTableName("network_keyed"))
+	fs, err := filter.GenerateFilterSchema[networkKeyed](g)
+	require.NoError(t, err)
+	fs.PrimaryKey = []string{"key"}
+	lq := mustListQuery(t, fs, nil, b.dialect)
+	key := filter.CursorField{Name: "key", Value: "10.0.50.0/24", Direction: filter.SortAsc}
+
+	for _, tt := range []struct {
+		name, filter, cursor, plan string
+	}{
+		{"the first page", "", "", "SCAN network_keyed USING INDEX network_keyed_key"},
+		{"after a cursor", "", mintCursor(t, false, key), "SEARCH network_keyed USING INDEX network_keyed_key (<expr>>?)"},
+		{"before a cursor", "", mintCursor(t, true, key), "SEARCH network_keyed USING INDEX network_keyed_key (<expr><?)"},
+		{"an equality on the key", `{"key":"10.0.50.0/24"}`, "", "SEARCH network_keyed USING INDEX sqlite_autoindex_network_keyed_1 (key=?)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := lq.Build(filter.ListFilter(tt.filter), filter.ListLimit(10), filter.ListCursor(tt.cursor))
+			require.NoError(t, err)
+			plan := queryPlan(t, db, "SELECT key, n FROM network_keyed "+res.Fragment, res.Args)
+			assert.Contains(t, plan, tt.plan, res.Fragment)
+			assert.NotContains(t, plan, "TEMP B-TREE", res.Fragment)
+		})
+	}
+}
+
+// planLevel is a SQLite row holding a level, a label of a database enum,
+// as text.
+type planLevel struct {
+	ID    int64  `json:"id"    db:"id"    parse:"filter,sort"`
+	Level string `json:"level" db:"level" parse:"filter,sort" storage:"enum" enum:"low,medium,high,'it''s urgent'"`
+}
+
+// SQLite orders and seeks a database enum by its label's position, a CASE
+// that names the labels, so the expression index the parsesql guide
+// recommends, the CASE and then the keyset's tiebreaker, serves its sorts
+// and keyset seeks without a sort of their own. Equality compares the
+// column's text, which an index on the column serves.
+func keysetSeekSQLiteEnumOrderSearchesItsIndex(t *testing.T, engine Engine) {
+	b := sqlBackendOf(engine)
+	db := b.db(t)
+	g := core.NewSchemaGenerator(core.WithSQLTableName("plan_levels"))
+	schema, err := filter.GenerateFilterSchema[planLevel](g)
+	require.NoError(t, err)
+	schema.PrimaryKey = []string{"id"}
+	sorts, err := filter.GenerateSortSchema[planLevel](g)
+	require.NoError(t, err)
+	dbtest.Exec(t, db,
+		`CREATE TABLE plan_levels (id INTEGER PRIMARY KEY, level TEXT NOT NULL)`,
+		`INSERT INTO plan_levels WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < 20000) SELECT n, CASE n % 4 WHEN 0 THEN 'low' WHEN 1 THEN 'medium' WHEN 2 THEN 'high' ELSE 'it''s urgent' END FROM g`,
+		`CREATE INDEX plan_levels_order ON plan_levels (CASE level WHEN 'low' THEN 0 WHEN 'medium' THEN 1 WHEN 'high' THEN 2 WHEN 'it''s urgent' THEN 3 END, id)`,
+		`CREATE INDEX plan_levels_level ON plan_levels (level)`,
+		`ANALYZE`)
+	lq := mustListQuery(t, schema, sorts, b.dialect)
+	plan := func(t *testing.T, opts ...filter.ListOption) string {
+		t.Helper()
+		res, err := lq.Build(opts...)
+		require.NoError(t, err)
+		chosen := queryPlan(t, db, "SELECT id FROM plan_levels "+res.Fragment, res.Args)
+		return chosen
+	}
+	// The query reads only the level and id, so the index covers it.
+	ordered := func(t *testing.T, p string) {
+		t.Helper()
+		assert.Contains(t, p, " USING COVERING INDEX plan_levels_order", p)
+		assert.NotContains(t, p, "TEMP B-TREE", "the index orders the page")
+	}
+	level := filter.CursorField{Name: "level", Value: "high", Direction: filter.SortAsc}
+	id := filter.CursorField{Name: "id", Value: int64(1500), Direction: filter.SortAsc}
+
+	t.Run("a sort", func(t *testing.T) {
+		ordered(t, plan(t, filter.ListSort("level")))
+		ordered(t, plan(t, filter.ListSort("-level")))
+	})
+	t.Run("a keyset seek", func(t *testing.T) {
+		for _, reverse := range []bool{false, true} {
+			p := plan(t, filter.ListSort("level"), filter.ListCursor(mintCursor(t, reverse, level, id)))
+			assert.Contains(t, p, "SEARCH plan_levels USING COVERING INDEX plan_levels_order (<expr>", p)
+			ordered(t, p)
+		}
+	})
+	t.Run("equality", func(t *testing.T) {
+		assert.Contains(t, plan(t, filter.ListFilter(`{"level":"high"}`)), "SEARCH plan_levels USING COVERING INDEX plan_levels_level (level=?)")
+	})
+}
+
 // queryPlan is SQLite's EXPLAIN QUERY PLAN of query, one detail per line.
 func queryPlan(t *testing.T, db *sql.DB, query string, args []any) string {
 	t.Helper()

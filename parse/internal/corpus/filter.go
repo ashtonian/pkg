@@ -44,7 +44,7 @@ func runDecimalMatrix(t *testing.T, b sqlBackend) {
 	table := schemaTable(schema)
 	b.load(t, db, table, recordRows(t, table, filtertest.DecimalRecords()))
 	t.Run("cases", func(t *testing.T) {
-		filtertest.RunDecimals(t, schema, b.filterIDs(db, schema))
+		filtertest.RunDecimals(t, schema, b.filterIDs(t, db, schema))
 	})
 	t.Run("walks", func(t *testing.T) {
 		r, err := parse.NewResource[filtertest.DecimalRecord](provider, schema.Name, parse.PageSize(walkPage, 10))
@@ -128,13 +128,14 @@ func runElementCases(t *testing.T, b sqlBackend, orders *parse.Resource[parsetes
 			if b.engine == Memory {
 				f, err := orders.ParseRequestFilter(q)
 				require.NoError(t, err)
-				got, err := b.filterIDs(db, orders.FilterSchema())(t, f)
+				got, err := b.filterIDs(t, db, orders.FilterSchema())(t, f)
 				require.NoError(t, err)
 				assert.Equal(t, tc.Want, sortedIDs(got, func(id string) string { return id }), tc.Filter)
 				return
 			}
 			req, err := orders.ParseList(q)
 			require.NoError(t, err)
+			parsetest.Checked(t, orders.Provider())
 			plan, err := orders.BuildList(req, parse.Scope{})
 			require.NoError(t, err)
 			got := rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))
@@ -161,7 +162,7 @@ func runElementCases(t *testing.T, b sqlBackend, orders *parse.Resource[parsetes
 func filterMatrix(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db, schema := loadRecords(t, b)
-		filtertest.Run(t, b.filterIDs(db, schema))
+		filtertest.Run(t, b.filterIDs(t, db, schema))
 	}, onPostGIS())
 }
 
@@ -170,7 +171,7 @@ func filterMatrix(t *testing.T, engine Engine) {
 func setMatrix(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db, schema := loadRecords(t, b)
-		filtertest.RunSets(t, b.filterIDs(db, schema))
+		filtertest.RunSets(t, b.filterIDs(t, db, schema))
 	})
 }
 
@@ -213,7 +214,7 @@ func runMembershipMatrix(t *testing.T, b sqlBackend) {
 	t.Helper()
 	db, schema := loadRecords(t, b)
 	loadLookupTables(t, b, db)
-	selected := b.filterIDs(db, schema)
+	selected := b.filterIDs(t, db, schema)
 	t.Run("subquery", func(t *testing.T) {
 		filtertest.RunMembership(t, selected)
 	})
@@ -240,6 +241,7 @@ func runLookupSets(t *testing.T, b sqlBackend) {
 	links := sqlTable{name: "set_links", columns: []sqlColumn{column[string]("owner_id").required(), column[int64]("n"), column[uuid.UUID]("u"), column[string]("s")}}
 	b.load(t, db, owners, [][]any{{"a"}, {"b"}, {"c"}})
 	b.load(t, db, links, [][]any{{"a", 1, ua, "x"}, {"b", 70000, ub, "y"}})
+	b = b.typed(t, db)
 	many := make([]any, 70_000)
 	for i := range many {
 		many[i] = int64(i + 2) // 2…70001: b's 70000, not a's 1
@@ -267,7 +269,7 @@ func runLookupSets(t *testing.T, b sqlBackend) {
 				require.NoError(t, err)
 				assert.Equal(t, 1, res.ParamCount, "one set parameter")
 			}
-			got, err := b.filterIDs(db, schema)(t, filter.NewParsedFilter(ast))
+			got, err := b.filterIDs(t, db, schema)(t, filter.NewParsedFilter(ast))
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, sortedIDs(got, func(id string) string { return id }))
 		})
@@ -285,7 +287,7 @@ func runPolicyMatrix(t *testing.T, b sqlBackend) {
 	loadLookupTables(t, b, db)
 	schema.PrimaryKey = []string{"id"}
 	if b.engine == Memory {
-		selected := b.filterIDs(db, schema)
+		selected := b.filterIDs(t, db, schema)
 		filtertest.RunPolicy(t, false, func(t *testing.T, q filtertest.PolicyQuery) ([]string, error) {
 			ast, err := filter.ApplyPolicyConstraints(schema, q.Filter, q.Policy)
 			if err != nil {
@@ -374,7 +376,7 @@ func jsonIntegerEdgesSameRowsOnEveryBackend(t *testing.T, engine Engine) {
 			rows[i] = []any{i + 1, doc}
 		}
 		b.load(t, db, sqlTable{name: "docs", columns: []sqlColumn{column[int]("id"), column[json.RawMessage]("doc")}}, rows)
-		selected := b.filterIDs(db, schema)
+		selected := b.filterIDs(t, db, schema)
 		for q, want := range queries {
 			ast, err := filter.NewFilterParser(schema, nil).Parse(q)
 			require.NoError(t, err, q)
@@ -419,7 +421,7 @@ func runFoldMatrix(t *testing.T, b sqlBackend, unicode bool) {
 	require.NoError(t, err)
 	table := schemaTable(schema)
 	b.load(t, db, table, recordRows(t, table, filtertest.FoldRecords()))
-	filtertest.RunFold(t, unicode, b.filterIDs(db, schema))
+	filtertest.RunFold(t, unicode, b.filterIDs(t, db, schema))
 }
 
 // Stored points on each backend: JSON text read through parsesql's
@@ -432,7 +434,7 @@ func geoMatrix(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		table := schemaTable(schema)
 		b.load(t, db, table, recordRows(t, table, filtertest.GeoRecords()))
-		filtertest.RunGeo(t, b.filterIDs(db, schema))
+		filtertest.RunGeo(t, b.filterIDs(t, db, schema))
 	}, onPostGIS())
 }
 
@@ -519,7 +521,7 @@ func hasKeyAnswers(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Resour
 		keyAnswers := dbtest.QueryRows[sql.NullBool](t, db, "SELECT ("+res.Where+") FROM has_key_docs ORDER BY id", res.Args...)
 		return keyAnswers
 	}
-	selected := b.filterIDs(db, schema)
+	selected := b.filterIDs(t, db, schema)
 	holds, err := selected(t, filter.NewParsedFilter(ast))
 	require.NoError(t, err)
 	fails, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpNot, Children: []*filter.FilterNode{ast.Root}}}))
@@ -583,7 +585,7 @@ func runPathMatrix(t *testing.T, b sqlBackend, storage filter.JSONStorage) {
 	t.Helper()
 	schema := pathSchema(t, storage)
 	_, db := loadPathRecords(t, b, schema)
-	query := b.filterIDs(db, schema)
+	query := b.filterIDs(t, db, schema)
 	t.Run("cases", func(t *testing.T) { filtertest.RunPaths(t, schema, query) })
 	t.Run("sets", func(t *testing.T) { filtertest.RunPathSets(t, schema, query) })
 	t.Run("values match PathValue", func(t *testing.T) {
@@ -739,7 +741,7 @@ func quotedMatrix(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		table := schemaTable(schema)
 		b.load(t, db, table, recordRows(t, table, filtertest.QuotedRecords()))
-		filtertest.RunQuoted(t, b.filterIDs(db, schema))
+		filtertest.RunQuoted(t, b.filterIDs(t, db, schema))
 	})
 }
 
@@ -770,7 +772,7 @@ func runRefusedLeaf(t *testing.T, b sqlBackend) {
 			doc := &filter.FieldSchema{ExternalName: "doc", Table: table, Column: "doc", DataType: core.FieldTypeJSON}
 			schema := &filter.ResourceSchema{Name: table, Fields: map[string]*filter.FieldSchema{"id": id, "doc": doc}}
 			gt := &filter.FilterNode{Field: doc, Op: filter.OpGt, Value: int64(1)}
-			selected := b.filterIDs(db, schema)
+			selected := b.filterIDs(t, db, schema)
 			for _, root := range []*filter.FilterNode{
 				{Op: filter.OpOr, Children: []*filter.FilterNode{{Field: id, Op: filter.OpNotNull}, gt}},
 				{Op: filter.OpAnd, Children: []*filter.FilterNode{{Field: id, Op: filter.OpNull}, gt}},
@@ -820,6 +822,7 @@ func runNullOperands(t *testing.T, b sqlBackend) {
 			b.load(t, db, sqlTable{name: table, key: []string{"id"}, columns: []sqlColumn{
 				column[int64]("id"), {name: "v", kind: core.TypeInfo{Type: c.field}},
 			}}, [][]any{{int64(1), c.held}})
+			typed := b.typed(t, db)
 			field := &filter.FieldSchema{ExternalName: "v", Table: table, Column: "v", DataType: c.field}
 			schema := &filter.ResourceSchema{Name: table, Fields: map[string]*filter.FieldSchema{"v": field}}
 			row := filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
@@ -829,7 +832,7 @@ func runNullOperands(t *testing.T, b sqlBackend) {
 
 			for _, tc := range nullOperandCases(field, c) {
 				n := tc.n
-				answer := nullOperandAnswer(t, b, db, schema, n)
+				answer := nullOperandAnswer(t, typed, db, schema, n)
 				assert.Equal(t, tc.want.String(), answer, "the database: $%s %#v", n.Op, n.Value)
 
 				got, err := filter.Evaluate(n, row)
@@ -853,7 +856,7 @@ func nullOperandAnswer(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.Re
 		operandAnswer := answer[0]
 		return operandAnswer
 	}
-	selected := b.filterIDs(db, schema)
+	selected := b.filterIDs(t, db, schema)
 	holds, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: n}))
 	require.NoError(t, err)
 	fails, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpNot, Children: []*filter.FilterNode{n}}}))

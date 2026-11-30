@@ -418,7 +418,7 @@ func canonicalCases() []caseInput {
 		{name: "err_timestamp_type", input: map[string]any{"created": 5}},
 		{name: "err_timestamp_spelling", input: map[string]any{"created": map[string]any{"$gt": "yesterday"}}, tsApplicable: ptrFalse()},
 
-		// --- dates, times of day and intervals, as their canonical text ---
+		// --- dates and times of day as their canonical text, intervals by value ---
 		{name: "date_gt", input: map[string]any{"day": map[string]any{"$gt": "2026-01-01"}}},
 		{name: "err_date_operator", input: map[string]any{"day": map[string]any{"$gte": "2026-01-01"}}},
 		{name: "err_date_spelling", input: map[string]any{"day": "01/02/2026"}, tsApplicable: ptrFalse()},
