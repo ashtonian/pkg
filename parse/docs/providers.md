@@ -43,6 +43,7 @@ On every provider an update that fails in the application's transaction leaves t
 CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what it answers differently so that a request returns what it returns on PostgreSQL, or refuses it. Each difference, how parse renders or refuses it, and the test that holds it, is in [`parsecrdb`'s table](../parsecrdb/README.md#differences-from-postgresql):
 
 - string order by code point, a linguistic-collation column read by code point too, and case-insensitive columns declared `STRING COLLATE "und-u-ks-level2"`;
+- a case-insensitive relation key (`CITEXT` or that collation) needs a junction column of its own type, and each of a row's spellings there takes a place of the include's cap;
 - `$ilike` lower-cases both sides as the other providers fold them;
 - NaN orders after `+Infinity`;
 - a sort that includes a nullable, float, decimal or expression key is served by no CockroachDB index, so each page sorts the rows its filter selects;
@@ -52,7 +53,7 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 - MAC addresses stored as `STRING`, networks as `INET`, intervals read as ISO 8601 text, timestamps at microseconds rounded half up;
 - geo filters decided in exact SQL, native geo storage refused;
 - `SERIALIZABLE` transactions with retries, and follower reads;
-- not rendered around yet: a `$in` on a `CITEXT` column under pgx's simple protocol, and an update assigning a domain-typed column in its other execution modes, which CockroachDB refuses.
+- not rendered around yet: a `$in` on a `CITEXT` column under pgx's simple protocol, an update assigning a domain-typed column in its other execution modes, and a membership change on a junction of domain-typed columns, which CockroachDB refuses; and an include's or expansion's read of each owner's pairs, which CockroachDB does not stop at the cap.
 
 ## Integer storage
 

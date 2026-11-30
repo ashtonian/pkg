@@ -69,6 +69,9 @@ func belongsToOf(child, parent string) *core.RelationSchema {
 // once, with the pair that names it, under any alias; SQLite's plan
 // reads each owner's first pairs by a search of the index, with no sort
 // that would read them all first, and every other table by a search.
+// CockroachDB's plan is not held: it decorrelates each owner's LATERAL
+// read into a window over a lookup join of every pair the page's owners
+// have, so its statements read the big owner's two thousand.
 func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
@@ -97,10 +100,24 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "pair_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id"), text("state")}}, children)
 		b.load(t, db, sqlTable{name: "pair_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, targets)
 		b.load(t, db, sqlTable{name: "pair_owner_targets", columns: []sqlColumn{text("owner_id"), text("target_id")}}, pairs)
+		// codePoint is column as an index orders it in the include's
+		// order (CodePointOrder). CockroachDB's is the column itself: it
+		// orders a STRING by code point and reads the include's cast of a
+		// STRING as the column, while it keeps `((id)::STRING)` as an
+		// expression index on (id), from which its optimizer takes no
+		// ordering or span, so the include would scan the junction whole.
+		codePoint := func(column string) string {
+			if b.engine == Cockroach {
+				return column
+			}
+			order := b.dialect.CodePointOrder(column)
+			return order
+		}
 		dbtest.Exec(t, db,
-			"CREATE INDEX pair_children_owner ON pair_children (owner_id, "+b.dialect.CodePointOrder("id")+")",
-			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+b.dialect.CodePointOrder("target_id")+")",
-			"ANALYZE")
+			"CREATE INDEX pair_children_owner ON pair_children (owner_id, "+codePoint("id")+")",
+			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+codePoint("target_id")+")",
+			// CockroachDB analyzes a table it is named.
+			"ANALYZE pair_owners", "ANALYZE pair_children", "ANALYZE pair_targets", "ANALYZE pair_owner_targets")
 
 		ownChildren := map[string][]string{
 			"big": {"c0000", "c0001", "c0002"},

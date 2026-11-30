@@ -797,9 +797,10 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 		} else {
 			res, err := patch.BuildPatchSQL(parsed, b.dialect)
 			require.NoError(t, err)
-			// PostgreSQL binds the integer's text, SQLite the integer.
+			// PostgreSQL and CockroachDB bind the integer's text, SQLite
+			// the integer.
 			bound := any(int64(9007199254740993))
-			if b.engine == Postgres {
+			if b.postgresFamily() {
 				bound = "9007199254740993"
 			}
 			require.Equal(t, []any{bound}, res.Args)

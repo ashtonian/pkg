@@ -191,7 +191,7 @@ Declare `Facetable()` on a has-many or many-to-many and `facets=tags` counts the
 
 ### Target keys compared case-insensitively
 
-A target's key column may compare case-insensitively: citext or a nondeterministic ICU collation on PostgreSQL, NOCASE on SQLite. `"ABC"` then names the row `abc`. Includes and expansions, a belongs-to's expansion among them, name each related row by the row's own key, `abc`, however the pair table spells it, and each row once an owner. Membership writes store the row's own key ([change membership](#change-membership)). A pair table written outside parse, or by an earlier version, can hold other spellings, and its column decides whether a spelling joins its row and how the cap counts two spellings of one row under one owner:
+A target's key column may compare case-insensitively: citext or a nondeterministic ICU collation on PostgreSQL, NOCASE on SQLite, `CITEXT` or the collation `und-u-ks-level2` on CockroachDB. `"ABC"` then names the row `abc`. Includes and expansions, a belongs-to's expansion among them, name each related row by the row's own key, `abc`, however the pair table spells it, and each row once an owner. Membership writes store the row's own key ([change membership](#change-membership)). A pair table written outside parse, or by an earlier version, can hold other spellings, and its column decides whether a spelling joins its row and how the cap counts two spellings of one row under one owner:
 
 | Pair table's target column | A spelling joins its row | Two spellings of one row, one owner |
 |---|---|---|
@@ -199,6 +199,9 @@ A target's key column may compare case-insensitively: citext or a nondeterminist
 | PostgreSQL citext, under a citext key | Yes | One place of the cap |
 | PostgreSQL text, under a citext key | No: PostgreSQL compares citext with text as text | No spelling but the row's joins |
 | PostgreSQL, the key's nondeterministic collation | Yes | A place of the cap each |
+| CockroachDB `CITEXT`, under a `CITEXT` key | Yes | A place of the cap each: an include reads the key as a plain `STRING` |
+| CockroachDB, the key's collation (`STRING COLLATE "und-u-ks-level2"`) | Yes | A place of the cap each |
+| CockroachDB `STRING`, under a `CITEXT` key | Refused: CockroachDB compares no `CITEXT` with a `STRING` (`22023`), so includes, expansions, facets and a replace or remove of members fail; an add writes the row's own key | Refused |
 
 Where each spelling takes a place, the owner's spellings past the first fill places its other rows would take. The owner carries fewer rows than the cap and, when a pair lies past the cap, is named in `_truncated`. No row is named twice. Give the pair table's target column the target key's comparison (citext with citext, the key's own collation), with a unique index on the owner and target columns. The index then refuses a second spelling of a row under one owner, since a unique index compares as its column does. On SQLite, a pair that spells its row's key otherwise than the row does is checked against the owner's other pairs, so an owner whose L pairs are all misspelled reads O(L²) pairs; pairs spelled as their rows cost nothing more. Facets bucket the pairs by the pair table's spelling, by code point ([facet by related keys](#facet-by-related-keys)), so the `ABC` and `abc` pairs of one row are two buckets. The memory provider compares keys byte for byte, so no spelling names another row there.
 
