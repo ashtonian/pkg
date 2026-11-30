@@ -182,29 +182,58 @@ func TestAndSearch_AnEmptyFragmentIsNoCondition(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got, "((a = 1 OR b = 2) AND "), got)
 }
 
-// TestSearchFallbackEscapesLike: LIKE fallback didn't escape % / _ in
-// the user query — "50%" matched as a wildcard.
-func TestSearchFallbackEscapesLike(t *testing.T) {
+// Substring search compiles per dialect: SQLite finds the query, folded in
+// Go, in each field folded by quarry_fold, whose instr has no
+// metacharacters; PostgreSQL and CockroachDB ILIKE the query escaped, so
+// "50%_x" matches its own text and never a wildcard.
+func TestSubstringSearch_CompilesPerDialect(t *testing.T) {
 	schema := &filter.SearchSchema{
-		Fields: []filter.SearchField{{Name: "name", Table: "items", Column: "name"}},
+		Fields: []filter.SearchField{{Name: "name", Table: "items", Column: "name"}, {Name: "sku", Table: "items", Column: "sku"}},
 	}
-	where, args, err := filter.AndSearch(schema, filter.SQLiteDialect{}, "TRUE", nil, 0, "50%_x")
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name    string
+		dialect filter.Dialect
+		where   string
+		arg     string
+	}{
+		{
+			name: "SQLite", dialect: filter.SQLiteDialect{},
+			where: `((TRUE) AND (instr(quarry_fold("items"."name"), ?1) > 0 OR instr(quarry_fold("items"."sku"), ?2) > 0))`,
+			arg:   "50%_x é",
+		},
+		{
+			name: "PostgreSQL", dialect: filter.PostgresDialect{},
+			where: `((TRUE) AND ("items"."name" ILIKE $1 ESCAPE '\' OR "items"."sku" ILIKE $2 ESCAPE '\'))`,
+			arg:   `%50\%\_X É%`,
+		},
+		{
+			name: "CockroachDB", dialect: filter.CockroachDialect{},
+			where: `((TRUE) AND (lower(("items"."name")::STRING) LIKE $1 ESCAPE '\' OR lower(("items"."sku")::STRING) LIKE $2 ESCAPE '\'))`,
+			arg:   `%50\%\_x é%`,
+		},
 	}
-	if len(args) != 1 {
-		t.Fatalf("args = %v; want one search operand", args)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			where, args, err := filter.AndSearch(schema, tt.dialect, "TRUE", nil, 0, "50%_X É")
+			require.NoError(t, err)
+			assert.Equal(t, tt.where, where)
+			assert.Equal(t, []any{tt.arg, tt.arg}, args)
+		})
 	}
-	arg, ok := args[0].(string)
-	if !ok {
-		t.Fatalf("arg = %T", args[0])
+}
+
+// SQLite has no stemmed full-text search: a schema with a Language is
+// refused rather than searched by substring.
+func TestLanguageSearch_SQLiteRefusesIt(t *testing.T) {
+	schema := &filter.SearchSchema{
+		Fields:   []filter.SearchField{{Name: "name", Table: "items", Column: "name"}},
+		Language: "english",
 	}
-	if !strings.Contains(arg, `\%`) || !strings.Contains(arg, `\_`) {
-		t.Errorf("arg %q; want %% and _ escaped", arg)
-	}
-	if !strings.Contains(where, "ESCAPE") {
-		t.Errorf("WHERE %q; want ESCAPE clause", where)
-	}
+	_, _, err := filter.AndSearch(schema, filter.SQLiteDialect{}, "TRUE", nil, 0, "drills")
+	require.ErrorIs(t, err, filter.ErrUnsupportedDialect)
+	assert.False(t, filter.SearchesLanguage(filter.SQLiteDialect{}))
+	assert.True(t, filter.SearchesLanguage(filter.PostgresDialect{}))
+	assert.True(t, filter.SearchesLanguage(filter.CockroachDialect{}))
 }
 
 // TestSearchSchemaPtrTimeDetection: the search generator didn't

@@ -67,7 +67,7 @@ SQLite has no row lock, so an update holds its targets only while it holds the w
 
 Each request is evaluated in Go over one published snapshot of the tables, under the rules the SQL dialects render (`filter.Evaluate`), and each update runs under the one writer, deciding what the SQL providers' statements decide in their order. A list's page, count, facets and includes come from one snapshot, as a REPEATABLE READ transaction would read them. What needs SQL is refused before it runs (`quarry.ErrUnsupported`): `Query`, the SQL builders, search, computed columns, `StampSQL` and raw SQL policies. Each table holds at most `max_rows` rows (`quarrymem.ErrRowLimit`), and nothing outlives the process. [Its semantics](../quarrymem/README.md#semantics) lists where it differs from the SQL providers.
 
-Each provider has its own capabilities as well as its own SQL. Read [choosing a provider](providers.md) and [backend semantics](queries.md#type-capabilities), especially search, case folding, and geo differences. A custom SQL expression must be appropriate for the provider's database.
+Each provider has its own capabilities as well as its own SQL. Read [choosing a provider](providers.md) and [backend semantics](queries.md#type-capabilities), especially case folding ([search folds](capabilities.md#search-folds)), stemmed search, and geo differences. A custom SQL expression must be appropriate for the provider's database.
 
 ## Transactions
 

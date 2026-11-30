@@ -61,11 +61,6 @@ type GeneratorOptions struct {
 	// (filter.ParamSearch). A list body's member stays "search".
 	SearchParam string
 
-	// SearchLanguage is the PostgreSQL text search configuration a
-	// generated SearchSchema searches with (`to_tsvector(<lang>, …)`). Empty
-	// means "english". It must be a (schema-qualified) identifier.
-	SearchLanguage string
-
 	// ForeignTagKeys are struct tag keys another library reads, left alone
 	// though one is a character from a key quarry reads ("path" beside
 	// "paths"). Any other such key fails schema generation as a misspelling.
@@ -167,13 +162,6 @@ func WithSearchParam(p string) GeneratorOption {
 	return generatorOption
 }
 
-// WithSearchLanguage sets the PostgreSQL text search configuration a
-// generated SearchSchema searches with. Default "english".
-func WithSearchLanguage(lang string) GeneratorOption {
-	generatorOption := func(o *GeneratorOptions) { o.SearchLanguage = lang }
-	return generatorOption
-}
-
 // --- Schema Generator ---
 
 // SchemaGenerator generates schemas from Go struct types using configurable
@@ -232,9 +220,6 @@ func (g *SchemaGenerator) SortMaxFields() int { return g.opts.SortMaxFields }
 
 // SearchParam is GeneratorOptions.SearchParam: empty is the default.
 func (g *SchemaGenerator) SearchParam() string { return g.opts.SearchParam }
-
-// SearchLanguage is GeneratorOptions.SearchLanguage: empty is the default.
-func (g *SchemaGenerator) SearchLanguage() string { return g.opts.SearchLanguage }
 
 // MapsColumns reports whether a GeneratorOptions.ColumnMapper turns columns
 // into expressions.

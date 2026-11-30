@@ -47,6 +47,8 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 
 	_, err := quarry.New[bareNote](bare, "notes", quarry.ReadExpr("slug", quarry.SQL("lower(title)")))
 	requireUnsupported(t, err, "computed columns")
+	_, err = quarry.New[bareNote](bare, "notes", quarry.SearchLanguage("english"))
+	requireUnsupported(t, err, "language search")
 
 	notes, err := quarry.New[bareNote](bare, "notes")
 	require.NoError(t, err)
@@ -62,10 +64,6 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 		ctx := t.Context()
 		_, err := notes.Query(ctx, quarry.Statement{SQL: "SELECT 1"})
 		requireUnsupported(t, err, "Query")
-		_, err = notes.List(ctx, search, quarry.Scope{})
-		requireUnsupported(t, err, "search")
-		_, err = notes.Facets(ctx, search, quarry.Scope{})
-		requireUnsupported(t, err, "search")
 		_, err = notes.Update(ctx, patch, quarry.ByID(int64(1)), quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")
 		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
@@ -95,6 +93,10 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 		ctx := t.Context()
 		_, err := notes.List(ctx, nil, quarry.Scope{})
 		require.ErrorIs(t, err, providertest.ErrNoDatabase)
+		_, err = notes.List(ctx, search, quarry.Scope{})
+		require.ErrorIs(t, err, providertest.ErrNoDatabase, "every provider searches by substring")
+		_, err = notes.Facets(ctx, search, quarry.Scope{})
+		require.ErrorIs(t, err, providertest.ErrNoDatabase)
 		_, err = notes.Facets(ctx, facets, quarry.Scope{})
 		require.ErrorIs(t, err, providertest.ErrNoDatabase)
 		_, err = notes.Update(ctx, patch, quarry.ByID(int64(1)), quarry.Scope{}, quarry.Stamp("updated_at", time.Unix(1, 0)))
@@ -109,14 +111,75 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 	})
 }
 
-// A SQL provider supports every operation a provider may lack.
+// A SQL provider supports every operation a provider may lack that its
+// dialect compiles: SQLite has no stemmed full-text search.
 func TestCapabilities_SQLProvidersSupportEvery(t *testing.T) {
-	assert.Equal(t, "SQL builders, Query, search, computed columns, StampSQL", backend.AllCapabilities.String())
+	assert.Equal(t, "SQL builders, Query, language search, computed columns, StampSQL", backend.AllCapabilities.String())
 	assert.Equal(t, "no capability", backend.Capabilities(0).String())
 	notes, err := quarry.New[bareNote](onSQLite, "notes", quarry.ReadExpr("slug", quarry.SQL("lower(title)")))
 	require.NoError(t, err)
 	_, err = notes.ListQuery()
 	require.NoError(t, err)
+}
+
+// SearchSubstring and SearchLanguage set the search schema's mode, the last
+// one given winning, and a CustomizeSchemas function after them; New
+// refuses a language search the provider has none of, a language that is
+// no text search configuration name, and a mode on a resource that has no
+// search fields.
+func TestNew_SearchModes(t *testing.T) {
+	onCockroach := providertest.Compile(filter.CockroachDialect{})
+	tests := []struct {
+		name     string
+		provider *quarry.Provider
+		opts     []quarry.ResourceOption
+		mode     filter.SearchMode
+		language string
+	}{
+		{name: "substring by default", provider: onPostgres, mode: filter.SearchModeSubstring},
+		{name: "language on PostgreSQL", provider: onPostgres, opts: []quarry.ResourceOption{quarry.SearchLanguage("english")}, mode: filter.SearchModeLanguage, language: "english"},
+		{name: "language on CockroachDB", provider: onCockroach, opts: []quarry.ResourceOption{quarry.SearchLanguage("pg_catalog.simple")}, mode: filter.SearchModeLanguage, language: "pg_catalog.simple"},
+		{name: "the last mode wins", provider: onPostgres, opts: []quarry.ResourceOption{quarry.SearchLanguage("english"), quarry.SearchSubstring()}, mode: filter.SearchModeSubstring},
+		{name: "a customization after the option", provider: onPostgres, opts: []quarry.ResourceOption{
+			quarry.SearchLanguage("english"),
+			quarry.CustomizeSchemas(func(s quarry.Schemas) error {
+				s.Search.Language = "simple"
+				return nil
+			}),
+		}, mode: filter.SearchModeLanguage, language: "simple"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			notes, err := quarry.New[bareNote](tt.provider, "notes", tt.opts...)
+			require.NoError(t, err)
+			search := notes.SearchSchema()
+			assert.Equal(t, tt.mode, search.Mode())
+			assert.Equal(t, tt.language, search.Language)
+		})
+	}
+
+	t.Run("language on SQLite", func(t *testing.T) {
+		_, err := quarry.New[bareNote](onSQLite, "notes", quarry.SearchLanguage("english"))
+		require.ErrorIs(t, err, quarry.ErrUnsupported)
+		unsupported, ok := errors.AsType[*quarry.UnsupportedError](err)
+		require.True(t, ok)
+		assert.Equal(t, "language search", unsupported.Capability)
+	})
+	t.Run("language set by a customization on SQLite", func(t *testing.T) {
+		_, err := quarry.New[bareNote](onSQLite, "notes", quarry.CustomizeSchemas(func(s quarry.Schemas) error {
+			s.Search.Language = "english"
+			return nil
+		}))
+		require.ErrorIs(t, err, quarry.ErrUnsupported)
+	})
+	t.Run("a language that is no configuration name", func(t *testing.T) {
+		_, err := quarry.New[bareNote](onPostgres, "notes", quarry.SearchLanguage("english') OR (1=1"))
+		require.ErrorContains(t, err, "is not a text search configuration name")
+	})
+	t.Run("a mode without search fields", func(t *testing.T) {
+		_, err := quarry.New[reading](onPostgres, "readings", quarry.SearchSubstring())
+		require.ErrorContains(t, err, "a search mode is set, but no field is searchable")
+	})
 }
 
 type reading struct {

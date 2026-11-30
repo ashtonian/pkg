@@ -1216,13 +1216,22 @@ func pgTextKey(expr string) string {
 	return textKey
 }
 
-// search matches the fields' text search vector against the query's.
+// languageSearch is true: search renders SearchModeLanguage.
+func (PostgresDialect) languageSearch() bool { return true }
+
+// search matches each field as `$ilike` does, or the fields' text search
+// vector against the query's under the schema's Language.
 func (d PostgresDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
 	search, err := pgSearch(d, schema, query, startIdx)
 	return search, err
 }
 
 func pgSearch(d postgresFamily, schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
-	search, err := buildPostgresSearch(schema, d, query, startIdx)
-	return search, err
+	mode := schema.Mode()
+	if mode == SearchModeLanguage {
+		search, err := buildLanguageSearch(schema, d, query, startIdx)
+		return search, err
+	}
+	search := buildFoldedLikeSearch(schema, d, query, startIdx)
+	return search, nil
 }

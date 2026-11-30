@@ -275,6 +275,8 @@ type Dialect interface {
 	// search renders a free-text search of schema's fields for query, its
 	// parameters numbered after startIdx.
 	search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error)
+	// languageSearch reports whether search renders SearchModeLanguage.
+	languageSearch() bool
 
 	// The SQL a patch writes, documented method by method where patch
 	// consumes it (patch.SQLDialect, patch.RelationDialect): a value

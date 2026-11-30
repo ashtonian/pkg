@@ -161,6 +161,24 @@ SQL NULL leaves the destination field zero. A present JSON document decodes into
 
 A present JSON `null` cannot be represented by a nil map, slice, pointer or interface without losing its distinction from SQL NULL; use `json.RawMessage` to retain that document. A row whose document fails to decode or its key check is not returned: the read fails with an error naming the column. Lists, empty-patch reads and update results use the same decoding boundary.
 
+## Search
+
+A resource searches its `quarry:"search"` fields by substring unless it is built with `quarry.SearchLanguage` ([search and facets](../docs/queries.md#search-and-facets)).
+
+- **Substring**, the default: each field compiles as `$ilike` compiles, `"products"."name" ILIKE $2 ESCAPE '\'` with the query escaped between `%` signs, the fields ORed. `ILIKE` lower-cases by the column's collation, the database's default unless the column declares one. Under `en_US.utf8` and `pg_c_utf8` it finds what every other provider finds; under `"C"` it folds ASCII letters alone, so `éclair` misses `Éclair`, and under an ICU collation by Unicode's full mapping ([search folds](../docs/capabilities.md#search-folds)). A trigram index on each searched field serves it, the fields' indexes combined for the OR (`BitmapOr` in the plan):
+
+  ```sql
+  CREATE EXTENSION IF NOT EXISTS pg_trgm;
+  CREATE INDEX products_name_trgm ON products USING gin (name gin_trgm_ops);
+  ```
+
+  Without one, a search reads every row its filter leaves.
+- **Stemmed full text**, `quarry.SearchLanguage("english")`: `to_tsvector('english', coalesce("products"."name", '') || ' ' || coalesce("products"."description", '')) @@ plainto_tsquery('english', $2)`, the fields in the order the struct declares them. One GIN index on that expression serves it, written as the statement writes it, with the configuration and the fields in that order:
+
+  ```sql
+  CREATE INDEX products_search ON products USING gin (to_tsvector('english', coalesce(name, '') || ' ' || coalesce(description, '')));
+  ```
+
 ## Consistency
 
 The page, count and facet statements run in one batch, the includes and expansions in a second once the page's keys are known. On a pool each statement sees its own snapshot, so a write that commits between them can make the total, a facet, an include or an expansion disagree with the page; an expansion's keys and rows are one statement and agree with each other. `devices.List(ctx, req, scope, quarry.OneSnapshot())` reads every part from one snapshot: on the pool, in a `REPEATABLE READ READ ONLY` transaction whose `BEGIN` leads the first batch and whose `COMMIT` ends the last, so it costs no extra round trip (an empty page that asks for includes sends the `COMMIT` alone); the connection is held from the first batch to the last. A list whose batch fails — the first, the last or the only one — rolls its transaction back under the settle timeout before the connection returns to the pool; a connection whose rollback goes unconfirmed is discarded by the pool, which ends the transaction with the server's backend. A cancelled list ends its transaction either way pgx handles a cancellation: under pgx's default the connection closes, and the pool discards it; under `pgconn.CancelRequestContextWatcherHandler` the server cancels the statement (`57014`, which the error carries rather than `context.Canceled`), and the transaction is rolled back and the connection kept. In a transaction the resource runs in (`In`), it reads there when the transaction is `REPEATABLE READ` or `SERIALIZABLE`, whose snapshot is the transaction's own; at `READ COMMITTED`, which `Provider.Begin` and pgx's `Begin` give, it is refused with `quarry.ErrSnapshotIsolation` (`quarry: devices: snapshot: the transaction takes a snapshot per statement, not one for the list (READ COMMITTED)`) before any row is returned, and the transaction stays usable. The isolation check (`SELECT current_setting('transaction_isolation')`) leads the list's first batch. `TestList_OneSnapshot` holds it: a writer that deletes a row and adds a label between the list's total and its facets changes the facets and the includes without the option, and nothing with it.

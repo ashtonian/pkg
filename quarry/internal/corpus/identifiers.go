@@ -128,14 +128,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 	})
 
 	t.Run("searches and facets", func(t *testing.T) {
-		if !b.supports(Search) {
-			req, err := users.ParseList(url.Values{filter.ParamSearch: {"alpha"}})
-			require.NoError(t, err)
-			_, err = users.List(t.Context(), req, quarry.Scope{Tenant: "1"})
-			require.ErrorIs(t, err, quarry.ErrUnsupported, "the memory provider does not search")
-		} else {
-			assert.Equal(t, []int64{2, 3}, ids(list(url.Values{filter.ParamSearch: {"alpha"}, filter.ParamSort: {"id"}})))
-		}
+		assert.Equal(t, []int64{2, 3}, ids(list(url.Values{filter.ParamSearch: {"alpha"}, filter.ParamSort: {"id"}})))
 
 		counts := map[string]int64{}
 		for field, buckets := range list(url.Values{filter.ParamFacets: {"group,tables"}}).Facets {

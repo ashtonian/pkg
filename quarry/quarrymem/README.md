@@ -107,7 +107,7 @@ The provider has no other setting: no timeouts (nothing leaves the process; ever
 - `Tx(txn *Txn) *quarry.Tx`: `txn` as a transaction resources run in (`quarry.Resource.In`), so the application's writes and quarry's updates commit together. Commit or roll back through `txn` or the returned `*quarry.Tx`.
 - Errors, matched with `errors.Is`: `ErrRowLimit` (a table past `MaxRows`), `ErrClosed` (an operation after `Close`), `ErrTxnDone` (an operation on a transaction already committed or rolled back, one `ErrRowLimit` ended and one its context's end rolled back included), `ErrTableMismatch` (a resource whose table disagrees with what another resource declared: its key, or a column's type).
 
-The resource methods (`List`, `Facets`, `Update`, `UpdateBatch`, `In`) are the root package's. `Query` and the SQL builders (`BuildList`, `BuildFacets`, `IncludeQueries`, `Page`, `PagePointers`, `ListQuery`, `BuildUpdate`, `BuildUpdateBatch`), a list or facets request with `search`, `quarry.ReadExpr` and `quarry.StampSQL` are refused with an `*quarry.UnsupportedError` naming the provider and the operation (`quarry: notes: the memory provider does not support SQL builders`; `errors.Is(err, quarry.ErrUnsupported)`), and so is a server policy holding raw SQL (`filter.PolicyConstraint.RawSQL`): `TestCapabilities_RefuseWhatNeedsSQL`.
+The resource methods (`List`, `Facets`, `Update`, `UpdateBatch`, `In`) are the root package's. `Query` and the SQL builders (`BuildList`, `BuildFacets`, `IncludeQueries`, `Page`, `PagePointers`, `ListQuery`, `BuildUpdate`, `BuildUpdateBatch`), `quarry.SearchLanguage` (stemmed search), `quarry.ReadExpr` and `quarry.StampSQL` are refused with an `*quarry.UnsupportedError` naming the provider and the operation (`quarry: notes: the memory provider does not support SQL builders`; `errors.Is(err, quarry.ErrUnsupported)`), and so is a server policy holding raw SQL (`filter.PolicyConstraint.RawSQL`): `TestCapabilities_RefuseWhatNeedsSQL`.
 
 ## Semantics
 
@@ -129,7 +129,8 @@ Every database-backed case of quarry's corpus that does not need SQL runs on thi
 | `quarry.ErrCommitUnknown` | Never | PostgreSQL's | A commit in the process always answers |
 | Settle | Nothing to settle past a cancellation: a write that has begun commits or aborts in the process | `SettleTimeout` | No statement runs past the request |
 | Stages an observer sees | A list's page is its one pass, which counts too, so there is no `count` stage; one `relations` stage per relation a patch changes; no `reread`, `lock`, `conflict` or `release savepoint`; `begin` is the wait for the writer | A stage per statement | The provider runs parts of a request, not statements, each named as the statement that does it on SQL |
-| Refusals | SQL builders, `Query`, search, computed columns, `StampSQL`, raw SQL policies | Supported | They are SQL |
+| Search | By substring, each searched field matched as `$ilike` matches the query escaped between `%` signs (`filter.MatchLike`) | SQLite's `quarry_fold`, PostgreSQL's and CockroachDB's `$ilike` | The same rows; PostgreSQL under a `"C"` or ICU collation folds otherwise ([search folds](../docs/capabilities.md#search-folds)) |
+| Refusals | SQL builders, `Query`, stemmed search (`SearchLanguage`), computed columns, `StampSQL`, raw SQL policies | Supported, but SQLite refuses stemmed search too | They are SQL |
 
 ## Versions
 
@@ -171,8 +172,8 @@ The tests hold: the configuration's default and range; `Choice` through `quarryp
   | Operation | Cost | Measured |
   |---|---|---|
   | Key lookup (`ByID`, `ByKeys`, a batch's targets, `Put`, `Delete`) | O(log n) per key | `Put` of one row ~2.2 µs, 26 allocations; `Update` by key ~5 µs, 86 allocations |
-  | A page in key order, no facet, no count of a filter | O(log n + page size) | ~40 µs for 50 rows, from the start, past a cursor or with the count of no filter |
-  | Any other list, its count and its facets | One pass over the rows: O(n) evaluations of the filter, and O(n log limit) comparisons at most for the page's top-k selection, each row's sort keys read to canonical once | ~11 ms by timestamp, ~10 ms by float, ~9 ms filtered with its count, ~17 ms with a terms facet |
+  | A page in key order, no facet, no count of a filter or a search | O(log n + page size) | ~40 µs for 50 rows, from the start, past a cursor or with the count of no filter |
+  | Any other list, its count and its facets | One pass over the rows: O(n) evaluations of the filter and of a search, each match linear in the row's searched text, and O(n log limit) comparisons at most for the page's top-k selection, each row's sort keys read to canonical once | ~11 ms by timestamp, ~10 ms by float, ~9 ms filtered with its count, ~17 ms with a terms facet |
   | Page memory | Bounded by the page size plus one | 33–70 KB allocated for a page of 50 rows, whatever n |
   | An include | O(k log n) for a page of k owners: each owner's pairs by a range of the pair table's key; a relation with a target table of t rows then reads the target row each of the p pairs names by its key, O(p log t) more (`filter.ResolveInclude`) | ~0.1 ms for 50 owners over 100,000 pairs, of a pair table alone |
   | A relation or membership filter | One read of each related table per request | |
@@ -192,7 +193,7 @@ The tests hold: the configuration's default and range; `Choice` through `quarryp
   - Writes block, or fail with `quarrymem: waiting for the writer: context deadline exceeded`: a transaction is open and holds the writer. A `Database.Begin` transaction lasts at most as long as its context, so give that context the deadline the work should take; one from `Provider().Begin` lasts until its `Commit` or `Rollback`. Settle every transaction with a deferred `Rollback`.
   - `quarrymem: transaction already committed or rolled back` (`ErrTxnDone`): the transaction was settled, or `ErrRowLimit` ended it; `…: rolled back as its context ended: context canceled` (or `deadline exceeded`) is a `Database.Begin` transaction whose context ended first, with nothing it wrote kept: begin again under a context that outlives the work.
   - `quarrymem: database closed` (`ErrClosed`): the database was closed, usually during shutdown; a readiness probe then answers not ready.
-  - `quarry: t: the memory provider does not support …` (`quarry.ErrUnsupported`): the request needs SQL. Remove the search, the computed column or the SQL stamp, or run on a SQL provider ([choosing a provider](../docs/providers.md)).
+  - `quarry: t: the memory provider does not support …` (`quarry.ErrUnsupported`): the request needs SQL. Remove `quarry.SearchLanguage` (substring search runs here), the computed column or the SQL stamp, or run on a SQL provider ([choosing a provider](../docs/providers.md)).
   - `quarry: t: relations: quarrymem: relation tags: pair table "t_tags": key column seq: NULL`: a resource keys the pair table by a column of its own, which no pair writes; key it by the pair's columns.
   - A build that fails at `contract.go`: quarry and this module are at different releases ([versions](#versions)).
 

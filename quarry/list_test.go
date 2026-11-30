@@ -699,7 +699,7 @@ func TestSearchParam_DiscoveryParsingAndSQLAgree(t *testing.T) {
 			for _, on := range []struct {
 				provider *quarry.Provider
 				arg      string
-			}{{onSQLite, "%pump%"}, {onPostgres, "pump"}} {
+			}{{onSQLite, "pump"}, {onPostgres, "%pump%"}} {
 				built, err := searchedPumps(t, on.provider, tt.configured)
 				require.NoError(t, err)
 				req, err := built.ParseList(url.Values{doc.Search.Param: {"pump"}, filter.ParamSort: {"name"}})

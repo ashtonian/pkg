@@ -338,7 +338,21 @@ quarry: accounts: computed column "group_ids" for dialect sqlite: unsupported SQ
 
 ## Search and facets
 
-`filter.ListSearch` adds a predicate without changing sort order. PostgreSQL and CockroachDB use `to_tsvector` / `plainto_tsquery`; SQLite uses a LIKE phrase match. These have different tokenization and matching behavior. Tag string fields with `quarry:"search"`; search never orders the page, and the PostgreSQL text search configuration is `english` unless `core.WithSearchLanguage` names another. A custom expression must produce text for the chosen dialect.
+`filter.ListSearch` adds a predicate without changing sort order. Tag string fields with `quarry:"search"`; search never orders the page. A custom expression must produce text for the chosen dialect.
+
+By default a resource searches by substring (`quarry.SearchSubstring`), alike on every provider: a row matches when one of its searched fields holds the query as one string, both sides lowercased by Unicode's simple mapping. `%`, `_` and `\` in the query match themselves, a NULL field matches nothing, and an empty query searches nothing. For a row named "cordless drill":
+
+| Query | Substring (default) | `SearchLanguage("english")` |
+|---|---|---|
+| `cordless drill` | match | match |
+| `CORDLESS` | match | match |
+| `drill cordless` | no match | match |
+| `drills` | no match | match (stem) |
+| `dril`, `rill` | match | no match |
+
+and `éclair` finds "Éclair" on every provider. The memory provider matches in Go and SQLite through `quarry_fold` (`instr(quarry_fold(<field>), ?) > 0`, the query folded in Go); PostgreSQL and CockroachDB run `<field> ILIKE '%<query>%' ESCAPE '\'`, the database folding both sides. Outside Latin-1 the providers fold some letters differently: [search folds](capabilities.md#search-folds) lists each case. SQLite and memory scan the rows the filter leaves, O(rows) per search; PostgreSQL and CockroachDB can serve the `ILIKE` from a trigram index ([quarrypgx](../quarrypgx/README.md), [quarrycrdb](../quarrycrdb/README.md)).
+
+`quarry.SearchLanguage(lang)` searches by stemmed full text instead: `to_tsvector('<lang>', …) @@ plainto_tsquery('<lang>', …)`, every query word required in any order, on PostgreSQL and CockroachDB. `New` refuses it on SQLite and memory (`ErrUnsupported`) rather than search by substring there. Relevance ranking is not offered: search filters and never orders.
 
 `filter.ListFacets` builds aggregations for fields tagged `quarry:"facet"`. Use `facet:"terms:20"` for the top terms or `facet:"range:0-50,50-100,100+"` for ranges. A terms facet takes a type every backend keys alike (CockroachDB keys no `float32` value as the others do, so a resource declaring one is refused on it: facet a `float64` field), a range facet a number field, and its ranges are half-open and disjoint, so a value counts in at most one bucket ([the facet tag](schema-configuration.md)). `ListWithCount` and facets share the filter, policy, and search population, excluding the page cursor. Execute the returned statements separately and scan the facet union with `filter.ScanFacetUnion`. The base page does not automatically execute counts, facets, or includes.
 
@@ -361,7 +375,7 @@ A `quarry.Resource` declares its primary key once with `quarry.PrimaryKey` (defa
 | `ListMaxLimit(n)` | int | `1000` (`MaxListLimit`) | Upper bound on `ListLimit` |
 | `ListWithCount(b)` | bool | `false` | Build `CountSQL` |
 | `ListFacets(fields...)` | `...string` | none | Build the facet query |
-| `ListSearch(q)` | string | none | Full-text predicate (WHERE only, order unchanged) |
+| `ListSearch(q)` | string | none | Search predicate in the schema's mode: substring, or stemmed full text when `SearchSchema.Language` is set (WHERE only, order unchanged) |
 | `ListPolicy(pc)` | `*PolicyConstraints` | none | Server-side constraints ANDed with the filter; each names a [policy field](#policy-fields) |
 | `ListNow(t)` | `time.Time` | one reading of the config's clock | The instant the `ListFilter` JSON, the policy and the related policies resolve relative tokens against: the request's |
 | `ListRelationScope(s)` | `RelationScope` | none | How the filter, count and facets reach related rows ([relation scope](#relation-scope)) |
@@ -488,16 +502,16 @@ sqlite   WHERE (1=1 AND ("products"."price", "products"."id") < (?1, ?2)) ORDER 
 
 <!-- output of Example_countFacetsSearch -->
 ```text
-where: ("products"."price" < $1 AND to_tsvector('english', coalesce("products"."name", '')) @@ plainto_tsquery('english', $2)) [200 cordless drill]
-count: SELECT COUNT(*) FROM "products" WHERE (…) [200 cordless drill]
-facets: WITH base AS MATERIALIZED (SELECT "products"."category" AS facet__0 FROM "products" WHERE (…)) SELECT facet_field, facet_key, facet_count FROM (SELECT 'category' AS facet_field, k AS facet_key, c AS facet_count, 0 AS facet_ord, ROW_NUMBER() OVER (ORDER BY c DESC, k COLLATE pg_c_utf8) AS facet_rank FROM (SELECT facet__0 AS k, COUNT(*) AS c FROM base WHERE facet__0 IS NOT NULL GROUP BY facet__0 ORDER BY c DESC, facet__0 COLLATE pg_c_utf8 LIMIT 10) s0) facets__ ORDER BY facet_ord, facet_rank [200 cordless drill]
+where: ("products"."price" < $1 AND ("products"."name" ILIKE $2 ESCAPE '\')) [200 %cordless drill%]
+count: SELECT COUNT(*) FROM "products" WHERE (…) [200 %cordless drill%]
+facets: WITH base AS MATERIALIZED (SELECT "products"."category" AS facet__0 FROM "products" WHERE (…)) SELECT facet_field, facet_key, facet_count FROM (SELECT 'category' AS facet_field, k AS facet_key, c AS facet_count, 0 AS facet_ord, ROW_NUMBER() OVER (ORDER BY c DESC, k COLLATE pg_c_utf8) AS facet_rank FROM (SELECT facet__0 AS k, COUNT(*) AS c FROM base WHERE facet__0 IS NOT NULL GROUP BY facet__0 ORDER BY c DESC, facet__0 COLLATE pg_c_utf8 LIMIT 10) s0) facets__ ORDER BY facet_ord, facet_rank [200 %cordless drill%]
 ```
 
 Facet rows come back in a fixed order: facets as requested, a terms facet's buckets by count with ties in the field's type order, numbers by value (a decimal exactly, a relation's target key of one numeric column too) and other keys in code-point order — the same order decides which buckets a terms limit keeps — and a range facet's buckets as declared. A terms facet on a list column (`[]string`, `[]int64`, …) counts each distinct element once per row: `["a","a"]` is one row for `a`. A list page carries the facets as `facets`, keyed by field (`filter.FacetMap`); a backend that counts in Go orders them with `filter.FacetBuckets`, given the field.
 
 A bucket's key is the value's canonical text, the same on every backend: a string as itself, a boolean as `true` / `false`, a date as `YYYY-MM-DD`, a UUID lower-cased, a timestamp as its canonical text (`core.FormatTimestamp`), one bucket per instant whatever offset each row was written in ([timestamps](schema-configuration.md#timestamps)). A number is its canonical decimal text (`core.DecimalText`: plain notation, no trailing fractional zeros, `0` for zero), so `7`, `7.0` and `7e0` are one bucket, `7`. A path member's number is its value exactly as written (`numeric` on PostgreSQL, `parse_decimal` of the member's literal on SQLite); a float column's is its shortest form at the field's precision, a `float32` field's as a float32. PostgreSQL's float text is that form while `extra_float_digits` is positive, its default; SQLite keys a float column through `parse_decimal` / `parse_decimal_float32` ([`quarrysql`](../quarrysql/README.md#functions)). A float's or a decimal's NaN or infinity has no bucket, nor has an infinite PostgreSQL timestamp. Ties on a count order by the values the keys name (`core.CompareCanonicalTexts`): numbers by value, other types by code point, which their canonical texts order as. `filter.FacetKeys(value, field)` gives a value's keys, each distinct element of a list once, for a backend that counts in Go.
 
-SQLite searches with `LIKE '%cordless drill%'` — a phrase, where PostgreSQL's `plainto_tsquery` matches both words anywhere.
+SQLite finds the same rows with `instr(quarry_fold("products"."name"), ?2) > 0`, binding the query folded in Go.
 
 **Patches** compile to one `SET` expression per column. A merge-patch object merges into the stored document; `null` deletes a key or clears a nullable column. A one-to-many takes no patch, so the last is refused:
 

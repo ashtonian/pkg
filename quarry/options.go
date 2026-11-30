@@ -23,6 +23,14 @@ type resourceConfig struct {
 	sqlTypes          []columnType
 	readExprs         []columnExpr
 	customize         []func(Schemas) error
+	// search is the search mode SearchSubstring or SearchLanguage chose;
+	// nil keeps the generated schema's.
+	search *searchMode
+}
+
+// searchMode is a search's Language: empty for substring search.
+type searchMode struct {
+	language string
 }
 
 type columnType struct {
@@ -161,6 +169,29 @@ func ParserOptions(opts ...core.Option) ResourceOption {
 func AcceptParams(names ...string) ResourceOption {
 	acceptParams := func(c *resourceConfig) { c.accepted = append(c.accepted, names...) }
 	return acceptParams
+}
+
+// SearchSubstring searches by substring, the default: a row matches when
+// one of its search fields holds the query as one string, both lowercased
+// by Unicode's simple mapping, with LIKE's metacharacters matching
+// themselves, on every provider. It has no index on SQLite or memory, which
+// scan the rows a list's filter leaves; PostgreSQL's and CockroachDB's
+// trigram index (`USING gin (<column> gin_trgm_ops)`) serves it. New
+// refuses it on a resource with no search fields.
+func SearchSubstring() ResourceOption {
+	searchSubstring := func(c *resourceConfig) { c.search = &searchMode{} }
+	return searchSubstring
+}
+
+// SearchLanguage searches by stemmed full text under the text search
+// configuration lang ("english", or schema-qualified as
+// "pg_catalog.simple"): to_tsvector @@ plainto_tsquery, every query word
+// required, on PostgreSQL and CockroachDB. New refuses it on SQLite and
+// memory (ErrUnsupported), on a resource with no search fields, and for a
+// lang that is no (schema-qualified) identifier.
+func SearchLanguage(lang string) ResourceOption {
+	searchLanguage := func(c *resourceConfig) { c.search = &searchMode{language: lang} }
+	return searchLanguage
 }
 
 // Schemas are the schemas New generates from T's struct tags, as

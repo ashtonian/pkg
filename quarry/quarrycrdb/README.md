@@ -152,7 +152,7 @@ The corpus (`internal/corpus`) runs every case on CockroachDB as on PostgreSQL (
 | Area | CockroachDB | How quarry renders or refuses it, and why it is not a defect |
 |---|---|---|
 | String order | No `pg_c_utf8` collation; a `STRING` orders by its UTF-8 bytes, so by code point | Sorts, keyset seeks and string ranges read the column as a plain `STRING` (`filter.CockroachDialect.CodePointOrder`), the code-point order every provider walks. A column of a linguistic collation (`STRING COLLATE de`) is read by code point too, so its index does not serve the sort: give a sorted column no collation ([`KeysetWalk_LinguisticCollationWalksByCodePoint`](../internal/corpus/keyset.go)) |
-| `$ilike` | `ILIKE` folds case as Unicode does (`ſ` matches `s`) | Both sides are lower-cased as `filter.MatchLike` folds them, so it matches what the other providers match; no index serves it |
+| `$ilike` and substring search | `ILIKE` folds case as Unicode does (`ſ` matches `s`), and no trigram index serves it (`index … is inverted and cannot be used for this query`) | Both sides are lower-cased as `filter.MatchLike` folds them, `lower(("products"."name")::STRING) LIKE $1 ESCAPE '\'`, so it matches what the other providers match ([search folds](../docs/capabilities.md#search-folds)); a trigram index on the lowered column serves it ([search](#search)) |
 | Case-insensitive columns | No nondeterministic collation | Declare `STRING COLLATE "und-u-ks-level2"`, the ICU strength PostgreSQL's nondeterministic `ci` collation is created with: an update's change predicate compares it case-insensitively, as on PostgreSQL ([change predicate cases](../internal/corpus/patch.go)) |
 | Case-insensitive relation keys | An include reads a target key as a plain `STRING` (`CodePointOrder`), so its `DISTINCT` counts each spelling a junction holds of a row | Over a `CITEXT` junction column, or with key and junction both `STRING COLLATE "und-u-ks-level2"`, a spelling the junction holds otherwise than the row (`ABC` for `abc`) names the row, and each spelling takes a place of the cap, as under PostgreSQL's nondeterministic collation. Over a plain `STRING` junction column a `CITEXT` key is read as a `STRING` where the two meet (`CITEXT` keys equated with `STRING` ones, below), so no spelling but the row's joins, as PostgreSQL compares citext with text, and a replace or remove of members reaches the pairs spelled as their rows ([target keys compared case-insensitively](../docs/relations.md#target-keys-compared-case-insensitively), [`RelationReads_TargetKeySpellings`, `RelationWrites_TargetKeySpelling`](../internal/corpus/target_spelling.go)). Not rendered around yet: the cap's count of spellings |
 | Includes and expansions per owner | Plans an owner's `LATERAL` read to the cap as a `row_number()` window over a lookup join of every pair the page's owners have | Rendered as on PostgreSQL, and answered alike: each owner's keys or rows to the cap, an owner cut there in `_truncated`. The read is not bounded by the cap: each owner's pairs are read in full, so a page with an owner of many related rows reads all of them (a page of five owners, one of 2,000 pairs, decodes about 4,000 rows to keep 16), where PostgreSQL and SQLite read each owner's cap and one past it ([`IncludeReads_StopAtTheCapPerOwner`](../internal/corpus/pair_reads.go), whose plan is held on those two). Not rendered around yet |
@@ -194,6 +194,23 @@ CREATE INVERTED INDEX events_spans ON events ((spans::DECIMAL[]));
 ```
 
 Under the default `plan_cache_mode` (`auto`), `$eq`, `$in` and `$contains` read through those indexes in the custom plan and in the plan the cache keeps. Under `plan_cache_mode = force_generic_plan`, `$eq` still does, but the generic plan of `$in` and `$contains` constrains no index span by a parameter's `= ANY` or `@>` and reads the table whole (`spans: FULL SCAN` under a `filter`); leave `plan_cache_mode` at `auto` where those filters run on large tables. [`IntervalPlans`](../internal/corpus/intervals.go) holds these plans, and [`IntervalGridSQL`](../internal/corpus/intervals.go) the answers, read through the expression indexes, through indexes on the bare columns and by a scan, to PostgreSQL's.
+
+## Search
+
+A resource searches its `quarry:"search"` fields by substring unless it is built with `quarry.SearchLanguage` ([search and facets](../docs/queries.md#search-and-facets)).
+
+- **Substring**, the default: each field compiles as `$ilike` compiles, `lower(("products"."name")::STRING) LIKE $1 ESCAPE '\'` with the query lower-cased and escaped between `%` signs, the fields ORed. A trigram index on the lowered column serves a search of one field:
+
+  ```sql
+  CREATE INDEX products_name_trgm ON products USING GIN (lower(name) gin_trgm_ops);
+  ```
+
+  A search of several fields ORs their predicates, and CockroachDB's optimizer serves that OR from none of the fields' inverted indexes: it reads every row the filter leaves (`spans: FULL SCAN` in `EXPLAIN`).
+- **Stemmed full text**, `quarry.SearchLanguage("english")`: `to_tsvector('english', coalesce("products"."name", '') || ' ' || coalesce("products"."description", '')) @@ plainto_tsquery('english', $1)`, the fields in the order the struct declares them, served by one GIN index on that expression, written with the configuration and the fields in that order:
+
+  ```sql
+  CREATE INDEX products_search ON products USING GIN (to_tsvector('english', coalesce(name, '') || ' ' || coalesce(description, '')));
+  ```
 
 ## Versions
 

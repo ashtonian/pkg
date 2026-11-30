@@ -717,8 +717,7 @@ func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
 // request's filter (filter.ComposeConstraints), the keyset, cursor, limit,
 // search, count and facets, at the request's instant, the scope its
 // relations are reached under, and the catalog its statements are typed
-// by, what the provider's checks have read so far (Provider.typing). A
-// search on a provider without search is ErrUnsupported.
+// by, what the provider's checks have read so far (Provider.typing).
 func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListRequest, error) {
 	if req == nil {
 		req = &ListRequest{pageSize: r.pageSize, now: r.cfg.Now(), schema: r.filterSchema}
@@ -726,12 +725,6 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 	if req.schema != r.filterSchema {
 		err := fmt.Errorf("quarry: %s: list request: %w", r.table, ErrForeign)
 		return backend.ListRequest{}, err
-	}
-	if req.search != "" {
-		err := r.provider.supports(r.table, backend.Search)
-		if err != nil {
-			return backend.ListRequest{}, err
-		}
 	}
 	// A governed list's rows span tenants; a resource with a tenant column
 	// holds each row's relations to the row's own.

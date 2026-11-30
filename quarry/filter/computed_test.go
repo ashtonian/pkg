@@ -42,8 +42,8 @@ func TestComputed_ListReadsTheExpression(t *testing.T) {
 		sql     string
 		search  string
 	}{
-		{filter.PostgresDialect{}, pgTagCount, "coalesce((" + labelExpr + "), '')"},
-		{filter.SQLiteDialect{}, sqliteTagCount, "(" + labelExpr + ") LIKE "},
+		{filter.PostgresDialect{}, pgTagCount, "(" + labelExpr + ") ILIKE "},
+		{filter.SQLiteDialect{}, sqliteTagCount, "instr(quarry_fold((" + labelExpr + ")), "},
 	} {
 		t.Run(tt.dialect.Name(), func(t *testing.T) {
 			fs, ss, search := computedItems(tt.sql)

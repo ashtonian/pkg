@@ -75,7 +75,10 @@ func patchOps(ops ...patch.PatchOp) []Capability {
 // and sorted by name within it.
 func sqlCases() []sqlCase {
 	cases := []sqlCase{
-		{name: "ProviderCapabilities", covers: []Capability{Search, DatabaseStamps, SQLBuilders, Statements, ComputedColumns}, run: providerCapabilities},
+		{name: "ProviderCapabilities", covers: []Capability{LanguageSearch, DatabaseStamps, SQLBuilders, Statements, ComputedColumns}, run: providerCapabilities},
+		{name: "SearchSubstring", covers: []Capability{Search}, run: searchSubstring},
+		{name: "SearchFolds", covers: []Capability{Search}, run: searchFolds},
+		{name: "SearchLanguage", covers: []Capability{LanguageSearch}, run: searchLanguage},
 
 		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogBuildersBeforeCheck},
 		{name: "CatalogCheck_ConcurrentFirstRequestsShareOneRead", only: []Kind{Postgres, Cockroach}, run: catalogSharedRead},

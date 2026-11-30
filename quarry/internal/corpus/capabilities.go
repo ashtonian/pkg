@@ -55,7 +55,8 @@ const (
 	IntervalKeys    Capability = "Primary keys of interval values"
 	EnumColumns     Capability = "Database enum columns (`storage:\"enum\"`), keys among them"
 	Totals          Capability = "Totals (`include_total`)"
-	Search          Capability = "Full-text search (`search`)"
+	Search          Capability = "Substring search (`search`)"
+	LanguageSearch  Capability = "Stemmed full-text search (`SearchLanguage`)"
 	Facets          Capability = "Terms and range facets"
 	RelationFacets  Capability = "Relation facets"
 	PathFacets      Capability = "JSON path facets"
@@ -163,7 +164,8 @@ func capabilityTables() []capabilityTable {
 			{capability: IntervalKeys, support: refusedBy(kinds()...)},
 			{capability: EnumColumns},
 			{capability: Totals},
-			{capability: Search, needs: backend.Search, support: refusedBy(Memory)},
+			{capability: Search},
+			{capability: LanguageSearch, needs: backend.LanguageSearch, support: refusedBy(SQLite, Memory)},
 			{capability: Facets},
 			{capability: RelationFacets},
 			{capability: PathFacets},
@@ -285,9 +287,9 @@ func providerCapabilities(t *testing.T, engine Engine) {
 				statements := statementCalls(t, b)
 				return statements
 			},
-			Search: func(t *testing.T) []call {
-				search := searchCalls(t, b)
-				return search
+			LanguageSearch: func(t *testing.T) []call {
+				languageSearch := languageSearchCalls(t, b)
+				return languageSearch
 			},
 			ComputedColumns: func(t *testing.T) []call {
 				computedColumns := computedColumnCalls(t, b)
@@ -375,26 +377,6 @@ func statementCalls(t *testing.T, b sqlBackend) []call {
 		assert.Equal(t, []string{"w1"}, quarrytest.ItemIDs(rows, widgetID))
 	}
 	calls := []call{{"Query", err}}
-	return calls
-}
-
-// searchCalls lists and facets the rows a search matches.
-func searchCalls(t *testing.T, b sqlBackend) []call {
-	widgets, _ := widgetStore(t, b)
-	scope := quarry.Scope{Tenant: "t1"}
-	req, err := widgets.ParseList(url.Values{filter.ParamSearch: {"gamma"}})
-	require.NoError(t, err)
-	page, listErr := widgets.List(t.Context(), req, scope)
-	if listErr == nil {
-		assert.Equal(t, []string{"w3"}, quarrytest.ItemIDs(page.Items, widgetID))
-	}
-	facets, err := widgets.ParseFacets(url.Values{filter.ParamSearch: {"gamma"}, filter.ParamFacets: {"name"}})
-	require.NoError(t, err)
-	buckets, facetsErr := widgets.Facets(t.Context(), facets, scope)
-	if facetsErr == nil {
-		assert.Equal(t, map[string][]filter.FacetBucket{"name": {{Key: "gamma", Count: 1}}}, buckets)
-	}
-	calls := []call{{"List", listErr}, {"Facets", facetsErr}}
 	return calls
 }
 

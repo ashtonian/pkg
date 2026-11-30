@@ -36,8 +36,24 @@ func widgetID(w pagedWidget) string { return w.ID }
 // in each row's tenant. The resource's clock reads one instant.
 func widgetStore(t *testing.T, b sqlBackend) (*quarry.Resource[pagedWidget], *sql.DB) {
 	t.Helper()
-	p, db := b.open(t)
+	p, db := loadWidgets(t, b)
+	r, err := newWidgets(p)
+	require.NoError(t, err)
+	return r, db
+}
+
+// widgetDeletion is when the deleted widget was deleted, and the clock the
+// widgets resource reads.
+func widgetDeletion() time.Time {
 	deleted := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	return deleted
+}
+
+// loadWidgets loads the widgets and their tags into a fresh database on b.
+func loadWidgets(t *testing.T, b sqlBackend) (*quarry.Provider, *sql.DB) {
+	t.Helper()
+	p, db := b.open(t)
+	deleted := widgetDeletion()
 	b.load(t, db, sqlTable{name: "widgets", key: []string{"id"}, columns: []sqlColumn{
 		column[string]("id"), column[string]("tenant_id"), column[string]("name"), column[int64]("rank"), column[*time.Time]("deleted_at"),
 	}}, [][]any{
@@ -46,10 +62,16 @@ func widgetStore(t *testing.T, b sqlBackend) (*quarry.Resource[pagedWidget], *sq
 	})
 	b.load(t, db, sqlTable{name: "widget_tags", columns: []sqlColumn{column[string]("widget_id"), column[string]("tag_id"), column[string]("tenant_id")}},
 		[][]any{{"w1", "red", "t1"}, {"w1", "blue", "t1"}, {"w2", "red", "t1"}, {"x1", "red", "t2"}, {"w1", "green", "t2"}})
-	clock := core.WithClock(func() time.Time { return deleted })
-	r, err := quarry.New[pagedWidget](p, "widgets", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"), quarry.PageSize(2, 3), quarry.ParserOptions(clock))
-	require.NoError(t, err)
-	return r, db
+	return p, db
+}
+
+// newWidgets builds the widgets resource on p, tenant-scoped and
+// soft-deleted, with opts after its own.
+func newWidgets(p *quarry.Provider, opts ...quarry.ResourceOption) (*quarry.Resource[pagedWidget], error) {
+	clock := core.WithClock(widgetDeletion)
+	all := append([]quarry.ResourceOption{quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"), quarry.PageSize(2, 3), quarry.ParserOptions(clock)}, opts...)
+	r, err := quarry.New[pagedWidget](p, "widgets", all...)
+	return r, err
 }
 
 // widgetList builds query under s and reads the plan's page by hand on r's

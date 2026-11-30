@@ -80,6 +80,11 @@ func (k Kind) String() string {
 // the value's text, as a BLOB.
 const SQLiteNetworkKeyFunc = "parse_network_key"
 
+// SQLiteFoldFunc is the SQLite function filter.SQLiteDialect folds a
+// searched field through and quarrysql registers: core.FoldText of the
+// value's text.
+const SQLiteFoldFunc = "quarry_fold"
+
 // SQLiteIntervalKeyFunc is the SQLite function filter.SQLiteDialect
 // compares an interval through and quarrysql registers: core.IntervalKey of
 // the value's ISO 8601 text, as a BLOB.

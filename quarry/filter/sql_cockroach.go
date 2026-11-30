@@ -803,6 +803,10 @@ func (CockroachDialect) textKey(expr string) string {
 	return textKey
 }
 
+// languageSearch is PostgresDialect.languageSearch: CockroachDB reads the
+// same SQL.
+func (CockroachDialect) languageSearch() bool { return true }
+
 // search is PostgresDialect.search: CockroachDB reads the same SQL.
 func (d CockroachDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
 	search, err := pgSearch(d, schema, query, startIdx)

@@ -48,11 +48,16 @@ type Catalog interface {
 }
 
 // Provider is the backend.Provider of the SQL provider cfg describes. A
-// SQL provider supports every capability.
+// SQL provider supports every capability its dialect compiles: all but
+// stemmed full-text search on SQLite (filter.SearchesLanguage).
 func Provider(cfg Config) backend.Provider {
 	observing := backend.NewObserving(cfg.Name, cfg.Observer)
 	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle}
-	p := backend.Provider{Name: cfg.Name, Dialect: cfg.Dialect, DB: database{executor: e, db: cfg.DB}, Capabilities: backend.AllCapabilities}
+	capabilities := backend.AllCapabilities
+	if !filter.SearchesLanguage(cfg.Dialect) {
+		capabilities &^= backend.LanguageSearch
+	}
+	p := backend.Provider{Name: cfg.Name, Dialect: cfg.Dialect, DB: database{executor: e, db: cfg.DB}, Capabilities: capabilities}
 	if cfg.Catalog != nil {
 		p.Catalog = catalogReader{observing: observing, catalog: cfg.Catalog}
 	}

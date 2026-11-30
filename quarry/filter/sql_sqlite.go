@@ -729,9 +729,18 @@ func (SQLiteDialect) textKey(expr string) string {
 	return textKey
 }
 
-// search matches each field with LIKE: SQLite has no text search the
-// module can assume.
+// languageSearch is false: search refuses SearchModeLanguage.
+func (SQLiteDialect) languageSearch() bool { return false }
+
+// search matches each field by substring through quarry_fold. SQLite has
+// no stemmed full-text search the module can assume, so a schema with a
+// Language is refused.
 func (d SQLiteDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
-	search := buildLikeSearch(schema, d, query, startIdx)
+	mode := schema.Mode()
+	if mode == SearchModeLanguage {
+		err := fmt.Errorf("search language %q: SQLite searches by substring alone: %w", schema.Language, ErrUnsupportedDialect)
+		return nil, err
+	}
+	search := buildFoldSearch(schema, d, query, startIdx)
 	return search, nil
 }

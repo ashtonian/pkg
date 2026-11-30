@@ -17,9 +17,10 @@
 // fails publishes nothing. A table holds at most Config.MaxRows rows
 // (ErrRowLimit).
 //
-// The provider compiles no SQL: SQL builders, Query, search, computed
-// columns and StampSQL are refused with quarry.ErrUnsupported before
-// anything runs.
+// The provider compiles no SQL: SQL builders, Query, stemmed full-text
+// search (quarry.SearchLanguage), computed columns and StampSQL are
+// refused with quarry.ErrUnsupported before anything runs. Substring
+// search scans the rows the list's filter reads.
 package quarrymem
 
 import (

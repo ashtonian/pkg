@@ -86,7 +86,7 @@ A list endpoint reads the `filter.Param*` parameters ([request parameters](http-
 | `page_size` | `limit=n`, or `Range: 0-19` with `Range-Unit: items` | DRF's `page_size_query_param` (off unless set), or `limit` under `LimitOffsetPagination` | `Limit(n)`; entgql `first` / `last` |
 | `include_total` | `Prefer: count=exact`, `planned` or `estimated`; the total follows the `/` of `Content-Range` | DRF's page-number and limit-offset pages carry `count` | `Count(ctx)`, a query of its own |
 | `include_deleted` | — | — | — |
-| `search` | `fts`, `plfts` (`plainto_tsquery`, quarry's PostgreSQL search), `phfts` or `wfts` on a `tsvector` column, with a language: `fts(french)` | DRF's `SearchFilter`: `search=` (renamed by `SEARCH_PARAM`), `icontains` by default, every term required | — : a custom predicate |
+| `search` | `fts`, `plfts` (`plainto_tsquery`, quarry's `SearchLanguage` search), `phfts` or `wfts` on a `tsvector` column, with a language: `fts(french)` | DRF's `SearchFilter`: `search=` (renamed by `SEARCH_PARAM`), `icontains` by default, every term required | — : a custom predicate |
 | `facets` | aggregates, disabled by default (`db-aggregates-enabled`): `select=count(),category` groups by `category` | — | `GroupBy(user.FieldName).Aggregate(ent.Count())` |
 | `fields` | `select=first_name,age`, which narrows the query and can rename and cast | — | `Select(pet.FieldName)` |
 | `include` | embedding, `select=*,actors(*)`: the related rows themselves | — | eager loading, `With<Edge>(…)`: one more query per edge |
@@ -98,7 +98,7 @@ What quarry does with each, where it differs:
 
 - `include_total` runs `SELECT COUNT(*)` over the same filter, policy and search, ignoring the cursor; there is no planned or estimated count.
 - `include_deleted` is the request asking; the server grants it through `Scope.IncludeDeleted`, and it is E2067 on a resource without a `quarry.DeletedColumn`.
-- `search` is one predicate that never orders the page: `to_tsvector` / `plainto_tsquery` in the configured language (`english` by default) on PostgreSQL, a `LIKE` phrase on SQLite ([search and facets](queries.md#search-and-facets)). The search fields are the schema's, not the request's.
+- `search` is one predicate that never orders the page: a case-insensitive substring match of the whole query, alike on every provider, or under `quarry.SearchLanguage` `to_tsvector` / `plainto_tsquery` in the resource's language on PostgreSQL and CockroachDB ([search and facets](queries.md#search-and-facets)). The search fields are the schema's, not the request's.
 - `facets` counts the matched rows per term or per declared range of a `quarry:"facet"` field, or per related key of a `Facetable()` relation ([facet by related keys](relations.md#facet-by-related-keys)); no sum, average, minimum or maximum.
 - `fields` is checked (a name that is no field of the response is E2071) but does not narrow the query: the service drops the members the mask leaves out ([field mask](queries.md#field-mask)).
 - `include` returns related keys, not rows: each page row's visible related keys in `_relations`, at most `filter.MaxIncludes` (3) relations and 100 keys per owner (`filter.WithMaxIncludePerRelation`) ([include related keys](relations.md#include-related-keys)).
@@ -178,7 +178,7 @@ What quarry refuses that one of the others accepts:
 - **Undeclared fields and members** (E2071): PostgREST filters any column and any JSON key it can read, Django any key through a key lookup; quarry only the fields tagged `quarry:"filter"`, the key, and declared paths.
 - **A null equality** (`{"f":null}`, E2073), where Django's `exact=None` is `IS NULL`.
 - **Repeated list parameters** (E2067) and repeated non-equality flat parameters (E2072), each of which another server might read as first or last.
-- **Search variants.** One search parameter per request, `plainto_tsquery` in the resource's language; no per-request language, no phrase or web-search syntax, no DRF prefix (`^`, `=`, `$`, `@`).
+- **Search variants.** One search parameter per request, matched in the resource's mode: the whole query as one substring, not split into terms as DRF's is, or `plainto_tsquery` in the resource's language; no per-request mode or language, no phrase or web-search syntax, no DRF prefix (`^`, `=`, `$`, `@`).
 - **Nested rows and other aggregates.** `include` returns related keys, `expand` the related rows one hop away beside the page's rows rather than nested in each, `facets` counts; no rows two hops away, sums or averages.
 - **Writes other than updates.** No insert, upsert or delete; `move`, `copy`, `test` and writes of an array element other than an `add` at a native array's end apply to a Go value only (E2068 / E2070 in SQL).
 

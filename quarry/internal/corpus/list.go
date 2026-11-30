@@ -682,7 +682,7 @@ func listOffsetDoesNotOffsetStandaloneQueries(t *testing.T, engine Engine) {
 				Type: filter.FacetTypeRange, Ranges: []filter.FacetRange{{Key: "low", Max: &bound}, {Key: "high", Min: &bound}},
 			}},
 		}}
-		search := &filter.SearchSchema{Language: "english", Fields: []filter.SearchField{{Name: "status", Table: "items", Column: "status"}}}
+		search := &filter.SearchSchema{Fields: []filter.SearchField{{Name: "status", Table: "items", Column: "status"}}}
 		result, err := mustListQuery(t, schema, nil, b.dialect).WithSearchSchema(search).Build(
 			filter.ListFilter(`{"status":"active"}`), filter.ListSearch("active"),
 			filter.ListStartParam(3), filter.ListWithCount(true), filter.ListFacets("status", "price"),

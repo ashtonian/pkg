@@ -82,6 +82,7 @@ func TestFunctions(t *testing.T) {
 	assert.Equal(t, []string{
 		quarrysql.DecimalFunc, quarrysql.DecimalKeyFunc, quarrysql.DecimalFloat32Func, quarrysql.NetworkKeyFunc, quarrysql.IntervalKeyFunc,
 		quarrysql.GeoNearFunc, quarrysql.GeoInBoxFunc, quarrysql.GeoCoveredByFunc, quarrysql.CanonicalFunc,
+		quarrysql.FoldFunc,
 	}, names)
 
 	fns := quarrysql.Functions()
@@ -286,6 +287,30 @@ func TestIntervalKey(t *testing.T) {
 		"parse_interval_key('infinity') IS NULL",
 		"parse_interval_key(x'01') IS NULL",
 		"parse_interval_key(30) IS NULL",
+	} {
+		for _, d := range databases(t) {
+			var holds bool
+			require.NoError(t, d.db.QueryRowContext(t.Context(), "SELECT "+expr).Scan(&holds), d.name, expr)
+			assert.True(t, holds, d.name, expr)
+		}
+	}
+}
+
+// quarry_fold lower-cases text, and a BLOB read as text, by Unicode's
+// simple mapping, one code point to one, keeping each byte that is not
+// UTF-8; NULL stays NULL and a number is returned as it is.
+func TestFold(t *testing.T) {
+	for _, expr := range []string{
+		"quarry_fold('ÉCLAIR') = 'éclair'",
+		"quarry_fold('İSTANBUL') = 'istanbul'",
+		"quarry_fold('ΟΔΟΣ') = 'οδοσ'",
+		"quarry_fold('STRAẞE') = 'straße'",
+		"quarry_fold('ſ') = 'ſ'",
+		"quarry_fold(x'C389') = 'é'",
+		"hex(quarry_fold(x'41FF')) = '61FF'",
+		"quarry_fold(NULL) IS NULL",
+		"typeof(quarry_fold(10)) = 'integer' AND quarry_fold(10) = 10",
+		"typeof(quarry_fold(1.5)) = 'real'",
 	} {
 		for _, d := range databases(t) {
 			var holds bool

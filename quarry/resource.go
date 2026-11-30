@@ -131,6 +131,41 @@ type resourceCore struct {
 	scanRules rowRules
 }
 
+// setSearchMode sets the search schema's Language to the mode
+// SearchSubstring or SearchLanguage chose; nil keeps the generated one.
+func (r *resourceCore) setSearchMode(mode *searchMode) error {
+	if mode == nil {
+		return nil
+	}
+	if r.searchSchema == nil {
+		err := errors.New("a search mode is set, but no field is searchable")
+		return err
+	}
+	r.searchSchema.Language = mode.language
+	return nil
+}
+
+// checkSearchMode refuses a search the provider cannot run: stemmed full
+// text where it has none, refused here rather than approximated by
+// substring search, and a Language that is no text search configuration
+// name.
+func (r *resourceCore) checkSearchMode() error {
+	if r.searchSchema == nil {
+		return nil
+	}
+	mode := r.searchSchema.Mode()
+	if mode != filter.SearchModeLanguage {
+		return nil
+	}
+	err := filter.CheckSearchLanguage(r.searchSchema.Language)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		return err
+	}
+	err = r.provider.supports(r.table, backend.LanguageSearch)
+	return err
+}
+
 // customizeSchemas runs fns over the generated schemas and keeps copies of
 // the result.
 func (r *resourceCore) customizeSchemas(fns []func(Schemas) error) error {
@@ -299,9 +334,18 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
+	err = r.setSearchMode(cfg.search)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", table, err)
+		return nil, err
+	}
 	err = r.customizeSchemas(cfg.customize)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: customizing schemas: %w", table, err)
+		return nil, err
+	}
+	err = r.checkSearchMode()
+	if err != nil {
 		return nil, err
 	}
 	r.enums, err = enumColumns(r.gen, fieldsByColumn)

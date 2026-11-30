@@ -49,7 +49,7 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 
 - string order by code point, a linguistic-collation column read by code point too, and case-insensitive columns declared `STRING COLLATE "und-u-ks-level2"`;
 - each of a row's spellings in a junction column of a case-insensitive relation key's own type (`CITEXT` or that collation) takes a place of the include's cap;
-- `$ilike` lower-cases both sides as the other providers fold them;
+- `$ilike` and substring search lower-case both sides as the other providers fold them, served by a trigram index on the lowered column;
 - NaN orders after `+Infinity`;
 - a sort that includes a nullable, float, decimal or expression key is served by no CockroachDB index, so each page sorts the rows its filter selects;
 - `float32` terms facets refused;
@@ -90,7 +90,8 @@ An expansion computes the related rows' columns, a computed column (`ReadExpr`) 
 
 - The data must outlive the process, or several processes share it: PostgreSQL, or SQLite at a file path for one process.
 - The process has no filesystem or may load no driver (a WebAssembly module under WASI, a sandbox), or every test should run without a database: memory. Its tables hold at most `max_rows` rows each, so size it from the largest table the process holds.
-- Requests need full-text search, computed columns, the application's own SQL or SQL a handler composes (`ListQuery`, the builders): SQLite, PostgreSQL or CockroachDB.
+- Requests need stemmed full-text search (`quarry.SearchLanguage`): PostgreSQL or CockroachDB. Substring search runs on every provider, the memory provider's included.
+- Requests need computed columns, the application's own SQL or SQL a handler composes (`ListQuery`, the builders): SQLite, PostgreSQL or CockroachDB.
 - The data must survive a node's or a region's failure, or writes must scale past one server: CockroachDB. Its updates retry serialization failures themselves, but a handler that runs updates in its own transaction must be able to run that transaction again.
 - One binary that runs on any of them, chosen by its configuration: link each provider's module and pass each `Choice` to `quarryprovider.Open` (the [server example](../examples/server/README.md) links all three).
 

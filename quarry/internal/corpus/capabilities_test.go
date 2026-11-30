@@ -121,6 +121,31 @@ func TestCapabilityMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("capabilities-search-folds", func(t *testing.T) {
+		header := []string{"Query", "SQLite, CockroachDB, memory"}
+		for _, c := range searchCollations() {
+			name := "`" + c.name + "`"
+			if c.name == defaultCollation {
+				name = "`en_US.utf8`, the database's default"
+			}
+			header = append(header, "PostgreSQL, "+name)
+		}
+		doctable.Check(t, doctable.Table{
+			File: "../../docs/capabilities.md", Name: "capabilities-search-folds", Update: matrixUpdate, Header: header,
+			Rows: func(_ *testing.T, _ doctable.Kept) [][]string {
+				var out [][]string
+				for _, c := range searchFoldCases() {
+					cells := []string{"`" + c.query + "`", searchFoldCell(c.ids)}
+					for _, collation := range searchCollations() {
+						cells = append(cells, searchFoldCell(c.idsOn(Postgres, collation.name)))
+					}
+					out = append(out, cells)
+				}
+				return out
+			},
+		}, updating())
+	})
+
 	for _, table := range tables {
 		t.Run(table.name, func(t *testing.T) {
 			header := []string{table.header}

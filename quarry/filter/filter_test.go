@@ -348,39 +348,36 @@ func testSearchSchema() *filter.SearchSchema {
 		Fields: []filter.SearchField{
 			{Name: "name", Table: "items", Column: "name"},
 		},
-		Language: "english",
 	}
 	return searchSchema
 }
 
+// WHERE ANDs the search onto the filter, its argument bound last, and the
+// count reads the same population, in either search mode.
 func TestListQuery_WithSearch(t *testing.T) {
-	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{}).
-		WithSearchSchema(testSearchSchema())
-	result, err := lq.Build(
-		filter.ListFilter(`{"status":"active"}`),
-		filter.ListSearch("thermostat"),
-		filter.ListWithCount(true),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// WHERE composes the filter AND the full-text search predicate.
-	if !strings.Contains(result.Where, "to_tsvector") || !strings.Contains(result.Where, "plainto_tsquery") {
-		t.Errorf("expected FTS predicate in WHERE, got %q", result.Where)
-	}
-	// Args: 1 filter (status) + 1 search (query), search last.
-	if len(result.Args) != 2 {
-		t.Fatalf("expected 2 args (filter + search), got %d: %v", len(result.Args), result.Args)
-	}
-	if result.Args[1] != "thermostat" {
-		t.Errorf("expected search query as last arg, got %v", result.Args[1])
-	}
-	// The count also folds in the search so the total matches the page set.
-	if !strings.Contains(result.CountSQL, "to_tsvector") {
-		t.Errorf("expected search in CountSQL, got %q", result.CountSQL)
-	}
-	if len(result.CountArgs) != 2 {
-		t.Errorf("expected 2 count args (filter + search), got %d", len(result.CountArgs))
+	for _, tt := range []struct {
+		name, language, predicate string
+		arg                       any
+	}{
+		{name: "substring", predicate: `"items"."name" ILIKE $2 ESCAPE '\'`, arg: "%thermostat%"},
+		{name: "language", language: "english", predicate: `to_tsvector('english', coalesce("items"."name", '')) @@ plainto_tsquery('english', $2)`, arg: "thermostat"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			search := testSearchSchema()
+			search.Language = tt.language
+			lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{}).WithSearchSchema(search)
+			result, err := lq.Build(
+				filter.ListFilter(`{"status":"active"}`),
+				filter.ListSearch("thermostat"),
+				filter.ListWithCount(true),
+			)
+			require.NoError(t, err)
+			assert.Contains(t, result.Where, tt.predicate)
+			require.Len(t, result.Args, 2)
+			assert.Equal(t, tt.arg, result.Args[1])
+			assert.Contains(t, result.CountSQL, tt.predicate)
+			assert.Len(t, result.CountArgs, 2)
+		})
 	}
 }
 
@@ -391,7 +388,7 @@ func TestListQuery_SearchEmptyNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(result.Where, "to_tsvector") {
+	if strings.Contains(result.Where, "ILIKE") {
 		t.Errorf("empty search must not add a predicate, got %q", result.Where)
 	}
 }
@@ -580,20 +577,41 @@ func TestGenerateSearchSchema(t *testing.T) {
 	}
 }
 
-// The text search configuration is a generator option, checked when the
-// schema is generated.
-func TestGenerateSearchSchema_Language(t *testing.T) {
+// A generated schema searches by substring; a Language, which stemmed
+// search writes into SQL, is held to a (schema-qualified) identifier.
+func TestGenerateSearchSchema_SearchesBySubstring(t *testing.T) {
 	type Device struct {
 		Name string `json:"name" quarry:"search"`
 	}
 	ss, err := filter.GenerateSearchSchema[Device](core.NewSchemaGenerator())
 	require.NoError(t, err)
-	assert.Equal(t, "english", ss.Language)
-	ss, err = filter.GenerateSearchSchema[Device](core.NewSchemaGenerator(core.WithSearchLanguage("pg_catalog.simple")))
-	require.NoError(t, err)
-	assert.Equal(t, "pg_catalog.simple", ss.Language)
-	_, err = filter.GenerateSearchSchema[Device](core.NewSchemaGenerator(core.WithSearchLanguage("english') OR (1=1")))
-	assert.ErrorContains(t, err, "is not a text search configuration name")
+	assert.Empty(t, ss.Language)
+	assert.Equal(t, filter.SearchModeSubstring, ss.Mode())
+	ss.Language = "english"
+	assert.Equal(t, filter.SearchModeLanguage, ss.Mode())
+}
+
+func TestCheckSearchLanguage(t *testing.T) {
+	tests := []struct {
+		lang string
+		ok   bool
+	}{
+		{lang: "english", ok: true},
+		{lang: "pg_catalog.simple", ok: true},
+		{lang: "english') OR (1=1", ok: false},
+		{lang: "a.b.c", ok: false},
+		{lang: "", ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.lang, func(t *testing.T) {
+			err := filter.CheckSearchLanguage(tt.lang)
+			if tt.ok {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, "is not a text search configuration name")
+		})
+	}
 }
 
 // Only text is searchable: a JSON document tagged search would compile to

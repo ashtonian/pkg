@@ -67,8 +67,10 @@ const (
 	SQLBuilders Capabilities = 1 << iota
 	// Query runs a statement of the application's own (quarry.Resource.Query).
 	Query
-	// Search narrows a list or a facets request by full-text search.
-	Search
+	// LanguageSearch narrows a list or a facets request by stemmed
+	// full-text search (filter.SearchModeLanguage). Substring search needs
+	// no capability: every provider has it.
+	LanguageSearch
 	// ComputedColumns reads a column through an expression (quarry.ReadExpr).
 	ComputedColumns
 	// StampSQL stamps an update with an expression the database evaluates
@@ -77,7 +79,7 @@ const (
 )
 
 // AllCapabilities is every capability, as the SQL providers declare.
-const AllCapabilities = SQLBuilders | Query | Search | ComputedColumns | StampSQL
+const AllCapabilities = SQLBuilders | Query | LanguageSearch | ComputedColumns | StampSQL
 
 // Has reports whether c holds every capability in want.
 func (c Capabilities) Has(want Capabilities) bool {
@@ -94,7 +96,7 @@ func (c Capabilities) String() string {
 	}{
 		{SQLBuilders, "SQL builders"},
 		{Query, "Query"},
-		{Search, "search"},
+		{LanguageSearch, "language search"},
 		{ComputedColumns, "computed columns"},
 		{StampSQL, "StampSQL"},
 	}
