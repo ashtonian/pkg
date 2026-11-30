@@ -37,3 +37,13 @@ The exported Go API of quarry's modules, the TypeScript SDK's exports, and the r
 ## 1.0
 
 This document sets no criteria for 1.0. quarry stays below 1.0 until its maintainer declares 1.0.
+
+## How CI holds the tiers
+
+The `api` job of the release-notes workflow reads every pull request as release-please will release it (`tools/release-please/check-stability.mjs`, [how it reads it](../../tools/release-please/README.md#what-a-release-keeps)):
+
+- **Go API breaks, in every released module of the repository** ([API compatibility](../../CONTRIBUTING.md#api-compatibility)). apidiff compares each released module the pull request changes from the merge base to the head, and counts each incompatible change that is also incompatible against the module's latest release tag. A module with one fails the job unless release-please will release it from the pull request as breaking: a commit touching the module marked `!` or carrying a `BREAKING CHANGE` footer, a breaking title over branch commits none of which breaks, or a breaking entry of the commit override. A module with no release yet has nothing to compare, and the job says so. The rule covers every module; the tiers are quarry's alone.
+- **Error codes.** `TestCodeCatalog_MatchesItsWireSnapshot` holds the code catalog to [`testdata/error_codes.json`](../testdata/error_codes.json), and `TestCodeCatalog_NeverReusesARetiredCode` holds it apart from the retired codes. The job holds both files to quarry's latest release: a released code stays with its status, in the catalog or among the retired, and a retired code stays retired. The `details` members a code carries are held as far as the recorded exchanges show them, in the error envelope below.
+- **Wire envelopes.** `TestWireEnvelopes_MatchTheirBaseline` derives each envelope's members and their JSON types, the schema document's included, from the exchanges [`testdata/sdk_wire.json`](../testdata/sdk_wire.json) records, and holds them to [`testdata/wire_envelopes.json`](../testdata/wire_envelopes.json). The job holds that file to quarry's latest release: no member is dropped and no member's JSON types change. A new member extends the file in the same change (`go test -tags=unit -run TestWireEnvelopes -update .` in this module).
+
+The cursor's generation, the SQLite functions and the struct tags have no ledger; review holds them to Tier 1. The TypeScript SDK's exports and the request grammar have no API check; review holds them to Tier 2.

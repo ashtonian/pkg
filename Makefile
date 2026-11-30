@@ -86,7 +86,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check api-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -354,9 +354,11 @@ quarry-example-check:
 quarry-sdk-registry-check:
 	node --test tools/check-quarry-sdk-registry.test.mjs
 
-## tool-check: release tooling is a development module, never published
+## tool-check: the release tooling's Go modules, never published: the module archiver (tools/modarchive)
+## and the API comparer (tools/apicompat)
 tool-check:
 	cd tools/modarchive && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./...
+	cd tools/apicompat && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./...
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
 ## relative links and anchors, code maps (tools/doccheck); and quarry's guide tables against the
@@ -372,6 +374,23 @@ release-please-check:
 	node tools/check-pnpm.mjs
 	node --test tools/check-pnpm.test.mjs
 	cd tools/release-please && pnpm install --frozen-lockfile && node --test
+
+## api-check: the release-notes workflow's api job on the current branch (tools/release-please/check-stability.mjs):
+## a released Go module's API breaks against its latest release only where release-please releases that module
+## from the branch as breaking, and quarry's ledgers keep what its latest release recorded. It reads the branch's
+## pull request title, number and description (for its commit override) with gh pr view; API_TITLE stands in for
+## a branch with no pull request yet. API_BASE is the branch it merges into.
+API_BASE ?= origin/main
+api-check:
+	node tools/check-pnpm.mjs
+	cd tools/release-please && pnpm install --frozen-lockfile
+	@if [ -n "$${API_TITLE:-}" ]; then \
+		node tools/release-please/check-stability.mjs --base $(API_BASE) --head HEAD --title "$$API_TITLE"; \
+	else \
+		title=$$(gh pr view --json title -q .title) && number=$$(gh pr view --json number -q .number) && \
+		gh pr view --json body -q .body | node tools/release-please/check-stability.mjs --base $(API_BASE) --head HEAD \
+			--title "$$title" --number "$$number" --body-file /dev/stdin; \
+	fi
 
 ## release-pr-check: the open release PR's merge into main, as origin has both branches now
 ## (tools/release-please/check-release-sums.mjs): it is release-please's build on main's current head, its commits

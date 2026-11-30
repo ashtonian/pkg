@@ -160,6 +160,7 @@ jobs:
             tools/db-up.sh
             tools/release-please/**
             tools/modarchive/**
+            tools/apicompat/**
             tools/doccheck/**
             .lint-overlay.json
             .lint-toolchain.lock.json

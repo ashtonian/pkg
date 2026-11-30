@@ -7,6 +7,7 @@
 // So is one the run's release-please job tagged at a commit an earlier push
 // brought, once no run on that commit publishes it (runs.mjs).
 import { execFileSync, spawnSync } from 'node:child_process';
+import { compareSemver } from './gomod.mjs';
 import { pushedReleaseCommits, releaseTag } from './release-sums.mjs';
 
 // A release-please version: semver, as release-please's Version parses it.
@@ -65,6 +66,21 @@ function isAncestor(repoDir, commit, before) {
 }
 
 const versionOf = (path, tag) => tag.slice(releaseTag({ path, version: '' }).length);
+
+// latestRelease is the {tag, version, commit} of path's highest release
+// tagged at before or one of its ancestors, or undefined when it has none.
+export function latestRelease(repoDir, path, before) {
+  let latest;
+  for (const [commit, tags] of releaseTagsByCommit(repoDir, path)) {
+    for (const tag of tags) {
+      const version = versionOf(path, tag);
+      if (latest !== undefined && compareSemver(`v${version}`, `v${latest.version}`) <= 0) continue;
+      if (!isAncestor(repoDir, commit, before)) continue;
+      latest = { tag, version, commit };
+    }
+  }
+  return latest;
+}
 
 // isPrerelease says whether a release tag of path names a pre-release, which
 // is never published: publication is stable-only.

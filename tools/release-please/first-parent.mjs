@@ -13,7 +13,7 @@ const DEFAULT_SECTIONS = [
   ...['docs', 'style', 'chore', 'refactor', 'test', 'build', 'ci'].map(type => ({ type, hidden: true })),
 ];
 
-function gitIn(repoDir) {
+export function gitIn(repoDir) {
   return (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', maxBuffer: 256 << 20 });
 }
 
@@ -34,21 +34,9 @@ export function fetchBranchHead(repoDir, remote, branch) {
 export function readHistory(repoDir, ref, { configFile } = {}) {
   const git = gitIn(repoDir);
   // A shallow clone maps nothing and would list every branch commit again.
-  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
-    throw new Error(`${repoDir} is a shallow clone; first-parent needs the whole history (fetch-depth: 0)`);
-  }
-  const parents = new Map();
-  for (const line of git('rev-list', '--parents', ref).split('\n')) {
-    if (!line) continue;
-    const [sha, ...shas] = line.split(' ');
-    parents.set(sha, shas);
-  }
-  const messages = new Map();
-  for (const record of git('rev-list', '--no-commit-header', '--format=%x00%H%x1f%B', ref).split('\0')) {
-    const separator = record.indexOf('\x1f');
-    if (separator < 0) continue;
-    messages.set(record.slice(0, separator), record.slice(separator + 1).replace(/\n+$/, ''));
-  }
+  refuseShallow(repoDir, 'first-parent needs the whole history');
+  const parents = commitParents(git, ref);
+  const messages = commitMessages(repoDir, ref);
   const chain = [];
   for (let sha = git('rev-parse', '--verify', `${ref}^{commit}`).trim(); sha; sha = parents.get(sha)[0]) {
     chain.push(sha);
@@ -72,13 +60,7 @@ export function readHistory(repoDir, ref, { configFile } = {}) {
   for (const sha of chain) {
     if (parents.get(sha).length > 1) messageOf.set(sha, messages.get(sha));
   }
-  // --no-renames lists a rename's old path too, so a file moved out of a
-  // release path counts as touching it, whatever the reader's diff config.
-  const filesOf = new Map();
-  for (const record of git('log', '-z', '--no-merges', '--no-renames', '--name-only', '--format=%x01%H', ref).split('\x01')) {
-    const [sha, ...files] = record.replace(/^\n/, '').split('\0');
-    if (sha) filesOf.set(sha.trim(), files.map(file => file.replace(/^\n/, '')).filter(Boolean));
-  }
+  const filesOf = touchedFiles(git, ref);
   const branchCommits = new Map();
   for (const sha of mergeOf.keys()) {
     if (parents.get(sha).length === 1) branchCommits.set(sha, { message: messages.get(sha), files: filesOf.get(sha) ?? [] });
@@ -87,6 +69,79 @@ export function readHistory(repoDir, ref, { configFile } = {}) {
   const revertedWithin = revertsWithin(brought, sha => mergeOf.get(sha));
   const startOf = configFile === undefined ? new Map() : releasePathStarts(repoDir, chain, configFile);
   return { mergeOf, messageOf, branchCommits, revertedWithin, positionOf, startOf };
+}
+
+// readPullRequestHistory returns readHistory's mergeOf, messageOf,
+// branchCommits and revertedWithin for a pull request that brings head onto
+// base, read as merge, a commit that does not exist yet, with message: each
+// commit head brings is that merge's, as it will be once the merge lands.
+export function readPullRequestHistory(repoDir, { base, head, merge, message }) {
+  const git = gitIn(repoDir);
+  // Without the merge base, the range would reach back to the shallow boundary.
+  refuseShallow(repoDir, `reading ${base}..${head} needs the whole history`);
+  const range = `${base}..${head}`;
+  const parents = commitParents(git, range);
+  const messages = commitMessages(repoDir, range);
+  const filesOf = touchedFiles(git, range);
+  const mergeOf = new Map();
+  const branchCommits = new Map();
+  for (const [sha, shas] of parents) {
+    mergeOf.set(sha, merge);
+    if (shas.length === 1) branchCommits.set(sha, { message: messages.get(sha), files: filesOf.get(sha) ?? [] });
+  }
+  const revertedWithin = revertsWithin(messages);
+  return { mergeOf, messageOf: new Map([[merge, message]]), branchCommits, revertedWithin };
+}
+
+// refuseShallow throws for a shallow clone of repoDir, saying why the reader
+// needs the whole history.
+export function refuseShallow(repoDir, why) {
+  if (gitIn(repoDir)('rev-parse', '--is-shallow-repository').trim() === 'true') {
+    throw new Error(`${repoDir} is a shallow clone; ${why} (fetch-depth: 0)`);
+  }
+}
+
+// commitMessages maps each commit rev-list lists for args to its message,
+// trailing newlines trimmed, in rev-list's order.
+export function commitMessages(repoDir, ...args) {
+  const messages = new Map();
+  for (const record of gitIn(repoDir)('rev-list', '--no-commit-header', '--format=%x00%H%x1f%B', ...args).split('\0')) {
+    const separator = record.indexOf('\x1f');
+    if (separator < 0) continue;
+    messages.set(record.slice(0, separator), record.slice(separator + 1).replace(/\n+$/, ''));
+  }
+  return messages;
+}
+
+// commitParents maps each commit rev-list lists for revisions to its parents.
+function commitParents(git, revisions) {
+  const parents = new Map();
+  for (const line of git('rev-list', '--parents', revisions).split('\n')) {
+    if (!line) continue;
+    const [sha, ...shas] = line.split(' ');
+    parents.set(sha, shas);
+  }
+  return parents;
+}
+
+// touchedFiles maps each non-merge commit of revisions to the files it
+// changed. --no-renames lists a rename's old path too, so a file moved out
+// of a release path counts as touching it, whatever the reader's diff
+// config.
+function touchedFiles(git, revisions) {
+  const filesOf = filesByCommit(git, '--no-merges', '--no-renames', revisions);
+  return filesOf;
+}
+
+// filesByCommit maps each commit git log lists for args to the files it
+// names for that commit.
+export function filesByCommit(git, ...args) {
+  const filesOf = new Map();
+  for (const record of git('log', '-z', '--name-only', '--format=%x01%H', ...args).split('\x01')) {
+    const [sha, ...files] = record.replace(/^\n/, '').split('\0');
+    if (sha) filesOf.set(sha.trim(), files.map(file => file.replace(/^\n/, '')).filter(Boolean));
+  }
+  return filesOf;
 }
 
 // releasePathStarts maps each package of the release-please config to the
