@@ -107,8 +107,23 @@ func KeyTextOf(types []TypeInfo, key Key) (string, error) {
 		}
 		return "", err
 	}
-	texts := make([]string, len(normalized))
-	for i, v := range normalized {
+	text, err := NormalizedKeyText(types, normalized)
+	if err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+// NormalizedKeyText is KeyTextOf of key, a key NormalizeKey gave for types,
+// read without normalizing it again: a caller that holds a key normalized,
+// to bind or order it, names it by the text KeyTextOf gives it.
+func NormalizedKeyText(types []TypeInfo, key Key) (string, error) {
+	if len(key) != len(types) {
+		err := fmt.Errorf("%d values for the %d key columns", len(key), len(types))
+		return "", err
+	}
+	texts := make([]string, len(key))
+	for i, v := range key {
 		text, err := normalizedText(types[i], v)
 		if err != nil {
 			err = fmt.Errorf("key value %d: %w", i, err)
@@ -116,8 +131,8 @@ func KeyTextOf(types []TypeInfo, key Key) (string, error) {
 		}
 		texts[i] = text
 	}
-	keyTextOf := joinKeyTexts(texts)
-	return keyTextOf, nil
+	text := joinKeyTexts(texts)
+	return text, nil
 }
 
 // normalizedText is the text of a normalized key value n of type t

@@ -21,7 +21,8 @@ import (
 // A key value's canonical text is equal for two values exactly when the
 // database holds them equal: a decimal by value at any length, a
 // timestamp at its instant, -0 as 0, a float32 at its own precision. NaN
-// and a document are no key value.
+// and a document are no key value. A key normalized first has the same
+// text (core.NormalizedKeyText).
 func TestKeyTextOf(t *testing.T) {
 	dec := core.TypeInfo{Type: core.FieldTypeDecimal}
 	at := core.TypeInfo{Type: core.FieldTypeTimestamp}
@@ -60,6 +61,12 @@ func TestKeyTextOf(t *testing.T) {
 				}
 				require.NoError(t, err, "%v", key)
 				assert.Equal(t, tt.want, got, "%v", key)
+
+				normalized, err := core.NormalizeKey(tt.types, key)
+				require.NoError(t, err, "%v", key)
+				text, err := core.NormalizedKeyText(tt.types, normalized)
+				require.NoError(t, err, "%v", key)
+				assert.Equal(t, tt.want, text, "%v normalized", key)
 			}
 		})
 	}
