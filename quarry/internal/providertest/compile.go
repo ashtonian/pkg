@@ -97,6 +97,14 @@ func (bareDatabase) UpdateBatch(context.Context, backend.UpdateBatchRequest, bac
 	return ErrNoDatabase
 }
 
+func (bareDatabase) Insert(context.Context, backend.InsertRequest, backend.InsertSink) error {
+	return ErrNoDatabase
+}
+
+func (bareDatabase) Delete(context.Context, backend.DeleteRequest, backend.DeleteSink) error {
+	return ErrNoDatabase
+}
+
 func (bareDatabase) Begin(context.Context) (backend.Tx, error) { return nil, ErrNoDatabase }
 
 func (b bareDatabase) Join(backend.Tx) (backend.Executor, error) { return b, nil }

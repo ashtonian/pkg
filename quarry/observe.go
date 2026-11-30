@@ -61,6 +61,8 @@ const (
 	StageOwner               = core.StageOwner
 	StageRelations           = core.StageRelations
 	StageReread              = core.StageReread
+	StageInsert              = core.StageInsert
+	StageDelete              = core.StageDelete
 	StageAcquire             = core.StageAcquire
 	StageBegin               = core.StageBegin
 	StageSnapshot            = core.StageSnapshot
@@ -70,6 +72,7 @@ const (
 	StageRollback            = core.StageRollback
 	StageCommit              = core.StageCommit
 	StageCatalog             = core.StageCatalog
+	StageConstraints         = core.StageConstraints
 )
 
 // ErrStageNotRun is the end of a stage of a pipelined batch whose result

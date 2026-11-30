@@ -153,7 +153,7 @@ func (c *catalog) logged(t *testing.T, maxConns int32, log *stageLog, configure 
 	o := observed{pool: pool, app: app, products: newProducts(p)}
 	require.NoError(t, p.Check(ctx))
 	names, _ := log.take(t)
-	require.Equal(t, []string{"acquire", "catalog"}, names, "the check reads the catalog once")
+	require.Equal(t, []string{"acquire", "catalog", "constraints"}, names, "the check reads the catalog once")
 	return o
 }
 

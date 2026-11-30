@@ -498,29 +498,39 @@ func pgFloatParam(f float64, bind func(any) string) string {
 
 // pgTextArray is value, a list of elem values, as the array literal
 // (pgArray) a parameter of the column's array type reads: each element's
-// text (pgValueText). No element type has a text for NULL, so a NULL
-// element is an error.
+// text (pgArrayTexts).
 func pgTextArray(elem core.TypeInfo, value any) (string, error) {
+	texts, err := pgArrayTexts(elem, value)
+	if err != nil {
+		return "", err
+	}
+	literal := pgArray(texts)
+	return literal, nil
+}
+
+// pgArrayTexts are the elements of value, a list of elem values, each as
+// its text (pgValueText). No element type has a text for NULL, so a NULL
+// element is an error.
+func pgArrayTexts(elem core.TypeInfo, value any) ([]string, error) {
 	items, ok := core.AnySlice(value)
 	if !ok {
 		err := fmt.Errorf("an array column requires an array value, got %s", gowalker.TypeText(reflect.TypeOf(value)))
-		return "", err
+		return nil, err
 	}
 	texts := make([]string, len(items))
 	for i, v := range items {
 		text, present, err := pgValueText(elem, v)
 		if err != nil {
 			err = fmt.Errorf("array element %d: %w", i, err)
-			return "", err
+			return nil, err
 		}
 		if !present {
 			err = fmt.Errorf("array element %d is NULL, which a %s array parameter cannot hold", i, elem.Type)
-			return "", err
+			return nil, err
 		}
 		texts[i] = text
 	}
-	literal := pgArray(texts)
-	return literal, nil
+	return texts, nil
 }
 
 // pgArray is texts as one array literal, written as PostgreSQL writes an

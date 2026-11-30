@@ -48,10 +48,13 @@ func TestOpen_DefaultsRunInMemory(t *testing.T) {
 	assert.Equal(t, "edited", page.Items[0].Body, "the one connection keeps the in-memory database")
 }
 
-// The settle timeout's default tag is quarry's default, so configuration
-// and New agree.
+// The settle and catalog timeouts' default tags are quarry's defaults, so
+// configuration and New agree.
 func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
-	assert.Equal(t, quarry.DefaultSettleTimeout, providertest.Defaults[quarrysql.Config](t).SettleTimeout)
+	defaults := providertest.Defaults[quarrysql.Config](t)
+	assert.Equal(t, quarry.DefaultSettleTimeout, defaults.SettleTimeout)
+	assert.Equal(t, quarry.DefaultCatalogTimeout, defaults.CatalogTimeout)
+	assert.False(t, defaults.SkipCatalogCheck)
 }
 
 // quarryprovider opens the SQLite provider by its name, and refuses another
@@ -97,6 +100,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 	}{
 		{"no DSN", func(c *quarrysql.Config) { c.DSN = "" }, "quarrysql: dsn: empty"},
 		{"no settle timeout", func(c *quarrysql.Config) { c.SettleTimeout = 0 }, "quarrysql: settle_timeout: 0s: must be positive"},
+		{"no catalog timeout", func(c *quarrysql.Config) { c.CatalogTimeout = 0 }, "quarrysql: catalog_timeout: 0s: must be positive"},
 		{"a PostgreSQL DSN", func(c *quarrysql.Config) { c.DSN = "postgres://app:" + secret + "@db/app" }, "quarrysql: dsn: a postgres connection string"},
 		{"a bare file name", func(c *quarrysql.Config) { c.DSN = "app.db" }, "quarrysql: dsn: quarry: unsupported DSN"},
 		{"a sqlite:// URL", func(c *quarrysql.Config) { c.DSN = "sqlite:///data/app.db" }, "quarrysql: dsn: a sqlite:// URL"},

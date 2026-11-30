@@ -160,7 +160,7 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 // expansion reads and orders the target's rows.
 func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
 	for _, e := range expand {
-		err := e.exp.target.checked(ctx)
+		err := e.exp.target.checkedOn(ctx, r.exec)
 		if err != nil {
 			return nil, err
 		}

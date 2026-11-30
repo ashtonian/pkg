@@ -82,6 +82,7 @@ func TestUpdate_RunsInItsOwnOrTheScopedTransaction(t *testing.T) {
 
 func TestUpdateBatch_EmptyRunsNothing(t *testing.T) {
 	items, _ := taggedItems(t)
+	require.NoError(t, items.Provider().Check(t.Context()), "checked, as main checks before serving, so the batch's own statements alone are sent")
 	ctx := dbtest.OnStatement(t.Context(), func(_ context.Context, query string) {
 		t.Errorf("an empty batch sent %s", query)
 	})

@@ -175,12 +175,13 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		return err
 	}
 	op := e.request(req.Resource.Table, core.OperationUpdate)
+	violation := e.violation(req.Resource, -1)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		// An attempt the provider runs again starts from an empty sink.
 		if op.Attempt > 1 {
 			sink.Reset()
 		}
-		err := updateTargets(ctx, tx, op, plan, sink)
+		err := updateTargets(ctx, tx, op, plan, sink, violation)
 		if err != nil {
 			return err
 		}
@@ -188,7 +189,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if err != nil || !plan.HasRelations() {
 			return err
 		}
-		steps, err := e.relationSteps(req, plan, sink)
+		steps, err := e.relationSteps(req, plan, sink, violation)
 		if err != nil || len(steps) == 0 {
 			return err
 		}
@@ -205,8 +206,9 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 // are exactly the unchanged ones. A Conflict row fails the update before
 // Owner is sent, and so does a filter target that reads more rows than its
 // bound (sqlplan.Update.MaxRows); an UPDATE that returns more, a row
-// committed between the two, fails it after.
-func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink) error {
+// committed between the two, fails it after. A constraint Owner violates
+// is reported as violation reports it.
+func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) error {
 	bound := &targetBound{table: op.Table, max: plan.MaxRows}
 	var steps []Step
 	if plan.Current != nil {
@@ -237,12 +239,7 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 		steps = nil
 	}
 	if plan.Lock != nil {
-		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(func(rows backend.Rows) error {
-			for rows.Next() {
-			}
-			err := rows.Err()
-			return err
-		})})
+		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(drain)})
 	}
 	if bound.max > 0 && len(steps) > 0 {
 		err := tx.Send(ctx, op, steps...)
@@ -262,7 +259,9 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 	if plan.Assigns {
 		owner = sink.Changed
 	}
-	steps = append(steps, rowsStep(core.StageOwner, plan.Owner, bound.counted(owner)))
+	ownerStep := rowsStep(core.StageOwner, plan.Owner, bound.counted(owner))
+	ownerStep.Violation = violation
+	steps = append(steps, ownerStep)
 	err := tx.Send(ctx, op, steps...)
 	if err != nil {
 		return err
@@ -319,8 +318,9 @@ func (r *countedRows) Next() bool {
 // targets are split: the membership changes for the keys of the rows the
 // owner statement returned, then the rereads of the changed and the
 // unchanged rows apart, so each row keeps its side of the split. No
-// membership change sends nothing, rereads included.
-func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update, sink backend.UpdateSink) ([]Step, error) {
+// membership change sends nothing, rereads included. A constraint a
+// membership change violates is reported as violation reports it.
+func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) ([]Step, error) {
 	changed, unchanged, err := sink.Keys()
 	if err != nil {
 		return nil, err
@@ -342,7 +342,7 @@ func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update,
 	}
 	steps := make([]Step, 0, len(relations)+2)
 	for _, stmt := range relations {
-		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows})
+		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows, Violation: violation})
 	}
 	if rereadChanged != nil {
 		steps = append(steps, rowsStep(core.StageReread, *rereadChanged, sink.Changed))
@@ -364,6 +364,9 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		return err
 	}
 	op := e.request(req.Resource.Table, core.OperationUpdateBatch)
+	// A chunk's rows are in key order, not the batch's, so no violation
+	// names its row.
+	violation := e.violation(req.Resource, -1)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		if op.Attempt > 1 {
 			sink.Reset()
@@ -387,10 +390,12 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		steps = make([]Step, 0, len(plan.Chunks))
 		for i, chunk := range plan.Chunks {
 			if chunk.Owner != nil {
-				steps = append(steps, rowsStep(core.StageOwner, *chunk.Owner, func(rows backend.Rows) error {
+				ownerStep := rowsStep(core.StageOwner, *chunk.Owner, func(rows backend.Rows) error {
 					changedErr := sink.Changed(i, rows)
 					return changedErr
-				}))
+				})
+				ownerStep.Violation = violation
+				steps = append(steps, ownerStep)
 			}
 		}
 		if len(steps) > 0 {
@@ -403,6 +408,102 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		return splitErr
 	})
 	return transactErr
+}
+
+// Insert runs the insert in one transaction, or under a savepoint of the
+// one the executor runs in, its chunks sent together (sqlplan.Insert): on
+// PostgreSQL and CockroachDB one statement of every row, unless the
+// database fills the keys and its RETURNING keeps no order, when each row
+// is a statement of its own; on SQLite as many rows a statement as its
+// parameter budget holds. A violation names the batch row of a statement
+// that wrote one, and no row of one that wrote several. An insert of no
+// rows sends nothing.
+func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink backend.InsertSink) error {
+	if len(req.Rows) == 0 {
+		return nil
+	}
+	plan, err := sqlplan.CompileInsert(e.dialect, req)
+	if err != nil {
+		return err
+	}
+	op := e.request(req.Resource.Table, core.OperationCreate)
+	steps := make([]Step, len(plan.Chunks))
+	for i, chunk := range plan.Chunks {
+		first := chunk.First
+		index := -1
+		if chunk.Rows == 1 {
+			index = first
+		}
+		steps[i] = rowsStep(core.StageInsert, chunk.Statement, func(rows backend.Rows) error {
+			insertedErr := sink.Inserted(first, rows)
+			return insertedErr
+		})
+		steps[i].Violation = e.violation(req.Resource, index)
+	}
+	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+		if op.Attempt > 1 {
+			sink.Reset()
+		}
+		sendErr := tx.Send(ctx, op, steps...)
+		return sendErr
+	})
+	return transactErr
+}
+
+// Delete runs the delete in one transaction, or under a savepoint of the
+// one the executor runs in. Lock goes first when the plan has it, taking a
+// target of several rows in key order, and reading a filter target to one
+// row past its bound, which fails the delete before the DELETE is sent;
+// a DELETE that returns more, a row committed between the two, fails it
+// after. A foreign key that restricts the delete is a violation of the
+// resource's (core.ConstraintReference).
+func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink backend.DeleteSink) error {
+	plan, err := sqlplan.CompileDelete(e.dialect, req)
+	if err != nil {
+		return err
+	}
+	op := e.request(req.Resource.Table, core.OperationDelete)
+	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+		if op.Attempt > 1 {
+			sink.Reset()
+		}
+		bound := &targetBound{table: op.Table, max: plan.MaxRows}
+		var steps []Step
+		if plan.Lock != nil {
+			steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(drain)})
+		}
+		if bound.max > 0 && len(steps) > 0 {
+			err := tx.Send(ctx, op, steps...)
+			if err != nil {
+				return err
+			}
+			err = bound.check()
+			if err != nil {
+				return err
+			}
+			steps = nil
+			bound.read = 0
+		}
+		deleteStep := rowsStep(core.StageDelete, plan.Owner, bound.counted(sink.Deleted))
+		deleteStep.Violation = e.violation(req.Resource, -1)
+		steps = append(steps, deleteStep)
+		err := tx.Send(ctx, op, steps...)
+		if err != nil {
+			return err
+		}
+		err = bound.check()
+		return err
+	})
+	return transactErr
+}
+
+// drain reads a lock's rows through, keeping none: the rows are locked as
+// they are read.
+func drain(rows backend.Rows) error {
+	for rows.Next() {
+	}
+	err := rows.Err()
+	return err
 }
 
 // rowsStep runs stmt, a statement over the resource's Columns, and hands

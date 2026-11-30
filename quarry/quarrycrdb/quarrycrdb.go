@@ -188,11 +188,13 @@ func (p RetryPolicy) bound(n int) time.Duration {
 type Option func(*config)
 
 type config struct {
-	dialect  filter.CockroachDialect
-	settle   time.Duration
-	catalog  time.Duration
-	retry    RetryPolicy
-	observer quarry.Observer
+	dialect filter.CockroachDialect
+	settle  time.Duration
+	catalog time.Duration
+	// skipConstraints is SkipCatalogCheck's.
+	skipConstraints bool
+	retry           RetryPolicy
+	observer        quarry.Observer
 }
 
 // ContainmentMaxValues bounds the `$in` sets a JSONB path, or a `$some` of
@@ -215,8 +217,8 @@ func SettleTimeout(d time.Duration) Option {
 }
 
 // CatalogTimeout bounds each read of the database's catalog that checks
-// what resources declare of their columns (quarry.Provider.Check, and a
-// resource's first request): its only bound, since one read answers every
+// what resources declare of their columns and unique constraints
+// (quarry.Provider.Check, and a resource's first request): its only bound, since one read answers every
 // caller waiting on it, whatever the context of the one that started it.
 // It must be positive; the default is quarry.DefaultCatalogTimeout.
 func CatalogTimeout(d time.Duration) Option {
@@ -232,6 +234,20 @@ func CatalogTimeout(d time.Duration) Option {
 func Retries(p RetryPolicy) Option {
 	retries := func(cfg *config) { cfg.retry = p }
 	return retries
+}
+
+// SkipCatalogCheck reads no constraint from the database's catalog, for a
+// role that cannot inspect the schema's indexes. The check then judges no
+// unique constraint a resource declares (quarry.Unique), so one the
+// migrations do not hold goes unnoticed until a write violates the index
+// the database does hold; and a violation of the key is not told from one
+// of another unique constraint: its *quarry.ConstraintError has Key unset
+// and the database's name of the key's constraint. A violation of a
+// declared constraint is still named by it. The check still reads the
+// columns, which type the parameters CockroachDB cannot type itself, and judges the enums resources declare.
+func SkipCatalogCheck() Option {
+	option := func(cfg *config) { cfg.skipConstraints = true }
+	return option
 }
 
 // Observer reports every stage the provider runs to o: each statement of
@@ -255,9 +271,19 @@ func Observer(o quarry.Observer) Option {
 // application's, and stays open and owned by it; the provider runs every
 // resource's statements on it.
 func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provider, error) {
+	p, err := newBackend(ctx, pool, opts)
+	if err != nil {
+		return nil, err
+	}
+	provider := quarry.NewProvider(p)
+	return provider, nil
+}
+
+// newBackend is the backend.Provider New opens over pool.
+func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend.Provider, error) {
 	if pool == nil {
 		err := errors.New("quarrycrdb: nil pool")
-		return nil, err
+		return backend.Provider{}, err
 	}
 	cfg := config{
 		settle:  quarry.DefaultSettleTimeout,
@@ -269,31 +295,30 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provi
 	}
 	if cfg.settle <= 0 {
 		err := fmt.Errorf("quarrycrdb: settle timeout %s: must be positive", cfg.settle)
-		return nil, err
+		return backend.Provider{}, err
 	}
 	if cfg.catalog <= 0 {
 		err := fmt.Errorf("quarrycrdb: catalog timeout %s: must be positive", cfg.catalog)
-		return nil, err
+		return backend.Provider{}, err
 	}
 	err := cfg.retry.check()
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
 	product, err := pgxconn.CheckServer(ctx, pool, "quarrycrdb", pgxconn.ProductCockroachDB)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
 	err = onlyCockroachDB(product)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run, CatalogTimeout: cfg.catalog})
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run, CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
 	p := sqlexec.Provider(sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
 	})
 	p.DB = database{DB: p.DB}
-	provider := quarry.NewProvider(p)
-	return provider, nil
+	return p, nil
 }
 
 // onlyCockroachDB refuses a server product other than CockroachDB, beyond

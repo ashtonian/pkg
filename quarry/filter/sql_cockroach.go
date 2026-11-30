@@ -245,6 +245,12 @@ type postgresFamily interface {
 	// told it is typed: param itself where the database types it, and an
 	// error where the dialect cannot tell how it must be typed.
 	castArray(f *FieldSchema, param string) (string, error)
+	// keepsText reports whether column of table holds text, which a
+	// document an insert writes to it must reach as its text: where the
+	// database reads the insert's document as JSONB (CockroachDB), which
+	// re-renders a member's text as the column would not keep it
+	// (pgInsertRows).
+	keepsText(table, column string) (bool, error)
 }
 
 func (d CockroachDialect) containmentMaxValues() int {

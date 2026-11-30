@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
@@ -209,6 +210,19 @@ func Unique(name string, columns ...string) ResourceOption {
 type uniqueConstraint struct {
 	name    string
 	columns []string
+}
+
+// uniqueConstraints are w's unique constraints as a resource's descriptor
+// declares them (backend.Resource.Unique).
+func (w writeDeclaration) uniqueConstraints() []backend.Unique {
+	if len(w.uniques) == 0 {
+		return nil
+	}
+	uniques := make([]backend.Unique, len(w.uniques))
+	for i, u := range w.uniques {
+		uniques[i] = backend.Unique{Name: u.name, Columns: slices.Clone(u.columns)}
+	}
+	return uniques
 }
 
 // DefaultMaxRows is the most rows a multi-row write reaches when neither
@@ -588,8 +602,14 @@ func (r *declaration) serverMembers() map[string]string {
 }
 
 // checkUniques checks the declared unique constraints against r's columns.
+// A violation is named by its constraint's columns where the database
+// reports no name (SQLite), so no two constraints, the key included, name
+// the same columns.
 func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint, error) {
 	names := map[string]bool{}
+	covered := map[string]string{}
+	keyColumns := slices.Sorted(slices.Values(r.pk))
+	covered[strings.Join(keyColumns, ",")] = ""
 	for _, u := range decls {
 		if !core.IsIdentifier(u.name) {
 			err := fmt.Errorf("Unique constraint name %q is not a SQL identifier", u.name)
@@ -618,8 +638,25 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 				err := fmt.Errorf("Unique constraint %q: column %q is computed (ReadExpr)", u.name, column)
 				return nil, err
 			}
+			t := r.storedTypeInfo(column)
+			if !core.IsKeyType(t.Type) {
+				err := fmt.Errorf("Unique constraint %q: column %q holds %s values; a unique constraint's columns hold scalars, which every provider compares alike", u.name, column, t.Type)
+				return nil, err
+			}
 			seen[column] = true
 		}
+		sorted := slices.Sorted(slices.Values(u.columns))
+		signature := strings.Join(sorted, ",")
+		other, taken := covered[signature]
+		switch {
+		case taken && other == "":
+			err := fmt.Errorf("Unique constraint %q names the key's columns, which the key holds unique already", u.name)
+			return nil, err
+		case taken:
+			err := fmt.Errorf("Unique constraints %q and %q name the same columns", other, u.name)
+			return nil, err
+		}
+		covered[signature] = u.name
 	}
 	uniques := slices.Clone(decls)
 	return uniques, nil

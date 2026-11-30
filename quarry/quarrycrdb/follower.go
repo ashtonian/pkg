@@ -18,7 +18,7 @@ import (
 
 // followerReadCapability names what a follower read refuses
 // (quarry.UnsupportedError.Capability).
-const followerReadCapability = "updates in a follower read"
+const followerReadCapability = "writes in a follower read"
 
 // FollowerRead begins a read-only transaction on pool that reads the
 // database as it stood staleness ago (AS OF SYSTEM TIME), for resources to
@@ -31,15 +31,25 @@ const followerReadCapability = "updates in a follower read"
 // at the default settings; a positive staleness reads that long ago,
 // truncated to whole microseconds and 1µs at least, and one shorter than
 // the closed timestamp goes to the leaseholder.
-// Rows written since are not seen. An update or update batch in it is
-// refused before anything is sent, with a *quarry.UnsupportedError
-// (quarry.ErrUnsupported); CockroachDB refuses any write and locking read in
+// Rows written since are not seen. A write in it, an update, update
+// batch, insert or delete, is refused before anything is sent, with a
+// *quarry.UnsupportedError (quarry.ErrUnsupported); CockroachDB refuses any write and locking read in
 // it (25006). The transaction is not bound to ctx's cancellation: roll it
 // back, or commit it, when the reads are done.
 func FollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Duration) (*quarry.Tx, error) {
+	follower, err := beginFollowerRead(ctx, pool, staleness)
+	if err != nil {
+		return nil, err
+	}
+	followerRead := quarry.NewTx(backend.Transaction{Provider: Name, Tx: follower})
+	return followerRead, nil
+}
+
+// beginFollowerRead begins FollowerRead's transaction.
+func beginFollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Duration) (followerTx, error) {
 	if staleness < 0 {
 		err := fmt.Errorf("quarrycrdb: follower read staleness %s: must not be negative", staleness)
-		return nil, err
+		return followerTx{}, err
 	}
 	begin := "BEGIN TRANSACTION AS OF SYSTEM TIME follower_read_timestamp()"
 	if staleness > 0 {
@@ -53,11 +63,10 @@ func FollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Durati
 	tx, err := db.BeginTx(ctx, unobserved, pgx.TxOptions{BeginQuery: begin})
 	if err != nil {
 		err = fmt.Errorf("quarrycrdb: follower read: %w", err)
-		return nil, err
+		return followerTx{}, err
 	}
 	follower := followerTx{Tx: sqlexec.NewTx(tx)}
-	followerRead := quarry.NewTx(backend.Transaction{Provider: Name, Tx: follower})
-	return followerRead, nil
+	return follower, nil
 }
 
 // followerTx is a follower read's transaction, which a resource joins
@@ -78,6 +87,16 @@ func (readOnly) Update(_ context.Context, req backend.UpdateRequest, _ backend.U
 }
 
 func (readOnly) UpdateBatch(_ context.Context, req backend.UpdateBatchRequest, _ backend.BatchSink) error {
+	err := refused(req.Resource.Table)
+	return err
+}
+
+func (readOnly) Insert(_ context.Context, req backend.InsertRequest, _ backend.InsertSink) error {
+	err := refused(req.Resource.Table)
+	return err
+}
+
+func (readOnly) Delete(_ context.Context, req backend.DeleteRequest, _ backend.DeleteSink) error {
 	err := refused(req.Resource.Table)
 	return err
 }

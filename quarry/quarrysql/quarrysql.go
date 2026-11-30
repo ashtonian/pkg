@@ -127,6 +127,8 @@ type Option func(*options)
 
 type options struct {
 	settle   time.Duration
+	catalog  time.Duration
+	skip     bool
 	observer quarry.Observer
 }
 
@@ -140,6 +142,32 @@ type options struct {
 func SettleTimeout(d time.Duration) Option {
 	settleTimeout := func(o *options) { o.settle = d }
 	return settleTimeout
+}
+
+// CatalogTimeout bounds each read of the database's catalog that checks
+// the tables and unique constraints resources declare
+// (quarry.Provider.Check, and a resource's first request): its only bound,
+// since one read answers every caller waiting on it, whatever the context
+// of the one that started it. It must be positive; the default is
+// quarry.DefaultCatalogTimeout.
+func CatalogTimeout(d time.Duration) Option {
+	option := func(o *options) { o.catalog = d }
+	return option
+}
+
+// SkipCatalogCheck reads no catalog, for a database whose schema the
+// connection cannot inspect: the provider checks nothing and
+// quarry.Provider.Check returns nil. A table a resource names that the
+// database lacks then fails the statements that name it, with SQLite's
+// "no such table", where the check refuses the resource with
+// quarry.ErrTableNotFound; and a unique constraint a resource declares
+// (quarry.Unique) that no index holds goes unnoticed until a write
+// violates the index the database does hold. Violations are named alike
+// either way: SQLite reports a violation's columns, by which the
+// provider finds the declared constraint or the key.
+func SkipCatalogCheck() Option {
+	option := func(o *options) { o.skip = true }
+	return option
 }
 
 // Observer reports every stage the provider runs to o: each statement of
@@ -165,27 +193,60 @@ func New(ctx context.Context, db *sql.DB, opts ...Option) (*quarry.Provider, err
 
 // newProvider is New requiring SQLite need.
 func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*quarry.Provider, error) {
-	if db == nil {
-		err := errors.New("quarrysql: nil database")
+	p, err := newBackend(ctx, db, need, opts)
+	if err != nil {
 		return nil, err
 	}
-	o := options{settle: quarry.DefaultSettleTimeout}
+	provider := quarry.NewProvider(p)
+	return provider, nil
+}
+
+// newBackend is the backend.Provider New opens over db, requiring SQLite
+// need.
+func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (backend.Provider, error) {
+	if db == nil {
+		err := errors.New("quarrysql: nil database")
+		return backend.Provider{}, err
+	}
+	o := options{settle: quarry.DefaultSettleTimeout, catalog: quarry.DefaultCatalogTimeout}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.settle <= 0 {
+	switch {
+	case o.settle <= 0:
 		err := fmt.Errorf("quarrysql: settle timeout %s: must be positive", o.settle)
-		return nil, err
+		return backend.Provider{}, err
+	case o.catalog <= 0:
+		err := fmt.Errorf("quarrysql: catalog timeout %s: must be positive", o.catalog)
+		return backend.Provider{}, err
 	}
 	version, err := libraryVersion(ctx, db)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
 	err = checkVersion(version, need)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
-	p := quarry.NewProvider(sqlexec.Provider(sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}))
+	cfg := sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}
+	if !o.skip {
+		cfg.Catalog = catalog{on: database{db: db}, timeout: o.catalog}
+		// A transaction holding a pool's only connection (max_open_conns
+		// 1, the default) would wait out a read on the database, so a
+		// request in it reads its check there, which a failed read leaves
+		// as it was. On a larger pool the read takes another connection,
+		// and a deferred transaction's snapshot begins at its own first
+		// statement, not at quarry's read.
+		cfg.TxCatalog = func(tx sqlexec.Tx) sqlexec.Catalog {
+			stats := db.Stats()
+			if stats.MaxOpenConnections != 1 {
+				return nil
+			}
+			c := catalog{on: tx, timeout: o.catalog}
+			return c
+		}
+	}
+	p := sqlexec.Provider(cfg)
 	return p, nil
 }
 
@@ -593,11 +654,13 @@ type querier interface {
 
 // send runs steps one after another on q, each a stage of op
 // (backend.Request.RunSpan), stopping at the first that fails, its
-// failure named as the step.
+// failure named as the step, a constraint violation reported as the
+// step's (violation).
 func send(ctx context.Context, op backend.Request, q querier, steps []sqlexec.Step) error {
 	for _, step := range steps {
 		err := op.RunSpan(ctx, step.Name, step.Relation, step.Args, func(ctx context.Context, span backend.StageSpan) error {
 			err := run(ctx, q, step, span)
+			err = sqlexec.Violated(step.Violation, err, violation)
 			return err
 		})
 		if err != nil {

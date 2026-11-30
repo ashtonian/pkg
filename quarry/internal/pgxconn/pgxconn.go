@@ -6,7 +6,8 @@
 // read-only transaction whose BEGIN and COMMIT ride its own batches; and
 // every failure is reported as the stage it is (quarry.StatementFailed),
 // marked with the quarry sentinel its SQLSTATE means (classify,
-// commitOutcome). Every statement, the wait for a pool's connection
+// commitOutcome), a constraint violation as the resource's
+// (violation). Every statement, the wait for a pool's connection
 // included (core.StageAcquire), is a stage of the request it serves,
 // reported to the provider's observer (backend.Request). The two databases
 // speak one wire protocol and answer these statements alike, so the
@@ -38,6 +39,9 @@ const (
 	serializationFailure       = "40001"
 	deadlockDetected           = "40P01"
 	statementCompletionUnknown = "40003"
+	uniqueViolation            = "23505"
+	foreignKeyViolation        = "23503"
+	checkViolation             = "23514"
 )
 
 // Config is how a provider runs its database (NewDB).
@@ -55,6 +59,10 @@ type Config struct {
 	// (ReadCatalog), the read's only bound: its context carries no
 	// cancellation (backend.CatalogReader). It must be positive.
 	CatalogTimeout time.Duration
+	// SkipConstraints reads the catalog's columns alone, which the
+	// dialect types parameters by, and no constraint, so the check judges
+	// none (quarrypgx.SkipCatalogCheck, quarrycrdb.SkipCatalogCheck).
+	SkipConstraints bool
 }
 
 // Retry runs attempt, a transaction from its acquire to its end, until
@@ -562,6 +570,30 @@ func classify(err error) error {
 	return err
 }
 
+// violation is the constraint violation err, a statement's failure,
+// reports: its kind, by SQLSTATE, and the constraint the database names,
+// which PostgreSQL and CockroachDB both report (the error's constraint
+// name field), and no columns. A NOT NULL violation (23502) is none.
+func violation(err error) (backend.Violation, bool) {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
+		return backend.Violation{}, false
+	}
+	var kind core.ConstraintKind
+	switch pgErr.Code {
+	case uniqueViolation:
+		kind = core.ConstraintUnique
+	case foreignKeyViolation:
+		kind = core.ConstraintReference
+	case checkViolation:
+		kind = core.ConstraintCheck
+	default:
+		return backend.Violation{}, false
+	}
+	v := backend.Violation{Kind: kind, Constraint: pgErr.ConstraintName, Err: err}
+	return v, true
+}
+
 // batcher sends statement batches: *pgxpool.Conn and pgx.Tx.
 type batcher interface {
 	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
@@ -569,7 +601,8 @@ type batcher interface {
 
 // send sends steps in one batch and reads every result through its step,
 // stopping at the first that fails, its failure named as the step and
-// marked as classify marks it, or a COMMIT's as commitOutcome does (mark).
+// marked as classify marks it, or a COMMIT's as commitOutcome does, and a
+// constraint violation reported as the step's (mark).
 // Each step is a stage of op that starts as the batch is sent and ends as
 // its result is read; a batch of one step is sent under its stage's
 // context, as a statement sent alone is (core.Observer), and a batch of
@@ -669,7 +702,7 @@ func (r *batchRead) queue(b *pgx.Batch, i int, step sqlexec.Step) {
 		})
 		return
 	}
-	read, name, relation := step.Read, step.Name, step.Relation
+	read, name, relation, report := step.Read, step.Name, step.Relation, step.Violation
 	queued.Query(func(rs pgx.Rows) error {
 		if r.unwinding {
 			return errUnwinding
@@ -679,6 +712,7 @@ func (r *batchRead) queue(b *pgx.Batch, i int, step sqlexec.Step) {
 		err := read(span.Rows(rows{rs}))
 		rs.Close()
 		err = classify(errors.Join(err, rs.Err()))
+		err = sqlexec.Violated(report, err, violation)
 		span.End(err)
 		if err != nil {
 			err = quarry.StatementFailed(r.table, name, relation, err)
@@ -750,7 +784,8 @@ func startSpans(ctx context.Context, op backend.Request, steps []sqlexec.Step, s
 // as that step's outcome: a COMMIT the batch sent as commitOutcome says, so
 // one in flight as the connection was lost is quarry.ErrCommitUnknown, and
 // any other step, or a COMMIT pgx refused before sending the batch
-// (pgx.ErrPreprocessingBatch), as classify does.
+// (pgx.ErrPreprocessingBatch), as classify does, a constraint violation
+// as the step reports it (sqlexec.Step.Violation).
 func mark(steps []sqlexec.Step, failed int, err error) error {
 	_, unsent := errors.AsType[pgx.ErrPreprocessingBatch](err)
 	if failed < len(steps) && steps[failed].Name == core.StageCommit && !unsent {
@@ -758,6 +793,9 @@ func mark(steps []sqlexec.Step, failed int, err error) error {
 		return err
 	}
 	err = classify(err)
+	if failed < len(steps) {
+		err = sqlexec.Violated(steps[failed].Violation, err, violation)
+	}
 	return err
 }
 

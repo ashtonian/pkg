@@ -100,8 +100,14 @@ func Open(_ context.Context, cfg Config, opts ...Option) (*Database, error) {
 		opt(&o)
 	}
 	db := &Database{catalog: newCatalog(), store: newStore(cfg.MaxRows), observing: backend.NewObserving(Name, o.observer)}
-	db.provider = quarry.NewProvider(backend.Provider{Name: Name, Storage: storage{}, DB: newDatabase(db)})
+	db.provider = quarry.NewProvider(db.backend())
 	return db, nil
+}
+
+// backend is the backend.Provider of the provider on d.
+func (d *Database) backend() backend.Provider {
+	p := backend.Provider{Name: Name, Storage: storage{}, DB: newDatabase(d)}
+	return p
 }
 
 // Choice is the memory provider opened from cfg and opts (Open), for
@@ -145,7 +151,10 @@ func (d *Database) open() error {
 // Put writes rows to table, each replacing the row of its key, in one
 // write: all of them or, on an error, none. It waits for the writer under
 // ctx. A table or column no resource declared, a row without a value for
-// a key column, and a value its column cannot hold are errors.
+// a key column, and a value its column cannot hold are errors, as is a
+// row whose values a unique constraint of the table's resources
+// (quarry.Unique) holds for another row: a *quarry.ConstraintError, its
+// Index the row's.
 func (d *Database) Put(ctx context.Context, table string, rows ...Row) error {
 	err := d.writeAlone(ctx, func(w *write) error {
 		err := d.put(w, table, rows)
@@ -202,8 +211,9 @@ func (d *Database) put(w *write, table string, rows []Row) error {
 		}
 	}
 	t := w.mutable(def)
-	for _, rec := range records {
-		err = w.put(def, t, rec)
+	for i, rec := range records {
+		// Each error names the table, and a *core.ConstraintError the row.
+		err = w.replace(def, t, rec, i)
 		if err != nil {
 			return err
 		}
@@ -231,8 +241,12 @@ func (d *Database) delete(w *write, table string, keys []quarry.Key) error {
 		return nil
 	}
 	t := w.mutable(def)
-	for _, p := range probes {
-		t.Delete(p)
+	for i, p := range probes {
+		_, err = w.remove(def, t, p)
+		if err != nil {
+			err = fmt.Errorf("quarrymem: deleting from %q: key %d: %w", table, i, err)
+			return err
+		}
 	}
 	return nil
 }
@@ -269,16 +283,59 @@ func (def *tableDef) record(row Row) (*record, error) {
 		if !ok {
 			continue
 		}
-		stored, err := core.StorageValue(c.typ, v)
-		if err == nil {
-			err = checkHolds(c.typ, stored)
-		}
+		held, err := c.held(v)
 		if err != nil {
-			err = fmt.Errorf("column %s: %w", c.name, err)
 			return nil, err
 		}
-		values[i] = holding(c.typ, stored)
+		values[i] = held
 	}
+	rec, err := def.keyed(values)
+	return rec, err
+}
+
+// recordOf is the row an insert writes, values by columns, as def's table
+// holds it (record); a column the table lacks is an error.
+func (def *tableDef) recordOf(columns []string, values []any) (*record, error) {
+	if len(values) != len(columns) {
+		err := fmt.Errorf("%d values for %d columns", len(values), len(columns))
+		return nil, err
+	}
+	held := make([]any, len(def.columns))
+	for i, name := range columns {
+		at, ok := def.index[name]
+		if !ok {
+			err := fmt.Errorf("no resource declares the column %s", name)
+			return nil, err
+		}
+		v, err := def.columns[at].held(values[i])
+		if err != nil {
+			return nil, err
+		}
+		held[at] = v
+	}
+	rec, err := def.keyed(held)
+	return rec, err
+}
+
+// held is v, a Go value of c's type as the application binds it, as a
+// record holds it: in its storage form (core.StorageValue), which c's type
+// can hold (checkHolds), with its reading (holding).
+func (c column) held(v any) (any, error) {
+	stored, err := core.StorageValue(c.typ, v)
+	if err == nil {
+		err = checkHolds(c.typ, stored)
+	}
+	if err != nil {
+		err = fmt.Errorf("column %s: %w", c.name, err)
+		return nil, err
+	}
+	held := holding(c.typ, stored)
+	return held, nil
+}
+
+// keyed is the record of values, a value per column of def's table as a
+// record holds it, with its key read (keyOf).
+func (def *tableDef) keyed(values []any) (*record, error) {
 	rec := &record{values: values}
 	keys, err := def.keyOf(rec)
 	if err != nil {

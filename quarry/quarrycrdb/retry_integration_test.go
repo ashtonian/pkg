@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb/internal/crdbtest"
 )
@@ -134,6 +136,16 @@ func (l *ledger) balance(t *testing.T, id string) (balance, version int64) {
 	return balance, version
 }
 
+// ids are the accounts' keys, in key order.
+func (l *ledger) ids(t *testing.T) []string {
+	t.Helper()
+	rows, err := l.pool.Query(crdbtest.Context(t), `SELECT id FROM accounts ORDER BY id`)
+	require.NoError(t, err)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return ids
+}
+
 // labelsOf are the labels account id carries, in key order.
 func (l *ledger) labelsOf(t *testing.T, id string) []string {
 	t.Helper()
@@ -164,6 +176,72 @@ func labelledAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Optio
 	r.MustRelate("labels", quarry.ManyToMany(labels, quarry.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, quarry.Writable(), quarry.Includable()))
 	checked(t, r)
 	return r
+}
+
+// declaredAccounts is the accounts resource on a provider over pool,
+// checked against the catalog, with the database its provider runs
+// requests on and the descriptor the root package declared to it, for a
+// test of a write no resource sends yet.
+func declaredAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) (*quarry.Resource[account], backend.DB, *backend.Resource) {
+	t.Helper()
+	bp, err := quarrycrdb.NewBackend(crdbtest.Context(t), pool, opts...)
+	require.NoError(t, err)
+	declared := &declaredOn{DB: bp.DB}
+	bp.DB = declared
+	p := quarry.NewProvider(bp)
+	r := quarry.MustNew[account](p, "accounts")
+	checked(t, r)
+	require.NotNil(t, declared.res, "the root package declares each resource it binds")
+	return r, declared.DB, declared.res
+}
+
+// declaredOn is a provider's database that keeps the descriptor the root
+// package last declared to it (backend.Declarer).
+type declaredOn struct {
+	backend.DB
+	res *backend.Resource
+}
+
+func (d *declaredOn) Declare(res *backend.Resource) error {
+	d.res = res
+	return nil
+}
+
+// keptKeys is a write's sink: the keys of the rows handed it since it was
+// last reset, and how many times it was.
+type keptKeys struct {
+	keys   []string
+	resets int
+}
+
+func (k *keptKeys) Inserted(_ int, rows backend.Rows) error {
+	err := k.scan(rows)
+	return err
+}
+
+func (k *keptKeys) Deleted(rows backend.Rows) error {
+	k.keys = nil
+	err := k.scan(rows)
+	return err
+}
+
+func (k *keptKeys) Reset() {
+	k.keys = nil
+	k.resets++
+}
+
+// scan keeps the key of each of an account's rows.
+func (k *keptKeys) scan(rows backend.Rows) error {
+	for rows.Next() {
+		var row account
+		err := rows.Scan(&row.ID, &row.Balance, &row.Version)
+		if err != nil {
+			return err
+		}
+		k.keys = append(k.keys, row.ID)
+	}
+	err := rows.Err()
+	return err
 }
 
 func uncheckedAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) *quarry.Resource[account] {
@@ -268,11 +346,12 @@ func (tr *trail) take(t *testing.T) ([]string, []trailed) {
 }
 
 // checked takes the stages of the check accounts and labelledAccounts run
-// before they return: one read of the catalog, on a connection of its own.
+// before they return: one read of the catalog, its columns and its
+// constraints in one round trip, on a connection of its own.
 func (tr *trail) checked(t *testing.T) {
 	t.Helper()
 	steps, stages := tr.take(t)
-	assert.Equal(t, []string{"1 acquire", "1 catalog"}, steps, "the resources' check reads once")
+	assert.Equal(t, []string{"1 acquire", "1 catalog", "1 constraints"}, steps, "the resources' check reads once")
 	for _, s := range stages {
 		assert.Equal(t, quarry.OperationCheck, s.Operation, "stage %s", step(s.Stage))
 	}
@@ -322,6 +401,46 @@ func TestUpdate_RetriesSerializationFailuresToSuccess(t *testing.T) {
 			balance, version := l.balance(t, "a")
 			assert.Equal(t, int64(5), balance)
 			assert.Equal(t, int64(2), version, "the aborted attempts kept nothing")
+		})
+	}
+}
+
+// An insert and a delete in a transaction of their own that CockroachDB
+// aborts with 40001 run again from their start, as an update does, and
+// succeed within their attempts: each attempt run again starts from an
+// empty sink, so it holds the committed attempt's rows alone, and the
+// aborted attempts kept nothing.
+func TestInsertAndDelete_RetrySerializationFailuresToSuccess(t *testing.T) {
+	for _, inj := range injections() {
+		t.Run(inj.name, func(t *testing.T) {
+			l := newLedger(t)
+			ctx := crdbtest.Context(t)
+			pool, injected := l.injecting(t, inj.setting)
+			r, db, res := declaredAccounts(t, pool, retries(3))
+			catalog, err := quarrycrdb.ReadCatalog(ctx, l.pool, "accounts")
+			require.NoError(t, err)
+
+			insert := backend.InsertRequest{Resource: res, Columns: []string{"id", "balance"}, Rows: [][]any{{"c", int64(30)}, {"d", int64(40)}}, Catalog: catalog}
+			inserted := &keptKeys{}
+			injected.arm(2)
+			err = db.Insert(ctx, insert, inserted)
+			require.NoError(t, err)
+			assert.Equal(t, int64(3), injected.sent.begins.Load(), "two aborted attempts, then the one that committed")
+			assert.Equal(t, 2, inserted.resets)
+			assert.ElementsMatch(t, []string{"c", "d"}, inserted.keys)
+			assert.Equal(t, []string{"a", "b", "c", "d"}, l.ids(t))
+
+			target, err := r.ParseFilterMap(map[string]any{"id": map[string]any{"$in": []string{"c", "d"}}})
+			require.NoError(t, err)
+			remove := backend.DeleteRequest{Resource: res, Where: target.AST(), Keys: []core.Key{{"c"}, {"d"}}, Catalog: catalog}
+			deleted := &keptKeys{}
+			injected.arm(2)
+			err = db.Delete(ctx, remove, deleted)
+			require.NoError(t, err)
+			assert.Equal(t, int64(3), injected.sent.begins.Load(), "two aborted attempts, then the one that committed")
+			assert.Equal(t, 2, deleted.resets)
+			assert.ElementsMatch(t, []string{"c", "d"}, deleted.keys)
+			assert.Equal(t, []string{"a", "b"}, l.ids(t))
 		})
 	}
 }

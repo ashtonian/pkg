@@ -11,6 +11,14 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
+// Backend is the backend.Provider of the provider on d, for the corpus,
+// which wraps it in the provider its resources run on. Its resources share
+// d's tables with those of d's own provider.
+func (d *Database) Backend() backend.Provider {
+	p := d.backend()
+	return p
+}
+
 // DeclareTable declares table, unless it is declared, keyed by key: the
 // corpus's fixture tables no resource reads. It reports whether it
 // declared the table.

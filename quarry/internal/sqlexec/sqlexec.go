@@ -12,6 +12,7 @@ package sqlexec
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,16 +36,24 @@ type Config struct {
 	// Observer is told of every stage; nil for none.
 	Observer core.Observer
 	// Catalog reads the database's catalog for the root package's check
-	// (backend.CatalogReader); nil for a database quarry reads none of
-	// (SQLite).
+	// (backend.CatalogReader); nil for a provider that reads none
+	// (quarrysql.SkipCatalogCheck).
 	Catalog Catalog
+	// TxCatalog, when set, is the catalog read in tx, a transaction a
+	// resource joins, which a request in it reads its check in rather than
+	// on DB (backend.CatalogReader): set by a provider whose transaction
+	// may hold the one connection a read on DB would wait for, and which a
+	// failed read leaves as it was (quarrysql). Nil, or a nil Catalog for
+	// tx, reads on DB.
+	TxCatalog func(tx Tx) Catalog
 }
 
 // Catalog reads the catalog of a provider's database: the columns of
-// tables, in one statement, a stage of op (core.StageCatalog), bounded by
-// the provider's catalog timeout (backend.CatalogReader).
+// tables and, unless the provider skips them, their constraints, a stage
+// of op (core.StageCatalog), bounded by the provider's catalog timeout
+// (backend.CatalogReader).
 type Catalog interface {
-	ReadCatalog(ctx context.Context, op backend.Request, tables []string) (core.Catalog, error)
+	ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error)
 }
 
 // Provider is the backend.Provider of the SQL provider cfg describes. A
@@ -52,31 +61,76 @@ type Catalog interface {
 // stemmed full-text search on SQLite (filter.SearchesLanguage).
 func Provider(cfg Config) backend.Provider {
 	observing := backend.NewObserving(cfg.Name, cfg.Observer)
-	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle}
+	keys := &keyConstraints{}
+	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle, keys: keys}
 	capabilities := backend.AllCapabilities
 	if !filter.SearchesLanguage(cfg.Dialect) {
 		capabilities &^= backend.LanguageSearch
 	}
-	p := backend.Provider{Name: cfg.Name, Dialect: cfg.Dialect, DB: database{executor: e, db: cfg.DB}, Capabilities: capabilities}
+	db := database{executor: e, db: cfg.DB}
 	if cfg.Catalog != nil {
-		p.Catalog = catalogReader{observing: observing, catalog: cfg.Catalog}
+		db.txCatalog = cfg.TxCatalog
+	}
+	p := backend.Provider{Name: cfg.Name, Dialect: cfg.Dialect, DB: db, Capabilities: capabilities}
+	if cfg.Catalog != nil {
+		p.Catalog = catalogReader{observing: observing, catalog: cfg.Catalog, keys: keys}
 	}
 	return p
 }
 
 // catalogReader reads a database's catalog for the root package
 // (backend.CatalogReader): each read a request of operation check,
-// reported to the provider's observer as its other requests are.
+// reported to the provider's observer as its other requests are. It keeps
+// the name of each table's key constraint the read finds (keys).
 type catalogReader struct {
 	// observing is nil for a provider without an observer.
 	observing *backend.Observing
 	catalog   Catalog
+	keys      *keyConstraints
 }
 
-func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (core.Catalog, error) {
+func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (backend.CatalogRead, error) {
 	op := c.observing.Request(table, core.OperationCheck)
 	read, err := c.catalog.ReadCatalog(ctx, op, tables)
-	return read, err
+	if err != nil {
+		return backend.CatalogRead{}, err
+	}
+	c.keys.keep(read.Constraints)
+	return read, nil
+}
+
+// keyConstraints are the names of the tables' key constraints, by table,
+// as the provider's catalog reads found them: a database that reports the
+// name of the constraint a write violated and not its columns
+// (PostgreSQL, CockroachDB) tells a violation of the key from one of
+// another unique constraint by it (backend.Resource.ConstraintError). It
+// holds an entry per table a read found a key of, so it grows no larger
+// than the schema; a table never read, as under SkipCatalogCheck, has
+// none.
+type keyConstraints struct {
+	names sync.Map // table → string
+}
+
+// keep records the key constraint of each table of constraints that has
+// a named one.
+func (k *keyConstraints) keep(constraints map[string]backend.TableConstraints) {
+	for table, c := range constraints {
+		for _, index := range c.Unique {
+			if index.Primary && index.Name != "" {
+				k.names.Store(table, index.Name)
+			}
+		}
+	}
+}
+
+// of is the name of table's key constraint, "" when no read found one.
+func (k *keyConstraints) of(table string) string {
+	name, ok := k.names.Load(table)
+	if !ok {
+		return ""
+	}
+	held := name.(string)
+	return held
 }
 
 // NewTx is tx, a transaction of the application's own a provider package
@@ -90,14 +144,27 @@ func NewTx(tx Tx) backend.Tx {
 }
 
 // executor runs composed requests on conn, compiled for dialect, each
-// update settling within settle (execute.go), and reports their stages to
-// observer as provider's.
+// write settling within settle (execute.go), and reports their stages to
+// observer as provider's. keys are the tables' key constraints its catalog
+// reads found, which name a violation of the key.
 type executor struct {
 	// observing is nil for a provider without an observer.
 	observing *backend.Observing
 	conn      Conn
 	dialect   filter.Dialect
 	settle    time.Duration
+	keys      *keyConstraints
+}
+
+// violation is how a statement of a write of res reports a constraint it
+// violates (Step.Violation): as res's *core.ConstraintError, of the batch
+// row index, -1 when the statement wrote several.
+func (e executor) violation(res *backend.Resource, index int) func(backend.Violation) error {
+	violation := func(v backend.Violation) error {
+		err := res.ConstraintError(v, e.keys.of(res.Table), index)
+		return err
+	}
+	return violation
 }
 
 // request is the executor's request of operation name on table.
@@ -112,10 +179,12 @@ func (e executor) in(conn Conn) executor {
 	return e
 }
 
-// database is a SQL provider's database as a backend.DB.
+// database is a SQL provider's database as a backend.DB. txCatalog is
+// Config.TxCatalog, nil for a provider that reads no catalog.
 type database struct {
 	executor
-	db DB
+	db        DB
+	txCatalog func(tx Tx) Catalog
 }
 
 func (d database) Begin(ctx context.Context) (backend.Tx, error) {
@@ -134,14 +203,31 @@ func (d database) Begin(ctx context.Context) (backend.Tx, error) {
 // Join runs requests in tx, a transaction of a SQL provider (Begin, NewTx),
 // under d's dialect, settle timeout and observer: a transaction the
 // application wrapped names no provider's configuration, so the resource's
-// provider supplies it.
+// provider supplies it. Where the provider reads the catalog in tx
+// (Config.TxCatalog), the executor reads it there.
 func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 	t, ok := tx.(transaction)
 	if !ok {
 		return nil, errNotJoinable
 	}
 	joined := d.in(t.tx)
-	return joined, nil
+	if d.txCatalog == nil {
+		return joined, nil
+	}
+	inTx := d.txCatalog(t.tx)
+	if inTx == nil {
+		return joined, nil
+	}
+	reader := catalogReader{observing: d.observing, catalog: inTx, keys: d.keys}
+	reading := catalogTx{executor: joined, catalogReader: reader}
+	return reading, nil
+}
+
+// catalogTx is a joined transaction's executor that reads the catalog in
+// the transaction (Config.TxCatalog, backend.CatalogReader).
+type catalogTx struct {
+	executor
+	catalogReader
 }
 
 // errNotJoinable is a transaction to join that no SQL provider began or

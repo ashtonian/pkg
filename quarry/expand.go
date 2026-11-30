@@ -24,9 +24,10 @@ import (
 // rows. Every *Resource[U] is one (RelatedResource.relatedRows).
 type expandTarget interface {
 	Table() string
-	// checked is the target's check against the database's catalog
-	// (Provider.Check), awaited before an expansion reads its rows.
-	checked(ctx context.Context) error
+	// checkedOn is the target's check against the database's catalog
+	// (Provider.Check), awaited before an expansion reads its rows on
+	// exec, the executor of the request that expands it.
+	checkedOn(ctx context.Context, exec backend.Executor) error
 	resourceDesc() *backend.Resource
 	maskName(name string) error
 	maskMember(name string) string

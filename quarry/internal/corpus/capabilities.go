@@ -75,17 +75,21 @@ const (
 	Counters        Capability = "Counters (`quarry.Increment`)"
 	Lifecycle       Capability = "Lifecycle columns (`quarry.UpdatedAt`)"
 	WriteLimits     Capability = "Row bounds (`quarry.WriteLimits`, `quarry.WithLimits`)"
-	Tenants         Capability = "Tenants (`quarry.TenantColumn`)"
-	SoftDeletes     Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
-	FieldPolicies   Capability = "Field policies (`filter.PolicyConstraint`)"
-	Memberships     Capability = "Membership policies"
-	RawPolicies     Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
-	ProviderTx      Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
-	ApplicationTx   Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
-	SQLBuilders     Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
-	Statements      Capability = "The application's own statements (`Resource.Query`)"
-	ComputedColumns Capability = "Computed columns (`quarry.ReadExpr`)"
-	DatabaseFills   Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
+	// UniqueConstraints is a declared unique constraint: a write's
+	// conflict with it, or with the key, reported alike by every provider,
+	// and its declaration checked against the catalog.
+	UniqueConstraints Capability = "Unique constraints and conflicts (`quarry.Unique`, `quarry.ErrConflict`)"
+	Tenants           Capability = "Tenants (`quarry.TenantColumn`)"
+	SoftDeletes       Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
+	FieldPolicies     Capability = "Field policies (`filter.PolicyConstraint`)"
+	Memberships       Capability = "Membership policies"
+	RawPolicies       Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
+	ProviderTx        Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
+	ApplicationTx     Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
+	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
+	Statements        Capability = "The application's own statements (`Resource.Query`)"
+	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
+	DatabaseFills     Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
 	// RelationFilters is the filters on a relation field, which take
 	// its target key's operators.
 	RelationFilters Capability = "relation"
@@ -189,6 +193,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Counters},
 			{capability: Lifecycle},
 			{capability: WriteLimits},
+			{capability: UniqueConstraints},
 		}...)},
 		{name: "capabilities-scopes", header: "Scope", rows: []capabilityRow{
 			{capability: Tenants},

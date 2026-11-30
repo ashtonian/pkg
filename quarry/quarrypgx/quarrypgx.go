@@ -38,10 +38,12 @@ const savepoint = "quarrypgx_update"
 type Option func(*config)
 
 type config struct {
-	dialect  filter.PostgresDialect
-	settle   time.Duration
-	catalog  time.Duration
-	observer quarry.Observer
+	dialect filter.PostgresDialect
+	settle  time.Duration
+	catalog time.Duration
+	// skipConstraints is SkipCatalogCheck's.
+	skipConstraints bool
+	observer        quarry.Observer
 }
 
 // Collation is the code-point collation string sorts, keyset seeks and
@@ -72,12 +74,26 @@ func SettleTimeout(d time.Duration) Option {
 }
 
 // CatalogTimeout bounds each read of the database's catalog that checks
-// what resources declare of their columns (quarry.Provider.Check, and a
-// resource's first request): its only bound, since one read answers every
+// what resources declare of their columns and unique constraints
+// (quarry.Provider.Check, and a resource's first request): its only bound, since one read answers every
 // caller waiting on it, whatever the context of the one that started it.
 // It must be positive; the default is quarry.DefaultCatalogTimeout.
 func CatalogTimeout(d time.Duration) Option {
 	option := func(cfg *config) { cfg.catalog = d }
+	return option
+}
+
+// SkipCatalogCheck reads no constraint from the database's catalog, for a
+// role that cannot inspect the schema's indexes. The check then judges no
+// unique constraint a resource declares (quarry.Unique), so one the
+// migrations do not hold goes unnoticed until a write violates the index
+// the database does hold; and a violation of the key is not told from one
+// of another unique constraint: its *quarry.ConstraintError has Key unset
+// and the database's name of the key's constraint. A violation of a
+// declared constraint is still named by it. The check still reads the
+// columns and judges the enums resources declare.
+func SkipCatalogCheck() Option {
+	option := func(cfg *config) { cfg.skipConstraints = true }
 	return option
 }
 
@@ -101,9 +117,19 @@ func Observer(o quarry.Observer) Option {
 // application's, and stays open and owned by it; the
 // provider runs every resource's statements on it.
 func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provider, error) {
+	p, err := newBackend(ctx, pool, opts)
+	if err != nil {
+		return nil, err
+	}
+	provider := quarry.NewProvider(p)
+	return provider, nil
+}
+
+// newBackend is the backend.Provider New opens over pool.
+func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend.Provider, error) {
 	if pool == nil {
 		err := errors.New("quarrypgx: nil pool")
-		return nil, err
+		return backend.Provider{}, err
 	}
 	cfg := config{settle: quarry.DefaultSettleTimeout, catalog: quarry.DefaultCatalogTimeout}
 	for _, opt := range opts {
@@ -112,27 +138,27 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provi
 	switch {
 	case cfg.settle <= 0:
 		err := fmt.Errorf("quarrypgx: settle timeout %s: must be positive", cfg.settle)
-		return nil, err
+		return backend.Provider{}, err
 	case cfg.catalog <= 0:
 		err := fmt.Errorf("quarrypgx: catalog timeout %s: must be positive", cfg.catalog)
-		return nil, err
+		return backend.Provider{}, err
 	case cfg.dialect.Collation != filter.CollationPgCUTF8 && cfg.dialect.Collation != filter.CollationC:
 		err := fmt.Errorf("quarrypgx: collation %d: no such collation", cfg.dialect.Collation)
-		return nil, err
+		return backend.Provider{}, err
 	}
 	// A product quarry does not know is left to the collation check.
 	_, err := pgxconn.CheckServer(ctx, pool, "quarrypgx", pgxconn.ProductPostgreSQL)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
 	err = checkCollation(ctx, pool, cfg.dialect.Collation)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, CatalogTimeout: cfg.catalog})
-	p := quarry.NewProvider(sqlexec.Provider(sqlexec.Config{
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
+	p := sqlexec.Provider(sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
-	}))
+	})
 	return p, nil
 }
 

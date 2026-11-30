@@ -111,6 +111,10 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 		ID   string `json:"id"   db:"id"`
 		Name string `json:"name" db:"name" quarry:"patch,create"`
 	}
+	type tagged struct {
+		ID   string   `json:"id"   db:"id"`
+		Tags []string `json:"tags" db:"tags"`
+	}
 	type requiredAlone struct {
 		ID   string `json:"id"   db:"id"`
 		Name string `json:"name" db:"name" quarry:"filter,required"`
@@ -170,6 +174,19 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 		{"a constraint of no column", define(quarry.Unique("u")), `Unique constraint "u" names no column`},
 		{"a constraint of no field", define(quarry.Unique("u", "nope")), `Unique constraint "u": column "nope" is not a column of the resource`},
 		{"a constraint naming a column twice", define(quarry.Unique("u", "title", "title")), `Unique constraint "u" names column "title" twice`},
+		{"a constraint of a computed column", func() error {
+			_, err := quarry.Define[written]("rows", quarry.Unique("u", "stamp"), quarry.ReadExpr("stamp", quarry.SQL("now()")))
+			return err
+		}, `Unique constraint "u": column "stamp" is computed (ReadExpr)`},
+		{"a constraint of an array", func() error {
+			_, err := quarry.Define[tagged]("rows", quarry.Unique("u", "tags"))
+			return err
+		}, `Unique constraint "u": column "tags" holds array values; a unique constraint's columns hold scalars, which every provider compares alike`},
+		{"a constraint of the key's columns", func() error {
+			_, err := quarry.Define[written]("rows", quarry.Unique("u", "id"))
+			return err
+		}, `Unique constraint "u" names the key's columns, which the key holds unique already`},
+		{"two constraints of one set of columns", define(quarry.Unique("a", "title", "kind"), quarry.Unique("b", "kind", "title")), `Unique constraints "a" and "b" name the same columns`},
 		{"a negative limit", define(quarry.WriteLimits(quarry.Limits{MaxRows: -1})), `WriteLimits: MaxRows -1 and MaxParameters 0 must not be negative`},
 		{"an operation not served", define(quarry.Operations(quarry.OperationCreate)), `Operations: the resource serves no "create" operation`},
 		{"an operation named twice", define(quarry.Operations(quarry.OperationList, quarry.OperationList)), `Operations: "list" is named twice`},

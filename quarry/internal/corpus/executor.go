@@ -709,6 +709,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		p, db := b.openSettling(t, bound)
 		dbtest.Exec(t, db, execFixture(timestamp)...)
 		r := quarrytest.ExecItems(p)
+		require.NoError(t, p.Check(t.Context()), "checked first, so the update's statements alone are timed")
 		renaming := parsed(t, r, `{"name":"renamed","tags":["blue"]}`)
 		type sent struct {
 			query    string

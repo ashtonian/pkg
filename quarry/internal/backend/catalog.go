@@ -7,21 +7,65 @@ import (
 )
 
 // CatalogReader reads the catalog of a provider's database, which declares
-// the type of each column of the tables the application created: the root
-// package checks what each resource declares of its columns against it
-// (quarry.Provider.Check). The PostgreSQL and CockroachDB providers have
-// one (Provider.Catalog); a database whose tables declare nothing a
-// resource could contradict (SQLite) or that holds its tables itself
-// (memory, Declarer) has none, and nothing to check.
+// the type of each column of the tables the application created and the
+// constraints its migrations created: the root package checks what each
+// resource declares of its columns and its unique constraints against it
+// (quarry.Provider.Check). The SQL providers have one (Provider.Catalog);
+// a database that holds its tables itself (memory, Declarer) has none,
+// and nothing to check.
+//
+// The executor of a joined transaction (DB.Join) is one too where the
+// provider reads the catalog in the transaction a request runs in: where
+// the transaction may hold the one connection a read on the database
+// would wait for (SQLite), and a failed read leaves it as it was, as a
+// failed statement does not on PostgreSQL. A request in that transaction
+// reads there, for itself alone, under its own ctx.
 type CatalogReader interface {
 	// ReadCatalog reads the columns of tables, by the names the
-	// resources' statements quote, in one statement: the stage
+	// resources' statements quote, and their constraints unless the
+	// provider skips them, in one round trip: the stage
 	// core.StageCatalog of a request of operation core.OperationCheck on
-	// table's resource ("" for a check of several), bounded by the
-	// provider's catalog timeout: its only bound, since one read answers
-	// every caller waiting on it and ctx, the starting caller's, carries
-	// its values but not its cancellation (context.WithoutCancel). A
-	// table the database lacks is absent from the catalog; a failure is
-	// the stage's (quarry.StatementFailed).
-	ReadCatalog(ctx context.Context, table string, tables []string) (core.Catalog, error)
+	// table's resource ("" for a check of several), and on PostgreSQL and
+	// CockroachDB core.StageConstraints after it, bounded by the
+	// provider's catalog timeout. On the database that is its only bound,
+	// since one read answers every caller waiting on it and ctx, the
+	// starting caller's, carries its values but not its cancellation
+	// (context.WithoutCancel). A table the database lacks is absent from
+	// the read; a failure is the stage's (quarry.StatementFailed).
+	ReadCatalog(ctx context.Context, table string, tables []string) (CatalogRead, error)
+}
+
+// CatalogRead is what one read of the catalog found of the tables it
+// read.
+type CatalogRead struct {
+	// Columns are each table's columns with their types. A table the read
+	// found is present, with no column where the database declares no
+	// type a resource could contradict (SQLite).
+	Columns core.Catalog
+	// Constraints are each table's constraints, by table, as Columns holds
+	// its columns; nil when the provider reads none (the SQL providers'
+	// SkipCatalogCheck).
+	Constraints map[string]TableConstraints
+}
+
+// TableConstraints are the constraints of one table a check judges.
+type TableConstraints struct {
+	// Unique are the table's unique indexes over its own columns, the
+	// key's included; an index over an expression, or over some of the
+	// rows (a partial index), is none.
+	Unique []UniqueIndex
+}
+
+// UniqueIndex is a unique index the catalog declares: of a unique
+// constraint, of the primary key (Primary), or created on its own
+// (CREATE UNIQUE INDEX).
+type UniqueIndex struct {
+	// Name is the index's name, which is its constraint's on PostgreSQL
+	// and CockroachDB; empty where the database names it itself and keeps
+	// no name of the constraint (SQLite's index of a UNIQUE or PRIMARY KEY
+	// clause).
+	Name string
+	// Columns are its columns, in index order.
+	Columns []string
+	Primary bool
 }

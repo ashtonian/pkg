@@ -82,10 +82,12 @@ func sqlCases() []sqlCase {
 
 		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogBuildersBeforeCheck},
 		{name: "CatalogCheck_ConcurrentFirstRequestsShareOneRead", only: []Kind{Postgres, Cockroach}, run: catalogSharedRead},
-		{name: "CatalogCheck_FindsATableCreatedLater", only: []Kind{Postgres, Cockroach}, run: catalogTableCreatedLater},
-		{name: "CatalogCheck_NothingToCheckWithoutACatalog", only: []Kind{SQLite, Memory}, run: catalogNothingToCheck},
-		{name: "CatalogCheck_ReadsOnlyWhatIsNew", only: []Kind{Postgres, Cockroach}, run: catalogIncremental},
+		{name: "CatalogCheck_FindsATableCreatedLater", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogTableCreatedLater},
+		{name: "CatalogCheck_NothingToCheckWithoutACatalog", only: []Kind{Memory}, run: catalogNothingToCheck},
+		{name: "CatalogCheck_ReadInTheRequestsTransaction", only: []Kind{SQLite}, run: catalogReadInTheTransaction},
+		{name: "CatalogCheck_ReadsOnlyWhatIsNew", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogIncremental},
 		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
+		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
 
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
@@ -96,6 +98,16 @@ func sqlCases() []sqlCase {
 
 		{name: "ExecutorContract", run: executorContract},
 		{name: "Observer", run: observer},
+
+		{name: "Delete_ReturnsTheRows", run: deleteReturnsTheRows},
+		{name: "Insert_ChunksAtTheParameterBudget", run: insertChunksAtTheParameterBudget},
+		{name: "Insert_Conflicts", covers: []Capability{UniqueConstraints}, run: insertConflicts},
+		{name: "Insert_DatabaseKeys", only: []Kind{SQLite, Postgres, Cockroach}, run: insertDatabaseKeys},
+		{name: "Insert_ReturnsTheRows", run: insertReturnsTheRows},
+		{name: "Insert_StoresEveryKind", sqlOnly: "compares the stored row an insert writes with the fixture's own insert, read by SQL", run: insertStoresEveryKind},
+		{name: "Update_UniqueConflicts", covers: []Capability{UniqueConstraints}, run: updateUniqueConflicts},
+		{name: "WriteStages", run: writeStages},
+		{name: "Writes_InTheCallersTransaction", run: writesInTheCallersTransaction},
 
 		{name: "Expand_Caps", covers: []Capability{Expansions}, run: expandCaps},
 		{name: "Expand_Governed", covers: []Capability{Expansions}, run: expandGoverned},

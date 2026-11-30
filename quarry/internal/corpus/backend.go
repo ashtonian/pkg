@@ -22,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/filter/filtertest"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -54,13 +55,18 @@ func kinds() []Kind {
 // Engine is a database a provider package runs the corpus on: what kind of
 // database it is, and how a case opens one. The corpus imports no provider
 // and no driver; the provider's TestCorpus supplies the functions, Open and
-// CallerTx on a SQL engine, OpenStore on Memory.
+// CallerTx on a SQL engine, OpenStore on Memory. A provider is opened as
+// its backend (backend.Provider), which the corpus builds the provider its
+// resources run on from (quarry.NewProvider), as the provider package's
+// own constructor does, so a case can run a request through the executor
+// itself (seam).
 type Engine struct {
 	Kind Kind
-	// Open opens a fresh database for one case, as v asks: the provider
-	// resources run on there, and a handle on the same database for the
-	// case's own statements. A variant the engine cannot honor fails t.
-	Open func(t testing.TB, v Variant) (*quarry.Provider, *sql.DB)
+	// Open opens a fresh database for one case, as v asks: the backend of
+	// the provider resources run on there, and a handle on the same
+	// database for the case's own statements. A variant the engine cannot
+	// honor fails t.
+	Open func(t testing.TB, v Variant) (backend.Provider, *sql.DB)
 	// CallerTx runs fn in a transaction of the application's own begun on
 	// conn, as the provider takes one (quarrysql.Tx, quarrypgx.Tx), whose
 	// statements are reported to dbtest.OnStatement's hook. query reads the
@@ -69,9 +75,9 @@ type Engine struct {
 	// error is returned.
 	CallerTx func(ctx context.Context, conn *sql.Conn, fn func(tx *quarry.Tx, query func(stmt string) ([]string, error)) error) error
 	// OpenStore opens a fresh Memory database for one case, as v asks: the
-	// provider resources run on there, and the database's own tables, which
-	// the case's fixtures are written to.
-	OpenStore func(t testing.TB, v Variant) (*quarry.Provider, Store)
+	// backend of the provider resources run on there, and the database's
+	// own tables, which the case's fixtures are written to.
+	OpenStore func(t testing.TB, v Variant) (backend.Provider, Store)
 	// SimpleQuery runs query over PostgreSQL's simple protocol on conn and
 	// returns the first column of each row as text: args written into the
 	// text as literals by the driver, or, with none, the text as written,
@@ -114,10 +120,14 @@ type Variant struct {
 	// connections; 0 for the pool's default. SQLite's in-memory database
 	// is one connection whatever it says.
 	MaxConns int32
-	// CatalogTimeout bounds each read of the catalog by the PostgreSQL
-	// and CockroachDB providers (quarrypgx.CatalogTimeout,
+	// CatalogTimeout bounds each read of the catalog by the SQL providers
+	// (quarrysql.CatalogTimeout, quarrypgx.CatalogTimeout,
 	// quarrycrdb.CatalogTimeout); 0 for their default.
 	CatalogTimeout time.Duration
+	// SkipCatalogCheck opens a SQL provider that reads no constraint
+	// (quarrysql.SkipCatalogCheck, quarrypgx.SkipCatalogCheck,
+	// quarrycrdb.SkipCatalogCheck).
+	SkipCatalogCheck bool
 }
 
 // sqlStateError is a database error that carries its SQLSTATE code, as
@@ -190,22 +200,36 @@ func (b sqlBackend) open(t testing.TB) (*quarry.Provider, *sql.DB) {
 // by settle (quarrysql.SettleTimeout, quarrypgx.SettleTimeout).
 func (b sqlBackend) openSettling(t testing.TB, settle time.Duration) (*quarry.Provider, *sql.DB) {
 	t.Helper()
+	s := b.openSeam(t, settle)
+	return s.p, s.db
+}
+
+// openSeam opens a fresh database on b, each statement that settles an
+// update bounded by settle: the provider resources run on there, built
+// from the engine's backend, the executor under it, and a handle for the
+// test's own statements.
+func (b sqlBackend) openSeam(t testing.TB, settle time.Duration) *seam {
+	t.Helper()
+	var p backend.Provider
+	var db *sql.DB
 	if b.engine == Memory {
 		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0, "the memory engine has no PostGIS server or session parameters")
-		p, store := b.opener.OpenStore(t, b.variant)
-		db := storeDB(t, store)
-		return p, db
+		var store Store
+		p, store = b.opener.OpenStore(t, b.variant)
+		db = storeDB(t, store)
+	} else {
+		v := b.variant
+		v.Settle = settle
+		switch d := b.dialect.(type) {
+		case filter.PostgresDialect:
+			v.Collation, v.ContainmentMaxValues = d.Collation, d.ContainmentMaxValues
+		case filter.CockroachDialect:
+			v.ContainmentMaxValues = d.ContainmentMaxValues
+		}
+		p, db = b.opener.Open(t, v)
 	}
-	v := b.variant
-	v.Settle = settle
-	switch d := b.dialect.(type) {
-	case filter.PostgresDialect:
-		v.Collation, v.ContainmentMaxValues = d.Collation, d.ContainmentMaxValues
-	case filter.CockroachDialect:
-		v.ContainmentMaxValues = d.ContainmentMaxValues
-	}
-	provider, db := b.opener.Open(t, v)
-	return provider, db
+	s := newSeam(p, db)
+	return s
 }
 
 // typed is b compiling for its dialect typed by the catalog of every table
@@ -218,16 +242,29 @@ func (b sqlBackend) typed(t testing.TB, db *sql.DB) sqlBackend {
 	if b.opener.ReadCatalog == nil {
 		return b
 	}
+	catalog := b.catalog(t, db)
+	d, ok := b.dialect.WithCatalog(catalog).(sqlDialect)
+	require.True(t, ok, "%T typed by a catalog marshals values", b.dialect)
+	b.dialect = d
+	return b
+}
+
+// catalog is the catalog of every table in db, as the engine reads it
+// (Engine.ReadCatalog), which types a request a case hands an executor
+// itself (backend.ListRequest.Catalog); nil for an engine whose dialect
+// needs none.
+func (b sqlBackend) catalog(t testing.TB, db *sql.DB) core.Catalog {
+	t.Helper()
+	if b.opener.ReadCatalog == nil {
+		return nil
+	}
 	ctx := t.Context()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close()) }()
 	catalog, err := b.opener.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
-	d, ok := b.dialect.WithCatalog(catalog).(sqlDialect)
-	require.True(t, ok, "%T typed by a catalog marshals values", b.dialect)
-	b.dialect = d
-	return b
+	return catalog
 }
 
 // postgresFamily reports whether b reads PostgreSQL's SQL and holds each
@@ -509,6 +546,16 @@ type sqlTable struct {
 	name    string
 	columns []sqlColumn
 	key     []string
+	// unique are the table's unique constraints, created on a SQL engine
+	// (CONSTRAINT name UNIQUE), held on Memory by the resources that
+	// declare them (quarry.Unique).
+	unique []sqlUnique
+}
+
+// sqlUnique is a unique constraint of a fixture table.
+type sqlUnique struct {
+	name    string
+	columns []string
 }
 
 // holding is table with its column name declared as columnType on engine.
@@ -633,6 +680,9 @@ func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 		}
 		if len(table.key) > 0 {
 			defs = append(defs, "PRIMARY KEY ("+b.quoteIdents(table.key)+")")
+		}
+		for _, u := range table.unique {
+			defs = append(defs, "CONSTRAINT "+b.dialect.QuoteIdent(u.name)+" UNIQUE ("+b.quoteIdents(u.columns)+")")
 		}
 		dbtest.Exec(t, db, "CREATE TABLE "+b.dialect.QuoteIdent(table.name)+" ("+strings.Join(defs, ", ")+")")
 	}

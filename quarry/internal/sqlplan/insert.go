@@ -1,0 +1,145 @@
+package sqlplan
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
+)
+
+// Insert is a composed insert compiled for a dialect: its rows in chunks,
+// in the create's order, each one INSERT … RETURNING the resource's
+// Columns.
+type Insert struct {
+	Chunks []InsertChunk
+}
+
+// InsertChunk is one statement of an insert: the rows from First, Rows of
+// them.
+type InsertChunk struct {
+	First, Rows int
+	Statement
+}
+
+// CompileInsert compiles req for d: INSERT INTO the table (req.Columns),
+// the rows as the dialect reads them back (filter.Dialect.InsertRows),
+// RETURNING the resource's Columns. Rows are chunked so that no statement
+// binds more than req.MaxParameters parameters (the dialect's budget when
+// zero): on PostgreSQL and CockroachDB a chunk binds one document, so
+// every row is one statement. Where the database fills the keys
+// (backend.InsertRequest.DatabaseKeys) on a database whose RETURNING keeps
+// no order (filter.Dialect.ReturnsInsertOrder), each row is a statement of
+// its own, so its returned row is told apart by the statement it is.
+func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, error) {
+	res := req.Resource
+	d, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
+	sql, err := sqlOf(res)
+	if err != nil {
+		return nil, err
+	}
+	types, err := insertTypes(res, req.Columns)
+	if err != nil {
+		return nil, err
+	}
+	budget := req.MaxParameters
+	if budget == 0 {
+		budget = d.MaxParams()
+	}
+	perRow := req.DatabaseKeys() && !d.ReturnsInsertOrder()
+	quoted := make([]string, len(req.Columns))
+	for i, column := range req.Columns {
+		quoted[i] = d.QuoteIdent(column)
+	}
+	head := "INSERT INTO " + d.QuoteIdent(res.Table) + " (" + strings.Join(quoted, ", ") + ") "
+	plan := &Insert{}
+	for first := 0; first < len(req.Rows); {
+		n := chunkRows(d, len(req.Columns), len(req.Rows)-first, budget, perRow)
+		if n == 0 {
+			err = fmt.Errorf("quarry: %s: one row of %d columns exceeds the parameter budget of %d", res.Table, len(req.Columns), budget)
+			return nil, err
+		}
+		var args []any
+		bind := func(v any) string {
+			args = append(args, v)
+			placeholder := d.Placeholder(len(args))
+			return placeholder
+		}
+		rows, err := d.InsertRows(res.Table, req.Columns, types, req.Rows[first:first+n], bind)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
+			return nil, err
+		}
+		chunk := InsertChunk{First: first, Rows: n, Statement: Statement{SQL: head + rows + " RETURNING " + sql.Projection, Args: args}}
+		plan.Chunks = append(plan.Chunks, chunk)
+		first += n
+	}
+	return plan, nil
+}
+
+// chunkRows is how many of the next left rows one statement inserts: one
+// when each row is a statement of its own, otherwise as many as bind no
+// more than budget parameters of columns columns each (filter.Dialect.InsertParams),
+// none when not even one fits.
+func chunkRows(d filter.Dialect, columns, left, budget int, perRow bool) int {
+	if perRow {
+		left = 1
+	}
+	params := d.InsertParams(columns, left)
+	if params <= budget {
+		return left
+	}
+	perStatement := budget / max(columns, 1)
+	rows := min(perStatement, left)
+	return rows
+}
+
+// insertTypes are the types of columns, the columns an insert of res
+// writes, each a column of res's table named once; an insert writing no
+// column is refused, as is one naming a computed column.
+func insertTypes(res *backend.Resource, columns []string) ([]core.TypeInfo, error) {
+	if len(columns) == 0 {
+		err := fmt.Errorf("quarry: %s: an insert writes no column", res.Table)
+		return nil, err
+	}
+	types := make([]core.TypeInfo, len(columns))
+	for i, column := range columns {
+		if slices.Contains(columns[:i], column) {
+			err := fmt.Errorf("quarry: %s: an insert names column %s twice", res.Table, column)
+			return nil, err
+		}
+		at := slices.IndexFunc(res.TableColumns, func(c backend.Column) bool {
+			same := c.Name == column
+			return same
+		})
+		if at < 0 {
+			err := fmt.Errorf("quarry: %s: an insert names %s, which is not a column of the resource", res.Table, column)
+			return nil, err
+		}
+		if computedColumn(res, column) {
+			err := fmt.Errorf("quarry: %s: an insert names %s, which the resource computes", res.Table, column)
+			return nil, err
+		}
+		types[i] = res.TableColumns[at].Type
+	}
+	return types, nil
+}
+
+// computedColumn reports whether res reads column through an expression
+// (quarry.ReadExpr).
+func computedColumn(res *backend.Resource, column string) bool {
+	if res.Schema == nil {
+		return false
+	}
+	for _, c := range res.Schema.Computed {
+		if c.Column == column {
+			return true
+		}
+	}
+	return false
+}

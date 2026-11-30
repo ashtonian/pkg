@@ -53,23 +53,89 @@ FROM named
 LEFT JOIN cols ON cols.name = named.name
 LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 
-// ReadCatalog reads the columns of tables from the database's catalog in
-// one statement, the stage core.StageCatalog of op, sent as any other
-// statement is, its acquire included, and bounded by the catalog timeout,
-// a deadline of its own: ctx carries no cancellation (sqlexec.Catalog).
-func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (core.Catalog, error) {
+// uniqueSQL reads the unique indexes of the tables its parameters name, as
+// catalogSQL's do: one row for each index over the table's own columns,
+// its name, whether it is the key's, and its key columns in index order
+// (an INCLUDE or STORING column is none). An index over an expression or
+// over some of the rows (a partial index) holds no constraint a resource
+// declares, and is left out. PostgreSQL and CockroachDB answer it alike.
+const uniqueSQL = `WITH named AS (
+	SELECT n.name, to_regclass(n.quoted) AS rel
+	FROM unnest($1::text[], $2::text[]) AS n (name, quoted)
+)
+SELECT named.name, c.relname::text, i.indisprimary,
+	ARRAY(
+		SELECT a.attname::text
+		FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k (attnum, ord)
+		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+		WHERE k.ord <= i.indnkeyatts
+		ORDER BY k.ord
+	)
+FROM named
+JOIN pg_catalog.pg_index AS i ON i.indrelid = named.rel
+JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
+WHERE i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL
+ORDER BY named.name, c.relname`
+
+// ReadCatalog reads the columns of tables from the database's catalog,
+// and their unique indexes unless the provider skips the constraint check
+// (Config.SkipConstraints): a statement of each, sent together in one
+// batch as any other statements are, its acquire included, the stages
+// core.StageCatalog and core.StageConstraints of op, and bounded by the
+// catalog timeout, a deadline of its own: ctx carries no cancellation
+// (sqlexec.Catalog). Every table the read finds has constraints, none
+// where it has no unique index.
+func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.cfg.CatalogTimeout)
 	defer cancel()
-	catalog := core.Catalog{}
-	read := func(rows backend.Rows) error {
-		err := scanCatalog(rows, catalog)
+	read := backend.CatalogRead{Columns: core.Catalog{}}
+	args := []any{tables, quotedTables(tables)}
+	readColumns := func(rows backend.Rows) error {
+		err := scanCatalog(rows, read.Columns)
 		return err
 	}
-	err := d.Send(ctx, op, sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{tables, quotedTables(tables)}, Read: read})
-	if err != nil {
-		return nil, err
+	steps := []sqlexec.Step{{Name: core.StageCatalog, SQL: catalogSQL, Args: args, Read: readColumns}}
+	if !d.cfg.SkipConstraints {
+		read.Constraints = map[string]backend.TableConstraints{}
+		readUnique := func(rows backend.Rows) error {
+			err := scanUnique(rows, read.Constraints)
+			return err
+		}
+		steps = append(steps, sqlexec.Step{Name: core.StageConstraints, SQL: uniqueSQL, Args: args, Read: readUnique})
 	}
-	return catalog, nil
+	err := d.Send(ctx, op, steps...)
+	if err != nil {
+		return backend.CatalogRead{}, err
+	}
+	if read.Constraints != nil {
+		for table := range read.Columns {
+			_, indexed := read.Constraints[table]
+			if !indexed {
+				read.Constraints[table] = backend.TableConstraints{}
+			}
+		}
+	}
+	return read, nil
+}
+
+// scanUnique adds the rows of uniqueSQL to constraints: each index to its
+// table's.
+func scanUnique(rows filter.Rows, constraints map[string]backend.TableConstraints) error {
+	for rows.Next() {
+		var (
+			table string
+			index backend.UniqueIndex
+		)
+		err := rows.Scan(&table, &index.Name, &index.Primary, &index.Columns)
+		if err != nil {
+			return err
+		}
+		c := constraints[table]
+		c.Unique = append(c.Unique, index)
+		constraints[table] = c
+	}
+	err := rows.Err()
+	return err
 }
 
 // quotedTables are tables as statements quote them, each part of a

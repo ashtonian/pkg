@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/corpus"
 	"github.com/ashtonian/pkg/quarry/quarrysql"
 )
@@ -37,8 +38,8 @@ func corpusEngine() corpus.Engine {
 }
 
 // openCorpusDB opens a fresh in-memory SQLite database as v asks, and the
-// provider on it.
-func openCorpusDB(t testing.TB, v corpus.Variant) (*quarry.Provider, *sql.DB) {
+// backend of the provider on it.
+func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
 	t.Helper()
 	require.False(t, v.PostGIS || len(v.SessionParams) > 0, "SQLite has no PostGIS server or session parameters")
 	var db *sql.DB
@@ -47,7 +48,14 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (*quarry.Provider, *sql.DB) {
 	} else {
 		db = quarrysql.MemoryDB(t)
 	}
-	p, err := quarrysql.New(t.Context(), db, quarrysql.SettleTimeout(v.Settle), quarrysql.Observer(v.Observer))
+	opts := []quarrysql.Option{quarrysql.SettleTimeout(v.Settle), quarrysql.Observer(v.Observer)}
+	if v.CatalogTimeout > 0 {
+		opts = append(opts, quarrysql.CatalogTimeout(v.CatalogTimeout))
+	}
+	if v.SkipCatalogCheck {
+		opts = append(opts, quarrysql.SkipCatalogCheck())
+	}
+	p, err := quarrysql.NewBackend(t.Context(), db, opts...)
 	require.NoError(t, err)
 	return p, db
 }

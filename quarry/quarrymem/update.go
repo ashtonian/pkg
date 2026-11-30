@@ -65,10 +65,10 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 			// The writer is the only one, so the targets read are the ones
 			// written: the bound is checked once, before anything is.
 			if req.MaxRows > 0 && len(targets) > req.MaxRows {
-				err = backend.TooManyRows(res.Table, req.MaxRows)
+				err = refuse(backend.TooManyRows(res.Table, req.MaxRows))
 				return err
 			}
-			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged)
+			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged, -1)
 			if err != nil {
 				return err
 			}
@@ -183,7 +183,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				if rec == nil {
 					continue
 				}
-				written, _, err := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged)
+				written, _, err := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged, i)
 				if err != nil {
 					return err
 				}
@@ -331,7 +331,7 @@ func (u *updater) target(where filter.CompiledFilter, key core.Key) (*record, er
 // target the patch does not apply to is the patch's refusal (refuse), a
 // *core.ParseError; a stored value the patch cannot read fails the owner
 // part.
-func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnchanged bool) (changed, unchanged []*record, err error) {
+func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnchanged bool, row int) (changed, unchanged []*record, err error) {
 	if !update.Assigns() || len(targets) == 0 {
 		return nil, targets, nil
 	}
@@ -345,6 +345,7 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 		}
 		at[i] = pos
 	}
+	var replaced []*record
 	for _, rec := range targets {
 		write, err := update.Apply(u.reader.bareOf(rec))
 		if err != nil {
@@ -364,12 +365,28 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 			return nil, nil, err
 		}
 		changed = append(changed, next)
+		replaced = append(replaced, rec)
 	}
-	if len(changed) > 0 {
-		t := u.w.mutable(u.def)
-		for _, rec := range changed {
-			t.Set(rec)
+	if len(changed) == 0 {
+		return changed, unchanged, nil
+	}
+	// Each target leaves the unique indexes and its rewritten row joins
+	// them in turn, in key order, so a row taking a value another target
+	// holds until its own turn is refused: SQLite, PostgreSQL and
+	// CockroachDB check a constraint that is not deferred row by row.
+	for i, rec := range changed {
+		err = u.w.unindex(u.def, replaced[i:i+1])
+		if err != nil {
+			return nil, nil, err
 		}
+		err = u.w.index(u.def, rec, row)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	t := u.w.mutable(u.def)
+	for _, rec := range changed {
+		t.Set(rec)
 	}
 	return changed, unchanged, nil
 }

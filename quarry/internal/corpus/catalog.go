@@ -118,7 +118,7 @@ func catalogRefusals(t *testing.T, engine Engine) {
 			require.EqualError(t, err, undeclaredText)
 			stages := recorder.take(t)
 			assert.Equal(t, []string{"cc_undeclared"}, checkReads(stages), "the request reads the catalog for its resource")
-			assert.Equal(t, []string{"acquire", "catalog"}, stageNames(stages), "the refused request runs nothing")
+			assert.Equal(t, []string{"acquire", "catalog", "constraints"}, stageNames(stages), "the refused request runs nothing")
 		})
 		t.Run("cached", func(t *testing.T) {
 			err := firstPage(t.Context(), t, undeclared)
@@ -304,6 +304,32 @@ func catalogTableCreatedLater(t *testing.T, engine Engine) {
 	})
 }
 
+// catalogReadInTheTransaction: on SQLite, whose database is by default the
+// one connection a transaction holds, a request in a transaction checks
+// its resource by reading the catalog in that transaction, where a read on
+// the database would wait for the transaction to end; the verdict is the
+// resource's, so a request outside it reads nothing.
+func catalogReadInTheTransaction(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		recorder := &stageRecorder{}
+		p, db := b.with(observing(recorder)).open(t)
+		catalogLevelTable(t, db, "cc_levels")
+		res := quarry.MustNew[leveled](p, "cc_levels", quarry.PrimaryKey("n"))
+		ctx := t.Context()
+
+		tx, err := p.Begin(ctx)
+		require.NoError(t, err)
+		scoped, err := res.In(tx)
+		require.NoError(t, err)
+		require.NoError(t, firstPage(ctx, t, scoped))
+		require.NoError(t, tx.Commit(ctx))
+		assert.Equal(t, []string{"cc_levels"}, checkReads(recorder.take(t)), "one read, in the transaction")
+
+		require.NoError(t, firstPage(ctx, t, res))
+		assert.Empty(t, checkReads(recorder.take(t)), "the verdict outlives the transaction")
+	})
+}
+
 // catalogBuildersBeforeCheck: a SQL builder types its statements by what
 // the catalog check has read. CockroachDB, which cannot type every
 // parameter itself, refuses to build over a table no read has found, the
@@ -365,9 +391,8 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 	})
 }
 
-// catalogNothingToCheck: on SQLite and the memory provider, whose
-// resources' columns no catalog contradicts, Check reads nothing and
-// returns nil.
+// catalogNothingToCheck: on the memory provider, which holds its tables
+// itself, Check reads nothing and returns nil.
 func catalogNothingToCheck(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		recorder := &stageRecorder{}

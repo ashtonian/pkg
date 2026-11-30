@@ -4,7 +4,8 @@
 // into the resource's type and builds every page and result; it holds no
 // executor. Each provider runs composed requests through an executor of its
 // own (Executor), and hands every result's rows to a sink the root package
-// implements (ListSink, UpdateSink, BatchSink, QuerySink). The SQL providers
+// implements (ListSink, UpdateSink, BatchSink, InsertSink, DeleteSink,
+// QuerySink). The SQL providers
 // (quarrysql, quarrypgx) share one executor, internal/sqlexec, which compiles
 // the requests to SQL through internal/sqlplan; nothing here assumes SQL, so
 // a provider that evaluates requests in Go implements the same interfaces
@@ -172,9 +173,74 @@ type Resource struct {
 	// Computed reports whether the resource reads a column through an
 	// expression (quarry.ReadExpr).
 	Computed bool
+	// Unique are the unique constraints the resource declares
+	// (quarry.Unique), which the application's migrations create: the
+	// memory provider keeps an index for each, and every provider names a
+	// violation by them (ConstraintError).
+	Unique []Unique
 	// SQL is the SQL text the resource's statements are compiled around;
 	// nil on a provider without a dialect.
 	SQL *SQLResource
+}
+
+// Unique is a unique constraint a resource declares: its name, as the
+// database names it, and its columns, in declared order.
+type Unique struct {
+	Name    string
+	Columns []string
+}
+
+// Violation is a statement's violation of a constraint as its driver
+// reports it: the constraint's name where the database reports one, its
+// columns where it reports them instead (SQLite's unique constraints), and
+// the driver's error.
+type Violation struct {
+	Kind       core.ConstraintKind
+	Constraint string
+	Columns    []string
+	Err        error
+}
+
+// ConstraintError is v, a violation by a write of r's table, as the error
+// the write returns. A unique violation names the declared unique
+// constraint (Unique) or the key it violates, each found by the database's
+// name for it or, where the database reports columns and no name, by its
+// columns: primary is the database's name of the key's constraint, "" when
+// it is not known, as on a provider whose catalog was not read. A
+// violation of anything else names what the database reports. index is
+// the row of the write's batch that violated it, -1 when it is not known.
+func (r *Resource) ConstraintError(v Violation, primary string, index int) *core.ConstraintError {
+	err := &core.ConstraintError{Table: r.Table, Kind: v.Kind, Constraint: v.Constraint, Columns: v.Columns, Index: index, Err: v.Err}
+	if v.Kind != core.ConstraintUnique {
+		return err
+	}
+	for _, u := range r.Unique {
+		named := v.Constraint != "" && v.Constraint == u.Name
+		covered := v.Constraint == "" && SameColumns(v.Columns, u.Columns)
+		if named || covered {
+			err.Constraint, err.Columns = u.Name, slices.Clone(u.Columns)
+			return err
+		}
+	}
+	keyed := v.Constraint != "" && v.Constraint == primary
+	keyCovered := v.Constraint == "" && SameColumns(v.Columns, r.Key)
+	if keyed || keyCovered {
+		err.Key, err.Constraint, err.Columns = true, "", slices.Clone(r.Key)
+	}
+	return err
+}
+
+// SameColumns reports whether a and b name the same columns, in any
+// order: a unique index's columns hold one value however they are
+// ordered.
+func SameColumns(a, b []string) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	sortedA := slices.Sorted(slices.Values(a))
+	sortedB := slices.Sorted(slices.Values(b))
+	same := slices.Equal(sortedA, sortedB)
+	return same
 }
 
 // Relations yields the relations res's statements reach, by field name:
@@ -389,6 +455,79 @@ type BatchRow struct {
 	Where *filter.FilterAST
 }
 
+// InsertRequest is a composed insert: the rows a create writes.
+type InsertRequest struct {
+	Resource *Resource
+	// Columns are the columns the insert writes, each once, every row's
+	// values in their order: each of Resource.TableColumns the rows write,
+	// the key's and the tenant's among them unless the database fills the
+	// key (DatabaseKeys). A column left out takes the database's default,
+	// which RETURNING reads back.
+	Columns []string
+	// Rows are the rows, in the create's order: a value per Columns entry,
+	// each of its column's type as a patch writes it, nil for NULL.
+	Rows [][]any
+	// MaxParameters bounds the parameters of each statement an executor
+	// that binds parameters sends; zero is its own default.
+	MaxParameters int
+	// Catalog types the insert's statements (ListRequest.Catalog).
+	Catalog core.Catalog
+}
+
+// DatabaseKeys reports whether the database fills the rows' keys: a key
+// column is not among Columns.
+func (r InsertRequest) DatabaseKeys() bool {
+	for _, k := range r.Resource.Key {
+		if !slices.Contains(r.Columns, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// InsertSink keeps an insert's rows.
+type InsertSink interface {
+	// Inserted scans the rows one statement inserted, of the resource's
+	// Columns: the request's rows from first on, as many as the statement
+	// wrote, in their order when the database fills their keys
+	// (InsertRequest.DatabaseKeys) and in any order otherwise, when the
+	// sink matches each to its row by key. Each call is the next part.
+	Inserted(first int, rows Rows) error
+	// Reset discards every part the sink kept (UpdateSink.Reset).
+	Reset()
+}
+
+// DeleteRequest is a composed delete: the rows a hard delete removes.
+type DeleteRequest struct {
+	Resource *Resource
+	// Where selects the target rows: the floor a list in the same scope
+	// reads, ANDed with the target (UpdateRequest.Where).
+	Where *filter.FilterAST
+	// Keys are the target's keys, each normalized to its key columns'
+	// types, when the target is keys; nil when it is a filter.
+	Keys []core.Key
+	// Relations is the scope Where's relation predicates reach related
+	// rows under.
+	Relations filter.RelationScope
+	// MaxRows bounds a filter target, as UpdateRequest.MaxRows does: the
+	// executor reads at most MaxRows+1 of its rows, under the lock it
+	// takes, and refuses the delete with quarry.ErrTooManyRows, deleting
+	// nothing, when it finds more.
+	MaxRows int
+	// Catalog types the delete's statements (ListRequest.Catalog).
+	Catalog core.Catalog
+}
+
+// DeleteSink keeps a delete's rows.
+type DeleteSink interface {
+	// Deleted scans the rows the delete removed, of the resource's
+	// Columns, as they stood, in any order. Each scan replaces the rows
+	// scanned before it.
+	Deleted(Rows) error
+	// Reset discards the rows the sink kept (UpdateSink.Reset).
+	Reset()
+}
+
 // ListSink keeps a list's results and builds its page.
 type ListSink interface {
 	// Page scans the page's rows: up to the list's limit plus one, in the
@@ -481,7 +620,10 @@ type BatchSink interface {
 // before any of its rows reach the sink. An update or a batch runs in one
 // transaction, or under a savepoint of the transaction the executor runs
 // in, settled only once every row has scanned: an error means nothing it
-// wrote is kept, unless errors.Is(err, quarry.ErrCommitUnknown). Under a
+// wrote is kept, unless errors.Is(err, quarry.ErrCommitUnknown). An insert
+// and a delete run alike. A write the database refuses for violating a
+// constraint fails with a *core.ConstraintError under the failed stage's
+// error (Resource.ConstraintError). Under a
 // savepoint the transaction keeps what it wrote before, unless the
 // database aborted it whole, as CockroachDB's 40001 does once it has read
 // or written.
@@ -493,6 +635,10 @@ type Executor interface {
 	Query(ctx context.Context, req QueryRequest, sink QuerySink) error
 	Update(ctx context.Context, req UpdateRequest, sink UpdateSink) error
 	UpdateBatch(ctx context.Context, req UpdateBatchRequest, sink BatchSink) error
+	// Insert inserts the request's rows; a request of no rows writes
+	// nothing.
+	Insert(ctx context.Context, req InsertRequest, sink InsertSink) error
+	Delete(ctx context.Context, req DeleteRequest, sink DeleteSink) error
 }
 
 // DB is a provider's database, which runs requests outside a transaction.

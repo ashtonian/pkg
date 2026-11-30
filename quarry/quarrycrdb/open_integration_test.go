@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
@@ -155,7 +157,7 @@ func TestDatabase_FollowerReadReadsAtTheConfiguredStaleness(t *testing.T) {
 // An update and an update batch in a follower read, at either staleness,
 // are refused before anything is sent, as the capability the read lacks;
 // the transaction stays usable for reads.
-func TestFollowerRead_RefusesUpdates(t *testing.T) {
+func TestFollowerRead_RefusesWrites(t *testing.T) {
 	for _, staleness := range []time.Duration{0, time.Microsecond} {
 		t.Run(staleness.String(), func(t *testing.T) {
 			l := newLedger(t)
@@ -181,13 +183,40 @@ func TestFollowerRead_RefusesUpdates(t *testing.T) {
 	}
 }
 
+// No resource sends an insert or a delete yet, so the follower read's
+// executor is asked for them directly: each is refused before anything
+// reaches the database.
+func TestFollowerRead_RefusesInsertsAndDeletes(t *testing.T) {
+	l := newLedger(t)
+	ctx := crdbtest.Context(t)
+	p, err := quarrycrdb.NewBackend(ctx, l.pool)
+	require.NoError(t, err)
+	tx, err := quarrycrdb.BeginFollowerRead(ctx, l.pool, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	exec, err := p.DB.Join(tx)
+	require.NoError(t, err)
+	res := &backend.Resource{Table: "accounts", Key: []string{"id"}}
+
+	insert := backend.InsertRequest{Resource: res, Columns: []string{"id", "balance"}, Rows: [][]any{{"c", int64(30)}}}
+	err = exec.Insert(ctx, insert, nil)
+	requireFollowerRefusal(t, err)
+	remove := backend.DeleteRequest{Resource: res, Keys: []core.Key{{"a"}}}
+	err = exec.Delete(ctx, remove, nil)
+	requireFollowerRefusal(t, err)
+	var held int64
+	require.NoError(t, l.pool.QueryRow(ctx, `SELECT count(*) FROM accounts`).Scan(&held))
+	assert.Equal(t, int64(2), held, "nothing was inserted or deleted")
+	require.NoError(t, tx.Commit(ctx), "a read-only transaction commits")
+}
+
 func requireFollowerRefusal(t *testing.T, err error) {
 	t.Helper()
 	require.ErrorIs(t, err, quarry.ErrUnsupported)
 	unsupported, ok := errors.AsType[*quarry.UnsupportedError](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, quarrycrdb.Name, unsupported.Provider)
-	assert.Equal(t, "updates in a follower read", unsupported.Capability)
+	assert.Equal(t, "writes in a follower read", unsupported.Capability)
 	assert.EqualError(t, err, "quarry: accounts: "+unsupported.Error())
 }
 

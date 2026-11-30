@@ -154,10 +154,18 @@ func compareKeys(a, b []core.Scalar) int {
 }
 
 // snapshot is one published state of the database: every table's rows as
-// one commit left them. Nothing writes a published snapshot or its trees.
+// one commit left them, and the unique indexes the writes so far built of
+// them (uniqueIndex). Nothing writes a published snapshot or its trees.
 // A table with no tree holds no row.
 type snapshot struct {
-	tables map[string]*tree
+	tables  map[string]*tree
+	indexes map[indexRef]*tree
+}
+
+// emptySnapshot is the snapshot of a database with no rows.
+func emptySnapshot() *snapshot {
+	empty := &snapshot{tables: map[string]*tree{}, indexes: map[indexRef]*tree{}}
+	return empty
 }
 
 func (s *snapshot) rows(table string) *tree {
@@ -185,7 +193,7 @@ type store struct {
 
 func newStore(maxRows int) *store {
 	s := &store{writer: make(chan struct{}, 1), maxRows: maxRows}
-	s.head.Store(&snapshot{tables: map[string]*tree{}})
+	s.head.Store(emptySnapshot())
 	return s
 }
 
@@ -212,7 +220,7 @@ func (s *store) begin(ctx context.Context) (*write, error) {
 		err = fmt.Errorf("quarrymem: waiting for the writer: %w", context.Cause(ctx))
 		return nil, err
 	}
-	w := &write{store: s, base: s.read(), copied: map[string]*tree{}}
+	w := &write{store: s, base: s.read(), copied: map[string]*tree{}, copiedIndexes: map[indexRef]*tree{}}
 	return w, nil
 }
 
@@ -222,16 +230,18 @@ func (s *store) close() {
 	s.publish.Lock()
 	defer s.publish.Unlock()
 	s.closed = true
-	s.head.Store(&snapshot{tables: map[string]*tree{}})
+	s.head.Store(emptySnapshot())
 }
 
-// write is the one write in progress: the snapshot it began on and the
-// tables it has copied to change. Its reads see its own writes.
+// write is the one write in progress: the snapshot it began on, and the
+// tables and unique indexes it has copied to change. Its reads see its own
+// writes.
 type write struct {
-	store  *store
-	base   *snapshot
-	copied map[string]*tree
-	done   bool
+	store         *store
+	base          *snapshot
+	copied        map[string]*tree
+	copiedIndexes map[indexRef]*tree
+	done          bool
 }
 
 func (w *write) rows(table string) *tree {
@@ -274,22 +284,28 @@ func (w *write) put(def *tableDef, t *tree, rec *record) error {
 	return nil
 }
 
-// savepoint is the write's tables as they stand, for restore to return
-// to: an O(1) copy of each table the write has changed.
-type savepoint map[string]*tree
+// savepoint is the write's tables and unique indexes as they stand, for
+// restore to return to: an O(1) copy of each the write has changed.
+type savepoint struct {
+	tables  map[string]*tree
+	indexes map[indexRef]*tree
+}
 
 func (w *write) savepoint() savepoint {
-	saved := make(savepoint, len(w.copied))
+	saved := savepoint{tables: make(map[string]*tree, len(w.copied)), indexes: make(map[indexRef]*tree, len(w.copiedIndexes))}
 	for name, t := range w.copied {
-		saved[name] = t.Copy()
+		saved.tables[name] = t.Copy()
+	}
+	for ref, t := range w.copiedIndexes {
+		saved.indexes[ref] = t.Copy()
 	}
 	return saved
 }
 
-// restore returns the write to saved: tables it copied since read as the
-// snapshot does again.
+// restore returns the write to saved: tables and indexes it copied since
+// read as the snapshot does again.
 func (w *write) restore(saved savepoint) {
-	w.copied = map[string]*tree(saved)
+	w.copied, w.copiedIndexes = saved.tables, saved.indexes
 }
 
 // commit publishes the write's tables, with the snapshot's others, as the
@@ -300,17 +316,18 @@ func (w *write) commit() error {
 		return nil
 	}
 	defer w.release()
-	if len(w.copied) == 0 {
+	if len(w.copied) == 0 && len(w.copiedIndexes) == 0 {
 		return nil
 	}
-	next := maps.Clone(w.base.tables)
-	maps.Copy(next, w.copied)
+	next := &snapshot{tables: maps.Clone(w.base.tables), indexes: maps.Clone(w.base.indexes)}
+	maps.Copy(next.tables, w.copied)
+	maps.Copy(next.indexes, w.copiedIndexes)
 	w.store.publish.Lock()
 	defer w.store.publish.Unlock()
 	if w.store.closed {
 		return ErrClosed
 	}
-	w.store.head.Store(&snapshot{tables: next})
+	w.store.head.Store(next)
 	return nil
 }
 
@@ -325,6 +342,6 @@ func (w *write) abort() {
 
 func (w *write) release() {
 	w.done = true
-	w.copied = nil
+	w.copied, w.copiedIndexes = nil, nil
 	<-w.store.writer
 }

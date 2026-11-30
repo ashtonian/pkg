@@ -82,6 +82,33 @@ var ErrUpdateScope = errors.New("an update reaches only its tenant's live rows")
 // keys, or a ByFilter target matching more rows. Nothing is written.
 var ErrTooManyRows = backend.ErrTooManyRows
 
+// ErrConflict is a write refused because a unique constraint the
+// resource declares (Unique), or its key, already holds a value the write
+// writes: the cause is a *ConstraintError of kind ConstraintUnique
+// (core.ErrConflict). Nothing is written.
+var ErrConflict = core.ErrConflict
+
+// ConstraintError is a write the database refused for violating a
+// constraint (core.ConstraintError): a unique constraint the resource
+// declares, which every provider names by the declared name and columns,
+// the key, or a constraint the database reports. Each provider classifies
+// its own: the SQL providers by SQLSTATE 23505, 23503 and 23514 on
+// PostgreSQL and CockroachDB and by SQLite's constraint messages, the
+// memory provider by the unique indexes it keeps for each declared
+// Unique. errors.As finds it under the *StatementError naming the stage.
+type ConstraintError = core.ConstraintError
+
+// ConstraintKind is the kind of constraint a write violated
+// (core.ConstraintKind).
+type ConstraintKind = core.ConstraintKind
+
+// The constraint kinds (core.ConstraintUnique…).
+const (
+	ConstraintUnique    = core.ConstraintUnique
+	ConstraintReference = core.ConstraintReference
+	ConstraintCheck     = core.ConstraintCheck
+)
+
 // ErrUpdateBatchTargets means the locked preimages do not match every named key.
 var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
 
@@ -217,6 +244,32 @@ func (e *CatalogPanicError) Unwrap() []error {
 		unwrapped = append(unwrapped, value)
 	}
 	return unwrapped
+}
+
+// DeclarationError is a constraint a resource declares that its table's
+// catalog contradicts (Provider.Check): a unique constraint (Unique) no
+// unique index of the table holds, under its name and over its columns.
+// quarry creates no constraint, and names a write's violation by the
+// declared one (ConstraintError), so the declaration and the migrations
+// must agree. A database that names no unique index after its constraint
+// (SQLite, which keeps no name of a UNIQUE clause) holds a declared
+// constraint in any unique index over its columns. The resource is refused
+// for its life, as for an *EnumMismatchError.
+type DeclarationError struct {
+	// Resource is the table of the resource whose declaration it is, and
+	// Table the table whose catalog contradicts it.
+	Resource string
+	Table    string
+	// Declared is the declaration, as its option is written:
+	// Unique("gadgets_sku_key", "sku").
+	Declared string
+	// Database is what the catalog holds instead.
+	Database string
+}
+
+func (e *DeclarationError) Error() string {
+	msg := "quarry: " + e.Resource + ": declares " + e.Declared + ", which table " + e.Table + " does not hold: " + e.Database
+	return msg
 }
 
 // EnumMismatchError is a column the resource and the database's catalog

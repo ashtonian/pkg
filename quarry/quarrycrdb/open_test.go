@@ -29,6 +29,7 @@ func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	cfg := providertest.Defaults[Config](t)
 	assert.Equal(t, quarry.DefaultSettleTimeout, cfg.SettleTimeout)
 	assert.Equal(t, quarry.DefaultCatalogTimeout, cfg.CatalogTimeout)
+	assert.False(t, cfg.SkipCatalogCheck)
 	assert.Equal(t, DefaultMaxAttempts, cfg.MaxAttempts)
 	assert.Equal(t, DefaultRetryBackoff, cfg.RetryBackoff)
 	assert.Equal(t, DefaultRetryBackoffMax, cfg.RetryBackoffMax)

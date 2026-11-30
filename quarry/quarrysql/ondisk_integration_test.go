@@ -57,7 +57,7 @@ func databaseFile(t *testing.T) string {
 // closed it.
 func openFile(t *testing.T, dsn string, busy time.Duration) *quarrysql.Database {
 	t.Helper()
-	db, err := quarrysql.Open(t.Context(), quarrysql.Config{DSN: dsn, MaxOpenConns: 1, BusyTimeout: busy, SettleTimeout: quarry.DefaultSettleTimeout})
+	db, err := quarrysql.Open(t.Context(), quarrysql.Config{DSN: dsn, MaxOpenConns: 1, BusyTimeout: busy, SettleTimeout: quarry.DefaultSettleTimeout, CatalogTimeout: quarry.DefaultCatalogTimeout})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db

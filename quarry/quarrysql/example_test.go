@@ -32,10 +32,11 @@ type Tag struct {
 func Example_quickStart() {
 	ctx := context.Background()
 	db, err := quarrysql.Open(ctx, quarrysql.Config{
-		DSN:           ":memory:",
-		MaxOpenConns:  1,
-		BusyTimeout:   5 * time.Second,
-		SettleTimeout: quarry.DefaultSettleTimeout,
+		DSN:            ":memory:",
+		MaxOpenConns:   1,
+		BusyTimeout:    5 * time.Second,
+		SettleTimeout:  quarry.DefaultSettleTimeout,
+		CatalogTimeout: quarry.DefaultCatalogTimeout,
 	})
 	if err != nil {
 		fmt.Println(err)
@@ -104,10 +105,11 @@ func Example_quickStart() {
 func Example_updateMembership() {
 	ctx := context.Background()
 	db, err := quarrysql.Open(ctx, quarrysql.Config{
-		DSN:           ":memory:",
-		MaxOpenConns:  1,
-		BusyTimeout:   5 * time.Second,
-		SettleTimeout: quarry.DefaultSettleTimeout,
+		DSN:            ":memory:",
+		MaxOpenConns:   1,
+		BusyTimeout:    5 * time.Second,
+		SettleTimeout:  quarry.DefaultSettleTimeout,
+		CatalogTimeout: quarry.DefaultCatalogTimeout,
 	})
 	if err != nil {
 		fmt.Println(err)

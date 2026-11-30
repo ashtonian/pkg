@@ -55,7 +55,7 @@ type Observer interface {
 type Operation string
 
 // The operations. A provider reports stages of list, facets, query,
-// update, update batch, transaction and check.
+// update, update batch, create, delete, transaction and check.
 const (
 	OperationList        Operation = "list"
 	OperationFacets      Operation = "facets"
@@ -106,6 +106,11 @@ const (
 	StageOwner     StageName = "owner"
 	StageRelations StageName = "relations"
 	StageReread    StageName = "reread"
+	// StageInsert inserts a create's rows: one statement per chunk of rows
+	// on a SQL provider, one stage for all of them on the memory provider.
+	StageInsert StageName = "insert"
+	// StageDelete deletes a delete's target rows.
+	StageDelete StageName = "delete"
 	// StageAcquire is the wait for a pool's connection on PostgreSQL,
 	// which every request outside a transaction takes for each batch it
 	// sends, and an update or a transaction for its life: pool saturation
@@ -120,9 +125,14 @@ const (
 	StageRollbackToSavepoint StageName = "rollback to savepoint"
 	StageRollback            StageName = "rollback"
 	StageCommit              StageName = "commit"
-	// StageCatalog reads the database's catalog of the columns of the
-	// tables a check covers (OperationCheck).
+	// StageCatalog reads the database's catalog of the tables a check
+	// covers (OperationCheck): their columns on PostgreSQL and
+	// CockroachDB, their presence and unique indexes on SQLite.
 	StageCatalog StageName = "catalog"
+	// StageConstraints reads the unique indexes of the tables a check
+	// covers on PostgreSQL and CockroachDB, in the round trip of its
+	// StageCatalog, unless the provider skips the constraint check.
+	StageConstraints StageName = "constraints"
 )
 
 // Stage is one stage a provider runs. Every field is the provider's,

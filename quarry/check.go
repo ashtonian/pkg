@@ -8,6 +8,7 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,15 +17,17 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
-// A resource declares its columns' types in its struct tags, and a database
-// with a catalog (PostgreSQL, CockroachDB) declares them in the schema the
-// application created. Where the two disagree a statement can run and
-// answer wrongly: a database enum orders its values by its labels, so a
-// resource that does not declare the enum, or declares other labels,
-// orders, seeks and compares cursors by an order the database does not
-// keep. The provider checks each resource against the catalog once
-// (Provider.Check, or the resource's first request) and caches the verdict
-// for the resource's life.
+// A resource declares its columns' types in its struct tags and its unique
+// constraints in its options, and a SQL database declares both in the
+// schema the application's migrations created. Where the two disagree a
+// statement can run and answer wrongly: a database enum orders its values
+// by its labels, so a resource that does not declare the enum, or declares
+// other labels, orders, seeks and compares cursors by an order the
+// database does not keep; and a write's violation of a unique constraint
+// is named by the declared constraint, which the database must hold. The
+// provider checks each resource against the catalog once (Provider.Check,
+// or the resource's first request) and caches the verdict for the
+// resource's life.
 
 // Check checks what the resources built on the provider declare of their
 // columns against the database's catalog, as database/sql's Ping checks a
@@ -39,9 +42,13 @@ import (
 // whose values the database declares an enum, directly or through a
 // domain, and the resource declares no enum (storage:"enum"); one the
 // resource declares an enum the database's column is not; and one whose
-// labels differ from the database's in members or order. A refusal is
-// cached: the resource is refused for its life, by every Check and every
-// request of it, and the catalog is not read again for it.
+// labels differ from the database's in members or order. It refuses, with
+// a *DeclarationError, a unique constraint the resource declares (Unique)
+// that no unique index of its table holds under its name and over its
+// columns; a provider opened with SkipCatalogCheck (quarrysql, quarrypgx,
+// quarrycrdb) reads no constraint and judges none. A refusal is cached:
+// the resource is refused for its life, by every Check and every request
+// of it, and the catalog is not read again for it.
 //
 // What is not a verdict is not cached, and the next Check or request
 // reads again: a table the catalog lacks (ErrTableNotFound), and a read
@@ -62,9 +69,11 @@ import (
 // the read goes on for the others. The read keeps the starting ctx's
 // values, so the observer sees its ids and trace. The verdict is
 // the catalog's when it was read, so a schema change the resources must
-// see takes a restart, as a change of provider does. A provider whose
-// database quarry reads no catalog of (SQLite, memory) checks nothing, and
-// Check returns nil.
+// see takes a restart, as a change of provider does. SQLite declares no
+// column type a resource could contradict, so its check judges the tables
+// and the unique constraints alone. The memory provider holds its tables
+// itself, checks nothing, and Check returns nil; so does a SQLite
+// provider opened with quarrysql.SkipCatalogCheck.
 //
 // tables are tables no resource names whose columns statements compare,
 // a policy's membership lookup tables (filter.PolicyConstraints.LookupTables):
@@ -86,16 +95,31 @@ func (p *Provider) Check(ctx context.Context, tables ...string) error {
 	return checked
 }
 
-// checked is the resource's verdict (Provider.Check): nil once the catalog
-// agrees with it, which is one atomic load on every request after the
-// first; on a request before it, the resource's check, read or awaited.
+// checked is the resource's verdict (Provider.Check) for a request on its
+// executor (checkedOn).
 func (r *resourceCore) checked(ctx context.Context) error {
+	err := r.checkedOn(ctx, r.exec)
+	return err
+}
+
+// checkedOn is the resource's verdict for a request on exec: nil once the
+// catalog agrees with it, which is one atomic load on every request after
+// the first; on a request before it, the resource's check, read in the
+// transaction exec runs in when the provider reads it there
+// (backend.CatalogReader, awaitIn), or read on the database and awaited
+// otherwise (await).
+func (r *resourceCore) checkedOn(ctx context.Context, exec backend.Executor) error {
 	if r.check == nil {
 		return nil
 	}
 	v := r.check.verdict.Load()
 	if v != nil {
 		return v.refusal
+	}
+	reader, inTx := exec.(backend.CatalogReader)
+	if inTx {
+		err := r.check.catalog.awaitIn(ctx, r.check, reader)
+		return err
 	}
 	err := r.check.catalog.await(ctx, r.check)
 	return err
@@ -189,7 +213,7 @@ func (c *catalog) awaitTables(ctx context.Context, subject string, tables []stri
 	claim, flights := c.claimTables(tables)
 	if claim.started != nil {
 		readCtx := context.WithoutCancel(ctx)
-		go c.read(readCtx, claim.started)
+		go c.read(readCtx, claim.started, c.reader)
 	}
 	err := c.wait(ctx, claim)
 	if err != nil {
@@ -366,7 +390,7 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 		claim := c.claim(rc)
 		if claim.started != nil {
 			readCtx := context.WithoutCancel(ctx)
-			go c.read(readCtx, claim.started)
+			go c.read(readCtx, claim.started, c.reader)
 		}
 		err := c.wait(ctx, claim)
 		if err != nil {
@@ -383,6 +407,52 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 			return failed
 		}
 	}
+}
+
+// awaitIn answers rc's check for a request in a transaction whose provider
+// reads the catalog there (backend.CatalogReader): reader reads it in the
+// transaction, under ctx, for this caller alone. The read neither waits
+// for a read on the database nor is waited for by another caller, so a
+// transaction holding the connection a read on the database waits for
+// (SQLite's one) never waits for that read; and the transaction is the
+// caller's, so the read ends with its ctx. Its verdict is cached as any
+// read's is.
+func (c *catalog) awaitIn(ctx context.Context, rc *resourceCheck, reader backend.CatalogReader) error {
+	for {
+		f := c.claimOwn(rc)
+		if f == nil {
+			v := rc.verdict.Load()
+			return v.refusal
+		}
+		c.read(ctx, f, reader)
+		if f.panicked != nil {
+			panic(f.panicked)
+		}
+		claim := catalogClaim{checks: []*resourceCheck{rc}, flights: map[*resourceCheck]*catalogFlight{rc: f}}
+		again, err := c.answer(claim)
+		if !again {
+			return err
+		}
+		ended := ctx.Err()
+		if ended != nil {
+			failed := c.awaitFailed(rc, ended)
+			return failed
+		}
+	}
+}
+
+// claimOwn is a read answering rc's check that no other caller waits for
+// (awaitIn); nil once a verdict answers it.
+func (c *catalog) claimOwn(rc *resourceCheck) *catalogFlight {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	verdict := rc.verdict.Load()
+	if verdict != nil {
+		return nil
+	}
+	f := &catalogFlight{covers: map[*resourceCheck]uint64{rc: rc.declared}, done: make(chan struct{}), pending: map[*resourceCheck]error{}}
+	f.name()
+	return f
 }
 
 // wait waits for the reads claim is answered by, the one it started
@@ -498,15 +568,16 @@ func (f *catalogFlight) name() {
 	f.tables = slices.Compact(f.tables)
 }
 
-// read reads the catalog of the tables f names, in one statement under
-// ctx, and answers each check f covers from it (settle). A panic in the
+// read reads the catalog of the tables f names through reader, in one
+// round trip under ctx, and answers each check f covers from it (settle).
+// A panic in the
 // read, an observer's, settles f as it unwinds with a *CatalogPanicError
 // holding the panic's value and this goroutine's stack, so every caller
 // waiting on f returns it at once, and the caller that started f panics
 // with it while it waits (wait), or, once that caller has left, this
 // goroutine does: no caller remains to receive it, and a panic is never
 // swallowed.
-func (c *catalog) read(ctx context.Context, f *catalogFlight) {
+func (c *catalog) read(ctx context.Context, f *catalogFlight, reader backend.CatalogReader) {
 	settled := false
 	defer func() {
 		if settled {
@@ -517,16 +588,16 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 			// runtime.Goexit, which no recover stops: nothing to raise, but
 			// no caller may wait on f for an answer it will never get.
 			ended := fmt.Errorf("quarry: %s: reading the catalog: %w", c.provider, ErrStagePanicked)
-			c.settle(f, nil, ended, nil)
+			c.settle(f, backend.CatalogRead{}, ended, nil)
 			return
 		}
 		panicked := &CatalogPanicError{Provider: c.provider, Value: value, Stack: debug.Stack()}
-		raise := c.settle(f, nil, panicked, panicked)
+		raise := c.settle(f, backend.CatalogRead{}, panicked, panicked)
 		if raise {
 			panic(panicked)
 		}
 	}()
-	read, err := c.reader.ReadCatalog(ctx, f.table, f.tables)
+	read, err := reader.ReadCatalog(ctx, f.table, f.tables)
 	if err != nil && f.table == "" {
 		// The stage's failure names no table: name the provider.
 		err = fmt.Errorf("quarry: %s: %w", c.provider, err)
@@ -545,11 +616,11 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 // panicked is the read's panic, nil for none, and err then; raise reports
 // that the caller that started f has left, so the read's goroutine must
 // raise it.
-func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicked *CatalogPanicError) (raise bool) {
+func (c *catalog) settle(f *catalogFlight, read backend.CatalogRead, err error, panicked *CatalogPanicError) (raise bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
-		merged := c.columns.Load().Merged(read)
+		merged := c.columns.Load().Merged(read.Columns)
 		c.columns.Store(&merged)
 	}
 	for _, table := range f.tables {
@@ -558,7 +629,9 @@ func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicke
 		}
 	}
 	for check, declared := range f.covers {
-		check.flight = nil
+		if check.flight == f {
+			check.flight = nil
+		}
 		if err != nil || check.declared != declared {
 			continue
 		}
@@ -615,10 +688,13 @@ func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 }
 
 // checkSubject is what a resource's check reads and judges: the tables its
-// statements name, and the columns among them whose types it declares.
+// statements name, the columns among them whose types it declares, and
+// the unique constraints it declares of its own table.
 type checkSubject struct {
+	table   string
 	tables  []checkedTable
 	columns []checkedColumn
+	unique  []backend.Unique
 }
 
 // checkedTable is a table a resource's statements name: its own, or a
@@ -643,7 +719,7 @@ type checkedColumn struct {
 // an expression, and the key columns of each relation's pair or target
 // table, which its statements compare and order by.
 func checkSubjectOf(desc *backend.Resource) checkSubject {
-	var s checkSubject
+	s := checkSubject{table: desc.Table, unique: desc.Unique}
 	computed := map[string]bool{}
 	if desc.Schema != nil {
 		for _, c := range desc.Schema.Computed {
@@ -696,10 +772,10 @@ func (s *checkSubject) addTable(table, relation string) {
 
 // judge is the verdict read, the catalog, gives the check of resource's
 // subject s; or, when the catalog lacks a table s names, why it gives none.
-func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, error) {
+func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVerdict, error) {
 	var missing []error
 	for _, t := range s.tables {
-		_, ok := read[t.name]
+		_, ok := read.Columns[t.name]
 		if ok {
 			continue
 		}
@@ -711,7 +787,7 @@ func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, 
 	}
 	var refusals []error
 	for _, c := range s.columns {
-		declared, ok := read[c.table][c.column]
+		declared, ok := read.Columns[c.table][c.column]
 		if !ok {
 			// A column the table lacks fails the statements that name it.
 			continue
@@ -721,8 +797,71 @@ func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, 
 			refusals = append(refusals, mismatch)
 		}
 	}
+	constraints, judged := read.Constraints[s.table]
+	if judged {
+		for _, u := range s.unique {
+			refusal := uniqueRefusal(resource, s.table, u, constraints.Unique)
+			if refusal != nil {
+				refusals = append(refusals, refusal)
+			}
+		}
+	}
 	verdict := &checkVerdict{refusal: errors.Join(refusals...)}
 	return verdict, nil
+}
+
+// uniqueRefusal is the *DeclarationError of u, a unique constraint
+// resource declares of table, when no index of indexes, table's unique
+// indexes, holds it: one over its columns, in any order, named as it is or
+// unnamed (UniqueIndex.Name); nil when one does.
+func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.UniqueIndex) error {
+	for _, index := range indexes {
+		named := index.Name == "" || index.Name == u.Name
+		if named && backend.SameColumns(index.Columns, u.Columns) {
+			return nil
+		}
+	}
+	declared := fmt.Sprintf("Unique(%q, %s)", u.Name, quotedList(u.Columns))
+	held := make([]string, len(indexes))
+	var database string
+	for i, index := range indexes {
+		held[i] = describeIndex(index)
+		if index.Name != "" && index.Name == u.Name {
+			database = "its unique index " + u.Name + " is over (" + strings.Join(index.Columns, ", ") + ")"
+		}
+	}
+	if database == "" && len(held) == 0 {
+		database = "it holds no unique index"
+	}
+	if database == "" {
+		database = "no unique index of its holds it; it holds " + strings.Join(held, ", ")
+	}
+	err := &DeclarationError{Resource: resource, Table: table, Declared: declared, Database: database}
+	return err
+}
+
+// describeIndex is a unique index as a DeclarationError names it: its
+// name, when it has one, and its columns, the key's marked.
+func describeIndex(index backend.UniqueIndex) string {
+	columns := "(" + strings.Join(index.Columns, ", ") + ")"
+	described := columns
+	if index.Name != "" {
+		described = index.Name + " " + columns
+	}
+	if index.Primary {
+		described += ", the key"
+	}
+	return described
+}
+
+// quotedList is names as Go writes them in a call's arguments.
+func quotedList(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = strconv.Quote(name)
+	}
+	joined := strings.Join(quoted, ", ")
+	return joined
 }
 
 // tableNotFound is ErrTableNotFound for t, a table resource's statements

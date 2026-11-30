@@ -27,7 +27,8 @@ import (
 type Config struct {
 	DSN                   string        `koanf:"dsn" sensitive:"true" desc:"CockroachDB connection string: a postgresql://, cockroach://, cockroachdb:// or crdb:// URL, or a keyword/value string; required when the application runs on CockroachDB"`
 	SettleTimeout         time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: an update's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
-	CatalogTimeout        time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks the resources' declared column types (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
+	CatalogTimeout        time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks what the resources declare of their columns and unique constraints (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
+	SkipCatalogCheck      bool          `koanf:"skip_catalog_check" default:"false" desc:"Read no constraint from the catalog, for a role that cannot inspect the schema's indexes: no declared unique constraint is checked, and a violation of the key is not told from one of another unique constraint (SkipCatalogCheck)"`
 	ContainmentMaxValues  int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a JSONB path compares in a form an inverted index serves; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
 	MaxAttempts           int           `koanf:"max_attempts" default:"5" validate:"min=1" desc:"Most times an update or a one-snapshot list in a transaction of its own runs, its first attempt included: again after a serialization failure (40001), and a list after a COMMIT whose outcome is unknown too; 1 never retries"`
 	RetryBackoff          time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before a retried update's or one-snapshot list's second attempt; each later bound doubles"`
@@ -83,6 +84,9 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 		SettleTimeout(cfg.SettleTimeout),
 		CatalogTimeout(cfg.CatalogTimeout),
 		Retries(retry),
+	}
+	if cfg.SkipCatalogCheck {
+		configured = append(configured, SkipCatalogCheck())
 	}
 	db, err := pgxconn.Open(ctx, "quarrycrdb", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*quarry.Provider, error) {
 		provider, newErr := New(ctx, pool, append(configured, opts...)...)

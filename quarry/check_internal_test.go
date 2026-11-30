@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -32,22 +33,35 @@ func itemsCatalog() core.Catalog {
 
 // scriptedReader is a catalog reader whose read is the test's: read is
 // given the read's number, from 1, and the tables it reads, which asked
-// records, read by read.
+// records, read by read. The read finds the constraints of unique of each
+// table it finds, and none when unique is nil, as a provider that skips
+// them (SkipCatalogCheck).
 type scriptedReader struct {
-	mu    sync.Mutex
-	reads int
-	asked [][]string
-	read  func(ctx context.Context, n int, tables []string) (core.Catalog, error)
+	mu     sync.Mutex
+	reads  int
+	asked  [][]string
+	read   func(ctx context.Context, n int, tables []string) (core.Catalog, error)
+	unique map[string]backend.TableConstraints
 }
 
-func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []string) (core.Catalog, error) {
+func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []string) (backend.CatalogRead, error) {
 	s.mu.Lock()
 	s.reads++
 	n := s.reads
 	s.asked = append(s.asked, tables)
 	s.mu.Unlock()
 	columns, err := s.read(ctx, n, tables)
-	return columns, err
+	if err != nil {
+		return backend.CatalogRead{}, err
+	}
+	read := backend.CatalogRead{Columns: columns}
+	if s.unique != nil {
+		read.Constraints = map[string]backend.TableConstraints{}
+		for table := range columns {
+			read.Constraints[table] = s.unique[table]
+		}
+	}
+	return read, nil
 }
 
 // checkedItems is the items resource on a PostgreSQL provider whose
@@ -412,4 +426,110 @@ func TestCheck_ALookupTableOnPostgreSQLIsNotRead(t *testing.T) {
 	items := checkedItems(t, reader)
 	require.NoError(t, items.ready(t.Context(), lookingUp("grants", "absent")))
 	assert.Equal(t, [][]string{{"items"}}, reader.asked)
+}
+
+// uniqueChecked is a row of the items table whose resource declares unique
+// constraints.
+type uniqueChecked struct {
+	ID   string `json:"id" db:"id"`
+	SKU  string `json:"sku" db:"sku"`
+	Name string `json:"name" db:"name"`
+}
+
+// A declared unique constraint is held by a unique index of the table over
+// its columns, in any order, named as it is or unnamed, as SQLite names no
+// clause's index; any other is refused, naming what the table holds. A
+// reader that reads no constraints judges none.
+func TestCheck_JudgesDeclaredUniques(t *testing.T) {
+	sku := Unique("items_sku", "sku")
+	skuName := Unique("items_sku_name", "sku", "name")
+	refusal := func(declared, database string) string {
+		msg := "quarry: items: declares " + declared + ", which table items does not hold: " + database
+		return msg
+	}
+	for _, tt := range []struct {
+		name     string
+		declared []ResourceOption
+		// indexes are the table's unique indexes; unread is a reader that
+		// reads no constraints.
+		indexes []backend.UniqueIndex
+		unread  bool
+		want    []string
+	}{
+		{
+			name:     "a named index over its columns",
+			declared: []ResourceOption{sku},
+			indexes:  []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku"}}},
+		},
+		{
+			name:     "an unnamed index over its columns in another order",
+			declared: []ResourceOption{skuName},
+			indexes:  []backend.UniqueIndex{{Columns: []string{"name", "sku"}}},
+		},
+		{
+			name:     "an index of another name",
+			declared: []ResourceOption{sku},
+			indexes:  []backend.UniqueIndex{{Name: "other", Columns: []string{"sku"}}, {Name: "items_pkey", Columns: []string{"id"}, Primary: true}},
+			want:     []string{refusal(`Unique("items_sku", "sku")`, "no unique index of its holds it; it holds other (sku), items_pkey (id), the key")},
+		},
+		{
+			name:     "its name over other columns",
+			declared: []ResourceOption{sku},
+			indexes:  []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku", "name"}}},
+			want:     []string{refusal(`Unique("items_sku", "sku")`, "its unique index items_sku is over (sku, name)")},
+		},
+		{
+			name:     "a subset of its columns",
+			declared: []ResourceOption{skuName},
+			indexes:  []backend.UniqueIndex{{Columns: []string{"sku"}}},
+			want:     []string{refusal(`Unique("items_sku_name", "sku", "name")`, "no unique index of its holds it; it holds (sku)")},
+		},
+		{
+			name:     "no unique index",
+			declared: []ResourceOption{sku},
+			want:     []string{refusal(`Unique("items_sku", "sku")`, "it holds no unique index")},
+		},
+		{
+			name:     "each refused",
+			declared: []ResourceOption{sku, skuName},
+			indexes:  []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"id"}, Primary: true}},
+			want: []string{
+				refusal(`Unique("items_sku", "sku")`, "no unique index of its holds it; it holds items_pkey (id), the key"),
+				refusal(`Unique("items_sku_name", "sku", "name")`, "no unique index of its holds it; it holds items_pkey (id), the key"),
+			},
+		},
+		{
+			name:     "a reader that reads no constraints",
+			declared: []ResourceOption{sku},
+			unread:   true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := &scriptedReader{read: func(context.Context, int, []string) (core.Catalog, error) {
+				held := core.Catalog{"items": {
+					"id":   {Type: "text", Base: "text"},
+					"sku":  {Type: "text", Base: "text"},
+					"name": {Type: "text", Base: "text"},
+				}}
+				return held, nil
+			}}
+			if !tt.unread {
+				reader.unique = map[string]backend.TableConstraints{"items": {Unique: tt.indexes}}
+			}
+			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
+			_, err := New[uniqueChecked](p, "items", tt.declared...)
+			require.NoError(t, err)
+
+			err = p.Check(t.Context())
+			if tt.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, tt.want, strings.Split(err.Error(), "\n"))
+			declaration, ok := errors.AsType[*DeclarationError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, "items", declaration.Table)
+		})
+	}
 }

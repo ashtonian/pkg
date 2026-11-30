@@ -16,8 +16,9 @@ import (
 )
 
 // ErrTableMismatch is a resource whose table disagrees with what another
-// resource on the same table declared: its key, or the type of a column
-// both declare. The resource is refused and declares nothing.
+// resource on the same table declared: its key, the type of a column both
+// declare, or the columns of a unique constraint both name. The resource
+// is refused and declares nothing.
 var ErrTableMismatch = errors.New("quarrymem: resources disagree on a table")
 
 // column is one column of a table and the type its values hold.
@@ -26,17 +27,23 @@ type column struct {
 	typ  core.TypeInfo
 }
 
-// tableDef is a table's shape: its columns, the key among them, and
-// whether it is a relation's pair table. A published definition never
-// changes; a declaration that adds a column publishes a new one, and a row
-// written before it holds the column as NULL. The key is fixed by the
-// first declaration, so a table's rows keep their order.
+// tableDef is a table's shape: its columns, the key among them, its
+// unique constraints, and whether it is a relation's pair table. A
+// published definition never changes; a declaration that adds a column or
+// a constraint publishes a new one, and a row written before it holds the
+// column as NULL. The key is fixed by the first declaration, so a table's
+// rows keep their order.
 type tableDef struct {
 	name    string
 	columns []column
 	index   map[string]int
 	// key are the key columns' positions in columns, in key order.
 	key []int
+	// uniques are the unique constraints the table's resources declare,
+	// in the order they were first declared (quarry.Unique): the table
+	// holds each, as a database holds the migrations' constraints, so a
+	// later declaration adds to them and removes none.
+	uniques []uniqueDef
 	// pair reports a pair table no resource declares, whose key is every
 	// column its relations declare.
 	pair bool
@@ -238,14 +245,24 @@ func filterRelations(schema *filter.ResourceSchema) map[string]*core.RelationSch
 }
 
 // resourceTable is the table res reads: every column of its type, keyed by
-// its key.
+// its key, holding the unique constraints it declares.
 func resourceTable(res *backend.Resource) (*tableDef, error) {
 	columns := make([]column, len(res.TableColumns))
 	for i, c := range res.TableColumns {
 		columns[i] = column{name: c.Name, typ: c.Type}
 	}
 	table, err := newTableDef(res.Table, columns, res.Key, false)
-	return table, err
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range res.Unique {
+		def, err := table.uniqueOf(u)
+		if err != nil {
+			return nil, err
+		}
+		table.uniques = append(table.uniques, def)
+	}
+	return table, nil
 }
 
 // pairTable is the pair table of rel, a many-to-many of res: its source,
@@ -336,6 +353,10 @@ func mergeTable(existing, decl *tableDef) (*tableDef, error) {
 			return nil, err
 		}
 		table := withColumns(existing, decl, existing.key, false)
+		err := table.addUniques(decl, mismatch)
+		if err != nil {
+			return nil, err
+		}
 		return table, nil
 	}
 	keyNames := existing.keyNames()
@@ -345,13 +366,40 @@ func mergeTable(existing, decl *tableDef) (*tableDef, error) {
 		return nil, err
 	}
 	table := withColumns(existing, decl, existing.key, false)
+	err := table.addUniques(decl, mismatch)
+	if err != nil {
+		return nil, err
+	}
 	return table, nil
+}
+
+// addUniques adds decl's unique constraints d lacks to d, a table being
+// merged; a constraint both name must be over the same columns, or it is
+// mismatch's error.
+func (d *tableDef) addUniques(decl *tableDef, mismatch func(format string, args ...any) error) error {
+	for _, u := range decl.uniques {
+		held, declared := d.unique(u.name)
+		if declared {
+			if !slices.Equal(held.names, u.names) {
+				err := mismatch("its unique constraint %q is over (%s), declared before over (%s)", u.name, strings.Join(u.names, ", "), strings.Join(held.names, ", "))
+				return err
+			}
+			continue
+		}
+		// decl's positions are its own; d's may differ.
+		merged, err := d.uniqueOf(backend.Unique{Name: u.name, Columns: u.names})
+		if err != nil {
+			return err
+		}
+		d.uniques = append(d.uniques, merged)
+	}
+	return nil
 }
 
 // withColumns is existing with decl's columns it lacks appended, after its
 // own, so every row written before keeps its columns' positions.
 func withColumns(existing, decl *tableDef, key []int, pair bool) *tableDef {
-	merged := &tableDef{name: existing.name, columns: slices.Clone(existing.columns), index: maps.Clone(existing.index), key: slices.Clone(key), pair: pair}
+	merged := &tableDef{name: existing.name, columns: slices.Clone(existing.columns), index: maps.Clone(existing.index), key: slices.Clone(key), uniques: slices.Clone(existing.uniques), pair: pair}
 	merged.filterAt, merged.typeOf = merged.position, merged.columnType
 	for _, c := range decl.columns {
 		_, ok := merged.index[c.name]

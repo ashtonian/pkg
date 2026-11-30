@@ -533,6 +533,14 @@ func storedPatchTable(columns map[string]core.TypeInfo, order []string) sqlTable
 func newStoredPatchFixture(t *testing.T, b sqlBackend) *storedPatchFixture {
 	t.Helper()
 	provider, db := b.open(t)
+	f := storedPatchFixtureOn(t, b, provider, db)
+	return f
+}
+
+// storedPatchFixtureOn is the fixture on provider's database, which db
+// reaches.
+func storedPatchFixtureOn(t *testing.T, b sqlBackend, provider *quarry.Provider, db *sql.DB) *storedPatchFixture {
+	t.Helper()
 	for _, stmt := range patchTypesOn(b.engine) {
 		_, err := db.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)

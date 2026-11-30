@@ -188,7 +188,28 @@ A default fills a member a create body leaves out, and a replace resets an absen
 
 ### Unique constraints
 
-`quarry.Unique(name, columns...)` declares a unique constraint the table holds, which the application's migrations create: quarry creates no constraint. `Define` refuses a name that is no SQL identifier or that two declarations share, a declaration of no column, a column named twice, and a column that is not one of T's or is computed.
+`quarry.Unique(name, columns...)` declares a unique constraint the table holds, which the application's migrations create: quarry creates no constraint. Name it as the migration names its index, since a write that violates it is named by the declaration, and the catalog check holds the two to agreement. `Define` refuses a name that is no SQL identifier or that two declarations share, a declaration of no column, a column named twice, a column that is not one of T's or is computed (`ReadExpr`), a column of no scalar value (an array, a document), whose values the providers compare differently, the key's columns, which the key holds unique already, and two declarations of the same columns in any order.
+
+A write that a unique constraint or the key refuses fails with `quarry.ErrConflict`, and nothing is written. `errors.As` finds a `*quarry.ConstraintError` under the `*quarry.StatementError` that names the stage:
+
+- `Constraint` and `Columns` are the declared constraint's on every provider, found by the database's name for the index it violated or, where the database reports columns and no name (SQLite), by its columns;
+- `Key` is set, with the key's columns and no name, for the key; a PostgreSQL or CockroachDB provider opened with `SkipCatalogCheck` cannot tell the key, and names the database's constraint instead;
+- `Index` is the row of the write's batch that violated it where the provider can tell (the memory provider; a SQL statement of one row), and `-1` otherwise;
+- `Err` is the driver's error, nil on the memory provider.
+
+```go
+_, err := gadgets.Update(ctx, patch, quarry.ByID("g2"), scope)
+conflict, ok := errors.AsType[*quarry.ConstraintError](err)
+if ok && errors.Is(err, quarry.ErrConflict) {
+	// conflict.Constraint == "gadgets_sku_key", conflict.Columns == []string{"sku"}
+}
+```
+
+A foreign key or a check constraint the database enforces is a `*ConstraintError` too, of kind `ConstraintReference` or `ConstraintCheck`, naming what the database reports, and is no `ErrConflict`; so is a unique index no declaration names, named as the database names it.
+
+A constraint is checked row by row as each row is written, as SQLite, PostgreSQL and CockroachDB check one that is not deferred: an update that moves a unique value to a row another target holds until its own turn is refused, so a shift of every row's rank by one fails at its first row. The memory provider holds a unique index for each declaration itself, built from the table's rows the first time a write needs it, and checks the rows of an update in key order. NULLs are distinct there, as in SQL: rows whose constrained columns hold a NULL never conflict.
+
+`Provider.Check`, or the resource's first request, refuses a declaration no unique index of the table holds, with a `*quarry.DeclarationError` ([the catalog check](operations.md#the-catalog-check)), so a migration and a declaration that disagree fail startup.
 
 ### Write limits
 

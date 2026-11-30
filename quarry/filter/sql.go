@@ -297,6 +297,19 @@ type Dialect interface {
 	IsObject(doc string, member []string, bind func(any) string) (string, error)
 	RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
 
+	// InsertRows renders what an INSERT INTO table (columns) writes:
+	// rows, each a value per column typed as types, as a SELECT reading
+	// one bound document (PostgreSQL, CockroachDB), whose text names the
+	// columns alone, or a VALUES list of a parameter per value (SQLite).
+	// InsertParams is how many parameters it binds for rows rows of
+	// columns columns, and ReturnsInsertOrder whether the database's
+	// RETURNING reports the rows in the order InsertRows lists them, which
+	// an insert whose keys the database fills relies on to tell its rows
+	// apart.
+	InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, bind func(any) string) (string, error)
+	InsertParams(columns, rows int) int
+	ReturnsInsertOrder() bool
+
 	// StoresAsText reports whether the database stores a value of type t,
 	// in a column declared no JSON type, as text a row scan decodes rather
 	// than the driver's own value. A scan decodes two such texts: a

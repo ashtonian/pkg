@@ -21,6 +21,7 @@ func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	defaults := providertest.Defaults[quarrypgx.Config](t)
 	assert.Equal(t, quarry.DefaultSettleTimeout, defaults.SettleTimeout)
 	assert.Equal(t, quarry.DefaultCatalogTimeout, defaults.CatalogTimeout)
+	assert.False(t, defaults.SkipCatalogCheck)
 }
 
 // Open refuses every setting it checks before it connects, naming it.

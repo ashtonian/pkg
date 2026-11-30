@@ -685,6 +685,7 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Schema:         r.filterSchema,
 		PatchRelations: r.patchRelations(),
 		Computed:       r.readExprs != nil,
+		Unique:         r.writes.uniqueConstraints(),
 	}
 	if r.dialect != nil {
 		terms := r.Columns()
