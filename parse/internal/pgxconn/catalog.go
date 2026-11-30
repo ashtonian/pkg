@@ -62,7 +62,8 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 	defer cancel()
 	catalog := core.Catalog{}
 	read := func(rows backend.Rows) error {
-		return scanCatalog(rows, catalog)
+		err := scanCatalog(rows, catalog)
+		return err
 	}
 	err := d.Send(ctx, op, sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{tables, quotedTables(tables)}, Read: read})
 	if err != nil {
@@ -130,5 +131,6 @@ func scanCatalog(rows filter.Rows, catalog core.Catalog) error {
 			columns[column] = c
 		}
 	}
-	return rows.Err()
+	err := rows.Err()
+	return err
 }

@@ -48,7 +48,7 @@ On every provider an update that fails in the application's transaction leaves t
 CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what it answers differently so that a request returns what it returns on PostgreSQL, or refuses it. Each difference, how parse renders or refuses it, and the test that holds it, is in [`parsecrdb`'s table](../parsecrdb/README.md#differences-from-postgresql):
 
 - string order by code point, a linguistic-collation column read by code point too, and case-insensitive columns declared `STRING COLLATE "und-u-ks-level2"`;
-- a case-insensitive relation key (`CITEXT` or that collation) needs a junction column of its own type, and each of a row's spellings there takes a place of the include's cap;
+- each of a row's spellings in a junction column of a case-insensitive relation key's own type (`CITEXT` or that collation) takes a place of the include's cap;
 - `$ilike` lower-cases both sides as the other providers fold them;
 - NaN orders after `+Infinity`;
 - a sort that includes a nullable, float, decimal or expression key is served by no CockroachDB index, so each page sorts the rows its filter selects;

@@ -509,14 +509,17 @@ func (o ownerRows) texts(d Dialect) []string {
 
 // order is what orders the owners' rows apart, exprs being their values
 // or texts: each column's, a string's by code point, the cheapest order
-// whose ties are one owner. Sorting by owner and key costs less than
-// numbering the owners and sorting within each: one sort over the rows
-// beats one per owner, measured on PostgreSQL.
+// whose ties are one owner. A database enum's label orders as its value
+// is, by its position: an enum takes no collation, and equal labels are
+// one owner either way. Sorting by owner and key costs less than numbering
+// the owners and sorting within each: one sort over the rows beats one per
+// owner, measured on PostgreSQL.
 func (o ownerRows) order(d Dialect, exprs []string) []string {
 	out := make([]string, len(exprs))
 	for i, e := range exprs {
 		out[i] = e
-		if o.fields[i].DataType == core.FieldTypeString {
+		text := o.fields[i].DataType == core.FieldTypeString && o.fields[i].Enum == nil
+		if text {
 			out[i] = d.CodePointOrder(e)
 		}
 	}
@@ -653,17 +656,20 @@ func (p ownerPairs) pairKeys(junction []string, target string) []relatedKey {
 
 // keyOrder orders the pairs, read under prefix, by their target rows' keys:
 // a text key by its code points, the value an include projects it as and
-// the order of the operand an expansion projects (projected), any other by
-// the pairs' order, which orders a key equal to its pair's value alike.
+// the order of the operand an expansion projects (projected), any other,
+// a database enum's label among them, by the pairs' order, which orders a
+// key equal to its pair's value alike: an enum's by its label's position
+// (KeyOrder), which its text does not.
 func (p ownerPairs) keyOrder(prefix string) []string {
 	types := p.field.Relation.TargetTypes
 	out := make([]string, len(p.targets))
 	for i, target := range p.targets {
 		order := prefix + p.orders[i]
-		if types[i].Type == core.FieldTypeString {
+		text := types[i].Type == core.FieldTypeString && types[i].Enum == nil
+		if text {
 			order = prefix + target
 		}
-		if types[i].Type == core.FieldTypeString && p.operands {
+		if text && p.operands {
 			order = p.dialect.CodePointOrder(order)
 		}
 		out[i] = order
