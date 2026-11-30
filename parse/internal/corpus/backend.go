@@ -326,17 +326,19 @@ func oneConnection() sqlBackendOption {
 // connection, which the test's own handle shares, so a connection it holds
 // leaves the provider none.
 func onePooledConnection() sqlBackendOption {
-	return func(b *sqlBackend) {
+	option := func(b *sqlBackend) {
 		if b.postgresFamily() {
 			b.variant.MaxConns = 1
 		}
 	}
+	return option
 }
 
 // catalogTimeout bounds each read of the catalog by the PostgreSQL and
 // CockroachDB providers by d.
 func catalogTimeout(d time.Duration) sqlBackendOption {
-	return func(b *sqlBackend) { b.variant.CatalogTimeout = d }
+	option := func(b *sqlBackend) { b.variant.CatalogTimeout = d }
+	return option
 }
 
 // hooked opens SQLite through the driver that reports each statement to the

@@ -153,7 +153,10 @@ func requireKeysOrderAsReference(t *testing.T, values []core.Interval) {
 		require.Len(t, key, 16, text)
 		keyed[i] = keyedInterval{value: iv, key: key, cmp: intervalgrid.CmpValue(iv)}
 	}
-	slices.SortFunc(keyed, func(a, b keyedInterval) int { return a.cmp.Cmp(b.cmp) })
+	slices.SortFunc(keyed, func(a, b keyedInterval) int {
+		order := a.cmp.Cmp(b.cmp)
+		return order
+	})
 	ties, steps := 0, 0
 	for i := 1; i < len(keyed); i++ {
 		prev, next := keyed[i-1], keyed[i]

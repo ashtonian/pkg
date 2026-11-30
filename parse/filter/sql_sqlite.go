@@ -623,7 +623,8 @@ func (SQLiteDialect) checkKeyType(core.FieldType) error { return nil }
 // parse_network_key (parsesql): core.NetworkKey as a BLOB, which SQLite
 // orders bytewise, so an index on the expression serves the order.
 func (SQLiteDialect) networkOrder(expr string, _ core.FieldType) string {
-	return dialect.SQLiteNetworkKeyFunc + "(" + expr + ")"
+	order := dialect.SQLiteNetworkKeyFunc + "(" + expr + ")"
+	return order
 }
 
 // intervalOrder reads o, an interval's ISO 8601 text, column and bound
@@ -632,7 +633,8 @@ func (SQLiteDialect) networkOrder(expr string, _ core.FieldType) string {
 // parse_interval_key(column) serves equality and sets. Text that is no
 // interval is NULL.
 func (SQLiteDialect) intervalOrder(o intervalOperand) string {
-	return dialect.SQLiteIntervalKeyFunc + "(" + o.sql + ")"
+	order := dialect.SQLiteIntervalKeyFunc + "(" + o.sql + ")"
+	return order
 }
 
 // enumOrder is expr's label's position among e's labels: SQLite holds an
@@ -650,7 +652,8 @@ func (SQLiteDialect) enumOrder(expr string, e *core.Enum) string {
 		b.WriteString(strconv.Itoa(i))
 	}
 	b.WriteString(" END")
-	return b.String()
+	order := b.String()
+	return order
 }
 
 // nanLast is expr: SQLite stores a float's NaN as NULL, and a decimal

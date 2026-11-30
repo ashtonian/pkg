@@ -419,8 +419,13 @@ func intervalComparison(d Dialect, field *FieldSchema, op FilterOperator, value 
 	default:
 		return "", false, nil
 	}
-	param := func(v any) string { return d.intervalOrder(intervalParam(bind(v))) }
-	return comparison(FieldExpr(d, field), op, value, param)
+	param := func(v any) string {
+		order := d.intervalOrder(intervalParam(bind(v)))
+		return order
+	}
+	expr := FieldExpr(d, field)
+	sql, ok, err = comparison(expr, op, value, param)
+	return sql, ok, err
 }
 
 // comparison renders the operators every dialect spells alike: equality,

@@ -187,11 +187,13 @@ func NetworkKey(v driver.Value) (driver.Value, error) {
 	}
 	text, ok := v.(string)
 	if !ok {
-		return nil, fmt.Errorf("%s: want an inet or cidr value's text, got %s", NetworkKeyFunc, gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("%s: want an inet or cidr value's text, got %s", NetworkKeyFunc, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	key, err := core.NetworkKey(text)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", NetworkKeyFunc, err)
+		err = fmt.Errorf("%s: %w", NetworkKeyFunc, err)
+		return nil, err
 	}
 	return key, nil
 }

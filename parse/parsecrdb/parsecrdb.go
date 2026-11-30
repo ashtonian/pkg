@@ -220,7 +220,8 @@ func SettleTimeout(d time.Duration) Option {
 // caller waiting on it, whatever the context of the one that started it.
 // It must be positive; the default is parse.DefaultCatalogTimeout.
 func CatalogTimeout(d time.Duration) Option {
-	return func(cfg *config) { cfg.catalog = d }
+	option := func(cfg *config) { cfg.catalog = d }
+	return option
 }
 
 // Retries sets how an update, or a one-snapshot list, in a transaction of
@@ -271,7 +272,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 		return nil, err
 	}
 	if cfg.catalog <= 0 {
-		return nil, fmt.Errorf("parsecrdb: catalog timeout %s: must be positive", cfg.catalog)
+		err := fmt.Errorf("parsecrdb: catalog timeout %s: must be positive", cfg.catalog)
+		return nil, err
 	}
 	err := cfg.retry.check()
 	if err != nil {

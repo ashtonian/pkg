@@ -66,7 +66,10 @@ type intervalGridLayout struct {
 // on the bare columns, where CockroachDB's own = would read them, and not
 // indexed at all.
 func intervalGridLayouts(engine Kind) []intervalGridLayout {
-	advised := func(table string) []string { return intervalIndexes(engine, table) }
+	advised := func(table string) []string {
+		indexes := intervalIndexes(engine, table)
+		return indexes
+	}
 	switch engine {
 	case Memory:
 		layouts := []intervalGridLayout{{name: "store", indexes: func(string) []string { return nil }}}
@@ -176,7 +179,10 @@ func runIntervalGrid(t *testing.T, b sqlBackend, db *sql.DB, resource *parse.Res
 
 	t.Run("$eq", func(t *testing.T) {
 		for j, iv := range sample {
-			want := rowsWhere(func(i int) bool { return values[i] == values[j] })
+			want := rowsWhere(func(i int) bool {
+				equal := values[i] == values[j]
+				return equal
+			})
 			assert.Equal(t, want, selected(t, "retention", iv.String()), "%s", iv)
 		}
 	})
@@ -188,19 +194,26 @@ func runIntervalGrid(t *testing.T, b sqlBackend, db *sql.DB, resource *parse.Res
 				listed[values[j]] = true
 				texts = append(texts, sample[j].String())
 			}
-			want := rowsWhere(func(i int) bool { return listed[values[i]] })
+			want := rowsWhere(func(i int) bool {
+				in := listed[values[i]]
+				return in
+			})
 			assert.Equal(t, want, selected(t, "retention", map[string]any{"$in": texts}), "%v", texts)
 		}
 	})
 	t.Run("$contains", func(t *testing.T) {
 		for j, iv := range sample {
-			want := rowsWhere(func(i int) bool { return slices.Contains(spans(i), values[j]) })
+			want := rowsWhere(func(i int) bool {
+				contains := slices.Contains(spans(i), values[j])
+				return contains
+			})
 			assert.Equal(t, want, selected(t, "spans", map[string]any{"$contains": []string{iv.String()}}), "%s", iv)
 		}
 		for j := 0; j < n; j += 10 {
 			k := (j + 1) % n
 			want := rowsWhere(func(i int) bool {
-				return slices.Contains(spans(i), values[j]) && slices.Contains(spans(i), values[k])
+				contains := slices.Contains(spans(i), values[j]) && slices.Contains(spans(i), values[k])
+				return contains
 			})
 			texts := []string{sample[j].String(), sample[k].String()}
 			assert.Equal(t, want, selected(t, "spans", map[string]any{"$contains": texts}), "%v", texts)

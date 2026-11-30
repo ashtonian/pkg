@@ -166,12 +166,14 @@ func CanonicalValue(t TypeInfo, v any) (any, error) {
 func CompareCanonicalTexts(t TypeInfo, a, b string) (int, error) {
 	switch {
 	case t.Enum != nil:
-		return CompareCanonical(t, a, b)
+		compareCanonicalTexts, err := CompareCanonical(t, a, b)
+		return compareCanonicalTexts, err
 	case TextOrdered(t.Type):
 		compareCanonicalTexts := strings.Compare(a, b)
 		return compareCanonicalTexts, nil
 	case IsNetworkType(t.Type) || t.Type == FieldTypeInterval:
-		return CompareCanonical(t, a, b)
+		compareCanonicalTexts, err := CompareCanonical(t, a, b)
+		return compareCanonicalTexts, err
 	case IsKeyType(t.Type):
 		compareCanonicalTexts, err := CompareCanonical(TypeInfo{Type: FieldTypeDecimal}, a, b)
 		return compareCanonicalTexts, err

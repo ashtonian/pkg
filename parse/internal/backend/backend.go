@@ -172,7 +172,7 @@ type Resource struct {
 // Relations yields the relations res's statements reach, by field name:
 // Schema's relation fields, then PatchRelations, in no order.
 func (r *Resource) Relations() iter.Seq2[string, *core.RelationSchema] {
-	return func(yield func(string, *core.RelationSchema) bool) {
+	relations := func(yield func(string, *core.RelationSchema) bool) {
 		if r.Schema != nil {
 			for name, f := range r.Schema.Fields {
 				if f.Relation != nil && !yield(name, f.Relation) {
@@ -186,13 +186,14 @@ func (r *Resource) Relations() iter.Seq2[string, *core.RelationSchema] {
 			}
 		}
 	}
+	return relations
 }
 
 // Tables yields the tables res's statements name: its own, then each
 // relation's (Relations) join table and target table, a table several
 // relations name once for each.
 func (r *Resource) Tables() iter.Seq[string] {
-	return func(yield func(string) bool) {
+	tables := func(yield func(string) bool) {
 		if !yield(r.Table) {
 			return
 		}
@@ -205,6 +206,7 @@ func (r *Resource) Tables() iter.Seq[string] {
 			}
 		}
 	}
+	return tables
 }
 
 // Column is one column of a resource's table and the type its values hold.

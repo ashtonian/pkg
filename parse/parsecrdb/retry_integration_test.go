@@ -170,7 +170,8 @@ func uncheckedAccounts(t *testing.T, pool *pgxpool.Pool, opts ...parsecrdb.Optio
 	t.Helper()
 	p, err := parsecrdb.New(crdbtest.Context(t), pool, opts...)
 	require.NoError(t, err)
-	return parse.MustResource[account](p, "accounts")
+	accounts := parse.MustResource[account](p, "accounts")
+	return accounts
 }
 
 // checked checks the resources on r's provider against the catalog.

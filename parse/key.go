@@ -205,7 +205,8 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 			return err
 		}
 		if info.Type == core.FieldTypeInterval {
-			return fmt.Errorf("key column %q is interval: %w; key the resource by another column", column, core.ErrIntervalKey)
+			err := fmt.Errorf("key column %q is interval: %w; key the resource by another column", column, core.ErrIntervalKey)
+			return err
 		}
 	}
 	return nil

@@ -289,7 +289,8 @@ func keysetSeekSQLiteEnumOrderSearchesItsIndex(t *testing.T, engine Engine) {
 		t.Helper()
 		res, err := lq.Build(opts...)
 		require.NoError(t, err)
-		return queryPlan(t, db, "SELECT id FROM plan_levels "+res.Fragment, res.Args)
+		chosen := queryPlan(t, db, "SELECT id FROM plan_levels "+res.Fragment, res.Args)
+		return chosen
 	}
 	// The query reads only the level and id, so the index covers it.
 	ordered := func(t *testing.T, p string) {

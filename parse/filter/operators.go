@@ -220,7 +220,10 @@ func enumOperators() []FilterOperator {
 // (enumOperators).
 func enumOnly(ops []FilterOperator) []FilterOperator {
 	taken := enumOperators()
-	kept := slices.DeleteFunc(ops, func(op FilterOperator) bool { return !slices.Contains(taken, op) })
+	kept := slices.DeleteFunc(ops, func(op FilterOperator) bool {
+		refused := !slices.Contains(taken, op)
+		return refused
+	})
 	return kept
 }
 

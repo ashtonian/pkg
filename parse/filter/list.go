@@ -64,7 +64,8 @@ func CheckKeys(schema *ResourceSchema, d Dialect) error {
 	if err != nil {
 		return err
 	}
-	return checkKeyTypes(d, keys)
+	err = checkKeyTypes(d, keys)
+	return err
 }
 
 // checkKeyTypes refuses the first of keys whose type d does not order as
@@ -73,7 +74,8 @@ func checkKeyTypes(d Dialect, keys []CursorKey) error {
 	for _, k := range keys {
 		err := d.checkKeyType(k.DataType)
 		if err != nil {
-			return fmt.Errorf("key column %q: %w", k.Name, err)
+			err = fmt.Errorf("key column %q: %w", k.Name, err)
+			return err
 		}
 	}
 	return nil
@@ -133,7 +135,8 @@ func listKey(fs *ResourceSchema, ss *SortSchema, name string) (CursorKey, error)
 		return CursorKey{}, err
 	}
 	if key.DataType == core.FieldTypeInterval {
-		return CursorKey{}, fmt.Errorf("key %q is interval: %w", name, core.ErrIntervalKey)
+		err := fmt.Errorf("key %q is interval: %w", name, core.ErrIntervalKey)
+		return CursorKey{}, err
 	}
 	if key.Column == "" || fs.computes(key.Column) {
 		err := fmt.Errorf("key %q is computed; a keyset reads its key from a column", name)

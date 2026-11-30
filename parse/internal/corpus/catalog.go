@@ -165,7 +165,8 @@ func (s *checkSignal) StageStart(ctx context.Context, stage parse.Stage) context
 	if stage.Operation == parse.OperationCheck && stage.Name == parse.StageAcquire {
 		s.once.Do(func() { close(s.acquiring) })
 	}
-	return s.stageRecorder.StageStart(ctx, stage)
+	stageCtx := s.stageRecorder.StageStart(ctx, stage)
+	return stageCtx
 }
 
 // awaitSignal waits for done to close; a minute without it fails the test

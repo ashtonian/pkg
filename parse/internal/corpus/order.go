@@ -176,7 +176,8 @@ func refusesFloat32Terms(d filter.Dialect, t core.TypeInfo) bool {
 // network (filter.CockroachDialect), refuses an inet or cidr key.
 func refusesNetworkKeys(d filter.Dialect, t core.TypeInfo) bool {
 	_, cockroach := d.(filter.CockroachDialect)
-	return cockroach && core.IsNetworkType(t.Type)
+	refuses := cockroach && core.IsNetworkType(t.Type)
+	return refuses
 }
 
 // runCanonicalOrderMemory holds the Memory engine to each case's order as

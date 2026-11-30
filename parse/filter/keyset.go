@@ -293,7 +293,8 @@ func NewKeyValueOrder(k CursorKey) (KeyValueOrder, error) {
 	// An interval's Scalar is its IntervalKey, which no cursor value spells,
 	// and no list keys by an interval.
 	if k.DataType == core.FieldTypeInterval {
-		return KeyValueOrder{}, fmt.Errorf("cursor key %q is interval: %w", k.Name, core.ErrIntervalKey)
+		err := fmt.Errorf("cursor key %q is interval: %w", k.Name, core.ErrIntervalKey)
+		return KeyValueOrder{}, err
 	}
 	return o, nil
 }
@@ -557,7 +558,8 @@ func networkKey(k CursorKey) bool {
 // enumKey reports whether k is a column of a database enum, whose labels
 // order by their position (core.Enum) on every dialect.
 func enumKey(k CursorKey) bool {
-	return k.Path == nil && k.Enum != nil
+	enum := k.Path == nil && k.Enum != nil
+	return enum
 }
 
 // nanLast is expr, k's value or a bound of it, ordered as Dialect.nanLast

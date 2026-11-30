@@ -29,7 +29,8 @@ type Enum struct {
 // database's text holds, are errors.
 func NewEnum(labels []string) (*Enum, error) {
 	if len(labels) == 0 {
-		return nil, errors.New("an enum declares no labels")
+		err := errors.New("an enum declares no labels")
+		return nil, err
 	}
 	positions := make(map[string]int, len(labels))
 	for i, label := range labels {
@@ -49,7 +50,10 @@ func NewEnum(labels []string) (*Enum, error) {
 }
 
 // Labels are e's labels in their order.
-func (e *Enum) Labels() []string { return slices.Clone(e.labels) }
+func (e *Enum) Labels() []string {
+	labels := slices.Clone(e.labels)
+	return labels
+}
 
 // Position is label's position among e's labels, the first's 0; false for
 // a value that is no label of e.
@@ -62,9 +66,11 @@ func (e *Enum) Position(label string) (int, bool) {
 // order. Two nil enums are equal, and a nil one equals no other.
 func (e *Enum) Equal(other *Enum) bool {
 	if e == nil || other == nil {
-		return e == other
+		bothNil := e == other
+		return bothNil
 	}
-	return slices.Equal(e.labels, other.labels)
+	equal := slices.Equal(e.labels, other.labels)
+	return equal
 }
 
 // String is e's labels in their order, each quoted, as an error names
@@ -74,7 +80,8 @@ func (e *Enum) String() string {
 	for i, label := range e.labels {
 		quoted[i] = strconv.Quote(label)
 	}
-	return strings.Join(quoted, ", ")
+	s := strings.Join(quoted, ", ")
+	return s
 }
 
 // scalar is text, a value of a column of e, as the Scalar it orders as: its

@@ -57,7 +57,8 @@ func (b *SQLBuilder) buildRelated(s *buildState, node *FilterNode) (string, erro
 	if rel.TargetTable != "" {
 		on, err := correlation(d, keyColumnsOn{rel.TargetTable, related, rel.TargetKeys}, keyColumnsOn{rel.JoinTable, join, rel.TargetColumns}, rel.TargetTypes)
 		if err != nil {
-			return "", fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+			err = fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+			return "", err
 		}
 		sb.WriteString(" JOIN ")
 		writeTable(&sb, d, rel.TargetTable, related)
@@ -66,7 +67,8 @@ func (b *SQLBuilder) buildRelated(s *buildState, node *FilterNode) (string, erro
 	owner := keyColumnsOn{b.rowsTable(), b.schema.Name, rel.OwnerColumns()}
 	correlated, err := correlation(d, keyColumnsOn{rel.JoinTable, join, rel.SourceColumns}, owner, rel.SourceTypes)
 	if err != nil {
-		return "", fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+		err = fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+		return "", err
 	}
 	sb.WriteString(" WHERE " + correlated)
 

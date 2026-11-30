@@ -145,7 +145,8 @@ func WithStartParam(n int) PatchSQLOption {
 // it, and a dialect that must be told a column's type
 // (filter.CockroachDialect) refuses the write.
 func WithTable(table string) PatchSQLOption {
-	return func(c *patchSQLConfig) { c.table = table }
+	option := func(c *patchSQLConfig) { c.table = table }
+	return option
 }
 
 // WithAutoTimestamp adds an automatic timestamp column to the SET clause.
@@ -643,7 +644,8 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	}
 	expr, err := b.assigned(ch.column, val)
 	if err != nil {
-		return columnWrite{}, dialectError("write", ch.base.Path, err)
+		err = dialectError("write", ch.base.Path, err)
+		return columnWrite{}, err
 	}
 	bound := columnWrite{expr: expr, schema: ch.schema}
 	return bound, nil

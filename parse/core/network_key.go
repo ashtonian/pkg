@@ -43,13 +43,14 @@ func NetworkKey(text string) ([]byte, error) {
 // appendNetworkKey appends p's NetworkKey to dst.
 func appendNetworkKey(dst []byte, p netip.Prefix) []byte {
 	family := networkFamily6
-	if p.Addr().Is4() {
+	addr := p.Addr()
+	if addr.Is4() {
 		family = networkFamily4
 	}
 	dst = append(dst, family)
 	dst = appendAddr(dst, p.Masked().Addr())
 	dst = append(dst, byte(p.Bits()))
-	dst = appendAddr(dst, p.Addr())
+	dst = appendAddr(dst, addr)
 	return dst
 }
 
@@ -58,10 +59,12 @@ func appendNetworkKey(dst []byte, p netip.Prefix) []byte {
 func appendAddr(dst []byte, a netip.Addr) []byte {
 	if a.Is4() {
 		four := a.As4()
-		return append(dst, four[:]...)
+		dst = append(dst, four[:]...)
+		return dst
 	}
 	sixteen := a.As16()
-	return append(dst, sixteen[:]...)
+	dst = append(dst, sixteen[:]...)
+	return dst
 }
 
 // compareNetworkTexts orders a and b, canonical texts of inet or cidr
@@ -79,11 +82,13 @@ func compareNetworkTexts(a, b string) (c int, ok bool) {
 	var xKey, yKey [maxNetworkKey]byte
 	xk := appendNetworkKey(xKey[:0], x.Prefix())
 	yk := appendNetworkKey(yKey[:0], y.Prefix())
-	return bytes.Compare(xk, yk), true
+	c = bytes.Compare(xk, yk)
+	return c, true
 }
 
 // IsNetworkType reports a type whose values order by their NetworkKey:
 // inet and cidr.
 func IsNetworkType(t FieldType) bool {
-	return t == FieldTypeInet || t == FieldTypeCIDR
+	network := t == FieldTypeInet || t == FieldTypeCIDR
+	return network
 }

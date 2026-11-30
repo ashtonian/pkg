@@ -70,7 +70,8 @@ type catalogReader struct {
 
 func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (core.Catalog, error) {
 	op := c.observing.Request(table, core.OperationCheck)
-	return c.catalog.ReadCatalog(ctx, op, tables)
+	read, err := c.catalog.ReadCatalog(ctx, op, tables)
+	return read, err
 }
 
 // NewTx is tx, a transaction of the application's own a provider package

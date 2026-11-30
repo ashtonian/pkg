@@ -233,24 +233,28 @@ func TestCockroachDialect_RendersWhatNeedsAColumnsTypeOnlyByACatalog(t *testing.
 		t.Helper()
 		ast, err := filter.NewFilterParser(filters, nil).Parse(query)
 		require.NoError(t, err)
-		return filter.NewSQLBuilder(filters, d).Build(ast)
+		built, err := filter.NewSQLBuilder(filters, d).Build(ast)
+		return built, err
 	}
 	set := func(t *testing.T, d patch.SQLDialect, body string) (*patch.PatchSQLResult, error) {
 		t.Helper()
 		parsed, err := patch.NewParser(patches, nil).Parse([]byte(body))
 		require.NoError(t, err)
-		return patch.BuildPatchSQL(parsed, d, patch.WithTable("people"))
+		built, err := patch.BuildPatchSQL(parsed, d, patch.WithTable("people"))
+		return built, err
 	}
 	selected := func(t *testing.T, res *filter.SQLResult) int {
 		t.Helper()
 		stmt := parse.Statement{SQL: "SELECT id FROM people WHERE " + res.Where, Args: res.Args}
-		return countRows(t, pool, stmt)
+		rows := countRows(t, pool, stmt)
+		return rows
 	}
 	written := func(t *testing.T, res *patch.PatchSQLResult) int64 {
 		t.Helper()
 		tag, err := pool.Exec(crdbtest.Context(t), "UPDATE people SET "+res.SetClause+" WHERE id = 'a'", res.Args...)
 		require.NoError(t, err)
-		return tag.RowsAffected()
+		rows := tag.RowsAffected()
+		return rows
 	}
 	const (
 		citextIn     = `{"name":{"$in":["bob","CAROL"]}}`

@@ -59,7 +59,8 @@ func readCorpusCatalog(ctx context.Context, conn *sql.Conn) (core.Catalog, error
 	err = conn.Raw(func(driverConn any) error {
 		c, ok := driverConn.(*stdlib.Conn)
 		if !ok {
-			return fmt.Errorf("not a pgx stdlib connection: %T", driverConn)
+			notPgx := fmt.Errorf("not a pgx stdlib connection: %T", driverConn)
+			return notPgx
 		}
 		var err error
 		catalog, err = parsecrdb.ReadCatalog(ctx, c.Conn(), tables...)

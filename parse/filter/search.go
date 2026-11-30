@@ -116,7 +116,8 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 		if info.Enum != nil {
 			// A label is a value, compared whole as a pattern filter is
 			// not (enumOperators); full text over it would match parts.
-			return nil, fmt.Errorf("field %s: a database enum field is not searchable; filter it by its labels", field.GoName())
+			err = fmt.Errorf("field %s: a database enum field is not searchable; filter it by its labels", field.GoName())
+			return nil, err
 		}
 		expr, err := g.MappedExpr(tableName, fieldName, fieldType, field.Tags().Column)
 		if err != nil {

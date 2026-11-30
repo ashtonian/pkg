@@ -1078,7 +1078,8 @@ func (PostgresDialect) checkKeyType(core.FieldType) error { return nil }
 // key's included, serves the order; a text column holding the values is
 // read as the type.
 func (PostgresDialect) networkOrder(expr string, t core.FieldType) string {
-	return "(" + expr + ")::" + string(t)
+	order := "(" + expr + ")::" + string(t)
+	return order
 }
 
 // intervalOrder is an interval column as it is: PostgreSQL compares its
@@ -1087,7 +1088,8 @@ func (PostgresDialect) networkOrder(expr string, t core.FieldType) string {
 // 8601.
 func (PostgresDialect) intervalOrder(o intervalOperand) string {
 	if o.text {
-		return o.sql + "::interval"
+		order := o.sql + "::interval"
+		return order
 	}
 	return o.sql
 }
@@ -1098,7 +1100,8 @@ func (PostgresDialect) intervalOrder(o intervalOperand) string {
 // interval parses each element.
 func (PostgresDialect) intervalArrayOrder(o intervalOperand) string {
 	if o.text {
-		return o.sql + "::text[]::interval[]"
+		order := o.sql + "::text[]::interval[]"
+		return order
 	}
 	return o.sql
 }

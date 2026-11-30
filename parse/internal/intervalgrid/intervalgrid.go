@@ -110,7 +110,8 @@ func parsePair(line string) ([2]core.Interval, error) {
 	if err != nil {
 		return [2]core.Interval{}, err
 	}
-	if CmpValue(a).Cmp(CmpValue(b)) != 0 {
+	order := CmpValue(a).Cmp(CmpValue(b))
+	if order != 0 {
 		err = fmt.Errorf("%s and %s are two values", a, b)
 		return [2]core.Interval{}, err
 	}

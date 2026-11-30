@@ -90,7 +90,8 @@ func (d CockroachDialect) Typed(tables iter.Seq[string]) error {
 	if len(unchecked) == 0 {
 		return nil
 	}
-	return uncheckedTables(unchecked)
+	refused := uncheckedTables(unchecked)
+	return refused
 }
 
 // catalogTable is what the dialect's catalog declares of table's columns,
@@ -116,7 +117,8 @@ func (d CockroachDialect) columnType(table, column string) (core.CatalogColumn, 
 		refused := uncheckedTables([]string{table})
 		return core.CatalogColumn{}, refused
 	}
-	return columns[column], nil
+	declared := columns[column]
+	return declared, nil
 }
 
 // uncheckedTables is core.ErrCatalogUnchecked naming tables, those the
@@ -171,7 +173,8 @@ func boundAsText(f *FieldSchema) bool {
 	if bound == core.FieldTypeArray {
 		bound = f.Elem
 	}
-	return mayHoldText(bound)
+	text := mayHoldText(bound)
+	return text
 }
 
 // mayHoldText reports whether a column of type t may be a CITEXT one, the
@@ -436,7 +439,8 @@ func (CockroachDialect) checkTermsFacet(f *FieldSchema) error {
 // cursor's.
 func (CockroachDialect) checkKeyType(t core.FieldType) error {
 	if core.IsNetworkType(t) {
-		return fmt.Errorf("%s values have no key order cockroachdb renders as the other providers do: %w", t, ErrUnsupportedDialect)
+		err := fmt.Errorf("%s values have no key order cockroachdb renders as the other providers do: %w", t, ErrUnsupportedDialect)
+		return err
 	}
 	return nil
 }
@@ -454,21 +458,25 @@ func (CockroachDialect) networkOrder(expr string, _ core.FieldType) string { ret
 // an INTERVAL first, which parses ISO 8601.
 func (CockroachDialect) intervalOrder(o intervalOperand) string {
 	if o.text {
-		return o.sql + "::INTERVAL::DECIMAL"
+		order := o.sql + "::INTERVAL::DECIMAL"
+		return order
 	}
-	return "(" + o.sql + ")::DECIMAL"
+	order := "(" + o.sql + ")::DECIMAL"
+	return order
 }
 
 // intervalArrayOrder is an interval array as DECIMAL[], each element its
 // comparison value (intervalOrder), so containment compares elements by
 // value and an inverted index on (column::DECIMAL[]) serves it. A bound
-// array of canonical texts is read as STRING[] first: pgx encodes a
-// []string as no INTERVAL[].
+// array literal of canonical texts (pgArray) is read as STRING[] first,
+// which reads the literal, then as INTERVAL[], which parses each element.
 func (CockroachDialect) intervalArrayOrder(o intervalOperand) string {
 	if o.text {
-		return o.sql + "::STRING[]::INTERVAL[]::DECIMAL[]"
+		order := o.sql + "::STRING[]::INTERVAL[]::DECIMAL[]"
+		return order
 	}
-	return "(" + o.sql + ")::DECIMAL[]"
+	order := "(" + o.sql + ")::DECIMAL[]"
+	return order
 }
 
 // enumOrder is PostgresDialect.enumOrder: CockroachDB orders an ENUM by

@@ -461,7 +461,8 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 // by code point as its values do.
 func facetValueOrder(f *FieldSchema, dialect Dialect) string {
 	if f.Enum != nil && f.Path == nil {
-		return dialect.enumOrder(FieldExpr(dialect, f), f.Enum)
+		order := dialect.enumOrder(FieldExpr(dialect, f), f.Enum)
+		return order
 	}
 	switch f.DataType {
 	case core.FieldTypeInt, core.FieldTypeFloat:
@@ -590,7 +591,8 @@ func termsKeyExpr(field *FieldSchema, dialect Dialect) string {
 	case core.FieldTypeString:
 		if field.Enum != nil {
 			// A PostgreSQL enum is no TEXT, which the branches share.
-			return dialect.textKey(expr)
+			key := dialect.textKey(expr)
+			return key
 		}
 		return expr
 	case core.FieldTypeBool:

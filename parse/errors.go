@@ -200,7 +200,8 @@ type CatalogPanicError struct {
 }
 
 func (e *CatalogPanicError) Error() string {
-	return fmt.Sprintf("parse: %s: reading the catalog: panicked: %v\n\n%s", e.Provider, e.Value, e.Stack)
+	msg := fmt.Sprintf("parse: %s: reading the catalog: panicked: %v\n\n%s", e.Provider, e.Value, e.Stack)
+	return msg
 }
 
 func (e *CatalogPanicError) Unwrap() []error {
@@ -254,7 +255,8 @@ func (e *EnumMismatchError) Error() string {
 	default:
 		fmt.Fprintf(&b, "enum labels (%s) differ from the database's %s (%s) in members or order", strings.Join(e.Declared, ", "), e.Type, labels)
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
 // StatementError is the failure of one statement a resource ran on its

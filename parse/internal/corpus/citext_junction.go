@@ -42,7 +42,10 @@ func relationCitextTargetOverATextJunction(t *testing.T, engine Engine) {
 		if b.engine == Postgres {
 			dbtest.Exec(t, db, `CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`)
 		}
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			required := column[string](name).required()
+			return required
+		}
 		key := text("id").holding(Postgres, "citext").holding(Cockroach, "CITEXT")
 		b.load(t, db, sqlTable{name: "ci_owners", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"o1"}, {"o2"}, {"o3"}})
 		b.load(t, db, sqlTable{name: "ci_labels", key: []string{"id"}, columns: []sqlColumn{key}}, [][]any{{"abc"}, {"def"}, {"ghi"}})
@@ -58,12 +61,14 @@ func relationCitextTargetOverATextJunction(t *testing.T, engine Engine) {
 			values.Set(filter.ParamSort, "id")
 			req, err := owners.ParseList(values)
 			require.NoError(t, err)
-			return listPage(t, owners, req, parse.Scope{})
+			page := listPage(t, owners, req, parse.Scope{})
+			return page
 		}
 		selected := func(t *testing.T, doc string) []string {
 			t.Helper()
 			page := list(t, url.Values{filter.ParamFilter: {doc}})
-			return parsetest.ItemIDs(page.Items, func(o citextOwner) string { return o.ID })
+			ids := parsetest.ItemIDs(page.Items, func(o citextOwner) string { return o.ID })
+			return ids
 		}
 		pairs := func(t *testing.T) []string {
 			t.Helper()

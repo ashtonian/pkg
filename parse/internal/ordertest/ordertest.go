@@ -48,7 +48,10 @@ type Case struct {
 // Keyed reports whether a key may hold c's values, so a cursor resumes at
 // one: every scalar type's but an interval's (core.ErrIntervalKey), whose
 // values compare by value while a key names its row by its canonical text.
-func (c Case) Keyed() bool { return c.Type.Type != core.FieldTypeInterval }
+func (c Case) Keyed() bool {
+	keyed := c.Type.Type != core.FieldTypeInterval
+	return keyed
+}
 
 // Value is one value of a case: its canonical text — the text the
 // database reads the column as — and Go values that each hold it. The

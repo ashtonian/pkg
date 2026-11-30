@@ -138,7 +138,8 @@ func (b *arrayBuilder) element(elem core.TypeInfo, e any) (node, error) {
 		return node{}, err
 	}
 	if elem.Type == core.FieldTypeInterval {
-		return b.interval(elem, e, s)
+		interval, err := b.interval(elem, e, s)
+		return interval, err
 	}
 	n := node{kind: nodeString}
 	if core.IsNetworkType(elem.Type) {
@@ -155,7 +156,8 @@ func (b *arrayBuilder) element(elem core.TypeInfo, e any) (node, error) {
 func (b *arrayBuilder) interval(elem core.TypeInfo, e any, s core.Scalar) (node, error) {
 	text, ok := e.(string)
 	if !ok {
-		return node{}, elementTypeError(elem, e)
+		err := elementTypeError(elem, e)
+		return node{}, err
 	}
 	n := node{kind: nodeString, flags: intervalKey}
 	n.at, n.n = b.span(text)

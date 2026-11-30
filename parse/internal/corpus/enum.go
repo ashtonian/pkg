@@ -197,15 +197,20 @@ func enumColumns(t *testing.T, engine Engine) {
 		t.Run("sort", func(t *testing.T) {
 			position := func(v *string) int {
 				if v == nil {
-					return len(labels) // NULL is greatest
+					greatest := len(labels) // NULL is greatest
+					return greatest
 				}
-				return slices.Index(labels, *v)
+				at := slices.Index(labels, *v)
+				return at
 			}
 			ascending := make([]int64, len(held))
 			for i := range held {
 				ascending[i] = int64(i)
 			}
-			slices.SortStableFunc(ascending, func(a, b int64) int { return cmp.Compare(position(held[a]), position(held[b])) })
+			slices.SortStableFunc(ascending, func(a, b int64) int {
+				order := cmp.Compare(position(held[a]), position(held[b]))
+				return order
+			})
 			descending := slices.Clone(ascending)
 			slices.Reverse(descending)
 			w := resourceWalk(res, n)

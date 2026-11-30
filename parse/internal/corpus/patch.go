@@ -53,7 +53,8 @@ func patchDialectOf(t testing.TB, b sqlBackend) patchDialect {
 func patchDialectOn(t testing.TB, b sqlBackend, db *sql.DB) patchDialect {
 	t.Helper()
 	typed := b.typed(t, db)
-	return patchDialectOf(t, typed)
+	d := patchDialectOf(t, typed)
+	return d
 }
 
 // changeTable is the things table the change cases patch on an engine.
@@ -525,7 +526,10 @@ func onDocTables(t *testing.T, engine Engine, fn func(t *testing.T, db *sql.DB, 
 }
 
 // docsTable names the docs table a document case's patch writes.
-func docsTable() patch.PatchSQLOption { return patch.WithTable("docs") }
+func docsTable() patch.PatchSQLOption {
+	option := patch.WithTable("docs")
+	return option
+}
 
 // resetDoc creates table afresh in db holding start ("" is NULL) in row 1.
 func resetDoc(t *testing.T, db *sql.DB, table docTable, start string) {

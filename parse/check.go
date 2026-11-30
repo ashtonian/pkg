@@ -97,7 +97,8 @@ func (r *resourceCore) checked(ctx context.Context) error {
 	if v != nil {
 		return v.refusal
 	}
-	return r.check.catalog.await(ctx, r.check)
+	err := r.check.catalog.await(ctx, r.check)
+	return err
 }
 
 // ready is the resource's verdict (checked), then, where the dialect types
@@ -123,7 +124,8 @@ func (r *resourceCore) ready(ctx context.Context, s Scope) error {
 	if typed == nil {
 		return nil
 	}
-	return r.check.catalog.awaitTables(ctx, r.table, tables)
+	err = r.check.catalog.awaitTables(ctx, r.table, tables)
+	return err
 }
 
 // catalog is a provider's check of its resources against its database's
@@ -178,7 +180,8 @@ func (c *catalog) awaitTables(ctx context.Context, subject string, tables []stri
 	columns := *c.columns.Load()
 	held := !slices.ContainsFunc(tables, func(table string) bool {
 		_, ok := columns[table]
-		return !ok
+		missing := !ok
+		return missing
 	})
 	if held {
 		return nil
@@ -194,7 +197,8 @@ func (c *catalog) awaitTables(ctx context.Context, subject string, tables []stri
 		failed := fmt.Errorf("parse: %s: awaiting the catalog of tables %s: %w", subject, strings.Join(missing, ", "), err)
 		return failed
 	}
-	return c.answerTables(subject, flights)
+	err = c.answerTables(subject, flights)
+	return err
 }
 
 // claimTables claims, for one caller of awaitTables, one read of each of
@@ -270,7 +274,8 @@ func (p *Provider) typing() core.Catalog {
 	if p.catalog == nil {
 		return nil
 	}
-	return *p.catalog.columns.Load()
+	columns := *p.catalog.columns.Load()
+	return columns
 }
 
 // resourceCheck is one resource's check, shared by every view of it (In,
@@ -365,14 +370,17 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 		}
 		err := c.wait(ctx, claim)
 		if err != nil {
-			return c.awaitFailed(rc, err)
+			failed := c.awaitFailed(rc, err)
+			return failed
 		}
 		again, err := c.answer(claim)
 		if !again {
 			return err
 		}
-		if ctx.Err() != nil {
-			return c.awaitFailed(rc, ctx.Err())
+		ended := ctx.Err()
+		if ended != nil {
+			failed := c.awaitFailed(rc, ended)
+			return failed
 		}
 	}
 }
@@ -394,7 +402,8 @@ func (c *catalog) wait(ctx context.Context, claim catalogClaim) error {
 		case <-f.done:
 		case <-ctx.Done():
 			c.leave(claim.started)
-			return ctx.Err()
+			ended := ctx.Err()
+			return ended
 		}
 		if f == claim.started && f.panicked != nil {
 			panic(f.panicked)
@@ -442,12 +451,16 @@ func (c *catalog) claim(rc *resourceCheck) catalogClaim {
 	checks := []*resourceCheck{rc}
 	if rc == nil {
 		checks = slices.Concat(slices.Collect(maps.Keys(c.unchecked)), slices.Collect(maps.Keys(c.refused)))
-		slices.SortFunc(checks, func(a, b *resourceCheck) int { return cmp.Compare(a.table, b.table) })
+		slices.SortFunc(checks, func(a, b *resourceCheck) int {
+			order := cmp.Compare(a.table, b.table)
+			return order
+		})
 	}
 	claim := catalogClaim{checks: checks, flights: map[*resourceCheck]*catalogFlight{}}
 	waiting := map[*catalogFlight]bool{}
 	for _, check := range checks {
-		if check.verdict.Load() != nil {
+		verdict := check.verdict.Load()
+		if verdict != nil {
 			continue
 		}
 		if check.flight == nil {
@@ -672,7 +685,10 @@ func (s *checkSubject) addRelation(name string, rel *core.RelationSchema) {
 // addTable adds table, named by relation's statements ("" for the
 // resource's own), to s once.
 func (s *checkSubject) addTable(table, relation string) {
-	named := slices.ContainsFunc(s.tables, func(t checkedTable) bool { return t.name == table })
+	named := slices.ContainsFunc(s.tables, func(t checkedTable) bool {
+		same := t.name == table
+		return same
+	})
 	if !named {
 		s.tables = append(s.tables, checkedTable{name: table, relation: relation})
 	}
@@ -690,7 +706,8 @@ func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, 
 		missing = append(missing, tableNotFound(resource, t))
 	}
 	if len(missing) > 0 {
-		return nil, errors.Join(missing...)
+		notFound := errors.Join(missing...)
+		return nil, notFound
 	}
 	var refusals []error
 	for _, c := range s.columns {
@@ -712,9 +729,11 @@ func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, 
 // name.
 func tableNotFound(resource string, t checkedTable) error {
 	if t.relation == "" {
-		return fmt.Errorf("parse: %s: table %s: %w", resource, t.name, ErrTableNotFound)
+		err := fmt.Errorf("parse: %s: table %s: %w", resource, t.name, ErrTableNotFound)
+		return err
 	}
-	return fmt.Errorf("parse: %s: relation %s: table %s: %w", resource, t.relation, t.name, ErrTableNotFound)
+	err := fmt.Errorf("parse: %s: relation %s: table %s: %w", resource, t.relation, t.name, ErrTableNotFound)
+	return err
 }
 
 // mismatch is the *EnumMismatchError of c, a column of resource's, when
@@ -724,7 +743,8 @@ func (c checkedColumn) mismatch(resource string, declared core.CatalogColumn) er
 	if c.enum == nil && !declared.Enum {
 		return nil
 	}
-	if c.enum != nil && declared.Enum && slices.Equal(c.enum.Labels(), declared.Labels) {
+	agreed := c.enum != nil && declared.Enum && slices.Equal(c.enum.Labels(), declared.Labels)
+	if agreed {
 		return nil
 	}
 	mismatch := &EnumMismatchError{

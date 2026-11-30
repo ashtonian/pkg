@@ -46,7 +46,8 @@ func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []str
 	n := s.reads
 	s.asked = append(s.asked, tables)
 	s.mu.Unlock()
-	return s.read(ctx, n, tables)
+	columns, err := s.read(ctx, n, tables)
+	return columns, err
 }
 
 // checkedItems is the items resource on a PostgreSQL provider whose
@@ -113,9 +114,11 @@ func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 			select {
 			case <-release:
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				ended := ctx.Err()
+				return nil, ended
 			}
-			return itemsCatalog(), nil
+			columns := itemsCatalog()
+			return columns, nil
 		}}
 		items := checkedItems(t, reader)
 		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
@@ -200,7 +203,8 @@ func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
 				<-release
 				observerThatPanics(errObserverPanicked)
 			}
-			return itemsCatalog(), nil
+			columns := itemsCatalog()
+			return columns, nil
 		}}
 		items := checkedItems(t, reader)
 		var raised any
@@ -255,7 +259,8 @@ func TestCheck_ADeclarationDuringAReadIsReadAgain(t *testing.T) {
 			if n == 1 {
 				<-release
 			}
-			return itemsCatalog(), nil
+			columns := itemsCatalog()
+			return columns, nil
 		}}
 		items := checkedItems(t, reader)
 		var err error
@@ -281,7 +286,8 @@ func TestCheck_AFailedReadReachesEveryWaiter(t *testing.T) {
 				<-release
 				return nil, lost
 			}
-			return itemsCatalog(), nil
+			columns := itemsCatalog()
+			return columns, nil
 		}}
 		items := checkedItems(t, reader)
 		errs := make([]error, 3)
@@ -318,10 +324,12 @@ func TestCheck_ALookupTableIsReadOnDemandOnceAndKept(t *testing.T) {
 				select {
 				case <-release:
 				case <-ctx.Done():
-					return nil, ctx.Err()
+					ended := ctx.Err()
+					return nil, ended
 				}
 			}
-			return heldCatalog(tables...), nil
+			columns := heldCatalog(tables...)
+			return columns, nil
 		}}
 		items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
 		require.NoError(t, items.ready(t.Context(), Scope{}))
@@ -369,7 +377,8 @@ func TestCheck_ALookupTableNotFoundIsReadAgain(t *testing.T) {
 		if n == 2 {
 			return nil, lost
 		}
-		return heldCatalog(tables...), nil
+		columns := heldCatalog(tables...)
+		return columns, nil
 	}}
 	items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
 	require.NoError(t, items.ready(t.Context(), Scope{}))
@@ -397,7 +406,8 @@ func TestCheck_ALookupTableNotFoundIsReadAgain(t *testing.T) {
 // reads no lookup table's.
 func TestCheck_ALookupTableOnPostgreSQLIsNotRead(t *testing.T) {
 	reader := &scriptedReader{read: func(_ context.Context, _ int, tables []string) (core.Catalog, error) {
-		return heldCatalog(tables...), nil
+		columns := heldCatalog(tables...)
+		return columns, nil
 	}}
 	items := checkedItems(t, reader)
 	require.NoError(t, items.ready(t.Context(), lookingUp("grants", "absent")))

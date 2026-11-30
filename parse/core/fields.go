@@ -475,7 +475,8 @@ func buildStructFields(s *gowalker.Schema, k fieldsKey) (*StructFields, error) {
 		}
 		dbEnum, err := databaseEnum(sf, tags, enum)
 		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", sf.Name, err)
+			err = fmt.Errorf("field %s: %w", sf.Name, err)
+			return nil, err
 		}
 		out.misspelt = append(out.misspelt, misspeltTagKeys(d, k)...)
 		f := &Field{goName: sf.Name, typ: sf.Type, route: d.Index, tags: tags, enum: enum, dbEnum: dbEnum, bounds: bounds, unwritable: shapes.CheckWritable(d.Field)}
@@ -596,7 +597,8 @@ func databaseEnum(sf reflect.StructField, tags Tags, labels []string) (*Enum, er
 		for keys.Kind() == reflect.Pointer {
 			keys = keys.Elem()
 		}
-		if keys.Kind() == reflect.Slice {
+		kind := keys.Kind()
+		if kind == reflect.Slice {
 			keys = keys.Elem()
 		}
 		key := TypeOf(keys)
@@ -695,7 +697,8 @@ func FormatEnumTag(values []string) string {
 		}
 		written[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
 	}
-	return strings.Join(written, ",")
+	list := strings.Join(written, ",")
+	return list
 }
 
 // EnumAllows reports whether value is one of values, an enum tag's values

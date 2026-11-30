@@ -437,7 +437,8 @@ func StoredScalarOf(t TypeInfo, v any) (Scalar, bool, error) {
 	text, isText := v.(string)
 	if isText && t.Enum != nil {
 		s, err := t.Enum.scalar(text)
-		return s, err == nil, err
+		held := err == nil
+		return s, held, err
 	}
 	s, canonical := canonicalReading(t.Type, t.NumberKind, v)
 	if canonical {
@@ -571,7 +572,8 @@ func scalarOf(t TypeInfo, x any) (s Scalar, held bool, err error) {
 			return Scalar{}, false, nil
 		}
 		s, err = t.Enum.scalar(text)
-		return s, err == nil, err
+		held = err == nil
+		return s, held, err
 	}
 	switch t.Type {
 	case FieldTypeInt, FieldTypeFloat:
@@ -706,17 +708,18 @@ type ScalarSet struct {
 // value's, an interval's or a finite decimal's. It is nil for a Scalar held
 // by its bits.
 func (set *ScalarSet) textIndex(s Scalar) *map[string]struct{} {
+	var index *map[string]struct{}
 	switch {
 	case s.kind == scalarText:
-		return &set.texts
+		index = &set.texts
 	case s.kind == scalarNetwork:
-		return &set.networks
+		index = &set.networks
 	case s.kind == scalarInterval:
-		return &set.intervals
+		index = &set.intervals
 	case s.kind == scalarDecimal && s.bits == 0:
-		return &set.decimals
+		index = &set.decimals
 	}
-	return nil
+	return index
 }
 
 // Add adds s to the set.

@@ -306,7 +306,8 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 	}
 	r.enums, err = enumColumns(r.gen, fieldsByColumn)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", table, err)
+		err = fmt.Errorf("parse: %s: %w", table, err)
+		return nil, err
 	}
 	r.filterSchema.SystemFields = systemFields(table, cfg, columns, fieldsByColumn, r.enums)
 	err = checkSystemFields(r.filterSchema.SystemFields)
@@ -362,7 +363,8 @@ func newResourceCore(p *Provider, table string, rowType reflect.Type, generate f
 		err = filter.CheckKeys(r.filterSchema, r.dialect)
 		if err != nil {
 			unsupported := &UnsupportedError{Provider: p.name, Capability: "the key the schema declares"}
-			return nil, fmt.Errorf("parse: %s: %w: %w", table, unsupported, err)
+			err = fmt.Errorf("parse: %s: %w: %w", table, unsupported, err)
+			return nil, err
 		}
 		err = filter.CheckFacets(r.filterSchema, r.dialect)
 		if err != nil {
@@ -919,7 +921,8 @@ func enumColumns(g *core.SchemaGenerator, fields map[string]*core.Field) (map[st
 	for name, f := range fields {
 		info, err := g.FieldType(f)
 		if err != nil {
-			return nil, fmt.Errorf("column %s: %w", name, err)
+			err = fmt.Errorf("column %s: %w", name, err)
+			return nil, err
 		}
 		if info.Enum != nil {
 			enums[name] = info.Enum
