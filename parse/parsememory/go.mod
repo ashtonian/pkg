@@ -1,3 +1,4 @@
+// Deprecated: parse is renamed quarry; use github.com/ashtonian/pkg/quarry/quarrymem.
 module github.com/ashtonian/pkg/parse/parsememory
 
 go 1.27.0

@@ -1,5 +1,7 @@
 # parse/parsepgx
 
+> **Deprecated: parse is renamed quarry.** Import `github.com/ashtonian/pkg/quarry/quarrypgx` in place of `github.com/ashtonian/pkg/parse/parsepgx`, which has no further release; [parse's notice](../README.md) lists what else moved.
+
 parse's PostgreSQL provider, a module of its own: `github.com/ashtonian/pkg/parse/parsepgx`, which brings `github.com/jackc/pgx/v5` into the module graph of an application that requires it, and no other driver. `Open` opens a pgx pool from `Config`, with the limits its settings give, and returns the provider on it (`Database`). `New` opens a `*parse.Provider` over a `*pgxpool.Pool` the application opened itself. Every resource built on the provider (`parse.NewResource`) compiles for `filter.PostgresDialect` and runs its lists, facets, queries and updates on that pool, the statements of each step in one pgx batch. `Tx` wraps a transaction of the application's own for a resource to run in (`Resource.In`).
 
 The provider's API is the one every parse provider has: [`parsesql`](../parsesql/README.md) is SQLite's, and [`parseprovider`](../parseprovider/README.md) opens whichever an application's configuration names among those its binary links (`Choice`). Providers are alternatives chosen at startup: parse never moves data between them or runs one beside another.

@@ -1,3 +1,4 @@
+// Deprecated: parse is renamed quarry; use github.com/ashtonian/pkg/quarry/quarrycrdb.
 module github.com/ashtonian/pkg/parse/parsecrdb
 
 go 1.27.0

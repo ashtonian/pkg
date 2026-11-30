@@ -1,5 +1,7 @@
 # parse/internal/pgxconn
 
+> **Deprecated: parse is renamed quarry.** Import `github.com/ashtonian/pkg/quarry/internal/pgxconn` in place of `github.com/ashtonian/pkg/parse/internal/pgxconn`, which has no further release; [parse's notice](../../README.md) lists what else moved.
+
 ## Overview
 
 The pgx transport parse's two pgx providers share, [`parsepgx`](../../parsepgx/README.md) (PostgreSQL) and [`parsecrdb`](../../parsecrdb/README.md) (CockroachDB): a pgx pool, or a transaction on one, as the connection the SQL executor ([`internal/sqlexec`](../sqlexec/)) sends a resource's statements on. The two databases speak one wire protocol and answer these statements alike, so the providers differ only in their dialect, their settings, whether they run a transaction of their own again (CockroachDB's retries, `Config.Retry`) and what they wrap around the executor (CockroachDB's follower reads); everything pgx-specific is here, once.
