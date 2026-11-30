@@ -4,32 +4,40 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/ashtonian/pkg/quarry/core"
 )
 
 // Aliases an include's and an expansion's statements read their owners by,
 // beside the junction's (junctionAlias): the owners' rows, SQLite's JSON
 // array members they are read from, SQLite's junction rows an include
-// reads by its list of each owner's pairs, and PostgreSQL's first pairs of
-// one owner an expansion ranks.
+// reads by its list of each owner's pairs, SQLite's rows of each owner's
+// listed pairs and the JSON array members they are read from
+// (sqliteListed), and PostgreSQL's first pairs of one owner an expansion
+// ranks.
 const (
 	ownersAlias = "owners__"
 	keysAlias   = "keys__"
 	pairAlias   = "pair__"
+	listedAlias = "listed__"
+	eachAlias   = "each__"
 	pairsAlias  = "pairs__"
 )
 
 // The columns an include's and an expansion's statements compute, each
 // under ComputedColumnPrefix: the related key, a column per key column
 // (includeColumns), the owner's key, an expansion's rank of each pair
-// within its owner and whether the owner has pairs past the cap, and the
+// within its owner and whether the owner has pairs past the cap, the
 // junction's related key columns as PostgreSQL's expansion through a target
-// table reads them (ownerPairs.targetBody).
+// table reads them (ownerPairs.targetBody), and a column per key column of
+// an owner's listed pair as SQLite reads the rows it names (sqliteListed).
 const (
 	targetColumn = ComputedColumnPrefix + "target"
 	ownerColumn  = ComputedColumnPrefix + "owner"
 	rankColumn   = ComputedColumnPrefix + "rank"
 	moreColumn   = ComputedColumnPrefix + "more"
 	pairColumn   = ComputedColumnPrefix + "pair"
+	listedColumn = ComputedColumnPrefix + "listed"
 )
 
 // pairSpelling is how a dialect's reads of a relation with a target table
@@ -279,22 +287,62 @@ func sqliteFirstPairs(p ownerPairs, owners []string, limit string) (string, erro
 	return firstPairs, nil
 }
 
+// sqliteListed continues a FROM whose rows the list first correlates to
+// (sqliteFirstPairs, one owner's): it reads the list's pairs as rows under
+// eachAlias, and members are each key column of a listed pair as those
+// rows read it (sqliteArrayMembers). SQLite has no LATERAL; json_each over
+// the list gathered into one JSON array is how a statement reads a
+// correlated list row by row. CROSS JOIN, whose order SQLite keeps, runs
+// the list once for each row to its left, before any table joined after
+// it, which each listed pair then searches by key. A correlated IN list in
+// its place would leave the order to the planner, which scans a table of a
+// page or two and runs the list again for each row it scans, 2,000 lists
+// for an include of 25 owners over 80 target rows. JSON holds a listed
+// integer, real (to its 17 digits) and text as they were; it cannot hold a
+// decimal's, the BLOB DecimalOrder makes of it, so a decimal travels as its
+// hex and reads back through unhex.
+func sqliteListed(p ownerPairs, first string) (string, []string) {
+	types := p.field.Relation.TargetTypes
+	elements := make([]string, len(p.targets))
+	for i, target := range p.targets {
+		elements[i] = target
+		if types[i].Type == core.FieldTypeDecimal {
+			elements[i] = "hex(" + target + ")"
+		}
+	}
+	element := elements[0]
+	if len(elements) > 1 {
+		element = "json_array(" + strings.Join(elements, ", ") + ")"
+	}
+	each := " CROSS JOIN json_each((SELECT json_group_array(" + element + ") FROM (" + first + "))) AS " + eachAlias
+	members := sqliteArrayMembers(eachAlias+".value", len(p.targets))
+	for i, member := range members {
+		if types[i].Type == core.FieldTypeDecimal {
+			members[i] = "unhex(" + member + ")"
+		}
+	}
+	return each, members
+}
+
 // sqliteKeyedRows is the read of r's related rows of r.table by key, each
 // owner's first limit pairs naming them (sqliteFirstPairs): with is the
 // materialized CTE of the owners, read once each, with whether each has a
 // pair past the limit (moreColumn, a list of its pairs alone, one past the
-// limit), owners the owners as the statement reads them from it, from the
-// FROM joining each owner to its rows, and keys r.table's key columns. A
-// list of keys per owner yields no duplicate row and no row past the
-// limit. The table's key columns compare with the list as the include's
-// join compares them, by the columns' own collation, which the list's
-// values read back through its subquery's columns leave in force where the
-// list's own COLLATE BINARY would override it; the key's index then serves
-// the lookup.
+// limit), and owners the owners as a statement reads them from it; from is
+// the FROM of each owner's listed pairs (sqliteListed), one row each under
+// listedAlias, joined to the row each names, and listed the owners as its
+// rows read them; keys are r.table's key columns. A list of keys per owner
+// yields no duplicate row and no row past the limit. The listed pairs are
+// a subquery of their own so that the statement's bare names are the
+// related rows' columns and the computed ones alone: json_each's (id, key,
+// value, type, …) would make an expansion term's bare id ambiguous. Each
+// key column compares with its member as the include's join compares them,
+// by the column's own collation and affinity, a member having neither
+// (sqliteMember); the key's index then serves the lookup.
 type sqliteKeyedRows struct {
-	with, from string
-	owners     ownerRows
-	keys       []relatedKey
+	with, from     string
+	owners, listed ownerRows
+	keys           []relatedKey
 }
 
 func newSQLiteKeyedRows(d SQLiteDialect, r *pairRead, limit int) (sqliteKeyedRows, error) {
@@ -312,22 +360,35 @@ func newSQLiteKeyedRows(d SQLiteDialect, r *pairRead, limit int) (sqliteKeyedRow
 	for i, v := range owners.values {
 		defined[i] = v + " AS " + columns[i]
 	}
-	outer := ownerRows{values: prefixed(ownersAlias+".", columns), fields: owners.fields, types: owners.types}
-	outer.operands = sqliteOwnerOperands(d, outer)
-	first, err := sqliteFirstPairs(p, outer.operands, "LIMIT "+strconv.Itoa(limit))
+	materialized := ownerRows{values: prefixed(ownersAlias+".", columns), fields: owners.fields, types: owners.types}
+	materialized.operands = sqliteOwnerOperands(d, materialized)
+	first, err := sqliteFirstPairs(p, materialized.operands, "LIMIT "+strconv.Itoa(limit))
 	if err != nil {
 		return sqliteKeyedRows{}, err
 	}
-	keys := r.tableKeys()
-	operands := make([]string, len(keys))
-	for i, k := range keys {
-		operands[i] = k.operand
+	each, members := sqliteListed(p, first)
+	listedColumns := includeColumns(listedColumn, len(members))
+	passed := make([]string, 0, len(columns)+1+len(members))
+	for i, v := range materialized.values {
+		passed = append(passed, v+" AS "+columns[i])
 	}
+	passed = append(passed, ownersAlias+"."+moreColumn+" AS "+moreColumn)
+	for i, m := range members {
+		passed = append(passed, m+" AS "+listedColumns[i])
+	}
+	keys := r.tableKeys()
+	named := make([]string, len(keys))
+	for i, k := range keys {
+		named[i] = k.operand + " = " + listedAlias + "." + listedColumns[i]
+	}
+	listed := ownerRows{values: prefixed(listedAlias+".", columns), fields: owners.fields, types: owners.types}
 	rows := sqliteKeyedRows{
 		with: "WITH " + ownersAlias + " AS MATERIALIZED (SELECT " + strings.Join(defined, ", ") +
 			", EXISTS (SELECT 1 FROM (" + more + ")) AS " + moreColumn + " FROM " + owners.from + ") ",
-		from:   " FROM " + ownersAlias + " JOIN " + d.QuoteIdent(r.table) + " ON " + inList(operands, "SELECT "+strings.Join(p.targets, ", ")+" FROM ("+first+")"),
-		owners: outer,
+		from: " FROM (SELECT " + strings.Join(passed, ", ") + " FROM " + ownersAlias + each + ") " + listedAlias +
+			" CROSS JOIN " + d.QuoteIdent(r.table) + " ON " + strings.Join(named, " AND "),
+		owners: materialized,
+		listed: listed,
 		keys:   keys,
 	}
 	return rows, nil
@@ -389,7 +450,8 @@ func (d SQLiteDialect) includeSQL(r *pairRead) (string, error) {
 // as expandSQL reads its rows, with no columns of them: each owner's rows
 // of its first pairs to the cap, named by their keys and in their keys'
 // order, and for an owner with a pair past the cap a last row of no key,
-// which IncludeQuery.Scan reads as the cut list's.
+// read from the owners' rows, which IncludeQuery.Scan reads as the cut
+// list's.
 func sqliteTargetInclude(d SQLiteDialect, r *pairRead) (string, error) {
 	rows, err := newSQLiteKeyedRows(d, r, r.limit-1)
 	if err != nil {
@@ -399,8 +461,11 @@ func sqliteTargetInclude(d SQLiteDialect, r *pairRead) (string, error) {
 	ownerColumns := includeColumns(ownerColumn, len(rows.owners.values))
 	kept := make([]string, 0, len(ownerColumns)+2*len(rows.keys)+1)
 	past := make([]string, 0, cap(kept))
+	for i, text := range rows.listed.texts(d) {
+		kept = append(kept, text+" AS "+ownerColumns[i])
+	}
 	for i, text := range rows.owners.texts(d) {
-		kept, past = append(kept, text+" AS "+ownerColumns[i]), append(past, text+" AS "+ownerColumns[i])
+		past = append(past, text+" AS "+ownerColumns[i])
 	}
 	for i, k := range rows.keys {
 		kept, past = append(kept, k.value+" AS "+p.targets[i]), append(past, "NULL AS "+p.targets[i])
@@ -422,9 +487,10 @@ func sqliteTargetInclude(d SQLiteDialect, r *pairRead) (string, error) {
 // expandSQL reads, for each owner, the related rows its first r.limit
 // distinct pairs name, by their key, and whether the owner has more
 // (sqliteKeyedRows), in key order. The computed columns stay on the
-// owners' rows, never beside the related rows: SQLite resolves a name two
-// columns of a subquery share to the first of them, without an error, so
-// a table column of a computed column's name would be read in its place.
+// listed pairs' rows, never beside the related rows: SQLite resolves a
+// name two columns of a subquery share to the first of them, without an
+// error, so a table column of a computed column's name would be read in
+// its place.
 func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 	rows, err := newSQLiteKeyedRows(d, r, r.limit)
 	if err != nil {
@@ -439,9 +505,9 @@ func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 		terms[i] = c.Term
 	}
 	var b strings.Builder
-	b.WriteString(rows.with + "SELECT " + includeText(d, rows.owners.texts(d)) + ", " + includeText(d, texts) + ", " + ownersAlias + "." + moreColumn + ", " + strings.Join(terms, ", "))
+	b.WriteString(rows.with + "SELECT " + includeText(d, rows.listed.texts(d)) + ", " + includeText(d, texts) + ", " + listedAlias + "." + moreColumn + ", " + strings.Join(terms, ", "))
 	b.WriteString(rows.from)
-	b.WriteString(" ORDER BY " + strings.Join(append(rows.owners.order(d, rows.owners.values), orders...), ", "))
+	b.WriteString(" ORDER BY " + strings.Join(append(rows.listed.order(d, rows.listed.values), orders...), ", "))
 	expandSQL := b.String()
 	return expandSQL, nil
 }

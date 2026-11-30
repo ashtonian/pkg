@@ -36,6 +36,8 @@ func TestDriver_MeetsTheSQLiteMinimum(t *testing.T) {
 		{"row-value IN", `SELECT (1, 'b') IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each('[[1,"b"]]'))`, "1"},
 		{"window function", `SELECT row_number() OVER (ORDER BY k) FROM probe`, "1"},
 		{"NULLS FIRST", `SELECT k IS NULL FROM (SELECT k FROM probe UNION ALL SELECT NULL) ORDER BY k NULLS FIRST LIMIT 1`, "1"},
+		{"a materialized common table expression", `WITH m AS MATERIALIZED (SELECT k FROM probe) SELECT k FROM m`, "1"},
+		{"unhex", `SELECT hex(unhex('0aff'))`, "0AFF"},
 		{"the -> operator", `SELECT '{"a":[1, 2]}' -> '$.a'`, "[1,2]"},
 		{"a label compared as decoded", `SELECT json_extract('{"a\u003cb":1}', '$."a<b"')`, "1"},
 		{"an escaped double quote in a label", `SELECT json_set('{"x\".y":1}', '$."x\".y"', 2)`, `{"x\".y":2}`},

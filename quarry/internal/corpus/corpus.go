@@ -152,6 +152,7 @@ func sqlCases() []sqlCase {
 		// fixture's own insert fails.
 		{name: "IncludeReads_KeyColumnsAlone", only: []Kind{Postgres}, run: includeReadsKeyColumnsAlone},
 		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
+		{name: "IncludeReads_SmallTablesByKey", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsSmallTablesByKey},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
 		{name: "RelationE2E_Facet_TenantScoped", covers: []Capability{RelationFacets}, run: relationE2EFacetTenantScoped},
 		{name: "RelationE2E_Filter_CrossTenantBlocked", covers: []Capability{Tenants}, run: relationE2EFilterCrossTenantBlocked},

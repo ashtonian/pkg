@@ -142,9 +142,12 @@ func TestBuildExpandQuery(t *testing.T) {
 			`WHERE "j"."device_id" = %[1]s ` + spelling + `ORDER BY "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY `
 		assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT +"keys__"."value" AS quarry__owner, `+
 			`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `+"keys__"."value"`)+`LIMIT 1 OFFSET 100)) AS quarry__more FROM json_each(?1) AS "keys__") `+
-			`SELECT CAST(owners__.quarry__owner AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), owners__.quarry__more, "stock"."qty" `+
-			`FROM owners__ JOIN "stock" ON ("stock"."warehouse", "stock"."code") IN (SELECT quarry__target, quarry__target_1 FROM (`+fmt.Sprintf(first, "owners__.quarry__owner")+`LIMIT 100)) `+
-			`ORDER BY owners__.quarry__owner COLLATE BINARY, "stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY`,
+			`SELECT CAST(listed__.quarry__owner AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), listed__.quarry__more, "stock"."qty" `+
+			`FROM (SELECT owners__.quarry__owner AS quarry__owner, owners__.quarry__more AS quarry__more, `+
+			`json_extract(each__.value, '$[0]') AS quarry__listed, json_extract(each__.value, '$[1]') AS quarry__listed_1 `+
+			`FROM owners__ CROSS JOIN json_each((SELECT json_group_array(json_array(quarry__target, quarry__target_1)) FROM (`+fmt.Sprintf(first, "owners__.quarry__owner")+`LIMIT 100))) AS each__) listed__ `+
+			`CROSS JOIN "stock" ON "stock"."warehouse" = listed__.quarry__listed AND "stock"."code" = listed__.quarry__listed_1 `+
+			`ORDER BY listed__.quarry__owner COLLATE BINARY, "stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY`,
 			q.SQL)
 		assert.Equal(t, []any{`["d1"]`}, q.Args)
 		assert.Equal(t, "stock", q.Table)
@@ -254,8 +257,10 @@ func TestBuildIncludeQuery_TargetTable(t *testing.T) {
 	assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT +"keys__"."value" AS quarry__owner, `+
 		`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `+"keys__"."value"`)+`LIMIT 1 OFFSET 2)) AS quarry__more FROM json_each(?1) AS "keys__") `+
 		`SELECT CAST(include__.quarry__owner AS TEXT), CAST(include__.quarry__target AS TEXT) `+
-		`FROM (SELECT owners__.quarry__owner AS quarry__owner, "zones"."id" COLLATE BINARY AS quarry__target, 0 AS quarry__rank `+
-		`FROM owners__ JOIN "zones" ON "zones"."id" IN (SELECT quarry__target FROM (`+fmt.Sprintf(first, "owners__.quarry__owner")+`LIMIT 2)) `+
+		`FROM (SELECT listed__.quarry__owner AS quarry__owner, "zones"."id" COLLATE BINARY AS quarry__target, 0 AS quarry__rank `+
+		`FROM (SELECT owners__.quarry__owner AS quarry__owner, owners__.quarry__more AS quarry__more, +each__.value AS quarry__listed `+
+		`FROM owners__ CROSS JOIN json_each((SELECT json_group_array(quarry__target) FROM (`+fmt.Sprintf(first, "owners__.quarry__owner")+`LIMIT 2))) AS each__) listed__ `+
+		`CROSS JOIN "zones" ON "zones"."id" = listed__.quarry__listed `+
 		`UNION ALL SELECT owners__.quarry__owner AS quarry__owner, NULL AS quarry__target, 1 AS quarry__rank FROM owners__ WHERE owners__.quarry__more) include__ `+
 		`ORDER BY include__.quarry__owner COLLATE BINARY, include__.quarry__rank, include__.quarry__target`,
 		q.SQL)
