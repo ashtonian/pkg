@@ -1,6 +1,6 @@
 // Package pgtest gives a cookbook test a schema of its own on the PostgreSQL
 // server COOKBOOK_POSTGRES_DSN names, so tests share one server without
-// colliding. Its twin is parse/internal/dbtest, which serves parse's tests
+// colliding. Its twin is quarry/internal/dbtest, which serves quarry's tests
 // and which this module cannot import across the internal boundary: a change
 // to the semantics of one belongs in both.
 package pgtest
