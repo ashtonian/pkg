@@ -142,9 +142,12 @@ func TestBuildExpandQuery(t *testing.T) {
 			`WHERE "j"."device_id" = %[1]s ` + spelling + `ORDER BY "j"."warehouse_id" COLLATE BINARY, "j"."sku" COLLATE BINARY `
 		assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT +"keys__"."value" AS parse__owner, `+
 			`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `+"keys__"."value"`)+`LIMIT 1 OFFSET 100)) AS parse__more FROM json_each(?1) AS "keys__") `+
-			`SELECT CAST(owners__.parse__owner AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), owners__.parse__more, "stock"."qty" `+
-			`FROM owners__ JOIN "stock" ON ("stock"."warehouse", "stock"."code") IN (SELECT parse__target, parse__target_1 FROM (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 100)) `+
-			`ORDER BY owners__.parse__owner COLLATE BINARY, "stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY`,
+			`SELECT CAST(listed__.parse__owner AS TEXT), json_array(CAST("stock"."warehouse" COLLATE BINARY AS TEXT), CAST("stock"."code" COLLATE BINARY AS TEXT)), listed__.parse__more, "stock"."qty" `+
+			`FROM (SELECT owners__.parse__owner AS parse__owner, owners__.parse__more AS parse__more, `+
+			`json_extract(each__.value, '$[0]') AS parse__listed, json_extract(each__.value, '$[1]') AS parse__listed_1 `+
+			`FROM owners__ CROSS JOIN json_each((SELECT json_group_array(json_array(parse__target, parse__target_1)) FROM (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 100))) AS each__) listed__ `+
+			`CROSS JOIN "stock" ON "stock"."warehouse" = listed__.parse__listed AND "stock"."code" = listed__.parse__listed_1 `+
+			`ORDER BY listed__.parse__owner COLLATE BINARY, "stock"."warehouse" COLLATE BINARY, "stock"."code" COLLATE BINARY`,
 			q.SQL)
 		assert.Equal(t, []any{`["d1"]`}, q.Args)
 		assert.Equal(t, "stock", q.Table)
@@ -254,8 +257,10 @@ func TestBuildIncludeQuery_TargetTable(t *testing.T) {
 	assert.Equal(t, `WITH owners__ AS MATERIALIZED (SELECT +"keys__"."value" AS parse__owner, `+
 		`EXISTS (SELECT 1 FROM (`+fmt.Sprintf(first, `+"keys__"."value"`)+`LIMIT 1 OFFSET 2)) AS parse__more FROM json_each(?1) AS "keys__") `+
 		`SELECT CAST(include__.parse__owner AS TEXT), CAST(include__.parse__target AS TEXT) `+
-		`FROM (SELECT owners__.parse__owner AS parse__owner, "zones"."id" COLLATE BINARY AS parse__target, 0 AS parse__rank `+
-		`FROM owners__ JOIN "zones" ON "zones"."id" IN (SELECT parse__target FROM (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 2)) `+
+		`FROM (SELECT listed__.parse__owner AS parse__owner, "zones"."id" COLLATE BINARY AS parse__target, 0 AS parse__rank `+
+		`FROM (SELECT owners__.parse__owner AS parse__owner, owners__.parse__more AS parse__more, +each__.value AS parse__listed `+
+		`FROM owners__ CROSS JOIN json_each((SELECT json_group_array(parse__target) FROM (`+fmt.Sprintf(first, "owners__.parse__owner")+`LIMIT 2))) AS each__) listed__ `+
+		`CROSS JOIN "zones" ON "zones"."id" = listed__.parse__listed `+
 		`UNION ALL SELECT owners__.parse__owner AS parse__owner, NULL AS parse__target, 1 AS parse__rank FROM owners__ WHERE owners__.parse__more) include__ `+
 		`ORDER BY include__.parse__owner COLLATE BINARY, include__.parse__rank, include__.parse__target`,
 		q.SQL)

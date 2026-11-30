@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,22 +101,9 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "pair_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id"), text("state")}}, children)
 		b.load(t, db, sqlTable{name: "pair_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, targets)
 		b.load(t, db, sqlTable{name: "pair_owner_targets", columns: []sqlColumn{text("owner_id"), text("target_id")}}, pairs)
-		// codePoint is column as an index orders it in the include's
-		// order (CodePointOrder). CockroachDB's is the column itself: it
-		// orders a STRING by code point and reads the include's cast of a
-		// STRING as the column, while it keeps `((id)::STRING)` as an
-		// expression index on (id), from which its optimizer takes no
-		// ordering or span, so the include would scan the junction whole.
-		codePoint := func(column string) string {
-			if b.engine == Cockroach {
-				return column
-			}
-			order := b.dialect.CodePointOrder(column)
-			return order
-		}
 		dbtest.Exec(t, db,
-			"CREATE INDEX pair_children_owner ON pair_children (owner_id, "+codePoint("id")+")",
-			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+codePoint("target_id")+")",
+			"CREATE INDEX pair_children_owner ON pair_children (owner_id, "+b.codePointIndexed("id")+")",
+			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+b.codePointIndexed("target_id")+")",
 			// CockroachDB analyzes a table it is named.
 			"ANALYZE pair_owners", "ANALYZE pair_children", "ANALYZE pair_targets", "ANALYZE pair_owner_targets")
 		// The statements are typed by the tables' catalog, as a provider's
@@ -218,6 +206,113 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 					searchesEachOwnersFirstPairs(t, expandPlan, tc.search)
 					searchesOnly(t, expandPlan, tc.table)
 				}
+			})
+		}
+	})
+}
+
+// codePointIndexed is column as an index orders it in the include's order
+// (CodePointOrder). CockroachDB's is the column itself: it orders a STRING
+// by code point and reads the include's cast of a STRING as the column,
+// while it keeps `((id)::STRING)` as an expression index on (id), from
+// which its optimizer takes no ordering or span, so the include would scan
+// the junction whole.
+func (b sqlBackend) codePointIndexed(column string) string {
+	if b.engine == Cockroach {
+		return column
+	}
+	order := b.dialect.CodePointOrder(column)
+	return order
+}
+
+// An include and an expansion read a related table of a page or two by
+// its key, as they read a large one: SQLite runs each owner's list of
+// first pairs once, then searches the table for each row the list names.
+// Left the join order, its planner scans a table that small and runs each
+// owner's list again for every row it reads (sqliteListed). Each term reads
+// a bare id, which names the related table's column alone. PostgreSQL's
+// and CockroachDB's plans are not held: a planner reads a table of one
+// page whole where a search would read that page anyway.
+func includeReadsSmallTablesByKey(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		const owners, targets = 25, 8
+		var keys, children []core.Key
+		var ownerRows, childRows, targetRows, pairs [][]any
+		ownChildren, pairedTargets, childOwners := map[string][]string{}, map[string][]string{}, map[string][]string{}
+		for i := range targets {
+			targetRows = append(targetRows, []any{fmt.Sprintf("t%d", i)})
+		}
+		for i := range owners {
+			id := fmt.Sprintf("o%02d", i)
+			keys = append(keys, core.Key{id})
+			ownerRows = append(ownerRows, []any{id})
+			own := []string{id + "-a", id + "-b"}
+			childRows = append(childRows, []any{own[0], id}, []any{own[1], id})
+			children = append(children, core.Key{own[0]})
+			ownChildren[id] = own
+			childOwners[own[0]] = []string{id}
+			paired := []string{fmt.Sprintf("t%d", i%targets), fmt.Sprintf("t%d", (i+3)%targets)}
+			slices.Sort(paired)
+			pairs = append(pairs, []any{id, paired[0]}, []any{id, paired[1]})
+			pairedTargets[id] = paired
+		}
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
+		b.load(t, db, sqlTable{name: "small_owners", key: []string{"id"}, columns: []sqlColumn{text("id")}}, ownerRows)
+		b.load(t, db, sqlTable{name: "small_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id")}}, childRows)
+		b.load(t, db, sqlTable{name: "small_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, targetRows)
+		b.load(t, db, sqlTable{name: "small_pairs", columns: []sqlColumn{text("owner_id"), text("target_id")}}, pairs)
+		dbtest.Exec(t, db,
+			"CREATE INDEX small_children_owner ON small_children (owner_id, "+b.codePointIndexed("id")+")",
+			"CREATE INDEX small_pairs_owner ON small_pairs (owner_id, "+b.codePointIndexed("target_id")+")",
+			"ANALYZE small_owners", "ANALYZE small_children", "ANALYZE small_targets", "ANALYZE small_pairs")
+		// The statements are typed by the tables' catalog, as a provider's
+		// are: CockroachDB's dialect compares no text key column without it.
+		b = b.typed(t, db)
+		for _, tc := range []struct {
+			name   string
+			field  *filter.FieldSchema
+			owners []core.Key
+			want   map[string][]string
+			// table is the expansion's table; named what SQLite's include
+			// reads by key: a has-many's junction rows (pair__), any other
+			// relation's target rows.
+			table, named string
+		}{
+			{name: "has-many", field: pairField("small_owners", hasManyOf("small_children")), owners: keys, want: ownChildren, table: "small_children", named: "pair__"},
+			{name: "many-to-many", field: pairField("small_owners", manyToManyOf("small_pairs", "small_targets")), owners: keys, want: pairedTargets, table: "small_targets", named: "small_targets"},
+			{name: "belongs-to", field: pairField("small_children", belongsToOf("small_children", "small_owners")), owners: children, want: childOwners, table: "small_owners", named: "small_owners"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				capped := filter.WithMaxIncludePerRelation(10)
+				want := filter.IncludeRows{IDs: tc.want}
+				include, err := filter.BuildIncludeQuery(tc.field, b.dialect, tc.owners, capped)
+				require.NoError(t, err)
+				assert.Equal(t, want, includeRows(t, db, include))
+
+				columns := []filter.ExpandColumn{{Name: "id", Term: "id"}}
+				expand, err := filter.BuildExpandQuery(tc.field, b.dialect, tc.owners, columns, capped)
+				require.NoError(t, err)
+				expanded, values, err := expandedPairs(t, db, expand, len(columns))
+				require.NoError(t, err, expand.SQL)
+				assert.Equal(t, want, expanded)
+				var named, read []string
+				for _, ids := range tc.want {
+					named = append(named, ids...)
+				}
+				for _, row := range values {
+					read = append(read, row[0])
+				}
+				assert.ElementsMatch(t, named, read, "a term's bare id is the related row's: %s", expand.SQL)
+
+				if b.engine != SQLite {
+					return
+				}
+				searchesOnly(t, sqlitePlanNodes(t, db, include.SQL, include.Args), tc.named)
+				searchesOnly(t, sqlitePlanNodes(t, db, expand.SQL, expand.Args), tc.table)
 			})
 		}
 	})
