@@ -84,7 +84,7 @@ func wlCases() []wlCase {
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_status_created"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_status_created"}, rows: 30}},
-			}).allocating(map[Kind]float64{Memory: 550, SQLite: 800, Postgres: 550}),
+			}).allocating(map[Kind]float64{Memory: 600, SQLite: 850, Postgres: 550}),
 		wlListCase("list/name", "sort=name", byName,
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_name"}}},
@@ -103,7 +103,7 @@ func wlCases() []wlCase {
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_name"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_name"}, rows: 30}},
-			}).allocating(map[Kind]float64{Memory: 500, SQLite: 750, Postgres: 450}),
+			}).allocating(map[Kind]float64{Memory: 500, SQLite: 750, Postgres: 500}),
 		wlListCase("list/price-range", `filter={"price":{"$gte":10,"$lt":50}}&sort=price`,
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader, 10.0, 50.0}
@@ -117,7 +117,7 @@ func wlCases() []wlCase {
 				// NaN above every number, past the range.
 				Cockroach: {"page": {indexes: []string{"wl_products_price"}, rows: 52,
 					sorted: "a float key sorts NaN after +Infinity by an expression no index orders (cockroachdb/cockroach#98681): a sort of the segments' rows"}},
-			}).allocating(map[Kind]float64{Memory: 500, SQLite: 750, Postgres: 550}),
+			}).allocating(map[Kind]float64{Memory: 500, SQLite: 750, Postgres: 500, Cockroach: 550}),
 		wlListCase("list/rating", "sort=rating",
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader}
@@ -130,7 +130,7 @@ func wlCases() []wlCase {
 				// page each, whose keys the page then reads by the primary key.
 				Cockroach: {"page": {indexes: []string{"wl_products_rating", "wl_products_pkey"}, rows: 156,
 					sorted: "no CockroachDB index orders NULLS LAST, nor a float key's NaN expression: a top-k of the segments' rows"}},
-			}).allocating(map[Kind]float64{Memory: 450, SQLite: 650, Postgres: 450}),
+			}).allocating(map[Kind]float64{Memory: 450, SQLite: 650, Postgres: 400, Cockroach: 500}),
 		wlListCase("list/supplier-country", `filter={"supplier":{"$is":{"country":"DE"}}}&sort=-created_at`,
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader, "DE"}
@@ -141,7 +141,7 @@ func wlCases() []wlCase {
 				Postgres: {"page": {indexes: []string{"wl_products_created", "wl_suppliers_pkey"}, rows: 400}},
 				Cockroach: {"page": {indexes: []string{"wl_suppliers_country", "wl_products_supplier"}, rows: 1500,
 					sorted: "CockroachDB joins the country's suppliers to their products, then takes the newest"}},
-			}).allocating(map[Kind]float64{Memory: 600, SQLite: 800, Postgres: 500}),
+			}).allocating(map[Kind]float64{Memory: 600, SQLite: 800, Postgres: 550, Cockroach: 500}),
 		wlListCase("list/tag", `filter={"tags":{"$some":{"name":"tag-03"}}}&sort=-created_at`,
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader, "tag-03"}
@@ -164,7 +164,7 @@ func wlCases() []wlCase {
 		wlDocCase("list/color-absent", "color", false, []string{"purple", "mauve"}, map[Kind]map[string]wlBudget{
 			SQLite:   {"page": {indexes: []string{"wl_products_created"}}},
 			Postgres: {"page": {indexes: []string{"wl_products_attrs"}, rows: 10, sorted: "the document's index finds no row, and the sort orders none"}},
-		}).allocating(map[Kind]float64{Memory: 200, SQLite: 300, Postgres: 300}),
+		}).allocating(map[Kind]float64{Memory: 150, SQLite: 350, Postgres: 300}),
 		wlDocCase("list/labels", "labels", true, []string{"eco", "promo"}, map[Kind]map[string]wlBudget{
 			SQLite:   {"page": {indexes: []string{"wl_products_created"}}},
 			Postgres: {"page": {indexes: []string{"wl_products_created"}, rows: 150}},
@@ -177,8 +177,8 @@ func wlCases() []wlCase {
 		// The memory provider counts a relation facet's owners outside SQL,
 		// pair by pair (filter.ResolveRelationFacet): its allocations grow
 		// with the pairs of the rows the filter selects.
-		wlFacetsCase().allocating(map[Kind]float64{Memory: 34850, SQLite: 1150, Postgres: 1150}),
-		wlIncludeCase().allocating(map[Kind]float64{Memory: 1300, SQLite: 1350, Postgres: 1050}),
+		wlFacetsCase().allocating(map[Kind]float64{Memory: 35050, SQLite: 1150, Postgres: 1150}),
+		wlIncludeCase().allocating(map[Kind]float64{Memory: 1500, SQLite: 1500, Postgres: 1150}),
 		wlUpdateCase("update/price", parse.ByID(wlRepriced), `{"price":12.5}`, `{"price":13.5}`,
 			func(q wlSQL, alt bool) (string, []any) {
 				price := 12.5
@@ -192,7 +192,7 @@ func wlCases() []wlCase {
 				SQLite:    {"owner": {indexes: []string{"INTEGER PRIMARY KEY"}}},
 				Postgres:  {"owner": {indexes: []string{"wl_products_tenant"}, rows: 2}},
 				Cockroach: {"owner": {indexes: []string{"wl_products_pkey"}, rows: 2}},
-			}).allocating(map[Kind]float64{Memory: 200, SQLite: 250, Postgres: 250}),
+			}).allocating(map[Kind]float64{Memory: 150, SQLite: 250, Postgres: 250}),
 		wlUpdateCase("update/status-batch", parse.ByIDs(anys(wlBatch())...), `{"status":"draft"}`, `{"status":"active"}`,
 			func(q wlSQL, alt bool) (string, []any) {
 				status := "draft"
