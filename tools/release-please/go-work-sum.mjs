@@ -1,7 +1,7 @@
 // The go-work-sum plugin, named in release-please-config.json's plugins. A
 // release pull request raises workspace modules' requirements on modules it
-// releases (the provider modules' parse requirement). In workspace mode the
-// go command checks the go.mod of each required version, and records its
+// releases. In workspace mode the go command checks the go.mod of each
+// required version go.work does not replace with a directory, and records its
 // checksum in go.work.sum when no workspace module's go.sum holds it, which
 // none can for a version not yet tagged unless it was written by hand: every
 // build after the release would change go.work.sum. The plugin adds those

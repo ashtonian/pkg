@@ -1,0 +1,717 @@
+package quarry
+
+import (
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/patch"
+)
+
+// RelatedResource is a resource a relation leads to. Every *Resource[U] is
+// one; the interface is sealed so a relation's target always owns its key,
+// tenancy, soft deletion and filter schema.
+type RelatedResource interface {
+	Table() string
+	Provider() *Provider
+	PrimaryKeyColumns() []string
+	TenantColumnName() string
+	DeletedColumnName() string
+	FilterSchema() *filter.ResourceSchema
+	// liveFilterSchema is the target's own filter schema, not a copy: a
+	// relation filters its target with the schema the target parses with,
+	// relations the target declares later included.
+	liveFilterSchema() *filter.ResourceSchema
+	columnType(name string) (reflect.Type, bool)
+	columnTypeInfo(name string) core.TypeInfo
+	columnWire(name string) core.Wire
+	computed(column string) bool
+	isView() bool
+	tenantGraph() *tenantNode
+	admits(column string, need columnAccess) error
+	// relatedRows is the target as an expansion reads its rows
+	// (Expandable).
+	relatedRows() expandTarget
+}
+
+func (r *resourceCore) liveFilterSchema() *filter.ResourceSchema { return r.filterSchema }
+
+func (r *resourceCore) isView() bool { return r.view }
+
+func (r *resourceCore) columnType(name string) (reflect.Type, bool) {
+	t, ok := r.tableColumns[name]
+	return t, ok
+}
+
+// columnWire is the wire form of the field holding column (core.Field.Wire).
+func (r *resourceCore) columnWire(name string) core.Wire {
+	f, ok := r.columnFields[name]
+	if ok {
+		columnWire := f.Wire()
+		return columnWire
+	}
+	return ""
+}
+
+// Relation is a declared relation: HasMany, BelongsTo or
+// ManyToMany, then Resource.Relate.
+type Relation struct {
+	kind       core.RelationKind
+	target     RelatedResource
+	foreignKey []string
+	references []string
+	through    Junction
+	policy     bool
+	indexed    bool
+	includable bool
+	facetable  bool
+	writable   bool
+	expandable bool
+	// expandLimit is the most related rows an expansion carries per owner
+	// (ExpandLimit); nil is DefaultExpandLimit.
+	expandLimit *int
+	// label and description are the relation field's discovery metadata,
+	// as the label and description tags are a column's.
+	label, description string
+}
+
+// RelationOption configures a Relation.
+type RelationOption func(*Relation)
+
+// KeyColumns names the columns a relation correlates a key on: one
+// column's name, or a key of several columns' names in key order.
+type KeyColumns interface{ ~string | ~[]string }
+
+// columnNames is columns as a list of names.
+func columnNames[K KeyColumns](columns K) []string {
+	v := reflect.ValueOf(columns)
+	kind := v.Kind()
+	if kind == reflect.String {
+		names := []string{v.String()}
+		return names
+	}
+	out := make([]string, v.Len())
+	for i := range out {
+		out[i] = v.Index(i).String()
+	}
+	return out
+}
+
+// Junction is a many-to-many's pair table: Source holds the owner's key,
+// Target the target's, each a column per key column in key order, and
+// Tenant (optional) the tenant of each pair.
+type Junction struct {
+	Table          string
+	Source, Target []string
+	Tenant         string
+}
+
+// Through names a many-to-many's pair table and its owner and target key
+// columns: a column each for one-column keys, a list in key order for a
+// key of several.
+func Through[S, T KeyColumns](table string, source S, target T) Junction {
+	junction := Junction{Table: table, Source: columnNames(source), Target: columnNames(target)}
+	return junction
+}
+
+// HasMany relates each owner to the target rows whose foreignKey holds the
+// owner's key (devices have commands: commands.device_id); a key of
+// several columns takes a foreign key of as many, paired in key order.
+func HasMany[K KeyColumns](target RelatedResource, foreignKey K, opts ...RelationOption) Relation {
+	hasMany := newRelation(core.HasMany, target, columnNames(foreignKey), opts)
+	return hasMany
+}
+
+// BelongsTo relates each owner to the target row its foreignKey columns
+// name (a command belongs to a device: commands.device_id); a target key
+// of several columns takes a foreign key of as many, paired in key order.
+func BelongsTo[K KeyColumns](target RelatedResource, foreignKey K, opts ...RelationOption) Relation {
+	belongsTo := newRelation(core.BelongsTo, target, columnNames(foreignKey), opts)
+	return belongsTo
+}
+
+// ManyToMany relates owners and targets through a pair table.
+func ManyToMany(target RelatedResource, through Junction, opts ...RelationOption) Relation {
+	r := newRelation(core.ManyToMany, target, nil, opts)
+	r.through = through
+	return r
+}
+
+func newRelation(kind core.RelationKind, target RelatedResource, fk []string, opts []RelationOption) Relation {
+	r := Relation{kind: kind, target: target, foreignKey: fk}
+	for _, opt := range opts {
+		opt(&r)
+	}
+	return r
+}
+
+// References names the columns a foreign key holds when they are not the
+// referenced resource's key: the owner's for a has-many, the target's for a
+// belongs-to, paired with the foreign key's columns in order.
+func References(columns ...string) RelationOption {
+	references := func(r *Relation) { r.references = slices.Clone(columns) }
+	return references
+}
+
+// PolicyScoped holds the related rows to the server's policy for the target
+// table (Scope.Related) instead of the request's tenant: a relation to rows
+// another tenant shares, such as platform-wide device types.
+func PolicyScoped() RelationOption {
+	policyScoped := func(r *Relation) { r.policy = true }
+	return policyScoped
+}
+
+// Indexed declares that an index leads with the correlation columns — the
+// has-many's foreign key, or the pair table's owner columns — so the
+// relation costs as an indexed field. A belongs-to correlates on the
+// target's key and is always indexed.
+func Indexed() RelationOption {
+	indexed := func(r *Relation) { r.indexed = true }
+	return indexed
+}
+
+// Includable lets a list include the related rows' keys (`include=name`):
+// a has-many's children, a many-to-many's targets, as visible to the
+// request. A belongs-to's key is the owner's own foreign-key column.
+func Includable() RelationOption {
+	includable := func(r *Relation) { r.includable = true }
+	return includable
+}
+
+// Facetable lets a list count its rows per related key (`facets=name`):
+// distinct owners per visible child or target. A belongs-to facets through
+// its foreign-key column.
+func Facetable() RelationOption {
+	facetable := func(r *Relation) { r.facetable = true }
+	return facetable
+}
+
+// DefaultExpandLimit is the most related rows an expansion of a relation
+// carries per owner (ExpandLimit overrides it): fewer than an include's
+// DefaultMaxIncludePerRelation keys, as a row weighs more than its key.
+const DefaultExpandLimit = 20
+
+// Expandable lets a list carry the related rows beside their keys
+// (`expand=name`, ListRequest.Expand): a has-many's children, a
+// many-to-many's targets or a belongs-to's target, as visible to the
+// request, each the target resource's row under the relation's own field
+// mask (`fields[name]=…`). The page's _relations name each owner's related
+// keys, a belongs-to's included, capped at ExpandLimit an owner and at the
+// owner's share of the rows a page expands (MaxExpandRows), and _expanded
+// holds the rows they name, once each. An expansion is one hop: the rows
+// carry no includes or expansions of their own. A belongs-to expands
+// through its target's key, which its foreign key must reference.
+func Expandable() RelationOption {
+	expandable := func(r *Relation) { r.expandable = true }
+	return expandable
+}
+
+// ExpandLimit caps the related rows an Expandable relation's expansion
+// carries per owner at n, which is positive; the default is
+// DefaultExpandLimit.
+func ExpandLimit(n int) RelationOption {
+	expandLimit := func(r *Relation) { r.expandLimit = &n }
+	return expandLimit
+}
+
+// Writable lets a patch change a many-to-many's membership (replace, add,
+// remove of target keys): pairs are made only with targets the request may
+// relate, and removed only from them. A pair is written as its key columns
+// and tenant alone: any other column of the pair table takes its default.
+func Writable() RelationOption {
+	writable := func(r *Relation) { r.writable = true }
+	return writable
+}
+
+// Describe gives the relation field the label and description schema
+// discovery serves for it, as the `label` and `description` tags do for a
+// column's field.
+func Describe(label, description string) RelationOption {
+	describe := func(r *Relation) { r.label, r.description = label, description }
+	return describe
+}
+
+// Relate declares a relation named name on r: requests filter by it with
+// the target's own filter (`$some`, `$none`, `$is`, `$is_not`) or by the
+// target's key; the target's computed columns (ReadExpr) compile there as
+// the target's expressions. The target must be built on r's provider
+// (ErrProviderMismatch): a relation joins tables of one database. Columns are checked
+// against both resources' types, and the tenant columns r and every
+// resource relating to it then reach, at any depth, against each other:
+// one request binds one tenant to all of them. Declare every relation
+// before the resources serve requests; Relate changes the tenant key of
+// every resource that reaches r, so it is not safe for concurrent use with
+// any of them. A view (WithPaths, In), a value for one request, neither
+// declares a relation nor is one's target: relate the resources it is
+// derived from.
+func (r *resourceCore) Relate(name string, rel Relation) error {
+	if r.view {
+		err := fmt.Errorf("quarry: %s: relation %q: a view (WithPaths, In) declares no relations; relate the resource it is derived from", r.table, name)
+		return err
+	}
+	if !core.IsIdentifier(name) {
+		err := fmt.Errorf("quarry: %s: relation name %q is not an identifier", r.table, name)
+		return err
+	}
+	fs := r.filterSchema
+	_, ok := fs.Fields[name]
+	if ok {
+		err := fmt.Errorf("quarry: %s: relation %q names an existing field", r.table, name)
+		return err
+	}
+	_, ok = fs.SystemFields[name]
+	if ok {
+		err := fmt.Errorf("quarry: %s: relation %q names a system field", r.table, name)
+		return err
+	}
+	// Refused here rather than as ambiguous later: a relation under a name
+	// policies already resolve would change what those policies constrain.
+	_, ok, _ = fs.PolicyField(name)
+	if ok {
+		err := fmt.Errorf("quarry: %s: relation %q is a name server policies resolve (filter.ResourceSchema.PolicyField)", r.table, name)
+		return err
+	}
+	if rel.target == nil {
+		err := fmt.Errorf("quarry: %s: relation %q has no target", r.table, name)
+		return err
+	}
+	if rel.target.isView() {
+		err := fmt.Errorf("quarry: %s: relation %q: the target is a view (WithPaths, In), a value for one request; relate the resource it is derived from", r.table, name)
+		return err
+	}
+	provider := rel.target.Provider()
+	if provider != r.provider {
+		err := fmt.Errorf("quarry: %s: relation %q: target %s: %w", r.table, name, rel.target.Table(), ErrProviderMismatch)
+		return err
+	}
+	rs, err := r.relationSchema(name, rel)
+	if err != nil {
+		return err
+	}
+	err = r.checkRelationKeys(name, rs, rel.target)
+	if err != nil {
+		return err
+	}
+	// The source columns hold the owner's columns, the target columns the
+	// target's key, each in its column's type.
+	rs.SourceTypes = make([]core.TypeInfo, len(rs.SourceColumns))
+	for i, c := range rs.OwnerColumns() {
+		rs.SourceTypes[i] = r.columnTypeInfo(c)
+	}
+	rs.TargetTypes = make([]core.TypeInfo, len(rs.TargetColumns))
+	for i, c := range rel.target.PrimaryKeyColumns() {
+		rs.TargetTypes[i] = rel.target.columnTypeInfo(c)
+	}
+	err = rs.Check()
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+		return err
+	}
+	for _, c := range rs.OwnerColumns() {
+		if r.computed(c) {
+			err = computedCorrelation(r.table, name, c)
+			return err
+		}
+	}
+	if rel.kind != core.ManyToMany {
+		for _, c := range rs.SourceColumns {
+			if rel.target.computed(c) {
+				err = fmt.Errorf("quarry: %s: relation %q correlates on %s's computed column %q", r.table, name, rel.target.Table(), c)
+				return err
+			}
+		}
+	}
+	if rel.includable && rel.kind == core.BelongsTo {
+		err = fmt.Errorf("quarry: %s: relation %q: a belongs-to's key is the owner's foreign key; it is not included", r.table, name)
+		return err
+	}
+	matched := rel.includable && !slices.Equal(rs.OwnerColumns(), r.pk)
+	if matched {
+		err = fmt.Errorf("quarry: %s: relation %q: an include groups related keys by the owner's key (%s), and the relation correlates on %s",
+			r.table, name, strings.Join(r.pk, ", "), strings.Join(rs.OwnerColumns(), ", "))
+		return err
+	}
+	matched = rel.facetable && (rel.kind == core.BelongsTo || !slices.Equal(rs.OwnerColumns(), r.pk))
+	if matched {
+		err = fmt.Errorf("quarry: %s: relation %q: a facet counts owners per key of a relation on the owner's key; facet a belongs-to by its foreign-key column", r.table, name)
+		return err
+	}
+	err = r.checkExpandable(name, rel, rs)
+	if err != nil {
+		return err
+	}
+	if rel.writable {
+		if rel.kind != core.ManyToMany {
+			err = fmt.Errorf("quarry: %s: relation %q: only a many-to-many's membership is written through its owner; a belongs-to writes its foreign-key column", r.table, name)
+			return err
+		}
+		if rs.TenantColumn != "" && r.tenant == "" && rs.TargetTenant == "" {
+			err = fmt.Errorf("quarry: %s: relation %q: the pair table's tenant cannot be taken from the owner or the target", r.table, name)
+			return err
+		}
+		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
+			_, taken := schema.Path(core.FormatPointer(name))
+			if taken {
+				err = fmt.Errorf("quarry: %s: relation %q names an existing patch path", r.table, name)
+				return err
+			}
+		}
+	}
+	// The relation's keys are the target's key, in its columns' types and
+	// wire forms: the filter shorthands and the membership patch both take
+	// them so.
+	targetKey := rel.target.PrimaryKeyColumns()
+	keys := make([]patch.RelationKey, len(targetKey))
+	for i, c := range targetKey {
+		typ, _ := rel.target.columnType(c)
+		keys[i] = patch.RelationKey{Type: typ, Wire: rel.target.columnWire(c)}
+	}
+	var membership *patch.PathSchema
+	if rel.writable {
+		membership, err = patch.RelationPath(rs, keys...)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+			return err
+		}
+	}
+	err = r.checkRelation(name, rs, rel.target, rel.includable || rel.facetable || rel.expandable)
+	if err != nil {
+		return err
+	}
+	t := rel.target
+	field := &filter.FieldSchema{
+		ExternalName:     name,
+		AllowedOperators: relationOperators(rel.kind, len(keys)),
+		Indexed:          rel.indexed || rel.kind == core.BelongsTo,
+		Includable:       rel.includable,
+		Facetable:        rel.facetable,
+		Expandable:       rel.expandable,
+		ExpandLimit:      rel.limitOfExpansion(),
+		Label:            rel.label,
+		Description:      rel.description,
+		Relation:         rs,
+		Related:          t.liveFilterSchema(),
+		RelatedBy:        r.correlationFields(rs.OwnerColumns()),
+	}
+	if len(keys) == 1 {
+		key := core.TypeOf(keys[0].Type)
+		field.DataType, field.NumberKind, field.Wire = key.Type, key.NumberKind, keys[0].Wire
+		// A database enum's target keys are its labels, ordered by
+		// position, and a filter names no other.
+		field.Enum = rs.TargetTypes[0].Enum
+		if field.Enum != nil {
+			field.EnumValues = field.Enum.Labels()
+		}
+	} else {
+		// A key of several columns is no one value: the field compares
+		// none, and includes and facets name each key by its text.
+		field.DataType = core.FieldTypeArray
+	}
+	// The schema with the relation, as WithPaths checks the fields it adds:
+	// a parameter the endpoint reads itself may not be a flat filter on it.
+	related := *fs
+	related.Fields = maps.Clone(fs.Fields)
+	related.Fields[name] = field
+	err = r.checkQueryParams(&related)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+		return err
+	}
+	addEdge, err := r.tenantNode.relate(t.tenantGraph(), rel.policy)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+		return err
+	}
+	// The last check: past it nothing fails, so neither the graph nor the
+	// provider's tables hold a relation the resource does not declare.
+	desc := *r.desc
+	desc.Schema = &related
+	err = r.declare(&desc)
+	if err != nil {
+		return err
+	}
+	addEdge()
+	fs.Fields[name] = field
+	if rel.expandable {
+		r.expansions[name] = r.newExpansion(field, rel)
+	}
+	// Deferred past the membership paths, so a document built at the new
+	// count holds them too.
+	defer r.doc.changed()
+	if membership != nil {
+		// The name is an identifier the schemas do not hold (checked above),
+		// so adding its path cannot fail.
+		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
+			err = schema.AddPath(core.FormatPointer(name), membership)
+			if err != nil {
+				err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// relationOperators are the operators of a relation field of kind whose
+// target key has width columns: the key comparisons, which a key of several
+// columns has none of, the NULL tests, and the relation predicates.
+func relationOperators(kind core.RelationKind, width int) []filter.FilterOperator {
+	var ops []filter.FilterOperator
+	if width == 1 {
+		ops = append(ops, filter.OpEq, filter.OpNe, filter.OpIn, filter.OpNin)
+	}
+	ops = append(ops, filter.OpNull, filter.OpNotNull)
+	if kind == core.BelongsTo {
+		ops = append(ops, filter.OpIs, filter.OpIsNot)
+		return ops
+	}
+	ops = append(ops, filter.OpSome, filter.OpNone)
+	return ops
+}
+
+// correlationFields are the owner's fields for columns, in order
+// (correlationField).
+func (r *resourceCore) correlationFields(columns []string) []*filter.FieldSchema {
+	out := make([]*filter.FieldSchema, len(columns))
+	for i, c := range columns {
+		out[i] = r.correlationField(c)
+	}
+	return out
+}
+
+// correlationField is the owner's field for column: its system field, a
+// filter field over the column, or one typed from T.
+func (r *resourceCore) correlationField(column string) *filter.FieldSchema {
+	fs := r.filterSchema
+	systemField, ok := fs.SystemFields[column]
+	if ok {
+		return systemField
+	}
+	for _, f := range fs.Fields {
+		matched := f.Relation == nil && f.Path == nil && f.RowColumn() == column
+		if matched {
+			return f
+		}
+	}
+	info := r.columnTypeInfo(column)
+	correlationField := &filter.FieldSchema{ExternalName: column, Table: r.table, Column: column, DataType: info.Type, NumberKind: info.NumberKind, Enum: info.Enum}
+	return correlationField
+}
+
+// checkRelationKeys refuses a relation whose rows correlate on a column
+// of no scalar type (core.IsKeyType), which has no equality to join by:
+// each owner correlation column, each target key column and, for a
+// has-many or belongs-to, each target correlation column. A has-many's or
+// belongs-to's paired columns must also be of one type, a string and a
+// UUID, which a string may hold, alike, or SQL could not compare them as
+// the type compares. target is nil for a pair table declared by tag, whose
+// target keys the field's element type declares (filter.GenerateSchema
+// refuses one that is no scalar).
+func (r *resourceCore) checkRelationKeys(name string, rs *core.RelationSchema, target RelatedResource) error {
+	type column struct {
+		table, name string
+		typ         reflect.Type
+		ok          bool
+	}
+	var columns []column
+	for _, c := range rs.OwnerColumns() {
+		typ, ok := r.tableColumns[c]
+		columns = append(columns, column{r.table, c, typ, ok})
+	}
+	if target != nil {
+		targetColumns := target.PrimaryKeyColumns()
+		if rs.Kind != core.ManyToMany {
+			targetColumns = append(targetColumns, rs.SourceColumns...)
+		}
+		for _, c := range targetColumns {
+			typ, ok := target.columnType(c)
+			columns = append(columns, column{target.Table(), c, typ, ok})
+		}
+	}
+	for _, c := range columns {
+		if !c.ok {
+			err := fmt.Errorf("quarry: %s: relation %q: %q is not a column of %s", r.table, name, c.name, c.table)
+			return err
+		}
+		info := core.TypeOf(c.typ)
+		if !core.IsKeyType(info.Type) {
+			err := fmt.Errorf("quarry: %s: relation %q: %s.%s is %s; a relation correlates on scalar keys", r.table, name, c.table, c.name, info.Type)
+			return err
+		}
+	}
+	if target == nil || rs.Kind == core.ManyToMany {
+		return nil
+	}
+	for i, owner := range rs.OwnerColumns() {
+		source := rs.SourceColumns[i]
+		ownerType, _ := r.tableColumns[owner]
+		sourceType, _ := target.columnType(source)
+		o, s := core.TypeOf(ownerType).Type, core.TypeOf(sourceType).Type
+		kind := keyKind(o)
+		fieldType := keyKind(s)
+		if kind != fieldType {
+			err := fmt.Errorf("quarry: %s: relation %q: %s.%s is %s and %s.%s, its pair, is %s; paired columns hold one kind of key",
+				r.table, name, r.table, owner, o, target.Table(), source, s)
+			return err
+		}
+	}
+	return nil
+}
+
+// keyKind is the type a paired key column of type t compares as: a UUID as
+// the text a string key may hold, any other type as itself.
+func keyKind(t core.FieldType) core.FieldType {
+	if t == core.FieldTypeUUID {
+		return core.FieldTypeString
+	}
+	return t
+}
+
+// MustRelate is Relate for startup declarations; it panics on a
+// declaration error.
+func (r *resourceCore) MustRelate(name string, rel Relation) {
+	err := r.Relate(name, rel)
+	if err != nil {
+		panic(err)
+	}
+}
+
+// relationSchema checks rel's columns against r and its target and
+// describes the correlation.
+func (r *resourceCore) relationSchema(name string, rel Relation) (*core.RelationSchema, error) {
+	t := rel.target
+	fail := func(format string, args ...any) error {
+		err := fmt.Errorf("quarry: %s: relation %q: %s", r.table, name, fmt.Sprintf(format, args...))
+		return err
+	}
+	ownerHas := func(col string) bool {
+		_, ok := r.tableColumns[col]
+		ownerHas := ok && core.IsIdentifier(col)
+		return ownerHas
+	}
+	targetHas := func(col string) bool {
+		_, ok := t.columnType(col)
+		targetHas := ok && core.IsIdentifier(col)
+		return targetHas
+	}
+	targetKey := t.PrimaryKeyColumns()
+	targetTenant := t.TenantColumnName()
+	if rel.policy {
+		targetTenant = "" // the target's policy decides its rows
+	}
+
+	switch rel.kind {
+	case core.HasMany:
+		local, held := rel.references, "references"
+		if len(local) == 0 {
+			local, held = slices.Clone(r.pk), r.table+"'s key"
+		}
+		err := pairColumns("foreign key", rel.foreignKey, held, local)
+		if err != nil {
+			err = fail("%v", err)
+			return nil, err
+		}
+		for _, c := range local {
+			if !ownerHas(c) {
+				err = fail("references %q, which is not a column of %s", c, r.table)
+				return nil, err
+			}
+		}
+		for _, c := range rel.foreignKey {
+			if !targetHas(c) {
+				err = fail("foreign key %q is not a column of %s", c, t.Table())
+				return nil, err
+			}
+		}
+		relationSchema := &core.RelationSchema{
+			Kind: core.HasMany, JoinTable: t.Table(), SourceColumns: slices.Clone(rel.foreignKey), TargetColumns: targetKey,
+			OwnerKey: local, TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+		}
+		return relationSchema, nil
+	case core.BelongsTo:
+		remote, held := rel.references, "references"
+		if len(remote) == 0 {
+			remote, held = slices.Clone(targetKey), t.Table()+"'s key"
+		}
+		err := pairColumns("foreign key", rel.foreignKey, held, remote)
+		if err != nil {
+			err = fail("%v", err)
+			return nil, err
+		}
+		for _, c := range rel.foreignKey {
+			if !ownerHas(c) {
+				err = fail("foreign key %q is not a column of %s", c, r.table)
+				return nil, err
+			}
+		}
+		for _, c := range remote {
+			if !targetHas(c) {
+				err = fail("references %q, which is not a column of %s", c, t.Table())
+				return nil, err
+			}
+		}
+		relationSchema := &core.RelationSchema{
+			Kind: core.BelongsTo, JoinTable: t.Table(), SourceColumns: remote, TargetColumns: targetKey,
+			OwnerKey: slices.Clone(rel.foreignKey), TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+		}
+		return relationSchema, nil
+	default:
+		j := rel.through
+		if len(rel.references) > 0 {
+			err := fail("a many-to-many references both keys; References does not apply")
+			return nil, err
+		}
+		for _, c := range slices.Concat([]string{j.Table}, j.Source, j.Target) {
+			if !core.IsIdentifier(c) {
+				err := fail("pair table %q, (%s), (%s) must be identifiers", j.Table, strings.Join(j.Source, ", "), strings.Join(j.Target, ", "))
+				return nil, err
+			}
+		}
+		if j.Tenant != "" && !core.IsIdentifier(j.Tenant) {
+			err := fail("pair tenant column %q is not an identifier", j.Tenant)
+			return nil, err
+		}
+		err := pairColumns("pair table "+j.Table+"'s source", j.Source, r.table+"'s key", r.pk)
+		if err != nil {
+			err = fail("%v", err)
+			return nil, err
+		}
+		err = pairColumns("pair table "+j.Table+"'s target", j.Target, t.Table()+"'s key", targetKey)
+		if err != nil {
+			err = fail("%v", err)
+			return nil, err
+		}
+		relationSchema := &core.RelationSchema{
+			Kind: core.ManyToMany, JoinTable: j.Table, SourceColumns: slices.Clone(j.Source), TargetColumns: slices.Clone(j.Target),
+			OwnerKey: slices.Clone(r.pk), TenantColumn: j.Tenant,
+			TargetTable: t.Table(), TargetKeys: targetKey, TargetTenant: targetTenant, TargetDeleted: t.DeletedColumnName(),
+			Policy: rel.policy,
+		}
+		return relationSchema, nil
+	}
+}
+
+// pairColumns refuses columns that cannot pair by position with the key
+// columns they hold: none, a name given twice, or another count.
+func pairColumns(what string, columns []string, key string, keyColumns []string) error {
+	if len(columns) == 0 {
+		err := fmt.Errorf("%s names no column", what)
+		return err
+	}
+	for i, c := range columns {
+		if slices.Contains(columns[:i], c) {
+			err := fmt.Errorf("%s names %q twice", what, c)
+			return err
+		}
+	}
+	if len(columns) != len(keyColumns) {
+		err := fmt.Errorf("%s (%s) pairs by position with %s (%s), so it names as many columns",
+			what, strings.Join(columns, ", "), key, strings.Join(keyColumns, ", "))
+		return err
+	}
+	return nil
+}

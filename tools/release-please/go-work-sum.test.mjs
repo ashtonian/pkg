@@ -8,7 +8,7 @@ import { mergeUpdates } from 'release-please/build/src/updaters/composite.js';
 import { Generic } from 'release-please/build/src/updaters/generic.js';
 import { Version } from 'release-please/build/src/version.js';
 import { GO_WORK_SUM, GoWorkSum, GoWorkSumPlugin, registerGoWorkSum } from './go-work-sum.mjs';
-import { goModSum } from './gomod.mjs';
+import { goModSum, parseGoMod, parseGoWork } from './gomod.mjs';
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {}, trace() {} };
 
@@ -93,14 +93,14 @@ test('the 0.20.0 release pull request leaves go.work.sum as the go command wrote
 });
 
 // Every module in release-please-config.json released at its next minor
-// version from the working tree. The provider modules' go.mod files pin
-// parse's version, and parsepgx's and parsecrdb's the pgx transport's
-// (parse/internal/pgxconn), which go.work replaces at that version with the
-// workspace's copy, so the go command reads no checksum for it; the example
-// server, which pins the providers' too, is outside the workspace, and
-// nothing in the workspace requires the other modules at a version
-// release-please writes.
-test("a release of every module adds the parse line the providers' go.mod files require, and no other", async () => {
+// version from the working tree. The workspace's go.mod files pin quarry,
+// its Go client and the pgx transport at the group's version, and go.work
+// replaces each of them at that version with the workspace's copy, so the
+// go command checks no go.mod of theirs; the example server, which pins
+// them too, is outside the workspace, and nothing in the workspace requires
+// the other modules at a version release-please writes. The release adds no
+// line to go.work.sum.
+test('a release of every module leaves go.work.sum alone', async () => {
   const root = new URL('../../', import.meta.url);
   const tree = path => (fs.existsSync(new URL(path, root)) ? fs.readFileSync(new URL(path, root), 'utf8') : undefined);
   const config = JSON.parse(tree('release-please-config.json'));
@@ -113,15 +113,17 @@ test("a release of every module adds the parse line the providers' go.mod files 
       .map(file => (file.path.startsWith('/') ? file.path.replace(/^\/+/, '') : `${dir}/${file.path}`));
     return candidate(dir, `${current.major}.${current.minor + 1}.0`, files);
   });
-  const parse = Version.parse(manifest.parse);
 
-  const written = await releasedSums(tree, candidates);
+  const next = Version.parse(manifest.quarry);
+  const version = `v${next.major}.${next.minor + 1}.0`;
 
-  const was = new Set(lines(tree('go.work.sum')));
-  const now = lines(written);
-  assert.deepEqual(now.filter(line => !was.has(line)),
-    [`github.com/ashtonian/pkg/parse v${parse.major}.${parse.minor + 1}.0/go.mod ${goModSum(tree('parse/go.mod'))}`]);
-  assert.deepEqual([...was].filter(line => !now.includes(line)), []);
+  const written = await releasedFiles(tree, candidates);
+
+  const work = parseGoWork(written.get('go.work'), 'go.work');
+  assert.deepEqual(work.replaces.map(r => `${r.path} ${r.version}`).sort(),
+    ['quarry', 'quarry/client', 'quarry/internal/pgxconn'].map(path => `github.com/ashtonian/pkg/${path} ${version}`));
+  assert.equal(parseGoMod(written.get('quarry/quarrypgx/go.mod'), 'quarry/quarrypgx/go.mod').requires.get('github.com/ashtonian/pkg/quarry'), version);
+  assert.equal(written.get('go.work.sum'), undefined);
 });
 
 const workspace = {
@@ -137,7 +139,7 @@ const served = files => path => files[path];
 test("a released module's checksum is of its go.mod as the release pull request leaves it", async () => {
   const files = { ...workspace, 'a/go.mod': `${workspace['a/go.mod']}// version: v0.1.0 // x-release-please-version\n` };
   // b releases with a at one version, which b's go.mod pins, as the
-  // provider modules pin parse's.
+  // provider modules pin quarry's.
   const written = await releasedSums(served(files), [
     candidate('a', '0.2.0', ['a/go.mod']),
     candidate('b', '0.2.0', ['b/go.mod']),

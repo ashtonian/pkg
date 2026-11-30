@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published Parse release tag (parse/vX.Y.Z)
+        description: Published Quarry release tag (quarry/vX.Y.Z)
         required: true
         type: string
       publish:
@@ -100,7 +100,7 @@ jobs:
           RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
         run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"
 
-  # The Parse release this push publishes: the one tagged at its commit,
+  # The Quarry release this push publishes: the one tagged at its commit,
   # whichever run's release-please job created the tag, since npm provenance
   # attests the run's own commit. One tagged at a release commit the push
   # brought before its head has no run of its own, and unpublished fails
@@ -134,7 +134,7 @@ jobs:
           PUSHED: ${{ github.event.before }}..${{ github.sha }}
           RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED" --release-shas "$RELEASE_SHAS" --workflow release-please.yml
+        run: node tools/release-please/select-publication.mjs --path quarry --pushed "$PUSHED" --release-shas "$RELEASE_SHAS" --workflow release-please.yml
       # The Actions API shows a job's steps but not its outputs: this step's
       # conclusion, success or skipped, tells a later push's sdk-release
       # whether this run selected a release (tools/release-please/runs.mjs).
@@ -165,7 +165,7 @@ jobs:
       CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
       PRIVATE_REFERENCE_PATTERNS: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
 
-  # A push publishes the Parse release tagged at its commit once the push's
+  # A push publishes the Quarry release tagged at its commit once the push's
   # ci has passed; a dispatch, which runs neither job, publishes a tag
   # already released. One publication at a time, none cancelled, so each
   # reads the registry's latest after the one before it has published.
@@ -173,7 +173,7 @@ jobs:
     needs: [sdk-release, ci]
     if: ${{ !cancelled() && github.actor_id == '4212452' && (github.event_name == 'workflow_dispatch' || (needs.sdk-release.result == 'success' && needs.ci.result == 'success' && needs.sdk-release.outputs.tag != '')) }}
     concurrency:
-      group: parse-sdk-publish
+      group: quarry-sdk-publish
       cancel-in-progress: false
       queue: max
     # npm's trusted publisher supports GitHub-hosted runners only.
@@ -186,11 +186,11 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || needs.sdk-release.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
-      PARSE_SDK_DIR: ${{ github.workspace }}/source/parse/sdk/ts
+      QUARRY_SDK_DIR: ${{ github.workspace }}/source/quarry/sdk/ts
     steps:
       - name: Validate release selection
         run: |
-          [[ "$RELEASE_TAG" =~ ^parse/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^quarry/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
             --jq 'if .isDraft or .isPrerelease then error("a published stable release is required") else . end'
       - name: Check out release tooling
@@ -206,14 +206,14 @@ jobs:
           path: source
           fetch-depth: 0
           persist-credentials: false
-      # The checks CI's parse-sdk job runs, at the release, before anything is
+      # The checks CI's quarry-sdk job runs, at the release, before anything is
       # packed: a dispatch publishes only what passed them, whatever CI did on
       # the commit. None needs Go, so a release commit whose go.work.sum
       # release-sums refused publishes this way too. The release's own
       # packageManager field selects pnpm, which also exchanges the job's OIDC
       # token for npm trusted publishing; Node.js ends on the newest LTS.
       - name: Run the SDK checks at the release
-        uses: ./tooling/.github/actions/parse-sdk-checks
+        uses: ./tooling/.github/actions/quarry-sdk-checks
         with:
           root: source
       - name: Check release identity
@@ -222,35 +222,35 @@ jobs:
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import fs from 'node:fs';
-          const pkg = JSON.parse(fs.readFileSync(`${process.env.PARSE_SDK_DIR}/package.json`, 'utf8'));
+          const pkg = JSON.parse(fs.readFileSync(`${process.env.QUARRY_SDK_DIR}/package.json`, 'utf8'));
           const manifest = JSON.parse(fs.readFileSync('source/.release-please-manifest.json', 'utf8'));
-          assert.equal(pkg.name, '@ashtonian/parse');
-          assert.equal(`parse/v${pkg.version}`, process.env.RELEASE_TAG);
-          assert.equal(manifest.parse, pkg.version);
+          assert.equal(pkg.name, '@ashtonian/quarry');
+          assert.equal(`quarry/v${pkg.version}`, process.env.RELEASE_TAG);
+          assert.equal(manifest.quarry, pkg.version);
           JS
       - name: Pack and verify the released SDK
         run: |
           mkdir artifacts
-          pnpm --dir "$PARSE_SDK_DIR" pack --json --pack-destination "$GITHUB_WORKSPACE/artifacts" > artifacts/pack.json
-          version=${RELEASE_TAG#parse/v}
-          bash tooling/tools/check-parse-sdk-release.sh "artifacts/ashtonian-parse-$version.tgz"
+          pnpm --dir "$QUARRY_SDK_DIR" pack --json --pack-destination "$GITHUB_WORKSPACE/artifacts" > artifacts/pack.json
+          version=${RELEASE_TAG#quarry/v}
+          bash tooling/tools/check-quarry-sdk-release.sh "artifacts/ashtonian-quarry-$version.tgz"
           git -C source rev-parse HEAD > artifacts/source-commit.txt
       - name: Retain the verified package
         uses: ashtonian/go-ci-actions/upload-artifact@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
-          name: parse-sdk-${{ github.run_id }}-${{ github.run_attempt }}
+          name: quarry-sdk-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/
           if-no-files-found: error
       - name: Check whether this exact package is already published
         id: registry
         run: |
-          node tooling/tools/check-parse-sdk-registry.mjs needs-publish artifacts/pack.json >> "$GITHUB_OUTPUT"
+          node tooling/tools/check-quarry-sdk-registry.mjs needs-publish artifacts/pack.json >> "$GITHUB_OUTPUT"
       # npm points latest at whatever it publishes unless told otherwise: only
       # a stable version above the registry's latest takes it.
       - name: Choose the dist-tag
         id: dist-tag
         if: steps.registry.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish)
-        run: node tooling/tools/check-parse-sdk-registry.mjs dist-tag artifacts/pack.json >> "$GITHUB_OUTPUT"
+        run: node tooling/tools/check-quarry-sdk-registry.mjs dist-tag artifacts/pack.json >> "$GITHUB_OUTPUT"
       - name: Publish with npm trusted publishing
         if: steps.registry.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish)
         env:
@@ -261,20 +261,20 @@ jobs:
             echo '::error::Dispatch publication at the release tag so provenance identifies the package source.'
             exit 1
           fi
-          pnpm publish "$GITHUB_WORKSPACE/artifacts/ashtonian-parse-${RELEASE_TAG#parse/v}.tgz" --access public --provenance --tag "$DIST_TAG" --registry=https://registry.npmjs.org/
+          pnpm publish "$GITHUB_WORKSPACE/artifacts/ashtonian-quarry-${RELEASE_TAG#quarry/v}.tgz" --access public --provenance --tag "$DIST_TAG" --registry=https://registry.npmjs.org/
       # Ready means the consumer's own pnpm install, from a fresh store and cache, finds
-      # the retained package (up to PARSE_SDK_REGISTRY_WAIT_SECONDS, 900); the consumer
-      # then retries a CDN copy that lags it (PARSE_SDK_REGISTRY_RETRY_SECONDS, 300).
+      # the retained package (up to QUARRY_SDK_REGISTRY_WAIT_SECONDS, 900); the consumer
+      # then retries a CDN copy that lags it (QUARRY_SDK_REGISTRY_RETRY_SECONDS, 300).
       - name: Wait for the exact package to become installable
         if: steps.registry.outputs.publish == 'false' || github.event_name == 'push' || inputs.publish
         timeout-minutes: 16
-        run: node tooling/tools/check-parse-sdk-registry.mjs wait artifacts/pack.json
+        run: node tooling/tools/check-quarry-sdk-registry.mjs wait artifacts/pack.json
       - name: Verify a fresh public-registry consumer
         if: steps.registry.outputs.publish == 'false' || github.event_name == 'push' || inputs.publish
         timeout-minutes: 10
-        run: bash tooling/tools/check-parse-sdk-release.sh --registry "${RELEASE_TAG#parse/v}"
+        run: bash tooling/tools/check-quarry-sdk-release.sh --registry "${RELEASE_TAG#quarry/v}"
 
-  # A Parse release no run publishes fails the push's run, one error per
+  # A Quarry release no run publishes fails the push's run, one error per
   # release, each naming the runs that check and publish it from its tag.
   # always(): a cancelled job elsewhere in the run, ci replaced by a newer
   # push's among them, never hides a refusal.
@@ -290,11 +290,11 @@ jobs:
           REFUSALS: ${{ needs.sdk-release.outputs.refusals }}
         run: |
           while IFS= read -r refusal; do
-            echo "::error title=Parse release not published::$refusal"
+            echo "::error title=Quarry release not published::$refusal"
           done <<<"$REFUSALS"
           exit 1
 
-  # Every push's last word on the Parse release tagged at its commit,
+  # Every push's last word on the Quarry release tagged at its commit,
   # whichever run tagged it and whenever: it reads the remote's tags as they
   # are now, so a release another push's release-please job tagged after this
   # run's selection counts too. It passes when nothing is tagged there, when
@@ -320,4 +320,4 @@ jobs:
           node-version: 'lts/*'
       - env:
           PUBLISH_RESULT: ${{ needs.publish.result }}
-        run: node tools/release-please/check-published.mjs --path parse --package @ashtonian/parse --commit "$GITHUB_SHA" --publish-result "$PUBLISH_RESULT"
+        run: node tools/release-please/check-published.mjs --path quarry --package @ashtonian/quarry --commit "$GITHUB_SHA" --publish-result "$PUBLISH_RESULT"

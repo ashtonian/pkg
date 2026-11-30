@@ -5,7 +5,7 @@ release tags, so no CI on main runs before the tags exist, and none knows a
 release commit by its subject. ci.yml runs on pull requests itself, and every
 run fetches the repository's own modules from their tags, since the module
 proxy and checksum database may still answer a version requested before its
-tag existed as not found. A push publishes the Parse release tagged at its
+tag existed as not found. A push publishes the Quarry release tagged at its
 commit; one no run can publish fails the push's run."""
 from pathlib import Path
 import posixpath
@@ -184,7 +184,7 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", sums)
         self.assertIn('        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"\n', sums)
 
-    def test_a_push_selects_the_parse_release_tagged_at_its_commit(self):
+    def test_a_push_selects_the_quarry_release_tagged_at_its_commit(self):
         release = job(RELEASE, "sdk-release")
         self.assertEqual(needs(RELEASE, "sdk-release"), ["release-please"])
         # actions: read for the runs on the commits of releases an earlier
@@ -198,7 +198,7 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", release)
         self.assertIn("          GITHUB_TOKEN: ${{ github.token }}\n", release)
         self.assertIn(
-            '        run: node tools/release-please/select-publication.mjs --path parse --pushed "$PUSHED" '
+            '        run: node tools/release-please/select-publication.mjs --path quarry --pushed "$PUSHED" '
             '--release-shas "$RELEASE_SHAS" --workflow release-please.yml\n', release)
         for output in ("tag", "refusals"):
             with self.subTest(output=output):
@@ -223,11 +223,11 @@ class OnePushPipeline(unittest.TestCase):
         self.assertEqual(named[0], len(steps) - 1)
         self.assertRegex(steps[named[0] - 1], r"^id: select\n")
         condition = re.search(r"^        if: (.+)$", steps[named[0]], re.M)[1]
-        for tag, want in (("parse/v1.2.3", True), ("", False)):
+        for tag, want in (("quarry/v1.2.3", True), ("", False)):
             with self.subTest(tag=tag):
                 self.assertIs(evaluate(condition, {"steps": {"select": {"outputs": {"tag": tag}}}}), want)
 
-    def test_a_parse_release_no_run_publishes_fails_the_push(self):
+    def test_a_quarry_release_no_run_publishes_fails_the_push(self):
         refused = job(RELEASE, "unpublished")
         self.assertEqual(needs(RELEASE, "unpublished"), ["sdk-release"])
         self.assertIn("          REFUSALS: ${{ needs.sdk-release.outputs.refusals }}\n", refused)
@@ -248,7 +248,7 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("      - uses: actions/setup-node@", published)
         self.assertIn("          PUBLISH_RESULT: ${{ needs.publish.result }}\n", published)
         command = re.search(r"^        run: (node tools/release-please/check-published\.mjs .+)$", published, re.M)[1]
-        self.assertEqual(command, 'node tools/release-please/check-published.mjs --path parse --package @ashtonian/parse '
+        self.assertEqual(command, 'node tools/release-please/check-published.mjs --path quarry --package @ashtonian/quarry '
                                   '--commit "$GITHUB_SHA" --publish-result "$PUBLISH_RESULT"')
         # The package publish checks its identity against.
         identity = re.search(r"assert\.equal\(pkg\.name, '(.+)'\);", job(RELEASE, "publish"))[1]
@@ -258,9 +258,9 @@ class OnePushPipeline(unittest.TestCase):
         # Each publication chooses its dist-tag from the registry's latest, so
         # none may read it while another publishes, and none is cancelled.
         publish = job(RELEASE, "publish")
-        self.assertEqual(concurrency(publish), {"group": "parse-sdk-publish", "cancel-in-progress": "false", "queue": "max"})
+        self.assertEqual(concurrency(publish), {"group": "quarry-sdk-publish", "cancel-in-progress": "false", "queue": "max"})
         self.assertIn(
-            "        run: node tooling/tools/check-parse-sdk-registry.mjs dist-tag artifacts/pack.json >> \"$GITHUB_OUTPUT\"\n", publish)
+            "        run: node tooling/tools/check-quarry-sdk-registry.mjs dist-tag artifacts/pack.json >> \"$GITHUB_OUTPUT\"\n", publish)
         self.assertIn("          DIST_TAG: ${{ steps.dist-tag.outputs.tag }}\n", publish)
         publishes = re.findall(r"^ *pnpm publish .*$", publish, re.M)
         self.assertEqual(len(publishes), 1, publishes)
@@ -274,26 +274,26 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn(guard, published)
 
     def test_every_publication_runs_cis_sdk_checks_at_the_release_first(self):
-        # One composite action holds the checks: CI's parse-sdk job and the
+        # One composite action holds the checks: CI's quarry-sdk job and the
         # publish job, at the release's own checkout, run the same steps.
-        action = (ROOT / ".github/actions/parse-sdk-checks/action.yml").read_text()
-        self.assertRegex(job(CI, "parse-sdk"), r"(?m)^      - uses: \./\.github/actions/parse-sdk-checks$")
+        action = (ROOT / ".github/actions/quarry-sdk-checks/action.yml").read_text()
+        self.assertRegex(job(CI, "quarry-sdk"), r"(?m)^      - uses: \./\.github/actions/quarry-sdk-checks$")
         publish = job(RELEASE, "publish")
-        checks = publish.index("        uses: ./tooling/.github/actions/parse-sdk-checks\n        with:\n          root: source\n")
+        checks = publish.index("        uses: ./tooling/.github/actions/quarry-sdk-checks\n        with:\n          root: source\n")
         self.assertLess(publish.index("      - name: Check out the immutable release\n"), checks)
         self.assertLess(checks, publish.index("      - name: Pack and verify the released SDK\n"))
         # Both Node.js legs, in order, and nothing that needs Go.
         floor, lts = action.split("        node-version: 'lts/*'\n", 1)
         self.assertIn("        node-version: '22.13.0'\n", floor)
-        for goal in ("test-parse-sdk", "parse-sdk-registry-check", "parse-sdk-release-check"):
+        for goal in ("test-quarry-sdk", "quarry-sdk-registry-check", "quarry-sdk-release-check"):
             with self.subTest(leg="floor", goal=goal):
                 self.assertIn(f'make -C "${{{{ inputs.root }}}}" {goal}\n', floor)
         self.assertIn("      run: pnpm test\n", lts)
-        self.assertIn('make -C "${{ inputs.root }}" parse-sdk-release-check\n', lts)
+        self.assertIn('make -C "${{ inputs.root }}" quarry-sdk-release-check\n', lts)
         self.assertNotRegex(action, r"\bgo (test|build|vet|run)\b|setup-go")
         # The SDK's steps live in the action alone.
         for workflow in (CI, RELEASE):
-            self.assertNotIn("test-parse-sdk", workflow)
+            self.assertNotIn("test-quarry-sdk", workflow)
 
     def test_every_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. It is the path every

@@ -1,0 +1,325 @@
+package quarry
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/ashtonian/pkg/quarry/core"
+)
+
+// Code identifies a parse error without an application error catalog.
+type Code = core.Code
+
+// ParseError carries a code and the location and context of a refused request.
+type ParseError = core.ParseError
+
+// The schema discovery codes quarryhttp.SchemaHandler and
+// quarryhttp.SchemaListHandler answer.
+const (
+	// ECodeSchemaNotFound is a resource the registry has not registered,
+	// answered 404.
+	ECodeSchemaNotFound = core.CodeSchemaNotFound
+	// ECodeSchemaEncodingFailed is a schema document that could not be
+	// encoded: a server defect, answered 500.
+	ECodeSchemaEncodingFailed = core.CodeSchemaEncodingFailed
+	// ECodeSchemaViewFailed is a view function (RegisterResourceViews) that
+	// failed with an error other than a parse error, answered 500.
+	ECodeSchemaViewFailed = core.CodeSchemaViewFailed
+)
+
+// Codes returns every code quarry and its packages answer, in order, each
+// with one status and message. filter.Codes and patch.Codes are the codes of
+// their grammars; a limit both enforce has one code.
+func Codes() []Code {
+	codes := core.Codes()
+	return codes
+}
+
+// ErrNoSuchKey is ParseKey's refusal of a key's text: text a key column
+// cannot hold, such as letters for an integer column, or text holding
+// U+0000 or invalid UTF-8 (core.CheckText). The text is the request's, an
+// item route's path segment, and no row has that key, so answer it as the
+// row not found. ErrKeyInvalid, unlike it, is the server's.
+var ErrNoSuchKey = errors.New("no key of the key columns has this text")
+
+// ErrTenantInvalid is a Scope.Tenant a tenant column the request reaches
+// cannot hold: text that is not a UUID for a UUID column, or not a decimal
+// integer in the range of an integer column and of the int64 every provider
+// stores (core.ErrIntegerBeyondStorage). Like ErrTenantRequired, it is the
+// server's mistake, never the request's.
+var ErrTenantInvalid = errors.New("Scope.Tenant is not a value of the tenant column's type")
+
+// ErrTenantRequired is a list of a tenant-scoped resource built with
+// neither Scope.Tenant nor Scope.Governance, or an update without
+// Scope.Tenant. It is the server's mistake, never the request's.
+var ErrTenantRequired = errors.New("a tenant-scoped resource needs Scope.Tenant")
+
+// ErrNoTarget is an update built without keys or a non-empty filter.
+var ErrNoTarget = errors.New("an update needs a key or a filter")
+
+// ErrKeyInvalid is a target key, a Target's or an update batch row's, the
+// key columns cannot hold: a value of another Go type, text that is not a
+// UUID for a UUID column, or another number of values than the key has
+// columns (ByID on a key of two). The key is the server's, from its route
+// or its store, so a client never sees it as a filter error.
+var ErrKeyInvalid = errors.New("not a value of the key column's type")
+
+// ErrForeign is a request value a resource did not parse handed to it: a
+// ListRequest, filter or patch another resource parsed, a WithPaths view's
+// or its base's included, or one assembled by hand. A resource compiles and
+// applies only what its own schemas validated; parse the value with it.
+var ErrForeign = errors.New("not parsed by this resource")
+
+// ErrUpdateScope is an update built with a widening Scope: an update
+// reaches only its own tenant's live rows, so Governance and IncludeDeleted
+// do not apply to it.
+var ErrUpdateScope = errors.New("an update reaches only its tenant's live rows")
+
+// ErrUpdateBatchTargets means the locked preimages do not match every named key.
+var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
+
+// ErrCommitUnknown is a COMMIT that was sent and never answered: the
+// connection failed, or the settle timeout ran out, while the database was
+// committing, or CockroachDB answered that the result is ambiguous. After
+// an update, the update may have been applied. Every other error from
+// Update or UpdateBatch means nothing the update wrote is kept; after this
+// one, read the rows back before retrying a write that is not idempotent,
+// and a provider that retries never runs the update again itself. A
+// one-snapshot list (OneSnapshot) in a transaction of its own wrote
+// nothing, so its unknown COMMIT leaves only its reads unconfirmed: a
+// provider that retries runs it again, as after ErrSerialization, and one
+// that does not returns this, which the caller may retry the same way.
+// errors.Is matches it; the commit's own error is under it.
+var ErrCommitUnknown = errors.New("commit outcome unknown")
+
+// ErrSerialization is a transaction the database aborted to keep
+// concurrent transactions serializable (SQLSTATE 40001), or one it chose to
+// abort to break a deadlock (40P01). An update, or a one-snapshot list
+// (OneSnapshot), in a transaction of its own keeps nothing, and running it
+// again may succeed: a provider that retries does so within its bound
+// before it returns this (quarrycrdb). A one-snapshot list's reads hold only
+// once its COMMIT succeeds, so this at its COMMIT discards them too. In a
+// caller's transaction (Resource.In) it is returned at once, never
+// retried. The update's savepoint undoes its own writes and the
+// transaction keeps what it wrote before, and stays usable, but for
+// CockroachDB once the transaction has read or written: it aborted the
+// whole transaction, and the error joins its refusal to roll back to the
+// savepoint. The retry that holds either way is the caller's: roll the
+// transaction back and run it again from its start, its reads included.
+// errors.Is matches it; the database's error is under it.
+var ErrSerialization = errors.New("transaction aborted to keep transactions serializable")
+
+// ErrSnapshotIsolation is a list that asks for one snapshot (OneSnapshot)
+// in a transaction that takes a snapshot per statement, a PostgreSQL or
+// CockroachDB transaction at READ COMMITTED: the list's parts could read
+// different states, so it is refused before any of its rows are returned.
+// Run the list outside the transaction, where it reads in one of its own,
+// or in a transaction begun REPEATABLE READ or SERIALIZABLE. It is the
+// server's mistake, never the request's.
+var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per statement, not one for the list")
+
+// ErrProviderMismatch is a resource given a transaction of another
+// provider (In), or a relation target built on another provider (Relate):
+// a transaction holds one database's statements, and a relation joins
+// tables of one database.
+var ErrProviderMismatch = errors.New("not the resource's provider")
+
+// ErrRegistered is a registration under a name the registry already holds.
+var ErrRegistered = errors.New("already registered")
+
+// ErrUnsupported is an operation the resource's provider does not support,
+// refused before anything runs and never approximated: a Query, a search,
+// a StampSQL stamp, a computed column (ReadExpr), or a SQL builder (BuildList,
+// Page, IncludeQueries, ListQuery, BuildUpdate, …) on a provider that
+// compiles no SQL. *UnsupportedError names the provider and the operation;
+// errors.Is matches this under it. The SQL providers support every
+// operation, but for the PostgreSQL provider's one-snapshot list
+// (OneSnapshot) on a connection through PgBouncer in statement pooling
+// mode, which holds no transaction.
+var ErrUnsupported = errors.New("not supported by the provider")
+
+// UnsupportedError is an operation a provider does not support
+// (ErrUnsupported): Provider is the provider's name, Capability the
+// operation, such as search or StampSQL.
+type UnsupportedError struct {
+	Provider   string
+	Capability string
+}
+
+func (e *UnsupportedError) Error() string {
+	msg := "the " + e.Provider + " provider does not support " + e.Capability
+	return msg
+}
+
+func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
+
+// ErrTableNotFound is a table a resource's statements name that the
+// database's catalog lacks (Provider.Check): the resource's own, a
+// relation's, or a policy lookup's a request or Check names. It is not
+// cached, so a table a migration creates once the provider is open is
+// found by the next check.
+var ErrTableNotFound = errors.New("the database has no such table")
+
+// ErrCatalogUnchecked is a SQL builder (BuildList, BuildFacets,
+// IncludeQueries, ListQuery, BuildUpdate, BuildUpdateBatch) called on a
+// CockroachDB resource whose tables no read of the catalog has found, or
+// under a scope whose policy looks up a table no read has found: the
+// builder refuses rather than build statements whose parameters CockroachDB
+// would type itself, which it refuses in some pgx execution mode for a
+// CITEXT or a domain-typed column, or compare a CITEXT key with a STRING
+// one, which it compares in no mode. Call Provider.Check once every
+// resource is built and related, naming the lookup tables no resource
+// names (filter.PolicyConstraints.LookupTables), then build. A request
+// reads both itself before it compiles, so it never returns this;
+// PostgreSQL and SQLite type every parameter themselves and never return
+// it either. SQL an application
+// compiles for filter.CockroachDialect itself returns it too, from each
+// render that needs a column's type over a table the dialect's catalog
+// lacks: read one with quarrycrdb.ReadCatalog and type the dialect with it
+// (filter.Dialect.WithCatalog) (core.ErrCatalogUnchecked).
+var ErrCatalogUnchecked = core.ErrCatalogUnchecked
+
+// CatalogPanicError is a read of the database's catalog (Provider.Check)
+// that panicked, as an observer's panic in its stage does. The read
+// answers every caller waiting on it: the caller that started it panics
+// with this error while it waits, every other caller returns it as soon as
+// the read ends, and no caller is answered with facts or a verdict, so the
+// next check reads again. Once the caller that started the read has stopped
+// waiting, its ctx ended, the read's own goroutine panics with it and the
+// process ends: a panic is never swallowed. Value is what the panic raised,
+// and Stack the read's goroutine's stack as it panicked, which a panic
+// raised again on another goroutine would lose; Error reports both.
+// errors.Is matches ErrStagePanicked under it, and Value when it is an
+// error.
+type CatalogPanicError struct {
+	// Provider is the name of the provider whose catalog was read.
+	Provider string
+	Value    any
+	Stack    []byte
+}
+
+func (e *CatalogPanicError) Error() string {
+	msg := fmt.Sprintf("quarry: %s: reading the catalog: panicked: %v\n\n%s", e.Provider, e.Value, e.Stack)
+	return msg
+}
+
+func (e *CatalogPanicError) Unwrap() []error {
+	unwrapped := []error{ErrStagePanicked}
+	value, ok := e.Value.(error)
+	if ok {
+		unwrapped = append(unwrapped, value)
+	}
+	return unwrapped
+}
+
+// EnumMismatchError is a column the resource and the database's catalog
+// declare different enums of (Provider.Check): the database declares an
+// enum the resource does not, the resource declares one the database does
+// not, or the two list other labels or the same labels in another order.
+// The resource is refused for its life.
+type EnumMismatchError struct {
+	// Resource is the table of the resource whose declaration it is, and
+	// Relation the relation field whose table holds the column; empty for
+	// a column of the resource's own table.
+	Resource string
+	Relation string
+	// Table and Column name the column.
+	Table  string
+	Column string
+	// Declared are the labels the resource declares (storage:"enum"), in
+	// their order; nil when it declares no enum.
+	Declared []string
+	// Type is the type of the column's values in the database: the
+	// column's type, or the type the domain it is is over. Enum reports
+	// whether that is an enum, and Labels are its labels in their order.
+	Type   string
+	Enum   bool
+	Labels []string
+}
+
+func (e *EnumMismatchError) Error() string {
+	var b strings.Builder
+	b.WriteString("quarry: ")
+	if e.Relation != "" {
+		b.WriteString(e.Resource + ": relation " + e.Relation + ": ")
+	}
+	b.WriteString(e.Table + "." + e.Column + ": ")
+	labels := strings.Join(e.Labels, ", ")
+	switch {
+	case e.Declared == nil:
+		fmt.Fprintf(&b, `the database declares enum %s (%s), and the resource declares no labels; declare it storage:"enum" with enum:"%s"`,
+			e.Type, labels, core.FormatEnumTag(e.Labels))
+	case !e.Enum:
+		fmt.Fprintf(&b, "the resource declares enum labels (%s), and the database's column is %s, not an enum", strings.Join(e.Declared, ", "), e.Type)
+	default:
+		fmt.Fprintf(&b, "enum labels (%s) differ from the database's %s (%s) in members or order", strings.Join(e.Declared, ", "), e.Type, labels)
+	}
+	msg := b.String()
+	return msg
+}
+
+// StatementError is the failure of one statement a resource ran on its
+// provider, as the database or the scan of its rows reported it. Statement
+// names it: a list's page, count, facets, include <field> or expand
+// <field>; a query; an update's current, conflict, lock, owner, relations
+// or reread; a step of the transaction an update runs in: begin,
+// savepoint, release savepoint, rollback to savepoint, rollback or commit;
+// or a step of the read a list asking for one snapshot runs in
+// (OneSnapshot): begin, snapshot (the check that a transaction holds one),
+// commit or rollback; or the read of the database's catalog that checks
+// what the resources declare (Provider.Check): catalog. A provider with a
+// pool names its wait for a connection acquire. Every provider names its
+// statements so, for a log attribute or a metric label.
+type StatementError struct {
+	// Table is the table of the resource whose statement it is; empty for
+	// a transaction's own begin, commit or rollback (Provider.Begin, Tx),
+	// and for a read of the catalog that checks several resources.
+	Table     string
+	Statement string
+	Err       error
+}
+
+func (e *StatementError) Error() string {
+	if e.Table == "" {
+		msg := e.Statement + ": " + e.Err.Error()
+		return msg
+	}
+	msg := "quarry: " + e.Table + ": " + e.Statement + ": " + e.Err.Error()
+	return msg
+}
+
+func (e *StatementError) Unwrap() error { return e.Err }
+
+// StatementFailed is err as the failure of the stage name, of relation for
+// an include or an expansion (empty for any other), one of table's resource
+// ("" for a transaction's own): a *StatementError whose Statement is the
+// name the stage's observer sees (core.StatementName), or nil when err is
+// nil. quarry's provider packages report each statement's failure so.
+func StatementFailed(table string, name StageName, relation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	failed := &StatementError{Table: table, Statement: core.StatementName(name, relation), Err: err}
+	return failed
+}
+
+// BodyReadError is a request body that could not be read to its end,
+// usually a client that went away or sent less than it declared. It is no
+// *core.ParseError, since no body arrived to be judged, and no defect of the
+// server: a handler answers it as a bad request, or not at all when the
+// client is gone. Err is the reader's error.
+type BodyReadError struct {
+	// Table is the resource's table.
+	Table string
+	// Request is the body's request: "list" or "patch".
+	Request string
+	Err     error
+}
+
+func (e *BodyReadError) Error() string {
+	msg := fmt.Sprintf("quarry: %s: reading %s body: %v", e.Table, e.Request, e.Err)
+	return msg
+}
+
+func (e *BodyReadError) Unwrap() error { return e.Err }

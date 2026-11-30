@@ -19,7 +19,7 @@ const components = parsed => parsed.releaseData.map(r => `${r.component}@${r.ver
 
 // The shape of #354: a word in angle brackets in an earlier release's notes.
 const swallowing = [
-  release('parse', '0.18.0', '## [0.18.0]\n\n### ⚠ BREAKING CHANGES\n\n* schema documents list the key; include=<key> is E2083.'),
+  release('quarry', '0.18.0', '## [0.18.0]\n\n### ⚠ BREAKING CHANGES\n\n* schema documents list the key; include=<key> is E2083.'),
   release('config', '0.14.0', '## [0.14.0]\n\n### ⚠ BREAKING CHANGES\n\n* PrintTemplate writes the keys under a <name>: entry.'),
   release('httpx', '0.5.0', '## [0.5.0]\n\n### Bug Fixes\n\n* decode nulls'),
 ];
@@ -27,12 +27,12 @@ const swallowing = [
 test("release-please's own reading drops a release after a tag-like word", () => {
   // Pins googleapis/release-please#2952: when this fails, the upstream parse
   // reads every release and release-body.mjs can go.
-  assert.deepEqual(components(stockParse.call(PullRequestBody, body(swallowing), quiet)), ['parse@0.18.0', 'httpx@0.5.0']);
+  assert.deepEqual(components(stockParse.call(PullRequestBody, body(swallowing), quiet)), ['quarry@0.18.0', 'httpx@0.5.0']);
 });
 
 test('every release reads back, its notes as written', () => {
   const parsed = parseReleaseBody(body(swallowing), quiet);
-  assert.deepEqual(components(parsed), ['parse@0.18.0', 'config@0.14.0', 'httpx@0.5.0']);
+  assert.deepEqual(components(parsed), ['quarry@0.18.0', 'config@0.14.0', 'httpx@0.5.0']);
   assert.deepEqual(parsed.releaseData.map(r => r.notes), swallowing.map(r => r.notes));
 });
 
@@ -40,7 +40,7 @@ test('every release reads back, its notes as written', () => {
 // each path then parses that rendering (googleapis/release-please#2899).
 test("the merged release PR survives release-please's parse, render and parse", () => {
   const notes = [
-    release('parse', '0.18.0', 'include=&lt;key&gt; and `Key<T>` and a raw <details> token'),
+    release('quarry', '0.18.0', 'include=&lt;key&gt; and `Key<T>` and a raw <details> token'),
     release('config', '0.14.0', 'under a <name>: entry'),
   ];
   const twice = PullRequestBody.parse(PullRequestBody.parse(body(notes), quiet).toString(), quiet);
@@ -82,7 +82,7 @@ const changelog = commits => new DefaultChangelogNotes().buildNotes(commits, {
 test('breaking notes are escaped as release-please escapes subjects', async () => {
   const commits = parseConventionalCommits([{
     sha: 'b1',
-    message: 'feat(parse)!: schema documents list <the> key\n\nBREAKING CHANGE: include=<key> is E2083; `Key<T>` is unchanged; a > b.',
+    message: 'feat(quarry)!: schema documents list <the> key\n\nBREAKING CHANGE: include=<key> is E2083; `Key<T>` is unchanged; a > b.',
     files: [],
   }], quiet);
   const escaped = escapeNotes(commits);
@@ -93,6 +93,6 @@ test('breaking notes are escaped as release-please escapes subjects', async () =
   const notes = await changelog(escaped);
   assert.match(notes, /include=&lt;key&gt; is E2083/);
   assert.match(notes, /list &lt;the&gt; key/);
-  const parsed = parseReleaseBody(body([release('parse', '1.0.0', notes), release('config', '1.0.0', 'c')]), quiet);
-  assert.deepEqual(components(parsed), ['parse@1.0.0', 'config@1.0.0']);
+  const parsed = parseReleaseBody(body([release('quarry', '1.0.0', notes), release('config', '1.0.0', 'c')]), quiet);
+  assert.deepEqual(components(parsed), ['quarry@1.0.0', 'config@1.0.0']);
 });

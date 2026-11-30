@@ -7,14 +7,14 @@
       "exclusions": {
         "rules": [
           {
-            "path": "^parse/filter/filtertest/filtertest\\.go$",
+            "path": "^quarry/filter/filtertest/filtertest\\.go$",
             "linters": [
               "gochecknoglobals"
             ],
             "text": "^Now is a global variable$"
           },
           {
-            "path": "^parse/filter/filtertest/sets\\.go$",
+            "path": "^quarry/filter/filtertest/sets\\.go$",
             "linters": [
               "gochecknoglobals"
             ],

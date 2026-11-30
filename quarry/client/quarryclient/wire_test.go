@@ -1,0 +1,403 @@
+//go:build unit
+
+package quarryclient
+
+// The client against quarry's recorded wire (quarry's testdata/sdk_wire.json):
+// a server that answers each recorded request with the answer quarry's
+// handlers gave it, and fails the test on any request it has no record of.
+// Every exchange is sent through the client's own methods, so each request
+// the client sends is the recorded one and each recorded answer decodes into
+// the client's types; a new exchange fails until a call here sends it.
+
+import (
+	"encoding/json"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ashtonian/pkg/quarry/client"
+)
+
+// wireRequest is a recorded request. Header holds the headers the
+// exchange is about beside Content-Type: the view a request asks for, a
+// conditional GET's If-None-Match.
+type wireRequest struct {
+	Method      string            `json:"method"`
+	Path        string            `json:"path"`
+	Query       url.Values        `json:"query"`
+	Header      map[string]string `json:"header"`
+	ContentType string            `json:"content_type"`
+	Body        json.RawMessage   `json:"body"`
+}
+
+// wireResponse is a recorded answer. Header holds a schema document's
+// ETag; a 304 has no body.
+type wireResponse struct {
+	Status      int               `json:"status"`
+	Header      map[string]string `json:"header"`
+	ContentType string            `json:"content_type"`
+	Body        json.RawMessage   `json:"body"`
+}
+
+type wireCall struct {
+	Request  wireRequest  `json:"request"`
+	Response wireResponse `json:"response"`
+}
+
+type sdkWire struct {
+	PageSize  int                 `json:"page_size"`
+	Sort      string              `json:"sort"`
+	List      []wireCall          `json:"list"`
+	Exchanges map[string]wireCall `json:"exchanges"`
+}
+
+func readWire(t *testing.T) sdkWire {
+	t.Helper()
+	var wire sdkWire
+	err := json.Unmarshal(readCorpus(t, sdkWirePath), &wire)
+	if err != nil {
+		t.Fatalf("decoding %s: %v", sdkWirePath, err)
+	}
+	if len(wire.List) == 0 || len(wire.Exchanges) == 0 {
+		t.Fatalf("%s records no exchanges", sdkWirePath)
+	}
+	return wire
+}
+
+// replay is the recorded server: it answers a request the recording holds
+// with its recorded answer, and fails the test on any other.
+type replay struct {
+	t     *testing.T
+	calls map[string]wireCall
+	// headers are the request headers any exchange records: a request
+	// matches an exchange only with each of them as that exchange has it,
+	// absent where it records none.
+	headers []string
+	mu      sync.Mutex
+	// sent counts the requests that matched each exchange.
+	sent map[string]int
+}
+
+func newReplay(t *testing.T, wire sdkWire) *replay {
+	calls := maps.Clone(wire.Exchanges)
+	for i, c := range wire.List {
+		calls["list["+strconv.Itoa(i)+"]"] = c
+	}
+	var headers []string
+	for _, c := range calls {
+		for name := range c.Request.Header {
+			if !slices.Contains(headers, name) {
+				headers = append(headers, name)
+			}
+		}
+	}
+	r := &replay{t: t, calls: calls, headers: headers, sent: map[string]int{}}
+	return r
+}
+
+func (r *replay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		r.t.Errorf("reading the body of %s %s: %v", req.Method, req.URL, err)
+	}
+	for name, c := range r.calls {
+		if !r.matches(c.Request, req, body) {
+			continue
+		}
+		r.mu.Lock()
+		r.sent[name]++
+		r.mu.Unlock()
+		for header, value := range c.Response.Header {
+			w.Header().Set(header, value)
+		}
+		if c.Response.ContentType != "" {
+			w.Header().Set("Content-Type", c.Response.ContentType)
+		}
+		w.WriteHeader(c.Response.Status)
+		_, _ = w.Write(c.Response.Body)
+		return
+	}
+	r.t.Errorf("no exchange records %s %s (Content-Type %q) with body %s", req.Method, req.URL, req.Header.Get("Content-Type"), body)
+	w.WriteHeader(http.StatusTeapot)
+}
+
+// matches reports whether req, with body, is the recorded request.
+func (r *replay) matches(recorded wireRequest, req *http.Request, body []byte) bool {
+	matched := req.Method != recorded.Method || req.URL.EscapedPath() != recorded.Path
+	if matched {
+		return false
+	}
+	for _, name := range r.headers {
+		header := req.Header.Get(name)
+		if header != recorded.Header[name] {
+			return false
+		}
+	}
+	query := req.URL.Query()
+	if (len(query) != 0 || len(recorded.Query) != 0) && !reflect.DeepEqual(query, recorded.Query) {
+		return false
+	}
+	if len(recorded.Body) == 0 || string(recorded.Body) == "null" {
+		matches := len(body) == 0 && req.Header.Get("Content-Type") == ""
+		return matches
+	}
+	matches := req.Header.Get("Content-Type") == recorded.ContentType && sameJSON(body, recorded.Body)
+	return matches
+}
+
+// wireItem is a row of the recorded resource, wire_items.
+type wireItem struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels"`
+	Unit   *string           `json:"unit/si~v"`
+}
+
+type wireItemPatch struct {
+	Labels client.Nullable[map[string]string] `json:"labels,omitzero"`
+}
+
+// viewTransport sends each request with the recorded server's view header,
+// as an application's transport sends the tenant its views are picked by.
+type viewTransport struct {
+	view string
+	next http.RoundTripper
+}
+
+func (v viewTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Wire-View", v.view)
+	roundTrip, err := v.next.RoundTrip(req)
+	return roundTrip, err
+}
+
+// stockRow is a row of wire_stock, keyed by two columns.
+type stockRow struct {
+	WarehouseID string `json:"warehouse_id"`
+	SKU         string `json:"sku"`
+	Qty         int    `json:"qty"`
+}
+
+type stockPatch struct {
+	Qty client.Nullable[int] `json:"qty,omitzero"`
+}
+
+// Every recorded exchange, sent through the client: each request is the
+// recorded one and each answer decodes into the client's types.
+func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
+	wire := readWire(t)
+	served := newReplay(t, wire)
+	srv := httptest.NewServer(served)
+	t.Cleanup(srv.Close)
+	api := newAPI(t, srv, Config{})
+	items := newClient[wireItem, wireItemPatch](t, api, "wire_items")
+	ctx := t.Context()
+
+	name := client.NewSortableText(wire.Sort)
+	filtered := client.ListParams{Filter: name.Ne("echo"), Sort: client.Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: true}
+
+	t.Run("a walk follows the decoded cursors", func(t *testing.T) {
+		walk := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
+		var pages []client.Page[wireItem]
+		for page, err := range items.Pages(ctx, walk) {
+			must(t, err)
+			pages = append(pages, page)
+		}
+		check(t, len(wire.List), len(pages))
+		for i, page := range pages {
+			checkJSON(t, string(wire.List[i].Response.Body), encode(t, page), "page", i)
+		}
+		first := pages[0]
+		check(t, 2, len(first.Relations["tags"]["d"]))
+		checkDeep(t, []string{"b"}, first.Truncated["tags"], "the first owner's tags are cut at the server's cap")
+
+		back := walk
+		back.Cursor = pages[1].PageInfo.StartCursor
+		page, err := items.List(ctx, back)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["list_backward"].Response.Body), encode(t, page), "the page before the second")
+	})
+
+	t.Run("lists answer their pages", func(t *testing.T) {
+		page, err := items.List(ctx, filtered)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["list_total"].Response.Body), encode(t, page))
+		if page.PageInfo.TotalCount == nil || *page.PageInfo.TotalCount != 4 {
+			t.Errorf("the total is %v, want 4", page.PageInfo.TotalCount)
+		}
+
+		type named struct {
+			Name string `json:"name"`
+		}
+		masked := filtered
+		masked.Fields = []string{"name"}
+		maskedItems := newClient[named, wireItemPatch](t, api, "wire_items")
+		narrow, err := maskedItems.List(ctx, masked)
+		must(t, err)
+		check(t, "delta", narrow.Items[0].Name)
+
+		empty, err := items.List(ctx, client.ListParams{Filter: client.NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}})
+		must(t, err)
+		if empty.Items == nil || len(empty.Items) != 0 {
+			t.Errorf("a list that matches nothing answers items %#v, want []", empty.Items)
+		}
+	})
+
+	t.Run("a list URL past the bound is a POST body", func(t *testing.T) {
+		q, err := filtered.Values()
+		must(t, err)
+		getURL := srv.URL + "/wire_items?" + q.Encode()
+		for limit, exchange := range map[int]string{len(getURL) - 1: "list_post", len(getURL): "list_total"} {
+			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
+			before := served.count(exchange)
+			page, err := newClient[wireItem, wireItemPatch](t, bounded, "wire_items").List(ctx, filtered)
+			must(t, err)
+			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
+			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), encode(t, page), exchange)
+		}
+	})
+
+	t.Run("a list's expansions", func(t *testing.T) {
+		expanded := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
+		q, err := expanded.Values()
+		must(t, err)
+		getURL := srv.URL + "/wire_items?" + q.Encode()
+		type partState struct {
+			State string `json:"state"`
+		}
+		for limit, exchange := range map[int]string{len(getURL) - 1: "list_expanded_post", len(getURL): "list_expanded"} {
+			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
+			before := served.count(exchange)
+			page, err := newClient[wireItem, wireItemPatch](t, bounded, "wire_items").List(ctx, expanded)
+			must(t, err)
+			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
+			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), encode(t, page), exchange)
+
+			checkDeep(t, []string{"p1", "p2"}, page.Relations["parts"]["b"], exchange)
+			checkDeep(t, []string{"b"}, page.Truncated["parts"], exchange, "the first owner's parts are cut at the relation's cap")
+			parts, err := client.ExpandedRows[partState](page, "parts")
+			must(t, err)
+			checkDeep(t, map[string]partState{"p1": {"ok"}, "p2": {"worn"}, "p4": {"worn"}}, parts, exchange)
+		}
+	})
+
+	t.Run("facets", func(t *testing.T) {
+		counts, err := items.Facets(ctx, FacetParams{Filter: name.Ne("echo"), Facets: []string{"name"}})
+		must(t, err)
+		checkDeep(t, client.FacetBucket{Key: "alpha", Count: 1}, counts.Facets["name"][0])
+		checkJSON(t, string(wire.Exchanges["facets"].Response.Body), encode(t, counts))
+	})
+
+	t.Run("patches", func(t *testing.T) {
+		one, err := items.Patch(ctx, Key{"b"}, wireItemPatch{Labels: client.Set(map[string]string{"env": "prod"})})
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["patch"].Response.Body), encode(t, one))
+
+		stock := newClient[stockRow, stockPatch](t, api, "wire_stock")
+		composite, err := stock.Patch(ctx, Key{"w1", "a/b"}, stockPatch{Qty: client.Set(3)})
+		must(t, err)
+		checkDeep(t, []stockRow{{WarehouseID: "w1", SKU: "a/b", Qty: 3}}, composite.Updated)
+
+		many, err := items.PatchMany(ctx, []any{"d", "zz"}, wireItemPatch{Labels: client.Set(map[string]string{"env": "test"})})
+		must(t, err)
+		check(t, 1, len(many.Updated))
+		if len(many.Failed) != 1 || many.Failed[0].ID != "zz" || many.Failed[0].Code == "" {
+			t.Errorf("the batch's failures are %#v, want the key zz with its code", many.Failed)
+		}
+	})
+
+	t.Run("schemas", func(t *testing.T) {
+		doc, err := items.Schema(ctx)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["schema"].Response.Body), encode(t, doc))
+		checkDeep(t, []string{"id"}, doc.Key)
+
+		list, err := api.Schemas(ctx)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["schemas"].Response.Body), encode(t, list))
+
+		_, err = newClient[wireItem, wireItemPatch](t, api, "gadgets").Schema(ctx)
+		checkErrorIs(t, err, client.CodeSchemaNotFound)
+		check(t, http.StatusNotFound, errorAs[*client.Error](t, err).Status)
+	})
+
+	t.Run("a request's view", func(t *testing.T) {
+		// A copy: srv.Client is the one client every other subtest sends with.
+		httpClient := &http.Client{Timeout: 10 * time.Second, Transport: viewTransport{view: "env", next: srv.Client().Transport}}
+		viewAPI, err := NewAPI(Config{BaseURL: srv.URL}, httpClient)
+		must(t, err)
+		viewed := newClient[wireItem, wireItemPatch](t, viewAPI, "wire_items")
+
+		// No member newer than the quarry/client release the module requires:
+		// the release check compiles this file against that release.
+		doc, err := viewed.Schema(ctx)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["schema_view"].Response.Body), encode(t, doc))
+
+		env := client.NewSortableText("labels.env")
+		page, err := viewed.List(ctx, client.ListParams{Filter: env.In("prod", "test"), Sort: client.Sort{env.Desc()}, Facets: []string{"labels.env"}})
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["list_view"].Response.Body), encode(t, page))
+	})
+
+	t.Run("a refused list is its coded error", func(t *testing.T) {
+		_, err := items.List(ctx, client.ListParams{Filter: client.NewField[int]("nope").Eq(1)})
+		checkErrorIs(t, err, client.CodeUnknownField)
+		refused := errorAs[*client.Error](t, err)
+		check(t, http.StatusUnprocessableEntity, refused.Status)
+		checkDeep(t, map[string]any{"field": "nope"}, refused.Details)
+		checkErrorHas(t, err, "GET "+srv.URL+"/wire_items:")
+		unexpected := strings.Contains(err.Error(), "nope%22") || strings.Contains(err.Error(), "filter=")
+		if unexpected {
+			t.Errorf("error %q holds the request's query", err)
+		}
+	})
+
+	// Do sends the routes quarry does not define; these are quarry's, so its
+	// requests are held to the same records.
+	t.Run("Do sends what the methods send", func(t *testing.T) {
+		stock := newClient[stockRow, stockPatch](t, api, "wire_stock")
+		var patched client.PatchAnswer[stockRow]
+		must(t, stock.Do(ctx, http.MethodPatch, Key{"w1", "a/b"}, Call{Body: map[string]int{"qty": 3}}, &patched))
+		checkJSON(t, string(wire.Exchanges["patch_composite_key"].Response.Body), encode(t, patched))
+
+		q, err := filtered.Values()
+		must(t, err)
+		var page client.Page[json.RawMessage]
+		must(t, items.Do(ctx, http.MethodGet, nil, Call{Query: q}, &page))
+		checkJSON(t, string(wire.Exchanges["list_total"].Response.Body), encode(t, page))
+
+		err = items.Do(ctx, http.MethodGet, nil, Call{Query: wire.Exchanges["error"].Request.Query}, &page)
+		checkErrorIs(t, err, client.CodeUnknownField)
+
+		var doc client.Schema
+		err = api.Do(ctx, http.MethodGet, Call{Path: "gadgets/schema"}, &doc)
+		checkErrorIs(t, err, client.CodeSchemaNotFound)
+	})
+
+	// The client reads a schema document whole on each call and keeps none,
+	// so it sends no conditional GET.
+	unsent := map[string]bool{"schema_not_modified": true}
+	for _, name := range slices.Sorted(maps.Keys(served.calls)) {
+		count := served.count(name)
+		if count == 0 && !unsent[name] {
+			t.Errorf("no call sent the recorded exchange %s", name)
+		}
+	}
+}
+
+func (r *replay) count(name string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	count := r.sent[name]
+	return count
+}

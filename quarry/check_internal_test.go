@@ -1,0 +1,415 @@
+//go:build unit || concurrency
+
+package quarry
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"sync"
+	"testing"
+	"testing/synctest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
+)
+
+// checkedItem is a row of the items table checkingProvider's reads find.
+type checkedItem struct {
+	ID string `json:"id" db:"id"`
+}
+
+// itemsCatalog is the catalog of the items table.
+func itemsCatalog() core.Catalog {
+	read := heldCatalog("items")
+	return read
+}
+
+// scriptedReader is a catalog reader whose read is the test's: read is
+// given the read's number, from 1, and the tables it reads, which asked
+// records, read by read.
+type scriptedReader struct {
+	mu    sync.Mutex
+	reads int
+	asked [][]string
+	read  func(ctx context.Context, n int, tables []string) (core.Catalog, error)
+}
+
+func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []string) (core.Catalog, error) {
+	s.mu.Lock()
+	s.reads++
+	n := s.reads
+	s.asked = append(s.asked, tables)
+	s.mu.Unlock()
+	columns, err := s.read(ctx, n, tables)
+	return columns, err
+}
+
+// checkedItems is the items resource on a PostgreSQL provider whose
+// catalog reader is reader.
+func checkedItems(t *testing.T, reader backend.CatalogReader) *Resource[checkedItem] {
+	t.Helper()
+	items := checkedItemsIn(t, reader, "postgres", filter.PostgresDialect{})
+	return items
+}
+
+// checkedItemsIn is the items resource on the provider name, of dialect,
+// whose catalog reader is reader.
+func checkedItemsIn(t *testing.T, reader backend.CatalogReader, name string, dialect filter.Dialect) *Resource[checkedItem] {
+	t.Helper()
+	p := NewProvider(backend.Provider{Name: name, Dialect: dialect, Capabilities: backend.AllCapabilities, Catalog: reader})
+	items, err := New[checkedItem](p, "items")
+	require.NoError(t, err)
+	return items
+}
+
+// heldCatalog is what a database holding the items, grants and roles
+// tables answers a read of tables with: the columns of those it holds.
+func heldCatalog(tables ...string) core.Catalog {
+	held := core.Catalog{
+		"items":  {"id": {Type: "text", Base: "text"}},
+		"grants": {"person_id": {Type: "text", Base: "text"}},
+		"roles":  {"person_id": {Type: "text", Base: "text"}},
+	}
+	read := core.Catalog{}
+	for _, table := range tables {
+		columns, ok := held[table]
+		if ok {
+			read[table] = columns
+		}
+	}
+	return read
+}
+
+// lookingUp is a scope whose policy admits the ids each of tables
+// projects: a lookup of each, a table no resource names.
+func lookingUp(tables ...string) Scope {
+	policy := &filter.PolicyConstraints{}
+	for _, table := range tables {
+		lookup := &filter.Lookup{Table: table, Project: "person_id"}
+		policy.Constraints = append(policy.Constraints, &filter.PolicyConstraint{Field: "id", Member: lookup})
+	}
+	scope := Scope{Policy: policy}
+	return scope
+}
+
+// traceKey holds a value of the context of the caller that starts a read.
+type traceKey struct{}
+
+// A read outlives the caller that started it: that caller's context ending
+// returns its error to that caller alone, while the read, under the
+// caller's values but not its cancellation, answers the callers still
+// waiting on it, which start no read of their own, and caches the facts.
+func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var trace any
+		reader := &scriptedReader{read: func(ctx context.Context, _ int, _ []string) (core.Catalog, error) {
+			trace = ctx.Value(traceKey{})
+			select {
+			case <-release:
+			case <-ctx.Done():
+				ended := ctx.Err()
+				return nil, ended
+			}
+			columns := itemsCatalog()
+			return columns, nil
+		}}
+		items := checkedItems(t, reader)
+		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
+		var started error
+		var starter sync.WaitGroup
+		starter.Go(func() { started = items.checked(starting) })
+		synctest.Wait()
+		waited := make([]error, 2)
+		var waiters sync.WaitGroup
+		for i := range waited {
+			waiters.Go(func() { waited[i] = items.checked(t.Context()) })
+		}
+		synctest.Wait()
+		cancel()
+		starter.Wait()
+		require.ErrorIs(t, started, context.Canceled, "the starter returns as its context ends, before the read does")
+		close(release)
+		waiters.Wait()
+		for _, err := range waited {
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, reader.reads, "one query answers every waiter")
+		assert.Equal(t, "trace-1", trace, "the read keeps the starter's values")
+		require.NoError(t, items.checked(t.Context()))
+		assert.Equal(t, 1, reader.reads, "the verdict is cached")
+		assert.Equal(t, itemsCatalog(), items.provider.typing(), "the facts type the statements")
+	})
+}
+
+// crashEnv names the environment variable under which
+// TestCheck_APanicNoCallerTakesEndsTheProcess runs its read in a process
+// of its own.
+const crashEnv = "QUARRY_CHECK_PANIC_IN_A_PROCESS_OF_ITS_OWN"
+
+// A read that panics once the caller that started it has stopped waiting
+// has no caller to raise the panic in, so its own goroutine raises it and
+// the process ends, as any goroutine's unrecovered panic ends it, rather
+// than the panic being swallowed.
+func TestCheck_APanicNoCallerTakesEndsTheProcess(t *testing.T) {
+	mode := os.Getenv(crashEnv)
+	if mode == "1" {
+		release := make(chan struct{})
+		reader := &scriptedReader{read: func(context.Context, int, []string) (core.Catalog, error) {
+			<-release
+			panic("an observer that panics")
+		}}
+		items := checkedItems(t, reader)
+		gone, leave := context.WithCancel(t.Context())
+		leave()
+		err := items.checked(gone)
+		require.ErrorIs(t, err, context.Canceled)
+		close(release)
+		<-t.Context().Done()
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCheck_APanicNoCallerTakesEndsTheProcess$", "-test.timeout=60s")
+	cmd.Env = append(os.Environ(), crashEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, "the process ends: %s", out)
+	assert.Contains(t, string(out), "panic: an observer that panics")
+	assert.Contains(t, string(out), "reading the catalog: panicked: an observer that panics", "it ends with the read's *CatalogPanicError")
+}
+
+// observerThatPanics panics with value as an observer's StageEnd that
+// panics does, in a frame the read's stack names.
+func observerThatPanics(value error) {
+	panic(value)
+}
+
+// A read that panics, as an observer's panic in it does, panics the caller
+// that started it and fails every other caller waiting on it as soon as it
+// ends, all with one *CatalogPanicError holding the panic's value and the
+// read's stack. It answers no check and types no statement, so the next
+// caller reads again.
+func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		errObserverPanicked := errors.New("an observer that panics")
+		release := make(chan struct{})
+		reader := &scriptedReader{read: func(_ context.Context, n int, _ []string) (core.Catalog, error) {
+			if n == 1 {
+				<-release
+				observerThatPanics(errObserverPanicked)
+			}
+			columns := itemsCatalog()
+			return columns, nil
+		}}
+		items := checkedItems(t, reader)
+		var raised any
+		var starter sync.WaitGroup
+		starter.Go(func() {
+			defer func() { raised = recover() }()
+			_ = items.checked(t.Context())
+		})
+		synctest.Wait()
+		waited := make([]error, 2)
+		var waiters sync.WaitGroup
+		for i := range waited {
+			waiters.Go(func() { waited[i] = items.checked(t.Context()) })
+		}
+		synctest.Wait()
+		close(release)
+		// In the bubble a caller left waiting on a read that never ends is
+		// a deadlock synctest reports, so both Waits returning is every
+		// caller returning.
+		starter.Wait()
+		waiters.Wait()
+
+		panicked, ok := raised.(*CatalogPanicError)
+		require.True(t, ok, "the starter panics with the read's *CatalogPanicError, got %#v", raised)
+		assert.Equal(t, errObserverPanicked, panicked.Value)
+		assert.Contains(t, string(panicked.Stack), "observerThatPanics", "the stack is the read's, where it panicked")
+		assert.Contains(t, panicked.Error(), "quarry: postgres: reading the catalog: panicked: an observer that panics")
+		for _, err := range waited {
+			var got *CatalogPanicError
+			require.ErrorAs(t, err, &got)
+			assert.Same(t, panicked, got, "every waiter returns the read's one error")
+			require.ErrorIs(t, err, ErrStagePanicked)
+			require.ErrorIs(t, err, errObserverPanicked)
+		}
+		assert.Equal(t, 1, reader.reads, "the waiters start no read of their own")
+		assert.Nil(t, items.check.verdict.Load(), "the panicked read answers no check")
+		assert.Empty(t, items.provider.typing(), "the panicked read types no statement")
+
+		require.NoError(t, items.checked(t.Context()))
+		assert.Equal(t, 2, reader.reads, "nothing was cached: the next caller reads again")
+		assert.Equal(t, itemsCatalog(), items.provider.typing())
+	})
+}
+
+// A resource declared again while a read covers it, as Relate declares it,
+// is not answered by that read, which read its tables as they were: the
+// caller reads again.
+func TestCheck_ADeclarationDuringAReadIsReadAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		reader := &scriptedReader{read: func(_ context.Context, n int, _ []string) (core.Catalog, error) {
+			if n == 1 {
+				<-release
+			}
+			columns := itemsCatalog()
+			return columns, nil
+		}}
+		items := checkedItems(t, reader)
+		var err error
+		var wg sync.WaitGroup
+		wg.Go(func() { err = items.checked(t.Context()) })
+		synctest.Wait()
+		require.NoError(t, items.declare(items.desc))
+		close(release)
+		wg.Wait()
+		require.NoError(t, err)
+		assert.Equal(t, 2, reader.reads)
+	})
+}
+
+// A read that fails reaches every caller waiting on it, once each, and
+// caches nothing.
+func TestCheck_AFailedReadReachesEveryWaiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lost := errors.New("connection lost")
+		release := make(chan struct{})
+		reader := &scriptedReader{read: func(_ context.Context, n int, _ []string) (core.Catalog, error) {
+			if n == 1 {
+				<-release
+				return nil, lost
+			}
+			columns := itemsCatalog()
+			return columns, nil
+		}}
+		items := checkedItems(t, reader)
+		errs := make([]error, 3)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() { errs[i] = items.checked(t.Context()) })
+			synctest.Wait()
+		}
+		close(release)
+		wg.Wait()
+		for _, err := range errs {
+			require.ErrorIs(t, err, lost)
+		}
+		assert.Equal(t, 1, reader.reads, "one read for every waiter")
+		require.NoError(t, items.checked(t.Context()))
+		assert.Equal(t, 2, reader.reads)
+	})
+}
+
+// On CockroachDB, whose dialect types a lookup's comparisons by its table's
+// catalog, a request reads the catalog of its policy's lookup tables no
+// read has found before it compiles: one read of the tables no read is
+// reading, under the starting caller's values but not its cancellation,
+// which every caller needing one of them shares. A caller needing another
+// table besides reads that one alone. The tables found are kept, so the
+// next request reads nothing.
+func TestCheck_ALookupTableIsReadOnDemandOnceAndKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var trace any
+		reader := &scriptedReader{read: func(ctx context.Context, n int, tables []string) (core.Catalog, error) {
+			if n == 2 {
+				trace = ctx.Value(traceKey{})
+				select {
+				case <-release:
+				case <-ctx.Done():
+					ended := ctx.Err()
+					return nil, ended
+				}
+			}
+			columns := heldCatalog(tables...)
+			return columns, nil
+		}}
+		items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
+		require.NoError(t, items.ready(t.Context(), Scope{}))
+		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
+		var started error
+		var starter sync.WaitGroup
+		starter.Go(func() { started = items.ready(starting, lookingUp("grants")) })
+		synctest.Wait()
+		waited := make([]error, 2)
+		var waiters sync.WaitGroup
+		for i := range waited {
+			waiters.Go(func() { waited[i] = items.ready(t.Context(), lookingUp("roles", "grants")) })
+		}
+		synctest.Wait()
+		cancel()
+		starter.Wait()
+		require.ErrorIs(t, started, context.Canceled, "the starter returns as its context ends, before the read does")
+		require.EqualError(t, started, "quarry: items: awaiting the catalog of tables grants: context canceled")
+		close(release)
+		waiters.Wait()
+		for _, err := range waited {
+			require.NoError(t, err)
+		}
+		assert.Equal(t, [][]string{{"items"}, {"grants"}, {"roles"}}, reader.asked, "one read of each table no read had found")
+		assert.Equal(t, "trace-1", trace, "the read keeps the starter's values")
+		assert.Equal(t, heldCatalog("items", "grants", "roles"), items.provider.typing(), "the tables found type the statements")
+
+		require.NoError(t, items.ready(t.Context(), lookingUp("grants", "roles")))
+		assert.Equal(t, 3, reader.reads, "the tables found are kept")
+		items.check.catalog.mu.Lock()
+		flights := len(items.check.catalog.tableFlights)
+		items.check.catalog.mu.Unlock()
+		assert.Zero(t, flights, "no read is under way")
+	})
+}
+
+// A lookup table the database lacks, and a read that fails, are not kept:
+// the request fails with ErrTableNotFound or the read's failure, and the
+// next one reads again. Check reads the tables it is given as a request
+// reads a scope's, so a SQL builder, which does no I/O, can build over
+// them.
+func TestCheck_ALookupTableNotFoundIsReadAgain(t *testing.T) {
+	lost := errors.New("connection lost")
+	reader := &scriptedReader{read: func(_ context.Context, n int, tables []string) (core.Catalog, error) {
+		if n == 2 {
+			return nil, lost
+		}
+		columns := heldCatalog(tables...)
+		return columns, nil
+	}}
+	items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
+	require.NoError(t, items.ready(t.Context(), Scope{}))
+
+	err := items.ready(t.Context(), lookingUp("grants"))
+	require.ErrorIs(t, err, lost)
+	err = items.ready(t.Context(), lookingUp("grants"))
+	require.NoError(t, err, "the failed read is read again")
+	err = items.ready(t.Context(), lookingUp("absent", "grants"))
+	require.ErrorIs(t, err, ErrTableNotFound)
+	require.EqualError(t, err, "quarry: items: table absent: the database has no such table")
+	err = items.ready(t.Context(), lookingUp("absent"))
+	require.ErrorIs(t, err, ErrTableNotFound, "the table not found is read again")
+	assert.Equal(t, [][]string{{"items"}, {"grants"}, {"grants"}, {"absent"}, {"absent"}}, reader.asked)
+
+	err = items.provider.Check(t.Context(), "absent", "roles")
+	require.ErrorIs(t, err, ErrTableNotFound)
+	require.EqualError(t, err, "quarry: cockroachdb: table absent: the database has no such table")
+	assert.Equal(t, heldCatalog("items", "grants", "roles"), items.provider.typing())
+	require.NoError(t, items.provider.Check(t.Context(), "grants", "roles"))
+	assert.Equal(t, 6, reader.reads, "Check reads only the tables no read has found")
+}
+
+// PostgreSQL's dialect types no comparison by the catalog, so a request
+// reads no lookup table's.
+func TestCheck_ALookupTableOnPostgreSQLIsNotRead(t *testing.T) {
+	reader := &scriptedReader{read: func(_ context.Context, _ int, tables []string) (core.Catalog, error) {
+		columns := heldCatalog(tables...)
+		return columns, nil
+	}}
+	items := checkedItems(t, reader)
+	require.NoError(t, items.ready(t.Context(), lookingUp("grants", "absent")))
+	assert.Equal(t, [][]string{{"items"}}, reader.asked)
+}

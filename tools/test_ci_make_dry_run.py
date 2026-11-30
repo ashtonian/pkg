@@ -27,19 +27,19 @@ class MakeDryRun(unittest.TestCase):
         self.assertNotIn("RACE", names, "a := assignment ignores the environment")
 
     def test_an_exported_variable_does_not_reach_the_recipe(self):
-        clean = make_dry_run.dry_run("test-parse-unit", "lint")
+        clean = make_dry_run.dry_run("test-quarry-unit", "lint")
         with patch.dict(os.environ, EXPORTED):
             # Without the helper the exports change what make prints, so the
             # comparison below holds the helper, not an unread variable.
-            leaked = subprocess.check_output(["make", "-s", "-n", "test-parse-unit", "lint"],
+            leaked = subprocess.check_output(["make", "-s", "-n", "test-quarry-unit", "lint"],
                                              cwd=make_dry_run.ROOT, timeout=60, text=True)
             self.assertNotEqual(leaked, clean)
-            self.assertEqual(make_dry_run.dry_run("test-parse-unit", "lint"), clean)
+            self.assertEqual(make_dry_run.dry_run("test-quarry-unit", "lint"), clean)
 
     def test_a_named_variable_still_applies(self):
         with patch.dict(os.environ, EXPORTED):
-            recipe = make_dry_run.dry_run("test-parse-unit", UNIT_TEST_COUNT="-count=2")
-        self.assertIn("go test -count=2 -tags=unit ./parse/...", recipe)
+            recipe = make_dry_run.dry_run("test-quarry-unit", UNIT_TEST_COUNT="-count=2")
+        self.assertIn("go test -count=2 -tags=unit ./quarry/...", recipe)
 
     def test_environment_keeps_what_make_does_not_read_as_a_default(self):
         base = {"PATH": "/usr/bin", "HOME": "/home/x", **EXPORTED}

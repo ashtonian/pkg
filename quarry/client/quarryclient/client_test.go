@@ -1,0 +1,524 @@
+//go:build unit
+
+package quarryclient
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"iter"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/quarry/client"
+)
+
+type device struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type devicePatch struct {
+	Name client.Nullable[string] `json:"name,omitzero"`
+}
+
+// recorded is one request a test server received.
+type recorded struct {
+	method, path, query, contentType, body string
+}
+
+// recorder answers every request with handler after recording it.
+type recorder struct {
+	mu       sync.Mutex
+	requests []recorded
+	handler  http.HandlerFunc
+}
+
+func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	body, _ := io.ReadAll(req.Body)
+	r.mu.Lock()
+	r.requests = append(r.requests, recorded{req.Method, req.URL.EscapedPath(), req.URL.RawQuery, req.Header.Get("Content-Type"), string(body)})
+	r.mu.Unlock()
+	r.handler(w, req)
+}
+
+func (r *recorder) sent() []recorded {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sent := append([]recorded(nil), r.requests...)
+	return sent
+}
+
+// serve is a test server answering with handler and recording each request.
+func serve(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *recorder) {
+	t.Helper()
+	rec := &recorder{handler: handler}
+	srv := httptest.NewServer(rec)
+	t.Cleanup(srv.Close)
+	return srv, rec
+}
+
+func TestNewAPI_RefusesAnAPIItCannotReach(t *testing.T) {
+	httpClient := &http.Client{}
+	cases := []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"no base URL", Config{}, "not an http or https URL"},
+		{"no scheme", Config{BaseURL: "api.example.com"}, "not an http or https URL"},
+		{"another scheme", Config{BaseURL: "ftp://example.com"}, "not an http or https URL"},
+		{"no host", Config{BaseURL: "https:///api"}, "names no host"},
+		{"credentials", Config{BaseURL: "https://user:secret@example.com"}, "credentials"},
+		{"a query", Config{BaseURL: "https://example.com/api?tenant=1"}, "query or fragment"},
+		{"a fragment", Config{BaseURL: "https://example.com/api#top"}, "query or fragment"},
+		{"a dot segment in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta/../x"}, `".." segment`},
+		{"a query in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta?x"}, "query or fragment"},
+		{"a control character in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta\tx"}, `control character, and byte 4 is '\t'`},
+		{"a negative URL bound", Config{BaseURL: "https://example.com", MaxURLLength: -1}, "negative"},
+		{"a negative body bound", Config{BaseURL: "https://example.com", MaxResponseBytes: -1}, "negative"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewAPI(tt.cfg, httpClient)
+			checkErrorHas(t, err, tt.want)
+			msg := err.Error()
+			if strings.Contains(msg, "secret") {
+				t.Errorf("error %q holds the URL's password", err)
+			}
+		})
+	}
+	_, err := NewAPI(Config{BaseURL: "https://example.com"}, nil)
+	checkErrorHas(t, err, "*http.Client")
+}
+
+// max_response_bytes' default is httpx.DefaultMaxResponseBytes whether the
+// loader applies the tag or code leaves the member zero. A tag cannot name
+// the constant, so this holds the tag's number to it.
+func TestConfig_MaxResponseBytesDefaultsToHttpxs(t *testing.T) {
+	field, ok := reflect.TypeFor[Config]().FieldByName("MaxResponseBytes")
+	if !ok {
+		t.Fatal("Config has no MaxResponseBytes")
+	}
+	tagged, err := strconv.ParseInt(field.Tag.Get("default"), 10, 64)
+	must(t, err, "the default tag")
+	check(t, httpx.DefaultMaxResponseBytes, tagged, "the default tag")
+	api, err := NewAPI(Config{BaseURL: "https://example.com"}, &http.Client{})
+	must(t, err)
+	check(t, httpx.DefaultMaxResponseBytes, api.maxBytes, "a Config built in code")
+}
+
+func TestNewClient_RefusesAPathNoCollectionIs(t *testing.T) {
+	api, err := NewAPI(Config{BaseURL: "https://example.com/api/"}, &http.Client{})
+	must(t, err)
+	for path, want := range map[string]string{
+		"":          "names no collection",
+		"/":         "names no collection",
+		"a//b":      "empty segment",
+		"a/./b":     `"." segment`,
+		"a/../b":    `".." segment`,
+		"a?b=1":     "query or fragment",
+		"a/%zz":     "invalid URL escape",
+		"devices#":  "query or fragment",
+		"dev\nices": `control character, and byte 3 is '\n'`,
+		"a/b\x7f":   `control character, and byte 3 is '\x7f'`,
+	} {
+		_, err := NewClient[device, devicePatch](api, path)
+		checkErrorHas(t, err, want)
+	}
+	_, err = NewClient[device, devicePatch](api, "devices", WithSchemaName("a/b"))
+	checkErrorHas(t, err, "one path segment")
+	_, err = NewClient[device, devicePatch](nil, "devices")
+	checkErrorHas(t, err, "needs the API")
+}
+
+// The schema route is {base}/{prefix}/{name}/schema, the name the client's
+// option or its path's last segment, and the document must be that one's.
+func TestClient_SchemaIsTheNamedResourcesDocument(t *testing.T) {
+	var served atomic.Value
+	served.Store(`{"version":1,"resource":"work_orders"}`)
+	srv, rec := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		answer(http.StatusOK, jsonMediaType, served.Load().(string))(w, nil)
+	})
+	api := newAPI(t, srv, Config{BaseURL: "/api", SchemaPrefix: "/meta/"})
+	orders := newClient[device, devicePatch](t, api, "tenants/t1/work-orders", WithSchemaName("work_orders"))
+	doc, err := orders.Schema(t.Context())
+	must(t, err)
+	check(t, "work_orders", doc.Resource)
+	check(t, "/api/meta/work_orders/schema", rec.sent()[0].path)
+
+	devices := newClient[device, devicePatch](t, api, "/sites/s1/devices/")
+	_, err = devices.Schema(t.Context())
+	refused := errorAs[*SchemaResourceError](t, err)
+	checkDeep(t, SchemaResourceError{Requested: "devices", Resource: "work_orders"}, *refused)
+	check(t, "/api/meta/devices/schema", rec.sent()[1].path)
+
+	served.Store(`{"version":2,"resource":"work_orders"}`)
+	_, err = orders.Schema(t.Context())
+	check(t, 2, errorAs[*client.SchemaVersionError](t, err).Version)
+	check(t, http.StatusOK, errorAs[*ResponseError](t, err).Status, "a version error is an answer the call cannot read")
+
+	served.Store(`{"version":1,"resource":"a","key":["id"]}`)
+	_, err = api.Schemas(t.Context())
+	checkErrorHas(t, err, "the schema list has no schemas array")
+	check(t, "/api/meta/schemas", rec.sent()[3].path)
+}
+
+// A 2xx the call cannot read is a *ResponseError naming the request without
+// its query, never an empty page, a patch that matched nothing or a bare
+// decoding error.
+func TestClient_AnAnswerThatIsNotTheCallsIsAResponseError(t *testing.T) {
+	type call func(api *API) error
+	list := func(api *API) error {
+		_, err := newClient[device, devicePatch](t, api, "devices").List(t.Context(), client.ListParams{Search: "pump"})
+		return err
+	}
+	patch := func(api *API) error {
+		_, err := newClient[device, devicePatch](t, api, "devices").Patch(t.Context(), Key{"d1"}, devicePatch{Name: client.Set("x")})
+		return err
+	}
+	facets := func(api *API) error {
+		_, err := newClient[device, devicePatch](t, api, "devices").Facets(t.Context(), FacetParams{Facets: []string{"name"}})
+		return err
+	}
+	cases := []struct {
+		name    string
+		call    call
+		handler http.HandlerFunc
+		reason  string
+	}{
+		{"an empty object for a page", list, answer(http.StatusOK, jsonMediaType, `{}`), "the page has no items array"},
+		{"a page without has_next_page", list, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{}}`), "has_next_page"},
+		{"a page whose items are null", list, answer(http.StatusOK, jsonMediaType, `{"items":null,"page_info":{"has_next_page":false}}`), "items array"},
+		{"a page whose end cursor is a number", list, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":true,"end_cursor":7}}`), "end_cursor is not a string"},
+		{"a page that is an array", list, answer(http.StatusOK, jsonMediaType, `[]`), "decoding the answer"},
+		{"a 204 for a list", list, answer(http.StatusNoContent, "", ""), "the answer has no body"},
+		{"a proxy's page", list, answer(http.StatusOK, "text/html", `<html>ok</html>`), `the body is not JSON (Content-Type "text/html")`},
+		{"an item of another type", list, answer(http.StatusOK, jsonMediaType, `{"items":[{"id":7}],"page_info":{"has_next_page":false}}`), "decoding the answer"},
+		{"an empty object for a patch", patch, answer(http.StatusOK, jsonMediaType, `{}`), "the patch answer has no updated array"},
+		{"facets that are a list", facets, answer(http.StatusOK, jsonMediaType, `{"facets":[]}`), "facets is not an object"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, _ := serve(t, tt.handler)
+			err := tt.call(newAPI(t, srv, Config{BaseURL: "/api"}))
+			unread := errorAs[*ResponseError](t, err)
+			checkErrorHas(t, unread, tt.reason)
+			if !strings.HasPrefix(unread.URL, srv.URL+"/api/devices") || strings.Contains(unread.URL, "?") {
+				t.Errorf("the error names the URL %q, want the collection's without its query", unread.URL)
+			}
+		})
+	}
+
+	srv, _ := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[`+strings.Repeat(`{"id":"d1","name":"pump"},`, 20)+`{"id":"d2"}],"page_info":{"has_next_page":false}}`))
+	err := list(newAPI(t, srv, Config{BaseURL: "/api", MaxResponseBytes: 64}))
+	checkErrorIs(t, err, httpx.ErrResponseTooLarge)
+	check(t, http.StatusOK, errorAs[*ResponseError](t, err).Status, "an answer past the bound is an answer the call cannot read")
+}
+
+// A refused request is the *client.Error its body holds; a body in no
+// quarry shape, or past the bound, leaves the status alone.
+func TestClient_ARefusedRequestIsItsStatusAndCode(t *testing.T) {
+	srv, _ := serve(t, answer(http.StatusUnprocessableEntity, jsonMediaType, `{"code":"E2072","message":"operator $gt is not allowed on name","details":{"field":"name"}}`))
+	devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	_, err := devices.List(t.Context(), client.ListParams{Filter: client.NewOrdered[string]("name").Gt("a")})
+	checkErrorIs(t, err, client.CodeInvalidOperator)
+	check(t, http.StatusUnprocessableEntity, errorAs[*client.Error](t, err).Status)
+
+	srv, _ = serve(t, answer(http.StatusBadGateway, "text/html", `<html>bad gateway</html>`))
+	devices = newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	_, err = devices.Patch(t.Context(), Key{"d1"}, devicePatch{Name: client.Set("x")})
+	refused := errorAs[*client.Error](t, err)
+	check(t, http.StatusBadGateway, refused.Status)
+	check(t, client.Code(""), refused.Code)
+
+	srv, _ = serve(t, answer(http.StatusUnprocessableEntity, jsonMediaType, `{"code":"E2072","message":"`+strings.Repeat("x", 100)+`"}`))
+	devices = newClient[device, devicePatch](t, newAPI(t, srv, Config{MaxResponseBytes: 32}), "devices")
+	_, err = devices.List(t.Context(), client.ListParams{})
+	check(t, http.StatusUnprocessableEntity, errorAs[*client.Error](t, err).Status)
+	checkErrorIs(t, err, httpx.ErrResponseTooLarge)
+}
+
+// A walk ends at the page without a next page, at the caller's break, or
+// with a *ResponseError where the server's cursors would not advance.
+func TestClient_PagesEndsAWalkItsCursorsWouldNotEnd(t *testing.T) {
+	pages := map[string]string{
+		"":   `{"items":[{"id":"a"}],"page_info":{"has_next_page":true,"has_prev_page":false,"end_cursor":"c1"}}`,
+		"c1": `{"items":[{"id":"b"}],"page_info":{"has_next_page":true,"has_prev_page":true,"end_cursor":"c2"}}`,
+		"c2": `{"items":[{"id":"c"}],"page_info":{"has_next_page":false,"has_prev_page":true}}`,
+	}
+	walk := func(t *testing.T, pages map[string]string) ([]string, []recorded, error) {
+		srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			answer(http.StatusOK, jsonMediaType, pages[r.URL.Query().Get("cursor")])(w, r)
+		})
+		var ids []string
+		for page, err := range newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices").Pages(t.Context(), client.ListParams{PageSize: 1}) {
+			if err != nil {
+				sent := rec.sent()
+				return ids, sent, err
+			}
+			for _, d := range page.Items {
+				ids = append(ids, d.ID)
+			}
+		}
+		sent := rec.sent()
+		return ids, sent, nil
+	}
+
+	ids, _, err := walk(t, pages)
+	must(t, err)
+	checkDeep(t, []string{"a", "b", "c"}, ids)
+
+	repeated := map[string]string{"": pages[""], "c1": `{"items":[{"id":"b"}],"page_info":{"has_next_page":true,"has_prev_page":true,"end_cursor":"c1"}}`}
+	ids, sent, err := walk(t, repeated)
+	checkErrorHas(t, errorAs[*ResponseError](t, err), "repeats the cursor")
+	checkDeep(t, []string{"a", "b"}, ids)
+	check(t, 2, len(sent))
+
+	endless := map[string]string{"": `{"items":[],"page_info":{"has_next_page":true,"has_prev_page":false}}`}
+	_, _, err = walk(t, endless)
+	checkErrorHas(t, errorAs[*ResponseError](t, err), "without an end_cursor")
+
+	srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		answer(http.StatusOK, jsonMediaType, pages[r.URL.Query().Get("cursor")])(w, r)
+	})
+	walked := newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices").Pages(t.Context(), client.ListParams{Cursor: "c1"})
+	check(t, 0, len(rec.sent()), "nothing is sent before the first iteration")
+	for page, err := range walked {
+		must(t, err)
+		check(t, "b", page.Items[0].ID, "the walk starts at the cursor")
+		break
+	}
+	check(t, 1, len(rec.sent()), "a break sends no further request")
+}
+
+// Each range over a walk starts again from its cursor, and walks ranged at
+// once from several goroutines each read every page.
+func TestClient_PagesWalksAgainEachRange(t *testing.T) {
+	pages := map[string]string{
+		"":   `{"items":[{"id":"a"}],"page_info":{"has_next_page":true,"has_prev_page":false,"end_cursor":"c1"}}`,
+		"c1": `{"items":[{"id":"b"}],"page_info":{"has_next_page":true,"has_prev_page":true,"end_cursor":"c2"}}`,
+		"c2": `{"items":[{"id":"c"}],"page_info":{"has_next_page":false,"has_prev_page":true}}`,
+	}
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		answer(http.StatusOK, jsonMediaType, pages[r.URL.Query().Get("cursor")])(w, r)
+	})
+	devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	params := client.ListParams{PageSize: 1}
+	ids := func(walk iter.Seq2[client.Page[device], error]) ([]string, error) {
+		var ids []string
+		for page, err := range walk {
+			if err != nil {
+				return ids, err
+			}
+			for _, d := range page.Items {
+				ids = append(ids, d.ID)
+			}
+		}
+		return ids, nil
+	}
+	want := []string{"a", "b", "c"}
+	again := devices.Pages(t.Context(), params)
+	for i := range 2 {
+		got, err := ids(again)
+		must(t, err, "range", i)
+		checkDeep(t, want, got, "range", i)
+	}
+
+	// A sequence no range has advanced yet, ranged from several goroutines.
+	shared := devices.Pages(t.Context(), params)
+	const walkers = 4
+	got := make([][]string, walkers)
+	errs := make([]error, walkers)
+	var wg sync.WaitGroup
+	for i := range walkers {
+		wg.Go(func() { got[i], errs[i] = ids(shared) })
+	}
+	wg.Wait()
+	for i := range walkers {
+		must(t, errs[i], "walker", i)
+		checkDeep(t, want, got[i], "walker", i)
+	}
+}
+
+// What the grammar or the key cannot carry fails the call before anything
+// is sent.
+func TestClient_RefusesWhatItCannotSend(t *testing.T) {
+	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"updated":[]}`))
+	api := newAPI(t, srv, Config{})
+	devices := newClient[device, devicePatch](t, api, "devices")
+	type unomitted struct {
+		Name client.Nullable[string] `json:"name"`
+	}
+	loose := newClient[device, unomitted](t, api, "devices")
+	ctx := t.Context()
+	nan := client.Replace("/name", math.NaN())
+
+	_, err := devices.List(ctx, client.ListParams{Filter: client.Or()})
+	checkErrorIs(t, err, client.ErrEmptyOr, "a list's filter")
+	_, err = devices.Facets(ctx, FacetParams{Filter: client.Not(client.Filter{}), Facets: []string{"name"}})
+	checkErrorIs(t, err, client.ErrNegatedEmpty, "a facet request's filter")
+	_, err = devices.Patch(ctx, Key{}, devicePatch{})
+	checkErrorIs(t, err, client.ErrKeyValue, "a key of no value")
+	_, err = devices.Patch(ctx, Key{".."}, devicePatch{})
+	checkErrorIs(t, err, client.ErrKeyValue, "a key no path segment carries")
+	_, err = loose.Patch(ctx, Key{"d1"}, unomitted{})
+	checkErrorIs(t, err, client.ErrAbsentMember, "an absent member without omitzero")
+	_, err = devices.PatchOps(ctx, Key{"d1"}, []client.Operation{nan})
+	checkErrorIs(t, err, client.ErrOperand, "an operation's value")
+	_, err = devices.PatchMany(ctx, nil, devicePatch{})
+	checkErrorHas(t, err, "at least one id")
+	_, err = devices.PatchManyOps(ctx, []any{"d1", ""}, nil)
+	checkErrorIs(t, err, client.ErrKeyValue, "an empty id")
+	_, err = devices.PatchMany(ctx, []any{[]string{"w1", "a"}}, devicePatch{})
+	checkErrorIs(t, err, client.ErrKeyValue, "a key of several columns in id[]")
+	err = devices.Do(ctx, "", nil, Call{}, nil)
+	checkErrorHas(t, err, "names its HTTP method")
+	err = devices.Do(ctx, http.MethodGet, nil, Call{Path: "x?y=1"}, nil)
+	checkErrorHas(t, err, "query or fragment")
+	err = devices.Do(ctx, http.MethodGet, nil, Call{Path: "x\r\ny", Query: url.Values{"search": {"secret-text"}}}, nil)
+	checkErrorHas(t, err, "control character")
+	msg := err.Error()
+	if strings.Contains(msg, "secret-text") {
+		t.Errorf("error %q holds the call's query", err)
+	}
+	err = devices.Do(ctx, http.MethodPost, nil, Call{Body: math.Inf(1)}, nil)
+	checkErrorHas(t, err, "encoding the body")
+	err = devices.Do(ctx, http.MethodGet, Key{}, Call{}, nil)
+	checkErrorIs(t, err, client.ErrKeyValue, "Do with a key of no value")
+	check(t, 0, len(rec.sent()), "requests sent")
+}
+
+// Patches go to the row's path, or the collection's with an id[] per row:
+// a merge patch as application/json, a JSON Patch document as
+// application/json-patch+json.
+func TestClient_PatchesSendTheirDocument(t *testing.T) {
+	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"updated":[{"id":"d1","name":"pump"}]}`))
+	devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{BaseURL: "/api", MaxURLLength: 1}), "devices")
+	ctx := t.Context()
+
+	patched, err := devices.PatchOps(ctx, Key{"d/1"}, []client.Operation{client.Replace("/name", "pump"), client.Remove("/note")})
+	must(t, err)
+	checkDeep(t, []device{{ID: "d1", Name: "pump"}}, patched.Updated)
+	_, err = devices.PatchManyOps(ctx, []any{"d1", 7, true}, nil)
+	must(t, err)
+	_, err = devices.PatchMany(ctx, []any{"a b"}, devicePatch{Name: client.Null[string]()})
+	must(t, err)
+	_, err = devices.Patch(ctx, Key{"w1", "a/b"}, devicePatch{Name: client.Set("pump")})
+	must(t, err)
+
+	sent := rec.sent()
+	check(t, 4, len(sent))
+	check(t, recorded{http.MethodPatch, "/api/devices/d%2F1", "", jsonPatchMediaType, `[{"op":"replace","path":"/name","value":"pump"},{"op":"remove","path":"/note"}]`}, sent[0])
+	check(t, recorded{http.MethodPatch, "/api/devices", "id%5B%5D=d1&id%5B%5D=7&id%5B%5D=true", jsonPatchMediaType, `[]`}, sent[1], "the ids stay in the URL past MaxURLLength")
+	check(t, recorded{http.MethodPatch, "/api/devices", "id%5B%5D=a+b", jsonMediaType, `{"name":null}`}, sent[2])
+	check(t, recorded{http.MethodPatch, "/api/devices/w1/a%2Fb", "", jsonMediaType, `{"name":"pump"}`}, sent[3])
+}
+
+// Do sends the application's own routes through the same transport: below
+// the base URL, the collection or a row, with the call's query and body,
+// reading the answer the caller asks for.
+func TestClient_DoSendsTheApplicationsRoutes(t *testing.T) {
+	var status atomic.Int64
+	status.Store(http.StatusCreated)
+	srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		code := int(status.Load())
+		if code == http.StatusNoContent {
+			w.WriteHeader(code)
+			return
+		}
+		answer(code, jsonMediaType, `{"id":"d9","name":"lamp"}`)(w, r)
+	})
+	api := newAPI(t, srv, Config{BaseURL: "/api"})
+	devices := newClient[device, devicePatch](t, api, "devices")
+	ctx := t.Context()
+
+	var created device
+	must(t, devices.Do(ctx, http.MethodPost, nil, Call{Body: device{Name: "lamp"}}, &created))
+	check(t, device{ID: "d9", Name: "lamp"}, created)
+
+	status.Store(http.StatusOK)
+	var got device
+	must(t, devices.Do(ctx, http.MethodGet, Key{"d 9"}, Call{Query: map[string][]string{"expand": {"labels"}}}, &got))
+	must(t, devices.Do(ctx, http.MethodPost, Key{"d9"}, Call{Path: "/archive/"}, nil), "a 2xx body nobody reads")
+
+	status.Store(http.StatusNoContent)
+	must(t, devices.Do(ctx, http.MethodDelete, Key{"w1", "a/b"}, Call{}, nil))
+	err := devices.Do(ctx, http.MethodDelete, Key{"d9"}, Call{}, &got)
+	checkErrorHas(t, errorAs[*ResponseError](t, err), "the answer has no body")
+	must(t, api.Do(ctx, http.MethodGet, Call{Path: "status"}, nil))
+
+	sent := rec.sent()
+	check(t, recorded{http.MethodPost, "/api/devices", "", jsonMediaType, `{"id":"","name":"lamp"}`}, sent[0])
+	check(t, recorded{http.MethodGet, "/api/devices/d%209", "expand=labels", "", ""}, sent[1])
+	check(t, recorded{http.MethodPost, "/api/devices/d9/archive", "", "", ""}, sent[2])
+	check(t, recorded{http.MethodDelete, "/api/devices/w1/a%2Fb", "", "", ""}, sent[3])
+	check(t, recorded{http.MethodGet, "/api/status", "", "", ""}, sent[5])
+}
+
+// A call's context bounds it, and the error names the request without the
+// query its filter and search travel in.
+func TestClient_ACallEndsWithItsContext(t *testing.T) {
+	srv, _ := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false}}`))
+	devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := devices.List(ctx, client.ListParams{Search: "secret-text"})
+	checkErrorIs(t, err, context.Canceled)
+	checkErrorHas(t, err, "GET "+srv.URL+"/devices")
+	msg := err.Error()
+	if strings.Contains(msg, "secret-text") {
+		t.Errorf("error %q holds the request's query", err)
+	}
+}
+
+// A request that cannot be built fails without the query too, as one the
+// transport fails does (above). Every path a call builds is refused a
+// control character before this point, so no call builds this URL.
+func TestAPI_ARequestThatCannotBeBuiltFailsWithoutItsQuery(t *testing.T) {
+	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{}`))
+	api := newAPI(t, srv, Config{})
+	err := api.call(t.Context(), request{method: http.MethodGet, url: srv.URL + "/devices\x00?search=secret-text"}, nil, nil)
+	checkErrorHas(t, err, "resource: GET "+srv.URL+"/devices\x00: ", "invalid control character")
+	msg := err.Error()
+	if strings.Contains(msg, "secret-text") {
+		t.Errorf("error %q holds the request's query", err)
+	}
+	check(t, 0, len(rec.sent()), "requests sent")
+}
+
+// The list body a long URL becomes is the one client.ListParams.Body
+// encodes, sent to the collection.
+func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
+	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false}}`))
+	params := client.ListParams{Filter: client.NewField[string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id"}}
+	q, err := params.Values()
+	must(t, err)
+	limit := len(srv.URL + "/devices?" + q.Encode())
+	for _, bound := range []int{0, limit, limit - 1} {
+		devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{MaxURLLength: bound}), "devices")
+		_, err := devices.List(t.Context(), params)
+		must(t, err)
+	}
+	body, err := params.Body()
+	must(t, err)
+	sent := rec.sent()
+	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[0], "no bound")
+	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[1], "a URL at the bound")
+	check(t, http.MethodPost, sent[2].method, "a URL past the bound")
+	check(t, "", sent[2].query)
+	check(t, jsonMediaType, sent[2].contentType)
+	checkJSON(t, string(body), sent[2].body)
+	var members map[string]json.RawMessage
+	must(t, json.Unmarshal([]byte(sent[2].body), &members))
+	checkJSON(t, `["id"]`, string(members["fields"]))
+}

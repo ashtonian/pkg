@@ -57,7 +57,7 @@ for (const { dir, path } of generic) {
 }
 
 // A linked-versions group releases at one version, which its members' pins
-// (the provider modules' requirement of parse, their release guards) hold:
+// (the provider modules' requirement of quarry, their release guards) hold:
 // the manifest gives every member the same one.
 for (const plugin of (config.plugins ?? []).filter(p => p.type === 'linked-versions')) {
   test(`the ${plugin.groupName} group's members are at one version`, () => {

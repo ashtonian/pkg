@@ -20,16 +20,16 @@ updates:
       - /httpx/oauth2
       - /jsonvalue
       - /onepassword
-      - /parse
-      - /parse/client
-      - /parse/client/resource
-      - /parse/examples/server
-      - /parse/internal/pgxconn
-      - /parse/parsecrdb
-      - /parse/parsememory
-      - /parse/parsepgx
-      - /parse/parsesql
       - /process
+      - /quarry
+      - /quarry/client
+      - /quarry/client/quarryclient
+      - /quarry/examples/server
+      - /quarry/internal/pgxconn
+      - /quarry/quarrycrdb
+      - /quarry/quarrymem
+      - /quarry/quarrypgx
+      - /quarry/quarrysql
       - /state
       - /tools/doccheck
       - /tools/modarchive
@@ -41,17 +41,18 @@ updates:
       go:
         patterns: ["*"]
     ignore:
-      # parse's provider modules require parse at their own release, which
+      # quarry's modules require each other at their own release (the
+      # providers quarry and pgxconn, quarryclient quarry/client), which
       # release-please writes as it releases them together.
-      - dependency-name: github.com/ashtonian/pkg/parse
+      - dependency-name: github.com/ashtonian/pkg/quarry*
     commit-message:
       prefix: chore
       include: scope
 
-  # The pnpm projects: the parse TypeScript SDK and the release-please runner.
+  # The pnpm projects: the quarry TypeScript SDK and the release-please runner.
   - package-ecosystem: npm
     directories:
-      - /parse/sdk/ts
+      - /quarry/sdk/ts
       - /tools/release-please
     schedule:
       interval: weekly
@@ -72,7 +73,7 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - /
-      - /.github/actions/parse-sdk-checks
+      - /.github/actions/quarry-sdk-checks
       - /.github/actions/release-please-tool
     schedule:
       interval: weekly

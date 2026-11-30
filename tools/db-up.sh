@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start a PostgreSQL or CockroachDB container for integration tests, and
 # PgBouncer containers in front of PostgreSQL, and wait until each accepts
-# connections over TCP; make parse-postgres-up, parse-cockroach-up and
+# connections over TCP; make quarry-postgres-up, quarry-cockroach-up and
 # cookbook-postgres-up run it.
 #
 #   tools/db-up.sh --engine postgres|cockroachdb --name N --image I --port P --user U --ready-seconds S

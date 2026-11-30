@@ -3,7 +3,7 @@
 // outputs: tag, the release tagged at the push's head or empty, and
 // refusals, one line per refused release saying how to publish it.
 //
-//   node tools/release-please/select-publication.mjs --path parse --pushed <before>..<after> [--release-shas <json> --workflow <file>]
+//   node tools/release-please/select-publication.mjs --path quarry --pushed <before>..<after> [--release-shas <json> --workflow <file>]
 //
 // With --release-shas, the commits the run's release-please job tagged, a
 // release among them at a commit before the push is refused unless a run of
@@ -47,7 +47,7 @@ async function main() {
   try {
     selected = publication(args.checkout, { path: args.path, remote: args.remote, tagged: args.tagged, ...args.pushed });
   } catch (err) {
-    if (err instanceof PushOutsideHistory) throw new Error(`${err.message}; publish each ${args.path} release the push brought from its tag (CONTRIBUTING.md, "Parse SDK publication")`);
+    if (err instanceof PushOutsideHistory) throw new Error(`${err.message}; publish each ${args.path} release the push brought from its tag (CONTRIBUTING.md, "Quarry SDK publication")`);
     throw err;
   }
   const { head, tag, refused, earlier, later } = selected;

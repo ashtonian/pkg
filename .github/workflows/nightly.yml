@@ -2,8 +2,8 @@ name: nightly
 
 # What pull requests and main pushes scope down or replay: ci.yml at full scope
 # (every suite and release check), every unit test rerun rather than replayed
-# from the test cache, every parse unit test under the race detector, and the
-# parse benchmarks, on main's current commit. ci.yml's scope runs nothing when
+# from the test cache, every quarry unit test under the race detector, and the
+# quarry benchmarks, on main's current commit. ci.yml's scope runs nothing when
 # an earlier scheduled run already passed on that commit.
 on:
   schedule:

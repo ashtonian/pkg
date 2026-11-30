@@ -47,7 +47,7 @@ class Dependabot(unittest.TestCase):
         # The walk the documentation check reads modules by: published modules,
         # the examples, httpx's benchmarks and the tools alike.
         modules = configured(tracked_dirs("go.mod"))
-        self.assertIn("/parse", modules)
+        self.assertIn("/quarry", modules)
         self.assertEqual(self.updates["gomod"], modules)
 
     def test_every_pnpm_project_is_updated(self):
@@ -56,7 +56,7 @@ class Dependabot(unittest.TestCase):
             with self.subTest(project=str(project)):
                 self.assertTrue((ROOT / project / "pnpm-lock.yaml").is_file(),
                                 "the repository's Node.js projects lock their dependencies with pnpm")
-        self.assertIn("/parse/sdk/ts", configured(projects))
+        self.assertIn("/quarry/sdk/ts", configured(projects))
         self.assertEqual(self.updates["npm"], configured(projects))
 
     def test_every_composite_action_is_updated(self):

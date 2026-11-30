@@ -38,10 +38,10 @@ RESULTS = ("success", "failure", "cancelled", "skipped")
 # The steps that run whatever the steps before them did: each stops a
 # database server its job started (tools/db-up.sh, through make).
 STOP_STEPS = {
-    ("ci.yml", "parse-cockroach", "parse-cockroach-down"),
-    ("ci.yml", "parse-example", "parse-postgres-down"),
-    ("ci.yml", "parse-example", "parse-cockroach-down"),
-    ("ci.yml", "parse-benchmarks", "parse-cockroach-down"),
+    ("ci.yml", "quarry-cockroach", "quarry-cockroach-down"),
+    ("ci.yml", "quarry-example", "quarry-postgres-down"),
+    ("ci.yml", "quarry-example", "quarry-cockroach-down"),
+    ("ci.yml", "quarry-benchmarks", "quarry-cockroach-down"),
 }
 
 
@@ -109,8 +109,8 @@ class StatusFunctions(unittest.TestCase):
 
 
 class ReleaseGates(unittest.TestCase):
-    TAGGED = {"sdk-release": {"tag": "parse/v1.2.3", "refusals": ""}}
-    REFUSED = {"sdk-release": {"tag": "", "refusals": "parse/v1.2.2 is not published: …"}}
+    TAGGED = {"sdk-release": {"tag": "quarry/v1.2.3", "refusals": ""}}
+    REFUSED = {"sdk-release": {"tag": "", "refusals": "quarry/v1.2.2 is not published: …"}}
 
     def push(self, outcomes=None, outputs=TAGGED, cancelled=False):
         return simulate(RELEASE, "push", outcomes, cancelled, outputs=outputs)
@@ -158,7 +158,7 @@ class ReleaseGates(unittest.TestCase):
         self.assertFalse(runs(RELEASE, "publish", "push", {}, cancelled=True, outputs=self.TAGGED))
 
     def test_a_release_no_run_publishes_fails_the_push_whatever_else_the_run_did(self):
-        run = self.push(outputs={"sdk-release": {"tag": "parse/v1.2.4", "refusals": "parse/v1.2.3 is not published: …"}})
+        run = self.push(outputs={"sdk-release": {"tag": "quarry/v1.2.4", "refusals": "quarry/v1.2.3 is not published: …"}})
         self.assertEqual((run["unpublished"], run["publish"]), ("success", "success"))
         self.assertEqual(self.push()["unpublished"], "skipped")
         self.assertEqual(self.push({"sdk-release": "failure"}, outputs=self.REFUSED)["unpublished"], "skipped")
@@ -191,7 +191,7 @@ class CancelledJob(unittest.TestCase):
     is held to what it does after any job of its run ends so."""
 
     # A push whose head is tagged and whose run refuses an earlier release.
-    OUTPUTS = {"sdk-release": {"tag": "parse/v1.2.3", "refusals": "parse/v1.2.2 is not published: …"}}
+    OUTPUTS = {"sdk-release": {"tag": "quarry/v1.2.3", "refusals": "quarry/v1.2.2 is not published: …"}}
     # For each job ending cancelled, the jobs a push's run then skips.
     SKIPPED = {
         "release-please": {"sdk-release", "ci", "publish", "unpublished"},
@@ -219,7 +219,7 @@ class CancelledJob(unittest.TestCase):
         # cancels a run whole; any of them can still end cancelled alone.
         every = {"scope": {"jobs": json.dumps(jobs(CI)), "selected": json.dumps(jobs(CI))}}
         owners = {"pull_request": {"user": {"id": int(OWNER)}, "head": {"repo": {"full_name": REPOSITORY}}}}
-        for event, idle in (("pull_request", {"parse-benchmarks"}), ("workflow_dispatch", set())):
+        for event, idle in (("pull_request", {"quarry-benchmarks"}), ("workflow_dispatch", set())):
             ran = simulate(CI, event, outputs=every, payload=owners)
             self.assertEqual({job for job, result in ran.items() if result == "skipped"}, idle, event)
             for name in set(jobs(CI)) - idle - {"accepted"}:
@@ -229,7 +229,7 @@ class CancelledJob(unittest.TestCase):
                     if name == "scope":
                         self.assertEqual(skipped, set(jobs(CI)) - idle - {"scope"})
                     else:
-                        # accepted does not need parse-benchmarks, which runs on
+                        # accepted does not need quarry-benchmarks, which runs on
                         # pushes and dispatches alone.
                         self.assertEqual(skipped, {"accepted"} if name in needs(CI, "accepted") else set())
 

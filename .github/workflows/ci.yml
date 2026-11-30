@@ -9,18 +9,18 @@ on:
   # commit, so the pull request shows them.
   workflow_dispatch:
   # nightly.yml: every suite at full scope, every unit test rerun rather than
-  # replayed from the test cache, every parse unit test under the race
+  # replayed from the test cache, every quarry unit test under the race
   # detector, and the benchmarks; nothing when main has not moved since the
   # last green nightly (scope decides). release-please.yml: every push to
   # main, once its release-please job has tagged what the push released.
   workflow_call:
     inputs:
       nightly:
-        description: Rerun every unit test, every parse unit test under the race detector.
+        description: Rerun every unit test, every quarry unit test under the race detector.
         type: boolean
         default: false
       publishes:
-        description: The push's run publishes a Parse release once this passes, so no later push's run replaces it.
+        description: The push's run publishes a Quarry release once this passes, so no later push's run replaces it.
         type: boolean
         default: false
     secrets:
@@ -117,12 +117,12 @@ jobs:
             {
               "test": {"go": ["./..."]},
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
-              "parse-postgres": {"go": ["./parse/...", "./parse/internal/pgxconn/...", "./parse/parsepgx/...", "./parse/parsesql/...", "./parse/parsememory/..."]},
-              "parse-cockroach": {"go": ["./parse/parsecrdb/..."]},
-              "parse-example": ["parse/**"],
+              "quarry-postgres": {"go": ["./quarry/...", "./quarry/internal/pgxconn/...", "./quarry/quarrypgx/...", "./quarry/quarrysql/...", "./quarry/quarrymem/..."]},
+              "quarry-cockroach": {"go": ["./quarry/quarrycrdb/..."]},
+              "quarry-example": ["quarry/**"],
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
-              "parse-sdk": ["parse/sdk/**", "parse/testdata/**", "parse/examples/server/README.md", "tools/check-parse-sdk-*", "tools/check-pnpm.mjs"],
-              "parse-benchmarks": {"paths": ["tools/bench-parse.sh"], "go": ["./parse", "./parse/core", "./parse/filter", "./parse/internal/jsonkeys", "./parse/parsecrdb", "./parse/parsehttp", "./parse/parsememory", "./parse/parsepgx", "./parse/parsesql"]},
+              "quarry-sdk": ["quarry/sdk/**", "quarry/testdata/**", "quarry/examples/server/README.md", "tools/check-quarry-sdk-*", "tools/check-pnpm.mjs"],
+              "quarry-benchmarks": {"paths": ["tools/bench-quarry.sh"], "go": ["./quarry", "./quarry/core", "./quarry/filter", "./quarry/internal/jsonkeys", "./quarry/quarrycrdb", "./quarry/quarryhttp", "./quarry/quarrymem", "./quarry/quarrypgx", "./quarry/quarrysql"]},
               "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./gitx/..."]},
               "modules": ["**"],
               "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
@@ -152,11 +152,11 @@ jobs:
             config/docs/**/*.md
             gowalker/docs/**/*.md
             httpx/docs/**/*.md
-            parse/sdk/**
+            quarry/sdk/**
             .release-please-manifest.json
             release-please-config.json
             tools/check-*
-            tools/bench-parse.sh
+            tools/bench-quarry.sh
             tools/db-up.sh
             tools/release-please/**
             tools/modarchive/**
@@ -167,25 +167,25 @@ jobs:
             config/examples/cookbook/**
             httpx/examples/gin/**
             httpx/internal/bench/**
-            parse/examples/server/**
+            quarry/examples/server/**
           go-owners: |
             {
               "config/examples/quickstart/main.go": ["./config"],
               "config/kongprovider/examples/**": ["./config/kongprovider"],
               "httpx/examples/quickstart/main.go": ["./httpx"],
               "gitx/README.md": ["./gitx/cmd/mergeinserts"],
-              "parse/testdata/filter_conformance.json": ["./parse/filter", "./parse/client"],
-              "parse/testdata/patch_conformance.json": ["./parse/client"],
-              "parse/testdata/sdk_wire.json": ["./parse/client", "./parse/client/resource", "./parse/parsepgx", "./parse/parsesql"],
-              "parse/testdata/error_codes.json": ["./parse/client"],
-              "parse/testdata/schema_document.json": ["./parse/client"],
-              "parse/testdata/expand_conformance.json": ["./parse/client"],
-              "parse/testdata/client_requests.json": ["./parse/client", "./parse/parsepgx", "./parse/parsesql"],
-              "parse/core/code.go": ["./parse/client"],
-              "parse/docs/*.md": ["./parse"],
-              "parse/docs/capabilities.md": ["./parse/internal/corpus"],
-              "parse/parsepgx/*_test.go": ["./parse"],
-              "parse/parsesql/*_test.go": ["./parse"]
+              "quarry/testdata/filter_conformance.json": ["./quarry/filter", "./quarry/client"],
+              "quarry/testdata/patch_conformance.json": ["./quarry/client"],
+              "quarry/testdata/sdk_wire.json": ["./quarry/client", "./quarry/client/quarryclient", "./quarry/quarrypgx", "./quarry/quarrysql"],
+              "quarry/testdata/error_codes.json": ["./quarry/client"],
+              "quarry/testdata/schema_document.json": ["./quarry/client"],
+              "quarry/testdata/expand_conformance.json": ["./quarry/client"],
+              "quarry/testdata/client_requests.json": ["./quarry/client", "./quarry/quarrypgx", "./quarry/quarrysql"],
+              "quarry/core/code.go": ["./quarry/client"],
+              "quarry/docs/*.md": ["./quarry"],
+              "quarry/docs/capabilities.md": ["./quarry/internal/corpus"],
+              "quarry/quarrypgx/*_test.go": ["./quarry"],
+              "quarry/quarrysql/*_test.go": ["./quarry"]
             }
       # Release checks follow the module trees a change touches; that map is
       # pkg's. On a merge push it also measures the merge from its first
@@ -253,25 +253,25 @@ jobs:
         run: make test-httpx-unit
       - name: HTTPx integration tests with race detection
         run: make test-httpx-integration
-      # Parse's SQLite integration runs in parse-postgres, beside PostgreSQL.
-      # Pull requests race only the parse tests that run code concurrently;
+      # Quarry's SQLite integration runs in quarry-postgres, beside PostgreSQL.
+      # Pull requests race only the quarry tests that run code concurrently;
       # the nightly run races every one.
-      - name: Parse unit tests
+      - name: Quarry unit tests
         if: ${{ !inputs.nightly }}
-        run: make test-parse-unit
-      - name: Parse concurrency tests with race detection
+        run: make test-quarry-unit
+      - name: Quarry concurrency tests with race detection
         if: ${{ !inputs.nightly }}
-        run: make test-parse-race
-      - name: Parse unit tests with race detection
+        run: make test-quarry-race
+      - name: Quarry unit tests with race detection
         if: ${{ inputs.nightly }}
-        run: make test-parse-race-all
-      - name: Parse client tests with race detection
-        run: make test-parse-client
+        run: make test-quarry-race-all
+      - name: Quarry client tests with race detection
+        run: make test-quarry-client
       # The memory provider runs where there is no filesystem: its tests as a
       # WASI module under wazero, with no directory preopened.
-      - name: Parse memory provider tests under WASI
+      - name: Quarry memory provider tests under WASI
         timeout-minutes: 10
-        run: make test-parse-wasip1
+        run: make test-quarry-wasip1
   # Only the modules with platform code: config's file watch rests on kqueue
   # there, and the native modules' processes and files on Darwin. Lint vets
   # every module on the declared Go floor. The repository variable
@@ -303,62 +303,62 @@ jobs:
         run: make test-native-integration
       - name: Config tests
         run: make test-config
-  parse-postgres:
+  quarry-postgres:
     needs: scope
-    name: parse integration (SQLite, PostgreSQL ${{ matrix.postgres }})
+    name: quarry integration (SQLite, PostgreSQL ${{ matrix.postgres }})
     strategy:
       fail-fast: false
       matrix:
         postgres: ['17', '18']
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"parse-postgres"')
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"quarry-postgres"')
     permissions:
       contents: read
       id-token: write
     runs-on: arc-pkg
     timeout-minutes: 45
     env:
-      PACKAGES: ${{ contains(needs.scope.outputs.wide-jobs, '"parse-postgres"') && 'all' || needs.scope.outputs.go-args }}
+      PACKAGES: ${{ contains(needs.scope.outputs.wide-jobs, '"quarry-postgres"') && 'all' || needs.scope.outputs.go-args }}
     services:
       postgres:
         image: postgis/postgis:${{ matrix.postgres }}-3.6
         env:
-          POSTGRES_USER: parse
-          POSTGRES_PASSWORD: parse
-          POSTGRES_DB: parse
+          POSTGRES_USER: quarry
+          POSTGRES_PASSWORD: quarry
+          POSTGRES_DB: quarry
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U parse -d parse"
+          --health-cmd "pg_isready -h 127.0.0.1 -U quarry -d quarry"
           --health-interval 5s --health-timeout 5s --health-retries 20
       # PgBouncer in front of the server, in the two pool modes whose
-      # behaviour parsepgx documents: transaction mode runs every path,
+      # behaviour quarrypgx documents: transaction mode runs every path,
       # statement mode refuses a transaction. Each serves every database of
       # the server under its own name, which the PgBouncer tests create.
       pgbouncer-transaction:
         image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
         env:
           DB_HOST: postgres
-          DB_USER: parse
-          DB_PASSWORD: parse
+          DB_USER: quarry
+          DB_PASSWORD: quarry
           AUTH_TYPE: scram-sha-256
           POOL_MODE: transaction
         ports:
           - 6432:5432
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U parse -d parse"
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U quarry -d quarry"
           --health-interval 5s --health-timeout 5s --health-retries 20
       pgbouncer-statement:
         image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
         env:
           DB_HOST: postgres
-          DB_USER: parse
-          DB_PASSWORD: parse
+          DB_USER: quarry
+          DB_PASSWORD: quarry
           AUTH_TYPE: scram-sha-256
           POOL_MODE: statement
         ports:
           - 6433:5432
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U parse -d parse"
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U quarry -d quarry"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -368,31 +368,31 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
-      - name: Parse SQLite and PostgreSQL integration with race detection
+      - name: Quarry SQLite and PostgreSQL integration with race detection
         env:
-          PARSE_POSTGRES_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
-          PARSE_POSTGIS_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
-          PARSE_PGBOUNCER_TRANSACTION_DSN: postgres://parse:parse@localhost:6432/parse?sslmode=disable
-          PARSE_PGBOUNCER_STATEMENT_DSN: postgres://parse:parse@localhost:6433/parse?sslmode=disable
+          QUARRY_POSTGRES_DSN: postgres://quarry:quarry@localhost:5432/quarry?sslmode=disable
+          QUARRY_POSTGIS_DSN: postgres://quarry:quarry@localhost:5432/quarry?sslmode=disable
+          QUARRY_PGBOUNCER_TRANSACTION_DSN: postgres://quarry:quarry@localhost:6432/quarry?sslmode=disable
+          QUARRY_PGBOUNCER_STATEMENT_DSN: postgres://quarry:quarry@localhost:6433/quarry?sslmode=disable
           # A missing DSN fails the fixture's tests here instead of skipping them.
-          PARSE_REQUIRE_PG: '1'
-          PARSE_REQUIRE_PGBOUNCER: '1'
-        run: make test-parse-integration
+          QUARRY_REQUIRE_PG: '1'
+          QUARRY_REQUIRE_PGBOUNCER: '1'
+        run: make test-quarry-integration
   # The CockroachDB provider's integration tests, its corpus run included, on
-  # the single node parse-cockroach-up starts in the runner's Docker from the
+  # the single node quarry-cockroach-up starts in the runner's Docker from the
   # image the Makefile pins by digest: a service container cannot be given
   # the node's start-single-node command.
-  parse-cockroach:
+  quarry-cockroach:
     needs: scope
-    name: parse integration (CockroachDB)
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"parse-cockroach"')
+    name: quarry integration (CockroachDB)
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"quarry-cockroach"')
     permissions:
       contents: read
       id-token: write
     runs-on: arc-pkg
     timeout-minutes: 45
     env:
-      PACKAGES: ${{ contains(needs.scope.outputs.wide-jobs, '"parse-cockroach"') && 'all' || needs.scope.outputs.go-args }}
+      PACKAGES: ${{ contains(needs.scope.outputs.wide-jobs, '"quarry-cockroach"') && 'all' || needs.scope.outputs.go-args }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -401,27 +401,27 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
-      - name: Parse CockroachDB integration with race detection
+      - name: Quarry CockroachDB integration with race detection
         env:
           # A missing DSN fails the fixture's tests here instead of skipping them.
-          PARSE_REQUIRE_COCKROACH: '1'
+          QUARRY_REQUIRE_COCKROACH: '1'
         run: |
-          eval "$(make -s parse-cockroach-up)"
-          make test-parse-cockroach
+          eval "$(make -s quarry-cockroach-up)"
+          make test-quarry-cockroach
       - name: Stop CockroachDB
         if: always()
-        run: make parse-cockroach-down
+        run: make quarry-cockroach-down
   # The server example's checks, its README's walkthrough among its tests, on
   # SQLite, the memory provider, PostgreSQL and CockroachDB, the servers the
-  # Makefile starts from the images it pins. The example replaces Parse and
+  # Makefile starts from the images it pins. The example replaces Quarry and
   # its providers with this working tree, so a change to any file of theirs
   # runs it; its databases stay out of the modules job, which runs on every
   # change. With both servers up, it runs the pgx providers' tests that need
-  # both too (test-parse-cross-server), which the single-server jobs skip.
-  parse-example:
+  # both too (test-quarry-cross-server), which the single-server jobs skip.
+  quarry-example:
     needs: scope
-    name: parse server example and cross-server checks (SQLite, memory, PostgreSQL, CockroachDB)
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"parse-example"')
+    name: quarry server example and cross-server checks (SQLite, memory, PostgreSQL, CockroachDB)
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"quarry-example"')
     permissions:
       contents: read
       id-token: write
@@ -435,22 +435,22 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
-      - name: Parse server example checks on every provider, and the cross-server checks, with race detection
+      - name: Quarry server example checks on every provider, and the cross-server checks, with race detection
         env:
           # A missing DSN fails the PostgreSQL and CockroachDB legs here instead of skipping them.
-          PARSE_REQUIRE_PG: '1'
-          PARSE_REQUIRE_COCKROACH: '1'
+          QUARRY_REQUIRE_PG: '1'
+          QUARRY_REQUIRE_COCKROACH: '1'
         run: |
-          eval "$(make -s parse-postgres-up)"
-          eval "$(make -s parse-cockroach-up)"
-          make parse-example-check
-          make test-parse-cross-server
+          eval "$(make -s quarry-postgres-up)"
+          eval "$(make -s quarry-cockroach-up)"
+          make quarry-example-check
+          make test-quarry-cross-server
       - name: Stop PostgreSQL
         if: always()
-        run: make parse-postgres-down
+        run: make quarry-postgres-down
       - name: Stop CockroachDB
         if: always()
-        run: make parse-cockroach-down
+        run: make quarry-cockroach-down
   # The settings-store recipe documents PostgreSQL's behaviour (the lock row
   # under READ COMMITTED, ON CONFLICT, the octet_length size query); this runs
   # its database tests on SQLite and PostgreSQL. It runs when the recipe, its
@@ -490,10 +490,10 @@ jobs:
           # A missing DSN fails the PostgreSQL legs here instead of skipping them.
           COOKBOOK_REQUIRE_PG: '1'
         run: make cookbook-integration
-  parse-sdk:
+  quarry-sdk:
     needs: scope
-    name: parse TypeScript SDK and corpora (node 22.13.0 and lts/*)
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"parse-sdk"')
+    name: quarry TypeScript SDK and corpora (node 22.13.0 and lts/*)
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"quarry-sdk"')
     runs-on: arc-pkg
     timeout-minutes: 45
     steps:
@@ -504,16 +504,16 @@ jobs:
       # and leaves npmjs otherwise.
       - uses: ashtonian/go-ci-actions/npm-registry@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
       # The SDK's checks, which every publication runs at its tag too.
-      - uses: ./.github/actions/parse-sdk-checks
+      - uses: ./.github/actions/quarry-sdk-checks
   # The integration lane runs the database workload on every provider: the
-  # PostgreSQL service and the CockroachDB node parse-cockroach-up starts,
+  # PostgreSQL service and the CockroachDB node quarry-cockroach-up starts,
   # as the integration jobs provision them.
-  parse-benchmarks:
+  quarry-benchmarks:
     needs: scope
-    name: parse benchmark artifacts
+    name: quarry benchmark artifacts
     # On main, only when the change reaches a benchmarked package; the
     # nightly run always records them.
-    if: github.actor_id == '4212452' && github.event_name != 'pull_request' && contains(needs.scope.outputs.selected, '"parse-benchmarks"')
+    if: github.actor_id == '4212452' && github.event_name != 'pull_request' && contains(needs.scope.outputs.selected, '"quarry-benchmarks"')
     permissions:
       contents: read
       id-token: write
@@ -523,20 +523,20 @@ jobs:
       postgres:
         image: postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4
         env:
-          POSTGRES_USER: parse
-          POSTGRES_PASSWORD: parse
-          POSTGRES_DB: parse
+          POSTGRES_USER: quarry
+          POSTGRES_PASSWORD: quarry
+          POSTGRES_DB: quarry
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U parse -d parse"
+          --health-cmd "pg_isready -h 127.0.0.1 -U quarry -d quarry"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      PARSE_POSTGRES_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
-      PARSE_POSTGIS_DSN: postgres://parse:parse@localhost:5432/parse?sslmode=disable
+      QUARRY_POSTGRES_DSN: postgres://quarry:quarry@localhost:5432/quarry?sslmode=disable
+      QUARRY_POSTGIS_DSN: postgres://quarry:quarry@localhost:5432/quarry?sslmode=disable
       # A missing database fails its provider's workload instead of skipping it.
-      PARSE_REQUIRE_PG: '1'
-      PARSE_REQUIRE_COCKROACH: '1'
+      QUARRY_REQUIRE_PG: '1'
+      QUARRY_REQUIRE_COCKROACH: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -546,16 +546,16 @@ jobs:
           go-version: stable
           cache-dependency-path: "**/go.sum"
       - name: Start CockroachDB
-        run: make -s parse-cockroach-up | sed -n "s/^export \([A-Z_]*\)='\(.*\)'$/\1=\2/p" >> "$GITHUB_ENV"
-      - name: Record every parse package's benchmarks and profiles
-        run: tools/bench-parse.sh parse-benchmarks
+        run: make -s quarry-cockroach-up | sed -n "s/^export \([A-Z_]*\)='\(.*\)'$/\1=\2/p" >> "$GITHUB_ENV"
+      - name: Record every quarry package's benchmarks and profiles
+        run: tools/bench-quarry.sh quarry-benchmarks
       - uses: ashtonian/go-ci-actions/upload-artifact@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
-          name: parse-benchmarks-${{ github.sha }}
-          path: parse-benchmarks
+          name: quarry-benchmarks-${{ github.sha }}
+          path: quarry-benchmarks
       - name: Stop CockroachDB
         if: always()
-        run: make parse-cockroach-down
+        run: make quarry-cockroach-down
   minimum-go:
     needs: scope
     name: httpx and gitx (go 1.26)
@@ -665,7 +665,7 @@ jobs:
 
   accepted:
     name: Preserve complete validation coverage
-    needs: [scope, test, test-darwin, parse-postgres, parse-cockroach, parse-example, cookbook-postgres, parse-sdk, minimum-go, modules, lint]
+    needs: [scope, test, test-darwin, quarry-postgres, quarry-cockroach, quarry-example, cookbook-postgres, quarry-sdk, minimum-go, modules, lint]
     # The receipt names the commit this run checked; the merge push reads which
     # jobs passed from GitHub. A dispatched run on a bot's pull request branch
     # checks every job in full and records too.

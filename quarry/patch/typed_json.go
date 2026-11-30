@@ -1,0 +1,662 @@
+package patch
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ashtonian/pkg/gowalker"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
+)
+
+// checkJSONMembers rejects members of data, a value the codec encoded, that a
+// decode into t would silently discard, inside typed maps, arrays and
+// embedded structs too. The check decodes with encoding/json because the
+// Codec interface has no mode that refuses an unknown member, and the patch
+// schema names members by encoding/json's rules; the codec still does the
+// decode that keeps the value. Custom JSON decoders own their input contract.
+func checkJSONMembers(t reflect.Type, data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	err := dec.Decode(reflect.New(t).Interface())
+	if err != nil {
+		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
+		return err
+	}
+	return nil
+}
+
+func normalizeMergeValue(ps *PathSchema, op PatchOp, v any, codec core.Codec) (any, error) {
+	obj, object := v.(map[string]any)
+	if !object || ps.GoType == nil || ps.Relation != nil {
+		mergeValue, err := normalizeOpValue(ps, op, v, 1, codec)
+		return mergeValue, err
+	}
+	mergeValue, err := normalizeTypedMerge(ps.GoType, obj, codec, true, ps.SQLType.IsJSON())
+	return mergeValue, err
+}
+
+// normalizeTypedMerge preserves the set of supplied members. Full replacement
+// normalization would fill omitted struct fields with zeros and overwrite siblings.
+// present means the existing canonical document necessarily contains this object.
+// Nullable objects and map entries can be absent, so their patch must also be a
+// complete canonical value when applied to an empty object.
+func normalizeTypedMerge(t reflect.Type, obj map[string]any, codec core.Codec, present, declared bool) (any, error) {
+	for t.Kind() == reflect.Pointer {
+		present = false
+		t = t.Elem()
+	}
+	if untypedDocument(t) {
+		typedMerge, err := documentValue(obj)
+		return typedMerge, err
+	}
+	if core.CustomJSON(t) {
+		err := fmt.Errorf("object merge for custom JSON type %s is not supported; use JSON Patch replace", gowalker.TypeText(t))
+		return nil, err
+	}
+
+	out := make(map[string]any, len(obj))
+	kind := t.Kind()
+	switch kind {
+	case reflect.Map:
+		// A member names its key as encoding/json decodes one (an integer
+		// kind in base 10, a type with text methods through them) and is
+		// written under the name encoding/json writes for that key, so the
+		// stored document holds one spelling per key and "01" merges into
+		// "1". A string key without text methods is its own name.
+		canonicalize := declared || t.Key().Kind() != reflect.String
+		sources := make(map[string]string, len(obj))
+		for _, name := range slices.Sorted(maps.Keys(obj)) {
+			value := obj[name]
+			canonical := name
+			if canonicalize {
+				_, key, err := jsonkeys.CanonicalMapKey(t.Key(), name)
+				if err != nil {
+					return nil, err
+				}
+				canonical = key
+				err = claimJSONMapKey(sources, name, canonical)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if value == nil {
+				out[canonical] = nil // map members can actually disappear
+				continue
+			}
+			n, err := normalizeMergeMember(t.Elem(), value, codec, false, declared)
+			if err != nil {
+				err = fmt.Errorf("member %q: %w", name, err)
+				return nil, err
+			}
+			out[canonical] = n
+		}
+		return out, nil
+	case reflect.Struct:
+		fields, err := mergeStructFields(t)
+		if err != nil {
+			return nil, err
+		}
+		// Decode once to check the entire input, including unknown nested fields.
+		canonical, err := normalizeMergeReplacement(t, obj, codec, declared)
+		if err != nil {
+			return nil, err
+		}
+		encoded, ok := canonical.(map[string]any)
+		if !ok {
+			err = fmt.Errorf("object merge for %s does not encode an object; use JSON Patch replace", gowalker.TypeText(t))
+			return nil, err
+		}
+		// Sorted, as the map branch is: the first failure reported must not
+		// depend on map order.
+		for _, name := range slices.Sorted(maps.Keys(obj)) {
+			value := obj[name]
+			field, ok := fields[name]
+			if !ok {
+				err = fmt.Errorf("unknown or noncanonical JSON member %q in %s", name, gowalker.TypeText(t))
+				return nil, err
+			}
+			_, emitted := encoded[name]
+			if value == nil {
+				if rewritesRemovedMember(field) {
+					err = fmt.Errorf("deleting JSON member %q: %s would re-emit it; use JSON Patch replace", name, gowalker.TypeText(t))
+					return nil, err
+				}
+				out[name] = nil
+				continue
+			}
+			if !emitted {
+				err = fmt.Errorf("JSON member %q is omitted by %s; use null to delete it or JSON Patch replace", name, gowalker.TypeText(t))
+				return nil, err
+			}
+			// Full typed decoding above already checks scalar field values,
+			// including json:",string". Objects need partial-merge validation;
+			// arrays replace whole but still need exact fixed-array lengths.
+			n := encoded[name]
+			nested, object := value.(map[string]any)
+			if object {
+				matched := fieldOmits(field) && mergeMayOmitMap(field.Type(), nested)
+				if matched {
+					err = fmt.Errorf("JSON member %q may become empty and omitted; use JSON Patch replace", name)
+					return nil, err
+				}
+				n, err = normalizeMergeMember(field.Type(), value, codec, present && !fieldOmits(field), declared)
+			} else {
+				_, array := core.AnySlice(value)
+				if array && !declared {
+					_, err = normalizeTyped(field.Type(), value, codec)
+				}
+			}
+			if err == nil && declared {
+				err = rejectCustomObjectMerge(field.Type(), value, n)
+			}
+			if err != nil {
+				err = fmt.Errorf("member %q: %w", name, err)
+				return nil, err
+			}
+			out[name] = n
+		}
+		if !present {
+			for _, name := range slices.Sorted(maps.Keys(encoded)) {
+				_, supplied := out[name]
+				if !supplied {
+					err = fmt.Errorf("object merge into potentially absent %s must supply member %q; use JSON Patch replace", gowalker.TypeText(t), name)
+					return nil, err
+				}
+			}
+		}
+		return out, nil
+	default:
+		err := fmt.Errorf("merging an object into %s: it holds no members", gowalker.TypeText(t))
+		return nil, err
+	}
+}
+
+// untypedDocument reports a type that holds any JSON document: an interface,
+// or json.RawMessage, which implements the marshaler interfaces but keeps a
+// merged object's shape verbatim, so a merge into it merges as into any
+// document.
+func untypedDocument(t reflect.Type) bool {
+	ok := t.Kind() == reflect.Interface || t == reflect.TypeFor[json.RawMessage]()
+	return ok
+}
+
+// Declared JSON uses Go's JSON contract before scalar/driver conversion. The
+// decoded value validates the input and controls ordinary field omission; custom
+// subtrees retain their original representation for the single storage decode.
+func normalizeDeclaredJSON(t reflect.Type, value any) (any, error) {
+	rv := reflect.ValueOf(value)
+	if jsonNil(rv) {
+		return nil, nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	decoded := reflect.New(t)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	err = dec.Decode(decoded.Interface())
+	if err != nil {
+		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
+		return nil, err
+	}
+	elem := decoded.Elem()
+	if jsonNil(elem) {
+		err = fmt.Errorf("JSON document decodes to nil %s; use json.RawMessage to preserve JSON null", gowalker.TypeText(t))
+		return nil, err
+	}
+	var document any
+	err = decodeJSONDocument(raw, &document)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := canonicalJSONReplacement(decoded.Elem(), document)
+	if err == nil && canonical == nil {
+		// A present JSON null is different from the nil Go input handled above.
+		declaredJSON := json.RawMessage(raw)
+		return declaredJSON, nil
+	}
+	return canonical, err
+}
+
+// checkDocumentMember refuses an operation below a field whose Go type
+// declares its document's shape, where ApplyValidatedPatch, decoding the
+// field once the patch applies, would refuse the result: a member a struct
+// does not name exactly, a map key encoding/json does not decode or writes
+// under another name (two names for one key), a member of a value that has
+// none, the remove of a struct member the type writes again
+// (rewritesRemovedMember), and a value an add or a replace writes that does
+// not decode as the member. SQL writes a stored document without decoding it, so this is what
+// holds that document to its type. Below an interface, json.RawMessage or a
+// type that decodes itself, the document's shape is its own.
+func checkDocumentMember(schema *PatchSchema, op PatchOp, path string, value any) error {
+	tokens, err := core.ParsePointer(path)
+	if err != nil {
+		return err
+	}
+	field, ok := schema.pathSet().resolve(core.FormatPointer(tokens[0]))
+	if !ok {
+		return nil
+	}
+	t := field.GoType
+	for i, token := range tokens[1:] {
+		for t != nil && t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t == nil || untypedDocument(t) || core.CustomJSON(t) {
+			return nil
+		}
+		parent := t
+		switch {
+		case t.Kind() == reflect.Map:
+			_, canonical, err := jsonkeys.CanonicalMapKey(t.Key(), token)
+			if err != nil {
+				err = fmt.Errorf("member %q: %w", token, err)
+				return err
+			}
+			if canonical != token {
+				err = fmt.Errorf("member %q is the %s key encoding/json writes as %q", token, gowalker.TypeText(t.Key()), canonical)
+				return err
+			}
+			t = t.Elem()
+		case t.Kind() == reflect.Struct:
+			f := jsonMember(t, token)
+			if f == nil {
+				memberErr := fmt.Errorf("%s has no member %q", gowalker.TypeText(t), token)
+				return memberErr
+			}
+			if op == PatchOpRemove && i == len(tokens)-2 && rewritesRemovedMember(f) {
+				removingMemberErr := fmt.Errorf("removing member %q: %s writes it again as its zero value; replace it instead", token, gowalker.TypeText(t))
+				return removingMemberErr
+			}
+			t = f.Type()
+		case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:
+			encodesStringWhichErr := fmt.Errorf("%s encodes as a string, which has no members", gowalker.TypeText(t))
+			return encodesStringWhichErr
+		case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
+			t = t.Elem()
+		default:
+			membersErr := fmt.Errorf("%s has no members", gowalker.TypeText(t))
+			return membersErr
+		}
+		if i == len(tokens)-2 && (op == PatchOpAdd || op == PatchOpReplace) {
+			checkMemberFitsErr := checkMemberFits(parent, token, value)
+			return checkMemberFitsErr
+		}
+	}
+	return nil
+}
+
+// checkMemberFits decodes value as member name of parent inside a
+// one-member instance of parent, so the member's tag options apply as
+// encoding/json applies them.
+func checkMemberFits(parent reflect.Type, name string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	var wrapped []byte
+	matched := parent.Kind() == reflect.Slice || parent.Kind() == reflect.Array
+	if matched {
+		wrapped = slices.Concat([]byte("["), raw, []byte("]"))
+	} else {
+		key, err := json.Marshal(name)
+		if err != nil {
+			return err
+		}
+		wrapped = slices.Concat([]byte("{"), key, []byte(":"), raw, []byte("}"))
+	}
+	err = checkJSONMembers(parent, wrapped)
+	if err != nil {
+		err = fmt.Errorf("member %q: %w", name, err)
+		return err
+	}
+	return nil
+}
+
+// jsonMember is the field of struct type t that encoding/json names name,
+// matched exactly: RFC 6901 names a member by its exact name, where a
+// decode would also take a field's name in another case.
+func jsonMember(t reflect.Type, name string) *core.Field {
+	walk, err := core.JSONFieldsOf(t)
+	if err != nil {
+		return nil
+	}
+	f, _ := walk.External(name)
+	return f
+}
+
+func jsonNil(v reflect.Value) bool {
+	if !v.IsValid() {
+		return true
+	}
+	kind := v.Kind()
+	switch kind {
+	case reflect.Map, reflect.Slice, reflect.Pointer, reflect.Interface:
+		isNil := v.IsNil()
+		return isNil
+	}
+	return false
+}
+
+func canonicalJSONReplacement(value reflect.Value, document any) (any, error) {
+	t := value.Type()
+	matched := core.CustomJSON(t) || t.Kind() == reflect.Interface
+	if matched {
+		return document, nil
+	}
+	kind := value.Kind()
+	if kind == reflect.Pointer {
+		if value.IsNil() {
+			return nil, nil
+		}
+		jsonReplacement, err := canonicalJSONReplacement(value.Elem(), document)
+		return jsonReplacement, err
+	}
+	kind = value.Kind()
+	switch kind {
+	case reflect.Struct:
+		fields, err := mergeStructFields(t)
+		if err != nil {
+			return nil, err
+		}
+		input, _ := document.(map[string]any)
+		out := make(map[string]any, len(fields))
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			field := fields[name]
+			fv, err := field.Value(value)
+			if err != nil { // encoding/json omits fields behind a nil embedded pointer.
+				continue
+			}
+			if jsonFieldOmitted(field, fv) {
+				continue
+			}
+			member, present, err := replacementMember(input, name)
+			if err != nil {
+				return nil, err
+			}
+			if !present {
+				member, present, err = missingJSONMember(field, fv)
+				if err != nil {
+					err = fmt.Errorf("member %q: %w", name, err)
+					return nil, err
+				}
+				if !present {
+					continue
+				}
+			} else if !field.Quoted() {
+				member, err = canonicalJSONReplacement(fv, member)
+				if err != nil {
+					err = fmt.Errorf("member %q: %w", name, err)
+					return nil, err
+				}
+			}
+			out[name] = member
+		}
+		return out, nil
+	case reflect.Map:
+		input, ok := document.(map[string]any)
+		if !ok {
+			return document, nil
+		}
+		out := make(map[string]any, len(input))
+		sources := make(map[string]string, len(input))
+		for _, name := range slices.Sorted(maps.Keys(input)) {
+			key, canonical, err := jsonkeys.CanonicalMapKey(t.Key(), name)
+			if err != nil {
+				return nil, err
+			}
+			err = claimJSONMapKey(sources, name, canonical)
+			if err != nil {
+				return nil, err
+			}
+			member, err := canonicalJSONReplacement(value.MapIndex(key), input[name])
+			if err != nil {
+				err = fmt.Errorf("member %q: %w", name, err)
+				return nil, err
+			}
+			out[canonical] = member
+		}
+		return out, nil
+	case reflect.Slice, reflect.Array:
+		elem := t.Elem().Kind()
+		if elem == reflect.Uint8 {
+			jsonReplacement, err := encodedJSONDocument(value.Interface())
+			return jsonReplacement, err
+		}
+		input, ok := document.([]any)
+		if !ok {
+			return document, nil
+		}
+		matched = t.Kind() == reflect.Array && len(input) != t.Len()
+		if matched {
+			err := fmt.Errorf("expected exactly %d elements for %s, got %d", t.Len(), gowalker.TypeText(t), len(input))
+			return nil, err
+		}
+		out := make([]any, len(input))
+		for i, member := range input {
+			normalized, err := canonicalJSONReplacement(value.Index(i), member)
+			if err != nil {
+				err = fmt.Errorf("element %d: %w", i, err)
+				return nil, err
+			}
+			out[i] = normalized
+		}
+		return out, nil
+	default:
+		jsonReplacement, err := encodedJSONDocument(value.Interface())
+		return jsonReplacement, err
+	}
+}
+
+func encodedJSONDocument(value any) (any, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var document any
+	err = decodeJSONDocument(raw, &document)
+	if err != nil {
+		return nil, err
+	}
+	return document, nil
+}
+
+func replacementMember(input map[string]any, name string) (any, bool, error) {
+	var result any
+	found := false
+	for key, value := range input {
+		if strings.EqualFold(key, name) {
+			if found {
+				err := fmt.Errorf("multiple JSON members resolve to %q", name)
+				return nil, false, err
+			}
+			result, found = value, true
+		}
+	}
+	return result, found, nil
+}
+
+func jsonFieldOmitted(field *core.Field, value reflect.Value) bool {
+	if field.HasFieldNameOption(jsonOmitEmpty) {
+		kind := value.Kind()
+		switch kind {
+		case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
+			valueLen := value.Len()
+			if valueLen == 0 {
+				return true
+			}
+		case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+			reflect.Float32, reflect.Float64, reflect.Interface, reflect.Pointer:
+			if value.IsZero() {
+				return true
+			}
+		}
+	}
+	if field.HasFieldNameOption(jsonOmitZero) {
+		zeroer := reflect.TypeFor[interface{ IsZero() bool }]()
+		v := value.Type()
+		if v.Implements(zeroer) {
+			matched := (value.Kind() == reflect.Pointer && value.IsNil()) ||
+				(value.Kind() == reflect.Interface && (value.IsNil() || (value.Elem().Kind() == reflect.Pointer && value.Elem().IsNil())))
+			if matched {
+				return true
+			}
+			zero, ok := value.Interface().(interface{ IsZero() bool })
+			isZero := ok && zero.IsZero()
+			return isZero
+		}
+		pointerTo := reflect.PointerTo(value.Type())
+		if pointerTo.Implements(zeroer) {
+			copy := reflect.New(value.Type())
+			copy.Elem().Set(value)
+			zero, ok := copy.Interface().(interface{ IsZero() bool })
+			matched := ok && zero.IsZero()
+			return matched
+		}
+		isZero := value.IsZero()
+		return isZero
+	}
+	return false
+}
+
+func missingJSONMember(field *core.Field, value reflect.Value) (any, bool, error) {
+	// The stdlib owns ,string and custom-method/addressability rules. Encoding
+	// this missing zero field cannot replay a supplied custom value's codec.
+	wrapper := reflect.New(reflect.StructOf([]reflect.StructField{{
+		Name: "Value", Type: field.Type(), Tag: reflect.StructTag("json:" + strconv.Quote("value,"+field.Tags().FieldNameOptions)),
+	}})).Elem()
+	wrapper.Field(0).Set(value)
+	raw, err := json.Marshal(wrapper.Interface())
+	if err != nil {
+		return nil, false, err
+	}
+	err = json.Unmarshal(raw, reflect.New(wrapper.Type()).Interface())
+	if err != nil {
+		return nil, false, err
+	}
+	var document map[string]any
+	err = decodeJSONDocument(raw, &document)
+	if err != nil {
+		return nil, false, err
+	}
+	member, present := document["value"]
+	return member, present, nil
+}
+
+func normalizeMergeMember(t reflect.Type, value any, codec core.Codec, present, declared bool) (any, error) {
+	obj, ok := value.(map[string]any)
+	if ok {
+		mergeMember, err := normalizeTypedMerge(t, obj, codec, present, declared)
+		return mergeMember, err
+	}
+	normalized, err := normalizeMergeReplacement(t, value, codec, declared)
+	if err == nil && declared {
+		err = rejectCustomObjectMerge(t, value, normalized)
+	}
+	return normalized, err
+}
+
+func normalizeMergeReplacement(t reflect.Type, value any, codec core.Codec, declared bool) (any, error) {
+	if declared {
+		mergeReplacement, err := normalizeDeclaredJSON(t, value)
+		return mergeReplacement, err
+	}
+	mergeReplacement, err := normalizeTyped(t, value, codec)
+	return mergeReplacement, err
+}
+
+func rejectCustomObjectMerge(t reflect.Type, value, normalized any) error {
+	_, object := normalized.(map[string]any)
+	if !object {
+		return nil
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	// A json.RawMessage member is a document like an interface one; a value
+	// of a custom-encoded Go type merges into neither.
+	matched := (core.CustomJSON(t) && !untypedDocument(t)) || core.CustomJSON(reflect.TypeOf(value))
+	if matched {
+		err := fmt.Errorf("object merge for custom JSON type %s is not supported; use JSON Patch replace", gowalker.TypeText(t))
+		return err
+	}
+	return nil
+}
+
+func claimJSONMapKey(sources map[string]string, name, canonical string) error {
+	previous, exists := sources[canonical]
+	if exists {
+		err := fmt.Errorf("JSON map keys %q and %q both encode as %q", previous, name, canonical)
+		return err
+	}
+	sources[canonical] = name
+	return nil
+}
+
+// mergeStructFields are the members a JSON object merge into t may name:
+// the fields encoding/json writes, as it names them (core.JSONFieldsOf).
+func mergeStructFields(t reflect.Type) (map[string]*core.Field, error) {
+	walk, err := core.JSONFieldsOf(t)
+	if err != nil {
+		err = fmt.Errorf("object merge into %w; use JSON Patch replace", err)
+		return nil, err
+	}
+	fields := make(map[string]*core.Field, walk.Len())
+	for f := range walk.Fields() {
+		if !f.Hidden() {
+			fields[f.External()] = f
+		}
+	}
+	return fields, nil
+}
+
+// The encoding/json tag options that omit a member's value.
+const (
+	jsonOmitEmpty = "omitempty"
+	jsonOmitZero  = "omitzero"
+)
+
+// rewritesRemovedMember reports whether encoding/json writes struct member
+// f again once a patch deletes it from the stored document: decoded, the
+// member holds its zero value, which only an omitempty or omitzero the
+// zero value satisfies leaves out. SQL deletes the member, so deleting one
+// the type writes again would store a document the type never writes.
+func rewritesRemovedMember(f *core.Field) bool {
+	ok := !jsonFieldOmitted(f, reflect.Zero(f.Type()))
+	return ok
+}
+
+func fieldOmits(f *core.Field) bool {
+	ok := f.HasFieldNameOption(jsonOmitEmpty) || f.HasFieldNameOption(jsonOmitZero)
+	return ok
+}
+
+// A merge containing only removals can empty an existing map. SQL preserves
+// that empty object, but an omission-sensitive Go field may disappear on encode.
+// A non-null member guarantees at least one key survives regardless of old data.
+func mergeMayOmitMap(t reflect.Type, obj map[string]any) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	kind := t.Kind()
+	if kind != reflect.Map {
+		return false
+	}
+	for _, value := range obj {
+		if value != nil {
+			return false
+		}
+	}
+	return true
+}

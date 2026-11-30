@@ -62,7 +62,7 @@ class TestCache(unittest.TestCase):
 
     def test_unit_targets_replay_unless_told_to_rerun(self):
         unit = sorted(target for target, recipe in rules().items() if COUNT in recipe)
-        self.assertIn("test-parse-unit", unit)
+        self.assertIn("test-quarry-unit", unit)
         for target in unit:
             with self.subTest(target=target):
                 replayed, rerun = dry_run(target, count=""), dry_run(target, count=RERUN)

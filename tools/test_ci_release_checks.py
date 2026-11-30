@@ -81,7 +81,7 @@ OWNERS = json.loads(scope_input("go-owners"))
 
 class ReleaseChecks(unittest.TestCase):
     def test_archive_examples_remain_required_for_prose(self):
-        self.assertEqual(ci.release_checks(["parse/docs/queries.md"]), ["parse-release-check", "docs-check"])
+        self.assertEqual(ci.release_checks(["quarry/docs/queries.md"]), ["quarry-release-check", "docs-check"])
         modules = job("modules")
         self.assertIn("contains(needs.scope.outputs.jobs, '\"modules\"')", modules)
         self.assertIn("needs.scope.outputs.checks", modules)
@@ -94,31 +94,31 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_release_checks_follow_the_changed_modules(self):
         cases = {
-            ("parse/internal/dialect/dialect.go",): ["parse-release-check", "docs-check"],
-            ("parse/sdk/ts/src/client.ts", "parse/README.md"): ["parse-release-check", "docs-check"],
-            # parse/client is a module of its own; parse's tests read the
-            # requests it records in parse's testdata.
-            ("parse/client/page.go",): ["parse-client-release-check", "docs-check"],
-            ("tools/check-parse-client-release.sh",): ["parse-client-release-check"],
+            ("quarry/internal/dialect/dialect.go",): ["quarry-release-check", "docs-check"],
+            ("quarry/sdk/ts/src/client.ts", "quarry/README.md"): ["quarry-release-check", "docs-check"],
+            # quarry/client is a module of its own; quarry's tests read the
+            # requests it records in quarry's testdata.
+            ("quarry/client/page.go",): ["quarry-client-release-check", "docs-check"],
+            ("tools/check-quarry-client-release.sh",): ["quarry-client-release-check"],
             # The resource client is a module of its own, nested in the
             # client's, requiring the client's release.
-            ("parse/client/resource/client.go",): ["parse-client-resource-release-check", "docs-check"],
-            ("tools/check-parse-client-resource-release.sh",): ["parse-client-resource-release-check"],
-            ("parse/testdata/client_requests.json",): ["parse-release-check", "docs-check"],
+            ("quarry/client/quarryclient/client.go",): ["quarryclient-release-check", "docs-check"],
+            ("tools/check-quarryclient-release.sh",): ["quarryclient-release-check"],
+            ("quarry/testdata/client_requests.json",): ["quarry-release-check", "docs-check"],
             ("httpx/codec/proto/codec.go",): ["httpx-release-check", "docs-check"],
             ("tools/check-httpx-release.sh",): ["httpx-release-check"],
             ("state/store.go", "onepassword/client.go"): ["native-release-check", "docs-check"],
             ("config/watch.go",): ["config-release-check", "cookbook-check", "docs-check"],
             ("config/kongprovider/load.go",): ["kongprovider-release-check", "cookbook-check", "docs-check"],
             ("config/examples/cookbook/main.go",): ["cookbook-check", "docs-check"],
-            # The server example's check runs in a job of its own (parse-example).
-            ("parse/examples/server/server.go", "parse/examples/server/go.mod"): ["docs-check"],
+            # The server example's check runs in a job of its own (quarry-example).
+            ("quarry/examples/server/server.go", "quarry/examples/server/go.mod"): ["docs-check"],
             ("gitx/merge.go", "jsonvalue/value.go"): ["gitx-release-check", "jsonvalue-release-check", "docs-check"],
             ("tools/doccheck/check.go",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
             ("tools/release-please/first-parent.mjs",): ["release-please-check"],
             ("tools/check-pnpm.mjs", "tools/check-pnpm.test.mjs"): ["release-please-check"],
-            ("tools/check-parse-sdk-release.sh",): [],
+            ("tools/check-quarry-sdk-release.sh",): [],
             ("CONTRIBUTING.md", "README.md"): [],
             (): [],
         }
@@ -142,7 +142,7 @@ class ReleaseChecks(unittest.TestCase):
         for path in ("Makefile", "go.work", ".github/workflows/ci.yml", "tools/ci_release_checks.py",
                      "tools/modarchive/main.go", ".release-please-manifest.json", "new-module/go.mod"):
             with self.subTest(path=path):
-                self.assertEqual(ci.release_checks(["parse/list.go", path]), every)
+                self.assertEqual(ci.release_checks(["quarry/list.go", path]), every)
         self.assertEqual(ci.release_checks(None), every)
 
 
@@ -160,7 +160,7 @@ class ReleaseChecks(unittest.TestCase):
 class Plan(unittest.TestCase):
     def test_the_modules_job_runs_only_with_a_release_check(self):
         self.assertEqual(ci.plan(["test", "modules"], ["CONTRIBUTING.md"]), (["test"], []))
-        self.assertEqual(ci.plan(["test", "modules"], ["parse/list.go"]), (["test", "modules"], ["parse-release-check", "docs-check"]))
+        self.assertEqual(ci.plan(["test", "modules"], ["quarry/list.go"]), (["test", "modules"], ["quarry-release-check", "docs-check"]))
 
     def test_the_cookbook_lints_whenever_its_check_runs(self):
         self.assertEqual(ci.plan(["modules"], ["config/examples/cookbook/main.go"]),
@@ -175,29 +175,29 @@ class Plan(unittest.TestCase):
             ci.plan(["deploy"], [])
 
     def test_main_reads_the_scope_and_writes_jobs_for_acceptance(self):
-        parse = f"{MODULE_PATH}/parse/filter"
+        quarry = f"{MODULE_PATH}/quarry/filter"
         with tempfile.TemporaryDirectory() as directory:
             files, parent_files, output = Path(directory, "files"), Path(directory, "parent"), Path(directory, "output")
-            files.write_text("parse/filter/sql.go\nhttpx/client.go\n")
-            parent_files.write_text("parse/filter/sql.go\n")
-            env = {"SCOPE_JOBS": '["test","parse-benchmarks","modules"]', "SCOPE_FULL": "false",
+            files.write_text("quarry/filter/sql.go\nhttpx/client.go\n")
+            parent_files.write_text("quarry/filter/sql.go\n")
+            env = {"SCOPE_JOBS": '["test","quarry-benchmarks","modules"]', "SCOPE_FULL": "false",
                    "SCOPE_FILES": str(files), "GITHUB_OUTPUT": str(output),
-                   "SCOPE_SELECTIONS": json.dumps({"test": [parse, f"{MODULE_PATH}/httpx"], "parse-benchmarks": [parse],
+                   "SCOPE_SELECTIONS": json.dumps({"test": [quarry, f"{MODULE_PATH}/httpx"], "quarry-benchmarks": [quarry],
                                                    "modules": "all"}),
-                   "SCOPE_PARENT_SELECTIONS": json.dumps({"test": [parse], "parse-benchmarks": [parse], "modules": "all"}),
+                   "SCOPE_PARENT_SELECTIONS": json.dumps({"test": [quarry], "quarry-benchmarks": [quarry], "modules": "all"}),
                    "SCOPE_PARENT_FILES": str(parent_files)}
             with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 ci.main()
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-            self.assertEqual(json.loads(values["jobs"]), ["test", "modules", "parse-benchmarks"])
+            self.assertEqual(json.loads(values["jobs"]), ["test", "modules", "quarry-benchmarks"])
             self.assertEqual(json.loads(values["required"]), ["test", "modules"])
-            self.assertEqual(values["checks"], "httpx-release-check parse-release-check docs-check")
+            self.assertEqual(values["checks"], "httpx-release-check quarry-release-check docs-check")
             self.assertEqual(values["lint-cookbook"], "false")
-            self.assertEqual(json.loads(values["selections"])["modules"], ["httpx-release-check", "parse-release-check", "docs-check"])
+            self.assertEqual(json.loads(values["selections"])["modules"], ["httpx-release-check", "quarry-release-check", "docs-check"])
             # The pull request's run, measured from the merge's first parent,
-            # made only parse's release check: it does not cover this push's.
+            # made only quarry's release check: it does not cover this push's.
             self.assertEqual(json.loads(values["parent-selections"]),
-                             {"test": [parse], "modules": ["parse-release-check", "docs-check"], "parse-benchmarks": [parse]})
+                             {"test": [quarry], "modules": ["quarry-release-check", "docs-check"], "quarry-benchmarks": [quarry]})
             for full, listing in (("true", str(files)), ("false", "")):
                 with self.subTest(full=full, listing=listing):
                     self.assertIsNone(ci.changed_paths({"SCOPE_FULL": full, "SCOPE_FILES": listing}))
@@ -247,7 +247,7 @@ class Scope(unittest.TestCase):
         for name in ci.VALIDATION_JOBS:
             with self.subTest(job=name):
                 self.assertIn(f"contains(needs.scope.outputs.jobs, '\"{name}\"')", job(name))
-        self.assertIn("contains(needs.scope.outputs.selected, '\"parse-benchmarks\"')", job("parse-benchmarks"))
+        self.assertIn("contains(needs.scope.outputs.selected, '\"quarry-benchmarks\"')", job("quarry-benchmarks"))
         self.assertIn("needs: [" + ", ".join(("scope",) + ci.VALIDATION_JOBS) + "]", job("accepted"))
         scope = job("scope")
         for line in ("base: ${{ steps.scope.outputs.base }}", "required: ${{ steps.checks.outputs.required }}",
@@ -265,10 +265,10 @@ class Scope(unittest.TestCase):
             return [f"./{module}/..." for module in modules]
         self.assertEqual(SCOPE_JOBS["test-darwin"]["go"], patterns(make_list("NATIVE_MODULES") + make_list("CONFIG_MODULES")))
         self.assertEqual(SCOPE_JOBS["minimum-go"]["go"], patterns(make_list("HTTPX_MODULES") + ["gitx"]))
-        cockroach = make_list("PARSE_COCKROACH_MODULES")
-        self.assertEqual(SCOPE_JOBS["parse-postgres"]["go"], patterns([m for m in make_list("PARSE_MODULES") if m not in cockroach]))
-        self.assertEqual(SCOPE_JOBS["parse-cockroach"]["go"], patterns(cockroach))
-        self.assertLessEqual(set(cockroach), set(make_list("PARSE_MODULES")))
+        cockroach = make_list("QUARRY_COCKROACH_MODULES")
+        self.assertEqual(SCOPE_JOBS["quarry-postgres"]["go"], patterns([m for m in make_list("QUARRY_MODULES") if m not in cockroach]))
+        self.assertEqual(SCOPE_JOBS["quarry-cockroach"]["go"], patterns(cockroach))
+        self.assertLessEqual(set(cockroach), set(make_list("QUARRY_MODULES")))
         darwin = re.findall(r"run: make (\S+)", job("test-darwin"))
         self.assertEqual(darwin, ["test-native-unit", "test-native-integration", "test-config"])
 
@@ -287,46 +287,46 @@ class Scope(unittest.TestCase):
         self.assertIn("COOKBOOK_REQUIRE_PG: '1'", job("cookbook-postgres"))
         self.assertEqual(re.findall(r"run: make (\S+)", job("cookbook-postgres")), ["cookbook-integration"])
 
-    def test_parse_example_runs_its_walkthrough_on_every_makefile_server(self):
-        # The example replaces Parse, every provider, its Go client and the
+    def test_quarry_example_runs_its_walkthrough_on_every_makefile_server(self):
+        # The example replaces Quarry, every provider, its Go client and the
         # resource client with the working tree, outside the workspace the
-        # package graph loads: any file of parse's runs it.
-        globs = SCOPE_JOBS["parse-example"]
-        for path in ("parse/examples/server/README.md", "parse/examples/server/go.sum", "parse/list.go",
-                     "parse/parsepgx/open.go", "parse/parsecrdb/open.go", "parse/internal/pgxconn/pool.go",
-                     "parse/docs/queries.md", "parse/go.mod", "parse/client/page.go", "parse/client/resource/client.go"):
+        # package graph loads: any file of quarry's runs it.
+        globs = SCOPE_JOBS["quarry-example"]
+        for path in ("quarry/examples/server/README.md", "quarry/examples/server/go.sum", "quarry/list.go",
+                     "quarry/quarrypgx/open.go", "quarry/quarrycrdb/open.go", "quarry/internal/pgxconn/pool.go",
+                     "quarry/docs/queries.md", "quarry/go.mod", "quarry/client/page.go", "quarry/client/quarryclient/client.go"):
             with self.subTest(path=path):
                 self.assertTrue(selects(globs, path))
         self.assertFalse(selects(globs, "config/load.go"))
-        example_mod = (ROOT / "parse/examples/server/go.mod").read_text()
-        for module in ("parse/client", "parse/client/resource"):
+        example_mod = (ROOT / "quarry/examples/server/go.mod").read_text()
+        for module in ("quarry/client", "quarry/client/quarryclient"):
             with self.subTest(module=module):
-                self.assertIn(f"github.com/ashtonian/pkg/{module} => ../../{module.removeprefix('parse/')}\n", example_mod)
+                self.assertIn(f"github.com/ashtonian/pkg/{module} => ../../{module.removeprefix('quarry/')}\n", example_mod)
         # Its check runs here alone, on servers the Makefile starts, required.
-        self.assertNotIn("parse-example-check", ci.CHECKS)
-        example = job("parse-example")
-        self.assertIn("PARSE_REQUIRE_PG: '1'", example)
-        self.assertIn("PARSE_REQUIRE_COCKROACH: '1'", example)
+        self.assertNotIn("quarry-example-check", ci.CHECKS)
+        example = job("quarry-example")
+        self.assertIn("QUARRY_REQUIRE_PG: '1'", example)
+        self.assertIn("QUARRY_REQUIRE_COCKROACH: '1'", example)
         # Both servers are up here alone, so the tests that need both run here.
-        self.assertIn('eval "$(make -s parse-postgres-up)"\n          eval "$(make -s parse-cockroach-up)"\n'
-                      "          make parse-example-check\n          make test-parse-cross-server\n", example)
-        self.assertIn("if: always()\n        run: make parse-postgres-down", example)
-        self.assertIn("if: always()\n        run: make parse-cockroach-down", example)
+        self.assertIn('eval "$(make -s quarry-postgres-up)"\n          eval "$(make -s quarry-cockroach-up)"\n'
+                      "          make quarry-example-check\n          make test-quarry-cross-server\n", example)
+        self.assertIn("if: always()\n        run: make quarry-postgres-down", example)
+        self.assertIn("if: always()\n        run: make quarry-cockroach-down", example)
         self.assertNotIn("services:", example)
 
-    def test_parse_cockroach_runs_the_corpus_on_the_makefile_server(self):
-        cockroach = job("parse-cockroach")
-        self.assertIn("PARSE_REQUIRE_COCKROACH: '1'", cockroach)
-        self.assertIn('eval "$(make -s parse-cockroach-up)"\n          make test-parse-cockroach\n', cockroach)
-        self.assertEqual(re.findall(r"run: make (\S+)", cockroach), ["parse-cockroach-down"])
-        self.assertIn("if: always()\n        run: make parse-cockroach-down", cockroach)
+    def test_quarry_cockroach_runs_the_corpus_on_the_makefile_server(self):
+        cockroach = job("quarry-cockroach")
+        self.assertIn("QUARRY_REQUIRE_COCKROACH: '1'", cockroach)
+        self.assertIn('eval "$(make -s quarry-cockroach-up)"\n          make test-quarry-cockroach\n', cockroach)
+        self.assertEqual(re.findall(r"run: make (\S+)", cockroach), ["quarry-cockroach-down"])
+        self.assertIn("if: always()\n        run: make quarry-cockroach-down", cockroach)
         # The server CI runs is the one the Makefile pins by digest.
-        image = MAKEFILE.split("\nPARSE_CRDB_IMAGE ?= ", 1)[1].split("\n", 1)[0]
+        image = MAKEFILE.split("\nQUARRY_CRDB_IMAGE ?= ", 1)[1].split("\n", 1)[0]
         self.assertRegex(image, r"^cockroachdb/cockroach:v[0-9.]+@sha256:[0-9a-f]{64}$")
         self.assertNotIn("cockroachdb/cockroach", WORKFLOW)
 
     def test_go_jobs_cover_what_the_change_reaches(self):
-        for name in ("test", "test-darwin", "parse-postgres", "parse-cockroach", "lint"):
+        for name in ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "lint"):
             with self.subTest(job=name):
                 self.assertIn(f"PACKAGES: ${{{{ contains(needs.scope.outputs.wide-jobs, '\"{name}\"') && 'all' "
                               "|| needs.scope.outputs.go-args }}", job(name))
@@ -338,7 +338,7 @@ class Scope(unittest.TestCase):
         self.assertLessEqual(lanes, set(scope_input("go-tags").split("\n")))
         builds = scope_input("go-builds").split("\n")
         self.assertEqual(builds, ["GOOS=linux GOARCH=amd64", "GOOS=darwin GOARCH=arm64", "GOOS=wasip1 GOARCH=wasm"])
-        self.assertIn("test-parse-wasip1: export GOOS := wasip1", MAKEFILE)
+        self.assertIn("test-quarry-wasip1: export GOOS := wasip1", MAKEFILE)
         self.assertIn("runs-on: macos-latest", job("test-darwin"))
 
     def test_ignored_paths_hold_no_workspace_code(self):
@@ -353,8 +353,8 @@ class Scope(unittest.TestCase):
         for module in sorted(workspace):
             with self.subTest(module=module):
                 self.assertFalse(ignored(module + "/x.go"))
-        self.assertTrue(ignored("parse/sdk/ts/src/client.ts"))
-        self.assertFalse(ignored("parse/testdata/sdk_wire.json"))
+        self.assertTrue(ignored("quarry/sdk/ts/src/client.ts"))
+        self.assertFalse(ignored("quarry/testdata/sdk_wire.json"))
         docs = [p for p in tracked if re.match(r"^[^/]+/docs/", p) and not p.endswith(".md")]
         self.assertTrue(all(not ignored(p) for p in docs), docs)
 
@@ -414,7 +414,7 @@ class PnpmContract(unittest.TestCase):
                 installs = [i for i, command in enumerate(commands) if install in command]
                 self.assertTrue(installs, target)
                 self.assertIn("node tools/check-pnpm.mjs", commands[:installs[0]], target)
-        self.assertIn("tools/check-pnpm.mjs", SCOPE_JOBS["parse-sdk"])
+        self.assertIn("tools/check-pnpm.mjs", SCOPE_JOBS["quarry-sdk"])
 
 
 class Make(unittest.TestCase):
@@ -424,22 +424,22 @@ class Make(unittest.TestCase):
     def test_make_covers_exactly_the_listed_packages(self):
         self.assertEqual(self.recipe("test-gowalker", "all").split()[-1], "./gowalker/...")
         # A nested module's packages belong to it, not to the module around it.
-        listed = f"{MODULE_PATH}/config/kongprovider {MODULE_PATH}/parse"
+        listed = f"{MODULE_PATH}/config/kongprovider {MODULE_PATH}/quarry"
         self.assertTrue(self.recipe("test-config", listed).endswith(f" {MODULE_PATH}/config/kongprovider"))
-        self.assertEqual(self.recipe("test-gitx", f"{MODULE_PATH}/parse"), 'echo "no covered packages in gitx"')
-        self.assertEqual(self.recipe("test-parse-unit", f"{MODULE_PATH}/parse {MODULE_PATH}/parse/filter"),
-                         f"go test -tags=unit {MODULE_PATH}/parse {MODULE_PATH}/parse/filter")
+        self.assertEqual(self.recipe("test-gitx", f"{MODULE_PATH}/quarry"), 'echo "no covered packages in gitx"')
+        self.assertEqual(self.recipe("test-quarry-unit", f"{MODULE_PATH}/quarry {MODULE_PATH}/quarry/filter"),
+                         f"go test -tags=unit {MODULE_PATH}/quarry {MODULE_PATH}/quarry/filter")
         # A full scope lists each module's path/...
         full = f"{MODULE_PATH}/config/... {MODULE_PATH}/config/kongprovider/... {MODULE_PATH}/httpx/..."
         self.assertTrue(self.recipe("test-config", full).endswith(f"{MODULE_PATH}/config/... {MODULE_PATH}/config/kongprovider/..."))
 
     def test_make_drops_a_listed_package_its_tags_exclude(self):
-        # Every file of parse/internal/dbtest is tagged unit or integration; go
-        # refuses it named under -tags=concurrency, where parse/... skips it.
-        listed = f"{MODULE_PATH}/parse/internal/dbtest {MODULE_PATH}/parse/core"
-        self.assertTrue(self.recipe("test-parse-race", listed).endswith(f"-tags=concurrency {MODULE_PATH}/parse/core"))
-        self.assertTrue(self.recipe("test-parse-unit", listed).endswith(f"-tags=unit {listed}"))
-        self.assertTrue(self.recipe("test-parse-race", f"{MODULE_PATH}/parse/...").endswith(f"-tags=concurrency {MODULE_PATH}/parse/..."))
+        # Every file of quarry/internal/dbtest is tagged unit or integration; go
+        # refuses it named under -tags=concurrency, where quarry/... skips it.
+        listed = f"{MODULE_PATH}/quarry/internal/dbtest {MODULE_PATH}/quarry/core"
+        self.assertTrue(self.recipe("test-quarry-race", listed).endswith(f"-tags=concurrency {MODULE_PATH}/quarry/core"))
+        self.assertTrue(self.recipe("test-quarry-unit", listed).endswith(f"-tags=unit {listed}"))
+        self.assertTrue(self.recipe("test-quarry-race", f"{MODULE_PATH}/quarry/...").endswith(f"-tags=concurrency {MODULE_PATH}/quarry/..."))
 
 
 if __name__ == "__main__":

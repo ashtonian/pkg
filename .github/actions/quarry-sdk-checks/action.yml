@@ -1,0 +1,55 @@
+name: quarry SDK checks
+description: >-
+  The TypeScript SDK's checks at one checkout, on the engines floor and the
+  newest LTS Node.js: CI's quarry-sdk job and every publication run them. None
+  needs Go or the workspace.
+inputs:
+  root:
+    description: The repository checkout to check, relative to the workspace
+    default: .
+runs:
+  using: composite
+  steps:
+    # pnpm first: setup-node's pnpm cache asks pnpm for its store path. The
+    # version comes from the SDK's packageManager field.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: ${{ inputs.root }}/quarry/sdk/ts/package.json
+    # package.json's engines floor, exactly: every check runs here.
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '22.13.0'
+        cache: pnpm
+        cache-dependency-path: ${{ inputs.root }}/quarry/sdk/ts/pnpm-lock.yaml
+    - name: Check the engines floor is the Node.js under test
+      shell: bash
+      working-directory: ${{ inputs.root }}/quarry/sdk/ts
+      run: |
+        node --input-type=module <<'JS'
+        import fs from 'node:fs';
+        const floor = JSON.parse(fs.readFileSync('package.json', 'utf8')).engines.node;
+        if (floor !== `>=${process.versions.node}`) {
+          console.error(`::error::package.json engines.node is ${floor}; this leg runs Node.js ${process.versions.node}. Keep the two equal.`);
+          process.exit(1);
+        }
+        JS
+    - name: Build, type-check, lint and test the SDK
+      shell: bash
+      run: make -C "${{ inputs.root }}" test-quarry-sdk
+    - name: Registry availability checks
+      shell: bash
+      run: make -C "${{ inputs.root }}" quarry-sdk-registry-check
+    - name: Packed SDK consumer
+      shell: bash
+      run: make -C "${{ inputs.root }}" quarry-sdk-release-check
+    # The newest LTS repeats only what the runtime decides, on the same build.
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 'lts/*'
+    - name: Corpora and runtime tests on the newest LTS
+      shell: bash
+      working-directory: ${{ inputs.root }}/quarry/sdk/ts
+      run: pnpm test
+    - name: Packed SDK consumer on the newest LTS
+      shell: bash
+      run: make -C "${{ inputs.root }}" quarry-sdk-release-check
