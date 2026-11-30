@@ -145,56 +145,24 @@ func memberOf(columns []string, l *Lookup) *LookupCond {
 // relation predicate tests, and whether the predicate holds for owners
 // among them (else for owners outside them).
 func (r *memberResolver) relationLookup(ctx context.Context, n *FilterNode) (*Lookup, bool, error) {
-	f := n.Field
-	rel := f.Relation
-	var cond *LookupCond
-	var filter *ParsedFilter
-	some := n.Op == OpSome
-	var err error
-	if f.Related == nil {
-		if rel.Policy {
-			err = unresolvableRelation(f, "is policy-scoped without a target schema to hold its policy")
-			return nil, false, err
-		}
-		// A pair table compared by key: the predicate's comparison is on
-		// the pair's target column.
-		cond, some, err = keyCondition(f, n)
-		if err != nil {
-			return nil, false, err
-		}
-	} else {
-		var nested *FilterNode
-		if len(n.Children) > 0 {
-			nested = n.Children[0]
-		}
-		if rel.Policy {
-			nested, err = r.cfg.related.on(f, nested)
-			if err != nil {
-				return nil, false, err
-			}
-		}
-		nested, err = r.resolve(ctx, nested) // the target's own relations, depth 2
-		if err != nil {
-			return nil, false, err
-		}
-		if nested != nil {
-			filter = NewParsedFilter(&FilterAST{Root: nested})
-		}
+	terms, err := r.relationTerms(ctx, n)
+	if err != nil {
+		return nil, false, err
 	}
-
+	rel := n.Field.Relation
+	cond, some := terms.cond, terms.some
 	if rel.TargetTable == "" {
 		where, scopeErr := r.scoped(rel.JoinTable, rel.SourceColumns, rel.TenantColumn, rel.DeletedColumn, cond)
 		if scopeErr != nil {
 			return nil, false, scopeErr
 		}
-		p := projecting(&Lookup{Table: rel.JoinTable, Where: where, Filter: filter}, rel.SourceColumns)
+		p := projecting(&Lookup{Table: rel.JoinTable, Where: where, Filter: terms.filter}, rel.SourceColumns)
 		return p, some, nil
 	}
-	targetWhere, err := r.scoped(rel.TargetTable, rel.TargetKeys, rel.TargetTenant, rel.TargetDeleted, nil)
+	target, err := r.targetRows(rel, terms.filter, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	target := projecting(&Lookup{Table: rel.TargetTable, Where: targetWhere, Filter: filter}, rel.TargetKeys)
 	targets := memberOf(rel.TargetColumns, target).typed(rel.TargetTypes)
 	if cond != nil {
 		targets = WhereAll(cond, targets)
@@ -205,6 +173,70 @@ func (r *memberResolver) relationLookup(ctx context.Context, n *FilterNode) (*Lo
 	}
 	p := projecting(&Lookup{Table: rel.JoinTable, Where: where}, rel.SourceColumns)
 	return p, some, nil
+}
+
+// relationTerms are what a relation predicate n tests beyond its relation's
+// scope: cond, the comparison on the pair table's target column of a pair
+// table compared by key (nil for any other relation, and for a key's NULL
+// tests), filter, the related rows' own condition, the target's policy
+// beside it, with the target's own relations resolved, and whether the
+// predicate holds for owners among the rows they select (else for owners
+// outside them).
+type relationTerms struct {
+	cond   *LookupCond
+	filter *ParsedFilter
+	some   bool
+}
+
+func (r *memberResolver) relationTerms(ctx context.Context, n *FilterNode) (relationTerms, error) {
+	f := n.Field
+	rel := f.Relation
+	if f.Related == nil {
+		if rel.Policy {
+			err := unresolvableRelation(f, "is policy-scoped without a target schema to hold its policy")
+			return relationTerms{}, err
+		}
+		// A pair table compared by key: the predicate's comparison is on
+		// the pair's target column.
+		cond, some, err := keyCondition(f, n)
+		if err != nil {
+			return relationTerms{}, err
+		}
+		terms := relationTerms{cond: cond, some: some}
+		return terms, nil
+	}
+	var nested *FilterNode
+	if len(n.Children) > 0 {
+		nested = n.Children[0]
+	}
+	var err error
+	if rel.Policy {
+		nested, err = r.cfg.related.on(f, nested)
+		if err != nil {
+			return relationTerms{}, err
+		}
+	}
+	// The target's own relations, depth 2.
+	nested, err = r.resolve(ctx, nested)
+	if err != nil {
+		return relationTerms{}, err
+	}
+	terms := relationTerms{some: n.Op == OpSome}
+	if nested != nil {
+		terms.filter = NewParsedFilter(&FilterAST{Root: nested})
+	}
+	return terms, nil
+}
+
+// targetRows is the lookup of the keys of rel's target rows in the scope,
+// live, filter selects and, unless it is nil, within selects.
+func (r *memberResolver) targetRows(rel *core.RelationSchema, filter *ParsedFilter, within *LookupCond) (*Lookup, error) {
+	where, err := r.scoped(rel.TargetTable, rel.TargetKeys, rel.TargetTenant, rel.TargetDeleted, within)
+	if err != nil {
+		return nil, err
+	}
+	target := projecting(&Lookup{Table: rel.TargetTable, Where: where, Filter: filter}, rel.TargetKeys)
+	return target, nil
 }
 
 // scoped is a lookup condition over table's live rows of the tenant, no

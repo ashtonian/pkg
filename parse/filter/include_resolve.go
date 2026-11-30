@@ -85,10 +85,14 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 		}
 		return 0
 	}
-	byOwner := map[string][]core.Key{}
-	visit := func(owner string, target core.Key) error {
-		keys := byOwner[owner]
-		at, found := slices.BinarySearchFunc(keys, target, compare)
+	byTarget := func(a, b relatedPair) int {
+		n := compare(a.target, b.target)
+		return n
+	}
+	byOwner := map[string][]relatedPair{}
+	visit := func(p relatedPair) error {
+		pairs := byOwner[p.owner]
+		at, found := slices.BinarySearchFunc(pairs, p, byTarget)
 		if orderErr != nil {
 			targetErr := fmt.Errorf("target: %w", orderErr)
 			return targetErr
@@ -98,11 +102,11 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 		}
 		// Keep only the lowest cap+1 distinct keys. The extra key proves
 		// truncation without retaining an unbounded related-row set.
-		keys = slices.Insert(keys, at, target)
-		if len(keys)-1 > cfg.maxPerOwner {
-			keys = keys[:cfg.maxPerOwner+1]
+		pairs = slices.Insert(pairs, at, p)
+		if len(pairs)-1 > cfg.maxPerOwner {
+			pairs = pairs[:cfg.maxPerOwner+1]
 		}
-		byOwner[owner] = keys
+		byOwner[p.owner] = pairs
 		return nil
 	}
 	err = relationPairs(ctx, field, ownerKeys, lookup, resolveConfig{scope: cfg.scope, related: cfg.related}, visit)
@@ -112,19 +116,15 @@ func resolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Ke
 	}
 	out := IncludeRows{IDs: map[string][]string{}}
 	kept := map[string]core.Key{}
-	for owner, keys := range byOwner {
-		if len(keys) > cfg.maxPerOwner {
+	for owner, pairs := range byOwner {
+		if len(pairs) > cfg.maxPerOwner {
 			out.Truncated = append(out.Truncated, owner)
-			keys = keys[:cfg.maxPerOwner]
+			pairs = pairs[:cfg.maxPerOwner]
 		}
-		ids := make([]string, len(keys))
-		for i, k := range keys {
-			ids[i], err = core.KeyTextOf(rel.TargetTypes, k)
-			if err != nil {
-				err = fmt.Errorf("resolving include %s target: %w", field.ExternalName, err)
-				return IncludeRows{}, nil, err
-			}
-			kept[ids[i]] = k
+		ids := make([]string, len(pairs))
+		for i, p := range pairs {
+			ids[i] = p.text
+			kept[p.text] = p.target
 		}
 		out.IDs[owner] = ids
 	}
@@ -163,22 +163,16 @@ func ResolveRelationFacet(ctx context.Context, field *FieldSchema, ownerKeys []c
 		err = fmt.Errorf("resolving relation facet %s: a lookup reads one tenant's rows; resolve each tenant's owners with RelationScope.Tenant instead of RowTenant", field.ExternalName)
 		return nil, err
 	}
-	rel := field.Relation
 	// Owners, not pairs: two pairs of one owner and one target (typed
 	// edges) count the owner once, as COUNT(DISTINCT owner) does.
 	owners := map[string]map[string]struct{}{}
-	visit := func(owner string, target core.Key) error {
-		name, err := core.KeyTextOf(rel.TargetTypes, target)
-		if err != nil {
-			err = fmt.Errorf("target: %w", err)
-			return err
-		}
-		seen, ok := owners[name]
+	visit := func(p relatedPair) error {
+		seen, ok := owners[p.text]
 		if !ok {
 			seen = map[string]struct{}{}
-			owners[name] = seen
+			owners[p.text] = seen
 		}
-		seen[owner] = struct{}{}
+		seen[p.owner] = struct{}{}
 		return nil
 	}
 	err = relationPairs(ctx, field, ownerKeys, lookup, cfg, visit)
@@ -216,46 +210,14 @@ func VisibleTargets(ctx context.Context, field *FieldSchema, keys []core.Key, lo
 		now = time.Now().UTC()
 	}
 	r := newMemberResolver(lookup, resolveConfig{scope: relationScope{tenant: scope.Tenant}, related: scope.policies().at(now)})
-	var policy *ParsedFilter
-	if rel.Policy {
-		if field.Related == nil {
-			err := unresolvableRelation(field, "is policy-scoped without a target schema to hold its policy")
-			return nil, err
-		}
-		root, err := r.cfg.related.on(field, nil)
-		if err != nil {
-			return nil, err
-		}
-		// The policy's own relations, as a policy-scoped predicate's.
-		root, err = r.resolve(ctx, root)
-		if err != nil {
-			return nil, err
-		}
-		if root != nil {
-			policy = NewParsedFilter(&FilterAST{Root: root})
-		}
-	}
-	where, err := r.scoped(rel.TargetTable, rel.TargetKeys, rel.TargetTenant, rel.TargetDeleted, ownersIn(rel.TargetKeys, keys).typed(rel.TargetTypes))
+	terms, err := r.relationTerms(ctx, everyPair(field))
 	if err != nil {
 		return nil, err
 	}
-	values, _, err := r.lookupValues(ctx, projecting(&Lookup{Table: rel.TargetTable, Where: where, Filter: policy}, rel.TargetKeys))
+	held, err := r.heldTargets(ctx, rel, terms.filter, keys)
 	if err != nil {
+		err = fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
 		return nil, err
-	}
-	held := make(map[string]bool, len(values))
-	for _, v := range values {
-		k, err := pairKey(v, len(rel.TargetKeys))
-		if err != nil {
-			err = fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
-			return nil, err
-		}
-		text, err := core.KeyTextOf(rel.TargetTypes, k)
-		if err != nil {
-			err = fmt.Errorf("filter: visible targets of %s: %w", field.ExternalName, err)
-			return nil, err
-		}
-		held[text] = true
 	}
 	visible := make([]core.Key, 0, len(keys))
 	for _, k := range keys {
@@ -271,11 +233,71 @@ func VisibleTargets(ctx context.Context, field *FieldSchema, keys []core.Key, lo
 	return visible, nil
 }
 
+// heldTargets are the texts (core.KeyTextOf) of the keys of rel's target
+// rows among keys that the scope holds visible and filter selects: the rows
+// a pair naming one of keys relates. Each key holds a value per target key
+// column, normalized to its type (core.NormalizeKey).
+func (r *memberResolver) heldTargets(ctx context.Context, rel *core.RelationSchema, filter *ParsedFilter, keys []core.Key) (map[string]bool, error) {
+	within := ownersIn(rel.TargetKeys, keys).typed(rel.TargetTypes)
+	target, err := r.targetRows(rel, filter, within)
+	if err != nil {
+		return nil, err
+	}
+	values, _, err := r.lookupValues(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(values))
+	for _, v := range values {
+		text, textErr := targetText(rel, v)
+		if textErr != nil {
+			return nil, textErr
+		}
+		held[text] = true
+	}
+	return held, nil
+}
+
+// targetText is the text (core.KeyTextOf) of the target key v, a target
+// row's key as a lookup projects it.
+func targetText(rel *core.RelationSchema, v any) (string, error) {
+	k, err := pairKey(v, len(rel.TargetKeys))
+	if err != nil {
+		return "", err
+	}
+	text, err := core.KeyTextOf(rel.TargetTypes, k)
+	if err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+// everyPair is the relation predicate each visible pair of field's relation
+// meets, as an include and a relation facet read the pairs: a related
+// resource's $some, a pair table compared by key's $not_null.
+func everyPair(field *FieldSchema) *FilterNode {
+	op := OpSome
+	if field.Related == nil {
+		op = OpNotNull
+	}
+	n := &FilterNode{Field: field, Op: op}
+	return n
+}
+
+// relatedPair is a pair as relationPairs hands it on: its owner named by
+// its text (core.KeyTextOf), the text SQL names it by, its target
+// normalized (core.NormalizeKey) and the target's text.
+type relatedPair struct {
+	owner  string
+	target core.Key
+	text   string
+}
+
 // relationPairs reads the visible pairs of field's relation whose owner is
-// among ownerKeys from lookup, under cfg's scope, and hands each to visit:
-// its owner named by its text (core.KeyTextOf), its target normalized
-// (core.NormalizeKey). A pair table holding one pair twice hands it twice.
-func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, cfg resolveConfig, visit func(owner string, target core.Key) error) error {
+// among ownerKeys from lookup, under cfg's scope, and hands each to visit.
+// A pair table holding one pair twice hands it twice. A relation with a
+// target table reads its pairs as targetPairs does.
+func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, cfg resolveConfig, visit func(relatedPair) error) error {
 	err := checkResolvable(field)
 	if err != nil {
 		return err
@@ -295,20 +317,110 @@ func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key
 		}
 	}
 	r := newMemberResolver(lookup, cfg)
-	op := OpSome
-	if field.Related == nil {
-		op = OpNotNull
+	owners := ownersIn(rel.SourceColumns, ownerKeys).typed(rel.SourceTypes)
+	if rel.TargetTable != "" {
+		err = r.targetPairs(ctx, lookup, field, owners, visit)
+		return err
 	}
-	l, _, err := r.relationLookup(ctx, &FilterNode{Field: field, Op: op})
+	l, _, err := r.relationLookup(ctx, everyPair(field))
 	if err != nil {
 		return err
 	}
 	projecting(l, rel.TargetColumns)
-	l.Where = WhereAll(l.Where, ownersIn(rel.SourceColumns, ownerKeys).typed(rel.SourceTypes))
+	l.Where = WhereAll(l.Where, owners)
 	l, err = r.inner(ctx, l)
 	if err != nil {
 		return err
 	}
+	err = readPairs(ctx, lookup, l, rel, visit)
+	return err
+}
+
+// pairBatch is the most pairs targetPairs holds while it reads which of
+// the target rows they name are visible.
+const pairBatch = 1024
+
+// targetPairs reads the pairs of field's relation, which has a target
+// table, as relationPairs does: the pairs of the owners owners holds the
+// pair table to, then, pairBatch pairs at a time, which of the target rows
+// they name that no earlier batch named are visible, read by key in one
+// lookup (heldTargets), and visit has the pairs whose target rows are. A
+// relation predicate's member condition reads every visible target row of
+// the tenant before the pairs, which costs the target table's size however
+// few rows the owners' pairs name; read after the pairs, by key, the
+// target rows cost what the pairs name.
+func (r *memberResolver) targetPairs(ctx context.Context, lookup IncludeLookup, field *FieldSchema, owners *LookupCond, visit func(relatedPair) error) error {
+	rel := field.Relation
+	terms, err := r.relationTerms(ctx, everyPair(field))
+	if err != nil {
+		return err
+	}
+	// A pair naming no target row (a NULL key column) relates none.
+	conds := make([]*LookupCond, 0, len(rel.TargetColumns)+1)
+	for _, c := range rel.TargetColumns {
+		conds = append(conds, WhereNotNull(c))
+	}
+	if terms.cond != nil {
+		conds = append(conds, terms.cond)
+	}
+	where, err := r.scoped(rel.JoinTable, rel.SourceColumns, rel.TenantColumn, rel.DeletedColumn, WhereAll(conds...))
+	if err != nil {
+		return err
+	}
+	pairs := projecting(&Lookup{Table: rel.JoinTable, Where: WhereAll(where, owners)}, rel.TargetColumns)
+
+	// visible holds whether each target row a batch has named is visible.
+	visible := map[string]bool{}
+	var batch []relatedPair
+	flush := func() error {
+		var unseen []core.Key
+		for _, p := range batch {
+			_, seen := visible[p.text]
+			if seen {
+				continue
+			}
+			visible[p.text] = false
+			unseen = append(unseen, p.target)
+		}
+		if len(unseen) > 0 {
+			held, heldErr := r.heldTargets(ctx, rel, terms.filter, unseen)
+			if heldErr != nil {
+				return heldErr
+			}
+			for text := range held {
+				visible[text] = true
+			}
+		}
+		for _, p := range batch {
+			if !visible[p.text] {
+				continue
+			}
+			visitErr := visit(p)
+			if visitErr != nil {
+				return visitErr
+			}
+		}
+		batch = batch[:0]
+		return nil
+	}
+	hold := func(p relatedPair) error {
+		batch = append(batch, p)
+		if len(batch) < pairBatch {
+			return nil
+		}
+		flushErr := flush()
+		return flushErr
+	}
+	err = readPairs(ctx, lookup, pairs, rel, hold)
+	if err != nil {
+		return err
+	}
+	err = flush()
+	return err
+}
+
+// readPairs hands visit each pair l reads through lookup.
+func readPairs(ctx context.Context, lookup IncludeLookup, l *Lookup, rel *core.RelationSchema, visit func(relatedPair) error) error {
 	contextErr := ctx.Err()
 	if contextErr != nil {
 		return contextErr
@@ -321,41 +433,55 @@ func relationPairs(ctx context.Context, field *FieldSchema, ownerKeys []core.Key
 		err = errors.New("lookup returned no iterator")
 		return err
 	}
-	for pair, err := range pairs {
-		if err != nil {
-			return err
+	for pair, pairErr := range pairs {
+		if pairErr != nil {
+			return pairErr
 		}
 		contextErr = ctx.Err()
 		if contextErr != nil {
 			return contextErr
 		}
-		owner, err := pairKey(pair.Owner, len(rel.SourceColumns))
-		if err != nil {
-			err = fmt.Errorf("owner: %w", err)
-			return err
+		p, namedErr := namedPair(rel, pair)
+		if namedErr != nil {
+			return namedErr
 		}
-		// Named by its canonical text, the text SQL names it by.
-		name, err := core.KeyTextOf(rel.SourceTypes, owner)
-		if err != nil {
-			err = fmt.Errorf("owner: %w", err)
-			return err
-		}
-		stored, err := pairKey(pair.Target, len(rel.TargetColumns))
-		if err != nil {
-			err = fmt.Errorf("target: %w", err)
-			return err
-		}
-		target, err := core.NormalizeKey(rel.TargetTypes, stored)
-		if err != nil {
-			err = fmt.Errorf("target: %w", err)
-			return err
-		}
-		err = visit(name, target)
-		if err != nil {
-			return err
+		visitErr := visit(p)
+		if visitErr != nil {
+			return visitErr
 		}
 	}
 	return nil
+}
+
+// namedPair is pair as relationPairs hands it on.
+func namedPair(rel *core.RelationSchema, pair IncludePair) (relatedPair, error) {
+	owner, err := pairKey(pair.Owner, len(rel.SourceColumns))
+	if err != nil {
+		err = fmt.Errorf("owner: %w", err)
+		return relatedPair{}, err
+	}
+	name, err := core.KeyTextOf(rel.SourceTypes, owner)
+	if err != nil {
+		err = fmt.Errorf("owner: %w", err)
+		return relatedPair{}, err
+	}
+	stored, err := pairKey(pair.Target, len(rel.TargetColumns))
+	if err != nil {
+		err = fmt.Errorf("target: %w", err)
+		return relatedPair{}, err
+	}
+	target, err := core.NormalizeKey(rel.TargetTypes, stored)
+	if err != nil {
+		err = fmt.Errorf("target: %w", err)
+		return relatedPair{}, err
+	}
+	text, err := core.NormalizedKeyText(rel.TargetTypes, target)
+	if err != nil {
+		err = fmt.Errorf("target: %w", err)
+		return relatedPair{}, err
+	}
+	p := relatedPair{owner: name, target: target, text: text}
+	return p, nil
 }
 
 // ownersIn is the condition holding a lookup's rows to the owner keys:
