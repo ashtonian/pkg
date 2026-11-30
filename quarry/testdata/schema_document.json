@@ -1,7 +1,7 @@
 {
   "version": 1,
   "resource": "doc_entities",
-  "revision": "dc8887a7c731c8e6ad5da76dcab2954d",
+  "revision": "50f4f5f977d51bf3d952fd3f3d8bd5a0",
   "key": [
     "id"
   ],
@@ -327,7 +327,8 @@
       "name"
     ],
     "param": "search",
-    "member": "search"
+    "member": "search",
+    "mode": "substring"
   },
   "mask": {
     "fields": [

@@ -341,6 +341,15 @@ type SearchSchema struct {
 	Param string `json:"param"`
 	// Member is the list body member a POST list takes the search in.
 	Member string `json:"member"`
+	// Mode is how the server matches a search: "substring", a row whose
+	// field holds the search as one string, case folded, so "rill" finds
+	// "cordless drill" and "drill cordless" does not; or "language",
+	// stemmed words under Language, every word required, in any order, so
+	// "drills" finds "drill" and "rill" does not.
+	Mode string `json:"mode"`
+	// Language is a "language" search's text search configuration, such
+	// as "english"; empty for "substring".
+	Language string `json:"language,omitempty"`
 }
 
 // MaskSchema is a resource's field mask.

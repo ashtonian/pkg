@@ -123,7 +123,8 @@ func TestCapabilities_SQLProvidersSupportEvery(t *testing.T) {
 }
 
 // SearchSubstring and SearchLanguage set the search schema's mode, the last
-// one given winning, and a CustomizeSchemas function after them; New
+// one given winning, and a CustomizeSchemas function after them, and the
+// schema document states it; New
 // refuses a language search the provider has none of, a language that is
 // no text search configuration name, and a mode on a resource that has no
 // search fields.
@@ -155,6 +156,13 @@ func TestNew_SearchModes(t *testing.T) {
 			search := notes.SearchSchema()
 			assert.Equal(t, tt.mode, search.Mode())
 			assert.Equal(t, tt.language, search.Language)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, notes))
+			doc := reg.SchemaFor("notes")
+			require.NotNil(t, doc)
+			require.NotNil(t, doc.Search)
+			assert.Equal(t, tt.mode, doc.Search.Mode, "the schema document states the mode")
+			assert.Equal(t, tt.language, doc.Search.Language)
 		})
 	}
 

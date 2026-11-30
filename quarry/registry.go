@@ -508,6 +508,13 @@ type SearchSchemaResponse struct {
 	// Member is the member a list body takes the search in
 	// (Resource.ParseListBody): filter.ParamSearch, whatever Param is.
 	Member string `json:"member"`
+	// Mode is how the search matches (filter.SearchMode): "substring", a
+	// field holding the query as one string, case folded; or "language",
+	// stemmed words under Language, every query word required.
+	Mode filter.SearchMode `json:"mode"`
+	// Language is the text search configuration of a "language" search,
+	// such as "english"; absent for "substring".
+	Language string `json:"language,omitempty"`
 }
 
 // SchemaFor builds an independent metadata snapshot for the given resource:
@@ -759,6 +766,6 @@ func searchSchemaToResponse(s *filter.SearchSchema) *SearchSchemaResponse {
 	if param == "" {
 		param = filter.ParamSearch // hand-built schema without a Param; the generated default
 	}
-	resp := &SearchSchemaResponse{Enabled: true, Fields: fields, Param: param, Member: filter.ParamSearch}
+	resp := &SearchSchemaResponse{Enabled: true, Fields: fields, Param: param, Member: filter.ParamSearch, Mode: s.Mode(), Language: s.Language}
 	return resp
 }
