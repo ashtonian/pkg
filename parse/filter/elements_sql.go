@@ -47,7 +47,7 @@ func (b *SQLBuilder) buildElements(s *buildState, node *FilterNode) (string, err
 		}
 	}
 	if child != nil {
-		nb := &SQLBuilder{schema: b.schema, dialect: b.dialect, scope: b.scope, related: b.related, depth: b.depth + 1, visible: b.visible}
+		nb := &SQLBuilder{schema: b.schema, table: b.table, dialect: b.dialect, scope: b.scope, related: b.related, depth: b.depth + 1, visible: b.visible}
 		cond, err := s.selecting(func() (string, error) { return nb.buildNode(s, child) })
 		if err != nil {
 			return "", err

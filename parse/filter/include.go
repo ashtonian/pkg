@@ -254,8 +254,22 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 	}
 	on := make([]string, len(keys))
 	for i, c := range keys {
-		related := keyOperand(dialect, keyField(c, qualified(dialect, table, c), rel.TargetTypes[i]))
-		on[i] = related + " = include__." + pairs.targets[i]
+		// The pair's projection of the junction's column is its operand
+		// already (rankPairs); the row's key column is read against it.
+		t := rel.TargetTypes[i]
+		row := core.KeyColumn{Table: table, Column: c, Expr: qualified(dialect, table, c)}
+		pair := core.KeyColumn{Table: rel.JoinTable, Column: rel.TargetColumns[i], Expr: "include__." + pairs.targets[i]}
+		var read, paired string
+		read, err = dialect.EquatedKey(row, pair, t)
+		if err != nil {
+			return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
+		}
+		paired, err = dialect.EquatedKey(pair, row, t)
+		if err != nil {
+			return ExpandQuery{}, fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
+		}
+		related := keyOperand(dialect, keyField(c, read, t))
+		on[i] = related + " = " + paired
 	}
 	q.Args = s.args
 	q.pairs = includeText(dialect, pairs.owners) + ", " + includeText(dialect, pairs.texts) + ", include__.include_rank"
@@ -384,10 +398,20 @@ func rankPairs(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, cfg *i
 	var b strings.Builder
 	b.WriteString("SELECT " + ownerList + ", " + strings.Join(passed, ", ") + ", ROW_NUMBER() OVER (PARTITION BY " + ownerList + " ORDER BY " + strings.Join(orders, ", ") + ") AS include_rank FROM (")
 	b.WriteString("SELECT DISTINCT " + strings.Join(selected, ", ") + " FROM " + dialect.QuoteIdent(rel.JoinTable) + " " + junctionAlias)
-	b.WriteString(relatedJoin(dialect, rel, junctionAlias, targetAlias))
+	joined, err := relatedJoin(dialect, rel, junctionAlias, targetAlias)
+	if err != nil {
+		return rankedPairs{}, err
+	}
+	b.WriteString(joined)
 	scope := cfg.scope
 	if scope.row.column != "" {
-		b.WriteString(" JOIN " + dialect.QuoteIdent(cfg.owner.Name) + " " + includeOwnerAlias + " ON " + correlation(dialect, includeOwnerAlias, rel.OwnerColumns(), junctionAlias, rel.SourceColumns, rel.SourceTypes))
+		owner := keyColumnsOn{cfg.owner.Name, includeOwnerAlias, rel.OwnerColumns()}
+		var on string
+		on, err = correlation(dialect, owner, keyColumnsOn{rel.JoinTable, junctionAlias, rel.SourceColumns}, rel.SourceTypes)
+		if err != nil {
+			return rankedPairs{}, err
+		}
+		b.WriteString(" JOIN " + dialect.QuoteIdent(cfg.owner.Name) + " " + includeOwnerAlias + " ON " + on)
 		scope = scope.over(dialect, cfg.owner)
 		scope.row.expr = qualified(dialect, includeOwnerAlias, scope.row.column)
 	}
@@ -594,7 +618,7 @@ func policyScope(field *FieldSchema, exprs columnExprs, dialect Dialect, scope r
 	if err != nil {
 		return "", err
 	}
-	pb := &SQLBuilder{schema: &ResourceSchema{Name: alias}, dialect: dialect, scope: scope, related: related, depth: 1, visible: append(others, alias), exprs: exprs}
+	pb := &SQLBuilder{schema: &ResourceSchema{Name: alias}, table: targetTable(rel), dialect: dialect, scope: scope, related: related, depth: 1, visible: append(others, alias), exprs: exprs}
 	cond, err := pb.buildNode(s, root)
 	if err != nil {
 		return "", err
@@ -643,11 +667,16 @@ const (
 
 // relatedJoin is the JOIN of a many-to-many's target onto its pair table
 // (alias join), as target; empty for every other relation.
-func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) string {
+func relatedJoin(d Dialect, rel *core.RelationSchema, join, target string) (string, error) {
 	if rel.TargetTable == "" {
-		return ""
+		return "", nil
 	}
-	return " JOIN " + d.QuoteIdent(rel.TargetTable) + " " + target + " ON " + correlation(d, target, rel.TargetKeys, join, rel.TargetColumns, rel.TargetTypes)
+	on, err := correlation(d, keyColumnsOn{rel.TargetTable, target, rel.TargetKeys}, keyColumnsOn{rel.JoinTable, join, rel.TargetColumns}, rel.TargetTypes)
+	if err != nil {
+		return "", err
+	}
+	joined := " JOIN " + d.QuoteIdent(rel.TargetTable) + " " + target + " ON " + on
+	return joined, nil
 }
 
 // Scan reads the (owner_pk, target_id) rows of q, grouped by owner key as

@@ -53,11 +53,20 @@ func (b *SQLBuilder) buildRelated(s *buildState, node *FilterNode) (string, erro
 	sb.WriteString("EXISTS (SELECT 1 FROM ")
 	writeTable(&sb, d, rel.JoinTable, join)
 	if rel.TargetTable != "" {
+		on, err := correlation(d, keyColumnsOn{rel.TargetTable, related, rel.TargetKeys}, keyColumnsOn{rel.JoinTable, join, rel.TargetColumns}, rel.TargetTypes)
+		if err != nil {
+			return "", fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+		}
 		sb.WriteString(" JOIN ")
 		writeTable(&sb, d, rel.TargetTable, related)
-		sb.WriteString(" ON " + correlation(d, related, rel.TargetKeys, join, rel.TargetColumns, rel.TargetTypes))
+		sb.WriteString(" ON " + on)
 	}
-	sb.WriteString(" WHERE " + correlation(d, join, rel.SourceColumns, b.schema.Name, rel.OwnerColumns(), rel.SourceTypes))
+	owner := keyColumnsOn{b.rowsTable(), b.schema.Name, rel.OwnerColumns()}
+	correlated, err := correlation(d, keyColumnsOn{rel.JoinTable, join, rel.SourceColumns}, owner, rel.SourceTypes)
+	if err != nil {
+		return "", fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+	}
+	sb.WriteString(" WHERE " + correlated)
 
 	// A policy-scoped relation declares no tenant column on its target:
 	// the policy below decides which target rows are visible.
@@ -94,7 +103,7 @@ func (b *SQLBuilder) buildRelated(s *buildState, node *FilterNode) (string, erro
 			}
 		}
 		nb := &SQLBuilder{
-			schema: &ResourceSchema{Name: related}, dialect: b.dialect, scope: b.scope, related: b.related,
+			schema: &ResourceSchema{Name: related}, table: targetTable(rel), dialect: b.dialect, scope: b.scope, related: b.related,
 			depth: depth, visible: append(visible, join, related), exprs: exprs,
 		}
 		cond, err := s.selecting(func() (string, error) { return nb.buildNode(s, nested) })

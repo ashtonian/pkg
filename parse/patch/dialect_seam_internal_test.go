@@ -110,6 +110,10 @@ func (providerDialect) KeyIn(_, alias string, columns []string, _ []core.TypeInf
 
 func (providerDialect) KeyOperand(expr string, _ core.TypeInfo) string { return expr }
 
+func (providerDialect) EquatedKey(c, _ core.KeyColumn, _ core.TypeInfo) (string, error) {
+	return c.Expr, nil
+}
+
 func (providerDialect) RelationRows(_ *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
 	rows := core.PairRows{Sources: []string{"o.k"}, Targets: []string{"v.k"}, From: " FROM pairs(" + bind(len(owners)) + ", " + bind(len(values)) + ")", Where: []string{"rows_ok"}}
 	if tenant != nil {

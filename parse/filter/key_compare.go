@@ -59,6 +59,48 @@ func (d SQLiteDialect) KeyOperand(expr string, t core.TypeInfo) string {
 	return keyOperand(d, keyField("", expr, t))
 }
 
+// EquatedKey is c.Expr: PostgreSQL compares any two key columns it holds
+// as it resolves their types' equality.
+func (PostgresDialect) EquatedKey(c, _ core.KeyColumn, _ core.TypeInfo) (string, error) {
+	return c.Expr, nil
+}
+
+// EquatedKey is c.Expr: SQLite compares any two values.
+func (SQLiteDialect) EquatedKey(c, _ core.KeyColumn, _ core.TypeInfo) (string, error) {
+	return c.Expr, nil
+}
+
+// equatedOperands are what key columns left and right, typed t, compare by
+// where a statement equates them: each read as the dialect reads it
+// against the other (Dialect.EquatedKey), as a filter compares t
+// (keyOperand).
+func equatedOperands(d Dialect, left, right core.KeyColumn, t core.TypeInfo) (string, string, error) {
+	l, err := d.EquatedKey(left, right, t)
+	if err != nil {
+		return "", "", err
+	}
+	r, err := d.EquatedKey(right, left, t)
+	if err != nil {
+		return "", "", err
+	}
+	lo := keyOperand(d, keyField(left.Column, l, t))
+	ro := keyOperand(d, keyField(right.Column, r, t))
+	return lo, ro, nil
+}
+
+// keyColumnsOn are a key's columns as a statement reads them: columns of
+// table, the table as the catalog knows it, each qualified by alias.
+type keyColumnsOn struct {
+	table, alias string
+	columns      []string
+}
+
+// column is k's i-th column.
+func (k keyColumnsOn) column(d Dialect, i int) core.KeyColumn {
+	c := core.KeyColumn{Table: k.table, Column: k.columns[i], Expr: qualified(d, k.alias, k.columns[i])}
+	return c
+}
+
 // keyValueText renders a key column, read as expr and typed t, as its
 // canonical text (core.CanonicalText): a string, UUID or integer column's
 // text, a network value's display form (ReadColumn), and otherwise the text
@@ -91,17 +133,20 @@ func KeyOrder(d Dialect, expr string, t core.TypeInfo) string {
 }
 
 // correlation equates the key columns of left with those of right position
-// by position, each qualified by its alias and typed by types, compared as
-// a filter compares the type (keyOperand): a key of several columns
-// correlates as all of its columns.
-func correlation(d Dialect, leftAlias string, left []string, rightAlias string, right []string, types []core.TypeInfo) string {
-	terms := make([]string, len(left))
-	for i := range left {
-		l := keyField(left[i], qualified(d, leftAlias, left[i]), types[i])
-		r := keyField(right[i], qualified(d, rightAlias, right[i]), types[i])
-		terms[i] = keyOperand(d, l) + " = " + keyOperand(d, r)
+// by position, each typed by types and compared as the two are equated
+// (equatedOperands): a key of several columns correlates as all of its
+// columns.
+func correlation(d Dialect, left, right keyColumnsOn, types []core.TypeInfo) (string, error) {
+	terms := make([]string, len(left.columns))
+	for i := range left.columns {
+		l, r, err := equatedOperands(d, left.column(d, i), right.column(d, i), types[i])
+		if err != nil {
+			return "", err
+		}
+		terms[i] = l + " = " + r
 	}
-	return strings.Join(terms, " AND ")
+	correlated := strings.Join(terms, " AND ")
+	return correlated, nil
 }
 
 // keySetOn is a key set's columns, each read as read renders it, and its keys

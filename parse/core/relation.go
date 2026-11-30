@@ -190,6 +190,16 @@ func (r *RelationSchema) checkColumns() error {
 	return nil
 }
 
+// KeyColumn is one side of an equality of key columns a statement renders,
+// such as a junction's column and its target's key: the column as the
+// database's catalog declares it, Column of Table, and Expr, the SQL that
+// reads it there, through an alias or a subquery's projection of it. A
+// side no column holds, a bound value's, names no Table.
+type KeyColumn struct {
+	Table, Column string
+	Expr          string
+}
+
 // PairRows is what a relation insert without a target table selects its
 // pairs from: every owner key crossed with every value key, each set bound
 // as one parameter and read back as rows (patch.RelationDialect.RelationRows).

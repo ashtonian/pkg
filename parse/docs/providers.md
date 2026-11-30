@@ -60,7 +60,8 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 - geo filters decided in exact SQL, native geo storage refused;
 - `SERIALIZABLE` transactions with retries, and follower reads;
 - the parameters CockroachDB cannot type itself in some pgx execution modes, an array compared with a `CITEXT` column and a value written to a domain-typed or a `CITEXT[]` column, cast to the types the catalog check read, so every mode runs every statement;
-- an append to a `CITEXT[]` column, which CockroachDB serves through no function, made to it as `STRING[]` and cast back.
+- an append to a `CITEXT[]` column, which CockroachDB serves through no function, made to it as `STRING[]` and cast back;
+- a `CITEXT` key column equated with a `STRING` one, which CockroachDB does not compare, read as a `STRING`, so it pairs as PostgreSQL's `text = text` does.
 
 ## Choosing
 

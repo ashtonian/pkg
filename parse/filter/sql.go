@@ -168,6 +168,15 @@ type Dialect interface {
 	// a decimal through DecimalOrder and a date by its calendar day. Two
 	// key columns are equal where their operands are.
 	KeyOperand(expr string, t core.TypeInfo) string
+	// EquatedKey renders key column c, typed t, as a statement reads it
+	// where it equates c with other, before KeyOperand: c.Expr, but on
+	// CockroachDB, which compares no CITEXT with a STRING, a CITEXT
+	// column equated with a column of another type is read as a STRING,
+	// so the two compare as PostgreSQL resolves citext = text, byte for
+	// byte. A key of a type that holds no text, or a side no column holds,
+	// reads as it is; otherwise a CockroachDB dialect without the catalog
+	// of either column's table refuses it with core.ErrCatalogUnchecked.
+	EquatedKey(c, other core.KeyColumn, t core.TypeInfo) (string, error)
 
 	// StoredKeyValue is a key column of type t's canonical value
 	// (core.NormalizeScalar) as the database holds it, so two values the
@@ -696,7 +705,11 @@ func checkStartParam(n int) error {
 
 // SQLBuilder generates parameterized SQL from a filter AST using a dialect.
 type SQLBuilder struct {
-	schema     *ResourceSchema
+	schema *ResourceSchema
+	// table is the table schema's rows are read from, as the catalog
+	// knows it, where the statement reads it through an alias, schema's
+	// Name: a relation's target under its predicate (rowsTable).
+	table      string
 	dialect    Dialect
 	startParam int
 	scope      relationScope
@@ -761,6 +774,24 @@ func NewSQLBuilder(schema *ResourceSchema, dialect Dialect, opts ...SQLBuilderOp
 		scope:      cfg.scope.over(dialect, schema),
 		related:    cfg.related,
 	}
+}
+
+// rowsTable is the table b's schema reads its rows from, as the catalog
+// knows it: the aliased table's (SQLBuilder.table), or the schema's Name.
+func (b *SQLBuilder) rowsTable() string {
+	if b.table != "" {
+		return b.table
+	}
+	return b.schema.Name
+}
+
+// targetTable is the table rel's target rows are read from: its target
+// table, or a has-many's join table, which holds them.
+func targetTable(rel *core.RelationSchema) string {
+	if rel.TargetTable != "" {
+		return rel.TargetTable
+	}
+	return rel.JoinTable
 }
 
 // Build walks the AST and generates a parameterized SQL WHERE clause. A

@@ -230,7 +230,7 @@ func sqlCases() []sqlCase {
 		{name: "DeclaredRelations_UnknownPolicy", run: declaredRelationsUnknownPolicy},
 		{name: "DeclaredRelations_Writes", covers: []Capability{RelationWrites}, run: declaredRelationsWrites},
 		{name: "RelationAlgebra", covers: []Capability{RelationFilters}, run: relationAlgebra},
-
+		{name: "Relation_CitextTargetOverATextJunction", only: []Kind{Postgres, Cockroach}, run: relationCitextTargetOverATextJunction},
 		{name: "List_NamesAScanFailureOnce", run: listNamesAScanFailureOnce},
 		{name: "ListPartial_ReadsTheMaskAndWhatThePageNeeds", covers: []Capability{FieldMasks}, run: listPartialReadsTheMaskAndWhatThePageNeeds},
 		{name: "RowScanner_EmbeddedStructs", run: rowScannerEmbeddedStructs},

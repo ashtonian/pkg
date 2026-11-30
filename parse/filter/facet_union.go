@@ -352,15 +352,25 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 				in.WriteString(" FROM base INNER JOIN ")
 				in.WriteString(dialect.QuoteIdent(rel.JoinTable))
 				in.WriteString(" " + junctionAlias + " ON ")
+				ownerColumns := rel.OwnerColumns()
 				for j, alias := range m.owner {
 					if j > 0 {
 						in.WriteString(" AND ")
 					}
-					t := rel.SourceTypes[j]
-					source := keyField(rel.SourceColumns[j], qualified(dialect, junctionAlias, rel.SourceColumns[j]), t)
-					in.WriteString(keyOperand(dialect, source) + " = " + keyOperand(dialect, keyField(alias, "base."+alias, t)))
+					// base projects the owner's key column under alias.
+					source := core.KeyColumn{Table: rel.JoinTable, Column: rel.SourceColumns[j], Expr: qualified(dialect, junctionAlias, rel.SourceColumns[j])}
+					owner := core.KeyColumn{Table: schema.Name, Column: ownerColumns[j], Expr: "base." + alias}
+					l, r, err := equatedOperands(dialect, source, owner, rel.SourceTypes[j])
+					if err != nil {
+						return FacetQuery{}, fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
+					}
+					in.WriteString(l + " = " + r)
 				}
-				in.WriteString(relatedJoin(dialect, rel, junctionAlias, targetAlias))
+				joined, err := relatedJoin(dialect, rel, junctionAlias, targetAlias)
+				if err != nil {
+					return FacetQuery{}, fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
+				}
+				in.WriteString(joined)
 				clause, err := relatedScope(m.field, dialect, scope, cfg.related, st, bindTenant, junctionAlias, targetAlias)
 				if err != nil {
 					return FacetQuery{}, fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)

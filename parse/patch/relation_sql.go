@@ -269,6 +269,11 @@ type RelationDialect interface {
 	// KeyOperand renders what a key column, read as expr and typed t,
 	// compares by.
 	KeyOperand(expr string, t core.TypeInfo) string
+	// EquatedKey renders key column c, typed t, as a statement reads it
+	// where it equates c with other, before KeyOperand: on CockroachDB a
+	// CITEXT column equated with a column of another type reads as a
+	// STRING (filter.Dialect.EquatedKey).
+	EquatedKey(c, other core.KeyColumn, t core.TypeInfo) (string, error)
 	// RelationRows renders the rows an insert into rel.JoinTable selects
 	// when no target table holds the values: owners, keys of
 	// rel.SourceColumns, crossed with values, keys of rel.TargetColumns,
@@ -308,14 +313,45 @@ func (s *statement) in(table, alias string, columns []string, types []core.TypeI
 	return s.d.KeyIn(table, alias, columns, types, keys, member, s.bind)
 }
 
-// keyOperands are the columns, each qualified by column, as they compare
-// by their types (RelationDialect.KeyOperand).
-func keyOperands(d RelationDialect, column func(string) string, columns []string, types []core.TypeInfo) []string {
-	operands := make([]string, len(columns))
-	for i, c := range columns {
-		operands[i] = d.KeyOperand(column(c), types[i])
+// equatedOperand is what key column c, typed t, compares by where a
+// statement equates it with other: c read as the dialect reads it against
+// other (RelationDialect.EquatedKey), compared as its type compares
+// (RelationDialect.KeyOperand).
+func equatedOperand(d RelationDialect, c, other core.KeyColumn, t core.TypeInfo) (string, error) {
+	read, err := d.EquatedKey(c, other, t)
+	if err != nil {
+		return "", err
 	}
-	return operands
+	operand := d.KeyOperand(read, t)
+	return operand, nil
+}
+
+// keyColumns are columns of table, each read as column renders it.
+func keyColumns(table string, column func(string) string, columns []string) []core.KeyColumn {
+	keys := make([]core.KeyColumn, len(columns))
+	for i, c := range columns {
+		keys[i] = core.KeyColumn{Table: table, Column: c, Expr: column(c)}
+	}
+	return keys
+}
+
+// equatedRows are the operands of key columns left and right, typed by
+// types, position by position, as a statement equating the two compares
+// them (equatedOperand).
+func equatedRows(d RelationDialect, left, right []core.KeyColumn, types []core.TypeInfo) ([]string, []string, error) {
+	lo, ro := make([]string, len(left)), make([]string, len(right))
+	for i := range left {
+		l, err := equatedOperand(d, left[i], right[i], types[i])
+		if err != nil {
+			return nil, nil, err
+		}
+		r, err := equatedOperand(d, right[i], left[i], types[i])
+		if err != nil {
+			return nil, nil, err
+		}
+		lo[i], ro[i] = l, r
+	}
+	return lo, ro, nil
 }
 
 // columnList is the columns, each qualified by column, comma-separated.
@@ -361,12 +397,17 @@ func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 			return RenderedRelationStatement{}, err
 		}
 		target := func(name string) string { return r.qualified(relationTarget, name) }
-		pair := keyOperands(r.d, column, rel.TargetColumns, rel.TargetTypes)
+		paired := keyColumns(rel.JoinTable, column, rel.TargetColumns)
+		targetKeys := keyColumns(rel.TargetTable, target, rel.TargetKeys)
+		pair, keys, err := equatedRows(r.d, paired, targetKeys, rel.TargetTypes)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
 		row := strings.Join(pair, ", ")
 		if len(pair) > 1 {
 			row = "(" + row + ")"
 		}
-		sb.WriteString(" AND " + row + " IN (SELECT " + strings.Join(keyOperands(r.d, target, rel.TargetKeys, rel.TargetTypes), ", ") +
+		sb.WriteString(" AND " + row + " IN (SELECT " + strings.Join(keys, ", ") +
 			" FROM " + r.d.QuoteIdent(rel.TargetTable) + " " + relationTarget)
 		if visible != "" {
 			sb.WriteString(" WHERE " + strings.TrimPrefix(visible, " AND "))
@@ -410,10 +451,13 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
-		pair := newPair{sources: rows.Sources, targets: rows.Targets, tenant: rows.Tenant}
+		pair := newPair{sources: unheldKeys(rows.Sources), targets: unheldKeys(rows.Targets), tenant: rows.Tenant}
 		sb.WriteString(pair.selectList() + rows.From)
 		where := rows.Where
-		held := r.held(pair)
+		held, err := r.held(pair)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
 		if held != "" {
 			where = append(slices.Clip(where), "NOT "+held)
 		}
@@ -426,13 +470,7 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 
 	owner := func(name string) string { return r.qualified(relationOwner, name) }
 	target := func(name string) string { return r.qualified(relationTarget, name) }
-	pair := newPair{sources: make([]string, len(r.opts.Owner.Key)), targets: make([]string, len(rel.TargetKeys))}
-	for i, c := range r.opts.Owner.Key {
-		pair.sources[i] = owner(c)
-	}
-	for i, c := range rel.TargetKeys {
-		pair.targets[i] = target(c)
-	}
+	pair := newPair{sources: keyColumns(r.opts.Owner.Table, owner, r.opts.Owner.Key), targets: keyColumns(rel.TargetTable, target, rel.TargetKeys)}
 	if r.hasTenant {
 		switch {
 		case r.opts.Owner.Tenant != "":
@@ -463,7 +501,10 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 		return RenderedRelationStatement{}, err
 	}
 	sb.WriteString(visible)
-	held := r.held(pair)
+	held, err := r.held(pair)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
 	if held != "" {
 		sb.WriteString(" AND NOT " + held)
 	}
@@ -471,52 +512,87 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	return RenderedRelationStatement{SQL: sb.String(), Args: s.args}, nil
 }
 
-// newPair is what an insert's select list writes a pair's columns from.
+// newPair is what an insert's select list writes a pair's columns from:
+// the owner's and target's key columns, or the values RelationRows reads
+// back, which no column holds.
 type newPair struct {
-	sources, targets []string
+	sources, targets []core.KeyColumn
 	tenant           string
+}
+
+// unheldKeys are exprs as key columns no table holds.
+func unheldKeys(exprs []string) []core.KeyColumn {
+	keys := make([]core.KeyColumn, len(exprs))
+	for i, e := range exprs {
+		keys[i] = core.KeyColumn{Expr: e}
+	}
+	return keys
 }
 
 // selectList is the insert's select list: sources, targets, then the tenant
 // when the pair has one.
 func (p newPair) selectList() string {
-	list := strings.Join(p.sources, ", ") + ", " + strings.Join(p.targets, ", ")
-	if p.tenant != "" {
-		list += ", " + p.tenant
+	list := make([]string, 0, len(p.sources)+len(p.targets)+1)
+	for _, k := range p.sources {
+		list = append(list, k.Expr)
 	}
-	return list
+	for _, k := range p.targets {
+		list = append(list, k.Expr)
+	}
+	if p.tenant != "" {
+		list = append(list, p.tenant)
+	}
+	selected := strings.Join(list, ", ")
+	return selected
 }
 
 // held is the condition that the pair table holds pair's keys under
-// another spelling, its columns compared as their types compare
-// (RelationDialect.KeyOperand): a decimal stored as "1.50" in a text column
-// is the key 1.5, which the table's unique key, comparing what is stored,
-// would take as a second pair. Empty when every column compares as it is
-// stored, where ON CONFLICT alone keeps a pair once.
-func (r relationRenderer) held(pair newPair) string {
+// another spelling, its columns compared with the pair's as a statement
+// equating them compares them (equatedOperand): a decimal stored as "1.50"
+// in a text column is the key 1.5, which the table's unique key, comparing
+// what is stored, would take as a second pair. Empty when every column
+// compares as it is stored (RelationDialect.KeyOperand), where ON CONFLICT
+// alone keeps a pair once.
+func (r relationRenderer) held(pair newPair) (string, error) {
 	rel := r.rel
 	const alias = "held__"
 	column := func(name string) string { return r.qualified(alias, name) }
 	var conds []string
 	spelled := false
-	compare := func(columns, exprs []string, types []core.TypeInfo) {
-		for i, c := range columns {
-			stored := r.d.KeyOperand(column(c), types[i])
-			if stored != column(c) {
+	compare := func(columns []string, keys []core.KeyColumn, types []core.TypeInfo) error {
+		for i, stored := range keyColumns(rel.JoinTable, column, columns) {
+			operand := r.d.KeyOperand(stored.Expr, types[i])
+			if operand != stored.Expr {
 				spelled = true
 			}
-			conds = append(conds, stored+" = "+r.d.KeyOperand(exprs[i], types[i]))
+			l, err := equatedOperand(r.d, stored, keys[i], types[i])
+			if err != nil {
+				return err
+			}
+			k, err := equatedOperand(r.d, keys[i], stored, types[i])
+			if err != nil {
+				return err
+			}
+			conds = append(conds, l+" = "+k)
 		}
+		return nil
 	}
-	compare(rel.SourceColumns, pair.sources, rel.SourceTypes)
-	compare(rel.TargetColumns, pair.targets, rel.TargetTypes)
+	err := compare(rel.SourceColumns, pair.sources, rel.SourceTypes)
+	if err != nil {
+		return "", err
+	}
+	err = compare(rel.TargetColumns, pair.targets, rel.TargetTypes)
+	if err != nil {
+		return "", err
+	}
 	if !spelled {
-		return ""
+		return "", nil
 	}
 	if r.hasTenant {
 		conds = append(conds, column(rel.TenantColumn)+" = "+pair.tenant)
 	}
-	return "EXISTS (SELECT 1 FROM " + r.d.QuoteIdent(rel.JoinTable) + " " + r.d.QuoteIdent(alias) + " WHERE " + strings.Join(conds, " AND ") + ")"
+	exists := "EXISTS (SELECT 1 FROM " + r.d.QuoteIdent(rel.JoinTable) + " " + r.d.QuoteIdent(alias) + " WHERE " + strings.Join(conds, " AND ") + ")"
+	return exists, nil
 }
 
 // qualified is column of alias, a FROM item of the statement, both quoted.

@@ -229,7 +229,8 @@ func relationTypedEdgesCountOnce(t *testing.T, engine Engine) {
 
 		assert.Equal(t, []string{"t1", "t2"}, b.includeOf(t, db, schema.Fields["targets"], []core.Key{{"w1"}}).IDs["w1"])
 
-		facets := facetCounts(t, db, b.dialect, schema, "targets")
+		typed := b.typed(t, db)
+		facets := facetCounts(t, db, typed.dialect, schema, "targets")
 		assert.Equal(t, map[string]int64{"t1": 1, "t2": 1}, facets["targets"], "one owner per target")
 	})
 }

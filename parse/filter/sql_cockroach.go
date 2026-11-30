@@ -164,15 +164,22 @@ func (d CockroachDialect) castArray(f *FieldSchema, param string) (string, error
 }
 
 // boundAsText reports whether the array castArray binds for f may hold
-// text: f's values, or an array column's elements. Only a type that never
-// binds as text, a number or a timestamp say, rules it out; a string, a
-// document or an undeclared type may.
+// text: f's values, or an array column's elements (mayHoldText).
 func boundAsText(f *FieldSchema) bool {
 	bound := f.DataType
 	if bound == core.FieldTypeArray {
 		bound = f.Elem
 	}
-	switch bound {
+	return mayHoldText(bound)
+}
+
+// mayHoldText reports whether a column of type t may be a CITEXT one, the
+// only type whose catalog entry changes what CockroachDialect renders for
+// a comparison: only a type that never holds text, a number or a
+// timestamp say, rules it out; a string, a document or an undeclared type
+// may.
+func mayHoldText(t core.FieldType) bool {
+	switch t {
 	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeDecimal, core.FieldTypeBool,
 		core.FieldTypeTimestamp, core.FieldTypeDate, core.FieldTypeTime, core.FieldTypeInterval,
 		core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr, core.FieldTypeUUID, core.FieldTypeGeo:
@@ -854,6 +861,36 @@ func (d CockroachDialect) RelationRows(rel *core.RelationSchema, owners, values 
 // KeyOperand is PostgresDialect.KeyOperand: CockroachDB reads the same SQL.
 func (d CockroachDialect) KeyOperand(expr string, t core.TypeInfo) string {
 	return pgKeyOperand(d, expr, t)
+}
+
+// EquatedKey is c.Expr read as a STRING where the catalog declares c
+// CITEXT and other, the column c is equated with, of another type:
+// CockroachDB compares no CITEXT with a STRING (22023), and PostgreSQL
+// resolves citext = text as text = text, byte for byte. Two CITEXT
+// columns compare case-insensitively, as they are. A key of a type that
+// holds no text, an enum's, or a side no column holds needs no catalog.
+func (d CockroachDialect) EquatedKey(c, other core.KeyColumn, t core.TypeInfo) (string, error) {
+	if !mayHoldText(t.Type) || t.Enum != nil || c.Table == "" || other.Table == "" {
+		return c.Expr, nil
+	}
+	declared, err := d.columnType(c.Table, c.Column)
+	if err != nil {
+		err = fmt.Errorf("key column %s: %w", c.Column, err)
+		return "", err
+	}
+	if declared.Base != "citext" {
+		return c.Expr, nil
+	}
+	compared, err := d.columnType(other.Table, other.Column)
+	if err != nil {
+		err = fmt.Errorf("key column %s: %w", other.Column, err)
+		return "", err
+	}
+	if compared.Base == "citext" {
+		return c.Expr, nil
+	}
+	read := "(" + c.Expr + ")::STRING"
+	return read, nil
 }
 
 // KeyIn is PostgresDialect.KeyIn: CockroachDB reads the same SQL.

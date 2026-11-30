@@ -162,7 +162,8 @@ var ErrTableNotFound = errors.New("the database has no such table")
 // under a scope whose policy looks up a table no read has found: the
 // builder refuses rather than build statements whose parameters CockroachDB
 // would type itself, which it refuses in some pgx execution mode for a
-// CITEXT or a domain-typed column. Call Provider.Check once every
+// CITEXT or a domain-typed column, or compare a CITEXT key with a STRING
+// one, which it compares in no mode. Call Provider.Check once every
 // resource is built and related, naming the lookup tables no resource
 // names (filter.PolicyConstraints.LookupTables), then build. A request
 // reads both itself before it compiles, so it never returns this;
