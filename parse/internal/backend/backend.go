@@ -331,6 +331,10 @@ type ListSink interface {
 	// expands: the rows of its Expansion's target, of the expansion's
 	// columns, in any order.
 	Expanded(field string, rows Rows) error
+	// Reset discards everything the sink kept, for an executor that reads
+	// a one-snapshot list again from its start after the database aborted
+	// its transaction (parse.ErrSerialization).
+	Reset()
 }
 
 // QuerySink keeps the rows of a statement of the application's own.
@@ -359,6 +363,10 @@ type UpdateSink interface {
 	Keys() (changed, unchanged []core.Key, err error)
 	// RelationRows counts junction rows the relation changes touched.
 	RelationRows(int64)
+	// Reset discards everything the sink kept, for an executor that runs
+	// the update again from its start after the database aborted its
+	// transaction (parse.ErrSerialization).
+	Reset()
 }
 
 // BatchSink keeps an update batch's rows. An executor may run the batch in
@@ -376,6 +384,9 @@ type BatchSink interface {
 	// Split ends the batch's reads: each part's unchanged rows are its
 	// targets whose keys none of its changed rows hold.
 	Split() error
+	// Reset discards every part the sink kept, for an executor that runs
+	// the batch again from its start (UpdateSink.Reset).
+	Reset()
 }
 
 // Executor runs composed requests. A list's or a facets request's reads
@@ -388,7 +399,10 @@ type BatchSink interface {
 // before any of its rows reach the sink. An update or a batch runs in one
 // transaction, or under a savepoint of the transaction the executor runs
 // in, settled only once every row has scanned: an error means nothing it
-// wrote is kept, unless errors.Is(err, parse.ErrCommitUnknown).
+// wrote is kept, unless errors.Is(err, parse.ErrCommitUnknown). Under a
+// savepoint the transaction keeps what it wrote before, unless the
+// database aborted it whole, as CockroachDB's 40001 does once it has read
+// or written.
 type Executor interface {
 	List(ctx context.Context, req ListRequest, sink ListSink) error
 	// Facets counts the rows the request matches by each facet it names;
@@ -414,14 +428,15 @@ type DB interface {
 	Join(tx Tx) (Executor, error)
 }
 
-// Tx is a transaction a caller holds and settles. Rollback of a
-// transaction already settled does nothing and returns nil. Commit's and
-// Rollback's errors are the causes, the commit's or the rollback's stage's
-// end, which parse.Tx names (parse.StatementFailed): sqlexec, which reports
-// those stages for the SQL providers, cannot. A COMMIT whose outcome is
-// unknown wraps parse.ErrCommitUnknown.
+// Tx is a transaction a caller holds and settles. Requests run in it
+// through the executor its provider's database joins to it (DB.Join),
+// configured as that database is. Rollback of a transaction already
+// settled does nothing and returns nil. Commit's and Rollback's errors are
+// the causes, the commit's or the rollback's stage's end, which parse.Tx
+// names (parse.StatementFailed): sqlexec, which reports those stages for
+// the SQL providers, cannot. A COMMIT whose outcome is unknown wraps
+// parse.ErrCommitUnknown.
 type Tx interface {
-	Executor
 	Commit(ctx context.Context) error
 	Rollback(ctx context.Context) error
 }

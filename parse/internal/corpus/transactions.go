@@ -62,8 +62,10 @@ func inTransactionsOfItsProvider(t *testing.T, engine Engine) {
 // the isolation the provider begins and the application's own takes by
 // default, takes a snapshot per statement: the list is refused with
 // parse.ErrSnapshotIsolation, no page returned, and the transaction stays
-// usable. What a commit between a list's statements does is each
-// provider's own test.
+// usable. A CockroachDB transaction is SERIALIZABLE unless the session
+// says otherwise, reading at one timestamp, so the list is served there.
+// What a commit between a list's statements does, and a CockroachDB
+// transaction at READ COMMITTED, are each provider's own tests.
 func oneSnapshotListsInTransactionsThatHoldOne(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		query := url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}}

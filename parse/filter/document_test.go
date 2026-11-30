@@ -3,6 +3,7 @@
 package filter_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -32,10 +33,25 @@ func TestDocument_ReadsAsItsJSON(t *testing.T) {
 			assert.Equal(t, wantPresent, gotPresent, "%s %s", r.ID, name)
 
 			key := filter.CursorKey{Name: name, DataType: f.DataType, NumberKind: f.NumberKind, Path: f.Path}
-			wantKey, wantErr := filter.KeyValue(key, r.Attrs)
-			gotKey, gotErr := filter.KeyValue(key, &doc)
-			assert.Equal(t, wantErr, gotErr, "%s key %s", r.ID, name)
-			assert.Equal(t, wantKey, gotKey, "%s key %s", r.ID, name)
+			order, err := filter.NewKeyValueOrder(key)
+			require.NoError(t, err)
+			wantSort, wantErr := order.Read(r.Attrs)
+			gotSort, gotErr := order.Read(&doc)
+			assert.Equal(t, wantErr, gotErr, "%s sort key %s", r.ID, name)
+			assert.Equal(t, order.Value(wantSort), order.Value(gotSort), "%s sort key %s", r.ID, name)
+			assert.Equal(t, wantSort.Null(), gotSort.Null(), "%s sort key %s", r.ID, name)
+			if wantErr == nil {
+				c, err := order.Compare(wantSort, gotSort)
+				require.NoError(t, err)
+				assert.Zero(t, c, "%s sort key %s", r.ID, name)
+			}
+
+			if f.Facetable {
+				wantKeys, wantErr := filter.FacetKeys(r.Attrs, f)
+				gotKeys, gotErr := filter.FacetKeys(&doc, f)
+				assert.Equal(t, wantErr, gotErr, "%s facet %s", r.ID, name)
+				assert.Equal(t, wantKeys, gotKeys, "%s facet %s", r.ID, name)
+			}
 		}
 	}
 	for _, r := range filtertest.ArrayRecords() {
@@ -49,21 +65,99 @@ func TestDocument_ReadsAsItsJSON(t *testing.T) {
 	}
 }
 
-func TestDecodeDocument(t *testing.T) {
-	doc, err := filter.DecodeDocument([]byte(`{"n": 1.50, "tags": ["a"]}`))
+// A path's member read from a Document is the member read from the
+// document encoding/json decodes.
+func TestDocument_PathsReadAsDecodedJSON(t *testing.T) {
+	schema, err := filtertest.PathSchema()
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"n": json.Number("1.50"), "tags": []any{"a"}}, doc.Root())
+	for _, r := range filtertest.PathRecords() {
+		var tree any
+		if r.Attrs != nil {
+			dec := json.NewDecoder(bytes.NewReader(r.Attrs))
+			dec.UseNumber()
+			require.NoError(t, dec.Decode(&tree), r.ID)
+		}
+		doc, err := filter.DecodeDocument(r.Attrs)
+		require.NoError(t, err, r.ID)
+		for name, f := range schema.Fields {
+			if f.Path == nil || f.Path.Column != "attrs" {
+				continue
+			}
+			want, wantPresent, wantErr := filter.DecodedPathValue(tree, f)
+			got, gotPresent, gotErr := filter.PathValue(&doc, f)
+			assert.Equal(t, wantErr, gotErr, "%s %s", r.ID, name)
+			assert.Equal(t, wantPresent, gotPresent, "%s %s", r.ID, name)
+			assert.Equal(t, want, got, "%s %s", r.ID, name)
+		}
+	}
+}
+
+// A facet counts Documents' members as it counts their text's, in the
+// buckets every backend counts.
+func TestFacetCount_DocumentsAsText(t *testing.T) {
+	schema, err := filtertest.PathSchema()
+	require.NoError(t, err)
+	for name, f := range schema.Fields {
+		if f.Path == nil || !f.Facetable {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			counts, err := filter.NewFacetCounts(schema, []filter.FacetRequest{{Field: name}, {Field: name}})
+			require.NoError(t, err)
+			text, docs := counts[0], counts[1]
+			for _, r := range filtertest.PathRecords() {
+				raw := r.Attrs
+				if f.Path.Column == "settings" {
+					raw = nil
+					if r.Settings != nil {
+						raw, err = json.Marshal(r.Settings)
+						require.NoError(t, err)
+					}
+				}
+				var doc *filter.Document
+				if raw != nil {
+					d, err := filter.DecodeDocument(raw)
+					require.NoError(t, err, r.ID)
+					doc = &d
+				}
+				require.NoError(t, text.Add(raw), r.ID)
+				require.NoError(t, docs.Add(doc), r.ID)
+			}
+			want := filtertest.PathFacets[name]
+			assert.Equal(t, want, bucketCounts(text.Result()))
+			assert.Equal(t, want, bucketCounts(docs.Result()))
+		})
+	}
+}
+
+func bucketCounts(r filter.FacetResult) map[string]int64 {
+	out := make(map[string]int64, len(r.Buckets))
+	for _, b := range r.Buckets {
+		out[b.Key] = b.Count
+	}
+	return out
+}
+
+func TestDecodeDocument(t *testing.T) {
+	doc, err := filter.DecodeDocument([]byte(`[{"n": 1.50}, "a", 1e2]`))
+	require.NoError(t, err)
+	elems, err := filter.DocumentElements(doc)
+	require.NoError(t, err)
+	assert.Equal(t, []any{map[string]any{"n": json.Number("1.50")}, "a", json.Number("1e2")}, elems,
+		"a Document decodes on demand as its text does")
 
 	for _, text := range []string{"", " ", "null"} {
 		doc, err := filter.DecodeDocument([]byte(text))
 		require.NoError(t, err, text)
-		assert.Nil(t, doc.Root(), "%q is the JSON null document", text)
+		elems, err := filter.DocumentElements(doc)
+		require.NoError(t, err)
+		assert.Nil(t, elems, "%q is the JSON null document", text)
 	}
 
 	_, err = filter.DecodeDocument([]byte(`{"n":`))
-	assert.Error(t, err)
+	require.ErrorContains(t, err, "decode document")
 
-	elems, err := filter.DocumentElements((*filter.Document)(nil))
+	elems, err = filter.DocumentElements((*filter.Document)(nil))
 	require.NoError(t, err)
 	assert.Nil(t, elems, "a nil *Document is NULL")
 }

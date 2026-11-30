@@ -31,7 +31,7 @@ import (
 
 // call sends body as application/json, as the SDK does: Content-Type goes
 // only with a body.
-func call(t *testing.T, srv *httptest.Server, method, path string, body string, out any) int {
+func call(t *testing.T, srv *apiServer, method, path string, body string, out any) int {
 	t.Helper()
 	contentType := ""
 	if body != "" {
@@ -40,19 +40,32 @@ func call(t *testing.T, srv *httptest.Server, method, path string, body string, 
 	return send(t, srv, method, path, contentType, body, out)
 }
 
-// send is call with a Content-Type; empty sends none.
-func send(t *testing.T, srv *httptest.Server, method, path, contentType, body string, out any) int {
+// send is call with a Content-Type; empty sends none. The request carries
+// srv's bearer token.
+func send(t *testing.T, srv *apiServer, method, path, contentType, body string, out any) int {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
 	require.NoError(t, err)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	if srv.token != "" {
+		req.Header.Set("Authorization", "Bearer "+srv.token)
+	}
 	res, err := srv.Client().Do(req)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, res.Body.Close()) }()
 	require.NoError(t, json.NewDecoder(res.Body).Decode(out))
 	return res.StatusCode
+}
+
+// authorize gives req a bearer token naming p, minted with the test key on
+// the test clock.
+func authorize(t *testing.T, req *http.Request, p principal) {
+	t.Helper()
+	token, err := testTokens(t).mint(p, time.Hour)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+token)
 }
 
 type page struct {
@@ -226,7 +239,7 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 				require.Len(t, whole.Items, 2)
 				require.Len(t, masked.Items, 2)
 				for i, item := range masked.Items {
-					assert.Equal(t, []string{"category", "created_at", "id", "labels", "name", "price"}, slices.Sorted(maps.Keys(whole.Items[i])), "an unmasked item has every member")
+					assert.Equal(t, []string{"category", "created_at", "id", "labels", "name", "price", "supplier_id"}, slices.Sorted(maps.Keys(whole.Items[i])), "an unmasked item has every member")
 					assert.Equal(t, []string{"name", "price"}, slices.Sorted(maps.Keys(item)))
 					assert.Equal(t, whole.Items[i]["name"], item["name"])
 					assert.Equal(t, whole.Items[i]["price"], item["price"])
@@ -314,7 +327,7 @@ func TestServer_MergePatchKeepsSiblings(t *testing.T) {
 		require.Equal(t, http.StatusOK, call(t, srv, http.MethodPatch, "/api/products/p01", `{"price":999,"labels":{"refurb":true,"sale":"summer"}}`, &res))
 		require.Len(t, res.Updated, 1)
 		assert.InDelta(t, 999.0, res.Updated[0].Price, 0)
-		assert.Equal(t, map[string]any{"brand": "acme", "refurb": true, "sale": "summer"}, res.Updated[0].Labels)
+		assert.Equal(t, map[string]any{"brand": "zephyr", "refurb": true, "sale": "summer"}, res.Updated[0].Labels)
 	})
 }
 
@@ -518,7 +531,7 @@ func TestServer_RequestBodies(t *testing.T) {
 
 		db := b.open(t)
 		var logs bytes.Buffer
-		h, err := newServer(db, db.products, slog.New(slog.NewJSONHandler(&logs, nil)), 5*time.Second, rand.Text)
+		h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.NewJSONHandler(&logs, nil)), 5*time.Second, rand.Text)
 		require.NoError(t, err)
 		for _, tt := range []struct{ method, path string }{
 			{http.MethodPatch, "/api/products/p03"},
@@ -528,6 +541,7 @@ func TestServer_RequestBodies(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path,
 				io.MultiReader(strings.NewReader(`{"price":`), iotest.ErrReader(io.ErrUnexpectedEOF)))
 			req.Header.Set("Content-Type", "application/json")
+			authorize(t, req, acmeEditor())
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusBadRequest, rec.Code, tt.method)
@@ -560,7 +574,7 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		db := b.open(t)
 		var logs bytes.Buffer
-		h, err := newServer(db, db.products, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), 5*time.Second, rand.Text)
+		h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), 5*time.Second, rand.Text)
 		require.NoError(t, err)
 		expired, cancelExpired := context.WithDeadline(t.Context(), time.Unix(0, 0))
 		t.Cleanup(cancelExpired)
@@ -580,6 +594,7 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 			if body != "" {
 				req.Header.Set("Content-Type", "application/json")
 			}
+			authorize(t, req, acmeEditor())
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			return rec

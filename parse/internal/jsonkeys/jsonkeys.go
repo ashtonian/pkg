@@ -53,37 +53,78 @@ func invalidKeyType(t reflect.Type) error {
 	return err
 }
 
-// Validate checks that raw, a document decoded into decoded (a non-nil
-// pointer to the decoded value), spells every member the value holds as
-// encoding/json writes it: a struct member by its field's
-// name exactly, not in another case; a map member by its key's name, so
-// "01" is not an int key and "0:0:0:0:0:0:0:1" not a netip.Addr one; and
-// no member the value holds twice. A member name is judged as decoding
-// reads it, invalid UTF-8 replaced. Members the type does not hold, and
-// interface, json.RawMessage and self-decoding subtrees, are opaque. Only
-// decoded's type is read, through its compiled shape
-// (shapes.Document), so validation is one pass over raw.
-func Validate(raw []byte, decoded any) error {
-	target := reflect.ValueOf(decoded)
-	matched := !target.IsValid() || target.Kind() != reflect.Pointer || target.IsNil()
-	if matched {
-		err := fmt.Errorf("JSON key validation target must be a non-nil pointer, got %s", gowalker.TypeText(reflect.TypeOf(decoded)))
-		return err
-	}
-	shape, err := shapes.Document(target.Type().Elem())
+// Validator checks that a document decoded into a value of one type spells
+// every member the value holds as encoding/json writes it: a struct member
+// by its field's name exactly, not in another case; a map member by its
+// key's name, so "01" is not an int key and "0:0:0:0:0:0:0:1" not a
+// netip.Addr one; and no member the value holds twice. A member name is
+// judged as decoding reads it, invalid UTF-8 replaced. Members the type
+// does not hold, and interface, json.RawMessage and self-decoding subtrees,
+// are opaque. Only the type is read, through the shape ValidatorFor
+// compiles once (shapes.Document), so validation is one pass over the
+// document, and none for a type with no member to judge.
+type Validator struct {
+	// shape is the type's shape; nil for a type whose documents hold no
+	// member a validation judges (judges).
+	shape *gowalker.Shape
+}
+
+// ValidatorFor is the Validator of documents decoded into a value of type t.
+func ValidatorFor(t reflect.Type) (Validator, error) {
+	shape, err := shapes.Document(t)
 	if err != nil {
 		err = fmt.Errorf("JSON key validation: %w", err)
-		return err
+		return Validator{}, err
+	}
+	if !judges(shape, map[*gowalker.Shape]bool{}) {
+		return Validator{}, nil
+	}
+	validator := Validator{shape: shape}
+	return validator, nil
+}
+
+// Validate checks raw, a document decoded into a value of the validator's
+// type; a document that does not decode is the decoder's to refuse. A type
+// that judges no member, such as json.RawMessage or a slice of scalars,
+// reads nothing: raw decoded, so it is valid JSON, and its members are all
+// opaque.
+func (val Validator) Validate(raw []byte) error {
+	if val.shape == nil {
+		return nil
 	}
 	v, _ := keyValidators.Get().(*keyValidator)
 	defer v.release()
-	err = v.validate(raw, shape, true)
+	err := v.validate(raw, val.shape, true)
 	if errors.Is(err, errInvalidJSONDocument) {
 		// The strict read stops at invalid UTF-8, which decoding replaces;
 		// read the document again as decoding does.
-		err = v.validate(raw, shape, false)
+		err = v.validate(raw, val.shape, false)
 	}
 	return err
+}
+
+// judges reports whether a document decoded into shape can hold a member a
+// validation judges: whether a struct with fields, or a map, is reachable
+// from it through what decoding reads (keyValidator.value). seen holds the
+// shapes on the path, so a cycle through slices ends.
+func judges(shape *gowalker.Shape, seen map[*gowalker.Shape]bool) bool {
+	shape = decodedShape(shape)
+	if shape == nil || shape.Atomic() || seen[shape] {
+		return false
+	}
+	seen[shape] = true
+	kind := shape.Kind()
+	switch kind {
+	case reflect.Struct:
+		ok := shape.NumFields() > 0
+		return ok
+	case reflect.Map:
+		return true
+	case reflect.Slice, reflect.Array:
+		ok := judges(shape.Elem(), seen)
+		return ok
+	}
+	return false
 }
 
 // validate reads raw once, strictly or as decoding reads it, from empty

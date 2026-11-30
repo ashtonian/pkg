@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -134,6 +135,66 @@ func (p *panickingObserver) StageEnd(ctx context.Context, s parse.Stage, end par
 	}
 }
 
+// retryInjector records stages as stageRecorder does, for a provider on a
+// CockroachDB pool of one connection that opens with setting, one of
+// CockroachDB's retry-error injections, on: every explicit transaction on
+// it then fails with 40001, at its first statement after BEGIN
+// (inject_retry_errors_enabled) or at its COMMIT
+// (inject_retry_errors_on_commit_enabled). Armed with the database's
+// handle on that pool, it turns setting off as the attempt after the first
+// failing ones starts, at its acquire, when the connection is back in the
+// pool, and then commits between, statements that change what the next
+// attempt reads; with failing 0 it never does, and every attempt fails.
+type retryInjector struct {
+	stageRecorder
+	setting string
+	between []string
+	db      *sql.DB
+	failing int
+	// err is the statements' failure, which the request's goroutine cannot
+	// fail the test with.
+	err error
+}
+
+func (r *retryInjector) arm(t *testing.T, db *sql.DB, failing int) {
+	t.Helper()
+	r.take(t)
+	r.db, r.failing = db, failing
+}
+
+func (r *retryInjector) StageStart(ctx context.Context, s parse.Stage) context.Context {
+	if r.db != nil && r.failing > 0 && s.Name == parse.StageAcquire && s.Attempt == r.failing+1 {
+		for _, stmt := range append([]string{"SET " + r.setting + " = false"}, r.between...) {
+			_, err := r.db.ExecContext(ctx, stmt)
+			r.err = errors.Join(r.err, err)
+		}
+	}
+	stageStart := r.stageRecorder.StageStart(ctx, s)
+	return stageStart
+}
+
+// attemptStages are stages' names, each led by its attempt's number ("2
+// commit").
+func attemptStages(stages []observedStage) []string {
+	names := make([]string, len(stages))
+	for i, s := range stages {
+		names[i] = strconv.Itoa(s.Attempt) + " " + s.Statement()
+	}
+	return names
+}
+
+// numbered is attempts' stage names, each led by its attempt's number,
+// from 1.
+func numbered(attempts ...[]string) []string {
+	var names []string
+	for i, stages := range attempts {
+		for _, name := range stages {
+			names = append(names, strconv.Itoa(i+1)+" "+name)
+		}
+	}
+	return names
+}
+
 // observedStage is a stage that started and ended once.
 type observedStage struct {
 	parse.Stage
@@ -214,15 +275,16 @@ func runObserver(t *testing.T, b sqlBackend) {
 		rec.take(t)
 		return r, db, rec
 	}
-	// on are the stages each provider runs. PostgreSQL's take a connection
-	// from the pool as a stage of their own (acquire), for each batch
-	// outside a transaction and for each transaction; database/sql takes
-	// SQLite's within a stage.
+	// on are the stages each provider runs. The pgx providers', PostgreSQL's
+	// and CockroachDB's alike (internal/pgxconn), take a connection from
+	// the pool as a stage of their own (acquire), for each batch outside a
+	// transaction and for each transaction; database/sql takes SQLite's
+	// within a stage.
 	on := func(sqlite, postgres, memory []string) []string {
-		switch b.engine {
-		case Postgres:
+		switch {
+		case b.postgresFamily():
 			return postgres
-		case Memory:
+		case b.engine == Memory:
 			return memory
 		}
 		return sqlite
@@ -358,6 +420,132 @@ func runObserver(t *testing.T, b sqlBackend) {
 		assert.Equal(t, int64(2), stageNamed(t, stages, "owner").Rows)
 	})
 
+	// A transaction of the provider's own that the database aborts to keep
+	// transactions serializable (parse.ErrSerialization) runs again from its
+	// acquire, each attempt's stages under its number: a one-snapshot list
+	// after a failure at any statement or at its COMMIT, since its reads
+	// hold only once it commits, and an update alike. After one aborted
+	// attempt the next commits: the list returns that attempt's page alone,
+	// as a plain list reads it, and the update writes once. With every
+	// attempt aborted, the request fails with parse.ErrSerialization once
+	// its attempts run out, each having ended at its own failure.
+	t.Run("a transaction the database aborts runs again, each attempt's stages under its number", func(t *testing.T) {
+		if b.engine != Cockroach {
+			t.Skip("CockroachDB alone runs a transaction of the provider's own again, and injects the failures that make it")
+		}
+		listed := []string{"acquire", "begin", "page", "count", "include tags", "commit"}
+		updated := []string{"acquire", "begin", "owner", "commit"}
+		for _, inj := range []struct {
+			name, setting string
+			// list and update are an aborted attempt's stages, and failed
+			// the one the injected 40001 ends.
+			list, update         []string
+			listFailed, upFailed string
+		}{
+			{
+				name: "at a statement", setting: "inject_retry_errors_enabled",
+				list: []string{"acquire", "begin", "page", "count", "rollback"}, listFailed: "page",
+				update: []string{"acquire", "begin", "owner", "rollback"}, upFailed: "owner",
+			},
+			{
+				name: "at the commit", setting: "inject_retry_errors_on_commit_enabled",
+				list: listed, listFailed: "commit",
+				update: updated, upFailed: "commit",
+			},
+		} {
+			// between renames e1 and tags it blue, committed between the
+			// aborted attempt and the next, so a page that kept the aborted
+			// attempt's rows would show e1 as it was.
+			between := []string{
+				`UPDATE exec_items SET name = 'between' WHERE id = 'e1'`,
+				`INSERT INTO exec_tags VALUES ('e1','blue','t1')`,
+			}
+			open := func(t *testing.T, failing int) (*parse.Resource[parsetest.ExecItem], *retryInjector) {
+				t.Helper()
+				obs := &retryInjector{setting: inj.setting, between: between}
+				injected := b.with(observing(obs), sessionParams(Cockroach, map[string]string{inj.setting: "true"}),
+					func(opened *sqlBackend) { opened.variant.MaxConns = 1 })
+				r, db := openExec(t, injected)
+				obs.arm(t, db, failing)
+				return r, obs
+			}
+			// aborted are the stages of stages that ended with the injected
+			// failure.
+			aborted := func(t *testing.T, stages []observedStage) []string {
+				t.Helper()
+				var failed []string
+				for i, s := range stages {
+					if s.Err == nil || errors.Is(s.Err, parse.ErrStageNotRun) {
+						continue
+					}
+					require.ErrorIs(t, s.Err, parse.ErrSerialization, "stage %s", attemptStages(stages)[i])
+					failed = append(failed, attemptStages(stages)[i])
+				}
+				return failed
+			}
+			t.Run(inj.name+", a one-snapshot list commits at its second attempt", func(t *testing.T) {
+				r, obs := open(t, 1)
+				req, err := r.ParseList(listing)
+				require.NoError(t, err)
+				page, err := r.List(t.Context(), req, execScope(), parse.OneSnapshot())
+				require.NoError(t, err)
+				require.NoError(t, obs.err)
+				stages := obs.take(t)
+				assert.Equal(t, numbered(inj.list, listed), attemptStages(stages))
+				assert.Equal(t, []string{"1 " + inj.listFailed}, aborted(t, stages))
+				assert.Equal(t, listPage(t, r, req, execScope()), page, "the committed attempt's page alone, as a plain list reads it")
+				require.NotEmpty(t, page.Items)
+				assert.Equal(t, "between", page.Items[0].Name, "e1 as the committed attempt read it")
+				assert.Equal(t, map[string][]string{"e1": {"blue", "red"}}, page.Relations["tags"])
+			})
+			t.Run(inj.name+", an update commits at its second attempt", func(t *testing.T) {
+				r, obs := open(t, 1)
+				res := rename(t, r, "e1", `{"name":"renamed"}`)
+				require.NoError(t, obs.err)
+				stages := obs.take(t)
+				assert.Equal(t, numbered(inj.update, updated), attemptStages(stages))
+				assert.Equal(t, []string{"1 " + inj.upFailed}, aborted(t, stages))
+				require.Len(t, res.Changed, 1)
+				assert.Equal(t, int64(2), res.Changed[0].Version, "written once")
+			})
+			t.Run(inj.name+", a request whose every attempt is aborted fails once its attempts run out", func(t *testing.T) {
+				r, obs := open(t, 0)
+				req, err := r.ParseList(listing)
+				require.NoError(t, err)
+				_, err = r.List(t.Context(), req, execScope(), parse.OneSnapshot())
+				require.ErrorIs(t, err, parse.ErrSerialization)
+				listStages := obs.take(t)
+				p, err := r.ParseMergePatch([]byte(`{"name":"renamed"}`))
+				require.NoError(t, err)
+				_, err = r.Update(t.Context(), p, parse.ByID("e1"), execScope(), parse.Increment("version"))
+				require.ErrorIs(t, err, parse.ErrSerialization)
+				updateStages := obs.take(t)
+				for _, tc := range []struct {
+					stages []observedStage
+					each   []string
+					failed string
+				}{
+					{listStages, inj.list, inj.listFailed},
+					{updateStages, inj.update, inj.upFailed},
+				} {
+					n := len(tc.stages) / len(tc.each)
+					require.GreaterOrEqual(t, n, 2, "the request runs again: %v", attemptStages(tc.stages))
+					var each [][]string
+					var failed []string
+					for i := range n {
+						each = append(each, tc.each)
+						failed = append(failed, strconv.Itoa(i+1)+" "+tc.failed)
+					}
+					assert.Equal(t, numbered(each...), attemptStages(tc.stages))
+					assert.Equal(t, failed, aborted(t, tc.stages), "each attempt ends at its own failure")
+				}
+				e1 := listPage(t, r, req, execScope()).Items[0]
+				assert.Equal(t, "one", e1.Name, "no attempt wrote")
+				assert.Equal(t, int64(1), e1.Version)
+			})
+		}
+	})
+
 	t.Run("a transaction the provider began reports its own begin and settle, and each update's savepoint", func(t *testing.T) {
 		for _, settle := range []string{"commit", "rollback"} {
 			t.Run(settle, func(t *testing.T) {
@@ -382,7 +570,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 					[]string{"begin", "savepoint", "owner", settle},
 				), stageNames(stages))
 				began := 1
-				if b.engine == Postgres {
+				if b.postgresFamily() {
 					began = 2
 				}
 				of(t, r, slices.Concat(stages[:began], stages[len(stages)-1:]), "", parse.OperationTransaction)
@@ -434,7 +622,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.ErrorIs(t, err, page.Err)
 		_, named := errors.AsType[*parse.StatementError](page.Err)
 		assert.False(t, named, "a stage ends with the cause, which the request's error names: %v", page.Err)
-		if b.engine == Postgres {
+		if b.postgresFamily() {
 			assert.ErrorIs(t, stageNamed(t, stages, "count").Err, parse.ErrStageNotRun)
 		}
 	})

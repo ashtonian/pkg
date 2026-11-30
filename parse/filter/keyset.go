@@ -98,8 +98,10 @@ type CursorPlan struct {
 }
 
 // Token mints the PageToken positioned at a row. get resolves a key's value
-// from the row by row column. reverse marks a token that seeks backwards
-// (a page's start cursor).
+// from the row by row column, which the key's order reads
+// (KeyValueOrder.Read) into the value the token carries
+// (KeyValueOrder.Value). reverse marks a token that seeks backwards (a
+// page's start cursor).
 func (p CursorPlan) Token(reverse bool, get func(column string) (any, error)) (*PageToken, error) {
 	if len(p.Keys) == 0 {
 		err := errors.New("cursor: no sort fields and no tie-breaker")
@@ -111,61 +113,27 @@ func (p CursorPlan) Token(reverse bool, get func(column string) (any, error)) (*
 			err := fmt.Errorf("cursor key %q has no row column", k.Name)
 			return nil, err
 		}
+		order, err := NewKeyValueOrder(k)
+		if err != nil {
+			return nil, err
+		}
 		raw, err := get(k.Column)
 		if err != nil {
 			err = fmt.Errorf("cursor key %q: %w", k.Name, err)
 			return nil, err
 		}
-		v, err := KeyValue(k, raw)
+		v, err := order.Read(raw)
 		if err != nil {
 			err = fmt.Errorf("cursor key %q: %w", k.Name, err)
 			return nil, err
 		}
-		fields[i] = CursorField{Name: k.Name, Value: v, Direction: k.Direction}
+		fields[i] = CursorField{Name: k.Name, Value: order.Value(v), Direction: k.Direction}
 	}
 	token := &PageToken{Fields: fields, Reverse: reverse}
 	return token, nil
 }
 
-// KeyValue is a row's canonical value for key k, given raw, the row's value
-// at k.Column, or for a path key the member the path rule extracts from the
-// column's document, read as PathValue reads it (nil when absent). A key of
-// a scalar type (core.IsKeyType) reads it as its type's stored value
-// (core.StoredScalar), whatever its column scans to — a date key's
-// time.Time as its day, a decimal key's text, INTEGER or REAL as its
-// canonical text — so ValidateCursor accepts the value it mints; a key of
-// no scalar type (a codec's) reads it through CursorValue. An int or float
-// path's number member is its canonical decimal text, exactly as its JSON
-// number holds it, since PostgreSQL orders the member as numeric; a JSON
-// number beyond core.MaxDecimalDigits digits is no number member, so its
-// key is NULL, as the SQL reads it. Cursors and a memory backend's
-// ordering read keys through it alike.
-func KeyValue(k CursorKey, raw any) (any, error) {
-	if k.Path != nil {
-		root, err := decodeDocument(raw)
-		if err != nil {
-			return nil, err
-		}
-		member, present, err := decodedPathValue(root, k.Path.Segments, k.DataType, "")
-		if err != nil || !present {
-			return nil, err
-		}
-		raw = member
-	}
-	if !core.IsKeyType(k.DataType) {
-		cursorValue, err := CursorValue(raw)
-		return cursorValue, err
-	}
-	t := k.valueType()
-	v, _, err := core.StoredScalar(t.Type, t.NumberKind, raw)
-	if err != nil {
-		err = fmt.Errorf("cursor: %s key: %w", k.DataType, err)
-		return nil, err
-	}
-	return v, nil
-}
-
-// CursorValue reduces a value of a key of no scalar type (KeyValue) to the
+// CursorValue reduces a value of a key of no scalar type (a codec's) to the
 // canonical form a token carries and SQL binds: nil, string, bool, int64,
 // uint64 or float64, NaN and the infinities included, which a float column
 // may hold. The value is read
@@ -288,96 +256,194 @@ func compareKeyValues(name string, t core.TypeInfo, a, b any) (int, error) {
 	return c, nil
 }
 
-// KeyValueOrder orders the values of one key as CompareKeyValues does,
-// reading each value once: a row's through KeyValue (Read), a cursor's as
-// ValidateCursor left it (ReadCursor). CompareKeyValues reads both values
-// to their type's on every comparison, which for a timestamp, a date or a
-// UUID parses both texts; a value read here is held as its canonical
-// text, which orders by code point as its type's values do
-// (core.TextOrdered), so a walk that compares each row many times reads it
-// once. A number, a boolean and a value of no scalar type are compared as
-// CompareKeyValues compares them.
+// KeyValueOrder is one key's values compiled once: where a row holds the
+// key's value, its column or a path's member, in which type, and whether
+// it is a scalar's or a codec's are resolved as it is made, so a row's
+// value is read straight into the core.Scalar it compares as (Read) and
+// ordered by core.CompareScalars, as CompareKeyValues orders the values
+// they hold: NULL greatest, numbers and decimals exactly, a float's NaN
+// after every number, text types by their canonical text's code points,
+// false before true. Cursors, a memory store's walk and its key seeks read
+// keys through it alike. A KeyValueOrder is safe for concurrent use.
 type KeyValueOrder struct {
 	key CursorKey
 	// t is the type of the key's values (CursorKey.valueType).
-	t      core.TypeInfo
-	byText bool
+	t core.TypeInfo
+	// codec reports a key of no scalar type, read through CursorValue.
+	codec bool
 }
 
-// NewKeyValueOrder is the order of k's values.
-func NewKeyValueOrder(k CursorKey) *KeyValueOrder {
+// NewKeyValueOrder compiles the order of k's values. A key of a type whose
+// values have no order — a document, an array, a geo shape, any value —
+// is refused.
+func NewKeyValueOrder(k CursorKey) (KeyValueOrder, error) {
 	t := k.valueType()
-	order := &KeyValueOrder{key: k, t: t, byText: core.TextOrdered(t.Type)}
-	return order
+	o := KeyValueOrder{key: k, t: t, codec: !core.IsKeyType(k.DataType)}
+	// A codec's value reduces to the scalar it is, which an object's or an
+	// untyped key's order compares (core.CompareCanonical).
+	if o.codec && (k.Path != nil || k.DataType != core.FieldTypeObject && k.DataType != "") {
+		err := fmt.Errorf("cursor key %q: a %s value has no order", k.Name, k.DataType)
+		return KeyValueOrder{}, err
+	}
+	return o, nil
 }
 
-// SortValue is one value of a key, read by its KeyValueOrder.
+// SortValue is one value of a key as its KeyValueOrder reads it: the
+// core.Scalar it compares as, the zero Scalar for NULL.
 type SortValue struct {
-	value any
-	// text is value's canonical text when the order compares it by code
-	// point.
-	text   string
-	byText bool
+	s core.Scalar
 }
-
-// Value is the key value (KeyValue) v holds.
-func (v SortValue) Value() any { return v.value }
 
 // Null reports NULL: a NULL column, or a path member that is absent.
 func (v SortValue) Null() bool {
-	null := v.value == nil
+	null := v.s == (core.Scalar{})
 	return null
 }
 
-// Read is raw, a row's value of the key's column, read to the key's value
-// (KeyValue).
+// Scalar is the core.Scalar v holds, the zero Scalar for NULL.
+func (v SortValue) Scalar() core.Scalar { return v.s }
+
+// Value is v as a cursor carries it, the value Token mints and
+// ValidateCursor accepts: v's Scalar boxed in the key's value type
+// (core.Scalar.Value), nil for NULL. An int or float path's value is its
+// member's canonical decimal text, as PostgreSQL orders the member as
+// numeric. Boxing allocates, so a walk reads it only at a page's
+// boundary.
+func (o *KeyValueOrder) Value(v SortValue) any {
+	s := v.s.Value(o.t)
+	return s
+}
+
+// Read is raw, a row's value of the key's column, as the key's value: a
+// column's read in its type (core.StoredScalarOf: a value held in its
+// canonical form as it is, any other normalized once, a date key's
+// time.Time as its day, a decimal key's INTEGER or REAL as its canonical
+// text); a path's member read from the column's document in its member
+// type, unboxed; a codec's through CursorValue. NULL and a path's absent
+// member are NULL: a JSON number beyond core.MaxDecimalDigits digits is no
+// number member, as the SQL reads it.
 func (o *KeyValueOrder) Read(raw any) (SortValue, error) {
-	v, err := KeyValue(o.key, raw)
+	switch {
+	case o.key.Path != nil:
+		member, err := o.member(raw)
+		return member, err
+	case o.codec:
+		codecValue, err := o.codecValue(raw)
+		return codecValue, err
+	}
+	s, _, err := core.StoredScalarOf(o.t, raw)
 	if err != nil {
+		err = fmt.Errorf("cursor: %s key: %w", o.key.DataType, err)
 		return SortValue{}, err
 	}
-	held := o.held(v)
-	return held, nil
+	v := SortValue{s: s}
+	return v, nil
+}
+
+// member is the key's path's member of raw, the document its column holds
+// (readDocument), read as a path of the key's type reads it
+// (readPathScalar).
+func (o *KeyValueOrder) member(raw any) (SortValue, error) {
+	doc, err := readDocument(raw)
+	if err != nil || doc == nil {
+		return SortValue{}, err
+	}
+	i, found := doc.path(o.key.Path.Segments)
+	if !found {
+		return SortValue{}, nil
+	}
+	m, present, err := readPathScalar(doc.scalarAt(i), o.key.DataType)
+	if err != nil || !present {
+		return SortValue{}, err
+	}
+	if o.key.DataType == core.FieldTypeTimestamp {
+		// A member of a timestamp's shape may name no instant
+		// ("2026-02-30T00:00:00Z"), which PostgreSQL's cast refuses.
+		_, err = core.ScalarOf(o.t, m.Text())
+		if err != nil {
+			err = fmt.Errorf("cursor: %s key: %w", o.key.DataType, err)
+			return SortValue{}, err
+		}
+	}
+	v := SortValue{s: m}
+	return v, nil
+}
+
+// codecValue is raw, a codec key's value, as the scalar it reduces to
+// (CursorValue).
+func (o *KeyValueOrder) codecValue(raw any) (SortValue, error) {
+	held, err := CursorValue(raw)
+	if err != nil || held == nil {
+		return SortValue{}, err
+	}
+	s, err := core.ScalarOf(o.t, held)
+	if err != nil {
+		err = fmt.Errorf("cursor: %w", err)
+		return SortValue{}, err
+	}
+	v := SortValue{s: s}
+	return v, nil
 }
 
 // ReadCursor is v, the value a validated cursor (ValidateCursor) holds for
 // the key, read as Read reads a row's.
 func (o *KeyValueOrder) ReadCursor(v any) (SortValue, error) {
 	held, err := cursorKeyValue(o.key, v)
-	if err != nil {
-		err = fmt.Errorf("cursor value for key %q: %w", o.key.Name, err)
+	if err != nil || held == nil {
+		err = cursorValueError(o.key, err)
 		return SortValue{}, err
 	}
-	oHeld := o.held(held)
-	return oHeld, nil
+	s, err := core.ScalarOf(o.t, held)
+	if err != nil {
+		err = cursorValueError(o.key, err)
+		return SortValue{}, err
+	}
+	sv := SortValue{s: s}
+	return sv, nil
 }
 
-func (o *KeyValueOrder) held(v any) SortValue {
-	text, isText := v.(string)
-	sv := SortValue{value: v, text: text, byText: o.byText && isText}
-	return sv
+// cursorValueError is err, an error reading a cursor's value for key k;
+// nil for none.
+func cursorValueError(k CursorKey, err error) error {
+	if err == nil {
+		return nil
+	}
+	err = fmt.Errorf("cursor value for key %q: %w", k.Name, err)
+	return err
 }
 
 // Compare orders a and b, two values o read, as CompareKeyValues orders
-// the values they hold.
+// the values they hold: NULL after every value. Two values no order
+// compares, a codec's number and text, are an error, never ordered by
+// their text.
 func (o *KeyValueOrder) Compare(a, b SortValue) (int, error) {
-	if a.byText && b.byText {
-		compare := strings.Compare(a.text, b.text)
-		return compare, nil
+	an, bn := a.Null(), b.Null()
+	switch {
+	case an && bn:
+		return 0, nil
+	case an:
+		return 1, nil
+	case bn:
+		return -1, nil
 	}
-	compare, err := compareKeyValues(o.key.Name, o.t, a.value, b.value)
-	return compare, err
+	c, ok := core.CompareScalars(a.s, b.s)
+	if !ok {
+		err := fmt.Errorf("comparing values of key %q: %s and %s are incomparable", o.key.Name,
+			gowalker.TypeText(reflect.TypeOf(o.Value(a))), gowalker.TypeText(reflect.TypeOf(o.Value(b))))
+		return 0, err
+	}
+	return c, nil
 }
 
 // numberPath reports an int or float path key, whose values are its
-// members' canonical decimal text (KeyValue).
+// members' canonical decimal text (KeyValueOrder.Value).
 func (k CursorKey) numberPath() bool {
 	numberPath := k.Path != nil && (k.DataType == core.FieldTypeInt || k.DataType == core.FieldTypeFloat)
 	return numberPath
 }
 
-// valueType is the type k's values (KeyValue) are of: a path's member's
-// (memberType), a decimal for a number path, otherwise k's own.
+// valueType is the type k's values are of: a path's member's (memberType),
+// a decimal for a number path, otherwise k's own.
 func (k CursorKey) valueType() core.TypeInfo {
 	if k.Path != nil {
 		valueType := memberType(k.DataType)
@@ -434,18 +500,41 @@ func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 
 // keyExpr is a key's ordering expression: text keys (codePointKey) order
 // by code point, as filters and the memory backend compare; decimals order
-// through Dialect.DecimalOrder.
+// through Dialect.DecimalOrder; and a float or decimal column's NaN after
+// +Infinity (Dialect.nanLast).
 func keyExpr(d Dialect, k CursorKey) string {
-	switch {
-	case codePointKey(k):
-		expr := d.CodePointOrder(keyValue(d, k))
-		return expr
-	case k.DataType == core.FieldTypeDecimal:
-		expr := d.DecimalOrder(keyDecimal(d, k))
+	if codePointKey(k) {
+		expr := valueOrder(d, k)
 		return expr
 	}
-	expr := keyValue(d, k)
+	expr := k.nanLast(d, valueOrder(d, k))
 	return expr
+}
+
+// valueOrder is what orders a key's values but NaN: text by code point,
+// decimals through Dialect.DecimalOrder, any other value as it is. A
+// segment that holds no NaN orders by it (sortSplit).
+func valueOrder(d Dialect, k CursorKey) string {
+	switch {
+	case codePointKey(k):
+		order := d.CodePointOrder(keyValue(d, k))
+		return order
+	case k.DataType == core.FieldTypeDecimal:
+		order := d.DecimalOrder(keyDecimal(d, k))
+		return order
+	}
+	order := keyValue(d, k)
+	return order
+}
+
+// nanLast is expr, k's value or a bound of it, ordered as Dialect.nanLast
+// orders a float or decimal column's; a document member holds no NaN.
+func (k CursorKey) nanLast(d Dialect, expr string) string {
+	if k.Path != nil || (k.DataType != core.FieldTypeFloat && k.DataType != core.FieldTypeDecimal) {
+		return expr
+	}
+	nanLast := d.nanLast(expr, k.DataType)
+	return nanLast
 }
 
 // bareColumn reports whether k's seek element is its column itself, as an
@@ -535,34 +624,73 @@ func SeekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 // compares the member (pathNumberBound). Each bound binds as the dialect
 // binds a value of its key's column (Dialect.param).
 func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any) string) (string, error) {
-	values := make([]any, len(keys))
-	phs := make([]string, len(keys))
-	native := len(keys) > 1
+	b, err := bindSeek(d, keys, token, bind)
+	if err != nil {
+		return "", err
+	}
+	seek := seekFrom(d, keys, token.Reverse, b)
+	return seek, nil
+}
+
+// seekBounds is a cursor's boundary on a keyset, bound once for every
+// predicate that seeks from it (seekFrom, sortSplit.seek): each key's value,
+// nil where the database reads it as NULL (readsAsNull), and each non-null
+// value's placeholder as the key's values compare, a decimal's through
+// Dialect.DecimalOrder and a number path's as pathNumberBound reads it,
+// NaN not ordered last.
+type seekBounds struct {
+	values []any
+	bounds []string
+}
+
+// bindSeek binds token's non-null values, in key order, each as the dialect
+// binds a value of its key's column (Dialect.param), a number path's as its
+// member's decimal text (KeyValue): bind binds one value and returns its
+// placeholder. A value the dialect cannot bind is an invalid cursor (E2082).
+func bindSeek(d Dialect, keys []CursorKey, token *PageToken, bind func(any) string) (seekBounds, error) {
+	b := seekBounds{values: make([]any, len(keys)), bounds: make([]string, len(keys))}
 	for i, k := range keys {
 		v := token.Fields[i].Value
 		if d.readsAsNull(k.DataType, v) {
 			v = nil
 		}
-		values[i] = v
-		if v != nil {
-			t := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind}
-			if k.numberPath() {
-				t = core.TypeInfo{Type: core.FieldTypeDecimal} // its member's decimal text (KeyValue)
-			}
-			param, err := d.param(t, v)
-			if err != nil {
-				err = core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name), core.WithCause(err))
-				return "", err
-			}
-			phs[i] = bind(param)
-			switch {
-			case k.DataType == core.FieldTypeDecimal:
-				phs[i] = d.DecimalOrder(DecimalParam(phs[i]))
-			case k.numberPath():
-				phs[i] = d.pathNumberBound(phs[i])
-			}
+		b.values[i] = v
+		if v == nil {
+			continue
 		}
-		matched := k.Nullable || v == nil || effectiveDirection(k, token.Reverse) != effectiveDirection(keys[0], token.Reverse)
+		t := core.TypeInfo{Type: k.DataType, NumberKind: k.NumberKind}
+		if k.numberPath() {
+			t = core.TypeInfo{Type: core.FieldTypeDecimal}
+		}
+		param, err := d.param(t, v)
+		if err != nil {
+			err = core.NewError(ECodeInvalidCursor, fmt.Sprintf("invalid cursor value for field %q", k.Name), core.WithCause(err))
+			return seekBounds{}, err
+		}
+		ph := bind(param)
+		switch {
+		case k.DataType == core.FieldTypeDecimal:
+			ph = d.DecimalOrder(DecimalParam(ph))
+		case k.numberPath():
+			ph = d.pathNumberBound(ph)
+		}
+		b.bounds[i] = ph
+	}
+	return b, nil
+}
+
+// seekFrom renders the predicate holding the rows strictly after the
+// boundary b in the walk order of keys, walked backwards when reverse is
+// set (seekPredicate).
+func seekFrom(d Dialect, keys []CursorKey, reverse bool, b seekBounds) string {
+	values := b.values
+	phs := make([]string, len(keys))
+	native := len(keys) > 1
+	for i, k := range keys {
+		if values[i] != nil {
+			phs[i] = k.nanLast(d, b.bounds[i])
+		}
+		matched := k.Nullable || values[i] == nil || effectiveDirection(k, reverse) != effectiveDirection(keys[0], reverse)
 		if matched {
 			native = false
 		}
@@ -580,26 +708,26 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 			exprs[i] = keyExpr(d, k)
 		}
 		op := ">"
-		direction := effectiveDirection(keys[0], token.Reverse)
+		direction := effectiveDirection(keys[0], reverse)
 		if direction == SortDesc {
 			op = "<"
 		}
 		seek := "(" + strings.Join(exprs, ", ") + ") " + op + " (" + strings.Join(phs, ", ") + ")"
 		if bareColumn(d, keys[0]) {
-			return seek, nil
+			return seek
 		}
 		// SQLite seeks a row value's index only from a bare leading column;
 		// led by an expression, such as a decimal's parse_decimal_key, the
 		// comparison scans the index, and so does the OR expansion over
 		// three keys or more. The row value implies the bound, which an
 		// index on the expression seeks on every dialect.
-		predicate := "(" + exprs[0] + " " + op + "= " + phs[0] + " AND " + seek + ")"
-		return predicate, nil
+		s := "(" + exprs[0] + " " + op + "= " + phs[0] + " AND " + seek + ")"
+		return s
 	}
 
 	var branches []string
 	for i, k := range keys {
-		after := afterExpr(keyExpr(d, k), k.Nullable, values[i], phs[i], effectiveDirection(k, token.Reverse))
+		after := afterExpr(keyExpr(d, k), k.Nullable, values[i], phs[i], effectiveDirection(k, reverse))
 		if after == "" {
 			continue // nothing orders after a NULL boundary on this key
 		}
@@ -615,25 +743,35 @@ func seekPredicate(d Dialect, keys []CursorKey, token *PageToken, bind func(any)
 		branches = append(branches, "("+strings.Join(parts, " AND ")+")")
 	}
 	if len(branches) == 0 {
-		return "1=0", nil
+		return "1=0"
 	}
-	predicate := "(" + strings.Join(branches, " OR ") + ")"
-	return predicate, nil
+	s := "(" + strings.Join(branches, " OR ") + ")"
+	return s
 }
 
 // readsAsNull reports false: float8 and numeric hold NaN and the
 // infinities, NaN after +Infinity and equal to NaN.
-func (PostgresDialect) readsAsNull(core.FieldType, any) bool { return false }
+func (PostgresDialect) readsAsNull(t core.FieldType, v any) bool {
+	readsAsNull := pgReadsAsNull(t, v)
+	return readsAsNull
+}
+
+func pgReadsAsNull(core.FieldType, any) bool { return false }
 
 // param is v, a value of a column of type t, as its canonical text
 // (pgParam), which the column's type reads in every query mode; a value of
 // a type with no scalar text is bound as it is.
 func (PostgresDialect) param(t core.TypeInfo, v any) (any, error) {
+	param, err := pgColumnParam(t, v)
+	return param, err
+}
+
+func pgColumnParam(t core.TypeInfo, v any) (any, error) {
 	if !core.IsKeyType(t.Type) {
 		return v, nil
 	}
-	param, err := pgParam(t, v)
-	return param, err
+	columnParam, err := pgParam(t, v)
+	return columnParam, err
 }
 
 // param is v itself: SQLite's driver binds a column's canonical value as it
@@ -652,6 +790,11 @@ func (SQLiteDialect) readsAsNull(t core.FieldType, v any) bool {
 // pathNumberBound reads the bound through DecimalOrder: a number member
 // orders as numeric, exactly.
 func (d PostgresDialect) pathNumberBound(ph string) string {
+	pathNumberBound := pgPathNumberBound(d, ph)
+	return pathNumberBound
+}
+
+func pgPathNumberBound(d postgresFamily, ph string) string {
 	pathNumberBound := d.DecimalOrder(DecimalParam(ph))
 	return pathNumberBound
 }

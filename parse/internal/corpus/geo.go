@@ -3,13 +3,18 @@
 package corpus
 
 import (
+	"encoding/json"
+	"fmt"
 	"math"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/parse/filter"
+	"github.com/ashtonian/pkg/parse/filter/filtertest"
 	"github.com/ashtonian/pkg/parse/internal/dbtest"
 	"github.com/ashtonian/pkg/parse/internal/geo"
 )
@@ -154,6 +159,103 @@ func coveredByMatchesPostGISConstantPolygon(t *testing.T, engine Engine) {
 			}
 		}
 	}, onPostGIS())
+}
+
+// CockroachDB decides `$near`, `$within` and `$intersects` on a JSONB point
+// as internal/geo does, which is what Evaluate and SQLite decide and what
+// PostGIS measures (the cases above): random points against random
+// polygons, their vertices and the midpoints of their edges, boxes whose
+// edges hold points, and radii a hair either side of a point's distance,
+// with latitudes beyond the poles and longitudes past the antimeridian.
+func geoFiltersCockroachDecidesAsGo(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		_, db := b.open(t)
+		schema, err := filtertest.GeoSchema()
+		require.NoError(t, err)
+		rng := rand.New(rand.NewPCG(394, 26))
+
+		var points []geo.Point
+		var rings [][]geo.Point
+		for i := range 40 {
+			ring := randomRing(rng, 3+rng.IntN(8), i%2 == 0)
+			rings = append(rings, ring)
+			for j, v := range ring {
+				w := ring[(j+1)%len(ring)]
+				points = append(points, v, geo.Point{Lat: (v.Lat + w.Lat) / 2, Lon: (v.Lon + w.Lon) / 2})
+			}
+		}
+		for range 400 {
+			points = append(points, geo.Point{Lat: rng.Float64()*24 - 12, Lon: rng.Float64()*24 - 12})
+		}
+		for range 200 {
+			points = append(points, geo.Point{Lat: rng.Float64()*800 - 400, Lon: rng.Float64()*1080 - 540})
+		}
+		records := make([]filtertest.GeoRecord, len(points))
+		for i, p := range points {
+			loc, err := json.Marshal(map[string]float64{"lat": p.Lat, "lon": p.Lon})
+			require.NoError(t, err)
+			records[i] = filtertest.GeoRecord{ID: strconv.Itoa(i), Loc: loc}
+		}
+		table := schemaTable(schema)
+		b.load(t, db, table, recordRows(t, table, records))
+		selected := b.filterIDs(db, schema)
+		decides := func(t *testing.T, query string, holds func(geo.Point) bool) {
+			t.Helper()
+			ast, err := filter.NewFilterParser(schema, nil).Parse(query)
+			require.NoError(t, err, query)
+			got, err := selected(t, filter.NewParsedFilter(ast))
+			require.NoError(t, err, query)
+			var want []string
+			for i, p := range points {
+				if holds(p) {
+					want = append(want, strconv.Itoa(i))
+				}
+			}
+			assert.ElementsMatch(t, want, got, query)
+		}
+		shape := func(ring []geo.Point) string {
+			vertices := make([]map[string]float64, len(ring))
+			for i, v := range ring {
+				vertices[i] = map[string]float64{"lat": v.Lat, "lon": v.Lon}
+			}
+			text, err := json.Marshal(map[string]any{"points": vertices})
+			require.NoError(t, err)
+			shape := string(text)
+			return shape
+		}
+
+		for i, ring := range rings {
+			op := "$within"
+			if i%2 == 1 {
+				op = "$intersects"
+			}
+			decides(t, `{"loc":{"`+op+`":`+shape(ring)+`}}`, func(p geo.Point) bool {
+				holds := geo.CoveredBy(p, ring)
+				return holds
+			})
+		}
+		for _, box := range []geo.Box{{South: -5, North: 5, West: -5, East: 5}, {South: rings[0][0].Lat, North: 10, West: rings[0][1].Lon, East: 11.5}} {
+			if box.South > box.North {
+				box.South, box.North = box.North, box.South
+			}
+			if box.West > box.East {
+				box.West, box.East = box.East, box.West
+			}
+			query := fmt.Sprintf(`{"loc":{"$within":{"top_left":{"lat":%v,"lon":%v},"bottom_right":{"lat":%v,"lon":%v}}}}`, box.North, box.West, box.South, box.East)
+			decides(t, query, box.Covers)
+		}
+		for range 30 {
+			center := geo.Point{Lat: rng.Float64()*180 - 90, Lon: rng.Float64()*360 - 180}
+			d := geo.Distance(geo.Geodetic(points[rng.IntN(len(points))]), center)
+			for _, radius := range []float64{d * (1 - 1e-9), d * (1 + 1e-9)} {
+				query := fmt.Sprintf(`{"loc":{"$near":{"lat":%v,"lon":%v,"distance":"%sm"}}}`, center.Lat, center.Lon, strconv.FormatFloat(radius, 'f', -1, 64))
+				decides(t, query, func(p geo.Point) bool {
+					holds := geo.Near(p, center, radius)
+					return holds
+				})
+			}
+		}
+	})
 }
 
 // randomRing is a simple polygon of n vertices around the origin, in angle

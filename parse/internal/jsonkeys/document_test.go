@@ -25,7 +25,7 @@ type cycleDoc struct {
 // of it, or one holding it, is checked without following it forever.
 func TestValidate_PointerTypeCycle(t *testing.T) {
 	var p cyclePointer
-	require.NoError(t, Validate([]byte(`null`), &p))
+	require.NoError(t, validate([]byte(`null`), &p))
 	assert.NoError(t, decodeAndValidate(t, `{"p":null,"n":1}`, reflect.TypeFor[cycleDoc]()))
 	require.EqualError(t, decodeAndValidate(t, `{"p":null,"N":1}`, reflect.TypeFor[cycleDoc]()), `JSON member "/N" is noncanonical for jsonkeys.cycleDoc; use "n"`)
 	assert.NoError(t, CheckDecodable(reflect.TypeFor[cyclePointer]()))
@@ -57,7 +57,7 @@ func TestValidate_InvalidUTF8MemberNames(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fresh := reflect.New(tt.typ)
 			require.NoError(t, json.Unmarshal([]byte(tt.doc), fresh.Interface()))
-			err := Validate([]byte(tt.doc), fresh.Interface())
+			err := validate([]byte(tt.doc), fresh.Interface())
 			reference := referenceValidate([]byte(tt.doc), fresh.Interface())
 			if tt.err == "" {
 				require.NoError(t, reference, "the reference")
@@ -96,7 +96,7 @@ func TestValidate_StrictReadAnswersAsThePermissiveRead(t *testing.T) {
 	for _, doc := range docs {
 		decoded := new(keyDoc)
 		want := permissiveValidate(t, []byte(doc), decoded)
-		got := Validate([]byte(doc), decoded)
+		got := validate([]byte(doc), decoded)
 		if want == nil {
 			require.NoError(t, got, "%q", doc)
 			continue
@@ -146,5 +146,5 @@ func TestCheckDecodable_TextUnmarshalerDecodesItself(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"t":"x","n":1}`), &decoded))
 	assert.Equal(t, "x", decoded.T.V)
 	require.NoError(t, CheckDecodable(reflect.TypeFor[textDoc]()))
-	require.NoError(t, Validate([]byte(`{"t":"x","n":1}`), &decoded))
+	require.NoError(t, validate([]byte(`{"t":"x","n":1}`), &decoded))
 }

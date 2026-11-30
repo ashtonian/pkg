@@ -19,6 +19,7 @@ import (
 type packageAPI struct {
 	name  string
 	dir   string   // relative to the repository root, slash-separated
+	path  string   // the import path
 	files []string // non-test Go files that declare something, relative to the repository root
 	// importable is false for a main package and for one under internal/.
 	importable bool
@@ -46,6 +47,9 @@ type typeRef struct{ pkg, name string }
 // several directories may declare packages of one name.
 type moduleAPI struct {
 	packages map[string][]*packageAPI
+	// repo is every module's packages of the repository, by import path:
+	// a type may embed another module's, whose members it promotes.
+	repo map[string]*packageAPI
 }
 
 // shadowed reports whether a package of the module imports another package
@@ -72,10 +76,10 @@ func (m *moduleAPI) all() []*packageAPI {
 	return out
 }
 
-// loadAPI parses every non-test Go file of the module's directories,
-// whatever its build constraints: a name declared for any platform or tag
-// is one the documentation may name.
-func loadAPI(root string, dirs []string) (*moduleAPI, error) {
+// loadAPI parses every non-test Go file of the directories of the module
+// in modDir whose path is modPath, whatever its build constraints: a name
+// declared for any platform or tag is one the documentation may name.
+func loadAPI(root, modDir, modPath string, dirs []string) (*moduleAPI, error) {
 	api := &moduleAPI{packages: map[string][]*packageAPI{}}
 	fset := token.NewFileSet()
 	for _, dir := range dirs {
@@ -98,6 +102,7 @@ func loadAPI(root string, dirs []string) (*moduleAPI, error) {
 				pkg = &packageAPI{
 					name:       file.Name.Name,
 					dir:        dir,
+					path:       importPath(modPath, modDir, dir),
 					importable: file.Name.Name != "main" && !isInternal(dir),
 					decls:      map[string]bool{},
 					options:    map[string]bool{},
@@ -121,6 +126,30 @@ func loadAPI(root string, dirs []string) (*moduleAPI, error) {
 
 func isInternal(dir string) bool {
 	return slices.Contains(strings.Split(dir, "/"), "internal")
+}
+
+// importPath is the import path of the package in dir of the module in
+// modDir whose path is modPath, both directories relative to the
+// repository root.
+func importPath(modPath, modDir, dir string) string {
+	switch {
+	case dir == modDir:
+		return modPath
+	case modDir == ".":
+		return modPath + "/" + dir
+	}
+	return modPath + "/" + strings.TrimPrefix(dir, modDir+"/")
+}
+
+// modulePath is the path go.mod's module directive declares.
+func modulePath(gomod string) (string, bool) {
+	for line := range strings.Lines(gomod) {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" {
+			return strings.Trim(fields[1], `"`), true
+		}
+	}
+	return "", false
 }
 
 func (p *packageAPI) typ(name string) *typeAPI {
@@ -327,13 +356,27 @@ func (m *moduleAPI) memberOf(p *packageAPI, typ, member string, prefix bool, see
 			}
 			continue
 		}
-		for _, q := range m.packages[ref.pkg] {
+		for _, q := range m.qualified(p, ref.pkg) {
 			if m.memberOf(q, ref.name, member, prefix, seen) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// qualified are the packages qualifier names in p's code: the package p
+// imports under it when the repository has it, another module's included,
+// else the module's packages of that name.
+func (m *moduleAPI) qualified(p *packageAPI, qualifier string) []*packageAPI {
+	path, ok := p.imports[qualifier]
+	if ok {
+		q := m.repo[path]
+		if q != nil {
+			return []*packageAPI{q}
+		}
+	}
+	return m.packages[qualifier]
 }
 
 // declaredAnywhere reports whether any package declares name at top level

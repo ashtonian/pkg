@@ -370,6 +370,37 @@ func TestPathValue_NumberMembers(t *testing.T) {
 	}
 }
 
+// An array member's elements of another kind are left out, wherever they
+// fall, in a Document as in its text.
+func TestPathValue_ArrayMembers(t *testing.T) {
+	labels := &filter.FieldSchema{ExternalName: "attrs.labels", DataType: core.FieldTypeArray, Elem: core.FieldTypeString,
+		Path: &filter.JSONPath{Column: "attrs", Segments: []string{"labels"}, Storage: filter.StorageJSONB}}
+	for _, tt := range []struct {
+		name string
+		doc  string
+		want []any
+	}{
+		{"strings", `{"labels":["a","b"]}`, []any{"a", "b"}},
+		{"another kind after strings", `{"labels":["a",1,null,"b"]}`, []any{"a", "b"}},
+		{"another kind first", `{"labels":[1,"a"]}`, []any{"a"}},
+		{"none of the type", `{"labels":[1,true]}`, nil},
+		{"empty", `{"labels":[]}`, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, err := filter.DecodeDocumentString(tt.doc)
+			require.NoError(t, err)
+			for _, held := range []any{tt.doc, &doc} {
+				got, present, err := filter.PathValue(held, labels)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want != nil, present)
+				if tt.want != nil {
+					assert.Equal(t, tt.want, got)
+				}
+			}
+		})
+	}
+}
+
 func TestPaths_Facets(t *testing.T) {
 	s, err := filtertest.PathSchema()
 	require.NoError(t, err)

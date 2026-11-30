@@ -18,7 +18,7 @@ A family is its rows, its schema, its cases and a `Run*` function that parses ea
 |---|---|---|---|---|
 | Every operator on every type | `Record`, `Records` | `Schema`, `Parser` | `Cases`, each a `Case`: a filter and the IDs it matches, or `ParseErr`, the E-code the parser refuses it with | `Run` |
 | Decimals | `DecimalRecord`, `DecimalRecords` | `DecimalSchema` | `DecimalCases`; `DecimalOrders`, `DecimalFacets`, `DecimalFacetOrders` | `RunDecimals` |
-| Arrays | `ArrayRecord`, `ArrayRecords` | `ArraySchema` | `ArrayCases`; `ArrayFacets`, `ArrayFacetOrders` | `RunArrays` |
+| Arrays | `ArrayRecord` (with its float8[] column's `FloatsPastPrecision`, whose JSON text spells each element past float64 precision), `ArrayRecords` | `ArraySchema` | `ArrayCases`; `ArrayFacets`, `ArrayFacetOrders` | `RunArrays` |
 | Declared JSON paths | `PathRecord` (with the typed document `Settings` and its `Window`), `PathRecords` | `PathSchema`, `PathParser` | `PathCases`; `PathOrders`, `PathFacets`, `PathFacetOrders` | `RunPaths` |
 | `$in` / `$nin` sets | `Records`, `PathRecords` | `Schema`, `PathSchema` with `SetConfig` | `SetCases`, `PathSetCases`, over `SetSizes` | `RunSets`, `RunPathSets` |
 | Geo | `GeoRecord`, `GeoRecords` | `GeoSchema` | `GeoCases` | `RunGeo` |

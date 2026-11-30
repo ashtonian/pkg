@@ -784,6 +784,16 @@ func (r *Resource[T]) Page(items []T, plan *ListPlan) (*filter.Page[T], error) {
 	return page, err
 }
 
+// pageCapacity is the rows a list of limit allocates its result for: the
+// limit+1 rows the list reads, but no more than a list of the resource's
+// default page size reads. A larger page grows its result past that as its
+// rows arrive, so a large limit over a short result allocates no more up
+// front than a default page does.
+func (r *resourceCore) pageCapacity(limit int) int {
+	capacity := min(limit, r.pageSize) + 1
+	return capacity
+}
+
 // page builds the page from items, fetched for a list of limit over
 // keyset (Page).
 func (r *Resource[T]) page(items []T, limit int, keyset filter.CursorPlan) (*filter.Page[T], error) {

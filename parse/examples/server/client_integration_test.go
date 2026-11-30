@@ -8,7 +8,6 @@ package main
 import (
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -46,11 +45,11 @@ func productCatalog() productFields {
 }
 
 // apiAt is the API of the example at srv below path, with cfg's other
-// settings.
-func apiAt(t *testing.T, srv *httptest.Server, path string, cfg resource.Config) *resource.API {
+// settings, its requests carrying srv's credential.
+func apiAt(t *testing.T, srv *apiServer, path string, cfg resource.Config) *resource.API {
 	t.Helper()
 	cfg.BaseURL = srv.URL + path
-	httpClient := srv.Client()
+	httpClient := srv.httpClient()
 	httpClient.Timeout = 10 * time.Second
 	api, err := resource.NewAPI(cfg, httpClient)
 	require.NoError(t, err)
@@ -59,7 +58,7 @@ func apiAt(t *testing.T, srv *httptest.Server, path string, cfg resource.Config)
 
 // productsAt is the products collection of the example at srv, the API at
 // its /api with cfg's other settings.
-func productsAt(t *testing.T, srv *httptest.Server, cfg resource.Config) *resource.Client[Product, productPatch] {
+func productsAt(t *testing.T, srv *apiServer, cfg resource.Config) *resource.Client[Product, productPatch] {
 	t.Helper()
 	products, err := resource.NewClient[Product, productPatch](apiAt(t, srv, "/api", cfg), "products")
 	require.NoError(t, err)
@@ -73,7 +72,7 @@ func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
 	cfg, err := config.Decode[resource.Config](t.Context(), map[string]any{"base_url": srv.URL + "/api", "max_url_length": 2048})
 	require.NoError(t, err)
 	assert.Equal(t, resource.Config{BaseURL: srv.URL + "/api", MaxURLLength: 2048, MaxResponseBytes: 10 << 20}, *cfg)
-	api, err := resource.NewAPI(*cfg, srv.Client())
+	api, err := resource.NewAPI(*cfg, srv.httpClient())
 	require.NoError(t, err)
 	products, err := resource.NewClient[Product, productPatch](api, "products")
 	require.NoError(t, err)
@@ -134,7 +133,7 @@ func TestClient_PatchesProducts(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, one.Updated, 1)
 		assert.InDelta(t, 999.0, one.Updated[0].Price, 0)
-		assert.Equal(t, map[string]any{"brand": "acme", "refurb": false, "sale": "summer"}, one.Updated[0].Labels, "a merge patch keeps the document's siblings")
+		assert.Equal(t, map[string]any{"brand": "zephyr", "refurb": false, "sale": "summer"}, one.Updated[0].Labels, "a merge patch keeps the document's siblings")
 
 		ops, err := products.PatchOps(ctx, resource.Key{"p02"}, []client.Operation{client.Replace("/name", "Silent Mouse")})
 		require.NoError(t, err)
@@ -178,8 +177,9 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 
 		list, err := apiAt(t, srv, "/api", resource.Config{}).Schemas(ctx)
 		require.NoError(t, err)
-		require.Len(t, list.Schemas, 1)
+		require.Len(t, list.Schemas, 2, "the products and the suppliers")
 		assert.Equal(t, doc, list.Schemas[0])
+		assert.Equal(t, "suppliers", list.Schemas[1].Resource)
 		gadgets, err := resource.NewClient[Product, productPatch](apiAt(t, srv, "/api", resource.Config{}), "products", resource.WithSchemaName("gadgets"))
 		require.NoError(t, err)
 		_, err = gadgets.Schema(ctx)

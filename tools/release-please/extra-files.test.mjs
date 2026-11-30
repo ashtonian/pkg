@@ -12,8 +12,11 @@ const read = path => fs.readFileSync(new URL(path, root), 'utf8');
 const config = JSON.parse(read('release-please-config.json'));
 const manifest = JSON.parse(read('.release-please-manifest.json'));
 
+// A path with a leading slash is the repository root's, as release-please
+// reads it; any other is the package's.
 const generic = Object.entries(config.packages).flatMap(([dir, pkg]) =>
-  (pkg['extra-files'] ?? []).filter(file => file.type === 'generic').map(file => ({ dir, path: `${dir}/${file.path}` })));
+  (pkg['extra-files'] ?? []).filter(file => file.type === 'generic')
+    .map(file => ({ dir, path: file.path.startsWith('/') ? file.path.replace(/^\/+/, '') : `${dir}/${file.path}` })));
 
 // pinned is what a line marked for scope pins of version: the whole version,
 // or one of its numbers standing alone (x-release-please-major, -minor,

@@ -121,10 +121,23 @@ type relationDB struct {
 	tables  []string
 }
 
+// create creates the tables, once per test.
+func (rdb relationDB) create(t *testing.T) {
+	t.Helper()
+	for _, stmt := range rdb.tables {
+		_, err := rdb.db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+}
+
+// reset empties the tables and stores every case's rows. The rows are
+// deleted, not the tables dropped: CockroachDB drops a table in the
+// background, and a statement right after may still find the dropped one
+// by its name.
 func (rdb relationDB) reset(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
-	for _, stmt := range append([]string{"DROP TABLE IF EXISTS widget_tags", "DROP TABLE IF EXISTS tags", "DROP TABLE IF EXISTS widgets"}, rdb.tables...) {
+	for _, stmt := range []string{"DELETE FROM widget_tags", "DELETE FROM tags", "DELETE FROM widgets"} {
 		_, err := rdb.db.ExecContext(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
@@ -174,6 +187,7 @@ func (rdb relationDB) pairs(t *testing.T) []string {
 func renderRelationOpExecutes(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		rdb := relationDB{db: b.db(t), dialect: patchDialectOf(t, b), tables: relationTablesOn(b.engine)}
+		rdb.create(t)
 		for _, tc := range relationOpCases() {
 			t.Run(tc.name, func(t *testing.T) {
 				rdb.reset(t)

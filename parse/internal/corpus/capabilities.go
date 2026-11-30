@@ -75,7 +75,7 @@ const (
 	Memberships     Capability = "Membership policies"
 	RawPolicies     Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
 	ProviderTx      Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
-	ApplicationTx   Capability = "The application's own (`parsesql.Tx`, `parsepgx.Tx`, `parsememory.Tx`)"
+	ApplicationTx   Capability = "The application's own (`parsesql.Tx`, `parsepgx.Tx`, `parsecrdb.Tx`, `parsememory.Tx`)"
 	SQLBuilders     Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
 	Statements      Capability = "The application's own statements (`Resource.Query`)"
 	ComputedColumns Capability = "Computed columns (`parse.ReadExpr`)"

@@ -94,17 +94,23 @@ test('the 0.20.0 release pull request leaves go.work.sum as the go command wrote
 
 // Every module in release-please-config.json released at its next minor
 // version from the working tree. The provider modules' go.mod files pin
-// parse's version; the example server, which pins the providers' too, is
-// outside the workspace, and nothing in the workspace requires the other
-// modules at a version release-please writes.
+// parse's version, and parsepgx's and parsecrdb's the pgx transport's
+// (parse/internal/pgxconn), which go.work replaces at that version with the
+// workspace's copy, so the go command reads no checksum for it; the example
+// server, which pins the providers' too, is outside the workspace, and
+// nothing in the workspace requires the other modules at a version
+// release-please writes.
 test("a release of every module adds the parse line the providers' go.mod files require, and no other", async () => {
   const root = new URL('../../', import.meta.url);
   const tree = path => (fs.existsSync(new URL(path, root)) ? fs.readFileSync(new URL(path, root), 'utf8') : undefined);
   const config = JSON.parse(tree('release-please-config.json'));
   const manifest = JSON.parse(tree('.release-please-manifest.json'));
+  // A path with a leading slash is the repository root's, as release-please
+  // reads it; any other is the package's.
   const candidates = Object.entries(config.packages).map(([dir, pkg]) => {
     const current = Version.parse(manifest[dir]);
-    const files = (pkg['extra-files'] ?? []).filter(file => file.type === 'generic').map(file => `${dir}/${file.path}`);
+    const files = (pkg['extra-files'] ?? []).filter(file => file.type === 'generic')
+      .map(file => (file.path.startsWith('/') ? file.path.replace(/^\/+/, '') : `${dir}/${file.path}`));
     return candidate(dir, `${current.major}.${current.minor + 1}.0`, files);
   });
   const parse = Version.parse(manifest.parse);

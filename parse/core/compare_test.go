@@ -59,6 +59,29 @@ func TestCompareCanonical_Conformance(t *testing.T) {
 	}
 }
 
+// Two spellings have one canonical value exactly when they spell one value:
+// a set keyed by canonical values finds a value as its canonical text names
+// it.
+func TestCanonicalValue_Identity(t *testing.T) {
+	for _, c := range ordertest.Cases() {
+		t.Run(c.Name, func(t *testing.T) {
+			for i, x := range c.Values {
+				for _, a := range x.Spellings {
+					value, err := core.CanonicalValue(c.Type, a)
+					require.NoError(t, err, "%#v", a)
+					for j, y := range c.Values {
+						for _, b := range y.Spellings {
+							other, err := core.CanonicalValue(c.Type, b)
+							require.NoError(t, err, "%#v", b)
+							assert.Equal(t, i == j, value == other, "%#v vs %#v", a, b)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 // A float column orders as PostgreSQL's float8 does: -Infinity, the
 // finite values, +Infinity, then NaN, every NaN equal, NULL after all; a
 // float32 column alike, its greatest finite value float32's.

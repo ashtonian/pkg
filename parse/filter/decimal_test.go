@@ -132,8 +132,10 @@ func TestDecimal_CompareKeyValues(t *testing.T) {
 	}
 }
 
-func TestDecimal_KeyValue(t *testing.T) {
+func TestDecimal_KeyValueOrder(t *testing.T) {
 	key := filter.CursorKey{Name: "price", Column: "price", DataType: core.FieldTypeDecimal}
+	order, err := filter.NewKeyValueOrder(key)
+	require.NoError(t, err)
 	tests := []struct {
 		name string
 		raw  any
@@ -149,12 +151,12 @@ func TestDecimal_KeyValue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := filter.KeyValue(key, tt.raw)
+			got, err := order.Read(tt.raw)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, order.Value(got))
 		})
 	}
-	_, err := filter.KeyValue(key, "cheap")
+	_, err = order.Read("cheap")
 	assert.Error(t, err)
 
 	got, err := filter.CursorValue(decimal.RequireFromString("1.50"))

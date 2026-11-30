@@ -89,11 +89,11 @@ func contactExpr(d filter.Dialect) (string, error) {
 	return PgContactExpr, nil
 }
 
-// GroupIDsExpr is the account's group keys: a native array on PostgreSQL,
-// JSON text on SQLite, as parse holds arrays on each.
+// GroupIDsExpr is the account's group keys: a native array on PostgreSQL
+// and CockroachDB, JSON text on SQLite, as parse holds arrays on each.
 func GroupIDsExpr(d filter.Dialect) (string, error) {
 	switch d.(type) {
-	case filter.PostgresDialect:
+	case filter.PostgresDialect, filter.CockroachDialect:
 		return PgGroupIDsExpr, nil
 	case filter.SQLiteDialect:
 		return SqliteGroupIDsExpr, nil

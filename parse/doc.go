@@ -13,7 +13,8 @@
 // # Provider and Resource
 //
 // A Provider is the database every resource built on it runs on: SQLite
-// (parsesql) or PostgreSQL (parsepgx), one API on either, which
+// (parsesql), PostgreSQL (parsepgx), CockroachDB (parsecrdb) or the
+// process's memory (parsememory), one API on each, which
 // parseprovider opens from the application's configuration at startup.
 // A Resource combines filter, patch, sort, and search parsing for a table
 // on its provider, and runs what it parses there:

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,28 +14,63 @@ import (
 
 // ArrayRecord is the scalar-array fixture, a row as a store holds it: a
 // document whose members are arrays of strings, integers, decimals,
-// timestamps and booleans, two array columns, and a JSON array of objects
-// whose elements hold an array of strings. Its table is "array_records".
-// The resource declares Labels as []string (ArraySchema); a stored array
-// column may still hold NULL elements, as a PostgreSQL text[] can whatever
-// the Go type is, so a row holds pointers.
+// timestamps and booleans, three array columns, and a JSON array of
+// objects whose elements hold an array of strings. Its table is
+// "array_records". The resource declares Labels as []string (ArraySchema);
+// a stored array column may still hold NULL elements, as a PostgreSQL
+// text[] can whatever the Go type is, so a row holds pointers. Weights is a
+// float8[] whose JSON text writes each element past float64's precision
+// (FloatsPastPrecision).
 type ArrayRecord struct {
-	ID     string          `json:"id"     db:"id"     parse:"filter" filter_ops:"eq,in"`
-	Doc    json.RawMessage `json:"doc"    db:"doc"    parse:"filter" paths:"tags:[]string:filter+facet;counts:[]int;prices:[]decimal;seen:[]timestamp;flags:[]bool:facet"`
-	Labels []*string       `json:"labels" db:"labels" parse:"filter,facet"`
-	Scores []int64         `json:"scores" db:"scores" parse:"filter,facet"`
-	Lines  json.RawMessage `json:"lines"  db:"lines"  parse:"filter" elements:"sku:string;tags:[]string"`
+	ID      string              `json:"id"      db:"id"      parse:"filter" filter_ops:"eq,in"`
+	Doc     json.RawMessage     `json:"doc"     db:"doc"     parse:"filter" paths:"tags:[]string:filter+facet;counts:[]int;prices:[]decimal;seen:[]timestamp;flags:[]bool:facet"`
+	Labels  []*string           `json:"labels"  db:"labels"  parse:"filter,facet"`
+	Scores  []int64             `json:"scores"  db:"scores"  parse:"filter,facet"`
+	Weights FloatsPastPrecision `json:"weights" db:"weights" parse:"filter"`
+	Lines   json.RawMessage     `json:"lines"   db:"lines"   parse:"filter" elements:"sku:string;tags:[]string"`
 }
 
 // arrayResource is the resource ArrayRecords are rows of, as it declares
-// them: ArrayRecord with Labels an array of strings. Every other field and
-// every tag is ArrayRecord's.
+// them: ArrayRecord with Labels an array of strings and Weights of
+// float64s. Every other field and every tag is ArrayRecord's.
 type arrayResource struct {
-	ID     string          `json:"id"     db:"id"     parse:"filter" filter_ops:"eq,in"`
-	Doc    json.RawMessage `json:"doc"    db:"doc"    parse:"filter" paths:"tags:[]string:filter+facet;counts:[]int;prices:[]decimal;seen:[]timestamp;flags:[]bool:facet"`
-	Labels []string        `json:"labels" db:"labels" parse:"filter,facet"`
-	Scores []int64         `json:"scores" db:"scores" parse:"filter,facet"`
-	Lines  json.RawMessage `json:"lines"  db:"lines"  parse:"filter" elements:"sku:string;tags:[]string"`
+	ID      string          `json:"id"      db:"id"      parse:"filter" filter_ops:"eq,in"`
+	Doc     json.RawMessage `json:"doc"     db:"doc"     parse:"filter" paths:"tags:[]string:filter+facet;counts:[]int;prices:[]decimal;seen:[]timestamp;flags:[]bool:facet"`
+	Labels  []string        `json:"labels"  db:"labels"  parse:"filter,facet"`
+	Scores  []int64         `json:"scores"  db:"scores"  parse:"filter,facet"`
+	Weights []float64       `json:"weights" db:"weights" parse:"filter"`
+	Lines   json.RawMessage `json:"lines"   db:"lines"   parse:"filter" elements:"sku:string;tags:[]string"`
+}
+
+// FloatsPastPrecision is a float8[] column's elements whose JSON text
+// writes each with digits past float64's precision — 1 as
+// 1.0000000000000000001 — as a writer other than parse may: a backend
+// holding the array as that text (SQLite, the memory store) reads each
+// element as the float64 nearest it, as PostgreSQL reads the float8, never
+// as the decimal the text spells, so `$contains [1]` holds.
+type FloatsPastPrecision []float64
+
+// MarshalJSON writes each element's shortest text with the digits
+// pastPrecision appends.
+func (f FloatsPastPrecision) MarshalJSON() ([]byte, error) {
+	if f == nil {
+		data := []byte("null")
+		return data, nil
+	}
+	const pastPrecision = "0000000000000000001"
+	out := []byte{'['}
+	for i, x := range f {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		text := strconv.FormatFloat(x, 'f', -1, 64)
+		if !strings.Contains(text, ".") {
+			text += "."
+		}
+		out = append(out, text+pastPrecision...)
+	}
+	out = append(out, ']')
+	return out, nil
 }
 
 // ArrayRecords is the fixture data. An array member's value is its
@@ -50,14 +86,14 @@ type arrayResource struct {
 // holding the JSON text of a line with sku x and tag a, which only a reader
 // decoding the string would see. k's labels hold a NULL element, which no
 // backend reads as an element: it holds only x, and nothing else of k is
-// set.
+// set. Only a, b and c hold weights, c's empty.
 func ArrayRecords() []ArrayRecord {
 	arrayRecords := []ArrayRecord{
 		{ID: "a", Doc: json.RawMessage(`{"tags":["a","b"],"counts":[1,20],"prices":[9.5,"10.50"],"seen":["2026-01-02T03:04:05Z","2026-01-02T03:04:05.5+00:00"],"flags":[true]}`),
-			Labels: []*string{new("x"), new("y")}, Scores: []int64{1, 20}, Lines: json.RawMessage(`[{"sku":"x","tags":["a","b"]},{"sku":"y","tags":["c"]}]`)},
+			Labels: []*string{new("x"), new("y")}, Scores: []int64{1, 20}, Weights: FloatsPastPrecision{1, 2.5}, Lines: json.RawMessage(`[{"sku":"x","tags":["a","b"]},{"sku":"y","tags":["c"]}]`)},
 		{ID: "b", Doc: json.RawMessage(`{"tags":["b","b","c"],"counts":[7],"prices":["9.50"],"seen":["2026-01-01T00:00:00.000000001Z"],"flags":[false,true]}`),
-			Labels: []*string{new("y")}, Scores: []int64{7}, Lines: json.RawMessage(`[{"sku":"x","tags":["c"]}]`)},
-		{ID: "c", Doc: json.RawMessage(`{"tags":[],"counts":[],"prices":[],"seen":[],"flags":[]}`), Labels: []*string{}, Scores: []int64{}, Lines: json.RawMessage(`[]`)},
+			Labels: []*string{new("y")}, Scores: []int64{7}, Weights: FloatsPastPrecision{2.5}, Lines: json.RawMessage(`[{"sku":"x","tags":["c"]}]`)},
+		{ID: "c", Doc: json.RawMessage(`{"tags":[],"counts":[],"prices":[],"seen":[],"flags":[]}`), Labels: []*string{}, Scores: []int64{}, Weights: FloatsPastPrecision{}, Lines: json.RawMessage(`[]`)},
 		{ID: "d", Doc: json.RawMessage(`{"tags":null,"counts":"7"}`)},
 		{ID: "e", Doc: json.RawMessage(`{"tags":"a","counts":{"x":1}}`), Labels: []*string{new("a")}, Scores: []int64{3}, Lines: json.RawMessage(`[{"sku":"x","tags":"a"}]`)},
 		{ID: "f", Labels: []*string{}, Scores: []int64{}, Lines: json.RawMessage(`{"sku":"x","tags":["a"]}`)},
@@ -132,6 +168,10 @@ var arrayCases = []arrayCase{
 	{"column one element in a range", `{"scores":{"$some":{"$gte":5,"$lt":10}}}`, "bgh", ""},
 	{"column elements on either side", `{"scores":{"$some":{"$or":[{"$eq":1},{"$eq":9}]}}}`, "agh", ""},
 	{"column null", `{"labels":{"$null":true}}`, "dj", ""},
+	{"column contains a float written past its precision", `{"weights":{"$contains":[1]}}`, "a", "defghijk"},
+	{"column contains floats", `{"weights":{"$contains":[2.5,1]}}`, "a", "defghijk"},
+	{"column some float element equal", `{"weights":{"$some":{"$eq":1}}}`, "a", ""},
+	{"column some float element above", `{"weights":{"$some":{"$gt":1}}}`, "ab", ""},
 
 	{"a line's sku", `{"lines":{"$some":{"sku":"x"}}}`, "abei", ""},
 	{"a line's tag", `{"lines":{"$some":{"tags":{"$some":{"$eq":"a"}}}}}`, "agh", ""},

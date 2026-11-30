@@ -3,10 +3,7 @@
 package pgtest
 
 import (
-	"context"
-	"crypto/rand"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,33 +54,8 @@ func PgBouncer(t testing.TB, dsnEnv string) PgBouncerDatabase {
 	if err != nil {
 		t.Fatalf("pgtest: %s: %v", dsnEnv, err)
 	}
-	postgresServer.requireSet(t)
-	base, err := postgresServer.ready()
-	if err != nil {
-		t.Fatalf("pgtest: %s server: %v", postgresServer.dsnEnv, err)
-	}
-
-	name := "t_" + strings.ToLower(rand.Text())
-	limit := Timeout(t)
-	ctx, cancel := context.WithTimeout(t.Context(), limit)
-	defer cancel()
-	err = exec(ctx, base.ConnConfig, "CREATE DATABASE "+name)
-	if err != nil {
-		t.Fatalf("pgtest: create database: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), limit)
-		defer cancel()
-		// FORCE ends the server connections PgBouncer still holds to it.
-		err := exec(ctx, base.ConnConfig, "DROP DATABASE "+name+" WITH (FORCE)")
-		if err != nil {
-			t.Logf("pgtest: drop database %s: %v", name, err)
-		}
-	})
-
-	direct := base.Copy()
-	direct.ConnConfig.Database = name
-	bouncer.ConnConfig.Database = name
+	direct := postgresServer.Database(t)
+	bouncer.ConnConfig.Database = direct.ConnConfig.Database
 	db := PgBouncerDatabase{Direct: direct, Bouncer: bouncer}
 	return db
 }

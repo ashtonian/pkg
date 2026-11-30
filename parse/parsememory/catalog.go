@@ -40,10 +40,15 @@ type tableDef struct {
 	// pair reports a pair table no resource declares, whose key is every
 	// column its relations declare.
 	pair bool
+	// filterAt is position and typeOf columnType, bound once for every
+	// filter and lookup compiled for the table's rows.
+	filterAt filter.ColumnPositions
+	typeOf   filter.ColumnTypes
 }
 
 func newTableDef(name string, columns []column, key []string, pair bool) (*tableDef, error) {
 	def := &tableDef{name: name, index: make(map[string]int, len(columns)), pair: pair}
+	def.filterAt, def.typeOf = def.position, def.columnType
 	for _, c := range columns {
 		at, ok := def.index[c.name]
 		if ok {
@@ -69,6 +74,30 @@ func newTableDef(name string, columns []column, key []string, pair bool) (*table
 		def.key = append(def.key, at)
 	}
 	return def, nil
+}
+
+// position is where a row of the table holds column c, bare or qualified
+// by the table's name, as a filter reads it (record.read). A row holds no
+// other table's column, and no computed one, which the provider refuses
+// before anything runs.
+func (d *tableDef) position(c filter.ColumnRef) (int, bool) {
+	if c.Expr != "" || c.Table != "" && c.Table != d.name {
+		return 0, false
+	}
+	at, ok := d.index[c.Column]
+	return at, ok
+}
+
+// columnType is the type the table declares column c as, where position
+// finds it: the type a lookup's condition compares it as, unless the
+// condition types it (filter.CompileLookup).
+func (d *tableDef) columnType(c filter.ColumnRef) (core.TypeInfo, bool) {
+	at, ok := d.position(c)
+	if !ok {
+		return core.TypeInfo{}, false
+	}
+	typ := d.columns[at].typ
+	return typ, true
 }
 
 // keyNames are the key columns, in key order.
@@ -317,6 +346,7 @@ func mergeTable(existing, decl *tableDef) (*tableDef, error) {
 // own, so every row written before keeps its columns' positions.
 func withColumns(existing, decl *tableDef, key []int, pair bool) *tableDef {
 	merged := &tableDef{name: existing.name, columns: slices.Clone(existing.columns), index: maps.Clone(existing.index), key: slices.Clone(key), pair: pair}
+	merged.filterAt, merged.typeOf = merged.position, merged.columnType
 	for _, c := range decl.columns {
 		_, ok := merged.index[c.name]
 		if ok {

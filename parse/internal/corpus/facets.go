@@ -129,8 +129,10 @@ func bucketCounts(results []filter.FacetResult) map[string]map[string]int64 {
 
 // Numeric facet keys on each backend: REAL columns, a JSON text document and
 // a JSON text list on SQLite; a jsonb document, double precision, real,
-// bigint and real[] columns on PostgreSQL. Every facet counts in one facet
-// query, keyed as BuildFacetQuery and FacetKeys give them.
+// bigint and real[] columns on PostgreSQL and CockroachDB. Every facet
+// counts in one facet query, keyed as BuildFacetQuery and FacetKeys give
+// them, but the float32 ones on CockroachDB, which refuses them
+// (refusesFloat32Terms).
 func numberKeys(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		_, db := b.open(t)
@@ -138,8 +140,18 @@ func numberKeys(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		table := schemaTable(schema)
 		b.load(t, db, table, recordRows(t, table, filtertest.NumberKeyRecords()))
-		got := facetCounts(t, db, b.dialect, schema, slices.Sorted(maps.Keys(filtertest.NumberKeyFacets))...)
-		assert.Equal(t, filtertest.NumberKeyFacets, got)
+		want := maps.Clone(filtertest.NumberKeyFacets)
+		for name := range want {
+			f := schema.Fields[name]
+			if !refusesFloat32Terms(b.dialect, core.TypeInfo{Type: f.DataType, Elem: f.Elem, NumberKind: f.NumberKind}) {
+				continue
+			}
+			delete(want, name)
+			_, err := filter.BuildFacetQuery(schema, b.dialect, "1=1", nil, []filter.FacetRequest{{Field: name}})
+			require.ErrorIs(t, err, filter.ErrUnsupportedDialect, name)
+		}
+		got := facetCounts(t, db, b.dialect, schema, slices.Sorted(maps.Keys(want))...)
+		assert.Equal(t, want, got)
 	})
 }
 

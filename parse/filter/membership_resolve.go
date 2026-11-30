@@ -412,22 +412,27 @@ func hasMember(n *FilterNode) bool {
 // and a NULL column selects nothing. A nil cond selects every row; a
 // column the row lacks is an error, so a misspelt column cannot silently
 // select nothing.
+//
+// MatchLookupRow types an untyped comparison by its values alone, as no
+// store declares the row's columns: it compares a row with each of a
+// condition's values. A store that declares its columns' types compiles a
+// lookup once instead (CompileLookup), comparing each column as its type.
 func MatchLookupRow(cond *LookupCond, column func(name string) (value any, ok bool)) (bool, error) {
 	if cond == nil {
 		return true, nil
 	}
 	switch {
 	case len(cond.And) > 0:
-		for _, c := range cond.And {
-			ok, err := MatchLookupRow(c, column)
+		for _, child := range cond.And {
+			ok, err := MatchLookupRow(child, column)
 			if err != nil || !ok {
 				return false, err
 			}
 		}
 		return true, nil
 	case len(cond.Or) > 0:
-		for _, c := range cond.Or {
-			ok, err := MatchLookupRow(c, column)
+		for _, child := range cond.Or {
+			ok, err := MatchLookupRow(child, column)
 			if err != nil || ok {
 				return ok, err
 			}
@@ -545,21 +550,13 @@ func lookupType(stored, want any) core.TypeInfo {
 // equals none.
 func matchKey(cond *LookupCond, column func(name string) (value any, ok bool)) (bool, error) {
 	row := make([]any, len(cond.Columns))
-	for i, name := range cond.Columns {
-		v, ok := column(name)
-		if !ok {
-			err := invalidLookup(fmt.Sprintf("lookup row has no column %q", name))
-			return false, err
-		}
-		stored, err := lookupStored(name, v)
-		if err != nil || stored == nil {
-			return false, err
-		}
-		row[i] = stored
+	ok, err := readKeyColumns(cond.Columns, column, row)
+	if err != nil || !ok {
+		return false, err
 	}
 	for _, k := range cond.Keys {
 		if len(k) != len(row) {
-			err := invalidLookup(fmt.Sprintf("lookup key (%s) has a key of %d values", strings.Join(cond.Columns, ", "), len(k)))
+			err = invalidLookup(fmt.Sprintf("lookup key (%s) has a key of %d values", strings.Join(cond.Columns, ", "), len(k)))
 			return false, err
 		}
 		equal := true
@@ -578,6 +575,25 @@ func matchKey(cond *LookupCond, column func(name string) (value any, ok bool)) (
 		}
 	}
 	return false, nil
+}
+
+// readKeyColumns reads a row's key columns into row, each as the database
+// holds it (lookupStored): false for a NULL column, which equals no key,
+// and an error for a column the row lacks.
+func readKeyColumns(columns []string, column func(name string) (value any, ok bool), row []any) (bool, error) {
+	for i, name := range columns {
+		v, ok := column(name)
+		if !ok {
+			err := invalidLookup(fmt.Sprintf("lookup row has no column %q", name))
+			return false, err
+		}
+		stored, err := lookupStored(name, v)
+		if err != nil || stored == nil {
+			return false, err
+		}
+		row[i] = stored
+	}
+	return true, nil
 }
 
 // lookupStored is a lookup's value, or a lookup row's, as the database

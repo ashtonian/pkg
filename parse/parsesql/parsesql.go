@@ -179,7 +179,7 @@ func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*
 // names: an update that reads before it writes holds its targets only if
 // that mode is IMMEDIATE (_txlock=immediate), as it is on Open's database.
 func Tx(tx *sql.Tx) *parse.Tx {
-	joinable := sqlexec.NewTx(transaction{openTx: openTx{q: tx}, tx: tx}, filter.SQLiteDialect{}, parse.DefaultSettleTimeout)
+	joinable := sqlexec.NewTx(transaction{openTx: openTx{q: tx}, tx: tx})
 	wrapped := parse.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
 	return wrapped
 }

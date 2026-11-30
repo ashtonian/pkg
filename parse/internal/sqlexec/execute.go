@@ -43,8 +43,13 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if plan.Facets != nil {
 		first = append(first, facetStep(*plan.Facets, sink.Facets))
 	}
-	// A list without includes or expansions ends with its first send.
+	// A list without includes or expansions ends with its first send. A
+	// one-snapshot list the provider reads again (Conn.Snapshot) starts
+	// from an empty sink.
 	read := func(s Sender, op backend.Request) ([]Step, error) {
+		if op.Attempt > 1 {
+			sink.Reset()
+		}
 		if len(req.Include) == 0 && len(req.Expand) == 0 {
 			return first, nil
 		}
@@ -171,6 +176,10 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 	}
 	op := e.request(req.Resource.Table, core.OperationUpdate)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+		// An attempt the provider runs again starts from an empty sink.
+		if op.Attempt > 1 {
+			sink.Reset()
+		}
 		err := updateTargets(ctx, tx, op, plan, sink)
 		if err != nil {
 			return err
@@ -290,6 +299,9 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 	}
 	op := e.request(req.Resource.Table, core.OperationUpdateBatch)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+		if op.Attempt > 1 {
+			sink.Reset()
+		}
 		steps := make([]Step, len(plan.Chunks))
 		for i, chunk := range plan.Chunks {
 			keys := chunk.Keys

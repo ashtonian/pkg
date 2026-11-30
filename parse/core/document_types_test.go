@@ -54,7 +54,10 @@ func TestDocumentTypes_AsMapValuesScanValidateAndMergePatch(t *testing.T) {
 		raw := []byte(`{"k":{"a":1,"y":2}}`)
 		fresh := reflect.New(typ)
 		require.NoError(t, json.Unmarshal(raw, fresh.Interface()))
-		assert.NoError(t, jsonkeys.Validate(raw, fresh.Interface()), "%s", typ)
+		var validator jsonkeys.Validator
+		validator, err = jsonkeys.ValidatorFor(typ)
+		require.NoError(t, err)
+		assert.NoError(t, validator.Validate(raw), "%s", typ)
 	}
 
 	parsed, err := resource.ParseMergePatch([]byte(`{"locked":{"k":{"a":2}},"foreign":{"k":{"a":3}},"ties":{"k":{"y":4}}}`))

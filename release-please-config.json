@@ -14,7 +14,9 @@
       "groupName": "parse",
       "components": [
         "parse",
+        "parse/internal/pgxconn",
         "parse/parsepgx",
+        "parse/parsecrdb",
         "parse/parsesql",
         "parse/parsememory"
       ],
@@ -30,7 +32,9 @@
       "exclude-paths": [
         "parse/examples/server",
         "parse/client",
+        "parse/internal/pgxconn",
         "parse/parsepgx",
+        "parse/parsecrdb",
         "parse/parsesql",
         "parse/parsememory"
       ],
@@ -50,8 +54,38 @@
         }
       ]
     },
+    "parse/internal/pgxconn": {
+      "component": "parse/internal/pgxconn",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "go.mod"
+        },
+        {
+          "type": "generic",
+          "path": "contract.go"
+        },
+        {
+          "type": "generic",
+          "path": "/go.work"
+        }
+      ]
+    },
     "parse/parsepgx": {
       "component": "parse/parsepgx",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "go.mod"
+        },
+        {
+          "type": "generic",
+          "path": "contract.go"
+        }
+      ]
+    },
+    "parse/parsecrdb": {
+      "component": "parse/parsecrdb",
       "extra-files": [
         {
           "type": "generic",

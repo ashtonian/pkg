@@ -57,6 +57,107 @@ func TestFreshFailurePreservesDestinationAndErrorType(t *testing.T) {
 	}
 }
 
+// A destination holding its zero value is decoded in place; a failure part
+// way leaves it zero, as a fresh value's failure leaves it untouched.
+func TestZeroDestinationFailureLeavesZero(t *testing.T) {
+	var counts map[string]int
+	var typeErr *json.UnmarshalTypeError
+	require.ErrorAs(t, jsonvalue.UnmarshalFresh([]byte(`{"new":3,"bad":"integer"}`), &counts), &typeErr)
+	assert.Nil(t, counts)
+
+	var record struct{ A, B int }
+	require.Error(t, jsonvalue.UnmarshalFresh([]byte(`{"A":1,"B":"x"}`), &record))
+	assert.Zero(t, record)
+
+	var custom customValue
+	require.ErrorIs(t, jsonvalue.UnmarshalFresh([]byte(`"reject"`), &custom), errDecode)
+	assert.Zero(t, custom)
+
+	var absent map[string]int
+	require.Error(t, jsonvalue.UnmarshalPresent([]byte("null"), &absent))
+	assert.Nil(t, absent)
+
+	var raw json.RawMessage
+	require.NoError(t, jsonvalue.UnmarshalPresent([]byte(`{"a":1}`), &raw))
+	assert.JSONEq(t, `{"a":1}`, string(raw))
+	require.NoError(t, jsonvalue.UnmarshalFresh([]byte(`"accept"`), &custom))
+	assert.Equal(t, 42, custom.Value)
+}
+
+// selfAddressed records the receiver its UnmarshalJSON is called on, which
+// must hold its zero value.
+type selfAddressed struct{ Receiver *selfAddressed }
+
+func (v *selfAddressed) UnmarshalJSON([]byte) error {
+	if v.Receiver != nil {
+		err := errors.New("receiver was not zero")
+		return err
+	}
+	v.Receiver = v
+	return nil
+}
+
+// A zero destination is the receiver itself; a set one is replaced by a
+// fresh value its receiver decoded, as before.
+func TestReceiverIsTheZeroDestinationOrAFreshValue(t *testing.T) {
+	var zero selfAddressed
+	require.NoError(t, jsonvalue.UnmarshalFresh([]byte(`{}`), &zero))
+	assert.Same(t, &zero, zero.Receiver)
+
+	set := selfAddressed{Receiver: &selfAddressed{}}
+	previous := set.Receiver
+	require.NoError(t, jsonvalue.UnmarshalFresh([]byte(`{}`), &set))
+	require.NotNil(t, set.Receiver)
+	assert.NotSame(t, &set, set.Receiver)
+	assert.NotSame(t, previous, set.Receiver)
+}
+
+// Presence holds for a zero destination as for a set one: a decoded nil
+// map, slice, pointer or interface is refused and the destination stays
+// nil, while an empty document, a raw null and a scalar's null are kept.
+func TestPresenceOfAZeroDestination(t *testing.T) {
+	for _, target := range []any{new(map[string]int), new([]int), new(*int), new(any)} {
+		require.Error(t, jsonvalue.UnmarshalPresent([]byte("null"), target))
+		assert.True(t, reflect.ValueOf(target).Elem().IsNil(), "%T", target)
+		require.NoError(t, jsonvalue.UnmarshalFresh([]byte("null"), target))
+		assert.True(t, reflect.ValueOf(target).Elem().IsNil(), "%T", target)
+	}
+	var value map[string]any
+	require.NoError(t, jsonvalue.UnmarshalPresent([]byte("{}"), &value))
+	assert.NotNil(t, value)
+	assert.Empty(t, value)
+	var raw json.RawMessage
+	require.NoError(t, jsonvalue.UnmarshalPresent([]byte("null"), &raw))
+	assert.JSONEq(t, "null", string(raw))
+	var scalar int
+	require.NoError(t, jsonvalue.UnmarshalPresent([]byte("null"), &scalar))
+	assert.Zero(t, scalar)
+}
+
+// Decoding into a zero destination allocates no fresh value: one
+// allocation fewer than the same decode into a set destination.
+func TestZeroDestinationAllocatesNoFreshValue(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector drops pooled decoders at random, which allocates")
+	}
+	doc := []byte(`{"a":1}`)
+	one := json.RawMessage(`1`)
+	var zeroErr, setErr error
+	var zero, set json.RawMessage
+	inPlace := testing.AllocsPerRun(100, func() {
+		zero = nil
+		zeroErr = jsonvalue.UnmarshalPresent(doc, &zero)
+	})
+	fresh := testing.AllocsPerRun(100, func() {
+		set = one
+		setErr = jsonvalue.UnmarshalPresent(doc, &set)
+	})
+	require.NoError(t, zeroErr)
+	require.NoError(t, setErr)
+	// AllocsPerRun's averages are whole numbers.
+	assert.Equal(t, int(fresh)-1, int(inPlace))
+}
+
 var errDecode = errors.New("custom decoder rejected value")
 
 type customValue struct{ Value int }

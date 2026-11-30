@@ -33,16 +33,16 @@ type listWalk[T any] struct {
 	id   func(T) int64
 }
 
-// queryWalk walks the pages lq builds, query reading each built page's rows
-// (filter.NewPage).
-func queryWalk[T any](lq *filter.ListQuery, query func(t *testing.T, res *filter.ListResult) []T, id func(T) int64) listWalk[T] {
+// queryWalk walks the pages lq builds under opts, such as a filter, query
+// reading each built page's rows (filter.NewPage).
+func queryWalk[T any](lq *filter.ListQuery, query func(t *testing.T, res *filter.ListResult) []T, id func(T) int64, opts ...filter.ListOption) listWalk[T] {
 	page := func(t *testing.T, sort string, limit int, cursor string) *filter.Page[T] {
 		t.Helper()
-		opts := []filter.ListOption{filter.ListSort(sort), filter.ListLimit(limit)}
+		built := slices.Concat([]filter.ListOption{filter.ListSort(sort), filter.ListLimit(limit)}, opts)
 		if cursor != "" {
-			opts = append(opts, filter.ListCursor(cursor))
+			built = append(built, filter.ListCursor(cursor))
 		}
-		res, err := lq.Build(opts...)
+		res, err := lq.Build(built...)
 		require.NoError(t, err)
 		p, err := filter.NewPage(query(t, res), res.Limit, res.Cursor, func(r T, column string) (any, error) {
 			cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(r, "db", column)
@@ -124,6 +124,33 @@ func (w listWalk[T]) walk(t *testing.T, sort string, limit int, cursor string, b
 	}
 	concat := slices.Concat(pages...)
 	return concat, lastStart
+}
+
+// boundaries walks the list by sort forwards, limit rows a page, and holds
+// each page's cursors to the rows they bound (holds): its start cursor,
+// a backward one, to its first row, and its end cursor to its last.
+func (w listWalk[T]) boundaries(t *testing.T, sort string, limit, rows int, holds func(t *testing.T, row T, token *filter.PageToken)) {
+	t.Helper()
+	cursor := ""
+	for n := 0; ; n++ {
+		require.LessOrEqual(t, n, rows, "sort=%s, %d a page: the walk does not end", sort, limit)
+		page := w.page(t, sort, limit, cursor)
+		require.NotEmpty(t, page.Items, "sort=%s, %d a page", sort, limit)
+		if page.PageInfo.HasPrevPage {
+			token, err := filter.DecodeCursor(string(page.PageInfo.StartCursor))
+			require.NoError(t, err)
+			assert.True(t, token.Reverse, "sort=%s, %d a page: a start cursor seeks backwards", sort, limit)
+			holds(t, page.Items[0], token)
+		}
+		if !page.PageInfo.HasNextPage {
+			return
+		}
+		token, err := filter.DecodeCursor(string(page.PageInfo.EndCursor))
+		require.NoError(t, err)
+		assert.False(t, token.Reverse, "sort=%s, %d a page: an end cursor seeks forwards", sort, limit)
+		holds(t, page.Items[len(page.Items)-1], token)
+		cursor = string(page.PageInfo.EndCursor)
+	}
 }
 
 // PostgreSQL orders the codec's text column by its collation; the

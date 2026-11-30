@@ -48,6 +48,43 @@ type FacetCount struct {
 	cfg      *FacetSchema
 	limit    int
 	counts   map[string]int64
+	// seen are the keys a row's list member has counted, cleared for each
+	// row, so a Document's list counts each distinct element once without
+	// allocating.
+	seen map[string]struct{}
+	// bounds are a path range facet's bounds as decimal texts, which a
+	// Document's number member is compared with unboxed; nil when the facet
+	// is no path's or a bound has no decimal text.
+	bounds []rangeBounds
+}
+
+// rangeBounds are one range's bounds as canonical decimal texts, empty for
+// an open end.
+type rangeBounds struct {
+	min, max string
+}
+
+// decimalBounds are ranges' bounds as canonical decimal texts
+// (core.DecimalText), false when one has none.
+func decimalBounds(ranges []FacetRange) ([]rangeBounds, bool) {
+	out := make([]rangeBounds, len(ranges))
+	for i, r := range ranges {
+		if r.Min != nil {
+			text, err := core.DecimalText(*r.Min)
+			if err != nil {
+				return nil, false
+			}
+			out[i].min = text
+		}
+		if r.Max != nil {
+			text, err := core.DecimalText(*r.Max)
+			if err != nil {
+				return nil, false
+			}
+			out[i].max = text
+		}
+	}
+	return out, true
 }
 
 // NewFacetCounts are the counts of each facet of schema facets names, in
@@ -73,7 +110,15 @@ func NewFacetCounts(schema *ResourceSchema, facets []FacetRequest) ([]*FacetCoun
 		if cfg.Type == FacetTypeRange {
 			limit = 0
 		}
-		out[i] = &FacetCount{Field: f, Relation: f.Relation != nil, cfg: cfg, limit: limit, counts: map[string]int64{}}
+		c := &FacetCount{Field: f, Relation: f.Relation != nil, cfg: cfg, limit: limit, counts: map[string]int64{}}
+		matched := cfg.Type == FacetTypeRange && f.Path != nil && memberType(f.DataType).Type == core.FieldTypeDecimal
+		if matched {
+			bounds, ok := decimalBounds(cfg.Ranges)
+			if ok {
+				c.bounds = bounds
+			}
+		}
+		out[i] = c
 	}
 	return out, nil
 }
@@ -106,15 +151,29 @@ func (c *FacetCount) Add(v any) error {
 		return err
 	}
 	if c.Field.Path == nil {
-		// An array column's stored JSON text is a list once read as the
-		// column holds it.
-		list, present, err := ColumnValue(c.Field, v)
+		// An array column, read as ColumnValue reads it: its Document
+		// (DecodeArray), or a []any of its elements.
+		value, present, err := ColumnValue(c.Field, v)
 		if err != nil || !present {
 			return err
 		}
-		v = list
+		a, err := columnArray(c.Field, value)
+		if err != nil {
+			err = facetKeyError(c.Field, err)
+			return err
+		}
+		err = c.addElements(&a)
+		return err
 	}
-	keys, err := FacetKeys(v, c.Field)
+	if c.Field.typedMember() {
+		doc, held := asDocument(v)
+		if held {
+			err := c.addMember(doc)
+			return err
+		}
+	}
+	// NewFacetCounts checked the field's keys (checkFacet).
+	keys, err := facetKeys(v, c.Field)
 	if err != nil {
 		return err
 	}
@@ -122,6 +181,80 @@ func (c *FacetCount) Add(v any) error {
 		c.counts[k]++
 	}
 	return nil
+}
+
+// addMember counts a row by its path's member in doc, keyed as FacetKeys
+// keys it, a list's each distinct element once, read without boxing.
+func (c *FacetCount) addMember(doc *Document) error {
+	f := c.Field
+	i, found := doc.path(f.Path.Segments)
+	if !found {
+		return nil
+	}
+	if f.DataType != core.FieldTypeArray {
+		key, ok, err := memberFacetKey(doc.scalarAt(i), f.DataType)
+		if ok {
+			c.counts[key]++
+		}
+		err = facetKeyError(f, err)
+		return err
+	}
+	a := memberArray(f, doc, i, found)
+	err := c.addElements(&a)
+	return err
+}
+
+// addElements counts a row by a, its list's elements, each distinct key
+// once (FacetKeys), without allocating once the facet has seen as many
+// keys in one row.
+func (c *FacetCount) addElements(a *scalarArray) error {
+	if c.seen == nil {
+		c.seen = map[string]struct{}{}
+	}
+	clear(c.seen)
+	for i := range a.len() {
+		key, ok, err := a.key(i)
+		if err != nil {
+			err = facetKeyError(c.Field, err)
+			return err
+		}
+		_, counted := c.seen[key]
+		if !ok || counted {
+			continue
+		}
+		c.seen[key] = struct{}{}
+		c.counts[key]++
+	}
+	return nil
+}
+
+// memberRangeKey is rangeKey of doc's path member, its canonical decimal
+// text compared with the bounds' as rangeKey compares the member's value
+// (core.CompareDecimals), without boxing it.
+func (c *FacetCount) memberRangeKey(doc *Document) (string, bool, error) {
+	f := c.Field
+	i, found := doc.path(f.Path.Segments)
+	if !found {
+		return "", false, nil
+	}
+	m, present, err := readPathScalar(doc.scalarAt(i), f.DataType)
+	if err != nil || !present {
+		err = facetKeyError(f, err)
+		return "", false, err
+	}
+	for k, r := range c.bounds {
+		matched := r.min != "" && core.CompareDecimalTexts(m.Text(), r.min) < 0
+		if matched {
+			continue
+		}
+		matched = r.max != "" && core.CompareDecimalTexts(m.Text(), r.max) >= 0
+		if matched {
+			continue
+		}
+		key := c.cfg.Ranges[k].Key
+		return key, true, nil
+	}
+	return "", false, nil
 }
 
 // Merge adds counts, a relation facet's owners per target key
@@ -145,6 +278,13 @@ func (c *FacetCount) Result() FacetResult {
 // PostgreSQL orders it. A path's v is its column's document, whose member
 // (PathValue) compares as a decimal, as Evaluate compares one.
 func (c *FacetCount) rangeKey(v any) (string, bool, error) {
+	if c.bounds != nil {
+		doc, held := asDocument(v)
+		if held {
+			memberRangeKey, rangeKey, err := c.memberRangeKey(doc)
+			return memberRangeKey, rangeKey, err
+		}
+	}
 	read := ColumnValue
 	if c.Field.Path != nil {
 		read = func(f *FieldSchema, doc any) (any, bool, error) {

@@ -2,7 +2,10 @@
 without a status function runs only after every job it needs succeeded. One
 that calls always(), cancelled(), failure() or success() can run after a job
 it needs failed or was skipped, so each such gate is listed here with the
-upstream results it runs after, and no other condition calls one."""
+upstream results it runs after. The one step condition that calls one is
+always() on a step stopping a database server its job started, so no server
+outlives a failed job on the runner's docker; each is listed too, and no
+other condition calls one."""
 from pathlib import Path
 import itertools
 import json
@@ -10,7 +13,7 @@ import re
 import unittest
 
 from ci_expressions import calls_status, evaluate, job_runs, parse
-from ci_workflows import conditions, gate, job, jobs, needs, upstream
+from ci_workflows import conditions, gate, job, jobs, needs, stop_steps, upstream
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = {path.name: path.read_text() for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
@@ -31,6 +34,15 @@ STATUS_GATES = {
     ("release-please.yml", "published"),
 }
 RESULTS = ("success", "failure", "cancelled", "skipped")
+
+# The steps that run whatever the steps before them did: each stops a
+# database server its job started (tools/db-up.sh, through make).
+STOP_STEPS = {
+    ("ci.yml", "parse-cockroach", "parse-cockroach-down"),
+    ("ci.yml", "parse-example", "parse-postgres-down"),
+    ("ci.yml", "parse-example", "parse-cockroach-down"),
+    ("ci.yml", "parse-benchmarks", "parse-cockroach-down"),
+}
 
 
 def context(event, results, outputs=None, actor=OWNER, payload=None):
@@ -75,12 +87,15 @@ class StatusFunctions(unittest.TestCase):
             if gate(text, name) is not None and calls_status(parse(gate(text, name)))
         }
         self.assertEqual(calling, STATUS_GATES)
-        # Nor does any step's, in a workflow or a composite action.
+        # Nor does any step's, in a workflow or a composite action, but the
+        # always() of each step that stops a server.
+        stops = {(file, name, target) for file, text in WORKFLOWS.items() for name, target in stop_steps(text)}
+        self.assertEqual(stops, STOP_STEPS)
         job_gates = {gate(WORKFLOWS[file], name) for file, name in STATUS_GATES}
         for file, text in {**WORKFLOWS, **ACTIONS}.items():
-            for condition in conditions(text):
-                with self.subTest(file=file, condition=condition):
-                    self.assertTrue(condition in job_gates or not calls_status(parse(condition)))
+            calling = [condition for condition in conditions(text) if condition not in job_gates and calls_status(parse(condition))]
+            with self.subTest(file=file):
+                self.assertEqual(calling, ["always()"] * len({stop for stop in STOP_STEPS if stop[0] == file}))
 
     def test_every_other_job_needs_every_upstream_success(self):
         for file, text in WORKFLOWS.items():

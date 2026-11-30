@@ -55,6 +55,8 @@ null
 
 Both require a non-nil pointer and return `*json.InvalidUnmarshalError` for an invalid destination. Decoding uses `encoding/json`; syntax, type and custom decoder errors retain their original identity. Custom unmarshal methods receive fresh zero-valued receivers. External effects performed by those methods cannot be rolled back.
 
+A destination that already holds its type's zero value is decoded in place rather than through a fresh value: decoding into a zero value gives what decoding into a fresh one would, without allocating the fresh value and copying it over. A failure part way sets it back to zero, so errors still leave it as it was. The receiver a custom unmarshal method then receives is the destination itself, so a method that panics leaves a zero destination as far as decoding had written it, where a set destination stays untouched.
+
 Presence means a non-nil **Go representation**, not a JSON token restriction. Empty objects and arrays remain present. Use `json.RawMessage` to retain JSON null as a document. For non-nilable scalar and struct destinations, JSON null leaves the fresh zero value, as `encoding/json` specifies. An interface destination decodes according to its fresh interface type, rather than reusing its previous dynamic value.
 
 The operation replaces the destination value; it does not mutate aliases to the old map, slice or pointed-to value. Callers must synchronize concurrent access to a shared destination. If additional schema or domain validation is required, decode into a caller-owned temporary and publish it only after that validation succeeds.
@@ -93,8 +95,9 @@ Bound input size before decoding untrusted data. This package does not impose do
 
 | Path | Purpose |
 |---|---|
-| `jsonvalue.go` | Public decode functions and atomic replacement implementation. |
-| `jsonvalue_test.go` | Replacement, failure isolation, custom decoder, target and presence regressions. |
+| `jsonvalue.go` | Public decode functions, atomic replacement and the in-place decode of a zero destination. |
+| `jsonvalue_test.go` | Replacement, failure isolation, custom decoder, target and presence regressions, for set and zero destinations, and the allocation a zero destination saves. |
+| `race_on_test.go`, `race_off_test.go` | Whether the race detector runs, under whose instrumentation allocation counts do not hold. |
 | `../tools/check-jsonvalue-release.sh` | Fresh candidate-archive consumer and documentation checks. |
 
 ## License

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -108,8 +107,23 @@ func KeyTextOf(types []TypeInfo, key Key) (string, error) {
 		}
 		return "", err
 	}
-	texts := make([]string, len(normalized))
-	for i, v := range normalized {
+	text, err := NormalizedKeyText(types, normalized)
+	if err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+// NormalizedKeyText is KeyTextOf of key, a key NormalizeKey gave for types,
+// read without normalizing it again: a caller that holds a key normalized,
+// to bind or order it, names it by the text KeyTextOf gives it.
+func NormalizedKeyText(types []TypeInfo, key Key) (string, error) {
+	if len(key) != len(types) {
+		err := fmt.Errorf("%d values for the %d key columns", len(key), len(types))
+		return "", err
+	}
+	texts := make([]string, len(key))
+	for i, v := range key {
 		text, err := normalizedText(types[i], v)
 		if err != nil {
 			err = fmt.Errorf("key value %d: %w", i, err)
@@ -117,35 +131,20 @@ func KeyTextOf(types []TypeInfo, key Key) (string, error) {
 		}
 		texts[i] = text
 	}
-	keyTextOf := joinKeyTexts(texts)
-	return keyTextOf, nil
+	text := joinKeyTexts(texts)
+	return text, nil
 }
 
 // normalizedText is the text of a normalized key value n of type t
-// (CanonicalText).
+// (CanonicalText), written as its Scalar writes it (Scalar.CanonicalText).
 func normalizedText(t TypeInfo, n any) (string, error) {
-	switch x := n.(type) {
-	case string:
-		return x, nil
-	case bool:
-		s := strconv.FormatBool(x)
-		return s, nil
-	case int64:
-		s := strconv.FormatInt(x, 10)
-		return s, nil
-	case uint64:
-		s := strconv.FormatUint(x, 10)
-		return s, nil
-	case float64:
-		if t.NumberKind == reflect.Float32 {
-			decimalText, err := DecimalText(float32(x))
-			return decimalText, err
-		}
-		decimalText, err := DecimalText(x)
-		return decimalText, err
+	s, ok := normalizedScalar(t.Type, n)
+	if !ok {
+		err := fmt.Errorf("%s value %s has no canonical text", t.Type, gowalker.TypeText(reflect.TypeOf(n)))
+		return "", err
 	}
-	err := fmt.Errorf("%s value %s has no canonical text", t.Type, gowalker.TypeText(reflect.TypeOf(n)))
-	return "", err
+	sCanonicalText, err := s.CanonicalText(t)
+	return sCanonicalText, err
 }
 
 func joinKeyTexts(texts []string) string {

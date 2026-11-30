@@ -584,6 +584,21 @@ func (SQLiteDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema {
 	return scalarElement
 }
 
+// checkTermsFacet keys every terms facet.
+func (SQLiteDialect) checkTermsFacet(*FieldSchema) error { return nil }
+
+// nanLast is expr: SQLite stores a float's NaN as NULL, and a decimal
+// column holds no NaN (readsAsNull).
+func (SQLiteDialect) nanLast(expr string, _ core.FieldType) string { return expr }
+
+// nanOrdered is comparison: SQLite holds no NaN.
+func (SQLiteDialect) nanOrdered(_ *FieldSchema, _ string, _ bool, comparison string) string {
+	return comparison
+}
+
+// sortClasses is nil: SQLite's lists read no segments.
+func (SQLiteDialect) sortClasses(CursorKey, string) []keyClass { return nil }
+
 // numberKey reads a number member's JSON literal as written through
 // parse_decimal, which json_extract would round to a double, and a REAL
 // column through parse_decimal (a double) or parse_decimal_float32 (a

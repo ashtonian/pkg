@@ -3,6 +3,7 @@
 package corpus
 
 import (
+	"cmp"
 	"database/sql"
 	"reflect"
 	"slices"
@@ -28,8 +29,14 @@ func canonicalOrder(t *testing.T, engine Engine) {
 			return
 		}
 		columnType := func(c ordertest.Case) string { return c.Postgres }
-		if b.engine == SQLite {
+		switch b.engine {
+		case SQLite:
 			columnType = func(c ordertest.Case) string { return c.SQLite }
+		case Cockroach:
+			columnType = func(c ordertest.Case) string {
+				s := cmp.Or(c.Cockroach, c.Postgres)
+				return s
+			}
 		}
 		runCanonicalOrderSQL(t, b.db(t), b.dialect, ordertest.Cases(), columnType)
 	})
@@ -109,6 +116,11 @@ func runCanonicalOrderSQL(t *testing.T, db *sql.DB, d filter.Dialect, cases []or
 				field := &filter.FieldSchema{ExternalName: "v", Table: table, Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind, Facetable: true}
 				schema := &filter.ResourceSchema{Name: table, Fields: map[string]*filter.FieldSchema{"v": field}}
 				q, err := filter.BuildFacetQuery(schema, d, "1=1", nil, []filter.FacetRequest{{Field: "v", Limit: len(c.Values)}})
+				if refusesFloat32Terms(d, c.Type) {
+					require.ErrorIs(t, err, filter.ErrUnsupportedDialect)
+					require.ErrorIs(t, filter.CheckFacets(schema, d), filter.ErrUnsupportedDialect)
+					return
+				}
 				require.NoError(t, err)
 				results := queryFacets(t, db, q.SQL, q.Args...)
 				require.Len(t, results, 1)
@@ -130,6 +142,19 @@ func runCanonicalOrderSQL(t *testing.T, db *sql.DB, d filter.Dialect, cases []or
 			}
 		})
 	}
+}
+
+// refusesFloat32Terms reports whether d refuses a terms facet on values of
+// type t: CockroachDB, which has no float32 to render a float32's key from
+// (filter.CockroachDialect).
+func refusesFloat32Terms(d filter.Dialect, t core.TypeInfo) bool {
+	_, cockroach := d.(filter.CockroachDialect)
+	elem := t.Type
+	if elem == core.FieldTypeArray {
+		elem = t.Elem
+	}
+	ok := cockroach && elem == core.FieldTypeFloat && t.NumberKind == reflect.Float32
+	return ok
 }
 
 // runCanonicalOrderMemory holds the Memory engine to each case's order as
@@ -174,9 +199,7 @@ func runCanonicalOrderMemory(t *testing.T, b sqlBackend, cases []ordertest.Case)
 			}
 			held := make([]any, null)
 			for i, s := range stored {
-				var err error
-				held[i], err = filter.KeyValue(key, s)
-				require.NoError(t, err, "%#v", s)
+				held[i] = parsetest.KeyValue(t, key, s)
 				resumed := parsetest.ResumeKeyValue(t, key, scanned[i])
 				got, err := filter.CompareKeyValues(key, resumed, held[i])
 				require.NoError(t, err, "%#v resumed as %#v", scanned[i], resumed)

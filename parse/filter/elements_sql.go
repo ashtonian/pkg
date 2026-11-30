@@ -152,6 +152,33 @@ func bindElement(n *FilterNode, elem *FieldSchema) *FilterNode {
 	return element
 }
 
+// checkElementPaths refuses n, a JSON array document's `$some` / `$none`
+// condition, where a field it names is no element path, as rebaseElements
+// refuses it: every field reads the element, but a scalar array's element
+// field, which its own `$some` / `$none` binds.
+func checkElementPaths(n *FilterNode) error {
+	if n == nil {
+		return nil
+	}
+	f := n.Field
+	if f != nil && !isElement(f) && !isElementPath(f) {
+		err := notElementPath(f)
+		return err
+	}
+	for _, c := range n.Children {
+		err := checkElementPaths(c)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func notElementPath(f *FieldSchema) error {
+	err := fmt.Errorf("field %s is not an element path", f.ExternalName)
+	return err
+}
+
 // rebaseElements is n with its element paths reading value, the element. A
 // scalar array's element field inside is bound by its own `$some` /
 // `$none`.
@@ -160,7 +187,7 @@ func rebaseElements(n *FilterNode, value string, moved map[*FieldSchema]*FieldSc
 	f := n.Field
 	if f != nil && !isElement(f) {
 		if !isElementPath(f) {
-			err := fmt.Errorf("field %s is not an element path", f.ExternalName)
+			err := notElementPath(f)
 			return nil, err
 		}
 		m, ok := moved[f]

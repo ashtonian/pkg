@@ -42,6 +42,8 @@ func kindTitle(k Kind) string {
 		return "SQLite"
 	case Postgres:
 		return "PostgreSQL"
+	case Cockroach:
+		return "CockroachDB"
 	case Memory:
 		return "Memory"
 	}

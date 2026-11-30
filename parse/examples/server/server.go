@@ -15,38 +15,19 @@ import (
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/parsehttp"
-)
-
-// Product is the resource: its tags declare what clients may filter, sort,
-// facet, search and patch.
-type Product struct {
-	ID        string         `json:"id"         db:"id"         parse:"filter,sort"`
-	Name      string         `json:"name"       db:"name"       parse:"filter,sort,patch" filter_ops:"eq,ilike,contains" label:"Name"`
-	Category  string         `json:"category"   db:"category"   parse:"filter,facet,patch" facet:"terms:10" enum:"electronics,clothing,books,home" label:"Category"`
-	Price     float64        `json:"price"      db:"price"      parse:"filter,sort,facet,patch" filter_ops:"gte,lte" facet:"range:0-50,50-100,100+" label:"Price"`
-	Labels    map[string]any `json:"labels"     db:"labels"     parse:"filter,patch" indexed:"true"`
-	CreatedAt time.Time      `json:"created_at" db:"created_at" parse:"filter,sort" sort_default:"desc"`
-}
-
-const (
-	// productsPath is the products collection; one product is below it.
-	productsPath    = "/api/products"
-	defaultPageSize = 25
-	maxPageSize     = 100
-	// maxPatchIDs bounds a batch patch as maxPageSize bounds a list page:
-	// the answer carries every updated row.
-	maxPatchIDs = maxPageSize
+	"github.com/ashtonian/pkg/parse/patch"
 )
 
 // The example's own error codes. Parse's catalog (parse.Codes) holds request
 // errors; whether a row exists, or the server failed, is the application's
 // to say.
 const (
-	codeBadRequest = "E4001"
-	codeNotFound   = "E4004"
-	codeInternal   = "E5001"
-	codeNotReady   = "E5003" // the database does not answer
-	codeTimeout    = "E5004" // the request timeout expired
+	codeBadRequest      = "E4001"
+	codeUnauthenticated = "E4010" // no bearer token, or one that does not verify
+	codeNotFound        = "E4004"
+	codeInternal        = "E5001"
+	codeNotReady        = "E5003" // the database does not answer
+	codeTimeout         = "E5004" // the request timeout expired
 )
 
 // database is what the server needs of the database it runs on, which
@@ -61,10 +42,15 @@ type database interface {
 // over GET and, for a filter too large for a URL, as a POST body to the same
 // path; OPTIONS facets; PATCH merge patches of one product or of the
 // products a batch's id[] keys name; GET schema discovery of one resource or
-// of all of them. It also answers a readiness probe.
+// of all of them. Each needs a bearer token, and serves the tenant it names
+// alone. It also answers a readiness probe, which needs none.
 type server struct {
-	db             database
-	products       *parse.Resource[Product]
+	db       database
+	products *parse.Resource[Product]
+	tokens   *tokens
+	// policies are what each role may write; a role without one writes
+	// every patchable path.
+	policies       map[role]*patch.PatchPolicyConstraints
 	log            *slog.Logger
 	requestTimeout time.Duration
 	// report is the parsehttp hook every response is written with.
@@ -79,46 +65,98 @@ const (
 	readyRoute   = "GET /readyz"
 )
 
-// newProducts is the products resource on p, built once at startup.
-func newProducts(p *parse.Provider) (*parse.Resource[Product], error) {
-	products, err := parse.NewResource[Product](p, "products", parse.PageSize(defaultPageSize, maxPageSize))
-	if err != nil {
-		return nil, fmt.Errorf("products resource: %w", err)
-	}
-	return products, nil
-}
-
-// newServer serves the routes on products, a resource of db's provider,
-// each request under requestTimeout and logged once; newRequestID mints
-// the ID of a request that arrives without one.
-func newServer(db database, products *parse.Resource[Product], log *slog.Logger, requestTimeout time.Duration, newRequestID func() string) (http.Handler, error) {
+// newServer serves the routes on cat, resources of db's provider, to the
+// requests whose bearer token tokens verifies, each request under
+// requestTimeout and logged once; newRequestID mints the ID of a request
+// that arrives without one.
+func newServer(db database, cat catalog, tokens *tokens, log *slog.Logger, requestTimeout time.Duration, newRequestID func() string) (http.Handler, error) {
 	if requestTimeout <= 0 {
 		return nil, fmt.Errorf("request timeout must be positive")
 	}
+	// Suppliers are served for schema discovery alone: a client reads the
+	// document of the relation's target to build its filters.
 	reg := parse.NewSchemaRegistry()
-	err := parse.RegisterResource(reg, products)
+	err := parse.RegisterResource(reg, cat.products)
+	if err == nil {
+		err = parse.RegisterResource(reg, cat.suppliers)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("schema registry: %w", err)
 	}
 	// A path segment per key column, so a resource keyed by several columns
 	// routes as products, keyed by id, do.
-	item, err := parsehttp.ItemPattern(products)
+	item, err := parsehttp.ItemPattern(cat.products)
 	if err != nil {
 		return nil, fmt.Errorf("products item route: %w", err)
 	}
-	s := &server{db: db, products: products, log: log, requestTimeout: requestTimeout}
+	policies, err := writePolicies(cat.products)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{db: db, products: cat.products, tokens: tokens, policies: policies, log: log, requestTimeout: requestTimeout}
 	s.report = parsehttp.WithErrorHandler(s.responseFailed)
 	mux := http.NewServeMux()
-	mux.HandleFunc(schemaRoute, parsehttp.SchemaHandler(reg, s.report))
-	mux.HandleFunc(schemasRoute, parsehttp.SchemaListHandler(reg, s.report))
+	mux.Handle(schemaRoute, s.authenticate(anyPrincipal(parsehttp.SchemaHandler(reg, s.report))))
+	mux.Handle(schemasRoute, s.authenticate(anyPrincipal(parsehttp.SchemaListHandler(reg, s.report))))
 	mux.HandleFunc(readyRoute, s.ready)
-	mux.HandleFunc("GET "+productsPath, s.list)
-	mux.HandleFunc("POST "+productsPath, s.list)
-	mux.HandleFunc("OPTIONS "+productsPath, s.facets)
-	mux.HandleFunc("PATCH "+productsPath, s.patchMany)
-	mux.HandleFunc("PATCH "+productsPath+"/"+item, s.patch)
+	mux.Handle("GET "+productsPath, s.authenticate(s.list))
+	mux.Handle("POST "+productsPath, s.authenticate(s.list))
+	mux.Handle("OPTIONS "+productsPath, s.authenticate(s.facets))
+	mux.Handle("PATCH "+productsPath, s.authenticate(s.patchMany))
+	mux.Handle("PATCH "+productsPath+"/"+item, s.authenticate(s.patch))
 	logged := requestLog{log: log, newID: newRequestID, routes: mux, traceRoutes: map[string]bool{schemaRoute: true, schemasRoute: true, readyRoute: true}}
 	return logged.wrap(s.withDeadline(mux)), nil
+}
+
+// authenticated is the handler of a route that needs a credential: it is
+// served only with the principal the request's bearer token names, so no
+// handler can run without a tenant to scope its work to.
+type authenticated func(w http.ResponseWriter, r *http.Request, p principal)
+
+// anyPrincipal serves h to every authenticated request: schema discovery
+// is the same document for every tenant.
+func anyPrincipal(h http.HandlerFunc) authenticated {
+	return func(w http.ResponseWriter, r *http.Request, _ principal) { h(w, r) }
+}
+
+// authenticate serves next to a request whose bearer token verifies, its
+// principal noted on every entry logged under it. Any other request is 401
+// E4010 with a Bearer challenge (RFC 6750 §3): bare when the request
+// carried no token, error="invalid_token" when its token did not verify.
+func (s *server) authenticate(next authenticated) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.tokens.verify(bearerToken(r.Header.Get("Authorization")))
+		if err != nil {
+			s.unauthenticated(w, r, err)
+			return
+		}
+		noteAuthenticated(r.Context(), p)
+		next(w, r, p)
+	})
+}
+
+func (s *server) unauthenticated(w http.ResponseWriter, r *http.Request, err error) {
+	s.log.DebugContext(r.Context(), "request not authenticated", slog.Any("error", err))
+	challenge := `Bearer realm="` + serviceName + `"`
+	message := "the bearer token is not valid"
+	switch {
+	case errors.Is(err, errNoCredential):
+		message = "a bearer token is required"
+	case errors.Is(err, errExpiredCredential):
+		challenge += `, error="invalid_token", error_description="the token has expired"`
+		message = "the bearer token has expired"
+	default:
+		challenge += `, error="invalid_token"`
+	}
+	w.Header().Set("WWW-Authenticate", challenge)
+	s.writeJSON(w, r, http.StatusUnauthorized, parsehttp.Body{Code: codeUnauthenticated, Message: message})
+}
+
+// scope holds a request's work to its principal's tenant: the tenant floor
+// of every resource the request reaches, its relations' included.
+func scope(p principal) parse.Scope {
+	sc := parse.Scope{Tenant: p.Tenant}
+	return sc
 }
 
 // withDeadline serves each request under the request timeout. The deadline
@@ -133,7 +171,7 @@ func (s *server) withDeadline(next http.Handler) http.Handler {
 	})
 }
 
-func (s *server) list(w http.ResponseWriter, r *http.Request) {
+func (s *server) list(w http.ResponseWriter, r *http.Request, p principal) {
 	req, err := parsehttp.ParseList(r, s.products)
 	if err != nil {
 		s.fail(w, r, err)
@@ -141,7 +179,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	}
 	// The list selects the columns the request's field mask names and the
 	// ones its page needs; each item carries the masked members alone.
-	page, err := s.products.ListPartial(r.Context(), req, parse.Scope{})
+	page, err := s.products.ListPartial(r.Context(), req, scope(p))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -152,13 +190,13 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) facets(w http.ResponseWriter, r *http.Request) {
+func (s *server) facets(w http.ResponseWriter, r *http.Request, p principal) {
 	req, err := parsehttp.ParseFacets(r, s.products)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	counts, err := s.products.Facets(r.Context(), req, parse.Scope{})
+	counts, err := s.products.Facets(r.Context(), req, scope(p))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -190,8 +228,9 @@ type readyAnswer struct {
 }
 
 // patch applies a merge patch to the product its item route's key names, a
-// path segment per key column.
-func (s *server) patch(w http.ResponseWriter, r *http.Request) {
+// path segment per key column. Another tenant's product is one the tenant
+// floor does not reach: 404, as a product that does not exist.
+func (s *server) patch(w http.ResponseWriter, r *http.Request, p principal) {
 	_, ok := s.patchQuery(w, r)
 	if !ok {
 		return
@@ -210,7 +249,7 @@ func (s *server) patch(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	items, err := s.update(r, parse.ByKey(key))
+	items, err := s.update(r, p, parse.ByKey(key))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -225,7 +264,7 @@ func (s *server) patch(w http.ResponseWriter, r *http.Request) {
 // patchMany applies one merge patch to the products its id[] keys name. A
 // key with no product is a failed item, not a failed request, and so is a
 // text the key column cannot hold, which names no product.
-func (s *server) patchMany(w http.ResponseWriter, r *http.Request) {
+func (s *server) patchMany(w http.ResponseWriter, r *http.Request, p principal) {
 	q, ok := s.patchQuery(w, r, "id[]")
 	if !ok {
 		return
@@ -255,7 +294,7 @@ func (s *server) patchMany(w http.ResponseWriter, r *http.Request) {
 	var items []Product
 	if len(keys) > 0 {
 		var err error
-		items, err = s.update(r, parse.ByKeys(keys...))
+		items, err = s.update(r, p, parse.ByKeys(keys...))
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -263,8 +302,8 @@ func (s *server) patchMany(w http.ResponseWriter, r *http.Request) {
 	}
 	res := parsehttp.PatchAnswer[Product]{Updated: items}
 	updated := make(map[string]bool, len(items))
-	for _, p := range items {
-		updated[p.ID] = true
+	for _, item := range items {
+		updated[item.ID] = true
 	}
 	for _, id := range ids {
 		if !updated[id] {
@@ -299,15 +338,22 @@ func (s *server) patchQuery(w http.ResponseWriter, r *http.Request, accepted ...
 	return nil, false
 }
 
-// update applies the request's merge patch to target's products and returns
-// the rows the target matched, as the update left them: those it wrote, and
-// those a patch of what they already hold or an empty patch left.
-func (s *server) update(r *http.Request, target parse.Target) ([]Product, error) {
-	parsed, err := parsehttp.ParsePatch(r, s.products)
+// update applies the request's merge patch to target's products of p's
+// tenant and returns the rows the target matched, as the update left them:
+// those it wrote, and those a patch of what they already hold or an empty
+// patch left. A patch writing a path p's role may not is E2084, refused
+// before any statement runs.
+func (s *server) update(r *http.Request, p principal, target parse.Target) ([]Product, error) {
+	var opts []parse.PatchOption
+	policy := s.policies[p.Role]
+	if policy != nil {
+		opts = append(opts, parse.WithPatchPolicy(policy, nil))
+	}
+	parsed, err := parsehttp.ParsePatch(r, s.products, opts...)
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.products.Update(r.Context(), parsed, target, parse.Scope{})
+	res, err := s.products.Update(r.Context(), parsed, target, scope(p))
 	if err != nil {
 		return nil, err
 	}

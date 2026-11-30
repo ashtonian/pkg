@@ -53,9 +53,9 @@ func keyNode(norm *FilterParser, schema *ResourceSchema, c *PolicyConstraint) (*
 			}
 			single.Value = values
 		}
-		var node *FilterNode
-		node, err = constraintToNode(norm, schema, &single)
-		return node, err
+		var toNode *FilterNode
+		toNode, err = constraintToNode(norm, schema, &single)
+		return toNode, err
 	}
 	fields := make([]*FieldSchema, len(c.Fields))
 	for i, name := range c.Fields {
@@ -90,8 +90,8 @@ func keyNode(norm *FilterParser, schema *ResourceSchema, c *PolicyConstraint) (*
 			_, v, err := policyValue(norm, field, OpEq, k[j])
 			if err != nil {
 				if c.UnknownIfInvalid {
-					node := unknownNode()
-					return node, nil
+					filterNode := unknownNode()
+					return filterNode, nil
 				}
 				err = policyFault(field.ExternalName, err)
 				return nil, err
@@ -185,23 +185,36 @@ func (ks *KeySet) expand() *FilterNode {
 	return disjunction
 }
 
+// checkKeySet refuses a key set no statement renders and no plan
+// evaluates (CompileFilter): one of no table, of fewer than two columns,
+// of no keys, or of columns of several tables.
+func checkKeySet(ks *KeySet) error {
+	if ks == nil || len(ks.Fields) < 2 || len(ks.Keys) == 0 || ks.Table == "" {
+		err := fmt.Errorf("%w: key set node has no table, columns or keys", ErrPolicyInvalid)
+		return err
+	}
+	for _, f := range ks.Fields {
+		if f.Table != ks.Fields[0].Table {
+			err := fmt.Errorf("%w: key set spans %s and %s", ErrPolicyInvalid, ks.Fields[0].Table, f.Table)
+			return err
+		}
+	}
+	return nil
+}
+
 // buildKeySet compiles an OpKeyIn node: the row value of its columns IN the
 // set, bound as one parameter whatever its length (Dialect.KeyIn).
 func (b *SQLBuilder) buildKeySet(s *buildState, node *FilterNode) (string, error) {
 	ks := node.Keys
-	if ks == nil || len(ks.Fields) < 2 || len(ks.Keys) == 0 || ks.Table == "" {
-		err := fmt.Errorf("%w: key set node has no table, columns or keys", ErrPolicyInvalid)
+	err := checkKeySet(ks)
+	if err != nil {
 		return "", err
 	}
 	columns := make([]string, len(ks.Fields))
 	types := make([]core.TypeInfo, len(ks.Fields))
 	for i, f := range ks.Fields {
-		if f.Table != ks.Fields[0].Table {
-			err := fmt.Errorf("%w: key set spans %s and %s", ErrPolicyInvalid, ks.Fields[0].Table, f.Table)
-			return "", err
-		}
 		if b.exprs.computes(f) {
-			err := fmt.Errorf("%w: key set column %s is computed", ErrPolicyInvalid, f.ExternalName)
+			err = fmt.Errorf("%w: key set column %s is computed", ErrPolicyInvalid, f.ExternalName)
 			return "", err
 		}
 		columns[i], types[i] = f.Column, core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}
@@ -213,6 +226,11 @@ func (b *SQLBuilder) buildKeySet(s *buildState, node *FilterNode) (string, error
 // keyText is the compact JSON array of the expressions' texts, the text
 // core.KeyText gives a key of several columns.
 func (d PostgresDialect) keyText(exprs []string) string {
+	keyText := pgKeyText(d, exprs)
+	return keyText
+}
+
+func pgKeyText(d postgresFamily, exprs []string) string {
 	texts := make([]string, len(exprs))
 	for i, e := range exprs {
 		texts[i] = d.textKey(e)

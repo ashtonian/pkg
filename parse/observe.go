@@ -4,13 +4,14 @@ import "github.com/ashtonian/pkg/parse/core"
 
 // Observer is told of each stage a provider runs (core.Observer). A
 // provider takes one when it is opened (parsesql.Observer,
-// parsepgx.Observer, parsememory.Observer) and reports to it the stages of
-// every resource's requests on it, in a transaction (In) or not, so no
-// resource can be left unobserved, and the begin, commit and rollback of
-// every transaction it begins (Provider.Begin). A transaction the
-// application began and wrapped (parsesql.Tx, parsepgx.Tx, parsememory.Tx)
-// settles without the provider, so its commit and rollback are not
-// reported.
+// parsepgx.Observer, parsecrdb.Observer, parsememory.Observer) and reports
+// to it the stages of every resource's requests on it, in a transaction
+// (In) or not, so no resource can be left unobserved, and the begin,
+// commit and rollback of every transaction it begins (Provider.Begin). A
+// transaction the application began and wrapped (parsesql.Tx, parsepgx.Tx,
+// parsecrdb.Tx, parsememory.Tx), or a follower read
+// (parsecrdb.FollowerRead), settles without the provider, so its commit
+// and rollback are not reported.
 type Observer = core.Observer
 
 // Stage is one stage a provider runs (core.Stage).

@@ -240,9 +240,18 @@ func ListStartParam(n int) ListOption {
 
 // ListResult contains the composed SQL fragments.
 type ListResult struct {
-	Fragment   string // WHERE … ORDER BY … LIMIT n, appended to SELECT … FROM <table>
-	Where      string
-	OrderBy    string
+	// Fragment is WHERE … ORDER BY … LIMIT n, appended to SELECT … FROM
+	// <table>, the schema's Name. On a dialect whose indexes order a sort
+	// key's classes apart from the walk, CockroachDB's NULLs and NaNs, it
+	// also selects the rows whose key is among the first page of each
+	// class's rows in index order, so the page reads a page per class
+	// rather than every row the filter selects.
+	Fragment string
+	// Where and OrderBy are the page's predicate and order alone, on every
+	// dialect.
+	Where   string
+	OrderBy string
+	// Args bind Fragment and Where.
 	Args       []any
 	FetchLimit int
 	Limit      int
@@ -476,9 +485,14 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 	paramIdx := c.startParam + filterSQL.ParamCount
 
 	whereParts := []string{filterSQL.Where}
+	// matched selects the matched population, the filter and the search: a
+	// segment's rows (sortSplit.in) are among them.
+	matched := []string{filterSQL.Where}
 
+	var bounds *seekBounds
 	if c.token != nil {
-		seek, err := seekPredicate(d, keys, c.token, func(v any) string {
+		var b seekBounds
+		b, err = bindSeek(d, keys, c.token, func(v any) string {
 			paramIdx++
 			args = append(args, v)
 			bind := d.Placeholder(paramIdx)
@@ -487,7 +501,8 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		whereParts = append(whereParts, seek)
+		bounds = &b
+		whereParts = append(whereParts, seekFrom(d, keys, c.token.Reverse, b))
 	}
 
 	// Search — WHERE-only, ANDed after filter + cursor. Never reorders the
@@ -499,6 +514,7 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 		}
 		if sc != nil {
 			whereParts = append(whereParts, sc.Where)
+			matched = append(matched, sc.Where)
 			args = append(args, sc.Args...)
 			// paramIdx is not read past this point — search is the last
 			// param consumer — so no increment is needed here.
@@ -520,6 +536,18 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 	fetchLimit := c.limit + 1
 
 	parts := []string{"WHERE " + where}
+	// Where no index orders the keyset as the walk does, the page is read
+	// from the segments one does, a page each, rather than by sorting
+	// every row the filter selects. The fragment keeps Where whole, so its
+	// every placeholder is read and a segment reads the same arguments.
+	split := splitSort(d, lq.filterSchema.Name, keys, lq.keys)
+	if split != nil {
+		segments, err := split.in(matched, plan.Reverse, bounds, fetchLimit)
+		if err != nil {
+			return nil, err
+		}
+		parts[0] = "WHERE " + strings.Join(append(slices.Clone(whereParts), segments), " AND ")
+	}
 	if orderBy != "" {
 		parts = append(parts, orderBy)
 	}

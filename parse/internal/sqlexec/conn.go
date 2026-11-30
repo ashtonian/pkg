@@ -50,7 +50,10 @@ type Conn interface {
 	// returned. On a database it begins one of its own and commits or
 	// rolls it back; in a transaction it takes a savepoint, released or
 	// rolled back to, so the caller's transaction keeps nothing apply wrote
-	// when it fails and stays usable. Every settling statement runs under
+	// when it fails and stays usable, unless the database aborted the whole
+	// transaction and refuses the rollback to the savepoint (CockroachDB's
+	// 40001 once the transaction has read or written), whose failure the
+	// error joins. Every settling statement runs under
 	// Settle with the settle timeout. An error means nothing apply wrote is
 	// kept, unless errors.Is(err, parse.ErrCommitUnknown). apply's error is
 	// returned as it is, joined with the failure of the statements that
@@ -58,7 +61,9 @@ type Conn interface {
 	// error does on its way out. Each statement that begins or settles the
 	// transaction or savepoint is a stage of op, named as its failure is,
 	// and apply is given the request its statements are stages of: op,
-	// or, from a provider that retries the transaction, the attempt's.
+	// or, from a provider that runs a transaction of its own again
+	// (parsecrdb), the attempt's, whose Attempt is 2 on, apply then
+	// running once per attempt and discarding what an earlier one kept.
 	Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(tx Conn, op backend.Request) error) error
 	// Snapshot runs read with every statement it sends reading one
 	// snapshot of the database. read sends what it must read before it can
@@ -74,7 +79,7 @@ type Conn interface {
 	// parse.ErrSnapshotIsolation before any of read's rows reach a sink.
 	// Each statement that begins, checks or ends the snapshot is a stage
 	// of op, and read is given the request its statements are stages of,
-	// as Transact's apply is.
+	// and run once per attempt, as Transact's apply is.
 	Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(s Sender, op backend.Request) ([]Step, error)) error
 }
 

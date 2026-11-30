@@ -9,6 +9,7 @@ require (
 	github.com/ashtonian/pkg/parse v0.21.0 // x-release-please-version
 	github.com/ashtonian/pkg/parse/client v0.2.0
 	github.com/ashtonian/pkg/parse/client/resource v0.0.0-00010101000000-000000000000
+	github.com/ashtonian/pkg/parse/parsecrdb v0.21.0 // x-release-please-version
 	github.com/ashtonian/pkg/parse/parsememory v0.21.0 // x-release-please-version
 	github.com/ashtonian/pkg/parse/parsepgx v0.21.0 // x-release-please-version
 	github.com/ashtonian/pkg/parse/parsesql v0.21.0 // x-release-please-version
@@ -20,6 +21,7 @@ require (
 	github.com/ashtonian/pkg/gowalker v0.10.0 // indirect
 	github.com/ashtonian/pkg/httpx v0.6.0 // indirect
 	github.com/ashtonian/pkg/jsonvalue v0.1.0 // indirect
+	github.com/ashtonian/pkg/parse/internal/pgxconn v0.21.0 // indirect; x-release-please-version
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
@@ -55,7 +57,7 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.62.0 // indirect
+	modernc.org/sqlite v1.63.0 // indirect
 )
 
 // The example runs against the Parse working tree it sits in, and its Go
@@ -64,6 +66,8 @@ replace (
 	github.com/ashtonian/pkg/parse => ../..
 	github.com/ashtonian/pkg/parse/client => ../../client
 	github.com/ashtonian/pkg/parse/client/resource => ../../client/resource
+	github.com/ashtonian/pkg/parse/internal/pgxconn => ../../internal/pgxconn
+	github.com/ashtonian/pkg/parse/parsecrdb => ../../parsecrdb
 	github.com/ashtonian/pkg/parse/parsememory => ../../parsememory
 	github.com/ashtonian/pkg/parse/parsepgx => ../../parsepgx
 	github.com/ashtonian/pkg/parse/parsesql => ../../parsesql

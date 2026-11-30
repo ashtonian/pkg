@@ -276,22 +276,46 @@ func (def *tableDef) record(row Row) (*record, error) {
 			err = fmt.Errorf("column %s: %w", c.name, err)
 			return nil, err
 		}
-		values[i] = stored
+		values[i] = holding(c.typ, stored)
 	}
 	rec := &record{values: values}
-	for _, at := range def.key {
-		c, v := def.columns[at], rec.value(at)
-		if isNull(v) {
-			err := fmt.Errorf("key column %s: NULL", c.name)
-			return nil, err
-		}
-		_, err := core.CompareCanonical(c.typ, v, v)
-		if err != nil {
-			err = fmt.Errorf("key column %s: %w", c.name, err)
-			return nil, err
-		}
+	keys, err := def.keyOf(rec)
+	if err != nil {
+		return nil, err
 	}
+	rec.keys = keys
 	return rec, nil
+}
+
+// keyOf is the key rec holds: each key column's value as the Scalar it
+// compares as in its column's type (keyScalar). A NULL key column, and a
+// value its type cannot order, is an error.
+func (def *tableDef) keyOf(rec *record) ([]core.Scalar, error) {
+	keys := make([]core.Scalar, len(def.key))
+	for i, at := range def.key {
+		s, err := keyScalar(def.columns[at], rec.value(at))
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = s
+	}
+	return keys, nil
+}
+
+// keyScalar is stored, a key column c's value in its storage form, as the
+// Scalar it compares as (core.StoredScalarOf): a value of no declared type
+// as the scalar it is. NULL is an error.
+func keyScalar(c column, stored any) (core.Scalar, error) {
+	s, present, err := core.StoredScalarOf(c.typ, stored)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("key column %s: %w", c.name, err)
+		return core.Scalar{}, err
+	case !present:
+		err = fmt.Errorf("key column %s: NULL", c.name)
+		return core.Scalar{}, err
+	}
+	return s, nil
 }
 
 // checkHolds refuses v, a stored value, when its column's type t orders
@@ -308,23 +332,40 @@ func checkHolds(t core.TypeInfo, v any) error {
 	return err
 }
 
-// probe is a record holding key at def's key positions, for a lookup by
-// key: each value normalized as its column's type (core.NormalizeKey) and
-// in its storage form.
+// probe is a record holding key alone, for a lookup by key in the table's
+// tree: each value normalized as its column's type (core.NormalizeKey).
 func (def *tableDef) probe(key parse.Key) (*record, error) {
 	normalized, err := core.NormalizeKey(def.keyTypes(), key)
 	if err != nil {
 		return nil, err
 	}
-	rec := &record{values: make([]any, len(def.columns))}
-	for i, at := range def.key {
-		rec.values[at], err = core.StorageValue(def.columns[at].typ, normalized[i])
+	keys, err := def.normalizedKey(normalized)
+	if err != nil {
+		return nil, err
+	}
+	rec := &record{keys: keys}
+	return rec, nil
+}
+
+// normalizedKey is the key a row holding normalized, the values of the
+// first len(normalized) key columns each normalized as its column's type
+// (core.NormalizeKey), is keyed by: each in its storage form, read as
+// keyOf reads a written row's.
+func (def *tableDef) normalizedKey(normalized core.Key) ([]core.Scalar, error) {
+	keys := make([]core.Scalar, len(normalized))
+	for i, v := range normalized {
+		c := def.columns[def.key[i]]
+		stored, err := core.StorageValue(c.typ, v)
 		if err != nil {
-			err = fmt.Errorf("key column %s: %w", def.columns[at].name, err)
+			err = fmt.Errorf("key column %s: %w", c.name, err)
+			return nil, err
+		}
+		keys[i], err = keyScalar(c, stored)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return rec, nil
+	return keys, nil
 }
 
 // Txn is a transaction of the application's own: it holds the writer from

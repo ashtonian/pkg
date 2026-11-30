@@ -2,11 +2,8 @@ package filter
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
-	"slices"
-	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/parse/core"
@@ -53,7 +50,8 @@ func truthOf(b bool) Truth {
 //   - booleans as bool;
 //   - documents decoded from JSON (map[string]any, []any, string, bool, nil,
 //     json.Number);
-//   - arrays as []any of their elements, each in its element type's domain;
+//   - arrays as []any of their elements, each in its element type's
+//     domain, or as the Document DecodeArray reads them into;
 //   - a geo field's JSONB point as a document, or its JSON text, whose lat
 //     and lon members (GeoFieldConfig's keys) hold numbers, or strings
 //     holding numbers as PostgreSQL casts them to float8; a member missing,
@@ -125,16 +123,18 @@ func (c ColumnRef) String() string {
 // as NULL. Columns read through ColumnValue, paths through PathValue.
 type ColumnRow func(column ColumnRef) (value any, ok bool)
 
-// Value reads f from the row's columns.
+// Value reads f from the row's columns. It reads the column as column
+// does, in line: it runs for every row a filter reads, and the call is too
+// large to inline.
 func (r ColumnRow) Value(f *FieldSchema) (any, bool, error) {
 	column := f.ColumnRef()
 	if column.Column == "" && column.Expr == "" {
-		err := fmt.Errorf("field %s names no column", f.ExternalName)
+		err := columnError(f, column)
 		return nil, false, err
 	}
 	v, ok := r(column)
 	if !ok {
-		err := fmt.Errorf("field %s: the row has no column %q", f.ExternalName, column)
+		err := columnError(f, column)
 		return nil, false, err
 	}
 	if f.Path != nil {
@@ -145,54 +145,75 @@ func (r ColumnRow) Value(f *FieldSchema) (any, bool, error) {
 	return columnValue, matched, err
 }
 
+// column is the Go value the row holds under the column f reads.
+func (r ColumnRow) column(f *FieldSchema) (any, error) {
+	column := f.ColumnRef()
+	if column.Column == "" && column.Expr == "" {
+		err := columnError(f, column)
+		return nil, err
+	}
+	v, ok := r(column)
+	if !ok {
+		err := columnError(f, column)
+		return nil, err
+	}
+	return v, nil
+}
+
+// columnError is why a row holds no value of f under column.
+func columnError(f *FieldSchema, column ColumnRef) error {
+	if column.Column == "" && column.Expr == "" {
+		err := fmt.Errorf("field %s names no column", f.ExternalName)
+		return err
+	}
+	err := fmt.Errorf("field %s: the row has no column %q", f.ExternalName, column)
+	return err
+}
+
 // ColumnValue is a stored column value v of field f in the domain Row
 // describes, and false for SQL NULL: a nil pointer, interface, map or slice,
-// or a driver.Valuer whose value is nil. A document is a Document's decoded
-// value, or decoded from its JSON text (string, []byte, json.RawMessage) or
-// encoding; an array's elements
-// normalize to f.Elem; a scalar is f's type's stored value
-// (core.StoredScalar: read as the database holds it, then normalized as a
-// stored value), so it compares as SQL compares it: a time.Time a driver
-// scans a DATE into as its day, a float's NaN after +Infinity.
+// or a driver.Valuer whose value is nil. A document is a Document (or
+// *Document) as it is, or decoded from its JSON text (string, []byte,
+// json.RawMessage) or encoding; an array's elements normalize to f.Elem,
+// held as a []any, and an array's Document (DecodeArray) is returned as it
+// is; a scalar is f's type's stored value (core.StoredScalar: read as the
+// database holds it, then normalized as a stored value), so it compares as
+// SQL compares it: a time.Time a driver scans a DATE into as its day, a
+// float's NaN after +Infinity. The value may be v's own — a Document, or a
+// []any whose every element is already its value — so the caller must not
+// change it.
 func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
-	v, err := core.Deref(v)
-	if err != nil {
-		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
-		return nil, false, err
-	}
-	if v == nil || isNilReference(v) {
-		return nil, false, nil
+	switch d := v.(type) {
+	case *Document:
+		if d == nil {
+			return nil, false, nil
+		}
+	case Document:
+	default:
+		var err error
+		v, err = core.Deref(v)
+		if err != nil {
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return nil, false, err
+		}
+		if v == nil || isNilReference(v) {
+			return nil, false, nil
+		}
 	}
 	switch {
 	case core.IsDocument(f.DataType):
-		doc, err := decodeDocument(v)
+		if holdsDocument(v) {
+			return v, true, nil
+		}
+		doc, err := decodedDocument(v)
 		if err != nil {
 			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
 			return nil, false, err
 		}
 		return doc, true, nil
 	case f.DataType == core.FieldTypeArray:
-		items, ok := core.AnySlice(v)
-		if !ok {
-			items, ok = jsonArray(v)
-		}
-		if !ok {
-			err = fmt.Errorf("field %s: an array column holds a slice or a JSON array, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
-			return nil, false, err
-		}
-		// A NULL element is no element, as the SQL element renderings skip
-		// it: a PostgreSQL array holds NULLs whatever the Go type is.
-		out := make([]any, 0, len(items))
-		for _, item := range items {
-			e, present, err := ColumnValue(&FieldSchema{ExternalName: f.ExternalName, DataType: f.Elem, NumberKind: f.NumberKind}, item)
-			if err != nil {
-				return nil, false, err
-			}
-			if present {
-				out = append(out, e)
-			}
-		}
-		return out, true, nil
+		arrayValue, ok, err := columnArrayValue(f, v)
+		return arrayValue, ok, err
 	case f.DataType == core.FieldTypeGeo || f.DataType == core.FieldTypeAny:
 		return v, true, nil
 	}
@@ -204,14 +225,124 @@ func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 	return scalar, present, nil
 }
 
-// jsonArray decodes an array held as JSON text, as SQLite stores one.
+// columnArrayValue is ColumnValue of v, a value of array column f other
+// than NULL: an array's Document (DecodeArray) as it is, otherwise a []any
+// of its elements, each normalized to f.Elem, with a NULL element no
+// element, as the SQL element renderings skip it (a PostgreSQL array holds
+// NULLs whatever the Go type is). A []any whose every element is already
+// its value is returned as it is, as a stored scalar is
+// (core.StoredScalar).
+func columnArrayValue(f *FieldSchema, v any) (any, bool, error) {
+	d, held := asDocument(v)
+	if held && d.columnElements() {
+		return d, true, nil
+	}
+	items, ok := core.AnySlice(v)
+	if !ok {
+		items, ok = jsonArray(v)
+	}
+	if !ok {
+		err := fmt.Errorf("field %s: an array column holds a slice or a JSON array, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, false, err
+	}
+	elements, held, err := columnElementValues(f, items)
+	if err != nil {
+		return nil, false, err
+	}
+	_, list := v.([]any)
+	if held && list {
+		return v, true, nil // v holds items; boxing them again would allocate
+	}
+	return elements, true, nil
+}
+
+// DecodeArray reads text, the JSON text of array column f's value as
+// SQLite and the memory store hold one, into the Document a filter, a facet
+// and ColumnValue read its elements from without decoding it again: each
+// element is the value ColumnValue normalizes it to, a NULL element none,
+// laid out with no pointer for the collector to scan. A store decodes each
+// row's once, as the row is written. It is an error for a field that is no
+// scalar array column, for an element type of no order (core.IsKeyType
+// false), which only a schema built by hand declares, for text that holds
+// no JSON array, and for an element of another type.
+func DecodeArray(f *FieldSchema, text string) (Document, error) {
+	reading := elementReading(f)
+	if reading != readColumn || !core.IsKeyType(f.Elem) {
+		err := fmt.Errorf("field %s: decode array: not a column array of an ordered element type (%s of %q)", f.ExternalName, f.DataType, f.Elem)
+		return Document{}, err
+	}
+	decoded, err := decodeJSON(text)
+	if err != nil {
+		err = fmt.Errorf("field %s: decode array: %w", f.ExternalName, err)
+		return Document{}, err
+	}
+	items, ok := decoded.([]any)
+	if !ok {
+		err = fmt.Errorf("field %s: decode array: the text holds no JSON array", f.ExternalName)
+		return Document{}, err
+	}
+	elements, _, err := columnElementValues(f, items)
+	if err != nil {
+		return Document{}, err
+	}
+	doc, err := arrayDocument(elementInfo(f), text, elements)
+	if err != nil {
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return Document{}, err
+	}
+	return doc, nil
+}
+
+// columnElementValues is items, an array column f's elements, each in its
+// element type's domain (ColumnValue), NULLs dropped; held reports items
+// is that already, and is returned as it is: out stays items until an
+// element is not.
+func columnElementValues(f *FieldSchema, items []any) (out []any, held bool, err error) {
+	elem := &FieldSchema{ExternalName: f.ExternalName, DataType: f.Elem, NumberKind: f.NumberKind}
+	for i, item := range items {
+		e, present, err := ColumnValue(elem, item)
+		if err != nil {
+			return nil, false, err
+		}
+		if out == nil && present && heldElement(e, item) {
+			continue
+		}
+		if out == nil {
+			out = make([]any, i, len(items))
+			copy(out, items[:i])
+		}
+		if present {
+			out = append(out, e)
+		}
+	}
+	if out == nil {
+		return items, true, nil
+	}
+	return out, false, nil
+}
+
+// heldElement reports e, an array element's value, is item, the element as
+// the list holds it: a scalar the list already holds as its value. A
+// document or list is never held, so no comparison is of values Go cannot
+// compare.
+func heldElement(e, item any) bool {
+	switch e.(type) {
+	case string, bool, int64, uint64, float64:
+		ok := e == item
+		return ok
+	}
+	return false
+}
+
+// jsonArray decodes an array held as JSON text, as SQLite stores one, or
+// as a Document.
 func jsonArray(v any) ([]any, bool) {
 	switch v.(type) {
-	case string, []byte, json.RawMessage:
+	case string, []byte, json.RawMessage, Document, *Document:
 	default:
 		return nil, false
 	}
-	doc, err := decodeDocument(v)
+	doc, err := decodedDocument(v)
 	if err != nil {
 		return nil, false
 	}
@@ -253,153 +384,69 @@ func isNilReference(v any) bool {
 //     WGS 84 geodesic distance (ST_DWithin on geography), $within and
 //     $intersects a box or polygon planar in lon/lat, boundary included. A
 //     point on native geometry or geography storage is an error (E2115).
+//
+// Evaluate compiles root (CompileFilter) and evaluates row, so it refuses
+// a filter CompileFilter refuses, whatever the row; a backend evaluating
+// many rows compiles the filter once.
 func Evaluate(root *FilterNode, row Row) (Truth, error) {
-	if root == nil {
-		return True, nil
+	compiled, err := CompileFilter(root)
+	if err != nil {
+		return False, err
 	}
-	truth, err := evaluate(root, row)
+	truth, err := compiled.Evaluate(row)
 	return truth, err
 }
 
-func evaluate(n *FilterNode, row Row) (Truth, error) {
-	if n == nil {
-		err := errors.New("filter: nil AST node")
-		return False, err
-	}
-	switch n.Op {
-	case OpAnd, OpOr:
-		logical, err := evaluateLogical(n, row)
-		return logical, err
-	case OpNot:
-		if len(n.Children) != 1 {
-			err := fmt.Errorf("filter: $not node has %d children, want 1", len(n.Children))
-			return False, err
-		}
-		t, err := evaluate(n.Children[0], row)
-		if err != nil || t == Unknown {
-			return t, err
-		}
-		truth := truthOf(t == False)
-		return truth, nil
-	case OpUnknown, OpRawSQL, OpMember:
-		return Unknown, nil
-	case OpKeyIn:
-		if n.Keys == nil {
-			err := errors.New("filter: key set node has no keys")
-			return False, err
-		}
-		truth, err := evaluate(n.Keys.expand(), row)
-		return truth, err
-	}
-	f := n.Field
-	if f == nil {
-		err := fmt.Errorf("filter: $%s condition has no field schema", n.Op)
-		return False, err
-	}
-	if f.Relation != nil {
-		err := unresolvableRelation(f, "is evaluated outside SQL only once resolved (ResolveMemberships)")
-		return False, err
-	}
-	if n.Op == OpSome || n.Op == OpNone {
-		elements, err := evaluateElements(n, row)
-		return elements, err
-	}
-	if isGeoOp(n.Op) && f.DataType == core.FieldTypeGeo {
-		geo, err := evaluateGeo(n, row)
-		return geo, err
-	}
-	v, present, err := row.Value(f)
-	if err != nil {
-		return False, err
-	}
-	leaf, err := compareLeaf(f, n.Op, n.Value, v, present)
-	return leaf, err
+// kleene is an $and's or an $or's truth as its children's are folded in:
+// a False child decides an $and, a True child an $or; otherwise an Unknown
+// child leaves it Unknown.
+type kleene struct {
+	decides Truth
+	unknown bool
 }
 
-// evaluateLogical applies Kleene AND / OR: a False (AND) or True (OR) child
-// decides; otherwise any Unknown child makes the node Unknown.
-func evaluateLogical(n *FilterNode, row Row) (Truth, error) {
-	if len(n.Children) == 0 {
-		err := fmt.Errorf("filter: %s node has no children", n.Op)
-		return False, err
+// add folds a child's truth t in, reporting whether t decides the node.
+func (k *kleene) add(t Truth) bool {
+	switch t {
+	case k.decides:
+		return true
+	case Unknown:
+		k.unknown = true
 	}
-	decides := False
-	if n.Op == OpOr {
-		decides = True
-	}
-	unknown := false
-	for _, c := range n.Children {
-		t, err := evaluate(c, row)
-		if err != nil {
-			return False, err
-		}
-		switch t {
-		case decides:
-			return t, nil
-		case Unknown:
-			unknown = true
-		}
-	}
-	if unknown {
-		return Unknown, nil
-	}
-	logical := truthOf(decides == False)
-	return logical, nil
+	return false
 }
 
-// evaluateElements is $some / $none on a JSON array document or a scalar
-// array: EXISTS / NOT EXISTS of an element its child holds for. A NULL
-// array, or a document that is not an array, has no elements, so the
-// predicate is never Unknown.
-func evaluateElements(n *FilterNode, row Row) (Truth, error) {
-	f := n.Field
-	if f.Elements == nil && !isScalarArray(f) {
-		err := fmt.Errorf("filter: $%s on %s: the field has no elements", n.Op, f.ExternalName)
-		return False, err
+// undecided is the node's truth when no child decides it.
+func (k *kleene) undecided() Truth {
+	if k.unknown {
+		return Unknown
 	}
-	v, present, err := row.Value(f)
-	if err != nil {
-		return False, err
-	}
-	var elems []any
-	if present {
-		elems, err = arrayElements(f, v)
-		if err != nil {
-			return False, err
-		}
-	}
-	found := false
-	for _, e := range elems {
-		if len(n.Children) == 0 {
-			found = true
-			break
-		}
-		t, err := evaluate(n.Children[0], ElementRow{Element: e})
-		if err != nil {
-			return False, err
-		}
-		if t == True {
-			found = true
-			break
-		}
-	}
-	elements := truthOf(found == (n.Op == OpSome))
-	return elements, nil
+	undecided := truthOf(k.decides == False)
+	return undecided
 }
 
-// arrayElements is the elements of v, f's value in Row's domain: a scalar
-// array's []any, or a JSON array document's elements, none for a document
-// that is not an array. Any other value is an error, so an array a Row
-// holds in another form never reads as one without elements.
-func arrayElements(f *FieldSchema, v any) ([]any, error) {
+// negated is $not's truth of t: Unknown stays Unknown.
+func negated(t Truth) Truth {
+	if t == Unknown {
+		return t
+	}
+	truth := truthOf(t == False)
+	return truth
+}
+
+// documentArray is the elements of v, JSON array document f's value in
+// Row's domain, decoded JSON: an array's, none for a document that is not
+// an array. Any other value is an error, so a document a Row holds in
+// another form never reads as one without elements.
+func documentArray(f *FieldSchema, v any) ([]any, error) {
 	items, ok := v.([]any)
 	if ok {
 		return items, nil
 	}
-	if f.Elements != nil && isDecodedJSON(v) {
+	if isDecodedJSON(v) {
 		return nil, nil
 	}
-	err := fmt.Errorf("field %s: elements of %s: a Row holds an array as []any and a document as decoded JSON", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+	err := fmt.Errorf("field %s: elements of %s: a Row holds a document as decoded JSON or a Document", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
 	return nil, err
 }
 
@@ -418,7 +465,8 @@ func isDecodedJSON(v any) bool {
 // ElementRow is the Row a `$some` / `$none` condition is evaluated on: one
 // element of its array, as Evaluate tests each. Element is an element of a
 // JSON array document as DocumentElements decodes it, or of a scalar array
-// as Row.Value returns the array, in its element type's domain.
+// in its element type's domain, as ColumnValue holds a column's and
+// PathValue a path's.
 //
 // A scalar array's element field (FieldSchema.Element) reads Element
 // itself. An element path (a field of FieldSchema.Elements) reads
@@ -442,14 +490,14 @@ func (r ElementRow) Value(f *FieldSchema) (any, bool, error) {
 		return nil, false, err
 	}
 	elem := r.Element
-	switch d := elem.(type) {
-	case Document:
-		elem = d.root
-	case *Document:
-		elem = nil
-		if d != nil {
-			elem = d.root
+	d, held := asDocument(elem)
+	if held {
+		v, present, err := d.pathValue(f.Path.Segments, f.DataType, f.Elem)
+		if err != nil {
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return nil, false, err
 		}
+		return v, present, nil
 	}
 	obj, ok := elem.(map[string]any)
 	if !ok {
@@ -465,229 +513,4 @@ func (r ElementRow) Value(f *FieldSchema) (any, bool, error) {
 		return nil, false, err
 	}
 	return v, present, nil
-}
-
-// compareLeaf answers one comparison of the row's value v (present false for
-// NULL) with the filter's value lit.
-func compareLeaf(f *FieldSchema, op FilterOperator, lit, v any, present bool) (Truth, error) {
-	// Decided before the value, so an operator the type does not define
-	// fails on every row, NULL or not.
-	if op == OpExists {
-		err := fmt.Errorf("field %s: $exists reaches evaluation only as the parser's $null / $not_null", f.ExternalName)
-		return False, err
-	}
-	if !slices.Contains(typeOperators[f.DataType], op) {
-		err := unsupportedOperator(f, op)
-		return False, err
-	}
-	switch op {
-	case OpNull:
-		leaf := truthOf(!present)
-		return leaf, nil
-	case OpNotNull:
-		leaf := truthOf(present)
-		return leaf, nil
-	case OpIn, OpNin:
-		// An empty set is decided without the value: IN () is false and
-		// NOT IN () true.
-		set, ok := core.AnySlice(lit)
-		if ok && len(set) == 0 {
-			leaf := truthOf(op == OpNin)
-			return leaf, nil
-		}
-	}
-	if !present {
-		return Unknown, nil
-	}
-	switch {
-	case core.IsDocument(f.DataType):
-		leaf, err := compareDocument(f, op, lit, v)
-		return leaf, err
-	case f.DataType == core.FieldTypeArray:
-		leaf, err := arrayContains(f, lit, v)
-		return leaf, err
-	}
-	switch op {
-	case OpEq, OpNe, OpGt, OpGte, OpLt, OpLte:
-		operand, null, err := storedOperand(f, lit)
-		if err != nil || null {
-			return Unknown, err
-		}
-		c, err := compareScalar(f, f.DataType, v, operand)
-		if err != nil {
-			return False, err
-		}
-		leaf := truthOf(ordered(c, op))
-		return leaf, nil
-	case OpIn, OpNin:
-		leaf, err := membershipTruth(f, op, lit, v)
-		return leaf, err
-	case OpContains, OpLike, OpILike:
-		s, ok := v.(string)
-		pattern, pok := lit.(string)
-		if !ok || !pok {
-			err := fmt.Errorf("field %s: $%s compares strings, got %s and %s", f.ExternalName, op, gowalker.TypeText(reflect.TypeOf(v)), gowalker.TypeText(reflect.TypeOf(lit)))
-			return False, err
-		}
-		if op == OpContains {
-			leaf := truthOf(strings.Contains(s, pattern))
-			return leaf, nil
-		}
-		leaf := truthOf(MatchLike(s, pattern, op == OpILike))
-		return leaf, nil
-	}
-	err := unsupportedOperator(f, op)
-	return False, err
-}
-
-// membershipTruth is SQL's `v IN (…)`: True on an equal member; otherwise
-// Unknown when a member is NULL, else False. NOT IN is its negation.
-func membershipTruth(f *FieldSchema, op FilterOperator, lit, v any) (Truth, error) {
-	set, ok := core.AnySlice(lit)
-	if !ok {
-		err := fmt.Errorf("field %s: $%s requires an array value, got %s", f.ExternalName, op, gowalker.TypeText(reflect.TypeOf(lit)))
-		return False, err
-	}
-	in, null := False, false
-	for _, m := range set {
-		member, isNull, err := storedOperand(f, m)
-		if err != nil {
-			return False, err
-		}
-		if isNull {
-			null = true
-			continue
-		}
-		c, err := compareScalar(f, f.DataType, v, member)
-		if err != nil {
-			return False, err
-		}
-		if c == 0 {
-			in = True
-			break
-		}
-	}
-	if in == False && null {
-		return Unknown, nil
-	}
-	if op == OpNin {
-		truth := truthOf(in == False)
-		return truth, nil
-	}
-	return in, nil
-}
-
-// storedOperand is a filter value as the statement binds it
-// (core.StoredValue), and whether it is SQL NULL: nil, a nil pointer or a
-// NULL Valuer, which no comparison holds for or against.
-func storedOperand(f *FieldSchema, lit any) (any, bool, error) {
-	operand, null, err := core.StoredValue(lit)
-	if err != nil {
-		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
-		return nil, false, err
-	}
-	return operand, null, nil
-}
-
-// compareScalar orders a row value against a filter value of type t, both in
-// the canonical domain, in the type's one order (core.CompareCanonical). A
-// document's number member, which a path's value and its array's elements
-// carry as a json.Number (PathValue), compares exactly, as a decimal
-// (memberType), as PostgreSQL compares it; a column's number is never one
-// (ColumnValue).
-func compareScalar(f *FieldSchema, t core.FieldType, v, lit any) (int, error) {
-	if !core.IsKeyType(t) {
-		err := fmt.Errorf("field %s: type %q has no scalar comparison", f.ExternalName, t)
-		return 0, err
-	}
-	typ := core.TypeInfo{Type: t, NumberKind: f.NumberKind}
-	_, member := v.(json.Number)
-	if member {
-		typ = memberType(t)
-	}
-	c, err := core.CompareCanonical(typ, v, lit)
-	if err != nil {
-		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
-		return 0, err
-	}
-	return c, nil
-}
-
-// ordered applies a comparison operator to c, the sign of value - literal.
-func ordered(c int, op FilterOperator) bool {
-	switch op {
-	case OpEq:
-		ok := c == 0
-		return ok
-	case OpNe:
-		ok := c != 0
-		return ok
-	case OpGt:
-		ok := c > 0
-		return ok
-	case OpGte:
-		ok := c >= 0
-		return ok
-	case OpLt:
-		ok := c < 0
-		return ok
-	}
-	ok := c <= 0
-	return ok
-}
-
-// compareDocument compares a document as jsonb does.
-func compareDocument(f *FieldSchema, op FilterOperator, lit, doc any) (Truth, error) {
-	switch op {
-	case OpEq:
-		document := truthOf(core.JSONEqual(doc, lit))
-		return document, nil
-	case OpNe:
-		document := truthOf(!core.JSONEqual(doc, lit))
-		return document, nil
-	case OpContains:
-		document := truthOf(JSONContains(doc, lit))
-		return document, nil
-	case OpHasKey:
-		key, ok := lit.(string)
-		if !ok {
-			err := fmt.Errorf("field %s: $has_key takes a string, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(lit)))
-			return False, err
-		}
-		document := truthOf(JSONHasKey(doc, key))
-		return document, nil
-	}
-	err := unsupportedOperator(f, op)
-	return False, err
-}
-
-// arrayContains is an array column's `@>`: every listed element equals one
-// of the array's.
-func arrayContains(f *FieldSchema, lit, v any) (Truth, error) {
-	want, ok := core.AnySlice(lit)
-	if !ok {
-		want = []any{lit}
-	}
-	have, ok := v.([]any)
-	if !ok {
-		err := fmt.Errorf("field %s: an array value is []any, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
-		return False, err
-	}
-	for _, w := range want {
-		found := false
-		for _, h := range have {
-			c, err := compareScalar(f, f.Elem, h, w)
-			if err != nil {
-				return False, err
-			}
-			if c == 0 {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return False, nil
-		}
-	}
-	return True, nil
 }

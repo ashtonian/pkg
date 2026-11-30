@@ -43,7 +43,7 @@ func (r *resourceCore) maskMember(name string) string {
 func (r *Resource[T]) relatedRows() expandTarget { return r }
 
 func (r *Resource[T]) expandedRows(rows backend.Rows, columns []string, mask *fieldMask) (map[string]any, error) {
-	items, err := r.scanRowsOver(rows, columns)
+	items, err := r.scanRowsOver(rows, columns, 0)
 	if err != nil {
 		return nil, err
 	}

@@ -78,7 +78,18 @@ func decodeAndValidate(t *testing.T, doc string, target reflect.Type) error {
 	t.Helper()
 	fresh := reflect.New(target)
 	require.NoError(t, json.Unmarshal([]byte(doc), fresh.Interface()))
-	err := Validate([]byte(doc), fresh.Interface())
+	err := validate([]byte(doc), fresh.Interface())
+	return err
+}
+
+// validate validates raw through the Validator of decoded's type, decoded
+// pointing to the value raw decoded into.
+func validate(raw []byte, decoded any) error {
+	validator, err := ValidatorFor(reflect.TypeOf(decoded).Elem())
+	if err != nil {
+		return err
+	}
+	err = validator.Validate(raw)
 	return err
 }
 
@@ -153,9 +164,43 @@ func TestValidate(t *testing.T) {
 }
 
 func TestValidate_RefusesBadInput(t *testing.T) {
-	assert.EqualError(t, Validate([]byte(`{}`), keyDoc{}), "JSON key validation target must be a non-nil pointer, got jsonkeys.keyDoc")
-	assert.EqualError(t, Validate([]byte(`{}`), (*keyDoc)(nil)), "JSON key validation target must be a non-nil pointer, got *jsonkeys.keyDoc")
-	assert.EqualError(t, Validate([]byte(`{"x":`), new(keyDoc)), "invalid JSON document")
+	validator, err := ValidatorFor(reflect.TypeFor[keyDoc]())
+	require.NoError(t, err)
+	assert.EqualError(t, validator.Validate([]byte(`{"x":`)), "invalid JSON document")
+}
+
+type cycleSlice []cycleSlice
+
+// A validator reads a document only for a type that can hold a member a
+// validation judges: a struct with fields or a map, at any depth decoding
+// reaches. Every other type's documents are valid unread.
+func TestValidatorFor_ReadsOnlyATypeThatJudges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		t      reflect.Type
+		judges bool
+	}{
+		{"raw JSON", reflect.TypeFor[json.RawMessage](), false},
+		{"an interface", reflect.TypeFor[any](), false},
+		{"a scalar", reflect.TypeFor[int](), false},
+		{"a slice of strings", reflect.TypeFor[[]string](), false},
+		{"a pointer to raw JSON slices", reflect.TypeFor[*[][]json.RawMessage](), false},
+		{"a self-decoding struct", reflect.TypeFor[ownJSON](), false},
+		{"an empty struct", reflect.TypeFor[struct{}](), false},
+		{"a slice of itself", reflect.TypeFor[cycleSlice](), false},
+		{"a pointer to itself", reflect.TypeFor[cyclePointer](), false},
+		{"a map of raw JSON", reflect.TypeFor[map[string]json.RawMessage](), true},
+		{"a struct", reflect.TypeFor[keyInner](), true},
+		{"an array of structs", reflect.TypeFor[[2]keyInner](), true},
+		{"a pointer to a slice of maps", reflect.TypeFor[*[]map[int]int](), true},
+		{"a recursive struct", reflect.TypeFor[cycleDoc](), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			validator, err := ValidatorFor(tc.t)
+			require.NoError(t, err)
+			assert.Equal(t, tc.judges, validator.shape != nil)
+		})
+	}
 }
 
 type textKey string
@@ -246,10 +291,12 @@ func BenchmarkValidate(b *testing.B) {
 	raw := mapHeavyDocument(50)
 	var decoded benchDoc
 	require.NoError(b, json.Unmarshal(raw, &decoded))
+	validator, err := ValidatorFor(reflect.TypeFor[benchDoc]())
+	require.NoError(b, err)
 	b.SetBytes(int64(len(raw)))
 	b.ReportAllocs()
 	for b.Loop() {
-		err := Validate(raw, &decoded)
+		err := validator.Validate(raw)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -266,8 +313,10 @@ func TestValidate_AllocatesNothingPerKey(t *testing.T) {
 		raw := mapHeavyDocument(keys)
 		var decoded benchDoc
 		require.NoError(t, json.Unmarshal(raw, &decoded))
-		require.NoError(t, Validate(raw, &decoded))
-		allocs := testing.AllocsPerRun(50, func() { _ = Validate(raw, &decoded) })
+		validator, err := ValidatorFor(reflect.TypeFor[benchDoc]())
+		require.NoError(t, err)
+		require.NoError(t, validator.Validate(raw))
+		allocs := testing.AllocsPerRun(50, func() { _ = validator.Validate(raw) })
 		return allocs
 	}
 	small, large := allocs(10), allocs(100)
@@ -291,8 +340,10 @@ func TestValidate_UnknownMembersAllocateNothing(t *testing.T) {
 		require.NoError(t, err)
 		var decoded keyDoc
 		require.NoError(t, json.Unmarshal(raw, &decoded))
-		require.NoError(t, Validate(raw, &decoded))
-		allocs := testing.AllocsPerRun(50, func() { _ = Validate(raw, &decoded) })
+		validator, err := ValidatorFor(reflect.TypeFor[keyDoc]())
+		require.NoError(t, err)
+		require.NoError(t, validator.Validate(raw))
+		allocs := testing.AllocsPerRun(50, func() { _ = validator.Validate(raw) })
 		return allocs
 	}
 	small, large := allocs(10), allocs(100)
@@ -304,6 +355,6 @@ func TestValidate_UnknownMembersAllocateNothing(t *testing.T) {
 // field. The type is built at run time, as vet refuses such a tag in source.
 func TestValidate_RefusesUnreadableTags(t *testing.T) {
 	typ := reflect.StructOf([]reflect.StructField{{Name: "Doc", Type: reflect.TypeFor[int](), Tag: `json:"doc" bson: "doc"`}})
-	err := Validate([]byte(`{"doc":1}`), reflect.New(typ).Interface())
+	_, err := ValidatorFor(typ)
 	assert.ErrorContains(t, err, "field Doc")
 }

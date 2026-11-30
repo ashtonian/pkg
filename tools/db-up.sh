@@ -1,41 +1,48 @@
 #!/usr/bin/env bash
-# Start a PostgreSQL container for integration tests, and PgBouncer
-# containers in front of it, and wait until each accepts connections over
-# TCP; make parse-postgres-up and cookbook-postgres-up run it.
+# Start a PostgreSQL or CockroachDB container for integration tests, and
+# PgBouncer containers in front of PostgreSQL, and wait until each accepts
+# connections over TCP; make parse-postgres-up, parse-cockroach-up and
+# cookbook-postgres-up run it.
 #
-#   tools/postgres-up.sh --name N --image I --port P --user U --ready-seconds S [--platform OS/ARCH]
-#       [--pgbouncer-image B --pgbouncer NAME:PORT:MODE ...]
+#   tools/db-up.sh --engine postgres|cockroachdb --name N --image I --port P --user U --ready-seconds S
+#                  [--platform OS/ARCH] [--memory M]
+#                  [--pgbouncer-image B --pgbouncer NAME:PORT:MODE ...]
 #
-# The server listens on 127.0.0.1:P, with U as its user, password and
-# database. Each --pgbouncer listens on 127.0.0.1:PORT in pool_mode MODE and
-# serves every database of the server under its own name, as U; they reach
-# the server over the docker network N-net, which is created when missing. Nothing is written to stdout,
-# which the make targets leave to the exports they print. When a container
-# stops while it starts, or is not ready S seconds after the run started
-# it, the logs of the containers this run created are printed and they are
-# removed, with the network if this run created it, so a rerun starts
-# cleanly; so are an interrupted run's. Only a
-# container this run created is ever removed: when docker refuses to create
-# one, such as for a name already in use, the existing container is left as
-# it is.
+# The server listens on 127.0.0.1:P. PostgreSQL has U as its user, password
+# and database. CockroachDB runs one insecure node whose user is root, with
+# U as its database, created once the node serves SQL. --memory bounds the
+# server container's memory (docker's --memory); CockroachDB sizes its cache
+# and its SQL memory as a quarter of it each. Each --pgbouncer, PostgreSQL's
+# alone, listens on 127.0.0.1:PORT in pool_mode MODE and serves every
+# database of the server under its own name, as U; they reach the server
+# over the docker network N-net, which is created when missing. Nothing is
+# written to stdout, which the make targets leave to the exports they print.
+# When a container stops while it starts, or is not ready S seconds after
+# the run started it, the logs of the containers this run created are
+# printed and they are removed, with the network if this run created it, so
+# a rerun starts cleanly; so are an interrupted run's. Only a container this
+# run created is ever removed: when docker refuses to create one, such as
+# for a name already in use, the existing container is left as it is.
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 --name N --image I --port P --user U --ready-seconds S [--platform OS/ARCH] [--pgbouncer-image B --pgbouncer NAME:PORT:MODE ...]" >&2
+	echo "usage: $0 --engine postgres|cockroachdb --name N --image I --port P --user U --ready-seconds S [--platform OS/ARCH] [--memory M] [--pgbouncer-image B --pgbouncer NAME:PORT:MODE ...]" >&2
 	exit 2
 }
 
-name='' image='' port='' user='' ready_seconds='' platform='' pgbouncer_image=''
+engine='' name='' image='' port='' user='' ready_seconds='' platform='' memory='' pgbouncer_image=''
 pgbouncers=()
 while [ $# -gt 0 ]; do
 	[ $# -ge 2 ] || usage
 	case $1 in
+	--engine) engine=$2 ;;
 	--name) name=$2 ;;
 	--image) image=$2 ;;
 	--port) port=$2 ;;
 	--user) user=$2 ;;
 	--ready-seconds) ready_seconds=$2 ;;
 	--platform) platform=$2 ;;
+	--memory) memory=$2 ;;
 	--pgbouncer-image) pgbouncer_image=$2 ;;
 	--pgbouncer) pgbouncers+=("$2") ;;
 	*) usage ;;
@@ -43,8 +50,16 @@ while [ $# -gt 0 ]; do
 	shift 2
 done
 [ -n "$name" ] && [ -n "$image" ] && [ -n "$port" ] && [ -n "$user" ] || usage
+case $engine in
+postgres | cockroachdb) ;;
+*) echo "$name: --engine must be postgres or cockroachdb, got '$engine'" >&2 && exit 2 ;;
+esac
 case $ready_seconds in
 '' | *[!0-9]* | 0) echo "$name: --ready-seconds must be a positive integer, got '$ready_seconds'" >&2 && exit 2 ;;
+esac
+# CockroachDB's database is named in SQL, unquoted.
+case $engine:$user in
+cockroachdb:*[!a-z0-9_]*) echo "$name: --user must be lower-case letters, digits and underscores, got '$user'" >&2 && exit 2 ;;
 esac
 for spec in "${pgbouncers[@]}"; do
 	case $spec in
@@ -53,6 +68,10 @@ for spec in "${pgbouncers[@]}"; do
 	esac
 done
 [ ${#pgbouncers[@]} -eq 0 ] || [ -n "$pgbouncer_image" ] || usage
+[ ${#pgbouncers[@]} -eq 0 ] || [ "$engine" = postgres ] || {
+	echo "$name: --pgbouncer serves PostgreSQL alone" >&2
+	exit 2
+}
 
 # docker writes a cidfile once it has created the container, so it names
 # the container to remove even when docker run fails after creating it (a
@@ -78,8 +97,9 @@ remove() {
 }
 trap 'echo "$name: interrupted" >&2; remove; exit 130' INT TERM HUP
 
-# start runs container $1 from the docker run arguments after it, and waits
-# until the readiness command its last argument names, run in it, passes.
+# start runs container $1 from the docker run arguments after its second,
+# and waits until the readiness command its second names, run against it,
+# passes.
 start() {
 	local container=$1 ready=$2
 	shift 2
@@ -115,10 +135,17 @@ start() {
 	done
 }
 
-# The image's entrypoint initializes the database on a server that listens
-# only on its socket, so a TCP check passes only on the server it then starts.
+# Each check reaches the server over TCP from inside its container.
+# PostgreSQL's entrypoint initializes the database on a server that listens
+# only on its socket, so its check passes only on the server it then starts.
 postgres_ready() {
 	docker exec "$1" pg_isready -q -t 1 -h 127.0.0.1 -U "$user" -d "$user"
+}
+
+# CockroachDB's passes once the node serves SQL and holds the database.
+cockroachdb_ready() {
+	docker exec "$1" cockroach sql --insecure --host=127.0.0.1:26257 \
+		-e "CREATE DATABASE IF NOT EXISTS $user" >/dev/null 2>&1
 }
 
 # A query through PgBouncer passes once it reaches the server and logs in.
@@ -127,9 +154,20 @@ pgbouncer_ready() {
 		psql -q -h 127.0.0.1 -U "$user" -d "$user" -c 'SELECT 1' >/dev/null 2>&1
 }
 
-run=(-e "POSTGRES_USER=$user" -e "POSTGRES_PASSWORD=$user" -e "POSTGRES_DB=$user" -p "127.0.0.1:$port:5432")
+run=()
 [ -z "$platform" ] || run+=(--platform "$platform")
-start "$name" postgres_ready "${run[@]}" "$image"
+[ -z "$memory" ] || run+=(--memory "$memory")
+case $engine in
+postgres)
+	run+=(-e "POSTGRES_USER=$user" -e "POSTGRES_PASSWORD=$user" -e "POSTGRES_DB=$user"
+		-p "127.0.0.1:$port:5432" "$image")
+	start "$name" postgres_ready "${run[@]}"
+	;;
+cockroachdb)
+	run+=(-p "127.0.0.1:$port:26257" "$image" start-single-node --insecure --cache=.25 --max-sql-memory=.25)
+	start "$name" cockroachdb_ready "${run[@]}"
+	;;
+esac
 [ ${#pgbouncers[@]} -gt 0 ] || exit 0
 
 if ! docker network inspect "$name-net" >/dev/null 2>&1; then

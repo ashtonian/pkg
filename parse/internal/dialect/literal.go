@@ -18,6 +18,14 @@ func (Postgres) QuoteLiteral(s string) string {
 	return quoteLiteral
 }
 
+// QuoteLiteral is s as a string literal that reads as s: Postgres's
+// literal, since CockroachDB reads escape strings alike and holds
+// standard_conforming_strings on.
+func (Cockroach) QuoteLiteral(s string) string {
+	quoteLiteral := Postgres{}.QuoteLiteral(s)
+	return quoteLiteral
+}
+
 // QuoteLiteral is s as a string literal, its single quotes doubled: the
 // whole escape, since a backslash is an ordinary character in SQLite's
 // literals.

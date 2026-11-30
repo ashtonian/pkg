@@ -119,6 +119,8 @@ func TestSetRendering(t *testing.T) {
 		Path: &JSONPath{Table: "items", Column: "attrs", Segments: []string{"on"}, Storage: StorageJSONB}}
 	textColor := &FieldSchema{ExternalName: "attrs.color", DataType: core.FieldTypeString,
 		Path: &JSONPath{Table: "items", Column: "attrs", Segments: []string{"color"}, Storage: StorageText}}
+	tagsPath := &FieldSchema{ExternalName: "attrs.tags", DataType: core.FieldTypeArray, Elem: core.FieldTypeString,
+		Path: &JSONPath{Table: "items", Column: "attrs", Segments: []string{"tags"}, Storage: StorageJSONB}}
 	noContainment := PostgresDialect{ContainmentMaxValues: -1}
 	tests := []struct {
 		name  string
@@ -151,6 +153,14 @@ func TestSetRendering(t *testing.T) {
 			FieldExpr(PostgresDialect{}, boolPath) + " IN (SELECT unnest($1::text[])::boolean AS v)", []any{`{true}`}},
 		{"pg text storage keeps the typed set", PostgresDialect{}, &FilterNode{Field: textColor, Op: OpIn, Value: []any{"red"}},
 			FieldExpr(PostgresDialect{}, textColor) + " IN (SELECT unnest($1::text[]) AS v)", []any{`{red}`}},
+		{"crdb column", CockroachDialect{}, &FilterNode{Field: statusField, Op: OpIn, Value: []any{"a", "b"}},
+			`"items"."status" = ANY($1)`, []any{`{a,b}`}},
+		{"crdb path string set by member", CockroachDialect{}, &FilterNode{Field: colorField, Op: OpIn, Value: []any{"red", "blue"}},
+			`"items"."attrs" -> 'color' = ANY($1::JSONB[])`, []any{`{"\"red\"","\"blue\""}`}},
+		{"crdb element set by containment", CockroachDialect{}, &FilterNode{Field: tagsPath, Op: OpSome,
+			Children: []*FilterNode{{Field: elementOf(tagsPath), Op: OpIn, Value: []any{"a", "b"}}}},
+			`("items"."attrs" IS NOT NULL AND ("items"."attrs" @> ($1::JSONB[])[1] OR "items"."attrs" @> ($1::JSONB[])[2]))`,
+			[]any{`{"{\"tags\":[\"a\"]}","{\"tags\":[\"b\"]}"}`}},
 		{"sqlite column", SQLiteDialect{}, &FilterNode{Field: statusField, Op: OpIn, Value: []any{"a", "b"}},
 			`"items"."status" IN (SELECT +value AS v FROM json_each(?1))`, []any{`["a","b"]`}},
 		{"sqlite floats are REAL", SQLiteDialect{}, &FilterNode{Field: &FieldSchema{ExternalName: "score", Table: "items", Column: "score", DataType: core.FieldTypeFloat}, Op: OpNin, Value: []any{2.5, 8.172340535545245e18, 1.0}},

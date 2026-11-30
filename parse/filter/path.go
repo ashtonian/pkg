@@ -1,7 +1,6 @@
 package filter
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -128,7 +127,7 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 // SQL dialects render the same rule; a memory backend evaluates paths with
 // it. doc is the column's value: a Document, read as it was decoded, or
 // JSON text, json.RawMessage, a decoded document or any Go value that
-// encodes to one, decoded on every call.
+// encodes to one, read on every call as DecodeDocument reads its text.
 //
 // Strings come back as string, booleans as bool, timestamps as their
 // canonical text and UUIDs lower-cased. An int or float member is a number
@@ -159,12 +158,12 @@ func PathValue(doc any, f *FieldSchema) (any, bool, error) {
 		err := fmt.Errorf("field %s is an element path: read it on an element with ElementRow", f.ExternalName)
 		return nil, false, err
 	}
-	root, err := decodeDocument(doc)
+	d, err := readDocument(doc)
 	if err != nil {
 		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
 		return nil, false, err
 	}
-	v, present, err := decodedPathValue(root, f.Path.Segments, f.DataType, f.Elem)
+	v, present, err := d.pathValue(f.Path.Segments, f.DataType, f.Elem)
 	if err != nil {
 		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
 		return nil, false, err
@@ -172,9 +171,88 @@ func PathValue(doc any, f *FieldSchema) (any, bool, error) {
 	return v, present, nil
 }
 
+// readDocument is doc, a document column's value in any form PathValue
+// takes, as a Document: nil for SQL NULL.
+func readDocument(doc any) (*Document, error) {
+	var data []byte
+	switch d := doc.(type) {
+	case nil:
+		return nil, nil
+	case Document:
+		document := &d
+		return document, nil
+	case *Document:
+		return d, nil
+	case string:
+		read, err := DecodeDocumentString(d)
+		if err != nil {
+			return nil, err
+		}
+		document := &read
+		return document, nil
+	case []byte:
+		data = d
+	case json.RawMessage:
+		data = d
+	default:
+		b, err := json.Marshal(d)
+		if err != nil {
+			err = fmt.Errorf("encode document: %w", err)
+			return nil, err
+		}
+		data = b
+	}
+	read, err := DecodeDocument(data)
+	if err != nil {
+		return nil, err
+	}
+	document := &read
+	return document, nil
+}
+
+// pathValue is the member at segs, of type t (elem an array's element
+// type), as PathValue reads it.
+func (d *Document) pathValue(segs []string, t, elem core.FieldType) (any, bool, error) {
+	i, ok := d.path(segs)
+	if !ok {
+		return nil, false, nil
+	}
+	if t == core.FieldTypeArray {
+		arrayValue, dArrayValue, err := d.arrayValue(i, elem)
+		return arrayValue, dArrayValue, err
+	}
+	m, present, err := readPathScalar(d.scalarAt(i), t)
+	if err != nil || !present {
+		return nil, false, err
+	}
+	member := boxedMember(m, t)
+	return member, true, nil
+}
+
+// arrayValue is entry i's elements of type elem, as arrayMember reads a
+// decoded array's.
+func (d *Document) arrayValue(i uint32, elem core.FieldType) (any, bool, error) {
+	n, _ := d.entry(i)
+	if n.kind != nodeArray {
+		return nil, false, nil
+	}
+	var out []any
+	for e := n.at; e < n.at+n.n; e++ {
+		m, present, err := readPathScalar(d.scalarAt(e), elem)
+		if err != nil {
+			return nil, false, err
+		}
+		if present {
+			out = append(out, boxedMember(m, elem))
+		}
+	}
+	ok := len(out) > 0
+	return out, ok, nil
+}
+
 // decodedPathValue is the member of a document already decoded to generic
-// JSON (decodeDocument's form, or encoding/json's without UseNumber) at
-// segs, of type t (elem an array's element type).
+// JSON (decodeJSON's form, or encoding/json's without UseNumber) at segs,
+// of type t (elem an array's element type).
 func decodedPathValue(root any, segs []string, t, elem core.FieldType) (any, bool, error) {
 	v, ok := memberAt(root, segs)
 	if !ok {
@@ -206,65 +284,199 @@ func memberAt(root any, segs []string) (any, bool) {
 }
 
 // arrayMember is a JSON array's elements of type elem, absent when it has
-// none.
+// none. An array whose every element is already its value (pathMember) is
+// returned as it is, shared with its document, since a filter reads it on
+// every row and copying it would allocate there.
 func arrayMember(v any, elem core.FieldType) (any, bool, error) {
 	items, ok := v.([]any)
 	if !ok {
 		return nil, false, nil
 	}
+	// out stays nil while every element so far is held as it is.
 	var out []any
-	for _, item := range items {
+	for i, item := range items {
 		e, present, err := pathMember(item, elem)
 		if err != nil {
 			return nil, false, err
+		}
+		if out == nil && present && e == item {
+			continue
+		}
+		if out == nil {
+			out = make([]any, i, len(items))
+			copy(out, items[:i])
 		}
 		if present {
 			out = append(out, e)
 		}
 	}
+	if out == nil {
+		matched := len(items) > 0 // v holds items; boxing them again would allocate
+		return v, matched, nil
+	}
 	matched := len(out) > 0
 	return out, matched, nil
 }
 
-func decodeDocument(doc any) (any, error) {
-	var data []byte
+// decodedDocument is doc, a document column's value in any form PathValue
+// takes, decoded to generic JSON (decodeJSON): a Document decoded on
+// demand, which a reader on a hot path never asks for.
+func decodedDocument(doc any) (any, error) {
+	d, held := asDocument(doc)
+	if held {
+		document, err := d.decoded(d.top())
+		return document, err
+	}
+	var text string
 	switch d := doc.(type) {
 	case nil:
 		return nil, nil
-	case Document:
-		return d.root, nil
-	case *Document:
-		if d == nil {
-			return nil, nil
-		}
-		return d.root, nil
 	case string:
-		data = []byte(d)
+		text = d
 	case []byte:
-		data = d
+		text = string(d)
 	case json.RawMessage:
-		data = d
+		text = string(d)
 	default:
 		b, err := json.Marshal(d)
 		if err != nil {
 			err = fmt.Errorf("encode document: %w", err)
 			return nil, err
 		}
-		data = b
+		text = string(b)
 	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
 		return nil, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	var out any
-	err := dec.Decode(&out)
-	if err != nil {
-		err = fmt.Errorf("decode document: %w", err)
-		return nil, err
+	document, err := decodeJSON(text)
+	return document, err
+}
+
+// scalarKind is a JSON scalar's kind as a path reads it.
+type scalarKind uint8
+
+const (
+	scalarOther scalarKind = iota
+	scalarString
+	scalarNumber
+	scalarBool
+)
+
+// jsonScalar is a document member as a path's type reads it: a string's
+// text, a number member's canonical decimal text (decimals.Number), a
+// boolean. A number beyond a decimal's digits, an object, an array and null
+// are scalarOther, no member of any path type.
+type jsonScalar struct {
+	kind scalarKind
+	text string
+	b    bool
+}
+
+// scalarOf is v, a member of a decoded document, as a jsonScalar.
+func scalarOf(v any) jsonScalar {
+	var s jsonScalar
+	switch x := v.(type) {
+	case string:
+		s.kind, s.text = scalarString, x
+	case bool:
+		s.kind, s.b = scalarBool, x
+	default:
+		if !core.IsNumber(v) {
+			break
+		}
+		text, ok := decimals.Number(v)
+		if ok {
+			s.kind, s.text = scalarNumber, text
+		}
 	}
-	return out, nil
+	return s
+}
+
+// scalarAt is entry i as a jsonScalar.
+func (d *Document) scalarAt(i uint32) jsonScalar {
+	var s jsonScalar
+	n, ok := d.entry(i)
+	if !ok {
+		return s
+	}
+	switch n.kind {
+	case nodeString:
+		s.kind, s.text = scalarString, d.str(n)
+	case nodeTrue, nodeFalse:
+		s.kind, s.b = scalarBool, n.kind == nodeTrue
+	case nodeNumber:
+		if n.flags&numberDecimal != 0 {
+			s.kind, s.text = scalarNumber, d.str(n)
+		}
+	}
+	return s
+}
+
+// boxedMember is m, a member read as a path of type t reads it
+// (readPathScalar), as Row's domain holds it: a number member as its
+// canonical decimal text, a json.Number; a boolean; any other as its text.
+func boxedMember(m core.Scalar, t core.FieldType) any {
+	switch t {
+	case core.FieldTypeBool:
+		ok := m.Bool()
+		return ok
+	case core.FieldTypeInt, core.FieldTypeFloat:
+		member := json.Number(m.Text())
+		return member
+	}
+	member := m.Text()
+	return member
+}
+
+// readPathScalar is s read as a path of type t reads it, as the Scalar it
+// compares as (core.CompareScalars) in its member type (memberType): a
+// number member's canonical decimal text as a decimal, the text of a
+// string, a UUID (lower-case) or a timestamp (core.TimestampLayout), a
+// boolean. present is false when s holds no value of t.
+func readPathScalar(s jsonScalar, t core.FieldType) (m core.Scalar, present bool, err error) {
+	switch t {
+	case core.FieldTypeString:
+		m = core.TextScalar(s.text)
+		present = s.kind == scalarString
+		return m, present, nil
+	case core.FieldTypeInt, core.FieldTypeFloat:
+		m = core.DecimalScalar(s.text)
+		present = s.kind == scalarNumber
+		return m, present, nil
+	case core.FieldTypeDecimal:
+		switch s.kind {
+		case scalarNumber:
+			m = core.DecimalScalar(s.text)
+			return m, true, nil
+		case scalarString:
+			text, ok := decimals.StringMember(s.text)
+			m = core.DecimalScalar(text)
+			return m, ok, nil
+		}
+		return core.Scalar{}, false, nil
+	case core.FieldTypeBool:
+		m = core.BoolScalar(s.b)
+		present = s.kind == scalarBool
+		return m, present, nil
+	case core.FieldTypeTimestamp:
+		if s.kind != scalarString {
+			return core.Scalar{}, false, nil
+		}
+		text, ok := canonicalTimestamp(s.text)
+		m = core.TextScalar(text)
+		return m, ok, nil
+	case core.FieldTypeUUID:
+		if s.kind != scalarString {
+			return core.Scalar{}, false, nil
+		}
+		text := asciiLower(s.text)
+		m = core.TextScalar(text)
+		present = uuidShape.MatchString(text)
+		return m, present, nil
+	}
+	err = fmt.Errorf("path type %s is not supported", t)
+	return core.Scalar{}, false, err
 }
 
 // pathMember is document member v read as a path of type t, in the domain
@@ -272,51 +484,20 @@ func decodeDocument(doc any) (any, error) {
 // its canonical form is returned as the value it is, since a filter reads it
 // on every row and boxing it again would allocate there.
 func pathMember(v any, t core.FieldType) (any, bool, error) {
+	m, present, err := readPathScalar(scalarOf(v), t)
+	if err != nil || !present {
+		return nil, false, err
+	}
 	switch t {
-	case core.FieldTypeString:
-		_, ok := v.(string)
-		if !ok {
-			return nil, false, nil
-		}
-		return v, true, nil
-	case core.FieldTypeInt, core.FieldTypeFloat:
-		text, ok := decimals.Number(v)
-		if !ok {
-			return nil, false, nil
-		}
-		value := heldAs[json.Number](v, text)
-		return value, true, nil
-	case core.FieldTypeDecimal:
-		text, ok := decimals.Member(v)
-		if !ok {
-			return nil, false, nil
-		}
-		value := heldAs[string](v, text)
-		return value, true, nil
 	case core.FieldTypeBool:
-		b, ok := v.(bool)
-		return b, ok, nil
-	case core.FieldTypeTimestamp:
-		s, ok := v.(string)
-		if !ok {
-			return nil, false, nil
-		}
-		timestamp, matched, err := canonicalTimestamp(v, s)
-		return timestamp, matched, err
-	case core.FieldTypeUUID:
-		s, ok := v.(string)
-		if !ok {
-			return nil, false, nil
-		}
-		lower := asciiLower(s)
-		if !uuidShape.MatchString(lower) {
-			return nil, false, nil
-		}
-		value := heldAs[string](v, lower)
+		ok := m.Bool()
+		return ok, true, nil
+	case core.FieldTypeInt, core.FieldTypeFloat:
+		value := heldAs[json.Number](v, m.Text())
 		return value, true, nil
 	}
-	err := fmt.Errorf("path type %s is not supported", t)
-	return nil, false, err
+	value := heldAs[string](v, m.Text())
+	return value, true, nil
 }
 
 // heldAs is v itself when it already holds text as a T, and text as a T
@@ -341,21 +522,21 @@ func memberType(t core.FieldType) core.TypeInfo {
 	return info
 }
 
-// canonicalTimestamp pads a UTC RFC 3339 member's fraction to nine digits —
-// core.TimestampLayout — so instants compare as text; another shape is
-// absent. v is the member, s its text: a member with nine fractional
-// digits already is returned as it is.
-func canonicalTimestamp(v any, s string) (any, bool, error) {
+// canonicalTimestamp pads s, a UTC RFC 3339 member's text, to nine
+// fractional digits — core.TimestampLayout — so instants compare as text;
+// another shape is absent. Text with nine fractional digits already is
+// returned as it is.
+func canonicalTimestamp(s string) (string, bool) {
 	const canonicalWidth = len("2006-01-02T15:04:05.000000000Z")
 	if len(s) == canonicalWidth && timestampShape.MatchString(s) {
-		return v, true, nil
+		return s, true
 	}
 	m := timestampShape.FindStringSubmatch(s)
 	if m == nil {
-		return nil, false, nil
+		return "", false
 	}
 	text := m[1] + "." + (m[3] + "000000000")[:9] + "Z"
-	return text, true, nil
+	return text, true
 }
 
 // asciiLower folds ASCII letters only, as SQLite's lower() does.

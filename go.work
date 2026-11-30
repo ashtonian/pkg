@@ -14,6 +14,8 @@ use (
 	./parse
 	./parse/client
 	./parse/client/resource
+	./parse/internal/pgxconn
+	./parse/parsecrdb
 	./parse/parsememory
 	./parse/parsepgx
 	./parse/parsesql
@@ -25,3 +27,10 @@ use (
 	./httpx/codec/proto
 	./httpx/compress/brotli
 )
+
+// parse's provider modules require pgxconn, their shared internal module, at
+// the release they ship with. Before that release is tagged the go command
+// cannot read its go.mod from the proxy when it loads the workspace's whole
+// module graph, as go vet and go test do; the workspace's own copy answers
+// for it. release-please moves this pin with the provider modules'.
+replace github.com/ashtonian/pkg/parse/internal/pgxconn v0.21.0 => ./parse/internal/pgxconn // x-release-please-version

@@ -4,9 +4,9 @@
 // case runs parse over a fresh database, through resources on a provider
 // or through filter's and patch's builders on the database itself, and
 // asserts the rows that come back, the rows stored and the statements
-// sent. parsesql's tests run it on SQLite, parsepgx's on PostgreSQL and
-// parsememory's on the memory provider (Run), so each provider and dialect
-// is held to the same cases. A case that asks a SQL database for what the
+// sent. parsesql's tests run it on SQLite, parsepgx's on PostgreSQL,
+// parsecrdb's on CockroachDB and parsememory's on the memory provider
+// (Run), so each provider and dialect is held to the same cases. A case that asks a SQL database for what the
 // memory provider does not hold (statements of its own, the SQL builders,
 // constraints, query plans) names why (sqlCase.sqlOnly), and the Memory
 // engine skips it. Each case names the capabilities it executes, which
@@ -26,9 +26,9 @@ import (
 // sqlCase is one case of the corpus: a subtest of Run.
 type sqlCase struct {
 	name string
-	// only is the one kind of engine the case runs on, for a feature of
-	// that engine alone; empty runs it on every engine.
-	only Kind
+	// only are the kinds of engine the case runs on, for a feature of
+	// those engines alone; empty runs it on every engine.
+	only []Kind
 	// sqlOnly is why the case needs a SQL database, which the Memory
 	// engine skips it for; empty runs it there too.
 	sqlOnly string
@@ -40,9 +40,9 @@ type sqlCase struct {
 }
 
 // listedOn reports whether the case is a subtest of Run on an engine of
-// kind k: every case but one for another engine alone (only).
+// kind k: every case but one for other engines alone (only).
 func (c sqlCase) listedOn(k Kind) bool {
-	listedOn := c.only == "" || c.only == k
+	listedOn := len(c.only) == 0 || slices.Contains(c.only, k)
 	return listedOn
 }
 
@@ -121,22 +121,28 @@ func sqlCases() []sqlCase {
 		{name: "PathMatrix", covers: []Capability{JSONPaths}, run: pathMatrix},
 		{name: "PolicyMatrix", covers: []Capability{FieldPolicies}, run: policyMatrix},
 		{name: "QuotedMatrix", run: quotedMatrix},
+		{name: "RefusedLeaf", run: refusedLeaf},
 		{name: "SetMatrix", run: setMatrix},
 		{name: "StructAndBinaryFilters", covers: filtersOn(core.FieldTypeObject, core.FieldTypeAny), run: structAndBinaryFilters},
 
-		{name: "CoveredByMatchesPostGIS", only: Postgres, run: coveredByMatchesPostGIS},
-		{name: "CoveredByMatchesPostGISConstantPolygon", only: Postgres, run: coveredByMatchesPostGISConstantPolygon},
-		{name: "DistanceMatchesPostGIS", only: Postgres, run: distanceMatchesPostGIS},
+		{name: "CoveredByMatchesPostGIS", only: []Kind{Postgres}, run: coveredByMatchesPostGIS},
+		{name: "CoveredByMatchesPostGISConstantPolygon", only: []Kind{Postgres}, run: coveredByMatchesPostGISConstantPolygon},
+		{name: "DistanceMatchesPostGIS", only: []Kind{Postgres}, run: distanceMatchesPostGIS},
+		{name: "GeoFilters_CockroachDecidesAsGo", only: []Kind{Cockroach}, run: geoFiltersCockroachDecidesAsGo},
 
 		{name: "ReservedIdentifiers", covers: []Capability{Search}, run: reservedIdentifiers},
 
 		{name: "BuildIncludeQuery_TextKeysUseCodePointOrder", run: buildIncludeQueryTextKeysUseCodePointOrder},
 		{name: "ExpandReads_TableColumnsOfComputedNames", sqlOnly: "runs an expansion's statement over a table holding columns of its computed columns' names", run: expandReadsTableColumnsOfComputedNames},
-		{name: "ExpandReads_TargetKeyCollation", only: SQLite, run: expandReadsTargetKeyCollation},
+		{name: "ExpandReads_TargetKeyCollation", only: []Kind{SQLite}, run: expandReadsTargetKeyCollation},
 		{name: "ExpandReads_TermsReadTheTableAlone", sqlOnly: "runs an expansion's statement with computed columns of the related table", run: expandReadsTermsReadTheTableAlone},
 		{name: "IncludeReads_EachOwnerOnce", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsEachOwnerOnce},
 		{name: "IncludeReads_IntegerOwnersOfTextColumns", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsIntegerOwnersOfTextColumns},
-		{name: "IncludeReads_KeyColumnsAlone", only: Postgres, run: includeReadsKeyColumnsAlone},
+		// Not CockroachDB: its key columns are of a NOT NULL domain, and
+		// CockroachDB reads no text parameter as a domain (XX000,
+		// "unsupported OID … with format code FormatText"), so the
+		// fixture's own insert fails.
+		{name: "IncludeReads_KeyColumnsAlone", only: []Kind{Postgres}, run: includeReadsKeyColumnsAlone},
 		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
 		{name: "RelationE2E_Facet_TenantScoped", covers: []Capability{RelationFacets}, run: relationE2EFacetTenantScoped},
@@ -159,10 +165,10 @@ func sqlCases() []sqlCase {
 		{name: "KeysetRender", sqlOnly: "orders and seeks a statement of its own by a computed key (filter.OrderByKeys, filter.SeekPredicate)", run: keysetRender},
 		// NOCASE and an expression's own COLLATE are SQLite's; PostgreSQL's
 		// counterpart is KeysetWalk_LinguisticCollationWalksByCodePoint.
-		{name: "KeysetSeek_SQLiteCollatedExpressionWalksByCodePoint", only: SQLite, run: keysetSeekSQLiteCollatedExpressionWalksByCodePoint},
-		{name: "KeysetSeek_SQLiteNoCaseKeyWalksByCodePoint", only: SQLite, run: keysetSeekSQLiteNoCaseKeyWalksByCodePoint},
+		{name: "KeysetSeek_SQLiteCollatedExpressionWalksByCodePoint", only: []Kind{SQLite}, run: keysetSeekSQLiteCollatedExpressionWalksByCodePoint},
+		{name: "KeysetSeek_SQLiteNoCaseKeyWalksByCodePoint", only: []Kind{SQLite}, run: keysetSeekSQLiteNoCaseKeyWalksByCodePoint},
 		{name: "KeysetWalk", covers: []Capability{SortsAndPages}, run: keysetWalk},
-		{name: "KeysetWalk_LinguisticCollationWalksByCodePoint", only: Postgres, run: keysetWalkLinguisticCollationWalksByCodePoint},
+		{name: "KeysetWalk_LinguisticCollationWalksByCodePoint", only: []Kind{Postgres, Cockroach}, run: keysetWalkLinguisticCollationWalksByCodePoint},
 		{name: "ListQuery_CompositeKeyBreaksTies", run: listQueryCompositeKeyBreaksTies},
 		{name: "ListQuery_KeyBreaksTies", run: listQueryKeyBreaksTies},
 		{name: "PathWalks", covers: []Capability{SortsAndPages}, run: pathWalks},
@@ -175,12 +181,12 @@ func sqlCases() []sqlCase {
 
 		{name: "QuoteLiteral_ReadsAsItself", sqlOnly: "selects each literal a SQL dialect quotes (Dialect.QuoteLiteral)", run: quoteLiteralReadsAsItself},
 
-		{name: "ArrayAppendKeepsElementTypes", only: SQLite, run: arrayAppendKeepsElementTypes},
+		{name: "ArrayAppendKeepsElementTypes", only: []Kind{SQLite}, run: arrayAppendKeepsElementTypes},
 		{name: "BuildPatchSQL_ChangePredicate", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLChangePredicate},
 		{name: "BuildPatchSQL_FoldsOrderedOps", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLFoldsOrderedOps},
 		{name: "BuildPatchSQL_Members", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLMembers},
 		{name: "BuildPatchSQL_Merge", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLMerge},
-		{name: "BuildPatchSQL_SQLiteWritesAQuoteOrBackslashInAMember", only: SQLite, run: buildPatchSQLSQLiteWritesAQuoteOrBackslashInAMember},
+		{name: "BuildPatchSQL_SQLiteWritesAQuoteOrBackslashInAMember", only: []Kind{SQLite}, run: buildPatchSQLSQLiteWritesAQuoteOrBackslashInAMember},
 		{name: "PatchOperations", covers: patchOps(patch.Ops()...), run: patchOperations},
 		{name: "Patch_NullableWrapperColumns", run: patchNullableWrapperColumns},
 		{name: "PathLabels_ReachTheMemberEncodingJSONNames", sqlOnly: "escapes a member's label into the SQL a filter and patch.BuildPatchSQL write", run: pathLabelsReachTheMemberEncodingJSONNames},
@@ -193,18 +199,21 @@ func sqlCases() []sqlCase {
 
 		{name: "RenderRelationOp_Executes", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpExecutes},
 		{name: "RenderRelationOp_FindsKeysByTheirColumnsText", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpFindsKeysByTheirColumnsText},
-		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: Postgres, run: renderRelationOpWritesThePairColumnsAlone},
+		// Not CockroachDB: the junction's columns are of NOT NULL domains,
+		// and CockroachDB reads no text parameter as a domain (XX000), so
+		// the pair insert patch.RenderRelationOp writes fails there.
+		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: []Kind{Postgres}, run: renderRelationOpWritesThePairColumnsAlone},
 
 		{name: "CanonicalOrder", run: canonicalOrder},
-		{name: "CanonicalOrder_SQLiteTimeColumns", only: SQLite, run: canonicalOrderSQLiteTimeColumns},
+		{name: "CanonicalOrder_SQLiteTimeColumns", only: []Kind{SQLite}, run: canonicalOrderSQLiteTimeColumns},
 
 		// SQLite's query plans (EXPLAIN QUERY PLAN).
-		{name: "KeysetSeek_SQLiteDecimalKeySearchesItsIndex", only: SQLite, run: keysetSeekSQLiteDecimalKeySearchesItsIndex},
-		{name: "KeysetSeek_SQLiteSearchesTheSortIndex", only: SQLite, run: keysetSeekSQLiteSearchesTheSortIndex},
+		{name: "KeysetSeek_SQLiteDecimalKeySearchesItsIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteDecimalKeySearchesItsIndex},
+		{name: "KeysetSeek_SQLiteSearchesTheSortIndex", only: []Kind{SQLite}, run: keysetSeekSQLiteSearchesTheSortIndex},
 		{name: "RequestViewPaths", run: requestViewPaths},
 		{name: "WidgetLists", covers: []Capability{Search, SoftDeletes}, run: widgetLists},
 
-		{name: "SetPlans_SQLiteDecimalKeyIndex", only: SQLite, run: setPlansSQLiteDecimalKeyIndex},
+		{name: "SetPlans_SQLiteDecimalKeyIndex", only: []Kind{SQLite}, run: setPlansSQLiteDecimalKeyIndex},
 
 		{name: "PolicyServerFields", covers: []Capability{FieldPolicies}, run: policyServerFields},
 		{name: "RawPolicy", covers: []Capability{RawPolicies}, run: rawPolicy},
@@ -250,7 +259,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildUpdate_ChangesOnlyTheScopedTargetRows", run: buildUpdateChangesOnlyTheScopedTargetRows},
 		{name: "BuildUpdate_ColumnsAndRelationsTogether", run: buildUpdateColumnsAndRelationsTogether},
 		{name: "BuildUpdate_Increments", covers: []Capability{Counters}, run: buildUpdateIncrements},
-		{name: "BuildUpdate_RelationChangeLocksItsOwners", only: Postgres, run: buildUpdateRelationChangeLocksItsOwners},
+		{name: "BuildUpdate_RelationChangeLocksItsOwners", only: []Kind{Postgres, Cockroach}, run: buildUpdateRelationChangeLocksItsOwners},
 		{name: "BuildUpdate_RelationsChangeOnlyTheRowsTheOwnerMatched", run: buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched},
 		{name: "BuildUpdate_Stamps", covers: []Capability{Stamps, DatabaseStamps}, run: buildUpdateStamps},
 		{name: "MergePatch_MapKeys", covers: []Capability{MergePatch}, run: mergePatchMapKeys},
@@ -267,34 +276,35 @@ func sqlCases() []sqlCase {
 
 		{name: "CivilDateSQL", covers: []Capability{filterOn(core.FieldTypeDate)}, run: civilDateSQL},
 		{name: "DecimalSQL", run: decimalSQL},
-		{name: "DecimalSQL_PostgresIsExact", only: Postgres, run: decimalSQLPostgresIsExact},
+		{name: "DecimalSQL_PostgresIsExact", only: []Kind{Postgres, Cockroach}, run: decimalSQLPostgresIsExact},
 		{name: "ExactIntegers", run: exactIntegers},
 		{name: "IntegersBeyondStorage", covers: []Capability{filterOn(core.FieldTypeInt), MergePatch, patchOp(patch.PatchOpAdd), patchOp(patch.PatchOpArrayAppend)}, run: integersBeyondStorage},
-		{name: "Float32FilterAndPatchSQLiteParity", only: SQLite, run: float32FilterAndPatchSQLiteParity},
+		{name: "Float32FilterAndPatchSQLiteParity", only: []Kind{SQLite}, run: float32FilterAndPatchSQLiteParity},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},
-		{name: "Sets_MatchAsEqualityMatches", only: Postgres, run: setsMatchAsEqualityMatches},
-		{name: "Sets_MatchAsEqualityMatchesUnderAffinity", only: SQLite, run: setsMatchAsEqualityMatchesUnderAffinity},
+		{name: "Sets_MatchAsEqualityMatches", only: []Kind{Postgres, Cockroach}, run: setsMatchAsEqualityMatches},
+		{name: "Sets_MatchAsEqualityMatchesUnderAffinity", only: []Kind{SQLite}, run: setsMatchAsEqualityMatchesUnderAffinity},
 		{name: "Timestamps", covers: []Capability{filterOn(core.FieldTypeTimestamp)}, run: timestamps},
-		{name: "TypedDocumentSQLiteParity", only: SQLite, run: typedDocumentSQLiteParity},
+		{name: "TypedDocumentSQLiteParity", only: []Kind{SQLite}, run: typedDocumentSQLiteParity},
 
 		{name: "CodedWalks", run: codedWalks},
-		{name: "NonFiniteDecimal_SQLiteReadsThemAsNull", only: SQLite, run: nonFiniteDecimalSQLiteReadsThemAsNull},
+		{name: "NonFiniteDecimal_SQLiteReadsThemAsNull", only: []Kind{SQLite}, run: nonFiniteDecimalSQLiteReadsThemAsNull},
 		// SQLite stores a REAL NaN as NULL, PostgreSQL holds it after
 		// +Infinity, so each engine walks its own order. NonFiniteFloatFacet
 		// and NonFiniteFloatFilter are SQLite's REAL column under the helpers
 		// NonFiniteFilterAndFacet runs on PostgreSQL's float8 and numeric.
-		{name: "NonFiniteFilterAndFacet", only: Postgres, run: nonFiniteFilterAndFacet},
-		{name: "NonFiniteFloatFacet", only: SQLite, run: nonFiniteFloatFacet},
-		{name: "NonFiniteFloatFilter", only: SQLite, run: nonFiniteFloatFilter},
-		{name: "NonFiniteFloatSeek_SQLiteNaNIsNull", only: SQLite, run: nonFiniteFloatSeekSQLiteNaNIsNull},
-		{name: "NonFiniteFloatWalk", only: SQLite, run: nonFiniteFloatWalk},
-		{name: "NonFiniteWalk", only: Postgres, run: nonFiniteWalk},
+		{name: "NonFiniteFilterAndFacet", only: []Kind{Postgres, Cockroach}, run: nonFiniteFilterAndFacet},
+		{name: "NonFiniteFloatFacet", only: []Kind{SQLite}, run: nonFiniteFloatFacet},
+		{name: "NonFiniteFloatFilter", only: []Kind{SQLite}, run: nonFiniteFloatFilter},
+		{name: "NonFiniteFloatSeek_SQLiteNaNIsNull", only: []Kind{SQLite}, run: nonFiniteFloatSeekSQLiteNaNIsNull},
+		{name: "NonFiniteFloatWalk", only: []Kind{SQLite}, run: nonFiniteFloatWalk},
+		{name: "NonFiniteWalk", only: []Kind{Postgres, Cockroach}, run: nonFiniteWalk},
 		{name: "NullableWrappers", run: nullableWrappers},
 		{name: "PathNumberFacets", covers: []Capability{PathFacets}, run: pathNumberFacets},
 		{name: "PathNumberFilters", covers: []Capability{JSONPaths}, run: pathNumberFilters},
 		{name: "PathNumberWalk", run: pathNumberWalk},
-		{name: "PathNumberWalk_PostgresResumesAFloat64TokenFromItsRoundedValue", only: Postgres, run: pathNumberWalkPostgresResumesAFloat64TokenFromItsRoundedValue},
+		{name: "PathNumberWalk_PostgresResumesAFloat64TokenFromItsRoundedValue", only: []Kind{Postgres, Cockroach}, run: pathNumberWalkPostgresResumesAFloat64TokenFromItsRoundedValue},
+		{name: "SegmentedWalks", only: []Kind{Postgres, Cockroach}, run: segmentedWalks},
 
 		{name: "FacetExternalName", run: facetExternalName},
 		{name: "QuotedRelationKeys", run: quotedRelationKeys},

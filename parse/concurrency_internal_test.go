@@ -5,12 +5,15 @@ package parse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
 )
 
@@ -68,4 +71,48 @@ func TestEncodedSchema_ConcurrentFirstRequestsBuildOnce(t *testing.T) {
 		assert.Same(t, &want.json[0], &doc.json[0], "request %d", i)
 	}
 	assert.Equal(t, kept[false].revision, kept[true].revision, "a view of no paths has its base's document")
+}
+
+// Scans through one RowScanner from many goroutines at once each take a
+// pooled state of their own: every row reads as its own driver wrote it,
+// after every goroutine's scans and with each driver's buffer overwritten.
+func TestRowScanner_ConcurrentScansShareNoState(t *testing.T) {
+	r := MustResource[scannedDocRow](compiling(filter.SQLiteDialect{}), "scanned_docs")
+	scanner, err := r.RowScanner()
+	require.NoError(t, err)
+	text := core.FormatTimestamp(time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC))
+	const goroutines, rowsEach = 8, 50
+	scanned := make([][]scannedDocRow, goroutines)
+	failures := make([]error, goroutines)
+	var wg sync.WaitGroup
+	for g := range goroutines {
+		wg.Go(func() {
+			driver := newFakeDriver(handOver(g % 3))
+			for i := range rowsEach {
+				id := fmt.Sprintf("%d-%d", g, i)
+				row := []any{id, fmt.Sprintf(`{"g":%d,"i":%d}`, g, i), fmt.Sprintf(`[%q]`, id), text}
+				item, err := scanner.Scan(func(dest ...any) error {
+					scanErr := driver.scan(row, dest)
+					return scanErr
+				})
+				if err != nil {
+					failures[g] = err
+					return
+				}
+				scanned[g] = append(scanned[g], item)
+			}
+			driver.clobber()
+		})
+	}
+	wg.Wait()
+	for g := range goroutines {
+		require.NoError(t, failures[g])
+		require.Len(t, scanned[g], rowsEach)
+		for i, item := range scanned[g] {
+			id := fmt.Sprintf("%d-%d", g, i)
+			assert.Equal(t, id, item.ID)
+			assert.JSONEq(t, fmt.Sprintf(`{"g":%d,"i":%d}`, g, i), string(item.Raw))
+			assert.Equal(t, []string{id}, item.Tags)
+		}
+	}
 }

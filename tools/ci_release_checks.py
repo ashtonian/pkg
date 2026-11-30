@@ -33,9 +33,6 @@ CHECKS = {
     "parse-client-resource-release-check": ("parse/client/resource/", "tools/check-parse-client-resource-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
-    # The Parse server example replaces Parse, its Go client and the
-    # resource client with their working trees.
-    "parse-example-check": ("parse/",),
     "tool-check": (ARCHIVE_TOOLING,),
     # With the pnpm contract every pnpm project keeps, which it runs and tests.
     "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
@@ -59,7 +56,8 @@ SDK_TOOLING = "tools/check-parse-sdk-"
 LINT_CONFIG = {".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"}
 # Jobs that validate a change, as ci.yml names them. parse-benchmarks records
 # main's benchmarks and validates nothing, so acceptance does not require it.
-VALIDATION_JOBS = ("test", "test-darwin", "parse-postgres", "cookbook-postgres", "parse-sdk", "minimum-go", "modules", "lint")
+VALIDATION_JOBS = ("test", "test-darwin", "parse-postgres", "parse-cockroach", "parse-example", "cookbook-postgres", "parse-sdk",
+                   "minimum-go", "modules", "lint")
 JOBS = VALIDATION_JOBS + ("parse-benchmarks",)
 
 

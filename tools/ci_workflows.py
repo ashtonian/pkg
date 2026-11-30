@@ -38,3 +38,14 @@ def upstream(workflow, name):
 def conditions(text):
     """Every if in a workflow or composite action, a job's or a step's."""
     return re.findall(r'^ *(?:- )?if: "?(.+?)"?$', text, re.M)
+
+
+def stop_steps(workflow):
+    """The (job, make target) of each step that runs always() and does
+    nothing but stop a database server its job started (a make target
+    ending -down)."""
+    found = set()
+    for name in jobs(workflow):
+        for target in re.findall(r"^ +if: always\(\)\n +run: make (\S+-down)$", job(workflow, name), re.M):
+            found.add((name, target))
+    return found

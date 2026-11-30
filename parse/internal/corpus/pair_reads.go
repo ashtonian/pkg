@@ -69,6 +69,9 @@ func belongsToOf(child, parent string) *core.RelationSchema {
 // once, with the pair that names it, under any alias; SQLite's plan
 // reads each owner's first pairs by a search of the index, with no sort
 // that would read them all first, and every other table by a search.
+// CockroachDB's plan is not held: it decorrelates each owner's LATERAL
+// read into a window over a lookup join of every pair the page's owners
+// have, so its statements read the big owner's two thousand.
 func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
@@ -97,10 +100,24 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "pair_children", key: []string{"id"}, columns: []sqlColumn{text("id"), text("owner_id"), text("state")}}, children)
 		b.load(t, db, sqlTable{name: "pair_targets", key: []string{"id"}, columns: []sqlColumn{text("id")}}, targets)
 		b.load(t, db, sqlTable{name: "pair_owner_targets", columns: []sqlColumn{text("owner_id"), text("target_id")}}, pairs)
+		// codePoint is column as an index orders it in the include's
+		// order (CodePointOrder). CockroachDB's is the column itself: it
+		// orders a STRING by code point and reads the include's cast of a
+		// STRING as the column, while it keeps `((id)::STRING)` as an
+		// expression index on (id), from which its optimizer takes no
+		// ordering or span, so the include would scan the junction whole.
+		codePoint := func(column string) string {
+			if b.engine == Cockroach {
+				return column
+			}
+			order := b.dialect.CodePointOrder(column)
+			return order
+		}
 		dbtest.Exec(t, db,
-			"CREATE INDEX pair_children_owner ON pair_children (owner_id, "+b.dialect.CodePointOrder("id")+")",
-			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+b.dialect.CodePointOrder("target_id")+")",
-			"ANALYZE")
+			"CREATE INDEX pair_children_owner ON pair_children (owner_id, "+codePoint("id")+")",
+			"CREATE INDEX pair_owner_targets_owner ON pair_owner_targets (owner_id, "+codePoint("target_id")+")",
+			// CockroachDB analyzes a table it is named.
+			"ANALYZE pair_owners", "ANALYZE pair_children", "ANALYZE pair_targets", "ANALYZE pair_owner_targets")
 
 		ownChildren := map[string][]string{
 			"big": {"c0000", "c0001", "c0002"},
@@ -191,10 +208,10 @@ func includeReadsStopAtTheCapPerOwner(t *testing.T, engine Engine) {
 					if tc.field.Relation.TargetTable != "" {
 						named = tc.table
 					}
-					includePlan := sqlitePlan(t, db, include.SQL, include.Args)
+					includePlan := sqlitePlanNodes(t, db, include.SQL, include.Args)
 					searchesEachOwnersFirstPairs(t, includePlan, tc.search)
 					searchesOnly(t, includePlan, named)
-					expandPlan := sqlitePlan(t, db, expand.SQL, expand.Args)
+					expandPlan := sqlitePlanNodes(t, db, expand.SQL, expand.Args)
 					searchesEachOwnersFirstPairs(t, expandPlan, tc.search)
 					searchesOnly(t, expandPlan, tc.table)
 				}
@@ -571,7 +588,7 @@ func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
 		include, err := filter.BuildIncludeQuery(field, b.dialect, owners)
 		require.NoError(t, err)
 		assert.Equal(t, named, includeRows(t, db, include), "the include names each row by its own key")
-		searchesOnly(t, sqlitePlan(t, db, include.SQL, include.Args), "nocase_stock")
+		searchesOnly(t, sqlitePlanNodes(t, db, include.SQL, include.Args), "nocase_stock")
 
 		expand, err := filter.BuildExpandQuery(field, b.dialect, owners, []filter.ExpandColumn{{Name: "qty", Term: `"nocase_stock"."qty"`}})
 		require.NoError(t, err)
@@ -579,7 +596,7 @@ func expandReadsTargetKeyCollation(t *testing.T, engine Engine) {
 		require.NoError(t, err, expand.SQL)
 		assert.Equal(t, named, expanded, "the expansion names each row by its own key")
 		assert.Equal(t, [][]string{{"1"}, {"2"}, {"3"}}, values)
-		searchesOnly(t, sqlitePlan(t, db, expand.SQL, expand.Args), "nocase_stock")
+		searchesOnly(t, sqlitePlanNodes(t, db, expand.SQL, expand.Args), "nocase_stock")
 	})
 }
 
@@ -730,7 +747,8 @@ type sqlitePlanNode struct {
 	detail     string
 }
 
-func sqlitePlan(t *testing.T, db *sql.DB, query string, args []any) []sqlitePlanNode {
+// sqlitePlanNodes is query's EXPLAIN QUERY PLAN, a node a line.
+func sqlitePlanNodes(t testing.TB, db *sql.DB, query string, args []any) []sqlitePlanNode {
 	t.Helper()
 	var plan []sqlitePlanNode
 	for _, row := range dbtest.QueryRows[[]any](t, db, "EXPLAIN QUERY PLAN "+query, args...) {

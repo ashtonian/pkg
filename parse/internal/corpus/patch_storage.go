@@ -518,7 +518,7 @@ func storedPatchTable(columns map[string]core.TypeInfo, order []string) sqlTable
 	for _, name := range order {
 		table.columns = append(table.columns, sqlColumn{name: name, kind: columns[name]})
 	}
-	table = table.holding("name", SQLite, "TEXT COLLATE NOCASE").holding("name", Postgres, "TEXT COLLATE ci")
+	table = table.holding("name", SQLite, "TEXT COLLATE NOCASE").holding("name", Postgres, "TEXT COLLATE ci").holding("name", Cockroach, caseInsensitiveCockroach)
 	table = table.holding("email", SQLite, "TEXT COLLATE NOCASE").holding("email", Postgres, "citext")
 	table = table.holding("mood", Postgres, "mood")
 	table = table.holding("price", SQLite, "NUMERIC").holding("price", Postgres, "NUMERIC(12,2)")
@@ -533,15 +533,9 @@ func storedPatchTable(columns map[string]core.TypeInfo, order []string) sqlTable
 func newStoredPatchFixture(t *testing.T, b sqlBackend) *storedPatchFixture {
 	t.Helper()
 	provider, db := b.open(t)
-	if b.engine == Postgres {
-		for _, stmt := range []string{
-			`CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`,
-			`CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')`,
-			`CREATE COLLATION ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)`,
-		} {
-			_, err := db.ExecContext(t.Context(), stmt)
-			require.NoError(t, err, stmt)
-		}
+	for _, stmt := range patchTypesOn(b.engine) {
+		_, err := db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
 	}
 	all := []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove, patch.PatchOpArrayAppend, patch.PatchOpMove, patch.PatchOpCopy, patch.PatchOpTest}
 	members := []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove}
@@ -603,7 +597,7 @@ func (f *storedPatchFixture) reset(t *testing.T, tc storedPatchCase) {
 		tc.seed(&row)
 	}
 	f.b.insert(t, f.db, f.table, recordRows(t, f.table, []storedPatchRow{row})...)
-	stmt, ok := tc.seedSQL[f.b.engine]
+	stmt, ok := onEngine(tc.seedSQL, f.b.engine)
 	if ok {
 		_, err := f.db.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
@@ -854,7 +848,7 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 				assert.Equal(t, want, f.row(t), "the row the update leaves is the stored row with Apply's values")
 
 				changed := tc.changed
-				override, ok := tc.on[b.engine]
+				override, ok := onEngine(tc.on, b.engine)
 				if ok {
 					changed = override
 				}
@@ -885,10 +879,10 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 		})
 
 		// A document in a text column that holds no JSON has no value to
-		// compare: PostgreSQL's cast to jsonb fails the change predicate,
-		// SQLite's parse_canonical fails it, and Apply refuses the stored
-		// text; the resource refuses to read it. A statement that compares
-		// nothing replaces it.
+		// compare: PostgreSQL's and CockroachDB's cast to jsonb fails the
+		// change predicate, SQLite's parse_canonical fails it, and Apply
+		// refuses the stored text; the resource refuses to read it. A
+		// statement that compares nothing replaces it.
 		t.Run("a text column's document stored as text that is not JSON", func(t *testing.T) {
 			tc := storedPatchCase{body: `[{"op":"replace","path":"/body","value":{"a":1}}]`}
 			parsed := f.parse(t, tc.body)
@@ -902,10 +896,12 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 			require.ErrorContains(t, memoryErr, "patch: comparing column body: decoding the stored document: invalid character")
 			_, err = f.guardedUpdate(t, parsed)
 			want := map[Kind]string{
-				SQLite:   "parse_canonical: document: decoding the stored document: invalid character",
-				Postgres: "invalid input syntax for type json",
+				SQLite:    "parse_canonical: document: decoding the stored document: invalid character",
+				Postgres:  "invalid input syntax for type json",
+				Cockroach: "could not parse JSON",
 			}
-			require.ErrorContains(t, err, want[b.engine])
+			refusal, _ := onEngine(want, b.engine)
+			require.ErrorContains(t, err, refusal)
 			_, err = f.r.Update(t.Context(), parsed, parse.ByID(int64(1)), parse.Scope{}, append(f.options(tc), parse.SkipUnchanged())...)
 			require.Error(t, err)
 			assert.Equal(t, "not json", f.storedText(t, "body"), "the failed updates write nothing")
@@ -918,7 +914,8 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 		// A document number outside PostgreSQL's numeric range, which only
 		// a json or text column holds there, compares exactly on SQLite and
 		// in Apply. PostgreSQL's cast to jsonb refuses it, stored or
-		// written, so an update that compares it fails rather than
+		// written, and so does CockroachDB's, whose JSONB holds exponents
+		// to ±100000, so an update that compares it fails rather than
 		// guessing; one that compares nothing writes it.
 		t.Run("a document number outside PostgreSQL's numeric range", func(t *testing.T) {
 			for _, n := range []struct {
@@ -940,17 +937,18 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 				require.NoError(t, err, "Apply")
 				assert.Equal(t, n.changed, write.Changed, "Apply's verdict on %s", n.stored)
 
+				overflow, refuses := onEngine(map[Kind]string{Postgres: "value overflows numeric format", Cockroach: "exponent out of range"}, b.engine)
 				changed, err := f.guardedUpdate(t, parsed)
-				if b.engine == Postgres {
-					require.ErrorContains(t, err, "value overflows numeric format")
+				if refuses {
+					require.ErrorContains(t, err, overflow)
 				} else {
 					require.NoError(t, err)
 					assert.Equal(t, n.changed, changed, "the predicate's verdict on %s", n.stored)
 				}
 				seed()
 				res, err := f.r.Update(t.Context(), parsed, parse.ByID(int64(1)), parse.Scope{}, append(f.options(tc), parse.SkipUnchanged())...)
-				if b.engine == Postgres {
-					require.ErrorContains(t, err, "value overflows numeric format")
+				if refuses {
+					require.ErrorContains(t, err, overflow)
 					assert.Equal(t, n.stored, f.storedText(t, "exact"), "the failed updates write nothing")
 				} else {
 					require.NoError(t, err)

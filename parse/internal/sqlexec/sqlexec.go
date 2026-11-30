@@ -31,14 +31,12 @@ func Provider(name string, d filter.Dialect, db DB, settle time.Duration, o core
 }
 
 // NewTx is tx, a transaction of the application's own a provider package
-// wraps (parsesql.Tx, parsepgx.Tx), as a backend.Tx: its requests compile
-// for d, and each statement that settles an update in it is bounded by
-// settle. A resource runs in it through its provider's database
-// (backend.DB.Join), as that database is configured, its observer
-// included; the transaction's own commit and rollback, which no provider
-// began, are reported to none.
-func NewTx(tx Tx, d filter.Dialect, settle time.Duration) backend.Tx {
-	wrapped := transaction{executor: executor{conn: tx, dialect: d, settle: settle}, tx: tx}
+// wraps (parsesql.Tx, parsepgx.Tx), as a backend.Tx. A resource runs in it
+// through its provider's database (backend.DB.Join), under that database's
+// dialect, settle timeout and observer; the transaction's own commit and
+// rollback, which no provider began, are reported to none.
+func NewTx(tx Tx) backend.Tx {
+	wrapped := transaction{tx: tx}
 	return wrapped
 }
 
@@ -76,8 +74,9 @@ func (d database) Begin(ctx context.Context) (backend.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	begun := transaction{executor: d.in(tx), tx: tx}
+	begun := transaction{tx: tx}
 	if d.observing != nil {
+		begun.observing = d.observing
 		begun.settled = new(atomic.Bool)
 	}
 	return begun, nil
@@ -105,12 +104,21 @@ var errNotJoinable = errors.New("not a SQL provider's transaction")
 // observer of the database that began it; a rollback after the
 // transaction settled does nothing and reports nothing.
 type transaction struct {
-	executor
 	tx Tx
-	// settled is set once the transaction commits or rolls back; nil for
-	// one no observer watches, whose settles report nothing, so an
-	// unobserved transaction allocates nothing for it.
+	// observing is the observer of the database that began the
+	// transaction; nil for one no observer watches, or the application's
+	// own (NewTx).
+	observing *backend.Observing
+	// settled is set once the transaction commits or rolls back; nil when
+	// observing is, so an unobserved transaction allocates nothing for it.
 	settled *atomic.Bool
+}
+
+// request is the transaction's own request, whose stages are its commit
+// and rollback.
+func (t transaction) request() backend.Request {
+	request := t.observing.Request("", core.OperationTransaction)
+	return request
 }
 
 // Commit commits the transaction as its commit stage, or rolls it back
@@ -125,7 +133,7 @@ func (t transaction) Commit(ctx context.Context) error {
 		err := t.tx.Commit(ctx)
 		return err
 	}
-	err := t.request("", core.OperationTransaction).Settle(ctx, core.StageCommit, commit, t.rollback)
+	err := t.request().Settle(ctx, core.StageCommit, commit, t.rollback)
 	return err
 }
 
@@ -134,7 +142,7 @@ func (t transaction) Rollback(ctx context.Context) error {
 		err := t.tx.Rollback(ctx)
 		return err
 	}
-	err := t.request("", core.OperationTransaction).Settle(ctx, core.StageRollback, t.rollback, t.rollback)
+	err := t.request().Settle(ctx, core.StageRollback, t.rollback, t.rollback)
 	return err
 }
 

@@ -4,6 +4,7 @@ package parsepgx_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,13 +32,14 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"no DSN", func(c *parsepgx.Config) { c.DSN = "" }, "parsepgx: dsn: empty"},
 		{"no settle timeout", func(c *parsepgx.Config) { c.SettleTimeout = 0 }, "parsepgx: settle_timeout: 0s: must be positive"},
 		{"a SQLite DSN", func(c *parsepgx.Config) { c.DSN = "./app.db" }, "parsepgx: dsn: a sqlite connection string"},
-		{"CockroachDB", func(c *parsepgx.Config) { c.DSN = "cockroach://root:" + secret + "@db:26257/app" }, `parsepgx: dsn: parse: unsupported DSN: scheme "cockroach": CockroachDB is not supported`},
+		{"CockroachDB", func(c *parsepgx.Config) { c.DSN = "cockroach://root:" + secret + "@db:26257/app" }, "parsepgx: dsn: a cockroachdb connection string; open CockroachDB with parsecrdb"},
 		{"no PostgreSQL connection string", func(c *parsepgx.Config) { c.DSN = "host=db port=notaport password=" + secret }, "parsepgx: dsn: not a PostgreSQL connection string pgx reads"},
 		{"the DSN's pool size", func(c *parsepgx.Config) { c.DSN = "postgres://app:" + secret + "@db/app?pool_max_conns=50" }, "parsepgx: dsn: pool_max_conns: the pool is set by the max_conns, min_conns and other pool settings"},
 		{"another collation", func(c *parsepgx.Config) { c.Collation = "en_US" }, `parsepgx: collation: "en_US": want pg_c_utf8 or C`},
 		{"no connection", func(c *parsepgx.Config) { c.MaxConns = 0 }, "parsepgx: max_conns: 0: must be at least 1"},
 		{"more idle connections than the pool holds", func(c *parsepgx.Config) { c.MinConns = 11 }, "parsepgx: min_conns: 11: must be from 0 to max_conns (10)"},
 		{"connections that never expire", func(c *parsepgx.Config) { c.MaxConnLifetime = 0 }, "parsepgx: max_conn_lifetime: 0s: must be positive"},
+		{"a lifetime jitter that shortens it", func(c *parsepgx.Config) { c.MaxConnLifetimeJitter = -time.Second }, "parsepgx: max_conn_lifetime_jitter: -1s: must not be negative"},
 		{"connections never idle out", func(c *parsepgx.Config) { c.MaxConnIdleTime = 0 }, "parsepgx: max_conn_idle_time: 0s: must be positive"},
 		{"no health check", func(c *parsepgx.Config) { c.HealthCheckPeriod = 0 }, "parsepgx: health_check_period: 0s: must be positive"},
 		{"no connect timeout", func(c *parsepgx.Config) { c.ConnectTimeout = 0 }, "parsepgx: connect_timeout: 0s: must be positive"},

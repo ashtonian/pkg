@@ -152,7 +152,7 @@ type lister struct {
 	// reverse walks the keyset backward (a page's start cursor), and
 	// cursor is the position the page starts past.
 	keyAt   []int
-	orders  []*filter.KeyValueOrder
+	orders  []filter.KeyValueOrder
 	reverse bool
 	cursor  []filter.SortValue
 	scratch []filter.SortValue
@@ -165,11 +165,12 @@ type lister struct {
 	// (filter.RelationScope.RowTenant) resolves them per row tenant:
 	// tenantAt is the tenant column's position, open the filter with every
 	// relation and membership unknown, which decides most rows without
-	// resolving them, and byTenant each tenant's resolved filter.
-	where    *filter.FilterAST
+	// resolving them, and byTenant each tenant's resolved filter. Each is
+	// compiled once, for every row the list reads.
+	where    filter.CompiledFilter
 	tenantAt int
-	open     *filter.FilterAST
-	byTenant map[tenantGroup]*filter.FilterAST
+	open     filter.CompiledFilter
+	byTenant map[tenantGroup]filter.CompiledFilter
 }
 
 // tenantGroup names a governed list's row tenant: its canonical text, or
@@ -193,7 +194,7 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 	if paged {
 		l.keys = q.keys
 		l.keyAt = make([]int, len(l.keys))
-		l.orders = make([]*filter.KeyValueOrder, len(l.keys))
+		l.orders = make([]filter.KeyValueOrder, len(l.keys))
 		for i, k := range l.keys {
 			at, ok := def.index[k.Column]
 			if !ok {
@@ -201,7 +202,11 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 				return nil, err
 			}
 			l.keyAt[i] = at
-			l.orders[i] = filter.NewKeyValueOrder(k)
+			l.orders[i], err = filter.NewKeyValueOrder(k)
+			if err != nil {
+				err = fmt.Errorf("parsememory: table %q: %w", table, err)
+				return nil, err
+			}
 		}
 		token := q.cursor
 		if token != nil {
@@ -330,22 +335,26 @@ func (l *lister) keyOrdered() bool {
 
 // walkKey calls visit with t's rows in walk order, the key's or its
 // reverse, until visit returns false: from the cursor, which the tree
-// finds in O(log n), or from the first row.
+// finds in O(log n), or from the first row. The cursor's values are read
+// in the key columns' own types (keyOrdered), so its Scalars are the
+// Scalars the tree keys its rows by.
 func (l *lister) walkKey(t *tree, visit func(*record) bool) {
 	descending := l.direction(l.keys[0]) == filter.SortDesc
 	if l.cursor != nil {
-		cursor := make(core.Key, len(l.cursor))
+		cursor := make([]core.Scalar, len(l.cursor))
+		seeks := true
 		for i, v := range l.cursor {
-			cursor[i] = v.Value()
+			cursor[i] = v.Scalar()
+			seeks = seeks && !v.Null()
 		}
-		// A cursor value no key column holds seeks nothing: the walk then
+		// A NULL, which no key column holds, seeks nothing: the walk then
 		// reads from the first row, and past decides each.
-		r, err := l.def.prefixRange(cursor)
-		if err == nil && descending {
+		r := scalarRange(cursor)
+		if seeks && descending {
 			t.Descend(r.probe, visit)
 			return
 		}
-		if err == nil {
+		if seeks {
 			t.Ascend(r.probe, visit)
 			return
 		}
@@ -369,7 +378,7 @@ func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *t
 		if f.Relation || res.facetErr != nil {
 			continue
 		}
-		res.facetErr = f.Add(rec.value(l.facetAt[i]))
+		res.facetErr = f.Add(rec.read(l.facetAt[i]))
 	}
 	if res.population != nil {
 		res.population[group] = append(res.population[group], rec)
@@ -415,8 +424,8 @@ func (l *lister) resolve(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		l.where = resolved.AST()
-		return nil
+		l.where, err = compiled(l.def, resolved.AST())
+		return err
 	}
 	at, ok := l.def.index[scope.RowTenant]
 	if !ok {
@@ -424,8 +433,11 @@ func (l *lister) resolve(ctx context.Context) error {
 		return refuseErr
 	}
 	l.tenantAt = at
-	l.open = &filter.FilterAST{Root: unresolved(ast.Root)}
-	l.byTenant = map[tenantGroup]*filter.FilterAST{}
+	l.open, err = compiledRoot(l.def, unresolved(ast.Root))
+	if err != nil {
+		return err
+	}
+	l.byTenant = map[tenantGroup]filter.CompiledFilter{}
 	return nil
 }
 
@@ -443,7 +455,7 @@ func (l *lister) selects(ctx context.Context, rec *record) (bool, tenantGroup, a
 	if err != nil {
 		return false, tenantGroup{}, nil, err
 	}
-	truth, err := filter.Evaluate(l.open.Root, l.reader.of(rec))
+	truth, err := l.reader.truth(l.open, rec)
 	if err != nil {
 		return false, tenantGroup{}, nil, err
 	}
@@ -485,16 +497,19 @@ func (l *lister) rowTenant(rec *record) (tenantGroup, any, error) {
 
 // tenantFilter is the governed list's filter with its relations bound to
 // tenant, resolved once per tenant.
-func (l *lister) tenantFilter(ctx context.Context, group tenantGroup, tenant any) (*filter.FilterAST, error) {
+func (l *lister) tenantFilter(ctx context.Context, group tenantGroup, tenant any) (filter.CompiledFilter, error) {
 	where, ok := l.byTenant[group]
 	if ok {
 		return where, nil
 	}
 	resolved, err := filter.ResolveMemberships(ctx, filter.NewParsedFilterFor(l.q.schema, l.q.filter), l.lookup, filter.ResolveRelationScope(tenantScope(l.q.scope, tenant)))
 	if err != nil {
-		return nil, err
+		return filter.CompiledFilter{}, err
 	}
-	where = resolved.AST()
+	where, err = compiled(l.def, resolved.AST())
+	if err != nil {
+		return filter.CompiledFilter{}, err
+	}
 	l.byTenant[group] = where
 	return where, nil
 }
@@ -541,7 +556,11 @@ func (l *lister) sortKeys(rec *record) ([]filter.SortValue, error) {
 		l.scratch = make([]filter.SortValue, len(l.keys))
 	}
 	for i, k := range l.keys {
-		v, err := l.orders[i].Read(rec.value(l.keyAt[i]))
+		raw := rec.value(l.keyAt[i])
+		if k.Path != nil {
+			raw = rec.read(l.keyAt[i])
+		}
+		v, err := l.orders[i].Read(raw)
 		if err != nil {
 			err = fmt.Errorf("sort key %s: %w", k.Name, err)
 			return nil, err

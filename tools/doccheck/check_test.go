@@ -93,6 +93,17 @@ func TestCheck_IdentifiersResolveAgainstTheModule(t *testing.T) {
 	}, run(t, root, ""))
 }
 
+// A type that embeds another module's type of the repository has the
+// members it promotes, found through the embedding file's import.
+func TestCheck_MembersPromoteFromAnotherModulesType(t *testing.T) {
+	root := workspace(t, []string{"inner", "outer"}, map[string]string{
+		"inner/conn/conn.go": "package conn\n\ntype Database struct{ Name string }\n\nfunc (Database) Ping() {}\n",
+		"outer/db/db.go":     "package db\n\nimport \"example.com/inner/conn\"\n\ntype Database struct {\n\tconn.Database\n\tStaleness int\n}\n",
+		"outer/README.md":    "# outer\n\n`db.Database.Ping`, `Database.Ping`, `Database.Name`, `Database.Staleness`\n\n`db.Database.Gone`\n",
+	})
+	assert.Equal(t, []string{"outer/README.md:5: db.Database.Gone names nothing outer declares"}, run(t, root, ""))
+}
+
 func TestCheck_OptionsResolveAcrossTheWorkspace(t *testing.T) {
 	root := workspace(t, []string{"core", "plugin"}, map[string]string{
 		"core/core.go":     "package core\n\nfunc WithCore() {}\n",

@@ -15,6 +15,8 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make test-httpx-unit` / `make test-httpx-integration` | httpx unit or real HTTP integration lane |
 | `make test-parse-unit` / `make test-parse-race` / `make test-parse-race-all` | Parse unit tests without the race detector / under it, only the tests that run parse code on several goroutines (files tagged `concurrency`) / every unit test under it |
 | `make test-parse-integration` | Parse integration race tests; SQLite always runs, PostgreSQL/PostGIS through explicit DSNs |
+| `make test-parse-cockroach` | The CockroachDB provider's integration race tests, its corpus and workload among them, on the server `PARSE_COCKROACH_DSN` names (`make parse-cockroach-up` starts one) |
+| `make test-parse-cross-server` | The pgx providers' tests that need both servers, each provider's `New` refusing the other's, on `PARSE_POSTGRES_DSN` and `PARSE_COCKROACH_DSN` |
 | `make test-parse-sdk` | The repository's pnpm contract, then TypeScript checks, lint, shared corpora and production build |
 | `make parse-release-check` | Fresh module-archive consumer, tagged tests, README program and dependency audit |
 | `make test-parse-client` / `make parse-client-release-check` | parse/client and parse/client/resource race tests against parse's recorded wire and corpora / fresh module-archive consumer whose module graph holds the client alone, standard-library imports and no `net/http`, and the README program |
@@ -33,7 +35,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then `gh pr merge --merge --match-head-commit` at the head it passed, once GitHub shows the release PR at that head ([Releases](#releases)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
-| `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race |
+| `make parse-example-check` | The [Parse server example](parse/examples/server), a module of its own, against the Parse working tree: tidy, vet, staticcheck and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB through `PARSE_POSTGRES_DSN` and `PARSE_COCKROACH_DSN` (`make parse-postgres-up` and `make parse-cockroach-up` start the servers) |
 | `make ci` | All of the above |
 
 | Make variable | Default | Description |
@@ -63,8 +65,9 @@ unvalidated. The scope lists the workspace's packages with
 - The jobs whose packages or paths the change reaches: the Ubuntu suites and lint for any
   package, macOS for the platform modules, the PostgreSQL legs for parse, and for the
   cookbook's settings-store recipe when the recipe, its database fixture or the cookbook's
-  dependencies change or a change reaches the config package, Go 1.26 for httpx and gitx,
-  the SDK job for the SDK, the corpora in `parse/testdata` or its check scripts.
+  dependencies change or a change reaches the config package, the server example's job for
+  any file of parse's but its Go client's, Go 1.26 for httpx and gitx, the SDK job for the
+  SDK, the corpora in `parse/testdata` or its check scripts.
   Their test and lint targets cover only the reached packages (`PACKAGES`), and of those
   only the ones with a file under the target's build tags, as a `path/...` pattern does: go
   refuses a package named explicitly whose files the tags all exclude, such as
@@ -75,7 +78,7 @@ unvalidated. The scope lists the workspace's packages with
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, the root `README.md`,
 changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs` (parse's
 are read by parse's tests, which render their tables from the code), the SDK, the release-please manifest and configuration, the release, SDK and
-benchmark scripts, the local PostgreSQL script (`tools/postgres-up.sh`, which `tools/test_ci_postgres_up.py` checks), the lint toolchain's inputs, and the modules outside the workspace (the cookbook, the Gin example, httpx's
+benchmark scripts, the local database script (`tools/db-up.sh`, which `tools/test_ci_db_up.py` checks), the lint toolchain's inputs, and the modules outside the workspace (the cookbook, the Gin example, httpx's
 benchmarks, the Parse server example, and the archive, documentation and release tooling), whose own checks read them.
 Changes to the lint overlay, release pin or installer run lint over every package. A module manifest
 (`go.mod`, `go.sum`), `go.work`, `go.work.sum` or any other file no package owns reaches
@@ -88,9 +91,11 @@ step's log: each job's line names the file or package that selected it, and `rea
 
 Release checks run per module: each reads only its module's tree, its own script and the
 archive tooling, so a change runs the checks of the modules it touches (the cookbook's with
-either config module, the Parse server example's with Parse; a nested module such as
-`parse/client` or `parse/client/resource` is its own module, not part of its parent's archive or replacement, and the Parse server example's check runs with either, since it replaces both with the working tree), and shared build files, workflow, tooling, manifests and unknown
-paths run all of them. The documentation check reads every module, in the workspace or not, so a change to any of them runs it. The suites run once each:
+either config module; a nested module such as `parse/client` or `parse/client/resource` is its
+own module, not part of its parent's archive or replacement), and shared build files, workflow, tooling, manifests and unknown
+paths run all of them. The Parse server example's check is not one of them: it runs in the
+`parse-example` job, which needs database servers, whenever a file of parse's changes, its Go
+client's and the resource client's included, since it replaces them with the working tree too. The documentation check reads every module, in the workspace or not, so a change to any of them runs it. The suites run once each:
 
 - Ubuntu runs the reached packages' race tests (parse's unit tests as below) on the newest
   Go 1.27 patch release; macOS runs only the modules with platform code (config, process,
@@ -118,17 +123,29 @@ paths run all of them. The documentation check reads every module, in the worksp
   `release-sums` after `release-please` whatever its result, `ci` after a failed
   `sdk-release`, `publish` on a dispatch, without the push's jobs, `unpublished` whatever
   else the run did once `sdk-release` refused a release, and `published` after everything,
-  whatever happened. A status function anywhere else, in a workflow or a composite action,
-  fails the test until it is listed with its cases.
+  whatever happened. A step calls one in one form: `if: always()` on a step whose only
+  command stops a database server its job started (`make parse-postgres-down`,
+  `make parse-cockroach-down`), so no server outlives a failed job on the runner's docker;
+  each such step is listed there by job and target. A status function anywhere else, in a
+  workflow or a composite action, fails the test until it is listed with its cases.
 - Lint vets every reached package and test on Go 1.27.0, the declared floor, so it is also
   the floor's build check; the cookbook lints there whenever its check runs or lint covers
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
   keeps generic methods in declaration order; on earlier ones its facts about methods are
   misattributed (golang/go#82106). httpx and gitx run their tests on Go 1.26, their floor.
 - Parse's SQLite integration runs beside PostgreSQL 17 and 18.
+- The CockroachDB provider's integration tests, its corpus and workload among them, run in
+  their own job (`parse-cockroach`) under the race detector, on the single node
+  `make parse-cockroach-up` starts from the release the Makefile pins by digest, with
+  `PARSE_REQUIRE_COCKROACH=1`.
 - The settings-store recipe's database tests run on SQLite and PostgreSQL 19, in their own
   job (`cookbook-postgres`), so the recipe's PostgreSQL behaviour runs on a real server
   without a service container in the modules job, which runs on every change.
+- The Parse server example's checks run in their own job (`parse-example`), on PostgreSQL
+  and CockroachDB servers the Makefile's up targets start, with `PARSE_REQUIRE_PG=1` and
+  `PARSE_REQUIRE_COCKROACH=1`, so its README's walkthrough runs on all four providers. With
+  both servers up, the job also runs `make test-parse-cross-server`, which the
+  single-server jobs skip.
 - The SDK runs every check on its Node.js floor, then only its runtime tests and packed
   consumer on the newest LTS.
 - Unit tests replay passing results across runs and runners: setup gives every tracked file
@@ -642,7 +659,7 @@ To change the patterns, replace the secret
 
 ## Parse SQL matrix
 
-Parse requires Go 1.27 and publishes as `github.com/ashtonian/pkg/parse`, with `parse/v…` tags. CI runs unit tests (under the race detector nightly, and on pull requests only the tests tagged `concurrency`), SQLite integration beside PostgreSQL 17/18 with PostGIS 3.6 under the race detector, and the TypeScript SDK's shared corpora. modernc's SQLite builds without race or checkptr instrumentation: it is C translated to Go, and instrumenting it made the SQLite-backed suites about 30 times slower without checking this repository's code. The SDK release check installs its tarball in a fresh consumer and checks public declarations, runtime subpaths and self-contained JavaScript sourcemaps. The SDK package version follows the Parse release component. CI stores the benchmark text, CPU profile and allocation profile of every parse package with benchmarks, from main pushes that change the Go code they build and from the nightly run.
+Parse requires Go 1.27 and publishes as `github.com/ashtonian/pkg/parse`, with `parse/v…` tags. CI runs unit tests (under the race detector nightly, and on pull requests only the tests tagged `concurrency`), SQLite integration beside PostgreSQL 17/18 with PostGIS 3.6 under the race detector, the CockroachDB provider's integration tests and corpus on a single CockroachDB node in a job of their own (`parse-cockroach`), also under the race detector, and the TypeScript SDK's shared corpora. modernc's SQLite builds without race or checkptr instrumentation: it is C translated to Go, and instrumenting it made the SQLite-backed suites about 30 times slower without checking this repository's code. The SDK release check installs its tarball in a fresh consumer and checks public declarations, runtime subpaths and self-contained JavaScript sourcemaps. The SDK package version follows the Parse release component. CI stores the benchmark text, CPU profile and allocation profile of every parse package with benchmarks, from main pushes that change the Go code they build and from the nightly run.
 
 `eval "$(make -s parse-postgres-up)"` starts PostGIS 3.6 on PostgreSQL 18 in Docker, the server CI provisions, and two PgBouncer servers in front of it, one in transaction and one in statement pool mode, as CI's `parse-postgres` job runs them; it waits until each accepts connections, and exports `PARSE_POSTGRES_DSN` and `PARSE_POSTGIS_DSN` pointing at the server and `PARSE_PGBOUNCER_TRANSACTION_DSN` and `PARSE_PGBOUNCER_STATEMENT_DSN` at the PgBouncers. `make parse-postgres-down` removes all three and their network. For an existing server, set the variables yourself; a PgBouncer must pool that same server and serve every database on it under its own name (a `*` entry in `[databases]`). Then run `make test-parse-integration`. Each case gets a fresh schema, first on the search path of every connection it opens; a PgBouncer case gets a fresh database instead, since PgBouncer forwards `search_path` only where it tracks it (PostgreSQL 18 and later). A requested server that is unavailable fails; an unrequested PostgreSQL case skips, unless `PARSE_REQUIRE_PG=1`, which CI's `parse-postgres` job sets so that a missing variable fails the job rather than skipping its PostgreSQL coverage, and likewise a PgBouncer case unless `PARSE_REQUIRE_PGBOUNCER=1`. The release check clears the DSN variables and both requirements. `make parse-release-check` verifies a candidate archive independently of the workspace; publication additionally requires clean public-proxy installation of the immutable release.
 
@@ -663,13 +680,29 @@ Parse requires Go 1.27 and publishes as `github.com/ashtonian/pkg/parse`, with `
 | `PARSE_PGBOUNCER_TRANSACTION_PORT` | `56432` | Make variable: the transaction-mode PgBouncer's port on 127.0.0.1; its container is `<PARSE_PG_NAME>-pgbouncer-transaction` |
 | `PARSE_PGBOUNCER_STATEMENT_PORT` | `56433` | Make variable: the statement-mode PgBouncer's port on 127.0.0.1; its container is `<PARSE_PG_NAME>-pgbouncer-statement` |
 
-`parse-postgres-up` runs [`tools/postgres-up.sh`](tools/postgres-up.sh), as `cookbook-postgres-up` does without PgBouncer. It writes the exports alone to stdout and everything else to stderr. The PgBouncers reach the server over the docker network `<PARSE_PG_NAME>-net`, as `DB_HOST=<PARSE_PG_NAME>` with SCRAM authentication; a PgBouncer is ready once a query through it reaches the server. On a failure it prints the logs of the containers it created and removes them, so a rerun starts cleanly; it removes only a container it created.
+`parse-postgres-up` runs [`tools/db-up.sh`](tools/db-up.sh), as `parse-cockroach-up` and `cookbook-postgres-up` do, the last two without PgBouncer. It writes the exports alone to stdout and everything else to stderr. The PgBouncers reach the server over the docker network `<PARSE_PG_NAME>-net`, as `DB_HOST=<PARSE_PG_NAME>` with SCRAM authentication; a PgBouncer is ready once a query through it reaches the server. On a failure it prints the logs of the containers it created and removes them, so a rerun starts cleanly; it removes only a container it created.
 
 - **`<name>: stopped while starting: exited (exit code N)`**, then the log: the server exited, and the log says why. Correct the cause and rerun.
 - **`<name>: not ready after Ns`**, then the log: the server was still starting. An arm64 host emulates the image and starts it slower, more so under load: raise `PARSE_PG_READY_SECONDS`.
 - **`Conflict. The container name "/parse-postgres" is already in use`**, then `<name>: docker run failed`: a server of that name is up, perhaps one other work shares, and the target leaves it running. Use it (with its exports), or choose another `PARSE_PG_NAME` and `PARSE_PG_PORT`; `make parse-postgres-down` removes it. A server an earlier `parse-postgres-up` started without PgBouncer is the same case: remove it and rerun for the PgBouncers.
 - **`<name>-pgbouncer-<mode>: not ready after Ns`**, then its log: no query reached the server through it. `DNS lookup failed` in the log means the server container is not on `<PARSE_PG_NAME>-net` (`docker network inspect <PARSE_PG_NAME>-net`); `server login failed` means the server refused the user the target passes. Run `make parse-postgres-down` and rerun.
 - **`port is already allocated`**, then `<name>: docker run failed`: another process holds `PARSE_PG_PORT`; choose another.
+
+`eval "$(make -s parse-cockroach-up)"` starts a single insecure CockroachDB node in Docker, the image and flags CI's `parse-cockroach` job runs, waits until it serves SQL, creates the `parse` database, and exports `PARSE_COCKROACH_DSN` pointing at it; `make parse-cockroach-down` removes it. Then run `make test-parse-cockroach`, the CockroachDB provider's integration tests and the corpus on CockroachDB. Each case gets a fresh schema, as on PostgreSQL. An unrequested CockroachDB case skips, unless `PARSE_REQUIRE_COCKROACH=1`, which the `parse-cockroach` job sets. The container's memory is bounded, a quarter of it the node's cache and a quarter its SQL memory, so it fits a host whose Docker VM others share.
+
+| Variable | Default | Description |
+|---|---|---|
+| `PARSE_COCKROACH_DSN` | unset | The CockroachDB server of `parsecrdb`'s integration tests, in either form pgx reads: a URL (`postgresql://root@127.0.0.1:56257/parse?sslmode=disable`) or keyword/value pairs. Unset, its tests skip |
+| `PARSE_REQUIRE_COCKROACH` | unset | `1` fails a CockroachDB test when `PARSE_COCKROACH_DSN` is unset instead of skipping it |
+| `PARSE_CRDB_IMAGE` | `cockroachdb/cockroach:v26.4.1@sha256:1333…` | Make variable: the image `parse-cockroach-up` runs, pinned by the digest of its amd64 and arm64 index |
+| `PARSE_CRDB_NAME` | `parse-cockroach` | Make variable: the container's name, which `parse-cockroach-down` removes |
+| `PARSE_CRDB_PORT` | `56257` | Make variable: the node's SQL port on 127.0.0.1 |
+| `PARSE_CRDB_MEMORY` | `2g` | Make variable: the container's memory limit (docker's `--memory`) |
+| `PARSE_CRDB_READY_SECONDS` | `120` | Make variable: how many seconds from the container's start `parse-cockroach-up` waits for the node to serve SQL and hold the database |
+
+- **`<name>: stopped while starting: exited (exit code 137)`**: the container ran out of memory; raise `PARSE_CRDB_MEMORY`.
+- **`<name>: not ready after Ns`**, then the log: the node was still starting, or `CREATE DATABASE` failed; the log says which. Raise `PARSE_CRDB_READY_SECONDS` on a loaded host.
+- A name or port already in use fails as for PostgreSQL above; choose another `PARSE_CRDB_NAME` or `PARSE_CRDB_PORT`.
 
 ## Parse SDK publication
 

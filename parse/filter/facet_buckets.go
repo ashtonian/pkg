@@ -43,7 +43,7 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 		}
 		paramIdx++
 		args = append(args, arg)
-		b.WriteString(expr + " " + op + " " + operand)
+		b.WriteString(dialect.nanOrdered(field, expr, op == ">=", expr+" "+op+" "+operand))
 		return nil
 	}
 	b.WriteString("CASE")
@@ -80,6 +80,11 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 // The bound is in the CASE of the select list alone, never a WHERE an
 // index serves.
 func (PostgresDialect) rangeBound(bound float64, ph string) (any, string, error) {
+	rangeBound, s, err := pgRangeBound(bound, ph)
+	return rangeBound, s, err
+}
+
+func pgRangeBound(bound float64, ph string) (any, string, error) {
 	text, err := core.DecimalText(bound)
 	s := ph + "::numeric"
 	return text, s, err

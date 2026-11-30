@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse"
+	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
 	"github.com/ashtonian/pkg/parse/internal/providertest"
 )
@@ -115,5 +116,27 @@ func TestCapabilities_SQLProvidersSupportEvery(t *testing.T) {
 	notes, err := parse.NewResource[bareNote](onSQLite, "notes", parse.ReadExpr("slug", parse.SQL("lower(title)")))
 	require.NoError(t, err)
 	_, err = notes.ListQuery()
+	require.NoError(t, err)
+}
+
+type reading struct {
+	ID    int64   `json:"id"    db:"id"    parse:"filter,sort"`
+	Value float32 `json:"value" db:"value" parse:"filter,facet" facet:"terms"`
+}
+
+// A provider whose dialect cannot key a facet the schema declares refuses
+// the resource as it is built, naming the facet: CockroachDB renders no
+// float32 key. The same resource builds on PostgreSQL.
+func TestNewResource_RefusesFacetsTheDialectCannotKey(t *testing.T) {
+	_, err := parse.NewResource[reading](providertest.Compile(filter.CockroachDialect{}), "readings")
+	require.ErrorIs(t, err, parse.ErrUnsupported)
+	require.ErrorIs(t, err, filter.ErrUnsupportedDialect)
+	unsupported, ok := errors.AsType[*parse.UnsupportedError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "cockroachdb", unsupported.Provider)
+	assert.Equal(t, "the facets the schema declares", unsupported.Capability)
+	require.ErrorContains(t, err, "parse: readings: the cockroachdb provider does not support the facets the schema declares: facet value: float32 values")
+
+	_, err = parse.NewResource[reading](onPostgres, "readings")
 	require.NoError(t, err)
 }

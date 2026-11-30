@@ -168,10 +168,32 @@ type Dialect interface {
 	// meets an integer column as itself.
 	rangeBound(bound float64, ph string) (arg any, operand string, err error)
 	// pathNumberBound renders a seek's bound for an int or float path key,
-	// bound at ph as the member's canonical decimal text (KeyValue), as the
+	// bound at ph as the member's canonical decimal text
+	// (KeyValueOrder.Value), as the
 	// dialect compares the member the key orders by.
 	pathNumberBound(ph string) string
+	// nanLast renders what orders expr, a float or decimal column's value
+	// of type t or a bound of one, with NaN after +Infinity, as PostgreSQL
+	// and Evaluate order it: expr itself where the database orders NaN so,
+	// or holds none.
+	nanLast(expr string, t core.FieldType) string
+	// nanOrdered is comparison, expr compared with a finite bound and
+	// holding the values above it (>, >=) when above is set or below it
+	// (<, <=) otherwise, with a NaN of field's float or decimal column
+	// greater than every bound, as nanLast orders it.
+	nanOrdered(field *FieldSchema, expr string, above bool, comparison string) string
+	// sortClasses splits key k's values, read by expr, into the classes
+	// the dialect's indexes order apart from the order the keyset walks:
+	// each class's rows an index orders as the walk does, the classes in
+	// the walk's ascending order (sortSplit). nil where an index orders
+	// all of k's values as the walk does, and on a dialect whose lists
+	// read no segments.
+	sortClasses(k CursorKey, expr string) []keyClass
 
+	// checkTermsFacet refuses a terms facet on f whose keys the dialect
+	// cannot render as FacetKeys gives them, wrapping
+	// ErrUnsupportedDialect; nil for any facet it keys.
+	checkTermsFacet(f *FieldSchema) error
 	// numberKey renders an int, float or decimal field's value as its
 	// terms facet key: the canonical decimal text (core.DecimalText)
 	// FacetKeys gives the same value.
@@ -351,9 +373,8 @@ func comparison(expr string, op FilterOperator, value any, bind func(any) string
 // pointer or a NULL Valuer — makes a miss Unknown, as it does in
 // `x IN (…, NULL)`, on every dialect: no typed array need hold it.
 func membership(op FilterOperator, value any, render func(members []any, in bool) (string, error)) (string, error) {
-	arr, ok := core.AnySlice(value)
-	if !ok {
-		err := fmt.Errorf("$%s requires an array value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	arr, err := memberList(op, value)
+	if err != nil {
 		return "", err
 	}
 	if len(arr) == 0 {
@@ -386,6 +407,48 @@ func membership(op FilterOperator, value any, render func(members []any, in bool
 	}
 	s := "(" + sql + " AND NULL)"
 	return s, nil
+}
+
+// memberList is a `$in` / `$nin`'s members: its value, a list.
+func memberList(op FilterOperator, value any) ([]any, error) {
+	members, ok := core.AnySlice(value)
+	if !ok {
+		err := fmt.Errorf("$%s requires an array value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+		return nil, err
+	}
+	return members, nil
+}
+
+// errNilNode, noChildren, checkNot, noFieldSchema and noElements refuse a
+// filter whose shape no statement renders and no plan evaluates
+// (CompileFilter): the parser never builds one, a programmatic AST can.
+var errNilNode = errors.New("filter: nil AST node")
+
+func noChildren(n *FilterNode) error {
+	err := fmt.Errorf("filter: %s node has no children", n.Op)
+	return err
+}
+
+func checkNot(n *FilterNode) error {
+	switch len(n.Children) {
+	case 1:
+		return nil
+	case 0:
+		err := errors.New("filter: $not node has no children")
+		return err
+	}
+	err := fmt.Errorf("filter: $not node has %d children, want 1", len(n.Children))
+	return err
+}
+
+func noFieldSchema(n *FilterNode) error {
+	err := fmt.Errorf("filter: $%s condition has no field schema", n.Op)
+	return err
+}
+
+func noElements(n *FilterNode) error {
+	err := fmt.Errorf("filter: $%s on %s: the field has no elements", n.Op, n.Field.ExternalName)
+	return err
 }
 
 // isOrdering reports the range operators; on strings they compare by code
@@ -748,8 +811,7 @@ func (b *SQLBuilder) build(ast *FilterAST, exprs columnExprs) (*SQLResult, error
 
 func (b *SQLBuilder) buildNode(s *buildState, node *FilterNode) (string, error) {
 	if node == nil { // backstop: the parser rejects nil-producing inputs, but programmatic ASTs may not
-		err := errors.New("filter: nil AST node")
-		return "", err
+		return "", errNilNode
 	}
 	switch node.Op {
 	case OpAnd:
@@ -815,7 +877,7 @@ func (b *SQLBuilder) buildRawSQL(s *buildState, node *FilterNode) (string, error
 
 func (b *SQLBuilder) buildLogical(s *buildState, node *FilterNode, joiner string) (string, error) {
 	if len(node.Children) == 0 { // never emit `()` — parser rejects these; programmatic ASTs fail loud
-		err := fmt.Errorf("filter: %s node has no children", node.Op)
+		err := noChildren(node)
 		return "", err
 	}
 	if len(node.Children) == 1 {
@@ -840,8 +902,8 @@ func (b *SQLBuilder) buildLogical(s *buildState, node *FilterNode, joiner string
 }
 
 func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
-	if len(node.Children) == 0 { // parser guarantees one child; programmatic ASTs fail loud
-		err := errors.New("filter: $not node has no children")
+	err := checkNot(node) // parser guarantees one child; programmatic ASTs fail loud
+	if err != nil {
 		return "", err
 	}
 	s.negated = !s.negated
@@ -856,11 +918,15 @@ func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
 
 func (b *SQLBuilder) buildCondition(s *buildState, node *FilterNode) (string, error) {
 	if node.Field == nil {
-		err := errors.New("condition node has no field schema")
+		err := noFieldSchema(node)
 		return "", err
 	}
 	node = b.computed(node)
-	if (node.Field.Elements != nil || isScalarArray(node.Field)) && node.Field.Relation == nil && (node.Op == OpSome || node.Op == OpNone) {
+	if node.Field.Relation == nil && (node.Op == OpSome || node.Op == OpNone) {
+		if node.Field.Elements == nil && !isScalarArray(node.Field) {
+			err := noElements(node)
+			return "", err
+		}
 		condition, err := b.buildElements(s, node)
 		return condition, err
 	}

@@ -3,7 +3,8 @@
 // Package ordertest is the canonical order of every scalar field type, the
 // one every reader of a value is held to: for each type, values in
 // ascending order, each with its canonical text and the spellings that
-// hold it, and the column types SQLite and PostgreSQL store it in. The
+// hold it, and the column types SQLite, PostgreSQL and CockroachDB store it
+// in. The
 // comparator and canonical text (core.CompareCanonical, core.CanonicalText),
 // Evaluate, keysets, keys, patch policies, facet keys and the dialects'
 // ORDER BY and facet statements are each run against it, so none of them
@@ -38,9 +39,10 @@ type Case struct {
 	// Faceted marks a type a terms facet keys alike on every backend.
 	Faceted bool
 	// SQLite and Postgres are the column types each database stores the
-	// type in.
-	SQLite, Postgres string
-	Values           []Value
+	// type in, and Cockroach CockroachDB's where it lacks PostgreSQL's
+	// (empty: Postgres's).
+	SQLite, Postgres, Cockroach string
+	Values                      []Value
 }
 
 // Value is one value of a case: its canonical text — the text the
@@ -237,7 +239,8 @@ func Cases() []Case {
 		},
 		{
 			Name: "cidr", Type: core.TypeInfo{Type: core.FieldTypeCIDR, SQLType: core.SQLCIDR},
-			SQLite: "TEXT", Postgres: "cidr",
+			// CockroachDB has no cidr type; its inet holds a prefix.
+			SQLite: "TEXT", Postgres: "cidr", Cockroach: "inet",
 			Values: []Value{
 				{"10.0.0.0/8", []any{"10.0.0.0/8", netip.MustParsePrefix("10.0.0.0/8")}},
 				{"192.168.0.0/16", []any{"192.168.0.0/16", spelled("192.168.0.0/16")}},
@@ -246,7 +249,9 @@ func Cases() []Case {
 		},
 		{
 			Name: "macaddr", Type: core.TypeInfo{Type: core.FieldTypeMACAddr},
-			Faceted: true, SQLite: "TEXT", Postgres: "macaddr",
+			// CockroachDB has no macaddr type: the canonical text orders as
+			// the address does.
+			Faceted: true, SQLite: "TEXT", Postgres: "macaddr", Cockroach: "text",
 			Values: []Value{
 				{"08:00:2b:01:02:03", []any{"08:00:2b:01:02:03", "08-00-2B-01-02-03", "0800.2b01.0203", core.MACAddr("08:00:2b:01:02:03")}},
 				{"ff:ff:ff:ff:ff:ff", []any{"ff:ff:ff:ff:ff:ff", spelled("FF-FF-FF-FF-FF-FF")}},

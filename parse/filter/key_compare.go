@@ -44,6 +44,11 @@ func keyOperand(d Dialect, f *FieldSchema) string {
 // KeyOperand renders what a key column, read as expr and typed t, compares
 // by (keyOperand).
 func (d PostgresDialect) KeyOperand(expr string, t core.TypeInfo) string {
+	operand := pgKeyOperand(d, expr, t)
+	return operand
+}
+
+func pgKeyOperand(d postgresFamily, expr string, t core.TypeInfo) string {
 	operand := keyOperand(d, keyField("", expr, t))
 	return operand
 }
@@ -193,6 +198,11 @@ func (s keySetOn) position(i int) []any {
 // (keySetOn.pgRows), so each position takes its column's type and the key
 // index serves the semi-join.
 func (d PostgresDialect) KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
+	keyIn, err := pgKeyIn(d, table, alias, columns, types, keys, member, bind)
+	return keyIn, err
+}
+
+func pgKeyIn(d postgresFamily, table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
 	keyIn, err := d.keyIn(table, aliasColumns(d, alias), columns, types, keys, member, bind)
 	return keyIn, err
 }
@@ -200,6 +210,11 @@ func (d PostgresDialect) KeyIn(table, alias string, columns []string, types []co
 // keyIn is KeyIn with each column read as read renders it. table, which
 // may name its schema, types the keys of several columns.
 func (d PostgresDialect) keyIn(table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
+	keyIn, err := pgKeyInRead(d, table, read, columns, types, keys, member, bind)
+	return keyIn, err
+}
+
+func pgKeyInRead(d postgresFamily, table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
 	s, err := newKeySet(table, read, columns, types, keys)
 	if err != nil {
 		return "", err
@@ -211,11 +226,11 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 			return "", err
 		}
 		if member {
-			keyIn := s.row(d) + " = ANY(" + param + ")"
-			return keyIn, nil
+			keyInRead := s.row(d) + " = ANY(" + param + ")"
+			return keyInRead, nil
 		}
-		keyIn := s.row(d) + " <> ALL(" + param + ")"
-		return keyIn, nil
+		keyInRead := s.row(d) + " <> ALL(" + param + ")"
+		return keyInRead, nil
 	}
 	rows, err := s.pgRows(d, "k", columns, bind)
 	if err != nil {
@@ -225,8 +240,8 @@ func (d PostgresDialect) keyIn(table string, read func(column string) string, co
 	for i, f := range s.fields {
 		selected[i] = keyOperand(d, keyField(f.ExternalName, qualified(d, "k", f.ExternalName), types[i]))
 	}
-	keyIn := s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM " + rows + ")"
-	return keyIn, nil
+	keyInRead := s.row(d) + keyInKeyword(member) + "(SELECT " + strings.Join(selected, ", ") + " FROM " + rows + ")"
+	return keyInRead, nil
 }
 
 // pgRows reads the set's keys back as rows of alias holding a column per
@@ -407,6 +422,11 @@ func (SQLiteDialect) StoredKeyValue(_ core.TypeInfo, v any) (any, error) { retur
 // have one value. A time of day is canonical at microseconds already
 // (core.ParseLocalTime).
 func (PostgresDialect) StoredKeyValue(t core.TypeInfo, v any) (any, error) {
+	storedKeyValue, err := pgStoredKeyValue(t, v)
+	return storedKeyValue, err
+}
+
+func pgStoredKeyValue(t core.TypeInfo, v any) (any, error) {
 	if t.Type != core.FieldTypeTimestamp {
 		return v, nil
 	}

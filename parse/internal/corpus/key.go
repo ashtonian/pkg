@@ -608,6 +608,11 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 
 		ticks := crxPage(t, g.ticks, url.Values{filter.ParamInclude: {"tags"}, filter.ParamFacets: {"tags"}})
 		assert.Equal(t, map[string][]string{ktText(ktT0): {"red"}, ktText(ktT1): {"blue"}}, ticks.Relations["tags"])
+		// Every engine answers a timestamp in UTC, whatever location its
+		// driver reads one in: pgx reads a timestamptz in the process's.
+		for _, tick := range ticks.Items {
+			assert.Same(t, time.UTC, tick.At.Location(), "tick %s", ktText(tick.At))
+		}
 		assert.ElementsMatch(t, []filter.FacetBucket{{Key: "blue", Count: 1}, {Key: "red", Count: 1}}, ticks.Facets["tags"])
 
 		readings := crxPage(t, g.readings, url.Values{filter.ParamInclude: {"alerts,tags"}, filter.ParamFacets: {"tags,alerts"}})
@@ -716,7 +721,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		// key 400ns past t0 names t0's row there and no row on SQLite.
 		finer := []parse.RowUpdate{{Key: parse.Key{ktT0.Add(400 * time.Nanosecond)}, Patch: ktPatch(t, g.ticks, `{"name":"zéro"}`)}}
 		res, err := g.ticks.UpdateBatch(t.Context(), finer, parse.Scope{}, parse.UpdateBatchLimits{})
-		if b.engine == Postgres {
+		if b.postgresFamily() {
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
 			assert.Equal(t, ktText(ktT0), ktTickKey(res.Changed[0]))

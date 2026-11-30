@@ -3,6 +3,7 @@ package parse
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
@@ -22,7 +23,10 @@ func (r *resourceCore) Provider() *Provider { return r.provider }
 // in tx, so several operations, on several resources, commit or roll back
 // together, with the application's own SQL in the same transaction
 // (parsesql.Tx, parsepgx.Tx). An update in tx runs under a savepoint: one
-// that fails leaves tx as it was and usable. The scoped resource is a view
+// that fails leaves tx as it was and usable, but for an ErrSerialization on
+// CockroachDB once tx has read or written, when the database has aborted
+// tx whole and refused the rollback to the savepoint, which the error
+// joins: roll tx back (parsecrdb). The scoped resource is a view
 // (as WithPaths is), a value for the transaction's life: it parses and
 // builds as r does, declares no relation and is no relation's target. A
 // transaction another provider began (Provider.Begin), or a wrapped one of
@@ -209,7 +213,7 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	sink := &updateSink[T]{r: r}
+	sink := &updateSink[T]{r: r, keys: len(req.Keys)}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
 		return UpdateResult[T]{}, err
@@ -241,7 +245,7 @@ func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope
 
 // scanRows scans rows, a result's over Columns, through the row contract.
 func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
-	scanRows, err := r.scanRowsOver(rows, nil)
+	scanRows, err := r.scanRowsOver(rows, nil, 0)
 	return scanRows, err
 }
 
@@ -249,25 +253,34 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 // columns the resource reads, or over every one when columns is nil. A
 // provider that reports which of the result's columns are documents
 // (backend.Rows.Documents) does so once the first row is read; they decode
-// as stored documents, so their rules are built then.
-func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, error) {
+// as stored documents, so their rules, and the scan every row reuses, are
+// built then. Each row is scanned in place, into the result's next element.
+//
+// capacity is the rows the result is allocated for when its first row
+// arrives: no more than the caller knows the result can hold, so a result
+// that holds them never grows, and one that holds more grows as append
+// grows it. An empty result allocates nothing.
+func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string, capacity int) ([]T, error) {
 	var (
-		out   []T
-		rules *rowRules
+		out  []T
+		scan *rowScan
 	)
 	for rows.Next() {
-		if rules == nil {
-			var err error
-			rules, err = r.rulesFor(columns, rows.Documents())
+		if scan == nil {
+			rules, err := r.rulesFor(columns, rows.Documents())
 			if err != nil {
 				return nil, err
 			}
+			scan = newRowScan(rules)
+			out = make([]T, 0, capacity)
 		}
-		item, err := scanRow[T](rules, rows.Scan)
+		var zero T
+		out = append(out, zero)
+		item := reflect.ValueOf(&out[len(out)-1]).Elem()
+		err := scan.row(item, rows.Scan)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, item)
 	}
 	err := rows.Err()
 	if err != nil {

@@ -75,7 +75,12 @@ func (d PostgresDialect) expandSQL(r *pairRead) (string, error) {
 }
 
 // pairSpelling is spellingsNamed.
-func (PostgresDialect) pairSpelling() pairSpelling { return spellingsNamed }
+func (PostgresDialect) pairSpelling() pairSpelling {
+	spelling := pgPairSpelling()
+	return spelling
+}
+
+func pgPairSpelling() pairSpelling { return spellingsNamed }
 
 // pairSpelling is spellingsFirst.
 func (SQLiteDialect) pairSpelling() pairSpelling { return spellingsFirst }

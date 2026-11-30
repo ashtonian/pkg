@@ -6,7 +6,7 @@ set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
-modules=(parse parse/parsepgx parse/parsesql parse/parsememory)
+modules=(parse parse/internal/pgxconn parse/parsepgx parse/parsecrdb parse/parsesql parse/parsememory)
 parse_module=github.com/ashtonian/pkg/parse
 (
   cd "$repo_root/tools/modarchive"
@@ -23,10 +23,12 @@ export GOMODCACHE="$scratch/modcache" GOPROXY="file://$scratch/proxy,https://pro
 # answers a nested module's path with its cached parent. The pattern covers
 # the provider modules beneath parse's path.
 export GOENV=off GOPRIVATE='' GONOPROXY='' GONOSUMDB="$parse_module"
-# Real PostgreSQL/PostGIS parity is a separate, explicitly provisioned matrix;
-# here every PostgreSQL and PgBouncer test skips.
+# Real PostgreSQL/PostGIS, PgBouncer and CockroachDB parity are separate,
+# explicitly provisioned jobs; here every PostgreSQL, PgBouncer and
+# CockroachDB test skips.
 export PARSE_POSTGRES_DSN='' PARSE_POSTGIS_DSN='' PARSE_REQUIRE_PG=''
 export PARSE_PGBOUNCER_TRANSACTION_DSN='' PARSE_PGBOUNCER_STATEMENT_DSN='' PARSE_REQUIRE_PGBOUNCER=''
+export PARSE_COCKROACH_DSN='' PARSE_REQUIRE_COCKROACH=''
 
 # The archives describe the working tree, so their sums differ from a
 # published release's; a provider module's go.sum carries none for parse,

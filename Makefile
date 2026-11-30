@@ -3,8 +3,13 @@ CORE_MODULES := gowalker jsonvalue gitx
 CONFIG_MODULES := config config/kongprovider
 HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/compress/brotli
 NATIVE_MODULES := process state onepassword
-# parse and its provider modules, which release together at one version.
-PARSE_MODULES := parse parse/parsepgx parse/parsesql parse/parsememory
+# parse and its provider modules, which release together at one version;
+# parse/internal/pgxconn is the pgx transport the PostgreSQL and CockroachDB
+# providers share.
+PARSE_MODULES := parse parse/internal/pgxconn parse/parsepgx parse/parsecrdb parse/parsesql parse/parsememory
+# The modules whose integration tests run on CockroachDB, in its own CI job;
+# the rest run on SQLite and PostgreSQL.
+PARSE_COCKROACH_MODULES := parse/parsecrdb
 # The Go request builder and wire types (standard library only), and the
 # resource client over it and httpx: no SQL suites.
 PARSE_CLIENT_MODULES := parse/client parse/client/resource
@@ -81,7 +86,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-parse-unit test-parse-integration parse-postgres-up parse-postgres-down test-parse-cockroach test-parse-cross-server parse-cockroach-up parse-cockroach-down test-parse-sdk parse-sdk-release-check parse-sdk-registry-check parse-release-check test-parse-client parse-client-release-check parse-client-resource-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check parse-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -148,7 +153,21 @@ test-parse-wasip1:
 
 # SQLite always runs. Supply PARSE_POSTGRES_DSN and PARSE_POSTGIS_DSN for SQL parity.
 test-parse-integration:
-	$(call scoped,go test $(RACE) -count=1 -timeout=15m,$(PARSE_MODULES),integration)
+	$(call scoped,go test $(RACE) -count=1 -timeout=15m,$(filter-out $(PARSE_COCKROACH_MODULES),$(PARSE_MODULES)),integration)
+
+## test-parse-cockroach: the CockroachDB provider's integration tests, its
+## corpus run included, on the server PARSE_COCKROACH_DSN names
+## (parse-cockroach-up). They skip without it, unless PARSE_REQUIRE_COCKROACH=1.
+test-parse-cockroach:
+	$(call scoped,go test $(RACE) -count=1 -timeout=20m,$(PARSE_COCKROACH_MODULES),integration)
+
+## test-parse-cross-server: the pgx providers' tests that need both servers,
+## each provider's New refusing the other's, on PARSE_POSTGRES_DSN and
+## PARSE_COCKROACH_DSN. Each skips without its other server, as the
+## single-server suites run it, unless PARSE_REQUIRE_PG=1 and
+## PARSE_REQUIRE_COCKROACH=1, as CI's parse-example job runs it.
+test-parse-cross-server:
+	$(call scoped,go test $(RACE) -count=1 -timeout=5m -run '^TestNew_RefusesA(PostgreSQL|CockroachDB)Server$$',parse/parsepgx parse/parsecrdb,integration)
 
 # The PostgreSQL integration server: one PostGIS server serves both DSN
 # variables, as in CI. postgis/postgis publishes amd64 images only, so arm64
@@ -168,9 +187,9 @@ PARSE_PGBOUNCER_DSN = postgres://parse:parse@127.0.0.1:$(1)/parse?sslmode=disabl
 ## PgBouncer servers in front of it, and print the exports that point the
 ## parse tests at them: eval "$(make -s parse-postgres-up)". A server that
 ## stops while starting, or is not ready in time, is removed with the others
-## after its log is printed (tools/postgres-up.sh).
+## after its log is printed (tools/db-up.sh).
 parse-postgres-up:
-	@bash tools/postgres-up.sh --name '$(PARSE_PG_NAME)' --image '$(PARSE_PG_IMAGE)' --platform linux/amd64 \
+	@bash tools/db-up.sh --engine postgres --name '$(PARSE_PG_NAME)' --image '$(PARSE_PG_IMAGE)' --platform linux/amd64 \
 		--port '$(PARSE_PG_PORT)' --user parse --ready-seconds '$(PARSE_PG_READY_SECONDS)' \
 		--pgbouncer-image '$(PARSE_PGBOUNCER_IMAGE)' \
 		--pgbouncer '$(PARSE_PG_NAME)-pgbouncer-transaction:$(PARSE_PGBOUNCER_TRANSACTION_PORT):transaction' \
@@ -185,6 +204,30 @@ parse-postgres-up:
 parse-postgres-down:
 	docker rm -f $(PARSE_PG_NAME) $(PARSE_PG_NAME)-pgbouncer-transaction $(PARSE_PG_NAME)-pgbouncer-statement
 	if docker network inspect $(PARSE_PG_NAME)-net >/dev/null 2>&1; then docker network rm $(PARSE_PG_NAME)-net; fi
+
+# The CockroachDB integration server, as CI's parse-cockroach job provisions
+# it: one insecure node, pinned by digest (an index of amd64 and arm64
+# images), its memory bounded, a quarter of it the node's cache and a
+# quarter its SQL memory.
+PARSE_CRDB_IMAGE ?= cockroachdb/cockroach:v26.4.1@sha256:13331054ac7b815bcf7d4396e3416d3ef53522be308b5c4a8155079f35fe58a1
+PARSE_CRDB_NAME ?= parse-cockroach
+PARSE_CRDB_PORT ?= 56257
+PARSE_CRDB_MEMORY ?= 2g
+PARSE_CRDB_READY_SECONDS ?= 120
+PARSE_CRDB_DSN = postgresql://root@127.0.0.1:$(PARSE_CRDB_PORT)/parse?sslmode=disable
+
+## parse-cockroach-up: start the CockroachDB integration server and print the
+## export that points the parse tests at it: eval "$(make -s parse-cockroach-up)".
+## A server that stops while starting, or is not ready in time, is removed
+## after its log is printed (tools/db-up.sh).
+parse-cockroach-up:
+	@bash tools/db-up.sh --engine cockroachdb --name '$(PARSE_CRDB_NAME)' --image '$(PARSE_CRDB_IMAGE)' \
+		--port '$(PARSE_CRDB_PORT)' --user parse --memory '$(PARSE_CRDB_MEMORY)' --ready-seconds '$(PARSE_CRDB_READY_SECONDS)'
+	@echo "export PARSE_COCKROACH_DSN='$(PARSE_CRDB_DSN)'"
+
+## parse-cockroach-down: stop and remove the CockroachDB integration server.
+parse-cockroach-down:
+	docker rm -f $(PARSE_CRDB_NAME)
 
 ## test-parse-client: parse/client's and parse/client/resource's unit tests,
 ## race detector on, against parse's recorded wire and corpora (parse/testdata).
@@ -289,7 +332,7 @@ COOKBOOK_PG_DSN = postgres://cookbook:cookbook@127.0.0.1:$(COOKBOOK_PG_PORT)/coo
 ## cookbook-postgres-up: start the cookbook's PostgreSQL server and print the
 ## export that points its tests at it: eval "$(make -s cookbook-postgres-up)".
 cookbook-postgres-up:
-	@bash tools/postgres-up.sh --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
+	@bash tools/db-up.sh --engine postgres --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
 		--port '$(COOKBOOK_PG_PORT)' --user cookbook --ready-seconds '$(COOKBOOK_PG_READY_SECONDS)'
 	@echo "export COOKBOOK_POSTGRES_DSN='$(COOKBOOK_PG_DSN)'"
 
@@ -298,7 +341,12 @@ cookbook-postgres-down:
 	docker rm -f $(COOKBOOK_PG_NAME)
 
 ## parse-example-check: vet, staticcheck and test the Parse server example, a
-## module outside the workspace, against the Parse working tree
+## module outside the workspace, against the Parse working tree. Its tests, the
+## README's walkthrough among them, run on SQLite and the memory provider, and
+## on the servers PARSE_POSTGRES_DSN and PARSE_COCKROACH_DSN name
+## (parse-postgres-up, parse-cockroach-up); those legs skip without them,
+## unless PARSE_REQUIRE_PG=1 and PARSE_REQUIRE_COCKROACH=1, as CI's
+## parse-example job runs it.
 parse-example-check:
 	cd $(PARSE_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
 

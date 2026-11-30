@@ -14,16 +14,16 @@ import (
 // provider, and each statement that begins or settles a transaction. Logs,
 // metrics and traces hang off it without parse depending on any of them. A
 // provider is given one when it is opened (parsesql.Observer,
-// parsepgx.Observer, parsememory.Observer), and calls it for every
-// resource on it and every transaction it begins.
+// parsepgx.Observer, parsecrdb.Observer, parsememory.Observer), and calls
+// it for every resource on it and every transaction it begins.
 //
 // The provider calls StageStart before the stage runs and StageEnd once
 // with the context StageStart returned, from the goroutine that runs the
 // request; stages of concurrent requests are reported concurrently, so an
 // Observer must be safe for concurrent use. A stage of a pipelined batch
-// (parsepgx) starts when the batch is sent and ends when its result is
-// read, so the stages of one batch overlap. Neither method may block: the
-// request waits for them.
+// (parsepgx, parsecrdb) starts when the batch is sent and ends when its
+// result is read, so the stages of one batch overlap. Neither method may
+// block: the request waits for them.
 //
 // Neither method may panic. One that does panics the request, as a panic
 // in its sink would, and the provider still leaves nothing held: a
@@ -101,7 +101,8 @@ const (
 // the request's operation, or the stage's description; none holds a value
 // the request binds.
 type Stage struct {
-	// Provider is the provider's name: sqlite, postgres, memory.
+	// Provider is the provider's name: sqlite, postgres, cockroachdb,
+	// memory.
 	Provider string `json:"provider"`
 	// Table is the table of the resource whose request the stage is part
 	// of; empty for a transaction's own begin, commit or rollback.
@@ -194,8 +195,8 @@ type StageEnd struct {
 	Err  error
 }
 
-// ErrStageNotRun is the end of a stage of a pipelined batch (parsepgx)
-// whose result was never read because another stage of the batch failed:
+// ErrStageNotRun is the end of a stage of a pipelined batch (parsepgx,
+// parsecrdb) whose result was never read because another stage of the batch failed:
 // one sent after the stage that failed, or panicked, or any stage of a
 // batch the driver refused before sending any of it, as it prepared or
 // encoded another of its statements. After the database's own failure it

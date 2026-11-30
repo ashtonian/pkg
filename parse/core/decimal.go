@@ -151,6 +151,23 @@ func CompareDecimals(a, b any) (cmp int, ok bool) {
 	return cmp, true
 }
 
+// CompareDecimalTexts orders x and y, two canonical decimal texts
+// (DecimalText), by value, returning -1, 0 or +1. Neither is read again,
+// so a reader that holds its decimals as canonical text compares them
+// without parsing either.
+func CompareDecimalTexts(x, y string) int {
+	compareDecimalTexts := compareDecimalText(x, y)
+	return compareDecimalTexts
+}
+
+// ParseDecimal is DecimalText of s, a decimal in the JSON number grammar:
+// the same text or the same error, with s never boxed. Text already
+// canonical is returned as it is.
+func ParseDecimal(s string) (string, error) {
+	decimal, err := parseDecimal(s)
+	return decimal, err
+}
+
 // compareDecimalText orders two canonical decimal texts: by sign, then by
 // magnitude, inverted for negatives.
 func compareDecimalText(x, y string) int {
@@ -235,12 +252,15 @@ func partsDecimal(coefficient *big.Int, exponent int32) (string, error) {
 	return text, nil
 }
 
+// errNonFiniteDecimal refuses a NaN or an infinity a canonical decimal text
+// is asked of.
+var errNonFiniteDecimal = errors.New("decimal must be finite")
+
 // floatDecimal renders a finite float's shortest decimal at its precision
 // (bits 32 or 64).
 func floatDecimal(f float64, bits int) (string, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
-		err := errors.New("decimal must be finite")
-		return "", err
+		return "", errNonFiniteDecimal
 	}
 	decimal, err := parseDecimal(strconv.FormatFloat(f, 'g', -1, bits))
 	return decimal, err

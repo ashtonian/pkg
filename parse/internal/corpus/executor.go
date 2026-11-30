@@ -476,7 +476,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		facets, err := missing.ParseFacets(url.Values{filter.ParamFacets: {"name"}})
 		require.NoError(t, err)
 		lock := "owner"
-		if b.engine == Postgres {
+		if b.postgresFamily() {
 			lock = "lock"
 		}
 		for _, tc := range []struct {

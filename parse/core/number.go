@@ -218,19 +218,25 @@ func CompareNumbers(a, b any) (cmp int, ok bool) {
 	if !ok {
 		return 0, false
 	}
+	cmp = compareOperands(x, y)
+	return cmp, true
+}
+
+// compareOperands orders two operands by value, exactly.
+func compareOperands(x, y operand) int {
 	switch {
 	case x.kind == operandFloat && y.kind == operandFloat:
-		cmp = compareFloats(x.float(), y.float())
-		return cmp, true
+		operands := compareFloats(x.float(), y.float())
+		return operands
 	case x.kind == operandFloat:
-		cmp = -compareIntFloat(y, x.float())
-		return cmp, true
+		operands := -compareIntFloat(y, x.float())
+		return operands
 	case y.kind == operandFloat:
-		cmp = compareIntFloat(x, y.float())
-		return cmp, true
+		operands := compareIntFloat(x, y.float())
+		return operands
 	}
-	cmp = compareInts(x, y)
-	return cmp, true
+	operands := compareInts(x, y)
+	return operands
 }
 
 // operand is a number reduced for comparison: an int64, a uint64 above
@@ -599,6 +605,13 @@ func NonFinite(t FieldType, v any) bool {
 	return nonFinite
 }
 
+// IsNaN reports v, a value a column of type t holds, is NaN: a float's, or
+// a decimal's "NaN" text.
+func IsNaN(t FieldType, v any) bool {
+	ok := nonFiniteRank(t, v) == 2
+	return ok
+}
+
 // nonFiniteRank is v's place among the values of a column of type t as
 // PostgreSQL orders them: -1 for -Infinity, before every finite value
 // (0), 1 for Infinity, 2 for NaN.
@@ -616,15 +629,21 @@ func nonFiniteRank(t FieldType, v any) int {
 			return -1
 		}
 	case t == FieldTypeDecimal && rv.Kind() == reflect.String:
-		rvString := rv.String()
-		switch rvString {
-		case "NaN":
-			return 2
-		case "Infinity":
-			return 1
-		case "-Infinity":
-			return -1
-		}
+		finiteRank := decimalTextRank(rv.String())
+		return finiteRank
+	}
+	return 0
+}
+
+// decimalTextRank is nonFiniteRank of s, a decimal column's text.
+func decimalTextRank(s string) int {
+	switch s {
+	case "NaN":
+		return 2
+	case "Infinity":
+		return 1
+	case "-Infinity":
+		return -1
 	}
 	return 0
 }

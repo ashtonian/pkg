@@ -22,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/parse"
 	"github.com/ashtonian/pkg/parse/core"
 	"github.com/ashtonian/pkg/parse/filter"
+	"github.com/ashtonian/pkg/parse/internal/canonical"
 	"github.com/ashtonian/pkg/parse/internal/dbtest"
 	"github.com/ashtonian/pkg/parse/internal/jsonmerge"
 	"github.com/ashtonian/pkg/parse/internal/patchtest"
@@ -50,8 +51,40 @@ type changeTable struct {
 	// setup creates the types, collations and the things table.
 	setup []string
 	// readBack selects row 1's patchable columns as one text, each value as
-	// a read returns it, NULL apart from any text.
+	// a read returns it, NULL apart from any text, then any document
+	// columns whose text the database does not write in its canonical form
+	// (canonical.Text): CockroachDB's JSONB keeps a number's spelling
+	// (1E+2), where PostgreSQL's jsonb writes the number's value.
 	readBack string
+	// documents counts the document columns readBack selects after its text.
+	documents int
+}
+
+// caseInsensitiveCockroach is CockroachDB's case-insensitive text column
+// type: a STRING of the root locale compared at ICU strength 2, the
+// collation PostgreSQL's nondeterministic ci is created with.
+const caseInsensitiveCockroach = `STRING COLLATE "und-u-ks-level2"`
+
+// patchTypesOn creates, in a fresh schema of engine, the types and
+// collation the patch tables declare columns of: on PostgreSQL citext and
+// the mood enum, and the case-insensitive collation ci it names; on
+// CockroachDB the enum alone, as it has citext built in and collates a
+// column by locale. SQLite's columns and the memory engine's need none. An
+// extension is one per database: in public it outlives the test schema's
+// cleanup, as the PostGIS helper's does.
+func patchTypesOn(engine Kind) []string {
+	var types []string
+	switch engine {
+	case Postgres:
+		types = []string{
+			`CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`,
+			`CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')`,
+			`CREATE COLLATION ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)`,
+		}
+	case Cockroach:
+		types = []string{`CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')`}
+	}
+	return types
 }
 
 func changeTableOn(engine Kind) changeTable {
@@ -71,23 +104,28 @@ func changeTableOn(engine Kind) changeTable {
 		}
 		return table
 	}
+	name := "TEXT COLLATE ci"
+	if engine == Cockroach {
+		name = caseInsensitiveCockroach
+	}
 	table := changeTable{
-		setup: []string{
-			// An extension is one per database: in public it outlives the test
-			// schema's cleanup, as the PostGIS helper's does.
-			`CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`,
-			`CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')`,
-			`CREATE COLLATION ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)`,
-			`CREATE TABLE things (id BIGINT PRIMARY KEY, name TEXT COLLATE ci, email citext, mood mood,
+		setup: append(patchTypesOn(engine),
+			`CREATE TABLE things (id BIGINT PRIMARY KEY, name `+name+`, email citext, mood mood,
 				rank BIGINT, price NUMERIC(12,2), amount NUMERIC, ratio DOUBLE PRECISION, span INTERVAL, at TIMESTAMPTZ,
 				doc JSONB, raw JSON, tags TEXT[] NOT NULL DEFAULT '{}', version BIGINT NOT NULL DEFAULT 1, updated_at TIMESTAMPTZ)`,
-		},
+		),
 		// A decimal's scale, and a json column's whitespace and key order,
 		// are not part of the value.
 		readBack: `SELECT concat_ws('|', quote_nullable(name::text), quote_nullable(email::text), quote_nullable(mood::text),
 			quote_nullable(rank::text), quote_nullable(trim_scale(price)::text), quote_nullable(trim_scale(amount)::text), quote_nullable(ratio::text),
 			quote_nullable(span::text), quote_nullable(at::text), quote_nullable(doc::text), quote_nullable(raw::jsonb::text),
 			quote_nullable(tags::text)) FROM things WHERE id = 1`,
+	}
+	if engine == Cockroach {
+		table.readBack = `SELECT concat_ws('|', quote_nullable(name::text), quote_nullable(email::text), quote_nullable(mood::text),
+			quote_nullable(rank::text), quote_nullable(trim_scale(price)::text), quote_nullable(trim_scale(amount)::text), quote_nullable(ratio::text),
+			quote_nullable(span::text), quote_nullable(at::text), quote_nullable(tags::text)), doc::text, raw::text FROM things WHERE id = 1`
+		table.documents = 2
 	}
 	return table
 }
@@ -125,7 +163,7 @@ func changeCases() []changeCase {
 		{name: "a number stored as an integer or a real", seedSQL: `UPDATE things SET price = 1.0, amount = 1`, patch: `{"price":"1","amount":"1"}`},
 		{name: "another decimal", seed: `{"price":"1.5"}`, patch: `{"price":"1.51"}`, changed: true},
 		{name: "a float zero of the other sign", seed: `{"ratio":0}`, seedSQL: `UPDATE things SET ratio = CAST('-0' AS REAL)`, patch: `{"ratio":0}`,
-			on: map[string]bool{"postgres": true}},
+			on: map[string]bool{"postgres": true, "cockroachdb": true}},
 		{name: "the same interval", seed: `{"span":"1 day"}`, patch: `{"span":"1 day"}`},
 		{name: "an interval in other units", seed: `{"span":"1 day"}`, patch: `{"span":"24 hours"}`, changed: true},
 		{name: "a timestamp's instant in another offset", seed: `{"at":"2026-01-01T00:00:00Z"}`, patch: `{"at":"2025-12-31T19:00:00-05:00"}`},
@@ -215,10 +253,10 @@ func buildPatchSQLChangePredicate(t *testing.T, engine Engine) {
 				if n == 0 {
 					tx, err := db.BeginTx(ctx, nil)
 					require.NoError(t, err)
-					before := readChangedRow(t, tx, table.readBack)
+					before := readChangedRow(t, tx, table)
 					_, err = tx.ExecContext(ctx, "UPDATE things SET "+plain.SetClause+byID, append(plain.Args, 1)...)
 					require.NoError(t, err)
-					assert.Equal(t, before, readChangedRow(t, tx, table.readBack), "the write the predicate skipped would read back the same")
+					assert.Equal(t, before, readChangedRow(t, tx, table), "the write the predicate skipped would read back the same")
 					require.NoError(t, tx.Rollback())
 				}
 				var version int64
@@ -240,10 +278,24 @@ func buildPatchSQLChangePredicate(t *testing.T, engine Engine) {
 }
 
 // readChangedRow is query's one text in tx.
-func readChangedRow(t *testing.T, tx *sql.Tx, query string) string {
+func readChangedRow(t *testing.T, tx *sql.Tx, table changeTable) string {
 	t.Helper()
 	var row string
-	require.NoError(t, tx.QueryRowContext(t.Context(), query).Scan(&row), query)
+	docs := make([]sql.NullString, table.documents)
+	dest := []any{&row}
+	for i := range docs {
+		dest = append(dest, &docs[i])
+	}
+	require.NoError(t, tx.QueryRowContext(t.Context(), table.readBack).Scan(dest...), table.readBack)
+	for _, doc := range docs {
+		text := "NULL"
+		if doc.Valid {
+			var err error
+			text, err = canonical.Text(canonical.Document, doc.String)
+			require.NoError(t, err, doc.String)
+		}
+		row += "|" + text
+	}
 	return row
 }
 
@@ -1127,7 +1179,7 @@ func pathLabelsReachTheMemberEncodingJSONNames(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		docs := labelDocs{db: b.db(t), d: patchDialectOf(t, b), label: `it's a.b[0]$<&>`, storage: core.SQLJSON, path: filter.StorageText}
 		create := `CREATE TABLE docs (id INTEGER PRIMARY KEY, doc TEXT)`
-		if b.engine == Postgres {
+		if b.postgresFamily() {
 			docs.label, docs.storage, docs.path = `q"u\o'te a.b[0]$<&>`, core.SQLJSONB, filter.StorageJSONB
 			create = `CREATE TABLE docs (id BIGINT PRIMARY KEY, doc JSONB)`
 		}

@@ -23,12 +23,18 @@ import (
 const corpusMaxRows = 100000
 
 func TestCorpus(t *testing.T) {
-	corpus.Run(t, corpus.Engine{Kind: corpus.Memory, OpenStore: openCorpusStore})
+	corpus.Run(t, corpusEngine())
+}
+
+// corpusEngine is this provider as the corpus and its workload run it.
+func corpusEngine() corpus.Engine {
+	engine := corpus.Engine{Kind: corpus.Memory, OpenStore: openCorpusStore}
+	return engine
 }
 
 // openCorpusStore opens a fresh database, closed when the case ends, and
 // the provider on it, reporting its stages to v's observer.
-func openCorpusStore(t *testing.T, v corpus.Variant) (*parse.Provider, corpus.Store) {
+func openCorpusStore(t testing.TB, v corpus.Variant) (*parse.Provider, corpus.Store) {
 	t.Helper()
 	db, err := parsememory.Open(t.Context(), parsememory.Config{MaxRows: corpusMaxRows}, parsememory.Observer(v.Observer))
 	require.NoError(t, err)

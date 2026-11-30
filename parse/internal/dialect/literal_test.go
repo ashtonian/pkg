@@ -38,6 +38,7 @@ func TestQuoteLiteral(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.postgres, Postgres{}.QuoteLiteral(tt.s))
+			assert.Equal(t, tt.postgres, Cockroach{}.QuoteLiteral(tt.s), "CockroachDB reads PostgreSQL's literals")
 			assert.Equal(t, tt.sqlite, SQLite{}.QuoteLiteral(tt.s))
 		})
 	}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -120,13 +121,13 @@ func isNumber(t core.FieldType) bool {
 func compareFacetKeys(t core.TypeInfo, a, b string) int {
 	c, err := core.CompareCanonicalTexts(t, a, b)
 	if err == nil {
-		facetKeys := cmp.Or(c, strings.Compare(a, b))
-		return facetKeys
+		keys := cmp.Or(c, strings.Compare(a, b))
+		return keys
 	}
 	_, aerr := core.CompareCanonicalTexts(t, a, a)
 	_, berr := core.CompareCanonicalTexts(t, b, b)
-	facetKeys := cmp.Or(compareFalseFirst(aerr != nil, berr != nil), strings.Compare(a, b))
-	return facetKeys
+	keys := cmp.Or(compareFalseFirst(aerr != nil, berr != nil), strings.Compare(a, b))
+	return keys
 }
 
 // compareFalseFirst orders false before true.
@@ -309,6 +310,49 @@ var facetKeyTypes = map[core.FieldType]bool{
 	core.FieldTypeUUID: true, core.FieldTypeMACAddr: true,
 }
 
+// checkFacetKeys refuses a terms facet on f whose values have no key every
+// backend reads alike (facetKeyTypes). It is checked once, as a facet is
+// built or FacetKeys is asked, so no row looks its type up.
+func checkFacetKeys(f *FieldSchema) error {
+	t := facetValueType(f)
+	if !facetKeyTypes[t] {
+		err := fmt.Errorf("%s values have no facet key every backend reads alike", t)
+		return err
+	}
+	return nil
+}
+
+// CheckFacets refuses each facetable field of schema whose facet d does not
+// count as the other dialects do (Dialect.checkTermsFacet), naming the
+// field, wrapping ErrUnsupportedDialect: a resource checks its schema when
+// it is built, so a provider's refusal comes before any request.
+// BuildFacetQuery refuses the same facets.
+func CheckFacets(schema *ResourceSchema, d Dialect) error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(schema.Fields)) {
+		f := schema.Fields[name]
+		if f.Facetable {
+			errs = append(errs, checkDialectFacet(d, name, f, f.facetConfig()))
+		}
+	}
+	err := errors.Join(errs...)
+	return err
+}
+
+// checkDialectFacet refuses field name's facet cfg where d does not count
+// it as the other dialects do.
+func checkDialectFacet(d Dialect, name string, f *FieldSchema, cfg *FacetSchema) error {
+	if cfg.Type != FacetTerms {
+		return nil
+	}
+	err := d.checkTermsFacet(f)
+	if err != nil {
+		err = fmt.Errorf("facet %s: %w", name, err)
+		return err
+	}
+	return nil
+}
+
 // facetConfig is f's facet configuration, terms where none is declared.
 func (f *FieldSchema) facetConfig() *FacetSchema {
 	if f.FacetSchema != nil {
@@ -325,9 +369,8 @@ func (f *FieldSchema) facetConfig() *FacetSchema {
 func checkFacet(f *FieldSchema, cfg *FacetSchema) error {
 	switch cfg.Type {
 	case FacetTerms:
-		t := facetValueType(f)
-		if !facetKeyTypes[t] {
-			err := fmt.Errorf("%s values have no facet key every backend reads alike", t)
+		err := checkFacetKeys(f)
+		if err != nil {
 			return err
 		}
 	case FacetTypeRange:

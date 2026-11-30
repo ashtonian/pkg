@@ -35,15 +35,19 @@ type backend struct {
 }
 
 // The backends: SQLite in memory, PostgreSQL on a fresh schema of the
-// server PARSE_POSTGRES_DSN names, and the memory provider. Without that
-// variable the PostgreSQL subtests skip, unless PARSE_REQUIRE_PG=1 fails
-// them instead.
+// server PARSE_POSTGRES_DSN names, CockroachDB on a fresh database of the
+// cluster PARSE_COCKROACH_DSN names, and the memory provider. Without its
+// variable a server's subtests skip, unless PARSE_REQUIRE_PG=1 or
+// PARSE_REQUIRE_COCKROACH=1 fails them instead.
 var backends = []backend{
 	{name: "sqlite", config: func(t *testing.T) dbSettings {
 		return dbSettingsOf(t, map[string]any{})
 	}},
 	{name: "postgres", config: func(t *testing.T) dbSettings {
 		return dbSettingsOf(t, map[string]any{"provider": "postgres", "postgres": map[string]any{"dsn": freshSchema(t)}})
+	}},
+	{name: "cockroachdb", config: func(t *testing.T) dbSettings {
+		return dbSettingsOf(t, map[string]any{"provider": "cockroachdb", "cockroachdb": map[string]any{"dsn": freshDatabase(t)}})
 	}},
 	{name: "memory", config: func(t *testing.T) dbSettings {
 		return dbSettingsOf(t, map[string]any{"provider": "memory"})
@@ -103,14 +107,45 @@ func freshSchema(t *testing.T) string {
 	return u.String()
 }
 
+// freshDatabase is PARSE_COCKROACH_DSN on a database created for the test
+// and dropped once it ends.
+func freshDatabase(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("PARSE_COCKROACH_DSN")
+	if dsn == "" {
+		if os.Getenv("PARSE_REQUIRE_COCKROACH") == "1" {
+			t.Fatal("PARSE_REQUIRE_COCKROACH=1 and PARSE_COCKROACH_DSN is unset")
+		}
+		t.Skip("PARSE_COCKROACH_DSN is unset")
+	}
+	u, err := url.Parse(dsn)
+	require.NoError(t, err, "PARSE_COCKROACH_DSN is a URL")
+	conn, err := pgx.Connect(t.Context(), dsn)
+	require.NoError(t, err)
+	database := "parse_example_" + strings.ToLower(rand.Text())
+	_, err = conn.Exec(t.Context(), "CREATE DATABASE "+database)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		// t.Context is done before cleanups run.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := conn.Exec(ctx, "DROP DATABASE "+database+" CASCADE")
+		assert.NoError(t, err)
+		assert.NoError(t, conn.Close(ctx))
+	})
+	u.Path = "/" + database
+	return u.String()
+}
+
 // open opens a fresh, seeded database, closed once the test ends.
 func (b backend) open(t *testing.T) *store {
 	t.Helper()
 	return openAt(t, b.config(t))
 }
 
-// server serves the routes on a fresh, seeded database.
-func (b backend) server(t *testing.T) *httptest.Server {
+// server serves the routes on a fresh, seeded database, to requests that
+// carry acme's editor's credential unless they name another.
+func (b backend) server(t *testing.T) *apiServer {
 	t.Helper()
 	return serverOn(t, b.open(t))
 }
@@ -125,14 +160,81 @@ func openAt(t *testing.T, cfg dbSettings) *store {
 	return db
 }
 
-// serverOn serves the routes on db, logging nothing.
-func serverOn(t *testing.T, db *store) *httptest.Server {
+// serverOn serves the routes on db, logging nothing, its tokens verified
+// with the test key on the test clock.
+func serverOn(t *testing.T, db *store) *apiServer {
 	t.Helper()
-	h, err := newServer(db, db.products, slog.New(slog.DiscardHandler), 5*time.Second, rand.Text)
+	h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.DiscardHandler), 5*time.Second, rand.Text)
 	require.NoError(t, err)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return srv
+	api := &apiServer{Server: srv}
+	return api.as(t, acmeEditor())
+}
+
+// apiServer is a server under test and the bearer token its requests
+// carry; none when token is empty.
+type apiServer struct {
+	*httptest.Server
+	token string
+}
+
+// as is srv sending a token naming p, minted with the test key on the test
+// clock.
+func (srv *apiServer) as(t *testing.T, p principal) *apiServer {
+	t.Helper()
+	token, err := testTokens(t).mint(p, time.Hour)
+	require.NoError(t, err)
+	other := &apiServer{Server: srv.Server, token: token}
+	return other
+}
+
+// anonymous is srv sending no credential.
+func (srv *apiServer) anonymous() *apiServer {
+	other := &apiServer{Server: srv.Server}
+	return other
+}
+
+// httpClient is an *http.Client to srv, of its own, whose requests carry
+// srv's bearer token, as an application's client of the API carries its
+// credential.
+func (srv *apiServer) httpClient() *http.Client {
+	c := *srv.Client()
+	c.Transport = bearer{token: srv.token, next: c.Transport}
+	return &c
+}
+
+// bearer sends each request with token as its bearer credential; none when
+// token is empty.
+type bearer struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	if b.token == "" {
+		return b.next.RoundTrip(req)
+	}
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	return b.next.RoundTrip(req)
+}
+
+func acmeEditor() principal {
+	p := principal{Tenant: tenantAcme, User: "ana", Role: roleEditor}
+	return p
+}
+
+// acmeProducts is how many of the seed products are acme's: every request
+// a test sends as acme sees these alone.
+func acmeProducts() int {
+	n := 0
+	for _, p := range seedProducts {
+		if p.tenant == tenantAcme {
+			n++
+		}
+	}
+	return n
 }
 
 // The seed keeps what a database already holds: opened again, a database
@@ -165,7 +267,7 @@ func TestOpenDB_SeedKeepsWhatTheDatabaseHolds(t *testing.T) {
 		var all page
 		require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, "/api/products?include_total=true", "", &all))
 		require.NotNil(t, all.PageInfo.TotalCount)
-		assert.Equal(t, int64(len(seedProducts)), *all.PageInfo.TotalCount, "each product once")
+		assert.Equal(t, int64(acmeProducts()), *all.PageInfo.TotalCount, "each of acme's products once")
 	})
 }
 
@@ -175,7 +277,7 @@ func TestServer_ReadinessFollowsTheDatabase(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		db := b.open(t)
 		var logs strings.Builder
-		h, err := newServer(db, db.products, newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text)
+		h, err := newServer(db, db.catalog, testTokens(t), newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text)
 		require.NoError(t, err)
 		probe := func() (int, map[string]any) {
 			rec := httptest.NewRecorder()
@@ -199,57 +301,23 @@ func TestServer_ReadinessFollowsTheDatabase(t *testing.T) {
 	})
 }
 
-// run opens the database the db settings name, serves on it, and closes it
-// once the drain ends: with no settings but the address, on in-memory
-// SQLite; with the environment's db settings, on PostgreSQL.
+// run opens the database the db settings name, serves on it to the
+// holders of tokens its token command prints, and closes the database once
+// the drain ends: with no settings but the address and the signing key, on
+// in-memory SQLite; with the environment's db settings, on the provider
+// they name.
 func TestRun_ServesOnTheConfiguredDatabase(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		cfg := b.config(t)
-		if cfg.Provider != "sqlite" {
-			t.Setenv("PARSE_SERVER_DB_PROVIDER", cfg.Provider)
-		}
-		if cfg.Provider == "postgres" {
-			t.Setenv("PARSE_SERVER_DB_POSTGRES_DSN", cfg.Postgres.DSN)
-		}
-		out, in := io.Pipe()
-		level := new(slog.LevelVar)
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		ran := make(chan error, 1)
-		go func() {
-			err := run(ctx, cancel, []string{"--addr", "127.0.0.1:0", "--log-level", "info"}, level, newLogger(in, level))
-			assert.NoError(t, in.Close())
-			ran <- err
-		}()
-		// Every entry is read, so a log write never holds up the server.
-		entries := make(chan map[string]any, 64)
-		go func() {
-			defer close(entries)
-			lines := bufio.NewScanner(out)
-			for lines.Scan() {
-				var entry map[string]any
-				assert.NoError(t, json.Unmarshal(lines.Bytes(), &entry), lines.Text())
-				entries <- entry
-			}
-		}()
-		until := func(msg string) map[string]any {
-			t.Helper()
-			for entry := range entries {
-				if entry["msg"] == msg {
-					return entry
-				}
-			}
-			t.Fatalf("no %q entry", msg)
-			return nil
-		}
-
-		assert.Equal(t, cfg.Provider, until("database opened")["provider"])
-		addr, ok := until("listening")["addr"].(string)
-		require.True(t, ok)
+		t.Setenv("PARSE_SERVER_AUTH_SIGNING_KEY", testSigningKey)
+		srv := serveRun(t, cfg, "--addr", "127.0.0.1:0")
+		assert.Equal(t, cfg.Provider, srv.opened)
+		token := mintThroughCLI(t, "token", "--tenant", tenantAcme, "--user", "ana")
 		get := func(path string, out any) int {
 			t.Helper()
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+srv.addr+path, nil)
 			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+token)
 			res, err := http.DefaultClient.Do(req)
 			require.NoError(t, err)
 			defer func() { assert.NoError(t, res.Body.Close()) }()
@@ -262,11 +330,91 @@ func TestRun_ServesOnTheConfiguredDatabase(t *testing.T) {
 		assert.Equal(t, int64(3), *p.PageInfo.TotalCount)
 		var ready map[string]any
 		assert.Equal(t, http.StatusOK, get("/readyz", &ready))
-
-		cancel()
-		require.NoError(t, <-ran)
-		until("shutting down")
-		for range entries {
-		}
+		srv.stop(t)
 	})
+}
+
+// running is the server run serves in the background of a test.
+type running struct {
+	addr string
+	// opened is the provider its database opened entry names.
+	opened  string
+	entries chan map[string]any
+	cancel  context.CancelFunc
+	ran     chan error
+}
+
+// serveRun runs the serve command args name, as the binary does, on the
+// database cfg names, which it hands to run through the environment as an
+// operator would, and returns once the server listens. The test's
+// PARSE_SERVER_AUTH_SIGNING_KEY, if set, is the server's.
+func serveRun(t *testing.T, cfg dbSettings, args ...string) *running {
+	t.Helper()
+	t.Setenv("PARSE_SERVER_DB_PROVIDER", cfg.Provider)
+	switch cfg.Provider {
+	case "postgres":
+		t.Setenv("PARSE_SERVER_DB_POSTGRES_DSN", cfg.Postgres.DSN)
+	case "cockroachdb":
+		t.Setenv("PARSE_SERVER_DB_COCKROACHDB_DSN", cfg.Cockroach.DSN)
+	}
+	out, in := io.Pipe()
+	level := new(slog.LevelVar)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	r := &running{entries: make(chan map[string]any, 64), cancel: cancel, ran: make(chan error, 1)}
+	args = append(args, "--log-level", "info")
+	go func() {
+		err := run(ctx, cancel, args, io.Discard, level, newLogger(in, level), testClock)
+		assert.NoError(t, in.Close())
+		r.ran <- err
+	}()
+	// Every entry is read, so a log write never holds up the server.
+	go func() {
+		defer close(r.entries)
+		lines := bufio.NewScanner(out)
+		for lines.Scan() {
+			var entry map[string]any
+			assert.NoError(t, json.Unmarshal(lines.Bytes(), &entry), lines.Text())
+			r.entries <- entry
+		}
+	}()
+	opened := r.until(t, "database opened")
+	r.opened, _ = opened["provider"].(string)
+	addr, ok := r.until(t, "listening")["addr"].(string)
+	require.True(t, ok)
+	r.addr = addr
+	return r
+}
+
+// until is the next entry logged with msg.
+func (r *running) until(t *testing.T, msg string) map[string]any {
+	t.Helper()
+	for entry := range r.entries {
+		if entry["msg"] == msg {
+			return entry
+		}
+	}
+	t.Fatalf("no %q entry", msg)
+	return nil
+}
+
+// stop ends the server, which drains and closes its database.
+func (r *running) stop(t *testing.T) {
+	t.Helper()
+	r.cancel()
+	require.NoError(t, <-r.ran)
+	r.until(t, "shutting down")
+	for range r.entries {
+	}
+}
+
+// mintThroughCLI is the token the token command args name prints, signed
+// with the test's PARSE_SERVER_AUTH_SIGNING_KEY on the test clock.
+func mintThroughCLI(t *testing.T, args ...string) string {
+	t.Helper()
+	var printed strings.Builder
+	require.NoError(t, run(t.Context(), func() {}, args, &printed, new(slog.LevelVar), slog.New(slog.DiscardHandler), testClock))
+	token, ok := strings.CutSuffix(printed.String(), "\n")
+	require.True(t, ok, "the token command prints one line: %q", printed.String())
+	return token
 }
