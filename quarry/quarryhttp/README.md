@@ -1,6 +1,6 @@
 # quarry/quarryhttp
 
-Quarry's `net/http` adapter. It reads list requests from either transport, routes and reads the key of one row's item route, serves the schema discovery routes, and answers a list page under its field mask, quarry's request errors and a handler's own JSON. Every response is encoded whole before anything is written and sent with its `Content-Length`, so a value that cannot be encoded is still answered with a status of its own. One `WithErrorHandler` hook receives, with the request, whatever a response could not carry.
+Quarry's `net/http` adapter. It reads list requests from either transport, routes and reads the key of one row's item route, serves the schema discovery routes, and answers a list page under its field mask, quarry's request errors and a handler's own JSON. Every response is encoded whole before anything is written and sent with its `Content-Length`, so a value that cannot be encoded is still answered with a status of its own. One `WithErrorHandler` hook receives, with the request, whatever a response could not carry. The answers it writes, their envelopes and error codes, change only by adding ([stability](../docs/stability.md)).
 
 ## Quick Start
 
@@ -141,4 +141,4 @@ The tests are unit tests over `httptest`; they need no database.
 
 ## References
 
-- [Package overview](../README.md) · [HTTP and errors](../docs/http-errors.md)
+- [Package overview](../README.md) · [HTTP and errors](../docs/http-errors.md) · [Stability](../docs/stability.md)
