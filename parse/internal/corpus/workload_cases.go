@@ -414,7 +414,7 @@ func wlFacetsCase() wlCase {
 			return statements
 		},
 		budgets: map[Kind]map[string]wlBudget{
-			SQLite: {"facets": {indexes: []string{"wl_products_price", "wl_product_tags_tag"}, sorted: "each facet groups and orders its counts"}},
+			SQLite: {"facets": {indexes: []string{"wl_products_price", "wl_product_tags_tenant"}, sorted: "each facet groups and orders its counts"}},
 			Postgres: {"facets": {indexes: []string{"wl_products_price", "wl_product_tags_tenant"}, rows: 10000,
 				sorted:    "each facet groups and orders its counts",
 				estimates: "the tags facet joins the pairs to the materialized base, whose keys PostgreSQL has no statistics for"}},
@@ -492,6 +492,14 @@ func wlIncludeCase() wlCase {
 			Postgres: {
 				"page":    {indexes: []string{"wl_products_status_created"}, rows: 30},
 				"include": {indexes: []string{"wl_product_tags_tenant"}, rows: 150, sorted: "the pairs are ranked per product, at most the include limit each"},
+			},
+			// CockroachDB reads each product's pairs by a span of an index:
+			// its custom plan the tenant's, (tenant_id, product_id, …), its
+			// generic plan, which binds no tenant, the primary key's,
+			// (product_id, tag_id).
+			Cockroach: {
+				"page":    {indexes: []string{"wl_products_status_created"}, rows: 30},
+				"include": {rows: 150, sorted: "the pairs are ranked per product, at most the include limit each"},
 			},
 		},
 	}

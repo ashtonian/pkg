@@ -21,12 +21,19 @@ import (
 // enough products that an engine's planner prefers an index to a scan
 // where one serves the request, and the catalog stays under PostgreSQL's
 // ANALYZE sample (30,000 rows a table at the default statistics target),
-// so every run plans from the same statistics.
+// so every run plans from the same statistics. A tenant's tags are a
+// vocabulary of wlTagsEach, of which its products carry the first
+// wlTagsCarried: a planner reads a table of a page or two whole, once for
+// each row of a loop where it would read a larger one by key, and the tag
+// table is as large as a catalog's vocabulary, so the plans read it as
+// they would in production, while each carried tag marks some hundreds of
+// a tenant's products.
 const (
 	wlTenants          = 4
 	wlProductsEach     = 6000
 	wlSuppliersEach    = 50
-	wlTagsEach         = 20
+	wlTagsEach         = 2500
+	wlTagsCarried      = 20
 	wlInsertRowsAtOnce = 500
 )
 
@@ -182,16 +189,16 @@ func wlAttrs(id int64, color string, size int, first, second string) json.RawMes
 	return doc
 }
 
-// wlProductTags are each product's tags, none to two of its tenant's,
-// as (tenant, product, tag) rows.
+// wlProductTags are each product's tags, none to two of its tenant's
+// carried tags, as (tenant, product, tag) rows.
 func wlProductTags(products []wlProduct) [][]any {
 	var rows [][]any
 	for _, p := range products {
 		h := wlHash(uint64(p.ID) ^ 0x5bd1e995)
-		first := h % wlTagsEach
+		first := h % wlTagsCarried
 		count := (h >> 8) % 3
 		for k := range count {
-			tag := (p.TenantID-1)*wlTagsEach + int64((first+k*7)%wlTagsEach) + 1
+			tag := (p.TenantID-1)*wlTagsEach + int64((first+k*7)%wlTagsCarried) + 1
 			rows = append(rows, []any{p.TenantID, p.ID, tag})
 		}
 	}

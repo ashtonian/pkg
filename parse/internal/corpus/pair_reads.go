@@ -748,7 +748,7 @@ type sqlitePlanNode struct {
 }
 
 // sqlitePlanNodes is query's EXPLAIN QUERY PLAN, a node a line.
-func sqlitePlanNodes(t *testing.T, db *sql.DB, query string, args []any) []sqlitePlanNode {
+func sqlitePlanNodes(t testing.TB, db *sql.DB, query string, args []any) []sqlitePlanNode {
 	t.Helper()
 	var plan []sqlitePlanNode
 	for _, row := range dbtest.QueryRows[[]any](t, db, "EXPLAIN QUERY PLAN "+query, args...) {

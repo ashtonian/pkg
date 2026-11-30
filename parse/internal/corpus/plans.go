@@ -5,7 +5,6 @@ package corpus
 import (
 	"database/sql"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -214,12 +213,7 @@ func keysetSeekSQLiteDecimalKeySearchesItsIndex(t *testing.T, engine Engine) {
 // queryPlan is SQLite's EXPLAIN QUERY PLAN of query, one detail per line.
 func queryPlan(t *testing.T, db *sql.DB, query string, args []any) string {
 	t.Helper()
-	var details []string
-	for _, row := range dbtest.QueryRows[[]any](t, db, "EXPLAIN QUERY PLAN "+query, args...) {
-		detail, ok := row[3].(string)
-		require.True(t, ok, "a plan's detail is text: %T", row[3])
-		details = append(details, detail)
-	}
-	plan := strings.Join(details, "\n")
-	return plan
+	plan := sqlitePlanNodes(t, db, query, args)
+	text := planText(plan)
+	return text
 }
