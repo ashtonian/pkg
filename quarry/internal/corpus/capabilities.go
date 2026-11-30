@@ -47,24 +47,29 @@ const (
 // The capabilities that are neither a field type's filters (filterOn) nor
 // a JSON Patch operation (patchOp).
 const (
-	Logical         Capability = "`$and`, `$or`, `$not`"
-	JSONPaths       Capability = "Declared JSON paths"
-	SortsAndPages   Capability = "Sorts and keyset pages, both ways"
-	CompositeKeys   Capability = "Composite primary keys"
-	NetworkKeys     Capability = "Primary keys of inet or cidr values"
-	IntervalKeys    Capability = "Primary keys of interval values"
-	EnumColumns     Capability = "Database enum columns (`storage:\"enum\"`), keys among them"
-	Totals          Capability = "Totals (`include_total`)"
-	Search          Capability = "Substring search (`search`)"
-	LanguageSearch  Capability = "Stemmed full-text search (`SearchLanguage`)"
-	Facets          Capability = "Terms and range facets"
-	RelationFacets  Capability = "Relation facets"
-	PathFacets      Capability = "JSON path facets"
-	Includes        Capability = "Includes (`include`)"
-	Expansions      Capability = "Expansions (`expand`)"
-	FieldMasks      Capability = "Field masks (`fields`)"
-	ListBodies      Capability = "A list in a POST body"
-	OneSnapshot     Capability = "One snapshot per list (`quarry.OneSnapshot`)"
+	Logical        Capability = "`$and`, `$or`, `$not`"
+	JSONPaths      Capability = "Declared JSON paths"
+	SortsAndPages  Capability = "Sorts and keyset pages, both ways"
+	CompositeKeys  Capability = "Composite primary keys"
+	NetworkKeys    Capability = "Primary keys of inet or cidr values"
+	IntervalKeys   Capability = "Primary keys of interval values"
+	EnumColumns    Capability = "Database enum columns (`storage:\"enum\"`), keys among them"
+	Totals         Capability = "Totals (`include_total`)"
+	Search         Capability = "Substring search (`search`)"
+	LanguageSearch Capability = "Stemmed full-text search (`SearchLanguage`)"
+	Facets         Capability = "Terms and range facets"
+	RelationFacets Capability = "Relation facets"
+	PathFacets     Capability = "JSON path facets"
+	Includes       Capability = "Includes (`include`)"
+	Expansions     Capability = "Expansions (`expand`)"
+	FieldMasks     Capability = "Field masks (`fields`)"
+	ListBodies     Capability = "A list in a POST body"
+	OneSnapshot    Capability = "One snapshot per list (`quarry.OneSnapshot`)"
+	// Gets is a get's rows by key, reached as a list in its scope reaches
+	// them.
+	Gets            Capability = "Rows by key (`Resource.Get`, `Resource.GetMany`)"
+	GetRelations    Capability = "Includes and expansions of a get's rows (`quarry.Row`)"
+	GetMasks        Capability = "Field masks of a get (`Resource.GetPartial`)"
 	MergePatch      Capability = "Merge Patch"
 	DocumentMembers Capability = "Document members (`/attrs/color`)"
 	RelationWrites  Capability = "Relation membership changes"
@@ -181,6 +186,11 @@ func capabilityTables() []capabilityTable {
 			{capability: FieldMasks},
 			{capability: ListBodies},
 			{capability: OneSnapshot},
+		}},
+		{name: "capabilities-gets", header: "Get", rows: []capabilityRow{
+			{capability: Gets},
+			{capability: GetRelations},
+			{capability: GetMasks},
 		}},
 		{name: "capabilities-updates", header: "Update", rows: append(patches, []capabilityRow{
 			{capability: MergePatch},

@@ -25,7 +25,7 @@ export type FieldType =
  * A verb the server serves a client for a resource (mirrors Go
  * `quarry.Operation`), as a schema document's `operations` lists them.
  */
-export type ResourceOperation = "list" | "get" | "facets" | "create" | "replace" | "update" | "delete" | "restore";
+export type ResourceOperation = "list" | "facets" | "get" | "create" | "replace" | "update" | "delete" | "restore";
 
 /** A verb that takes a field's value from a client, as a filter field's `writable` lists them. */
 export type WriteOperation = "create" | "replace" | "update";

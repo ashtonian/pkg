@@ -66,10 +66,16 @@ var ErrNoTarget = errors.New("an update needs a key or a filter")
 // or its store, so a client never sees it as a filter error.
 var ErrKeyInvalid = errors.New("not a value of the key column's type")
 
+// ErrNotFound is a one-row read's key that names no row its scope reaches
+// (Get, GetPartial): no row has the key, or the scope's tenant, live rows,
+// policy or governance hide it, which the error does not tell apart.
+var ErrNotFound = errors.New("no such row")
+
 // ErrForeign is a request value a resource did not parse handed to it: a
-// ListRequest, filter or patch another resource parsed, a WithPaths view's
-// or its base's included, or one assembled by hand. A resource compiles and
-// applies only what its own schemas validated; parse the value with it.
+// ListRequest, GetRequest, filter or patch another resource parsed, a
+// WithPaths view's or its base's included, or one assembled by hand. A
+// resource compiles and applies only what its own schemas validated; parse
+// the value with it.
 var ErrForeign = errors.New("not parsed by this resource")
 
 // ErrUpdateScope is an update built with a widening Scope: an update
@@ -79,7 +85,9 @@ var ErrUpdateScope = errors.New("an update reaches only its tenant's live rows")
 
 // ErrTooManyRows is a multi-row write that reaches more rows than its
 // MaxRows (Limits): an update batch of more rows, a target naming more
-// keys, or a ByFilter target matching more rows. Nothing is written.
+// keys, or a ByFilter target matching more rows. Nothing is written. A
+// GetMany naming more keys than it reads in one page (PageSize,
+// MaxExpandRows) is ErrTooManyRows too, refused before anything is read.
 var ErrTooManyRows = backend.ErrTooManyRows
 
 // ErrConflict is a write refused because a unique constraint the

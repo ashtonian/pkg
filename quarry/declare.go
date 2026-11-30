@@ -282,7 +282,7 @@ func Operations(ops ...Operation) ResourceOption {
 // servedOperations are the verbs a resource serves a client, in the order
 // the schema document lists them.
 func servedOperations() []Operation {
-	ops := []Operation{OperationList, OperationFacets, OperationUpdate}
+	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationUpdate}
 	return ops
 }
 

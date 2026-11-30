@@ -1,13 +1,14 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "af9e6d0e178f9fa0d10856c4a8799aa6",
+  "revision": "f7fe017af6f30d5a89372328a6394bc4",
   "key": [
     "id"
   ],
   "operations": [
     "list",
     "facets",
+    "get",
     "update"
   ],
   "key_source": "client",

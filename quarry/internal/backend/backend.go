@@ -341,6 +341,18 @@ type ListRequest struct {
 	// (filter.Dialect.WithCatalog). Nil where the provider reads no
 	// catalog, or has read none yet.
 	Catalog core.Catalog
+	// Get marks the list a get composed (quarry.Resource.Get), its keys
+	// the filter's and its limit their number (Operation).
+	Get bool
+}
+
+// Operation is the operation the list's stages report under:
+// OperationGet for a get's, OperationList otherwise.
+func (r ListRequest) Operation() core.Operation {
+	if r.Get {
+		return core.OperationGet
+	}
+	return core.OperationList
 }
 
 // Expansion is a relation a list expands (quarry.Expandable): the related
@@ -398,9 +410,9 @@ type UpdateRequest struct {
 }
 
 // ErrTooManyRows is a write whose target holds more rows than its bound
-// (UpdateRequest.MaxRows), refused with nothing written
-// (quarry.ErrTooManyRows).
-var ErrTooManyRows = errors.New("more rows than the write's MaxRows")
+// (UpdateRequest.MaxRows), refused with nothing written, or a get of more
+// keys than one page reads (quarry.ErrTooManyRows).
+var ErrTooManyRows = errors.New("more rows than the call's bound")
 
 // TooManyRows is ErrTooManyRows for an update of table bounded at max rows.
 func TooManyRows(table string, max int) error {

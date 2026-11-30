@@ -13,6 +13,7 @@ These change only by adding. A replacement takes a new name, and the one it repl
 - **Error codes**, each with its HTTP status and the `details` members it carries ([error codes](http-errors.md#error-codes)). A code that is no longer raised is retired, and [`testdata/retired_error_codes.json`](../testdata/retired_error_codes.json) lists it with the release that last raised it. E2069 and E2080 are retired; parse 0.17.1 last raised them.
 - **The wire envelopes** the routes answer with ([HTTP contract](http-errors.md)):
   - a page: `items`, `page_info` (`has_next_page`, `has_prev_page`, `start_cursor`, `end_cursor`, `total_count`), `facets` and their buckets (`key`, `count`), `_relations`, `_truncated` and `_expanded`;
+  - a row a get reads (`quarry.Row`): the item's own members, then `_relations`, `_truncated` and `_expanded` ([gets](queries.md#gets)), names no resource's field may encode as;
   - an update: `updated`, and `failed` with each failure's `id`, `code` and `error`;
   - an error: `code`, `message` and `details`, and the members of the [RFC 9457 mapping](http-errors.md#rfc-9457-problem-details);
   - the schema routes' `ETag`, the document's `revision` quoted ([schema routes](http-errors.md#schema-routes)).

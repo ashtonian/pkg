@@ -268,7 +268,7 @@ type UpdateResult[T any] struct {
 // current's order: the target rows a SkipUnchanged update matched and left
 // as they were.
 func (r *Resource[T]) unchangedRows(changed, current []T) ([]T, error) {
-	written := make(map[any]struct{}, len(changed))
+	written := make(map[string]struct{}, len(changed))
 	for _, row := range changed {
 		k, err := r.rowKey(row)
 		if err != nil {
@@ -317,26 +317,26 @@ func (r *resourceCore) targetKeys(keys []Key) ([]Key, error) {
 // apart that hold equal keys, through pointers or not, share one. A key
 // column the database holds as NULL (core.StoredValue: a nil pointer, a
 // Valuer of nil) is a row without a key.
-func (r *resourceCore) rowKey(row any) (any, error) {
+func (r *resourceCore) rowKey(row any) (string, error) {
 	k, err := r.Key(row)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	for i, v := range k {
 		_, null, err := core.StoredValue(v)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: row key: key column %s: %w", r.table, r.pk[i], err)
-			return nil, err
+			return "", err
 		}
 		if null {
 			err = fmt.Errorf("quarry: %s: a row has no key: key column %s holds no value", r.table, r.pk[i])
-			return nil, err
+			return "", err
 		}
 	}
 	id, err := r.keyColumns().identity(k)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: row key: %w", r.table, err)
-		return nil, err
+		return "", err
 	}
 	return id, nil
 }
@@ -466,7 +466,7 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 	if len(keys) != len(want) || len(want) == 0 {
 		return ErrUpdateBatchTargets
 	}
-	wanted := make(map[any]bool, len(want))
+	wanted := make(map[string]bool, len(want))
 	for _, key := range want {
 		id, err := kc.identity(key)
 		if err != nil || wanted[id] {
@@ -474,7 +474,7 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 		}
 		wanted[id] = true
 	}
-	seen := make(map[any]bool, len(keys))
+	seen := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		id, err := kc.identity(key)
 		if err != nil || !wanted[id] || seen[id] {
@@ -540,7 +540,7 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []Update
 	}
 	key := r.keyColumns()
 	ordered := make([]RowUpdate, len(rows))
-	seen := make(map[any]bool, len(rows))
+	seen := make(map[string]bool, len(rows))
 	for i, row := range rows {
 		err := r.ownsPatch(row.Patch, fmt.Sprintf("update batch row %d patch", i))
 		if err != nil {

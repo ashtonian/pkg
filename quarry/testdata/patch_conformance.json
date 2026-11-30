@@ -2,13 +2,14 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "7814327055d47a2d47c2f456c1b54a0e",
+    "revision": "93e50dc185dd7da033a5b933bd3de77e",
     "key": [
       "id"
     ],
     "operations": [
       "list",
       "facets",
+      "get",
       "update"
     ],
     "key_source": "client",

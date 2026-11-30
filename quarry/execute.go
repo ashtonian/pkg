@@ -67,27 +67,50 @@ func (r *resourceCore) joins(tx *Tx) error {
 	return nil
 }
 
-// ListOption configures List.
-type ListOption func(*listConfig)
+// An option names the reads it applies to by the interfaces it
+// implements, as a write's does (WriteOption).
+type (
+	// ListOption configures a list: List and ListPartial.
+	ListOption interface{ applyList(*listConfig) }
+	// GetOption configures a get: Get, GetPartial and GetMany.
+	GetOption interface{ applyGet(*getConfig) }
+	// ReadOption configures every read: a list and a get.
+	ReadOption interface {
+		ListOption
+		GetOption
+	}
+)
 
 type listConfig struct {
 	snapshot bool
 }
 
+// getConfig is what a get's options set: a get reads as a list does.
+type getConfig struct {
+	listConfig
+}
+
+// readOption is an option of every read.
+type readOption func(*listConfig)
+
+func (o readOption) applyList(c *listConfig) { o(c) }
+func (o readOption) applyGet(c *getConfig)   { o(&c.listConfig) }
+
 // OneSnapshot reads the page, its total, its facets and its includes from
 // one snapshot of the database, so they describe the same rows whatever
-// commits while the list reads. Outside a transaction a SQL provider reads
-// on one connection in a read-only transaction of its own: on PostgreSQL
-// REPEATABLE READ READ ONLY, its BEGIN and COMMIT sent in the round trips
-// the list takes anyway (an empty page that asks for includes takes one
-// more, for the COMMIT); on SQLite a deferred read transaction, which takes
-// no write lock. In a transaction the resource runs in (In) the list reads
-// there when the transaction holds one snapshot for its life — any SQLite
-// or memory transaction, a PostgreSQL one at REPEATABLE READ or
-// SERIALIZABLE — and is refused with ErrSnapshotIsolation otherwise. The
-// memory provider reads every list from one snapshot, asked or not.
-func OneSnapshot() ListOption {
-	oneSnapshot := func(c *listConfig) { c.snapshot = true }
+// commits while the list reads; a get, its rows, their includes and their
+// expansions. Outside a transaction a SQL provider reads on one connection
+// in a read-only transaction of its own: on PostgreSQL REPEATABLE READ READ
+// ONLY, its BEGIN and COMMIT sent in the round trips the list takes anyway
+// (an empty page that asks for includes takes one more, for the COMMIT); on
+// SQLite a deferred read transaction, which takes no write lock. In a
+// transaction the resource runs in (In) the read is there when the
+// transaction holds one snapshot for its life — any SQLite or memory
+// transaction, a PostgreSQL one at REPEATABLE READ or SERIALIZABLE — and is
+// refused with ErrSnapshotIsolation otherwise. The memory provider reads
+// every list and get from one snapshot, asked or not.
+func OneSnapshot() ReadOption {
+	oneSnapshot := readOption(func(c *listConfig) { c.snapshot = true })
 	return oneSnapshot
 }
 
@@ -95,7 +118,16 @@ func OneSnapshot() ListOption {
 func listOptions(list *backend.ListRequest, opts []ListOption) {
 	var cfg listConfig
 	for _, opt := range opts {
-		opt(&cfg)
+		opt.applyList(&cfg)
+	}
+	list.Snapshot = cfg.snapshot
+}
+
+// getOptions applies opts to the list a get composed.
+func getOptions(list *backend.ListRequest, opts []GetOption) {
+	var cfg getConfig
+	for _, opt := range opts {
+		opt.applyGet(&cfg)
 	}
 	list.Snapshot = cfg.snapshot
 }

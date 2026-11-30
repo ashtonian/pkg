@@ -27,7 +27,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	op := e.request(req.Resource.Table, core.OperationList)
+	op := e.request(req.Resource.Table, req.Operation())
 	first := []Step{rowsStep(core.StagePage, plan.Page, sink.Page)}
 	if plan.Count != nil {
 		first = append(first, Step{Name: core.StageCount, SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {

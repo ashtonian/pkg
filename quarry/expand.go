@@ -212,9 +212,9 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 			core.WithParameter(filter.ParamExpand))
 		return nil, err
 	}
-	share := r.maxExpand / len(expanded)
-	perOwner := share / pageSize
+	perOwner := r.expandShare(len(expanded), pageSize)
 	if perOwner == 0 {
+		share := r.maxExpand / len(expanded)
 		err = listParamError(filter.ParamPageSize, fmt.Sprintf("a page expanding %d relations holds at most %d rows, its share of the %d related rows a page expands; got page_size %d",
 			len(expanded), share, r.maxExpand, pageSize))
 		return nil, err
@@ -241,6 +241,16 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 		out[i] = e
 	}
 	return out, nil
+}
+
+// expandShare is the most related rows each of rows owners carries of
+// each of expanded relations: the page's rows (MaxExpandRows) shared
+// evenly among its expansions, and each expansion's share evenly among
+// the page's rows. Zero when the share holds no row an owner.
+func (r *resourceCore) expandShare(expanded, rows int) int {
+	share := r.maxExpand / expanded
+	perOwner := share / rows
+	return perOwner
 }
 
 // expandMaskName refuses a name of relation's field mask that is no
@@ -310,7 +320,18 @@ func agree[T any](page *filter.Page[T], field string, rows map[string]any) {
 // of the relation's field mask. Nil when the page carries no rows for the
 // relation; a row of another type than U is an error.
 func ExpandedRows[U, T any](page *filter.Page[T], relation string) (map[string]Partial[U], error) {
-	rows := page.Expanded[relation]
+	expandedRows, err := ExpandedRowsOf[U](page.Expanded, relation)
+	return expandedRows, err
+}
+
+// ExpandedRowsOf are the rows expanded holds for relation, by their keys'
+// text: expanded is what a page, a get's Row or a GetResult carries of its
+// expansions (Expanded). Each U is the relation's target's row type,
+// carrying the fields of the relation's field mask. Nil when expanded
+// holds no rows for the relation; a row of another type than U is an
+// error.
+func ExpandedRowsOf[U any](expanded map[string]map[string]any, relation string) (map[string]Partial[U], error) {
+	rows := expanded[relation]
 	if rows == nil {
 		return nil, nil
 	}

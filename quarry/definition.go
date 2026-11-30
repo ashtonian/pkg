@@ -358,6 +358,11 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
+	err = checkRowMembers(walk.Type())
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", table, err)
+		return nil, err
+	}
 	r.sqlTypes, err = sqlTypes(table, cfg, columns)
 	if err != nil {
 		return nil, err

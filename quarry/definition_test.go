@@ -211,7 +211,7 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 // and the verbs that take each field.
 func TestSchema_StatesTheWrites(t *testing.T) {
 	doc := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"), quarry.DefaultFunc("note", func(context.Context) (any, error) { return nil, nil }))...).Schema()
-	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationUpdate}, doc.Operations)
+	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet, quarry.OperationUpdate}, doc.Operations)
 	assert.Equal(t, quarry.KeySourceClient, doc.KeySource)
 
 	require.NotNil(t, doc.Create)

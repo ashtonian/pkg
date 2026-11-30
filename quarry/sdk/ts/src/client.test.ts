@@ -568,7 +568,7 @@ describe("schema", () => {
   });
 
   it("reads how the Go package says a resource's rows are written", () => {
-    expect(schema.operations).toEqual(["list", "facets", "update"]);
+    expect(schema.operations).toEqual(["list", "facets", "get", "update"]);
     expect(schema.key_source).toBe("client");
     expect(schema.filter?.fields["id"]?.writable).toEqual(["create"]);
     expect(schema.filter?.fields["name"]?.writable).toEqual(["create", "replace", "update"]);

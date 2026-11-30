@@ -3,13 +3,14 @@
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "068d8ff89985c2dd78327b52ea964e88",
+      "revision": "714c415a70f4f39ec9242f1960093d6e",
       "key": [
         "id"
       ],
       "operations": [
         "list",
         "facets",
+        "get",
         "update"
       ],
       "key_source": "client",
@@ -60,13 +61,14 @@
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "1af2e33e113e885dabcfad7bdfdb428e",
+      "revision": "5f7a4eba59790fa1bff46350c9deadd6",
       "key": [
         "id"
       ],
       "operations": [
         "list",
         "facets",
+        "get",
         "update"
       ],
       "key_source": "client",
@@ -561,13 +563,14 @@
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "ab3d9923881dabe432cbe2085bc4862d",
+      "revision": "1dc681d8a3e48ec884a6ad1fd70185da",
       "key": [
         "id"
       ],
       "operations": [
         "list",
         "facets",
+        "get",
         "update"
       ],
       "key_source": "client",
@@ -622,13 +625,14 @@
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "a9bf64493062196d7cbe4e0ec2c9de87",
+      "revision": "c2738d45d417c658fa07761f4d570e3e",
       "key": [
         "id"
       ],
       "operations": [
         "list",
         "facets",
+        "get",
         "update"
       ],
       "key_source": "client",

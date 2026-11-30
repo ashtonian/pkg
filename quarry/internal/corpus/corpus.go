@@ -115,6 +115,12 @@ func sqlCases() []sqlCase {
 		{name: "Expand_Relations", covers: []Capability{Expansions}, run: expandRelations},
 		{name: "Expand_SelfRelations", covers: []Capability{Expansions}, run: expandSelfRelations},
 
+		{name: "Get_BoundsItsReads", covers: []Capability{Gets, GetRelations}, run: getBoundsItsReads},
+		{name: "Get_CarriesIncludesAndExpansions", covers: []Capability{GetRelations, GetMasks, OneSnapshot}, run: getCarriesIncludesAndExpansions},
+		{name: "Get_CompositeKeys", covers: []Capability{Gets, CompositeKeys}, run: getCompositeKeys},
+		{name: "Get_ReachesWhatAListReaches", covers: []Capability{Gets, Tenants, SoftDeletes, FieldPolicies, ProviderTx}, run: getReachesWhatAListReaches},
+		{name: "Get_ReportsTheGetOperation", covers: []Capability{Gets}, run: getReportsTheGetOperation},
+
 		{name: "ArrayMatrix", covers: []Capability{filterOn(core.FieldTypeArray)}, run: arrayMatrix},
 		{name: "BuildFacetQuery_RelationFacet_KeysByCodePoint", covers: []Capability{RelationFacets}, run: buildFacetQueryRelationFacetKeysByCodePoint},
 		{name: "BuildFacetQuery_RelationFacet_NumbersTieByValue", run: buildFacetQueryRelationFacetNumbersTieByValue},

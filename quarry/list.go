@@ -726,6 +726,13 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 		err := fmt.Errorf("quarry: %s: list request: %w", r.table, ErrForeign)
 		return backend.ListRequest{}, err
 	}
+	composed, err := r.composeListOf(req, s, nil)
+	return composed, err
+}
+
+// composeListOf is composeList of req, the resource's own, with target,
+// when not nil, ANDed with the floor, governance and policy: a get's keys.
+func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.PolicyConstraint) (backend.ListRequest, error) {
 	// A governed list's rows span tenants; a resource with a tenant column
 	// holds each row's relations to the row's own.
 	rowTenant := s.governed() && r.tenant != ""
@@ -741,6 +748,11 @@ func (r *resourceCore) composeList(req *ListRequest, s Scope) (backend.ListReque
 		TenantColumn: r.tenant, TenantID: tenant,
 		DeleteColumn: r.deleted, IncludeDeleted: s.IncludeDeleted && r.deleted != "",
 	}, s.Governance, s.Policy)
+	if target != nil {
+		// ComposeConstraints returns a new root, so the target extends no
+		// caller's policy tree.
+		policy.And = append(policy.And, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{target}})
+	}
 
 	relations := filter.RelationScope{Tenant: tenant, Related: s.Related, Now: req.now}
 	if rowTenant {

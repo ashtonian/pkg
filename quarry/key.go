@@ -149,15 +149,15 @@ func (kc keyColumns) stored(d filter.Dialect, key Key) (Key, error) {
 // them equal — decimals by value, timestamps at the instant, -0 as 0.
 // Keys bound for one database compare there at its precision
 // (keyColumns.stored).
-func (kc keyColumns) identity(key Key) (any, error) {
+func (kc keyColumns) identity(key Key) (string, error) {
 	normalized, err := kc.normalize(key)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	text, err := core.KeyTextOf(kc.types, normalized)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrKeyInvalid, err)
-		return nil, err
+		return "", err
 	}
 	return text, nil
 }

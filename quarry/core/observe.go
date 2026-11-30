@@ -54,7 +54,7 @@ type Observer interface {
 // document lists it, and the request a stage is part of.
 type Operation string
 
-// The operations. A provider reports stages of list, facets, query,
+// The operations. A provider reports stages of list, facets, query, get,
 // update, update batch, create, delete, transaction and check.
 const (
 	OperationList        Operation = "list"
@@ -62,7 +62,8 @@ const (
 	OperationQuery       Operation = "query"
 	OperationUpdate      Operation = "update"
 	OperationUpdateBatch Operation = "update batch"
-	// OperationGet reads one row by its key.
+	// OperationGet reads rows by their keys (quarry.Resource.Get,
+	// GetPartial, GetMany): a list's stages, reported under it.
 	OperationGet Operation = "get"
 	// OperationCreate inserts a row from a create body.
 	OperationCreate Operation = "create"

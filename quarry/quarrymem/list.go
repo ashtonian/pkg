@@ -26,7 +26,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	op := e.request(l.table, core.OperationList)
+	op := e.request(l.table, req.Operation())
 	var res passResult
 	err = runStage(ctx, op, core.StagePage, "", func(ctx context.Context, span backend.StageSpan) error {
 		var err error
