@@ -64,7 +64,8 @@ func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batc
 		}
 		if offset+len(item.args) > maxParameters {
 			if len(compiled) == 0 {
-				return nil, fmt.Errorf("parse: %s: one update exceeds the parameter budget", req.Resource.Table)
+				err = fmt.Errorf("parse: %s: one update exceeds the parameter budget", req.Resource.Table)
+				return nil, err
 			}
 			chunk, err := renderChunk(d, req, sql, compiled)
 			if err != nil {
@@ -77,7 +78,8 @@ func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batc
 				return nil, err
 			}
 			if len(item.args) > maxParameters {
-				return nil, fmt.Errorf("parse: %s: one update exceeds the parameter budget", req.Resource.Table)
+				err = fmt.Errorf("parse: %s: one update exceeds the parameter budget", req.Resource.Table)
+				return nil, err
 			}
 		}
 		compiled = append(compiled, item)

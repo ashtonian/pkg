@@ -16,7 +16,7 @@ import (
 // fixedResponse is a client whose every response has status, Content-Type
 // and body; sent counts requests.
 func fixedResponse(status int, contentType, body string, sent *atomic.Int32) *http.Client {
-	return &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+	response := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 		if sent != nil {
 			sent.Add(1)
 		}
@@ -24,8 +24,10 @@ func fixedResponse(status int, contentType, body string, sent *atomic.Int32) *ht
 		if contentType != "" {
 			h.Set("Content-Type", contentType)
 		}
-		return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+		response := &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}
+		return response, nil
 	})}
+	return response
 }
 
 type named struct {
@@ -53,7 +55,8 @@ func TestDoSkipsBodylessSuccessResponses(t *testing.T) {
 				}
 				value, resp, err := Do[*named](client, req)
 				if resp != nil {
-					if closeErr := resp.Body.Close(); closeErr != nil {
+					closeErr := resp.Body.Close()
+					if closeErr != nil {
 						t.Fatal(closeErr)
 					}
 				}
@@ -80,10 +83,12 @@ func TestDecodeRejectsBodiesOverTheLimit(t *testing.T) {
 
 	direct := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
 	var v named
-	if err := DecodeResponse(direct, JSON, &v, WithMaxResponseBytes(16)); !errors.Is(err, ErrResponseTooLarge) {
+	err = DecodeResponse(direct, JSON, &v, WithMaxResponseBytes(16))
+	if !errors.Is(err, ErrResponseTooLarge) {
 		t.Fatalf("DecodeResponse: want ErrResponseTooLarge, got %v", err)
 	}
-	if got, _ := io.ReadAll(direct.Body); string(got) != body {
+	got, _ = io.ReadAll(direct.Body)
+	if string(got) != body {
 		t.Fatalf("DecodeResponse must leave the whole body readable, got %q", got)
 	}
 }
@@ -94,7 +99,8 @@ func TestDecodeAcceptsABodyAtTheLimit(t *testing.T) {
 	if err != nil || v.Name != "ok" {
 		t.Fatalf("got %+v, %v", v, err)
 	}
-	if got, _ := io.ReadAll(resp.Body); string(got) != body {
+	got, _ := io.ReadAll(resp.Body)
+	if string(got) != body {
 		t.Fatalf("resp.Body should hold the bytes read, got %q", got)
 	}
 }
@@ -102,7 +108,8 @@ func TestDecodeAcceptsABodyAtTheLimit(t *testing.T) {
 func TestDecodeRejectsAnInvalidLimitBeforeSending(t *testing.T) {
 	var sent atomic.Int32
 	_, _, err := Get[named](context.Background(), fixedResponse(200, ContentTypeJSON, `{}`, &sent), itemEndpoint, WithMaxResponseBytes(0))
-	if !errors.Is(err, ErrInvalidConfig) || sent.Load() != 0 {
+	unexpected := !errors.Is(err, ErrInvalidConfig) || sent.Load() != 0
+	if unexpected {
 		t.Fatalf("err %v, sent %d", err, sent.Load())
 	}
 }
@@ -114,16 +121,20 @@ func TestDecodePointerTargets(t *testing.T) {
 	}
 
 	var rec recordingCodec
-	if _, err := decodeInto[*named](&rec, []byte(`{}`)); err != nil {
+	_, err = decodeInto[*named](&rec, []byte(`{}`))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.target != reflect.TypeFor[**named]() {
+	typeFor := reflect.TypeFor[**named]()
+	if rec.target != typeFor {
 		t.Fatalf("a pointer T decodes through *T, codec received %s", rec.target)
 	}
-	if _, err := decodeInto[named](&rec, []byte(`{}`)); err != nil {
+	_, err = decodeInto[named](&rec, []byte(`{}`))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.target != reflect.TypeFor[*named]() {
+	value := reflect.TypeFor[*named]()
+	if rec.target != value {
 		t.Fatalf("a value T decodes through *T, codec received %s", rec.target)
 	}
 }
@@ -147,7 +158,8 @@ func TestDecodePreservesNullForPointers(t *testing.T) {
 				t.Fatalf("Get[*named] = %v, %v", p, err)
 			}
 			var explicit *named
-			if err := DecodeResponse(resp, JSON, &explicit); err != nil || (explicit == nil) != tt.wantNil {
+			err = DecodeResponse(resp, JSON, &explicit)
+			if err != nil || (explicit == nil) != tt.wantNil {
 				t.Fatalf("DecodeResponse = %v, %v", explicit, err)
 			}
 			if !tt.wantNil && (*p != *explicit) {
@@ -177,8 +189,10 @@ type brokenBody struct {
 }
 
 func (b *brokenBody) Read(p []byte) (int, error) {
-	if b.prefix.Len() > 0 {
-		return b.prefix.Read(p)
+	prefix := b.prefix.Len()
+	if prefix > 0 {
+		n, err := b.prefix.Read(p)
+		return n, err
 	}
 	return 0, b.err
 }
@@ -192,17 +206,20 @@ func TestDecodeKeepsTheResponseWhenTheBodyFails(t *testing.T) {
 	const prefix = `{"name":`
 	respond := func(status int, contentType string) (*http.Client, *brokenBody) {
 		body := &brokenBody{prefix: strings.NewReader(prefix), err: io.ErrUnexpectedEOF}
-		return &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+		client := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 			h := http.Header{"Content-Type": {contentType}, "X-Request-Id": {"example-42"}}
-			return &http.Response{StatusCode: status, Header: h, Body: body, Request: r}, nil
-		})}, body
+			response := &http.Response{StatusCode: status, Header: h, Body: body, Request: r}
+			return response, nil
+		})}
+		return client, body
 	}
 	check := func(t *testing.T, resp *http.Response, err error, body *brokenBody, status int) {
 		t.Helper()
 		if !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("err = %v, want io.ErrUnexpectedEOF", err)
 		}
-		if resp == nil || resp.StatusCode != status || resp.Header.Get("X-Request-Id") != "example-42" {
+		unexpected := resp == nil || resp.StatusCode != status || resp.Header.Get("X-Request-Id") != "example-42"
+		if unexpected {
 			t.Fatalf("response %+v", resp)
 		}
 		if body.closed != 1 {
@@ -212,7 +229,8 @@ func TestDecodeKeepsTheResponseWhenTheBodyFails(t *testing.T) {
 		if string(got) != prefix || !errors.Is(readErr, io.ErrUnexpectedEOF) {
 			t.Fatalf("resp.Body reads %q, %v; want the prefix and the same error", got, readErr)
 		}
-		if err := resp.Body.Close(); err != nil || body.closed != 1 {
+		err = resp.Body.Close()
+		if err != nil || body.closed != 1 {
 			t.Fatalf("Close = %v, underlying closed %d times", err, body.closed)
 		}
 	}

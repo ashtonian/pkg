@@ -26,11 +26,13 @@ var ErrRelatedPolicyRequired = errors.New("filter: a policy-scoped relation is b
 func (b *SQLBuilder) buildRelated(s *buildState, node *FilterNode) (string, error) {
 	rel, target := node.Field.Relation, node.Field.Related
 	if target == nil {
-		return "", unresolvableRelation(node.Field, "has no target resource to filter")
+		err := unresolvableRelation(node.Field, "has no target resource to filter")
+		return "", err
 	}
 	err := rel.Check()
 	if err != nil {
-		return "", unresolvableRelation(node.Field, err.Error())
+		err = unresolvableRelation(node.Field, err.Error())
+		return "", err
 	}
 	// The target's predicates read its computed columns.
 	exprs := target.ComputedSQL()
@@ -92,28 +94,35 @@ func (b *SQLBuilder) buildRelated(s *buildState, node *FilterNode) (string, erro
 		nested = node.Children[0]
 	}
 	if rel.Policy {
-		if nested, err = b.related.on(node.Field, nested); err != nil {
+		nested, err = b.related.on(node.Field, nested)
+		if err != nil {
 			return "", err
 		}
 	}
 	if nested != nil {
 		if related != target.Name {
-			if nested, err = rebaseNode(nested, target.Name, related, exprs, map[*FieldSchema]*FieldSchema{}); err != nil {
-				return "", fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+			nested, err = rebaseNode(nested, target.Name, related, exprs, map[*FieldSchema]*FieldSchema{})
+			if err != nil {
+				err = fmt.Errorf("relation %s: %w", node.Field.ExternalName, err)
+				return "", err
 			}
 		}
 		nb := &SQLBuilder{
 			schema: &ResourceSchema{Name: related}, table: targetTable(rel), dialect: b.dialect, scope: b.scope, related: b.related,
 			depth: depth, visible: append(visible, join, related), exprs: exprs,
 		}
-		cond, err := s.selecting(func() (string, error) { return nb.buildNode(s, nested) })
+		cond, err := s.selecting(func() (string, error) {
+			nbNode, buildNodeErr := nb.buildNode(s, nested)
+			return nbNode, buildNodeErr
+		})
 		if err != nil {
 			return "", err
 		}
 		sb.WriteString(" AND " + cond)
 	}
 	sb.WriteByte(')')
-	return sb.String(), nil
+	sbString := sb.String()
+	return sbString, nil
 }
 
 // joinTenantType is the declared type of a relation's join-table tenant
@@ -123,14 +132,16 @@ func joinTenantType(f *FieldSchema) core.FieldType {
 	if f.Relation.TargetTable != "" {
 		return ""
 	}
-	return tenantColumnType(f.Related, f.Relation.TenantColumn)
+	tenantType := tenantColumnType(f.Related, f.Relation.TenantColumn)
+	return tenantType
 }
 
 // relationTableAlias is table itself unless a table already in scope has
 // that name, else a name unique to the depth.
 func relationTableAlias(table string, depth int, visible []string) string {
 	if slices.Contains(visible, table) {
-		return table + "_rel" + strconv.Itoa(depth) + "__"
+		tableAlias := table + "_rel" + strconv.Itoa(depth) + "__"
+		return tableAlias
 	}
 	return table
 }
@@ -158,7 +169,8 @@ func rebaseNode(n *FilterNode, table, alias string, computed columnExprs, moved 
 		return n, nil
 	}
 	if n.Op == OpRawSQL {
-		return nil, fmt.Errorf("raw SQL cannot be applied to the aliased relation table %s", alias)
+		err := fmt.Errorf("raw SQL cannot be applied to the aliased relation table %s", alias)
+		return nil, err
 	}
 	out := *n
 	// An element field or element path stays a placeholder: its own
@@ -186,7 +198,8 @@ func rebaseNode(n *FilterNode, table, alias string, computed columnExprs, moved 
 		// A nested relation correlates to its owner, the builder's alias;
 		// its own predicates are its target's.
 		out.Children = n.Children
-		return &out, nil
+		node := &out
+		return node, nil
 	}
 	if len(n.Children) > 0 {
 		out.Children = make([]*FilterNode, len(n.Children))
@@ -198,18 +211,21 @@ func rebaseNode(n *FilterNode, table, alias string, computed columnExprs, moved 
 			out.Children[i] = rc
 		}
 	}
-	return &out, nil
+	node := &out
+	return node, nil
 }
 
 func rebaseField(f *FieldSchema, table, alias string, computed columnExprs, moved map[*FieldSchema]*FieldSchema) (*FieldSchema, error) {
-	if m, ok := moved[f]; ok {
+	m, ok := moved[f]
+	if ok {
 		return m, nil
 	}
 	c := *f
 	switch {
 	case f.Path != nil:
 		if f.Path.Expr != "" || f.Path.Table != table {
-			return nil, fmt.Errorf("field %s is not a column of %s and cannot be filtered through a relation", f.ExternalName, table)
+			err := fmt.Errorf("field %s is not a column of %s and cannot be filtered through a relation", f.ExternalName, table)
+			return nil, err
 		}
 		p := *f.Path
 		p.Table = alias
@@ -218,11 +234,13 @@ func rebaseField(f *FieldSchema, table, alias string, computed columnExprs, move
 		// The alias reads the table's column, whose type it compares.
 		c.stored, _ = f.storedColumn()
 	default:
-		return nil, fmt.Errorf("field %s is not a column of %s and cannot be filtered through a relation", f.ExternalName, table)
+		err := fmt.Errorf("field %s is not a column of %s and cannot be filtered through a relation", f.ExternalName, table)
+		return nil, err
 	}
 	c.Table = alias
 	moved[f] = &c
-	return &c, nil
+	field := &c
+	return field, nil
 }
 
 // ErrRelationUnresolvable is a relation the server declared or wired so
@@ -237,12 +255,14 @@ var ErrRelationUnresolvable = errors.New("filter: a relation is declared or wire
 
 // unresolvableRelation is ErrRelationUnresolvable for f, saying why.
 func unresolvableRelation(f *FieldSchema, why string) error {
-	return fmt.Errorf("relation %s %s: %w", f.ExternalName, why, ErrRelationUnresolvable)
+	err := fmt.Errorf("relation %s %s: %w", f.ExternalName, why, ErrRelationUnresolvable)
+	return err
 }
 
 // invalidRelation is the request's fault on relation f: an operator it
 // chose that the relation cannot take.
 func invalidRelation(f *FieldSchema, msg string) error {
-	return core.NewError(ECodeInvalidRelation, fmt.Sprintf("relation '%s' %s", f.ExternalName, msg),
+	err := core.NewError(ECodeInvalidRelation, fmt.Sprintf("relation '%s' %s", f.ExternalName, msg),
 		core.WithField(f.ExternalName))
+	return err
 }

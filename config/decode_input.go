@@ -13,7 +13,8 @@ func (o *options) decodeInput(root *schemaNode, tree map[string]any, out any, ob
 	if err != nil {
 		return md, err
 	}
-	if err := decoder.Decode(tree); err != nil {
+	err = decoder.Decode(tree)
+	if err != nil {
 		failures := &decodeFailures{err: decodeErrors(root, tree, err), each: placeDecodeFailures(root, tree, err)}
 		return md, failures
 	}
@@ -29,7 +30,10 @@ type decodeFailures struct {
 	each []placedFailure
 }
 
-func (e *decodeFailures) Error() string { return e.err.Error() }
+func (e *decodeFailures) Error() string {
+	msg := e.err.Error()
+	return msg
+}
 func (e *decodeFailures) Unwrap() error { return e.err }
 
 // placedFailure is one *mapstructure.DecodeError of a decode: the key

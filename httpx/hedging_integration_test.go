@@ -17,7 +17,8 @@ import (
 func TestHedgingOverTheNetwork(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 1 {
+		requestCount := requests.Add(1)
+		if requestCount == 1 {
 			<-r.Context().Done() // the primary answers only by being cancelled
 			return
 		}
@@ -35,7 +36,8 @@ func TestHedgingOverTheNetwork(t *testing.T) {
 	if err != nil || string(body) != "hedge" {
 		t.Fatalf("body = %q, %v; want the hedge's", body, err)
 	}
-	if n := requests.Load(); n != 2 {
+	n := requests.Load()
+	if n != 2 {
 		t.Errorf("server saw %d requests, want the primary and one hedge", n)
 	}
 }

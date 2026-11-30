@@ -26,7 +26,10 @@ func TestMain(m *testing.M) {
 }
 
 // updating reports whether the run rewrites the fixtures it checks (-update).
-func updating() bool { return flag.Lookup("update").Value.String() == "true" }
+func updating() bool {
+	ok := flag.Lookup("update").Value.String() == "true"
+	return ok
+}
 
 // The corpora parse records from its handlers and registry, and the
 // requests this client builds for parse's tests to read. They are parse's
@@ -39,6 +42,7 @@ const (
 	filterConformancePath = "../testdata/filter_conformance.json"
 	patchConformancePath  = "../testdata/patch_conformance.json"
 	clientRequestsPath    = "../testdata/client_requests.json"
+	expandConformancePath = "../testdata/expand_conformance.json"
 )
 
 // readCorpus reads one of parse's corpora. Outside the repository, where a
@@ -72,7 +76,8 @@ func encode(t *testing.T, v any) string {
 	if err != nil {
 		t.Fatalf("encoding %T: %v", v, err)
 	}
-	return string(b)
+	s := string(b)
+	return s
 }
 
 // jsonValue is data's JSON value, its numbers kept as their text.
@@ -137,5 +142,6 @@ func prefix(context []any) string {
 	if len(context) == 0 {
 		return ""
 	}
-	return strings.TrimSpace(fmt.Sprintln(context...)) + ": "
+	s := strings.TrimSpace(fmt.Sprintln(context...)) + ": "
+	return s
 }

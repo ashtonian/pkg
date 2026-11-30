@@ -97,7 +97,8 @@ func NewDB(pool *pgxpool.Pool, cfg Config) DB {
 func (d DB) acquire(ctx context.Context, op backend.Request) (*pgxpool.Conn, error) {
 	if !op.Observed() {
 		conn, err := d.pool.Acquire(ctx)
-		return conn, parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		err = parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		return conn, err
 	}
 	var conn *pgxpool.Conn
 	handed := false
@@ -112,7 +113,8 @@ func (d DB) acquire(ctx context.Context, op backend.Request) (*pgxpool.Conn, err
 		return err
 	})
 	if err != nil {
-		return nil, parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		err = parse.StatementFailed(op.Table, core.StageAcquire, "", err)
+		return nil, err
 	}
 	handed = true
 	return conn, nil
@@ -124,19 +126,23 @@ func (d DB) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step)
 		return err
 	}
 	defer conn.Release()
-	return send(ctx, op, conn, steps)
+	err = send(ctx, op, conn, steps)
+	return err
 }
 
 // attempts runs attempt as the database's retry says, or once; again says
 // which of its failures may be run again.
 func (d DB) attempts(ctx context.Context, op backend.Request, again func(error) bool, attempt func(backend.Request) error) error {
 	if d.cfg.Retry == nil {
-		return attempt(op)
-	}
-	return d.cfg.Retry(ctx, op, func(op backend.Request) (bool, error) {
 		err := attempt(op)
-		return err != nil && again(err), err
+		return err
+	}
+	err := d.cfg.Retry(ctx, op, func(op backend.Request) (bool, error) {
+		err := attempt(op)
+		ok := err != nil && again(err)
+		return ok, err
 	})
+	return err
 }
 
 // updateAgain reports whether an update's attempt that failed with err may
@@ -144,7 +150,8 @@ func (d DB) attempts(ctx context.Context, op backend.Request, again func(error) 
 // commit whose outcome is unknown never does, whatever it wraps, since the
 // update may have been applied.
 func updateAgain(err error) bool {
-	return errors.Is(err, parse.ErrSerialization) && !errors.Is(err, parse.ErrCommitUnknown)
+	ok := errors.Is(err, parse.ErrSerialization) && !errors.Is(err, parse.ErrCommitUnknown)
+	return ok
 }
 
 // snapshotAgain reports whether a one-snapshot read's attempt that failed
@@ -153,7 +160,8 @@ func updateAgain(err error) bool {
 // Its reads hold only once its COMMIT has succeeded, and it wrote nothing
 // another run could apply twice, unlike an update.
 func snapshotAgain(err error) bool {
-	return errors.Is(err, parse.ErrSerialization) || errors.Is(err, parse.ErrCommitUnknown)
+	ok := errors.Is(err, parse.ErrSerialization) || errors.Is(err, parse.ErrCommitUnknown)
+	return ok
 }
 
 // Transact runs apply in a transaction of its own on a connection it takes
@@ -170,7 +178,11 @@ func snapshotAgain(err error) bool {
 // serialization failure alone (updateAgain), each attempt on a connection
 // and in a transaction of its own, released before the next.
 func (d DB) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
-	return d.attempts(ctx, op, updateAgain, func(op backend.Request) error { return d.transact(ctx, op, settle, apply) })
+	err := d.attempts(ctx, op, updateAgain, func(op backend.Request) error {
+		err := d.transact(ctx, op, settle, apply)
+		return err
+	})
+	return err
 }
 
 func (d DB) transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
@@ -183,7 +195,8 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 	settled := false
 	rollback := func(ctx context.Context) error {
 		settled = true
-		return sqlexec.Settle(ctx, settle, tx.Rollback)
+		settleErr := sqlexec.Settle(ctx, settle, tx.Rollback)
+		return settleErr
 	}
 	defer func() {
 		if tx != nil && !settled {
@@ -195,10 +208,12 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 	err = op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
 		var err error
 		tx, err = conn.Begin(ctx)
-		return classify(err)
+		err = classify(err)
+		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, core.StageBegin, "", err)
+		err = parse.StatementFailed(op.Table, core.StageBegin, "", err)
+		return err
 	}
 	err = apply(transaction{tx: tx, savepoint: d.cfg.Savepoint}, op)
 	if err != nil {
@@ -212,9 +227,11 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 	}
 	commit := func(ctx context.Context) error {
 		settled = true
-		return commitOutcome(sqlexec.Settle(ctx, settle, tx.Commit))
+		commitOutcomeErr := commitOutcome(sqlexec.Settle(ctx, settle, tx.Commit))
+		return commitOutcomeErr
 	}
-	return parse.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, rollback))
+	err = parse.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, rollback))
+	return err
 }
 
 // beginSnapshot begins the transaction a list that asks for one snapshot
@@ -242,7 +259,11 @@ const beginSnapshot = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 // connection and in a transaction of its own; the executor discards what
 // an earlier attempt read.
 func (d DB) Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
-	return d.attempts(ctx, op, snapshotAgain, func(op backend.Request) error { return d.snapshot(ctx, op, settle, read) })
+	err := d.attempts(ctx, op, snapshotAgain, func(op backend.Request) error {
+		err := d.snapshot(ctx, op, settle, read)
+		return err
+	})
+	return err
 }
 
 func (d DB) snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) (err error) {
@@ -251,16 +272,19 @@ func (d DB) snapshot(ctx context.Context, op backend.Request, settle time.Durati
 		return err
 	}
 	defer conn.Release()
-	if statementPooled(conn.Conn().PgConn()) {
+	pgConn := conn.Conn().PgConn()
+	if statementPooled(pgConn) {
 		unsupported := &parse.UnsupportedError{Provider: d.cfg.Provider, Capability: "one snapshot (parse.OneSnapshot) behind PgBouncer in statement pooling mode"}
-		return fmt.Errorf("parse: %s: %w", op.Table, unsupported)
+		err = fmt.Errorf("parse: %s: %w", op.Table, unsupported)
+		return err
 	}
 	defer func() {
 		err = errors.Join(err, endSnapshot(ctx, op, settle, conn.Conn()))
 	}()
 	begin := []sqlexec.Step{{Name: core.StageBegin, SQL: beginSnapshot}}
 	commit := []sqlexec.Step{{Name: core.StageCommit, SQL: "COMMIT"}}
-	return sqlexec.ReadBetween(ctx, connection{conn: conn}, op, begin, commit, read)
+	err = sqlexec.ReadBetween(ctx, connection{conn: conn}, op, begin, commit, read)
+	return err
 }
 
 // statementPooled reports whether conn reaches the server through PgBouncer
@@ -270,7 +294,8 @@ func (d DB) snapshot(ctx context.Context, op backend.Request, settle time.Durati
 // refused at its first, so both are refused up front. An older PgBouncer
 // reports no mode, and refuses only the second kind.
 func statementPooled(conn *pgconn.PgConn) bool {
-	return conn.ParameterStatus("pgbouncer.pool_mode") == "statement"
+	ok := conn.ParameterStatus("pgbouncer.pool_mode") == "statement"
+	return ok
 }
 
 // endSnapshot rolls back the snapshot's transaction where a failure left it
@@ -278,16 +303,19 @@ func statementPooled(conn *pgconn.PgConn) bool {
 // cancellation mid-statement closes one, holds no transaction, and the
 // pool discards it.
 func endSnapshot(ctx context.Context, op backend.Request, settle time.Duration, conn *pgx.Conn) error {
-	if conn.IsClosed() || conn.PgConn().TxStatus() == 'I' {
+	matched := conn.IsClosed() || conn.PgConn().TxStatus() == 'I'
+	if matched {
 		return nil
 	}
 	rollback := func(ctx context.Context) error {
-		return sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
+		err := sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
 			_, err := conn.Exec(ctx, "ROLLBACK")
 			return err
 		})
+		return err
 	}
-	return parse.StatementFailed(op.Table, core.StageRollback, "", op.Settle(ctx, core.StageRollback, rollback, rollback))
+	err := parse.StatementFailed(op.Table, core.StageRollback, "", op.Settle(ctx, core.StageRollback, rollback, rollback))
+	return err
 }
 
 // connection is a connection held from the pool for a snapshot's reads.
@@ -296,12 +324,14 @@ type connection struct {
 }
 
 func (c connection) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
-	return send(ctx, op, c.conn, steps)
+	err := send(ctx, op, c.conn, steps)
+	return err
 }
 
 // Begin begins a transaction that lasts until Commit or Rollback (BeginTx).
 func (d DB) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, error) {
-	return d.BeginTx(ctx, op, pgx.TxOptions{})
+	begin, err := d.BeginTx(ctx, op, pgx.TxOptions{})
+	return begin, err
 }
 
 // BeginTx begins a transaction with opts, an isolation level, a read-only
@@ -326,10 +356,12 @@ func (d DB) BeginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions)
 	err = op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
 		var err error
 		tx, err = conn.BeginTx(ctx, opts)
-		return classify(err)
+		err = classify(err)
+		return err
 	})
 	if err != nil {
-		return nil, parse.StatementFailed("", core.StageBegin, "", err)
+		err = parse.StatementFailed("", core.StageBegin, "", err)
+		return nil, err
 	}
 	handed = true
 	begun := transaction{tx: tx, conn: conn, savepoint: d.cfg.Savepoint}
@@ -357,7 +389,8 @@ type transaction struct {
 }
 
 func (t transaction) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
-	return send(ctx, op, t.tx, steps)
+	err := send(ctx, op, t.tx, steps)
+	return err
 }
 
 // Transact runs apply in the transaction after a savepoint, released once
@@ -371,10 +404,12 @@ func (t transaction) Send(ctx context.Context, op backend.Request, steps ...sqle
 func (t transaction) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
 	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
 		_, err := t.tx.Exec(ctx, "SAVEPOINT "+t.savepoint)
-		return classify(err)
+		err = classify(err)
+		return err
 	})
 	if err != nil {
-		return parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
+		err = parse.StatementFailed(op.Table, core.StageSavepoint, "", err)
+		return err
 	}
 	returned := false
 	defer func() {
@@ -387,13 +422,16 @@ func (t transaction) Transact(ctx context.Context, op backend.Request, settle ti
 	err = apply(t, op)
 	returned = true
 	if err != nil {
-		return errors.Join(err, t.undoSavepoint(ctx, op, settle))
+		err = errors.Join(err, t.undoSavepoint(ctx, op, settle))
+		return err
 	}
 	err = op.Run(ctx, core.StageReleaseSavepoint, func(ctx context.Context) error {
-		return classify(t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+t.savepoint))
+		classifyErr := classify(t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+t.savepoint))
+		return classifyErr
 	})
 	if err != nil {
-		return errors.Join(parse.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), t.undoSavepoint(ctx, op, settle))
+		err = errors.Join(parse.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), t.undoSavepoint(ctx, op, settle))
+		return err
 	}
 	return nil
 }
@@ -408,7 +446,8 @@ func (t transaction) Transact(ctx context.Context, op backend.Request, settle ti
 // caller's.
 func (t transaction) Snapshot(ctx context.Context, op backend.Request, _ time.Duration, read func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
 	check := []sqlexec.Step{{Name: core.StageSnapshot, SQL: "SELECT current_setting('transaction_isolation')", Read: holdsOneSnapshot}}
-	return sqlexec.ReadBetween(ctx, t, op, check, nil, read)
+	err := sqlexec.ReadBetween(ctx, t, op, check, nil, read)
+	return err
 }
 
 // holdsOneSnapshot reads the transaction's isolation level and refuses one
@@ -423,7 +462,8 @@ func holdsOneSnapshot(rows backend.Rows) error {
 	case "repeatable read", "serializable":
 		return nil
 	}
-	return fmt.Errorf("%w (%s)", parse.ErrSnapshotIsolation, strings.ToUpper(level))
+	err = fmt.Errorf("%w (%s)", parse.ErrSnapshotIsolation, strings.ToUpper(level))
+	return err
 }
 
 // Commit commits the transaction, its failure the COMMIT's cause
@@ -431,7 +471,8 @@ func holdsOneSnapshot(rows backend.Rows) error {
 func (t transaction) Commit(ctx context.Context) error {
 	err := t.tx.Commit(ctx)
 	t.release()
-	return commitOutcome(err)
+	err = commitOutcome(err)
+	return err
 }
 
 func (t transaction) Rollback(ctx context.Context) error {
@@ -460,18 +501,21 @@ func (t transaction) undoSavepoint(ctx context.Context, op backend.Request, sett
 	err := op.Run(ctx, core.StageRollbackToSavepoint, func(ctx context.Context) error {
 		rollback := t.settleExec(ctx, settle, "ROLLBACK TO SAVEPOINT "+t.savepoint)
 		release := t.settleExec(ctx, settle, "RELEASE SAVEPOINT "+t.savepoint)
-		return errors.Join(rollback, release)
+		err := errors.Join(rollback, release)
+		return err
 	})
-	return parse.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
+	err = parse.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
+	return err
 }
 
 // settleExec runs statement, one that settles the update, on the
 // transaction under a settle context of its own.
 func (t transaction) settleExec(ctx context.Context, settle time.Duration, statement string) error {
-	return sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
+	err := sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
 		_, err := t.tx.Exec(ctx, statement)
 		return err
 	})
+	return err
 }
 
 // commitOutcome is a failed COMMIT's cause, saying whether it may have
@@ -492,9 +536,11 @@ func commitOutcome(err error) error {
 	pgErr, answered := errors.AsType[*pgconn.PgError](err)
 	refused := answered && pgErr.SeverityUnlocalized == "ERROR" && pgErr.Code != statementCompletionUnknown
 	if refused || errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
-		return classify(err)
+		err = classify(err)
+		return err
 	}
-	return fmt.Errorf("%w: %w", parse.ErrCommitUnknown, err)
+	err = fmt.Errorf("%w: %w", parse.ErrCommitUnknown, err)
+	return err
 }
 
 // classify marks err, a statement's failure as pgx reported it, with
@@ -510,7 +556,8 @@ func classify(err error) error {
 		return err
 	}
 	if pgErr.Code == serializationFailure || pgErr.Code == deadlockDetected {
-		return fmt.Errorf("%w: %w", parse.ErrSerialization, err)
+		err = fmt.Errorf("%w: %w", parse.ErrSerialization, err)
+		return err
 	}
 	return err
 }
@@ -571,7 +618,8 @@ func send(ctx context.Context, op backend.Request, db batcher, steps []sqlexec.S
 	if named || failed >= len(steps) {
 		return err
 	}
-	return parse.StatementFailed(op.Table, steps[failed].Name, steps[failed].Relation, err)
+	err = parse.StatementFailed(op.Table, steps[failed].Name, steps[failed].Relation, err)
+	return err
 }
 
 // errUnwinding is what a step's callback returns, at once, as a panic
@@ -633,7 +681,8 @@ func (r *batchRead) queue(b *pgx.Batch, i int, step sqlexec.Step) {
 		err = classify(errors.Join(err, rs.Err()))
 		span.End(err)
 		if err != nil {
-			return parse.StatementFailed(r.table, name, relation, err)
+			err = parse.StatementFailed(r.table, name, relation, err)
+			return err
 		}
 		r.done++
 		return nil
@@ -645,7 +694,8 @@ func (r *batchRead) span(i int) backend.StageSpan {
 	if r.spans == nil {
 		return backend.StageSpan{}
 	}
-	return r.spans[i]
+	span := r.spans[i]
+	return span
 }
 
 // unwind closes results as a panic unwinds, so the rest of the batch is
@@ -704,9 +754,11 @@ func startSpans(ctx context.Context, op backend.Request, steps []sqlexec.Step, s
 func mark(steps []sqlexec.Step, failed int, err error) error {
 	_, unsent := errors.AsType[pgx.ErrPreprocessingBatch](err)
 	if failed < len(steps) && steps[failed].Name == core.StageCommit && !unsent {
-		return commitOutcome(err)
+		err = commitOutcome(err)
+		return err
 	}
-	return classify(err)
+	err = classify(err)
+	return err
 }
 
 // failedAt is the step a failure the batch reported on Close stopped at:
@@ -720,7 +772,8 @@ func failedAt(steps []sqlexec.Step, done int, err error) int {
 		return done
 	}
 	for i := done; i < len(steps); i++ {
-		if steps[i].SQL == refused.SQL() {
+		sql := refused.SQL()
+		if steps[i].SQL == sql {
 			return i
 		}
 	}

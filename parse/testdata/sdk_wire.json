@@ -1058,13 +1058,13 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"25501c754648dbee0cfeb5dd7e567bba\""
+          "ETag": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
         },
         "content_type": "application/json",
         "body": {
           "version": 1,
           "resource": "wire_items",
-          "revision": "25501c754648dbee0cfeb5dd7e567bba",
+          "revision": "e50486d588b0eea2ae33aaed2e05b2c6",
           "key": [
             "id"
           ],
@@ -1130,6 +1130,7 @@
                 ],
                 "indexed": true,
                 "expandable": true,
+                "expand_limit": 2,
                 "relation": {
                   "kind": "has_many",
                   "target": "wire_parts"
@@ -1204,6 +1205,11 @@
               "name",
               "unit/si~v"
             ]
+          },
+          "list": {
+            "default_page_size": 50,
+            "max_page_size": 1000,
+            "max_expand_rows": 500
           }
         }
       }
@@ -1230,13 +1236,13 @@
         "method": "GET",
         "path": "/wire_items/schema",
         "header": {
-          "If-None-Match": "\"25501c754648dbee0cfeb5dd7e567bba\""
+          "If-None-Match": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"25501c754648dbee0cfeb5dd7e567bba\""
+          "ETag": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
         }
       }
     },
@@ -1251,13 +1257,13 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"0cc83d8aae8b196eff2e62dab3d75be9\""
+          "ETag": "\"1d4f75c7693f543f1a20f1b96c13ef8c\""
         },
         "content_type": "application/json",
         "body": {
           "version": 1,
           "resource": "wire_items",
-          "revision": "0cc83d8aae8b196eff2e62dab3d75be9",
+          "revision": "1d4f75c7693f543f1a20f1b96c13ef8c",
           "key": [
             "id"
           ],
@@ -1340,6 +1346,7 @@
                 ],
                 "indexed": true,
                 "expandable": true,
+                "expand_limit": 2,
                 "relation": {
                   "kind": "has_many",
                   "target": "wire_parts"
@@ -1415,6 +1422,11 @@
               "name",
               "unit/si~v"
             ]
+          },
+          "list": {
+            "default_page_size": 50,
+            "max_page_size": 1000,
+            "max_expand_rows": 500
           }
         }
       }
@@ -1432,7 +1444,7 @@
             {
               "version": 1,
               "resource": "wire_items",
-              "revision": "25501c754648dbee0cfeb5dd7e567bba",
+              "revision": "e50486d588b0eea2ae33aaed2e05b2c6",
               "key": [
                 "id"
               ],
@@ -1498,6 +1510,7 @@
                     ],
                     "indexed": true,
                     "expandable": true,
+                    "expand_limit": 2,
                     "relation": {
                       "kind": "has_many",
                       "target": "wire_parts"
@@ -1572,12 +1585,17 @@
                   "name",
                   "unit/si~v"
                 ]
+              },
+              "list": {
+                "default_page_size": 50,
+                "max_page_size": 1000,
+                "max_expand_rows": 500
               }
             },
             {
               "version": 1,
               "resource": "wire_parts",
-              "revision": "4fd117a0ed5096e7d5194fbc1260d7dc",
+              "revision": "632af38920996b45d923a08c8c18079e",
               "key": [
                 "id"
               ],
@@ -1639,12 +1657,17 @@
                   "item_id",
                   "state"
                 ]
+              },
+              "list": {
+                "default_page_size": 50,
+                "max_page_size": 1000,
+                "max_expand_rows": 500
               }
             },
             {
               "version": 1,
               "resource": "wire_stock",
-              "revision": "254a3266c4fc110dd6f33850ac5dc602",
+              "revision": "78b226b3d203d34feceb93f60ab21f47",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -1698,6 +1721,11 @@
                   "sku",
                   "warehouse_id"
                 ]
+              },
+              "list": {
+                "default_page_size": 50,
+                "max_page_size": 1000,
+                "max_expand_rows": 500
               }
             }
           ]

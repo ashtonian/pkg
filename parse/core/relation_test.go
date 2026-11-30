@@ -198,7 +198,10 @@ func TestSchemaGenerator_RelationTag(t *testing.T) {
 	} {
 		t.Run(tt.field, func(t *testing.T) {
 			all := slices.Collect(fields.Fields())
-			i := slices.IndexFunc(all, func(f *core.Field) bool { return f.GoName() == tt.field })
+			i := slices.IndexFunc(all, func(f *core.Field) bool {
+				ok := f.GoName() == tt.field
+				return ok
+			})
 			require.GreaterOrEqual(t, i, 0)
 			rel, err := g.RelationTag(fields, all[i])
 			if tt.wantErr != "" {

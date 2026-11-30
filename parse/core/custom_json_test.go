@@ -21,7 +21,10 @@ type (
 	marshalsV2Ptr struct{}
 )
 
-func (marshalsV1) MarshalJSON() ([]byte, error)                 { return []byte(`""`), nil }
+func (marshalsV1) MarshalJSON() ([]byte, error) {
+	json := []byte(`""`)
+	return json, nil
+}
 func (*unmarshalsV1) UnmarshalJSON([]byte) error                { return nil }
 func (marshalsV2) MarshalJSONTo(*jsontext.Encoder) error        { return nil }
 func (*unmarshalsV2) UnmarshalJSONFrom(*jsontext.Decoder) error { return nil }

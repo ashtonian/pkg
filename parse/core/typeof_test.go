@@ -78,7 +78,8 @@ func (v *validInstant) Scan(src any) error {
 	}
 	at, ok := src.(time.Time)
 	if !ok {
-		return fmt.Errorf("scanning %T into validInstant", src)
+		err := fmt.Errorf("scanning %T into validInstant", src)
+		return err
 	}
 	*v = validInstant{Time: at, Valid: true}
 	return nil
@@ -105,7 +106,8 @@ func (v *validBytes16) Scan(src any) error {
 	}
 	b, ok := src.([]byte)
 	if !ok || len(b) != 16 {
-		return fmt.Errorf("scanning %T into validBytes16", src)
+		err := fmt.Errorf("scanning %T into validBytes16", src)
+		return err
 	}
 	*v = validBytes16{Valid: true}
 	copy(v.Bytes[:], b)
@@ -116,7 +118,8 @@ func (v validBytes16) Value() (driver.Value, error) {
 	if !v.Valid {
 		return nil, nil
 	}
-	return v.Bytes[:], nil
+	data := v.Bytes[:]
+	return data, nil
 }
 
 // A nullable wrapper's column holds its value, NULL while Valid is false:

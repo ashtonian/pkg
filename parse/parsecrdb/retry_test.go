@@ -28,7 +28,8 @@ type clock struct {
 
 func (c *clock) jitter(bound time.Duration) time.Duration {
 	c.bounds = append(c.bounds, bound)
-	return c.pick(bound)
+	jitter := c.pick(bound)
+	return jitter
 }
 
 func (c *clock) sleep(_ context.Context, d time.Duration) error {
@@ -45,13 +46,15 @@ func (c *clock) on(p RetryPolicy) RetryPolicy {
 func longest(bound time.Duration) time.Duration { return bound }
 
 func serializationFailure() error {
-	return fmt.Errorf("parse: accounts: owner: %w: restart transaction", parse.ErrSerialization)
+	err := fmt.Errorf("parse: accounts: owner: %w: restart transaction", parse.ErrSerialization)
+	return err
 }
 
 // firstAttempt is an update's request as the executor hands the policy its
 // first attempt.
 func firstAttempt() backend.Request {
-	return (*backend.Observing)(nil).Request("accounts", core.OperationUpdate)
+	attempt := (*backend.Observing)(nil).Request("accounts", core.OperationUpdate)
+	return attempt
 }
 
 // outcome is an attempt's result as the transport reports it
@@ -133,8 +136,14 @@ func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
 	}{
 		{"the bound", longest, bounds},
 		{"zero", func(time.Duration) time.Duration { return 0 }, nil},
-		{"a quarter of the bound", func(b time.Duration) time.Duration { return b / 4 }, []time.Duration{2500 * time.Microsecond, 5 * time.Millisecond, 10 * time.Millisecond, 12500 * time.Microsecond, 12500 * time.Microsecond}},
-		{"past the bound", func(b time.Duration) time.Duration { return 2 * b }, bounds},
+		{"a quarter of the bound", func(b time.Duration) time.Duration {
+			duration := b / 4
+			return duration
+		}, []time.Duration{2500 * time.Microsecond, 5 * time.Millisecond, 10 * time.Millisecond, 12500 * time.Microsecond, 12500 * time.Microsecond}},
+		{"past the bound", func(b time.Duration) time.Duration {
+			duration := 2 * b
+			return duration
+		}, bounds},
 		{"below zero", func(time.Duration) time.Duration { return -time.Second }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,7 +152,8 @@ func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
 			attempts := 0
 			err := policy.run(t.Context(), firstAttempt(), func(backend.Request) (bool, error) {
 				attempts++
-				return true, serializationFailure()
+				err := serializationFailure()
+				return true, err
 			})
 			require.ErrorIs(t, err, parse.ErrSerialization)
 			assert.Equal(t, 6, attempts)
@@ -187,7 +197,8 @@ func TestRetryPolicy_WaitEndsWithTheContext(t *testing.T) {
 				return nil
 			}
 			cancel(errors.New("shutting down"))
-			return context.Cause(ctx)
+			err := context.Cause(ctx)
+			return err
 		},
 	}
 	attempts := 0

@@ -24,7 +24,8 @@ type Database struct {
 func Open(ctx context.Context, name string, config *pgxpool.Config, newProvider func(context.Context, *pgxpool.Pool) (*parse.Provider, error)) (Database, error) {
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
-		return Database{}, fmt.Errorf("%s: opening the pool: %w", name, err)
+		err = fmt.Errorf("%s: opening the pool: %w", name, err)
+		return Database{}, err
 	}
 	p, err := newProvider(ctx, pool)
 	if err != nil {
@@ -46,7 +47,8 @@ func (d Database) Pool() *pgxpool.Pool { return d.pool }
 func (d Database) Ping(ctx context.Context) error {
 	err := d.pool.Ping(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: pinging the database: %w", d.name, err)
+		err = fmt.Errorf("%s: pinging the database: %w", d.name, err)
+		return err
 	}
 	return nil
 }

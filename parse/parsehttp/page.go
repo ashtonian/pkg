@@ -17,14 +17,17 @@ import (
 // writes the page as it is. A page that cannot be encoded is returned with
 // nothing written.
 func WriteList[T any](w http.ResponseWriter, r *http.Request, req *parse.ListRequest, page *filter.Page[T], opts ...Option) error {
-	if req == nil || len(req.Fields()) == 0 {
-		return WriteJSON(w, r, http.StatusOK, page, opts...)
+	matched := req == nil || len(req.Fields()) == 0
+	if matched {
+		err := WriteJSON(w, r, http.StatusOK, page, opts...)
+		return err
 	}
 	masked, err := MaskPage(page, req.FieldMembers())
 	if err != nil {
 		return err
 	}
-	return WriteJSON(w, r, http.StatusOK, masked, opts...)
+	err = WriteJSON(w, r, http.StatusOK, masked, opts...)
+	return err
 }
 
 // MaskPage returns page with each item narrowed to the JSON members names
@@ -54,7 +57,8 @@ func MaskPage[T any](page *filter.Page[T], names []string) (*filter.Page[json.Ra
 		var err error
 		encoded, err = mask.Append(encoded, &page.Items[i], json.DefaultOptionsV1())
 		if err != nil {
-			return nil, fmt.Errorf("parsehttp: list item %d: %w", i, err)
+			err = fmt.Errorf("parsehttp: list item %d: %w", i, err)
+			return nil, err
 		}
 		ends[i] = len(encoded)
 	}

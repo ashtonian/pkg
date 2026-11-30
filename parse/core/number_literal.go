@@ -36,7 +36,8 @@ func scanNumber(s string) (numberLiteral, bool) {
 			i++
 		}
 	}
-	if lit.intDigits = s[start:i]; lit.intDigits == "" {
+	lit.intDigits = s[start:i]
+	if lit.intDigits == "" {
 		return numberLiteral{}, false
 	}
 	if i < len(s) && s[i] == '.' {
@@ -45,7 +46,8 @@ func scanNumber(s string) (numberLiteral, bool) {
 		for i < len(s) && isDigit(s[i]) {
 			i++
 		}
-		if lit.fracDigits = s[start:i]; lit.fracDigits == "" {
+		lit.fracDigits = s[start:i]
+		if lit.fracDigits == "" {
 			return numberLiteral{}, false
 		}
 	}
@@ -71,7 +73,10 @@ func scanNumber(s string) (numberLiteral, bool) {
 }
 
 // errNotNumber is the error for text that is not a JSON number literal.
-func errNotNumber(s string) error { return fmt.Errorf("%q is not a number", s) }
+func errNotNumber(s string) error {
+	err := fmt.Errorf("%q is not a number", s)
+	return err
+}
 
 // maxExponent bounds the exponent arithmetic is done with. A literal whose
 // value it changes needs about 2^40 digits, far more than memory holds.
@@ -94,7 +99,8 @@ func (l numberLiteral) exponent() int64 {
 	}
 	e = min(e, maxExponent)
 	if neg {
-		return -e
+		exponent := -e
+		return exponent
 	}
 	return e
 }
@@ -104,12 +110,16 @@ func (l numberLiteral) exponent() int64 {
 // zero's included.
 func (l numberLiteral) exponentFitsInt32() bool {
 	e := l.exponent()
-	return math.MinInt32 <= e && e <= math.MaxInt32
+	exponentFitsInt32 := math.MinInt32 <= e && e <= math.MaxInt32
+	return exponentFitsInt32
 }
 
 // errExponentBeyondInt32 is the error for a literal exponentFitsInt32
 // refuses.
-func errExponentBeyondInt32(s string) error { return fmt.Errorf("%q has an exponent beyond int32", s) }
+func errExponentBeyondInt32(s string) error {
+	err := fmt.Errorf("%q has an exponent beyond int32", s)
+	return err
+}
 
 // literalInteger is how a literal reads as a 64-bit integer.
 type literalInteger uint8
@@ -131,15 +141,18 @@ func (l numberLiteral) exactInteger() (exactInt, literalInteger) {
 	digits := int64(len(l.intDigits) + len(l.fracDigits))
 	digit := func(k int64) byte {
 		if k < int64(len(l.intDigits)) {
-			return l.intDigits[k]
+			digit := l.intDigits[k]
+			return digit
 		}
-		return l.fracDigits[k-int64(len(l.intDigits))]
+		digit := l.fracDigits[k-int64(len(l.intDigits))]
+		return digit
 	}
 	// point is the point's place among the digits: the value is the digits
 	// before it, then point-digits zeros when it lies past the last one.
 	point := int64(len(l.intDigits)) + l.exponent()
 	for k := max(point, 0); k < digits; k++ {
-		if digit(k) != '0' {
+		n := digit(k)
+		if n != '0' {
 			return exactInt{}, integerFraction
 		}
 	}
@@ -157,10 +170,12 @@ func (l numberLiteral) exactInteger() (exactInt, literalInteger) {
 		u = u*10 + d
 	}
 	if !l.neg {
-		return uintToExactInt(u), integerExact
+		e := uintToExactInt(u)
+		return e, integerExact
 	}
 	if u > 1<<63 {
 		return exactInt{}, integerOverflow
 	}
-	return exactInt{i: -int64(u)}, integerExact // u == 1<<63 wraps to math.MinInt64
+	e := exactInt{i: -int64(u)}
+	return e, integerExact // u == 1<<63 wraps to math.MinInt64
 }

@@ -13,7 +13,8 @@ import (
 )
 
 func geoField(tag reflect.StructTag) *core.Tags {
-	return &core.Tags{Geo: tag.Get("geo"), GeoSRID: tag.Get("geo_srid"), GeoLat: tag.Get("geo_lat"), GeoLon: tag.Get("geo_lon")}
+	field := &core.Tags{Geo: tag.Get("geo"), GeoSRID: tag.Get("geo_srid"), GeoLat: tag.Get("geo_lat"), GeoLon: tag.Get("geo_lon")}
+	return field
 }
 
 func TestParseGeoTag(t *testing.T) {

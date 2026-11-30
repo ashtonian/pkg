@@ -63,7 +63,8 @@ func widgetList(t *testing.T, b sqlBackend, r *parse.Resource[pagedWidget], quer
 	req, err := r.ParseList(q)
 	require.NoError(t, err)
 	if b.engine == Memory {
-		return listPage(t, r, req, s), nil
+		page := listPage(t, r, req, s)
+		return page, nil
 	}
 	parsetest.Checked(t, r.Provider())
 	plan, err := r.BuildList(req, s)
@@ -249,10 +250,18 @@ func runWidgetLists(t *testing.T, b sqlBackend) {
 		require.Empty(t, scanned)
 
 		rows := func(items []pagedWidget) func() (any, error) {
-			return func() (any, error) { return r.Page(items, plan) }
+			rows := func() (any, error) {
+				rows, pageErr := r.Page(items, plan)
+				return rows, pageErr
+			}
+			return rows
 		}
 		pointers := func(items []*pagedWidget) func() (any, error) {
-			return func() (any, error) { return r.PagePointers(items, plan) }
+			pointers := func() (any, error) {
+				pointers, pagePointersErr := r.PagePointers(items, plan)
+				return pointers, pagePointersErr
+			}
+			return pointers
 		}
 		for _, tt := range []struct {
 			name string

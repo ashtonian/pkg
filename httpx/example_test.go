@@ -382,7 +382,8 @@ func ExampleEncodeRequest() {
 		fmt.Println(err)
 		return
 	}
-	if err := httpx.EncodeRequest(req, httpx.JSON, Payload{Name: "Alice"}); err != nil {
+	err = httpx.EncodeRequest(req, httpx.JSON, Payload{Name: "Alice"})
+	if err != nil {
 		fmt.Println(err)
 		return
 	}

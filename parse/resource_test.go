@@ -38,13 +38,18 @@ type widget struct {
 // atOneInstant pins a resource's clock: a list request holds the instant
 // it was parsed at, so two parses of one request are equal only at one.
 func atOneInstant() parse.ResourceOption {
-	return parse.ParserOptions(core.WithClock(func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }))
+	oneInstant := parse.ParserOptions(core.WithClock(func() time.Time {
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		return now
+	}))
+	return oneInstant
 }
 
 // widgets is the widget resource, compiling for SQLite without a database.
 func widgets(t *testing.T) *parse.Resource[widget] {
 	t.Helper()
-	return widgetsOn(t, onSQLite)
+	resource := widgetsOn(t, onSQLite)
+	return resource
 }
 
 func widgetsOn(t *testing.T, p *parse.Provider) *parse.Resource[widget] {
@@ -114,6 +119,24 @@ func TestNewResource_RefusesHiddenFieldsSharingAColumn(t *testing.T) {
 	require.ErrorContains(t, err, `fields Stamp and Stamp are both column "stamp"`)
 }
 
+// A column beginning with the prefix of the columns parse's statements
+// compute is refused in any case, naming the field and the column: an
+// expansion names those columns beside the table's.
+func TestNewResource_RefusesTheComputedColumnPrefix(t *testing.T) {
+	type lower struct {
+		ID   string `json:"id"   db:"id"`
+		Rank int    `json:"rank" db:"parse__rank"`
+	}
+	type mixed struct {
+		ID   string `json:"id"   db:"id"`
+		More bool   `json:"more" db:"Parse__More"`
+	}
+	_, err := parse.NewResource[lower](onSQLite, "ranked")
+	require.EqualError(t, err, `parse: ranked: field Rank: column "parse__rank" begins with "parse__", which names the columns parse's statements compute`)
+	_, err = parse.NewResource[mixed](onSQLite, "ranked")
+	require.ErrorContains(t, err, `field More: column "Parse__More" begins with "parse__"`)
+}
+
 func TestNewResource_RefusesMisspeltTagKeys(t *testing.T) {
 	type row struct {
 		ID   string `json:"id" db:"id"`
@@ -166,7 +189,8 @@ func TestResource_RefusesAnotherResourcesPlan(t *testing.T) {
 type parenthesizedColumns struct{}
 
 func (parenthesizedColumns) MapColumn(table, column string, _ core.FieldType) string {
-	return "(" + table + "." + column + ")"
+	mapColumn := "(" + table + "." + column + ")"
+	return mapColumn
 }
 
 // mappedColumns maps every field through parenthesizedColumns.
@@ -190,13 +214,16 @@ func TestResource_ParsingSchemas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tp.FilterSchema() == nil {
+	filterSchema := tp.FilterSchema()
+	if filterSchema == nil {
 		t.Error("expected filter schema")
 	}
-	if tp.PatchSchema() == nil {
+	patchSchema := tp.PatchSchema()
+	if patchSchema == nil {
 		t.Error("expected patch schema")
 	}
-	if tp.SortSchema() == nil {
+	sortSchema := tp.SortSchema()
+	if sortSchema == nil {
 		t.Error("expected sort schema")
 	}
 }
@@ -215,14 +242,16 @@ func TestResource_Conventions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if tp.FilterSchema().Name != "item" {
+	filterSchema := tp.FilterSchema()
+	if filterSchema.Name != "item" {
 		t.Errorf("expected table 'item', got %q", tp.FilterSchema().Name)
 	}
 	id := tp.FilterSchema().Fields["id"]
 	if id.Table != "item" || id.Column != "item_id" || id.Expr != "" {
 		t.Errorf("expected item.item_id, got %q.%q (expr %q)", id.Table, id.Column, id.Expr)
 	}
-	if pathOf(tp.PatchSchema(), "/name").SQLColumn != "item_name" {
+	pathSchema := pathOf(tp.PatchSchema(), "/name")
+	if pathSchema.SQLColumn != "item_name" {
 		t.Errorf("expected item_name, got %q", pathOf(tp.PatchSchema(), "/name").SQLColumn)
 	}
 }
@@ -576,7 +605,7 @@ func TestFieldMetadata_CallerChangesReachNoOtherReader(t *testing.T) {
 // scanStrings is a driver scan that fills each string column with "v" and
 // hands each scanner doc.
 func scanStrings(doc string) func(dest ...any) error {
-	return func(dest ...any) error {
+	strings := func(dest ...any) error {
 		for _, d := range dest {
 			scanner, ok := d.(sql.Scanner)
 			if !ok {
@@ -590,6 +619,7 @@ func scanStrings(doc string) func(dest ...any) error {
 		}
 		return nil
 	}
+	return strings
 }
 
 // scanOnly scans a NULL but has no Value: whatever a write stores for it,
@@ -781,7 +811,8 @@ func TestDeletedColumn_AWrapperRowIsLiveWhileNull(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			truth, err := filter.Evaluate(floor.Root, filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
-				return tt.deletedAt, column == filter.ColumnRef{Table: "notes", Column: "deleted_at"}
+				ok := column == filter.ColumnRef{Table: "notes", Column: "deleted_at"}
+				return tt.deletedAt, ok
 			}))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, truth)
@@ -1078,9 +1109,12 @@ func TestResource_WithPathsViewRelatesNothing(t *testing.T) {
 	require.NoError(t, err)
 	through := parse.Through("item_tags", "item_id", "tag_id")
 	shape := func() (filters, sorts, patches []string) {
-		return slices.Sorted(maps.Keys(items.FilterSchema().Fields)),
-			slices.Sorted(maps.Keys(items.SortSchema().Fields)),
-			pathNames(items.PatchSchema())
+		filters = slices.Sorted(maps.Keys(items.FilterSchema().Fields))
+		sorts = slices.Sorted(maps.Keys(items.SortSchema().Fields))
+		patches = pathNames(items.PatchSchema())
+		return filters,
+			sorts,
+			patches
 	}
 	filters, sorts, patches := shape()
 

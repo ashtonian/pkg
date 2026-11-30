@@ -16,7 +16,7 @@ import (
 )
 
 func policySchema() *ResourceSchema {
-	return &ResourceSchema{
+	schema := &ResourceSchema{
 		Name:       "items",
 		PrimaryKey: []string{"id"},
 		Fields: map[string]*FieldSchema{
@@ -28,11 +28,13 @@ func policySchema() *ResourceSchema {
 			"deleted_at": {ExternalName: "deleted_at", Column: "deleted_at", DataType: core.FieldTypeTimestamp},
 		},
 	}
+	return schema
 }
 
 func buildPolicy(t *testing.T, lq *ListQuery, cs ...*PolicyConstraint) (*ListResult, error) {
 	t.Helper()
-	return lq.Build(ListPolicy(&PolicyConstraints{Constraints: cs}))
+	policy, err := lq.Build(ListPolicy(&PolicyConstraints{Constraints: cs}))
+	return policy, err
 }
 
 // Policy values reach the dialect in the canonical form request values have.
@@ -49,7 +51,7 @@ func TestPolicyConstraints_NormalizeValues(t *testing.T) {
 		args  []any
 	}{
 		{"uuid text canonical", &PolicyConstraint{Field: "id", Operator: OpEq, Value: "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"}, `"id" = ?1`, []any{id.String()}},
-		{"typed uuid list", &PolicyConstraint{Field: "id", Operator: OpIn, Value: []uuid.UUID{id}}, `"id" IN (SELECT value AS v FROM json_each(?1))`, []any{`["` + id.String() + `"]`}},
+		{"typed uuid list", &PolicyConstraint{Field: "id", Operator: OpIn, Value: []uuid.UUID{id}}, `"id" IN (SELECT +value AS v FROM json_each(?1))`, []any{`["` + id.String() + `"]`}},
 		{"time to UTC text", &PolicyConstraint{Field: "created_at", Operator: OpGte, Value: local}, `"created_at" >= ?1`, []any{"2026-01-02T02:04:05.000000000Z"}},
 		{"relative time on the list clock", &PolicyConstraint{Field: "created_at", Operator: OpGte, Value: "now-1d"}, `"created_at" >= ?1`, []any{"2026-02-28T12:00:00.000000000Z"}},
 		{"null drops its value", &PolicyConstraint{Field: "deleted_at", Operator: OpNull, Value: true}, `"deleted_at" IS NULL`, []any{}},
@@ -57,7 +59,7 @@ func TestPolicyConstraints_NormalizeValues(t *testing.T) {
 		{"not null false is null", &PolicyConstraint{Field: "deleted_at", Operator: OpNotNull, Value: false}, `"deleted_at" IS NULL`, []any{}},
 		{"null without a value", &PolicyConstraint{Field: "deleted_at", Operator: OpNull}, `"deleted_at" IS NULL`, []any{}},
 		{"exists is not null", &PolicyConstraint{Field: "deleted_at", Operator: OpExists, Value: true}, `"deleted_at" IS NOT NULL`, []any{}},
-		{"declared operators do not bind policies", &PolicyConstraint{Field: "id", Operator: OpNin, Value: []any{id}}, `"id" NOT IN (SELECT value AS v FROM json_each(?1))`, []any{`["` + id.String() + `"]`}},
+		{"declared operators do not bind policies", &PolicyConstraint{Field: "id", Operator: OpNin, Value: []any{id}}, `"id" NOT IN (SELECT +value AS v FROM json_each(?1))`, []any{`["` + id.String() + `"]`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,7 +79,7 @@ func TestPolicyConstraints_ListsAreUnbounded(t *testing.T) {
 	}
 	res, err := buildPolicy(t, policyListQuery(t, PostgresDialect{}), &PolicyConstraint{Field: "id", Operator: OpIn, Value: ids})
 	require.NoError(t, err)
-	assert.Equal(t, []any{ids}, res.Args, "one parameter holds the whole set")
+	assert.Equal(t, []any{pgArray(ids)}, res.Args, "one parameter holds the whole set")
 }
 
 // A policy the schema cannot compile is the server's fault: ErrPolicyInvalid,

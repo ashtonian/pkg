@@ -23,7 +23,10 @@ func TestMapDefault_EntriesMergeWithSources(t *testing.T) {
 	writeFile(t, file, "labels:\n  tier: frontend\n  owner: web\n")
 
 	got, err := Load[cfg](t.Context(), WithFile(file),
-		WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"APP_WEIGHTS=a=0.5,b=1.5"} }),
+		WithEnvPrefix("APP"), WithEnviron(func() []string {
+			values := []string{"APP_WEIGHTS=a=0.5,b=1.5"}
+			return values
+		}),
 		WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"team": "core", "tier": "frontend", "owner": "web"}, got.Labels)
@@ -61,7 +64,10 @@ func TestMapDefault_WholeVariableProvenance(t *testing.T) {
 		Labels map[string]string `koanf:"labels"`
 	}
 	snap, err := LoadSnapshot[cfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation(),
-		WithEnviron(func() []string { return []string{"APP_LABELS=team=core,tier=1"} }))
+		WithEnviron(func() []string {
+			values := []string{"APP_LABELS=team=core,tier=1"}
+			return values
+		}))
 	require.NoError(t, err)
 	assert.Equal(t, Source{Kind: SourceEnv, Name: "APP_LABELS", Prefix: "APP"}, snap.Provenance[`labels["team"]`].Input)
 }

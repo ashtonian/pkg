@@ -64,7 +64,8 @@ func GovernedDocuments(t *testing.T, p *parse.Provider) *parse.Resource[GovDocum
 // govTable is one fixture table: its rows are the memory store's and,
 
 func GovEq(field string, v any) *filter.PolicyConstraints {
-	return &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Operator: filter.OpEq, Value: v}}}
+	govEq := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Operator: filter.OpEq, Value: v}}}
+	return govEq
 }
 
 // GovernanceA is tenant A's rows and B's b1, granted.

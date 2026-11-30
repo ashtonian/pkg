@@ -34,7 +34,8 @@ type Chain []TransportFunc
 // NewClient's order (compression, circuit breaker, limiter, rate limit, retry,
 // hedging, cache, auth, metrics, logging) is the one to start from.
 func NewChain(funcs ...TransportFunc) Chain {
-	return Chain(funcs)
+	chain := Chain(funcs)
+	return chain
 }
 
 // Append adds transport functions to the chain.
@@ -63,7 +64,8 @@ func (c Chain) Prepend(funcs ...TransportFunc) Chain {
 // the background work of the caches WithCacheT layers construct, use
 // [Chain.BuildWithLifecycle].
 func (c Chain) Build(base http.RoundTripper) (http.RoundTripper, error) {
-	return c.build(base, nil)
+	roundTripper, err := c.build(base, nil)
+	return roundTripper, err
 }
 
 // build applies the chain, registering what it constructs with life when
@@ -83,21 +85,25 @@ func (c Chain) build(base http.RoundTripper, life *Lifecycle) (_ http.RoundTripp
 	// Apply in order: first is innermost
 	for i, fn := range c {
 		if fn == nil {
-			return nil, invalidConfig("chain: layer %d is nil", i)
+			invalidConfigErr := invalidConfig("chain: layer %d is nil", i)
+			return nil, invalidConfigErr
 		}
 		next, err := fn(base)
 		if err != nil {
-			return nil, fmt.Errorf("httpx: chain layer %d: %w", i, err)
+			err = fmt.Errorf("httpx: chain layer %d: %w", i, err)
+			return nil, err
 		}
 		if isNil(next) {
-			return nil, invalidConfig("chain: layer %d returned no transport", i)
+			err = invalidConfig("chain: layer %d returned no transport", i)
+			return nil, err
 		}
 		owner.adopt(next, base)
 		base = next
 	}
 
-	if err := owner.finish(life); err != nil {
-		return nil, err
+	finishErr := owner.finish(life)
+	if finishErr != nil {
+		return nil, finishErr
 	}
 	return base, nil
 }
@@ -106,95 +112,118 @@ func (c Chain) build(base http.RoundTripper, life *Lifecycle) (_ http.RoundTripp
 // If base is nil, a default [NewBaseTransport] is used. A negative timeout is
 // rejected; zero disables the client timeout.
 func (c Chain) Client(base http.RoundTripper, timeout time.Duration) (*http.Client, error) {
-	return c.client(base, timeout, nil)
+	client, err := c.client(base, timeout, nil)
+	return client, err
 }
 
 func (c Chain) client(base http.RoundTripper, timeout time.Duration, life *Lifecycle) (*http.Client, error) {
 	if timeout < 0 {
-		return nil, invalidConfig("chain: client timeout must be >= 0, got %s", timeout)
+		err := invalidConfig("chain: client timeout must be >= 0, got %s", timeout)
+		return nil, err
 	}
 	transport, err := c.build(base, life)
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{
+	client := &http.Client{
 		Transport: transport,
 		Timeout:   timeout,
-	}, nil
+	}
+	return client, nil
 }
 
 // Transport function builders for use with Chain.
 
 // WithCompressionT returns a TransportFunc that adds compression.
 func WithCompressionT(opts ...CompressionOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewCompressionTransport(base, opts...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewCompressionTransport(base, opts...))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithCacheT returns a TransportFunc that adds caching. The chain build that
 // receives the cache owns it; see [Chain.BuildWithLifecycle].
 func WithCacheT(store CacheStore, opts ...CacheOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return newLayerCache(base, store, opts...)
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := newLayerCache(base, store, opts...)
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithRetryT returns a TransportFunc that adds retry with backoff.
 func WithRetryT(opts ...RetryOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewRetryTransport(base, opts...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewRetryTransport(base, opts...))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithMetricsT returns a TransportFunc that adds metrics.
 func WithMetricsT(hook MetricsHook) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewMetricsTransport(base, hook))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewMetricsTransport(base, hook))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithLoggingT returns a TransportFunc that adds logging.
 func WithLoggingT(hook LoggingHook, opts ...LoggingOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewLoggingTransport(base, hook, opts...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewLoggingTransport(base, hook, opts...))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithLimiterT returns a TransportFunc that adds concurrency limiting.
 func WithLimiterT(maxConcurrent int, opts ...LimiterOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewLimiterTransport(base, maxConcurrent, opts...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewLimiterTransport(base, maxConcurrent, opts...))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithRateLimitT returns a TransportFunc that adds rate limiting.
 func WithRateLimitT(rps float64, burst int, opts ...RateLimitOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewRateLimitTransport(base, rps, burst, opts...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewRateLimitTransport(base, rps, burst, opts...))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithCircuitBreakerT returns a TransportFunc that adds circuit breaker.
 func WithCircuitBreakerT(opts ...CircuitOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewCircuitTransport(base, opts...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewCircuitTransport(base, opts...))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithHedgingT returns a TransportFunc that adds request hedging.
 func WithHedgingT(delay time.Duration, opts ...HedgingOption) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewHedgingTransport(base, delay, opts...))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewHedgingTransport(base, delay, opts...))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // WithAuthT returns a TransportFunc that binds provider to the origin of
 // originURL (see WithAuth).
 func WithAuthT(originURL string, provider AuthProvider) TransportFunc {
-	return func(base http.RoundTripper) (http.RoundTripper, error) {
-		return asRoundTripper(NewAuthTransport(base, AuthBinding{URL: originURL, Provider: provider}))
+	transportFunc := func(base http.RoundTripper) (http.RoundTripper, error) {
+		transportFunc, err := asRoundTripper(NewAuthTransport(base, AuthBinding{URL: originURL, Provider: provider}))
+		return transportFunc, err
 	}
+	return transportFunc
 }
 
 // Preset chains for common use cases.
@@ -202,18 +231,19 @@ func WithAuthT(originURL string, provider AuthProvider) TransportFunc {
 // DefaultChain returns compression, a circuit breaker and retry, in the
 // NewClient order: the breaker is inside retry, so it counts every attempt.
 func DefaultChain() Chain {
-	return NewChain(
+	defaultChain := NewChain(
 		WithCompressionT(),
 		WithCircuitBreakerT(),
 		WithRetryT(WithMaxAttempts(3)),
 	)
+	return defaultChain
 }
 
 // ResilientChain returns a chain optimized for reliability, in NewClient's
 // order: every attempt passes the breaker and holds a limiter slot, and the
 // cache answers — stale if need be — even while the breaker is open.
 func ResilientChain() Chain {
-	return NewChain(
+	resilientChain := NewChain(
 		WithCompressionT(),
 		WithCircuitBreakerT(
 			WithFailureThreshold(3),
@@ -226,14 +256,16 @@ func ResilientChain() Chain {
 		),
 		WithCacheT(nil, WithStaleIfError(10*time.Minute)),
 	)
+	return resilientChain
 }
 
 // APIClientChain returns a chain for REST API clients: retry inside the cache,
 // so a hit is never retried and a miss is.
 func APIClientChain() Chain {
-	return NewChain(
+	apiClientChain := NewChain(
 		WithCompressionT(),
 		WithRetryT(WithMaxAttempts(3)),
 		WithCacheT(nil),
 	)
+	return apiClientChain
 }

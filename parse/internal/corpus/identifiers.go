@@ -96,10 +96,12 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 		t.Helper()
 		req, err := users.ParseList(q)
 		require.NoError(t, err)
-		return listPage(t, users, req, parse.Scope{Tenant: "1"})
+		page := listPage(t, users, req, parse.Scope{Tenant: "1"})
+		return page
 	}
 	ids := func(p *filter.Page[reservedUser]) []int64 {
-		return parsetest.ItemIDs(p.Items, func(u reservedUser) int64 { return u.ID })
+		ids := parsetest.ItemIDs(p.Items, func(u reservedUser) int64 { return u.ID })
+		return ids
 	}
 
 	t.Run("lists, pages and counts", func(t *testing.T) {
@@ -185,7 +187,8 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 		assert.Equal(t, int64(2), res.RelationRows, "20 removed, 21 added")
 		var pairs []int64
 		for _, row := range b.tableRows(t, db, "grant", "user", "table") {
-			if asInt64(t, row[0]) == 1 {
+			n := asInt64(t, row[0])
+			if n == 1 {
 				pairs = append(pairs, asInt64(t, row[1]))
 			}
 		}
@@ -213,7 +216,10 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 				got = append(got, row)
 			}
 		}
-		slices.SortFunc(got, func(a, c []any) int { return cmp.Compare(asInt64(t, a[0]), asInt64(t, c[0])) })
+		slices.SortFunc(got, func(a, c []any) int {
+			compare := cmp.Compare(asInt64(t, a[0]), asInt64(t, c[0]))
+			return compare
+		})
 		require.Len(t, got, 2)
 		assert.Equal(t, []any{int64(2), int64(5), "alpha"}, []any{asInt64(t, got[0][0]), asInt64(t, got[0][1]), columnText(t, got[0][2])})
 		assert.Equal(t, []any{int64(3), int64(2), "delta"}, []any{asInt64(t, got[1][0]), asInt64(t, got[1][1]), columnText(t, got[1][2])})

@@ -26,10 +26,14 @@ type (
 )
 
 func (firstUseID) MarshalText() ([]byte, error) {
-	return []byte("00000000-0000-0000-0000-000000000000"), nil
+	text := []byte("00000000-0000-0000-0000-000000000000")
+	return text, nil
 }
-func (a *firstUseAmount) Coefficient() *big.Int { return big.NewInt(a.units) }
-func (a *firstUseAmount) Exponent() int32       { return -2 }
+func (a *firstUseAmount) Coefficient() *big.Int {
+	coefficient := big.NewInt(a.units)
+	return coefficient
+}
+func (a *firstUseAmount) Exponent() int32 { return -2 }
 
 // Schemas are built on whichever goroutines first ask for a type, so the
 // per-type caches (field walks per tag pair, UUID and decimal method sets)

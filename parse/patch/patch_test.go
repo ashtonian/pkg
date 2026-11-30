@@ -12,11 +12,12 @@ import (
 )
 
 func testPatchSchema() *patch.PatchSchema {
-	return newSchema("devices", 50, map[string]*patch.PathSchema{
+	patchSchema := newSchema("devices", 50, map[string]*patch.PathSchema{
 		"/name":   {AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeString, SQLColumn: "name"},
 		"/status": {AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeString, SQLColumn: "status", Validators: []patch.Validator{enumValidator("active", "offline")}},
 		// ID not in schema — not patchable (no parse:"patch" tag)
 	})
+	return patchSchema
 }
 
 func enumValidator(values ...string) patch.Validator {
@@ -24,16 +25,19 @@ func enumValidator(values ...string) patch.Validator {
 	for _, v := range values {
 		allowed[v] = struct{}{}
 	}
-	return func(value any) error {
+	validator := func(value any) error {
 		s, ok := value.(string)
 		if !ok {
 			return nil
 		}
-		if _, found := allowed[s]; !found {
-			return core.NewError(core.CodeInvalidEnumValue, "invalid enum")
+		_, found := allowed[s]
+		if !found {
+			err := core.NewError(core.CodeInvalidEnumValue, "invalid enum")
+			return err
 		}
 		return nil
 	}
+	return validator
 }
 
 func TestParser_ValidReplace(t *testing.T) {
@@ -201,14 +205,19 @@ func TestParseMergePatch_MaxOperations(t *testing.T) {
 	})
 
 	// 3 top-level keys exceeds MaxOperations=2 → rejected like the JSON-Patch path.
-	if _, err := patch.ParseMergePatch([]byte(`{"a":"1","b":"2","c":"3"}`), schema, nil); err == nil {
+	_, err := patch.ParseMergePatch([]byte(`{"a":"1","b":"2","c":"3"}`), schema, nil)
+	if err == nil {
 		t.Fatal("expected a too-many-operations error for 3 keys with MaxOperations=2")
-	} else if !strings.Contains(err.Error(), "too many operations") {
-		t.Errorf("error = %q, want it to mention too many operations", err.Error())
+	} else {
+		msg := err.Error()
+		if !strings.Contains(msg, "too many operations") {
+			t.Errorf("error = %q, want it to mention too many operations", err.Error())
+		}
 	}
 
 	// 2 keys is within the limit.
-	if _, err := patch.ParseMergePatch([]byte(`{"a":"1","b":"2"}`), schema, nil); err != nil {
+	_, err = patch.ParseMergePatch([]byte(`{"a":"1","b":"2"}`), schema, nil)
+	if err != nil {
 		t.Fatalf("2 keys within MaxOperations=2 should parse, got %v", err)
 	}
 }
@@ -250,13 +259,16 @@ func TestGeneratePatchSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := schema.Path("/name"); !ok {
+	_, ok := schema.Path("/name")
+	if !ok {
 		t.Error("missing /name path")
 	}
-	if _, ok := schema.Path("/status"); !ok {
+	_, ok = schema.Path("/status")
+	if !ok {
 		t.Error("missing /status path")
 	}
-	if _, ok := schema.Path("/id"); ok {
+	_, ok = schema.Path("/id")
+	if ok {
 		t.Error("/id should not be patchable (no parse:patch tag)")
 	}
 }

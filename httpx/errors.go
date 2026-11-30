@@ -34,5 +34,6 @@ var (
 
 // invalidConfig builds an error that matches ErrInvalidConfig.
 func invalidConfig(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrInvalidConfig, fmt.Sprintf(format, args...))
+	err := fmt.Errorf("%w: %s", ErrInvalidConfig, fmt.Sprintf(format, args...))
+	return err
 }

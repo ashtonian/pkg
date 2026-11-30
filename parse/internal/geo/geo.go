@@ -33,7 +33,8 @@ type Point struct{ Lat, Lon float64 }
 // meters of center: ST_DWithin on geography. A point with a coordinate that
 // is not finite is near nothing.
 func Near(p, center Point, meters float64) bool {
-	return Distance(Geodetic(p), center) <= meters
+	near := Distance(Geodetic(p), center) <= meters
+	return near
 }
 
 // Geodetic is p as PostGIS coerces a point cast to geography: a latitude
@@ -76,7 +77,8 @@ type Box struct{ South, North, West, East float64 }
 // Covers reports whether p lies in b or on its boundary: ST_CoveredBy, and
 // ST_Intersects, of a point by the box.
 func (b Box) Covers(p Point) bool {
-	return b.South <= p.Lat && p.Lat <= b.North && b.West <= p.Lon && p.Lon <= b.East
+	covers := b.South <= p.Lat && p.Lat <= b.North && b.West <= p.Lon && p.Lon <= b.East
+	return covers
 }
 
 // CoveredBy reports whether p lies inside the polygon ring or on its
@@ -92,7 +94,8 @@ func CoveredBy(p Point, ring []Point) bool {
 		if a == b {
 			continue
 		}
-		if p.Lat > max(a.Lat, b.Lat) || p.Lat < min(a.Lat, b.Lat) {
+		matched := p.Lat > max(a.Lat, b.Lat) || p.Lat < min(a.Lat, b.Lat)
+		if matched {
 			continue
 		}
 		// The sign of the cross product (b - a) × (p - a), as PostGIS's
@@ -109,14 +112,16 @@ func CoveredBy(p Point, ring []Point) bool {
 			wn--
 		}
 	}
-	return wn != 0
+	coveredBy := wn != 0
+	return coveredBy
 }
 
 // onSegment reports whether p, already on the line through a and b, lies
 // between them: PostGIS's lw_pt_in_seg, which leaves b to the next segment.
 func onSegment(p, a, b Point) bool {
-	return a.Lon <= p.Lon && p.Lon < b.Lon || a.Lon >= p.Lon && p.Lon > b.Lon ||
+	ok := a.Lon <= p.Lon && p.Lon < b.Lon || a.Lon >= p.Lon && p.Lon > b.Lon ||
 		a.Lat <= p.Lat && p.Lat < b.Lat || a.Lat >= p.Lat && p.Lat > b.Lat
+	return ok
 }
 
 // Polygon WKB: little-endian, type 3 (Polygon), one ring of x/y points.
@@ -158,16 +163,19 @@ var errPolygonWKB = errors.New("geo: want a little-endian one-ring polygon WKB")
 // ring of at least MinRingPoints points and the closing point, which repeats
 // the first, its points finite.
 func ReadPolygonWKB(ring []Point, b []byte) ([]Point, error) {
-	if len(b) < wkbHeader || b[0] != wkbLittleEndian ||
-		binary.LittleEndian.Uint32(b[1:]) != wkbPolygon || binary.LittleEndian.Uint32(b[5:]) != 1 {
+	matched := len(b) < wkbHeader || b[0] != wkbLittleEndian ||
+		binary.LittleEndian.Uint32(b[1:]) != wkbPolygon || binary.LittleEndian.Uint32(b[5:]) != 1
+	if matched {
 		return nil, errPolygonWKB
 	}
 	n := binary.LittleEndian.Uint32(b[9:])
 	if uint64(len(b)-wkbHeader) != 16*uint64(n) {
-		return nil, fmt.Errorf("%w: %d points in %d bytes", errPolygonWKB, n, len(b)-wkbHeader)
+		err := fmt.Errorf("%w: %d points in %d bytes", errPolygonWKB, n, len(b)-wkbHeader)
+		return nil, err
 	}
 	if n < MinRingPoints+1 {
-		return nil, fmt.Errorf("%w: a ring of %d points, want at least %d", errPolygonWKB, n, MinRingPoints+1)
+		err := fmt.Errorf("%w: a ring of %d points, want at least %d", errPolygonWKB, n, MinRingPoints+1)
+		return nil, err
 	}
 	start := len(ring)
 	for i := range int(n) {
@@ -175,12 +183,14 @@ func ReadPolygonWKB(ring []Point, b []byte) ([]Point, error) {
 		lon := math.Float64frombits(binary.LittleEndian.Uint64(b[off:]))
 		lat := math.Float64frombits(binary.LittleEndian.Uint64(b[off+8:]))
 		if math.IsNaN(lon) || math.IsInf(lon, 0) || math.IsNaN(lat) || math.IsInf(lat, 0) {
-			return nil, fmt.Errorf("%w: point %d is not finite", errPolygonWKB, i)
+			err := fmt.Errorf("%w: point %d is not finite", errPolygonWKB, i)
+			return nil, err
 		}
 		ring = append(ring, Point{Lat: lat, Lon: lon})
 	}
 	if ring[start] != ring[len(ring)-1] {
-		return nil, fmt.Errorf("%w: the ring is not closed", errPolygonWKB)
+		err := fmt.Errorf("%w: the ring is not closed", errPolygonWKB)
+		return nil, err
 	}
 	return ring, nil
 }

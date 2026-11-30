@@ -35,8 +35,9 @@ import (
 //
 // CockroachDB types a parameter from where it stands, and types two kinds
 // of column so that a parameter pgx binds cannot reach them in every
-// execution mode: under the simple protocol pgx writes an array as an
-// untyped literal ('{bob,CAROL}'), which CockroachDB types as STRING, and
+// execution mode: under the simple protocol pgx writes an array, bound as
+// one array literal (pgArray), into the statement as an untyped string
+// ('{bob,CAROL}'), which CockroachDB types as STRING, and
 // no array of a CITEXT column, nor a CITEXT[] column, compares with or
 // takes a STRING; in the other modes it types a parameter written to a
 // domain-typed column (SET code = $1) as the domain, and reads a domain
@@ -251,7 +252,8 @@ func (d CockroachDialect) containmentMaxValues() int {
 }
 
 // memberIn compares the member, read by `->`, with each member's JSON
-// value: `doc -> 'k' = ANY(values::JSONB[])`, which an inverted index on doc
+// value, the values bound as one array literal (pgArray):
+// `doc -> 'k' = ANY(values::JSONB[])`, which an inverted index on doc
 // serves, and which CockroachDB estimates from the index's statistics, so
 // it reads the index for a rare set and the sort's index for a common one.
 // JSON equality is containment's on a scalar member: numbers by value, a
@@ -263,29 +265,36 @@ func (d CockroachDialect) memberIn(p *JSONPath, members []any, bind func(any) st
 	values, err := typedSlice(members, func(v any) (string, error) {
 		b, err := json.Marshal(v)
 		if err != nil {
-			return "", fmt.Errorf("marshal member value: %w", err)
+			err = fmt.Errorf("marshal member value: %w", err)
+			return "", err
 		}
-		return string(b), nil
+		conv := string(b)
+		return conv, nil
 	})
 	if err != nil {
 		return "", err
 	}
-	return pgMember(d, p.document(d), p.Segments) + " = ANY(" + bind(values) + "::JSONB[])", nil
+	array := pgArray(values)
+	memberIn := pgMember(d, p.document(d), p.Segments) + " = ANY(" + bind(array) + "::JSONB[])"
+	return memberIn, nil
 }
 
-// containsAny tests the fragments of one bound array each by containment,
+// containsAny tests the fragments of one bound array literal (pgArray)
+// each by containment,
 // `doc @> (fragments)[1] OR … OR doc @> (fragments)[n]`, a disjunction
 // CockroachDB serves by the union of an inverted index's spans and
 // estimates fragment by fragment, so it reads the index for a rare set and
 // the sort's index for a common one (memberIn). n is at most
 // ContainmentMaxValues.
 func (CockroachDialect) containsAny(doc string, fragments []string, bind func(any) string) string {
-	array := "(" + bind(fragments) + "::JSONB[])"
+	literal := pgArray(fragments)
+	array := "(" + bind(literal) + "::JSONB[])"
 	terms := make([]string, len(fragments))
 	for i := range fragments {
 		terms[i] = doc + " @> " + array + "[" + strconv.Itoa(i+1) + "]"
 	}
-	return "(" + strings.Join(terms, " OR ") + ")"
+	containsAny := "(" + strings.Join(terms, " OR ") + ")"
+	return containsAny
 }
 
 // CodePointOrder reads expr as a plain STRING, which CockroachDB orders by
@@ -293,7 +302,10 @@ func (CockroachDialect) containsAny(doc string, fragments []string, bind func(an
 // (STRING COLLATE de) compares in that collation's order otherwise, and a
 // COLLATE "C" on it keeps that order. The cast is no conversion on a STRING
 // column, whose index still serves the comparison.
-func (CockroachDialect) CodePointOrder(expr string) string { return "(" + expr + ")::STRING" }
+func (CockroachDialect) CodePointOrder(expr string) string {
+	codePointOrder := "(" + expr + ")::STRING"
+	return codePointOrder
+}
 
 // intervalText reads an interval as its canonical ISO 8601 text
 // (isoInterval). CockroachDB holds no infinite interval, and its extract is
@@ -301,7 +313,8 @@ func (CockroachDialect) CodePointOrder(expr string) string { return "(" + expr +
 // read as integers, the seconds as an exact decimal (microseconds are six
 // places).
 func (CockroachDialect) intervalText(column string) string {
-	return isoInterval(column, "", "::INT8", "::DECIMAL")
+	intervalText := isoInterval(column, "", "::INT8", "::DECIMAL")
+	return intervalText
 }
 
 // foldedLike lower-cases the value and the pattern, as MatchLike compares
@@ -310,7 +323,8 @@ func (CockroachDialect) intervalText(column string) string {
 // is, and takes no collated string, so a collated column is read as a plain
 // STRING first; lower-casing a pattern changes no %, _ or \.
 func (CockroachDialect) foldedLike(expr, pattern string, bind func(any) string) string {
-	return "lower((" + expr + ")::STRING) LIKE " + bind(strings.ToLower(pattern)) + ` ESCAPE '\'`
+	foldedLike := "lower((" + expr + ")::STRING) LIKE " + bind(strings.ToLower(pattern)) + ` ESCAPE '\'`
+	return foldedLike
 }
 
 // numberMember counts a number member's digits as pgNumberMember does,
@@ -326,7 +340,8 @@ func (CockroachDialect) numberMember(kind, text string) string {
 	digits := "CASE WHEN " + text + " NOT LIKE '%E%' THEN " + pgDigits(text) +
 		" WHEN " + significant + " = 0 THEN 1 WHEN " + adjusted + " >= 0 THEN " + adjusted + " + 1" +
 		" ELSE " + significant + " - " + adjusted + " END"
-	return "(" + kind + " = 'number' AND " + digits + " <= " + strconv.Itoa(core.MaxDecimalDigits) + ")"
+	numberMember := "(" + kind + " = 'number' AND " + digits + " <= " + strconv.Itoa(core.MaxDecimalDigits) + ")"
+	return numberMember
 }
 
 // nanLast orders NaN after +Infinity as the pair (expr is NaN, expr):
@@ -334,7 +349,8 @@ func (CockroachDialect) numberMember(kind, text string) string {
 // and equal to NaN. A NULL is a pair of NULLs, which orders and tests as
 // the NULL it is; an index on the pair's two expressions serves it.
 func (CockroachDialect) nanLast(expr string, t core.FieldType) string {
-	return "(" + expr + " = " + crdbNaN(t) + ", " + expr + ")"
+	nanLast := "(" + expr + " = " + crdbNaN(t) + ", " + expr + ")"
+	return nanLast
 }
 
 // nanOrdered holds NaN, which CockroachDB orders before every number,
@@ -345,9 +361,11 @@ func (CockroachDialect) nanOrdered(field *FieldSchema, expr string, above bool, 
 		return comparison
 	}
 	if above {
-		return "(" + comparison + " OR " + expr + " = " + crdbNaN(field.DataType) + ")"
+		nanOrdered := "(" + comparison + " OR " + expr + " = " + crdbNaN(field.DataType) + ")"
+		return nanOrdered
 	}
-	return "(" + comparison + " AND " + expr + " <> " + crdbNaN(field.DataType) + ")"
+	nanOrdered := "(" + comparison + " AND " + expr + " <> " + crdbNaN(field.DataType) + ")"
+	return nanOrdered
 }
 
 // sortClasses splits what no CockroachDB index orders as the walk does: a
@@ -380,9 +398,11 @@ func (CockroachDialect) sortClasses(k CursorKey, expr string) []keyClass {
 // one index span.
 func crdbNumbers(expr string, t core.FieldType) string {
 	if t == core.FieldTypeDecimal {
-		return expr + " >= '-Infinity'::DECIMAL"
+		numbers := expr + " >= '-Infinity'::DECIMAL"
+		return numbers
 	}
-	return expr + " >= '-Infinity'::FLOAT8"
+	numbers := expr + " >= '-Infinity'::FLOAT8"
+	return numbers
 }
 
 // crdbNaN is NaN as a value of t, a float or a decimal.
@@ -399,8 +419,10 @@ func crdbNaN(t core.FieldType) string {
 // expression, cast and text, rounded only on the wire, so it would key
 // 0.1f as 0.10000000149011612.
 func (CockroachDialect) checkTermsFacet(f *FieldSchema) error {
-	if facetValueType(f) == core.FieldTypeFloat && f.NumberKind == reflect.Float32 {
-		return fmt.Errorf("float32 values have no key cockroachdb renders as the other providers do: %w", ErrUnsupportedDialect)
+	valueType := facetValueType(f)
+	if valueType == core.FieldTypeFloat && f.NumberKind == reflect.Float32 {
+		err := fmt.Errorf("float32 values have no key cockroachdb renders as the other providers do: %w", ErrUnsupportedDialect)
+		return err
 	}
 	return nil
 }
@@ -456,7 +478,8 @@ func (CockroachDialect) enumOrder(expr string, _ *core.Enum) string { return exp
 // ReadColumn reads network and interval values as text, as
 // PostgresDialect.ReadColumn does, an interval through intervalText.
 func (d CockroachDialect) ReadColumn(column string, t core.SQLType) string {
-	return pgReadColumn(d, column, t)
+	s := pgReadColumn(d, column, t)
+	return s
 }
 
 // keyText is the compact JSON array of the expressions' texts, the text
@@ -468,7 +491,8 @@ func (d CockroachDialect) keyText(exprs []string) string {
 	for i, e := range exprs {
 		texts[i] = "COALESCE(" + crdbJSONString(d.textKey(e)) + ", 'null')"
 	}
-	return "('[' || " + strings.Join(texts, " || ',' || ") + " || ']')"
+	keyText := "('[' || " + strings.Join(texts, " || ',' || ") + " || ']')"
+	return keyText
 }
 
 // crdbJSONString is the JSON string of text expr as core.KeyText writes it.
@@ -478,7 +502,8 @@ func (d CockroachDialect) keyText(exprs []string) string {
 // (as U+0001, which to_json always escapes) before the two are rewritten,
 // and every \u0008 left is a backspace's escape.
 func crdbJSONString(expr string) string {
-	return `replace(replace(replace(replace(to_json(` + expr + `)::STRING, '\\', e'\x01'), '\u0008', '\b'), '\u000c', '\f'), e'\x01', '\\')`
+	jsonString := `replace(replace(replace(replace(to_json(` + expr + `)::STRING, '\\', e'\x01'), '\u0008', '\b'), '\u000c', '\f'), e'\x01', '\\')`
+	return jsonString
 }
 
 // numberKey is the value's canonical decimal text, as
@@ -491,14 +516,18 @@ func (d CockroachDialect) numberKey(f *FieldSchema) string {
 	expr := FieldExpr(d, f)
 	switch {
 	case f.Path != nil:
-		return crdbPlainDecimal(expr)
+		numberKey := crdbPlainDecimal(expr)
+		return numberKey
 	case f.DataType == core.FieldTypeDecimal:
-		return finiteKey("("+expr+")::STRING", crdbPlainDecimal(expr))
+		numberKey := finiteKey("("+expr+")::STRING", crdbPlainDecimal(expr))
+		return numberKey
 	case f.DataType == core.FieldTypeInt:
-		return "(" + expr + ")::STRING"
+		numberKey := "(" + expr + ")::STRING"
+		return numberKey
 	}
 	text := "(" + expr + ")::FLOAT8::STRING"
-	return finiteKey(text, crdbPlainDecimal("("+expr+")::FLOAT8::DECIMAL"))
+	numberKey := finiteKey(text, crdbPlainDecimal("("+expr+")::FLOAT8::DECIMAL"))
+	return numberKey
 }
 
 // crdbPlainDecimal is decimal expr, a finite DECIMAL, as plain text with no
@@ -507,30 +536,35 @@ func (d CockroachDialect) numberKey(f *FieldSchema) string {
 // exponentially (1.5E-7), which is rewritten as its zeros and digits.
 func crdbPlainDecimal(expr string) string {
 	text := "trim_scale(" + expr + ")::STRING"
-	return "(CASE WHEN " + text + " NOT LIKE '%E%' THEN " + text +
+	plainDecimal := "(CASE WHEN " + text + " NOT LIKE '%E%' THEN " + text +
 		" ELSE CASE WHEN " + text + " LIKE '-%' THEN '-' ELSE '' END || '0.' || repeat('0', -split_part(" + text + ", 'E', 2)::INT8 - 1)" +
 		" || replace(replace(split_part(" + text + ", 'E', 1), '-', ''), '.', '') END)"
+	return plainDecimal
 }
 
 // Condition is PostgresDialect.Condition: CockroachDB reads the same SQL.
 func (d CockroachDialect) Condition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
-	return pgCondition(d, field, op, value, bind)
+	condition, err := pgCondition(d, field, op, value, bind)
+	return condition, err
 }
 
 // memberSet is PostgresDialect.memberSet: CockroachDB reads the same SQL.
 func (d CockroachDialect) memberSet(field *FieldSchema, members []any, in bool, bind func(any) string) (string, error) {
-	return pgMemberSet(d, field, members, in, bind)
+	memberSet, err := pgMemberSet(d, field, members, in, bind)
+	return memberSet, err
 }
 
 // setRows is PostgresDialect.setRows: CockroachDB reads the same SQL.
 func (d CockroachDialect) setRows(field *FieldSchema, members []any, bind func(any) string) (string, error) {
-	return pgSetRows(d, field, members, bind)
+	setRows, err := pgSetRows(d, field, members, bind)
+	return setRows, err
 }
 
 // TwoValuedCondition is PostgresDialect.TwoValuedCondition, a set by
 // memberIn.
 func (d CockroachDialect) TwoValuedCondition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, bool, error) {
-	return pgTwoValuedCondition(d, field, op, value, bind)
+	twoValuedCondition, valuedCondition, err := pgTwoValuedCondition(d, field, op, value, bind)
+	return twoValuedCondition, valuedCondition, err
 }
 
 // geoCondition decides the geo operators on a JSONB point as Evaluate and
@@ -543,16 +577,22 @@ func (d CockroachDialect) TwoValuedCondition(field *FieldSchema, op FilterOperat
 // latitude beyond a pole, which PostGIS reflects, so `$near` reflects it
 // first (crdbGeodeticLat) and measures with ST_DWithin, whose spheroid
 // distance is PostGIS's. A coordinate is read as PostgreSQL's float8 reads
-// it (crdbCoordinate). A NULL point is NULL; one with NaN or an infinity is
-// near, in and on nothing. Native geometry and geography storage would
-// need CockroachDB's predicates: E2115.
+// it (crdbCoordinate); the operand's coordinates and distance bind as
+// PostgreSQL's do (pgFloatParam). A NULL point is NULL; one with NaN or an
+// infinity is near, in and on nothing. Native geometry and geography
+// storage would need CockroachDB's predicates: E2115.
 func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error) {
 	err := validateGeoValue(field, value)
 	if err != nil {
 		return "", err
 	}
 	if field.GeoConfig != nil && field.GeoConfig.StorageType != GeoStorageJSONB {
-		return "", geoUnsupported(d, field, op, "native "+string(field.GeoConfig.StorageType)+" storage")
+		err = geoUnsupported(d, field, op, "native "+string(field.GeoConfig.StorageType)+" storage")
+		return "", err
+	}
+	number := func(f float64) string {
+		number := pgFloatParam(f, bind)
+		return number
 	}
 	switch v := value.(type) {
 	case *GeoDistance:
@@ -564,23 +604,27 @@ func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, va
 			return "", err
 		}
 		near := "ST_DWithin(ST_SetSRID(ST_MakePoint(parse_pt.lon, " + crdbGeodeticLat("parse_pt.r") + "), 4326)::geography, " +
-			"ST_SetSRID(ST_MakePoint(" + bind(v.Lon) + ", " + bind(v.Lat) + "), 4326)::geography, " + bind(meters) + ")"
-		return d.pointPredicate(field, near, true), nil
+			"ST_SetSRID(ST_MakePoint(" + number(v.Lon) + ", " + number(v.Lat) + "), 4326)::geography, " + number(meters) + ")"
+		geoCondition := d.pointPredicate(field, near, true)
+		return geoCondition, nil
 	case *GeoBoundingBox:
 		if op != OpWithin && op != OpIntersects {
 			break
 		}
 		box := geoBox(v)
-		covers := "parse_pt.lat >= " + bind(box.South) + " AND parse_pt.lat <= " + bind(box.North) +
-			" AND parse_pt.lon >= " + bind(box.West) + " AND parse_pt.lon <= " + bind(box.East)
-		return d.pointPredicate(field, covers, false), nil
+		covers := "parse_pt.lat >= " + number(box.South) + " AND parse_pt.lat <= " + number(box.North) +
+			" AND parse_pt.lon >= " + number(box.West) + " AND parse_pt.lon <= " + number(box.East)
+		geoCondition := d.pointPredicate(field, covers, false)
+		return geoCondition, nil
 	case *GeoPolygon:
 		if op != OpWithin && op != OpIntersects {
 			break
 		}
-		return d.pointPredicate(field, crdbCoveredBy(geoRing(v), bind), false), nil
+		geoCondition := d.pointPredicate(field, crdbCoveredBy(geoRing(v), bind), false)
+		return geoCondition, nil
 	}
-	return "", fmt.Errorf("geo operator %s does not take %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	geoOperatorTakeErr := fmt.Errorf("geo operator %s does not take %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+	return "", geoOperatorTakeErr
 }
 
 // pointPredicate is holds, a predicate of the field's point as parse_pt.lat
@@ -591,15 +635,19 @@ func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, va
 // either way, each exact.
 func (d CockroachDialect) pointPredicate(field *FieldSchema, holds string, geodetic bool) string {
 	latKey, lonKey := geoKeys(field)
-	member := func(key string) string { return crdbCoordinate(field.sql(d) + "->>" + d.QuoteLiteral(key)) }
+	member := func(key string) string {
+		member := crdbCoordinate(field.sql(d) + "->>" + d.QuoteLiteral(key))
+		return member
+	}
 	point := "SELECT " + member(latKey) + " AS lat, " + member(lonKey) + " AS lon"
 	if geodetic {
 		point = "SELECT lat, lon, CASE WHEN m > 180 THEN m - 360 WHEN m < -180 THEN m + 360 ELSE m END AS r" +
 			" FROM (SELECT lat, lon, lat % 360 AS m FROM (" + point + ") AS parse_coords) AS parse_coords"
 	}
-	return "(SELECT CASE WHEN parse_pt.lat IS NULL OR parse_pt.lon IS NULL THEN NULL" +
+	pointPredicate := "(SELECT CASE WHEN parse_pt.lat IS NULL OR parse_pt.lon IS NULL THEN NULL" +
 		" WHEN parse_pt.lat - parse_pt.lat <> 0 OR parse_pt.lon - parse_pt.lon <> 0 THEN false" +
 		" ELSE " + holds + " END FROM (" + point + ") AS parse_pt)"
+	return pointPredicate
 }
 
 // crdbGeodeticLat is the latitude geo.Geodetic gives, PostGIS's reflection
@@ -607,31 +655,40 @@ func (d CockroachDialect) pointPredicate(field *FieldSchema, holds string, geode
 // (pointPredicate). Every step subtracts values within a factor of two of
 // each other, so each is exact and the result is geo.Geodetic's bit for bit.
 func crdbGeodeticLat(r string) string {
-	return "CASE WHEN " + r + " > 90 THEN 180 - " + r + " WHEN " + r + " < -90 THEN -180 - " + r + " ELSE " + r + " END"
+	geodeticLat := "CASE WHEN " + r + " > 90 THEN 180 - " + r + " WHEN " + r + " < -90 THEN -180 - " + r + " ELSE " + r + " END"
+	return geodeticLat
 }
 
 // crdbCoveredBy is geo.CoveredBy of the point parse_pt by ring: the ring's
-// edges are bound as four float8 arrays, a repeated point's edge dropped,
-// and each edge whose latitudes span the point's adds its winding (the
-// cross product's sign, its two products each rounded as CockroachDB
-// rounds every float8 operation) or puts the point on the edge.
+// edges are bound as four float8 array literals (pgArray) of each
+// coordinate's text, which float8's input reads back bit for bit
+// (pgFloatText), a repeated point's edge dropped, and each edge whose
+// latitudes span the point's adds its winding (the cross product's sign,
+// its two products each rounded as CockroachDB rounds every float8
+// operation) or puts the point on the edge.
 func crdbCoveredBy(ring []geo.Point, bind func(any) string) string {
-	var aLat, aLon, bLat, bLon []float64
+	var aLat, aLon, bLat, bLon []string
 	for i, a := range ring {
 		b := ring[(i+1)%len(ring)]
 		if a == b {
 			continue
 		}
-		aLat, aLon, bLat, bLon = append(aLat, a.Lat), append(aLon, a.Lon), append(bLat, b.Lat), append(bLon, b.Lon)
+		aLat = append(aLat, pgFloatText(a.Lat))
+		aLon = append(aLon, pgFloatText(a.Lon))
+		bLat = append(bLat, pgFloatText(b.Lat))
+		bLon = append(bLon, pgFloatText(b.Lon))
 	}
+	edges := bind(pgArray(aLat)) + "::FLOAT8[], " + bind(pgArray(aLon)) + "::FLOAT8[], " +
+		bind(pgArray(bLat)) + "::FLOAT8[], " + bind(pgArray(bLon)) + "::FLOAT8[]"
 	onEdge := "e.a_lon <= parse_pt.lon AND parse_pt.lon < e.b_lon OR e.a_lon >= parse_pt.lon AND parse_pt.lon > e.b_lon" +
 		" OR e.a_lat <= parse_pt.lat AND parse_pt.lat < e.b_lat OR e.a_lat >= parse_pt.lat AND parse_pt.lat > e.b_lat"
 	winding := "CASE WHEN e.side < 0 AND e.a_lat <= parse_pt.lat AND parse_pt.lat < e.b_lat THEN 1" +
 		" WHEN e.side > 0 AND e.b_lat <= parse_pt.lat AND parse_pt.lat < e.a_lat THEN -1 ELSE 0 END"
-	return "COALESCE((SELECT bool_or(e.side = 0 AND (" + onEdge + ")) OR sum(" + winding + ") <> 0" +
+	coveredBy := "COALESCE((SELECT bool_or(e.side = 0 AND (" + onEdge + ")) OR sum(" + winding + ") <> 0" +
 		" FROM (SELECT a_lat, a_lon, b_lat, b_lon, (parse_pt.lon - a_lon) * (b_lat - a_lat) - (b_lon - a_lon) * (parse_pt.lat - a_lat) AS side" +
-		" FROM unnest(" + bind(aLat) + "::FLOAT8[], " + bind(aLon) + "::FLOAT8[], " + bind(bLat) + "::FLOAT8[], " + bind(bLon) + "::FLOAT8[]) AS edges(a_lat, a_lon, b_lat, b_lon)" +
+		" FROM unnest(" + edges + ") AS edges(a_lat, a_lon, b_lat, b_lon)" +
 		" WHERE parse_pt.lat <= greatest(a_lat, b_lat) AND parse_pt.lat >= least(a_lat, b_lat)) AS e), false)"
+	return coveredBy
 }
 
 // crdbCoordinate is text, a point member's ->> text, read as PostgreSQL's
@@ -645,87 +702,103 @@ func crdbCoveredBy(ring []geo.Point, bind func(any) string) string {
 func crdbCoordinate(text string) string {
 	const space = `[ \t\n\v\f\r]*`
 	text = "(" + text + ")"
-	return "(CASE WHEN " + text + ` ~* '^` + space + `[+-]?nan(\([0-9a-z_]*\))?` + space + `$' THEN 'NaN'::FLOAT8` +
+	coordinate := "(CASE WHEN " + text + ` ~* '^` + space + `[+-]?nan(\([0-9a-z_]*\))?` + space + `$' THEN 'NaN'::FLOAT8` +
 		" WHEN " + text + ` ~ '[^\x01-\x7f]|_' THEN NULL` +
 		" WHEN " + text + ` ~* '^` + space + `[+-]?0x[0-9a-f]*\.?[0-9a-f]*` + space + `$' THEN (btrim(` + text + `, e' \t\n\x0b\f\r') || 'p0')::FLOAT8` +
 		" WHEN " + text + "::FLOAT8 = 0 AND " + text + ` ~ '^` + space + `[+-]?(0[xX]0*\.?0*[1-9a-fA-F]|0*\.?0*[1-9])' THEN NULL` +
 		" ELSE " + text + "::FLOAT8 END)"
+	return coordinate
 }
 
 // MarshalValue is PostgresDialect.MarshalValue: CockroachDB reads the same SQL.
-func (d CockroachDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
-	return pgMarshalValue(d, value, t)
+func (CockroachDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
+	marshalValue, err := pgMarshalValue(value, t)
+	return marshalValue, err
 }
 
 // StoresAsText is PostgresDialect.StoresAsText: CockroachDB reads the same SQL.
 func (CockroachDialect) StoresAsText(t core.FieldType) bool {
-	return pgStoresAsText(t)
+	storesAsText := pgStoresAsText(t)
+	return storesAsText
 }
 
 // CTEMaterializeHint is PostgresDialect.CTEMaterializeHint: CockroachDB reads the same SQL.
 func (CockroachDialect) CTEMaterializeHint() string {
-	return pgCTEMaterializeHint()
+	cteMaterializeHint := pgCTEMaterializeHint()
+	return cteMaterializeHint
 }
 
 // RowLock is PostgresDialect.RowLock: CockroachDB reads the same SQL.
 func (CockroachDialect) RowLock() string {
-	return pgRowLock()
+	rowLock := pgRowLock()
+	return rowLock
 }
 
 // DecimalValue is PostgresDialect.DecimalValue: CockroachDB reads the same SQL.
 func (d CockroachDialect) DecimalValue(o DecimalOperand) string {
-	return pgDecimalValue(d, o)
+	decimalValue := pgDecimalValue(d, o)
+	return decimalValue
 }
 
 // DecimalOrder is PostgresDialect.DecimalOrder: CockroachDB reads the same SQL.
 func (d CockroachDialect) DecimalOrder(o DecimalOperand) string {
-	return pgDecimalOrder(d, o)
+	decimalOrder := pgDecimalOrder(d, o)
+	return decimalOrder
 }
 
 // codePointPair is PostgresDialect.codePointPair: CockroachDB reads the same SQL.
 func (d CockroachDialect) codePointPair(column, operand string) (string, string) {
-	return pgCodePointPair(d, column, operand)
+	codePointPair, pointPair := pgCodePointPair(d, column, operand)
+	return codePointPair, pointPair
 }
 
 // elementRows is PostgresDialect.elementRows: CockroachDB reads the same SQL.
 func (d CockroachDialect) elementRows(f *FieldSchema, alias string) string {
-	return pgElementRows(d, f, alias)
+	elementRows := pgElementRows(d, f, alias)
+	return elementRows
 }
 
 // objectElement is PostgresDialect.objectElement: CockroachDB reads the same SQL.
 func (CockroachDialect) objectElement(alias string) string {
-	return pgObjectElement(alias)
+	objectElement := pgObjectElement(alias)
+	return objectElement
 }
 
 // scalarElement is PostgresDialect.scalarElement: CockroachDB reads the same SQL.
 func (CockroachDialect) scalarElement(f *FieldSchema, alias string) *FieldSchema {
-	return pgScalarElement(f, alias)
+	scalarElement := pgScalarElement(f, alias)
+	return scalarElement
 }
 
 // containsElement is PostgresDialect.containsElement, a set by
 // containsAny.
 func (d CockroachDialect) containsElement(f *FieldSchema, cond *FilterNode, bind func(any) string) (string, bool, error) {
-	return pgContainsElement(d, f, cond, bind)
+	containsElement, element, err := pgContainsElement(d, f, cond, bind)
+	return containsElement, element, err
 }
 
 // timestampKey is PostgresDialect.timestampKey: CockroachDB reads the same SQL.
 func (CockroachDialect) timestampKey(expr string) string {
-	return pgTimestampKey(expr)
+	timestampKey := pgTimestampKey(expr)
+	return timestampKey
 }
 
 // PathExpr is PostgresDialect.PathExpr: CockroachDB reads the same SQL.
 func (d CockroachDialect) PathExpr(p *JSONPath, t core.FieldType) string {
-	return pgPathExpr(d, p, t)
+	pathExpr := pgPathExpr(d, p, t)
+	return pathExpr
 }
 
 // textKey is PostgresDialect.textKey: CockroachDB reads the same SQL.
 func (CockroachDialect) textKey(expr string) string {
-	return pgTextKey(expr)
+	textKey := pgTextKey(expr)
+	return textKey
 }
 
 // search is PostgresDialect.search: CockroachDB reads the same SQL.
 func (d CockroachDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
-	return pgSearch(d, schema, query, startIdx)
+	search, err := pgSearch(d, schema, query, startIdx)
+	return search, err
 }
 
 // ChangedCondition is PostgresDialect.ChangedCondition but for the values
@@ -745,26 +818,32 @@ func (CockroachDialect) ChangedCondition(column, expr string, t core.TypeInfo) (
 			// as the column first, the placeholder takes the column's type.
 			written = "(CASE WHEN false THEN " + column + " ELSE " + expr + " END)"
 		}
-		return crdbDocumentChanged(column, written), nil
+		changedCondition := crdbDocumentChanged(column, written)
+		return changedCondition, nil
 	case t.Type == core.FieldTypeMACAddr:
-		return "(" + column + " IS DISTINCT FROM " + expr + " AND " + crdbMACText(column) + " IS DISTINCT FROM " + crdbMACText(expr) + ")", nil
+		changedCondition := "(" + column + " IS DISTINCT FROM " + expr + " AND " + crdbMACText(column) + " IS DISTINCT FROM " + crdbMACText(expr) + ")"
+		return changedCondition, nil
 	case t.Type == core.FieldTypeArray && t.Elem == core.FieldTypeMACAddr:
-		return "(" + column + " IS DISTINCT FROM " + expr + " AND " + pgArrayOf(column, crdbMACText("a")) + " IS DISTINCT FROM " + pgArrayOf(expr, crdbMACText("a")) + ")", nil
+		changedCondition := "(" + column + " IS DISTINCT FROM " + expr + " AND " + pgArrayOf(column, crdbMACText("a")) + " IS DISTINCT FROM " + pgArrayOf(expr, crdbMACText("a")) + ")"
+		return changedCondition, nil
 	}
-	return pgChangedCondition(column, expr, t)
+	changedCondition, err := pgChangedCondition(column, expr, t)
+	return changedCondition, err
 }
 
 // crdbPlaceholder reports whether expr is a bare placeholder ($n).
 func crdbPlaceholder(expr string) bool {
 	digits, ok := strings.CutPrefix(expr, "$")
-	return ok && digits != "" && strings.Trim(digits, "0123456789") == ""
+	matched := ok && digits != "" && strings.Trim(digits, "0123456789") == ""
+	return matched
 }
 
 // crdbMACText is text, a MAC address in a spelling core.ParseMACAddr reads
 // (colons, hyphens or dots between its hex digits, in either case), as its
 // canonical text: the twelve digits lower-cased, in pairs joined by colons.
 func crdbMACText(text string) string {
-	return "regexp_replace(lower(translate(" + text + `, ':-.', '')), '^(..)(..)(..)(..)(..)(..)$', '\1:\2:\3:\4:\5:\6')`
+	macText := "regexp_replace(lower(translate(" + text + `, ':-.', '')), '^(..)(..)(..)(..)(..)(..)$', '\1:\2:\3:\4:\5:\6')`
+	return macText
 }
 
 // crdbDocumentChanged compares a document column with written, a document
@@ -779,8 +858,9 @@ func crdbMACText(text string) string {
 func crdbDocumentChanged(column, written string) string {
 	stored := "(" + column + ")::JSONB"
 	written = "(" + written + ")::JSONB"
-	return "(CASE WHEN " + stored + " IS DISTINCT FROM " + written + " THEN true ELSE " +
+	documentChanged := "(CASE WHEN " + stored + " IS DISTINCT FROM " + written + " THEN true ELSE " +
 		crdbNumberScales(stored) + " IS DISTINCT FROM " + crdbNumberScales(written) + " END)"
+	return documentChanged
 }
 
 // crdbNumberScales is the scale of every number in doc, a JSONB document,
@@ -788,41 +868,48 @@ func crdbDocumentChanged(column, written string) string {
 // that holds none. A path is its keys' JSON strings and its indexes in
 // brackets, one way to spell each place.
 func crdbNumberScales(doc string) string {
-	return "(WITH RECURSIVE parse_walk(path, v) AS (SELECT ''::STRING, " + doc +
+	numberScales := "(WITH RECURSIVE parse_walk(path, v) AS (SELECT ''::STRING, " + doc +
 		" UNION ALL SELECT parse_walk.path || c.k, c.x FROM parse_walk, LATERAL (" +
 		"SELECT to_json(key)::STRING, value FROM jsonb_each(CASE WHEN jsonb_typeof(parse_walk.v) = 'object' THEN parse_walk.v END)" +
 		" UNION ALL SELECT '[' || (n - 1)::STRING || ']', value FROM jsonb_array_elements(CASE WHEN jsonb_typeof(parse_walk.v) = 'array' THEN parse_walk.v END)" +
 		" WITH ORDINALITY AS e(value, n)) AS c(k, x))" +
 		" SELECT jsonb_object_agg(path, scale(v::DECIMAL)) FROM parse_walk WHERE jsonb_typeof(v) = 'number')"
+	return numberScales
 }
 
 // ChangedDocumentCondition compares the column and the JSONB document the
 // member methods built as ChangedCondition compares a document column
 // (crdbDocumentChanged).
 func (CockroachDialect) ChangedDocumentCondition(column, doc string) (string, error) {
-	return crdbDocumentChanged(column, doc), nil
+	changedDocumentCondition := crdbDocumentChanged(column, doc)
+	return changedDocumentCondition, nil
 }
 
 // MergePatch is PostgresDialect.MergePatch: CockroachDB reads the same SQL.
 func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {
-	return pgMergePatch(d, doc, patch, bind)
+	mergePatch, err := pgMergePatch(d, doc, patch, bind)
+	return mergePatch, err
 }
 
 // ArrayAppend is PostgresDialect.ArrayAppend, but for a column the catalog
 // declares CITEXT[] (WithCatalog): CockroachDB appends to one through no
 // function or operator, so it is appended to as STRING[] and cast back.
-func (d CockroachDialect) ArrayAppend(table, column, array string, element any, bind func(any) string) (string, error) {
+func (d CockroachDialect) ArrayAppend(table, column, array string, element any, t core.TypeInfo, bind func(any) string) (string, error) {
 	declared, err := d.columnType(table, column)
 	if err != nil {
 		err = fmt.Errorf("column %s: %w", column, err)
 		return "", err
 	}
-	if declared.Base != "citext[]" {
-		return pgArrayAppend(array, element, bind)
+	citext := declared.Base == "citext[]"
+	if citext {
+		array += "::STRING[]"
 	}
-	appended, err := pgArrayAppend(array+"::STRING[]", element, bind)
+	appended, err := pgArrayAppend(d, array, element, t, bind)
 	if err != nil {
 		return "", err
+	}
+	if !citext {
+		return appended, nil
 	}
 	typed := appended + "::CITEXT[]"
 	return typed, nil
@@ -830,37 +917,44 @@ func (d CockroachDialect) ArrayAppend(table, column, array string, element any, 
 
 // MemberDocument is PostgresDialect.MemberDocument: CockroachDB reads the same SQL.
 func (CockroachDialect) MemberDocument(expr string) (string, error) {
-	return pgMemberDocument(expr)
+	memberDocument, err := pgMemberDocument(expr)
+	return memberDocument, err
 }
 
 // SetMember is PostgresDialect.SetMember: CockroachDB reads the same SQL.
 func (CockroachDialect) SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error) {
-	return pgSetMember(doc, member, value, bind)
+	setMember, err := pgSetMember(doc, member, value, bind)
+	return setMember, err
 }
 
 // RemoveMember is PostgresDialect.RemoveMember: CockroachDB reads the same SQL.
 func (CockroachDialect) RemoveMember(doc string, member []string, bind func(any) string) (string, error) {
-	return pgRemoveMember(doc, member, bind)
+	removeMember, err := pgRemoveMember(doc, member, bind)
+	return removeMember, err
 }
 
 // HasMember is PostgresDialect.HasMember: CockroachDB reads the same SQL.
 func (CockroachDialect) HasMember(doc string, member []string, bind func(any) string) (string, error) {
-	return pgHasMember(doc, member, bind)
+	s, err := pgHasMember(doc, member, bind)
+	return s, err
 }
 
 // IsObject is PostgresDialect.IsObject: CockroachDB reads the same SQL.
 func (CockroachDialect) IsObject(doc string, member []string, bind func(any) string) (string, error) {
-	return pgIsObject(doc, member, bind)
+	isObject, err := pgIsObject(doc, member, bind)
+	return isObject, err
 }
 
 // RelationRows is PostgresDialect.RelationRows: CockroachDB reads the same SQL.
 func (d CockroachDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
-	return pgRelationRows(d, rel, owners, values, tenant, bind)
+	relationRows, err := pgRelationRows(d, rel, owners, values, tenant, bind)
+	return relationRows, err
 }
 
 // KeyOperand is PostgresDialect.KeyOperand: CockroachDB reads the same SQL.
 func (d CockroachDialect) KeyOperand(expr string, t core.TypeInfo) string {
-	return pgKeyOperand(d, expr, t)
+	operand := pgKeyOperand(d, expr, t)
+	return operand
 }
 
 // EquatedKey is c.Expr read as a STRING where the catalog declares c
@@ -895,12 +989,14 @@ func (d CockroachDialect) EquatedKey(c, other core.KeyColumn, t core.TypeInfo) (
 
 // KeyIn is PostgresDialect.KeyIn: CockroachDB reads the same SQL.
 func (d CockroachDialect) KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
-	return pgKeyIn(d, table, alias, columns, types, keys, member, bind)
+	keyIn, err := pgKeyIn(d, table, alias, columns, types, keys, member, bind)
+	return keyIn, err
 }
 
 // keyIn is PostgresDialect.keyIn: CockroachDB reads the same SQL.
 func (d CockroachDialect) keyIn(table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
-	return pgKeyInRead(d, table, read, columns, types, keys, member, bind)
+	keyIn, err := pgKeyInRead(d, table, read, columns, types, keys, member, bind)
+	return keyIn, err
 }
 
 // StoredKeyValue is a timestamp's canonical text as a TIMESTAMPTZ column
@@ -913,21 +1009,60 @@ func (CockroachDialect) StoredKeyValue(t core.TypeInfo, v any) (any, error) {
 	}
 	text, ok := v.(string)
 	if !ok {
-		return nil, fmt.Errorf("timestamp key %v is not canonical text", v)
+		err := fmt.Errorf("timestamp key %v is not canonical text", v)
+		return nil, err
 	}
 	at, err := time.Parse(time.RFC3339Nano, text)
-	if err != nil || core.FormatTimestamp(at) != text {
-		return nil, fmt.Errorf("timestamp %q is not canonical text", text)
+	failed := err != nil || core.FormatTimestamp(at) != text
+	if failed {
+		err = fmt.Errorf("timestamp %q is not canonical text", text)
+		return nil, err
 	}
-	return core.FormatTimestamp(at.Round(time.Microsecond)), nil
+	storedKeyValue := core.FormatTimestamp(at.Round(time.Microsecond))
+	return storedKeyValue, nil
 }
 
 // readsAsNull is PostgresDialect.readsAsNull: CockroachDB reads the same SQL.
 func (CockroachDialect) readsAsNull(t core.FieldType, v any) bool {
-	return pgReadsAsNull(t, v)
+	readsAsNull := pgReadsAsNull(t, v)
+	return readsAsNull
 }
 
 // pathNumberBound is PostgresDialect.pathNumberBound: CockroachDB reads the same SQL.
 func (d CockroachDialect) pathNumberBound(ph string) string {
-	return pgPathNumberBound(d, ph)
+	pathNumberBound := pgPathNumberBound(d, ph)
+	return pathNumberBound
+}
+
+// param is PostgresDialect.param: CockroachDB's column types read the same
+// canonical text in every query mode.
+func (CockroachDialect) param(t core.TypeInfo, v any) (any, error) {
+	param, err := pgColumnParam(t, v)
+	return param, err
+}
+
+// rangeBound is PostgresDialect.rangeBound: CockroachDB compares a DECIMAL
+// bound with an INT8 or a FLOAT8 column by value too.
+func (CockroachDialect) rangeBound(bound float64, ph string) (any, string, error) {
+	rangeBound, s, err := pgRangeBound(bound, ph)
+	return rangeBound, s, err
+}
+
+// includeSQL is PostgresDialect.includeSQL: CockroachDB reads the same SQL.
+func (d CockroachDialect) includeSQL(r *pairRead) (string, error) {
+	includeSQL, err := pgInclude(d, r)
+	return includeSQL, err
+}
+
+// expandSQL is PostgresDialect.expandSQL: CockroachDB reads the same SQL.
+func (d CockroachDialect) expandSQL(r *pairRead) (string, error) {
+	expandSQL, err := pgExpand(d, r)
+	return expandSQL, err
+}
+
+// pairSpelling is PostgresDialect.pairSpelling: a junction column's own
+// comparison merges spellings as PostgreSQL's does.
+func (CockroachDialect) pairSpelling() pairSpelling {
+	spelling := pgPairSpelling()
+	return spelling
 }

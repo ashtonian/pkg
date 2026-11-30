@@ -40,7 +40,8 @@ type pageInclude struct {
 }
 
 func (s *listSink[T]) Page(rows backend.Rows) error {
-	items, err := s.r.scanRowsOver(rows, s.list.Columns)
+	capacity := s.r.pageCapacity(s.list.List.Limit())
+	items, err := s.r.scanRowsOver(rows, s.list.Columns, capacity)
 	s.items = items
 	return err
 }
@@ -63,7 +64,8 @@ func (s *listSink[T]) Keys() ([]core.Key, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.r.ownerKeys(keys)
+	ownerKeys, err := s.r.ownerKeys(keys)
+	return ownerKeys, err
 }
 
 func (s *listSink[T]) Include(field string, rows filter.IncludeRows) {
@@ -71,9 +73,13 @@ func (s *listSink[T]) Include(field string, rows filter.IncludeRows) {
 }
 
 func (s *listSink[T]) Expanded(field string, rows backend.Rows) error {
-	i := slices.IndexFunc(s.expand, func(e listExpansion) bool { return e.name == field })
+	i := slices.IndexFunc(s.expand, func(e listExpansion) bool {
+		ok := e.name == field
+		return ok
+	})
 	if i < 0 {
-		return fmt.Errorf("parse: %s: related rows of %q, which the list does not expand", s.r.table, field)
+		err := fmt.Errorf("parse: %s: related rows of %q, which the list does not expand", s.r.table, field)
+		return err
 	}
 	e := s.expand[i]
 	read, err := e.exp.target.expandedRows(rows, e.columns, e.mask)
@@ -139,6 +145,9 @@ func (s *querySink[T]) Rows(rows backend.Rows) error {
 // updateSink splits an update's target rows (backend.UpdateSink).
 type updateSink[T any] struct {
 	r *Resource[T]
+	// keys counts the target's keys, the most rows each of the update's
+	// results holds; none for a filter's target.
+	keys int
 	// targets are the rows Targets read, every target as it stood, once
 	// targetsRead.
 	targets     []T
@@ -149,19 +158,19 @@ type updateSink[T any] struct {
 }
 
 func (s *updateSink[T]) Targets(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.targets, s.targetsRead = items, true
 	return err
 }
 
 func (s *updateSink[T]) Changed(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.changed = items
 	return err
 }
 
 func (s *updateSink[T]) Unchanged(rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.unchanged = items
 	return err
 }
@@ -191,12 +200,14 @@ func (s *updateSink[T]) Keys() (changed, unchanged []core.Key, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return owners[:len(s.changed)], owners[len(s.changed):], nil
+	changed = owners[:len(s.changed)]
+	unchanged = owners[len(s.changed):]
+	return changed, unchanged, nil
 }
 
 func (s *updateSink[T]) RelationRows(n int64) { s.relations += n }
 
-func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r} }
+func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r, keys: s.keys} }
 
 func (s *updateSink[T]) result() UpdateResult[T] {
 	res := UpdateResult[T]{Changed: s.changed, Unchanged: s.unchanged, RelationRows: s.relations}
@@ -220,7 +231,8 @@ type batchPart[T any] struct {
 }
 
 func (s *batchSink[T]) Targets(keys []core.Key, rows backend.Rows) error {
-	items, err := s.r.scanRows(rows)
+	// A part reads at most its keys' rows, a chunk's (UpdateBatchLimits).
+	items, err := s.r.scanRowsOver(rows, nil, len(keys))
 	s.parts = append(s.parts, batchPart[T]{keys: keys, targets: items})
 	return err
 }
@@ -236,7 +248,8 @@ func (s *batchSink[T]) Check() error {
 		}
 		err = kc.checkTargets(part.keys, keys)
 		if err != nil {
-			return fmt.Errorf("parse: %s: %w", s.r.table, err)
+			err = fmt.Errorf("parse: %s: %w", s.r.table, err)
+			return err
 		}
 	}
 	return nil
@@ -244,9 +257,11 @@ func (s *batchSink[T]) Check() error {
 
 func (s *batchSink[T]) Changed(part int, rows backend.Rows) error {
 	if part < 0 || part >= len(s.parts) {
-		return fmt.Errorf("parse: %s: update batch part %d of %d", s.r.table, part, len(s.parts))
+		err := fmt.Errorf("parse: %s: update batch part %d of %d", s.r.table, part, len(s.parts))
+		return err
 	}
-	items, err := s.r.scanRows(rows)
+	// A part writes at most the targets it read.
+	items, err := s.r.scanRowsOver(rows, nil, len(s.parts[part].targets))
 	s.parts[part].changed = items
 	return err
 }

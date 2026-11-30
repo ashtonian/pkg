@@ -32,7 +32,8 @@ type explainRow struct {
 // It returns the first write error, or an error for any other format.
 func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 	if s.Provenance == nil {
-		return errors.New("config: the snapshot has no provenance; load it with LoadSnapshot or a reloader WithProvenance")
+		err := errors.New("config: the snapshot has no provenance; load it with LoadSnapshot or a reloader WithProvenance")
+		return err
 	}
 	po := defaultPrintOptions()
 	for _, opt := range opts {
@@ -40,7 +41,8 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 	}
 	format := po.formatOr(FormatTable)
 	if format != FormatTable && format != FormatJSON {
-		return fmt.Errorf("config: PrintExplain writes %q or %q, not %q", FormatTable, FormatJSON, format)
+		err := fmt.Errorf("config: PrintExplain writes %q or %q, not %q", FormatTable, FormatJSON, format)
+		return err
 	}
 
 	var rows []explainRow
@@ -57,7 +59,7 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 		values[e.name] = e.value
 	}
 	seen := make(map[string]bool, len(s.Provenance))
-	if err := compareEvery(root, rootValue(s.Config), func(d *delta) {
+	err = compareEvery(root, rootValue(s.Config), func(d *delta) {
 		key := d.path.String()
 		o, ok := s.Provenance[key]
 		if !ok {
@@ -69,7 +71,8 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 		}
 		seen[key] = true
 		rows = append(rows, explainRow{Key: key, Value: value, Input: o.Input, Transforms: o.Transforms, Exact: o.Exact})
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	// A value no walk reaches — beneath a container compared whole — keeps
@@ -81,15 +84,20 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 		}
 	}
 	if po.sortByName {
-		slices.SortFunc(rows, func(a, b explainRow) int { return cmp.Compare(a.Key, b.Key) })
+		slices.SortFunc(rows, func(a, b explainRow) int {
+			n := cmp.Compare(a.Key, b.Key)
+			return n
+		})
 	}
 
 	if format == FormatJSON {
 		enc := json.NewEncoder(po.writer)
 		enc.SetIndent("", "  ")
-		return enc.Encode(rows)
+		err = enc.Encode(rows)
+		return err
 	}
-	return explainTable(po.writer, rows)
+	err = explainTable(po.writer, rows)
+	return err
 }
 
 func explainTable(w io.Writer, rows []explainRow) error {

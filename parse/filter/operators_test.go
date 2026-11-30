@@ -123,7 +123,8 @@ func TestDocListsTheOperatorTable(t *testing.T) {
 	list := func(pattern string) []string {
 		m := regexp.MustCompile(pattern).FindStringSubmatch(text)
 		require.Len(t, m, 2, pattern)
-		return strings.Split(m[1], ", ")
+		values := strings.Split(m[1], ", ")
+		return values
 	}
 
 	var ops []string
@@ -151,5 +152,8 @@ func TestDocListsTheOperatorTable(t *testing.T) {
 	}
 	assert.Equal(t, logical, list(`Logical operators: ([$a-z_, ]+)\.`))
 	assert.Equal(t, relations, list(`Relation predicates: ([$a-z_, ]+)\.`))
-	assert.True(t, slices.IsSortedFunc(querySuffixes, func(a, b operatorDef) int { return len(b.suffix) - len(a.suffix) }))
+	assert.True(t, slices.IsSortedFunc(querySuffixes, func(a, b operatorDef) int {
+		cmp := len(b.suffix) - len(a.suffix)
+		return cmp
+	}))
 }

@@ -3,9 +3,50 @@ package core
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"reflect"
 )
+
+// ErrIntegerBeyondStorage is an integer above math.MaxInt64: a value an
+// unsigned Go type holds and no provider stores. Every provider holds an
+// integer column's values, and an integer array's elements, as 64-bit
+// signed integers: PostgreSQL's bigint at most, SQLite's INTEGER, and the
+// rows a provider holds itself (StorageValue). A filter operand, a cursor
+// bound, a key or a written value beyond them is refused before any
+// statement runs.
+var ErrIntegerBeyondStorage = errors.New("integer beyond the 64-bit signed range every provider stores")
+
+// StoredInteger is ErrIntegerBeyondStorage for v, or any element of v, a
+// list, that is an unsigned integer above math.MaxInt64; pointers are
+// followed and nil is nil.
+func StoredInteger(v any) error {
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	kind := rv.Kind()
+	switch kind {
+	case reflect.Uint, reflect.Uint64, reflect.Uintptr:
+		rvUint := rv.Uint()
+		if rvUint > math.MaxInt64 {
+			err := fmt.Errorf("%w: %d", ErrIntegerBeyondStorage, rv.Uint())
+			return err
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range rv.Len() {
+			err := StoredInteger(rv.Index(i).Interface())
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // StorageValue is v, a Go value of a column of type t, as a row stores it:
 // the one form every value a row holds is written in. SQLite's dialect
@@ -26,12 +67,20 @@ import (
 //     JSON null would be no array a read takes (filter.ColumnValue); a
 //     document's nil map or slice is the JSON null encoding/json writes.
 //   - Anything else is its driver.Value (driver.DefaultParameterConverter):
-//     pointers followed, an integer as an int64 (an unsigned one above
-//     math.MaxInt64 is an error), a float as a float64, a named string as
-//     its string.
+//     pointers followed, an integer as an int64, a float as a float64, a
+//     named string as its string.
+//
+// An integer, or an integer array's element, above math.MaxInt64 is
+// ErrIntegerBeyondStorage.
 func StorageValue(t TypeInfo, v any) (driver.Value, error) {
 	if v == nil {
 		return nil, nil
+	}
+	if t.Type == FieldTypeInt || t.Type == FieldTypeArray && t.Elem == FieldTypeInt {
+		err := StoredInteger(v)
+		if err != nil {
+			return nil, err
+		}
 	}
 	switch t.Type {
 	case FieldTypeDate, FieldTypeTimestamp:
@@ -40,7 +89,8 @@ func StorageValue(t TypeInfo, v any) (driver.Value, error) {
 	}
 	_, valuer := v.(driver.Valuer)
 	if valuer && !t.SQLType.IsJSON() {
-		return driver.DefaultParameterConverter.ConvertValue(v)
+		storageValue, err := driver.DefaultParameterConverter.ConvertValue(v)
+		return storageValue, err
 	}
 	switch t.Type {
 	case FieldTypeJSON, FieldTypeArray, FieldTypeObject, FieldTypeGeo:
@@ -61,15 +111,18 @@ func StorageValue(t TypeInfo, v any) (driver.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		return string(text), nil
+		storageValue := string(text)
+		return storageValue, nil
 	}
-	return driver.DefaultParameterConverter.ConvertValue(v)
+	storageValue, err := driver.DefaultParameterConverter.ConvertValue(v)
+	return storageValue, err
 }
 
 // nilSlice reports a nil slice.
 func nilSlice(v any) bool {
 	rv := reflect.ValueOf(v)
-	return rv.Kind() == reflect.Slice && rv.IsNil()
+	ok := rv.Kind() == reflect.Slice && rv.IsNil()
+	return ok
 }
 
 // timestampTexts is a list of timestamps, or a pointer to one, with each
@@ -89,7 +142,8 @@ func timestampTexts(value any) (any, error) {
 	for i, item := range items {
 		text, _, err := StoredScalar(FieldTypeTimestamp, reflect.Invalid, item)
 		if err != nil {
-			return nil, fmt.Errorf("timestamp element %d: %w", i, err)
+			err = fmt.Errorf("timestamp element %d: %w", i, err)
+			return nil, err
 		}
 		out[i] = text
 	}

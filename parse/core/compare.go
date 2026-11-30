@@ -69,7 +69,9 @@ func CompareCanonical(t TypeInfo, a, b any) (int, error) {
 		return -1, nil
 	}
 	if t.Type == FieldTypeInt || t.Type == FieldTypeFloat {
-		return compareNumberValues(t, x, y)
+		var compareCanonical int
+		compareCanonical, err = compareNumberValues(t, x, y)
+		return compareCanonical, err
 	}
 	xs, xheld, err := scalarOf(t, x)
 	if err != nil {
@@ -80,11 +82,13 @@ func CompareCanonical(t TypeInfo, a, b any) (int, error) {
 		return 0, err
 	}
 	if !xheld || !yheld {
-		return 0, incomparable(t.Type, x, y)
+		err = incomparable(t.Type, x, y)
+		return 0, err
 	}
 	c, ok := CompareScalars(xs, ys)
 	if !ok {
-		return 0, incomparable(t.Type, x, y)
+		err = incomparable(t.Type, x, y)
+		return 0, err
 	}
 	return c, nil
 }
@@ -92,20 +96,24 @@ func CompareCanonical(t TypeInfo, a, b any) (int, error) {
 func isInf(v any) bool {
 	rv := reflect.ValueOf(v)
 	kind := rv.Kind()
-	return (kind == reflect.Float32 || kind == reflect.Float64) && math.IsInf(rv.Float(), 0)
+	ok := (kind == reflect.Float32 || kind == reflect.Float64) && math.IsInf(rv.Float(), 0)
+	return ok
 }
 
 func isNaN(v any) bool {
 	rv := reflect.ValueOf(v)
 	kind := rv.Kind()
-	return (kind == reflect.Float32 || kind == reflect.Float64) && math.IsNaN(rv.Float())
+	ok := (kind == reflect.Float32 || kind == reflect.Float64) && math.IsNaN(rv.Float())
+	return ok
 }
 
 func incomparable(t FieldType, x, y any) error {
 	if t == "" {
-		return fmt.Errorf("%s and %s are incomparable", gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+		err := fmt.Errorf("%s and %s are incomparable", gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+		return err
 	}
-	return fmt.Errorf("%s values %s and %s are incomparable", t, gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+	err := fmt.Errorf("%s values %s and %s are incomparable", t, gowalker.TypeText(reflect.TypeOf(x)), gowalker.TypeText(reflect.TypeOf(y)))
+	return err
 }
 
 // CanonicalText is the canonical text of v, a value of a column of type t,
@@ -128,7 +136,8 @@ func CanonicalText(t TypeInfo, v any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return normalizedText(t, n)
+	s, err := normalizedText(t, n)
+	return s, err
 }
 
 // CanonicalValue is the value CanonicalText writes out as v's text: a
@@ -139,7 +148,8 @@ func CanonicalText(t TypeInfo, v any) (string, error) {
 // a stored value allocates nothing. A value CanonicalText has no text for
 // is an error.
 func CanonicalValue(t TypeInfo, v any) (any, error) {
-	return normalizeKeyValue(t, v)
+	canonicalValue, err := normalizeKeyValue(t, v)
+	return canonicalValue, err
 }
 
 // CompareCanonicalTexts orders a and b, two canonical texts (CanonicalText)
@@ -158,13 +168,16 @@ func CompareCanonicalTexts(t TypeInfo, a, b string) (int, error) {
 	case t.Enum != nil:
 		return CompareCanonical(t, a, b)
 	case TextOrdered(t.Type):
-		return strings.Compare(a, b), nil
+		compareCanonicalTexts := strings.Compare(a, b)
+		return compareCanonicalTexts, nil
 	case IsNetworkType(t.Type) || t.Type == FieldTypeInterval:
 		return CompareCanonical(t, a, b)
 	case IsKeyType(t.Type):
-		return CompareCanonical(TypeInfo{Type: FieldTypeDecimal}, a, b)
+		compareCanonicalTexts, err := CompareCanonical(TypeInfo{Type: FieldTypeDecimal}, a, b)
+		return compareCanonicalTexts, err
 	}
-	return 0, fmt.Errorf("a %s value has no canonical text", t.Type)
+	err := fmt.Errorf("a %s value has no canonical text", t.Type)
+	return 0, err
 }
 
 // TextOrdered reports whether the canonical texts (CanonicalText) of values
@@ -177,5 +190,6 @@ func TextOrdered(t FieldType) bool {
 	case FieldTypeInt, FieldTypeFloat, FieldTypeDecimal, FieldTypeInet, FieldTypeCIDR, FieldTypeInterval:
 		return false
 	}
-	return IsKeyType(t)
+	textOrdered := IsKeyType(t)
+	return textOrdered
 }

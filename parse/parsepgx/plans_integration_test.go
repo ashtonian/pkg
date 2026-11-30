@@ -79,21 +79,24 @@ func TestSetPlans(t *testing.T) {
 				lines = append(lines, string(row[0]))
 			}
 		}
-		return custom, strings.Join(lines, "\n")
+		generic = strings.Join(lines, "\n")
+		return custom, generic
 	}
 	keys := func(n int) string {
 		vs := make([]string, n)
 		for i := range vs {
 			vs[i] = fmt.Sprintf(`"v%d"`, i*3)
 		}
-		return "[" + strings.Join(vs, ",") + "]"
+		keys := "[" + strings.Join(vs, ",") + "]"
+		return keys
 	}
 	ids := func(n int) string {
 		vs := make([]string, n)
 		for i := range vs {
 			vs[i] = fmt.Sprint(i * 3)
 		}
-		return "[" + strings.Join(vs, ",") + "]"
+		ids := "[" + strings.Join(vs, ",") + "]"
+		return ids
 	}
 	gin := "Bitmap Index Scan on " + table + "_gin"
 

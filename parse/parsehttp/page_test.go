@@ -80,7 +80,10 @@ func TestMaskPage_NarrowsEachItemAsItEncodes(t *testing.T) {
 // rawItem encodes as its own JSON text.
 type rawItem string
 
-func (r rawItem) MarshalJSON() ([]byte, error) { return []byte(r), nil }
+func (r rawItem) MarshalJSON() ([]byte, error) {
+	data := []byte(r)
+	return data, nil
+}
 
 // A marshaler's object is narrowed by its members' unquoted names, keeping
 // each as written: an escaped name, a name written twice, and values whose

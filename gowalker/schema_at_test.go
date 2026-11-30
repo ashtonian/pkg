@@ -34,11 +34,13 @@ func TestSchemaAt_ReadsRelativeToANode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.Type() != reflect.TypeFor[atChild]() || child.Root() != items.Shape().Elem() {
+	unexpected := child.Type() != reflect.TypeFor[atChild]() || child.Root() != items.Shape().Elem()
+	if unexpected {
 		t.Fatalf("At rooted %v", child.Type())
 	}
 	value, _ := child.Root().Lookup("Value")
-	if _, err := root.AccessField(value); !errors.Is(err, gowalker.ErrPath) {
+	_, err = root.AccessField(value)
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("the root accessed a field of its element: %v", err)
 	}
 	access, err := child.AccessField(value)
@@ -46,7 +48,9 @@ func TestSchemaAt_ReadsRelativeToANode(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := atRoot{Items: []atChild{{Value: 7}}}
-	if got, err := access.Get(v.Items[0]); err != nil || got.Interface() != 7 {
+	got, err := access.Get(v.Items[0])
+	unexpected = err != nil || got.Interface() != 7
+	if unexpected {
 		t.Errorf("Value reads %v, %v", got.Interface(), err)
 	}
 
@@ -56,19 +60,23 @@ func TestSchemaAt_ReadsRelativeToANode(t *testing.T) {
 	if err != nil || again != child {
 		t.Errorf("At returned another schema: %v", err)
 	}
-	if repeat, _ := again.AccessField(value); repeat != access {
+	repeat, _ := again.AccessField(value)
+	if repeat != access {
 		t.Error("At's schema did not reuse its accessor")
 	}
-	if self, err := child.At(root.Root()); err != nil || self != root {
+	self, err := child.At(root.Root())
+	if err != nil || self != root {
 		t.Errorf("At(root) = %v, %v", self, err)
 	}
-	if stats := e.CacheStats(); stats.Entries != 1 {
+	stats := e.CacheStats()
+	if stats.Entries != 1 {
 		t.Errorf("cache holds %d types", stats.Entries)
 	}
 
 	// Two fields of one type share its node.
 	named, _ := root.Root().Lookup("Named")
-	if at, _ := root.At(named.Shape()); at != child {
+	at, _ := root.At(named.Shape())
+	if at != child {
 		t.Error("two fields of one type have two schemas")
 	}
 
@@ -78,10 +86,12 @@ func TestSchemaAt_ReadsRelativeToANode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := deep.Get(atChild{}); err != nil || got.State != gowalker.Missing {
+	got, err = deep.Get(atChild{})
+	if err != nil || got.State != gowalker.Missing {
 		t.Errorf("Deep through a nil pointer: %v, %v", got.State, err)
 	}
-	if err := deep.Set(&v.Items[0], 3, gowalker.WithPointerAllocation()); err != nil || v.Items[0].AtDeep == nil || v.Items[0].Deep != 3 {
+	err = deep.Set(&v.Items[0], 3, gowalker.WithPointerAllocation())
+	if err != nil || v.Items[0].AtDeep == nil || v.Items[0].Deep != 3 {
 		t.Errorf("Deep wrote %+v, %v", v.Items[0], err)
 	}
 
@@ -91,7 +101,8 @@ func TestSchemaAt_ReadsRelativeToANode(t *testing.T) {
 		walked = append(walked, typeRoute(visit))
 		return gowalker.Continue, nil
 	})
-	if want := []string{"", "Value", "Deep"}; err != nil || !slices.Equal(walked, want) {
+	want := []string{"", "Value", "Deep"}
+	if err != nil || !slices.Equal(walked, want) {
 		t.Errorf("walked %q, want %q: %v", walked, want, err)
 	}
 }
@@ -102,10 +113,12 @@ func TestSchemaAt_RefusesShapesOutsideTheGraph(t *testing.T) {
 	e := engine(t)
 	root := schemaFor[atRoot](t, e)
 	alone := schemaFor[atChild](t, engine(t))
-	if _, err := root.At(alone.Root()); !errors.Is(err, gowalker.ErrPath) {
+	_, err := root.At(alone.Root())
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("At took another compilation's node: %v", err)
 	}
-	if _, err := root.At(nil); !errors.Is(err, gowalker.ErrPath) {
+	_, err = root.At(nil)
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("At(nil): %v", err)
 	}
 	items, _ := root.Root().Lookup("Items")
@@ -114,7 +127,8 @@ func TestSchemaAt_RefusesShapesOutsideTheGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	foreign, _ := alone.Root().Lookup("Value")
-	if _, err := child.AccessField(foreign); !errors.Is(err, gowalker.ErrPath) {
+	_, err = child.AccessField(foreign)
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("At's schema accessed another compilation's field: %v", err)
 	}
 
@@ -123,10 +137,12 @@ func TestSchemaAt_RefusesShapesOutsideTheGraph(t *testing.T) {
 	}
 	keyedSchema := schemaFor[keyed](t, e)
 	byPoint, _ := keyedSchema.Root().Lookup("ByPoint")
-	if _, err := keyedSchema.At(byPoint.Shape().Key()); !errors.Is(err, gowalker.ErrPath) {
+	_, err = keyedSchema.At(byPoint.Shape().Key())
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("At took a map key: %v", err)
 	}
-	if _, err := keyedSchema.At(byPoint.Shape().Elem()); err != nil {
+	_, err = keyedSchema.At(byPoint.Shape().Elem())
+	if err != nil {
 		t.Errorf("At refused a map element: %v", err)
 	}
 }
@@ -146,7 +162,8 @@ func TestSchemaAt_KeepsLeavesRecursionAndAccessRules(t *testing.T) {
 	}
 	leafy := engine(t, gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
 		tag := sf.Tag.Get("db")
-		return gowalker.FieldRule{Atomic: tag == "fixed,leaf"}, nil
+		resolver := gowalker.FieldRule{Atomic: tag == "fixed,leaf"}
+		return resolver, nil
 	}))
 	schema := schemaFor[pair](t, leafy)
 	open, _ := schema.Root().Lookup("Open")
@@ -159,13 +176,16 @@ func TestSchemaAt_KeepsLeavesRecursionAndAccessRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if openAt == fixedAt || !fixedAt.Root().Atomic() {
+	unexpected := openAt == fixedAt || !fixedAt.Root().Atomic()
+	if unexpected {
 		t.Fatal("a leaf field shares its type's node")
 	}
-	if _, err := openAt.AccessName("Value"); err != nil {
+	_, err = openAt.AccessName("Value")
+	if err != nil {
 		t.Errorf("Open.Value: %v", err)
 	}
-	if _, err := fixedAt.AccessName("Value"); !errors.Is(err, gowalker.ErrPath) {
+	_, err = fixedAt.AccessName("Value")
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("a leaf's field was accessed: %v", err)
 	}
 
@@ -175,14 +195,17 @@ func TestSchemaAt_KeepsLeavesRecursionAndAccessRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if self, _ := nodes.At(next.Shape().Elem()); self != nodes {
+	self, _ := nodes.At(next.Shape().Elem())
+	if self != nodes {
 		t.Error("the recursive node has a second schema")
 	}
 	v, err := pointer.AccessName("V")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := v.Get(&atNode{V: 3}); err != nil || got.Interface() != 3 {
+	got, err := v.Get(&atNode{V: 3})
+	unexpected = err != nil || got.Interface() != 3
+	if unexpected {
 		t.Errorf("V through the pointer node: %v, %v", got.Interface(), err)
 	}
 
@@ -254,7 +277,8 @@ type atTieRoot struct {
 func TestSchemaAt_LeafOfAConflictedType(t *testing.T) {
 	e := engine(t, gowalker.ResolveByDepth(), gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
 		name, option, _ := strings.Cut(sf.Tag.Get("w"), ",")
-		return gowalker.FieldRule{Name: name, Inline: sf.Anonymous, Atomic: option == "leaf", Explicit: name != ""}, nil
+		resolver := gowalker.FieldRule{Name: name, Inline: sf.Anonymous, Atomic: option == "leaf", Explicit: name != ""}
+		return resolver, nil
 	}))
 	schema := schemaFor[atTieRoot](t, e)
 	second, _ := schema.Root().Lookup("second")
@@ -264,10 +288,12 @@ func TestSchemaAt_LeafOfAConflictedType(t *testing.T) {
 	}
 	fixed, _ := holder.Root().Lookup("fixed")
 	leaf, err := schema.At(fixed.Shape())
-	if err != nil || !leaf.Root().Atomic() {
+	unexpected := err != nil || !leaf.Root().Atomic()
+	if unexpected {
 		t.Errorf("At(the leaf) = %v", err)
 	}
-	if _, err := e.Compile[TieOwner](); !errors.Is(err, gowalker.ErrSchema) {
+	_, err = e.Compile[TieOwner]()
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Errorf("TieOwner compiled alone: %v", err)
 	}
 }
@@ -307,18 +333,25 @@ func TestSchemaAt_PathsToAConflict(t *testing.T) {
 	owner := schema.Root().Declarations()[0].Field.Shape()
 	_, alone := strict.CompileType(owner.Type())
 	for range 2 {
-		if _, err := schema.At(owner); !errors.Is(err, gowalker.ErrSchema) || alone == nil || err.Error() != alone.Error() {
-			t.Errorf("At(*TieOwner) = %v, want %v", err, alone)
+		_, schemaAtErr := schema.At(owner)
+		unexpected := !errors.Is(schemaAtErr, gowalker.ErrSchema) || alone == nil || schemaAtErr.Error() != alone.Error()
+		if unexpected {
+			t.Errorf("At(*TieOwner) = %v, want %v", schemaAtErr, alone)
 		}
 	}
 
 	nested := engine(t, gowalker.WithJSONFields("json", gowalker.NestedFields()))
 	shadows := schemaFor[atTieShadowsLeaf](t, nested)
 	holder := shadows.Root().Declarations()[0].Field.Shape()
-	if _, alone := nested.CompileType(holder.Type()); alone == nil {
+	_, alone = nested.CompileType(holder.Type())
+	if alone == nil {
 		t.Fatal("the holder compiled alone")
-	} else if _, err := shadows.At(holder); err == nil || err.Error() != alone.Error() {
-		t.Errorf("At(holder) = %v, want %v", err, alone)
+	} else {
+		_, shadowsAtErr := shadows.At(holder)
+		unexpected := shadowsAtErr == nil || shadowsAtErr.Error() != alone.Error()
+		if unexpected {
+			t.Errorf("At(holder) = %v, want %v", shadowsAtErr, alone)
+		}
 	}
 
 	// Below the conflict the leaf struct has a view, which a declared-view
@@ -327,7 +360,9 @@ func TestSchemaAt_PathsToAConflict(t *testing.T) {
 	var routes []string
 	err = shadows.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
 		routes = append(routes, typeRoute(v))
-		if v.Shape.Type() == reflect.TypeFor[atTieLeaf]() {
+		shape := v.Shape.Type()
+		typeFor := reflect.TypeFor[atTieLeaf]()
+		if shape == typeFor {
 			leaf = v.Shape
 		}
 		return gowalker.Continue, nil
@@ -343,10 +378,13 @@ func TestSchemaAt_PathsToAConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := x.Get(atTieLeaf{X: 4}); err != nil || got.Interface() != 4 {
+	got, err := x.Get(atTieLeaf{X: 4})
+	unexpected := err != nil || got.Interface() != 4
+	if unexpected {
 		t.Errorf("X reads %v, %v", got.Interface(), err)
 	}
-	if self, err := shadows.At(shadows.Root()); err != nil || self != shadows {
+	self, err := shadows.At(shadows.Root())
+	if err != nil || self != shadows {
 		t.Errorf("At(root) in a graph with a conflict = %v", err)
 	}
 }
@@ -355,22 +393,32 @@ func TestSchemaAt_PathsToAConflict(t *testing.T) {
 // reach, which no view reads, is not, while a key type the view reaches
 // elsewhere is that node.
 func TestSchemaAt_LeavesAndMapKeys(t *testing.T) {
-	e := engine(t, gowalker.WithAtomicType(func(t reflect.Type) bool { return t == reflect.TypeFor[AtDeep]() }))
+	e := engine(t, gowalker.WithAtomicType(func(t reflect.Type) bool {
+		classify := t == reflect.TypeFor[AtDeep]()
+		return classify
+	}))
 	fielded := schemaFor[struct{ Point AtDeep }](t, e)
 	point, _ := fielded.Root().Lookup("Point")
-	if at, err := fielded.At(point.Shape()); err != nil || !at.Root().Atomic() {
+	at, err := fielded.At(point.Shape())
+	unexpected := err != nil || !at.Root().Atomic()
+	if unexpected {
 		t.Errorf("At(a leaf field) = %v", err)
 	}
 	keyed := schemaFor[struct{ ByPoint map[AtDeep]int }](t, e)
 	byPoint, _ := keyed.Root().Lookup("ByPoint")
-	if _, err := keyed.At(byPoint.Shape().Key()); !errors.Is(err, gowalker.ErrPath) {
+	_, err = keyed.At(byPoint.Shape().Key())
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("At took a leaf map key: %v", err)
 	}
 
-	leafList := engine(t, gowalker.WithAtomicType(func(t reflect.Type) bool { return t == reflect.TypeFor[[]atChild]() }))
+	leafList := engine(t, gowalker.WithAtomicType(func(t reflect.Type) bool {
+		classify := t == reflect.TypeFor[[]atChild]()
+		return classify
+	}))
 	listed := schemaFor[struct{ L []atChild }](t, leafList)
 	l, _ := listed.Root().Lookup("L")
-	if _, err := listed.At(l.Shape().Elem()); !errors.Is(err, gowalker.ErrPath) {
+	_, err = listed.At(l.Shape().Elem())
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Errorf("At took a leaf's element: %v", err)
 	}
 
@@ -381,7 +429,8 @@ func TestSchemaAt_LeavesAndMapKeys(t *testing.T) {
 	p, _ := both.Root().Lookup("P")
 	m, _ := both.Root().Lookup("M")
 	fromKey, err := both.At(m.Shape().Key())
-	if fromField, _ := both.At(p.Shape()); err != nil || fromKey != fromField {
+	fromField, _ := both.At(p.Shape())
+	if err != nil || fromKey != fromField {
 		t.Errorf("At(a key type a field reaches) = %v", err)
 	}
 }

@@ -30,10 +30,12 @@ func schemaFor[T any](t testing.TB, e *gowalker.Engine) *gowalker.Schema {
 }
 
 func tagged(namespace string) gowalker.FieldResolver {
-	return func(sf reflect.StructField) (gowalker.FieldRule, error) {
+	fieldResolver := func(sf reflect.StructField) (gowalker.FieldRule, error) {
 		name, options, _ := strings.Cut(sf.Tag.Get(namespace), ",")
-		return gowalker.FieldRule{Name: name, Skip: name == "-", Inline: options == "inline"}, nil
+		fieldResolver := gowalker.FieldRule{Name: name, Skip: name == "-", Inline: options == "inline"}
+		return fieldResolver, nil
 	}
+	return fieldResolver
 }
 
 type recursive struct {
@@ -47,18 +49,24 @@ func TestFiniteRecursiveGraph(t *testing.T) {
 	e := engine(t)
 	s := schemaFor[recursive](t, e)
 	next, ok := s.Root().Lookup("Next")
-	if !ok || next.Shape().Elem() != s.Root() {
+	unexpected := !ok || next.Shape().Elem() != s.Root()
+	if unexpected {
 		t.Fatal("recursive field did not reference root")
 	}
 	children, _ := s.Root().Lookup("Children")
-	if children.Shape().Elem().Elem().Elem() != s.Root() {
+	elem := children.Shape().Elem().Elem().Elem()
+	root := s.Root()
+	if elem != root {
 		t.Fatal("recursive collection did not reference root")
 	}
 	p := schemaFor[recursivePointer](t, e)
-	if p.Root().Elem() != p.Root() {
+	rootElem := p.Root().Elem()
+	pRoot := p.Root()
+	if rootElem != pRoot {
 		t.Fatal("defined pointer recursion was expanded")
 	}
-	if _, err := p.ResolveText("NoField"); !errors.Is(err, gowalker.ErrPath) {
+	_, err := p.ResolveText("NoField")
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
 }
@@ -71,27 +79,34 @@ func TestIndependentPoliciesAndTags(t *testing.T) {
 	}
 	db := schemaFor[row](t, engine(t, gowalker.WithFieldResolver(tagged("db"))))
 	json := schemaFor[row](t, engine(t, gowalker.WithFieldResolver(tagged("json"))))
-	if _, ok := db.Root().Lookup("identifier"); ok {
+	_, ok := db.Root().Lookup("identifier")
+	if ok {
 		t.Fatal("policy leaked")
 	}
-	if _, ok := json.Root().Lookup("identifier"); !ok {
+	_, ok = json.Root().Lookup("identifier")
+	if !ok {
 		t.Fatal("JSON policy missing")
 	}
 	fields := db.Root().Fields()
-	if len(fields) != 1 || fields[0].Name() != "id" {
+	unexpected := len(fields) != 1 || fields[0].Name() != "id"
+	if unexpected {
 		t.Fatal(fields)
 	}
 	tag := fields[0].GoField().Tag
-	if value, ok := tag.Lookup("empty"); !ok || value != "" {
+	value, ok := tag.Lookup("empty")
+	if !ok || value != "" {
 		t.Fatal("lost present empty tag")
 	}
-	if _, ok := tag.Lookup("absent"); ok {
+	_, ok = tag.Lookup("absent")
+	if ok {
 		t.Fatal("invented tag")
 	}
-	if tag.Get("escaped") != "a\"b\\c" {
+	escaped := tag.Get("escaped")
+	if escaped != "a\"b\\c" {
 		t.Fatal(tag.Get("escaped"))
 	}
-	if len(db.Root().DeclaredFields()) != 2 {
+	declaredFields := db.Root().DeclaredFields()
+	if len(declaredFields) != 2 {
 		t.Fatal("private metadata omitted")
 	}
 }
@@ -117,10 +132,12 @@ func TestInlineRoutesAndMetadataImmutability(t *testing.T) {
 	s := schemaFor[row](t, e)
 	aliases[0] = "corrupted"
 	f, _ := s.Root().Lookup("value")
-	if !reflect.DeepEqual(f.Index(), []int{0, 0}) {
+	index := f.Index()
+	if !reflect.DeepEqual(index, []int{0, 0}) {
 		t.Fatal(f.Index())
 	}
-	if f.InlineParents()[0].Tag.Get("sensitive") != "true" {
+	sensitive := f.InlineParents()[0].Tag.Get("sensitive")
+	if sensitive != "true" {
 		t.Fatal("inline tag lost")
 	}
 	id, ok := s.Root().Lookup("identifier")
@@ -133,7 +150,8 @@ func TestInlineRoutesAndMetadataImmutability(t *testing.T) {
 	id.Aliases()[0] = "corrupted"
 	s.Root().DeclaredFields()[0].Index[0] = 42
 	s.Root().Fields()[0] = nil
-	if f.Index()[0] != 0 || f.GoField().Index[0] != 0 || f.InlineParents()[0].Index[0] != 0 || id.Aliases()[0] != "identifier" || s.Root().DeclaredFields()[0].Index[0] != 0 || s.Root().Fields()[0] == nil {
+	unexpected := f.Index()[0] != 0 || f.GoField().Index[0] != 0 || f.InlineParents()[0].Index[0] != 0 || id.Aliases()[0] != "identifier" || s.Root().DeclaredFields()[0].Index[0] != 0 || s.Root().Fields()[0] == nil
+	if unexpected {
 		t.Fatal("metadata backing storage exposed")
 	}
 	a, err := s.ResolveText("value")
@@ -141,7 +159,8 @@ func TestInlineRoutesAndMetadataImmutability(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err := a.Get(row{embedded: embedded{Value: 7}})
-	if err != nil || v.Interface() != 7 {
+	unexpected = err != nil || v.Interface() != 7
+	if unexpected {
 		t.Fatalf("exported embedded descendant: %v, %v", v, err)
 	}
 }
@@ -152,20 +171,24 @@ func TestInlinePointersAndCycles(t *testing.T) {
 	}
 	e := engine(t, gowalker.WithFieldResolver(tagged("db")))
 	s := schemaFor[row](t, e)
-	if fields := s.Root().Fields(); len(fields) != 1 || fields[0].Name() != "Value" {
+	fields := s.Root().Fields()
+	unexpected := len(fields) != 1 || fields[0].Name() != "Value"
+	if unexpected {
 		t.Fatal(fields)
 	}
 	type cycle struct {
 		//lint:ignore U1000 reflection fixture for recursive inline fields
 		*cycle `db:",inline"`
 	}
-	if _, err := e.Compile[cycle](); !errors.Is(err, gowalker.ErrSchema) {
+	_, err := e.Compile[cycle]()
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Fatal(err)
 	}
 	type bad struct {
 		N int `db:",inline"`
 	}
-	if _, err := e.Compile[bad](); !errors.Is(err, gowalker.ErrSchema) {
+	_, err = e.Compile[bad]()
+	if !errors.Is(err, gowalker.ErrSchema) {
 		t.Fatal(err)
 	}
 	type ignored struct {
@@ -189,23 +212,32 @@ func TestSelectedDeclarationsRetainInlineOwners(t *testing.T) {
 	if len(declared) != 3 || !declared[0].Inline() || !declared[1].Inline() || declared[2].Inline() {
 		t.Fatalf("selected declarations: %v", declared)
 	}
-	if declared[1].GoField().Tag.Get("sensitive") != "invalid" || len(declared[1].Shape().Fields()) != 0 {
+	unexpected := declared[1].GoField().Tag.Get("sensitive") != "invalid" || len(declared[1].Shape().Fields()) != 0
+	if unexpected {
 		t.Fatal("empty inline owner lost its annotations")
 	}
 	fields := s.Root().Fields()
-	if len(fields) != 2 || fields[1] != declared[2] || fields[0].DeclaringType() != reflect.TypeFor[embedded]() || declared[0].DeclaringType() != reflect.TypeFor[row]() {
+	unexpected = len(fields) != 2 || fields[1] != declared[2] || fields[0].DeclaringType() != reflect.TypeFor[embedded]() || declared[0].DeclaringType() != reflect.TypeFor[row]()
+	if unexpected {
 		t.Fatal("field identity or original declaring type lost")
 	}
-	if children := declared[0].Shape().Fields(); len(children) != 1 || children[0].Name() != "value" {
+	children := declared[0].Shape().Fields()
+	unexpected = len(children) != 1 || children[0].Name() != "value"
+	if unexpected {
 		t.Fatal("inline owner's own view unavailable")
 	}
 	declared[0] = nil
 	s.Root().DeclaredView()[1].GoField().Index[0] = 99
-	if s.Root().DeclaredView()[0] == nil || s.Root().DeclaredView()[1].GoField().Index[0] != 1 {
+	unexpected = s.Root().DeclaredView()[0] == nil || s.Root().DeclaredView()[1].GoField().Index[0] != 1
+	if unexpected {
 		t.Fatal("selected declarations expose mutable storage")
 	}
-	atomic := schemaFor[row](t, engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool { return typ == reflect.TypeFor[row]() })))
-	if len(atomic.Root().DeclaredView()) != 0 || len(atomic.Root().DeclaredFields()) != 5 {
+	atomic := schemaFor[row](t, engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool {
+		classify := typ == reflect.TypeFor[row]()
+		return classify
+	})))
+	unexpected = len(atomic.Root().DeclaredView()) != 0 || len(atomic.Root().DeclaredFields()) != 5
+	if unexpected {
 		t.Fatal("atomic view should retain raw structure without selected fields")
 	}
 }
@@ -214,20 +246,24 @@ func TestNameConflictStructuredDiagnostics(t *testing.T) {
 	type row struct{ A, B int }
 	e := engine(t, gowalker.WithCaseFoldNames(), gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
 		if sf.Name == "A" {
-			return gowalker.FieldRule{Name: "first", Aliases: []string{"s"}}, nil
+			resolver := gowalker.FieldRule{Name: "first", Aliases: []string{"s"}}
+			return resolver, nil
 		}
-		return gowalker.FieldRule{Name: "ſ"}, nil
+		resolver := gowalker.FieldRule{Name: "ſ"}
+		return resolver, nil
 	}))
 	_, err := e.Compile[row]()
 	var conflict *gowalker.NameConflict
 	if !errors.Is(err, gowalker.ErrSchema) || !errors.As(err, &conflict) {
 		t.Fatal(err)
 	}
-	if conflict.Owner != reflect.TypeFor[row]() || conflict.Name != "ſ" || conflict.First.Name() != "first" || conflict.Second.GoField().Name != "B" {
+	unexpected := conflict.Owner != reflect.TypeFor[row]() || conflict.Name != "ſ" || conflict.First.Name() != "first" || conflict.Second.GoField().Name != "B"
+	if unexpected {
 		t.Fatalf("incorrect conflict: %+v", conflict)
 	}
 	want := `field B of gowalker_test.row uses the name "ſ", which is an alias of field A`
-	if conflict.Error() != want || !strings.Contains(err.Error(), want) {
+	unexpected = conflict.Error() != want || !strings.Contains(err.Error(), want)
+	if unexpected {
 		t.Fatalf("diagnostic = %q, want it to contain %q", err.Error(), want)
 	}
 }
@@ -238,9 +274,11 @@ func TestCollisionsUseLookupEquivalence(t *testing.T) {
 			type row struct{ A, B int }
 			resolver := func(sf reflect.StructField) (gowalker.FieldRule, error) {
 				if sf.Name == "A" {
-					return gowalker.FieldRule{Name: names[0]}, nil
+					resolver := gowalker.FieldRule{Name: names[0]}
+					return resolver, nil
 				}
-				return gowalker.FieldRule{Name: "Other", Aliases: []string{names[1]}}, nil
+				resolver := gowalker.FieldRule{Name: "Other", Aliases: []string{names[1]}}
+				return resolver, nil
 			}
 			_, err := engine(t, gowalker.WithFieldResolver(resolver), gowalker.WithCaseFoldNames()).Compile[row]()
 			if !errors.Is(err, gowalker.ErrSchema) {
@@ -252,13 +290,17 @@ func TestCollisionsUseLookupEquivalence(t *testing.T) {
 		})
 	}
 	s := schemaFor[struct{ S int }](t, engine(t, gowalker.WithCaseFoldNames()))
-	if _, ok := s.Root().Lookup("ſ"); !ok {
+	_, ok := s.Root().Lookup("ſ")
+	if !ok {
 		t.Fatal("lookup differs from collision checking")
 	}
 }
 
 func TestAtomicPolicyStopsNamedTraversal(t *testing.T) {
-	e := engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool { return typ == reflect.TypeFor[time.Time]() }), gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
+	e := engine(t, gowalker.WithAtomicType(func(typ reflect.Type) bool {
+		classify := typ == reflect.TypeFor[time.Time]()
+		return classify
+	}), gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
 		if sf.PkgPath == "time" {
 			t.Fatal("resolver called inside atomic type")
 		}
@@ -266,10 +308,12 @@ func TestAtomicPolicyStopsNamedTraversal(t *testing.T) {
 	}))
 	s := schemaFor[struct{ When *time.Time }](t, e)
 	f, _ := s.Root().Lookup("When")
-	if !f.Shape().Elem().Atomic() || len(f.Shape().Elem().Fields()) != 0 || len(f.Shape().Elem().DeclaredFields()) == 0 {
+	unexpected := !f.Shape().Elem().Atomic() || len(f.Shape().Elem().Fields()) != 0 || len(f.Shape().Elem().DeclaredFields()) == 0
+	if unexpected {
 		t.Fatal("atomic/raw metadata contract")
 	}
-	if _, err := s.ResolveText("When.wall"); !errors.Is(err, gowalker.ErrPath) {
+	_, err := s.ResolveText("When.wall")
+	if !errors.Is(err, gowalker.ErrPath) {
 		t.Fatal(err)
 	}
 }
@@ -287,7 +331,8 @@ func TestCacheAndConcurrentPublication(t *testing.T) {
 				return
 			}
 			f, ok := s.Root().Lookup("Next")
-			if !ok || f.Shape().Elem() != s.Root() {
+			unexpected := !ok || f.Shape().Elem() != s.Root()
+			if unexpected {
 				t.Error("partially published graph")
 			}
 			results <- s
@@ -314,18 +359,22 @@ func TestCacheAndConcurrentPublication(t *testing.T) {
 
 func TestCompileErrorsAndBudgets(t *testing.T) {
 	for _, options := range [][]gowalker.Option{{nil}, {gowalker.WithFieldResolver(nil)}, {gowalker.WithAtomicType(nil)}, {gowalker.WithCacheCapacity(-1)}, {gowalker.WithLimits(gowalker.Limits{})}} {
-		if _, err := gowalker.New(options...); !errors.Is(err, gowalker.ErrSchema) {
+		_, err := gowalker.New(options...)
+		if !errors.Is(err, gowalker.ErrSchema) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := (*gowalker.Engine)(nil).CompileType(reflect.TypeFor[int]()); !errors.Is(err, gowalker.ErrType) {
-		t.Fatal(err)
+	_, compileTypeErr := (*gowalker.Engine)(nil).CompileType(reflect.TypeFor[int]())
+	if !errors.Is(compileTypeErr, gowalker.ErrType) {
+		t.Fatal(compileTypeErr)
 	}
-	if _, err := new(gowalker.Engine).CompileType(reflect.TypeFor[int]()); !errors.Is(err, gowalker.ErrType) {
-		t.Fatal(err)
+	_, e := new(gowalker.Engine).CompileType(reflect.TypeFor[int]())
+	if !errors.Is(e, gowalker.ErrType) {
+		t.Fatal(e)
 	}
-	if _, err := engine(t).CompileType(nil); !errors.Is(err, gowalker.ErrType) {
-		t.Fatal(err)
+	_, nilTypeErr := engine(t).CompileType(nil)
+	if !errors.Is(nilTypeErr, gowalker.ErrType) {
+		t.Fatal(nilTypeErr)
 	}
 	for _, limits := range []gowalker.Limits{
 		{MaxTypes: 1, MaxFields: 100, MaxDepth: 10, MaxPathSteps: 10},
@@ -349,7 +398,8 @@ func TestBudgetBoundaries(t *testing.T) {
 	limits.MaxTypes, limits.MaxFields = 2, 4
 	schemaFor[struct{ A, B int }](t, engine(t, gowalker.WithLimits(limits)))
 	limits.MaxFields = 3
-	if _, err := engine(t, gowalker.WithLimits(limits)).Compile[struct{ A, B int }](); !errors.Is(err, gowalker.ErrLimit) {
+	_, err := engine(t, gowalker.WithLimits(limits)).Compile[struct{ A, B int }]()
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatal(err)
 	}
 	limits = gowalker.DefaultLimits()
@@ -357,10 +407,12 @@ func TestBudgetBoundaries(t *testing.T) {
 	for range limits.MaxDepth {
 		typ = reflect.PointerTo(typ)
 	}
-	if _, err := engine(t).CompileType(typ); err != nil {
+	_, err = engine(t).CompileType(typ)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine(t).CompileType(reflect.PointerTo(typ)); !errors.Is(err, gowalker.ErrLimit) {
+	_, err = engine(t).CompileType(reflect.PointerTo(typ))
+	if !errors.Is(err, gowalker.ErrLimit) {
 		t.Fatal(err)
 	}
 }

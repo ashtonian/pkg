@@ -42,7 +42,8 @@ func TestReloadStats_CountsSuccess(t *testing.T) {
 	}
 
 	before := time.Now()
-	if _, err := r.Reload(context.Background()); err != nil {
+	_, err = r.Reload(context.Background())
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -71,16 +72,19 @@ func TestReloadStats_CountsFailureAndKeepsLastSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if _, err := r.Reload(context.Background()); err != nil {
+	_, err = r.Reload(context.Background())
+	if err != nil {
 		t.Fatalf("unexpected error on the good reload: %v", err)
 	}
 	goodAt := r.Stats().LastSuccess
 
 	// Break the file: name is validate:"required".
-	if err := os.WriteFile(path, []byte("port: 1111\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 1111\n"), 0o644)
+	if err != nil {
 		t.Fatalf("writing invalid yaml: %v", err)
 	}
-	if _, err := r.Reload(context.Background()); err == nil {
+	_, err = r.Reload(context.Background())
+	if err == nil {
 		t.Fatal("expected the reload to fail")
 	}
 
@@ -108,21 +112,26 @@ func TestReloadStats_SuccessClearsLastError(t *testing.T) {
 	}
 
 	// Break it: name is validate:"required".
-	if err := os.WriteFile(path, []byte("port: 1\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 1\n"), 0o644)
+	if err != nil {
 		t.Fatalf("writing invalid yaml: %v", err)
 	}
-	if _, err := r.Reload(context.Background()); err == nil {
+	_, err = r.Reload(context.Background())
+	if err == nil {
 		t.Fatal("expected a failure")
 	}
-	if r.Stats().LastError == nil {
+	stats := r.Stats()
+	if stats.LastError == nil {
 		t.Fatal("LastError should be set after a failure")
 	}
 
 	// Fix it: the next success must clear the stale error.
-	if err := os.WriteFile(path, []byte("name: back\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("name: back\n"), 0o644)
+	if err != nil {
 		t.Fatalf("restoring yaml: %v", err)
 	}
-	if _, err := r.Reload(context.Background()); err != nil {
+	_, err = r.Reload(context.Background())
+	if err != nil {
 		t.Fatalf("unexpected error on recovery: %v", err)
 	}
 
@@ -164,7 +173,8 @@ func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
 	}
 
 	// A success must not fire it.
-	if _, err := r.Reload(context.Background()); err != nil {
+	_, err = r.Reload(context.Background())
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	mu.Lock()
@@ -174,10 +184,12 @@ func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
 		t.Fatalf("callback fired %d times on a successful reload, want 0", n)
 	}
 
-	if err := os.WriteFile(path, []byte("port: 1\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 1\n"), 0o644)
+	if err != nil {
 		t.Fatalf("writing invalid yaml: %v", err)
 	}
-	if _, err := r.Reload(context.Background()); err == nil {
+	_, err = r.Reload(context.Background())
+	if err == nil {
 		t.Fatal("expected a failure")
 	}
 
@@ -208,10 +220,12 @@ func TestWithOnReloadError_PanicRecovery(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if err := os.WriteFile(path, []byte("port: 1\n"), 0o644); err != nil {
+	err = os.WriteFile(path, []byte("port: 1\n"), 0o644)
+	if err != nil {
 		t.Fatalf("writing invalid yaml: %v", err)
 	}
-	if _, err := r.Reload(context.Background()); err == nil {
+	_, err = r.Reload(context.Background())
+	if err == nil {
 		t.Fatal("expected a failure")
 	}
 
@@ -274,7 +288,8 @@ func TestReload_SingleFlightSkipReturnsInProgress(t *testing.T) {
 	<-done
 
 	// The skip is not an attempt: only the reload that ran is counted.
-	if s := r.Stats(); s.Attempts != 1 || s.Failures != 0 {
+	s := r.Stats()
+	if s.Attempts != 1 || s.Failures != 0 {
 		t.Errorf("stats = %+v, want 1 attempt / 0 failures — a skip runs no pipeline", s)
 	}
 }
@@ -290,10 +305,12 @@ func TestReload_SingleFlightSkipReturnsInProgress(t *testing.T) {
 func writeConfigMapMount(t *testing.T, mount, version, content string) {
 	t.Helper()
 	verDir := filepath.Join(mount, version)
-	if err := os.MkdirAll(verDir, 0o755); err != nil {
+	err := os.MkdirAll(verDir, 0o755)
+	if err != nil {
 		t.Fatalf("mkdir %s: %v", verDir, err)
 	}
-	if err := os.WriteFile(filepath.Join(verDir, "config.yaml"), []byte(content), 0o644); err != nil {
+	err = os.WriteFile(filepath.Join(verDir, "config.yaml"), []byte(content), 0o644)
+	if err != nil {
 		t.Fatalf("writing versioned config: %v", err)
 	}
 
@@ -301,17 +318,21 @@ func writeConfigMapMount(t *testing.T, mount, version, content string) {
 	// kubelet's atomic writer does on update.
 	dataTmp := filepath.Join(mount, "..data_tmp")
 	_ = os.Remove(dataTmp)
-	if err := os.Symlink(version, dataTmp); err != nil {
+	err = os.Symlink(version, dataTmp)
+	if err != nil {
 		t.Fatalf("symlink ..data_tmp: %v", err)
 	}
-	if err := os.Rename(dataTmp, filepath.Join(mount, "..data")); err != nil {
+	err = os.Rename(dataTmp, filepath.Join(mount, "..data"))
+	if err != nil {
 		t.Fatalf("rename ..data_tmp -> ..data: %v", err)
 	}
 
 	// The user-visible key is created once and never rewritten on update.
 	key := filepath.Join(mount, "config.yaml")
-	if _, err := os.Lstat(key); os.IsNotExist(err) {
-		if err := os.Symlink(filepath.Join("..data", "config.yaml"), key); err != nil {
+	_, err = os.Lstat(key)
+	if os.IsNotExist(err) {
+		err = os.Symlink(filepath.Join("..data", "config.yaml"), key)
+		if err != nil {
 			t.Fatalf("symlink config.yaml: %v", err)
 		}
 	}
@@ -337,7 +358,8 @@ func TestReloader_FileWatch_DetectsConfigMapSymlinkSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if r.Config().Host != "original" {
+	config := r.Config()
+	if config.Host != "original" {
 		t.Fatalf("initial Host = %q, want %q", r.Config().Host, "original")
 	}
 	armReloader(t, r)
@@ -379,11 +401,13 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 	root := t.TempDir()
 	mkRelease := func(name, content string) string {
 		dir := filepath.Join(root, name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		err := os.MkdirAll(dir, 0o755)
+		if err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
 		p := filepath.Join(dir, "config.yaml")
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		err = os.WriteFile(p, []byte(content), 0o644)
+		if err != nil {
 			t.Fatalf("write: %v", err)
 		}
 		return p
@@ -392,7 +416,8 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 	v2 := mkRelease("v2", "host: v2\nport: 2\n")
 
 	link := filepath.Join(root, "current.yaml")
-	if err := os.Symlink(v1, link); err != nil {
+	err := os.Symlink(v1, link)
+	if err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
 
@@ -412,14 +437,17 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 	runReloader(t, r)
 
 	tmp := filepath.Join(root, "current.yaml.tmp")
-	if err := os.Symlink(v2, tmp); err != nil {
+	err = os.Symlink(v2, tmp)
+	if err != nil {
 		t.Fatalf("symlink tmp: %v", err)
 	}
-	if err := os.Rename(tmp, link); err != nil {
+	err = os.Rename(tmp, link)
+	if err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 
-	if cfg := receive(t, clk, reloads, "a reload after the release-dir relink").New; cfg.Host != "v2" {
+	cfg := receive(t, clk, reloads, "a reload after the release-dir relink").New
+	if cfg.Host != "v2" {
 		t.Errorf("Host = %q, want %q", cfg.Host, "v2")
 	}
 }
@@ -428,7 +456,8 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 // returns cannot race ahead of the watch.
 func armReloader[T any](t *testing.T, r *Reloader[T]) {
 	t.Helper()
-	if err := r.Arm(t.Context()); err != nil {
+	err := r.Arm(t.Context())
+	if err != nil {
 		t.Fatalf("Arm: %v", err)
 	}
 }

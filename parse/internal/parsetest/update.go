@@ -98,10 +98,11 @@ type GadgetAttrs struct {
 func GadgetAttrsResource(t *testing.T, p *parse.Provider) *parse.Resource[GadgetAttrs] {
 	t.Helper()
 	r, err := parse.NewResource[GadgetAttrs](p, "gadget_attrs", parse.CustomizeSchemas(func(s parse.Schemas) error {
-		return s.Patch.AddPath("/attrs/**", &patch.PathSchema{
+		err := s.Patch.AddPath("/attrs/**", &patch.PathSchema{
 			AllowedOps: []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove},
 			DataType:   core.FieldTypeAny, SQLColumn: "attrs",
 		})
+		return err
 	}))
 	require.NoError(t, err)
 	return r
@@ -184,7 +185,8 @@ func Notes(t *testing.T, p *parse.Provider) *parse.Resource[Note] {
 }
 
 func SkipAt() time.Time {
-	return time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	skipAt := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	return skipAt
 }
 
 // SkipOptions are a SkipUnchanged update's that stamps and counts.

@@ -50,7 +50,8 @@ type queryParamConfig struct {
 // would read itself, a list parameter or a flat filter on a field, is
 // refused by NewQueryParamParser (CheckAcceptedParam).
 func QueryParamAccept(names ...string) QueryParamOption {
-	return func(c *queryParamConfig) { c.accepted = append(c.accepted, names...) }
+	paramAccept := func(c *queryParamConfig) { c.accepted = append(c.accepted, names...) }
+	return paramAccept
 }
 
 // QueryParamLenient ignores parameters that name no filterable field instead
@@ -58,7 +59,8 @@ func QueryParamAccept(names ...string) QueryParamOption {
 // failing, so use it only on an endpoint whose parameters are not all known
 // in advance; QueryParamAccept is the narrower choice.
 func QueryParamLenient() QueryParamOption {
-	return func(c *queryParamConfig) { c.lenient = true }
+	paramLenient := func(c *queryParamConfig) { c.lenient = true }
+	return paramLenient
 }
 
 // QueryParamFieldsOnly reads every parameter as a field filter, for values
@@ -66,14 +68,16 @@ func QueryParamLenient() QueryParamOption {
 // so a field named like one is filtered on, and any other name that is no
 // filterable field is E2071.
 func QueryParamFieldsOnly() QueryParamOption {
-	return func(c *queryParamConfig) { c.fieldsOnly = true }
+	paramFieldsOnly := func(c *queryParamConfig) { c.fieldsOnly = true }
+	return paramFieldsOnly
 }
 
 // QueryParamConfig applies parser limits (MaxArraySize, MaxConditions,
 // MaxCost, MaxDepth), the relative-time clock and the codec to query-param
 // filters. Default: core.DefaultConfig().
 func QueryParamConfig(cfg *core.ParserConfig) QueryParamOption {
-	return func(c *queryParamConfig) { c.parser = cfg }
+	paramConfig := func(c *queryParamConfig) { c.parser = cfg }
+	return paramConfig
 }
 
 // QueryParamParser translates flat URL query params into a FilterAST. Params
@@ -97,7 +101,8 @@ type QueryParamParser struct {
 // parser would skip a filter the schema says the parameter applies.
 func NewQueryParamParser(schema *ResourceSchema, opts ...QueryParamOption) (*QueryParamParser, error) {
 	if schema == nil {
-		return nil, errors.New("filter: NewQueryParamParser: nil schema")
+		err := errors.New("filter: NewQueryParamParser: nil schema")
+		return nil, err
 	}
 	cfg := &queryParamConfig{}
 	for _, o := range opts {
@@ -107,7 +112,8 @@ func NewQueryParamParser(schema *ResourceSchema, opts ...QueryParamOption) (*Que
 	for _, name := range cfg.accepted {
 		err := CheckAcceptedParam(schema, name)
 		if err != nil {
-			return nil, fmt.Errorf("filter: QueryParamAccept: %w", err)
+			err = fmt.Errorf("filter: QueryParamAccept: %w", err)
+			return nil, err
 		}
 		accepted[name] = true
 	}
@@ -127,7 +133,8 @@ func NewQueryParamParser(schema *ResourceSchema, opts ...QueryParamOption) (*Que
 // list without a word. A nil schema is an error.
 func CheckAcceptedParam(schema *ResourceSchema, name string) error {
 	if schema == nil {
-		return errors.New("filter: CheckAcceptedParam: nil schema")
+		err := errors.New("filter: CheckAcceptedParam: nil schema")
+		return err
 	}
 	if IsListParam(name) {
 		accepted := &AcceptedParamError{Param: name}
@@ -152,9 +159,11 @@ type AcceptedParamError struct {
 
 func (e *AcceptedParamError) Error() string {
 	if e.Field == "" {
-		return fmt.Sprintf("%q is a list parameter", e.Param)
+		msg := fmt.Sprintf("%q is a list parameter", e.Param)
+		return msg
 	}
-	return fmt.Sprintf("%q is a flat filter on field %q", e.Param, e.Field)
+	msg := fmt.Sprintf("%q is a flat filter on field %q", e.Param, e.Field)
+	return msg
 }
 
 // At returns a copy of p whose relative-time tokens resolve against now,
@@ -162,7 +171,8 @@ func (e *AcceptedParamError) Error() string {
 func (p *QueryParamParser) At(now time.Time) *QueryParamParser {
 	c := *p
 	c.parser = p.parser.At(now)
-	return &c
+	queryParamParser := &c
+	return queryParamParser
 }
 
 // Parse converts url.Values to a FilterAST.
@@ -177,25 +187,29 @@ func (p *QueryParamParser) Parse(params url.Values) (*FilterAST, error) {
 		field, ok := p.schema.RequestField(fieldName)
 		if !ok {
 			if !p.lenient {
-				return nil, core.NewError(ECodeUnknownField, "unknown filter field '"+fieldName+"'", core.WithField(fieldName))
+				err := core.NewError(ECodeUnknownField, "unknown filter field '"+fieldName+"'", core.WithField(fieldName))
+				return nil, err
 			}
 			continue
 		}
 		// Repeated values on an eq key coalesce into $in; on
 		// any other operator they are ambiguous.
 		if len(values) > 1 && op != OpEq {
-			return nil, core.NewError(ECodeInvalidOperator, fmt.Sprintf("parameter '%s' repeated %d times; repeated values are only supported for equality (coalesced to $in)", key, len(values)),
+			err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("parameter '%s' repeated %d times; repeated values are only supported for equality (coalesced to $in)", key, len(values)),
 				core.WithField(fieldName))
+			return nil, err
 		}
 		opKey, value, err := queryParamOperand(field, op, values)
 		if err != nil {
 			return nil, err
 		}
-		if err := operands.add(fieldName, opKey, key, value); err != nil {
+		err = operands.add(fieldName, opKey, key, value)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return p.parser.ParseMap(operands.operatorMap())
+	parser, err := p.parser.ParseMap(operands.operatorMap())
+	return parser, err
 }
 
 // flatOperands are the operator objects flat parameters build, by field and
@@ -216,9 +230,11 @@ func (o flatOperands) add(field, opKey, param string, value any) error {
 		ops = map[string]flatOperand{}
 		o[field] = ops
 	}
-	if prev, dup := ops[opKey]; dup {
-		return core.NewError(ECodeInvalidOperator, fmt.Sprintf("parameters '%s' and '%s' both set %s on field '%s'", prev.param, param, opKey, field),
+	prev, dup := ops[opKey]
+	if dup {
+		err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("parameters '%s' and '%s' both set %s on field '%s'", prev.param, param, opKey, field),
 			core.WithField(field))
+		return err
 	}
 	ops[opKey] = flatOperand{param: param, value: value}
 	return nil
@@ -269,7 +285,7 @@ func (s *ResourceSchema) FlatParamField(param string) (field string, op FilterOp
 // mean, in the order they are tried: the key itself as $eq, then the key
 // less each operator suffix it ends with, longest suffix first.
 func flatReadings(key string) iter.Seq2[string, FilterOperator] {
-	return func(yield func(string, FilterOperator) bool) {
+	readings := func(yield func(string, FilterOperator) bool) {
 		if !yield(key, OpEq) {
 			return
 		}
@@ -280,13 +296,15 @@ func flatReadings(key string) iter.Seq2[string, FilterOperator] {
 			}
 		}
 	}
+	return readings
 }
 
 // suffixField is the field name key holds before operator suffix suffix,
 // when it ends with it after a name.
 func suffixField(key, suffix string) (string, bool) {
 	field, ok := strings.CutSuffix(key, suffix)
-	return field, ok && field != ""
+	matched := ok && field != ""
+	return field, matched
 }
 
 // splitFieldOp is the field and operator key filters (FlatParamField): a
@@ -316,18 +334,22 @@ func queryParamOperand(field *FieldSchema, op FilterOperator, values []string) (
 	case op == OpNull || op == OpNotNull:
 		b, err := strconv.ParseBool(values[0])
 		if err != nil {
-			return "", nil, fieldError(ECodeValueTypeMismatch, field.ExternalName, "_"+string(op)+" requires true or false")
+			err = fieldError(ECodeValueTypeMismatch, field.ExternalName, "_"+string(op)+" requires true or false")
+			return "", nil, err
 		}
-		return "$" + string(op), b, nil
+		s := "$" + string(op)
+		return s, b, nil
 	case len(values) > 1:
 		items, err := queryParamValues(field, values)
 		return "$" + string(OpIn), items, err
 	case op == OpIn || op == OpNin:
 		items, err := queryParamValues(field, strings.Split(values[0], ","))
-		return "$" + string(op), items, err
+		s := "$" + string(op)
+		return s, items, err
 	}
 	v, err := queryParamValue(field, values[0])
-	return "$" + string(op), v, err
+	s := "$" + string(op)
+	return s, v, err
 }
 
 func queryParamValues(field *FieldSchema, raws []string) ([]any, error) {
@@ -348,11 +370,13 @@ func queryParamValue(field *FieldSchema, raw string) (any, error) {
 		if field.Wire == core.WireString {
 			return raw, nil // the text is the wire form; FromWire reads it exactly
 		}
-		return json.Number(raw), nil
+		paramValue := json.Number(raw)
+		return paramValue, nil
 	case core.FieldTypeBool:
 		b, err := strconv.ParseBool(raw)
 		if err != nil {
-			return nil, fieldError(ECodeValueTypeMismatch, field.ExternalName, "expected true or false")
+			err = fieldError(ECodeValueTypeMismatch, field.ExternalName, "expected true or false")
+			return nil, err
 		}
 		return b, nil
 	}

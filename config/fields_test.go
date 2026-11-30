@@ -88,7 +88,8 @@ func TestGetConfig_TextUnmarshalerLeafFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConfig: %v", err)
 	}
-	if got := cfg.ListenAddr.String(); got != "10.0.0.7" {
+	got := cfg.ListenAddr.String()
+	if got != "10.0.0.7" {
 		t.Errorf("ListenAddr = %s, want 10.0.0.7", got)
 	}
 }
@@ -102,7 +103,8 @@ type fieldsNode struct {
 // The walk now stops at the recursion; the recursive part still decodes
 // from a file.
 func TestFields_RecursiveTypeTerminates(t *testing.T) {
-	if got := fieldPaths(Fields[fieldsNode]()); !slices.Equal(got, []string{"name"}) {
+	got := fieldPaths(Fields[fieldsNode]())
+	if !slices.Equal(got, []string{"name"}) {
 		t.Errorf("Fields = %v, want [name]", got)
 	}
 
@@ -119,17 +121,21 @@ func TestFields_RecursiveTypeTerminates(t *testing.T) {
 // An interface T dereferenced a nil
 // reflect.Type and panicked.
 func TestFields_NonStructHasNoFields(t *testing.T) {
-	if got := Fields[any](); len(got) != 0 {
+	got := Fields[any]()
+	if len(got) != 0 {
 		t.Errorf("Fields[any] = %v, want none", got)
 	}
-	if got := Fields[int](); len(got) != 0 {
+	got = Fields[int]()
+	if len(got) != 0 {
 		t.Errorf("Fields[int] = %v, want none", got)
 	}
-	if got := DefaultsFromTags[any](); len(got) != 0 {
-		t.Errorf("DefaultsFromTags[any] = %v, want empty", got)
+	defaultsFromTags := DefaultsFromTags[any]()
+	if len(defaultsFromTags) != 0 {
+		t.Errorf("DefaultsFromTags[any] = %v, want empty", defaultsFromTags)
 	}
-	if got := fieldPaths(Fields[*fieldsInner]()); !slices.Equal(got, []string{"host"}) {
-		t.Errorf("Fields[*fieldsInner] = %v, want [host]", got)
+	paths := fieldPaths(Fields[*fieldsInner]())
+	if !slices.Equal(paths, []string{"host"}) {
+		t.Errorf("Fields[*fieldsInner] = %v, want [host]", paths)
 	}
 }
 
@@ -157,10 +163,12 @@ func TestGetConfig_EnvIntoMapOfStructs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConfig: %v", err)
 	}
-	if audit := cfg.Features["audit_logs"]; audit.MaxPageSize == nil || *audit.MaxPageSize != 500 {
+	audit := cfg.Features["audit_logs"]
+	if audit.MaxPageSize == nil || *audit.MaxPageSize != 500 {
 		t.Errorf("features[audit_logs].max_page_size = %v, want 500 (features = %+v)", audit.MaxPageSize, cfg.Features)
 	}
-	if d := cfg.Features["devices"]; d.DefaultPageSize != 3 || !d.Enabled {
+	d := cfg.Features["devices"]
+	if d.DefaultPageSize != 3 || !d.Enabled {
 		t.Errorf("features[devices] = %+v, want default_page_size 3, enabled", d)
 	}
 	if cfg.Labels["env"] != "prod" {
@@ -186,11 +194,13 @@ func TestGetConfig_AmbiguousMapEnvIsRefused(t *testing.T) {
 		t.Fatalf("GetConfig = %v, want ErrValidation for the ambiguous variable", err)
 	}
 	for _, want := range []string{"AMBIG_FEATURES_AUDIT_MAX_PAGE_SIZE", `features["audit"].max_page_size`, `features["audit_max_page"].size`} {
-		if !strings.Contains(err.Error(), want) {
+		msg := err.Error()
+		if !strings.Contains(msg, want) {
 			t.Errorf("error %q does not name %s", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "DEVICES_SIZE") {
+	msg := err.Error()
+	if strings.Contains(msg, "DEVICES_SIZE") {
 		t.Errorf("an unambiguous variable was reported: %v", err)
 	}
 }

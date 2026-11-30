@@ -16,16 +16,20 @@ import (
 func versionedOrigin(location string) *origin {
 	var version atomic.Int64
 	version.Store(1)
-	return &origin{respond: func(_ int, r *http.Request) *http.Response {
+	p := &origin{respond: func(_ int, r *http.Request) *http.Response {
 		if r.Method != http.MethodGet {
 			version.Add(1)
 			if location != "" {
-				return reply(http.StatusCreated, "", "Location", location)
+				respond := reply(http.StatusCreated, "", "Location", location)
+				return respond
 			}
-			return reply(http.StatusNoContent, "")
+			respond := reply(http.StatusNoContent, "")
+			return respond
 		}
-		return reply(200, "v"+strconv.FormatInt(version.Load(), 10), "Cache-Control", "max-age=600")
+		respond := reply(200, "v"+strconv.FormatInt(version.Load(), 10), "Cache-Control", "max-age=600")
+		return respond
 	}}
+	return p
 }
 
 func sendUnsafe(t *testing.T, rt http.RoundTripper, method, target string) {
@@ -58,21 +62,25 @@ func TestCacheKeyOmitsFragment(t *testing.T) {
 			o := versionedOrigin(tt.location)
 			ct := newCache(t, o)
 			for _, target := range []string{doc + "#summary", doc + "#details", doc} {
-				if _, body, _ := get(t, ct, target); body != "v1" {
+				_, body, _ := get(t, ct, target)
+				if body != "v1" {
 					t.Fatalf("GET %s = %q, want v1", target, body)
 				}
 			}
-			if o.count() != 1 {
+			count := o.count()
+			if count != 1 {
 				t.Errorf("three reads of one resource reached the origin %d times, want 1", o.count())
 			}
 
 			sendUnsafe(t, ct, http.MethodPut, tt.write)
 			for _, target := range []string{doc + "#summary", doc} {
-				if _, body, _ := get(t, ct, target); body != "v2" {
+				_, body, _ := get(t, ct, target)
+				if body != "v2" {
 					t.Errorf("GET %s after the write = %q, want v2", target, body)
 				}
 			}
-			if o.count() != tt.wantOrigin {
+			count = o.count()
+			if count != tt.wantOrigin {
 				t.Errorf("origin requests = %d, want %d: one refetch serves every fragment", o.count(), tt.wantOrigin)
 			}
 		})
@@ -83,7 +91,8 @@ func TestCacheKeyOmitsFragment(t *testing.T) {
 // the key: escaped and unescaped paths, and distinct queries, stay apart.
 func TestCacheKeyKeepsTargetDistinctions(t *testing.T) {
 	o := &origin{respond: func(_ int, r *http.Request) *http.Response {
-		return reply(200, r.URL.RequestURI(), "Cache-Control", "max-age=600")
+		respond := reply(200, r.URL.RequestURI(), "Cache-Control", "max-age=600")
+		return respond
 	}}
 	ct := newCache(t, o)
 	targets := []string{
@@ -95,11 +104,14 @@ func TestCacheKeyKeepsTargetDistinctions(t *testing.T) {
 	}
 	for _, target := range targets {
 		req, _ := http.NewRequest(http.MethodGet, target, nil)
-		if _, body, _ := get(t, ct, target); body != req.URL.RequestURI() {
+		_, body, _ := get(t, ct, target)
+		requestURI := req.URL.RequestURI()
+		if body != requestURI {
 			t.Errorf("GET %s = %q, want %q", target, body, req.URL.RequestURI())
 		}
 	}
-	if o.count() != 4 {
+	count := o.count()
+	if count != 4 {
 		t.Errorf("origin requests = %d, want 4 distinct targets", o.count())
 	}
 }

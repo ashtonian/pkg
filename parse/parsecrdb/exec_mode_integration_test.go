@@ -216,7 +216,8 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 // a parameter CockroachDB would type itself: a CITEXT $in, a write to a
 // domain-typed column and an append to a CITEXT[] column. Typed by the
 // catalog ReadCatalog reads, it renders each cast, and each runs under the
-// simple protocol, where pgx writes an array as an untyped literal.
+// simple protocol, where pgx writes an array's literal as an untyped
+// string.
 func TestCockroachDialect_RendersWhatNeedsAColumnsTypeOnlyByACatalog(t *testing.T) {
 	config := people(t)
 	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
@@ -302,9 +303,9 @@ func TestCockroachDialect_RendersWhatNeedsAColumnsTypeOnlyByACatalog(t *testing.
 // filtered, sought and written in every pgx execution mode, directly,
 // through a relation and through one to the table itself, which reads the
 // target under an alias. CockroachDB v26.4 types none of these parameters
-// itself in every mode: under the simple protocol pgx writes an array as an
-// untyped literal ('{bob,CAROL}'), which CockroachDB does not type as
-// CITEXT[]; in the other modes it types a parameter assigned to a domain
+// itself in every mode: under the simple protocol pgx writes an array's
+// literal into the statement as an untyped string ('{bob,CAROL}'), which
+// CockroachDB does not type as CITEXT[]; in the other modes it types a parameter assigned to a domain
 // column (SET code = $1) as the domain, and reads a domain parameter in no
 // format pgx sends. The provider types each from the catalog its check
 // read: a request's, which runs before it compiles, or Provider.Check's,

@@ -192,7 +192,8 @@ func TestPrintEnv(t *testing.T) {
 
 	var environ []string
 	for line := range strings.Lines(out) {
-		if rest, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "export "); ok {
+		rest, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "export ")
+		if ok {
 			name, quoted, _ := strings.Cut(rest, "=")
 			value := strings.ReplaceAll(strings.Trim(quoted, "'"), `'\''`, "'")
 			environ = append(environ, name+"="+value)

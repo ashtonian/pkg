@@ -79,7 +79,8 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 		CatalogTimeout(cfg.CatalogTimeout),
 	}
 	db, err := pgxconn.Open(ctx, "parsepgx", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*parse.Provider, error) {
-		return New(ctx, pool, append(configured, opts...)...)
+		provider, newErr := New(ctx, pool, append(configured, opts...)...)
+		return provider, newErr
 	})
 	if err != nil {
 		return nil, err
@@ -96,7 +97,8 @@ func collationNamed(name string) (filter.PostgresCollation, error) {
 	case "C":
 		return filter.CollationC, nil
 	}
-	return 0, fmt.Errorf("parsepgx: collation: %q: want pg_c_utf8 or C", name)
+	err := fmt.Errorf("parsepgx: collation: %q: want pg_c_utf8 or C", name)
+	return 0, err
 }
 
 // pool is the pool configuration for cfg.DSN with cfg's limits. A DSN pgx
@@ -104,28 +106,35 @@ func collationNamed(name string) (filter.PostgresCollation, error) {
 func (cfg Config) pool() (*pgxpool.Config, error) {
 	switch {
 	case cfg.DSN == "":
-		return nil, errors.New("parsepgx: dsn: empty")
+		err := errors.New("parsepgx: dsn: empty")
+		return nil, err
 	case cfg.SettleTimeout <= 0:
-		return nil, fmt.Errorf("parsepgx: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		err := fmt.Errorf("parsepgx: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		return nil, err
 	case cfg.CatalogTimeout <= 0:
-		return nil, fmt.Errorf("parsepgx: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
+		err := fmt.Errorf("parsepgx: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
+		return nil, err
 	}
 	kind, kindErr := dialect.KindOfDSN(cfg.DSN)
 	switch {
 	case kindErr == nil && kind == dialect.KindCockroach:
-		return nil, fmt.Errorf("parsepgx: dsn: a %s connection string; open CockroachDB with parsecrdb", kind)
+		err := fmt.Errorf("parsepgx: dsn: a %s connection string; open CockroachDB with parsecrdb", kind)
+		return nil, err
 	case kindErr == nil && kind != dialect.KindPostgres:
-		return nil, fmt.Errorf("parsepgx: dsn: a %s connection string", kind)
+		err := fmt.Errorf("parsepgx: dsn: a %s connection string", kind)
+		return nil, err
 	}
 	// A URL of another scheme is refused as KindOfDSN names it; pgx reads
 	// the keyword/value form, which KindOfDSN does not judge.
 	_, isURL := dialect.URLScheme(cfg.DSN)
 	if isURL && kindErr != nil {
-		return nil, fmt.Errorf("parsepgx: dsn: %w", kindErr)
+		err := fmt.Errorf("parsepgx: dsn: %w", kindErr)
+		return nil, err
 	}
 	poolConfig, err := pgxconn.PoolConfig(cfg.DSN, cfg.PoolSettings)
 	if err != nil {
-		return nil, fmt.Errorf("parsepgx: %w", err)
+		err = fmt.Errorf("parsepgx: %w", err)
+		return nil, err
 	}
 	return poolConfig, nil
 }

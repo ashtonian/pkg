@@ -10,13 +10,14 @@ func ids(s string) []string {
 	if s == "" {
 		return []string{}
 	}
-	return strings.Split(s, "")
+	values := strings.Split(s, "")
+	return values
 }
 
 // Cases is the operator × type matrix over Records. Every predicate but the
 // NULL tests is NULL on a NULL field, so negation never matches row d.
 func Cases() []Case {
-	return []Case{
+	cases := []Case{
 		// --- string: case-sensitive equality, code-point ordering ---
 		{Name: "string eq", Filter: `{"name":"beta"}`, Want: ids("b")},
 		{Name: "string eq is case-sensitive", Filter: `{"name":"BETA"}`, Want: ids("")},
@@ -212,4 +213,5 @@ func Cases() []Case {
 		{Name: "not empty in matches null too", Filter: `{"$not":{"count":{"$in":[]}}}`, Want: ids("abcdefgh")},
 		{Name: "and", Filter: `{"$and":[{"active":true},{"score":{"$gt":1}}]}`, Want: ids("ah")},
 	}
+	return cases
 }

@@ -20,21 +20,24 @@ type WriteOption func(writeSettings) writeSettings
 // WithPointerAllocation permits creating nil intermediate pointers. A terminal
 // pointer is replaced as a pointer; use path.Deref to select its pointee.
 func WithPointerAllocation() WriteOption {
-	return func(s writeSettings) writeSettings { s.pointers = true; return s }
+	writeOption := func(s writeSettings) writeSettings { s.pointers = true; return s }
+	return writeOption
 }
 
 // WithMapAllocation permits nil map allocation and creation of missing map
 // intermediates. New terminal entries in existing maps need no option. A nil
 // interface's dynamic type cannot be inferred, and slices never grow implicitly.
 func WithMapAllocation() WriteOption {
-	return func(s writeSettings) writeSettings { s.maps = true; return s }
+	writeOption := func(s writeSettings) writeSettings { s.maps = true; return s }
+	return writeOption
 }
 
 // WithCheckedNumbers permits Go numeric conversions only when they preserve the
 // exact finite value and signed zeros. Exact assignment remains allowed for
 // non-finite values. Strings and decoder hooks are outside this option.
 func WithCheckedNumbers() WriteOption {
-	return func(s writeSettings) writeSettings { s.checked = true; return s }
+	writeOption := func(s writeSettings) writeSettings { s.checked = true; return s }
+	return writeOption
 }
 
 // Set infers the declared root T from a non-nil *T destination and writes a
@@ -43,8 +46,10 @@ func WithCheckedNumbers() WriteOption {
 // It returns nil on success. A core error leaves storage unchanged.
 func Set(root any, text string, input any, options ...WriteOption) error {
 	v := reflect.ValueOf(root)
-	if !v.IsValid() || v.Kind() != reflect.Pointer || v.IsNil() {
-		return failure("set", ErrType, nil, emptyPath, -1, nil)
+	matched := !v.IsValid() || v.Kind() != reflect.Pointer || v.IsNil()
+	if matched {
+		err := failure("set", ErrType, nil, emptyPath, -1, nil)
+		return err
 	}
 	schema, err := CompileType(v.Type().Elem())
 	if err != nil {
@@ -54,7 +59,8 @@ func Set(root any, text string, input any, options ...WriteOption) error {
 	if err != nil {
 		return err
 	}
-	return a.Set(root, input, options...)
+	err = a.Set(root, input, options...)
+	return err
 }
 
 // Set writes through a non-nil *T destination for a schema of T. A schema of
@@ -62,10 +68,13 @@ func Set(root any, text string, input any, options ...WriteOption) error {
 // first mutation. Callers exclude concurrent mutation and callback side effects.
 func (a *Accessor) Set(root any, input any, options ...WriteOption) error {
 	v := reflect.ValueOf(root)
-	if !v.IsValid() || v.Type() != reflect.PointerTo(a.schema.Type()) || v.IsNil() {
-		return failure("set", ErrType, a.schema.Type(), a.path, -1, nil)
+	matched := !v.IsValid() || v.Type() != reflect.PointerTo(a.schema.Type()) || v.IsNil()
+	if matched {
+		err := failure("set", ErrType, a.schema.Type(), a.path, -1, nil)
+		return err
 	}
-	return a.SetValue(v.Elem(), reflect.ValueOf(input), options...)
+	err := a.SetValue(v.Elem(), reflect.ValueOf(input), options...)
+	return err
 }
 
 // SetValue takes the exact declared, settable root directly. The input must be a
@@ -79,11 +88,13 @@ func (a *Accessor) SetValue(root, input reflect.Value, options ...WriteOption) e
 		return err
 	}
 	if !slot.canPut() {
-		return failure("set", ErrAccess, slot.value.Type(), a.path, len(a.steps)-1, nil)
+		err = failure("set", ErrAccess, slot.value.Type(), a.path, len(a.steps)-1, nil)
+		return err
 	}
 	prepared, err := assignment(input, slot.value.Type(), settings.checked)
 	if err != nil {
-		return failure("set", err, slot.value.Type(), a.path, len(a.steps)-1, nil)
+		err = failure("set", err, slot.value.Type(), a.path, len(a.steps)-1, nil)
+		return err
 	}
 	slot.put(prepared)
 	if slot.flush != nil {
@@ -109,7 +120,8 @@ func (a *Accessor) Locate(root reflect.Value, options ...WriteOption) (reflect.V
 		return reflect.Value{}, err
 	}
 	if slot.detached || slot.key.IsValid() || !slot.value.CanSet() {
-		return reflect.Value{}, failure("locate", ErrAccess, slot.value.Type(), a.path, len(a.steps)-1, nil)
+		err = failure("locate", ErrAccess, slot.value.Type(), a.path, len(a.steps)-1, nil)
+		return reflect.Value{}, err
 	}
 	if slot.flush != nil {
 		slot.flush()
@@ -120,15 +132,19 @@ func (a *Accessor) Locate(root reflect.Value, options ...WriteOption) (reflect.V
 // target follows the steps from root to the terminal slot without changing
 // the graph: allocations wait in the slot's flush.
 func (a *Accessor) target(op string, root reflect.Value, options []WriteOption) (writeSlot, writeSettings, error) {
-	if !root.IsValid() || root.Type() != a.schema.Type() {
-		return writeSlot{}, writeSettings{}, failure(op, ErrType, a.schema.Type(), a.path, -1, nil)
+	matched := !root.IsValid() || root.Type() != a.schema.Type()
+	if matched {
+		err := failure(op, ErrType, a.schema.Type(), a.path, -1, nil)
+		return writeSlot{}, writeSettings{}, err
 	}
 	if !root.CanSet() {
-		return writeSlot{}, writeSettings{}, failure(op, ErrAccess, root.Type(), a.path, -1, nil)
+		err := failure(op, ErrAccess, root.Type(), a.path, -1, nil)
+		return writeSlot{}, writeSettings{}, err
 	}
 	settings, err := writeOptions(options)
 	if err != nil {
-		return writeSlot{}, writeSettings{}, failure(op, err, root.Type(), a.path, -1, nil)
+		err = failure(op, err, root.Type(), a.path, -1, nil)
+		return writeSlot{}, writeSettings{}, err
 	}
 	if a.route != nil {
 		slot, err := a.targetStatic(op, root, settings)
@@ -138,31 +154,39 @@ func (a *Accessor) target(op string, root reflect.Value, options []WriteOption) 
 	shape := a.schema.root
 	for i, compiled := range a.steps {
 		var err error
-		if compiled.step.Kind() != path.DerefKind {
+		kind := compiled.step.Kind()
+		if kind != path.DerefKind {
 			slot, shape, err = a.followWrite(slot, shape, settings, false)
 			if err != nil {
-				return writeSlot{}, settings, failure(op, err, nil, a.path, i, nil)
+				err = failure(op, err, nil, a.path, i, nil)
+				return writeSlot{}, settings, err
 			}
 		}
 		if shape.atomic {
-			return writeSlot{}, settings, failure(op, ErrPath, shape.typ, a.path, i, nil)
+			err = failure(op, ErrPath, shape.typ, a.path, i, nil)
+			return writeSlot{}, settings, err
 		}
-		if compiled.field == nil && !compiled.key.IsValid() && compiled.step.Kind() != path.DerefKind {
+		matched = compiled.field == nil && !compiled.key.IsValid() && compiled.step.Kind() != path.DerefKind
+		if matched {
 			_, compiled, err = compileStep(shape, compiled.step)
 			if err != nil {
-				return writeSlot{}, settings, failure(op, err, shape.typ, a.path, i, nil)
+				err = failure(op, err, shape.typ, a.path, i, nil)
+				return writeSlot{}, settings, err
 			}
 		}
-		switch compiled.step.Kind() {
+		kind = compiled.step.Kind()
+		switch kind {
 		case path.FieldKind:
 			for _, index := range compiled.field.index {
 				slot, shape, err = a.followWrite(slot, shape, settings, true)
 				if err != nil {
-					return writeSlot{}, settings, failure(op, err, nil, a.path, i, nil)
+					err = failure(op, err, nil, a.path, i, nil)
+					return writeSlot{}, settings, err
 				}
 				slot, err = slot.ownedValue()
 				if err != nil {
-					return writeSlot{}, settings, failure(op, err, shape.typ, a.path, i, nil)
+					err = failure(op, err, shape.typ, a.path, i, nil)
+					return writeSlot{}, settings, err
 				}
 				slot = slot.within(slot.value.Field(index))
 				shape = shape.declared[index].shape
@@ -170,17 +194,23 @@ func (a *Accessor) target(op string, root reflect.Value, options []WriteOption) 
 		case path.KeyKind:
 			slot, err = slot.mapEntry(compiled.key, settings.maps, i == len(a.steps)-1)
 			if err != nil {
-				return writeSlot{}, settings, failure(op, err, shape.typ, a.path, i, nil)
+				err = failure(op, err, shape.typ, a.path, i, nil)
+				return writeSlot{}, settings, err
 			}
 			shape = shape.elem
 		case path.IndexKind:
-			if compiled.step.Index() >= slot.value.Len() {
-				return writeSlot{}, settings, failure(op, ErrIndex, shape.typ, a.path, i, nil)
+			index := compiled.step.Index()
+			valueLen := slot.value.Len()
+			if index >= valueLen {
+				err = failure(op, ErrIndex, shape.typ, a.path, i, nil)
+				return writeSlot{}, settings, err
 			}
-			if slot.value.Kind() == reflect.Array {
+			valueKind := slot.value.Kind()
+			if valueKind == reflect.Array {
 				slot, err = slot.ownedValue()
 				if err != nil {
-					return writeSlot{}, settings, failure(op, err, shape.typ, a.path, i, nil)
+					err = failure(op, err, shape.typ, a.path, i, nil)
+					return writeSlot{}, settings, err
 				}
 				slot = slot.within(slot.value.Index(compiled.step.Index()))
 			} else {
@@ -190,7 +220,8 @@ func (a *Accessor) target(op string, root reflect.Value, options []WriteOption) 
 		case path.DerefKind:
 			slot, shape, err = a.derefWrite(slot, shape, settings, false)
 			if err != nil {
-				return writeSlot{}, settings, failure(op, err, nil, a.path, i, nil)
+				err = failure(op, err, nil, a.path, i, nil)
+				return writeSlot{}, settings, err
 			}
 		}
 	}
@@ -225,7 +256,10 @@ type writeSlot struct {
 	detached bool
 }
 
-func (s writeSlot) canPut() bool { return s.owner.IsValid() }
+func (s writeSlot) canPut() bool {
+	canPut := s.owner.IsValid()
+	return canPut
+}
 
 func (s writeSlot) put(v reflect.Value) {
 	if s.key.IsValid() {
@@ -297,7 +331,8 @@ func (s writeSlot) mapEntry(key reflect.Value, allocate, terminal bool) (writeSl
 		}
 		v = reflect.Zero(m.Type().Elem())
 	}
-	return writeSlot{value: v, owner: m, key: key, flush: flush}, nil
+	mapEntry := writeSlot{value: v, owner: m, key: key, flush: flush}
+	return mapEntry, nil
 }
 
 // followWrite is follow for a write, allocating as settings allow.
@@ -308,7 +343,8 @@ func (a *Accessor) followWrite(slot writeSlot, shape *Shape, settings writeSetti
 		if depth >= a.schema.engine.settings.limits.MaxDepth {
 			return writeSlot{}, nil, ErrLimit
 		}
-		if slot.value.Kind() == reflect.Pointer && !slot.value.IsNil() {
+		kind := slot.value.Kind()
+		if kind == reflect.Pointer && !slot.value.IsNil() {
 			id := pointerID{slot.value.Type(), slot.value.Pointer()}
 			if slices.Contains(seen, id) {
 				return writeSlot{}, nil, ErrPath
@@ -329,10 +365,12 @@ func (a *Accessor) derefWrite(slot writeSlot, shape *Shape, settings writeSettin
 		return writeSlot{}, nil, ErrPath
 	}
 	v := slot.value
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Pointer:
 		if !v.IsNil() {
-			return directSlot(v.Elem(), nil), shape.elem, nil
+			w := directSlot(v.Elem(), nil)
+			return w, shape.elem, nil
 		}
 		if !settings.pointers {
 			return writeSlot{}, nil, ErrNil
@@ -341,15 +379,18 @@ func (a *Accessor) derefWrite(slot writeSlot, shape *Shape, settings writeSettin
 			return writeSlot{}, nil, ErrAccess
 		}
 		p := reflect.New(v.Type().Elem())
-		if p.Type() != v.Type() {
+		pType := p.Type()
+		vType := v.Type()
+		if pType != vType {
 			p = p.Convert(v.Type())
 		}
-		return directSlot(p.Elem(), func() {
+		w := directSlot(p.Elem(), func() {
 			slot.put(p)
 			if slot.flush != nil {
 				slot.flush()
 			}
-		}), shape.elem, nil
+		})
+		return w, shape.elem, nil
 	case reflect.Interface:
 		if v.IsNil() {
 			return writeSlot{}, nil, ErrNil
@@ -358,7 +399,8 @@ func (a *Accessor) derefWrite(slot writeSlot, shape *Shape, settings writeSettin
 		if err != nil {
 			return writeSlot{}, nil, err
 		}
-		return writeSlot{value: v.Elem(), owner: slot.owner, key: slot.key, flush: slot.flush, detached: slot.detached}, child, nil
+		w := writeSlot{value: v.Elem(), owner: slot.owner, key: slot.key, flush: slot.flush, detached: slot.detached}
+		return w, child, nil
 	default:
 		return writeSlot{}, nil, ErrPath
 	}

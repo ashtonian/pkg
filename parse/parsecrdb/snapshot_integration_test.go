@@ -83,7 +83,7 @@ func observedLedger(t *testing.T, l *ledger, pool *pgxpool.Pool, opts ...parsecr
 // label.
 func TestList_OneSnapshot(t *testing.T) {
 	inThe := func(begin func(ctx context.Context, p *parse.Provider, pool *pgxpool.Pool) (*parse.Tx, error)) func(*testing.T, context.Context, *parse.Resource[account], *pgxpool.Pool) *parse.Resource[account] {
-		return func(t *testing.T, ctx context.Context, r *parse.Resource[account], pool *pgxpool.Pool) *parse.Resource[account] {
+		fn := func(t *testing.T, ctx context.Context, r *parse.Resource[account], pool *pgxpool.Pool) *parse.Resource[account] {
 			t.Helper()
 			tx, err := begin(ctx, r.Provider(), pool)
 			require.NoError(t, err)
@@ -92,15 +92,18 @@ func TestList_OneSnapshot(t *testing.T) {
 			require.NoError(t, err)
 			return scoped
 		}
+		return fn
 	}
 	callers := func(iso pgx.TxIsoLevel) func(context.Context, *parse.Provider, *pgxpool.Pool) (*parse.Tx, error) {
-		return func(ctx context.Context, _ *parse.Provider, pool *pgxpool.Pool) (*parse.Tx, error) {
+		callers := func(ctx context.Context, _ *parse.Provider, pool *pgxpool.Pool) (*parse.Tx, error) {
 			tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
 			if err != nil {
 				return nil, err
 			}
-			return parsecrdb.Tx(tx), nil
+			callers := parsecrdb.Tx(tx)
+			return callers, nil
 		}
+		return callers
 	}
 	onThePool := []string{"1 acquire", "1 begin", "1 page", "1 count", "1 include labels", "1 commit"}
 	inATransaction := []string{"1 snapshot", "1 page", "1 count", "1 include labels"}
@@ -127,7 +130,8 @@ func TestList_OneSnapshot(t *testing.T) {
 		{
 			name: "in a transaction the provider began",
 			in: inThe(func(ctx context.Context, p *parse.Provider, _ *pgxpool.Pool) (*parse.Tx, error) {
-				return p.Begin(ctx)
+				begin, err := p.Begin(ctx)
+				return begin, err
 			}),
 			opts:   []parse.ListOption{parse.OneSnapshot()},
 			steps:  append([]string{"1 acquire", "1 begin"}, inATransaction...),
@@ -139,7 +143,8 @@ func TestList_OneSnapshot(t *testing.T) {
 			in: inThe(func(ctx context.Context, _ *parse.Provider, pool *pgxpool.Pool) (*parse.Tx, error) {
 				// A microsecond: the ledger's rows were committed before the
 				// read began, so its snapshot holds them.
-				return parsecrdb.FollowerRead(ctx, pool, time.Microsecond)
+				begin, err := parsecrdb.FollowerRead(ctx, pool, time.Microsecond)
+				return begin, err
 			}),
 			opts:   []parse.ListOption{parse.OneSnapshot()},
 			steps:  inATransaction,
@@ -191,7 +196,8 @@ func TestList_OneSnapshotRefusedAtReadCommitted(t *testing.T) {
 			t.Helper()
 			tx, err := l.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 			require.NoError(t, err)
-			return parsecrdb.Tx(tx)
+			begin := parsecrdb.Tx(tx)
+			return begin
 		}},
 		{name: "begun by the provider", began: []string{"1 acquire", "1 begin"}, begin: func(t *testing.T, ctx context.Context, _ *ledger, r *parse.Resource[account]) *parse.Tx {
 			t.Helper()

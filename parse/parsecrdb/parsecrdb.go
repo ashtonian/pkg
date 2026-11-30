@@ -89,11 +89,14 @@ type RetryPolicy struct {
 func (p RetryPolicy) check() error {
 	switch {
 	case p.MaxAttempts < 1:
-		return fmt.Errorf("parsecrdb: retry max attempts %d: must be at least 1", p.MaxAttempts)
+		err := fmt.Errorf("parsecrdb: retry max attempts %d: must be at least 1", p.MaxAttempts)
+		return err
 	case p.Backoff <= 0:
-		return fmt.Errorf("parsecrdb: retry backoff %s: must be positive", p.Backoff)
+		err := fmt.Errorf("parsecrdb: retry backoff %s: must be positive", p.Backoff)
+		return err
 	case p.MaxBackoff < p.Backoff:
-		return fmt.Errorf("parsecrdb: retry backoff max %s: must be at least the backoff (%s)", p.MaxBackoff, p.Backoff)
+		err := fmt.Errorf("parsecrdb: retry backoff max %s: must be at least the backoff (%s)", p.MaxBackoff, p.Backoff)
+		return err
 	}
 	return nil
 }
@@ -116,11 +119,13 @@ func (p RetryPolicy) run(ctx context.Context, op backend.Request, attempt pgxcon
 			if n == 1 {
 				return err
 			}
-			return fmt.Errorf("parsecrdb: %d attempts: %w", n, err)
+			err = fmt.Errorf("parsecrdb: %d attempts: %w", n, err)
+			return err
 		}
 		paused := p.pause(ctx, n)
 		if paused != nil {
-			return fmt.Errorf("parsecrdb: waiting to retry after attempt %d: %w: %w", n, paused, err)
+			err = fmt.Errorf("parsecrdb: waiting to retry after attempt %d: %w: %w", n, paused, err)
+			return err
 		}
 	}
 }
@@ -129,8 +134,10 @@ func (p RetryPolicy) run(ctx context.Context, op backend.Request, attempt pgxcon
 // (bound), and refuses to wait, with ctx's cause, once ctx has ended, so no
 // attempt starts on an ended context.
 func (p RetryPolicy) pause(ctx context.Context, n int) error {
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
+	err := ctx.Err()
+	if err != nil {
+		err = context.Cause(ctx)
+		return err
 	}
 	limit := p.bound(n)
 	jitter := p.Jitter
@@ -145,7 +152,8 @@ func (p RetryPolicy) pause(ctx context.Context, n int) error {
 	if sleep == nil {
 		sleep = sleepOnTimer
 	}
-	return sleep(ctx, d)
+	err = sleep(ctx, d)
+	return err
 }
 
 // sleepOnTimer waits d, or until ctx ends, returning ctx's cause.
@@ -154,7 +162,8 @@ func sleepOnTimer(ctx context.Context, d time.Duration) error {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		err := context.Cause(ctx)
+		return err
 	case <-timer.C:
 		return nil
 	}
@@ -171,7 +180,8 @@ func (p RetryPolicy) bound(n int) time.Duration {
 		}
 		bound *= 2
 	}
-	return min(bound, p.MaxBackoff)
+	duration := min(bound, p.MaxBackoff)
+	return duration
 }
 
 // Option configures New.
@@ -191,7 +201,8 @@ type config struct {
 // filter.DefaultContainmentMaxValues, and a negative value compares no set
 // so.
 func ContainmentMaxValues(n int) Option {
-	return func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
+	containmentMaxValues := func(cfg *config) { cfg.dialect.ContainmentMaxValues = n }
+	return containmentMaxValues
 }
 
 // SettleTimeout bounds each statement that settles a transaction past the
@@ -199,7 +210,8 @@ func ContainmentMaxValues(n int) Option {
 // and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
 // failed. It must be positive; the default is parse.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
-	return func(cfg *config) { cfg.settle = d }
+	settleTimeout := func(cfg *config) { cfg.settle = d }
+	return settleTimeout
 }
 
 // CatalogTimeout bounds each read of the database's catalog that checks
@@ -217,7 +229,8 @@ func CatalogTimeout(d time.Duration) Option {
 // DefaultMaxAttempts attempts, backing off from DefaultRetryBackoff to
 // DefaultRetryBackoffMax.
 func Retries(p RetryPolicy) Option {
-	return func(cfg *config) { cfg.retry = p }
+	retries := func(cfg *config) { cfg.retry = p }
+	return retries
 }
 
 // Observer reports every stage the provider runs to o: each statement of
@@ -232,7 +245,8 @@ func Retries(p RetryPolicy) Option {
 // cost of one check a stage. A typed nil pointer is an observer, not none
 // (parse.Observer).
 func Observer(o parse.Observer) Option {
-	return func(cfg *config) { cfg.observer = o }
+	observer := func(cfg *config) { cfg.observer = o }
+	return observer
 }
 
 // New opens the CockroachDB provider over pool: it checks under ctx that the
@@ -241,7 +255,8 @@ func Observer(o parse.Observer) Option {
 // resource's statements on it.
 func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provider, error) {
 	if pool == nil {
-		return nil, errors.New("parsecrdb: nil pool")
+		err := errors.New("parsecrdb: nil pool")
+		return nil, err
 	}
 	cfg := config{
 		settle:  parse.DefaultSettleTimeout,
@@ -252,7 +267,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 		opt(&cfg)
 	}
 	if cfg.settle <= 0 {
-		return nil, fmt.Errorf("parsecrdb: settle timeout %s: must be positive", cfg.settle)
+		err := fmt.Errorf("parsecrdb: settle timeout %s: must be positive", cfg.settle)
+		return nil, err
 	}
 	if cfg.catalog <= 0 {
 		return nil, fmt.Errorf("parsecrdb: catalog timeout %s: must be positive", cfg.catalog)
@@ -274,7 +290,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*parse.Provid
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
 	})
 	p.DB = database{DB: p.DB}
-	return parse.NewProvider(p), nil
+	provider := parse.NewProvider(p)
+	return provider, nil
 }
 
 // onlyCockroachDB refuses a server product other than CockroachDB, beyond
@@ -284,7 +301,8 @@ func onlyCockroachDB(product string) error {
 	if product == pgxconn.ProductCockroachDB {
 		return nil
 	}
-	return fmt.Errorf("parsecrdb: the server is %q, not CockroachDB", product)
+	err := fmt.Errorf("parsecrdb: the server is %q, not CockroachDB", product)
+	return err
 }
 
 // Tx is tx, a transaction the application began on the provider's pool, as
@@ -313,7 +331,8 @@ type database struct {
 func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 	follower, isFollower := tx.(followerTx)
 	if !isFollower {
-		return d.DB.Join(tx)
+		db, err := d.DB.Join(tx)
+		return db, err
 	}
 	exec, err := d.DB.Join(follower.Tx)
 	if err != nil {

@@ -29,7 +29,8 @@ func (b *SQLBuilder) buildElements(s *buildState, node *FilterNode) (string, err
 	if isScalarArray(f) {
 		sql, ok, err := b.dialect.containsElement(f, child, s.binder(b.dialect))
 		if err != nil || ok {
-			return negate + sql, err
+			elements := negate + sql
+			return elements, err
 		}
 	}
 	alias := elementAlias(b.depth + 1)
@@ -42,13 +43,17 @@ func (b *SQLBuilder) buildElements(s *buildState, node *FilterNode) (string, err
 		}
 	} else if child != nil {
 		var err error
-		if child, err = rebaseElements(child, b.dialect.objectElement(alias), map[*FieldSchema]*FieldSchema{}); err != nil {
+		child, err = rebaseElements(child, b.dialect.objectElement(alias), map[*FieldSchema]*FieldSchema{})
+		if err != nil {
 			return "", err
 		}
 	}
 	if child != nil {
 		nb := &SQLBuilder{schema: b.schema, table: b.table, dialect: b.dialect, scope: b.scope, related: b.related, depth: b.depth + 1, visible: b.visible}
-		cond, err := s.selecting(func() (string, error) { return nb.buildNode(s, child) })
+		cond, err := s.selecting(func() (string, error) {
+			nbNode, err := nb.buildNode(s, child)
+			return nbNode, err
+		})
 		if err != nil {
 			return "", err
 		}
@@ -58,7 +63,8 @@ func (b *SQLBuilder) buildElements(s *buildState, node *FilterNode) (string, err
 	if len(conds) > 0 {
 		sql += " WHERE " + strings.Join(conds, " AND ")
 	}
-	return sql + ")", nil
+	elements := sql + ")"
+	return elements, nil
 }
 
 // buildArrayPath compiles a NULL test or `$contains` on an array path,
@@ -68,13 +74,16 @@ func (b *SQLBuilder) buildArrayPath(s *buildState, node *FilterNode) (string, er
 	f := node.Field
 	switch node.Op {
 	case OpNotNull:
-		return b.buildElements(s, &FilterNode{Field: f, Op: OpSome})
+		arrayPath, err := b.buildElements(s, &FilterNode{Field: f, Op: OpSome})
+		return arrayPath, err
 	case OpNull:
-		return b.buildElements(s, &FilterNode{Field: f, Op: OpNone})
+		arrayPath, err := b.buildElements(s, &FilterNode{Field: f, Op: OpNone})
+		return arrayPath, err
 	case OpContains:
 		values, ok := core.AnySlice(node.Value)
 		if !ok {
-			return "", fmt.Errorf("field %s: $contains on an array requires an array value, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(node.Value)))
+			err := fmt.Errorf("field %s: $contains on an array requires an array value, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(node.Value)))
+			return "", err
 		}
 		present, err := b.buildElements(s, &FilterNode{Field: f, Op: OpSome})
 		if err != nil {
@@ -84,9 +93,11 @@ func (b *SQLBuilder) buildArrayPath(s *buildState, node *FilterNode) (string, er
 		if err != nil {
 			return "", err
 		}
-		return "(CASE WHEN " + present + " THEN " + held + " END)", nil
+		arrayPath := "(CASE WHEN " + present + " THEN " + held + " END)"
+		return arrayPath, nil
 	}
-	return "", unsupportedOperator(f, node.Op)
+	err := unsupportedOperator(f, node.Op)
+	return "", err
 }
 
 // containsAll renders "each of values equals an element of f's array", the
@@ -112,13 +123,17 @@ func containsAll(d Dialect, f *FieldSchema, values []any, alias string, bind fun
 	}
 	// set holds one placeholder, so its two uses read one parameter.
 	e := FieldExpr(d, elem)
-	return "((SELECT count(DISTINCT " + e + ") FROM " + d.elementRows(f, alias) + " WHERE " + e + " IN (" + set + "))" +
-		" = (SELECT count(DISTINCT v) FROM (" + set + ") AS " + alias + "set))", nil
+	s := "((SELECT count(DISTINCT " + e + ") FROM " + d.elementRows(f, alias) + " WHERE " + e + " IN (" + set + "))" +
+		" = (SELECT count(DISTINCT v) FROM (" + set + ") AS " + alias + "set))"
+	return s, nil
 }
 
 // elementAlias is the alias of the element rows a predicate at depth reads,
 // distinct from an enclosing predicate's.
-func elementAlias(depth int) string { return "elem" + strconv.Itoa(depth) + "__" }
+func elementAlias(depth int) string {
+	alias := "elem" + strconv.Itoa(depth) + "__"
+	return alias
+}
 
 // bindElement is n with a scalar array's element field replaced by elem,
 // the element of one row of its element table.
@@ -133,7 +148,8 @@ func bindElement(n *FilterNode, elem *FieldSchema) *FilterNode {
 			out.Children[i] = bindElement(c, elem)
 		}
 	}
-	return &out
+	element := &out
+	return element
 }
 
 // checkElementPaths refuses n, a JSON array document's `$some` / `$none`
@@ -146,7 +162,8 @@ func checkElementPaths(n *FilterNode) error {
 	}
 	f := n.Field
 	if f != nil && !isElement(f) && !isElementPath(f) {
-		return notElementPath(f)
+		err := notElementPath(f)
+		return err
 	}
 	for _, c := range n.Children {
 		err := checkElementPaths(c)
@@ -158,7 +175,8 @@ func checkElementPaths(n *FilterNode) error {
 }
 
 func notElementPath(f *FieldSchema) error {
-	return fmt.Errorf("field %s is not an element path", f.ExternalName)
+	err := fmt.Errorf("field %s is not an element path", f.ExternalName)
+	return err
 }
 
 // rebaseElements is n with its element paths reading value, the element. A
@@ -166,9 +184,11 @@ func notElementPath(f *FieldSchema) error {
 // `$none`.
 func rebaseElements(n *FilterNode, value string, moved map[*FieldSchema]*FieldSchema) (*FilterNode, error) {
 	out := *n
-	if f := n.Field; f != nil && !isElement(f) {
+	f := n.Field
+	if f != nil && !isElement(f) {
 		if !isElementPath(f) {
-			return nil, notElementPath(f)
+			err := notElementPath(f)
+			return nil, err
 		}
 		m, ok := moved[f]
 		if !ok {
@@ -191,5 +211,6 @@ func rebaseElements(n *FilterNode, value string, moved map[*FieldSchema]*FieldSc
 			out.Children[i] = rc
 		}
 	}
-	return &out, nil
+	elements := &out
+	return elements, nil
 }

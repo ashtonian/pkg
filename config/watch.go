@@ -91,7 +91,8 @@ const (
 func newFileWatch(paths []string, debounce time.Duration, clk clock, log func() *slog.Logger) (*fileWatch, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		return nil, fmt.Errorf("creating fsnotify watcher: %w", err)
+		err = fmt.Errorf("creating fsnotify watcher: %w", err)
+		return nil, err
 	}
 
 	timer := clk.NewTimer(debounce)
@@ -109,13 +110,16 @@ func newFileWatch(paths []string, debounce time.Duration, clk clock, log func() 
 	for _, p := range paths {
 		abs, err := absolute(p)
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("resolving config file path %q: %w", p, err), w.close())
+			err = errors.Join(fmt.Errorf("resolving config file path %q: %w", p, err), w.close())
+			return nil, err
 		}
 		w.declared = append(w.declared, abs)
 		w.paths[abs] = resolvePath(abs)
 	}
-	if _, err := w.reconcile(); err != nil {
-		return nil, errors.Join(err, w.close())
+	_, reconcileErr := w.reconcile()
+	if reconcileErr != nil {
+		joinedErr := errors.Join(reconcileErr, w.close())
+		return nil, joinedErr
 	}
 	return w, nil
 }
@@ -129,7 +133,8 @@ func absolute(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return wd + string(filepath.Separator) + p, nil
+	s := wd + string(filepath.Separator) + p
+	return s, nil
 }
 
 // resolution is how the kernel resolves one path.
@@ -185,7 +190,8 @@ func resolvePath(path string) resolution {
 			r.dirs = append(r.dirs, dir)
 			return r
 		}
-		if info.Mode()&fs.ModeSymlink == 0 {
+		mode := info.Mode()
+		if mode&fs.ModeSymlink == 0 {
 			if len(rest) > 0 && !info.IsDir() {
 				r.dirs = append(r.dirs, dir) // a name looked up in a file: ENOTDIR
 				return r
@@ -199,7 +205,8 @@ func resolvePath(path string) resolution {
 		// per entry on kqueue and open automount points such as /net and
 		// /home, which can block indefinitely. A declared path that is itself
 		// such a link is still watched.
-		if p.last || filepath.Dir(dir) != dir {
+		matched := p.last || filepath.Dir(dir) != dir
+		if matched {
 			r.dirs = append(r.dirs, dir)
 		}
 		hops++
@@ -241,7 +248,8 @@ func splitPath(p string) []string {
 // resolveTarget is the file path names, or path itself while it does not
 // resolve.
 func resolveTarget(path string) string {
-	if r := resolvePath(path); r.target != "" {
+	r := resolvePath(path)
+	if r.target != "" {
 		return r.target
 	}
 	return path
@@ -281,7 +289,8 @@ func (w *fileWatch) reconcile() (shifted bool, err error) {
 		_ = w.watcher.Remove(dir)
 		delete(w.watching, dir)
 	}
-	return shifted, errors.Join(errs...)
+	joinedErr := errors.Join(errs...)
+	return shifted, joinedErr
 }
 
 // subscribe makes sure dir — or, should it vanish meanwhile, its nearest
@@ -314,7 +323,8 @@ func (w *fileWatch) subscribe(dir string, live map[string]bool) (watched string,
 		case errors.Is(statErr, fs.ErrNotExist) && watched != filepath.Dir(watched):
 			continue // removed since it was found; watch what is there now
 		default:
-			return watched, replaced, fmt.Errorf("watching config directory %q: %w", watched, statErr)
+			err = fmt.Errorf("watching config directory %q: %w", watched, statErr)
+			return watched, replaced, err
 		}
 	}
 }
@@ -322,7 +332,8 @@ func (w *fileWatch) subscribe(dir string, live map[string]bool) (watched string,
 // nearestExistingDir returns dir, or its closest ancestor that exists.
 func nearestExistingDir(dir string) string {
 	for {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		info, err := os.Stat(dir)
+		if err == nil && info.IsDir() {
 			return dir
 		}
 		parent := filepath.Dir(dir)
@@ -337,7 +348,8 @@ func nearestExistingDir(dir string) string {
 // where that path's last name sits, or its current target.
 func (w *fileWatch) owner(name string) (string, bool) {
 	for _, p := range w.declared {
-		if r := w.paths[p]; name == r.entry || name == r.target {
+		r := w.paths[p]
+		if name == r.entry || name == r.target {
 			return p, true
 		}
 	}
@@ -350,7 +362,8 @@ func (w *fileWatch) owner(name string) (string, bool) {
 // the first step of a symlink swap, a directory on the way to a declared
 // path, or an unrelated sibling file — decided after the debounce, in settle.
 func (w *fileWatch) observe(ev fsnotify.Event) {
-	if p, ok := w.owner(filepath.Clean(ev.Name)); ok && ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+	p, ok := w.owner(filepath.Clean(ev.Name))
+	if ok && ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 		w.pendingDirect = p
 	}
 	now := w.clock.Now()
@@ -358,7 +371,8 @@ func (w *fileWatch) observe(ev fsnotify.Event) {
 		w.burstStart = now
 	}
 	due := now.Add(w.debounce)
-	if limit := w.burstStart.Add(maxDebounceWindows * w.debounce); limit.Before(due) {
+	limit := w.burstStart.Add(maxDebounceWindows * w.debounce)
+	if limit.Before(due) {
 		due = limit
 	}
 	w.timer.ResetAt(due)
@@ -414,7 +428,8 @@ func (w *fileWatch) recheck() (path string, changed bool, err error) {
 	if !w.burstStart.IsZero() {
 		return "", false, nil
 	}
-	return w.settle()
+	path, changed, err = w.settle()
+	return path, changed, err
 }
 
 // refresh re-resolves every declared path and reports the last move
@@ -435,5 +450,6 @@ func (w *fileWatch) refresh() (from, to string, moved bool) {
 
 func (w *fileWatch) close() error {
 	w.timer.Stop()
-	return w.watcher.Close()
+	err := w.watcher.Close()
+	return err
 }

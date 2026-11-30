@@ -96,7 +96,9 @@ func Distance(a, b Point) float64 {
 	lat1 = angRound(latFix(lat1))
 	lat2 = angRound(latFix(lat2))
 	// Point 1 has the larger |latitude|, and a NaN latitude.
-	if math.Abs(lat1) < math.Abs(lat2) || lat2 != lat2 {
+	abs := math.Abs(lat1)
+	x := math.Abs(lat2)
+	if abs < x || lat2 != lat2 {
 		lat1, lat2 = lat2, lat1
 	}
 	// lat1 <= -0.
@@ -118,8 +120,11 @@ func Distance(a, b Point) float64 {
 		if cbet2 == cbet1 {
 			sbet2 = math.Copysign(sbet1, sbet2)
 		}
-	} else if math.Abs(sbet2) == -sbet1 {
-		cbet2 = cbet1
+	} else {
+		f := math.Abs(sbet2)
+		if f == -sbet1 {
+			cbet2 = cbet1
+		}
 	}
 
 	dn1 := math.Sqrt(1 + ep2*sq(sbet1))
@@ -178,7 +183,8 @@ func Distance(a, b Point) float64 {
 				converged = 8
 			}
 			// The reversed test lets NaNs escape.
-			if tripb || !(math.Abs(v) >= converged*tol0) || numit == maxit2 {
+			matched := tripb || !(math.Abs(v) >= converged*tol0) || numit == maxit2
+			if matched {
 				break
 			}
 			if v > 0 && (numit > maxit1 || calp1/salp1 > calp1b/salp1b) {
@@ -188,7 +194,8 @@ func Distance(a, b Point) float64 {
 			}
 			if numit < maxit1 && dv > 0 {
 				dalp1 := -v / dv
-				if math.Abs(dalp1) < math.Pi {
+				f := math.Abs(dalp1)
+				if f < math.Pi {
 					sdalp1, cdalp1 := math.Sin(dalp1), math.Cos(dalp1)
 					nsalp1 := salp1*cdalp1 + calp1*sdalp1
 					if nsalp1 > 0 {
@@ -210,7 +217,8 @@ func Distance(a, b Point) float64 {
 		s12x, _ = lengths(eps, sig12, ssig1, csig1, dn1, ssig2, csig2, dn2, true, &ca)
 		s12x *= wgsB
 	}
-	return 0 + s12x // -0 → 0
+	distance := 0 + s12x // -0 → 0
+	return distance
 }
 
 // lengths returns s12b, the distance over b, when distance is set (else
@@ -335,7 +343,8 @@ func lambda12(sbet1, cbet1, dn1, sbet2, cbet2, dn2, salp1, calp1, slam120, clam1
 
 	// Enforce symmetries when |bet2| = -bet1.
 	var calp2 float64
-	if cbet2 != cbet1 || math.Abs(sbet2) != -sbet1 {
+	matched := cbet2 != cbet1 || math.Abs(sbet2) != -sbet1
+	if matched {
 		var t float64
 		if cbet1 < -sbet1 {
 			t = (cbet2 - cbet1) * (cbet1 + cbet2)
@@ -419,7 +428,8 @@ func astroid(x, y float64) float64 {
 		uv = u + v
 	}
 	w := (uv - q) / (2 * v)
-	return uv / (math.Sqrt(uv+sq(w)) + w)
+	f := uv / (math.Sqrt(uv+sq(w)) + w)
+	return f
 }
 
 // sinCosSeries evaluates sum(c[i] * sin(2*i*x), i, 1, n) when sinp, else
@@ -442,13 +452,18 @@ func sinCosSeries(sinp bool, sinx, cosx float64, c []float64, n int) float64 {
 		y0 = ar*y1 - y0 + c[k]
 	}
 	if sinp {
-		return 2 * sinx * cosx * y0 // sin(2 * x) * y0
+		cosSeries := 2 * sinx * cosx * y0 // sin(2 * x) * y0
+		return cosSeries
 	}
-	return cosx * (y0 - y1) // cos(x) * (y0 - y1)
+	cosSeries := cosx * (y0 - y1) // cos(x) * (y0 - y1)
+	return cosSeries
 }
 
 // a3f is A3, the mean value of (d/dsigma)I3.
-func a3f(eps float64) float64 { return polyval(order-1, a3x[:], eps) }
+func a3f(eps float64) float64 {
+	x := polyval(order-1, a3x[:], eps)
+	return x
+}
 
 // c3f sets c[1] through c[nC3-1] to the C3 coefficients.
 func c3f(eps float64, c *[nC]float64) {
@@ -467,7 +482,8 @@ func a1m1f(eps float64) float64 {
 	coeff := [...]float64{1, 4, 64, 0, 256}
 	const m = order / 2
 	t := polyval(m, coeff[:], sq(eps)) / coeff[m+1]
-	return (t + eps) / (1 - eps)
+	x := (t + eps) / (1 - eps)
+	return x
 }
 
 // c1f sets c[1] through c[order] to the C1 coefficients of B1.
@@ -496,7 +512,8 @@ func a2m1f(eps float64) float64 {
 	coeff := [...]float64{-11, -28, -192, 0, 256}
 	const m = order / 2
 	t := polyval(m, coeff[:], sq(eps)) / coeff[m+1]
-	return (t - eps) / (1 + eps)
+	x := (t - eps) / (1 + eps)
+	return x
 }
 
 // c2f sets c[1] through c[order] to the C2 coefficients of B2.
@@ -587,7 +604,10 @@ func polyval(n int, p []float64, x float64) float64 {
 	return y
 }
 
-func sq(x float64) float64 { return x * x }
+func sq(x float64) float64 {
+	f := x * x
+	return f
+}
 
 // sumx is the error-free sum: u + v = s + t, s = round(u + v).
 func sumx(u, v float64) (s, t float64) {
@@ -606,12 +626,16 @@ func sumx(u, v float64) (s, t float64) {
 
 func norm2(sinx, cosx float64) (float64, float64) {
 	r := math.Hypot(sinx, cosx)
-	return sinx / r, cosx / r
+	x := sinx / r
+	f := cosx / r
+	return x, f
 }
 
 func latFix(x float64) float64 {
-	if math.Abs(x) > 90 {
-		return math.NaN()
+	abs := math.Abs(x)
+	if abs > 90 {
+		fix := math.NaN()
+		return fix
 	}
 	return x
 }
@@ -621,7 +645,8 @@ func angDiff(x, y float64) (d, e float64) {
 	d, t := sumx(math.Remainder(-x, 360), math.Remainder(y, 360))
 	d, t = sumx(math.Remainder(d, 360), t)
 	// Fix the sign when d is -180, 0 or 180.
-	if d == 0 || math.Abs(d) == 180 {
+	matched := d == 0 || math.Abs(d) == 180
+	if matched {
 		if t == 0 {
 			d = math.Copysign(d, y-x)
 		} else {
@@ -640,27 +665,31 @@ func angRound(x float64) float64 {
 	if w > 0 {
 		y = z - w
 	}
-	return math.Copysign(y, x)
+	round := math.Copysign(y, x)
+	return round
 }
 
 // remquo90 is C's remquo(x, 90): the remainder in [-45, 45] and the
 // quotient, whose low bits pick the quadrant.
 func remquo90(x float64) (float64, int) {
 	r := math.Remainder(x, 90)
-	return r, int(math.Round((x - r) / 90))
+	n := int(math.Round((x - r) / 90))
+	return r, n
 }
 
 // sincosd is the sine and cosine of x degrees, reducing x exactly to
 // [-45, 45] before converting it to radians.
 func sincosd(x float64) (float64, float64) {
 	r, q := remquo90(x)
-	return quadrant(r*degree, q, x)
+	sine, cosine := quadrant(r*degree, q, x)
+	return sine, cosine
 }
 
 // sincosde is sincosd of x + t, t a small correction to x.
 func sincosde(x, t float64) (float64, float64) {
 	r, q := remquo90(x)
-	return quadrant(angRound(r+t)*degree, q, x)
+	sine, cosine := quadrant(angRound(r+t)*degree, q, x)
+	return sine, cosine
 }
 
 func quadrant(r float64, q int, x float64) (sinx, cosx float64) {
@@ -690,7 +719,8 @@ func fmax(x, y float64) float64 {
 	case y != y:
 		return x
 	}
-	return math.Max(x, y)
+	f := math.Max(x, y)
+	return f
 }
 
 func fmin(x, y float64) float64 {
@@ -700,5 +730,6 @@ func fmin(x, y float64) float64 {
 	case y != y:
 		return x
 	}
-	return math.Min(x, y)
+	f := math.Min(x, y)
+	return f
 }

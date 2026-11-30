@@ -36,23 +36,27 @@ func cloneInt(p *int) *int {
 	if p == nil {
 		return nil
 	}
-	return new(*p)
+	ptr := new(*p)
+	return ptr
 }
 
 // IsZero reports bounds that bound nothing.
 func (b Bounds) IsZero() bool {
-	return b.MinLen == nil && b.MaxLen == nil && b.Min == "" && b.Max == "" && !b.CountsItems()
+	isZero := b.MinLen == nil && b.MaxLen == nil && b.Min == "" && b.Max == "" && !b.CountsItems()
+	return isZero
 }
 
 // BoundsValues reports bounds on a value, or on each element of an array:
 // a length or a number.
 func (b Bounds) BoundsValues() bool {
-	return b.MinLen != nil || b.MaxLen != nil || b.Min != "" || b.Max != ""
+	boundsValues := b.MinLen != nil || b.MaxLen != nil || b.Min != "" || b.Max != ""
+	return boundsValues
 }
 
 // CountsItems reports bounds on an array's number of elements.
 func (b Bounds) CountsItems() bool {
-	return b.MinItems != nil || b.MaxItems != nil
+	countsItems := b.MinItems != nil || b.MaxItems != nil
+	return countsItems
 }
 
 // Check refuses bounds the field's type cannot hold: length bounds belong to
@@ -64,53 +68,68 @@ func (b Bounds) Check(info TypeInfo) error {
 		elem = info.Elem
 	}
 	if (b.MinLen != nil || b.MaxLen != nil) && elem != FieldTypeString {
-		return fmt.Errorf("minlen and maxlen bound strings and arrays of strings, not %s", describeType(info))
+		err := fmt.Errorf("minlen and maxlen bound strings and arrays of strings, not %s", describeType(info))
+		return err
 	}
 	if (b.Min != "" || b.Max != "") && elem != FieldTypeInt && elem != FieldTypeFloat && elem != FieldTypeDecimal {
-		return fmt.Errorf("min and max bound numbers and arrays of numbers, not %s", describeType(info))
+		err := fmt.Errorf("min and max bound numbers and arrays of numbers, not %s", describeType(info))
+		return err
 	}
 	if b.CountsItems() && info.Type != FieldTypeArray {
-		return fmt.Errorf("minitems and maxitems bound arrays, not %s", describeType(info))
+		err := fmt.Errorf("minitems and maxitems bound arrays, not %s", describeType(info))
+		return err
 	}
 	return nil
 }
 
 func describeType(info TypeInfo) string {
 	if info.Type == FieldTypeArray && info.Elem != "" {
-		return fmt.Sprintf("an array of %s", info.Elem)
+		s := fmt.Sprintf("an array of %s", info.Elem)
+		return s
 	}
-	return string(info.Type)
+	s := string(info.Type)
+	return s
 }
 
 func readBounds(tag reflect.StructTag) (Bounds, error) {
 	var b Bounds
 	var err error
-	if b.MinLen, err = lengthTag(tag, ConstraintMinLen); err != nil {
+	b.MinLen, err = lengthTag(tag, ConstraintMinLen)
+	if err != nil {
 		return Bounds{}, err
 	}
-	if b.MaxLen, err = lengthTag(tag, ConstraintMaxLen); err != nil {
+	b.MaxLen, err = lengthTag(tag, ConstraintMaxLen)
+	if err != nil {
 		return Bounds{}, err
 	}
 	if b.MinLen != nil && b.MaxLen != nil && *b.MinLen > *b.MaxLen {
-		return Bounds{}, fmt.Errorf("minlen %d exceeds maxlen %d", *b.MinLen, *b.MaxLen)
-	}
-	if b.Min, err = numberTag(tag, ConstraintMin); err != nil {
+		err = fmt.Errorf("minlen %d exceeds maxlen %d", *b.MinLen, *b.MaxLen)
 		return Bounds{}, err
 	}
-	if b.Max, err = numberTag(tag, ConstraintMax); err != nil {
+	b.Min, err = numberTag(tag, ConstraintMin)
+	if err != nil {
 		return Bounds{}, err
 	}
-	if b.Min != "" && b.Max != "" && compareDecimalText(b.Min, b.Max) > 0 {
-		return Bounds{}, fmt.Errorf("min %s exceeds max %s", b.Min, b.Max)
-	}
-	if b.MinItems, err = lengthTag(tag, ConstraintMinItems); err != nil {
+	b.Max, err = numberTag(tag, ConstraintMax)
+	if err != nil {
 		return Bounds{}, err
 	}
-	if b.MaxItems, err = lengthTag(tag, ConstraintMaxItems); err != nil {
+	matched := b.Min != "" && b.Max != "" && compareDecimalText(b.Min, b.Max) > 0
+	if matched {
+		err = fmt.Errorf("min %s exceeds max %s", b.Min, b.Max)
+		return Bounds{}, err
+	}
+	b.MinItems, err = lengthTag(tag, ConstraintMinItems)
+	if err != nil {
+		return Bounds{}, err
+	}
+	b.MaxItems, err = lengthTag(tag, ConstraintMaxItems)
+	if err != nil {
 		return Bounds{}, err
 	}
 	if b.MinItems != nil && b.MaxItems != nil && *b.MinItems > *b.MaxItems {
-		return Bounds{}, fmt.Errorf("minitems %d exceeds maxitems %d", *b.MinItems, *b.MaxItems)
+		err = fmt.Errorf("minitems %d exceeds maxitems %d", *b.MinItems, *b.MaxItems)
+		return Bounds{}, err
 	}
 	return b, nil
 }
@@ -122,9 +141,11 @@ func lengthTag(tag reflect.StructTag, name string) (*int, error) {
 	}
 	n, err := strconv.Atoi(text)
 	if err != nil || n < 0 {
-		return nil, fmt.Errorf("%s %q is not a non-negative integer", name, text)
+		err = fmt.Errorf("%s %q is not a non-negative integer", name, text)
+		return nil, err
 	}
-	return &n, nil
+	p := &n
+	return p, nil
 }
 
 func numberTag(tag reflect.StructTag, name string) (string, error) {
@@ -134,7 +155,8 @@ func numberTag(tag reflect.StructTag, name string) (string, error) {
 	}
 	canonical, err := parseDecimal(text)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", name, err)
+		err = fmt.Errorf("%s: %w", name, err)
+		return "", err
 	}
 	return canonical, nil
 }

@@ -33,19 +33,26 @@ type PoolSettings struct {
 func (s PoolSettings) check() error {
 	switch {
 	case s.MaxConns < 1:
-		return fmt.Errorf("max_conns: %d: must be at least 1", s.MaxConns)
+		err := fmt.Errorf("max_conns: %d: must be at least 1", s.MaxConns)
+		return err
 	case s.MinConns < 0 || s.MinConns > s.MaxConns:
-		return fmt.Errorf("min_conns: %d: must be from 0 to max_conns (%d)", s.MinConns, s.MaxConns)
+		err := fmt.Errorf("min_conns: %d: must be from 0 to max_conns (%d)", s.MinConns, s.MaxConns)
+		return err
 	case s.MaxConnLifetime <= 0:
-		return fmt.Errorf("max_conn_lifetime: %s: must be positive", s.MaxConnLifetime)
+		err := fmt.Errorf("max_conn_lifetime: %s: must be positive", s.MaxConnLifetime)
+		return err
 	case s.MaxConnLifetimeJitter < 0:
-		return fmt.Errorf("max_conn_lifetime_jitter: %s: must not be negative", s.MaxConnLifetimeJitter)
+		err := fmt.Errorf("max_conn_lifetime_jitter: %s: must not be negative", s.MaxConnLifetimeJitter)
+		return err
 	case s.MaxConnIdleTime <= 0:
-		return fmt.Errorf("max_conn_idle_time: %s: must be positive", s.MaxConnIdleTime)
+		err := fmt.Errorf("max_conn_idle_time: %s: must be positive", s.MaxConnIdleTime)
+		return err
 	case s.HealthCheckPeriod <= 0:
-		return fmt.Errorf("health_check_period: %s: must be positive", s.HealthCheckPeriod)
+		err := fmt.Errorf("health_check_period: %s: must be positive", s.HealthCheckPeriod)
+		return err
 	case s.ConnectTimeout <= 0:
-		return fmt.Errorf("connect_timeout: %s: must be positive", s.ConnectTimeout)
+		err := fmt.Errorf("connect_timeout: %s: must be positive", s.ConnectTimeout)
+		return err
 	}
 	return nil
 }
@@ -68,7 +75,8 @@ func PoolConfig(dsn string, settings PoolSettings) (*pgxpool.Config, error) {
 	}
 	for param := range connConfig.RuntimeParams {
 		if strings.HasPrefix(param, "pool_") {
-			return nil, fmt.Errorf("dsn: %s: the pool is set by the max_conns, min_conns and other pool settings", param)
+			err = fmt.Errorf("dsn: %s: the pool is set by the max_conns, min_conns and other pool settings", param)
+			return nil, err
 		}
 	}
 	poolConfig, err := pgxpool.ParseConfig(dsn)

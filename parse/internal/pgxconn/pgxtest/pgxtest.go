@@ -85,7 +85,8 @@ func NewServer(dsnEnv, requireEnv string, setup func(context.Context, *pgx.Conn)
 		defer cancel()
 		conn, err := pgx.ConnectConfig(ctx, config.ConnConfig)
 		if err != nil {
-			return nil, fmt.Errorf("reaching the server: %w", err)
+			err = fmt.Errorf("reaching the server: %w", err)
+			return nil, err
 		}
 		defer func() { _ = conn.Close(ctx) }()
 		if setup != nil {
@@ -107,7 +108,8 @@ func timeout() (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("%s=%q is no positive duration", TimeoutEnv, v)
+		err = fmt.Errorf("%s=%q is no positive duration", TimeoutEnv, v)
+		return 0, err
 	}
 	return d, nil
 }
@@ -167,11 +169,12 @@ func ClosePool(t testing.TB, pool *pgxpool.Pool) {
 // transaction reports each statement it sends to dbtest.OnStatement's hook
 // (announced).
 func CallerTx(wrap func(pgx.Tx) *parse.Tx) func(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error {
-	return func(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error {
-		return conn.Raw(func(driverConn any) (err error) {
+	callerTx := func(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query func(stmt string) ([]string, error)) error) error {
+		err := conn.Raw(func(driverConn any) (err error) {
 			c, ok := driverConn.(*stdlib.Conn)
 			if !ok {
-				return fmt.Errorf("conn is no pgx stdlib connection: %T", driverConn)
+				err = fmt.Errorf("conn is no pgx stdlib connection: %T", driverConn)
+				return err
 			}
 			pgxTx, err := c.Conn().Begin(ctx)
 			if err != nil {
@@ -179,15 +182,19 @@ func CallerTx(wrap func(pgx.Tx) *parse.Tx) func(ctx context.Context, conn *sql.C
 			}
 			tx := wrap(announced{Tx: pgxTx})
 			defer func() { err = errors.Join(err, tx.Rollback(context.WithoutCancel(ctx))) }()
-			return fn(tx, func(stmt string) ([]string, error) {
+			err = fn(tx, func(stmt string) ([]string, error) {
 				rows, err := pgxTx.Query(ctx, stmt)
 				if err != nil {
 					return nil, err
 				}
-				return pgx.CollectRows(rows, pgx.RowTo[string])
+				texts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+				return texts, err
 			})
+			return err
 		})
+		return err
 	}
+	return callerTx
 }
 
 // announced is a caller's pgx.Tx that reports each statement it sends to
@@ -202,7 +209,8 @@ func (c announced) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
 		// pgx refuses the batch itself once a hook has ended ctx.
 		_ = dbtest.Announce(ctx, q.SQL)
 	}
-	return c.Tx.SendBatch(ctx, b)
+	sendBatch := c.Tx.SendBatch(ctx, b)
+	return sendBatch
 }
 
 func (c announced) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -210,7 +218,8 @@ func (c announced) Exec(ctx context.Context, query string, args ...any) (pgconn.
 	if err != nil {
 		return pgconn.CommandTag{}, err
 	}
-	return c.Tx.Exec(ctx, query, args...)
+	tx, err := c.Tx.Exec(ctx, query, args...)
+	return tx, err
 }
 
 // PoolConfig creates a schema for the test, dropped at cleanup, and returns
@@ -294,10 +303,12 @@ func (s *Server) Database(t testing.TB) *pgxpool.Config {
 // it when the server is required.
 func (s *Server) RequireSet(t testing.TB) {
 	t.Helper()
-	if os.Getenv(s.dsnEnv) != "" {
+	getenv := os.Getenv(s.dsnEnv)
+	if getenv != "" {
 		return
 	}
-	if os.Getenv(s.requireEnv) == "1" {
+	text := os.Getenv(s.requireEnv)
+	if text == "1" {
 		t.Fatalf("pgxtest: %s is unset and %s=1 requires its server", s.dsnEnv, s.requireEnv)
 	}
 	t.Skipf("pgxtest: set %s to run its server's tests", s.dsnEnv)
@@ -324,7 +335,8 @@ func SimpleQuery(ctx context.Context, conn *sql.Conn, query string, args []any) 
 	err := conn.Raw(func(driverConn any) error {
 		c, ok := driverConn.(*stdlib.Conn)
 		if !ok {
-			return fmt.Errorf("pgxtest: not a pgx stdlib connection: %T", driverConn)
+			err := fmt.Errorf("pgxtest: not a pgx stdlib connection: %T", driverConn)
+			return err
 		}
 		if len(args) == 0 {
 			results, err := c.Conn().PgConn().Exec(ctx, query).ReadAll()
@@ -351,7 +363,8 @@ func SimpleQuery(ctx context.Context, conn *sql.Conn, query string, args []any) 
 				lines = append(lines, string(values[0]))
 			}
 		}
-		return rows.Err()
+		err = rows.Err()
+		return err
 	})
 	return lines, err
 }

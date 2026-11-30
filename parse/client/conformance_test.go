@@ -36,7 +36,10 @@ import (
 // tests use the standard library's and text where it has none.
 type decimalText string
 
-func (d decimalText) MarshalJSON() ([]byte, error) { return json.Marshal(string(d)) }
+func (d decimalText) MarshalJSON() ([]byte, error) {
+	data, err := json.Marshal(string(d))
+	return data, err
+}
 
 // confLine is an element of confEntity's lines.
 type confLine struct {
@@ -532,7 +535,10 @@ func classify(t *testing.T, path string, classes map[string][]string) {
 	}
 }
 
-func names[V any](m map[string]V) []string { return slices.Collect(maps.Keys(m)) }
+func names[V any](m map[string]V) []string {
+	collect := slices.Collect(maps.Keys(m))
+	return collect
+}
 
 func TestConformance_EveryCaseIsClassified(t *testing.T) {
 	classify(t, filterConformancePath, map[string][]string{

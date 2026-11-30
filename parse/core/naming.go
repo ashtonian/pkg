@@ -31,26 +31,36 @@ func SnakeCase(s string) string {
 		}
 		result = append(result, c+'a'-'A')
 	}
-	return string(result)
+	snakeCase := string(result)
+	return snakeCase
 }
 
 // acronymPlural reports s[i] the s that makes the acronym before it plural
 // and ends the word: the s of "IDs" in "userIDs" and "userIDsByTenant".
 func acronymPlural(s string, i int) bool {
-	return s[i] == 's' && (i+1 == len(s) || !isLowerASCII(s[i+1]))
+	ok := s[i] == 's' && (i+1 == len(s) || !isLowerASCII(s[i+1]))
+	return ok
 }
 
-func isUpperASCII(c byte) bool { return 'A' <= c && c <= 'Z' }
+func isUpperASCII(c byte) bool {
+	ok := 'A' <= c && c <= 'Z'
+	return ok
+}
 
-func isLowerASCII(c byte) bool { return 'a' <= c && c <= 'z' }
+func isLowerASCII(c byte) bool {
+	ok := 'a' <= c && c <= 'z'
+	return ok
+}
 
 // CamelCase converts PascalCase to camelCase: the first letter lowercase.
 func CamelCase(s string) string {
 	if len(s) == 0 {
 		return s
 	}
-	if first := s[0]; first >= 'A' && first <= 'Z' {
-		return string(first+32) + s[1:]
+	first := s[0]
+	if first >= 'A' && first <= 'Z' {
+		camelCase := string(first+32) + s[1:]
+		return camelCase
 	}
 	return s
 }
@@ -59,22 +69,34 @@ func CamelCase(s string) string {
 func PascalCase(s string) string { return s }
 
 // LowerCase converts s to lowercase, with no separators.
-func LowerCase(s string) string { return strings.ToLower(s) }
+func LowerCase(s string) string {
+	lowerCase := strings.ToLower(s)
+	return lowerCase
+}
 
 // TableConvention transforms a type name into a SQL table name.
 type TableConvention func(string) string
 
 // PluralSnake converts PascalCase to plural snake_case, "Product" to
 // "products": the default table convention.
-func PluralSnake(s string) string { return Pluralize(SnakeCase(s)) }
+func PluralSnake(s string) string {
+	pluralSnake := Pluralize(SnakeCase(s))
+	return pluralSnake
+}
 
 // Singular converts PascalCase to singular snake_case: "Product" to
 // "product".
-func Singular(s string) string { return SnakeCase(s) }
+func Singular(s string) string {
+	singular := SnakeCase(s)
+	return singular
+}
 
 // PluralCamel converts PascalCase to plural camelCase: "Product" to
 // "products".
-func PluralCamel(s string) string { return Pluralize(CamelCase(s)) }
+func PluralCamel(s string) string {
+	pluralCamel := Pluralize(CamelCase(s))
+	return pluralCamel
+}
 
 // Pluralize returns the English plural of a word by the regular rules: -y
 // after a consonant to -ies, -sis to -ses, a sibilant (-s, -x, -z, -ch,
@@ -93,17 +115,23 @@ func Pluralize(s string) string {
 		return s // already plural
 	case strings.HasSuffix(lower, "y"):
 		if len(lower) >= 2 && !isVowel(lower[len(lower)-2]) {
-			return s[:len(s)-1] + "ies"
+			pluralize := s[:len(s)-1] + "ies"
+			return pluralize
 		}
-		return s + "s"
+		pluralize := s + "s"
+		return pluralize
 	case strings.HasSuffix(lower, "sis"):
-		return s[:len(s)-2] + "es"
+		pluralize := s[:len(s)-2] + "es"
+		return pluralize
 	case strings.HasSuffix(lower, "z") && oneSyllableAfterVowel(lower):
-		return s + s[len(s)-1:] + "es"
+		pluralize := s + s[len(s)-1:] + "es"
+		return pluralize
 	case hasAnySuffix(lower, "s", "x", "z", "ch", "sh"):
-		return s + "es"
+		pluralize := s + "es"
+		return pluralize
 	default:
-		return s + "s"
+		pluralize := s + "s"
+		return pluralize
 	}
 }
 
@@ -129,7 +157,8 @@ func oneSyllableAfterVowel(lower string) bool {
 			groups++
 		}
 	}
-	return groups == 1
+	ok := groups == 1
+	return ok
 }
 
 func isVowel(b byte) bool {

@@ -30,7 +30,8 @@ import (
 func Example() {
 	// A server that answers in brotli when the client accepts it.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), httpx.EncodingBrotli) {
+		acceptEncoding := r.Header.Get("Accept-Encoding")
+		if !strings.Contains(acceptEncoding, httpx.EncodingBrotli) {
 			http.Error(w, "brotli not offered", http.StatusNotAcceptable)
 			return
 		}

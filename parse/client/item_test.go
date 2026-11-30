@@ -15,7 +15,10 @@ type sku string
 
 type failingText struct{}
 
-func (failingText) MarshalText() ([]byte, error) { return nil, errors.New("no text") }
+func (failingText) MarshalText() ([]byte, error) {
+	err := errors.New("no text")
+	return nil, err
+}
 
 func TestItemPath(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 500, time.FixedZone("", 2*60*60))
@@ -53,7 +56,8 @@ func TestItemPath(t *testing.T) {
 			got, err := ItemPath(tt.key...)
 			if tt.err != "" {
 				checkErrorIs(t, err, ErrKeyValue)
-				if err == nil || !strings.Contains(err.Error(), tt.err) {
+				unexpected := err == nil || !strings.Contains(err.Error(), tt.err)
+				if unexpected {
 					t.Errorf("got error %v, want one containing %q", err, tt.err)
 				}
 				return

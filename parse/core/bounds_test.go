@@ -20,7 +20,8 @@ func boundsOf(t *testing.T, goType reflect.Type, tag string) (core.Bounds, error
 	if err != nil {
 		return core.Bounds{}, err
 	}
-	return slices.Collect(walk.Fields())[0].Bounds(), nil
+	bounds := slices.Collect(walk.Fields())[0].Bounds()
+	return bounds, nil
 }
 
 func TestBounds_ReadFromTags(t *testing.T) {

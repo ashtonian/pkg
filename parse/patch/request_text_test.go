@@ -15,12 +15,13 @@ import (
 
 func requestTextSchema() *patch.PatchSchema {
 	ops := []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpAdd, patch.PatchOpRemove, patch.PatchOpCopy, patch.PatchOpMove, patch.PatchOpArrayAppend}
-	return newSchema("items", 20, map[string]*patch.PathSchema{
+	textSchema := newSchema("items", 20, map[string]*patch.PathSchema{
 		"/name":   {AllowedOps: ops, DataType: core.FieldTypeString, GoType: reflect.TypeFor[string](), SQLColumn: "name"},
 		"/doc":    {AllowedOps: ops, DataType: core.FieldTypeJSON, SQLColumn: "doc"},
 		"/doc/**": {AllowedOps: ops, DataType: core.FieldTypeAny},
 		"/tags":   {AllowedOps: ops, DataType: core.FieldTypeArray, GoType: reflect.TypeFor[[]string](), SQLColumn: "tags"},
 	})
+	return textSchema
 }
 
 // A patch's text — every string of its values, a document's member names,

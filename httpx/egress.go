@@ -28,7 +28,8 @@ type EgressPolicy struct {
 func NewEgressPolicy(allow ...netip.Prefix) *EgressPolicy {
 	p := &EgressPolicy{allow: slices.Clone(allow)}
 	for i, prefix := range p.allow {
-		if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		matched := prefix.Addr().Is4In6() && prefix.Bits() >= 96
+		if matched {
 			p.allow[i] = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).Masked()
 		}
 	}
@@ -48,11 +49,12 @@ func (p *EgressPolicy) Permits(addr netip.Addr) bool {
 			return true
 		}
 	}
-	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() &&
+	permits := addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() &&
 		!addr.IsLinkLocalUnicast() &&
 		!netip.MustParsePrefix("0.0.0.0/8").Contains(addr) &&
 		!netip.MustParsePrefix("100.64.0.0/10").Contains(addr) &&
 		!netip.MustParsePrefix("fec0::/10").Contains(addr)
+	return permits
 }
 
 // CheckURL validates an absolute HTTP(S) URL and refuses blocked literal IPs.
@@ -60,15 +62,19 @@ func (p *EgressPolicy) Permits(addr netip.Addr) bool {
 // Errors contain no URL path, credentials or query.
 func (p *EgressPolicy) CheckURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || p == nil {
-		return fmt.Errorf("%w: invalid HTTP destination", ErrDestinationRefused)
+	failed := err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || p == nil
+	if failed {
+		err = fmt.Errorf("%w: invalid HTTP destination", ErrDestinationRefused)
+		return err
 	}
 	addr, parseErr := netip.ParseAddr(u.Hostname())
 	if parseErr == nil && !p.Permits(addr) {
-		return fmt.Errorf("%w: %s", ErrDestinationRefused, addr)
+		err = fmt.Errorf("%w: %s", ErrDestinationRefused, addr)
+		return err
 	}
 	if parseErr != nil && strings.HasPrefix(u.Host, "[") {
-		return fmt.Errorf("%w: invalid IP literal", ErrDestinationRefused)
+		err = fmt.Errorf("%w: invalid IP literal", ErrDestinationRefused)
+		return err
 	}
 	return nil
 }
@@ -78,9 +84,10 @@ func (p *EgressPolicy) CheckURL(raw string) error {
 // option order cannot replace the policy. The returned transport must not have
 // its dial or proxy fields changed after construction.
 func WithEgressPolicy(p *EgressPolicy) BaseOption {
-	return func(cfg *baseConfig) {
+	baseOption := func(cfg *baseConfig) {
 		cfg.egress, cfg.egressSet = p, true
 	}
+	return baseOption
 }
 
 func (p *EgressPolicy) guard(d *net.Dialer) {
@@ -90,13 +97,16 @@ func (p *EgressPolicy) guard(d *net.Dialer) {
 		host, _, err := net.SplitHostPort(address)
 		addr, parseErr := netip.ParseAddr(host)
 		if err != nil || parseErr != nil || !p.Permits(addr) {
-			return fmt.Errorf("%w: %s", ErrDestinationRefused, address)
+			err = fmt.Errorf("%w: %s", ErrDestinationRefused, address)
+			return err
 		}
 		if controlContext != nil {
-			return controlContext(ctx, network, address, conn)
+			err = controlContext(ctx, network, address, conn)
+			return err
 		}
 		if control != nil {
-			return control(network, address, conn)
+			err = control(network, address, conn)
+			return err
 		}
 		return nil
 	}

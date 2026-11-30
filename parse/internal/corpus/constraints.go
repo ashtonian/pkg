@@ -70,7 +70,10 @@ func composeConstraints(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
 		deleted := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		text := func(name string) sqlColumn { return column[string](name).required() }
+		text := func(name string) sqlColumn {
+			text := column[string](name).required()
+			return text
+		}
 		// 1-3 are t1's (3 deleted), 4-6 t2's (6 deleted).
 		b.load(t, db, sqlTable{name: "items", key: []string{"id"}, columns: []sqlColumn{column[int64]("id").required(), text("tenant_id"), text("owner"), column[time.Time]("deleted_at")}},
 			[][]any{{1, "t1", "ann", nil}, {2, "t1", "bob", nil}, {3, "t1", "ann", deleted}, {4, "t2", "ann", nil}, {5, "t2", "bob", nil}, {6, "t2", "ann", deleted}})
@@ -98,7 +101,8 @@ func composeConstraints(t *testing.T, engine Engine) {
 		floor := filter.RepositoryScope{TenantColumn: "tenant_id", TenantID: "t1", DeleteColumn: "deleted_at"}
 		ids := func(t *testing.T, pc *filter.PolicyConstraints) []int64 {
 			t.Helper()
-			return policyIDs(t, b, db, schema, pc)
+			ids := policyIDs(t, b, db, schema, pc)
+			return ids
 		}
 		tests := []struct {
 			name       string
@@ -145,11 +149,13 @@ func policyIDs(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSc
 	if b.engine == Memory {
 		ast, err := filter.ApplyPolicyConstraints(schema, nil, pc)
 		require.NoError(t, err)
-		return b.selectedInts(t, db, schema, ast, "id")
+		iDs := b.selectedInts(t, db, schema, ast, "id")
+		return iDs
 	}
 	res, err := mustListQuery(t, schema, nil, b.dialect).Build(filter.ListPolicy(pc))
 	require.NoError(t, err)
-	return dbtest.QueryRows[int64](t, db, "SELECT items.id FROM items "+res.Fragment, res.Args...)
+	iDs := dbtest.QueryRows[int64](t, db, "SELECT items.id FROM items "+res.Fragment, res.Args...)
+	return iDs
 }
 
 func withDeleted(s filter.RepositoryScope) filter.RepositoryScope {
@@ -192,7 +198,8 @@ func keyWhere(t *testing.T, d filter.Dialect, c *filter.PolicyConstraint) (*filt
 	if err != nil {
 		return nil, err
 	}
-	return filter.NewSQLBuilder(stockSchema(), d).Build(ast)
+	where, err := filter.NewSQLBuilder(stockSchema(), d).Build(ast)
+	return where, err
 }
 
 // keyQuantities is the qty of each stock item c admits on db, ascending.
@@ -200,7 +207,8 @@ func keyQuantities(t *testing.T, b sqlBackend, db *sql.DB, c *filter.PolicyConst
 	t.Helper()
 	ast, err := filter.ApplyPolicyConstraints(stockSchema(), nil, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{c}})
 	require.NoError(t, err)
-	return b.selectedInts(t, db, stockSchema(), ast, "qty")
+	quantities := b.selectedInts(t, db, stockSchema(), ast, "qty")
+	return quantities
 }
 
 // A key set selects the rows whose columns together equal one key, not the
@@ -249,7 +257,8 @@ func keyConstraintEmptySetAdmitsNoRow(t *testing.T, engine Engine) {
 				ast, err := filter.ApplyPolicyConstraints(stockSchema(), nil, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{c}})
 				require.NoError(t, err)
 				truth, err := filter.Evaluate(ast.Root, filter.RowFunc(func(f *filter.FieldSchema) (any, bool, error) {
-					return map[string]any{"warehouse_id": "w1", "sku": "a"}[f.Column], true, nil
+					v := map[string]any{"warehouse_id": "w1", "sku": "a"}[f.Column]
+					return v, true, nil
 				}))
 				require.NoError(t, err)
 				assert.Equal(t, filter.False, truth)
@@ -261,7 +270,10 @@ func keyConstraintEmptySetAdmitsNoRow(t *testing.T, engine Engine) {
 // stockCode is a codec: the driver binds and stores it upper-cased.
 type stockCode string
 
-func (c stockCode) Value() (driver.Value, error) { return strings.ToUpper(string(c)), nil }
+func (c stockCode) Value() (driver.Value, error) {
+	upper := strings.ToUpper(string(c))
+	return upper, nil
+}
 
 // A policy's Go values name what the driver stores for them: a key
 // position, a scalar operand and a set member that is a codec, a NULL-able
@@ -275,7 +287,10 @@ func policyStoredValues(t *testing.T, engine Engine) {
 		b.load(t, db, stockTable(), recordRows(t, stockTable(), rows))
 		b = b.typed(t, db)
 		key := []string{"warehouse_id", "sku"}
-		scanned := func(v any) *any { return &v }
+		scanned := func(v any) *any {
+			scanned := &v
+			return scanned
+		}
 		for _, tc := range []struct {
 			name string
 			c    *filter.PolicyConstraint

@@ -12,7 +12,10 @@ import (
 type Code string
 
 // Error makes a Code an errors.Is target.
-func (c Code) Error() string { return string(c) }
+func (c Code) Error() string {
+	msg := string(c)
+	return msg
+}
 
 // The codes parse answers (parse.Codes), named as parse's core package names
 // them. This module's tests hold the list equal to the server's catalog
@@ -83,7 +86,8 @@ type Error struct {
 func DecodeError(status int, body []byte) *Error {
 	refused := &Error{Status: status}
 	var members map[string]json.RawMessage
-	if json.Unmarshal(body, &members) != nil {
+	err := json.Unmarshal(body, &members)
+	if err != nil {
 		return refused
 	}
 	var code, message string
@@ -108,7 +112,8 @@ func decodeMember[T any](members map[string]json.RawMessage, name string, v *T) 
 		return false
 	}
 	var decoded T
-	if json.Unmarshal(raw, &decoded) != nil {
+	err := json.Unmarshal(raw, &decoded)
+	if err != nil {
 		return false
 	}
 	*v = decoded
@@ -138,11 +143,13 @@ func (e *Error) Error() string {
 	if e.Index != nil {
 		fmt.Fprintf(&b, " in operation %d", *e.Index)
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
 // Is reports whether target is e's Code.
 func (e *Error) Is(target error) bool {
 	code, ok := target.(Code)
-	return ok && code != "" && code == e.Code
+	matched := ok && code != "" && code == e.Code
+	return matched
 }

@@ -122,7 +122,8 @@ func (b sqlBackend) sqlOnly(t *testing.T, reason string) {
 func (b sqlBackend) tableRows(t *testing.T, db *sql.DB, table string, columns ...string) [][]any {
 	t.Helper()
 	if b.engine != Memory {
-		return dbtest.QueryRows[[]any](t, db, "SELECT "+b.quoteIdents(columns)+" FROM "+b.dialect.QuoteIdent(table))
+		tableRows := dbtest.QueryRows[[]any](t, db, "SELECT "+b.quoteIdents(columns)+" FROM "+b.dialect.QuoteIdent(table))
+		return tableRows
 	}
 	rows, err := storeOf(t, db).Rows(t.Context(), table)
 	require.NoError(t, err)
@@ -160,7 +161,8 @@ func storeRows(t testing.TB, table sqlTable, rows [][]any) []map[string]any {
 			v, err := core.Deref(v)
 			require.NoError(t, err)
 			rv := reflect.ValueOf(v)
-			if (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) && rv.IsNil() {
+			matched := (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map) && rv.IsNil()
+			if matched {
 				v = nil
 			}
 			kind := table.columns[i].kind.Type

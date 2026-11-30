@@ -42,16 +42,28 @@ type Step struct {
 }
 
 // Field selects a visible logical field name, including names outside text syntax.
-func Field(name string) Step { return Step{kind: FieldKind, name: name} }
+func Field(name string) Step {
+	field := Step{kind: FieldKind, name: name}
+	return field
+}
 
 // Key retains the exact Go map-key type and ordinary reference semantics.
-func Key(key any) Step { return Step{kind: KeyKind, key: key} }
+func Key(key any) Step {
+	step := Step{kind: KeyKind, key: key}
+	return step
+}
 
 // Index selects an existing slice or array element; it does not permit growth.
-func Index(index int) Step { return Step{kind: IndexKind, index: index} }
+func Index(index int) Step {
+	step := Step{kind: IndexKind, index: index}
+	return step
+}
 
 // Deref selects the value inside one pointer or interface, including at a terminal.
-func Deref() Step { return Step{kind: DerefKind} }
+func Deref() Step {
+	deref := Step{kind: DerefKind}
+	return deref
+}
 
 // Kind identifies which of Name, Key or Index describes the step.
 func (s Step) Kind() Kind { return s.kind }
@@ -69,19 +81,29 @@ func (s Step) Index() int { return s.index }
 type Path struct{ steps []Step }
 
 // Of copies the steps into a path. Map keys retain their own reference semantics.
-func Of(steps ...Step) Path { return Path{steps: append([]Step(nil), steps...)} }
+func Of(steps ...Step) Path {
+	path := Path{steps: append([]Step(nil), steps...)}
+	return path
+}
 
 // Len returns the number of explicit steps; the root path has length zero.
-func (p Path) Len() int { return len(p.steps) }
+func (p Path) Len() int {
+	n := len(p.steps)
+	return n
+}
 
 // Steps returns a detached slice; modifying it does not change the path.
-func (p Path) Steps() []Step { return append([]Step(nil), p.steps...) }
+func (p Path) Steps() []Step {
+	steps := append([]Step(nil), p.steps...)
+	return steps
+}
 
 // Append returns a new path without changing p.
 func (p Path) Append(steps ...Step) Path {
 	result := make([]Step, 0, len(p.steps)+len(steps))
 	result = append(result, p.steps...)
-	return Path{steps: append(result, steps...)}
+	path := Path{steps: append(result, steps...)}
+	return path
 }
 
 // MarshalText returns the lossless text form, or ErrUnrepresentable for steps
@@ -118,10 +140,12 @@ func (p Path) MarshalText() ([]byte, error) {
 			return nil, ErrUnrepresentable
 		}
 	}
-	if out.Len() > MaxTextBytes {
+	outLen := out.Len()
+	if outLen > MaxTextBytes {
 		return nil, ErrLimit
 	}
-	return []byte(out.String()), nil
+	text := []byte(out.String())
+	return text, nil
 }
 
 // Parse accepts fields, quoted string keys, and non-negative indexes, including
@@ -199,7 +223,8 @@ func Parse(text string) (Path, error) {
 			return Path{}, ErrSyntax
 		}
 	}
-	return Path{steps: steps}, nil
+	path := Path{steps: steps}
+	return path, nil
 }
 
 func identifier(name string) bool {

@@ -28,7 +28,7 @@ type GeoRecord struct {
 // which float8 reads, so their points are near, in and on nothing; m's
 // strings are hexadecimal (16, 16). Only a to k declare a pos.
 func GeoRecords() []GeoRecord {
-	return []GeoRecord{
+	geoRecords := []GeoRecord{
 		geoRecord("a", `{"lat":10,"lon":10}`, `{"y":10,"x":10}`),
 		geoRecord("b", `{"lat":"10","lon":" 10 "}`, `{"y":"10","x":"10"}`),
 		geoRecord("c", `{"lat":10}`, `{"y":10}`),
@@ -44,15 +44,18 @@ func GeoRecords() []GeoRecord {
 		geoRecord("n", `{"lat":"Infinity","lon":10}`, `{}`),
 		geoRecord("o", `{"lat":50,"lon":10,"lat":10}`, `{}`),
 	}
+	return geoRecords
 }
 
 func geoRecord(id, loc, pos string) GeoRecord {
-	return GeoRecord{ID: id, Loc: json.RawMessage(loc), Pos: json.RawMessage(pos)}
+	record := GeoRecord{ID: id, Loc: json.RawMessage(loc), Pos: json.RawMessage(pos)}
+	return record
 }
 
 // GeoCases are geo filters on GeoRecords and the rows each matches.
 func GeoCases() []Case {
-	return slices.Clone(geoCases)
+	cases := slices.Clone(geoCases)
+	return cases
 }
 
 var geoCases = []Case{
@@ -74,7 +77,8 @@ var geoCases = []Case{
 
 // GeoSchema returns GeoRecord's generated filter schema.
 func GeoSchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[GeoRecord](core.NewSchemaGenerator())
+	geoSchema, err := filter.GenerateFilterSchema[GeoRecord](core.NewSchemaGenerator())
+	return geoSchema, err
 }
 
 // RunGeo evaluates every GeoCases case on backend, which evaluates against

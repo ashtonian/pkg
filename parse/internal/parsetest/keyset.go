@@ -22,7 +22,8 @@ func ResumeKeyValue(t *testing.T, key filter.CursorKey, raw any) any {
 	token, err := filter.DecodeCursor(encoded)
 	require.NoError(t, err, "%#v", raw)
 	require.NoError(t, filter.ValidateCursor(token, []filter.CursorKey{key}), "%#v minted %#v", raw, v)
-	return token.Fields[0].Value
+	resumeKeyValue := token.Fields[0].Value
+	return resumeKeyValue
 }
 
 // KeyValue is raw's value for key, as a cursor minted at raw carries it:
@@ -33,7 +34,8 @@ func KeyValue(t *testing.T, key filter.CursorKey, raw any) any {
 	require.NoError(t, err)
 	v, err := order.Read(raw)
 	require.NoError(t, err, "%#v", raw)
-	return order.Value(v)
+	keyValue := order.Value(v)
+	return keyValue
 }
 
 // MeasureRow is a row whose document's number member n a float path sorts

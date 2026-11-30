@@ -19,18 +19,25 @@ import (
 
 type textCount int64
 
-func (c textCount) MarshalText() ([]byte, error) { return []byte(strconv.FormatInt(int64(c), 10)), nil }
+func (c textCount) MarshalText() ([]byte, error) {
+	text := []byte(strconv.FormatInt(int64(c), 10))
+	return text, nil
+}
 
 type jsonCount int64
 
-func (c jsonCount) MarshalJSON() ([]byte, error) { return []byte(strconv.FormatInt(int64(c), 10)), nil }
+func (c jsonCount) MarshalJSON() ([]byte, error) {
+	data := []byte(strconv.FormatInt(int64(c), 10))
+	return data, nil
+}
 
 // jsonToCount marshals itself through encoding/json/v2's method, which
 // encoding/json honours as it does MarshalJSON.
 type jsonToCount int64
 
 func (c jsonToCount) MarshalJSONTo(enc *jsontext.Encoder) error {
-	return enc.WriteToken(jsontext.Int(int64(c)))
+	err := enc.WriteToken(jsontext.Int(int64(c)))
+	return err
 }
 
 type countPtr *int64

@@ -301,13 +301,22 @@ func TestDeclarationPolicy_GeneratorsAgreeWithLoad(t *testing.T) {
 	assert.Contains(t, loadErr.Error(), `field Port of config.misspeltDefault has tag key "defualt"; did you mean "default"?`)
 	var out bytes.Buffer
 	for name, generate := range map[string]func() error{
-		"Usage":         func() error { _, err := Usage[misspeltDefault]("APP"); return err },
-		"PrintUsage":    func() error { return PrintUsage[misspeltDefault]("APP", WithWriter(&out)) },
-		"JSONSchema":    func() error { _, err := JSONSchema[misspeltDefault](); return err },
-		"PrintTemplate": func() error { return PrintTemplate[misspeltDefault]("APP", WithWriter(&out)) },
-		"PrintEnv":      func() error { return PrintEnv(misspeltDefault{}, "APP", WithWriter(&out)) },
-		"Diff":          func() error { _, err := Diff(&misspeltDefault{}, &misspeltDefault{Port: 1}); return err },
-		"CanonicalKey":  func() error { _, err := CanonicalKey[misspeltDefault]("port"); return err },
+		"Usage": func() error { _, err := Usage[misspeltDefault]("APP"); return err },
+		"PrintUsage": func() error {
+			err := PrintUsage[misspeltDefault]("APP", WithWriter(&out))
+			return err
+		},
+		"JSONSchema": func() error { _, err := JSONSchema[misspeltDefault](); return err },
+		"PrintTemplate": func() error {
+			err := PrintTemplate[misspeltDefault]("APP", WithWriter(&out))
+			return err
+		},
+		"PrintEnv": func() error {
+			err := PrintEnv(misspeltDefault{}, "APP", WithWriter(&out))
+			return err
+		},
+		"Diff":         func() error { _, err := Diff(&misspeltDefault{}, &misspeltDefault{Port: 1}); return err },
+		"CanonicalKey": func() error { _, err := CanonicalKey[misspeltDefault]("port"); return err },
 		"DecodeEdits": func() error {
 			_, err := DecodeEdits[misspeltDefault](t.Context(), nil, map[string]any{"port": 1})
 			return err

@@ -86,7 +86,8 @@ import (
 // Pass the provider to config.WithOverrideProvider with a nil parser, or use
 // [WithOverrides].
 func New(ctx *kong.Context, mapping map[string]string) koanf.Provider {
-	return provider{ctx: ctx, mapping: mapping}
+	v := provider{ctx: ctx, mapping: mapping}
+	return v
 }
 
 // provider reads typed flags: through a name mapping (New), or as values
@@ -106,7 +107,8 @@ func (p provider) Read() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return confmap.Provider(values, ".").Read()
+	entries, err := confmap.Provider(values, ".").Read()
+	return entries, err
 }
 
 // ReadWithOrigins returns what Read does, and the flag behind each key.
@@ -134,15 +136,18 @@ func (p provider) read() (values map[string]any, flags map[string]string, err er
 	if p.ctx == nil {
 		return p.values, p.flags, nil
 	}
-	if unknown := unknownFlags(p.ctx.Model.Node, p.mapping); len(unknown) > 0 {
-		return nil, nil, fmt.Errorf("kongprovider: the CLI has no flag named %s", strings.Join(unknown, ", "))
+	unknown := unknownFlags(p.ctx.Model.Node, p.mapping)
+	if len(unknown) > 0 {
+		err = fmt.Errorf("kongprovider: the CLI has no flag named %s", strings.Join(unknown, ", "))
+		return nil, nil, err
 	}
 	values, flags = make(map[string]any), make(map[string]string)
 	for _, el := range p.ctx.Path {
 		if el.Flag == nil || el.Resolved {
 			continue
 		}
-		if key, ok := p.mapping[el.Flag.Name]; ok {
+		key, ok := p.mapping[el.Flag.Name]
+		if ok {
 			values[key] = listElements(el.Flag, el.Flag.Target).Interface()
 			flags[key] = el.Flag.Name
 		}
@@ -151,7 +156,8 @@ func (p provider) read() (values map[string]any, flags map[string]string, err er
 }
 
 func (provider) ReadBytes() ([]byte, error) {
-	return nil, errors.New("kongprovider: the provider returns a map; load it without a parser")
+	err := errors.New("kongprovider: the provider returns a map; load it without a parser")
+	return nil, err
 }
 
 // WithOverrides returns a config.Option that loads [New]'s provider as an
@@ -167,7 +173,8 @@ func (provider) ReadBytes() ([]byte, error) {
 //	}
 //	cfg, err := config.Load[AppConfig](ctx, kongprovider.WithOverrides(kctx, mapping))
 func WithOverrides(ctx *kong.Context, mapping map[string]string) config.Option {
-	return config.WithOverrideProvider(New(ctx, mapping), nil)
+	option := config.WithOverrideProvider(New(ctx, mapping), nil)
+	return option
 }
 
 // WithOverridesFromStruct loads, as overrides, every flag typed on the
@@ -195,7 +202,8 @@ func WithOverrides(ctx *kong.Context, mapping map[string]string) config.Option {
 // fail with config.ErrKey. Both errors also match config.ErrSource during loading.
 func WithOverridesFromStruct[T any](ctx *kong.Context, cfg *T) config.Option {
 	values, flags, err := typedValues(ctx, cfg)
-	return config.WithOverrideProvider(provider{values: values, flags: flags, err: err}, nil)
+	option := config.WithOverrideProvider(provider{values: values, flags: flags, err: err}, nil)
+	return option
 }
 
 // HelpFromConfig returns a Kong option that describes each flag that writes
@@ -228,10 +236,11 @@ func WithOverridesFromStruct[T any](ctx *kong.Context, cfg *T) config.Option {
 // describe the flags themselves.
 func HelpFromConfig[T any](cfg *T, envPrefixes ...string) kong.Option {
 	envPrefixes = slices.Clone(envPrefixes)
-	return kong.PostBuild(func(k *kong.Kong) error {
+	helpFromConfig := kong.PostBuild(func(k *kong.Kong) error {
 		_, err := describeFlags(k, cfg, envPrefixes)
 		return err
 	})
+	return helpFromConfig
 }
 
 // describeFlags describes every flag of the CLI k built that writes a field
@@ -247,7 +256,8 @@ func describeFlags[T any](k *kong.Kong, cfg *T, envPrefixes []string) (map[*kong
 		return nil, err
 	}
 	for _, fl := range flags {
-		if f, ok := fields[fl]; ok {
+		f, ok := fields[fl]
+		if ok {
 			describe(fl, f, defaults[f.Path], envPrefixes)
 		}
 	}
@@ -283,7 +293,8 @@ func describe(fl *kong.Flag, f config.Field, def flagDefault, envPrefixes []stri
 	}
 	fl.Tag.Envs, fl.Envs = nil, nil
 	hints := []string{"config: " + f.Path}
-	if envs := f.EnvVars(envPrefixes...); len(envs) > 0 {
+	envs := f.EnvVars(envPrefixes...)
+	if len(envs) > 0 {
 		hints = append(hints, "env: "+strings.Join(envs, ", "))
 	}
 	switch {
@@ -298,7 +309,8 @@ func describe(fl *kong.Flag, f config.Field, def flagDefault, envPrefixes []stri
 	case fl.Default != def.text:
 		// A Defaulter sets another default at this path than the tag Kong shows.
 		fl.PlaceHolder = def.text
-		if fl.Target.Kind() == reflect.String {
+		kind := fl.Target.Kind()
+		if kind == reflect.String {
 			fl.PlaceHolder = strconv.Quote(def.text)
 		}
 	}
@@ -328,14 +340,16 @@ func fieldsOfFlags[T any](cfg *T, flags []*kong.Flag) (map[*kong.Flag]config.Fie
 // writes a field of cfg, keyed by that field's key, and names the flag.
 func typedValues[T any](ctx *kong.Context, cfg *T) (map[string]any, map[string]string, error) {
 	if cfg == nil {
-		return nil, nil, errors.New("kongprovider: nil config")
+		err := errors.New("kongprovider: nil config")
+		return nil, nil, err
 	}
 	fields, err := fieldsOfFlags(cfg, allFlags(ctx.Model.Node))
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(fields) == 0 {
-		return nil, nil, errNoFlag(ctx.Model.Name)
+		err = errNoFlag(ctx.Model.Name)
+		return nil, nil, err
 	}
 	values, flags := make(map[string]any), make(map[string]string)
 	for _, el := range ctx.Path {
@@ -358,7 +372,8 @@ func typedValues[T any](ctx *kong.Context, cfg *T) (map[string]any, map[string]s
 // split (sep:"none") and any other value are returned as they are; a list
 // that changes is a new slice, never v's storage.
 func listElements(fl *kong.Flag, v reflect.Value) reflect.Value {
-	if fl.Tag.Sep == -1 || v.Kind() != reflect.Slice || v.Type().Elem().Kind() != reflect.String {
+	matched := fl.Tag.Sep == -1 || v.Kind() != reflect.Slice || v.Type().Elem().Kind() != reflect.String
+	if matched {
 		return v
 	}
 	parts := make([]string, v.Len())
@@ -391,7 +406,10 @@ func unknownFlags(n *kong.Node, mapping map[string]string) []string {
 	flags := allFlags(n)
 	var unknown []string
 	for name := range mapping {
-		if !slices.ContainsFunc(flags, func(fl *kong.Flag) bool { return fl.Name == name }) {
+		if !slices.ContainsFunc(flags, func(fl *kong.Flag) bool {
+			ok := fl.Name == name
+			return ok
+		}) {
 			unknown = append(unknown, "--"+name)
 		}
 	}

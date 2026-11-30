@@ -21,7 +21,8 @@ import (
 func TestBrotliHTTPInteroperability(t *testing.T) {
 	payload := strings.Repeat("a compressible HTTP body ", 100)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "br") || r.Header.Get("Content-Encoding") != "br" {
+		unexpected := !strings.Contains(r.Header.Get("Accept-Encoding"), "br") || r.Header.Get("Content-Encoding") != "br"
+		if unexpected {
 			t.Error("missing brotli negotiation or request encoding")
 		}
 		body, err := httpx.ReadAtMost(wire.NewReader(r.Body), 1<<20)
@@ -35,10 +36,12 @@ func TestBrotliHTTPInteroperability(t *testing.T) {
 		}
 		w.Header().Set("Content-Encoding", "br")
 		writer := wire.NewWriter(w)
-		if _, err := writer.Write(body); err != nil {
+		_, err = writer.Write(body)
+		if err != nil {
 			t.Error(err)
 		}
-		if err := writer.Close(); err != nil {
+		err = writer.Close()
+		if err != nil {
 			t.Error(err)
 		}
 	}))
@@ -74,7 +77,8 @@ func TestBrotliHTTPInteroperability(t *testing.T) {
 			}
 			defer resp.Body.Close()
 			body, err := httpx.ReadAtMost(resp.Body, 1<<20)
-			if err != nil || string(body) != payload || !resp.Uncompressed || resp.Header.Get("Content-Encoding") != "" {
+			unexpected := err != nil || string(body) != payload || !resp.Uncompressed || resp.Header.Get("Content-Encoding") != ""
+			if unexpected {
 				t.Errorf("decoded response: length=%d uncompressed=%v err=%v", len(body), resp.Uncompressed, err)
 			}
 		})
@@ -87,10 +91,12 @@ func TestBrotliDecodedBodyLimit(t *testing.T) {
 		w.Header().Set("Content-Encoding", "br")
 		w.Header().Set("Content-Type", "application/json")
 		writer := wire.NewWriter(w)
-		if _, err := writer.Write([]byte(`{"message":"` + strings.Repeat("a", 4096) + `"}`)); err != nil {
+		_, err := writer.Write([]byte(`{"message":"` + strings.Repeat("a", 4096) + `"}`))
+		if err != nil {
 			t.Error(err)
 		}
-		if err := writer.Close(); err != nil {
+		err = writer.Close()
+		if err != nil {
 			t.Error(err)
 		}
 	}))

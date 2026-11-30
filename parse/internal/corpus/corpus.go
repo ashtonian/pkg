@@ -41,11 +41,17 @@ type sqlCase struct {
 
 // listedOn reports whether the case is a subtest of Run on an engine of
 // kind k: every case but one for other engines alone (only).
-func (c sqlCase) listedOn(k Kind) bool { return len(c.only) == 0 || slices.Contains(c.only, k) }
+func (c sqlCase) listedOn(k Kind) bool {
+	listedOn := len(c.only) == 0 || slices.Contains(c.only, k)
+	return listedOn
+}
 
 // runsOn reports whether the case runs on an engine of kind k: listed
 // there, and not skipped for needing SQL the Memory engine has none of.
-func (c sqlCase) runsOn(k Kind) bool { return c.listedOn(k) && (k != Memory || c.sqlOnly == "") }
+func (c sqlCase) runsOn(k Kind) bool {
+	runsOn := c.listedOn(k) && (k != Memory || c.sqlOnly == "")
+	return runsOn
+}
 
 // filtersOn is the capabilities of filtering fields of each type in types.
 func filtersOn(types ...core.FieldType) []Capability {
@@ -107,6 +113,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildFacetQuery_RoundTrip_PerFacetLimit", run: buildFacetQueryRoundTripPerFacetLimit},
 		{name: "BuildFacetQuery_RoundTrip_TenantScoped", run: buildFacetQueryRoundTripTenantScoped},
 		{name: "NumberKeys", run: numberKeys},
+		{name: "RangeFacet_FractionalBounds", covers: []Capability{Facets}, run: rangeFacetFractionalBounds},
 		{name: "PathFacets", covers: []Capability{PathFacets}, run: pathFacets},
 
 		{name: "DecimalMatrix", covers: []Capability{filterOn(core.FieldTypeDecimal), Facets}, run: decimalMatrix},
@@ -134,12 +141,26 @@ func sqlCases() []sqlCase {
 		{name: "ReservedIdentifiers", covers: []Capability{Search}, run: reservedIdentifiers},
 
 		{name: "BuildIncludeQuery_TextKeysUseCodePointOrder", run: buildIncludeQueryTextKeysUseCodePointOrder},
+		{name: "ExpandReads_TableColumnsOfComputedNames", sqlOnly: "runs an expansion's statement over a table holding columns of its computed columns' names", run: expandReadsTableColumnsOfComputedNames},
+		{name: "ExpandReads_TargetKeyCollation", only: []Kind{SQLite}, run: expandReadsTargetKeyCollation},
+		{name: "ExpandReads_TermsReadTheTableAlone", sqlOnly: "runs an expansion's statement with computed columns of the related table", run: expandReadsTermsReadTheTableAlone},
+		{name: "IncludeReads_EachOwnerOnce", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsEachOwnerOnce},
+		{name: "IncludeReads_IntegerOwnersOfTextColumns", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsIntegerOwnersOfTextColumns},
+		// Not CockroachDB: its key columns are of a NOT NULL domain, and
+		// CockroachDB reads no text parameter as a domain (XX000,
+		// "unsupported OID … with format code FormatText"), so the
+		// fixture's own insert fails.
+		{name: "IncludeReads_KeyColumnsAlone", only: []Kind{Postgres}, run: includeReadsKeyColumnsAlone},
+		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
+		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
 		{name: "RelationE2E_Facet_TenantScoped", covers: []Capability{RelationFacets}, run: relationE2EFacetTenantScoped},
 		{name: "RelationE2E_Filter_CrossTenantBlocked", covers: []Capability{Tenants}, run: relationE2EFilterCrossTenantBlocked},
 		{name: "RelationE2E_Filter_TenantScopedJunction", covers: []Capability{RelationFilters}, run: relationE2EFilterTenantScopedJunction},
 		{name: "RelationE2E_Include_CapPerOwner", covers: []Capability{Includes}, run: relationE2EIncludeCapPerOwner},
 		{name: "RelationE2E_Include_TenantScoped", covers: []Capability{Includes}, run: relationE2EIncludeTenantScoped},
 		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: relationE2EPatchReplaceAddRemoveAtomic},
+		{name: "RelationReads_TargetKeySpellings", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationReadsTargetKeySpellings},
+		{name: "RelationWrites_TargetKeySpelling", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationWritesTargetKeySpelling},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
 		{name: "CompositeKeyPaging", covers: []Capability{CompositeKeys}, run: compositeKeyPaging},
@@ -188,6 +209,11 @@ func sqlCases() []sqlCase {
 		{name: "ComposedPatch_ApplyAgreesWithTheDatabase", sqlOnly: "holds ComposedPatch.Apply, which the memory engine's updates run, to the update a SQL database runs", covers: patchOps(patch.Ops()...), run: composedPatchApplyAgreesWithTheDatabase},
 
 		{name: "RenderRelationOp_Executes", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpExecutes},
+		{name: "RenderRelationOp_FindsKeysByTheirColumnsText", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpFindsKeysByTheirColumnsText},
+		// Not CockroachDB: the junction's columns are of NOT NULL domains,
+		// and CockroachDB reads no text parameter as a domain (XX000), so
+		// the pair insert patch.RenderRelationOp writes fails there.
+		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: []Kind{Postgres}, run: renderRelationOpWritesThePairColumnsAlone},
 
 		{name: "CanonicalOrder", run: canonicalOrder},
 		{name: "CanonicalOrder_SQLiteTimeColumns", only: []Kind{SQLite}, run: canonicalOrderSQLiteTimeColumns},
@@ -268,10 +294,13 @@ func sqlCases() []sqlCase {
 		{name: "DecimalSQL", run: decimalSQL},
 		{name: "DecimalSQL_PostgresIsExact", only: []Kind{Postgres, Cockroach}, run: decimalSQLPostgresIsExact},
 		{name: "ExactIntegers", run: exactIntegers},
+		{name: "IntegersBeyondStorage", covers: []Capability{filterOn(core.FieldTypeInt), MergePatch, patchOp(patch.PatchOpAdd), patchOp(patch.PatchOpArrayAppend)}, run: integersBeyondStorage},
 		{name: "Float32FilterAndPatchSQLiteParity", only: []Kind{SQLite}, run: float32FilterAndPatchSQLiteParity},
 		{name: "IntervalGridSQL", covers: filtersOn(core.FieldTypeInterval), run: intervalGridSQL},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},
+		{name: "Sets_MatchAsEqualityMatches", only: []Kind{Postgres, Cockroach}, run: setsMatchAsEqualityMatches},
+		{name: "Sets_MatchAsEqualityMatchesUnderAffinity", only: []Kind{SQLite}, run: setsMatchAsEqualityMatchesUnderAffinity},
 		{name: "Timestamps", covers: []Capability{filterOn(core.FieldTypeTimestamp)}, run: timestamps},
 		{name: "TypedDocumentSQLiteParity", only: []Kind{SQLite}, run: typedDocumentSQLiteParity},
 

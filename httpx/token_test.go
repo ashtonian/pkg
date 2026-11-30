@@ -27,17 +27,22 @@ func TestTokenConcurrent401RefreshAndReplay(t *testing.T) {
 			if err != nil || string(body) != "payload" {
 				t.Errorf("body=%q err=%v", body, err)
 			}
-			if r.Header.Get("Authorization") == "Bearer old" {
-				if rejected.Add(1) == 100 {
+			authorization := r.Header.Get("Authorization")
+			if authorization == "Bearer old" {
+				n := rejected.Add(1)
+				if n == 100 {
 					close(allRejected)
 				}
 				<-allRejected
-				return reply(401, "rejected"), nil
+				response := reply(401, "rejected")
+				return response, nil
 			}
-			if r.Header.Get("Authorization") != "Bearer new" {
+			authorization = r.Header.Get("Authorization")
+			if authorization != "Bearer new" {
 				t.Error("incorrect replay credential")
 			}
-			return reply(200, "accepted"), nil
+			response := reply(200, "accepted")
+			return response, nil
 		})
 		client := must(NewClient(WithTransport(base), WithTokenAuth("https://api.example", source)))
 		var wg sync.WaitGroup
@@ -56,7 +61,8 @@ func TestTokenConcurrent401RefreshAndReplay(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		if rejected.Load() != 100 || refreshed.Load() != 1 {
+		unexpected := rejected.Load() != 100 || refreshed.Load() != 1
+		if unexpected {
 			t.Fatalf("401s=%d refreshes=%d", rejected.Load(), refreshed.Load())
 		}
 	})
@@ -67,13 +73,15 @@ func TestTokenSharedFlightCancellation(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})
 		type key struct{}
 		source := must(NewTokenSource("old", time.Time{}, func(ctx context.Context) (string, time.Time, error) {
-			if ctx.Value(key{}) != "trace" {
+			v := ctx.Value(key{})
+			if v != "trace" {
 				t.Error("lost caller context values")
 			}
 			close(started)
 			select {
 			case <-ctx.Done():
-				return "", time.Time{}, ctx.Err()
+				err := ctx.Err()
+				return "", time.Time{}, err
 			case <-release:
 				return "new", time.Time{}, nil
 			}
@@ -93,11 +101,13 @@ func TestTokenSharedFlightCancellation(t *testing.T) {
 		}()
 		synctest.Wait()
 		cancel()
-		if err := <-first; !errors.Is(err, context.Canceled) {
+		err := <-first
+		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		close(release)
-		if err := <-second; err != nil {
+		err = <-second
+		if err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -108,15 +118,18 @@ func TestTokenRefreshLifecycleAndMargin(t *testing.T) {
 		calls := 0
 		source := must(NewTokenSource("old", time.Now().Add(100*time.Second), func(context.Context) (string, time.Time, error) {
 			calls++
-			return "new", time.Now().Add(time.Hour), nil
+			now := time.Now().Add(time.Hour)
+			return "new", now, nil
 		}))
 		defer source.Close()
 		time.Sleep(89 * time.Second)
-		if token, _, err := source.Token(t.Context()); token != "old" || err != nil {
+		token, _, err := source.Token(t.Context())
+		if token != "old" || err != nil {
 			t.Fatal(token, err)
 		}
 		time.Sleep(time.Second)
-		if token, _, err := source.Token(t.Context()); token != "new" || err != nil || calls != 1 {
+		token, _, err = source.Token(t.Context())
+		if token != "new" || err != nil || calls != 1 {
 			t.Fatal(token, err, calls)
 		}
 	})
@@ -127,7 +140,8 @@ func TestTokenRefreshLifecycleAndMargin(t *testing.T) {
 				close(started)
 				<-ctx.Done()
 				close(stopped)
-				return "", time.Time{}, ctx.Err()
+				err := ctx.Err()
+				return "", time.Time{}, err
 			}))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -139,7 +153,8 @@ func TestTokenRefreshLifecycleAndMargin(t *testing.T) {
 			} else {
 				cancel()
 			}
-			if err := <-done; !errors.Is(err, context.Canceled) {
+			err := <-done
+			if !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
 			<-stopped
@@ -163,13 +178,15 @@ func TestTokenAuthorityReplayAndErrorBoundaries(t *testing.T) {
 			defer source.Close()
 			base := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if (mode == "authority" || mode == "origin") && r.Header.Get("Authorization") != "" {
+				unexpected := (mode == "authority" || mode == "origin") && r.Header.Get("Authorization") != ""
+				if unexpected {
 					t.Error("credential leaked")
 				}
 				if r.Body != nil {
 					r.Body.Close()
 				}
-				return reply(401, "unauthorized"), nil
+				response := reply(401, "unauthorized")
+				return response, nil
 			})
 			transport := must(NewTokenTransport(base, TokenBinding{URL: "https://api.example", Source: source}))
 			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.example/items", strings.NewReader("body"))
@@ -187,7 +204,8 @@ func TestTokenAuthorityReplayAndErrorBoundaries(t *testing.T) {
 				resp.Body.Close()
 			}
 			if mode == "refresh-error" {
-				if !errors.Is(err, ErrAuthRefresh) || !errors.Is(err, cause) || strings.Contains(err.Error(), "secret") {
+				unexpected := !errors.Is(err, ErrAuthRefresh) || !errors.Is(err, cause) || strings.Contains(err.Error(), "secret")
+				if unexpected {
 					t.Fatal(err)
 				}
 				return
@@ -211,7 +229,8 @@ func TestRefreshDoesNotReturnExpiredNewerToken(t *testing.T) {
 	calls := 0
 	source := must(NewTokenSource("newer", now.Add(time.Minute), func(context.Context) (string, time.Time, error) {
 		calls++
-		return "fresh", now.Add(time.Hour), nil
+		ts := now.Add(time.Hour)
+		return "fresh", ts, nil
 	}, WithTokenClock(func() time.Time { return now })))
 	defer source.Close()
 	now = now.Add(2 * time.Minute)

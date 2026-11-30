@@ -67,7 +67,8 @@ func (l *loader) prepare(name string, data map[string]any, label labeler) (*laye
 // it was: the judge merges a layer once for every set of entries it tries.
 func (l *loader) mergeLayer(y *layer, edits []edit) (merged map[string]any, refused []refusal, err error) {
 	if !y.byEntry {
-		return y.tree, nil, l.mergeSource(y.name, y.tree, y.unkeyed, y.label)
+		err = l.mergeSource(y.name, y.tree, y.unkeyed, y.label)
+		return y.tree, nil, err
 	}
 	t := newEditTree(l.k.Raw)
 	var unkeyed []unkeyedFields
@@ -83,7 +84,8 @@ func (l *loader) mergeLayer(y *layer, edits []edit) (merged map[string]any, refu
 	mergeTrees(deepCopyMap(y.tree), tree) // mergeTrees settles what it merges in place
 	// The load merges a copy of tree (see merge_input.go), so tree stays
 	// what this source merged.
-	return tree, refused, l.mergeSource(y.name, tree, unkeyed, y.label)
+	err = l.mergeSource(y.name, tree, unkeyed, y.label)
+	return tree, refused, err
 }
 
 // refusal is an entry a merge could not set: its index among the entries
@@ -121,7 +123,8 @@ func (l *loader) mergeLayers(ctx context.Context, layers []*layer, verdicts []en
 				return err
 			}
 		} else if len(invalid) > 0 {
-			return fmt.Errorf("loading %s: %w", y.name, joinKeyErrors(invalid))
+			err = fmt.Errorf("loading %s: %w", y.name, joinKeyErrors(invalid))
+			return err
 		}
 	}
 	return nil

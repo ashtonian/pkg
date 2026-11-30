@@ -25,7 +25,9 @@ func TestREADMEQuickStartIsTheCompiledExample(t *testing.T) {
 	if !ok {
 		t.Fatal("unterminated Quick Start block")
 	}
-	if strings.TrimSpace(block) != strings.TrimSpace(string(program)) {
+	trimmed := strings.TrimSpace(block)
+	s := strings.TrimSpace(string(program))
+	if trimmed != s {
 		t.Fatal("README Quick Start differs from examples/quickstart/main.go; copy the program into the README")
 	}
 }

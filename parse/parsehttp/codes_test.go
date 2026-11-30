@@ -70,7 +70,8 @@ func repeated(n int, item, sep string) string {
 	for i := range parts {
 		parts[i] = strings.ReplaceAll(item, "%d", fmt.Sprint(i))
 	}
-	return strings.Join(parts, sep)
+	joined := strings.Join(parts, sep)
+	return joined
 }
 
 // Every code in the catalog is one a request can provoke, answered on the
@@ -123,20 +124,27 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 	policy := func(opt patch.PolicyOption) parse.PatchOption {
 		pc, err := patch.NewPatchPolicyConstraints(opt)
 		require.NoError(t, err)
-		return parse.WithPatchPolicy(pc, nil)
+		policy := parse.WithPatchPolicy(pc, nil)
+		return policy
 	}
 
 	cases := map[parse.Code]func() *httptest.ResponseRecorder{
 		filter.ECodeQueryTooExpensive: func() *httptest.ResponseRecorder {
 			_, err := items.ParseFilterWithCost(`{"$or":[{"name":"a"},{"name":"b"}]}`, 1)
-			return answer(err)
+			responseRecorder := answer(err)
+			return responseRecorder
 		},
-		filter.ECodeInvalidArray: func() *httptest.ResponseRecorder { return answer(filterErr(`{"name":{"$in":"a"}}`)) },
+		filter.ECodeInvalidArray: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(filterErr(`{"name":{"$in":"a"}}`))
+			return responseRecorder
+		},
 		filter.ECodeInputTooLarge: func() *httptest.ResponseRecorder {
-			return answer(filterErr(`{"name":"` + strings.Repeat("x", def.MaxInputSize) + `"}`))
+			responseRecorder := answer(filterErr(`{"name":"` + strings.Repeat("x", def.MaxInputSize) + `"}`))
+			return responseRecorder
 		},
 		patch.ECodeOpNotAllowed: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"remove","path":"/name"}]`))
+			responseRecorder := answer(jsonPatch(`[{"op":"remove","path":"/name"}]`))
+			return responseRecorder
 		},
 		filter.ECodeCursorTooLarge: func() *httptest.ResponseRecorder {
 			req, err := items.ParseListInput(parse.ListInput{Sort: "name", PageSize: 1})
@@ -145,39 +153,57 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			require.NoError(t, err)
 			long := strings.Repeat("n", 8192)
 			_, err = items.Page([]codeItem{{ID: 1, Name: long}, {ID: 2, Name: long + "z"}}, plan)
-			return answer(err)
+			responseRecorder := answer(err)
+			return responseRecorder
 		},
 		patch.ECodeTooManyOps: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[` + repeated(patch.DefaultMaxOperations+1, `{"op":"replace","path":"/name","value":"v%d"}`, ",") + `]`))
+			responseRecorder := answer(jsonPatch(`[` + repeated(patch.DefaultMaxOperations+1, `{"op":"replace","path":"/name","value":"v%d"}`, ",") + `]`))
+			return responseRecorder
 		},
 		filter.ECodeInvalidListParam: func() *httptest.ResponseRecorder {
 			_, err := items.ParseList(map[string][]string{filter.ParamPageSize: {"many"}})
-			return answer(err)
+			responseRecorder := answer(err)
+			return responseRecorder
 		},
 		patch.ECodeTestOpSQL: func() *httptest.ResponseRecorder {
-			return answer(update(`[{"op":"test","path":"/name","value":"x"}]`))
+			responseRecorder := answer(update(`[{"op":"test","path":"/name","value":"x"}]`))
+			return responseRecorder
 		},
 		patch.ECodeOpNotSQLCompilable: func() *httptest.ResponseRecorder {
-			return answer(update(`[{"op":"move","from":"/note","path":"/name"}]`))
+			responseRecorder := answer(update(`[{"op":"move","from":"/note","path":"/name"}]`))
+			return responseRecorder
 		},
-		filter.ECodeUnknownField:      func() *httptest.ResponseRecorder { return answer(filterErr(`{"colour":"red"}`)) },
-		filter.ECodeInvalidOperator:   func() *httptest.ResponseRecorder { return answer(filterErr(`{"rank":{"$like":"1%"}}`)) },
-		filter.ECodeValueTypeMismatch: func() *httptest.ResponseRecorder { return answer(filterErr(`{"rank":"high"}`)) },
+		filter.ECodeUnknownField: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(filterErr(`{"colour":"red"}`))
+			return responseRecorder
+		},
+		filter.ECodeInvalidOperator: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(filterErr(`{"rank":{"$like":"1%"}}`))
+			return responseRecorder
+		},
+		filter.ECodeValueTypeMismatch: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(filterErr(`{"rank":"high"}`))
+			return responseRecorder
+		},
 		filter.ECodeDepthExceeded: func() *httptest.ResponseRecorder {
 			f := `{"name":"a"}`
 			for range def.MaxDepth + 1 {
 				f = `{"$and":[` + f + `]}`
 			}
-			return answer(filterErr(f))
+			responseRecorder := answer(filterErr(f))
+			return responseRecorder
 		},
 		patch.ECodeInvalidPatchOp: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"upsert","path":"/name","value":"x"}]`))
+			responseRecorder := answer(jsonPatch(`[{"op":"upsert","path":"/name","value":"x"}]`))
+			return responseRecorder
 		},
 		patch.ECodePatchFieldNotFound: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"replace","path":"/colour","value":"x"}]`))
+			responseRecorder := answer(jsonPatch(`[{"op":"replace","path":"/colour","value":"x"}]`))
+			return responseRecorder
 		},
 		patch.ECodePatchValueInvalid: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"replace","path":"/name","value":5}]`))
+			responseRecorder := answer(jsonPatch(`[{"op":"replace","path":"/name","value":5}]`))
+			return responseRecorder
 		},
 		parse.ECodeSchemaNotFound: func() *httptest.ResponseRecorder {
 			mux := http.NewServeMux()
@@ -186,58 +212,86 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/gadgets/schema", nil))
 			return rec
 		},
-		filter.ECodeSortFieldNotAllowed: func() *httptest.ResponseRecorder { return answer(list(parse.ListInput{Sort: "status"})) },
+		filter.ECodeSortFieldNotAllowed: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(list(parse.ListInput{Sort: "status"}))
+			return responseRecorder
+		},
 		filter.ECodeSortFieldLimit: func() *httptest.ResponseRecorder {
-			return answer(list(parse.ListInput{Sort: repeated(32, "name", ",")}))
+			responseRecorder := answer(list(parse.ListInput{Sort: repeated(32, "name", ",")}))
+			return responseRecorder
 		},
 		filter.ECodeInvalidCursor: func() *httptest.ResponseRecorder {
 			// The cursor is opaque until the list is built under its keyset.
 			req, err := items.ParseListInput(parse.ListInput{Sort: "name", Cursor: "not-a-cursor"})
 			require.NoError(t, err)
 			_, err = items.BuildList(req, parse.Scope{})
-			return answer(err)
+			responseRecorder := answer(err)
+			return responseRecorder
 		},
-		filter.ECodeInvalidRelation: func() *httptest.ResponseRecorder { return answer(list(parse.ListInput{Include: []string{"name"}})) },
+		filter.ECodeInvalidRelation: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(list(parse.ListInput{Include: []string{"name"}}))
+			return responseRecorder
+		},
 		patch.ECodePatchPolicyForbidden: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, policy(patch.ForbidPaths("/name"))))
+			responseRecorder := answer(jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, policy(patch.ForbidPaths("/name"))))
+			return responseRecorder
 		},
 		patch.ECodePatchPolicyValue: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`,
+			responseRecorder := answer(jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`,
 				policy(patch.ConstrainValues("/name", patch.ValueConstraint{AllowedValues: []any{"y"}}))))
+			return responseRecorder
 		},
-		filter.ECodeInvalidJSON:      func() *httptest.ResponseRecorder { return answer(filterErr(`{"name":`)) },
-		filter.ECodeInvalidEnumValue: func() *httptest.ResponseRecorder { return answer(filterErr(`{"status":"lost"}`)) },
+		filter.ECodeInvalidJSON: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(filterErr(`{"name":`))
+			return responseRecorder
+		},
+		filter.ECodeInvalidEnumValue: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(filterErr(`{"status":"lost"}`))
+			return responseRecorder
+		},
 		filter.ECodeArrayTooLarge: func() *httptest.ResponseRecorder {
-			return answer(filterErr(`{"name":{"$in":[` + repeated(def.MaxArraySize+1, `"v%d"`, ",") + `]}}`))
+			responseRecorder := answer(filterErr(`{"name":{"$in":[` + repeated(def.MaxArraySize+1, `"v%d"`, ",") + `]}}`))
+			return responseRecorder
 		},
 		filter.ECodeMaxConditions: func() *httptest.ResponseRecorder {
-			return answer(filterErr(`{"$or":[` + repeated(def.MaxConditions+1, `{"name":"v%d"}`, ",") + `]}`))
+			responseRecorder := answer(filterErr(`{"$or":[` + repeated(def.MaxConditions+1, `{"name":"v%d"}`, ",") + `]}`))
+			return responseRecorder
 		},
 		filter.ECodeInvalidGeoCoords: func() *httptest.ResponseRecorder {
-			return answer(filterErr(`{"location":{"$near":{"lat":999,"lon":-74.006,"distance":"5km"}}}`))
+			responseRecorder := answer(filterErr(`{"location":{"$near":{"lat":999,"lon":-74.006,"distance":"5km"}}}`))
+			return responseRecorder
 		},
 		filter.ECodeInvalidDistance: func() *httptest.ResponseRecorder {
-			return answer(filterErr(`{"location":{"$near":{"lat":40.71,"lon":-74.00,"distance":"5parsecs"}}}`))
+			responseRecorder := answer(filterErr(`{"location":{"$near":{"lat":40.71,"lon":-74.00,"distance":"5parsecs"}}}`))
+			return responseRecorder
 		},
 		filter.ECodeInvalidGeoPolygon: func() *httptest.ResponseRecorder {
-			return answer(filterErr(`{"location":{"$within":{"points":[{"lat":40.77,"lon":-73.98},{"lat":40.73,"lon":-74.02}]}}}`))
+			responseRecorder := answer(filterErr(`{"location":{"$within":{"points":[{"lat":40.77,"lon":-73.98},{"lat":40.73,"lon":-74.02}]}}}`))
+			return responseRecorder
 		},
 		filter.ECodeGeoNotSupported: func() *httptest.ResponseRecorder {
 			// The items compile for SQLite, which has no geography.
-			return answer(build(`{"spot":{"$near":{"lat":40.71,"lon":-74.00,"distance":"5km"}}}`))
+			responseRecorder := answer(build(`{"spot":{"$near":{"lat":40.71,"lon":-74.00,"distance":"5km"}}}`))
+			return responseRecorder
 		},
-		filter.ECodeInvalidUUID: func() *httptest.ResponseRecorder { return answer(filterErr(`{"owner":"not-a-uuid"}`)) },
+		filter.ECodeInvalidUUID: func() *httptest.ResponseRecorder {
+			responseRecorder := answer(filterErr(`{"owner":"not-a-uuid"}`))
+			return responseRecorder
+		},
 		patch.ECodeRelationVerbNotAllowed: func() *httptest.ResponseRecorder {
 			parsed, err := patch.NewParser(relationTestSchema(t), nil).Parse([]byte(`[{"op":"test","path":"/tags","value":["a"]}]`))
 			require.NoError(t, err)
 			_, err = patch.BuildPatchSQL(parsed, filter.SQLiteDialect{})
-			return answer(err)
+			responseRecorder := answer(err)
+			return responseRecorder
 		},
 		patch.ECodeRelationValueInvalid: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"add","path":"/tags","value":[]}]`))
+			responseRecorder := answer(jsonPatch(`[{"op":"add","path":"/tags","value":[]}]`))
+			return responseRecorder
 		},
 		patch.ECodeRelationPatchTooLarge: func() *httptest.ResponseRecorder {
-			return answer(jsonPatch(`[{"op":"add","path":"/tags","value":[` + repeated(patch.DefaultMaxRelationValues+1, "%d", ",") + `]}]`))
+			responseRecorder := answer(jsonPatch(`[{"op":"add","path":"/tags","value":[` + repeated(patch.DefaultMaxRelationValues+1, "%d", ",") + `]}]`))
+			return responseRecorder
 		},
 		parse.ECodeSchemaEncodingFailed: func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
@@ -247,7 +301,8 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 		parse.ECodeSchemaViewFailed: func() *httptest.ResponseRecorder {
 			reg := parse.NewSchemaRegistry()
 			require.NoError(t, parse.RegisterResourceViews(reg, items, func(context.Context) (*parse.Resource[codeItem], error) {
-				return nil, errors.New("loading the tenant's fields")
+				err := errors.New("loading the tenant's fields")
+				return nil, err
 			}))
 			rec := httptest.NewRecorder()
 			SchemaListHandler(reg).ServeHTTP(rec, get)

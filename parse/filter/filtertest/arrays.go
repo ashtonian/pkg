@@ -54,7 +54,8 @@ type FloatsPastPrecision []float64
 // pastPrecision appends.
 func (f FloatsPastPrecision) MarshalJSON() ([]byte, error) {
 	if f == nil {
-		return []byte("null"), nil
+		data := []byte("null")
+		return data, nil
 	}
 	const pastPrecision = "0000000000000000001"
 	out := []byte{'['}
@@ -68,7 +69,8 @@ func (f FloatsPastPrecision) MarshalJSON() ([]byte, error) {
 		}
 		out = append(out, text+pastPrecision...)
 	}
-	return append(out, ']'), nil
+	out = append(out, ']')
+	return out, nil
 }
 
 // ArrayRecords is the fixture data. An array member's value is its
@@ -86,7 +88,7 @@ func (f FloatsPastPrecision) MarshalJSON() ([]byte, error) {
 // backend reads as an element: it holds only x, and nothing else of k is
 // set. Only a, b and c hold weights, c's empty.
 func ArrayRecords() []ArrayRecord {
-	return []ArrayRecord{
+	arrayRecords := []ArrayRecord{
 		{ID: "a", Doc: json.RawMessage(`{"tags":["a","b"],"counts":[1,20],"prices":[9.5,"10.50"],"seen":["2026-01-02T03:04:05Z","2026-01-02T03:04:05.5+00:00"],"flags":[true]}`),
 			Labels: []*string{new("x"), new("y")}, Scores: []int64{1, 20}, Weights: FloatsPastPrecision{1, 2.5}, Lines: json.RawMessage(`[{"sku":"x","tags":["a","b"]},{"sku":"y","tags":["c"]}]`)},
 		{ID: "b", Doc: json.RawMessage(`{"tags":["b","b","c"],"counts":[7],"prices":["9.50"],"seen":["2026-01-01T00:00:00.000000001Z"],"flags":[false,true]}`),
@@ -102,6 +104,7 @@ func ArrayRecords() []ArrayRecord {
 		{ID: "j", Lines: json.RawMessage(`["x","{\"sku\":\"x\",\"tags\":[\"a\"]}",7,true,null]`)},
 		{ID: "k", Labels: []*string{nil, new("x")}},
 	}
+	return arrayRecords
 }
 
 // ArrayFacets are the buckets array facets count over ArrayRecords: each
@@ -228,7 +231,8 @@ func containsFilter(field string, list []any) string {
 	if err != nil {
 		panic(fmt.Sprintf("filtertest: marshal %s $contains list: %v", field, err)) // fixture values always encode
 	}
-	return string(body)
+	s := string(body)
+	return s
 }
 
 // ArrayCases are filters on ArrayRecords' array members and columns, each
@@ -249,7 +253,8 @@ func ArrayCases() []Case {
 			Case{Name: c.name, Filter: c.filter, Want: ids(c.want)},
 			Case{Name: c.name + " under $not", Filter: `{"$not":` + c.filter + `}`, Want: ids(negated.String())})
 	}
-	return append(out, slices.Clone(arrayParseErrors)...)
+	out = append(out, slices.Clone(arrayParseErrors)...)
+	return out
 }
 
 // arrayParseErrors are element conditions the parser refuses.
@@ -267,7 +272,8 @@ var arrayParseErrors = []Case{
 // ArraySchema returns the filter schema of the resource ArrayRecords are
 // rows of: Labels declared []string, its table "array_records".
 func ArraySchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[arrayResource](core.NewSchemaGenerator(core.WithSQLTableName("array_records")))
+	arraySchema, err := filter.GenerateFilterSchema[arrayResource](core.NewSchemaGenerator(core.WithSQLTableName("array_records")))
+	return arraySchema, err
 }
 
 // RunArrays evaluates every ArrayCases case on backend, which evaluates

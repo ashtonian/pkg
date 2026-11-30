@@ -64,7 +64,8 @@ func IntScalar(i int64) Scalar {
 // UintScalar is u, a value of an int column of an unsigned kind.
 func UintScalar(u uint64) Scalar {
 	if u <= math.MaxInt64 {
-		return IntScalar(int64(u))
+		uintScalar := IntScalar(int64(u))
+		return uintScalar
 	}
 	s := Scalar{bits: u, kind: scalarUnsigned}
 	return s
@@ -78,9 +79,11 @@ func FloatScalar(f float64) Scalar {
 	integral := f == math.Trunc(f) && f >= -two63 && f < 2*two63
 	switch {
 	case integral && f >= two63:
-		return UintScalar(uint64(f))
+		floatScalar := UintScalar(uint64(f))
+		return floatScalar
 	case integral:
-		return IntScalar(int64(f))
+		floatScalar := IntScalar(int64(f))
+		return floatScalar
 	case math.IsNaN(f):
 		f = math.NaN()
 	}
@@ -127,9 +130,11 @@ func BoolScalar(b bool) Scalar {
 func DecimalScalar(s string) Scalar {
 	rank := decimalTextRank(s)
 	if rank != 0 {
-		return decimalScalar("", rank)
+		scalar := decimalScalar("", rank)
+		return scalar
 	}
-	return decimalScalar(s, 0)
+	scalar := decimalScalar(s, 0)
+	return scalar
 }
 
 // decimalScalar is a decimal column's value: s, its canonical text, or, for
@@ -144,7 +149,10 @@ func decimalScalar(text string, rank int) Scalar {
 func (s Scalar) Text() string { return s.text }
 
 // Bool is the boolean s holds, false for any other.
-func (s Scalar) Bool() bool { return s.kind == scalarBool && s.bits == 1 }
+func (s Scalar) Bool() bool {
+	ok := s.kind == scalarBool && s.bits == 1
+	return ok
+}
 
 // Value is s as a column of type t holds it, the value StoredScalar reads:
 // an int column's number as an int64, or a uint64 for a column of an
@@ -160,18 +168,22 @@ func (s Scalar) Value(t TypeInfo) any {
 	case scalarSigned:
 		switch {
 		case t.Type == FieldTypeFloat:
-			return float64(int64(s.bits))
+			x := float64(int64(s.bits))
+			return x
 		case isUnsignedKind(t.NumberKind) && int64(s.bits) >= 0:
 			return s.bits
 		}
-		return int64(s.bits)
+		n := int64(s.bits)
+		return n
 	case scalarUnsigned:
 		if t.Type == FieldTypeFloat {
-			return float64(s.bits)
+			x := float64(s.bits)
+			return x
 		}
 		return s.bits
 	case scalarFloat:
-		return math.Float64frombits(s.bits)
+		float64frombits := math.Float64frombits(s.bits)
+		return float64frombits
 	case scalarDecimal:
 		switch int64(s.bits) {
 		case 2:
@@ -185,7 +197,8 @@ func (s Scalar) Value(t TypeInfo) any {
 	case scalarText, scalarNetwork, scalarEnum:
 		return s.text
 	case scalarBool:
-		return s.bits == 1
+		ok := s.bits == 1
+		return ok
 	}
 	return nil
 }
@@ -213,7 +226,8 @@ func (s Scalar) CanonicalText(t TypeInfo) (string, error) {
 		text := strconv.FormatBool(s.bits == 1)
 		return text, nil
 	case scalarSigned, scalarUnsigned, scalarFloat:
-		return s.numberText(t)
+		numberText, err := s.numberText(t)
+		return numberText, err
 	}
 	err := fmt.Errorf("a %s value has no canonical text", t.Type)
 	return "", err
@@ -234,9 +248,11 @@ func (s Scalar) numberText(t TypeInfo) (string, error) {
 	}
 	f := s.float()
 	if t.NumberKind == reflect.Float32 {
-		return floatDecimal(float64(float32(f)), 32)
+		numberText, err := floatDecimal(float64(float32(f)), 32)
+		return numberText, err
 	}
-	return floatDecimal(f, 64)
+	numberText, err := floatDecimal(f, 64)
+	return numberText, err
 }
 
 // float is a number Scalar's value as a float64, exactly for one
@@ -244,11 +260,14 @@ func (s Scalar) numberText(t TypeInfo) (string, error) {
 func (s Scalar) float() float64 {
 	switch s.kind {
 	case scalarSigned:
-		return float64(int64(s.bits))
+		float := float64(int64(s.bits))
+		return float
 	case scalarUnsigned:
-		return float64(s.bits)
+		float := float64(s.bits)
+		return float
 	}
-	return math.Float64frombits(s.bits)
+	float := math.Float64frombits(s.bits)
+	return float
 }
 
 // NonFinite reports s is a float's NaN or infinity, or a decimal's
@@ -257,9 +276,11 @@ func (s Scalar) NonFinite() bool {
 	switch s.kind {
 	case scalarFloat:
 		f := math.Float64frombits(s.bits)
-		return math.IsNaN(f) || math.IsInf(f, 0)
+		nonFinite := math.IsNaN(f) || math.IsInf(f, 0)
+		return nonFinite
 	case scalarDecimal:
-		return s.bits != 0
+		nonFinite := s.bits != 0
+		return nonFinite
 	}
 	return false
 }
@@ -267,19 +288,24 @@ func (s Scalar) NonFinite() bool {
 func operandScalar(o operand) Scalar {
 	switch o.kind {
 	case operandUnsigned:
-		return UintScalar(o.bits)
+		scalar := UintScalar(o.bits)
+		return scalar
 	case operandFloat:
-		return FloatScalar(o.float())
+		scalar := FloatScalar(o.float())
+		return scalar
 	}
-	return IntScalar(int64(o.bits))
+	scalar := IntScalar(int64(o.bits))
+	return scalar
 }
 
 func (s Scalar) number() bool {
-	return s.kind == scalarSigned || s.kind == scalarUnsigned || s.kind == scalarFloat
+	number := s.kind == scalarSigned || s.kind == scalarUnsigned || s.kind == scalarFloat
+	return number
 }
 
 func (s Scalar) nan() bool {
-	return s.kind == scalarFloat && math.IsNaN(math.Float64frombits(s.bits))
+	nan := s.kind == scalarFloat && math.IsNaN(math.Float64frombits(s.bits))
+	return nan
 }
 
 func (s Scalar) operand() operand {
@@ -306,7 +332,8 @@ func (s Scalar) operand() operand {
 func CompareScalars(a, b Scalar) (c int, ok bool) {
 	switch {
 	case a.number() && b.number():
-		return compareNumberReadings(a.operand(), a.nan(), b.operand(), b.nan()), true
+		c = compareNumberReadings(a.operand(), a.nan(), b.operand(), b.nan())
+		return c, true
 	case a.kind != b.kind:
 		return 0, false
 	}
@@ -314,15 +341,20 @@ func CompareScalars(a, b Scalar) (c int, ok bool) {
 	case scalarDecimal:
 		ar, br := int64(a.bits), int64(b.bits)
 		if ar == 0 && br == 0 {
-			return compareDecimalText(a.text, b.text), true
+			c = compareDecimalText(a.text, b.text)
+			return c, true
 		}
-		return cmp.Compare(ar, br), true
+		c = cmp.Compare(ar, br)
+		return c, true
 	case scalarText, scalarInterval:
-		return strings.Compare(a.text, b.text), true
+		c = strings.Compare(a.text, b.text)
+		return c, true
 	case scalarNetwork:
-		return compareNetworkTexts(a.text, b.text)
+		c, ok = compareNetworkTexts(a.text, b.text)
+		return c, ok
 	case scalarBool, scalarEnum:
-		return cmp.Compare(a.bits, b.bits), true
+		c = cmp.Compare(a.bits, b.bits)
+		return c, true
 	}
 	return 0, false
 }
@@ -337,7 +369,8 @@ func OrderScalars(a, b Scalar) int {
 	if ok {
 		return c
 	}
-	return cmp.Compare(a.rank(), b.rank())
+	orderScalars := cmp.Compare(a.rank(), b.rank())
+	return orderScalars
 }
 
 // rank is the place of s's kind in OrderScalars: every number's one.
@@ -376,14 +409,16 @@ func ScalarOf(t TypeInfo, v any) (Scalar, error) {
 		return Scalar{}, err
 	}
 	if null {
-		return Scalar{}, fmt.Errorf("a %s value is NULL", t.Type)
+		err = fmt.Errorf("a %s value is NULL", t.Type)
+		return Scalar{}, err
 	}
 	s, held, err := scalarOf(t, x)
 	if err != nil {
 		return Scalar{}, err
 	}
 	if !held {
-		return Scalar{}, fmt.Errorf("%s does not hold a %s value", gowalker.TypeText(reflect.TypeOf(x)), t.Type)
+		err = fmt.Errorf("%s does not hold a %s value", gowalker.TypeText(reflect.TypeOf(x)), t.Type)
+		return Scalar{}, err
 	}
 	return s, nil
 }
@@ -410,7 +445,8 @@ func StoredScalarOf(t TypeInfo, v any) (Scalar, bool, error) {
 	}
 	if isText && t.Type == FieldTypeDecimal {
 		s, err := storedDecimal(text)
-		return s, err == nil, err
+		ok := err == nil
+		return s, ok, err
 	}
 	x, present, err := StoredScalar(t.Type, t.NumberKind, v)
 	if err != nil || !present {
@@ -438,24 +474,36 @@ func StoredScalarOf(t TypeInfo, v any) (Scalar, bool, error) {
 func normalizedScalar(dt FieldType, x any) (s Scalar, ok bool) {
 	switch v := x.(type) {
 	case int64:
-		return IntScalar(v), dt == FieldTypeInt
+		s = IntScalar(v)
+		ok = dt == FieldTypeInt
+		return s, ok
 	case uint64:
-		return UintScalar(v), dt == FieldTypeInt
+		s = UintScalar(v)
+		ok = dt == FieldTypeInt
+		return s, ok
 	case float64:
-		return FloatScalar(v), dt == FieldTypeFloat
+		s = FloatScalar(v)
+		ok = dt == FieldTypeFloat
+		return s, ok
 	case bool:
-		return BoolScalar(v), dt == FieldTypeBool
+		s = BoolScalar(v)
+		ok = dt == FieldTypeBool
+		return s, ok
 	case string:
 		switch {
 		case dt == FieldTypeDecimal:
-			return DecimalScalar(v), true
+			s = DecimalScalar(v)
+			return s, true
 		case IsNetworkType(dt):
-			return NetworkScalar(v), true
+			s = NetworkScalar(v)
+			return s, true
 		case dt == FieldTypeInterval:
 			interval, err := intervalScalar(v)
-			return interval, err == nil
+			ok = err == nil
+			return interval, ok
 		case dt != FieldTypeBool && TextOrdered(dt):
-			return TextScalar(v), true
+			s = TextScalar(v)
+			return s, true
 		}
 	}
 	return Scalar{}, false
@@ -472,20 +520,24 @@ func canonicalReading(dt FieldType, kind reflect.Kind, v any) (s Scalar, ok bool
 	switch x := v.(type) {
 	case string:
 		if dt == FieldTypeString || dt == FieldTypeUUID && canonicalUUID(x) || dt == FieldTypeTimestamp && canonicalTimestamp(x) {
-			return TextScalar(x), true
+			s = TextScalar(x)
+			return s, true
 		}
 	case int64:
 		lo, hi := intRange(kind)
 		if dt == FieldTypeInt && !isUnsignedKind(kind) && lo == math.MinInt64 && hi == math.MaxInt64 {
-			return IntScalar(x), true
+			s = IntScalar(x)
+			return s, true
 		}
 	case float64:
 		if dt == FieldTypeFloat && kind != reflect.Float32 {
-			return FloatScalar(x), true
+			s = FloatScalar(x)
+			return s, true
 		}
 	case bool:
 		if dt == FieldTypeBool {
-			return BoolScalar(x), true
+			s = BoolScalar(x)
+			return s, true
 		}
 	}
 	return Scalar{}, false
@@ -496,13 +548,15 @@ func canonicalReading(dt FieldType, kind reflect.Kind, v any) (s Scalar, ok bool
 func storedDecimal(s string) (Scalar, error) {
 	rank := decimalTextRank(s)
 	if rank != 0 {
-		return decimalScalar("", rank), nil
+		decimal := decimalScalar("", rank)
+		return decimal, nil
 	}
 	text, err := DecimalText(s)
 	if err != nil {
 		return Scalar{}, err
 	}
-	return decimalScalar(text, 0), nil
+	decimal := decimalScalar(text, 0)
+	return decimal, nil
 }
 
 // scalarOf reduces x, a stored value other than NULL, as a value of type t;
@@ -523,22 +577,28 @@ func scalarOf(t TypeInfo, x any) (s Scalar, held bool, err error) {
 	case FieldTypeInt, FieldTypeFloat:
 		o, nan, ok, err := numberReading(t, x)
 		if nan {
-			return FloatScalar(math.NaN()), true, nil
+			s = FloatScalar(math.NaN())
+			return s, true, nil
 		}
-		return operandScalar(o), ok, err
+		s = operandScalar(o)
+		return s, ok, err
 	case FieldTypeDecimal:
 		rank := nonFiniteRank(FieldTypeDecimal, x)
 		if rank != 0 {
-			return decimalScalar("", rank), true, nil
+			s = decimalScalar("", rank)
+			return s, true, nil
 		}
 		text, err := DecimalText(x)
-		return decimalScalar(text, 0), err == nil, nil
+		s = decimalScalar(text, 0)
+		held = err == nil
+		return s, held, nil
 	case FieldTypeString, FieldTypeUUID, FieldTypeTimestamp, FieldTypeDate, FieldTypeTime, FieldTypeMACAddr:
 		text, err := canonicalText(t.Type, plainString(x))
 		if err != nil {
 			return Scalar{}, false, err
 		}
-		return TextScalar(text), true, nil
+		s = TextScalar(text)
+		return s, true, nil
 	case FieldTypeInterval:
 		s, err = intervalScalar(plainString(x))
 		if err != nil {
@@ -550,14 +610,19 @@ func scalarOf(t TypeInfo, x any) (s Scalar, held bool, err error) {
 		if err != nil {
 			return Scalar{}, false, err
 		}
-		return NetworkScalar(text), true, nil
+		s = NetworkScalar(text)
+		return s, true, nil
 	case FieldTypeBool:
 		b, ok := boolean(x)
-		return BoolScalar(b), ok, nil
+		s = BoolScalar(b)
+		return s, ok, nil
 	case FieldTypeObject, "":
-		return untypedScalar(x)
+		var untypedScalarErr error
+		s, held, untypedScalarErr = untypedScalar(x)
+		return s, held, untypedScalarErr
 	}
-	return Scalar{}, false, fmt.Errorf("a %s value has no order", t.Type)
+	valueOrderErr := fmt.Errorf("a %s value has no order", t.Type)
+	return Scalar{}, false, valueOrderErr
 }
 
 // numberReading is x, a stored value of an int or float column of type t,
@@ -594,7 +659,8 @@ func compareNumberReadings(x operand, xnan bool, y operand, ynan bool) int {
 	case ynan:
 		return -1
 	}
-	return compareOperands(x, y)
+	numberReadings := compareOperands(x, y)
+	return numberReadings
 }
 
 // compareNumberValues orders x and y, two stored values of an int or float
@@ -611,9 +677,11 @@ func compareNumberValues(t TypeInfo, x, y any) (int, error) {
 		return 0, err
 	}
 	if !xok || !yok {
-		return 0, incomparable(t.Type, x, y)
+		err = incomparable(t.Type, x, y)
+		return 0, err
 	}
-	return compareNumberReadings(xo, xnan, yo, ynan), nil
+	numberValues := compareNumberReadings(xo, xnan, yo, ynan)
+	return numberValues, nil
 }
 
 // ScalarSet is a set of Scalars of one type, which holds a value exactly
@@ -689,7 +757,8 @@ func (set *ScalarSet) Grow(s Scalar, n int) {
 func (set *ScalarSet) Has(s Scalar) bool {
 	index := set.textIndex(s)
 	if index == nil {
-		return set.bits[s.bits]&(1<<s.kind) != 0
+		held := set.bits[s.bits]&(1<<s.kind) != 0
+		return held
 	}
 	_, ok := (*index)[s.text]
 	return ok
@@ -700,12 +769,15 @@ func (set *ScalarSet) Has(s Scalar) bool {
 func untypedScalar(x any) (Scalar, bool, error) {
 	if IsNumber(x) {
 		o, ok := numberOperand(x)
-		return operandScalar(o), ok, nil
+		scalar := operandScalar(o)
+		return scalar, ok, nil
 	}
 	s, ok := text(x)
 	if ok {
-		return TextScalar(s), true, nil
+		textScalar := TextScalar(s)
+		return textScalar, true, nil
 	}
 	b, ok := boolean(x)
-	return BoolScalar(b), ok, nil
+	boolScalar := BoolScalar(b)
+	return boolScalar, ok, nil
 }

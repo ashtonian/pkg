@@ -5,7 +5,6 @@ package corpus
 import (
 	"database/sql"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -48,7 +47,8 @@ func setPlansSQLiteDecimalKeyIndex(t *testing.T, engine Engine) {
 		t.Helper()
 		res, err := lq.Build(opts...)
 		require.NoError(t, err)
-		return queryPlan(t, db, "SELECT id FROM "+table+" "+res.Fragment, res.Args)
+		plan := queryPlan(t, db, "SELECT id FROM "+table+" "+res.Fragment, res.Args)
+		return plan
 	}
 	// The query reads only the key and id, so the index covers it.
 	search := regexp.MustCompile(`SEARCH ` + table + ` USING COVERING INDEX ` + index + ` \(<expr>[=<>]`)
@@ -75,7 +75,8 @@ func setPlansSQLiteDecimalKeyIndex(t *testing.T, engine Engine) {
 		first, err := lq.Build(filter.ListSort("amount"))
 		require.NoError(t, err)
 		token, err := first.Cursor.Token(false, func(column string) (any, error) {
-			return map[string]any{"amount": "500.3", "id": int64(1500)}[column], nil
+			v := map[string]any{"amount": "500.3", "id": int64(1500)}[column]
+			return v, nil
 		})
 		require.NoError(t, err)
 		cursor, err := filter.EncodeCursor(token)
@@ -318,11 +319,7 @@ func keysetSeekSQLiteEnumOrderSearchesItsIndex(t *testing.T, engine Engine) {
 // queryPlan is SQLite's EXPLAIN QUERY PLAN of query, one detail per line.
 func queryPlan(t *testing.T, db *sql.DB, query string, args []any) string {
 	t.Helper()
-	var details []string
-	for _, row := range dbtest.QueryRows[[]any](t, db, "EXPLAIN QUERY PLAN "+query, args...) {
-		detail, ok := row[3].(string)
-		require.True(t, ok, "a plan's detail is text: %T", row[3])
-		details = append(details, detail)
-	}
-	return strings.Join(details, "\n")
+	plan := sqlitePlanNodes(t, db, query, args)
+	text := planText(plan)
+	return text
 }

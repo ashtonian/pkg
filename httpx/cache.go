@@ -107,7 +107,8 @@ type CacheOption func(*CacheTransport)
 // a default NewMemoryCache.
 func NewCacheTransport(base http.RoundTripper, store CacheStore, opts ...CacheOption) (*CacheTransport, error) {
 	if base == nil {
-		return nil, invalidConfig("cache: base transport is nil")
+		err := invalidConfig("cache: base transport is nil")
+		return nil, err
 	}
 	if store == nil {
 		mc, err := NewMemoryCache()
@@ -128,7 +129,8 @@ func NewCacheTransport(base http.RoundTripper, store CacheStore, opts ...CacheOp
 	for _, opt := range opts {
 		opt(t)
 	}
-	if err := t.validate(); err != nil {
+	err := t.validate()
+	if err != nil {
 		return nil, err
 	}
 	for i := range t.stripes {
@@ -165,7 +167,8 @@ func (t *CacheTransport) validate() error {
 			errs = append(errs, invalidConfig("cache: WithCacheIdentityHeaders contains an empty header name"))
 		}
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	return err
 }
 
 // WithStaleIfError lets the cache serve a stale response for up to d when
@@ -175,7 +178,8 @@ func (t *CacheTransport) validate() error {
 // and expired caller deadlines remain errors. A response's own stale-if-error
 // directive also grants permission.
 func WithStaleIfError(d time.Duration) CacheOption {
-	return func(t *CacheTransport) { t.staleIfError = d }
+	cacheOption := func(t *CacheTransport) { t.staleIfError = d }
+	return cacheOption
 }
 
 // WithStaleWhileRevalidate lets the cache serve a stale response for up to d
@@ -184,45 +188,51 @@ func WithStaleIfError(d time.Duration) CacheOption {
 // refuses it; such a request validates before it is answered. A response's own
 // stale-while-revalidate directive also grants permission.
 func WithStaleWhileRevalidate(d time.Duration) CacheOption {
-	return func(t *CacheTransport) { t.staleWhileRevalidate = d }
+	cacheOption := func(t *CacheTransport) { t.staleWhileRevalidate = d }
+	return cacheOption
 }
 
 // WithCacheHook sets the metrics hook for hits and misses.
 func WithCacheHook(hook MetricsHook) CacheOption {
-	return func(t *CacheTransport) { t.hook = hook }
+	cacheOption := func(t *CacheTransport) { t.hook = hook }
+	return cacheOption
 }
 
 // WithCacheIdentityHeaders adds request headers that identify the caller
 // (for example X-API-Key) to the partition key, alongside Authorization and
 // Cookie. Other identity headers are not detected automatically.
 func WithCacheIdentityHeaders(names ...string) CacheOption {
-	return func(t *CacheTransport) {
+	cacheOption := func(t *CacheTransport) {
 		for _, n := range names {
 			t.identityHeaders = append(t.identityHeaders, http.CanonicalHeaderKey(n))
 		}
 	}
+	return cacheOption
 }
 
 // WithMaxCacheBodyBytes caps the size of a stored body; larger responses
 // pass through unstored. Default DefaultMaxCacheBodyBytes.
 func WithMaxCacheBodyBytes(n int64) CacheOption {
-	return func(t *CacheTransport) { t.maxBodyBytes = n }
+	cacheOption := func(t *CacheTransport) { t.maxBodyBytes = n }
+	return cacheOption
 }
 
 // WithMaxRetention caps how long any response is kept, including responses
 // kept only for revalidation. Default DefaultMaxRetention.
 func WithMaxRetention(d time.Duration) CacheOption {
-	return func(t *CacheTransport) { t.maxRetention = d }
+	cacheOption := func(t *CacheTransport) { t.maxRetention = d }
+	return cacheOption
 }
 
 // WithRevalidation sets the timeout and the concurrency cap for background
 // (stale-while-revalidate) revalidations. Defaults DefaultRevalidateTimeout
 // and DefaultMaxConcurrentRevalidates.
 func WithRevalidation(timeout time.Duration, concurrency int) CacheOption {
-	return func(t *CacheTransport) {
+	cacheOption := func(t *CacheTransport) {
 		t.revalidateTimeout = timeout
 		t.maxRevalidations = concurrency
 	}
+	return cacheOption
 }
 
 // Close stops background revalidations and waits for them to finish.
@@ -236,16 +246,18 @@ func (t *CacheTransport) Close() error {
 
 // RoundTrip implements http.RoundTripper.
 func (t *CacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := req.Context().Err(); err != nil {
+	contextErr := req.Context().Err()
+	if contextErr != nil {
 		closeRequestBody(req)
-		return nil, err
+		return nil, contextErr
 	}
 	reqCC := parseCacheControl(req.Header)
 	bypass := storageBypass(req)
 	if reqCC.onlyIfCached && bypass != "" {
 		// The caller forbids origin I/O, and storage never answers this request.
 		closeRequestBody(req)
-		return gatewayTimeout(req, bypass), nil
+		roundTrip := gatewayTimeout(req, bypass)
+		return roundTrip, nil
 	}
 	// A no-store request may still be answered from storage (RFC 9111
 	// §5.2.1.5), which is all only-if-cached allows.
@@ -262,7 +274,8 @@ func (t *CacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if storeErr != nil {
 		t.observeError(req.Context(), CacheRead, storeErr)
 	}
-	if err := req.Context().Err(); err != nil {
+	err := req.Context().Err()
+	if err != nil {
 		closeRequestBody(req)
 		return nil, err
 	}
@@ -278,36 +291,43 @@ func (t *CacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, nil
 		}
 		t.hook.OnCacheMiss(req)
-		return t.fetch(req, key, gen, "fwd=miss")
+		var roundTrip *http.Response
+		roundTrip, err = t.fetch(req, key, gen, "fwd=miss")
+		return roundTrip, err
 	}
 
 	policy := t.reusePolicy(entry, reqCC)
 	f := policy.freshness(time.Now())
 	if policy.allows(reuseDirect, f) {
 		t.hook.OnCacheHit(req, f.fresh())
-		return t.serve(req, entry, f, "hit"), nil
+		roundTrip := t.serve(req, entry, f, "hit")
+		return roundTrip, nil
 	}
 	if reqCC.onlyIfCached {
-		return gatewayTimeout(req, "miss"), nil
+		roundTrip := gatewayTimeout(req, "miss")
+		return roundTrip, nil
 	}
 	if policy.allows(reuseWhileRevalidating, f) {
 		t.hook.OnCacheHit(req, false)
 		t.revalidateInBackground(req, key, gen, entry)
-		return t.serve(req, entry, f, "hit; detail=stale-while-revalidate"), nil
+		roundTrip := t.serve(req, entry, f, "hit; detail=stale-while-revalidate")
+		return roundTrip, nil
 	}
-	return t.validateSync(req, key, gen, policy)
+	roundTrip, err := t.validateSync(req, key, gen, policy)
+	return roundTrip, err
 }
 
 // reusePolicy is the request's freshness decision for entry, under this
 // cache's configured stale windows.
 func (t *CacheTransport) reusePolicy(entry *CachedResponse, req cacheDirectives) reusePolicy {
-	return reusePolicy{
+	policy := reusePolicy{
 		entry:                entry,
 		resp:                 parseCacheControl(entry.Header),
 		req:                  req,
 		staleWhileRevalidate: t.staleWhileRevalidate,
 		staleIfError:         t.staleIfError,
 	}
+	return policy
 }
 
 // validateSync refreshes a stored response the cache may not serve as-is:
@@ -319,19 +339,22 @@ func (t *CacheTransport) validateSync(req *http.Request, key string, gen uint64,
 	entry := policy.entry
 	requestTime := time.Now()
 	resp, err := t.base.RoundTrip(conditionalRequest(req.Clone(req.Context()), entry))
-	if ctxErr := req.Context().Err(); ctxErr != nil {
+	ctxErr := req.Context().Err()
+	if ctxErr != nil {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
 		return nil, ctxErr
 	}
 	if err != nil || resp.StatusCode >= 500 {
-		if f := policy.freshness(time.Now()); policy.allows(reuseOnError, f) {
+		f := policy.freshness(time.Now())
+		if policy.allows(reuseOnError, f) {
 			if resp != nil {
 				drainAndClose(resp)
 			}
 			t.hook.OnCacheHit(req, false)
-			return t.serve(req, entry, f, "hit; detail=stale-if-error"), nil
+			validateSync := t.serve(req, entry, f, "hit; detail=stale-if-error")
+			return validateSync, nil
 		}
 		return resp, err
 	}
@@ -339,15 +362,18 @@ func (t *CacheTransport) validateSync(req *http.Request, key string, gen uint64,
 		drainAndClose(resp)
 		updated := refreshEntry(entry, resp, req, requestTime)
 		status := "fwd=stale; fwd-status=304"
-		if err := t.putRefreshed(req.Context(), key, gen, updated); err != nil {
+		err = t.putRefreshed(req.Context(), key, gen, updated)
+		if err != nil {
 			status += "; detail=store-error"
 		}
 		t.hook.OnCacheHit(req, true)
-		return t.serve(req, updated, computeFreshness(updated, parseCacheControl(updated.Header), time.Now()), status), nil
+		validateSync := t.serve(req, updated, computeFreshness(updated, parseCacheControl(updated.Header), time.Now()), status)
+		return validateSync, nil
 	}
 	t.hook.OnCacheMiss(req)
 	gen = t.retire(req.Context(), key, gen)
-	return t.storeResponse(req, key, gen, resp, requestTime, "fwd=stale"), nil
+	validateSync := t.storeResponse(req, key, gen, resp, requestTime, "fwd=stale")
+	return validateSync, nil
 }
 
 // putRefreshed stores an entry a 304 updated — or, when the 304's header
@@ -356,7 +382,8 @@ func (t *CacheTransport) validateSync(req *http.Request, key string, gen uint64,
 func (t *CacheTransport) putRefreshed(ctx context.Context, key string, gen uint64, updated *CachedResponse) error {
 	if !storableHeader(updated.StatusCode, updated.Header) {
 		t.retire(ctx, key, gen)
-		if t.stripes[stripeOf(key)].disabled.Load() {
+		n := stripeOf(key)
+		if t.stripes[n].disabled.Load() {
 			return ErrCacheDisabled
 		}
 		return nil
@@ -379,14 +406,16 @@ func (t *CacheTransport) fetch(req *http.Request, key string, gen uint64, status
 	if err != nil {
 		return nil, err
 	}
-	return t.storeResponse(req, key, gen, resp, requestTime, status), nil
+	fetch := t.storeResponse(req, key, gen, resp, requestTime, status)
+	return fetch, nil
 }
 
 // storeResponse stores resp when it is storable and returns the response
 // to hand the caller, whose body reads exactly as it did upstream.
 // requestTime is when the request was sent (RFC 9111 §4.2.3).
 func (t *CacheTransport) storeResponse(req *http.Request, key string, gen uint64, resp *http.Response, requestTime time.Time, status string) *http.Response {
-	if t.stripes[stripeOf(key)].disabled.Load() {
+	n := stripeOf(key)
+	if t.stripes[n].disabled.Load() {
 		if resp.Header == nil {
 			resp.Header = make(http.Header)
 		}
@@ -434,10 +463,13 @@ func (t *CacheTransport) storeResponse(req *http.Request, key string, gen uint64
 func (t *CacheTransport) lookup(ctx context.Context, key string) (*CachedResponse, bool, uint64, error) {
 	s := &t.stripes[stripeOf(key)]
 	if s.disabled.Load() {
-		return nil, false, s.generation.Load(), ErrCacheDisabled
+		generation := s.generation.Load()
+		return nil, false, generation, ErrCacheDisabled
 	}
-	if err := s.lock(ctx); err != nil {
-		return nil, false, s.generation.Load(), err
+	err := s.lock(ctx)
+	if err != nil {
+		generation := s.generation.Load()
+		return nil, false, generation, err
 	}
 	defer s.unlock()
 	gen := s.generation.Load()
@@ -448,7 +480,8 @@ func (t *CacheTransport) lookup(ctx context.Context, key string) (*CachedRespons
 	if err != nil {
 		return nil, false, gen, err
 	}
-	if s.disabled.Load() || s.generation.Load() != gen {
+	matched := s.disabled.Load() || s.generation.Load() != gen
+	if matched {
 		return nil, false, gen, nil
 	}
 	return entry, ok, gen, nil
@@ -457,17 +490,20 @@ func (t *CacheTransport) lookup(ctx context.Context, key string) (*CachedRespons
 // retire fences earlier validations before removing their representation.
 func (t *CacheTransport) retire(ctx context.Context, key string, gen uint64) uint64 {
 	s := &t.stripes[stripeOf(key)]
-	if err := s.lock(ctx); err != nil {
+	err := s.lock(ctx)
+	if err != nil {
 		s.disabled.Store(true)
 		t.observeError(ctx, CacheDelete, err)
 		return gen
 	}
 	defer s.unlock()
-	if s.generation.Load() != gen {
+	generation := s.generation.Load()
+	if generation != gen {
 		return gen
 	}
 	next := s.generation.Add(1)
-	if err := t.store.Delete(ctx, key); err != nil {
+	err = t.store.Delete(ctx, key)
+	if err != nil {
 		s.disabled.Store(true)
 		t.observeError(ctx, CacheDelete, err)
 	}
@@ -477,7 +513,8 @@ func (t *CacheTransport) retire(ctx context.Context, key string, gen uint64) uin
 func stripeOf(key string) int {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key)) // hash.Hash writes never fail
-	return int(h.Sum32() % invalidationStripes)
+	n := int(h.Sum32() % invalidationStripes)
+	return n
 }
 
 // put stores entry for as long as it can be useful, capped by maxRetention,
@@ -496,18 +533,22 @@ func (t *CacheTransport) put(ctx context.Context, key string, gen uint64, entry 
 		return false, nil
 	}
 	s := &t.stripes[stripeOf(key)]
-	if err := s.lock(ctx); err != nil {
+	err := s.lock(ctx)
+	if err != nil {
 		return false, err
 	}
 	defer s.unlock()
-	if s.disabled.Load() || s.generation.Load() != gen {
+	matched := s.disabled.Load() || s.generation.Load() != gen
+	if matched {
 		return false, nil
 	}
-	if err := t.store.Set(ctx, key, entry, ttl); err != nil {
+	err = t.store.Set(ctx, key, entry, ttl)
+	if err != nil {
 		s.disabled.Store(true)
 		return false, err
 	}
-	return !s.disabled.Load() && s.generation.Load() == gen, nil
+	ok := !s.disabled.Load() && s.generation.Load() == gen
+	return ok, nil
 }
 
 // serve builds the response for a stored entry.
@@ -515,7 +556,7 @@ func (t *CacheTransport) serve(req *http.Request, entry *CachedResponse, f fresh
 	h := entry.Header.Clone()
 	h.Set("Age", strconv.FormatInt(int64(f.age/time.Second), 10))
 	h.Set("Cache-Status", cacheStatusName+"; "+status)
-	return &http.Response{
+	response := &http.Response{
 		Status:        fmt.Sprintf("%d %s", entry.StatusCode, http.StatusText(entry.StatusCode)),
 		StatusCode:    entry.StatusCode,
 		Proto:         "HTTP/1.1",
@@ -526,6 +567,7 @@ func (t *CacheTransport) serve(req *http.Request, entry *CachedResponse, f fresh
 		ContentLength: int64(len(entry.Body)),
 		Request:       req,
 	}
+	return response
 }
 
 // revalidateInBackground refreshes a stale entry after it was served —
@@ -533,7 +575,9 @@ func (t *CacheTransport) serve(req *http.Request, entry *CachedResponse, f fresh
 // returns, because the caller may reuse it.
 func (t *CacheTransport) revalidateInBackground(req *http.Request, key string, gen uint64, entry *CachedResponse) {
 	t.mu.Lock()
-	if _, busy := t.revalidate[key]; busy || t.closeCtx.Err() != nil {
+	_, busy := t.revalidate[key]
+	matched := busy || t.closeCtx.Err() != nil
+	if matched {
 		t.mu.Unlock()
 		return
 	}
@@ -592,8 +636,11 @@ func (t *CacheTransport) invalidate(req *http.Request, resp *http.Response) {
 	}
 	targets := []*url.URL{req.URL}
 	for _, h := range []string{"Location", "Content-Location"} {
-		if v := resp.Header.Get(h); v != "" {
-			if u, err := req.URL.Parse(v); err == nil && OriginOf(u) == OriginOf(req.URL) {
+		v := resp.Header.Get(h)
+		if v != "" {
+			u, err := req.URL.Parse(v)
+			matched := err == nil && OriginOf(u) == OriginOf(req.URL)
+			if matched {
 				targets = append(targets, u)
 			}
 		}
@@ -605,13 +652,14 @@ func (t *CacheTransport) invalidate(req *http.Request, resp *http.Response) {
 		key := t.key(get)
 		s := &t.stripes[stripeOf(key)]
 		s.generation.Add(1)
-		if err := s.lock(req.Context()); err != nil {
+		err := s.lock(req.Context())
+		if err != nil {
 			s.disabled.Store(true)
 			t.observeError(req.Context(), CacheDelete, err)
 			resp.Header.Set("Cache-Status", cacheStatusName+"; fwd=bypass; detail=invalidation-error")
 			continue
 		}
-		err := t.store.Delete(req.Context(), key)
+		err = t.store.Delete(req.Context(), key)
 		if err != nil {
 			s.disabled.Store(true)
 		}
@@ -649,7 +697,8 @@ func (t *CacheTransport) key(req *http.Request) string {
 	target.Host = effectiveHost(req)
 	target.Fragment, target.RawFragment = "", ""
 	key := req.Method + " " + target.String()
-	if id.Len() > 0 {
+	idLen := id.Len()
+	if idLen > 0 {
 		sum := sha256.Sum256([]byte(id.String()))
 		key += " id:" + hex.EncodeToString(sum[:])
 	}
@@ -666,7 +715,8 @@ func storageBypass(req *http.Request) string {
 		return "bypass" // a GET body has no defined meaning; send it to the origin as is
 	}
 	for _, h := range []string{"Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range"} {
-		if len(headerValuesFold(req.Header, h)) != 0 {
+		valuesFold := headerValuesFold(req.Header, h)
+		if len(valuesFold) != 0 {
 			return "bypass" // range and caller-conditional requests go to the origin untouched
 		}
 	}
@@ -674,7 +724,8 @@ func storageBypass(req *http.Request) string {
 }
 
 func storableResponse(resp *http.Response) bool {
-	return storableHeader(resp.StatusCode, resp.Header)
+	ok := storableHeader(resp.StatusCode, resp.Header)
+	return ok
 }
 
 // storableHeader reports whether a response with this status and header may
@@ -692,7 +743,8 @@ func storableHeader(status int, h http.Header) bool {
 		return true
 	}
 	_, err := http.ParseTime(h.Get("Expires"))
-	return err == nil
+	ok := err == nil
+	return ok
 }
 
 // varyWildcard reports a Vary field naming *, in any position of any line:
@@ -700,7 +752,8 @@ func storableHeader(status int, h http.Header) bool {
 func varyWildcard(h http.Header) bool {
 	for _, field := range h.Values("Vary") {
 		for name := range strings.SplitSeq(field, ",") {
-			if strings.TrimSpace(name) == "*" {
+			trimmed := strings.TrimSpace(name)
+			if trimmed == "*" {
 				return true
 			}
 		}
@@ -718,10 +771,12 @@ func isSafeMethod(method string) bool {
 
 // conditionalRequest turns req into a validation request for entry.
 func conditionalRequest(req *http.Request, entry *CachedResponse) *http.Request {
-	if etag := entry.Header.Get("ETag"); etag != "" {
+	etag := entry.Header.Get("ETag")
+	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	if lm := entry.Header.Get("Last-Modified"); lm != "" {
+	lm := entry.Header.Get("Last-Modified")
+	if lm != "" {
 		req.Header.Set("If-Modified-Since", lm)
 	}
 	return req
@@ -746,7 +801,8 @@ func refreshEntry(entry *CachedResponse, notModified *http.Response, req *http.R
 	updated.RequestTime = requestTime
 	updated.ResponseTime = time.Now()
 	updated.VaryHeaders = varyValues(updated.Header, req)
-	return &updated
+	cachedResponse := &updated
+	return cachedResponse
 }
 
 // varyValues records the request header values a response varies on.
@@ -771,9 +827,11 @@ func varyValues(respHeader http.Header, req *http.Request) http.Header {
 // its own field, not the header map.
 func requestValues(req *http.Request, name string) []string {
 	if name == "Host" {
-		return []string{effectiveHost(req)}
+		values := []string{effectiveHost(req)}
+		return values
 	}
-	return headerValuesFold(req.Header, name)
+	values := headerValuesFold(req.Header, name)
+	return values
 }
 
 // varyMatches reports whether req selects entry under its stored Vary.
@@ -784,7 +842,9 @@ func varyMatches(entry *CachedResponse, req *http.Request) bool {
 			return false
 		}
 		for i := range got {
-			if strings.TrimSpace(got[i]) != strings.TrimSpace(stored[i]) {
+			trimmed := strings.TrimSpace(got[i])
+			s := strings.TrimSpace(stored[i])
+			if trimmed != s {
 				return false
 			}
 		}
@@ -796,11 +856,12 @@ func varyMatches(entry *CachedResponse, req *http.Request) bool {
 // (RFC 9111 §5.2.1.7); fwd says why the request would have been forwarded.
 func gatewayTimeout(req *http.Request, fwd string) *http.Response {
 	h := http.Header{"Cache-Status": {cacheStatusName + "; fwd=" + fwd + "; detail=only-if-cached"}}
-	return &http.Response{
+	timeout := &http.Response{
 		Status: "504 Gateway Timeout", StatusCode: http.StatusGatewayTimeout,
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 		Header: h, Body: http.NoBody, Request: req,
 	}
+	return timeout
 }
 
 // readUpTo reads r to its end when that is at most limit bytes. Otherwise
@@ -810,13 +871,15 @@ func gatewayTimeout(req *http.Request, fwd string) *http.Response {
 func readUpTo(r io.Reader, limit int64) (buf []byte, complete bool, err error) {
 	buf, err = io.ReadAll(io.LimitReader(r, limit))
 	if err != nil || int64(len(buf)) < limit {
-		return buf, err == nil, err
+		complete = err == nil
+		return buf, complete, err
 	}
 	var one [1]byte
 	n, err := io.ReadFull(r, one[:])
 	switch {
 	case n == 1:
-		return append(buf, one[0]), false, nil
+		buf = append(buf, one[0])
+		return buf, false, nil
 	case errors.Is(err, io.EOF):
 		return buf, true, nil
 	}

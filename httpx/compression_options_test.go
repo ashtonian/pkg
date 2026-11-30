@@ -31,12 +31,14 @@ func isolateCompressors(t *testing.T) {
 type countingGzip struct{ decompressed *atomic.Int32 }
 
 func (countingGzip) Compress(data []byte, buf *bytes.Buffer) ([]byte, error) {
-	return newGzipCompressor(gzip.DefaultCompression).Compress(data, buf)
+	compress, err := newGzipCompressor(gzip.DefaultCompression).Compress(data, buf)
+	return compress, err
 }
 
 func (c countingGzip) Decompress(r io.Reader) (io.Reader, error) {
 	c.decompressed.Add(1)
-	return gzip.NewReader(r)
+	decompress, err := gzip.NewReader(r)
+	return decompress, err
 }
 
 // encodedOrigin answers every request with body encoded as coding, and
@@ -45,25 +47,35 @@ func encodedOrigin(t *testing.T, coding, body string, acceptEncoding *string) ht
 	t.Helper()
 	var buf bytes.Buffer
 	w := gzip.NewWriter(&buf)
-	if _, err := w.Write([]byte(body)); err != nil {
+	_, err := w.Write([]byte(body))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Close(); err != nil {
+	err = w.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	encoded := buf.Bytes()
-	return stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+	roundTripper := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 		*acceptEncoding = r.Header.Get("Accept-Encoding")
 		h := http.Header{"Content-Encoding": {coding}}
-		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(encoded)), Request: r}, nil
+		response := &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(encoded)), Request: r}
+		return response, nil
 	})
+	return roundTripper
 }
 
 func TestCompressionOptionsComposeInAnyOrder(t *testing.T) {
 	isolateCompressors(t)
-	RegisterCompressor("x-registered", func() Compressor { return newGzipCompressor(gzip.DefaultCompression) })
+	RegisterCompressor("x-registered", func() Compressor {
+		factory := newGzipCompressor(gzip.DefaultCompression)
+		return factory
+	})
 
-	custom := func(n *atomic.Int32) CompressionOption { return WithCompressor("gzip", countingGzip{n}) }
+	custom := func(n *atomic.Int32) CompressionOption {
+		custom := WithCompressor("gzip", countingGzip{n})
+		return custom
+	}
 	for _, tt := range []struct {
 		name       string
 		options    func(n *atomic.Int32) [][]CompressionOption // each ordering of the same options
@@ -74,37 +86,41 @@ func TestCompressionOptionsComposeInAnyOrder(t *testing.T) {
 		{
 			name: "an overridden built-in",
 			options: func(n *atomic.Int32) [][]CompressionOption {
-				return [][]CompressionOption{
+				options := [][]CompressionOption{
 					{custom(n), WithEncodings("gzip")},
 					{WithEncodings("gzip"), custom(n)},
 				}
+				return options
 			},
 			coding: "gzip", wantAccept: "gzip", wantCustom: true,
 		},
 		{
 			name: "an override in another case",
 			options: func(n *atomic.Int32) [][]CompressionOption {
-				return [][]CompressionOption{
+				options := [][]CompressionOption{
 					{WithCompressor("GZIP", countingGzip{n}), WithEncodings("deflate", "Gzip")},
 					{WithEncodings("deflate", "Gzip"), WithCompressor("GZIP", countingGzip{n})},
 				}
+				return options
 			},
 			coding: "GZip", wantAccept: "deflate, gzip", wantCustom: true,
 		},
 		{
 			name: "a registered optional coding beside an override",
 			options: func(n *atomic.Int32) [][]CompressionOption {
-				return [][]CompressionOption{
+				options := [][]CompressionOption{
 					{custom(n), WithEncodings("x-registered", "gzip")},
 					{WithEncodings("x-registered", "gzip"), custom(n)},
 				}
+				return options
 			},
 			coding: "x-registered", wantAccept: "x-registered, gzip", wantCustom: false,
 		},
 		{
 			name: "an override without WithEncodings",
 			options: func(n *atomic.Int32) [][]CompressionOption {
-				return [][]CompressionOption{{WithCompressor("x-custom", countingGzip{n})}}
+				options := [][]CompressionOption{{WithCompressor("x-custom", countingGzip{n})}}
+				return options
 			},
 			coding: "x-custom", wantAccept: "x-custom, gzip, deflate", wantCustom: true,
 		},
@@ -130,7 +146,8 @@ func TestCompressionOptionsComposeInAnyOrder(t *testing.T) {
 				if accept != tt.wantAccept {
 					t.Fatalf("ordering %d: Accept-Encoding %q, want %q", i, accept, tt.wantAccept)
 				}
-				if got := n.Load() == 1; got != tt.wantCustom {
+				got := n.Load() == 1
+				if got != tt.wantCustom {
 					t.Fatalf("ordering %d: custom decoder used = %v, want %v", i, got, tt.wantCustom)
 				}
 			}
@@ -170,7 +187,8 @@ func TestCompressionLevelsSurviveWithEncodings(t *testing.T) {
 		if tt.want != nil && got != tt.want {
 			t.Fatalf("the later WithCompressor lost: %T", got)
 		}
-		if gz, ok := got.(*gzipCompressor); tt.want == nil && (!ok || gz.level != gzip.BestSpeed) {
+		gz, gotOK := got.(*gzipCompressor)
+		if tt.want == nil && (!gotOK || gz.level != gzip.BestSpeed) {
 			t.Fatalf("the later WithGzipLevel lost: %T", got)
 		}
 	}
@@ -188,7 +206,8 @@ func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
 		{"a supplied coding replaced by another list", []CompressionOption{WithEncodings("x-custom"), WithEncodings("x-missing"), WithCompressor("x-custom", countingGzip{new(atomic.Int32)})}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := NewCompressionTransport(http.DefaultTransport, tt.opts...); !errors.Is(err, ErrInvalidConfig) {
+			_, err := NewCompressionTransport(http.DefaultTransport, tt.opts...)
+			if !errors.Is(err, ErrInvalidConfig) {
 				t.Fatalf("err = %v, want ErrInvalidConfig", err)
 			}
 		})
@@ -197,17 +216,20 @@ func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
 	if err != nil || len(transport.Encodings) != 0 {
 		t.Fatalf("an empty list advertises nothing: %v, %v", transport, err)
 	}
-	if _, err := transport.Compress([]byte("x"), "GZIP"); err == nil {
+	_, err = transport.Compress([]byte("x"), "GZIP")
+	if err == nil {
 		t.Fatal("Compress used gzip, which this transport was neither given nor advertises")
 	}
 	transport, err = NewCompressionTransport(http.DefaultTransport, WithEncodings("gzip"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := transport.Compress([]byte("x"), "GZIP"); err != nil {
+	_, err = transport.Compress([]byte("x"), "GZIP")
+	if err != nil {
 		t.Fatalf("Compress compares encodings case-insensitively: %v", err)
 	}
-	if got := strings.Join(transport.Encodings, ","); got != "gzip" {
+	got := strings.Join(transport.Encodings, ",")
+	if got != "gzip" {
 		t.Fatalf("Encodings %q", got)
 	}
 }

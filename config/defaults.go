@@ -60,19 +60,23 @@ var defaulterType = reflect.TypeFor[Defaulter]()
 // then what its Defaulters change, and returns the Defaulters' layer. o
 // supplies the decode hooks the tags are decoded with; nil for none.
 func (l *loader) addSchemaDefaults(o *options) (map[string]any, error) {
-	if tags := defaultsFrom(fieldsOf(l.root)); len(tags) > 0 {
-		if err := l.addFlat("struct-tag defaults", tags, constant(Source{Kind: SourceTag})); err != nil {
+	tags := defaultsFrom(fieldsOf(l.root))
+	if len(tags) > 0 {
+		err := l.addFlat("struct-tag defaults", tags, constant(Source{Kind: SourceTag}))
+		if err != nil {
 			return nil, err
 		}
 	}
-	if !setsDefaults(derefType(l.root)) {
+	v := derefType(l.root)
+	if !setsDefaults(v) {
 		return nil, nil // Raw copies the whole tree: only for a Defaulter
 	}
 	code, err := codeDefaults(l.root, l.schema, l.k.Raw(), o)
 	if err != nil || len(code) == 0 {
 		return nil, err
 	}
-	return code, l.merge("SetDefaults", code, constant(Source{Kind: SourceCodeDefaults}))
+	err = l.merge("SetDefaults", code, constant(Source{Kind: SourceCodeDefaults}))
+	return code, err
 }
 
 // codeDefaults is what t's Defaulters change in a value holding tags, t's
@@ -83,15 +87,18 @@ func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, o *op
 	if !setsDefaults(t) {
 		return nil, nil
 	}
-	if err := checkDefaulters(t); err != nil {
+	err := checkDefaulters(t)
+	if err != nil {
 		return nil, err
 	}
 	if o == nil {
 		o = &options{}
 	}
 	before := reflect.New(t)
-	if _, err := o.decodeInput(schema, tags, before.Interface(), nil); err != nil {
-		return nil, fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), ErrValidation, err)
+	_, err = o.decodeInput(schema, tags, before.Interface(), nil)
+	if err != nil {
+		err = fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), ErrValidation, err)
+		return nil, err
 	}
 	after := reflect.New(t)
 	after.Elem().Set(deepcopy.Value(before.Elem()))
@@ -101,7 +108,8 @@ func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, o *op
 	d := defaultsDiff{schema: schema}
 	tree, _ := d.tree(schema, nil, before.Elem(), after.Elem())
 	if len(d.noText) > 0 {
-		return nil, fmt.Errorf("SetDefaults of %s: %w: values that do not marshal to text: %s", gowalker.TypeText(t), ErrValidation, keyList(d.noText))
+		err = fmt.Errorf("SetDefaults of %s: %w: values that do not marshal to text: %s", gowalker.TypeText(t), ErrValidation, keyList(d.noText))
+		return nil, err
 	}
 	m, _ := tree.(map[string]any)
 	return m, nil
@@ -111,8 +119,10 @@ func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, o *op
 // Defaulter, or a struct holding one outside its maps and lists. Element
 // types set the defaults of their own entries.
 func setsDefaults(t reflect.Type) bool {
-	if v, ok := setsDefaultsCache.Load(t); ok {
-		return v.(bool)
+	v, ok := setsDefaultsCache.Load(t)
+	if ok {
+		matched := v.(bool)
+		return matched
 	}
 	sets := setsDefaultsOf(t, map[reflect.Type]bool{})
 	setsDefaultsCache.Store(t, sets)
@@ -122,10 +132,12 @@ func setsDefaults(t reflect.Type) bool {
 var setsDefaultsCache sync.Map // reflect.Type → bool
 
 func setsDefaultsOf(t reflect.Type, walking map[reflect.Type]bool) bool {
-	if reflect.PointerTo(t).Implements(defaulterType) {
+	pointerTo := reflect.PointerTo(t)
+	if pointerTo.Implements(defaulterType) {
 		return true
 	}
-	if t.Kind() != reflect.Struct || walking[t] {
+	kind := t.Kind()
+	if kind != reflect.Struct || walking[t] {
 		return false
 	}
 	walking[t] = true
@@ -135,7 +147,8 @@ func setsDefaultsOf(t reflect.Type, walking map[reflect.Type]bool) bool {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
 		}
-		if setsDefaultsOf(derefType(sf.Type), walking) {
+		v := derefType(sf.Type)
+		if setsDefaultsOf(v, walking) {
 			return true
 		}
 	}
@@ -146,7 +159,8 @@ func setsDefaultsOf(t reflect.Type, walking map[reflect.Type]bool) bool {
 // SetDefaults with a value receiver, or embedded Defaulters whose methods
 // collide, so neither is promoted.
 func checkDefaulters(t reflect.Type) error {
-	if v, ok := checkDefaultersCache.Load(t); ok {
+	v, ok := checkDefaultersCache.Load(t)
+	if ok {
 		err, _ := v.(error)
 		return err
 	}
@@ -166,11 +180,14 @@ func checkDefaultersOf(t reflect.Type, walking map[reflect.Type]bool) error {
 	embedded := embeddedDefaulters(t)
 	switch {
 	case t.Kind() != reflect.Interface && t.Implements(defaulterType) && len(embedded) == 0:
-		return fmt.Errorf("%w: %s.SetDefaults has a value receiver, so it cannot change the config; declare it on *%s", ErrSchema, gowalker.TypeText(t), gowalker.TypeText(t))
+		err := fmt.Errorf("%w: %s.SetDefaults has a value receiver, so it cannot change the config; declare it on *%s", ErrSchema, gowalker.TypeText(t), gowalker.TypeText(t))
+		return err
 	case t.Kind() == reflect.Struct && len(embedded) > 0 && !reflect.PointerTo(t).Implements(defaulterType):
-		return fmt.Errorf("%w: %s embeds %s, whose SetDefaults methods collide, so none runs; declare %s.SetDefaults calling each", ErrSchema, gowalker.TypeText(t), strings.Join(embedded, " and "), gowalker.TypeText(t))
+		err := fmt.Errorf("%w: %s embeds %s, whose SetDefaults methods collide, so none runs; declare %s.SetDefaults calling each", ErrSchema, gowalker.TypeText(t), strings.Join(embedded, " and "), gowalker.TypeText(t))
+		return err
 	}
-	if t.Kind() != reflect.Struct {
+	kind := t.Kind()
+	if kind != reflect.Struct {
 		return nil
 	}
 	for i := range t.NumField() {
@@ -178,7 +195,8 @@ func checkDefaultersOf(t reflect.Type, walking map[reflect.Type]bool) error {
 		if !sf.IsExported() && !sf.Anonymous {
 			continue
 		}
-		if err := checkDefaultersOf(derefType(sf.Type), walking); err != nil {
+		err := checkDefaultersOf(derefType(sf.Type), walking)
+		if err != nil {
 			return err
 		}
 	}
@@ -189,7 +207,8 @@ func checkDefaultersOf(t reflect.Type, walking map[reflect.Type]bool) error {
 // defaults through a method t would be promoted: Defaulters, or embedded
 // structs that promote one of their own.
 func embeddedDefaulters(t reflect.Type) []string {
-	if t.Kind() != reflect.Struct {
+	kind := t.Kind()
+	if kind != reflect.Struct {
 		return nil
 	}
 	var names []string
@@ -199,8 +218,9 @@ func embeddedDefaulters(t reflect.Type) []string {
 			continue
 		}
 		et := derefType(sf.Type)
-		if et.Kind() == reflect.Interface && et.Implements(defaulterType) ||
-			reflect.PointerTo(et).Implements(defaulterType) || len(embeddedDefaulters(et)) > 0 {
+		matched := et.Kind() == reflect.Interface && et.Implements(defaulterType) ||
+			reflect.PointerTo(et).Implements(defaulterType) || len(embeddedDefaulters(et)) > 0
+		if matched {
 			names = append(names, gowalker.TypeText(et))
 		}
 	}
@@ -220,7 +240,8 @@ type defaulterRun struct {
 // everything v holds outside maps and lists.
 func (r *defaulterRun) run(v reflect.Value) {
 	t := v.Type()
-	if t.Kind() == reflect.Struct {
+	kind := t.Kind()
+	if kind == reflect.Struct {
 		if r.path[t] {
 			return
 		}
@@ -228,7 +249,8 @@ func (r *defaulterRun) run(v reflect.Value) {
 		defer delete(r.path, t)
 		r.fields(v)
 	}
-	if v.CanAddr() && reflect.PointerTo(t).Implements(defaulterType) && v.Addr().CanInterface() {
+	matched := v.CanAddr() && reflect.PointerTo(t).Implements(defaulterType) && v.Addr().CanInterface()
+	if matched {
 		v.Addr().Interface().(Defaulter).SetDefaults()
 	}
 }
@@ -243,7 +265,8 @@ func (r *defaulterRun) fields(v reflect.Value) {
 			continue
 		}
 		embedded := sf.Anonymous && derefType(sf.Type).Kind() == reflect.Struct
-		if f.Kind() == reflect.Pointer {
+		kind := f.Kind()
+		if kind == reflect.Pointer {
 			elem := f.Type().Elem()
 			if f.IsNil() {
 				if !f.CanSet() || r.path[elem] || !setsDefaults(elem) {
@@ -267,7 +290,8 @@ func (r *defaulterRun) fields(v reflect.Value) {
 // section around it.
 func (r *defaulterRun) release() {
 	for _, p := range slices.Backward(r.allocated) {
-		if p.Elem().IsZero() {
+		elem := p.Elem()
+		if elem.IsZero() {
 			p.Set(reflect.Zero(p.Type()))
 		}
 	}
@@ -288,9 +312,11 @@ type defaultsDiff struct {
 func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any, bool) {
 	a, b = derefValue(a), derefValue(b)
 	if absent(b) {
-		return nil, !absent(a)
+		ok := !absent(a)
+		return nil, ok
 	}
-	if !absent(a) && reflect.DeepEqual(a.Interface(), b.Interface()) {
+	matched := !absent(a) && reflect.DeepEqual(a.Interface(), b.Interface())
+	if matched {
 		return nil, false
 	}
 	switch n.kind {
@@ -302,23 +328,29 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 		for _, f := range n.fields {
 			fa, _ := f.value(a)
 			fb, _ := f.value(b)
-			if child, ok := d.tree(f.node, at.field(f.key), fa, fb); ok {
+			child, ok := d.tree(f.node, at.field(f.key), fa, fb)
+			if ok {
 				out[f.key] = child
 			}
 		}
 		return out, true // an empty one still makes the section present
 	case nodeMap:
 		if b.IsNil() {
-			return nil, !absent(a) && !a.IsNil()
+			ok := !absent(a) && !a.IsNil()
+			return nil, ok
 		}
 		kt := n.typ.Key()
-		if kt.Kind() != reflect.String && !keysAsText(kt) {
-			return d.input(n, at, b), true // carried with its own keys, as a source carries it
+		kind := kt.Kind()
+		if kind != reflect.String && !keysAsText(kt) {
+			input := d.input(n, at, b) // carried with its own keys, as a source carries it
+			return input, true
 		}
 		if !absent(a) {
 			for it := a.MapRange(); it.Next(); {
-				if !b.MapIndex(it.Key()).IsValid() {
-					return d.input(n, at, b), true // an entry removed: the whole map replaces the tags'
+				mapIndex := b.MapIndex(it.Key())
+				if !mapIndex.IsValid() {
+					input := d.input(n, at, b) // an entry removed: the whole map replaces the tags'
+					return input, true
 				}
 			}
 		}
@@ -329,17 +361,21 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 				was = a.MapIndex(it.Key())
 			}
 			k := entryName(it.Key())
-			if child, ok := d.tree(n.elem, at.key(k), was, it.Value()); ok || !was.IsValid() {
+			child, ok := d.tree(n.elem, at.key(k), was, it.Value())
+			if ok || !was.IsValid() {
 				out[k] = child
 			}
 		}
 		return out, true
 	case nodeList:
-		if b.Kind() == reflect.Slice && b.IsNil() {
-			return nil, !absent(a) && !a.IsNil()
+		kind := b.Kind()
+		if kind == reflect.Slice && b.IsNil() {
+			ok := !absent(a) && !a.IsNil()
+			return nil, ok
 		}
 		if n.elem.kind != nodeBranch {
-			return d.input(n, at, b), true
+			input := d.input(n, at, b)
+			return input, true
 		}
 		out := make([]any, b.Len())
 		for i := range b.Len() {
@@ -347,11 +383,13 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 		}
 		return out, true
 	}
-	return d.input(n, at, b), true
+	input := d.input(n, at, b)
+	return input, true
 }
 
 func absent(v reflect.Value) bool {
-	return !v.IsValid() || (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil()
+	ok := !v.IsValid() || (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil()
+	return ok
 }
 
 // input is v, a value of node n at key path at, as merging carries it
@@ -366,16 +404,20 @@ func (d *defaultsDiff) input(n *schemaNode, at keyPath, v reflect.Value) any {
 	if absent(v) {
 		return nil
 	}
-	if (v.Kind() == reflect.Slice || v.Kind() == reflect.Map) && v.IsNil() {
-		return v.Interface() // nothing inside to lose; nil stays nil
+	matched := (v.Kind() == reflect.Slice || v.Kind() == reflect.Map) && v.IsNil()
+	if matched {
+		input := v.Interface() // nothing inside to lose; nil stays nil
+		return input
 	}
 	switch {
 	case n.kind == nodeDynamic:
-		return dynamicInput(v.Interface(), at, d.failText)
+		input := dynamicInput(v.Interface(), at, d.failText)
+		return input
 	case n.kind == nodeBranch:
 		out := make(map[string]any, len(n.fields))
 		for _, f := range n.fields {
-			if fv, err := f.value(v); err == nil {
+			fv, err := f.value(v)
+			if err == nil {
 				out[f.key] = d.input(f.node, at.field(f.key), fv)
 			}
 		}
@@ -387,7 +429,10 @@ func (d *defaultsDiff) input(n *schemaNode, at keyPath, v reflect.Value) any {
 		}
 		return out
 	case v.Kind() == reflect.Map && n.elem != nil:
-		m, ok := textKeyedMap(v, func(k string, e reflect.Value) any { return d.input(n.elem, at.key(k), e) })
+		m, ok := textKeyedMap(v, func(k string, e reflect.Value) any {
+			entry := d.input(n.elem, at.key(k), e)
+			return entry
+		})
 		if ok {
 			return m
 		}
@@ -396,11 +441,13 @@ func (d *defaultsDiff) input(n *schemaNode, at keyPath, v reflect.Value) any {
 			e := d.input(n.elem, at.key(entryName(it.Key())), it.Value())
 			out.SetMapIndex(it.Key(), reflect.ValueOf(&e).Elem())
 		}
-		return out.Interface()
+		input := out.Interface()
+		return input
 	}
 	text, ok, err := mergeText(v)
 	if !ok {
-		return v.Interface()
+		input := v.Interface()
+		return input
 	}
 	if err != nil {
 		d.failText(at)
@@ -435,30 +482,35 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 		return declaredDefaults{}, err
 	}
 	tree := l.k.Raw()
-	if err := newElementDefaults(nil, false).fill(t, tree); err != nil {
+	err = newElementDefaults(nil, false).fill(t, tree)
+	if err != nil {
 		return declaredDefaults{}, err
 	}
 	v, err := decodeDefaultTree(t, root, tree)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
 	}
-	return declaredDefaults{root: root, value: v, tree: tree, code: code}, err
+	defaults := declaredDefaults{root: root, value: v, tree: tree, code: code}
+	return defaults, err
 }
 
 func decodeDefaultTree(t reflect.Type, root *schemaNode, tree map[string]any) (reflect.Value, error) {
 	out := reflect.New(derefType(t))
 	md, err := (&options{}).decodeInput(root, tree, out.Interface(), nil)
 	if err != nil {
-		return reflect.Value{}, fmt.Errorf("decoding defaults of %s: %w", gowalker.TypeText(t), err)
+		err = fmt.Errorf("decoding defaults of %s: %w", gowalker.TypeText(t), err)
+		return reflect.Value{}, err
 	}
 	if len(md.Unused) > 0 {
 		unknown := &UnknownKeysError{Type: t}
 		for _, name := range md.Unused {
 			unknown.Keys = append(unknown.Keys, unusedKey(root, tree, name))
 		}
-		return reflect.Value{}, fmt.Errorf("defaults of %s: %w: %w", gowalker.TypeText(t), ErrSchema, unknown)
+		err = fmt.Errorf("defaults of %s: %w: %w", gowalker.TypeText(t), ErrSchema, unknown)
+		return reflect.Value{}, err
 	}
-	return out.Elem(), nil
+	defaultTree := out.Elem()
+	return defaultTree, nil
 }
 
 func (d declaredDefaults) has(path keyPath) bool {
@@ -470,7 +522,8 @@ func (d declaredDefaults) has(path keyPath) bool {
 		m, ok := value.(map[string]any)
 		if !ok {
 			v := derefValue(reflect.ValueOf(value))
-			return v.IsValid() && v.Kind() == reflect.Struct && d.field(d.root, path).IsValid()
+			matched := v.IsValid() && v.Kind() == reflect.Struct && d.field(d.root, path).IsValid()
+			return matched
 		}
 		value, ok = m[s.name]
 		if !ok {
@@ -495,7 +548,8 @@ func (d declaredDefaults) fromCode(path keyPath) bool {
 		if s.kind != segField && s.kind != segKey {
 			return false
 		}
-		if value, ok = m[s.name]; !ok {
+		value, ok = m[s.name]
+		if !ok {
 			return false
 		}
 	}
@@ -529,8 +583,10 @@ func defaultText(v reflect.Value) (string, bool, error) {
 		return "", true, nil
 	}
 	if n.kind == outScalar {
-		return scalarText(n.scalar), false, nil
+		text := scalarText(n.scalar)
+		return text, false, nil
 	}
 	b, err := json.Marshal(n.plain())
-	return string(b), false, err
+	s := string(b)
+	return s, false, err
 }

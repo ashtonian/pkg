@@ -30,8 +30,10 @@ func JSONEqual(a, b any) bool {
 		}
 		return true
 	case string, bool, nil:
-		return a == b
+		jsonEqual := a == b
+		return jsonEqual
 	}
 	c, ok := CompareNumbers(a, b)
-	return ok && c == 0
+	jsonEqual := ok && c == 0
+	return jsonEqual
 }

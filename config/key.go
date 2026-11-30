@@ -48,7 +48,8 @@ func (k Key) String() string {
 	for i, s := range k {
 		p[i] = segment{kind: segKind(s.Kind), name: s.Name, index: s.Index}
 	}
-	return p.String()
+	pString := p.String()
+	return pString
 }
 
 // Fields returns only the struct fields, without map entries or list selectors.

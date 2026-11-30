@@ -55,9 +55,10 @@ import (
 // fails the load with [ErrSource].
 func WithBaseEntries(read func(ctx context.Context) (map[string]any, error), opts ...SourceOption) Option {
 	s := entrySource(read, opts)
-	return func(o *options) {
+	option := func(o *options) {
 		o.base = append(o.base, s)
 	}
+	return option
 }
 
 // WithOverrideEntries adds stored entries as [WithBaseEntries] does, loaded
@@ -67,15 +68,17 @@ func WithBaseEntries(read func(ctx context.Context) (map[string]any, error), opt
 // environment a deployment ships.
 func WithOverrideEntries(read func(ctx context.Context) (map[string]any, error), opts ...SourceOption) Option {
 	s := entrySource(read, opts)
-	return func(o *options) {
+	option := func(o *options) {
 		o.overrides = append(o.overrides, s)
 	}
+	return option
 }
 
 func entrySource(read func(ctx context.Context) (map[string]any, error), opts []SourceOption) providerSource {
 	if read == nil {
 		read = func(context.Context) (map[string]any, error) {
-			return nil, fmt.Errorf("config: an entries option has no read function")
+			err := fmt.Errorf("config: an entries option has no read function")
+			return nil, err
 		}
 	}
 	s := providerSource{entries: read}
@@ -93,7 +96,8 @@ func entrySource(read func(ctx context.Context) (map[string]any, error), opts []
 func (l *loader) readEntries(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
 	read, err := p.entries(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		return nil, err
 	}
 	edits, refused := prepareEdits(l.schema, deepCopyMap(read))
 	y := &layer{name: name, label: constant(src), byEntry: true, entries: edits, withhold: p.withhold, report: p.rejected,

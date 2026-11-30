@@ -157,7 +157,8 @@ func TestResource_ParseFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConditionCount() != 1 {
+	conditionCount := result.ConditionCount()
+	if conditionCount != 1 {
 		t.Errorf("expected 1 condition, got %d", result.ConditionCount())
 	}
 }
@@ -176,7 +177,8 @@ func TestResource_ParseFilterMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConditionCount() != 1 {
+	conditionCount := result.ConditionCount()
+	if conditionCount != 1 {
 		t.Errorf("expected 1 condition, got %d", result.ConditionCount())
 	}
 }
@@ -187,7 +189,8 @@ func TestResource_ParseFilterMap_Empty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConditionCount() != 0 {
+	conditionCount := result.ConditionCount()
+	if conditionCount != 0 {
 		t.Errorf("expected empty parsed filter, got %d conditions", result.ConditionCount())
 	}
 }
@@ -213,7 +216,9 @@ func TestResource_ParseFilterMap_EquivalentToParseFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fromString.ConditionCount() != fromMap.ConditionCount() {
+	conditionCount := fromString.ConditionCount()
+	count := fromMap.ConditionCount()
+	if conditionCount != count {
 		t.Errorf("condition count mismatch: string=%d map=%d",
 			fromString.ConditionCount(), fromMap.ConditionCount())
 	}
@@ -625,7 +630,7 @@ func TestParseList_AListParameterIsGivenOnce(t *testing.T) {
 	require.NoError(t, err)
 	plan, err := res.BuildList(req, parse.Scope{Tenant: "t1"})
 	require.NoError(t, err)
-	assert.Contains(t, plan.Page.SQL, `"widgets"."name" IN (SELECT value AS v FROM json_each(?1))`, "a repeated field filter is a set")
+	assert.Contains(t, plan.Page.SQL, `"widgets"."name" IN (SELECT +value AS v FROM json_each(?1))`, "a repeated field filter is a set")
 }
 
 func assertListParam(t *testing.T, err error, name string) {
@@ -662,7 +667,8 @@ func searchedPumps(t *testing.T, p *parse.Provider, param string, opts ...parse.
 	if param != "" {
 		opts = append(opts, parse.ParserOptions(core.WithGeneratorOptions(core.WithSearchParam(param))))
 	}
-	return parse.NewResource[searchedPump](p, "pumps", append(opts, atOneInstant())...)
+	pumps, err := parse.NewResource[searchedPump](p, "pumps", append(opts, atOneInstant())...)
+	return pumps, err
 }
 
 // The schema document states where a client puts the search, and the same
@@ -1058,7 +1064,9 @@ func TestCursorValuesValidateAgainstActiveKeys(t *testing.T) {
 		{name: "boolean string", dt: core.FieldTypeBool, value: "true", invalid: true},
 		{name: "numeric string", dt: core.FieldTypeString, value: int64(42), invalid: true},
 		{name: "max integer", dt: core.FieldTypeInt, value: int64(math.MaxInt64), want: int64(math.MaxInt64)},
-		{name: "max unsigned", dt: core.FieldTypeInt, kind: reflect.Uint64, value: uint64(math.MaxUint64), want: uint64(math.MaxUint64)},
+		{name: "largest stored unsigned", dt: core.FieldTypeInt, kind: reflect.Uint64, value: uint64(math.MaxInt64), want: uint64(math.MaxInt64)},
+		// No row stores it, so parse minted no cursor holding it.
+		{name: "unsigned beyond storage", dt: core.FieldTypeInt, kind: reflect.Uint64, value: uint64(math.MaxInt64) + 1, invalid: true},
 		{name: "small unsigned", dt: core.FieldTypeInt, kind: reflect.Uint8, value: uint8(255), want: uint64(255)},
 		{name: "integral float", dt: core.FieldTypeInt, value: 42.0, want: int64(42)},
 		{name: "float", dt: core.FieldTypeFloat, value: 1.5, want: 1.5},
@@ -1133,7 +1141,10 @@ func TestGeneratedSortSchemaValidatesCursorRangeAndNullableValues(t *testing.T) 
 	keys := filter.Keyset(sort, filter.CursorKey{Name: "id", Column: "id", DataType: core.FieldTypeInt, NumberKind: reflect.Uint8})
 	plan := filter.CursorPlan{Keys: keys}
 	values := map[string]any{"id": uint8(255), "created": time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "uuid": uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "rank": (*int16)(nil)}
-	token, err := plan.Token(false, func(column string) (any, error) { return values[column], nil })
+	token, err := plan.Token(false, func(column string) (any, error) {
+		v := values[column]
+		return v, nil
+	})
 	require.NoError(t, err)
 	encoded, err := filter.EncodeCursor(token)
 	require.NoError(t, err)
@@ -1184,7 +1195,8 @@ func TestBuildList_GovernedRelationsFollowTheRow(t *testing.T) {
 			Facets: []string{"notes", "labels"}, Include: []string{"notes", "labels"},
 		})
 		require.NoError(t, err)
-		return r.BuildList(req, scope)
+		listPlan, err := r.BuildList(req, scope)
+		return listPlan, err
 	}
 
 	t.Run("every relation tenant column is compared with the row's", func(t *testing.T) {
@@ -1273,11 +1285,11 @@ func TestPolicy_NamesColumnsRequestsCannotFilter(t *testing.T) {
 		wantSQL    string
 		wantArg    any
 	}{
-		{"a hidden field by column", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpEq, Value: 7}, `"documents"."owner_id" = $1`, int64(7)},
+		{"a hidden field by column", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpEq, Value: 7}, `"documents"."owner_id" = $1`, "7"},
 		{"a field without the filter capability by name", &filter.PolicyConstraint{Field: "region", Operator: filter.OpEq, Value: "eu"}, `"documents"."region_code" = $1`, "eu"},
 		{"the same field by column", &filter.PolicyConstraint{Field: "region_code", Operator: filter.OpEq, Value: "us"}, `"documents"."region_code" = $1`, "us"},
-		{"a filter field by column", &filter.PolicyConstraint{Field: "folder_id", Operator: filter.OpEq, Value: 3}, `"documents"."folder_id" = $1`, int64(3)},
-		{"an operator the field's request operators lack", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpIn, Value: []any{7, 8}}, `"documents"."owner_id" = ANY($1)`, []int64{7, 8}},
+		{"a filter field by column", &filter.PolicyConstraint{Field: "folder_id", Operator: filter.OpEq, Value: 3}, `"documents"."folder_id" = $1`, "3"},
+		{"an operator the field's request operators lack", &filter.PolicyConstraint{Field: "owner_id", Operator: filter.OpIn, Value: []any{7, 8}}, `"documents"."owner_id" = ANY($1)`, `{7,8}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1352,7 +1364,8 @@ func TestPolicyServerFields_Memory(t *testing.T) {
 	for _, row := range serverFieldRows() {
 		truth, err := filter.Evaluate(ast.Root, filter.ColumnRow(func(column filter.ColumnRef) (any, bool) {
 			v, ok := row[column.Column]
-			return v, ok && column.Table == "documents"
+			matched := ok && column.Table == "documents"
+			return v, matched
 		}))
 		require.NoError(t, err)
 		if truth == filter.True {
@@ -1532,7 +1545,8 @@ func TestElementCasesEvaluate(t *testing.T) {
 					if i < 0 {
 						return nil, false
 					}
-					return r[i], true
+					v := r[i]
+					return v, true
 				})
 				truth, err := filter.Evaluate(req.Filter().AST().Root, row)
 				require.NoError(t, err)

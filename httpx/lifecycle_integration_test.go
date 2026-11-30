@@ -20,7 +20,8 @@ func TestLifecycleStopsLoopbackRefresh(t *testing.T) {
 	var startOnce sync.Once
 	started, cancelled := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
+		callCount := calls.Add(1)
+		if callCount == 1 {
 			w.Header().Set("Cache-Control", "max-age=1, stale-while-revalidate=600")
 			w.Header().Set("Age", "5") // stale on arrival
 			w.Header().Set("ETag", `"v1"`)
@@ -40,7 +41,8 @@ func TestLifecycleStopsLoopbackRefresh(t *testing.T) {
 		resp := must(client.Get(srv.URL))
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if err != nil || string(body) != "v1" || resp.Header.Get("Cache-Status") != want {
+		unexpected := err != nil || string(body) != "v1" || resp.Header.Get("Cache-Status") != want
+		if unexpected {
 			t.Fatalf("got %q (%v), Cache-Status %q; want v1, %q", body, err, resp.Header.Get("Cache-Status"), want)
 		}
 	}
@@ -51,7 +53,8 @@ func TestLifecycleStopsLoopbackRefresh(t *testing.T) {
 		t.Fatal("CloseIdleConnections cancelled the refresh")
 	default:
 	}
-	if err := life.Close(); err != nil {
+	err := life.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	<-cancelled
@@ -68,15 +71,21 @@ func TestLifecycleClosesOnlyOwnedBaseConnections(t *testing.T) {
 		build     func(*Lifecycle) (*http.Client, error)
 		wantConns int32
 	}{
-		{"NewClient base", func(l *Lifecycle) (*http.Client, error) { return NewClient(WithLifecycle(l)) }, 2},
+		{"NewClient base", func(l *Lifecycle) (*http.Client, error) {
+			client, err := NewClient(WithLifecycle(l))
+			return client, err
+		}, 2},
 		{"Chain base", func(l *Lifecycle) (*http.Client, error) {
-			return NewChain(WithCompressionT()).ClientWithLifecycle(l, nil, 0)
+			clientWithLifecycle, err := NewChain(WithCompressionT()).ClientWithLifecycle(l, nil, 0)
+			return clientWithLifecycle, err
 		}, 2},
 		{"WithTransport base", func(l *Lifecycle) (*http.Client, error) {
-			return NewClient(WithTransport(supplied), WithLifecycle(l))
+			client, err := NewClient(WithTransport(supplied), WithLifecycle(l))
+			return client, err
 		}, 1},
 		{"Chain supplied base", func(l *Lifecycle) (*http.Client, error) {
-			return NewChain(WithCompressionT()).ClientWithLifecycle(l, supplied, 0)
+			clientWithLifecycle, err := NewChain(WithCompressionT()).ClientWithLifecycle(l, supplied, 0)
+			return clientWithLifecycle, err
 		}, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,11 +110,13 @@ func TestLifecycleClosesOnlyOwnedBaseConnections(t *testing.T) {
 				resp.Body.Close()
 			}
 			fetch()
-			if err := life.Close(); err != nil {
+			err := life.Close()
+			if err != nil {
 				t.Fatal(err)
 			}
 			fetch()
-			if got := conns.Load(); got != tt.wantConns {
+			got := conns.Load()
+			if got != tt.wantConns {
 				t.Errorf("server accepted %d connections, want %d", got, tt.wantConns)
 			}
 		})

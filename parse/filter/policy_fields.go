@@ -22,17 +22,20 @@ var ErrAmbiguousPolicyField = errors.New("filter: a policy constraint's field na
 // ErrAmbiguousPolicyField, or the error of a field whose type a filter field
 // could not take.
 func (s *ResourceSchema) PolicyField(name string) (field *FieldSchema, ok bool, err error) {
-	if f, ok := s.SystemFields[name]; ok {
+	f, matched := s.SystemFields[name]
+	if matched {
 		return f, true, nil
 	}
-	if err, ok := s.policyRefused[name]; ok {
-		return nil, true, err
+	refusal, refused := s.policyRefused[name]
+	if refused {
+		return nil, true, refusal
 	}
 	request, inFields := s.Fields[name]
 	policy, inPolicy := s.PolicyFields[name]
 	switch {
 	case inFields && inPolicy && request != policy:
-		return nil, true, fmt.Errorf("policy field %q is a request field and a different PolicyFields entry: %w", name, ErrAmbiguousPolicyField)
+		policyFieldErr := fmt.Errorf("policy field %q is a request field and a different PolicyFields entry: %w", name, ErrAmbiguousPolicyField)
+		return nil, true, policyFieldErr
 	case inFields:
 		return request, true, nil
 	case inPolicy:
@@ -68,7 +71,8 @@ func requestCandidate(field *core.Field, fs *FieldSchema) policyCandidate {
 // than failing the schema: a field no request filters by must not stop the
 // resource from building.
 func policyColumn(g *core.SchemaGenerator, table string, field *core.Field) (policyCandidate, bool) {
-	if field.Tags().Relation != "" {
+	tags := field.Tags()
+	if tags.Relation != "" {
 		return policyCandidate{}, false
 	}
 	column, ok, err := g.FieldColumn(field)
@@ -117,7 +121,8 @@ func policyFieldSchema(g *core.SchemaGenerator, table string, field *core.Field,
 	if err != nil {
 		return nil, err
 	}
-	if err := applyStorage(g, fs, field); err != nil {
+	err = applyStorage(g, fs, field)
+	if err != nil {
 		return nil, err
 	}
 	fs.AllowedOperators = FieldOperators(fs)
@@ -180,9 +185,11 @@ func indexPolicyNames(candidates []policyCandidate) (map[string]*FieldSchema, ma
 func ambiguous(name string, named, columned []*policyCandidate) bool {
 	switch len(named) {
 	case 0:
-		return len(columned) > 1
+		ok := len(columned) > 1
+		return ok
 	case 1:
-		return len(columned) > 0 && named[0].column != name
+		ok := len(columned) > 0 && named[0].column != name
+		return ok
 	}
 	return true
 }
@@ -197,17 +204,22 @@ func ambiguityError(name string, named, columned []*policyCandidate) error {
 			claims = append(claims, "the column of "+c.describe())
 		}
 	}
-	return fmt.Errorf("policy field %q is %s: %w", name, strings.Join(claims, " and "), ErrAmbiguousPolicyField)
+	err := fmt.Errorf("policy field %q is %s: %w", name, strings.Join(claims, " and "), ErrAmbiguousPolicyField)
+	return err
 }
 
 func (c *policyCandidate) describe() string {
 	switch {
 	case c.field != nil && c.field.Relation != nil:
-		return "relation field " + c.goName
+		describe := "relation field " + c.goName
+		return describe
 	case c.field != nil && c.field.Path != nil:
-		return fmt.Sprintf("path %s of field %s", c.name, c.goName)
+		describe := fmt.Sprintf("path %s of field %s", c.name, c.goName)
+		return describe
 	case c.column != "":
-		return fmt.Sprintf("field %s (column %s)", c.goName, c.column)
+		describe := fmt.Sprintf("field %s (column %s)", c.goName, c.column)
+		return describe
 	}
-	return "field " + c.goName
+	describe := "field " + c.goName
+	return describe
 }

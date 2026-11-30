@@ -15,14 +15,16 @@ import (
 )
 
 func TestDocumentReadRejectsSpecialFiles(t *testing.T) {
-	if path := os.Getenv("STATE_SPECIAL_FILE_HELPER"); path != "" {
+	path := os.Getenv("STATE_SPECIAL_FILE_HELPER")
+	if path != "" {
 		var value any
-		if err := ReadJSON(t.Context(), path, 1024, &value); err == nil {
+		err := ReadJSON(t.Context(), path, 1024, &value)
+		if err == nil {
 			t.Fatal("special file accepted as a document")
 		}
 		return
 	}
-	path := filepath.Join(t.TempDir(), "input.pipe")
+	path = filepath.Join(t.TempDir(), "input.pipe")
 	require.NoError(t, syscall.Mkfifo(path, 0o600))
 	info, err := os.Stat(path)
 	require.NoError(t, err)

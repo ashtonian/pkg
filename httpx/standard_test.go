@@ -58,13 +58,16 @@ func TestNewStandard_StackIsLayered(t *testing.T) {
 	if len(stack) != 3 {
 		t.Fatalf("expected retry, compression and base transports, got %d layers", len(stack))
 	}
-	if _, ok := stack[0].(*httpx.RetryTransport); !ok {
+	_, ok := stack[0].(*httpx.RetryTransport)
+	if !ok {
 		t.Errorf("outermost layer = %T, want *httpx.RetryTransport", stack[0])
 	}
-	if _, ok := stack[1].(*httpx.CompressionTransport); !ok {
+	_, ok = stack[1].(*httpx.CompressionTransport)
+	if !ok {
 		t.Errorf("middle layer = %T, want *httpx.CompressionTransport", stack[1])
 	}
-	if _, ok := stack[2].(*http.Transport); !ok {
+	_, ok = stack[2].(*http.Transport)
+	if !ok {
 		t.Errorf("base = %T, want *http.Transport", stack[2])
 	}
 }
@@ -74,7 +77,8 @@ func TestNewStandard_AcceptsGzipResponseTransparently(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The compression transport adds Accept-Encoding: gzip
 		// automatically; verify the request carried it.
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		acceptEncoding := r.Header.Get("Accept-Encoding")
+		if !strings.Contains(acceptEncoding, "gzip") {
 			t.Errorf("Accept-Encoding header missing gzip: %q", r.Header.Get("Accept-Encoding"))
 		}
 		w.Header().Set("Content-Type", "text/plain")

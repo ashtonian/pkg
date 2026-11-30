@@ -27,7 +27,8 @@ type hedgedUpstream struct {
 }
 
 func newHedgedUpstream(latency func(attempt int) time.Duration) *hedgedUpstream {
-	return &hedgedUpstream{start: time.Now(), latency: latency}
+	upstream := &hedgedUpstream{start: time.Now(), latency: latency}
+	return upstream
 }
 
 func (u *hedgedUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -37,16 +38,19 @@ func (u *hedgedUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	u.mu.Unlock()
 	select {
 	case <-time.After(u.latency(n)):
-		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(strconv.Itoa(n))), Request: r}, nil
+		roundTrip := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(strconv.Itoa(n))), Request: r}
+		return roundTrip, nil
 	case <-r.Context().Done():
-		return nil, r.Context().Err()
+		err := r.Context().Err()
+		return nil, err
 	}
 }
 
 func (u *hedgedUpstream) launches() []time.Duration {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return slices.Clone(u.at)
+	launches := slices.Clone(u.at)
+	return launches
 }
 
 // hedgedGet sends method through rt and returns the winning body and how
@@ -62,7 +66,8 @@ func hedgedGet(t *testing.T, rt http.RoundTripper, method string) (string, time.
 	took := time.Since(start)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	return string(body), took
+	s := string(body)
+	return s, took
 }
 
 // A hedge is launched exactly one delay after each attempt still pending, up
@@ -95,7 +100,10 @@ func TestHedgingLaunchesAfterItsDelay(t *testing.T) {
 			allSlow, []time.Duration{0, 10 * time.Millisecond, 20 * time.Millisecond}, "0", 500 * time.Millisecond},
 		{"POST is not hedged by default", 10 * time.Millisecond, nil, http.MethodPost,
 			slowFirst, []time.Duration{0}, "0", time.Second},
-		{"WithHedgeIf hedges POST", 10 * time.Millisecond, []HedgingOption{WithHedgeIf(func(r *http.Request) bool { return r.Method == http.MethodPost })}, http.MethodPost,
+		{"WithHedgeIf hedges POST", 10 * time.Millisecond, []HedgingOption{WithHedgeIf(func(r *http.Request) bool {
+			matched := r.Method == http.MethodPost
+			return matched
+		})}, http.MethodPost,
 			slowFirst, []time.Duration{0, 10 * time.Millisecond}, "1", 10 * time.Millisecond},
 	}
 	for _, tt := range tests {
@@ -107,7 +115,8 @@ func TestHedgingLaunchesAfterItsDelay(t *testing.T) {
 				if winner != tt.winner || took != tt.took {
 					t.Errorf("attempt %s won after %v, want attempt %s after %v", winner, took, tt.winner, tt.took)
 				}
-				if got := up.launches(); !slices.Equal(got, tt.launches) {
+				got := up.launches()
+				if !slices.Equal(got, tt.launches) {
 					t.Errorf("attempts launched at %v, want %v", got, tt.launches)
 				}
 			})
@@ -169,14 +178,17 @@ func (u *eligibilityUpstream) RoundTrip(r *http.Request) (*http.Response, error)
 	select {
 	case <-time.After(u.latency(r)):
 	case <-r.Context().Done():
-		return nil, r.Context().Err()
+		err := r.Context().Err()
+		return nil, err
 	}
 	if u.err != nil {
-		if err := u.err(r); err != nil {
+		err := u.err(r)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	roundTrip := &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: r}
+	return roundTrip, nil
 }
 
 // The adaptive delay is trained only by the requests it controls: hedged
@@ -186,18 +198,24 @@ func (u *eligibilityUpstream) RoundTrip(r *http.Request) (*http.Response, error)
 // custom predicate hedges, lower the delay and the same GET is hedged.
 func TestAdaptiveHedgingTrainsOnHedgedResponses(t *testing.T) {
 	slowGet := func(r *http.Request) time.Duration {
-		if r.Method == http.MethodGet && r.Header.Get("X-Warmup") == "" {
+		matched := r.Method == http.MethodGet && r.Header.Get("X-Warmup") == ""
+		if matched {
 			return 40 * time.Millisecond
 		}
 		return time.Millisecond
 	}
 	failWarmup := func(r *http.Request) error {
-		if r.Header.Get("X-Warmup") != "" {
-			return errors.New("refused")
+		xWarmup := r.Header.Get("X-Warmup")
+		if xWarmup != "" {
+			err := errors.New("refused")
+			return err
 		}
 		return nil
 	}
-	postsHedged := WithHedgeIf(func(r *http.Request) bool { return r.Method == http.MethodGet || r.Method == http.MethodPost })
+	postsHedged := WithHedgeIf(func(r *http.Request) bool {
+		matched := r.Method == http.MethodGet || r.Method == http.MethodPost
+		return matched
+	})
 	for _, tt := range []struct {
 		name         string
 		opts         []HedgingOption
@@ -207,11 +225,20 @@ func TestAdaptiveHedgingTrainsOnHedgedResponses(t *testing.T) {
 		wantAttempts int32 // for the 40ms GET
 	}{
 		{name: "cold", wantAttempts: 1},
-		{name: "after POSTs", warmupMethod: http.MethodPost, warmupBody: func() io.Reader { return strings.NewReader("x") }, wantAttempts: 1},
+		{name: "after POSTs", warmupMethod: http.MethodPost, warmupBody: func() io.Reader {
+			warmupBody := strings.NewReader("x")
+			return warmupBody
+		}, wantAttempts: 1},
 		{name: "after failed GETs", warmupMethod: http.MethodGet, failWarmup: true, wantAttempts: 1},
 		{name: "after GETs", warmupMethod: http.MethodGet, wantAttempts: 2},
-		{name: "after POSTs a predicate hedges", opts: []HedgingOption{postsHedged}, warmupMethod: http.MethodPost, warmupBody: func() io.Reader { return strings.NewReader("x") }, wantAttempts: 2},
-		{name: "after unreplayable POSTs a predicate selects", opts: []HedgingOption{postsHedged}, warmupMethod: http.MethodPost, warmupBody: func() io.Reader { return io.MultiReader(strings.NewReader("x")) }, wantAttempts: 1},
+		{name: "after POSTs a predicate hedges", opts: []HedgingOption{postsHedged}, warmupMethod: http.MethodPost, warmupBody: func() io.Reader {
+			warmupBody := strings.NewReader("x")
+			return warmupBody
+		}, wantAttempts: 2},
+		{name: "after unreplayable POSTs a predicate selects", opts: []HedgingOption{postsHedged}, warmupMethod: http.MethodPost, warmupBody: func() io.Reader {
+			warmupBody := io.MultiReader(strings.NewReader("x"))
+			return warmupBody
+		}, wantAttempts: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -228,7 +255,8 @@ func TestAdaptiveHedgingTrainsOnHedgedResponses(t *testing.T) {
 						}
 						req, _ := http.NewRequest(tt.warmupMethod, "https://api.example.com/x", body)
 						req.Header.Set("X-Warmup", "1")
-						if resp, err := rt.RoundTrip(req); err == nil {
+						resp, err := rt.RoundTrip(req)
+						if err == nil {
 							resp.Body.Close()
 						}
 					}
@@ -237,7 +265,8 @@ func TestAdaptiveHedgingTrainsOnHedgedResponses(t *testing.T) {
 				up.attempts.Store(0)
 				hedgedGet(t, rt, http.MethodGet)
 				synctest.Wait()
-				if got := up.attempts.Load(); got != tt.wantAttempts {
+				got := up.attempts.Load()
+				if got != tt.wantAttempts {
 					t.Fatalf("the 40ms GET made %d attempts, want %d", got, tt.wantAttempts)
 				}
 			})
@@ -253,7 +282,8 @@ func TestLatencyWindowPublishesThePercentile(t *testing.T) {
 	exact := func(samples []time.Duration) time.Duration {
 		window := slices.Clone(samples[max(0, len(samples)-size):])
 		slices.Sort(window)
-		return window[min(int(float64(len(window))*0.9), len(window)-1)]
+		exact := window[min(int(float64(len(window))*0.9), len(window)-1)]
+		return exact
 	}
 	var samples []time.Duration
 	for n := 1; n <= 1000; n++ {
@@ -263,15 +293,18 @@ func TestLatencyWindowPublishesThePercentile(t *testing.T) {
 		w.record(d)
 		switch {
 		case n < adaptiveMinSamples:
-			if w.delay() != time.Hour {
+			delay := w.delay()
+			if delay != time.Hour {
 				t.Fatalf("after %d samples the delay is %v, want the initial delay", n, w.delay())
 			}
 		case n <= adaptiveRecomputeEvery || n%adaptiveRecomputeEvery == 0:
-			if got, want := w.delay(), exact(samples); got != want {
+			got, want := w.delay(), exact(samples)
+			if got != want {
 				t.Fatalf("after %d samples the delay is %v, want %v", n, got, want)
 			}
 		default:
-			if w.delay() != before {
+			delay := w.delay()
+			if delay != before {
 				t.Fatalf("the delay changed between recomputations, at sample %d", n)
 			}
 		}
@@ -287,7 +320,8 @@ func TestLatencyWindowConcurrentRecording(t *testing.T) {
 		wg.Go(func() {
 			for i := range 2000 {
 				w.record(time.Duration(1+(g*2000+i)%50) * time.Millisecond)
-				if d := w.delay(); d != adaptiveInitialDelay && (d < time.Millisecond || d > 50*time.Millisecond || d%time.Millisecond != 0) {
+				d := w.delay()
+				if d != adaptiveInitialDelay && (d < time.Millisecond || d > 50*time.Millisecond || d%time.Millisecond != 0) {
 					t.Errorf("published %v, not a recorded latency", d)
 					return
 				}

@@ -18,13 +18,14 @@ import (
 )
 
 func memberSchema() *ResourceSchema {
-	return &ResourceSchema{Name: "docs", Fields: map[string]*FieldSchema{
+	schema := &ResourceSchema{Name: "docs", Fields: map[string]*FieldSchema{
 		"id":        {ExternalName: "id", Table: "docs", Column: "id", DataType: core.FieldTypeString},
 		"parent_id": {ExternalName: "parent_id", Table: "docs", Column: "parent_id", DataType: core.FieldTypeUUID},
 		"count":     {ExternalName: "count", Table: "docs", Column: "count", DataType: core.FieldTypeInt},
 		"at":        {ExternalName: "at", Table: "docs", Column: "at", DataType: core.FieldTypeTimestamp},
 		"doc":       {ExternalName: "doc", Table: "docs", Column: "doc", DataType: core.FieldTypeJSON},
 	}}
+	return schema
 }
 
 func memberAST(t *testing.T, field string, l *Lookup, negate bool) *FilterAST {
@@ -46,8 +47,8 @@ func TestMembership_CompilesToAnInSubquery(t *testing.T) {
 		where string
 		args  []any
 	}{
-		"postgres": {PostgresDialect{}, `"docs"."parent_id" IN (SELECT "authz"."node_closure"."descendant_id" FROM "authz"."node_closure" WHERE ("authz"."node_closure"."root_id" = ANY($1) AND ("authz"."node_closure"."user_id" = $2 OR "authz"."node_closure"."ended_at" IS NULL)))`, []any{[]string{"r1", "r2"}, "u1"}},
-		"sqlite":   {SQLiteDialect{}, `"docs"."parent_id" IN (SELECT "authz"."node_closure"."descendant_id" FROM "authz"."node_closure" WHERE ("authz"."node_closure"."root_id" IN (SELECT value AS v FROM json_each(?1)) AND ("authz"."node_closure"."user_id" = ?2 OR "authz"."node_closure"."ended_at" IS NULL)))`, []any{`["r1","r2"]`, "u1"}},
+		"postgres": {PostgresDialect{}, `"docs"."parent_id" IN (SELECT "authz"."node_closure"."descendant_id" FROM "authz"."node_closure" WHERE ("authz"."node_closure"."root_id" = ANY($1) AND ("authz"."node_closure"."user_id" = $2 OR "authz"."node_closure"."ended_at" IS NULL)))`, []any{`{r1,r2}`, "u1"}},
+		"sqlite":   {SQLiteDialect{}, `"docs"."parent_id" IN (SELECT "authz"."node_closure"."descendant_id" FROM "authz"."node_closure" WHERE ("authz"."node_closure"."root_id" IN (SELECT +value AS v FROM json_each(?1)) AND ("authz"."node_closure"."user_id" = ?2 OR "authz"."node_closure"."ended_at" IS NULL)))`, []any{`["r1","r2"]`, "u1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := NewSQLBuilder(memberSchema(), tc.d).Build(memberAST(t, "parent_id", l, false))
@@ -73,7 +74,7 @@ func TestMembership_DecimalValuesCompareByValue(t *testing.T) {
 		where string
 		args  []any
 	}{
-		"postgres": {PostgresDialect{}, `"docs"."id" IN (SELECT "billing"."prices"."doc_id" FROM "billing"."prices" WHERE ("billing"."prices"."amount" = $1::numeric AND "billing"."prices"."amount" = ANY($2::text[]::numeric[])))`, []any{"1.5", []string{"2", "12345678901234567890.5"}}},
+		"postgres": {PostgresDialect{}, `"docs"."id" IN (SELECT "billing"."prices"."doc_id" FROM "billing"."prices" WHERE ("billing"."prices"."amount" = $1::numeric AND "billing"."prices"."amount" = ANY($2)))`, []any{"1.5", `{2,12345678901234567890.5}`}},
 		"sqlite":   {SQLiteDialect{}, `"docs"."id" IN (SELECT "billing"."prices"."doc_id" FROM "billing"."prices" WHERE (parse_decimal_key("billing"."prices"."amount") = parse_decimal_key(?1) AND parse_decimal_key("billing"."prices"."amount") IN (SELECT parse_decimal_key(value) FROM json_each(?2))))`, []any{"1.5", `["2","12345678901234567890.5"]`}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -105,7 +106,7 @@ func TestMembership_InListBindsOneSet(t *testing.T) {
 	}
 	res, err := NewSQLBuilder(memberSchema(), PostgresDialect{}).Build(memberAST(t, "parent_id", &Lookup{Table: "t", Project: "p", Where: WhereIn("c", 1, int32(2), uint8(3))}, false))
 	require.NoError(t, err)
-	assert.Equal(t, []any{[]int64{1, 2, 3}}, res.Args, "integers of any Go kind are one integer set")
+	assert.Equal(t, []any{`{1,2,3}`}, res.Args, "integers of any Go kind are one integer set")
 }
 
 // A WhereIn list is one set of one scalar type; the lookup is the server's,
@@ -137,12 +138,13 @@ func TestMembership_SQLShapes(t *testing.T) {
 		"one-child And":  {&Lookup{Table: "t", Project: "p", Where: WhereAll(WhereNull("c"))}, false, `"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE ("t"."c" IS NULL))`},
 		"placeholder ok": {&Lookup{Table: "t", Project: "p", Where: WhereEq("c", "$1; DROP TABLE t")}, false, `"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE "t"."c" = $1)`},
 		"key set": {&Lookup{Table: "s.t", Project: "p", Where: WhereKeyIn([]string{"a", "b"}, core.Key{int64(1), "x"})}, false,
-			`"docs"."id" IN (SELECT "s"."t"."p" FROM "s"."t" WHERE ("s"."t"."a", "s"."t"."b") IN (SELECT "k"."a", "k"."b" FROM jsonb_populate_recordset(NULL::"s"."t", $1) AS "k"))`},
+			`"docs"."id" IN (SELECT "s"."t"."p" FROM "s"."t" WHERE ("s"."t"."a", "s"."t"."b") IN (SELECT "k"."a", "k"."b" FROM ` +
+				`unnest(COALESCE($1, ARRAY[(NULL::"s"."t")."a"]), COALESCE($2, ARRAY[(NULL::"s"."t")."b"])) AS "k"("a", "b")))`},
 		"key set of nothing": {&Lookup{Table: "t", Project: "p", Where: WhereKeyIn([]string{"a", "b"})}, false, `"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE 1=0)`},
 		"typed member": {&Lookup{Table: "t", Project: "p", Where: WhereMember("a", &Lookup{Table: "u", Project: "x"}).typed(decimalType())}, false,
 			`"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE "t"."a" IN (SELECT "u"."x" FROM "u"))`},
 		"typed in": {&Lookup{Table: "t", Project: "p", Where: WhereIn("a", "1.50").typed(decimalType())}, false,
-			`"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE "t"."a" = ANY($1::text[]::numeric[]))`},
+			`"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE "t"."a" = ANY($1))`},
 		"key member": {&Lookup{Table: "t", Project: "p", Where: WhereKeyMember([]string{"a", "b"}, &Lookup{Table: "u", ProjectKey: []string{"x", "y"}, Where: WhereEq("z", "q")})}, false,
 			`"docs"."id" IN (SELECT "t"."p" FROM "t" WHERE ("t"."a", "t"."b") IN (SELECT "u"."x", "u"."y" FROM "u" WHERE "u"."z" = $1))`},
 	} {
@@ -260,7 +262,8 @@ func (r *recordingLookup) LookupValues(ctx context.Context, l *Lookup) ([]any, e
 	if r.err != nil {
 		return nil, r.err
 	}
-	return r.values[l.Table], nil
+	values := r.values[l.Table]
+	return values, nil
 }
 
 func TestResolveMemberships_RewritesToTheEquivalentIn(t *testing.T) {

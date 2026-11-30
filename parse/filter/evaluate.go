@@ -28,7 +28,8 @@ func (t Truth) String() string {
 	case Unknown:
 		return "unknown"
 	}
-	return fmt.Sprintf("Truth(%d)", uint8(t))
+	s := fmt.Sprintf("Truth(%d)", uint8(t))
+	return s
 }
 
 func truthOf(b bool) Truth {
@@ -66,7 +67,10 @@ type Row interface {
 type RowFunc func(f *FieldSchema) (any, bool, error)
 
 // Value calls r.
-func (r RowFunc) Value(f *FieldSchema) (any, bool, error) { return r(f) }
+func (r RowFunc) Value(f *FieldSchema) (any, bool, error) {
+	v, ok, err := r(f)
+	return v, ok, err
+}
 
 // ColumnRef is the stored column a field reads, as a ColumnRow looks it
 // up: Column of Table (a path's document column, for a path), or Expr
@@ -83,9 +87,11 @@ type ColumnRef struct {
 func (f *FieldSchema) ColumnRef() ColumnRef {
 	p := f.Path
 	if p != nil {
-		return columnOf(p.Table, p.Column, p.Expr)
+		columnRef := columnOf(p.Table, p.Column, p.Expr)
+		return columnRef
 	}
-	return columnOf(f.Table, f.Column, f.Expr)
+	columnRef := columnOf(f.Table, f.Column, f.Expr)
+	return columnRef
 }
 
 // columnOf is the column a field with these Table, Column and Expr reads.
@@ -107,7 +113,8 @@ func (c ColumnRef) String() string {
 	case c.Table == "":
 		return c.Column
 	}
-	return c.Table + "." + c.Column
+	s := c.Table + "." + c.Column
+	return s
 }
 
 // ColumnRow is a Row stored by column: it returns the Go value held under
@@ -122,27 +129,33 @@ type ColumnRow func(column ColumnRef) (value any, ok bool)
 func (r ColumnRow) Value(f *FieldSchema) (any, bool, error) {
 	column := f.ColumnRef()
 	if column.Column == "" && column.Expr == "" {
-		return nil, false, columnError(f, column)
+		err := columnError(f, column)
+		return nil, false, err
 	}
 	v, ok := r(column)
 	if !ok {
-		return nil, false, columnError(f, column)
+		err := columnError(f, column)
+		return nil, false, err
 	}
 	if f.Path != nil {
-		return PathValue(v, f)
+		pathValue, matched, err := PathValue(v, f)
+		return pathValue, matched, err
 	}
-	return ColumnValue(f, v)
+	columnValue, matched, err := ColumnValue(f, v)
+	return columnValue, matched, err
 }
 
 // column is the Go value the row holds under the column f reads.
 func (r ColumnRow) column(f *FieldSchema) (any, error) {
 	column := f.ColumnRef()
 	if column.Column == "" && column.Expr == "" {
-		return nil, columnError(f, column)
+		err := columnError(f, column)
+		return nil, err
 	}
 	v, ok := r(column)
 	if !ok {
-		return nil, columnError(f, column)
+		err := columnError(f, column)
+		return nil, err
 	}
 	return v, nil
 }
@@ -150,9 +163,11 @@ func (r ColumnRow) column(f *FieldSchema) (any, error) {
 // columnError is why a row holds no value of f under column.
 func columnError(f *FieldSchema, column ColumnRef) error {
 	if column.Column == "" && column.Expr == "" {
-		return fmt.Errorf("field %s names no column", f.ExternalName)
+		err := fmt.Errorf("field %s names no column", f.ExternalName)
+		return err
 	}
-	return fmt.Errorf("field %s: the row has no column %q", f.ExternalName, column)
+	err := fmt.Errorf("field %s: the row has no column %q", f.ExternalName, column)
+	return err
 }
 
 // ColumnValue is a stored column value v of field f in the domain Row
@@ -178,7 +193,8 @@ func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 		var err error
 		v, err = core.Deref(v)
 		if err != nil {
-			return nil, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return nil, false, err
 		}
 		if v == nil || isNilReference(v) {
 			return nil, false, nil
@@ -191,17 +207,20 @@ func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 		}
 		doc, err := decodedDocument(v)
 		if err != nil {
-			return nil, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return nil, false, err
 		}
 		return doc, true, nil
 	case f.DataType == core.FieldTypeArray:
-		return columnArrayValue(f, v)
+		arrayValue, ok, err := columnArrayValue(f, v)
+		return arrayValue, ok, err
 	case f.DataType == core.FieldTypeGeo || f.DataType == core.FieldTypeAny:
 		return v, true, nil
 	}
 	scalar, present, err := core.StoredScalar(f.DataType, f.NumberKind, v)
 	if err != nil {
-		return nil, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return nil, false, err
 	}
 	return scalar, present, nil
 }
@@ -223,7 +242,8 @@ func columnArrayValue(f *FieldSchema, v any) (any, bool, error) {
 		items, ok = jsonArray(v)
 	}
 	if !ok {
-		return nil, false, fmt.Errorf("field %s: an array column holds a slice or a JSON array, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("field %s: an array column holds a slice or a JSON array, got %s", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, false, err
 	}
 	elements, held, err := columnElementValues(f, items)
 	if err != nil {
@@ -246,16 +266,20 @@ func columnArrayValue(f *FieldSchema, v any) (any, bool, error) {
 // false), which only a schema built by hand declares, for text that holds
 // no JSON array, and for an element of another type.
 func DecodeArray(f *FieldSchema, text string) (Document, error) {
-	if elementReading(f) != readColumn || !core.IsKeyType(f.Elem) {
-		return Document{}, fmt.Errorf("field %s: decode array: not a column array of an ordered element type (%s of %q)", f.ExternalName, f.DataType, f.Elem)
+	reading := elementReading(f)
+	if reading != readColumn || !core.IsKeyType(f.Elem) {
+		err := fmt.Errorf("field %s: decode array: not a column array of an ordered element type (%s of %q)", f.ExternalName, f.DataType, f.Elem)
+		return Document{}, err
 	}
 	decoded, err := decodeJSON(text)
 	if err != nil {
-		return Document{}, fmt.Errorf("field %s: decode array: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: decode array: %w", f.ExternalName, err)
+		return Document{}, err
 	}
 	items, ok := decoded.([]any)
 	if !ok {
-		return Document{}, fmt.Errorf("field %s: decode array: the text holds no JSON array", f.ExternalName)
+		err = fmt.Errorf("field %s: decode array: the text holds no JSON array", f.ExternalName)
+		return Document{}, err
 	}
 	elements, _, err := columnElementValues(f, items)
 	if err != nil {
@@ -263,7 +287,8 @@ func DecodeArray(f *FieldSchema, text string) (Document, error) {
 	}
 	doc, err := arrayDocument(elementInfo(f), text, elements)
 	if err != nil {
-		return Document{}, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return Document{}, err
 	}
 	return doc, nil
 }
@@ -303,7 +328,8 @@ func columnElementValues(f *FieldSchema, items []any) (out []any, held bool, err
 func heldElement(e, item any) bool {
 	switch e.(type) {
 	case string, bool, int64, uint64, float64:
-		return e == item
+		ok := e == item
+		return ok
 	}
 	return false
 }
@@ -326,9 +352,11 @@ func jsonArray(v any) ([]any, bool) {
 
 func isNilReference(v any) bool {
 	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
+	kind := rv.Kind()
+	switch kind {
 	case reflect.Map, reflect.Slice:
-		return rv.IsNil()
+		isNil := rv.IsNil()
+		return isNil
 	}
 	return false
 }
@@ -365,7 +393,8 @@ func Evaluate(root *FilterNode, row Row) (Truth, error) {
 	if err != nil {
 		return False, err
 	}
-	return compiled.Evaluate(row)
+	truth, err := compiled.Evaluate(row)
+	return truth, err
 }
 
 // kleene is an $and's or an $or's truth as its children's are folded in:
@@ -392,7 +421,8 @@ func (k *kleene) undecided() Truth {
 	if k.unknown {
 		return Unknown
 	}
-	return truthOf(k.decides == False)
+	undecided := truthOf(k.decides == False)
+	return undecided
 }
 
 // negated is $not's truth of t: Unknown stays Unknown.
@@ -400,7 +430,8 @@ func negated(t Truth) Truth {
 	if t == Unknown {
 		return t
 	}
-	return truthOf(t == False)
+	truth := truthOf(t == False)
+	return truth
 }
 
 // documentArray is the elements of v, JSON array document f's value in
@@ -408,13 +439,15 @@ func negated(t Truth) Truth {
 // an array. Any other value is an error, so a document a Row holds in
 // another form never reads as one without elements.
 func documentArray(f *FieldSchema, v any) ([]any, error) {
-	if items, ok := v.([]any); ok {
+	items, ok := v.([]any)
+	if ok {
 		return items, nil
 	}
 	if isDecodedJSON(v) {
 		return nil, nil
 	}
-	return nil, fmt.Errorf("field %s: elements of %s: a Row holds a document as decoded JSON or a Document", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+	err := fmt.Errorf("field %s: elements of %s: a Row holds a document as decoded JSON or a Document", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+	return nil, err
 }
 
 // isDecodedJSON reports a value of a type decoded JSON holds: an object,
@@ -425,7 +458,8 @@ func isDecodedJSON(v any) bool {
 	case nil, map[string]any, []any, string, bool:
 		return true
 	}
-	return core.IsNumber(v)
+	ok := core.IsNumber(v)
+	return ok
 }
 
 // ElementRow is the Row a `$some` / `$none` condition is evaluated on: one
@@ -448,17 +482,20 @@ type ElementRow struct{ Element any }
 // Value reads f from the element.
 func (r ElementRow) Value(f *FieldSchema) (any, bool, error) {
 	if isElement(f) {
-		return r.Element, r.Element != nil, nil
+		ok := r.Element != nil
+		return r.Element, ok, nil
 	}
 	if !isElementPath(f) {
-		return nil, false, fmt.Errorf("field %s is not an element path", f.ExternalName)
+		err := fmt.Errorf("field %s is not an element path", f.ExternalName)
+		return nil, false, err
 	}
 	elem := r.Element
 	d, held := asDocument(elem)
 	if held {
 		v, present, err := d.pathValue(f.Path.Segments, f.DataType, f.Elem)
 		if err != nil {
-			return nil, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+			return nil, false, err
 		}
 		return v, present, nil
 	}
@@ -467,11 +504,13 @@ func (r ElementRow) Value(f *FieldSchema) (any, bool, error) {
 		if isDecodedJSON(elem) {
 			return nil, false, nil
 		}
-		return nil, false, fmt.Errorf("field %s: element %s is not decoded JSON", f.ExternalName, gowalker.TypeText(reflect.TypeOf(elem)))
+		err := fmt.Errorf("field %s: element %s is not decoded JSON", f.ExternalName, gowalker.TypeText(reflect.TypeOf(elem)))
+		return nil, false, err
 	}
 	v, present, err := decodedPathValue(obj, f.Path.Segments, f.DataType, f.Elem)
 	if err != nil {
-		return nil, false, fmt.Errorf("field %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return nil, false, err
 	}
 	return v, present, nil
 }

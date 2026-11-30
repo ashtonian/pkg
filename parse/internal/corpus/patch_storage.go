@@ -161,7 +161,7 @@ func storedSeedSQL(column, text string) map[Kind]string {
 // storedDocumentSeed seeds column with the document text start, "" for
 // NULL.
 func storedDocumentSeed(column, start string) func(*storedPatchRow) {
-	return func(r *storedPatchRow) {
+	documentSeed := func(r *storedPatchRow) {
 		var doc any
 		if start != "" {
 			doc = json.RawMessage(start)
@@ -177,6 +177,7 @@ func storedDocumentSeed(column, start string) func(*storedPatchRow) {
 			panic("no document column " + column)
 		}
 	}
+	return documentSeed
 }
 
 func storedPatchCases(t *testing.T) []storedPatchCase {
@@ -274,6 +275,11 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a merge into a json column that changes a member", seed: storedDocumentSeed("raw", `{"a":1}`), body: `{"raw":{"b":{"c":3},"a":null}}`, changed: true},
 		{name: "the same array", seed: func(r *storedPatchRow) { r.Tags = []string{"x", "y"} }, body: `{"tags":["x","y"]}`},
 		{name: "an array in another order", seed: func(r *storedPatchRow) { r.Tags = []string{"x", "y"} }, body: `{"tags":["y","x"]}`, changed: true},
+		// PostgreSQL's array literal quotes, escapes or delimits with each
+		// of these, and reads an unquoted NULL as NULL.
+		{name: "an array of texts an array literal quotes", body: `{"tags":["NULL","a,b","{c}","say \"hi\"","back\\slash"," ",""]}`, changed: true},
+		{name: "the same array of texts an array literal quotes", seed: func(r *storedPatchRow) { r.Tags = []string{"NULL", `say "hi"`, `back\slash`} },
+			body: `{"tags":["NULL","say \"hi\"","back\\slash"]}`},
 		{name: "a cleared array that is empty", seed: func(r *storedPatchRow) { r.Tags = []string{} }, body: `{"tags":null}`},
 		{name: "an append to a NULL array", seed: func(r *storedPatchRow) { r.Tags = nil }, body: `[{"op":"array_append","path":"/tags","value":"x"}]`, changed: true},
 		{name: "an integer appended", body: `[{"op":"array_append","path":"/counts","value":9007199254740993}]`, changed: true},
@@ -281,6 +287,17 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a boolean appended", body: `[{"op":"array_append","path":"/flags","value":true}]`, changed: true},
 		{name: "a float appended", body: `[{"op":"array_append","path":"/ratios","value":1.25}]`, changed: true},
 		{name: "a UUID appended", body: `[{"op":"array_append","path":"/refs","value":"` + uuid.Nil.String() + `"}]`, changed: true},
+		// An add at a native array's end is the append of its element.
+		{name: "an add at a NULL array's end", seed: func(r *storedPatchRow) { r.Tags, r.Counts = nil, nil },
+			body: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"add","path":"/counts/-","value":7}]`, changed: true},
+		{name: "an integer added at an array's end", body: `[{"op":"add","path":"/counts/-","value":9007199254740993}]`, changed: true},
+		{name: "a timestamp added at an array's end", body: `[{"op":"add","path":"/times/-","value":"2026-10-01T02:00:00+02:00"}]`, changed: true},
+		{name: "a boolean added at an array's end", body: `[{"op":"add","path":"/flags/-","value":true}]`, changed: true},
+		{name: "a float added at an array's end in another form", body: `[{"op":"add","path":"/ratios/-","value":1e2}]`, changed: true},
+		{name: "a UUID added at an array's end in upper case", body: `[{"op":"add","path":"/refs/-","value":"0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8D"}]`, changed: true},
+		{name: "the value types added at their arrays' ends in other spellings", body: `[{"op":"add","path":"/days/-","value":"2028-02-29"},` +
+			`{"op":"add","path":"/clocks/-","value":"10:30:00.500"},{"op":"add","path":"/spans/-","value":"PT90M"},{"op":"add","path":"/addrs/-","value":"2001:0DB8::0001"},` +
+			`{"op":"add","path":"/subnets/-","value":"2001:DB8::/32"},{"op":"add","path":"/macs/-","value":"08-00-2B-01-02-04"}]`, changed: true},
 		{name: "an array's float zero of the other sign", seed: func(r *storedPatchRow) { r.Ratios = []float64{math.Copysign(0, -1)} }, body: `{"ratios":[0]}`, changed: true},
 		{name: "an array's float in another form", seed: func(r *storedPatchRow) { r.Ratios = []float64{100} }, body: `{"ratios":[1e2]}`},
 		{name: "a UUID array in upper case", body: `{"refs":["0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8C"]}`},
@@ -313,6 +330,11 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a patched stamp column assigned once", body: `[{"op":"replace","path":"/updated_at","value":"2001-01-01T00:00:00Z"},{"op":"replace","path":"/name","value":"n"}]`, changed: true},
 		{name: "a counter moves one past what it holds, once", body: `[{"op":"replace","path":"/version","value":99},{"op":"replace","path":"/name","value":"n"}]`, changed: true},
 		{name: "a patch writing only server columns writes nothing", body: `[{"op":"replace","path":"/version","value":99},{"op":"replace","path":"/updated_at","value":"2001-01-01T00:00:00Z"}]`},
+		{name: "an add at the end appends", body: `[{"op":"add","path":"/tags/-","value":"one"}]`, changed: true},
+		{name: "an add at the end and an append keep both", body: `[{"op":"add","path":"/tags/-","value":"one"},{"op":"array_append","path":"/tags","value":"two"}]`, changed: true},
+		{name: "replace then an add at the end", body: `[{"op":"replace","path":"/tags","value":["a"]},{"op":"add","path":"/tags/-","value":"b"}]`, changed: true},
+		{name: "an add at the end then replace discards the add", body: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"replace","path":"/tags","value":["a"]}]`, changed: true},
+		{name: "remove then an add at the end starts empty", body: `[{"op":"remove","path":"/tags"},{"op":"add","path":"/tags/-","value":"b"}]`, changed: true},
 
 		// The applier cases (Applier_AgreesWithTheDatabase).
 		{name: "merge scalars", body: `{"name":"new","rank":5}`, changed: true},
@@ -354,6 +376,13 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a move", body: `[{"op":"move","from":"/note","path":"/note"}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an array element of a document", body: `[{"op":"replace","path":"/doc/e/0","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "the end of a document's array", body: `[{"op":"add","path":"/doc/e/-","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "the end of a slice of decimals, a document", body: `[{"op":"add","path":"/prices/-","value":"2.5"}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element inserted at its start", body: `[{"op":"add","path":"/counts/0","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element inserted past its end", body: `[{"op":"add","path":"/counts/3","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element replaced", body: `[{"op":"replace","path":"/counts/0","value":3}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element removed", body: `[{"op":"remove","path":"/tags/0"}]`, refused: core.CodeOpNotSQLCompilable.String()},
+		{name: "a native array's element inserted after an add at its end", body: `[{"op":"add","path":"/tags/-","value":"x"},{"op":"add","path":"/tags/0","value":"y"}]`,
+			refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an append below a field", body: `[{"op":"array_append","path":"/meta/list","value":1}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an append to a document", seed: storedDocumentSeed("doc", `[1]`), body: `[{"op":"array_append","path":"/doc","value":2}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an identity column counted", body: `{"rank":2}`, increments: []string{"id"}, refused: "identity"},
@@ -451,18 +480,21 @@ func storedMergeCases(t *testing.T, column string) []storedPatchCase {
 // onColumn is body, a patch of the doc column, patching column instead.
 func onColumn(body, column string) string {
 	body = strings.ReplaceAll(body, `"/doc`, `"/`+column)
-	return strings.Replace(body, `{"doc":`, `{"`+column+`":`, 1)
+	s := strings.Replace(body, `{"doc":`, `{"`+column+`":`, 1)
+	return s
 }
 
 // jsonTextEqual reports whether two document texts, "" for NULL, hold one
 // document, numbers as written.
 func jsonTextEqual(a, b string) bool {
 	if a == "" || b == "" {
-		return a == b
+		ok := a == b
+		return ok
 	}
 	var x, y any
 	ok := json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil
-	return ok && reflect.DeepEqual(x, y)
+	matched := ok && reflect.DeepEqual(x, y)
+	return matched
 }
 
 // storedPatchFixture is the patch_rows table on one database, the
@@ -494,7 +526,8 @@ func storedPatchTable(columns map[string]core.TypeInfo, order []string) sqlTable
 	// sql.NullTime scans a time.Time, which SQLite's driver returns for a
 	// DATETIME column alone.
 	table = table.holding("seen_at", SQLite, "DATETIME")
-	return table.holding("raw", Postgres, "JSON").holding("body", Postgres, "TEXT").holding("exact", Postgres, "TEXT")
+	patchTable := table.holding("raw", Postgres, "JSON").holding("body", Postgres, "TEXT").holding("exact", Postgres, "TEXT")
+	return patchTable
 }
 
 func newStoredPatchFixture(t *testing.T, b sqlBackend) *storedPatchFixture {
@@ -515,6 +548,14 @@ func newStoredPatchFixture(t *testing.T, b sqlBackend) *storedPatchFixture {
 		}
 		for path, column := range map[string]string{"/dims/*": "dims", "/labels/*": "labels"} {
 			err := s.Patch.AddPath(path, &patch.PathSchema{AllowedOps: members, DataType: core.FieldTypeAny, SQLColumn: column})
+			if err != nil {
+				return err
+			}
+		}
+		// The arrays' elements: an add at a native array's end is its
+		// append, and any other element write is refused.
+		for _, field := range []string{"tags", "counts", "times", "flags", "ratios", "refs", "days", "clocks", "spans", "addrs", "subnets", "macs", "prices"} {
+			err := s.Patch.AddPath(core.FormatPointer(field, "*"), &patch.PathSchema{AllowedOps: members, DataType: core.FieldTypeAny})
 			if err != nil {
 				return err
 			}
@@ -590,17 +631,22 @@ func (f *storedPatchFixture) readExpr(column string) string {
 		case core.FieldTypeCIDR:
 			quoted = f.b.dialect.ReadColumn(quoted, core.SQLCIDRArray)
 		}
-		return "array_to_json(" + quoted + ")::text"
+		expr := "array_to_json(" + quoted + ")::text"
+		return expr
 	case core.FieldTypeJSON, core.FieldTypeObject:
-		return quoted + "::text"
+		expr := quoted + "::text"
+		return expr
 	case core.FieldTypeInt, core.FieldTypeFloat, core.FieldTypeBool, core.FieldTypeTimestamp:
 		return quoted
 	case core.FieldTypeInterval:
-		return f.b.dialect.ReadColumn(quoted, core.SQLInterval)
+		expr := f.b.dialect.ReadColumn(quoted, core.SQLInterval)
+		return expr
 	case core.FieldTypeInet:
-		return f.b.dialect.ReadColumn(quoted, core.SQLInet)
+		expr := f.b.dialect.ReadColumn(quoted, core.SQLInet)
+		return expr
 	}
-	return quoted + "::text"
+	expr := quoted + "::text"
+	return expr
 }
 
 // row reads the stored row, each column in filter.ColumnValue's domain.
@@ -720,7 +766,8 @@ func (f *storedPatchFixture) guardedUpdate(t *testing.T, parsed *patch.ParsedPat
 	}
 	n, err := out.RowsAffected()
 	require.NoError(t, err)
-	return n == 1, nil
+	guardedUpdate := n == 1
+	return guardedUpdate, nil
 }
 
 // storedText is the stored row's column as the database holds it, as text.

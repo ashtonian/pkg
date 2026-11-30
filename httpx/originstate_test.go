@@ -22,13 +22,16 @@ func TestOriginStatesEvictsLeastRecentlyUsed(t *testing.T) {
 	if len(evicted) != 1 || evicted[0] != b {
 		t.Fatalf("evicted = %v, want [b]", evicted)
 	}
-	if v, ok := s.peek(a); !ok || v != 1 {
-		t.Fatalf("a = %d, %v; its state must survive", v, ok)
+	v, peekOK := s.peek(a)
+	if !peekOK || v != 1 {
+		t.Fatalf("a = %d, %v; its state must survive", v, peekOK)
 	}
-	if _, ok := s.peek(b); ok {
+	_, matched := s.peek(b)
+	if matched {
 		t.Fatal("b should be gone")
 	}
-	if v := s.get(b); v != 4 {
+	v = s.get(b)
+	if v != 4 {
 		t.Fatalf("b comes back with fresh state, got %d", v)
 	}
 }
@@ -37,20 +40,26 @@ func TestOriginStatesReplace(t *testing.T) {
 	n := 0
 	s := newOriginStates(4, func(Origin) int { n++; return n }, nil)
 	a := mustOrigin(originA)
-	if _, ok := s.replace(a); ok {
+	_, sOK := s.replace(a)
+	if sOK {
 		t.Fatal("replacing an absent origin reports nothing")
 	}
 	s.get(a)
-	if old, ok := s.replace(a); !ok || old != 1 {
-		t.Fatalf("replace returned %d, %v", old, ok)
+	old, matched := s.replace(a)
+	if !matched || old != 1 {
+		t.Fatalf("replace returned %d, %v", old, matched)
 	}
-	if v := s.get(a); v != 2 {
+	v := s.get(a)
+	if v != 2 {
 		t.Fatalf("a = %d after replace, want fresh state 2", v)
 	}
 }
 
 func TestOriginStatesConcurrentUse(t *testing.T) {
-	s := newOriginStates(8, func(Origin) *sync.Mutex { return new(sync.Mutex) }, nil)
+	s := newOriginStates(8, func(Origin) *sync.Mutex {
+		mutex := new(sync.Mutex)
+		return mutex
+	}, nil)
 	var wg sync.WaitGroup
 	for i := range 32 {
 		wg.Go(func() {
@@ -65,7 +74,8 @@ func TestOriginStatesConcurrentUse(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if n := s.len(); n > 8 {
+	n := s.len()
+	if n > 8 {
 		t.Fatalf("len = %d, over the bound", n)
 	}
 }
@@ -74,5 +84,6 @@ func TestOriginStatesConcurrentUse(t *testing.T) {
 func (s *originStates[V]) len() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.order.Len()
+	order := s.order.Len()
+	return order
 }

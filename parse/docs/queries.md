@@ -79,10 +79,10 @@ A `$in` / `$nin` set, an array's `$contains` list ([array elements](#array-eleme
 
 | Backend | Column | [Path](#json-paths) |
 |---|---|---|
-| PostgreSQL | `col = ANY($1)` / `col <> ALL($1)`: the parameter takes the column's array type, so the column's own equality applies and its index serves the set; decimals `= ANY($1::text[]::numeric[])`, intervals `= ANY($1::text[]::interval[])` | `expr IN (SELECT unnest($1::text[]) AS v)` / `NOT IN`, unnested to the type the path renders (`::numeric`, `::boolean[]`) |
-| SQLite | `col IN (SELECT value AS v FROM json_each(?1))` / `NOT IN`; floats encode as REAL, decimals compare by key, `parse_decimal_key(col) IN (SELECT parse_decimal_key(value) FROM json_each(?1))` ([decimals](schema-configuration.md#decimals)), and intervals by theirs, `parse_interval_key` ([interval equality](schema-configuration.md#interval-equality)) | the same |
+| PostgreSQL | `col = ANY($1)` / `col <> ALL($1)`: the members bind as their canonical text and the parameter takes the column's array type, so the column's own equality applies whatever type holds the field (a date a text column holds, a timestamp at the microsecond PostgreSQL rounds its text to, as `$eq` reads it) and its index serves the set; intervals `= ANY($1::text[]::interval[])` | `expr IN (SELECT unnest($1::text[]) AS v)` / `NOT IN`, the members' canonical text unnested to the type the path renders (`unnest($1::text[])::numeric`, `::boolean`) |
+| SQLite | `col IN (SELECT +value AS v FROM json_each(?1))` / `NOT IN`; each member is read as an expression of no affinity (`+value`), as a bound parameter is, so the column's affinity applies to it as to `$eq`'s parameter and a set selects what `$eq` selects for each member, an integer a TEXT column holds included; floats encode as REAL (`1.0`, never `1`), decimals compare by key, `parse_decimal_key(col) IN (SELECT parse_decimal_key(value) FROM json_each(?1))` ([decimals](schema-configuration.md#decimals)), and intervals by theirs, `parse_interval_key` ([interval equality](schema-configuration.md#interval-equality)) | the same |
 
-A path's set joins its members as a relation, which PostgreSQL hashes in every plan. A column's `= ANY` is served by an index on the column; without one, under a generic plan (pgx caches prepared statements, and PostgreSQL may plan one generically after five executions) it probes the array member by member for each row it scans, so index a column that large sets filter. SQLite holds integers within int64: a `uint64` member above it is an error, as binding one is.
+A path's set joins its members as a relation, which PostgreSQL hashes in every plan. A column's `= ANY` is served by an index on the column; without one, under a generic plan (pgx caches prepared statements, and PostgreSQL may plan one generically after five executions) it probes the array member by member for each row it scans, so index a column that large sets filter. No provider stores an integer above int64 ([integer storage](providers.md#integer-storage)): a `uint64` member above it is E2073 on every provider, before any statement runs.
 
 ## JSON documents
 
@@ -94,7 +94,7 @@ A `map[string]any` or `json.RawMessage` field is a JSON document (`jsonb` on Pos
 postgres WHERE "products"."attrs" @> $1::jsonb … [{"color":"red","dims":{"w":10}}]
 sqlite   WHERE (CASE WHEN "products"."attrs" IS NULL THEN NULL ELSE (CASE WHEN json_type("products"."attrs") = 'object' THEN (EXISTS (SELECT 1 FROM json_each("products"."attrs") je1 WHERE je1.key = ?1 AND (je1.type = 'text' AND je1.atom = ?2)) AND EXISTS … [color red dims w 10]
 {"tags":{"$contains":["sale"]}}
-postgres WHERE "products"."tags" @> $1 … [[sale]]
+postgres WHERE "products"."tags" @> $1 … [{sale}]
 …
 {"attrs.color":"red"}
 [E2071] field 'attrs.color' is not filterable
@@ -292,7 +292,7 @@ A release reads cursors of its own generation only. A token of another generatio
 
 A statement the list builder does not write, such as a search ordered by a computed rank, pages the same way from its own keys. Each `filter.CursorKey` names the key, what it orders by (`Column` of `Table`, which the dialect quotes, a computed `Expr`, or a document member's `Path`), the result column a token reads it from (`Column`), its type and direction, and whether it can be NULL. `filter.OrderByKeys(dialect, keys, reverse)` renders the `ORDER BY`; `filter.SeekPredicate(dialect, keys, token, bind)` checks the token against the keys (`ValidateCursor`, E2082 for a token minted under other keys), normalizes its values and renders the rows strictly after it, binding every value through `bind`; `CursorPlan{Keys: keys}.Token` mints the next token from a page's last row. Keys may mix directions; NULL placement and seeks follow the rules above.
 
-Facets name facetable fields; any other name is E2071, like an unknown filter field. `NewResource` and `WithPaths` refuse a facet, as they refuse a sort key, over a column `parse.ReadColumns` leaves out: its buckets would carry the withheld values. A filter, search or relation correlation over such a column is refused too (by `Relate` for a declared relation), since which rows match discloses the values, unless `parse.QueryOnlyColumns` names the column. A relation facet counts distinct owners per target, and `BuildIncludeQuery` returns distinct `(owner, target)` pairs, at most `WithMaxIncludePerRelation` per owner, so two junction rows pairing the same rows (typed edges) count once. Search covers string fields; schema generation refuses `search` on any other type unless a `ColumnMapper` supplies the expression. On PostgreSQL an array argument binds as a typed Go slice (`[]string`, `[]int64`, `[]float64`, `[]bool`, `[]time.Time`; UUIDs as their canonical text), which pgx encodes in every query mode, including `QueryExecModeExec` and the simple protocol.
+Facets name facetable fields; any other name is E2071, like an unknown filter field. `NewResource` and `WithPaths` refuse a facet, as they refuse a sort key, over a column `parse.ReadColumns` leaves out: its buckets would carry the withheld values. A filter, search or relation correlation over such a column is refused too (by `Relate` for a declared relation), since which rows match discloses the values, unless `parse.QueryOnlyColumns` names the column. A relation facet counts distinct owners per target, and `BuildIncludeQuery` returns distinct `(owner, target)` pairs, at most `WithMaxIncludePerRelation` per owner, so two junction rows pairing the same rows (typed edges) count once. Search covers string fields; schema generation refuses `search` on any other type unless a `ColumnMapper` supplies the expression. On PostgreSQL an array argument binds as its elements' canonical text (`[]string`), which the column's array type reads, so pgx sends it in every query mode, including `QueryExecModeExec` and the simple protocol.
 
 ### Non-finite numbers
 
@@ -342,7 +342,7 @@ parse: accounts: computed column "group_ids" for dialect sqlite: unsupported SQL
 
 `filter.ListFacets` builds aggregations for fields tagged `parse:"facet"`. Use `facet:"terms:20"` for the top terms or `facet:"range:0-50,50-100,100+"` for ranges. A terms facet takes a type every backend keys alike (CockroachDB keys no `float32` value as the others do, so a resource declaring one is refused on it: facet a `float64` field), a range facet a number field, and its ranges are half-open and disjoint, so a value counts in at most one bucket ([the facet tag](schema-configuration.md)). `ListWithCount` and facets share the filter, policy, and search population, excluding the page cursor. Execute the returned statements separately and scan the facet union with `filter.ScanFacetUnion`. The base page does not automatically execute counts, facets, or includes.
 
-`filter.ResolveInclude(ctx, field, ownerKeys, lookup, opts...)` resolves the same include projection on non-SQL stores. The `IncludeLookup`'s `LookupPairs(ctx, l, owner)` supplies a batched iterator of owner/target pairs from the rows the lookup selects: the owner's key columns (`owner`) and the lookup's projection (`Project`, or `ProjectKey` for a target key of several columns), each a value for one column and a `core.Key` for several; the two may share columns. parse resolves target visibility, orders distinct keys column by column, names them by their text ([keys of several columns](relations.md#keys-of-several-columns)) and reports truncated owners. The SQL and non-SQL paths share the include options.
+`filter.ResolveInclude(ctx, field, ownerKeys, lookup, opts...)` resolves the same include projection on non-SQL stores. The `IncludeLookup`'s `LookupPairs(ctx, l, owner)` supplies a batched iterator of owner/target pairs from the rows the lookup selects: the owner's key columns (`owner`) and the lookup's projection (`Project`, or `ProjectKey` for a target key of several columns), each a value for one column and a `core.Key` for several; the two may share columns. parse resolves target visibility, orders distinct keys column by column, names them by their text ([keys of several columns](relations.md#keys-of-several-columns)) and reports truncated owners. For a relation with a target table it reads the owners' pairs first, then, up to 1,024 pairs at a time, the target rows they name, in one lookup of their keys, so an include costs what its owners' pairs name, not the target table's size; `filter.ResolveRelationFacet` reads a relation facet's pairs the same way. The SQL and non-SQL paths share the include options.
 
 ## Configuration
 
@@ -452,8 +452,8 @@ type Product struct {
 <!-- output of Example_filterOperators -->
 ```text
 {"category":"tools","name":{"$in":["saw","drill"]}}
-postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools [saw drill]]
-sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT value AS v FROM json_each(?2))) … [tools ["saw","drill"]]
+postgres WHERE ("products"."category" = $1 AND "products"."name" = ANY($2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [tools {saw,drill}]
+sqlite   WHERE ("products"."category" = ?1 AND "products"."name" IN (SELECT +value AS v FROM json_each(?2))) … [tools ["saw","drill"]]
 {"price":{"$gte":10,"$lt":100},"stock":{"$null":false}}
 postgres WHERE (("products"."price" >= $1 AND "products"."price" < $2) AND "products"."stock" IS NOT NULL) … [10 100]
 …
@@ -504,7 +504,7 @@ SQLite searches with `LIKE '%cordless drill%'` — a phrase, where PostgreSQL's 
 <!-- output of Example_patches -->
 ```text
 {"name":"Cordless drill","stock":null,"attrs":{"color":"blue","legacy":null}}
-postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [[legacy] {"color":"blue"} Cordless drill]
+postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [{legacy} {"color":"blue"} Cordless drill]
 sqlite   SET "attrs" = json_patch(COALESCE("attrs", '{}'), ?1), "name" = ?2, "stock" = NULL [{"color":"blue","legacy":null} Cordless drill]
 [{"op":"array_append","path":"/tags","value":"clearance"},{"op":"replace","path":"/price","value":19.99}]
 postgres SET "tags" = array_append(COALESCE("tags", '{}'), $1), "price" = $2 [clearance 19.99]

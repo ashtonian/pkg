@@ -51,7 +51,8 @@ func Typed(untyped filter.Dialect, catalog core.Catalog, res *backend.Resource) 
 // root package renders for a provider with a dialect.
 func sqlOf(res *backend.Resource) (*backend.SQLResource, error) {
 	if res.SQL == nil {
-		return nil, fmt.Errorf("parse: %s: the resource has no SQL for a dialect", res.Table)
+		err := fmt.Errorf("parse: %s: the resource has no SQL for a dialect", res.Table)
+		return nil, err
 	}
 	return res.SQL, nil
 }
@@ -63,5 +64,6 @@ func keyOrder(d filter.Dialect, res *backend.Resource) string {
 	for i, column := range res.Key {
 		order[i] = filter.KeyOrder(d, d.QuoteIdent(res.Table)+"."+d.QuoteIdent(column), res.KeyTypes[i])
 	}
-	return strings.Join(order, ", ")
+	joined := strings.Join(order, ", ")
+	return joined
 }

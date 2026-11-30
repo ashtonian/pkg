@@ -81,7 +81,8 @@ type SourceOption func(*providerSource)
 // ErrSchema, whichever entry brings the validator to it: it is the
 // declaration's fault, not the entry's.
 func WithInvalidEntries(report func(context.Context, []KeyError) error) SourceOption {
-	return func(s *providerSource) { s.withhold, s.rejected = true, report }
+	sourceOption := func(s *providerSource) { s.withhold, s.rejected = true, report }
+	return sourceOption
 }
 
 // sourceEntries is data, a provider's tree, as the entries WithInvalidEntries
@@ -125,7 +126,8 @@ func sourceEntries(schema *schemaNode, data map[string]any) (edits []edit, rest 
 	}
 	walk(schema, data, nil, rest)
 	edits, failed := rewriteEdits(schema, edits)
-	return edits, rest, append(refused, failed...)
+	refused = append(refused, failed...)
+	return edits, rest, refused
 }
 
 // prepareProvider is data, the tree of the provider p called name, as a
@@ -143,7 +145,8 @@ func (l *loader) prepareProvider(name string, data map[string]any, p providerSou
 	}
 	sources, err := label(tree)
 	if err != nil {
-		return nil, fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		return nil, err
 	}
 	y := &layer{name: name, label: sources, claimsUnknown: p.claimsUnknown, unknownReport: p.unknown}
 	if !p.withhold {
@@ -173,7 +176,8 @@ func (l *loader) reportWithheld(ctx context.Context, name string, report func(co
 	}
 	err = report(ctx, out)
 	if err != nil {
-		return fmt.Errorf("reporting invalid entries in %s: %w: %w", name, ErrSource, err)
+		err = fmt.Errorf("reporting invalid entries in %s: %w: %w", name, ErrSource, err)
+		return err
 	}
 	return nil
 }

@@ -48,11 +48,14 @@ func Open(ctx context.Context, name string, choices ...Choice) (Database, error)
 	for i, c := range choices {
 		switch {
 		case c.Name == "":
-			return nil, fmt.Errorf("parseprovider: choice %d: no name", i)
+			err := fmt.Errorf("parseprovider: choice %d: no name", i)
+			return nil, err
 		case c.Open == nil:
-			return nil, fmt.Errorf("parseprovider: choice %q: no Open", c.Name)
+			err := fmt.Errorf("parseprovider: choice %q: no Open", c.Name)
+			return nil, err
 		case slices.Contains(names, c.Name):
-			return nil, fmt.Errorf("parseprovider: choice %q: given twice", c.Name)
+			err := fmt.Errorf("parseprovider: choice %q: given twice", c.Name)
+			return nil, err
 		}
 		names = append(names, c.Name)
 		if c.Name == name {
@@ -60,11 +63,13 @@ func Open(ctx context.Context, name string, choices ...Choice) (Database, error)
 		}
 	}
 	if len(names) == 0 {
-		return nil, errors.New("parseprovider: no provider to choose from")
+		err := errors.New("parseprovider: no provider to choose from")
+		return nil, err
 	}
 	if chosen == nil {
 		slices.Sort(names)
-		return nil, fmt.Errorf("parseprovider: provider: %q: this binary links %s", name, strings.Join(names, ", "))
+		err := fmt.Errorf("parseprovider: provider: %q: this binary links %s", name, strings.Join(names, ", "))
+		return nil, err
 	}
 	db, err := chosen.Open(ctx)
 	if err != nil {

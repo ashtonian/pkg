@@ -67,8 +67,8 @@ func checkReads(stages []observedStage) []string {
 	return tables
 }
 
-// listOf lists r's first page.
-func listOf[T any](ctx context.Context, t *testing.T, r *parse.Resource[T]) error {
+// firstPage lists r's first page, for its error alone.
+func firstPage[T any](ctx context.Context, t *testing.T, r *parse.Resource[T]) error {
 	t.Helper()
 	req, err := r.ParseListInput(parse.ListInput{})
 	require.NoError(t, err)
@@ -108,7 +108,7 @@ func catalogRefusals(t *testing.T, engine Engine) {
 		undeclared := parse.MustResource[undeclaredLevel](p, "cc_undeclared", parse.PrimaryKey("n"))
 
 		t.Run("at its first request", func(t *testing.T) {
-			err := listOf(t.Context(), t, undeclared)
+			err := firstPage(t.Context(), t, undeclared)
 			mismatch, ok := errors.AsType[*parse.EnumMismatchError](err)
 			require.True(t, ok, "%v", err)
 			assert.Equal(t, parse.EnumMismatchError{
@@ -121,7 +121,7 @@ func catalogRefusals(t *testing.T, engine Engine) {
 			assert.Equal(t, []string{"acquire", "catalog"}, stageNames(stages), "the refused request runs nothing")
 		})
 		t.Run("cached", func(t *testing.T) {
-			err := listOf(t.Context(), t, undeclared)
+			err := firstPage(t.Context(), t, undeclared)
 			require.EqualError(t, err, undeclaredText)
 			err = p.Check(t.Context())
 			require.EqualError(t, err, undeclaredText, "Check reports the refusal a request met")
@@ -142,12 +142,12 @@ func catalogRefusals(t *testing.T, engine Engine) {
 			}, strings.Split(err.Error(), "\n"), "in the order of their tables")
 			assert.Equal(t, []string{""}, checkReads(recorder.take(t)), "one read for every resource Check had not read")
 
-			err = listOf(t.Context(), t, reordered)
+			err = firstPage(t.Context(), t, reordered)
 			mismatch, ok := errors.AsType[*parse.EnumMismatchError](err)
 			require.True(t, ok, "%v", err)
 			assert.Equal(t, []string{"low", "high", "medium", "it's urgent"}, mismatch.Declared)
-			require.NoError(t, listOf(t.Context(), t, domain), "a domain over the enum its resource declares")
-			require.Error(t, listOf(t.Context(), t, text))
+			require.NoError(t, firstPage(t.Context(), t, domain), "a domain over the enum its resource declares")
+			require.Error(t, firstPage(t.Context(), t, text))
 			assert.Empty(t, checkReads(recorder.take(t)), "each request has the verdict Check read")
 		})
 	})
@@ -199,7 +199,7 @@ func catalogSharedRead(t *testing.T, engine Engine) {
 			started.Add(1)
 			done.Go(func() {
 				started.Done()
-				errs[i] = listOf(t.Context(), t, res)
+				errs[i] = firstPage(t.Context(), t, res)
 			})
 		}
 		started.Wait()
@@ -227,7 +227,7 @@ func catalogRetry(t *testing.T, engine Engine) {
 		held, err := db.Conn(t.Context())
 		require.NoError(t, err)
 
-		err = listOf(t.Context(), t, res)
+		err = firstPage(t.Context(), t, res)
 		failed, ok := errors.AsType[*parse.StatementError](err)
 		require.True(t, ok, "%v", err)
 		assert.Equal(t, "cc_levels", failed.Table)
@@ -239,9 +239,9 @@ func catalogRetry(t *testing.T, engine Engine) {
 		require.ErrorIs(t, err, stages[0].Err, "the stage ends with the request's failure")
 
 		require.NoError(t, held.Close())
-		require.NoError(t, listOf(t.Context(), t, res), "a failed read is not cached")
+		require.NoError(t, firstPage(t.Context(), t, res), "a failed read is not cached")
 		assert.Equal(t, []string{"cc_levels"}, checkReads(recorder.take(t)))
-		require.NoError(t, listOf(t.Context(), t, res))
+		require.NoError(t, firstPage(t.Context(), t, res))
 		assert.Empty(t, checkReads(recorder.take(t)))
 	})
 }
@@ -269,13 +269,13 @@ func catalogIncremental(t *testing.T, engine Engine) {
 		second := parse.MustResource[leveled](p, "cc_second", parse.PrimaryKey("n"))
 		require.NoError(t, p.Check(t.Context()))
 		assert.Equal(t, []string{"cc_second"}, checkReads(recorder.take(t)), "the resource built since")
-		require.NoError(t, listOf(t.Context(), t, second))
+		require.NoError(t, firstPage(t.Context(), t, second))
 		assert.Empty(t, checkReads(recorder.take(t)))
 
 		require.NoError(t, first.Relate("seconds", parse.ManyToMany(second, parse.Through("cc_pairs", "first_n", "second_n"))))
 		require.NoError(t, p.Check(t.Context()))
 		assert.Equal(t, []string{"cc_first"}, checkReads(recorder.take(t)), "the resource a relation was added to")
-		require.NoError(t, listOf(t.Context(), t, first))
+		require.NoError(t, firstPage(t.Context(), t, first))
 		assert.Empty(t, checkReads(recorder.take(t)))
 	})
 }
@@ -293,12 +293,12 @@ func catalogTableCreatedLater(t *testing.T, engine Engine) {
 		err := p.Check(t.Context())
 		require.ErrorIs(t, err, parse.ErrTableNotFound)
 		require.EqualError(t, err, "parse: cc_later: table cc_later: the database has no such table")
-		require.ErrorIs(t, listOf(t.Context(), t, res), parse.ErrTableNotFound)
+		require.ErrorIs(t, firstPage(t.Context(), t, res), parse.ErrTableNotFound)
 		assert.Equal(t, []string{"cc_later", "cc_later"}, checkReads(recorder.take(t)), "each reads the catalog again")
 
 		catalogLevelTable(t, db, "cc_later")
 		require.NoError(t, p.Check(t.Context()))
-		require.NoError(t, listOf(t.Context(), t, res))
+		require.NoError(t, firstPage(t.Context(), t, res))
 		assert.Equal(t, []string{"cc_later"}, checkReads(recorder.take(t)))
 	})
 }

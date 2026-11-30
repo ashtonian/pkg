@@ -59,8 +59,8 @@ func TestBuildFacetQuery_RelationFacet_PostgresJoin(t *testing.T) {
 		`"items"."id" AS __owner_pk`,
 		`INNER JOIN "item_tags" j ON "j"."item_id" = base.__owner_pk`,
 		`AND "j"."tenant_id" = `,
-		`GROUP BY ("j"."tag_id" COLLATE pg_c_utf8)`,
-		`ORDER BY c DESC, ("j"."tag_id" COLLATE pg_c_utf8)::text COLLATE pg_c_utf8 LIMIT 5`,
+		`GROUP BY ("j"."tag_id"::text COLLATE pg_c_utf8)`,
+		`ORDER BY c DESC, ("j"."tag_id"::text COLLATE pg_c_utf8)::text COLLATE pg_c_utf8 LIMIT 5`,
 	}
 	for _, sub := range wants {
 		if !strings.Contains(q.SQL, sub) {
@@ -77,7 +77,7 @@ func TestBuildFacetQuery_RelationFacet_PostgresJoin(t *testing.T) {
 // predicate is omitted only on explicit opt-out.
 func TestBuildFacetQuery_RelationFacet_NoTenantBound_FailsClosed(t *testing.T) {
 	build := func(opts ...filter.BuildFacetQueryOption) (filter.FacetQuery, error) {
-		return filter.BuildFacetQuery(
+		facetQuery, err := filter.BuildFacetQuery(
 			facetSchemaWithRelation(),
 			filter.PostgresDialect{},
 			"items.tenant_id = $1",
@@ -85,8 +85,11 @@ func TestBuildFacetQuery_RelationFacet_NoTenantBound_FailsClosed(t *testing.T) {
 			[]filter.FacetRequest{{Field: "tags"}},
 			opts...,
 		)
+		return facetQuery, err
 	}
-	if _, err := build(); err == nil || !strings.Contains(err.Error(), "tenant-scoped") {
+	_, err := build()
+	unexpected := err == nil || !strings.Contains(err.Error(), "tenant-scoped")
+	if unexpected {
 		t.Fatalf("err = %v, want tenant-scoped error", err)
 	}
 	q, err := build(filter.WithFacetRelationScope(filter.RelationScope{Unscoped: true}))
@@ -141,7 +144,8 @@ func TestBuildFacetQuery_RelationFacet_RejectsRange(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error rejecting range facet on relation field")
 	}
-	if !strings.Contains(err.Error(), "relation") {
+	msg := err.Error()
+	if !strings.Contains(msg, "relation") {
 		t.Errorf("error should mention relation, got: %v", err)
 	}
 }
@@ -158,7 +162,7 @@ func TestBuildFacetQuery_RelationFacet_SQLite(t *testing.T) {
 		t.Fatalf("BuildFacetQuery: %v", err)
 	}
 	// SQLite uses CAST for type coercion rather than ::text.
-	if !strings.Contains(q.SQL, `CAST(("j"."tag_id" COLLATE BINARY) AS TEXT)`) {
+	if !strings.Contains(q.SQL, `CAST((CAST("j"."tag_id" AS TEXT) COLLATE BINARY) AS TEXT)`) {
 		t.Errorf("expected CAST(...AS TEXT) on SQLite, got: %s", q.SQL)
 	}
 }

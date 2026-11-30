@@ -19,18 +19,22 @@ func FieldExpr(d Dialect, f *FieldSchema) string {
 	if f.Path != nil {
 		member := d.PathExpr(f.Path, f.DataType)
 		if f.DataType == core.FieldTypeInterval {
-			return d.intervalOrder(intervalColumn(member))
+			fieldExpr := d.intervalOrder(intervalColumn(member))
+			return fieldExpr
 		}
 		return member
 	}
 	column := f.sql(d)
 	switch {
 	case f.DataType == core.FieldTypeDate:
-		return d.ReadColumn(column, core.SQLDate)
+		fieldExpr := d.ReadColumn(column, core.SQLDate)
+		return fieldExpr
 	case f.DataType == core.FieldTypeDecimal:
-		return d.DecimalValue(DecimalColumn(column))
+		fieldExpr := d.DecimalValue(DecimalColumn(column))
+		return fieldExpr
 	case f.DataType == core.FieldTypeInterval:
-		return d.intervalOrder(intervalColumn(column))
+		fieldExpr := d.intervalOrder(intervalColumn(column))
+		return fieldExpr
 	}
 	return column
 }
@@ -48,12 +52,14 @@ const (
 // PostgreSQL reads the member the reference rule (memberAt) reads. Each key
 // is a string literal (QuoteLiteral), whatever its segment holds.
 func pgMember(d dialect.Dialect, doc string, segs []string) string {
-	return doc + pgKeys(d, segs, " -> ")
+	member := doc + pgKeys(d, segs, " -> ")
+	return member
 }
 
 func pgMemberText(d dialect.Dialect, doc string, segs []string) string {
 	last := len(segs) - 1
-	return doc + pgKeys(d, segs[:last], " -> ") + pgKeys(d, segs[last:], " ->> ")
+	memberText := doc + pgKeys(d, segs[:last], " -> ") + pgKeys(d, segs[last:], " ->> ")
+	return memberText
 }
 
 func pgKeys(d dialect.Dialect, segs []string, op string) string {
@@ -62,14 +68,16 @@ func pgKeys(d dialect.Dialect, segs []string, op string) string {
 		b.WriteString(op)
 		b.WriteString(d.QuoteLiteral(s))
 	}
-	return b.String()
+	keys := b.String()
+	return keys
 }
 
 // sqlitePathLiteral is the JSON path of a path's segments
 // (dialect.SQLiteJSONPath) as a string literal: every label quoted, so a
 // hyphen is a name character, and escaped.
 func sqlitePathLiteral(d dialect.Dialect, segs []string) string {
-	return d.QuoteLiteral(dialect.SQLiteJSONPath(segs))
+	pathLiteral := d.QuoteLiteral(dialect.SQLiteJSONPath(segs))
+	return pathLiteral
 }
 
 // orderedAsText reports whether ordering comparisons on f compare text and so
@@ -79,15 +87,18 @@ func orderedAsText(f *FieldSchema) bool {
 	if f.DataType == core.FieldTypeString {
 		return true
 	}
-	return f.Path != nil && (f.DataType == core.FieldTypeTimestamp || f.DataType == core.FieldTypeUUID)
+	ok := f.Path != nil && (f.DataType == core.FieldTypeTimestamp || f.DataType == core.FieldTypeUUID)
+	return ok
 }
 
 // pgPathDocument is p's document as jsonb.
 func pgPathDocument(d dialect.Dialect, p *JSONPath) string {
 	if p.Storage != StorageJSONB {
-		return "(" + p.document(d) + ")::jsonb"
+		pathDocument := "(" + p.document(d) + ")::jsonb"
+		return pathDocument
 	}
-	return p.document(d)
+	pathDocument := p.document(d)
+	return pathDocument
 }
 
 // pgTypedMember is a JSON value of type t, NULL when it has another kind:
@@ -95,19 +106,25 @@ func pgPathDocument(d dialect.Dialect, p *JSONPath) string {
 func pgTypedMember(d postgresFamily, t core.FieldType, kind, text string) string {
 	switch t {
 	case core.FieldTypeString:
-		return "(CASE WHEN " + kind + " = 'string' THEN " + text + " END)"
+		member := "(CASE WHEN " + kind + " = 'string' THEN " + text + " END)"
+		return member
 	case core.FieldTypeInt, core.FieldTypeFloat:
-		return "(CASE WHEN " + d.numberMember(kind, text) + " THEN " + text + "::numeric END)"
+		member := "(CASE WHEN " + d.numberMember(kind, text) + " THEN " + text + "::numeric END)"
+		return member
 	case core.FieldTypeDecimal:
-		return "(CASE WHEN " + d.numberMember(kind, text) + " THEN " + text + "::numeric WHEN " + kind + " = 'string' AND length" + text + " <= " + strconv.Itoa(decimals.MaxMemberLength) +
+		member := "(CASE WHEN " + d.numberMember(kind, text) + " THEN " + text + "::numeric WHEN " + kind + " = 'string' AND length" + text + " <= " + strconv.Itoa(decimals.MaxMemberLength) +
 			" AND " + text + " ~ '" + decimals.PlainRegex + "' THEN " + text + "::numeric END)"
+		return member
 	case core.FieldTypeBool:
-		return "(CASE WHEN " + kind + " = 'boolean' THEN " + text + "::boolean END)"
+		member := "(CASE WHEN " + kind + " = 'boolean' THEN " + text + "::boolean END)"
+		return member
 	case core.FieldTypeTimestamp:
 		// Pad the fraction to nine digits: the canonical text request values carry.
-		return "(CASE WHEN " + kind + " = 'string' AND " + text + " ~ '" + timestampRegex + "' THEN substr(" + text + ", 1, 19) || '.' || rpad(coalesce(substring(" + text + " from '[.]([0-9]+)Z$'), ''), 9, '0') || 'Z' END)"
+		member := "(CASE WHEN " + kind + " = 'string' AND " + text + " ~ '" + timestampRegex + "' THEN substr(" + text + ", 1, 19) || '.' || rpad(coalesce(substring(" + text + " from '[.]([0-9]+)Z$'), ''), 9, '0') || 'Z' END)"
+		return member
 	case core.FieldTypeUUID:
-		return "(CASE WHEN " + kind + " = 'string' AND lower" + text + " ~ '" + uuidRegex + "' THEN lower" + text + " END)"
+		member := "(CASE WHEN " + kind + " = 'string' AND lower" + text + " ~ '" + uuidRegex + "' THEN lower" + text + " END)"
+		return member
 	}
 	return "NULL"
 }
@@ -117,13 +134,15 @@ func pgTypedMember(d postgresFamily, t core.FieldType, kind, text string) string
 // it was written with kept), has at most core.MaxDecimalDigits digits once
 // its fraction's trailing zeros are dropped.
 func pgNumberMember(kind, text string) string {
-	return "(" + kind + " = 'number' AND " + pgDigits(text) + " <= " + strconv.Itoa(core.MaxDecimalDigits) + ")"
+	numberMember := "(" + kind + " = 'number' AND " + pgDigits(text) + " <= " + strconv.Itoa(core.MaxDecimalDigits) + ")"
+	return numberMember
 }
 
 // pgDigits counts the digits of text, a number in plain notation, but its
 // fraction's trailing zeros.
 func pgDigits(text string) string {
-	return "length(split_part(ltrim(" + text + ", '-'), '.', 1)) + length(rtrim(split_part(" + text + ", '.', 2), '0'))"
+	digits := "length(split_part(ltrim(" + text + ", '-'), '.', 1)) + length(rtrim(split_part(" + text + ", '.', 2), '0'))"
+	return digits
 }
 
 // sqliteNumber holds for a JSON number of kind; for a document member
@@ -138,8 +157,9 @@ func sqliteNumber(kind, literal string, member bool) string {
 		return number
 	}
 	literal = "(" + literal + ")"
-	return "(" + number + " AND ((length(" + literal + ") <= " + strconv.Itoa(core.MaxDecimalDigits) + " AND " + literal + " NOT GLOB '*[eE]*') OR " +
+	s := "(" + number + " AND ((length(" + literal + ") <= " + strconv.Itoa(core.MaxDecimalDigits) + " AND " + literal + " NOT GLOB '*[eE]*') OR " +
 		decimals.SQLiteValueFunc + "(" + literal + ") IS NOT NULL))"
+	return s
 }
 
 // sqliteTimestampGlob and sqliteUUIDGlob are the canonical shapes as GLOB
@@ -154,11 +174,15 @@ var (
 // and one to nine digits, the fraction padded to nine.
 func sqliteTimestamp(kind, val string) string {
 	frac := "substr(" + val + ", 21, length(" + val + ") - 21)"
-	return "(CASE WHEN " + kind + " = 'text' AND " + val + " GLOB '" + sqliteTimestampGlob + "' AND (length(" + val + ") = 20 OR (substr(" + val + ", 20, 1) = '.' AND length(" + val + ") BETWEEN 22 AND 30 AND " + frac + " NOT GLOB '*[^0-9]*'))" +
+	timestamp := "(CASE WHEN " + kind + " = 'text' AND " + val + " GLOB '" + sqliteTimestampGlob + "' AND (length(" + val + ") = 20 OR (substr(" + val + ", 20, 1) = '.' AND length(" + val + ") BETWEEN 22 AND 30 AND " + frac + " NOT GLOB '*[^0-9]*'))" +
 		" THEN substr(" + val + ", 1, 19) || '.' || substr((CASE WHEN length(" + val + ") = 20 THEN '' ELSE " + frac + " END) || '000000000', 1, 9) || 'Z' END)"
+	return timestamp
 }
 
-func hexGlob(n int) string { return strings.Repeat("[0-9a-f]", n) }
+func hexGlob(n int) string {
+	glob := strings.Repeat("[0-9a-f]", n)
+	return glob
+}
 
 // sqlitePathMember is p's member as SQLite reads it: its json_type, its
 // json_extract value and its JSON text as written (`->`). An element path's
@@ -167,10 +191,16 @@ func hexGlob(n int) string { return strings.Repeat("[0-9a-f]", n) }
 func sqlitePathMember(d dialect.Dialect, p *JSONPath) (kind, val, literal string) {
 	doc := p.document(d)
 	if p.element {
-		return doc + ".type", doc + ".value", doc + ".json -> " + doc + ".fullkey"
+		kind = doc + ".type"
+		val = doc + ".value"
+		literal = doc + ".json -> " + doc + ".fullkey"
+		return kind, val, literal
 	}
 	path := sqlitePathLiteral(d, p.Segments)
-	return "json_type(" + doc + ", " + path + ")", "json_extract(" + doc + ", " + path + ")", doc + " -> " + path
+	kind = "json_type(" + doc + ", " + path + ")"
+	val = "json_extract(" + doc + ", " + path + ")"
+	literal = doc + " -> " + path
+	return kind, val, literal
 }
 
 // sqliteTypedMember is a JSON value of type t, NULL when it has another
@@ -182,21 +212,29 @@ func sqlitePathMember(d dialect.Dialect, p *JSONPath) (kind, val, literal string
 func sqliteTypedMember(t core.FieldType, kind, val, literal string, member bool) string {
 	switch t {
 	case core.FieldTypeString:
-		return "(CASE WHEN " + kind + " = 'text' THEN " + val + " END)"
+		s := "(CASE WHEN " + kind + " = 'text' THEN " + val + " END)"
+		return s
 	case core.FieldTypeInt, core.FieldTypeFloat:
-		return "(CASE WHEN " + sqliteNumber(kind, literal, member) + " THEN " + val + " END)"
+		s := "(CASE WHEN " + sqliteNumber(kind, literal, member) + " THEN " + val + " END)"
+		return s
 	case core.FieldTypeDecimal:
-		return decimals.SQLiteValueFunc + "(" + literal + ")"
+		s := decimals.SQLiteValueFunc + "(" + literal + ")"
+		return s
 	case core.FieldTypeDate:
-		return "(CASE WHEN " + kind + " = 'text' THEN substr(" + val + ", 1, 10) END)"
+		s := "(CASE WHEN " + kind + " = 'text' THEN substr(" + val + ", 1, 10) END)"
+		return s
 	case core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr:
-		return "(CASE WHEN " + kind + " = 'text' THEN " + val + " END)"
+		s := "(CASE WHEN " + kind + " = 'text' THEN " + val + " END)"
+		return s
 	case core.FieldTypeBool:
-		return "(CASE " + kind + " WHEN 'true' THEN 1 WHEN 'false' THEN 0 END)"
+		s := "(CASE " + kind + " WHEN 'true' THEN 1 WHEN 'false' THEN 0 END)"
+		return s
 	case core.FieldTypeTimestamp:
-		return sqliteTimestamp(kind, val)
+		timestamp := sqliteTimestamp(kind, val)
+		return timestamp
 	case core.FieldTypeUUID:
-		return "(CASE WHEN " + kind + " = 'text' AND lower(" + val + ") GLOB '" + sqliteUUIDGlob + "' THEN lower(" + val + ") END)"
+		s := "(CASE WHEN " + kind + " = 'text' AND lower(" + val + ") GLOB '" + sqliteUUIDGlob + "' THEN lower(" + val + ") END)"
+		return s
 	}
 	return "NULL"
 }

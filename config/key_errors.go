@@ -52,27 +52,34 @@ const (
 func (e *KeyError) Error() string {
 	switch {
 	case e.form == formUnparsed:
-		return fmt.Sprintf("config: key %q %s", e.Key, e.reason)
+		msg := fmt.Sprintf("config: key %q %s", e.Key, e.reason)
+		return msg
 	case e.form == formPattern:
-		return fmt.Sprintf("config: key %s %s", e.Key, e.reason)
+		msg := fmt.Sprintf("config: key %s %s", e.Key, e.reason)
+		return msg
 	case e.Unknown:
-		return fmt.Sprintf("config: unknown key %s", e.Key)
+		msg := fmt.Sprintf("config: unknown key %s", e.Key)
+		return msg
 	case e.reason != "":
-		return fmt.Sprintf("config: key %s: %s", e.Key, e.reason)
+		msg := fmt.Sprintf("config: key %s: %s", e.Key, e.reason)
+		return msg
 	}
-	return fmt.Sprintf("config: invalid value for key %s", e.Key)
+	msg := fmt.Sprintf("config: invalid value for key %s", e.Key)
+	return msg
 }
 
 func (e *KeyError) Unwrap() error { return e.Err }
 
 func (e *KeyError) Is(target error) bool {
-	return target == ErrKey && e.Unknown || target == ErrValidation && !e.Unknown
+	ok := target == ErrKey && e.Unknown || target == ErrValidation && !e.Unknown
+	return ok
 }
 
 // namesNothing reports whether e is an unknown key: one naming one value,
 // though not one config reads.
 func (e *KeyError) namesNothing() bool {
-	return e.Unknown && e.form == formConcrete
+	namesNothing := e.Unknown && e.form == formConcrete
+	return namesNothing
 }
 
 // A *KeyError is made only here: newKeyError for a key that parses,
@@ -142,7 +149,8 @@ func unknownKeyError(u UnknownKey) *KeyError {
 
 // shownKey is key as diagnostics may show it, the root as $.
 func shownKey(schema *schemaNode, key keyPath) string {
-	return shownPath(schema, key).orRoot()
+	orRoot := shownPath(schema, key).orRoot()
+	return orRoot
 }
 
 // shownPath is key as diagnostics may show it (see diagnosticPath), and a
@@ -157,7 +165,8 @@ func shownPath(schema *schemaNode, key keyPath) keyPath {
 
 // withholds reports whether diagnostics cut key short.
 func withholds(schema *schemaNode, key keyPath) bool {
-	return len(diagnosticPath(schema, key)) < len(key)
+	ok := len(diagnosticPath(schema, key)) < len(key)
+	return ok
 }
 
 // keyFault is why config reads nothing at a key (ErrKey) or cannot set it
@@ -197,12 +206,17 @@ func refuse(format string, args ...faultArg) *keyFault {
 
 func (f *keyFault) Error() string {
 	if f.unknown {
-		return fmt.Sprintf("%s %s: %s", ErrKey, f.key.orRoot(), f.reason())
+		msg := fmt.Sprintf("%s %s: %s", ErrKey, f.key.orRoot(), f.reason())
+		return msg
 	}
-	return fmt.Sprintf("%s: %s", ErrValidation, f.reason())
+	msg := fmt.Sprintf("%s: %s", ErrValidation, f.reason())
+	return msg
 }
 
-func (f *keyFault) Unwrap() error { return keySentinel(f.unknown) }
+func (f *keyFault) Unwrap() error {
+	err := keySentinel(f.unknown)
+	return err
+}
 
 // keySentinel is the category of a refused key: ErrKey when config reads
 // nothing at it, ErrValidation when it cannot be set as written.
@@ -218,7 +232,8 @@ func (f *keyFault) reason() string {
 	for i, a := range f.args {
 		texts[i] = a.faultText()
 	}
-	return fmt.Sprintf(f.format, texts...)
+	reason := fmt.Sprintf(f.format, texts...)
+	return reason
 }
 
 // namesWithheld reports whether f's reason names a key diagnostics cut
@@ -243,31 +258,49 @@ type faultArg interface {
 	faultKey() (keyPath, bool) // the key it names, if any
 }
 
-func (p keyPath) faultText() string         { return p.orRoot() }
+func (p keyPath) faultText() string {
+	faultText := p.orRoot()
+	return faultText
+}
 func (p keyPath) faultKey() (keyPath, bool) { return p, true }
 
 // fieldName names the field its key ends in, quoted.
 type fieldName keyPath
 
-func (f fieldName) faultText() string         { return strconv.Quote(f[len(f)-1].name) }
-func (f fieldName) faultKey() (keyPath, bool) { return keyPath(f), true }
+func (f fieldName) faultText() string {
+	faultText := strconv.Quote(f[len(f)-1].name)
+	return faultText
+}
+func (f fieldName) faultKey() (keyPath, bool) {
+	path := keyPath(f)
+	return path, true
+}
 
 // typeText names a type as gowalker writes it.
 type typeText struct{ t reflect.Type }
 
-func (t typeText) faultText() string       { return gowalker.TypeText(t.t) }
+func (t typeText) faultText() string {
+	faultText := gowalker.TypeText(t.t)
+	return faultText
+}
 func (typeText) faultKey() (keyPath, bool) { return nil, false }
 
 type elementCount int
 
-func (n elementCount) faultText() string       { return strconv.Itoa(int(n)) }
+func (n elementCount) faultText() string {
+	faultText := strconv.Itoa(int(n))
+	return faultText
+}
 func (elementCount) faultKey() (keyPath, bool) { return nil, false }
 
 // shownText is text already worded as diagnostics may show it: a fixed
 // word, or the keys a key walk lists (see keyWalk).
 type shownText string
 
-func (s shownText) faultText() string       { return string(s) }
+func (s shownText) faultText() string {
+	faultText := string(s)
+	return faultText
+}
 func (shownText) faultKey() (keyPath, bool) { return nil, false }
 
 // keyProblem is a keyFault as newKeyError words it: text only, every key in
@@ -280,9 +313,14 @@ type keyProblem struct {
 
 func (p *keyProblem) Error() string {
 	if p.unknown {
-		return fmt.Sprintf("%s %s: %s", ErrKey, p.key, p.reason)
+		msg := fmt.Sprintf("%s %s: %s", ErrKey, p.key, p.reason)
+		return msg
 	}
-	return fmt.Sprintf("%s: %s", ErrValidation, p.reason)
+	msg := fmt.Sprintf("%s: %s", ErrValidation, p.reason)
+	return msg
 }
 
-func (p *keyProblem) Unwrap() error { return keySentinel(p.unknown) }
+func (p *keyProblem) Unwrap() error {
+	err := keySentinel(p.unknown)
+	return err
+}

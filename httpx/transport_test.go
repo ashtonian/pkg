@@ -37,16 +37,20 @@ func TestCloneRequest(t *testing.T) {
 	if clone.Method != req.Method {
 		t.Errorf("expected method %s, got %s", req.Method, clone.Method)
 	}
-	if clone.URL.String() != req.URL.String() {
+	url := clone.URL.String()
+	urlString := req.URL.String()
+	if url != urlString {
 		t.Errorf("expected URL %s, got %s", req.URL.String(), clone.URL.String())
 	}
-	if clone.Header.Get("X-Custom") != "value" {
+	xCustom := clone.Header.Get("X-Custom")
+	if xCustom != "value" {
 		t.Errorf("expected header X-Custom=value")
 	}
 
 	// Modifying clone should not affect original
 	clone.Header.Set("X-Custom", "modified")
-	if req.Header.Get("X-Custom") != "value" {
+	header := req.Header.Get("X-Custom")
+	if header != "value" {
 		t.Error("modifying clone affected original request")
 	}
 }

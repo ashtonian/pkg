@@ -74,7 +74,8 @@ func TestFacetKeys(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 500000000, time.FixedZone("x", 2*3600))
 	id := uuid.MustParse("0198A3C2-7A1E-7C00-8000-000000000001")
 	field := func(t core.FieldType) *filter.FieldSchema {
-		return &filter.FieldSchema{ExternalName: "v", Column: "v", DataType: t}
+		field := &filter.FieldSchema{ExternalName: "v", Column: "v", DataType: t}
+		return field
 	}
 	float32Field := &filter.FieldSchema{ExternalName: "v", Column: "v", DataType: core.FieldTypeFloat, NumberKind: reflect.Float32}
 	tests := []struct {

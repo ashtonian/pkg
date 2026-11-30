@@ -27,7 +27,10 @@ func (h *recordingLogHook) LogResponse(req *http.Request, resp *http.Response, _
 
 type stubRoundTripper func(*http.Request) (*http.Response, error)
 
-func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	roundTrip, err := f(r)
+	return roundTrip, err
+}
 
 func TestLoggingRedactsHookSnapshots(t *testing.T) {
 	var sent *http.Request
@@ -36,7 +39,8 @@ func TestLoggingRedactsHookSnapshots(t *testing.T) {
 		h := http.Header{}
 		h.Set("Set-Cookie", "session=abc")
 		h.Set("X-Request-Id", "r-1")
-		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("payload")), Request: r}, nil
+		response := &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("payload")), Request: r}
+		return response, nil
 	})
 	hook := &recordingLogHook{}
 	lt := must(NewLoggingTransport(base, hook, WithSensitiveHeaders("x-tenant-secret"), WithSensitiveQueryParams("Session")))
@@ -53,10 +57,12 @@ func TestLoggingRedactsHookSnapshots(t *testing.T) {
 	}
 
 	// The wire request and the caller's response are untouched.
-	if sent.Header.Get("Authorization") != "Bearer secret" || sent.URL.User == nil {
+	authorization := sent.Header.Get("Authorization")
+	if authorization != "Bearer secret" || sent.URL.User == nil {
 		t.Fatal("redaction must not modify the request sent upstream")
 	}
-	if b, _ := io.ReadAll(resp.Body); string(b) != "payload" {
+	b, _ := io.ReadAll(resp.Body)
+	if string(b) != "payload" {
 		t.Fatalf("caller body consumed or replaced: %q", b)
 	}
 
@@ -66,7 +72,8 @@ func TestLoggingRedactsHookSnapshots(t *testing.T) {
 		"X-Tenant-Secret": Redacted,
 		"Accept":          "application/json",
 	} {
-		if got := hook.req.Header.Get(name); got != want {
+		got := hook.req.Header.Get(name)
+		if got != want {
 			t.Errorf("request header %s = %q, want %q", name, got, want)
 		}
 	}
@@ -74,16 +81,19 @@ func TestLoggingRedactsHookSnapshots(t *testing.T) {
 		t.Error("URL userinfo reached the hook")
 	}
 	q := hook.req.URL.Query()
-	if q.Get("access_token") != Redacted || q.Get("session") != Redacted || q.Get("page") != "2" {
+	unexpected := q.Get("access_token") != Redacted || q.Get("session") != Redacted || q.Get("page") != "2"
+	if unexpected {
 		t.Errorf("query redaction wrong: %v", q)
 	}
 	if hook.req.Body != http.NoBody {
 		t.Error("request snapshot must not carry a body")
 	}
-	if got := hook.resp.Header.Get("Set-Cookie"); got != Redacted {
+	got := hook.resp.Header.Get("Set-Cookie")
+	if got != Redacted {
 		t.Errorf("Set-Cookie = %q", got)
 	}
-	if got := hook.resp.Header.Get("X-Request-Id"); got != "r-1" {
+	got = hook.resp.Header.Get("X-Request-Id")
+	if got != "r-1" {
 		t.Errorf("X-Request-Id = %q", got)
 	}
 	if hook.resp.Body != http.NoBody {
@@ -97,13 +107,22 @@ func TestLoggingReportsTransportErrors(t *testing.T) {
 	lt := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) { return nil, boom }), hook))
 
 	req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/", nil)
-	if _, err := lt.RoundTrip(req); !errors.Is(err, boom) {
+	resp, err := lt.RoundTrip(req)
+	if resp != nil {
+		closeErr := resp.Body.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
+	}
+	if !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
 	}
-	if hook.err == nil || hook.err.Error() != boom.Error() || hook.resp != nil {
+	unexpected := hook.err == nil || hook.err.Error() != boom.Error() || hook.resp != nil
+	if unexpected {
 		t.Fatalf("hook should receive detached error text and no response, got resp=%v err=%v", hook.resp, hook.err)
 	}
-	if errors.Is(hook.err, boom) || errors.Unwrap(hook.err) != nil {
+	unexpected = errors.Is(hook.err, boom) || errors.Unwrap(hook.err) != nil
+	if unexpected {
 		t.Fatal("hook can recover the original transport error")
 	}
 }
@@ -111,11 +130,19 @@ func TestLoggingReportsTransportErrors(t *testing.T) {
 func TestLoggingRedactsUnparseableQuery(t *testing.T) {
 	hook := &recordingLogHook{}
 	lt := must(NewLoggingTransport(stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}
+		return response, nil
 	}), hook))
 
 	req := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: "https", Host: "h", RawQuery: "token=%zz"}, Header: http.Header{}}
-	if _, err := lt.RoundTrip(req); err != nil {
+	resp, err := lt.RoundTrip(req)
+	if resp != nil {
+		closeErr := resp.Body.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	if hook.req.URL.RawQuery != Redacted {
@@ -136,13 +163,16 @@ func TestStructuredLoggingHook(t *testing.T) {
 	if len(entries) != 3 {
 		t.Fatalf("expected 3 entries, got %d", len(entries))
 	}
-	if e := entries[0]; e.Type != "request" || e.Method != "GET" || e.URL != "http://example.com/path" || e.ContentType != "application/json" {
+	e := entries[0]
+	if e.Type != "request" || e.Method != "GET" || e.URL != "http://example.com/path" || e.ContentType != "application/json" {
 		t.Errorf("request entry: %+v", e)
 	}
-	if e := entries[1]; e.Type != "response" || e.StatusCode != 200 || e.Duration != 100*time.Millisecond || e.Error != "" {
+	e = entries[1]
+	if e.Type != "response" || e.StatusCode != 200 || e.Duration != 100*time.Millisecond || e.Error != "" {
 		t.Errorf("response entry: %+v", e)
 	}
-	if e := entries[2]; e.StatusCode != 0 || e.Error != "connection refused" {
+	e = entries[2]
+	if e.StatusCode != 0 || e.Error != "connection refused" {
 		t.Errorf("error entry: %+v", e)
 	}
 }
@@ -161,10 +191,11 @@ func TestLoggingRedactsResidualCredentialSurfaces(t *testing.T) {
 	t.Run("URL-valued headers and fragments", func(t *testing.T) {
 		var entries []LogEntry
 		lt := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 302, Header: http.Header{
+			response := &http.Response{StatusCode: 302, Header: http.Header{
 				"Location":         {"https://example.test/callback?code=" + secret},
 				"Content-Location": {"https://user:" + secret + "@example.test/x"},
-			}, Body: http.NoBody}, nil
+			}, Body: http.NoBody}
+			return response, nil
 		}), &StructuredLoggingHook{LogFunc: func(e LogEntry) { entries = append(entries, e) }}))
 		r, _ := http.NewRequest(http.MethodGet, "https://example.test/#access_token="+secret, nil)
 		r.Header.Set("Referer", "https://example.test/?access_token="+secret)
@@ -174,7 +205,8 @@ func TestLoggingRedactsResidualCredentialSurfaces(t *testing.T) {
 		}
 		resp.Body.Close()
 		for _, e := range entries {
-			if strings.Contains(fmt.Sprint(e), secret) {
+			s := fmt.Sprint(e)
+			if strings.Contains(s, secret) {
 				t.Errorf("%s entry logged the credential: %+v", e.Type, e)
 			}
 		}
@@ -182,7 +214,8 @@ func TestLoggingRedactsResidualCredentialSurfaces(t *testing.T) {
 	t.Run("redirect response", func(t *testing.T) {
 		h := &recordingLogHook{}
 		lt := must(NewLoggingTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+			response := &http.Response{StatusCode: 200, Body: http.NoBody}
+			return response, nil
 		}), h))
 		r, _ := http.NewRequest(http.MethodGet, "https://example.test/landing", nil)
 		r.Response = &http.Response{Header: http.Header{"Set-Cookie": {secret}}, Body: io.NopCloser(strings.NewReader(secret))}
@@ -207,13 +240,16 @@ func TestLoggingRedactsResidualCredentialSurfaces(t *testing.T) {
 			t.Fatalf("the caller received %v, want the original error", err)
 		}
 		var hookURL *url.Error
-		if strings.Contains(h.err.Error(), secret) || errors.Unwrap(h.err) != nil || errors.As(h.err, &hookURL) {
+		unexpected := strings.Contains(h.err.Error(), secret) || errors.Unwrap(h.err) != nil || errors.As(h.err, &hookURL)
+		if unexpected {
 			t.Errorf("hook error %q: want detached redacted text with no original cause", h.err)
 		}
 	})
 	t.Run("rejected origin", func(t *testing.T) {
 		for _, raw := range []string{"https://user:" + secret + "@example.test/", "https://user:" + secret + "@example.test:bad/"} {
-			if _, err := ParseOrigin(raw); err == nil || strings.Contains(err.Error(), secret) {
+			_, err := ParseOrigin(raw)
+			unexpected := err == nil || strings.Contains(err.Error(), secret)
+			if unexpected {
 				t.Errorf("ParseOrigin error %v repeats the credential", err)
 			}
 		}
@@ -222,7 +258,8 @@ func TestLoggingRedactsResidualCredentialSurfaces(t *testing.T) {
 		_, err := NewAuthTransport(stubRoundTripper(func(*http.Request) (*http.Response, error) {
 			return nil, io.EOF
 		}), AuthBinding{URL: "https://user:" + secret + "@example.test/"})
-		if err == nil || strings.Contains(err.Error(), secret) {
+		unexpected := err == nil || strings.Contains(err.Error(), secret)
+		if unexpected {
 			t.Fatalf("nil-provider error repeats the credential: %v", err)
 		}
 	})
@@ -256,10 +293,12 @@ func TestLoggingRedactsEveryErrorURL(t *testing.T) {
 				t.Fatal("redaction changed the caller's error or lost its cause")
 			}
 			var hookURL *url.Error
-			if errors.Unwrap(hook.err) != nil || errors.Is(hook.err, cause) || errors.As(hook.err, &hookURL) {
+			err := errors.Unwrap(hook.err)
+			if err != nil || errors.Is(hook.err, cause) || errors.As(hook.err, &hookURL) {
 				t.Fatal("hook can recover an original credential-bearing cause")
 			}
-			if strings.Contains(hook.err.Error(), "secret") {
+			msg := hook.err.Error()
+			if strings.Contains(msg, "secret") {
 				t.Fatalf("hook error contains credentials: %s", hook.err)
 			}
 		})

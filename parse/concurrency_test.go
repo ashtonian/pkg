@@ -55,7 +55,8 @@ func TestSchemaRegistryConcurrentSnapshots(t *testing.T) {
 		})
 	}
 	workers.Wait()
-	if got := r.SchemaFor("items"); got.Filter.Fields["name"].EnumValues[0] != "a" {
+	got := r.SchemaFor("items")
+	if got.Filter.Fields["name"].EnumValues[0] != "a" {
 		t.Fatal("request-local metadata escaped into the registry")
 	}
 }

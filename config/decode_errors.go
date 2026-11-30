@@ -37,7 +37,10 @@ type decodeFailure struct {
 	err *mapstructure.DecodeError
 }
 
-func (e *decodeFailure) Error() string { return fmt.Sprintf("'%s' %s", e.key, e.err.Unwrap()) }
+func (e *decodeFailure) Error() string {
+	msg := fmt.Sprintf("'%s' %s", e.key, e.err.Unwrap())
+	return msg
+}
 func (e *decodeFailure) Unwrap() error { return e.err }
 
 // withhold returns e with every failure renamed or replaced, and whether it
@@ -47,29 +50,40 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 	switch u := e.(type) {
 	case *mapstructure.DecodeError:
 		p, _, used, exact := treeKey(root, tree, u.Name())
-		if safe := diagnosticPath(root, p); len(safe) < len(p) {
-			return fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.orRoot()), true
+		safe := diagnosticPath(root, p)
+		if len(safe) < len(p) {
+			err := fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.orRoot())
+			return err, true
 		}
 		c, n, err := root.walkTo(cursor{}, p)
-		if !exact && err == nil && n.kind == nodeLeaf && n.typ.Kind() == reflect.Map && strings.HasPrefix(u.Name()[used:], "[") {
+		matched := !exact && err == nil && n.kind == nodeLeaf && n.typ.Kind() == reflect.Map && strings.HasPrefix(u.Name()[used:], "[")
+		if matched {
 			// A map whose keys have no text (see keyCodec) decodes whole,
 			// so the decoder's name for the entry that failed, written as
 			// the source keyed it, is no key of this package's.
-			return fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.orRoot(), gowalker.TypeText(n.typ)), true
+			err = fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.orRoot(), gowalker.TypeText(n.typ))
+			return err, true
 		}
 		if !exact || err != nil {
-			return fmt.Errorf("'%s' (exact location unavailable) cannot be decoded (the value may be sensitive and is not shown)", p.orRoot()), true
+			err = fmt.Errorf("'%s' (exact location unavailable) cannot be decoded (the value may be sensitive and is not shown)", p.orRoot())
+			return err, true
 		}
 		key := p.orRoot()
-		var unconvertible *mapstructure.UnconvertibleTypeError
-		if errors.As(u.Unwrap(), &unconvertible) && u.Unwrap() == error(unconvertible) {
+		// Only the decoder's immediate error is safe to describe. A wrapper
+		// may add the source value to its message.
+		cause := u.Unwrap()
+		unconvertible, ok := cause.(*mapstructure.UnconvertibleTypeError)
+		if ok {
 			// mapstructure prints both types whole, an unnamed struct's tags
 			// included.
 			expected, given := unconvertible.Expected.Type(), reflect.TypeOf(unconvertible.Value)
-			if gowalker.TypeText(expected) != fmt.Sprint(expected) || gowalker.TypeText(given) != fmt.Sprint(given) {
-				return fmt.Errorf("'%s' expected type '%s', got unconvertible type '%s'", key, gowalker.TypeText(expected), gowalker.TypeText(given)), true
+			matched = gowalker.TypeText(expected) != fmt.Sprint(expected) || gowalker.TypeText(given) != fmt.Sprint(given)
+			if matched {
+				err = fmt.Errorf("'%s' expected type '%s', got unconvertible type '%s'", key, gowalker.TypeText(expected), gowalker.TypeText(given))
+				return err, true
 			}
-			return &decodeFailure{key: key, err: u}, true // names the expected and the given type, never the value
+			err = &decodeFailure{key: key, err: u} // names the expected and the given type, never the value
+			return err, true
 		}
 		// A struct field's name covers a value given to the struct itself: a
 		// scalar where an Auth block belongs may be the credential.
@@ -77,11 +91,14 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 			c.owner.Tag.Get("sensitive") != "false"
 		switch {
 		case c.sensitive() || named:
-			return fmt.Errorf("'%s' cannot be decoded into %s (the value is sensitive and not shown)", key, gowalker.TypeText(n.typ)), true
+			err = fmt.Errorf("'%s' cannot be decoded into %s (the value is sensitive and not shown)", key, gowalker.TypeText(n.typ))
+			return err, true
 		case mayHoldSensitive(n.typ, map[reflect.Type]bool{}):
-			return fmt.Errorf("'%s' cannot be decoded into %s (it may hold a sensitive value, so the value is not shown)", key, gowalker.TypeText(n.typ)), true
+			err = fmt.Errorf("'%s' cannot be decoded into %s (it may hold a sensitive value, so the value is not shown)", key, gowalker.TypeText(n.typ))
+			return err, true
 		}
-		return &decodeFailure{key: key, err: u}, true
+		err = &decodeFailure{key: key, err: u}
+		return err, true
 	case interface{ Unwrap() []error }:
 		inner := u.Unwrap()
 		out := make([]error, len(inner))
@@ -94,7 +111,8 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 		if !changed {
 			return e, false
 		}
-		return errors.Join(out...), true
+		err := errors.Join(out...)
+		return err, true
 	case interface{ Unwrap() error }:
 		inner := u.Unwrap()
 		redacted, changed := withhold(root, tree, inner)
@@ -105,7 +123,8 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 		if !ok {
 			prefix = "" // the wrapper's own text is interleaved with what it wraps
 		}
-		return fmt.Errorf("%s%w", prefix, redacted), true
+		err := fmt.Errorf("%s%w", prefix, redacted)
+		return err, true
 	}
 	return e, false
 }
@@ -122,11 +141,13 @@ func mayHoldSensitive(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Map, reflect.Interface:
 		return true
 	case reflect.Slice, reflect.Array:
-		return mayHoldSensitive(t.Elem(), seen)
+		ok := mayHoldSensitive(t.Elem(), seen)
+		return ok
 	case reflect.Struct:
 		view, err := compileView(t)
 		if err != nil {

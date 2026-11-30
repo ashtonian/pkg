@@ -47,7 +47,8 @@ func (s *refusingValuer) Scan(src any) error {
 
 func (s refusingValuer) Value() (driver.Value, error) {
 	if !s.valid {
-		return nil, errors.New("refusingValuer: no value")
+		err := errors.New("refusingValuer: no value")
+		return nil, err
 	}
 	return "x", nil
 }

@@ -109,7 +109,8 @@ func (i *injector) arm(failing int64) {
 func (i *injector) prepare(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	inject := i.armed.Load() && i.remaining.Add(-1) >= 0
 	_, err := conn.Exec(ctx, "SET "+i.setting+" = "+strconv.FormatBool(inject))
-	return err == nil, err
+	prepare := err == nil
+	return prepare, err
 }
 
 // injecting is a pool on l's schema whose connections inj prepares, and
@@ -209,14 +210,18 @@ type started struct {
 type startedKey struct{}
 
 // step is a stage as its attempt and its statement ("2 include labels").
-func step(s parse.Stage) string { return strconv.Itoa(s.Attempt) + " " + s.Statement() }
+func step(s parse.Stage) string {
+	text := strconv.Itoa(s.Attempt) + " " + s.Statement()
+	return text
+}
 
 func (tr *trail) StageStart(ctx context.Context, s parse.Stage) context.Context {
 	st := &started{step: step(s)}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	tr.starts = append(tr.starts, st)
-	return context.WithValue(ctx, startedKey{}, st)
+	stageStart := context.WithValue(ctx, startedKey{}, st)
+	return stageStart
 }
 
 func (tr *trail) StageEnd(ctx context.Context, s parse.Stage, end parse.StageEnd) {
@@ -282,7 +287,8 @@ func balancePatch(t *testing.T, r *parse.Resource[account], balance int64) parse
 
 // retries is a policy of attempts attempts that waits a millisecond at most.
 func retries(attempts int) parsecrdb.Option {
-	return parsecrdb.Retries(parsecrdb.RetryPolicy{MaxAttempts: attempts, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
+	option := parsecrdb.Retries(parsecrdb.RetryPolicy{MaxAttempts: attempts, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
+	return option
 }
 
 // injections are the two places CockroachDB reports 40001 to an update in
@@ -498,7 +504,8 @@ func TestUpdate_InTheCallersTransactionReturnsTheSentinel(t *testing.T) {
 		scoped, err := r.In(parsecrdb.Tx(tx))
 		require.NoError(t, err)
 		res, err := scoped.Update(ctx, balancePatch(t, scoped, before+1).Patch, parse.ByID("a"), parse.Scope{}, parse.Increment("version"))
-		return &res, tx, err
+		updateResult := &res
+		return updateResult, tx, err
 	}
 
 	_, tx, err := transfer(true)

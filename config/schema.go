@@ -78,14 +78,16 @@ type remainField struct {
 // element type holding the branch's own type would otherwise build that
 // graph again within itself.
 func (r *remainField) node(tier func(reflect.Type) (*schemaNode, error)) (*schemaNode, error) {
-	return tier(r.sf.Type)
+	node, err := tier(r.sf.Type)
+	return node, err
 }
 
 // whole reports whether r, at a position sensitive or not, is one value
 // rather than its keys: it is sensitive, so the keys it collects may
 // themselves be secrets.
 func (r *remainField) whole(sensitive bool) bool {
-	return sensitive || r.tagged || r.named
+	whole := sensitive || r.tagged || r.named
+	return whole
 }
 
 // collects reports whether n's remain field collects key segment s: n is a
@@ -97,7 +99,8 @@ func (n *schemaNode) collects(s segment) bool {
 		return false
 	}
 	f, _ := n.lookup(s.name)
-	return f == nil
+	collects := f == nil
+	return collects
 }
 
 type schemaEntry struct {
@@ -144,13 +147,15 @@ var schemaCache = gowalker.NewTypeCache(configView, buildSchema)
 // Diagnostics can therefore inspect live values even when a tag is invalid.
 func metadataOf(t reflect.Type) (*schemaNode, error) {
 	e := schemaMetadata(t)
-	return e.node, e.refusal(tierStructural)
+	err := e.refusal(tierStructural)
+	return e.node, err
 }
 
 // declaredOf is metadataOf that also refuses misspelt tag keys.
 func declaredOf(t reflect.Type) (*schemaNode, error) {
 	e := schemaMetadata(t)
-	return e.node, e.refusal(tierDeclared)
+	err := e.refusal(tierDeclared)
+	return e.node, err
 }
 
 // tier is how much of a type's declarations an entry point checks.
@@ -230,7 +235,8 @@ func schemaMetadata(t reflect.Type) *schemaEntry {
 	t = derefType(t)
 	e, err := schemaCache.Get(t)
 	if err != nil {
-		return &schemaEntry{err: viewError(t, err)}
+		metadata := &schemaEntry{err: viewError(t, err)}
+		return metadata
 	}
 	return e
 }
@@ -285,7 +291,8 @@ func rootMetadata(t reflect.Type) (*schemaNode, error) {
 		return nil, err
 	}
 	if n.kind != nodeBranch {
-		return nil, fmt.Errorf("%w: %s is not a struct", ErrSchema, gowalker.TypeText(t))
+		err = fmt.Errorf("%w: %s is not a struct", ErrSchema, gowalker.TypeText(t))
+		return nil, err
 	}
 	return n, nil
 }
@@ -294,7 +301,8 @@ func rootMetadata(t reflect.Type) (*schemaNode, error) {
 // refuses misspelt tag keys.
 func schemaOf(t reflect.Type) (*schemaNode, error) {
 	e := schemaMetadata(t)
-	return e.node, e.refusal(tierDecoded)
+	err := e.refusal(tierDecoded)
+	return e.node, err
 }
 
 // tagValues is why the values of e's own graph's config tags do not decode,
@@ -318,7 +326,8 @@ func rootSchema(t reflect.Type) (*schemaNode, error) {
 		return nil, err
 	}
 	if n.kind != nodeBranch {
-		return nil, fmt.Errorf("%w: %s is not a struct", ErrSchema, gowalker.TypeText(t))
+		err = fmt.Errorf("%w: %s is not a struct", ErrSchema, gowalker.TypeText(t))
+		return nil, err
 	}
 	return n, nil
 }
@@ -333,13 +342,15 @@ type schemaBuilder struct {
 // node is the node of shape, a shape of root's graph, past its pointers.
 func (b *schemaBuilder) node(shape *gowalker.Shape) *schemaNode {
 	shape = shapeBase(shape)
-	if n, ok := b.nodes[shape]; ok {
+	n, ok := b.nodes[shape]
+	if ok {
 		return n // a recursive type points back at its own node
 	}
 	t := shape.Type()
-	n := &schemaNode{typ: t}
+	n = &schemaNode{typ: t}
 	b.nodes[shape] = n
-	switch k := t.Kind(); {
+	k := t.Kind()
+	switch {
 	case k == reflect.Interface:
 		n.kind = nodeDynamic
 	case isBranch(t):
@@ -389,7 +400,8 @@ func (b *schemaBuilder) fields(n *schemaNode, shape *gowalker.Shape) {
 	}
 	n.acceptsUnknown = n.remain != nil
 	for _, d := range view.Root().Declarations() {
-		if d.GoField.IsExported() && koanfTag(d.GoField).Name == "-" {
+		matched := d.GoField.IsExported() && koanfTag(d.GoField).Name == "-"
+		if matched {
 			n.unkeyed = append(n.unkeyed, d.Index)
 		}
 	}
@@ -422,15 +434,20 @@ func remainder(shape *gowalker.Shape) (*gowalker.Declaration, error) {
 			continue
 		}
 		f := d.GoField
-		switch t := f.Type; {
+		t := f.Type
+		switch {
 		case found != nil:
-			return nil, fmt.Errorf("%w: fields %s of %s and %s of %s are both tagged koanf:\",remain\"; decoding fills only one", ErrSchema, found.GoField.Name, gowalker.TypeText(found.DeclaringType), f.Name, gowalker.TypeText(d.DeclaringType))
+			err := fmt.Errorf("%w: fields %s of %s and %s of %s are both tagged koanf:\",remain\"; decoding fills only one", ErrSchema, found.GoField.Name, gowalker.TypeText(found.DeclaringType), f.Name, gowalker.TypeText(d.DeclaringType))
+			return nil, err
 		case tag.Has("squash"):
-			return nil, fmt.Errorf("%w: field %s of %s is tagged both squash and remain", ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType))
+			err := fmt.Errorf("%w: field %s of %s is tagged both squash and remain", ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType))
+			return nil, err
 		case !f.IsExported():
-			return nil, fmt.Errorf("%w: field %s of %s is tagged koanf:\",remain\", but decoding cannot set an unexported field; export it", ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType))
+			err := fmt.Errorf("%w: field %s of %s is tagged koanf:\",remain\", but decoding cannot set an unexported field; export it", ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType))
+			return nil, err
 		case t.Kind() != reflect.Map || t.Key().Kind() != reflect.String:
-			return nil, fmt.Errorf("%w: field %s of %s is tagged koanf:\",remain\", but it is a %s; the keys it collects need a map keyed by strings", ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType), gowalker.TypeText(t))
+			err := fmt.Errorf("%w: field %s of %s is tagged koanf:\",remain\", but it is a %s; the keys it collects need a map keyed by strings", ErrSchema, f.Name, gowalker.TypeText(d.DeclaringType), gowalker.TypeText(t))
+			return nil, err
 		}
 		found = &d
 	}
@@ -466,9 +483,11 @@ func checkSensitiveTag(t reflect.Type, f reflect.StructField) error {
 	switch {
 	case !ok:
 	case v != "true" && v != "false":
-		return fmt.Errorf("%w: field %s of %s has sensitive:%q; want \"true\" or \"false\"", ErrSchema, f.Name, gowalker.TypeText(t), v)
+		err := fmt.Errorf("%w: field %s of %s has sensitive:%q; want \"true\" or \"false\"", ErrSchema, f.Name, gowalker.TypeText(t), v)
+		return err
 	case v == "false" && taggedSensitive(f.Tag):
-		return fmt.Errorf("%w: field %s of %s names a secret and is tagged sensitive:\"false\"", ErrSchema, f.Name, gowalker.TypeText(t))
+		err := fmt.Errorf("%w: field %s of %s names a secret and is tagged sensitive:\"false\"", ErrSchema, f.Name, gowalker.TypeText(t))
+		return err
 	}
 	return nil
 }
@@ -483,64 +502,81 @@ func checkTags(t reflect.Type, f reflect.StructField) error {
 	if err != nil {
 		return err
 	}
-	if sep, ok := f.Tag.Lookup("sep"); ok {
+	tag, ok := f.Tag.Lookup("sep")
+	if ok {
 		lt := derefType(f.Type)
 		switch {
 		case lt.Kind() != reflect.Slice || lt.Elem().Kind() == reflect.Uint8 || decodesItself(lt) || isBranch(derefType(lt.Elem())):
-			return fmt.Errorf("%w: field %s of %s has a sep tag, but only a list of values is split", ErrSchema, f.Name, gowalker.TypeText(t))
-		case sep == "":
-			return fmt.Errorf("%w: field %s of %s has an empty sep tag; name a separator, or none", ErrSchema, f.Name, gowalker.TypeText(t))
+			err = fmt.Errorf("%w: field %s of %s has a sep tag, but only a list of values is split", ErrSchema, f.Name, gowalker.TypeText(t))
+			return err
+		case tag == "":
+			err = fmt.Errorf("%w: field %s of %s has an empty sep tag; name a separator, or none", ErrSchema, f.Name, gowalker.TypeText(t))
+			return err
 		}
 	}
-	if v, ok := f.Tag.Lookup("format"); ok {
+	v, ok := f.Tag.Lookup("format")
+	if ok {
 		ft := derefType(f.Type)
 		_, sep := f.Tag.Lookup("sep")
 		shaped := isBranch(ft) || ft.Kind() == reflect.Map || ft.Kind() == reflect.Interface ||
 			(ft.Kind() == reflect.Slice || ft.Kind() == reflect.Array) && ft.Elem().Kind() != reflect.Uint8
 		switch {
 		case v != "json":
-			return fmt.Errorf("%w: field %s of %s has format:%q; the one format is \"json\"", ErrSchema, f.Name, gowalker.TypeText(t), v)
+			err = fmt.Errorf("%w: field %s of %s has format:%q; the one format is \"json\"", ErrSchema, f.Name, gowalker.TypeText(t), v)
+			return err
 		case !shaped || decodesItself(ft):
-			return fmt.Errorf("%w: field %s of %s has format:\"json\", which is for a section, map, list or interface", ErrSchema, f.Name, gowalker.TypeText(t))
+			err = fmt.Errorf("%w: field %s of %s has format:\"json\", which is for a section, map, list or interface", ErrSchema, f.Name, gowalker.TypeText(t))
+			return err
 		case sep:
-			return fmt.Errorf("%w: field %s of %s has format:\"json\" and a sep tag; JSON is not split", ErrSchema, f.Name, gowalker.TypeText(t))
+			err = fmt.Errorf("%w: field %s of %s has format:\"json\" and a sep tag; JSON is not split", ErrSchema, f.Name, gowalker.TypeText(t))
+			return err
 		}
 	}
-	if v, ok := f.Tag.Lookup("env"); ok {
+	v, ok = f.Tag.Lookup("env")
+	if ok {
 		if !variableSetsField(f.Tag, f.Type) {
-			return fmt.Errorf("%w: field %s of %s has an env tag, but no variable can set a %s", ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
+			err = fmt.Errorf("%w: field %s of %s has an env tag, but no variable can set a %s", ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
+			return err
 		}
 		for _, name := range envTagNames(f.Tag) {
 			if !envVarName.MatchString(name) {
-				return fmt.Errorf("%w: field %s of %s has env:%q; %q is not a variable name", ErrSchema, f.Name, gowalker.TypeText(t), v, name)
+				err = fmt.Errorf("%w: field %s of %s has env:%q; %q is not a variable name", ErrSchema, f.Name, gowalker.TypeText(t), v, name)
+				return err
 			}
 		}
 	}
-	if ex, ok := f.Tag.Lookup("example"); ok {
-		if isBranch(derefType(f.Type)) {
-			return fmt.Errorf("%w: field %s of %s has an example tag, but %s is a section; give its fields examples", ErrSchema, f.Name, gowalker.TypeText(t), f.Name)
+	ex, ok := f.Tag.Lookup("example")
+	if ok {
+		value := derefType(f.Type)
+		if isBranch(value) {
+			err = fmt.Errorf("%w: field %s of %s has an example tag, but %s is a section; give its fields examples", ErrSchema, f.Name, gowalker.TypeText(t), f.Name)
+			return err
 		}
 		// The value is not quoted: an example on a sensitive field may be one.
 		_, err = decodeTag(f.Type, f.Tag, ex)
 		if err != nil {
-			return fmt.Errorf("%w: field %s of %s has an example that does not decode into %s", ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
+			err = fmt.Errorf("%w: field %s of %s has an example that does not decode into %s", ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
+			return err
 		}
 	}
 	def, ok := f.Tag.Lookup("default")
 	switch {
 	case !ok:
 	case isBranch(derefType(f.Type)):
-		return fmt.Errorf("%w: field %s of %s has a default tag, but %s is a section; give its fields defaults", ErrSchema, f.Name, gowalker.TypeText(t), f.Name)
+		err = fmt.Errorf("%w: field %s of %s has a default tag, but %s is a section; give its fields defaults", ErrSchema, f.Name, gowalker.TypeText(t), f.Name)
+		return err
 	case jsonFormat(f.Tag):
 		// The value is not quoted: a default on a sensitive field may be one.
 		_, err = decodeTag(f.Type, f.Tag, def)
 		if err != nil {
-			return fmt.Errorf("%w: field %s of %s has a default that does not decode into %s", ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
+			err = fmt.Errorf("%w: field %s of %s has a default that does not decode into %s", ErrSchema, f.Name, gowalker.TypeText(t), gowalker.TypeText(f.Type))
+			return err
 		}
 	case textMap(derefType(f.Type)):
 		_, err = parseMapEntries(def)
 		if err != nil {
-			return fmt.Errorf("%w: field %s of %s has a default that is not key=value entries: %w", ErrSchema, f.Name, gowalker.TypeText(t), err)
+			err = fmt.Errorf("%w: field %s of %s has a default that is not key=value entries: %w", ErrSchema, f.Name, gowalker.TypeText(t), err)
+			return err
 		}
 	}
 	return nil
@@ -566,7 +602,8 @@ func checkEnvTags(root *schemaNode) error {
 		defer delete(walking, at)
 		switch {
 		case (n.kind == nodeList || n.typ.Kind() == reflect.Map) && n.elem != nil:
-			return walk(n.elem, path.any(), true)
+			err := walk(n.elem, path.any(), true)
+			return err
 		case n.kind != nodeBranch:
 			return nil
 		}
@@ -574,21 +611,26 @@ func checkEnvTags(root *schemaNode) error {
 			at := path.field(f.key)
 			names := envTagNames(f.sf.Tag)
 			if len(names) > 0 && crossed {
-				return fmt.Errorf("%w: field %s of %s has an env tag, but %s is a key of every list element or map entry, which no one variable sets", ErrSchema, f.sf.Name, gowalker.TypeText(n.typ), at)
+				err := fmt.Errorf("%w: field %s of %s has an env tag, but %s is a key of every list element or map entry, which no one variable sets", ErrSchema, f.sf.Name, gowalker.TypeText(n.typ), at)
+				return err
 			}
 			for _, name := range names {
-				if other, dup := owners[name]; dup {
-					return fmt.Errorf("%w: %s and %s both name the environment variable %s", ErrSchema, other, at, name)
+				other, dup := owners[name]
+				if dup {
+					err := fmt.Errorf("%w: %s and %s both name the environment variable %s", ErrSchema, other, at, name)
+					return err
 				}
 				owners[name] = at.String()
 			}
-			if err := walk(f.node, at, crossed); err != nil {
+			err := walk(f.node, at, crossed)
+			if err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return walk(root, nil, false)
+	err := walk(root, nil, false)
+	return err
 }
 
 func (b *schemaBuilder) fail(err error) {
@@ -612,7 +654,10 @@ type cursor struct {
 
 // sensitive reports whether the value at c is redacted: the rule
 // PrintRedacted applies.
-func (c cursor) sensitive() bool { return c.owner.Sensitive || c.tagged || c.covered }
+func (c cursor) sensitive() bool {
+	sensitive := c.owner.Sensitive || c.tagged || c.covered
+	return sensitive
+}
 
 // intoField steps into field f of a branch.
 func (c cursor) intoField(f *schemaField) cursor {
@@ -719,9 +764,11 @@ func (c cursor) intoCollected(name string, elem reflect.Type) cursor {
 // fields stay named: their keys are its declaration's, not its value's.
 func (n *schemaNode) withholdsBeneath(c cursor, s segment) bool {
 	if n.kind == nodeBranch {
-		return n.collects(s) && n.remainWhole(c.sensitive())
+		withholdsBeneath := n.collects(s) && n.remainWhole(c.sensitive())
+		return withholdsBeneath
 	}
-	return c.sensitive() && canHoldKeys(n.typ)
+	withholdsBeneath := c.sensitive() && canHoldKeys(n.typ)
+	return withholdsBeneath
 }
 
 // FieldFor returns the declared field a key of T names. A struct field's key
@@ -763,7 +810,8 @@ func FieldFor[T any](key string) (Field, error) {
 func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
 	start := c.path
 	fault := func(format string, args ...faultArg) error {
-		return notRead(slices.Concat(start, p), format, args...)
+		err := notRead(slices.Concat(start, p), format, args...)
+		return err
 	}
 	for _, s := range p {
 		switch n.kind {
@@ -771,9 +819,11 @@ func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
 			m, ok := n.memberAt(s)
 			switch {
 			case !ok && s.kind != segField:
-				return cursor{}, nil, fault("%s is a struct; select one of its fields", c.path)
+				err := fault("%s is a struct; select one of its fields", c.path)
+				return cursor{}, nil, err
 			case !ok:
-				return cursor{}, nil, fault("%s has no field %s", c.path, fieldName(c.path.field(s.name)))
+				err := fault("%s has no field %s", c.path, fieldName(c.path.field(s.name)))
+				return cursor{}, nil, err
 			case m.kind == memberRemain:
 				m = n.remainMember(c.sensitive()) // in a pattern, [*] is any key it collects
 			}
@@ -784,15 +834,19 @@ func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
 			c, n = m.cursor(c), next
 		case nodeMap:
 			if s.kind != segKey && s.kind != segAny {
-				return cursor{}, nil, fault("%s is a map; select an entry with a quoted key", c.path)
+				err := fault("%s is a map; select an entry with a quoted key", c.path)
+				return cursor{}, nil, err
 			}
 			c, n = c.intoEntry(s, n.typ.Elem()), n.elem
 		case nodeList:
 			if s.kind != segIndex && s.kind != segAny {
-				return cursor{}, nil, fault("%s is a list; select an element by index", c.path)
+				err := fault("%s is a list; select an element by index", c.path)
+				return cursor{}, nil, err
 			}
-			if s.kind == segIndex && n.typ.Kind() == reflect.Array && s.index >= n.typ.Len() {
-				return cursor{}, nil, fault("%s has %s elements", c.path, elementCount(n.typ.Len()))
+			matched := s.kind == segIndex && n.typ.Kind() == reflect.Array && s.index >= n.typ.Len()
+			if matched {
+				err := fault("%s has %s elements", c.path, elementCount(n.typ.Len()))
+				return cursor{}, nil, err
 			}
 			c, n = c.intoEntry(s, n.typ.Elem()), n.elem
 		case nodeDynamic:
@@ -801,7 +855,8 @@ func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
 			if ownsBeneath(n.typ) {
 				return c, n, nil // decoded whole; its field owns what lies beneath it
 			}
-			return cursor{}, nil, fault("%s is a %s, which has no keys beneath it", c.path, typeText{n.typ})
+			err := fault("%s is a %s, which has no keys beneath it", c.path, typeText{n.typ})
+			return cursor{}, nil, err
 		}
 	}
 	return c, n, nil
@@ -813,14 +868,16 @@ func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
 // keyCodec). A scalar, []byte and a value read from text, such as a
 // netip.Prefix, have no keys beneath them.
 func ownsBeneath(t reflect.Type) bool {
-	return t.Kind() == reflect.Map || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	ok := t.Kind() == reflect.Map || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	return ok
 }
 
 // canHoldKeys reports whether a value of type t could have structure
 // beneath it: a struct, a map, a list, or an interface, which can hold any
 // of them.
 func canHoldKeys(t reflect.Type) bool {
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Interface:
 		return true
 	}

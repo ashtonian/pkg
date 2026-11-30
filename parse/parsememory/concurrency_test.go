@@ -46,10 +46,11 @@ func openMembers(t *testing.T) (*parsememory.Database, *parse.Resource[member]) 
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	r, err := parse.NewResource[member](db.Provider(), "members", parse.PageSize(2*memberPairs, 2*memberPairs),
 		parse.CustomizeSchemas(func(s parse.Schemas) error {
-			return s.Patch.AddPath("/attrs/*", &patch.PathSchema{
+			addPathErr := s.Patch.AddPath("/attrs/*", &patch.PathSchema{
 				AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove},
 				DataType:   core.FieldTypeString, SQLColumn: "attrs",
 			})
+			return addPathErr
 		}))
 	require.NoError(t, err)
 	rows := make([]parsememory.Row, 0, 2*memberPairs)
@@ -108,11 +109,14 @@ func checkOneState(ctx context.Context, r *parse.Resource[member], opts ...parse
 	want := map[string]int64{"a": memberPairs, "b": memberPairs}
 	switch {
 	case page.PageInfo.TotalCount == nil || *page.PageInfo.TotalCount != 2*memberPairs:
-		return fmt.Errorf("count %v, want %d", page.PageInfo.TotalCount, 2*memberPairs)
+		err = fmt.Errorf("count %v, want %d", page.PageInfo.TotalCount, 2*memberPairs)
+		return err
 	case !maps.Equal(tally, want):
-		return fmt.Errorf("page holds %v, want %v", tally, want)
+		err = fmt.Errorf("page holds %v, want %v", tally, want)
+		return err
 	case !maps.Equal(faceted, want):
-		return fmt.Errorf("facets hold %v, want %v", faceted, want)
+		err = fmt.Errorf("facets hold %v, want %v", faceted, want)
+		return err
 	}
 	return nil
 }
@@ -215,7 +219,8 @@ func groupOf(t *testing.T, r *parse.Resource[member], id int64) string {
 	page, err := r.List(t.Context(), req, parse.Scope{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
-	return page.Items[0].Group
+	group := page.Items[0].Group
+	return group
 }
 
 // A write waits for the writer under its own context: cancelled while a
@@ -258,9 +263,10 @@ func TestWriterWait_EndsWithItsContext(t *testing.T) {
 // in a as in b.
 func putSwapped(ctx context.Context, txn *parsememory.Txn, k int, first string) error {
 	second := map[string]string{"a": "b", "b": "a"}[first]
-	return txn.Put(ctx, "members",
+	err := txn.Put(ctx, "members",
 		parsememory.Row{"id": int64(2 * k), "group": first, "attrs": map[string]string{}},
 		parsememory.Row{"id": int64(2*k + 1), "group": second, "attrs": map[string]string{}})
+	return err
 }
 
 // A transaction is safe for concurrent use: its Put, the batches and lists
@@ -314,7 +320,8 @@ func TestTxn_RunsConcurrentOperationsOneAtATime(t *testing.T) {
 							t.Error(err)
 							return
 						}
-						if rounds.Add(1) == memberWriters*memberRounds/2 {
+						roundCount := rounds.Add(1)
+						if roundCount == memberWriters*memberRounds/2 {
 							close(halfway)
 						}
 					}

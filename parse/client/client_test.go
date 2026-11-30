@@ -249,7 +249,10 @@ func TestFilter_DoesNotShareTheCallersDocument(t *testing.T) {
 // stateful encodes whatever its counter holds when it is encoded.
 type stateful struct{ n *int }
 
-func (s stateful) MarshalJSON() ([]byte, error) { return json.Marshal(*s.n) }
+func (s stateful) MarshalJSON() ([]byte, error) {
+	data, err := json.Marshal(*s.n)
+	return data, err
+}
 
 // encodings is every wire form of f: its document, a list's query string
 // and a list body.
@@ -276,50 +279,61 @@ func TestFilter_EncodingIsFixedWhenBuilt(t *testing.T) {
 		{"a document combined with And", func() (Filter, func()) {
 			doc := map[string]any{"label": "a"}
 			f := And(NewText("name").Eq("pump"), NewDocument[map[string]any]("props").Contains(doc))
-			return f, func() { doc["label"] = "b" }
+			fn := func() { doc["label"] = "b" }
+			return f, fn
 		}, `{"$and":[{"name":{"$eq":"pump"}},{"props":{"$contains":{"label":"a"}}}]}`},
 		{"a nested document member", func() (Filter, func()) {
 			inner := map[string]any{"rpm": 10}
 			f := NewDocument[map[string]any]("props").Eq(map[string]any{"motor": inner})
-			return f, func() { inner["rpm"] = 20 }
+			fn := func() { inner["rpm"] = 20 }
+			return f, fn
 		}, `{"props":{"$eq":{"motor":{"rpm":10}}}}`},
 		{"a slice document", func() (Filter, func()) {
 			tags := []string{"a", "b"}
 			f := NewDocument[[]string]("tags").Eq(tags)
-			return f, func() { tags[0] = "z" }
+			fn := func() { tags[0] = "z" }
+			return f, fn
 		}, `{"tags":{"$eq":["a","b"]}}`},
 		{"a pointer's target", func() (Filter, func()) {
 			note := "draft"
 			f := NewField[*string]("note").Eq(&note)
-			return f, func() { note = "final" }
+			fn := func() { note = "final" }
+			return f, fn
 		}, `{"note":{"$eq":"draft"}}`},
 		{"raw JSON", func() (Filter, func()) {
 			raw := json.RawMessage(`{"k":1}`)
 			f := NewDocument[json.RawMessage]("props").Contains(raw)
-			return f, func() { raw[5] = '2' }
+			fn := func() { raw[5] = '2' }
+			return f, fn
 		}, `{"props":{"$contains":{"k":1}}}`},
 		{"list elements", func() (Filter, func()) {
 			pair := []string{"a", "b"}
 			f := NewField[[]string]("pair").In(pair, []string{"c"})
-			return f, func() { pair[1] = "z" }
+			fn := func() { pair[1] = "z" }
+			return f, fn
 		}, `{"pair":{"$in":[["a","b"],["c"]]}}`},
 		{"array contents", func() (Filter, func()) {
 			sizes := []int{1, 2}
 			f := NewOrderedArray[int]("sizes").Contains(sizes...)
-			return f, func() { sizes[0] = 9 }
+			fn := func() { sizes[0] = 9 }
+			return f, fn
 		}, `{"sizes":{"$contains":[1,2]}}`},
 		{"a nested filter's document", func() (Filter, func()) {
 			doc := map[string]any{"sku": "a"}
 			f := NewElements[[]map[string]any]("lines").Some(NewDocument[map[string]any]("meta").Contains(doc))
-			return f, func() { doc["sku"] = "b" }
+			fn := func() { doc["sku"] = "b" }
+			return f, fn
 		}, `{"lines":{"$some":{"meta":{"$contains":{"sku":"a"}}}}}`},
 		{"a marshaler's state", func() (Filter, func()) {
 			n := 1
 			f := NewField[stateful]("n").Eq(stateful{&n})
-			return f, func() { n = 2 }
+			fn := func() { n = 2 }
+			return f, fn
 		}, `{"n":{"$eq":1}}`},
 		{"a number's text", func() (Filter, func()) {
-			return NewOrdered[json.Number]("big").Gt("12345678901234567890.000"), func() {}
+			gt := NewOrdered[json.Number]("big").Gt("12345678901234567890.000")
+			fn := func() {}
+			return gt, fn
 		}, `{"big":{"$gt":12345678901234567890.000}}`},
 	}
 	for _, tt := range tests {
@@ -490,7 +504,10 @@ func TestOperation_RefusedValueIsErrOperandWhenBuilt(t *testing.T) {
 // failingJSON is a value whose MarshalJSON fails.
 type failingJSON struct{}
 
-func (failingJSON) MarshalJSON() ([]byte, error) { return nil, errors.New("no JSON") }
+func (failingJSON) MarshalJSON() ([]byte, error) {
+	err := errors.New("no JSON")
+	return nil, err
+}
 
 func TestPointer_EscapesMemberNames(t *testing.T) {
 	check(t, "/unit~1si~0v", Pointer("unit/si~v"))

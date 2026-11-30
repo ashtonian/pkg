@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { checkPullRequest, pullRequestCommits } from './commit-messages.mjs';
+import { annotation } from './outputs.mjs';
 
 const RULES = 'CONTRIBUTING.md#releases';
 
@@ -29,21 +30,17 @@ function main() {
   const body = args['body-file'] === undefined ? '' : fs.readFileSync(args['body-file'], 'utf8');
   const commits = pullRequestCommits(args.checkout, args.base, args.head);
   const findings = checkPullRequest(commits, body);
-  const annotate = process.env.GITHUB_ACTIONS === 'true';
   let failed = false;
   for (const { source, problems, replaced } of findings) {
     failed ||= !replaced;
     for (const problem of problems) {
       const text = replaced ? `${source}: ${problem}. release-please reads the commit override in its place` : `${source}: ${problem}`;
-      console.log(annotate ? `::${replaced ? 'warning' : 'error'} title=Release notes::${escapeData(text)}` : `${replaced ? 'warning' : 'error'}: ${text}`);
+      console.log(annotation(replaced ? 'warning' : 'error', 'Release notes', text));
     }
   }
   console.log(`${commits.length} ${commits.length === 1 ? 'commit' : 'commits'} in ${args.base}..${args.head}${body.includes('BEGIN_COMMIT_OVERRIDE') ? ' and the commit override' : ''} read as release-please reads them; ${failed ? `fix the errors above (${RULES})` : 'nothing is lost'}`);
   if (failed) process.exitCode = 1;
 }
-
-// A workflow command's message ends at its line; GitHub decodes these.
-const escapeData = text => text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
 
 try {
   main();

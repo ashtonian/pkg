@@ -31,7 +31,10 @@ const (
 // Codes returns every code parse and its packages answer, in order, each
 // with one status and message. filter.Codes and patch.Codes are the codes of
 // their grammars; a limit both enforce has one code.
-func Codes() []Code { return core.Codes() }
+func Codes() []Code {
+	codes := core.Codes()
+	return codes
+}
 
 // ErrNoSuchKey is ParseKey's refusal of a key's text: text a key column
 // cannot hold, such as letters for an integer column, or text holding
@@ -42,7 +45,8 @@ var ErrNoSuchKey = errors.New("no key of the key columns has this text")
 
 // ErrTenantInvalid is a Scope.Tenant a tenant column the request reaches
 // cannot hold: text that is not a UUID for a UUID column, or not a decimal
-// integer in range for an integer column. Like ErrTenantRequired, it is the
+// integer in the range of an integer column and of the int64 every provider
+// stores (core.ErrIntegerBeyondStorage). Like ErrTenantRequired, it is the
 // server's mistake, never the request's.
 var ErrTenantInvalid = errors.New("Scope.Tenant is not a value of the tenant column's type")
 
@@ -144,7 +148,8 @@ type UnsupportedError struct {
 }
 
 func (e *UnsupportedError) Error() string {
-	return "the " + e.Provider + " provider does not support " + e.Capability
+	msg := "the " + e.Provider + " provider does not support " + e.Capability
+	return msg
 }
 
 func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
@@ -275,9 +280,11 @@ type StatementError struct {
 
 func (e *StatementError) Error() string {
 	if e.Table == "" {
-		return e.Statement + ": " + e.Err.Error()
+		msg := e.Statement + ": " + e.Err.Error()
+		return msg
 	}
-	return "parse: " + e.Table + ": " + e.Statement + ": " + e.Err.Error()
+	msg := "parse: " + e.Table + ": " + e.Statement + ": " + e.Err.Error()
+	return msg
 }
 
 func (e *StatementError) Unwrap() error { return e.Err }
@@ -309,7 +316,8 @@ type BodyReadError struct {
 }
 
 func (e *BodyReadError) Error() string {
-	return fmt.Sprintf("parse: %s: reading %s body: %v", e.Table, e.Request, e.Err)
+	msg := fmt.Sprintf("parse: %s: reading %s body: %v", e.Table, e.Request, e.Err)
+	return msg
 }
 
 func (e *BodyReadError) Unwrap() error { return e.Err }

@@ -14,7 +14,8 @@ import (
 // configuration, and a function that runs git there with stdin.
 func repo(t *testing.T) (string, func(stdin string, args ...string) string) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
+	_, lookPathErr := exec.LookPath("git")
+	if lookPathErr != nil {
 		t.Skip("git is not installed")
 	}
 	dir := t.TempDir()
@@ -28,7 +29,8 @@ func repo(t *testing.T) (string, func(stdin string, args ...string) string) {
 		if err != nil {
 			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
-		return strings.TrimSpace(string(out))
+		git := strings.TrimSpace(string(out))
+		return git
 	}
 	git("", "init", "-q")
 	return dir, git
@@ -38,10 +40,12 @@ func write(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		err := os.MkdirAll(filepath.Dir(p), 0o755)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		err = os.WriteFile(p, []byte(body), 0o644)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,14 +71,15 @@ func TestTrackedAndTrackedRegular(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"docs/two\nlines.md", "merged.md", "plain.md"}; !slices.Equal(got, want) {
+	want := []string{"docs/two\nlines.md", "merged.md", "plain.md"}
+	if !slices.Equal(got, want) {
 		t.Errorf("TrackedRegular = %q, want %q", got, want)
 	}
 	got, err = Tracked(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"docs/two\nlines.md", "link", "merged.md", "merged.md", "merged.md", "plain.md", "sub"}
+	want = []string{"docs/two\nlines.md", "link", "merged.md", "merged.md", "merged.md", "plain.md", "sub"}
 	if !slices.Equal(got, want) {
 		t.Errorf("Tracked = %q, want %q: every index entry, as git lists it", got, want)
 	}
@@ -96,21 +101,24 @@ func TestUntrackedHonoursTheIgnoreRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got)
-	if want := []string{".gitignore", "docs/note.md", "new.go"}; !slices.Equal(got, want) {
+	want := []string{".gitignore", "docs/note.md", "new.go"}
+	if !slices.Equal(got, want) {
 		t.Errorf("Untracked = %q, want %q", got, want)
 	}
 }
 
 func TestAnErrorNamesTheRootAndGitsMessage(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
+	_, err := exec.LookPath("git")
+	if err != nil {
 		t.Skip("git is not installed")
 	}
 	root := t.TempDir() // not a repository
-	_, err := Tracked(context.Background(), root)
+	_, err = Tracked(context.Background(), root)
 	if err == nil {
 		t.Fatal("Tracked outside a repository returned no error")
 	}
-	if msg := err.Error(); !strings.Contains(msg, root) || !strings.Contains(msg, "not a git repository") {
+	msg := err.Error()
+	if !strings.Contains(msg, root) || !strings.Contains(msg, "not a git repository") {
 		t.Errorf("error %q does not name the root and git's reason", msg)
 	}
 }

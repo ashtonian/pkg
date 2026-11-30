@@ -189,7 +189,8 @@ func readAll[T any](t *testing.T, b sqlBackend, r *parse.Resource[T], table stri
 		}
 		return page.Items, nil
 	}
-	return r.Query(t.Context(), parse.Statement{SQL: `SELECT ` + parsetest.JoinColumns(r.Columns()) + ` FROM ` + b.dialect.QuoteIdent(table) + ` ORDER BY "id"`})
+	query, err := r.Query(t.Context(), parse.Statement{SQL: `SELECT ` + parsetest.JoinColumns(r.Columns()) + ` FROM ` + b.dialect.QuoteIdent(table) + ` ORDER BY "id"`})
+	return query, err
 }
 
 type countedRow struct {

@@ -21,9 +21,11 @@ func newTenantColumn(table, column string, t reflect.Type) (*tenantColumn, error
 	info := core.TypeOf(t)
 	switch info.Type {
 	case core.FieldTypeString, core.FieldTypeUUID, core.FieldTypeInt:
-		return &tenantColumn{table: table, column: column, info: info}, nil
+		p := &tenantColumn{table: table, column: column, info: info}
+		return p, nil
 	}
-	return nil, fmt.Errorf("tenant column %s is %s; a tenant key is a string, a UUID or an integer", column, info.Type)
+	err := fmt.Errorf("tenant column %s is %s; a tenant key is a string, a UUID or an integer", column, info.Type)
+	return nil, err
 }
 
 // name is the column as an error about table names it: bare for table's
@@ -32,21 +34,27 @@ func (c *tenantColumn) name(table string) string {
 	if c.table == table {
 		return c.column
 	}
-	return c.table + "." + c.column
+	name := c.table + "." + c.column
+	return name
 }
 
 // value is text as c holds it: the text of a string, the canonical text of
 // a UUID, an int64 or uint64 in the range of an integer field's Go kind.
 func (c *tenantColumn) value(text string) (any, error) {
 	if c.info.Type != core.FieldTypeInt {
-		return core.NormalizeScalar(c.info.Type, c.info.NumberKind, text)
+		scalar, err := core.NormalizeScalar(c.info.Type, c.info.NumberKind, text)
+		return scalar, err
 	}
-	return integerText(c.info.NumberKind, text)
+	v, err := integerText(c.info.NumberKind, text)
+	return v, err
 }
 
 // textual reports a column holding the tenant as text: a string, or a UUID
 // whose canonical text a string column holds as well.
-func (c *tenantColumn) textual() bool { return c.info.Type != core.FieldTypeInt }
+func (c *tenantColumn) textual() bool {
+	textual := c.info.Type != core.FieldTypeInt
+	return textual
+}
 
 // bindsForAll reports a column whose value every column of its family
 // holds: a UUID's canonical text, which a string column holds too, and a
@@ -55,7 +63,8 @@ func (c *tenantColumn) bindsForAll() bool {
 	if c.info.Type == core.FieldTypeUUID {
 		return true
 	}
-	return c.info.Type == core.FieldTypeInt && c.info.NumberKind >= reflect.Int && c.info.NumberKind <= reflect.Int64
+	bindsForAll := c.info.Type == core.FieldTypeInt && c.info.NumberKind >= reflect.Int && c.info.NumberKind <= reflect.Int64
+	return bindsForAll
 }
 
 // tenantKey is the one value a request's tenant binds as at every tenant
@@ -78,16 +87,19 @@ func tenantKeyOf(reached []*tenantColumn) (tenantKey, *tenantConflict) {
 	var key tenantKey
 	for _, c := range reached {
 		if c.textual() != reached[0].textual() {
-			return tenantKey{}, &tenantConflict{first: reached[0], other: c}
+			conflict := &tenantConflict{first: reached[0], other: c}
+			return tenantKey{}, conflict
 		}
 		if slices.ContainsFunc(key.columns, func(k *tenantColumn) bool {
-			return k.info.Type == c.info.Type && k.info.NumberKind == c.info.NumberKind
+			ok := k.info.Type == c.info.Type && k.info.NumberKind == c.info.NumberKind
+			return ok
 		}) {
 			continue
 		}
 		key.columns = append(key.columns, c)
 	}
-	if i := slices.IndexFunc(key.columns, (*tenantColumn).bindsForAll); i >= 0 {
+	i := slices.IndexFunc(key.columns, (*tenantColumn).bindsForAll)
+	if i >= 0 {
 		key.binds = i
 	}
 	return key, nil
@@ -103,7 +115,8 @@ func (k tenantKey) value(table, text string) (any, error) {
 	for i, c := range k.columns {
 		v, err := c.value(text)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", c.name(table), err)
+			err = fmt.Errorf("%s: %w", c.name(table), err)
+			return nil, err
 		}
 		if i == k.binds {
 			bound = v
@@ -165,11 +178,13 @@ func (n *tenantNode) relate(to *tenantNode, policy bool) (func(), error) {
 	if conflict != nil {
 		a, b := conflict.first, conflict.other
 		if at == n {
-			return nil, fmt.Errorf("tenant columns %s (%s) and %s (%s) hold different types, but one request binds its tenant to both",
+			err := fmt.Errorf("tenant columns %s (%s) and %s (%s) hold different types, but one request binds its tenant to both",
 				a.name(n.table), a.info.Type, b.name(n.table), b.info.Type)
+			return nil, err
 		}
-		return nil, fmt.Errorf("%s binds one request's tenant to tenant columns %s (%s) and %s (%s), which hold different types",
+		err := fmt.Errorf("%s binds one request's tenant to tenant columns %s (%s) and %s (%s), which hold different types",
 			at.table, a.name(n.table), a.info.Type, b.name(n.table), b.info.Type)
+		return nil, err
 	}
 	add := func() {
 		n.edges = append(n.edges, edge)
@@ -231,13 +246,15 @@ func (n *tenantNode) reached() []*tenantColumn {
 func (r *resourceCore) bindTenant(text string) (any, error) {
 	if text == "" {
 		if r.tenant != "" {
-			return nil, fmt.Errorf("parse: %s: %w", r.table, ErrTenantRequired)
+			err := fmt.Errorf("parse: %s: %w", r.table, ErrTenantRequired)
+			return nil, err
 		}
 		return nil, nil
 	}
 	v, err := r.tenantNode.key.value(r.table, text)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w: %w", r.table, ErrTenantInvalid, err)
+		err = fmt.Errorf("parse: %s: %w: %w", r.table, ErrTenantInvalid, err)
+		return nil, err
 	}
 	return v, nil
 }

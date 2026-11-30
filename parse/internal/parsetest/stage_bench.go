@@ -83,4 +83,7 @@ func (c *StageCounter) StageEnd(context.Context, parse.Stage, parse.StageEnd) {
 }
 
 // Ended is how many stages have ended.
-func (c *StageCounter) Ended() int64 { return c.ended.Load() }
+func (c *StageCounter) Ended() int64 {
+	ended := c.ended.Load()
+	return ended
+}

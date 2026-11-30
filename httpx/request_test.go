@@ -56,7 +56,8 @@ func TestPost(t *testing.T) {
 		if r.Method != http.MethodPost {
 			t.Errorf("expected POST, got %s", r.Method)
 		}
-		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
+		ct := r.Header.Get("Content-Type")
+		if ct != "application/json" {
 			t.Errorf("expected Content-Type application/json, got %s", ct)
 		}
 
@@ -219,7 +220,8 @@ func TestGet_WithFullStack(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer test-token" {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer test-token" {
 			t.Error("expected auth header")
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -247,7 +249,8 @@ func TestGet_WithFullStack(t *testing.T) {
 	if user.Name != "Alice" {
 		t.Errorf("expected Alice, got %s", user.Name)
 	}
-	if requestCount.Load() != 2 {
+	n := requestCount.Load()
+	if n != 2 {
 		t.Errorf("expected 2 requests (503 + retry), got %d", requestCount.Load())
 	}
 
@@ -260,14 +263,16 @@ func TestGet_WithFullStack(t *testing.T) {
 	if user2.Name != "Alice" {
 		t.Errorf("expected Alice, got %s", user2.Name)
 	}
-	if requestCount.Load() != 2 {
+	n = requestCount.Load()
+	if n != 2 {
 		t.Errorf("expected 2 total requests (cache hit), got %d", requestCount.Load())
 	}
 }
 
 func TestDo_CustomRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Custom") != "value" {
+		xCustom := r.Header.Get("X-Custom")
+		if xCustom != "value" {
 			t.Error("expected custom header")
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -353,14 +358,16 @@ func TestGet_ShortBodyKeepsTheResponse(t *testing.T) {
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("err = %v, want io.ErrUnexpectedEOF", err)
 	}
-	if resp == nil || resp.StatusCode != http.StatusOK || resp.Header.Get("X-Request-ID") != "example-42" {
+	unexpected := resp == nil || resp.StatusCode != http.StatusOK || resp.Header.Get("X-Request-ID") != "example-42"
+	if unexpected {
 		t.Fatalf("response %+v", resp)
 	}
 	received, readErr := io.ReadAll(resp.Body)
 	if string(received) != `{"id":1,` || !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		t.Fatalf("resp.Body reads %q, %v", received, readErr)
 	}
-	if err := resp.Body.Close(); err != nil {
+	err = resp.Body.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 }

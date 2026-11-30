@@ -65,14 +65,15 @@ func wlCases() []wlCase {
 	}
 	byName := func(q wlSQL) (string, []any) {
 		args := []any{wlReader}
-		return "WHERE tenant_id = {1} ORDER BY name" + q.codePoints() + ", id", args
+		s := "WHERE tenant_id = {1} ORDER BY name" + q.codePoints() + ", id"
+		return s, args
 	}
 	cases := []wlCase{
 		wlListCase("list/recent-active", "status=active&sort=-created_at", recent,
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_status_created"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_status_created"}, rows: 30}},
-			}).allocating(map[Kind]float64{Memory: 750, SQLite: 1000, Postgres: 800}),
+			}).allocating(map[Kind]float64{Memory: 500, SQLite: 750, Postgres: 450}),
 		// A seek past the first page is an index span, not a filter over
 		// the rows before it: the second page reads as few rows as the first.
 		wlNextPageCase("list/recent-active-next", "status=active&sort=-created_at", recent,
@@ -83,12 +84,12 @@ func wlCases() []wlCase {
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_status_created"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_status_created"}, rows: 30}},
-			}).allocating(map[Kind]float64{Memory: 850, SQLite: 1100, Postgres: 900}),
+			}).allocating(map[Kind]float64{Memory: 600, SQLite: 850, Postgres: 550}),
 		wlListCase("list/name", "sort=name", byName,
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_name"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_name"}, rows: 30}},
-			}).allocating(map[Kind]float64{Memory: 700, SQLite: 950, Postgres: 750}),
+			}).allocating(map[Kind]float64{Memory: 450, SQLite: 700, Postgres: 400}),
 		// A string key's seek compares in code-point order, as its sort
 		// does (a collation on PostgreSQL, a plain STRING on CockroachDB),
 		// so the index that serves the sort serves the seek as a span.
@@ -96,12 +97,13 @@ func wlCases() []wlCase {
 			func(q wlSQL, last wlRow) (string, []any) {
 				args := []any{wlReader, last.Name, last.ID}
 				name := "name" + q.codePoints()
-				return "WHERE tenant_id = {1} AND (" + name + ", id) > ({2}, {3}) ORDER BY " + name + ", id", args
+				s := "WHERE tenant_id = {1} AND (" + name + ", id) > ({2}, {3}) ORDER BY " + name + ", id"
+				return s, args
 			},
 			map[Kind]map[string]wlBudget{
 				SQLite:   {"page": {indexes: []string{"wl_products_name"}}},
 				Postgres: {"page": {indexes: []string{"wl_products_name"}, rows: 30}},
-			}).allocating(map[Kind]float64{Memory: 750, SQLite: 1050, Postgres: 850}),
+			}).allocating(map[Kind]float64{Memory: 500, SQLite: 750, Postgres: 500}),
 		wlListCase("list/price-range", `filter={"price":{"$gte":10,"$lt":50}}&sort=price`,
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader, 10.0, 50.0}
@@ -115,7 +117,7 @@ func wlCases() []wlCase {
 				// NaN above every number, past the range.
 				Cockroach: {"page": {indexes: []string{"wl_products_price"}, rows: 52,
 					sorted: "a float key sorts NaN after +Infinity by an expression no index orders (cockroachdb/cockroach#98681): a sort of the segments' rows"}},
-			}).allocating(map[Kind]float64{Memory: 800, SQLite: 1050, Postgres: 900}),
+			}).allocating(map[Kind]float64{Memory: 500, SQLite: 750, Postgres: 500, Cockroach: 550}),
 		wlListCase("list/rating", "sort=rating",
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader}
@@ -128,7 +130,7 @@ func wlCases() []wlCase {
 				// page each, whose keys the page then reads by the primary key.
 				Cockroach: {"page": {indexes: []string{"wl_products_rating", "wl_products_pkey"}, rows: 156,
 					sorted: "no CockroachDB index orders NULLS LAST, nor a float key's NaN expression: a top-k of the segments' rows"}},
-			}).allocating(map[Kind]float64{Memory: 700, SQLite: 950, Postgres: 850}),
+			}).allocating(map[Kind]float64{Memory: 450, SQLite: 650, Postgres: 400, Cockroach: 500}),
 		wlListCase("list/supplier-country", `filter={"supplier":{"$is":{"country":"DE"}}}&sort=-created_at`,
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader, "DE"}
@@ -139,7 +141,7 @@ func wlCases() []wlCase {
 				Postgres: {"page": {indexes: []string{"wl_products_created", "wl_suppliers_pkey"}, rows: 400}},
 				Cockroach: {"page": {indexes: []string{"wl_suppliers_country", "wl_products_supplier"}, rows: 1500,
 					sorted: "CockroachDB joins the country's suppliers to their products, then takes the newest"}},
-			}).allocating(map[Kind]float64{Memory: 900, SQLite: 1100, Postgres: 900}),
+			}).allocating(map[Kind]float64{Memory: 600, SQLite: 800, Postgres: 550, Cockroach: 500}),
 		wlListCase("list/tag", `filter={"tags":{"$some":{"name":"tag-03"}}}&sort=-created_at`,
 			func(q wlSQL) (string, []any) {
 				args := []any{wlReader, "tag-03"}
@@ -150,7 +152,7 @@ func wlCases() []wlCase {
 				Postgres: {"page": {indexes: []string{"wl_product_tags_tag"}, rows: 1000,
 					sorted:    "the tag's products, a few hundred, are found through the pair table, then the newest taken",
 					estimates: "a pair's and a product's tenant follow from its tag and its id, which PostgreSQL's per-column statistics take as independent of the tenant floor"}},
-			}).allocating(map[Kind]float64{Memory: 1900, SQLite: 1150, Postgres: 950}),
+			}).allocating(map[Kind]float64{Memory: 950, SQLite: 850, Postgres: 550}),
 		// A document's set matches a third of the rows (color) or nearly half
 		// (labels), which the creation index walks for a page, or none, which
 		// the document's index finds: each planner must tell them apart from
@@ -158,25 +160,25 @@ func wlCases() []wlCase {
 		wlDocCase("list/color", "color", false, []string{"red", "teal"}, map[Kind]map[string]wlBudget{
 			SQLite:   {"page": {indexes: []string{"wl_products_created"}}},
 			Postgres: {"page": {indexes: []string{"wl_products_created"}, rows: 150}},
-		}).allocating(map[Kind]float64{Memory: 800, SQLite: 1100, Postgres: 850}),
+		}).allocating(map[Kind]float64{Memory: 550, SQLite: 800, Postgres: 500}),
 		wlDocCase("list/color-absent", "color", false, []string{"purple", "mauve"}, map[Kind]map[string]wlBudget{
 			SQLite:   {"page": {indexes: []string{"wl_products_created"}}},
 			Postgres: {"page": {indexes: []string{"wl_products_attrs"}, rows: 10, sorted: "the document's index finds no row, and the sort orders none"}},
-		}).allocating(map[Kind]float64{Memory: 200, SQLite: 300, Postgres: 300}),
+		}).allocating(map[Kind]float64{Memory: 150, SQLite: 350, Postgres: 300}),
 		wlDocCase("list/labels", "labels", true, []string{"eco", "promo"}, map[Kind]map[string]wlBudget{
 			SQLite:   {"page": {indexes: []string{"wl_products_created"}}},
 			Postgres: {"page": {indexes: []string{"wl_products_created"}, rows: 150}},
-		}).allocating(map[Kind]float64{Memory: 850, SQLite: 1150, Postgres: 900}),
+		}).allocating(map[Kind]float64{Memory: 550, SQLite: 850, Postgres: 550}),
 		wlDocCase("list/labels-absent", "labels", true, []string{"vintage", "clearance"}, map[Kind]map[string]wlBudget{
 			SQLite:   {"page": {indexes: []string{"wl_products_created"}}},
 			Postgres: {"page": {indexes: []string{"wl_products_attrs"}, rows: 10, sorted: "the document's index finds no row, and the sort orders none"}},
 		}).allocating(map[Kind]float64{Memory: 200, SQLite: 350, Postgres: 350}),
-		wlTotalCase().allocating(map[Kind]float64{Memory: 600, SQLite: 950, Postgres: 800}),
+		wlTotalCase().allocating(map[Kind]float64{Memory: 350, SQLite: 700, Postgres: 450}),
 		// The memory provider counts a relation facet's owners outside SQL,
 		// pair by pair (filter.ResolveRelationFacet): its allocations grow
 		// with the pairs of the rows the filter selects.
-		wlFacetsCase().allocating(map[Kind]float64{Memory: 34850, SQLite: 1150, Postgres: 1150}),
-		wlIncludeCase().allocating(map[Kind]float64{Memory: 1550, SQLite: 1600, Postgres: 1400}),
+		wlFacetsCase().allocating(map[Kind]float64{Memory: 35050, SQLite: 1150, Postgres: 1150}),
+		wlIncludeCase().allocating(map[Kind]float64{Memory: 1500, SQLite: 1500, Postgres: 1150}),
 		wlUpdateCase("update/price", parse.ByID(wlRepriced), `{"price":12.5}`, `{"price":13.5}`,
 			func(q wlSQL, alt bool) (string, []any) {
 				price := 12.5
@@ -190,7 +192,7 @@ func wlCases() []wlCase {
 				SQLite:    {"owner": {indexes: []string{"INTEGER PRIMARY KEY"}}},
 				Postgres:  {"owner": {indexes: []string{"wl_products_tenant"}, rows: 2}},
 				Cockroach: {"owner": {indexes: []string{"wl_products_pkey"}, rows: 2}},
-			}).allocating(map[Kind]float64{Memory: 200, SQLite: 250, Postgres: 250}),
+			}).allocating(map[Kind]float64{Memory: 150, SQLite: 250, Postgres: 250}),
 		wlUpdateCase("update/status-batch", parse.ByIDs(anys(wlBatch())...), `{"status":"draft"}`, `{"status":"active"}`,
 			func(q wlSQL, alt bool) (string, []any) {
 				status := "draft"
@@ -198,13 +200,15 @@ func wlCases() []wlCase {
 					status = "active"
 				}
 				in, args := q.inList(3, wlBatch())
-				return "SET status = {1} WHERE tenant_id = {2} AND id " + in, append([]any{status, wlWriter}, args...)
+				s := "SET status = {1} WHERE tenant_id = {2} AND id " + in
+				values := append([]any{status, wlWriter}, args...)
+				return s, values
 			},
 			map[Kind]map[string]wlBudget{
 				SQLite:    {"owner": {indexes: []string{"wl_products_tenant"}}},
 				Postgres:  {"lock": {indexes: []string{"wl_products_pkey"}, rows: 25}, "owner": {indexes: []string{"wl_products_pkey"}, rows: 25}},
 				Cockroach: {"lock": {indexes: []string{"wl_products_tenant"}, rows: 25}, "owner": {indexes: []string{"wl_products_pkey"}, rows: 25}},
-			}).allocating(map[Kind]float64{Memory: 750, SQLite: 900, Postgres: 800}),
+			}).allocating(map[Kind]float64{Memory: 500, SQLite: 650, Postgres: 500}),
 	}
 	return cases
 }
@@ -217,17 +221,23 @@ func wlListCase(name, query string, where func(q wlSQL) (string, []any), budgets
 		name: name,
 		parse: func(t testing.TB, c wlCatalog) wlRun {
 			q := wlQuery(t, query)
-			return func(ctx context.Context) (wlAnswer, error) { return wlList(ctx, c, q) }
+			fn := func(ctx context.Context) (wlAnswer, error) {
+				answer, err := wlList(ctx, c, q)
+				return answer, err
+			}
+			return fn
 		},
 		hand: func(t testing.TB, q wlSQL) wlRun {
 			clause, args := where(q)
-			return func(ctx context.Context) (wlAnswer, error) {
+			hand := func(ctx context.Context) (wlAnswer, error) {
 				_, answer, err := q.page(ctx, clause, args...)
 				return answer, err
 			}
+			return hand
 		},
 		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement {
-			return wlListStatements(t, c, wlQuery(t, query))
+			statements := wlListStatements(t, c, wlQuery(t, query))
+			return statements
 		},
 		budgets: budgets,
 	}
@@ -248,12 +258,15 @@ func wlDocCase(name, member string, element bool, values []string, budgets map[K
 	if element {
 		test = `{"attrs.` + member + `":{"$some":{"$in":` + string(set) + `}}}`
 	}
-	return wlListCase(name, "filter="+test+"&sort=-created_at",
+	docCase := wlListCase(name, "filter="+test+"&sort=-created_at",
 		func(q wlSQL) (string, []any) {
 			test, args := q.docIn(2, member, element, values)
-			return "WHERE tenant_id = {1} AND " + test + " ORDER BY created_at DESC, id DESC", append([]any{wlReader}, args...)
+			s := "WHERE tenant_id = {1} AND " + test + " ORDER BY created_at DESC, id DESC"
+			items := append([]any{wlReader}, args...)
+			return s, items
 		},
 		budgets)
+	return docCase
 }
 
 // wlNextPageCase is the second page of a list: parse's request is query
@@ -276,7 +289,11 @@ func wlNextPageCase(name, query string, first func(q wlSQL) (string, []any), see
 		name: name,
 		parse: func(t testing.TB, c wlCatalog) wlRun {
 			q := next(t, c)
-			return func(ctx context.Context) (wlAnswer, error) { return wlList(ctx, c, q) }
+			fn := func(ctx context.Context) (wlAnswer, error) {
+				answer, err := wlList(ctx, c, q)
+				return answer, err
+			}
+			return fn
 		},
 		hand: func(t testing.TB, q wlSQL) wlRun {
 			clause, args := first(q)
@@ -284,13 +301,17 @@ func wlNextPageCase(name, query string, first func(q wlSQL) (string, []any), see
 			require.NoError(t, err)
 			require.Len(t, rows, wlPageLen, "%s's first page is full", name)
 			clause, args = seek(q, rows[wlPageLen-1])
-			return func(ctx context.Context) (wlAnswer, error) {
+			hand := func(ctx context.Context) (wlAnswer, error) {
 				_, answer, err := q.page(ctx, clause, args...)
 				return answer, err
 			}
+			return hand
 		},
-		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement { return wlListStatements(t, c, next(t, c)) },
-		budgets:    budgets,
+		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement {
+			statements := wlListStatements(t, c, next(t, c))
+			return statements
+		},
+		budgets: budgets,
 	}
 	return c
 }
@@ -302,10 +323,14 @@ func wlTotalCase() wlCase {
 		name: "list/total",
 		parse: func(t testing.TB, c wlCatalog) wlRun {
 			q := wlQuery(t, query)
-			return func(ctx context.Context) (wlAnswer, error) { return wlList(ctx, c, q) }
+			fn := func(ctx context.Context) (wlAnswer, error) {
+				answer, err := wlList(ctx, c, q)
+				return answer, err
+			}
+			return fn
 		},
 		hand: func(t testing.TB, q wlSQL) wlRun {
-			return func(ctx context.Context) (wlAnswer, error) {
+			hand := func(ctx context.Context) (wlAnswer, error) {
 				_, answer, err := q.page(ctx, "WHERE tenant_id = {1} AND status = {2} ORDER BY id", wlReader, "active")
 				if err != nil {
 					return wlAnswer{}, err
@@ -315,9 +340,11 @@ func wlTotalCase() wlCase {
 				answer.Total = &total
 				return answer, err
 			}
+			return hand
 		},
 		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement {
-			return wlListStatements(t, c, wlQuery(t, query))
+			statements := wlListStatements(t, c, wlQuery(t, query))
+			return statements
 		},
 		budgets: map[Kind]map[string]wlBudget{
 			SQLite: {
@@ -346,7 +373,7 @@ func wlFacetsCase() wlCase {
 		name: "facets/status-supplier-tags",
 		parse: func(t testing.TB, c wlCatalog) wlRun {
 			q := wlQuery(t, query)
-			return func(ctx context.Context) (wlAnswer, error) {
+			fn := func(ctx context.Context) (wlAnswer, error) {
 				req, err := c.products.ParseFacets(q)
 				if err != nil {
 					return wlAnswer{}, err
@@ -355,6 +382,7 @@ func wlFacetsCase() wlCase {
 				answer := wlAnswer{Facets: facets}
 				return answer, err
 			}
+			return fn
 		},
 		hand: func(t testing.TB, q wlSQL) wlRun {
 			queries := map[string]string{
@@ -363,7 +391,7 @@ func wlFacetsCase() wlCase {
 				"tags": "SELECT pt.tag_id, count(DISTINCT p.id) AS n FROM wl_products p JOIN wl_product_tags pt ON pt.product_id = p.id AND pt.tenant_id = {1} JOIN wl_tags t ON t.id = pt.tag_id AND t.tenant_id = {1} " +
 					"WHERE p.tenant_id = {1} AND p.price < {2} GROUP BY pt.tag_id ORDER BY n DESC, pt.tag_id LIMIT 50",
 			}
-			return func(ctx context.Context) (wlAnswer, error) {
+			hand := func(ctx context.Context) (wlAnswer, error) {
 				answer := wlAnswer{Facets: map[string][]filter.FacetBucket{}}
 				for _, facet := range slices.Sorted(maps.Keys(queries)) {
 					buckets, err := q.buckets(ctx, queries[facet], wlReader, 100.0)
@@ -374,6 +402,7 @@ func wlFacetsCase() wlCase {
 				}
 				return answer, nil
 			}
+			return hand
 		},
 		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement {
 			t.Helper()
@@ -385,7 +414,7 @@ func wlFacetsCase() wlCase {
 			return statements
 		},
 		budgets: map[Kind]map[string]wlBudget{
-			SQLite: {"facets": {indexes: []string{"wl_products_price", "wl_product_tags_tag"}, sorted: "each facet groups and orders its counts"}},
+			SQLite: {"facets": {indexes: []string{"wl_products_price", "wl_product_tags_tenant"}, sorted: "each facet groups and orders its counts"}},
 			Postgres: {"facets": {indexes: []string{"wl_products_price", "wl_product_tags_tenant"}, rows: 10000,
 				sorted:    "each facet groups and orders its counts",
 				estimates: "the tags facet joins the pairs to the materialized base, whose keys PostgreSQL has no statistics for"}},
@@ -401,10 +430,14 @@ func wlIncludeCase() wlCase {
 		name: "include/tags",
 		parse: func(t testing.TB, c wlCatalog) wlRun {
 			q := wlQuery(t, query)
-			return func(ctx context.Context) (wlAnswer, error) { return wlList(ctx, c, q) }
+			fn := func(ctx context.Context) (wlAnswer, error) {
+				answer, err := wlList(ctx, c, q)
+				return answer, err
+			}
+			return fn
 		},
 		hand: func(t testing.TB, q wlSQL) wlRun {
-			return func(ctx context.Context) (wlAnswer, error) {
+			hand := func(ctx context.Context) (wlAnswer, error) {
 				_, answer, err := q.page(ctx, "WHERE tenant_id = {1} AND status = {2} ORDER BY created_at DESC, id DESC", wlReader, "active")
 				if err != nil {
 					return wlAnswer{}, err
@@ -426,8 +459,10 @@ func wlIncludeCase() wlCase {
 					key := strconv.FormatInt(product, 10)
 					answer.Includes[key] = append(answer.Includes[key], strconv.FormatInt(tag, 10))
 				}
-				return answer, rows.Err()
+				err = rows.Err()
+				return answer, err
 			}
+			return hand
 		},
 		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement {
 			t.Helper()
@@ -458,6 +493,14 @@ func wlIncludeCase() wlCase {
 				"page":    {indexes: []string{"wl_products_status_created"}, rows: 30},
 				"include": {indexes: []string{"wl_product_tags_tenant"}, rows: 150, sorted: "the pairs are ranked per product, at most the include limit each"},
 			},
+			// CockroachDB reads each product's pairs by a span of an index:
+			// its custom plan the tenant's, (tenant_id, product_id, …), its
+			// generic plan, which binds no tenant, the primary key's,
+			// (product_id, tag_id).
+			Cockroach: {
+				"page":    {indexes: []string{"wl_products_status_created"}, rows: 30},
+				"include": {rows: 150, sorted: "the pairs are ranked per product, at most the include limit each"},
+			},
 		},
 	}
 	return c
@@ -473,7 +516,7 @@ func wlUpdateCase(name string, target parse.Target, body, other string, set func
 		parse: func(t testing.TB, c wlCatalog) wlRun {
 			bodies := [][]byte{[]byte(body), []byte(other)}
 			n := 0
-			return func(ctx context.Context) (wlAnswer, error) {
+			fn := func(ctx context.Context) (wlAnswer, error) {
 				p, err := c.products.ParseMergePatch(bodies[n%2])
 				n++
 				if err != nil {
@@ -483,12 +526,14 @@ func wlUpdateCase(name string, target parse.Target, body, other string, set func
 				if err != nil {
 					return wlAnswer{}, err
 				}
-				return wlUpdatedAnswer(slices.Concat(res.Changed, res.Unchanged)), nil
+				updatedAnswer := wlUpdatedAnswer(slices.Concat(res.Changed, res.Unchanged))
+				return updatedAnswer, nil
 			}
+			return fn
 		},
 		hand: func(t testing.TB, q wlSQL) wlRun {
 			n := 0
-			return func(ctx context.Context) (wlAnswer, error) {
+			hand := func(ctx context.Context) (wlAnswer, error) {
 				clause, args := set(q, n%2 == 1)
 				n++
 				rows, err := q.products(ctx, "UPDATE wl_products "+clause+" RETURNING "+wlColumns, args...)
@@ -499,8 +544,10 @@ func wlUpdateCase(name string, target parse.Target, body, other string, set func
 				for i, r := range rows {
 					products[i] = r.wlProduct
 				}
-				return wlUpdatedAnswer(products), nil
+				hand := wlUpdatedAnswer(products)
+				return hand, nil
 			}
+			return hand
 		},
 		statements: func(t testing.TB, c wlCatalog) map[string]parse.Statement {
 			t.Helper()
@@ -527,7 +574,10 @@ func wlUpdatedAnswer(products []wlProduct) wlAnswer {
 	for i, p := range products {
 		answer.Updated[i] = wlUpdated{ID: p.ID, Status: p.Status, Price: p.Price}
 	}
-	slices.SortFunc(answer.Updated, func(a, b wlUpdated) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(answer.Updated, func(a, b wlUpdated) int {
+		compare := cmp.Compare(a.ID, b.ID)
+		return compare
+	})
 	return answer
 }
 
@@ -603,7 +653,8 @@ func (q wlSQL) rewrite(query string) string {
 		open := strings.IndexByte(query, '{')
 		if open < 0 {
 			out.WriteString(query)
-			return out.String()
+			rewrite := out.String()
+			return rewrite
 		}
 		end := strings.IndexByte(query[open:], '}')
 		n, err := strconv.Atoi(query[open+1 : open+end])
@@ -650,12 +701,15 @@ func (q wlSQL) docIn(n int, member string, element bool, values []string) (strin
 		tests[i], args[i] = "attrs @> "+ph+"::jsonb", string(doc)
 	}
 	if q.kind != SQLite {
-		return "(" + strings.Join(tests, " OR ") + ")", args
+		s := "(" + strings.Join(tests, " OR ") + ")"
+		return s, args
 	}
 	if element {
-		return "EXISTS (SELECT 1 FROM json_each(attrs, '$." + member + "') AS e WHERE e.type = 'text' AND e.value IN (" + strings.Join(tests, ", ") + "))", args
+		s := "EXISTS (SELECT 1 FROM json_each(attrs, '$." + member + "') AS e WHERE e.type = 'text' AND e.value IN (" + strings.Join(tests, ", ") + "))"
+		return s, args
 	}
-	return "(CASE WHEN json_type(attrs, '$." + member + "') = 'text' THEN json_extract(attrs, '$." + member + "') END) IN (" + strings.Join(tests, ", ") + ")", args
+	s := "(CASE WHEN json_type(attrs, '$." + member + "') = 'text' THEN json_extract(attrs, '$." + member + "') END) IN (" + strings.Join(tests, ", ") + ")"
+	return s, args
 }
 
 // inList is a membership test of ids whose first placeholder is the nth:
@@ -664,13 +718,16 @@ func (q wlSQL) docIn(n int, member string, element bool, values []string) (strin
 func (q wlSQL) inList(n int, ids []int64) (string, []any) {
 	if q.kind != SQLite {
 		args := []any{ids}
-		return "= ANY({" + strconv.Itoa(n) + "})", args
+		s := "= ANY({" + strconv.Itoa(n) + "})"
+		return s, args
 	}
 	phs := make([]string, len(ids))
 	for i := range ids {
 		phs[i] = "{" + strconv.Itoa(n+i) + "}"
 	}
-	return "IN (" + strings.Join(phs, ", ") + ")", anys(ids)
+	s := "IN (" + strings.Join(phs, ", ") + ")"
+	values := anys(ids)
+	return s, values
 }
 
 // wlRow is a product as a hand-written statement scans it, with its
@@ -713,7 +770,8 @@ func (q wlSQL) products(ctx context.Context, query string, args ...any) ([]wlRow
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	return out, err
 }
 
 // page is the page the reader's products under clause (WHERE … ORDER BY …)
@@ -755,9 +813,11 @@ func (q wlSQL) buckets(ctx context.Context, query string, args ...any) ([]filter
 		case []byte:
 			b.Key = string(k)
 		default:
-			return nil, fmt.Errorf("a facet key scanned as %T", key)
+			err = fmt.Errorf("a facet key scanned as %T", key)
+			return nil, err
 		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	return out, err
 }

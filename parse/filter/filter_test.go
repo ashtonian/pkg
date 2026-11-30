@@ -26,7 +26,7 @@ func queryParams(t testing.TB, schema *filter.ResourceSchema, opts ...filter.Que
 }
 
 func testSchema() *filter.ResourceSchema {
-	return &filter.ResourceSchema{
+	schema := &filter.ResourceSchema{
 		Name:       "items",
 		PrimaryKey: []string{"id"},
 		Fields: map[string]*filter.FieldSchema{
@@ -58,10 +58,11 @@ func testSchema() *filter.ResourceSchema {
 			},
 		},
 	}
+	return schema
 }
 
 func testSortSchema() *filter.SortSchema {
-	return &filter.SortSchema{
+	sortSchema := &filter.SortSchema{
 		Fields: map[string]*filter.SortFieldSchema{
 			"name":       {Table: "items", Column: "name"},
 			"created_at": {Table: "items", Column: "created_at", Indexed: true},
@@ -70,6 +71,7 @@ func testSortSchema() *filter.SortSchema {
 		DefaultDir:   filter.SortDesc,
 		MaxFields:    3,
 	}
+	return sortSchema
 }
 
 // --- FilterParser Tests ---
@@ -124,7 +126,7 @@ func TestFilterParser_InOperator(t *testing.T) {
 		t.Fatal(err)
 	}
 	assert.Equal(t, `"items"."status" = ANY($1)`, result.Where)
-	assert.Equal(t, []any{[]string{"active", "inactive"}}, result.Args, "the set binds as one parameter")
+	assert.Equal(t, []any{`{active,inactive}`}, result.Args, "the set binds as one parameter")
 }
 
 func TestFilterParser_UnknownField(t *testing.T) {
@@ -342,12 +344,13 @@ func TestListQuery_WithCount(t *testing.T) {
 }
 
 func testSearchSchema() *filter.SearchSchema {
-	return &filter.SearchSchema{
+	searchSchema := &filter.SearchSchema{
 		Fields: []filter.SearchField{
 			{Name: "name", Table: "items", Column: "name"},
 		},
 		Language: "english",
 	}
+	return searchSchema
 }
 
 func TestListQuery_WithSearch(t *testing.T) {
@@ -521,7 +524,8 @@ func TestGenerateFilterSchema(t *testing.T) {
 	if schema.Name != "devices" {
 		t.Errorf("expected devices, got %s", schema.Name)
 	}
-	if _, ok := schema.Fields["id"]; !ok {
+	_, ok := schema.Fields["id"]
+	if !ok {
 		t.Error("missing id field")
 	}
 	nameField := schema.Fields["name"]
@@ -599,7 +603,8 @@ func TestGenerateSearchSchema_RefusesNonText(t *testing.T) {
 		Attrs map[string]any `json:"attrs" parse:"search"`
 	}
 	_, err := filter.GenerateSearchSchema[Device](core.NewSchemaGenerator())
-	if err == nil || !strings.Contains(err.Error(), "only string fields are searchable") {
+	unexpected := err == nil || !strings.Contains(err.Error(), "only string fields are searchable")
+	if unexpected {
 		t.Fatalf("expected a schema error, got %v", err)
 	}
 }
@@ -815,7 +820,8 @@ func TestFilterParser_IntRejectsFloat(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for non-integer float value on int field")
 	}
-	if !strings.Contains(err.Error(), "integer") {
+	msg := err.Error()
+	if !strings.Contains(msg, "integer") {
 		t.Errorf("error should mention integer, got: %s", err.Error())
 	}
 }

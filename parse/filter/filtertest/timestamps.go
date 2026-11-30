@@ -16,7 +16,8 @@ type TimestampRecord struct {
 
 // TimestampSchema returns TimestampRecord's generated filter schema.
 func TimestampSchema() (*filter.ResourceSchema, error) {
-	return filter.GenerateFilterSchema[TimestampRecord](core.NewSchemaGenerator())
+	timestampSchema, err := filter.GenerateFilterSchema[TimestampRecord](core.NewSchemaGenerator())
+	return timestampSchema, err
 }
 
 // TimestampRecords is the fixture data. a, b and c hold one instant,
@@ -27,7 +28,7 @@ func TimestampSchema() (*filter.ResourceSchema, error) {
 func TimestampRecords() []TimestampRecord {
 	plus2 := time.FixedZone("", 2*60*60)
 	instant := time.Date(2026, 1, 2, 3, 4, 5, 500_000_000, plus2)
-	return []TimestampRecord{
+	timestampRecords := []TimestampRecord{
 		{ID: "a", At: new(instant)},
 		{ID: "b", At: new(instant)},
 		{ID: "c", At: new(instant.UTC())},
@@ -35,6 +36,7 @@ func TimestampRecords() []TimestampRecord {
 		{ID: "e", At: new(time.Date(2026, 1, 2, 2, 30, 0, 250_000_000, time.FixedZone("", 5*60*60+30*60)))},
 		{ID: "f"},
 	}
+	return timestampRecords
 }
 
 // TimestampFacets are the buckets a terms facet of TimestampRecords' at

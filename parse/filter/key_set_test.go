@@ -34,7 +34,8 @@ func keyWhere(t *testing.T, d filter.Dialect, c *filter.PolicyConstraint) (*filt
 	if err != nil {
 		return nil, err
 	}
-	return filter.NewSQLBuilder(stockSchema(), d).Build(ast)
+	where, err := filter.NewSQLBuilder(stockSchema(), d).Build(ast)
+	return where, err
 }
 
 // A key constraint of one column compiles as the constraint on Field does;
@@ -51,12 +52,13 @@ func TestKeyConstraint_SQL(t *testing.T) {
 		{"one column $eq", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key[:1], Operator: filter.OpEq, Value: core.Key{"w1"}},
 			`"stock_items"."warehouse_id" = $1`, []any{"w1"}},
 		{"one column $in", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key[:1], Operator: filter.OpIn, Value: []core.Key{{"w1"}, {"w2"}}},
-			`"stock_items"."warehouse_id" = ANY($1)`, []any{[]string{"w1", "w2"}}},
+			`"stock_items"."warehouse_id" = ANY($1)`, []any{`{w1,w2}`}},
 		{"$eq", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpEq, Value: core.Key{"w1", "a"}},
 			`("stock_items"."warehouse_id" = $1 AND "stock_items"."sku" = $2)`, []any{"w1", "a"}},
 		{"postgres $in", filter.PostgresDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}, {"w2", "b"}}},
-			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM jsonb_populate_recordset(NULL::"stock_items", $1) AS "k")`,
-			[]any{`[{"sku":"a","warehouse_id":"w1"},{"sku":"b","warehouse_id":"w2"}]`}},
+			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($1, ARRAY[(NULL::"stock_items")."warehouse_id"]), ` +
+				`COALESCE($2, ARRAY[(NULL::"stock_items")."sku"])) AS "k"("warehouse_id", "sku"))`,
+			[]any{`{w1,w2}`, `{a,b}`}},
 		{"sqlite $in", filter.SQLiteDialect{}, &filter.PolicyConstraint{Fields: key, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}, {"w2", "b"}}},
 			`("stock_items"."warehouse_id", "stock_items"."sku") IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?1))`,
 			[]any{`[["w1","a"],["w2","b"]]`}},
@@ -79,7 +81,12 @@ func TestKeyConstraint_SQL(t *testing.T) {
 // stored.
 func TestKeyIn_TypedColumns(t *testing.T) {
 	bind := func(args *[]any, d filter.Dialect) func(any) string {
-		return func(v any) string { *args = append(*args, v); return d.Placeholder(len(*args)) }
+		bind := func(v any) string {
+			*args = append(*args, v)
+			bind := d.Placeholder(len(*args))
+			return bind
+		}
+		return bind
 	}
 	dec := core.TypeInfo{Type: core.FieldTypeDecimal}
 	at := core.TypeInfo{Type: core.FieldTypeTimestamp}
@@ -97,18 +104,19 @@ func TestKeyIn_TypedColumns(t *testing.T) {
 		{
 			name: "postgres decimal", dialect: filter.PostgresDialect{}, columns: []string{"price"}, types: []core.TypeInfo{dec},
 			keys: []core.Key{{"1.50"}, {"12345678901234567890"}}, member: true,
-			sql: `"p"."price" = ANY($1::text[]::numeric[])`, args: []any{[]string{"1.5", "12345678901234567890"}},
+			sql: `"p"."price" = ANY($1)`, args: []any{`{1.5,12345678901234567890}`},
 		},
 		{
 			name: "sqlite decimal", dialect: filter.SQLiteDialect{}, columns: []string{"price"}, types: []core.TypeInfo{dec},
 			keys: []core.Key{{"1.50"}}, member: false,
-			sql: `parse_decimal_key("p"."price") NOT IN (SELECT parse_decimal_key(value) FROM json_each(?1))`, args: []any{`["1.5"]`},
+			sql: `parse_decimal_key("p"."price") NOT IN (SELECT parse_decimal_key(+value) FROM json_each(?1))`, args: []any{`["1.5"]`},
 		},
 		{
 			name: "postgres device and instant", dialect: filter.PostgresDialect{}, columns: []string{"device_id", "at"}, types: []core.TypeInfo{str, at},
 			keys: []core.Key{{"d1", "2026-01-02T04:04:05+01:00"}}, member: true,
-			sql:  `("p"."device_id", "p"."at") IN (SELECT "k"."device_id", "k"."at" FROM jsonb_populate_recordset(NULL::"readings", $1) AS "k")`,
-			args: []any{`[{"at":"2026-01-02T03:04:05.000000000Z","device_id":"d1"}]`},
+			sql: `("p"."device_id", "p"."at") IN (SELECT "k"."device_id", "k"."at" FROM unnest(COALESCE($1, ARRAY[(NULL::"readings")."device_id"]), ` +
+				`COALESCE($2, ARRAY[(NULL::"readings")."at"])) AS "k"("device_id", "at"))`,
+			args: []any{`{d1}`, `{2026-01-02T03:04:05.000000000Z}`},
 		},
 		{
 			name: "sqlite device and instant", dialect: filter.SQLiteDialect{}, columns: []string{"device_id", "at"}, types: []core.TypeInfo{str, at},
@@ -196,7 +204,8 @@ func TestKeyConstraint_RefusesAComputedColumnOfSeveral(t *testing.T) {
 	schema := stockSchema()
 	schema.Computed = []filter.ComputedColumn{{Column: "sku", SQL: `lower("stock_items"."code")`}}
 	apply := func(c *filter.PolicyConstraint) (*filter.FilterAST, error) {
-		return filter.ApplyPolicyConstraints(schema, nil, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{c}})
+		applyPolicyConstraints, err := filter.ApplyPolicyConstraints(schema, nil, &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{c}})
+		return applyPolicyConstraints, err
 	}
 	for _, c := range []*filter.PolicyConstraint{
 		{Fields: []string{"warehouse_id", "sku"}, Operator: filter.OpIn, Value: []core.Key{{"w1", "a"}}},

@@ -16,7 +16,8 @@ import (
 type runnerFunc func(context.Context, process.Command) (process.Result, error)
 
 func (r runnerFunc) Run(ctx context.Context, command process.Command) (process.Result, error) {
-	return r(ctx, command)
+	result, err := r(ctx, command)
+	return result, err
 }
 
 func TestExactSelectedBatchCoverageAndWireFormats(t *testing.T) {
@@ -42,11 +43,13 @@ func TestExactSelectedBatchCoverageAndWireFormats(t *testing.T) {
 			client, err := New(WithRunner(runnerFunc(func(_ context.Context, command process.Command) (process.Result, error) {
 				calls++
 				if command.Args[1] == "list" {
-					return process.Result{Stdout: []byte(metadata)}, nil
+					r := process.Result{Stdout: []byte(metadata)}
+					return r, nil
 				}
 				require.Equal(t, []string{"item", "get", "-", "--vault", "example", "--format", "json", "--reveal"}, command.Args)
 				require.JSONEq(t, `[{"id":"a"},{"id":"b"}]`, string(command.Input))
-				return process.Result{Stdout: []byte(tc.response)}, nil
+				r := process.Result{Stdout: []byte(tc.response)}
+				return r, nil
 			})))
 			require.NoError(t, err)
 			selected, err := client.List(t.Context(), "example")
@@ -84,7 +87,8 @@ func TestBatchLimitsAccountAndFrozenEnvironment(t *testing.T) {
 		}
 		data, err := json.Marshal(rows)
 		require.NoError(t, err)
-		return process.Result{Stdout: data}, nil
+		r := process.Result{Stdout: data}
+		return r, nil
 	})))
 	require.NoError(t, err)
 	environment[0] = "NATIVE_TOKEN=changed"
@@ -100,9 +104,12 @@ func TestReadPreservesBinaryBytesAndSanitizesNativeFailure(t *testing.T) {
 		client, err := New(WithRunner(runnerFunc(func(_ context.Context, command process.Command) (process.Result, error) {
 			require.Equal(t, []string{"read", "--no-newline", "op://v/item/field"}, command.Args)
 			if fail {
-				return process.Result{Stderr: []byte("credential-847192")}, errors.New("native credential-847192")
+				r := process.Result{Stderr: []byte("credential-847192")}
+				err := errors.New("native credential-847192")
+				return r, err
 			}
-			return process.Result{Stdout: []byte{0, 0xff, '\n'}}, nil
+			r := process.Result{Stdout: []byte{0, 0xff, '\n'}}
+			return r, nil
 		})))
 		require.NoError(t, err)
 		value, err := client.Read(t.Context(), "op://v/item/field")
@@ -139,7 +146,8 @@ func TestSelectedBatchesShareTheCompleteObservationByteBudget(t *testing.T) {
 		data, err := json.Marshal(item)
 		require.NoError(t, err)
 		require.Less(t, len(data), policy.MaxNativeBytes)
-		return process.Result{Stdout: data}, nil
+		r := process.Result{Stdout: data}
+		return r, nil
 	})))
 	require.NoError(t, err)
 	selected := []ItemMetadata{{ID: "a", Title: "a", Vault: Vault{ID: "v"}}, {ID: "b", Title: "b", Vault: Vault{ID: "v"}}}

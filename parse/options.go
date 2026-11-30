@@ -55,7 +55,8 @@ type columnType struct {
 // interval none the backends share (core.ErrIntervalKey): NewResource
 // refuses either as a key column.
 func PrimaryKey(columns ...string) ResourceOption {
-	return func(c *resourceConfig) { c.pk = slices.Clone(columns) }
+	primaryKey := func(c *resourceConfig) { c.pk = slices.Clone(columns) }
+	return primaryKey
 }
 
 // TenantColumn names the column that holds a row's tenant. Every list is then
@@ -65,7 +66,8 @@ func PrimaryKey(columns ...string) ResourceOption {
 // normalized to it, and to every tenant column the resource's relations
 // reach (Relate).
 func TenantColumn(column string) ResourceOption {
-	return func(c *resourceConfig) { c.tenant = column }
+	resourceOption := func(c *resourceConfig) { c.tenant = column }
+	return resourceOption
 }
 
 // DeletedColumn names the soft-delete timestamp: a row is live while it is
@@ -76,13 +78,15 @@ func TenantColumn(column string) ResourceOption {
 // column. Lists exclude deleted rows unless Scope.IncludeDeleted; updates
 // never reach them.
 func DeletedColumn(column string) ResourceOption {
-	return func(c *resourceConfig) { c.deleted = column }
+	deletedColumn := func(c *resourceConfig) { c.deleted = column }
+	return deletedColumn
 }
 
 // PageSize sets the page size a list request gets when it names none, and the
 // largest it may name; default 50 and 1000.
 func PageSize(def, max int) ResourceOption {
-	return func(c *resourceConfig) { c.pageSize, c.maxPage = def, max }
+	pageSize := func(c *resourceConfig) { c.pageSize, c.maxPage = def, max }
+	return pageSize
 }
 
 // DefaultMaxExpandRows is the most related rows one page of a list
@@ -98,7 +102,8 @@ const DefaultMaxExpandRows = 500
 // to carry one row an owner (page_size above n over the relations
 // expanded) is E2067.
 func MaxExpandRows(n int) ResourceOption {
-	return func(c *resourceConfig) { c.maxExpandRows = n }
+	maxExpandRows := func(c *resourceConfig) { c.maxExpandRows = n }
+	return maxExpandRows
 }
 
 // ReadColumns limits the columns the resource reads — Columns, a list's
@@ -114,7 +119,8 @@ func MaxExpandRows(n int) ResourceOption {
 // its target's read set as well as its owner's. NewResource, Relate and
 // WithPaths refuse a declaration that needs another column.
 func ReadColumns(columns ...string) ResourceOption {
-	return func(c *resourceConfig) { c.read = append(c.read, columns...) }
+	resourceOption := func(c *resourceConfig) { c.read = append(c.read, columns...) }
+	return resourceOption
 }
 
 // QueryOnlyColumns names columns ReadColumns leaves out that requests may
@@ -126,7 +132,8 @@ func ReadColumns(columns ...string) ResourceOption {
 // includes or facets correlates on it. Each must be a column of T the
 // resource does not read.
 func QueryOnlyColumns(columns ...string) ResourceOption {
-	return func(c *resourceConfig) { c.queryOnly = append(c.queryOnly, columns...) }
+	onlyColumns := func(c *resourceConfig) { c.queryOnly = append(c.queryOnly, columns...) }
+	return onlyColumns
 }
 
 // ColumnType declares a column's storage role, including JSON documents and
@@ -134,13 +141,15 @@ func QueryOnlyColumns(columns ...string) ResourceOption {
 // NewResource validates the field representation and refuses duplicate or
 // unknown declarations. Values still require their declared storage codec.
 func ColumnType(column string, t core.SQLType) ResourceOption {
-	return func(c *resourceConfig) { c.sqlTypes = append(c.sqlTypes, columnType{column, t}) }
+	resourceOption := func(c *resourceConfig) { c.sqlTypes = append(c.sqlTypes, columnType{column, t}) }
+	return resourceOption
 }
 
 // ParserOptions sets the parser's limits, clock, codec and schema generation
 // (core.With*).
 func ParserOptions(opts ...core.Option) ResourceOption {
-	return func(c *resourceConfig) { c.parserOpts = append(c.parserOpts, opts...) }
+	parserOptions := func(c *resourceConfig) { c.parserOpts = append(c.parserOpts, opts...) }
+	return parserOptions
 }
 
 // AcceptParams names query parameters the endpoint reads itself. ParseList
@@ -150,7 +159,8 @@ func ParserOptions(opts ...core.Option) ResourceOption {
 // field (filter.CheckAcceptedParam) is refused by NewResource, and by Relate
 // and WithPaths for the fields they add: ParseList would skip that filter.
 func AcceptParams(names ...string) ResourceOption {
-	return func(c *resourceConfig) { c.accepted = append(c.accepted, names...) }
+	acceptParams := func(c *resourceConfig) { c.accepted = append(c.accepted, names...) }
+	return acceptParams
 }
 
 // Schemas are the schemas NewResource generates from T's struct tags, as
@@ -175,5 +185,6 @@ type Schemas struct {
 // changes nothing once NewResource returns, and the accessors hand out
 // copies too.
 func CustomizeSchemas(fn func(Schemas) error) ResourceOption {
-	return func(c *resourceConfig) { c.customize = append(c.customize, fn) }
+	customizeSchemas := func(c *resourceConfig) { c.customize = append(c.customize, fn) }
+	return customizeSchemas
 }

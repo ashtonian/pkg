@@ -117,5 +117,6 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (*parse.Provider, *sql.DB) {
 	if v.CatalogTimeout > 0 {
 		opts = append(opts, parsecrdb.CatalogTimeout(v.CatalogTimeout))
 	}
-	return crdbtest.ProviderOn(t, pool, opts...)
+	providerOn, db := crdbtest.ProviderOn(t, pool, opts...)
+	return providerOn, db
 }

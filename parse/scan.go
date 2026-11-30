@@ -1,10 +1,10 @@
 package parse
 
 import (
-	"bytes"
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"database/sql"
@@ -22,7 +22,7 @@ import (
 // the scanner holds one rule per column, decided once when it is built, and
 // a row pays only for its values. The resource scans its own statements'
 // rows with one; a caller running a statement of its own over Columns
-// builds one and scans with it.
+// builds one and scans with it. It is safe for concurrent use.
 //
 // A column lands in the field the resource compiled it from: the column
 // tag (core.WithColumnTag, default db), else the column convention over the
@@ -31,11 +31,12 @@ import (
 // resource does not read (ReadColumns) stay zero. NewResource refuses a read
 // column no row can hold (checkScannable).
 //
-// A JSON document is decoded into a fresh value, with presence and the
-// member spelling encoding/json writes for the field's type checked, before
-// it reaches the row; NULL leaves the field zero. That holds for a column
-// declared JSON or JSONB (ColumnType), for the columns ScanJSON names, and
-// on SQLite, which stores them as JSON text, for every document and array
+// A JSON document is decoded into its field once the driver's scan has
+// returned, with presence and the member spelling encoding/json writes for
+// the field's type checked: a row whose document fails either is not
+// returned. NULL leaves the field zero. That holds for a column declared
+// JSON or JSONB (ColumnType), for the columns ScanJSON names, and on
+// SQLite, which stores them as JSON text, for every document and array
 // field (core.TypeOf) whose type is not an sql.Scanner. A timestamp on
 // SQLite is its text (core.FormatTimestamp) and is parsed. The provider's
 // dialect says which values it stores as text (filter.Dialect.StoresAsText);
@@ -43,6 +44,10 @@ import (
 // decodes. The driver scans every other column into its field.
 type RowScanner[T any] struct {
 	rules *rowRules
+	// scans keeps the scan slots (*scanSlot[T]) of rows scanned one at a
+	// time (Scan), so a row reuses an earlier one's destinations and
+	// concurrent callers each scan with their own.
+	scans sync.Pool
 }
 
 // rowRules are a scan's rules, one per column. They do not depend on T, so
@@ -50,8 +55,10 @@ type RowScanner[T any] struct {
 type rowRules struct {
 	table   string
 	columns []rowColumn
-	// documents counts the columns decoded as stored documents.
-	documents int
+	// documents counts the columns decoded as stored documents, and texts
+	// the timestamps parsed from their text: a scan holds each its own
+	// holder (rowScan).
+	documents, texts int
 	// timestamps are the indexes of the columns the driver scans a
 	// timestamp into, which the scan then puts in UTC.
 	timestamps []int
@@ -62,6 +69,12 @@ type rowColumn struct {
 	name   string
 	field  *core.Field
 	decode rowDecode
+	// holder is the column's index among a scan's holders of its rule's
+	// kind: documents for decodeJSON, timestamp texts for decodeTimestamp.
+	holder int
+	// keys validates the member spelling of a decodeJSON column's
+	// documents, compiled for the field's type.
+	keys jsonkeys.Validator
 }
 
 type rowDecode uint8
@@ -92,7 +105,8 @@ type scanConfig struct {
 // which columns hold JSON where the resource declares none: parsepgx names
 // the columns PostgreSQL reports as json or jsonb.
 func ScanJSON(columns ...string) ScanOption {
-	return func(c *scanConfig) { c.json = append(c.json, columns...) }
+	scanJSON := func(c *scanConfig) { c.json = append(c.json, columns...) }
+	return scanJSON
 }
 
 var scannerType = reflect.TypeFor[sql.Scanner]()
@@ -102,7 +116,8 @@ var scannerType = reflect.TypeFor[sql.Scanner]()
 func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
 	rules, err := r.rowRules(opts...)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %w", r.table, err)
+		err = fmt.Errorf("parse: %s: %w", r.table, err)
+		return nil, err
 	}
 	scanner := &RowScanner[T]{rules: &rules}
 	return scanner, nil
@@ -112,7 +127,8 @@ func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
 // errors without the table, which the failure of the statement whose rows
 // it scans names (StatementError).
 func (r *resourceCore) rowRules(opts ...ScanOption) (rowRules, error) {
-	return r.rowRulesOver(r.read, opts...)
+	rules, err := r.rowRulesOver(r.read, opts...)
+	return rules, err
 }
 
 // rowRulesOver are the rules of a scan of rows over columns, a subsequence
@@ -125,11 +141,13 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 	}
 	for _, name := range cfg.json {
 		if !slices.Contains(r.read, name) {
-			return rowRules{}, fmt.Errorf("ScanJSON names %q, which the resource does not read", name)
+			err := fmt.Errorf("ScanJSON names %q, which the resource does not read", name)
+			return rowRules{}, err
 		}
 		err := r.undecodable[name]
 		if err != nil {
-			return rowRules{}, fmt.Errorf("ScanJSON names %q: %w", name, err)
+			err = fmt.Errorf("ScanJSON names %q: %w", name, err)
+			return rowRules{}, err
 		}
 	}
 	rules := rowRules{table: r.table, columns: make([]rowColumn, len(columns))}
@@ -138,12 +156,22 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 		storage, declared := r.sqlTypes[name]
 		decode, err := rowDecodeOf(f.Type(), declared && storage.IsJSON() || slices.Contains(cfg.json, name), d)
 		if err != nil {
-			return rowRules{}, fmt.Errorf("column %s: %w", name, err)
+			err = fmt.Errorf("column %s: %w", name, err)
+			return rowRules{}, err
 		}
 		c := rowColumn{name: name, field: f, decode: decode}
 		switch c.decode {
 		case decodeJSON:
+			c.holder = rules.documents
 			rules.documents++
+			c.keys, err = jsonkeys.ValidatorFor(f.Type())
+			if err != nil {
+				err = fmt.Errorf("column %s: %w", name, err)
+				return rowRules{}, err
+			}
+		case decodeTimestamp:
+			c.holder = rules.texts
+			rules.texts++
 		case decodeDriverUTC:
 			rules.timestamps = append(rules.timestamps, i)
 		}
@@ -182,7 +210,8 @@ func rowDecodeOf(t reflect.Type, json bool, d backend.Storage) (rowDecode, error
 	case core.IsDocument(info.Type) || info.Type == core.FieldTypeArray:
 		return decodeJSON, nil
 	}
-	return 0, fmt.Errorf("provider %s stores %s values as text, which a row scan decodes only for timestamps, documents and arrays", d.Name(), info.Type)
+	err := fmt.Errorf("provider %s stores %s values as text, which a row scan decodes only for timestamps, documents and arrays", d.Name(), info.Type)
+	return 0, err
 }
 
 // checkScannable refuses a read column no row scan can fill, so that no
@@ -198,15 +227,18 @@ func (r *resourceCore) checkScannable() error {
 		f := r.columnFields[name]
 		err := f.CheckWritable()
 		if err != nil {
-			return fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+			err = fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+			return err
 		}
 		err = jsonkeys.CheckDecodable(f.Type())
 		if err == nil {
 			continue
 		}
 		storage, declared := r.sqlTypes[name]
-		if declared && storage.IsJSON() || !scans(f.Type()) {
-			return fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+		matched := declared && storage.IsJSON() || !scans(f.Type())
+		if matched {
+			err = fmt.Errorf("parse: %s: column %s: %w", r.table, name, err)
+			return err
 		}
 		if r.undecodable == nil {
 			r.undecodable = make(map[string]error)
@@ -224,114 +256,204 @@ func (r *resourceCore) checkScannable() error {
 // close (database/sql's Rows.Close waits forever after a panic inside
 // Rows.Scan).
 func (s *RowScanner[T]) Scan(scan func(dest ...any) error) (T, error) {
-	item, err := scanRow[T](s.rules, scan)
-	if err != nil {
-		var zero T
-		return zero, fmt.Errorf("parse: %s: %w", s.rules.table, err)
+	slot, pooled := s.scans.Get().(*scanSlot[T])
+	if !pooled {
+		slot = &scanSlot[T]{scan: newRowScan(s.rules)}
 	}
-	return item, nil
-}
-
-// scanRow scans one row into a new T by rules, its errors without the
-// table, which the failure of the statement whose rows it scans names
-// (StatementError).
-func scanRow[T any](rules *rowRules, scan func(dest ...any) error) (T, error) {
-	var item T
-	err := rules.scan(reflect.ValueOf(&item).Elem(), scan)
+	err := slot.scan.row(reflect.ValueOf(&slot.item).Elem(), scan)
+	item := slot.item
+	// A panic above drops slot rather than pool it part way through a row.
+	var zero T
+	slot.item = zero
+	slot.scan.release()
+	s.scans.Put(slot)
 	if err != nil {
-		var zero T
+		err = fmt.Errorf("parse: %s: %w", s.rules.table, err)
 		return zero, err
 	}
 	return item, nil
 }
 
-// scan scans one row into v, a settable T, allocating a pointer T's value
-// first.
-func (rr *rowRules) scan(v reflect.Value, scan func(dest ...any) error) error {
+// scanSlot is a pooled scan state and the row it scans into, which Scan
+// returns a copy of: a row scanned there, already on the heap, allocates
+// only what its values hold.
+type scanSlot[T any] struct {
+	scan *rowScan
+	item T
+}
+
+// rowScan scans the rows of one result by rules. Its destinations, what the
+// driver's scan of a row fills, are built once and pointed at each row's
+// fields in turn, so a row allocates only what its own values hold. It is
+// for one goroutine at a time.
+type rowScan struct {
+	rules *rowRules
+	// dest are the destinations a row's scan hands the driver: the
+	// field's address for a column the driver scans, the column's holder
+	// otherwise.
+	dest      []any
+	documents []heldDocument
+	texts     []timestampColumn
+}
+
+func newRowScan(rules *rowRules) *rowScan {
+	s := &rowScan{
+		rules:     rules,
+		dest:      make([]any, len(rules.columns)),
+		documents: make([]heldDocument, rules.documents),
+		texts:     make([]timestampColumn, rules.texts),
+	}
+	for i := range rules.columns {
+		c := &rules.columns[i]
+		switch c.decode {
+		case decodeJSON:
+			s.documents[c.holder].column = c
+			s.dest[i] = &s.documents[c.holder]
+		case decodeTimestamp:
+			s.dest[i] = &s.texts[c.holder]
+		}
+	}
+	return s
+}
+
+// row scans one row into v, a settable T holding T's zero value,
+// allocating a pointer T's value first. Its errors name the column but not
+// the table, which the failure of the statement whose rows it scans names
+// (StatementError).
+func (s *rowScan) row(v reflect.Value, scan func(dest ...any) error) error {
 	for v.Kind() == reflect.Pointer {
 		v.Set(reflect.New(v.Type().Elem()))
 		v = v.Elem()
 	}
-	dest := make([]any, len(rr.columns))
-	// Sized up front: dest points into documents, so it never grows.
-	documents := make([]heldDocument, 0, rr.documents)
-	for i, c := range rr.columns {
+	for i, c := range s.rules.columns {
 		fv, err := c.field.Settable(v)
 		if err != nil {
-			return fmt.Errorf("column %s: %w", c.name, err)
+			err = fmt.Errorf("column %s: %w", c.name, err)
+			return err
 		}
 		switch c.decode {
 		case decodeJSON:
-			documents = append(documents, heldDocument{column: c.name, target: jsonColumn{target: fv}})
-			dest[i] = &documents[len(documents)-1]
+			s.documents[c.holder].point(fv)
 		case decodeTimestamp:
-			dest[i] = timestampColumn{target: fv}
+			s.texts[c.holder].target = fv
 		default:
-			dest[i] = fv.Addr().Interface()
+			s.dest[i] = fv.Addr().Interface()
 		}
 	}
-	err := scan(dest...)
+	err := scan(s.dest...)
 	if err != nil {
 		return err
 	}
-	for _, i := range rr.timestamps {
-		inUTC(dest[i])
+	for _, i := range s.rules.timestamps {
+		inUTC(s.dest[i])
 	}
-	for _, doc := range documents {
-		err := doc.target.Scan(doc.src)
+	for k := range s.documents {
+		doc := &s.documents[k]
+		err := doc.decode()
 		if err != nil {
-			return fmt.Errorf("column %s: %w", doc.column, err)
+			err = fmt.Errorf("column %s: %w", doc.column.name, err)
+			return err
 		}
 	}
 	return nil
 }
 
-// heldDocument keeps a stored document as the driver's scan hands it over,
-// for Scan to decode into target once the driver's scan has returned.
-type heldDocument struct {
-	column string
-	target jsonColumn
-	src    any
+// maxPooledDocument bounds the document text a pooled scan keeps for the
+// next row (RowScanner.Scan).
+const maxPooledDocument = 64 << 10
+
+// release readies a pooled scan for its next row: it drops the fields of
+// the row it scanned, which the pool would otherwise keep reachable, and
+// the text of a document larger than maxPooledDocument.
+func (s *rowScan) release() {
+	for i, c := range s.rules.columns {
+		switch c.decode {
+		case decodeDriver, decodeDriverUTC:
+			s.dest[i] = nil
+		}
+	}
+	for k := range s.documents {
+		doc := &s.documents[k]
+		doc.target = reflect.Value{}
+		if cap(doc.text) > maxPooledDocument {
+			doc.text = nil
+		}
+	}
+	for k := range s.texts {
+		s.texts[k].target = reflect.Value{}
+	}
 }
 
-// Scan keeps src, copying bytes the driver may reuse for its next row.
+// heldDocument holds a stored document as the driver's scan hands it over,
+// for the row scan to decode into target once the driver's scan has
+// returned (rowScan.row).
+type heldDocument struct {
+	column *rowColumn
+	// target is the row's field, holding its zero value until decode.
+	target reflect.Value
+	// text is the document's text, copied into a buffer the result's rows
+	// share: a decoder copies what it keeps (json.Unmarshaler's contract).
+	// null is a NULL's.
+	text []byte
+	null bool
+}
+
+// point readies h for a row whose field is target: it holds NULL until the
+// driver's scan hands it the column.
+func (h *heldDocument) point(target reflect.Value) {
+	h.target = target
+	h.null = true
+}
+
+// Scan is database/sql's (sql.Scanner): src is the driver's value, text
+// as a string or bytes the driver may reuse for its next row.
 func (h *heldDocument) Scan(src any) error {
-	b, isBytes := src.([]byte)
-	if isBytes {
-		src = bytes.Clone(b)
+	switch v := src.(type) {
+	case nil:
+		h.null = true
+	case string:
+		hold(h, v)
+	case []byte:
+		hold(h, v)
+	default:
+		err := fmt.Errorf("JSON scan source must be string or []byte, got %s", gowalker.TypeText(reflect.TypeOf(src)))
+		return err
 	}
-	h.src = src
 	return nil
 }
 
-// jsonColumn decodes a stored document into target, a settable field.
-type jsonColumn struct{ target reflect.Value }
-
-func (c jsonColumn) Scan(src any) error {
-	if src == nil {
-		c.target.SetZero()
+// ScanBytes is pgx's (pgtype.BytesScanner), which pgx plans ahead of Scan
+// for a json, jsonb or text column: v is the driver's memory, valid until
+// its next call, where through Scan pgx would copy it first. Nil is NULL.
+func (h *heldDocument) ScanBytes(v []byte) error {
+	if v == nil {
+		h.null = true
 		return nil
 	}
-	var raw []byte
-	switch v := src.(type) {
-	case string:
-		raw = []byte(v)
-	case []byte:
-		raw = v
-	default:
-		return fmt.Errorf("JSON scan source must be string or []byte, got %s", gowalker.TypeText(reflect.TypeOf(src)))
-	}
-	// Presence and member spelling are checked on a fresh value, so a
-	// document that fails either never reaches the row.
-	fresh := reflect.New(c.target.Type())
-	if err := jsonvalue.UnmarshalPresent(raw, fresh.Interface()); err != nil {
-		return err
-	}
-	if err := jsonkeys.Validate(raw, fresh.Interface()); err != nil {
-		return err
-	}
-	c.target.Set(fresh.Elem())
+	hold(h, v)
 	return nil
+}
+
+// hold copies text, a document's, into h's buffer.
+func hold[S string | []byte](h *heldDocument, text S) {
+	h.text = append(h.text[:0], text...)
+	h.null = false
+}
+
+// decode decodes the held document into the row's field: NULL leaves it
+// zero; a document decodes in place (jsonvalue.UnmarshalPresent of a zero
+// value), to be present and spelled as encoding/json writes the field's
+// type, or the row fails.
+func (h *heldDocument) decode() error {
+	if h.null {
+		return nil
+	}
+	err := jsonvalue.UnmarshalPresent(h.text, h.target.Addr().Interface())
+	if err != nil {
+		return err
+	}
+	err = h.column.keys.Validate(h.text)
+	return err
 }
 
 // inUTC puts the timestamp a driver scanned through dest, a pointer to a
@@ -355,10 +477,12 @@ func inUTC(dest any) {
 // time.Time instead.
 type timestampColumn struct{ target reflect.Value }
 
-func (c timestampColumn) Scan(src any) error {
+func (c *timestampColumn) Scan(src any) error {
 	if src == nil {
-		if c.target.Kind() != reflect.Pointer {
-			return fmt.Errorf("NULL into %s", gowalker.TypeText(c.target.Type()))
+		kind := c.target.Kind()
+		if kind != reflect.Pointer {
+			err := fmt.Errorf("NULL into %s", gowalker.TypeText(c.target.Type()))
+			return err
 		}
 		c.target.SetZero()
 		return nil
@@ -373,17 +497,19 @@ func (c timestampColumn) Scan(src any) error {
 	case []byte:
 		text = string(v)
 	default:
-		return fmt.Errorf("timestamp scan source must be text or time.Time, got %s", gowalker.TypeText(reflect.TypeOf(src)))
+		err := fmt.Errorf("timestamp scan source must be text or time.Time, got %s", gowalker.TypeText(reflect.TypeOf(src)))
+		return err
 	}
 	at, err := time.Parse(time.RFC3339Nano, text)
 	if err != nil {
-		return fmt.Errorf("timestamp text: %w", err)
+		err = fmt.Errorf("timestamp text: %w", err)
+		return err
 	}
 	c.set(at)
 	return nil
 }
 
-func (c timestampColumn) set(at time.Time) {
+func (c *timestampColumn) set(at time.Time) {
 	target := c.target
 	for target.Kind() == reflect.Pointer {
 		target.Set(reflect.New(target.Type().Elem()))
@@ -400,5 +526,6 @@ func scans(t reflect.Type) bool {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return reflect.PointerTo(t).Implements(scannerType)
+	implements := reflect.PointerTo(t).Implements(scannerType)
+	return implements
 }

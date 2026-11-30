@@ -38,15 +38,20 @@ type Update struct {
 func (u *Update) ConflictError(op int64) error {
 	for _, pre := range u.preconditions {
 		if int64(pre.Op) == op {
-			return pre.Err()
+			err := pre.Err()
+			return err
 		}
 	}
-	return fmt.Errorf("parse: %s: the conflict statement returned operation %d, which it does not judge", u.table, op)
+	err := fmt.Errorf("parse: %s: the conflict statement returned operation %d, which it does not judge", u.table, op)
+	return err
 }
 
 // HasRelations reports whether the patch changes relation memberships,
 // which an update changes after Owner, in the same transaction.
-func (u *Update) HasRelations() bool { return len(u.relations) > 0 }
+func (u *Update) HasRelations() bool {
+	hasRelations := len(u.relations) > 0
+	return hasRelations
+}
 
 // CompileUpdate compiles req for d: the patch's SET clause, then a WHERE of
 // req.Where, then RETURNING the resource's Columns; SkipUnchanged also ANDs
@@ -152,7 +157,8 @@ func conflictStatement(d filter.Dialect, req backend.UpdateRequest, pre []patch.
 	}
 	bind := func(v any) string {
 		args = append(args, v)
-		return d.Placeholder(len(args))
+		bind := d.Placeholder(len(args))
+		return bind
 	}
 	all, firstUnmet, err := patch.RenderPreconditions(d, pre, bind)
 	if err != nil {
@@ -199,13 +205,15 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 		if op.Schema.TargetTable != "" {
 			field := res.Schema.Fields[op.Field]
 			opts.TargetVisible = func(alias string, bind func(any) string) (string, error) {
-				return filter.VisibleRelated(field, d, alias, req.Relations, bind)
+				visibleRelated, err := filter.VisibleRelated(field, d, alias, req.Relations, bind)
+				return visibleRelated, err
 			}
 		}
 		var stmts []patch.RenderedRelationStatement
 		stmts, err = patch.RenderRelationOp(op, d, owners, opts)
 		if err != nil {
-			return nil, fmt.Errorf("parse: %s: relation %q: %w", res.Table, op.Field, err)
+			err = fmt.Errorf("parse: %s: relation %q: %w", res.Table, op.Field, err)
+			return nil, err
 		}
 		out = append(out, stmts...)
 	}
@@ -241,11 +249,13 @@ func Reread(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, own
 	pc.Constraints = append(pc.Constraints, &filter.PolicyConstraint{Fields: res.Key, Operator: filter.OpIn, Value: owners})
 	ast, err := filter.ApplyPolicyConstraints(res.Schema, nil, pc)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: reread: %w", res.Table, err)
+		err = fmt.Errorf("parse: %s: reread: %w", res.Table, err)
+		return nil, err
 	}
 	where, err := filter.NewSQLBuilder(res.Schema, d).Build(ast)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: reread: %w", res.Table, err)
+		err = fmt.Errorf("parse: %s: reread: %w", res.Table, err)
+		return nil, err
 	}
 	stmt := &Statement{
 		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where.Where,

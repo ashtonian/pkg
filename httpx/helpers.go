@@ -28,18 +28,22 @@ type replayBody struct {
 func newReplayBody(first *http.Request, limit int64) *replayBody {
 	switch {
 	case first.Body == nil || first.Body == http.NoBody:
-		return &replayBody{none: true}
+		body := &replayBody{none: true}
+		return body
 	case first.GetBody != nil:
-		return &replayBody{getBody: first.GetBody}
+		body := &replayBody{getBody: first.GetBody}
+		return body
 	}
 	rec := &recordingBody{body: first.Body, limit: limit}
 	first.Body = rec
-	return &replayBody{rec: rec}
+	body := &replayBody{rec: rec}
+	return body
 }
 
 // ready reports whether another attempt can carry the same body.
 func (b *replayBody) ready() bool {
-	return b.none || b.getBody != nil || b.rec.complete()
+	ready := b.none || b.getBody != nil || b.rec.complete()
+	return ready
 }
 
 // next clones req for another attempt with a fresh body. Call it only after
@@ -51,7 +55,8 @@ func (b *replayBody) next(req *http.Request) (*http.Request, error) {
 	case b.getBody != nil:
 		body, err := b.getBody()
 		if err != nil {
-			return nil, fmt.Errorf("replay request body: %w", err)
+			err = fmt.Errorf("replay request body: %w", err)
+			return nil, err
 		}
 		next.Body = body
 	default:
@@ -90,7 +95,10 @@ func (r *recordingBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (r *recordingBody) Close() error { return r.body.Close() }
+func (r *recordingBody) Close() error {
+	err := r.body.Close()
+	return err
+}
 
 func (r *recordingBody) complete() bool {
 	r.mu.Lock()
@@ -114,7 +122,8 @@ type prefixedBody struct {
 
 // cloneRequest creates a shallow clone of a request.
 func cloneRequest(req *http.Request) *http.Request {
-	return req.Clone(req.Context())
+	request := req.Clone(req.Context())
+	return request
 }
 
 // closeRequestBody closes the request body when a transport rejects a

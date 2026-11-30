@@ -17,9 +17,11 @@ import (
 
 func referenceValidate(raw []byte, decoded any) error {
 	if !json.Valid(raw) {
-		return fmt.Errorf("invalid JSON document")
+		err := fmt.Errorf("invalid JSON document")
+		return err
 	}
-	return referenceKeys(raw, reflect.ValueOf(decoded).Elem(), "")
+	err := referenceKeys(raw, reflect.ValueOf(decoded).Elem(), "")
+	return err
 }
 
 func referenceMapKeyName(key reflect.Value) (string, error) {
@@ -30,46 +32,57 @@ func referenceMapKeyName(key reflect.Value) (string, error) {
 		return "", err
 	}
 	var encoded map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &encoded); err != nil {
+	err = json.Unmarshal(raw, &encoded)
+	if err != nil {
 		return "", err
 	}
 	for name := range encoded {
 		return name, nil
 	}
-	return "", fmt.Errorf("JSON key %s encodes no member", key.Type())
+	err = fmt.Errorf("JSON key %s encodes no member", key.Type())
+	return "", err
 }
 
 func referenceKeys(raw []byte, value reflect.Value, path string) error {
-	if !value.IsValid() || value.Kind() == reflect.Interface {
+	matched := !value.IsValid() || value.Kind() == reflect.Interface
+	if matched {
 		return nil
 	}
 	t := value.Type()
-	if t.Implements(reflect.TypeFor[json.Marshaler]()) || reflect.PointerTo(t).Implements(reflect.TypeFor[json.Marshaler]()) ||
-		t.Implements(reflect.TypeFor[json.Unmarshaler]()) || reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()) {
+	matched = t.Implements(reflect.TypeFor[json.Marshaler]()) || reflect.PointerTo(t).Implements(reflect.TypeFor[json.Marshaler]()) ||
+		t.Implements(reflect.TypeFor[json.Unmarshaler]()) || reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]())
+	if matched {
 		return nil
 	}
-	if value.Kind() == reflect.Pointer {
+	kind := value.Kind()
+	if kind == reflect.Pointer {
 		if value.IsNil() {
 			return nil
 		}
-		return referenceKeys(raw, value.Elem(), path)
+		err := referenceKeys(raw, value.Elem(), path)
+		return err
 	}
-	switch value.Kind() {
+	kind = value.Kind()
+	switch kind {
 	case reflect.Map:
-		return referenceMapKeys(raw, value, path)
+		err := referenceMapKeys(raw, value, path)
+		return err
 	case reflect.Struct:
-		return referenceStructKeys(raw, value, path)
+		err := referenceStructKeys(raw, value, path)
+		return err
 	case reflect.Array, reflect.Slice:
 		raw = bytes.TrimSpace(raw)
 		if len(raw) == 0 || raw[0] != '[' {
 			return nil
 		}
 		var elements []json.RawMessage
-		if err := json.Unmarshal(raw, &elements); err != nil {
+		err := json.Unmarshal(raw, &elements)
+		if err != nil {
 			return err
 		}
 		for i := range min(len(elements), value.Len()) {
-			if err := referenceKeys(elements[i], value.Index(i), fmt.Sprintf("%s/%d", path, i)); err != nil {
+			err = referenceKeys(elements[i], value.Index(i), fmt.Sprintf("%s/%d", path, i))
+			if err != nil {
 				return err
 			}
 		}
@@ -86,10 +99,13 @@ func referenceMapKeys(raw []byte, value reflect.Value, path string) error {
 	for key := range value.Seq2() {
 		name, err := referenceMapKeyName(key)
 		if err != nil {
-			return fmt.Errorf("JSON map at %q (%s): %w", path, value.Type(), err)
+			err = fmt.Errorf("JSON map at %q (%s): %w", path, value.Type(), err)
+			return err
 		}
-		if _, duplicate := keys[name]; duplicate {
-			return fmt.Errorf("JSON map at %q (%s) has keys that both encode as %q", path, value.Type(), name)
+		_, duplicate := keys[name]
+		if duplicate {
+			err = fmt.Errorf("JSON map at %q (%s) has keys that both encode as %q", path, value.Type(), name)
+			return err
 		}
 		keys[name] = key
 	}
@@ -97,15 +113,18 @@ func referenceMapKeys(raw []byte, value reflect.Value, path string) error {
 	for _, member := range members {
 		memberPath := referenceMemberPath(path, member.name)
 		if seen[member.name] {
-			return fmt.Errorf("duplicate JSON map member %q in %s", memberPath, value.Type())
+			duplicateErr := fmt.Errorf("duplicate JSON map member %q in %s", memberPath, value.Type())
+			return duplicateErr
 		}
 		seen[member.name] = true
 		key, ok := keys[member.name]
 		if !ok {
-			return fmt.Errorf("JSON map member %q does not preserve its decoded key spelling in %s; use canonical JSON member names", memberPath, value.Type())
+			jsonMapMemberErr := fmt.Errorf("JSON map member %q does not preserve its decoded key spelling in %s; use canonical JSON member names", memberPath, value.Type())
+			return jsonMapMemberErr
 		}
-		if err := referenceKeys(member.raw, value.MapIndex(key), memberPath); err != nil {
-			return err
+		referenceKeysErr := referenceKeys(member.raw, value.MapIndex(key), memberPath)
+		if referenceKeysErr != nil {
+			return referenceKeysErr
 		}
 	}
 	return nil
@@ -118,7 +137,8 @@ func referenceStructKeys(raw []byte, value reflect.Value, path string) error {
 	}
 	fields, err := core.StructFieldsOf(value.Type(), core.JSONTagKey, core.DefaultColumnTagKey)
 	if err != nil {
-		return fmt.Errorf("JSON object at %q: %w", path, err)
+		err = fmt.Errorf("JSON object at %q: %w", path, err)
+		return err
 	}
 	seen := make(map[string]bool, len(members))
 	for _, member := range members {
@@ -127,7 +147,8 @@ func referenceStructKeys(raw []byte, value reflect.Value, path string) error {
 			// Decoding matches by case breadth first: the shallowest
 			// candidate, then the first declared.
 			for candidate := range fields.Fields() {
-				if !candidate.Hidden() && strings.EqualFold(candidate.External(), member.name) && (!ok || len(candidate.Route()) < len(field.Route())) {
+				matched := !candidate.Hidden() && strings.EqualFold(candidate.External(), member.name) && (!ok || len(candidate.Route()) < len(field.Route()))
+				if matched {
 					field, ok = candidate, true
 				}
 			}
@@ -136,18 +157,23 @@ func referenceStructKeys(raw []byte, value reflect.Value, path string) error {
 			continue
 		}
 		memberPath := referenceMemberPath(path, member.name)
-		if member.name != field.External() {
-			return fmt.Errorf("JSON member %q is noncanonical for %s; use %q", memberPath, value.Type(), field.External())
+		external := field.External()
+		if member.name != external {
+			err = fmt.Errorf("JSON member %q is noncanonical for %s; use %q", memberPath, value.Type(), field.External())
+			return err
 		}
 		if seen[member.name] {
-			return fmt.Errorf("duplicate JSON member %q in %s", memberPath, value.Type())
+			err = fmt.Errorf("duplicate JSON member %q in %s", memberPath, value.Type())
+			return err
 		}
 		seen[member.name] = true
 		fv, err := field.Value(value)
 		if err != nil {
-			return fmt.Errorf("JSON member %q: %w", memberPath, err)
+			err = fmt.Errorf("JSON member %q: %w", memberPath, err)
+			return err
 		}
-		if err := referenceKeys(member.raw, fv, memberPath); err != nil {
+		err = referenceKeys(member.raw, fv, memberPath)
+		if err != nil {
 			return err
 		}
 	}
@@ -166,8 +192,9 @@ func referenceObjectMembers(raw []byte) ([]referenceObjectMember, error) {
 		return nil, nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if _, err := decoder.Token(); err != nil {
-		return nil, err
+	_, tokenErr := decoder.Token()
+	if tokenErr != nil {
+		return nil, tokenErr
 	}
 	var members []referenceObjectMember
 	for decoder.More() {
@@ -177,20 +204,24 @@ func referenceObjectMembers(raw []byte) ([]referenceObjectMember, error) {
 		}
 		name, ok := token.(string)
 		if !ok {
-			return nil, fmt.Errorf("JSON object member has non-string name")
+			err = fmt.Errorf("JSON object member has non-string name")
+			return nil, err
 		}
 		var member json.RawMessage
-		if err := decoder.Decode(&member); err != nil {
+		err = decoder.Decode(&member)
+		if err != nil {
 			return nil, err
 		}
 		members = append(members, referenceObjectMember{name: name, raw: member})
 	}
-	if _, err := decoder.Token(); err != nil {
+	_, err := decoder.Token()
+	if err != nil {
 		return nil, err
 	}
 	return members, nil
 }
 
 func referenceMemberPath(path, name string) string {
-	return path + "/" + strings.ReplaceAll(strings.ReplaceAll(name, "~", "~0"), "/", "~1")
+	memberPath := path + "/" + strings.ReplaceAll(strings.ReplaceAll(name, "~", "~0"), "/", "~1")
+	return memberPath
 }

@@ -60,13 +60,15 @@ func TestEnvelopeGenerationMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if _, err := cursor.Decode[samplePayload](cur, cursor.ExpectGeneration(2)); !errors.Is(err, cursor.ErrCursorGeneration) {
+	_, err = cursor.Decode[samplePayload](cur, cursor.ExpectGeneration(2))
+	if !errors.Is(err, cursor.ErrCursorGeneration) {
 		t.Fatalf("gen mismatch: err = %v, want ErrCursorGeneration", err)
 	}
 }
 
 func TestEnvelopeMalformed(t *testing.T) {
-	if _, err := cursor.Decode[samplePayload]("!!!not-base64!!!"); !errors.Is(err, cursor.ErrInvalidCursor) {
+	_, err := cursor.Decode[samplePayload]("!!!not-base64!!!")
+	if !errors.Is(err, cursor.ErrInvalidCursor) {
 		t.Fatalf("malformed: err = %v, want ErrInvalidCursor", err)
 	}
 }
@@ -149,12 +151,17 @@ func TestDecodeRefusesRepeatedMembers(t *testing.T) {
 		for _, v := range value {
 			parts = append(parts, fixstr("v"), v)
 		}
-		return cat(append(parts, fixstr("d"), fixstr("asc"))...)
+		field := cat(append(parts, fixstr("d"), fixstr("asc"))...)
+		return field
 	}
 	payload := func(fields ...[]byte) []byte {
-		return cat(cat([]byte{0x81}, fixstr("f"), []byte{byte(0x90 | len(fields))}), cat(fields...))
+		payload := cat(cat([]byte{0x81}, fixstr("f"), []byte{byte(0x90 | len(fields))}), cat(fields...))
+		return payload
 	}
-	env := func(p []byte) []byte { return cat([]byte{0x82}, fixstr("g"), []byte{0x03}, fixstr("p"), p) }
+	env := func(p []byte) []byte {
+		env := cat([]byte{0x82}, fixstr("g"), []byte{0x03}, fixstr("p"), p)
+		return env
+	}
 
 	tests := []struct {
 		name string
@@ -237,7 +244,8 @@ func TestDecodeComparesGenerationBeforePayload(t *testing.T) {
 	payloadWithMember := cat([]byte{0x82}, fixstr("f"), []byte{0x91}, field, fixstr("x"), []byte{0xc3})
 	payloadWithFieldMember := cat([]byte{0x81}, fixstr("f"), []byte{0x91}, fieldWithMember)
 	env := func(generation []byte, p []byte) []byte {
-		return cat([]byte{0x82}, fixstr("g"), generation, fixstr("p"), p)
+		env := cat([]byte{0x82}, fixstr("g"), generation, fixstr("p"), p)
+		return env
 	}
 
 	tests := []struct {
@@ -277,7 +285,10 @@ func TestDecodeComparesGenerationBeforePayload(t *testing.T) {
 	assert.Equal(t, pageToken{Fields: []pageField{{Name: "id", Value: "a", Direction: "asc"}}}, got)
 }
 
-func fixstr(s string) []byte { return append([]byte{0xa0 | byte(len(s))}, s...) }
+func fixstr(s string) []byte {
+	data := append([]byte{0xa0 | byte(len(s))}, s...)
+	return data
+}
 
 func cat(parts ...[]byte) []byte {
 	var out []byte
@@ -287,4 +298,7 @@ func cat(parts ...[]byte) []byte {
 	return out
 }
 
-func b64(data []byte) string { return base64.RawURLEncoding.EncodeToString(data) }
+func b64(data []byte) string {
+	rawURLEncoding := base64.RawURLEncoding.EncodeToString(data)
+	return rawURLEncoding
+}

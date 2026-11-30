@@ -37,11 +37,13 @@ func keepWhole(v, out reflect.Value) any {
 	m, ok := out.Interface().(map[string]any)
 	switch {
 	case !ok:
-		return out.Interface()
+		whole := out.Interface()
+		return whole
 	case v.Type() == mapStringAnyType:
 		return m
 	}
-	return wholeMap(m)
+	whole := wholeMap(m)
+	return whole
 }
 
 // mergeTrees merges src, a source's rewritten tree, into dest, the merge so
@@ -88,14 +90,17 @@ func mergeStepOf(overMap bool, v any) mergeStep {
 // so far, every map of which is a map[string]any once settled.
 func mergeValue(dest, v any) any {
 	into, overMap := dest.(map[string]any)
-	switch mergeStepOf(overMap, v) {
+	step := mergeStepOf(overMap, v)
+	switch step {
 	case stepKeys:
 		mergeTrees(v.(map[string]any), into)
 		return into
 	case stepElements:
-		return v.(listEdit).applyTo(dest)
+		applyTo := v.(listEdit).applyTo(dest)
+		return applyTo
 	}
-	return settled(v)
+	value := settled(v)
+	return value
 }
 
 // listEdit sets elements of the list beneath it by index, each merged into
@@ -123,11 +128,13 @@ func (e listEdit) applyTo(dest any) []any {
 func settled(v any) any {
 	m, ok := mergedMap(v)
 	if ok {
-		return settledMap(m)
+		entries := settledMap(m)
+		return entries
 	}
 	switch x := v.(type) {
 	case listEdit:
-		return x.applyTo(nil)
+		applyTo := x.applyTo(nil)
+		return applyTo
 	case []any:
 		for i, e := range x {
 			x[i] = settled(e)
@@ -161,18 +168,21 @@ func settledMap(m map[string]any) map[string]any {
 // would not keep whole; ok is false when v can enter as it is.
 func mergeText(v reflect.Value) (text string, ok bool, err error) {
 	v = derefValue(v)
-	if v.Kind() != reflect.Struct || !marshalsText(v.Type()) || copiedWhole(v) {
+	matched := v.Kind() != reflect.Struct || !marshalsText(v.Type()) || copiedWhole(v)
+	if matched {
 		return "", false, nil
 	}
 	m, _ := textMarshaler(v)
 	b, err := m.MarshalText()
-	return string(b), true, err
+	text = string(b)
+	return text, true, err
 }
 
 // copiedWhole reports whether the merge's copy keeps v whole.
 func copiedWhole(v reflect.Value) bool {
 	in := v.Interface()
-	return reflect.DeepEqual(kmaps.Copy(map[string]any{"v": in})["v"], in)
+	deepEqual := reflect.DeepEqual(kmaps.Copy(map[string]any{"v": in})["v"], in)
+	return deepEqual
 }
 
 // dynamicInput is data, held by a field of interface type at path, as the
@@ -190,28 +200,37 @@ func dynamicValue(v reflect.Value, path keyPath, failed func(keyPath)) (out any,
 	if !v.IsValid() {
 		return nil, false
 	}
-	if !mayHoldText(v.Type()) {
-		return v.Interface(), false
+	vType := v.Type()
+	if !mayHoldText(vType) {
+		out = v.Interface()
+		return out, false
 	}
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Interface:
 		if v.IsNil() {
-			return v.Interface(), false
+			out = v.Interface()
+			return out, false
 		}
-		return dynamicValue(v.Elem(), path, failed)
+		out, changed = dynamicValue(v.Elem(), path, failed)
+		return out, changed
 	case reflect.Pointer, reflect.Struct:
 		text, ok, err := mergeText(v)
 		switch {
 		case !ok:
-			return v.Interface(), false
+			out = v.Interface()
+			return out, false
 		case err != nil:
 			failed(path)
-			return v.Interface(), false
+			out = v.Interface()
+			return out, false
 		}
 		return text, true
 	case reflect.Slice, reflect.Array:
-		if v.Kind() == reflect.Slice && v.IsNil() {
-			return v.Interface(), false
+		kind = v.Kind()
+		if kind == reflect.Slice && v.IsNil() {
+			out = v.Interface()
+			return out, false
 		}
 		var list []any
 		for i := range v.Len() {
@@ -227,7 +246,8 @@ func dynamicValue(v reflect.Value, path keyPath, failed func(keyPath)) (out any,
 			}
 		}
 		if list == nil {
-			return v.Interface(), false
+			out = v.Interface()
+			return out, false
 		}
 		return list, true
 	case reflect.Map:
@@ -245,11 +265,14 @@ func dynamicValue(v reflect.Value, path keyPath, failed func(keyPath)) (out any,
 			}
 		}
 		if !m.IsValid() {
-			return v.Interface(), false
+			out = v.Interface()
+			return out, false
 		}
-		return keepWhole(v, m), true
+		out = keepWhole(v, m)
+		return out, true
 	}
-	return v.Interface(), false
+	out = v.Interface()
+	return out, false
 }
 
 // mayHoldText reports whether a value of t can hold a struct: anything else
@@ -257,7 +280,8 @@ func dynamicValue(v reflect.Value, path keyPath, failed func(keyPath)) (out any,
 func mayHoldText(t reflect.Type) bool {
 	for seen := map[reflect.Type]bool{}; !seen[t]; t = t.Elem() {
 		seen[t] = true
-		switch t.Kind() {
+		kind := t.Kind()
+		switch kind {
 		case reflect.Interface, reflect.Struct:
 			return true
 		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:

@@ -94,7 +94,8 @@ func TestProductionStack(t *testing.T) {
 			return
 		}
 
-		if r.Header.Get("If-None-Match") == `"resp-etag-1"` {
+		ifNoneMatch := r.Header.Get("If-None-Match")
+		if ifNoneMatch == `"resp-etag-1"` {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -168,7 +169,8 @@ func TestProductionStack(t *testing.T) {
 	}
 
 	var result testResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	err = json.NewDecoder(resp.Body).Decode(&result)
+	if err != nil {
 		t.Fatalf("phase 1: decode failed: %v", err)
 	}
 	resp.Body.Close()
@@ -193,10 +195,12 @@ func TestProductionStack(t *testing.T) {
 	}
 
 	// --- Phase 2: Retry verification ---
-	if requestCount.Load() != 2 {
+	count := requestCount.Load()
+	if count != 2 {
 		t.Errorf("phase 2: expected 2 backend requests (503 + retry), got %d", requestCount.Load())
 	}
-	if metricsHook.Retries.Load() != 1 {
+	retries := metricsHook.Retries.Load()
+	if retries != 1 {
 		t.Errorf("phase 2: expected 1 retry recorded, got %d", metricsHook.Retries.Load())
 	}
 
@@ -208,10 +212,12 @@ func TestProductionStack(t *testing.T) {
 	}
 	resp2.Body.Close()
 
-	if requestCount.Load() != 2 {
+	count = requestCount.Load()
+	if count != 2 {
 		t.Errorf("phase 3: expected 2 total backend requests (cache hit), got %d", requestCount.Load())
 	}
-	if !strings.HasPrefix(resp2.Header.Get("Cache-Status"), "httpx; hit") {
+	cacheStatus := resp2.Header.Get("Cache-Status")
+	if !strings.HasPrefix(cacheStatus, "httpx; hit") {
 		t.Errorf("phase 3: expected a cache hit, Cache-Status=%q", resp2.Header.Get("Cache-Status"))
 	}
 
@@ -282,18 +288,22 @@ func TestProductionStack(t *testing.T) {
 	}
 	wg.Wait()
 
-	if maxConcurrent.Load() > 3 {
+	n := maxConcurrent.Load()
+	if n > 3 {
 		t.Errorf("phase 6: expected max concurrent <= 3, got %d", maxConcurrent.Load())
 	}
 
 	// --- Phase 7: Metrics + Logging ---
-	if metricsHook.Requests.Load() == 0 {
+	requests := metricsHook.Requests.Load()
+	if requests == 0 {
 		t.Error("phase 7: expected metrics hook to record requests")
 	}
-	if metricsHook.Responses.Load() == 0 {
+	responses := metricsHook.Responses.Load()
+	if responses == 0 {
 		t.Error("phase 7: expected metrics hook to record responses")
 	}
-	if metricsHook.CacheHits.Load() == 0 {
+	cacheHits := metricsHook.CacheHits.Load()
+	if cacheHits == 0 {
 		t.Error("phase 7: expected at least one cache hit recorded")
 	}
 
@@ -398,7 +408,8 @@ func TestRetryWithCircuitBreaker(t *testing.T) {
 	}
 
 	// Only 2 real requests should have reached the server.
-	if requestCount.Load() != 2 {
+	n := requestCount.Load()
+	if n != 2 {
 		t.Errorf("expected 2 backend requests (circuit opened after 2), got %d", requestCount.Load())
 	}
 }
@@ -444,7 +455,8 @@ func TestChainAPIIntegration(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200, got %d", resp.StatusCode)
 	}
-	if requestCount.Load() != 2 {
+	n := requestCount.Load()
+	if n != 2 {
 		t.Errorf("expected 2 backend requests (503 + retry), got %d", requestCount.Load())
 	}
 
@@ -454,10 +466,12 @@ func TestChainAPIIntegration(t *testing.T) {
 		t.Fatalf("cached request failed: %v", err)
 	}
 	resp2.Body.Close()
-	if !strings.HasPrefix(resp2.Header.Get("Cache-Status"), "httpx; hit") {
+	cacheStatus := resp2.Header.Get("Cache-Status")
+	if !strings.HasPrefix(cacheStatus, "httpx; hit") {
 		t.Error("expected a cache hit from the chain client")
 	}
-	if requestCount.Load() != 2 {
+	n = requestCount.Load()
+	if n != 2 {
 		t.Errorf("expected 2 total requests (cache hit), got %d", requestCount.Load())
 	}
 }
@@ -492,7 +506,8 @@ func TestHedgingIntegration(t *testing.T) {
 	if string(body) != "response-2" {
 		t.Errorf("body = %q, want the hedge's response-2", body)
 	}
-	if requestCount.Load() != 2 {
+	n := requestCount.Load()
+	if n != 2 {
 		t.Errorf("expected 2 requests (primary + hedge), got %d", requestCount.Load())
 	}
 }
@@ -548,7 +563,8 @@ func TestConcurrentCacheReads(t *testing.T) {
 	}
 
 	// No additional backend requests should have been made.
-	if requestCount.Load() != initial {
+	n := requestCount.Load()
+	if n != initial {
 		t.Errorf("expected %d backend requests (all cache hits), got %d", initial, requestCount.Load())
 	}
 }
@@ -596,10 +612,12 @@ func TestCacheWithRetry(t *testing.T) {
 	}
 	resp2.Body.Close()
 
-	if !strings.HasPrefix(resp2.Header.Get("Cache-Status"), "httpx; hit") {
+	cacheStatus := resp2.Header.Get("Cache-Status")
+	if !strings.HasPrefix(cacheStatus, "httpx; hit") {
 		t.Error("expected cache hit after retry success")
 	}
-	if requestCount.Load() != 2 {
+	n := requestCount.Load()
+	if n != 2 {
 		t.Errorf("expected 2 backend requests total (503 + success + cache hit), got %d", requestCount.Load())
 	}
 }

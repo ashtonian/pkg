@@ -36,9 +36,11 @@ func (codec) ContentType() string { return httpx.ContentTypeProtobuf }
 func (codec) Encode(v any) ([]byte, error) {
 	msg, ok := v.(proto.Message)
 	if !ok {
-		return nil, fmt.Errorf("httpx/proto: value does not implement proto.Message")
+		err := fmt.Errorf("httpx/proto: value does not implement proto.Message")
+		return nil, err
 	}
-	return proto.Marshal(msg)
+	data, err := proto.Marshal(msg)
+	return data, err
 }
 
 // Decode unmarshals into v, a proto.Message or a pointer to a message
@@ -46,12 +48,16 @@ func (codec) Encode(v any) ([]byte, error) {
 // passes a **pb.Message: Decode allocates the message when the pointer is
 // nil and stores it there. A defined pointer type is decoded the same way.
 func (codec) Decode(data []byte, v any) error {
-	if msg, ok := v.(proto.Message); ok {
-		return proto.Unmarshal(data, msg)
+	msg, ok := v.(proto.Message)
+	if ok {
+		err := proto.Unmarshal(data, msg)
+		return err
 	}
 	target := reflect.ValueOf(v)
-	if target.Kind() != reflect.Pointer || target.IsNil() || target.Elem().Kind() != reflect.Pointer {
-		return notMessage(v)
+	matched := target.Kind() != reflect.Pointer || target.IsNil() || target.Elem().Kind() != reflect.Pointer
+	if matched {
+		err := notMessage(v)
+		return err
 	}
 	ptr := target.Elem()
 	// The method set of a defined pointer type is empty: reach the message
@@ -60,11 +66,13 @@ func (codec) Decode(data []byte, v any) error {
 	if msgPtr.IsNil() {
 		msgPtr = reflect.New(msgPtr.Type().Elem())
 	}
-	msg, ok := msgPtr.Interface().(proto.Message)
+	msg, ok = msgPtr.Interface().(proto.Message)
 	if !ok {
-		return notMessage(v)
+		err := notMessage(v)
+		return err
 	}
-	if err := proto.Unmarshal(data, msg); err != nil {
+	err := proto.Unmarshal(data, msg)
+	if err != nil {
 		return err
 	}
 	ptr.Set(msgPtr.Convert(ptr.Type()))
@@ -72,5 +80,6 @@ func (codec) Decode(data []byte, v any) error {
 }
 
 func notMessage(v any) error {
-	return fmt.Errorf("httpx/proto: %T is neither a proto.Message nor a pointer to one", v)
+	err := fmt.Errorf("httpx/proto: %T is neither a proto.Message nor a pointer to one", v)
+	return err
 }

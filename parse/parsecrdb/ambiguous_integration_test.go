@@ -36,7 +36,10 @@ type ambiguity struct {
 func (a *ambiguity) arm(commits int64) { a.remaining.Store(commits) }
 
 // take reports whether the COMMIT completing now is answered ambiguously.
-func (a *ambiguity) take() bool { return a.remaining.Add(-1) >= 0 }
+func (a *ambiguity) take() bool {
+	take := a.remaining.Add(-1) >= 0
+	return take
+}
 
 // ambiguousConn is a connection whose server messages pass whole, as they
 // arrived, but for a COMMIT's completion its ambiguity takes.

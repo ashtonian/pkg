@@ -19,29 +19,34 @@ func TestReleaseWhenBodyDone(t *testing.T) {
 	t.Run("EOF releases once", func(t *testing.T) {
 		var n atomic.Int32
 		resp := releaseWhenBodyDone(&http.Response{Body: io.NopCloser(strings.NewReader("abc"))}, func() { n.Add(1) })
-		if _, err := io.ReadAll(resp.Body); err != nil {
+		_, err := io.ReadAll(resp.Body)
+		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if n.Load() != 1 {
+		count := n.Load()
+		if count != 1 {
 			t.Fatalf("released %d times", n.Load())
 		}
 	})
 	t.Run("close releases", func(t *testing.T) {
 		var n atomic.Int32
 		resp := releaseWhenBodyDone(&http.Response{Body: io.NopCloser(strings.NewReader("abc"))}, func() { n.Add(1) })
-		if n.Load() != 0 {
+		count := n.Load()
+		if count != 0 {
 			t.Fatal("released before the body was used")
 		}
 		resp.Body.Close()
-		if n.Load() != 1 {
+		count = n.Load()
+		if count != 1 {
 			t.Fatalf("released %d times", n.Load())
 		}
 	})
 	t.Run("no body releases immediately", func(t *testing.T) {
 		var n atomic.Int32
 		releaseWhenBodyDone(&http.Response{Body: http.NoBody}, func() { n.Add(1) })
-		if n.Load() != 1 {
+		count := n.Load()
+		if count != 1 {
 			t.Fatalf("released %d times", n.Load())
 		}
 	})
@@ -52,7 +57,8 @@ func TestReleaseWhenBodyDone(t *testing.T) {
 		if !ok {
 			t.Fatal("upgrade body lost its writer")
 		}
-		if _, err := w.Write([]byte("x")); err != nil || rw.written != "x" {
+		_, err := w.Write([]byte("x"))
+		if err != nil || rw.written != "x" {
 			t.Fatalf("write did not reach the connection: %v %q", err, rw.written)
 		}
 	})
@@ -63,8 +69,12 @@ type readWriteBody struct {
 	written string
 }
 
-func (b *readWriteBody) Write(p []byte) (int, error) { b.written += string(p); return len(p), nil }
-func (b *readWriteBody) Close() error                { return nil }
+func (b *readWriteBody) Write(p []byte) (int, error) {
+	b.written += string(p)
+	n := len(p)
+	return n, nil
+}
+func (b *readWriteBody) Close() error { return nil }
 
 // ctxBody fails reads once its request context is cancelled, like a real
 // response body whose connection was torn down.
@@ -76,14 +86,17 @@ type ctxBody struct {
 }
 
 func newCtxBody(ctx context.Context, s string) *ctxBody {
-	return &ctxBody{ctx: ctx, r: strings.NewReader(s), closed: make(chan struct{})}
+	body := &ctxBody{ctx: ctx, r: strings.NewReader(s), closed: make(chan struct{})}
+	return body
 }
 
 func (b *ctxBody) Read(p []byte) (int, error) {
-	if err := b.ctx.Err(); err != nil {
+	err := b.ctx.Err()
+	if err != nil {
 		return 0, err
 	}
-	return b.r.Read(p)
+	r, err := b.r.Read(p)
+	return r, err
 }
 
 func (b *ctxBody) Close() error {
@@ -94,7 +107,8 @@ func (b *ctxBody) Close() error {
 func TestHedgingWinnerBodyOutlivesRoundTrip(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		base := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 200, Body: newCtxBody(r.Context(), "payload"), Request: r}, nil
+			response := &http.Response{StatusCode: 200, Body: newCtxBody(r.Context(), "payload"), Request: r}
+			return response, nil
 		})
 		ht := must(NewHedgingTransport(base, time.Hour)) // no hedge is ever launched
 
@@ -123,7 +137,8 @@ func TestHedgingClosesLosingResponses(t *testing.T) {
 			mu.Lock()
 			bodies = append(bodies, b)
 			mu.Unlock()
-			return &http.Response{StatusCode: 200, Body: b, Request: r}, nil
+			response := &http.Response{StatusCode: 200, Body: b, Request: r}
+			return response, nil
 		})
 		ht := must(NewHedgingTransport(base, time.Millisecond))
 
@@ -157,7 +172,8 @@ func TestHedgingCancelsAttemptsWithTheCaller(t *testing.T) {
 		base := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 			<-r.Context().Done()
 			cancelled.Add(1)
-			return nil, r.Context().Err()
+			err := r.Context().Err()
+			return nil, err
 		})
 		ht := must(NewHedgingTransport(base, time.Millisecond))
 
@@ -167,11 +183,19 @@ func TestHedgingCancelsAttemptsWithTheCaller(t *testing.T) {
 			time.Sleep(5 * time.Millisecond) // after the hedge launched
 			cancel()
 		}()
-		if _, err := ht.RoundTrip(req); !errors.Is(err, context.Canceled) {
+		resp, err := ht.RoundTrip(req)
+		if resp != nil {
+			closeErr := resp.Body.Close()
+			if closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("got %v", err)
 		}
 		synctest.Wait()
-		if cancelled.Load() != 2 {
+		n := cancelled.Load()
+		if n != 2 {
 			t.Fatalf("expected both attempts cancelled, got %d", cancelled.Load())
 		}
 	})
@@ -180,26 +204,37 @@ func TestHedgingCancelsAttemptsWithTheCaller(t *testing.T) {
 func TestLimiterHoldsSlotUntilBodyDone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		base := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("stream")), Request: r}, nil
+			response := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("stream")), Request: r}
+			return response, nil
 		})
 		lt := must(NewLimiterTransport(base, 1, WithAcquireTimeout(time.Second)))
 
 		get := func() (*http.Response, error) {
 			req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/x", nil)
-			return lt.RoundTrip(req)
+			roundTrip, err := lt.RoundTrip(req)
+			return roundTrip, err
 		}
 		first, err := get()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if lt.InFlight() != 1 {
+		inFlight := lt.InFlight()
+		if inFlight != 1 {
 			t.Fatalf("in flight = %d while the body is open", lt.InFlight())
 		}
-		if _, err := get(); !errors.Is(err, ErrLimiterTimeout) {
+		unexpectedResponse, err := get()
+		if unexpectedResponse != nil {
+			closeErr := unexpectedResponse.Body.Close()
+			if closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+		if !errors.Is(err, ErrLimiterTimeout) {
 			t.Fatalf("second request should wait out the timeout while the first body is open, got %v", err)
 		}
 		first.Body.Close()
-		if lt.InFlight() != 0 {
+		inFlight = lt.InFlight()
+		if inFlight != 0 {
 			t.Fatalf("in flight = %d after close", lt.InFlight())
 		}
 		second, err := get()
@@ -233,7 +268,8 @@ func TestCloseIdleConnectionsReachesTheBase(t *testing.T) {
 		WithLogging(nil),
 	))
 	client.CloseIdleConnections()
-	if base.closes.Load() != 1 {
+	closes := base.closes.Load()
+	if closes != 1 {
 		t.Fatalf("CloseIdleConnections reached the base %d times", base.closes.Load())
 	}
 }

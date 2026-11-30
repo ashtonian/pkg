@@ -31,7 +31,10 @@ func Checked(t testing.TB, p *parse.Provider) {
 }
 
 // JoinColumns is a SELECT list.
-func JoinColumns(columns []string) string { return strings.Join(columns, ", ") }
+func JoinColumns(columns []string) string {
+	joinColumns := strings.Join(columns, ", ")
+	return joinColumns
+}
 
 // ItemIDs is each item's id, in the items' order, or nil for none.
 func ItemIDs[T, K any](items []T, id func(T) K) []K {

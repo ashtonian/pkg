@@ -41,14 +41,16 @@ func (e *environment) set(vars ...string) {
 func (e *environment) environ() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return append([]string(nil), e.vars...)
+	values := append([]string(nil), e.vars...)
+	return values
 }
 
 // jsonLog captures a logger's records as decoded JSON objects.
 type jsonLog struct{ buf bytes.Buffer }
 
 func (l *jsonLog) logger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(&l.buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logger := slog.New(slog.NewJSONHandler(&l.buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return logger
 }
 
 func (l *jsonLog) records(t *testing.T, level string) []map[string]any {
@@ -64,10 +66,14 @@ func (l *jsonLog) records(t *testing.T, level string) []map[string]any {
 	return out
 }
 
-func fileInput(path string) Source { return Source{Kind: SourceFile, Name: path} }
+func fileInput(path string) Source {
+	input := Source{Kind: SourceFile, Name: path}
+	return input
+}
 
 func envSource(name, prefix string) Source {
-	return Source{Kind: SourceEnv, Name: name, Prefix: prefix}
+	source := Source{Kind: SourceEnv, Name: name, Prefix: prefix}
+	return source
 }
 
 func changedKeys(changes []Change) []string {
@@ -285,7 +291,10 @@ func TestShadow_DefaultsBeneathDoNotChangeTheAnswer(t *testing.T) {
 		WithDefaults(map[string]any{"extra": map[string]any{"a": 1}}),
 		WithFile(file),
 		WithEnvPrefix("APP"),
-		WithEnviron(func() []string { return []string{"APP_DB_HOST=env-host"} }),
+		WithEnviron(func() []string {
+			values := []string{"APP_DB_HOST=env-host"}
+			return values
+		}),
 		WithOverrideProvider(over, nil),
 	}
 	want := []Shadow{
@@ -375,7 +384,10 @@ func TestShadow_SensitiveKeys(t *testing.T) {
 func TestWithShadowedInputs(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, file, "workers: 4\n")
-	env := func() []string { return []string{"APP_WORKERS=8"} }
+	env := func() []string {
+		env := []string{"APP_WORKERS=8"}
+		return env
+	}
 	want := []Shadow{{Key: "workers", Source: fileInput(file), By: envSource("APP_WORKERS", "APP")}}
 
 	var seen []*ShadowedInputsError
@@ -433,7 +445,8 @@ func TestShadow_NewReloaderFuncReportsNothing(t *testing.T) {
 	writeFile(t, file, "log_level: info\n")
 	env := []string{"APP_LOG_LEVEL=info"}
 	r, err := NewReloaderFunc(t.Context(), func(ctx context.Context) (*shadowCfg, error) {
-		return Load[shadowCfg](ctx, WithFile(file), WithEnvPrefix("APP"), WithEnviron(func() []string { return env }))
+		cfg, err := Load[shadowCfg](ctx, WithFile(file), WithEnvPrefix("APP"), WithEnviron(func() []string { return env }))
+		return cfg, err
 	})
 	require.NoError(t, err)
 	writeFile(t, file, "log_level: debug\n")
@@ -448,7 +461,10 @@ func TestShadow_NewReloaderFuncReportsNothing(t *testing.T) {
 func TestShadow_FailedReloadKeepsTheComparison(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, file, "log_level: info\n")
-	env := func() []string { return []string{"APP_LOG_LEVEL=info"} }
+	env := func() []string {
+		env := []string{"APP_LOG_LEVEL=info"}
+		return env
+	}
 	r, err := NewReloader[shadowCfg](t.Context(), []Option{WithFile(file), WithEnvPrefix("APP"), WithEnviron(env)})
 	require.NoError(t, err)
 	before := r.Snapshot().Shadowed
@@ -478,7 +494,10 @@ func TestShadow_JSON(t *testing.T) {
 // digest.
 func TestDigest(t *testing.T) {
 	key := []byte("digest key")
-	digest := func(v any) [32]byte { return newEncoder(key).digest(v) }
+	digest := func(v any) [32]byte {
+		digest := newEncoder(key).digest(v)
+		return digest
+	}
 	n, m := 5, 5
 	at := func(text string) time.Time {
 		v, err := time.Parse(time.RFC3339, text)
@@ -601,7 +620,8 @@ func TestShadow_ListElementEntryUnderAHigherEntry(t *testing.T) {
 		Pool []editServer `koanf:"pool"`
 	}
 	read := func(stored map[string]any) func(context.Context) (map[string]any, error) {
-		return func(context.Context) (map[string]any, error) { return stored, nil }
+		fn := func(context.Context) (map[string]any, error) { return stored, nil }
+		return fn
 	}
 	base := Source{Kind: SourceBase, Name: "0"}
 	for _, tc := range []struct {

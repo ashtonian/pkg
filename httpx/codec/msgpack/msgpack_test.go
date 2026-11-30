@@ -32,12 +32,14 @@ func TestMsgpackCodec(t *testing.T) {
 		t.Fatalf("encode failed: %v", err)
 	}
 
-	if Codec.ContentType() != httpx.ContentTypeMsgpack {
+	contentType := Codec.ContentType()
+	if contentType != httpx.ContentTypeMsgpack {
 		t.Errorf("expected content type %s, got %s", httpx.ContentTypeMsgpack, Codec.ContentType())
 	}
 
 	var decoded testUser
-	if err := Codec.Decode(data, &decoded); err != nil {
+	err = Codec.Decode(data, &decoded)
+	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
 
@@ -87,7 +89,8 @@ func TestNilLeavesAPointerNil(t *testing.T) {
 				}
 				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {httpx.ContentTypeMsgpack}}, Body: io.NopCloser(bytes.NewReader(data))}
 				var explicit *item
-				if err := httpx.DecodeResponse(resp, codec, &explicit); err != nil || (explicit == nil) != tt.wantNil {
+				err = httpx.DecodeResponse(resp, codec, &explicit)
+				if err != nil || (explicit == nil) != tt.wantNil {
 					t.Fatalf("DecodeResponse = %v, %v", explicit, err)
 				}
 				if !tt.wantNil && *got != *explicit {
@@ -100,4 +103,7 @@ func TestNilLeavesAPointerNil(t *testing.T) {
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	roundTrip, err := f(r)
+	return roundTrip, err
+}

@@ -220,7 +220,8 @@ func geoFiltersCockroachDecidesAsGo(t *testing.T, engine Engine) {
 			}
 			text, err := json.Marshal(map[string]any{"points": vertices})
 			require.NoError(t, err)
-			return string(text)
+			shape := string(text)
+			return shape
 		}
 
 		for i, ring := range rings {
@@ -228,7 +229,10 @@ func geoFiltersCockroachDecidesAsGo(t *testing.T, engine Engine) {
 			if i%2 == 1 {
 				op = "$intersects"
 			}
-			decides(t, `{"loc":{"`+op+`":`+shape(ring)+`}}`, func(p geo.Point) bool { return geo.CoveredBy(p, ring) })
+			decides(t, `{"loc":{"`+op+`":`+shape(ring)+`}}`, func(p geo.Point) bool {
+				holds := geo.CoveredBy(p, ring)
+				return holds
+			})
 		}
 		for _, box := range []geo.Box{{South: -5, North: 5, West: -5, East: 5}, {South: rings[0][0].Lat, North: 10, West: rings[0][1].Lon, East: 11.5}} {
 			if box.South > box.North {
@@ -245,7 +249,10 @@ func geoFiltersCockroachDecidesAsGo(t *testing.T, engine Engine) {
 			d := geo.Distance(geo.Geodetic(points[rng.IntN(len(points))]), center)
 			for _, radius := range []float64{d * (1 - 1e-9), d * (1 + 1e-9)} {
 				query := fmt.Sprintf(`{"loc":{"$near":{"lat":%v,"lon":%v,"distance":"%sm"}}}`, center.Lat, center.Lon, strconv.FormatFloat(radius, 'f', -1, 64))
-				decides(t, query, func(p geo.Point) bool { return geo.Near(p, center, radius) })
+				decides(t, query, func(p geo.Point) bool {
+					holds := geo.Near(p, center, radius)
+					return holds
+				})
 			}
 		}
 	})

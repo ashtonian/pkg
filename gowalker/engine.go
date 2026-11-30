@@ -23,7 +23,8 @@ type Limits struct {
 
 // DefaultLimits returns a copy of the initial conservative resource budgets.
 func DefaultLimits() Limits {
-	return Limits{MaxTypes: 4096, MaxFields: 65536, MaxDepth: 128, MaxPathSteps: 256}
+	defaultLimits := Limits{MaxTypes: 4096, MaxFields: 65536, MaxDepth: 128, MaxPathSteps: 256}
+	return defaultLimits
 }
 
 type settings struct {
@@ -41,7 +42,8 @@ type settings struct {
 
 // retains reports whether a cache holding entries keeps one more.
 func (s *settings) retains(entries int) bool {
-	return s.unbounded || entries < s.capacity
+	retains := s.unbounded || entries < s.capacity
+	return retains
 }
 
 // stats describes a cache these settings bound.
@@ -69,18 +71,22 @@ type CacheStats struct {
 func (s *settings) rule(sf reflect.StructField) (FieldRule, error) {
 	switch {
 	case s.tagged != nil:
-		return s.tagged.rule(sf, s.isAtomic)
+		rule, err := s.tagged.rule(sf, s.isAtomic)
+		return rule, err
 	case s.resolver != nil:
-		return s.resolver(copyStructField(sf))
+		rule, err := s.resolver(copyStructField(sf))
+		return rule, err
 	}
-	return FieldRule{Name: sf.Name}, nil
+	rule := FieldRule{Name: sf.Name}
+	return rule, nil
 }
 
 // resolvesByDepth reports whether name claims are settled after expansion
 // (ResolveByDepth, or WithJSONFields, which implies it) rather than refused
 // as they meet.
 func (s *settings) resolvesByDepth() bool {
-	return s.byDepth || s.tagged != nil && s.tagged.json
+	resolvesByDepth := s.byDepth || s.tagged != nil && s.tagged.json
+	return resolvesByDepth
 }
 
 func (s *settings) isAtomic(t reflect.Type) bool {
@@ -100,13 +106,14 @@ type Option func(*settings) error
 // or [WithTaggedFields] option applies. Visibility checks still apply after the
 // resolver runs; it cannot expose a private field directly.
 func WithFieldResolver(resolver FieldResolver) Option {
-	return func(s *settings) error {
+	option := func(s *settings) error {
 		if resolver == nil {
 			return ErrSchema
 		}
 		s.resolver, s.tagged = resolver, nil
 		return nil
 	}
+	return option
 }
 
 // WithAtomicType marks types that named paths must treat as terminal values.
@@ -114,13 +121,14 @@ func WithFieldResolver(resolver FieldResolver) Option {
 // rules accumulate: a type is a leaf when any WithAtomicType or
 // [WithAtomicImplementers] option reports it.
 func WithAtomicType(classify func(reflect.Type) bool) Option {
-	return func(s *settings) error {
+	option := func(s *settings) error {
 		if classify == nil {
 			return ErrSchema
 		}
 		s.atomic = append(s.atomic, classify)
 		return nil
 	}
+	return option
 }
 
 // WithAtomicImplementers makes a leaf of every type that implements one of
@@ -133,24 +141,27 @@ func WithAtomicImplementers(ifaces ...reflect.Type) Option {
 	ifaces = slices.Clone(ifaces)
 	implements := func(t reflect.Type) bool {
 		for _, iface := range ifaces {
-			if t.Implements(iface) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(iface) {
+			matched := t.Implements(iface) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(iface)
+			if matched {
 				return true
 			}
 		}
 		return false
 	}
-	return func(s *settings) error {
+	option := func(s *settings) error {
 		if len(ifaces) == 0 {
 			return ErrSchema
 		}
 		for _, iface := range ifaces {
-			if iface == nil || iface.Kind() != reflect.Interface {
+			matched := iface == nil || iface.Kind() != reflect.Interface
+			if matched {
 				return ErrSchema
 			}
 		}
 		s.atomic = append(s.atomic, implements)
 		return nil
 	}
+	return option
 }
 
 // ResolveByDepth settles a name two fields claim as encoding/json does,
@@ -166,7 +177,8 @@ func WithAtomicImplementers(ifaces ...reflect.Type) Option {
 // It applies to [WithTaggedFields], where a tag name is explicit, and to a
 // [WithFieldResolver] rule that sets Explicit. [WithJSONFields] implies it.
 func ResolveByDepth() Option {
-	return func(s *settings) error { s.byDepth = true; return nil }
+	option := func(s *settings) error { s.byDepth = true; return nil }
+	return option
 }
 
 // DropTies drops every field of a tie that [ResolveByDepth] leaves, as
@@ -177,12 +189,14 @@ func ResolveByDepth() Option {
 // silently dropped field is a defect, such as a column list. New fails
 // unless ResolveByDepth or [WithJSONFields] is also given.
 func DropTies() Option {
-	return func(s *settings) error { s.dropTies = true; return nil }
+	dropTies := func(s *settings) error { s.dropTies = true; return nil }
+	return dropTies
 }
 
 // WithCaseFoldNames uses Unicode simple folding for both lookup and collisions.
 func WithCaseFoldNames() Option {
-	return func(s *settings) error { s.fold = true; return nil }
+	option := func(s *settings) error { s.fold = true; return nil }
+	return option
 }
 
 // WithCacheCapacity limits retained root schemas, including each schema's graph.
@@ -190,13 +204,14 @@ func WithCaseFoldNames() Option {
 // on every call: [Engine.CacheStats] counts them. A [TypeCache] has the same
 // capacity. The last of WithCacheCapacity and [WithUnboundedCache] applies.
 func WithCacheCapacity(capacity int) Option {
-	return func(s *settings) error {
+	option := func(s *settings) error {
 		if capacity < 0 {
 			return ErrSchema
 		}
 		s.capacity, s.unbounded = capacity, false
 		return nil
 	}
+	return option
 }
 
 // WithUnboundedCache keeps every root schema the engine compiles, and every
@@ -205,19 +220,21 @@ func WithCacheCapacity(capacity int) Option {
 // by the program; keep a capacity for a caller that creates types at run
 // time, such as with reflect.StructOf, or compiles types its users supply.
 func WithUnboundedCache() Option {
-	return func(s *settings) error { s.unbounded = true; return nil }
+	option := func(s *settings) error { s.unbounded = true; return nil }
+	return option
 }
 
 // WithLimits replaces all compile/access budgets. Start from DefaultLimits to
 // adjust individual budgets. Zero and negative values are rejected.
 func WithLimits(limits Limits) Option {
-	return func(s *settings) error {
+	option := func(s *settings) error {
 		if limits.MaxTypes < 1 || limits.MaxFields < 1 || limits.MaxDepth < 1 || limits.MaxPathSteps < 1 {
 			return ErrSchema
 		}
 		s.limits = limits
 		return nil
 	}
+	return option
 }
 
 // Engine owns a field policy and a bounded cache. Use New to construct one.
@@ -234,7 +251,8 @@ func (e *Engine) CacheStats() CacheStats {
 		var none CacheStats
 		return none
 	}
-	return e.settings.stats(e.schemas)
+	cacheStats := e.settings.stats(e.schemas)
+	return cacheStats
 }
 
 // New creates an engine using exported Go field names, exact matching, a cache
@@ -243,14 +261,18 @@ func New(options ...Option) (*Engine, error) {
 	s := settings{capacity: 256, limits: DefaultLimits()}
 	for _, option := range options {
 		if option == nil {
-			return nil, failure("new", ErrSchema, nil, emptyPath, -1, errors.New("a nil Option"))
+			err := failure("new", ErrSchema, nil, emptyPath, -1, errors.New("a nil Option"))
+			return nil, err
 		}
-		if err := option(&s); err != nil {
-			return nil, failure("new", ErrSchema, nil, emptyPath, -1, err)
+		err := option(&s)
+		if err != nil {
+			err = failure("new", ErrSchema, nil, emptyPath, -1, err)
+			return nil, err
 		}
 	}
 	if s.dropTies && !s.resolvesByDepth() {
-		return nil, failure("new", ErrSchema, nil, emptyPath, -1, errDropTiesAlone)
+		err := failure("new", ErrSchema, nil, emptyPath, -1, errDropTiesAlone)
+		return nil, err
 	}
 	e := &Engine{settings: s, schemas: new(writeOnceMap[reflect.Type, *Schema])}
 	return e, nil
@@ -267,10 +289,16 @@ var defaultEngine = MustNew()
 func Default() *Engine { return defaultEngine }
 
 // Compile compiles T with the [Default] engine, reusing its cached schema.
-func Compile[T any]() (*Schema, error) { return defaultEngine.Compile[T]() }
+func Compile[T any]() (*Schema, error) {
+	schema, err := defaultEngine.Compile[T]()
+	return schema, err
+}
 
 // CompileType compiles t with the [Default] engine, reusing its cached schema.
-func CompileType(t reflect.Type) (*Schema, error) { return defaultEngine.CompileType(t) }
+func CompileType(t reflect.Type) (*Schema, error) {
+	compileType, err := defaultEngine.CompileType(t)
+	return compileType, err
+}
 
 // MustNew is New for a package-level engine whose options are fixed in source.
 // It panics if an option is invalid.
@@ -286,7 +314,8 @@ func MustNew(options ...Option) *Engine {
 
 // Compile compiles T without needing an instance, including an interface T.
 func (e *Engine) Compile[T any]() (*Schema, error) {
-	return e.CompileType(reflect.TypeFor[T]())
+	compileType, err := e.CompileType(reflect.TypeFor[T]())
+	return compileType, err
 }
 
 // CompileType returns a fully constructed immutable schema for a runtime type.
@@ -295,7 +324,8 @@ func (e *Engine) Compile[T any]() (*Schema, error) {
 // no lock. Recursive construction never waits on an unfinished cache entry.
 func (e *Engine) CompileType(t reflect.Type) (*Schema, error) {
 	if e == nil || e.schemas == nil || t == nil {
-		return nil, failure("compile", ErrType, t, emptyPath, -1, nil)
+		err := failure("compile", ErrType, t, emptyPath, -1, nil)
+		return nil, err
 	}
 	cached, ok := e.schemas.load(t)
 	if ok {
@@ -306,10 +336,12 @@ func (e *Engine) CompileType(t reflect.Type) (*Schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := b.view(root, onPath); err != nil {
+	err = b.view(root, onPath)
+	if err != nil {
 		return nil, err
 	}
 	schema := &Schema{engine: e, root: root}
 	b.graph.schemas[root] = schema
-	return e.schemas.publish(t, schema, e.settings.retains), nil
+	compileType := e.schemas.publish(t, schema, e.settings.retains)
+	return compileType, nil
 }

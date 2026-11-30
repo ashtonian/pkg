@@ -19,7 +19,8 @@ func (d *Database) DeclareTable(table string, columns []backend.Column, key []st
 	if declared {
 		return false, nil
 	}
-	return true, d.catalog.declare(&backend.Resource{Table: table, Key: key, TableColumns: columns})
+	err := d.catalog.declare(&backend.Resource{Table: table, Key: key, TableColumns: columns})
+	return true, err
 }
 
 // Select is column, as text, of each row of schema's table that f
@@ -31,7 +32,8 @@ func (d *Database) Select(ctx context.Context, schema *filter.ResourceSchema, f 
 	if err != nil {
 		return nil, err
 	}
-	return l.texts(ctx, column)
+	texts, err := l.texts(ctx, column)
+	return texts, err
 }
 
 // Walk is the id column, as text, of the rows of schema's table f selects,
@@ -47,14 +49,16 @@ func (d *Database) Walk(ctx context.Context, schema *filter.ResourceSchema, f *f
 	if err != nil {
 		return nil, err
 	}
-	return l.texts(ctx, "id")
+	walk, err := l.texts(ctx, "id")
+	return walk, err
 }
 
 // texts is column, as text, of each row a pass of l pages, in walk order.
 func (l *lister) texts(ctx context.Context, column string) ([]string, error) {
 	at, ok := l.def.index[column]
 	if !ok {
-		return nil, fmt.Errorf("parsememory: table %q has no column %q", l.table, column)
+		err := fmt.Errorf("parsememory: table %q has no column %q", l.table, column)
+		return nil, err
 	}
 	res, err := l.pass(ctx)
 	if err != nil {
@@ -85,19 +89,22 @@ func (d *Database) FacetsOf(ctx context.Context, schema *filter.ResourceSchema, 
 	if err != nil {
 		return nil, err
 	}
-	return l.facetResults(ctx, res)
+	facetsOf, err := l.facetResults(ctx, res)
+	return facetsOf, err
 }
 
 // RowsOf is every row of table, in key order: a value per column by name,
 // as a scan of the column reads it (nil for NULL, a timestamp as its
 // time.Time).
 func (d *Database) RowsOf(table string) ([]map[string]any, error) {
-	return executor{db: d}.rowsOf(table)
+	rowsOf, err := executor{db: d}.rowsOf(table)
+	return rowsOf, err
 }
 
 // RowsOf is Database.RowsOf in the transaction, which sees its own writes.
 func (t *Txn) RowsOf(table string) ([]map[string]any, error) {
-	return executor{db: t.db, txn: t}.rowsOf(table)
+	rowsOf, err := executor{db: t.db, txn: t}.rowsOf(table)
+	return rowsOf, err
 }
 
 func (e executor) rowsOf(table string) ([]map[string]any, error) {
@@ -107,7 +114,8 @@ func (e executor) rowsOf(table string) ([]map[string]any, error) {
 	}
 	def, err := e.db.declared(table)
 	if err != nil {
-		return nil, fmt.Errorf("parsememory: reading %q: %w", table, err)
+		err = fmt.Errorf("parsememory: reading %q: %w", table, err)
+		return nil, err
 	}
 	var records []*record
 	t := v.rows(table)
@@ -131,7 +139,8 @@ func (e executor) rowsOf(table string) ([]map[string]any, error) {
 		}
 		err = r.Scan(dest...)
 		if err != nil {
-			return nil, fmt.Errorf("parsememory: reading %q: %w", table, err)
+			err = fmt.Errorf("parsememory: reading %q: %w", table, err)
+			return nil, err
 		}
 		row := make(map[string]any, len(names))
 		for i, name := range names {
@@ -149,5 +158,6 @@ func (d *Database) IncludeOf(ctx context.Context, field *filter.FieldSchema, own
 	if err != nil {
 		return filter.IncludeRows{}, err
 	}
-	return filter.ResolveInclude(ctx, field, owners, lookup{catalog: d.catalog, view: v}, opts...)
+	includeOf, err := filter.ResolveInclude(ctx, field, owners, lookup{catalog: d.catalog, view: v}, opts...)
+	return includeOf, err
 }

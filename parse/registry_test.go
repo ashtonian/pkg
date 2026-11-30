@@ -107,7 +107,8 @@ func TestSchemaRegistry_SchemaFor(t *testing.T) {
 
 func TestSchemaRegistry_NotFound(t *testing.T) {
 	reg := parse.NewSchemaRegistry()
-	if reg.SchemaFor("nope") != nil {
+	schemaFor := reg.SchemaFor("nope")
+	if schemaFor != nil {
 		t.Error("expected nil for unregistered resource")
 	}
 }
@@ -245,10 +246,12 @@ func TestRegisterResourceViews_ServesTheRequestsView(t *testing.T) {
 	tier := filter.PathDecl{Path: "attrs.tier", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	reg := parse.NewSchemaRegistry()
 	require.NoError(t, parse.RegisterResourceViews(reg, items, func(ctx context.Context) (*parse.Resource[viewedItem], error) {
-		if ctx.Value(viewTenant{}) == nil {
+		v := ctx.Value(viewTenant{})
+		if v == nil {
 			return items, nil
 		}
-		return items.WithPaths(tier)
+		view, err := items.WithPaths(tier)
+		return view, err
 	}))
 
 	base := reg.SchemaFor("viewed_items")
@@ -372,19 +375,24 @@ type revisedItem struct {
 // one member of the document gives another.
 func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
 	customized := func(fn func(parse.Schemas) error) func(*testing.T) *parse.SchemaResponse {
-		return func(t *testing.T) *parse.SchemaResponse {
-			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items", parse.CustomizeSchemas(fn)))
+		customized := func(t *testing.T) *parse.SchemaResponse {
+			customized := registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items", parse.CustomizeSchemas(fn)))
+			return customized
 		}
+		return customized
 	}
 	variants := map[string]func(*testing.T) *parse.SchemaResponse{
 		"the base": func(t *testing.T) *parse.SchemaResponse {
-			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items"))
+			document := registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items"))
+			return document
 		},
 		"the resource name": func(t *testing.T) *parse.SchemaResponse {
-			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_things"))
+			document := registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_things"))
+			return document
 		},
 		"the key": func(t *testing.T) *parse.SchemaResponse {
-			return registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items", parse.PrimaryKey("id", "rank")))
+			document := registeredDocument(t, parse.MustResource[revisedItem](onSQLite, "revised_items", parse.PrimaryKey("id", "rank")))
+			return document
 		},
 		"a field's operators": customized(func(s parse.Schemas) error {
 			s.Filter.Fields["rank"].AllowedOperators = []filter.FilterOperator{filter.OpEq}
@@ -400,13 +408,15 @@ func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
 		}),
 		"a patch path's bounds": customized(func(s parse.Schemas) error {
 			maxLen := 64
-			return s.Patch.UpdatePath("/name", func(p *patch.PathSchema) { p.Bounds.MaxLen = &maxLen })
+			err := s.Patch.UpdatePath("/name", func(p *patch.PathSchema) { p.Bounds.MaxLen = &maxLen })
+			return err
 		}),
 		"a relation": func(t *testing.T) *parse.SchemaResponse {
 			items := parse.MustResource[revisedItem](onSQLite, "revised_items")
 			tags := parse.MustResource[viewedTag](onSQLite, "viewed_tags")
 			require.NoError(t, items.Relate("tags", parse.HasMany(tags, "item_id")))
-			return registeredDocument(t, items)
+			document := registeredDocument(t, items)
+			return document
 		},
 		"a declared path": func(t *testing.T) *parse.SchemaResponse {
 			items := parse.MustResource[revisedItem](onSQLite, "revised_items")
@@ -447,7 +457,8 @@ func encodedJSON(t *testing.T, doc parse.EncodedSchema) []byte {
 	n, err := doc.WriteTo(&buf)
 	require.NoError(t, err)
 	require.Equal(t, int64(doc.Len()), n)
-	return buf.Bytes()
+	bufBytes := buf.Bytes()
+	return bufBytes
 }
 
 // The encoded document is the one SchemaForContext builds, encoded once:
@@ -459,7 +470,8 @@ func TestEncodedSchema_IsTheDocumentEncodedOnce(t *testing.T) {
 	require.NoError(t, err)
 	reg := parse.NewSchemaRegistry()
 	require.NoError(t, parse.RegisterResourceViews(reg, items, func(ctx context.Context) (*parse.Resource[viewedItem], error) {
-		if ctx.Value(viewTenant{}) == nil {
+		v := ctx.Value(viewTenant{})
+		if v == nil {
 			return items, nil
 		}
 		return view, nil
@@ -510,7 +522,8 @@ func TestEncodedSchema_IsTheDocumentEncodedOnce(t *testing.T) {
 	assert.Equal(t, reg.SchemaFor("viewed_items").Revision, func() string {
 		enc, err := reg.EncodedSchemaForContext(t.Context(), "viewed_items")
 		require.NoError(t, err)
-		return enc.Revision()
+		revision := enc.Revision()
+		return revision
 	}())
 
 	_, err = reg.EncodedSchemaForContext(t.Context(), "nope")
@@ -526,7 +539,8 @@ func TestEncodedSchema_FollowsARelationDeclaredAfterIt(t *testing.T) {
 	require.NoError(t, err)
 	reg := parse.NewSchemaRegistry()
 	require.NoError(t, parse.RegisterResourceViews(reg, items, func(ctx context.Context) (*parse.Resource[viewedItem], error) {
-		if ctx.Value(viewTenant{}) == nil {
+		v := ctx.Value(viewTenant{})
+		if v == nil {
 			return items, nil
 		}
 		return view, nil
@@ -603,7 +617,7 @@ func schemaDocument(t *testing.T) *parse.SchemaResponse {
 	parts, err := parse.NewResource[schemaDocPart](onSQLite, "doc_parts", parse.TenantColumn("tenant_id"))
 	require.NoError(t, err)
 	require.NoError(t, entities.Relate("parts", parse.HasMany(parts, "entity_id", parse.Includable(), parse.Facetable(),
-		parse.Describe("Parts", "The entity's parts"))))
+		parse.Expandable(), parse.ExpandLimit(5), parse.Describe("Parts", "The entity's parts"))))
 	labels, err := parse.NewResource[schemaDocLabel](onSQLite, "doc_labels", parse.TenantColumn("tenant_id"))
 	require.NoError(t, err)
 	require.NoError(t, entities.Relate("labels", parse.ManyToMany(labels, parse.Through("doc_entity_labels", "entity_id", "label_id"), parse.Writable())))

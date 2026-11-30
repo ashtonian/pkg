@@ -81,22 +81,25 @@ type keyedConstraint struct {
 // JSON Pointer whose tokens are each a literal, * (exactly one token) or **
 // (zero or more): "/tenant_id", "/internal/**".
 func ForbidPaths(patterns ...string) PolicyOption {
-	return func(c *policyConfig) { c.forbidden = append(c.forbidden, patterns...) }
+	forbidPaths := func(c *policyConfig) { c.forbidden = append(c.forbidden, patterns...) }
+	return forbidPaths
 }
 
 // ConstrainValues restricts the values written at the paths pattern matches.
 // A path is judged by its own key, else by the most specific pattern that
 // matches it.
 func ConstrainValues(pattern string, constraint ValueConstraint) PolicyOption {
-	return func(c *policyConfig) {
+	constrainValues := func(c *policyConfig) {
 		c.constraints = append(c.constraints, keyedConstraint{pattern, constraint})
 	}
+	return constrainValues
 }
 
 // ValidateWith adds validators each operation must pass, with the request's
 // subject.
 func ValidateWith(validators ...PatchValidator) PolicyOption {
-	return func(c *policyConfig) { c.validators = append(c.validators, validators...) }
+	validateWith := func(c *policyConfig) { c.validators = append(c.validators, validators...) }
+	return validateWith
 }
 
 // NewPatchPolicyConstraints builds a policy, refusing a pattern whose token
@@ -124,13 +127,15 @@ func NewPatchPolicyConstraints(opts ...PolicyOption) (*PatchPolicyConstraints, e
 			errs = append(errs, fmt.Errorf("value constraint: %w", err))
 			continue
 		}
-		if _, duplicate := pc.constraints[kc.pattern]; duplicate {
+		_, duplicate := pc.constraints[kc.pattern]
+		if duplicate {
 			errs = append(errs, fmt.Errorf("value constraint %q is given twice", kc.pattern))
 			continue
 		}
 		rule := &valueRule{ValueConstraint: kc.constraint}
 		if kc.constraint.Pattern != "" {
-			if rule.pattern, err = regexp.Compile(kc.constraint.Pattern); err != nil {
+			rule.pattern, err = regexp.Compile(kc.constraint.Pattern)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("value constraint %q: pattern %q: %w", kc.pattern, kc.constraint.Pattern, err))
 				continue
 			}
@@ -145,8 +150,10 @@ func NewPatchPolicyConstraints(opts ...PolicyOption) (*PatchPolicyConstraints, e
 		}
 	}
 	pc.validators = slices.Clone(cfg.validators)
-	if err := errors.Join(errs...); err != nil {
-		return nil, fmt.Errorf("patch policy: %w", err)
+	err := errors.Join(errs...)
+	if err != nil {
+		err = fmt.Errorf("patch policy: %w", err)
+		return nil, err
 	}
 	return pc, nil
 }
@@ -157,30 +164,35 @@ func NewPatchPolicyConstraints(opts ...PolicyOption) (*PatchPolicyConstraints, e
 // null and a move its source. On success the policy is recorded on patch
 // (AuditInfo). A patch no parser produced is ErrUnparsed.
 func ApplyPatchPolicyConstraints(patch *ParsedPatch, pc *PatchPolicyConstraints, subject *PolicySubject) error {
-	if err := checkParsed(patch); err != nil {
-		return err
+	checkParsedErr := checkParsed(patch)
+	if checkParsedErr != nil {
+		return checkParsedErr
 	}
 	if pc == nil {
 		return nil
 	}
 	j := policyJudge{pc: pc, schema: patch.schema}
 	for i, op := range patch.Operations {
-		if err := j.checkForbidden(op, i); err != nil {
-			return err
+		checkForbiddenErr := j.checkForbidden(op, i)
+		if checkForbiddenErr != nil {
+			return checkForbiddenErr
 		}
 		for _, w := range op.writes() {
 			err := j.checkElementWrite(op, w, i)
 			if err != nil {
 				return err
 			}
-			if err := j.checkValues(w, i); err != nil {
+			err = j.checkValues(w, i)
+			if err != nil {
 				return err
 			}
 		}
 		for _, v := range pc.validators {
-			if err := v(op, subject); err != nil {
-				return core.NewError(ECodePatchValueInvalid, fmt.Sprintf("policy validator failed for path '%s' at index %d: %v", op.Path, i, err),
+			err := v(op, subject)
+			if err != nil {
+				err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("policy validator failed for path '%s' at index %d: %v", op.Path, i, err),
 					core.WithPath(op.Path), core.WithIndex(i), core.WithCause(err))
+				return err
 			}
 		}
 	}
@@ -199,12 +211,14 @@ type policyJudge struct {
 // one a pattern matches, or one below a path it writes or reads whole.
 func (j policyJudge) checkForbidden(op *PatchOperation, index int) error {
 	for _, w := range op.writes() {
-		if err := j.forbiddenWrite(op, w, index); err != nil {
+		err := j.forbiddenWrite(op, w, index)
+		if err != nil {
 			return err
 		}
 	}
 	for _, path := range op.reads() {
-		if err := j.forbidden(op, path, true, index); err != nil {
+		err := j.forbidden(op, path, true, index)
+		if err != nil {
 			return err
 		}
 	}
@@ -212,12 +226,14 @@ func (j policyJudge) checkForbidden(op *PatchOperation, index int) error {
 }
 
 func (j policyJudge) forbiddenWrite(op *PatchOperation, w write, index int) error {
-	if err := j.forbidden(op, w.path, w.kind != writeMerge, index); err != nil {
+	err := j.forbidden(op, w.path, w.kind != writeMerge, index)
+	if err != nil {
 		return err
 	}
 	if w.kind == writeMerge {
 		for _, member := range w.members() {
-			if err := j.forbiddenWrite(op, member, index); err != nil {
+			err = j.forbiddenWrite(op, member, index)
+			if err != nil {
 				return err
 			}
 		}
@@ -246,7 +262,8 @@ func (j policyJudge) forbidden(op *PatchOperation, path string, whole bool, inde
 		default:
 			msg = fmt.Sprintf("path '%s' covers '%s', which policy forbids, at index %d", path, pattern, index)
 		}
-		return core.NewError(ECodePatchPolicyForbidden, msg, core.WithPath(path), core.WithIndex(index))
+		err := core.NewError(ECodePatchPolicyForbidden, msg, core.WithPath(path), core.WithIndex(index))
+		return err
 	}
 	return nil
 }
@@ -260,18 +277,23 @@ func (j policyJudge) checkValues(w write, index int) error {
 		// The value is read from the document when the patch applies, so no
 		// constraint at or below the destination can judge it here: anything
 		// could be staged in an unconstrained field and moved over this one.
-		if j.selectConstraint(w.path) != nil || j.constrainedBelow(w.path) {
-			return core.NewError(ECodePatchPolicyValue, fmt.Sprintf("path '%s' has value constraints; only add/replace are allowed (index %d)", w.path, index),
+		selectConstraint := j.selectConstraint(w.path)
+		if selectConstraint != nil || j.constrainedBelow(w.path) {
+			err := core.NewError(ECodePatchPolicyValue, fmt.Sprintf("path '%s' has value constraints; only add/replace are allowed (index %d)", w.path, index),
 				core.WithPath(w.path), core.WithIndex(index))
+			return err
 		}
 		return nil
 	case writeMerge:
-		if j.selectConstraint(w.path) != nil {
-			return core.NewError(ECodePatchPolicyValue, fmt.Sprintf("path '%s' has value constraints, which a merge into it cannot be checked against; replace it whole (index %d)", w.path, index),
+		selectConstraint := j.selectConstraint(w.path)
+		if selectConstraint != nil {
+			err := core.NewError(ECodePatchPolicyValue, fmt.Sprintf("path '%s' has value constraints, which a merge into it cannot be checked against; replace it whole (index %d)", w.path, index),
 				core.WithPath(w.path), core.WithIndex(index))
+			return err
 		}
 		for _, member := range w.members() {
-			if err := j.checkValues(member, index); err != nil {
+			err := j.checkValues(member, index)
+			if err != nil {
 				return err
 			}
 		}
@@ -291,7 +313,8 @@ func (j policyJudge) checkValues(w write, index int) error {
 		}
 		return nil
 	}
-	return j.checkWhole(w.path, w.value, w.schema, index)
+	err := j.checkWhole(w.path, w.value, w.schema, index)
+	return err
 }
 
 // checkWhole judges value written whole at path, and every path below it.
@@ -343,9 +366,11 @@ func (j policyJudge) judge(path string, value any, schema *PathSchema, index int
 	}
 	if isArray(schema) {
 		items, _ := core.AnySlice(value)
-		return j.judgeElements(path, items, schema, index)
+		err := j.judgeElements(path, items, schema, index)
+		return err
 	}
-	return vc.check(path, value, orderOf(schema), index)
+	err := vc.check(path, value, orderOf(schema), index)
+	return err
 }
 
 // judgeElements holds items, elements written into the array at path, to the
@@ -376,7 +401,8 @@ func (j policyJudge) checkElementWrite(op *PatchOperation, w write, index int) e
 	for n := len(tokens) - 1; n > 0; n-- {
 		array := joinPointer(tokens[:n])
 		schema := j.pathSchema(array)
-		if !isArray(schema) || j.selectConstraint(array) == nil {
+		matched := !isArray(schema) || j.selectConstraint(array) == nil
+		if matched {
 			continue
 		}
 		if n < len(tokens)-1 || w.kind == writeCopy || w.kind == writeMerge {
@@ -405,19 +431,22 @@ func (j policyJudge) pathSchema(path string) *PathSchema {
 }
 
 func isArray(schema *PathSchema) bool {
-	return schema != nil && schema.DataType == core.FieldTypeArray
+	ok := schema != nil && schema.DataType == core.FieldTypeArray
+	return ok
 }
 
 // selectConstraint is the constraint that judges path: its exact key, else
 // the most specific pattern that matches it.
 func (j policyJudge) selectConstraint(path string) *valueRule {
-	if rule, ok := j.pc.constraints[path]; ok {
+	rule, ok := j.pc.constraints[path]
+	if ok {
 		return rule
 	}
 	tokens := pointerTokens(path)
 	for _, pattern := range j.pc.patterns {
 		if pattern.matches(tokens) {
-			return j.pc.constraints[pattern.text]
+			selectConstraint := j.pc.constraints[pattern.text]
+			return selectConstraint
 		}
 	}
 	return nil
@@ -472,10 +501,12 @@ func orderOf(schema *PathSchema) valueOrder {
 // written there.
 func (o valueOrder) equal(value, listed any) bool {
 	if !o.typed {
-		return core.JSONEqual(value, listed)
+		equal := core.JSONEqual(value, listed)
+		return equal
 	}
 	c, err := core.CompareCanonical(o.info, value, listed)
-	return err == nil && c == 0
+	equal := err == nil && c == 0
+	return equal
 }
 
 // denies reports whether a written value is a denied listed value: equal
@@ -493,7 +524,8 @@ func (o valueOrder) denies(value, listed any) bool {
 		return false
 	}
 	y, err := microsecond(o.info, listed)
-	return err == nil && x == y
+	denies := err == nil && x == y
+	return denies
 }
 
 // microsecond is a timestamp's canonical text at the microsecond, as
@@ -503,12 +535,14 @@ func microsecond(info core.TypeInfo, v any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return core.MicrosecondTimestamp(text)
+	microsecondTimestamp, err := core.MicrosecondTimestamp(text)
+	return microsecondTimestamp, err
 }
 
 // decimal reports a decimal path, whose values are canonical text.
 func (o valueOrder) decimal() bool {
-	return o.typed && o.info.Type == core.FieldTypeDecimal
+	decimal := o.typed && o.info.Type == core.FieldTypeDecimal
+	return decimal
 }
 
 // compareBound orders a written value against a bound exactly: as the
@@ -517,9 +551,11 @@ func (o valueOrder) decimal() bool {
 func (o valueOrder) compareBound(value any, bound float64) (int, bool) {
 	if o.numeric() {
 		c, err := core.CompareCanonical(o.info, value, bound)
-		return c, err == nil
+		ok := err == nil
+		return c, ok
 	}
-	return core.CompareNumbers(value, bound)
+	compareNumbers, numbers := core.CompareNumbers(value, bound)
+	return compareNumbers, numbers
 }
 
 // numeric reports a path of a number type.
@@ -539,13 +575,16 @@ func (o valueOrder) numeric() bool {
 // other value at a path they constrain is refused rather than passed.
 func (vc *valueRule) check(path string, value any, order valueOrder, index int) error {
 	refuse := func(format string, args ...any) error {
-		return core.NewError(ECodePatchPolicyValue, fmt.Sprintf(format, args...), core.WithPath(path), core.WithIndex(index))
+		err := core.NewError(ECodePatchPolicyValue, fmt.Sprintf(format, args...), core.WithPath(path), core.WithIndex(index))
+		return err
 	}
 	if len(vc.AllowedValues) > 0 && !valueInList(value, vc.AllowedValues, order.equal) {
-		return refuse("value for path '%s' is not in allowed values at index %d", path, index)
+		err := refuse("value for path '%s' is not in allowed values at index %d", path, index)
+		return err
 	}
 	if len(vc.DeniedValues) > 0 && valueInList(value, vc.DeniedValues, order.denies) {
-		return refuse("value for path '%s' is denied by policy at index %d", path, index)
+		err := refuse("value for path '%s' is denied by policy at index %d", path, index)
+		return err
 	}
 	if value == nil {
 		return nil
@@ -553,28 +592,33 @@ func (vc *valueRule) check(path string, value any, order valueOrder, index int) 
 	if vc.pattern != nil {
 		s, ok := value.(string)
 		if !ok {
-			return refuse("value for path '%s' is not a string, which pattern '%s' requires, at index %d", path, vc.Pattern, index)
+			err := refuse("value for path '%s' is not a string, which pattern '%s' requires, at index %d", path, vc.Pattern, index)
+			return err
 		}
 		if !vc.pattern.MatchString(s) {
-			return refuse("value for path '%s' does not match pattern '%s' at index %d", path, vc.Pattern, index)
+			err := refuse("value for path '%s' does not match pattern '%s' at index %d", path, vc.Pattern, index)
+			return err
 		}
 	}
 	if vc.Min == nil && vc.Max == nil {
 		return nil
 	}
 	if !core.IsNumber(value) && !order.decimal() {
-		return refuse("value for path '%s' is not a number, which its bounds require, at index %d", path, index)
+		err := refuse("value for path '%s' is not a number, which its bounds require, at index %d", path, index)
+		return err
 	}
 	if vc.Min != nil {
 		c, ok := order.compareBound(value, *vc.Min)
 		if !ok || c < 0 {
-			return refuse("value for path '%s' is below minimum %v at index %d", path, *vc.Min, index)
+			err := refuse("value for path '%s' is below minimum %v at index %d", path, *vc.Min, index)
+			return err
 		}
 	}
 	if vc.Max != nil {
 		c, ok := order.compareBound(value, *vc.Max)
 		if !ok || c > 0 {
-			return refuse("value for path '%s' exceeds maximum %v at index %d", path, *vc.Max, index)
+			err := refuse("value for path '%s' exceeds maximum %v at index %d", path, *vc.Max, index)
+			return err
 		}
 	}
 	return nil
@@ -604,5 +648,6 @@ func PatchPolicyFromWritableFields(allPaths []string, writable map[string]bool) 
 			forbidden = append(forbidden, p)
 		}
 	}
-	return NewPatchPolicyConstraints(ForbidPaths(forbidden...))
+	patchPolicyFromWritableFields, err := NewPatchPolicyConstraints(ForbidPaths(forbidden...))
+	return patchPolicyFromWritableFields, err
 }

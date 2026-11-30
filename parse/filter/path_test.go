@@ -213,7 +213,8 @@ func TestPaths_WithPathsIsARequestView(t *testing.T) {
 		_, err := base.WithPaths(d)
 		assert.Error(t, err, name)
 	}
-	if _, err := base.WithPaths(filter.PathDecl{Path: "attrs.ok", Type: core.FieldTypeString}, filter.PathDecl{Path: "attrs.ok", Type: core.FieldTypeString}); err == nil {
+	_, withPathsErr := base.WithPaths(filter.PathDecl{Path: "attrs.ok", Type: core.FieldTypeString}, filter.PathDecl{Path: "attrs.ok", Type: core.FieldTypeString})
+	if withPathsErr == nil {
 		t.Error("a request declaring one path twice must fail")
 	}
 }
@@ -326,7 +327,8 @@ func TestPaths_NumericCursorValues(t *testing.T) {
 		`{}`:                           nil,
 	} {
 		got, err := filter.CursorPlan{Keys: keys}.Token(false, func(col string) (any, error) {
-			return map[string]any{"attrs": json.RawMessage(doc), "id": "g"}[col], nil
+			v := map[string]any{"attrs": json.RawMessage(doc), "id": "g"}[col]
+			return v, nil
 		})
 		require.NoError(t, err)
 		assert.Equal(t, want, got.Fields[0].Value, "a cursor carries %s's member exactly, as its canonical decimal text", doc)

@@ -2,7 +2,7 @@
   "schema": {
     "version": 1,
     "resource": "conf_patches",
-    "revision": "807509f96364cf4280484adc1090b241",
+    "revision": "1d852caedcf81d1a6dfe691b7b974ae4",
     "key": [
       "id"
     ],
@@ -345,6 +345,11 @@
         "tags",
         "zones"
       ]
+    },
+    "list": {
+      "default_page_size": 50,
+      "max_page_size": 1000,
+      "max_expand_rows": 500
     }
   },
   "cases": [

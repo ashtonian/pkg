@@ -51,24 +51,28 @@ func (e *elementDefaults) fill(t reflect.Type, data any) error {
 	switch {
 	case t.Kind() == reflect.Map && v.Kind() == reflect.Map:
 		for _, k := range v.MapKeys() {
-			if err := e.element(t.Elem(), v.MapIndex(k).Interface()); err != nil {
+			err := e.element(t.Elem(), v.MapIndex(k).Interface())
+			if err != nil {
 				return err
 			}
 		}
 	case t.Kind() == reflect.Map && isList(v):
 		for i := range v.Len() {
-			if err := e.fill(t, v.Index(i).Interface()); err != nil {
+			err := e.fill(t, v.Index(i).Interface())
+			if err != nil {
 				return err
 			}
 		}
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && isList(v):
 		for i := range v.Len() {
-			if err := e.element(t.Elem(), v.Index(i).Interface()); err != nil {
+			err := e.element(t.Elem(), v.Index(i).Interface())
+			if err != nil {
 				return err
 			}
 		}
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && v.Kind() == reflect.Map:
-		return e.element(t.Elem(), data)
+		err := e.element(t.Elem(), data)
+		return err
 	case t.Kind() == reflect.Struct && v.Kind() == reflect.Map:
 		m, ok := data.(map[string]any)
 		if !ok {
@@ -79,8 +83,10 @@ func (e *elementDefaults) fill(t reflect.Type, data any) error {
 			return nil
 		}
 		for _, f := range n.fields {
-			if child, ok := m[f.key]; ok {
-				if err := e.fill(f.sf.Type, child); err != nil {
+			child, matched := m[f.key]
+			if matched {
+				err = e.fill(f.sf.Type, child)
+				if err != nil {
 					return err
 				}
 			}
@@ -95,8 +101,10 @@ func (e *elementDefaults) fill(t reflect.Type, data any) error {
 func (e *elementDefaults) element(elem reflect.Type, entry any) error {
 	st := derefType(elem)
 	m, ok := entry.(map[string]any)
-	if !ok || st.Kind() != reflect.Struct || opaque(st) {
-		return e.fill(elem, entry)
+	matched := !ok || st.Kind() != reflect.Struct || opaque(st)
+	if matched {
+		err := e.fill(elem, entry)
+		return err
 	}
 	code, err := e.codeOf(st)
 	if err != nil {
@@ -106,13 +114,15 @@ func (e *elementDefaults) element(elem reflect.Type, entry any) error {
 	for path, def := range defaultsFrom(fieldsOf(st)) {
 		e.setIfAbsent(m, strings.Split(path, "."), def)
 	}
-	return e.fill(st, m)
+	err = e.fill(st, m)
+	return err
 }
 
 // codeOf is what st's Defaulters set above its tags, once per load.
 func (e *elementDefaults) codeOf(st reflect.Type) (map[string]any, error) {
-	if code, ok := e.code[st]; ok {
-		return code, nil
+	entries, ok := e.code[st]
+	if ok {
+		return entries, nil
 	}
 	var code map[string]any
 	if setsDefaults(st) {
@@ -124,7 +134,8 @@ func (e *elementDefaults) codeOf(st reflect.Type) (map[string]any, error) {
 		for path, def := range defaultsFrom(fieldsOf(st)) {
 			unrecorded.setIfAbsent(tags, strings.Split(path, "."), def)
 		}
-		if code, err = codeDefaults(st, schema, tags, e.opts); err != nil {
+		code, err = codeDefaults(st, schema, tags, e.opts)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -174,13 +185,18 @@ func (e *elementDefaults) setIfAbsent(m map[string]any, segs []string, value any
 		m = child
 	}
 	last := segs[len(segs)-1]
-	if existing, ok := m[last]; !ok {
+	existing, ok := m[last]
+	if !ok {
 		m[last] = value
 		e.record(m, last, SourceTag)
-	} else if defaults, ok := value.(map[string]any); ok {
-		if entries, ok := existing.(map[string]any); ok {
-			for key, def := range defaults {
-				e.setIfAbsent(entries, []string{key}, def)
+	} else {
+		defaults, ok := value.(map[string]any)
+		if ok {
+			entries, existingOK := existing.(map[string]any)
+			if existingOK {
+				for key, def := range defaults {
+					e.setIfAbsent(entries, []string{key}, def)
+				}
 			}
 		}
 	}
@@ -199,7 +215,8 @@ func (e *elementDefaults) record(m map[string]any, key string, kind SourceKind) 
 
 // filledKind is the kind of default that filled key into m, when one did.
 func (e *elementDefaults) filledKind(m reflect.Value, key string) (SourceKind, bool) {
-	if e == nil || e.filled == nil || m.Kind() != reflect.Map {
+	matched := e == nil || e.filled == nil || m.Kind() != reflect.Map
+	if matched {
 		return "", false
 	}
 	kind, ok := e.filled[m.Pointer()][key]

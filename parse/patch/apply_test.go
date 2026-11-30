@@ -5,6 +5,7 @@ package patch_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/parse/core"
@@ -28,6 +29,22 @@ func TestParse_RefusesRemovingAMemberTheTypeWrites(t *testing.T) {
 	for _, member := range []string{"note", "at"} {
 		_, err = parser.Parse([]byte(`[{"op":"remove","path":"/dims/` + member + `"}]`))
 		require.NoError(t, err, member)
+	}
+}
+
+// An add at the end of a native array a value holds as nil appends to an
+// empty one, as an array_append does and as a store's NULL array takes it.
+func TestApplier_AnAddAtANilArraysEndAppends(t *testing.T) {
+	gen := core.NewSchemaGenerator()
+	parser := patch.NewParser(patchtest.MemberPatchSchema(t, gen), nil)
+	applier, err := patch.NewApplier[patchtest.ApplyRow](gen, nil)
+	require.NoError(t, err)
+	for _, body := range []string{`[{"op":"add","path":"/tags/-","value":"b"}]`, `[{"op":"array_append","path":"/tags","value":"b"}]`} {
+		parsed, err := parser.Parse([]byte(body))
+		require.NoError(t, err, body)
+		applied, err := applier.Apply(parsed, patchtest.ApplyRow{ID: 1})
+		require.NoError(t, err, body)
+		assert.Equal(t, []string{"b"}, applied.Tags, body)
 	}
 }
 

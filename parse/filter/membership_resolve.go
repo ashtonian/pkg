@@ -64,7 +64,8 @@ func ResolveMemberships(ctx context.Context, f *ParsedFilter, lookup MembershipL
 	}
 	cfg.related = cfg.related.at(time.Now().UTC())
 	if cfg.scope.row.column != "" {
-		return nil, errors.New("filter: ResolveMemberships reads one tenant's rows; resolve each tenant's with RelationScope.Tenant instead of RowTenant")
+		err := errors.New("filter: ResolveMemberships reads one tenant's rows; resolve each tenant's with RelationScope.Tenant instead of RowTenant")
+		return nil, err
 	}
 	r := newMemberResolver(lookup, cfg)
 	root, err := r.resolve(ctx, f.ast.Root)
@@ -74,7 +75,8 @@ func ResolveMemberships(ctx context.Context, f *ParsedFilter, lookup MembershipL
 	// The resolved filter keeps the schema the input was parsed for.
 	out := *f
 	out.ast = &FilterAST{Root: root}
-	return &out, nil
+	memberships := &out
+	return memberships, nil
 }
 
 type memberResolver struct {
@@ -95,11 +97,12 @@ type lookupAnswer struct {
 }
 
 func newMemberResolver(lookup MembershipLookup, cfg resolveConfig) *memberResolver {
-	return &memberResolver{
+	resolver := &memberResolver{
 		lookup: lookup, cfg: cfg,
 		answers: map[*Lookup]lookupAnswer{},
 		norm:    NewFilterParser(&ResourceSchema{}, &core.ParserConfig{MaxDepth: math.MaxInt, MaxArraySize: math.MaxInt}),
 	}
+	return resolver
 }
 
 func (r *memberResolver) resolve(ctx context.Context, n *FilterNode) (*FilterNode, error) {
@@ -107,10 +110,12 @@ func (r *memberResolver) resolve(ctx context.Context, n *FilterNode) (*FilterNod
 		return n, nil
 	}
 	if n.Field != nil && n.Field.Relation != nil {
-		return r.relation(ctx, n)
+		relation, err := r.relation(ctx, n)
+		return relation, err
 	}
 	if n.Op == OpMember {
-		return r.member(ctx, n)
+		member, err := r.member(ctx, n)
+		return member, err
 	}
 	out := *n
 	out.Children = make([]*FilterNode, len(n.Children))
@@ -121,12 +126,14 @@ func (r *memberResolver) resolve(ctx context.Context, n *FilterNode) (*FilterNod
 		}
 		out.Children[i] = rc
 	}
-	return &out, nil
+	filterNode := &out
+	return filterNode, nil
 }
 
 func (r *memberResolver) member(ctx context.Context, n *FilterNode) (*FilterNode, error) {
 	if r.lookup == nil {
-		return unknownNode(), nil
+		member := unknownNode()
+		return member, nil
 	}
 	err := n.Member.validateProjecting(1)
 	if err != nil {
@@ -155,10 +162,13 @@ func (r *memberResolver) values(ctx context.Context, field *FieldSchema, l *Look
 	for _, v := range raw {
 		nv, err := r.norm.normalizeMember(field, projectedValue(v))
 		if err != nil {
-			return nil, false, fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+			err = fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+			return nil, false, err
 		}
-		if reflect.TypeOf(nv).Comparable() {
-			if _, dup := seen[nv]; dup {
+		typeOf := reflect.TypeOf(nv)
+		if typeOf.Comparable() {
+			_, dup := seen[nv]
+			if dup {
 				continue
 			}
 			seen[nv] = struct{}{}
@@ -187,12 +197,14 @@ func (r *memberResolver) keys(ctx context.Context, fields []*FieldSchema, l *Loo
 		for i, f := range fields {
 			k[i], err = r.norm.normalizeMember(f, projectedValue(stored[i]))
 			if err != nil {
-				return nil, fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+				err = fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+				return nil, err
 			}
 		}
 		text, err := core.KeyTextOf(types, k)
 		if err != nil {
-			return nil, fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+			err = fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+			return nil, err
 		}
 		_, dup := seen[text]
 		if dup {
@@ -217,7 +229,8 @@ func (r *memberResolver) inner(ctx context.Context, l *Lookup) (*Lookup, error) 
 	}
 	out := *l
 	out.Where = where
-	return &out, nil
+	inner := &out
+	return inner, nil
 }
 
 func (r *memberResolver) innerCond(ctx context.Context, c *LookupCond) (*LookupCond, error) {
@@ -226,7 +239,8 @@ func (r *memberResolver) innerCond(ctx context.Context, c *LookupCond) (*LookupC
 		if err != nil {
 			return nil, err
 		}
-		return WhereIn(c.Column, vs...).typed(c.Types), nil
+		innerCond := WhereIn(c.Column, vs...).typed(c.Types)
+		return innerCond, nil
 	}
 	if c.Op == LookupOpKeyMember {
 		vs, _, err := r.lookupValues(ctx, c.Lookup)
@@ -237,7 +251,8 @@ func (r *memberResolver) innerCond(ctx context.Context, c *LookupCond) (*LookupC
 		for i, v := range vs {
 			keys[i] = v.(core.Key)
 		}
-		return WhereKeyIn(c.Columns, keys...).typed(c.Types), nil
+		innerCond := WhereKeyIn(c.Columns, keys...).typed(c.Types)
+		return innerCond, nil
 	}
 	if len(c.And) == 0 && len(c.Or) == 0 {
 		return c, nil
@@ -255,19 +270,23 @@ func (r *memberResolver) innerCond(ctx context.Context, c *LookupCond) (*LookupC
 		return res, nil
 	}
 	var err error
-	if out.And, err = group(c.And); err != nil {
+	out.And, err = group(c.And)
+	if err != nil {
 		return nil, err
 	}
-	if out.Or, err = group(c.Or); err != nil {
+	out.Or, err = group(c.Or)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	innerCond := &out
+	return innerCond, nil
 }
 
 // lookupValues answers l — its inner lookups first — as stored values,
 // NULLs dropped and reported. Each lookup is asked once per resolution.
 func (r *memberResolver) lookupValues(ctx context.Context, l *Lookup) ([]any, bool, error) {
-	if a, ok := r.answers[l]; ok {
+	a, ok := r.answers[l]
+	if ok {
 		return a.values, a.hasNull, nil
 	}
 	values, hasNull, err := r.ask(ctx, l)
@@ -283,21 +302,25 @@ func (r *memberResolver) ask(ctx context.Context, l *Lookup) ([]any, bool, error
 	if err != nil {
 		return nil, false, err
 	}
-	if err = ctx.Err(); err != nil {
-		return nil, false, fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+	err = ctx.Err()
+	if err != nil {
+		err = fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+		return nil, false, err
 	}
 	var values []any
 	if l.Filter != nil {
 		rl, ok := r.lookup.(RelationLookup)
 		if !ok {
-			return nil, false, fmt.Errorf("lookup on %s filters its rows; the membership lookup cannot evaluate filters (RelationLookup): %w", l.Table, ErrRelationUnresolvable)
+			err = fmt.Errorf("lookup on %s filters its rows; the membership lookup cannot evaluate filters (RelationLookup): %w", l.Table, ErrRelationUnresolvable)
+			return nil, false, err
 		}
 		values, err = rl.LookupFilteredValues(ctx, l)
 	} else {
 		values, err = r.lookup.LookupValues(ctx, l)
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+		err = fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+		return nil, false, err
 	}
 	out := make([]any, 0, len(values))
 	hasNull := false
@@ -307,7 +330,8 @@ func (r *memberResolver) ask(ctx context.Context, l *Lookup) ([]any, bool, error
 			// column is never IN a set.
 			k, err := projectedKey(l, v)
 			if err != nil {
-				return nil, false, fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+				err = fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+				return nil, false, err
 			}
 			if k == nil {
 				hasNull = true
@@ -318,7 +342,8 @@ func (r *memberResolver) ask(ctx context.Context, l *Lookup) ([]any, bool, error
 		}
 		stored, err := lookupStored(l.Project, v)
 		if err != nil {
-			return nil, false, fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+			err = fmt.Errorf("filter: membership lookup on %s: %w", l.Table, err)
+			return nil, false, err
 		}
 		if stored == nil {
 			hasNull = true
@@ -341,10 +366,12 @@ func projectedKey(l *Lookup, v any) (core.Key, error) {
 	case []any:
 		k = kv
 	default:
-		return nil, fmt.Errorf("lookup projecting the key (%s) answered a %s, not a core.Key", strings.Join(l.ProjectKey, ", "), gowalker.TypeText(reflect.TypeOf(v)))
+		err := fmt.Errorf("lookup projecting the key (%s) answered a %s, not a core.Key", strings.Join(l.ProjectKey, ", "), gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
 	if len(k) != len(l.ProjectKey) {
-		return nil, fmt.Errorf("lookup projecting the key (%s) answered a key of %d values", strings.Join(l.ProjectKey, ", "), len(k))
+		err := fmt.Errorf("lookup projecting the key (%s) answered a key of %d values", strings.Join(l.ProjectKey, ", "), len(k))
+		return nil, err
 	}
 	out := make(core.Key, len(k))
 	for i, value := range k {
@@ -364,7 +391,8 @@ func hasMemberCond(c *LookupCond) bool {
 	if c.Op == LookupOpMember || c.Op == LookupOpKeyMember {
 		return true
 	}
-	return slices.ContainsFunc(c.And, hasMemberCond) || slices.ContainsFunc(c.Or, hasMemberCond)
+	ok := slices.ContainsFunc(c.And, hasMemberCond) || slices.ContainsFunc(c.Or, hasMemberCond)
+	return ok
 }
 
 func hasMember(n *FilterNode) bool {
@@ -374,7 +402,8 @@ func hasMember(n *FilterNode) bool {
 	if n.Op == OpMember {
 		return true
 	}
-	return slices.ContainsFunc(n.Children, hasMember)
+	containsFunc := slices.ContainsFunc(n.Children, hasMember)
+	return containsFunc
 }
 
 // MatchLookupRow reports whether cond selects a lookup row, given its column
@@ -412,13 +441,16 @@ func MatchLookupRow(cond *LookupCond, column func(name string) (value any, ok bo
 	}
 	switch cond.Op {
 	case LookupOpKeyIn:
-		return matchKey(cond, column)
+		matchLookupRow, err := matchKey(cond, column)
+		return matchLookupRow, err
 	case LookupOpKeyMember:
-		return false, invalidLookup(fmt.Sprintf("lookup key (%s) is a member of an unanswered lookup; ResolveMemberships answers it", strings.Join(cond.Columns, ", ")))
+		err := invalidLookup(fmt.Sprintf("lookup key (%s) is a member of an unanswered lookup; ResolveMemberships answers it", strings.Join(cond.Columns, ", ")))
+		return false, err
 	}
 	raw, ok := column(cond.Column)
 	if !ok {
-		return false, invalidLookup(fmt.Sprintf("lookup row has no column %q", cond.Column))
+		err := invalidLookup(fmt.Sprintf("lookup row has no column %q", cond.Column))
+		return false, err
 	}
 	v, err := lookupStored(cond.Column, raw)
 	if err != nil {
@@ -426,17 +458,21 @@ func MatchLookupRow(cond *LookupCond, column func(name string) (value any, ok bo
 	}
 	switch cond.Op {
 	case LookupOpNull:
-		return v == nil, nil
+		matchLookupRow := v == nil
+		return matchLookupRow, nil
 	case LookupOpNotNull:
-		return v != nil, nil
+		matchLookupRow := v != nil
+		return matchLookupRow, nil
 	case LookupOpMember:
-		return false, invalidLookup(fmt.Sprintf("lookup column %q is a member of an unanswered lookup; ResolveMemberships answers it", cond.Column))
+		err = invalidLookup(fmt.Sprintf("lookup column %q is a member of an unanswered lookup; ResolveMemberships answers it", cond.Column))
+		return false, err
 	case LookupOpEq:
 		want, err := lookupStored(cond.Column, cond.Value)
 		if err != nil {
 			return false, err
 		}
-		return equalAs(cond.Types, 0, v, want), nil
+		matchLookupRow := equalAs(cond.Types, 0, v, want)
+		return matchLookupRow, nil
 	case LookupOpIn:
 		for _, value := range cond.Values {
 			want, err := lookupStored(cond.Column, value)
@@ -449,7 +485,8 @@ func MatchLookupRow(cond *LookupCond, column func(name string) (value any, ok bo
 		}
 		return false, nil
 	}
-	return false, invalidLookup(fmt.Sprintf("lookup column %q has unknown operator %q", cond.Column, cond.Op))
+	invalidLookupErr := invalidLookup(fmt.Sprintf("lookup column %q has unknown operator %q", cond.Column, cond.Op))
+	return false, invalidLookupErr
 }
 
 // equalAs is a lookup condition's equality of a stored value and its value
@@ -459,7 +496,8 @@ func MatchLookupRow(cond *LookupCond, column func(name string) (value any, ok bo
 // one exactly when the database holds them equal.
 func equalAs(types []core.TypeInfo, i int, stored, want any) bool {
 	if types == nil {
-		return lookupEqual(stored, want)
+		equal := lookupEqual(stored, want)
+		return equal
 	}
 	if stored == nil || want == nil {
 		return false
@@ -469,7 +507,8 @@ func equalAs(types []core.TypeInfo, i int, stored, want any) bool {
 		return false
 	}
 	y, err := core.CanonicalText(types[i], projectedValue(want))
-	return err == nil && x == y
+	ok := err == nil && x == y
+	return ok
 }
 
 // lookupEqual is SQL equality of a stored value and a lookup's value, as
@@ -483,7 +522,8 @@ func lookupEqual(stored, want any) bool {
 		return false
 	}
 	c, err := core.CompareCanonical(lookupType(stored, want), stored, want)
-	return err == nil && c == 0
+	equal := err == nil && c == 0
+	return equal
 }
 
 // lookupType is the type an untyped lookup compares a stored value and its
@@ -516,7 +556,8 @@ func matchKey(cond *LookupCond, column func(name string) (value any, ok bool)) (
 	}
 	for _, k := range cond.Keys {
 		if len(k) != len(row) {
-			return false, invalidLookup(fmt.Sprintf("lookup key (%s) has a key of %d values", strings.Join(cond.Columns, ", "), len(k)))
+			err = invalidLookup(fmt.Sprintf("lookup key (%s) has a key of %d values", strings.Join(cond.Columns, ", "), len(k)))
+			return false, err
 		}
 		equal := true
 		for i, value := range k {
@@ -543,7 +584,8 @@ func readKeyColumns(columns []string, column func(name string) (value any, ok bo
 	for i, name := range columns {
 		v, ok := column(name)
 		if !ok {
-			return false, invalidLookup(fmt.Sprintf("lookup row has no column %q", name))
+			err := invalidLookup(fmt.Sprintf("lookup row has no column %q", name))
+			return false, err
 		}
 		stored, err := lookupStored(name, v)
 		if err != nil || stored == nil {
@@ -561,7 +603,8 @@ func readKeyColumns(columns []string, column func(name string) (value any, ok bo
 func lookupStored(column string, v any) (any, error) {
 	stored, null, err := core.StoredValue(v)
 	if err != nil {
-		return nil, invalidLookup(fmt.Sprintf("lookup column %q: %v", column, err))
+		err = invalidLookup(fmt.Sprintf("lookup column %q: %v", column, err))
+		return nil, err
 	}
 	if null {
 		return nil, nil

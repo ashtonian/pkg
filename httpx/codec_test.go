@@ -22,12 +22,14 @@ func TestJSONCodec(t *testing.T) {
 		t.Fatalf("encode failed: %v", err)
 	}
 
-	if JSON.ContentType() != "application/json" {
+	contentType := JSON.ContentType()
+	if contentType != "application/json" {
 		t.Errorf("expected content type application/json, got %s", JSON.ContentType())
 	}
 
 	var decoded testUser
-	if err := JSON.Decode(data, &decoded); err != nil {
+	err = JSON.Decode(data, &decoded)
+	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
 
@@ -44,12 +46,14 @@ func TestXMLCodec(t *testing.T) {
 		t.Fatalf("encode failed: %v", err)
 	}
 
-	if XML.ContentType() != "application/xml" {
+	contentType := XML.ContentType()
+	if contentType != "application/xml" {
 		t.Errorf("expected content type application/xml, got %s", XML.ContentType())
 	}
 
 	var decoded testUser
-	if err := XML.Decode(data, &decoded); err != nil {
+	err = XML.Decode(data, &decoded)
+	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
 
@@ -62,11 +66,13 @@ func TestEncodeRequest(t *testing.T) {
 	user := testUser{ID: 1, Name: "John"}
 
 	req, _ := http.NewRequest("POST", "http://example.com", nil)
-	if err := EncodeRequest(req, JSON, user); err != nil {
+	err := EncodeRequest(req, JSON, user)
+	if err != nil {
 		t.Fatalf("encode request failed: %v", err)
 	}
 
-	if req.Header.Get("Content-Type") != "application/json" {
+	contentType := req.Header.Get("Content-Type")
+	if contentType != "application/json" {
 		t.Errorf("expected Content-Type application/json, got %s", req.Header.Get("Content-Type"))
 	}
 
@@ -84,7 +90,8 @@ func TestDecodeResponse(t *testing.T) {
 	}
 
 	var user testUser
-	if err := DecodeResponse(resp, JSON, &user); err != nil {
+	err := DecodeResponse(resp, JSON, &user)
+	if err != nil {
 		t.Fatalf("decode response failed: %v", err)
 	}
 

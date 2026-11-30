@@ -13,7 +13,8 @@ func matchText(t *testing.T, pattern, path string) bool {
 	t.Helper()
 	p, err := parsePattern(pattern)
 	require.NoError(t, err)
-	return p.matches(pointerTokens(path))
+	matches := p.matches(pointerTokens(path))
+	return matches
 }
 
 // TestSlashStarMatchesOneSegmentOnly: "/*" means exactly one token under

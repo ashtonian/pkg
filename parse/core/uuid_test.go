@@ -27,16 +27,25 @@ type md5Sum [16]byte
 // would read as an undashed UUID.
 type hexSum [16]byte
 
-func (h hexSum) MarshalText() ([]byte, error) { return []byte(hex.EncodeToString(h[:])), nil }
+func (h hexSum) MarshalText() ([]byte, error) {
+	text := []byte(hex.EncodeToString(h[:]))
+	return text, nil
+}
 
 // pointerUUID writes UUID text through its pointer.
 type pointerUUID [16]byte
 
-func (u *pointerUUID) MarshalText() ([]byte, error) { return []byte(uuid.UUID(*u).String()), nil }
+func (u *pointerUUID) MarshalText() ([]byte, error) {
+	text := []byte(uuid.UUID(*u).String())
+	return text, nil
+}
 
 type failingText [16]byte
 
-func (failingText) MarshalText() ([]byte, error) { return nil, errors.New("no text") }
+func (failingText) MarshalText() ([]byte, error) {
+	err := errors.New("no text")
+	return nil, err
+}
 
 // parse imports no UUID package. A UUID type is a named 16-byte array that
 // writes a UUID's text — the standard library's and github.com/google/uuid's
@@ -134,14 +143,16 @@ func (u ulid) MarshalText() ([]byte, error) {
 
 func (u *ulid) UnmarshalText(text []byte) error {
 	if len(text) != 26 {
-		return errors.New("a ULID is 26 characters")
+		err := errors.New("a ULID is 26 characters")
+		return err
 	}
 	var acc uint64
 	bits, n := 0, 15
 	for i := 25; i >= 0; i-- {
 		d := strings.IndexByte(crockford, text[i])
 		if d < 0 {
-			return errors.New("a ULID is Crockford base32")
+			err := errors.New("a ULID is Crockford base32")
+			return err
 		}
 		acc |= uint64(d) << bits
 		for bits += 5; bits >= 8 && n >= 0; bits -= 8 {

@@ -50,7 +50,8 @@ type Database struct {
 // FollowerRead begins a follower read on the pool at the configured
 // staleness (FollowerRead, Config.FollowerReadStaleness).
 func (d *Database) FollowerRead(ctx context.Context) (*parse.Tx, error) {
-	return FollowerRead(ctx, d.Pool(), d.staleness)
+	followerRead, err := FollowerRead(ctx, d.Pool(), d.staleness)
+	return followerRead, err
 }
 
 // Choice is the CockroachDB provider opened from cfg and opts (Open), for
@@ -84,7 +85,8 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 		Retries(retry),
 	}
 	db, err := pgxconn.Open(ctx, "parsecrdb", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*parse.Provider, error) {
-		return New(ctx, pool, append(configured, opts...)...)
+		provider, newErr := New(ctx, pool, append(configured, opts...)...)
+		return provider, newErr
 	})
 	if err != nil {
 		return nil, err
@@ -100,26 +102,34 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 func (cfg Config) pool() (*pgxpool.Config, error) {
 	switch {
 	case cfg.DSN == "":
-		return nil, errors.New("parsecrdb: dsn: empty")
+		err := errors.New("parsecrdb: dsn: empty")
+		return nil, err
 	case cfg.SettleTimeout <= 0:
-		return nil, fmt.Errorf("parsecrdb: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		err := fmt.Errorf("parsecrdb: settle_timeout: %s: must be positive", cfg.SettleTimeout)
+		return nil, err
 	case cfg.CatalogTimeout <= 0:
-		return nil, fmt.Errorf("parsecrdb: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
+		err := fmt.Errorf("parsecrdb: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
+		return nil, err
 	case cfg.MaxAttempts < 1:
-		return nil, fmt.Errorf("parsecrdb: max_attempts: %d: must be at least 1", cfg.MaxAttempts)
+		err := fmt.Errorf("parsecrdb: max_attempts: %d: must be at least 1", cfg.MaxAttempts)
+		return nil, err
 	case cfg.RetryBackoff <= 0:
-		return nil, fmt.Errorf("parsecrdb: retry_backoff: %s: must be positive", cfg.RetryBackoff)
+		err := fmt.Errorf("parsecrdb: retry_backoff: %s: must be positive", cfg.RetryBackoff)
+		return nil, err
 	case cfg.RetryBackoffMax < cfg.RetryBackoff:
-		return nil, fmt.Errorf("parsecrdb: retry_backoff_max: %s: must be at least retry_backoff (%s)", cfg.RetryBackoffMax, cfg.RetryBackoff)
+		err := fmt.Errorf("parsecrdb: retry_backoff_max: %s: must be at least retry_backoff (%s)", cfg.RetryBackoffMax, cfg.RetryBackoff)
+		return nil, err
 	case cfg.FollowerReadStaleness < 0:
-		return nil, fmt.Errorf("parsecrdb: follower_read_staleness: %s: must not be negative", cfg.FollowerReadStaleness)
+		err := fmt.Errorf("parsecrdb: follower_read_staleness: %s: must not be negative", cfg.FollowerReadStaleness)
+		return nil, err
 	}
 	dsn := cfg.DSN
 	kind, kindErr := dialect.KindOfDSN(dsn)
 	scheme, isURL := dialect.URLScheme(dsn)
 	switch {
 	case kindErr == nil && kind == dialect.KindSQLite:
-		return nil, fmt.Errorf("parsecrdb: dsn: a %s connection string", kind)
+		err := fmt.Errorf("parsecrdb: dsn: a %s connection string", kind)
+		return nil, err
 	case kindErr == nil && kind == dialect.KindCockroach:
 		// pgx reads PostgreSQL's schemes alone; CockroachDB's are the same
 		// URL under its own name.
@@ -127,11 +137,13 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 	case isURL && kindErr != nil:
 		// A URL of another scheme is refused as KindOfDSN names it; pgx
 		// reads the keyword/value form, which KindOfDSN does not judge.
-		return nil, fmt.Errorf("parsecrdb: dsn: %w", kindErr)
+		err := fmt.Errorf("parsecrdb: dsn: %w", kindErr)
+		return nil, err
 	}
 	poolConfig, err := pgxconn.PoolConfig(dsn, cfg.PoolSettings)
 	if err != nil {
-		return nil, fmt.Errorf("parsecrdb: %w", err)
+		err = fmt.Errorf("parsecrdb: %w", err)
+		return nil, err
 	}
 	return poolConfig, nil
 }

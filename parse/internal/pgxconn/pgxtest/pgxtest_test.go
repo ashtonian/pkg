@@ -183,7 +183,8 @@ func dsnForms(c *pgx.ConnConfig) (urlForm, keywordForm string) {
 	quote := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace
 	keywordForm = fmt.Sprintf("host='%s' port=%d user='%s' password='%s' dbname='%s' sslmode=%s",
 		quote(c.Host), c.Port, quote(c.User), quote(c.Password), quote(c.Database), sslmode)
-	return u.String(), keywordForm
+	urlForm = u.String()
+	return urlForm, keywordForm
 }
 
 // record runs f on a recordingTB over t and returns it, f stopped where a

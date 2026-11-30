@@ -28,7 +28,8 @@ func Get[T any](ctx context.Context, client *http.Client, url string, opts ...De
 		var zero T
 		return zero, nil, err
 	}
-	return Do[T](client, req, opts...)
+	v, response, err := Do[T](client, req, opts...)
+	return v, response, err
 }
 
 // Post sends a POST request with an encoded body and decodes the response into T.
@@ -38,19 +39,22 @@ func Get[T any](ctx context.Context, client *http.Client, url string, opts ...De
 //
 //	created, resp, err := httpx.Post[User](ctx, client, url, CreateUserReq{Name: "Alice"})
 func Post[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
-	return doWithBody[T](ctx, client, http.MethodPost, url, body, opts)
+	withBody, response, err := doWithBody[T](ctx, client, http.MethodPost, url, body, opts)
+	return withBody, response, err
 }
 
 // Put sends a PUT request with an encoded body and decodes the response into T.
 //
 //	updated, resp, err := httpx.Put[User](ctx, client, url, UpdateUserReq{Name: "Bob"})
 func Put[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
-	return doWithBody[T](ctx, client, http.MethodPut, url, body, opts)
+	withBody, response, err := doWithBody[T](ctx, client, http.MethodPut, url, body, opts)
+	return withBody, response, err
 }
 
 // Patch sends a PATCH request with an encoded body and decodes the response into T.
 func Patch[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
-	return doWithBody[T](ctx, client, http.MethodPatch, url, body, opts)
+	withBody, response, err := doWithBody[T](ctx, client, http.MethodPatch, url, body, opts)
+	return withBody, response, err
 }
 
 // Delete sends a DELETE request. The response body is not decoded.
@@ -59,7 +63,8 @@ func Delete(ctx context.Context, client *http.Client, url string) (*http.Respons
 	if err != nil {
 		return nil, err
 	}
-	return client.Do(req)
+	response, err := client.Do(req)
+	return response, err
 }
 
 // Do executes a request and decodes the response body into T.
@@ -125,11 +130,13 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 	}
 	mediaType, err := mediaTypeKey(contentType)
 	if err != nil {
-		return zero, resp, fmt.Errorf("%w: Content-Type %q: %w", ErrNoCodec, contentType, err)
+		err = fmt.Errorf("%w: Content-Type %q: %w", ErrNoCodec, contentType, err)
+		return zero, resp, err
 	}
 	codec, ok := cfg.codecFor(mediaType)
 	if !ok {
-		return zero, resp, fmt.Errorf("%w: %s", ErrNoCodec, mediaType)
+		err = fmt.Errorf("%w: %s", ErrNoCodec, mediaType)
+		return zero, resp, err
 	}
 
 	data, err := readBody(resp, cfg.maxBytes)
@@ -175,7 +182,8 @@ func doWithBody[T any](ctx context.Context, client *http.Client, method, url str
 		req.Header.Set("Content-Type", contentType)
 	}
 
-	return Do[T](client, req, opts...)
+	v, response, err := Do[T](client, req, opts...)
+	return v, response, err
 }
 
 // withAccept returns the request Do sends: req itself when it names an
@@ -183,7 +191,8 @@ func doWithBody[T any](ctx context.Context, client *http.Client, method, url str
 // Writing it into req would make a later call on the same request take it
 // for the caller's own preference.
 func withAccept(req *http.Request, cfg *decodeConfig) *http.Request {
-	if req.Header.Get("Accept") != "" {
+	header := req.Header.Get("Accept")
+	if header != "" {
 		return req
 	}
 	accept := cfg.accept()

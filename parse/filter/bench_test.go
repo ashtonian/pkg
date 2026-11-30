@@ -69,7 +69,8 @@ func benchFilterParse(b *testing.B, input string) {
 	fp := filter.NewFilterParser(fs, benchConfig())
 	benchParse(b, fs, input)
 	for b.Loop() {
-		if _, err := fp.Parse(input); err != nil {
+		_, err := fp.Parse(input)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -145,7 +146,8 @@ func benchBuild(b *testing.B, d filter.Dialect, input string, wantArgs int) {
 		b.Fatalf("build %s: %d args, err %v; want %d args", input, len(res.Args), err, wantArgs)
 	}
 	for b.Loop() {
-		if _, err := builder.Build(ast); err != nil {
+		_, err = builder.Build(ast)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -174,11 +176,13 @@ func BenchmarkSQLBuilder_SQLiteJSONContains(b *testing.B) {
 func benchQueryParams(b *testing.B, params url.Values) {
 	fs, _ := benchSchemas(b)
 	qp := queryParams(b, fs)
-	if ast, err := qp.Parse(params); err != nil || ast.Root == nil {
+	ast, err := qp.Parse(params)
+	if err != nil || ast.Root == nil {
 		b.Fatalf("query params: %v", err)
 	}
 	for b.Loop() {
-		if _, err := qp.Parse(params); err != nil {
+		_, err = qp.Parse(params)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -206,19 +210,26 @@ func benchList(b *testing.B, check func(*filter.ListResult) bool, opts ...filter
 		b.Fatalf("list build: %+v, %v", res, err)
 	}
 	for b.Loop() {
-		if _, err := lq.Build(opts...); err != nil {
+		_, err = lq.Build(opts...)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
 func BenchmarkListQuery_FilterSortLimit(b *testing.B) {
-	benchList(b, func(r *filter.ListResult) bool { return strings.Contains(r.Where, "status") && r.OrderBy != "" },
+	benchList(b, func(r *filter.ListResult) bool {
+		ok := strings.Contains(r.Where, "status") && r.OrderBy != ""
+		return ok
+	},
 		filter.ListFilter(`{"status":"active"}`), filter.ListSort("-created_at"), filter.ListLimit(25))
 }
 
 func BenchmarkListQuery_WithCountAndFacets(b *testing.B) {
-	benchList(b, func(r *filter.ListResult) bool { return r.CountSQL != "" && r.Facets != nil },
+	benchList(b, func(r *filter.ListResult) bool {
+		ok := r.CountSQL != "" && r.Facets != nil
+		return ok
+	},
 		filter.ListFilter(`{"status":"active"}`), filter.ListSort("-created_at"), filter.ListLimit(25),
 		filter.ListWithCount(true), filter.ListFacets("status"))
 }
@@ -231,7 +242,10 @@ func BenchmarkListQuery_WithCursor(b *testing.B) {
 		b.Fatal(err)
 	}
 	row := benchItem{ID: "0198a3c2-7a1e-7c00-8000-000000000001", CreatedAt: time.Date(2026, 1, 15, 10, 30, 0, 0, time.UTC)}
-	token, err := first.Cursor.Token(false, func(col string) (any, error) { return filter.CursorValueByTag(row, "db", col) })
+	token, err := first.Cursor.Token(false, func(col string) (any, error) {
+		cursorValueByTag, cursorValueByTagErr := filter.CursorValueByTag(row, "db", col)
+		return cursorValueByTag, cursorValueByTagErr
+	})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -239,24 +253,32 @@ func BenchmarkListQuery_WithCursor(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	benchList(b, func(r *filter.ListResult) bool { return len(r.Args) >= 2 },
+	benchList(b, func(r *filter.ListResult) bool {
+		ok := len(r.Args) >= 2
+		return ok
+	},
 		filter.ListFilter(`{"status":"active"}`), filter.ListSort("-created_at"), filter.ListLimit(25),
 		filter.ListCursor(cursor))
 }
 
 func BenchmarkListQuery_WithPolicy(b *testing.B) {
 	pc := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: "tenant_id", Operator: filter.OpEq, Value: "t1"}}}
-	benchList(b, func(r *filter.ListResult) bool { return strings.Contains(r.Where, "tenant_id") },
+	benchList(b, func(r *filter.ListResult) bool {
+		contains := strings.Contains(r.Where, "tenant_id")
+		return contains
+	},
 		filter.ListFilter(`{"status":"active"}`), filter.ListPolicy(pc), filter.ListLimit(25))
 }
 
 func BenchmarkParseSort(b *testing.B) {
 	_, ss := benchSchemas(b)
-	if sr, err := filter.ParseSort(ss, "name,-created_at"); err != nil || len(sr.Fields) != 2 {
+	sr, err := filter.ParseSort(ss, "name,-created_at")
+	if err != nil || len(sr.Fields) != 2 {
 		b.Fatalf("sort: %v", err)
 	}
 	for b.Loop() {
-		if _, err := filter.ParseSort(ss, "name,-created_at"); err != nil {
+		_, err = filter.ParseSort(ss, "name,-created_at")
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -265,7 +287,8 @@ func BenchmarkParseSort(b *testing.B) {
 func BenchmarkGenerateFilterSchema(b *testing.B) {
 	g := core.NewSchemaGenerator()
 	for b.Loop() {
-		if _, err := filter.GenerateFilterSchema[benchItem](g); err != nil {
+		_, err := filter.GenerateFilterSchema[benchItem](g)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -281,7 +304,8 @@ func BenchmarkCursorRoundTrip(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if _, err := filter.DecodeCursor(encoded); err != nil {
+		_, err = filter.DecodeCursor(encoded)
+		if err != nil {
 			b.Fatal(err)
 		}
 	}

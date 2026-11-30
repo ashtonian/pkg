@@ -32,7 +32,8 @@ var server = pgxtest.NewServer(pgxtest.CockroachDSNEnv, pgxtest.RequireCockroach
 // test that runs statements of its own; a cleanup can use it too.
 func Context(t testing.TB) context.Context {
 	t.Helper()
-	return pgxtest.Context(t)
+	ctx := pgxtest.Context(t)
+	return ctx
 }
 
 // PoolConfig is the pool config of a fresh schema on the server, for a test
@@ -40,13 +41,15 @@ func Context(t testing.TB) context.Context {
 // Copy of it.
 func PoolConfig(t testing.TB) *pgxpool.Config {
 	t.Helper()
-	return server.PoolConfig(t)
+	poolConfig := server.PoolConfig(t)
+	return poolConfig
 }
 
 // Pool is a pgx pool on a fresh schema of the server, closed at cleanup.
 func Pool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	return server.Pool(t)
+	pool := server.Pool(t)
+	return pool
 }
 
 // ProviderOn is the CockroachDB provider on pool (parsecrdb.New), with a

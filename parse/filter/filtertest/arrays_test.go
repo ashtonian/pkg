@@ -14,7 +14,9 @@ import (
 // the same.
 func TestArrayResourceDeclaresArrayRecord(t *testing.T) {
 	row, decl := reflect.TypeFor[ArrayRecord](), reflect.TypeFor[arrayResource]()
-	if !assert.Equal(t, row.NumField(), decl.NumField()) {
+	numField := row.NumField()
+	field := decl.NumField()
+	if !assert.Equal(t, numField, field) {
 		return
 	}
 	for i := range row.NumField() {

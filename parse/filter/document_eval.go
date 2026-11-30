@@ -9,7 +9,10 @@ import "github.com/ashtonian/pkg/parse/core"
 // only where it is compared, as PostgreSQL refuses the cast, so a filter
 // checks its instant as it compares it (checkedInstant), a sort key as it
 // reads it (KeyValueOrder.Read), and FacetKeys reads it boxed.
-func typedMember(t core.FieldType) bool { return t != core.FieldTypeTimestamp }
+func typedMember(t core.FieldType) bool {
+	ok := t != core.FieldTypeTimestamp
+	return ok
+}
 
 // typedMember reports f's member, or a list member's elements, are read as
 // typedMember says.
@@ -18,7 +21,8 @@ func (f *FieldSchema) typedMember() bool {
 	if t == core.FieldTypeArray {
 		t = f.Elem
 	}
-	return typedMember(t)
+	ok := typedMember(t)
+	return ok
 }
 
 // documentTruth is op's truth on doc, a document column's present value,
@@ -31,23 +35,31 @@ func documentTruth(op FilterOperator, lit any, key string, doc any) Truth {
 		top := d.top()
 		switch op {
 		case OpEq:
-			return truthOf(d.equal(top, lit))
+			truth := truthOf(d.equal(top, lit))
+			return truth
 		case OpNe:
-			return truthOf(!d.equal(top, lit))
+			truth := truthOf(!d.equal(top, lit))
+			return truth
 		case OpContains:
-			return truthOf(d.containsDocument(top, lit))
+			truth := truthOf(d.containsDocument(top, lit))
+			return truth
 		}
-		return truthOf(d.hasKey(top, key))
+		truth := truthOf(d.hasKey(top, key))
+		return truth
 	}
 	switch op {
 	case OpEq:
-		return truthOf(core.JSONEqual(doc, lit))
+		truth := truthOf(core.JSONEqual(doc, lit))
+		return truth
 	case OpNe:
-		return truthOf(!core.JSONEqual(doc, lit))
+		truth := truthOf(!core.JSONEqual(doc, lit))
+		return truth
 	case OpContains:
-		return truthOf(JSONContains(doc, lit))
+		truth := truthOf(JSONContains(doc, lit))
+		return truth
 	}
-	return truthOf(JSONHasKey(doc, key))
+	truth := truthOf(JSONHasKey(doc, key))
+	return truth
 }
 
 // equal is core.JSONEqual of entry i and lit, a decoded document.
@@ -80,23 +92,28 @@ func (d *Document) equal(i uint32, lit any) bool {
 		}
 		return true
 	case string:
-		return kind == nodeString && d.str(n) == x
+		equal := kind == nodeString && d.str(n) == x
+		return equal
 	case bool:
-		return kind == nodeTrue && x || kind == nodeFalse && !x
+		equal := kind == nodeTrue && x || kind == nodeFalse && !x
+		return equal
 	case nil:
-		return kind == nodeNull
+		equal := kind == nodeNull
+		return equal
 	}
 	if kind != nodeNumber {
 		return false
 	}
 	c, comparable := core.CompareNumbers(n.number(), lit)
-	return comparable && c == 0
+	equal := comparable && c == 0
+	return equal
 }
 
 // containsDocument is JSONContains of the document at entry i and needle.
 func (d *Document) containsDocument(i uint32, needle any) bool {
 	a, _ := d.entry(i)
-	if d.kindAt(i) == nodeArray && isJSONScalar(needle) {
+	kindAt := d.kindAt(i)
+	if kindAt == nodeArray && isJSONScalar(needle) {
 		for e := a.at; e < a.at+a.n; e++ {
 			if d.equal(e, needle) {
 				return true
@@ -104,7 +121,8 @@ func (d *Document) containsDocument(i uint32, needle any) bool {
 		}
 		return false
 	}
-	return d.contains(i, needle)
+	containsDocument := d.contains(i, needle)
+	return containsDocument
 }
 
 // contains is jsonContains of entry i and needle.
@@ -138,7 +156,8 @@ func (d *Document) contains(i uint32, needle any) bool {
 		}
 		return true
 	}
-	return kind != nodeObject && kind != nodeArray && d.equal(i, needle)
+	contains := kind != nodeObject && kind != nodeArray && d.equal(i, needle)
+	return contains
 }
 
 // hasKey is JSONHasKey of the document at entry i and key.
@@ -154,12 +173,14 @@ func (d *Document) hasKey(i uint32, key string) bool {
 	case nodeArray:
 		for e := n.at; e < n.at+n.n; e++ {
 			m := &d.nodes[e]
-			if m.kind == nodeString && d.str(m) == key {
+			matched := m.kind == nodeString && d.str(m) == key
+			if matched {
 				return true
 			}
 		}
 	case nodeString:
-		return d.str(n) == key
+		hasKey := d.str(n) == key
+		return hasKey
 	}
 	return false
 }

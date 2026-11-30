@@ -45,7 +45,8 @@ func JSONUnmarshalers() [2]reflect.Type {
 // read, which stops at that type.
 func NewJSONEngine(tagOptions []gowalker.TagOption, options ...gowalker.Option) *gowalker.Engine {
 	naming := []gowalker.Option{gowalker.WithJSONFields(JSONTagKey, tagOptions...), gowalker.DropTies(), gowalker.WithUnboundedCache()}
-	return gowalker.MustNew(append(naming, options...)...)
+	jsonEngine := gowalker.MustNew(append(naming, options...)...)
+	return jsonEngine
 }
 
 // Document is the shape of the JSON documents a value of type t decodes
@@ -62,7 +63,8 @@ func NewJSONEngine(tagOptions []gowalker.TagOption, options ...gowalker.Option) 
 func Document(t reflect.Type) (*gowalker.Shape, error) {
 	shape, err := documents.Get(t)
 	if err != nil {
-		return nil, WalkError(t, err)
+		err = WalkError(t, err)
+		return nil, err
 	}
 	return shape, nil
 }
@@ -73,7 +75,10 @@ var documents = gowalker.NewTypeCache( //nolint:gochecknoglobals // the process-
 		[]gowalker.TagOption{gowalker.NestedFields()},
 		gowalker.WithAtomicImplementers(documentLeaves()...),
 	),
-	func(s *gowalker.Schema) (*gowalker.Shape, error) { return s.Root(), nil },
+	func(s *gowalker.Schema) (*gowalker.Shape, error) {
+		root := s.Root()
+		return root, nil
+	},
 )
 
 // documentLeaves are the interfaces of the types Document stops at: those
@@ -83,7 +88,8 @@ var documents = gowalker.NewTypeCache( //nolint:gochecknoglobals // the process-
 func documentLeaves() []reflect.Type {
 	marshalers, unmarshalers := JSONMarshalers(), JSONUnmarshalers()
 	leaves := append(marshalers[:], unmarshalers[:]...)
-	return append(leaves, reflect.TypeFor[encoding.TextUnmarshaler]())
+	leaves = append(leaves, reflect.TypeFor[encoding.TextUnmarshaler]())
+	return leaves
 }
 
 // CheckWritable refuses a field promoted through an unexported embedded
@@ -97,7 +103,8 @@ func CheckWritable(f *gowalker.Field) error {
 	if !ok {
 		return nil
 	}
-	return fmt.Errorf("field %s: a write reaches it through the unexported embedded %s, which reflection can neither allocate nor copy; export the type or embed it by value", f.GoField().Name, gowalker.TypeText(parent.Type))
+	err := fmt.Errorf("field %s: a write reaches it through the unexported embedded %s, which reflection can neither allocate nor copy; export the type or embed it by value", f.GoField().Name, gowalker.TypeText(parent.Type))
+	return err
 }
 
 // WalkError is err from walking type t, a name conflict's fields named.
@@ -105,9 +112,11 @@ func WalkError(t reflect.Type, err error) error {
 	conflict, ok := errors.AsType[*gowalker.NameConflict](err)
 	if ok {
 		first, second := promotedName(conflict.First), promotedName(conflict.Second)
-		return fmt.Errorf("%s: fields %s and %s are both named %q at one depth, so encoding/json writes neither; rename one", gowalker.TypeText(t), first, second, conflict.Name)
+		err = fmt.Errorf("%s: fields %s and %s are both named %q at one depth, so encoding/json writes neither; rename one", gowalker.TypeText(t), first, second, conflict.Name)
+		return err
 	}
-	return fmt.Errorf("%s: %w", gowalker.TypeText(t), err)
+	err = fmt.Errorf("%s: %w", gowalker.TypeText(t), err)
+	return err
 }
 
 // promotedName is a field's Go name behind the embedded fields it is
@@ -119,5 +128,6 @@ func promotedName(f *gowalker.Field) string {
 		b.WriteByte('.')
 	}
 	b.WriteString(f.GoField().Name)
-	return b.String()
+	name := b.String()
+	return name
 }

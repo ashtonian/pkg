@@ -58,7 +58,8 @@ func TestKey_StringRoundTrips(t *testing.T) {
 	}
 	for _, key := range keys {
 		got, err := ParseKey(key.String())
-		if assert.NoError(t, err, key.String()) {
+		keyString := key.String()
+		if assert.NoError(t, err, keyString) {
 			assert.Equal(t, key, got, key.String())
 		}
 	}

@@ -46,7 +46,8 @@ func (l *stageLog) StageStart(ctx context.Context, s parse.Stage) context.Contex
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stages = append(l.stages, loggedStage{Stage: s})
-	return context.WithValue(ctx, stageKey{}, startedStage{index: len(l.stages) - 1, name: s.Name})
+	stageStart := context.WithValue(ctx, stageKey{}, startedStage{index: len(l.stages) - 1, name: s.Name})
+	return stageStart
 }
 
 func (l *stageLog) StageEnd(ctx context.Context, _ parse.Stage, end parse.StageEnd) {
@@ -270,7 +271,8 @@ func (p *panickingSend) TraceBatchStart(ctx context.Context, conn *pgx.Conn, dat
 	if fire {
 		panic(sendPanicked)
 	}
-	return p.stageTracer.TraceBatchStart(ctx, conn, data)
+	traceBatchStart := p.stageTracer.TraceBatchStart(ctx, conn, data)
+	return traceBatchStart
 }
 
 // A panic inside SendBatch, before any of the batch's results exists, ends

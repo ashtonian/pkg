@@ -104,8 +104,9 @@ type ResourceSchema struct {
 // policies reach, unless the tenant is a key column; a request's handle on
 // deleted rows is include_deleted.
 func (s *ResourceSchema) RequestField(name string) (*FieldSchema, bool) {
-	if f, ok := s.Fields[name]; ok {
-		return f, true
+	field, matched := s.Fields[name]
+	if matched {
+		return field, true
 	}
 	if name != "" && slices.Contains(s.PrimaryKey, name) {
 		f, ok := s.SystemFields[name]
@@ -118,7 +119,7 @@ func (s *ResourceSchema) RequestField(name string) (*FieldSchema, bool) {
 // name it is named by: exactly the names RequestField resolves. A schema
 // document lists these.
 func (s *ResourceSchema) RequestFields() iter.Seq2[string, *FieldSchema] {
-	return func(yield func(string, *FieldSchema) bool) {
+	requestFields := func(yield func(string, *FieldSchema) bool) {
 		for name, f := range s.Fields {
 			if !yield(name, f) {
 				return
@@ -135,6 +136,7 @@ func (s *ResourceSchema) RequestFields() iter.Seq2[string, *FieldSchema] {
 			}
 		}
 	}
+	return requestFields
 }
 
 // FieldSchema defines a single filterable field.
@@ -224,6 +226,9 @@ type FieldSchema struct {
 	// carry beside their keys (`?expand=<field>`, Page.Expanded). Valid
 	// only when Relation is non-nil.
 	Expandable bool
+	// ExpandLimit is the most related rows an expansion of an Expandable
+	// relation carries per owner; fewer where the page's share is smaller.
+	ExpandLimit int
 
 	FacetSchema *FacetSchema    // Parsed facet configuration (from `facet` tag).
 	GeoConfig   *GeoFieldConfig // Geo-spatial metadata (from `geo` tag). Non-nil when DataType == FieldTypeGeo.
@@ -261,9 +266,11 @@ func (f *FieldSchema) storedColumn() (ColumnRef, bool) {
 // allows all three.
 func (f *FieldSchema) AllowsOperator(op FilterOperator) bool {
 	if isNullTest(op) {
-		return slices.ContainsFunc(f.AllowedOperators, isNullTest)
+		allowsOperator := slices.ContainsFunc(f.AllowedOperators, isNullTest)
+		return allowsOperator
 	}
-	return slices.Contains(f.AllowedOperators, op)
+	allowsOperator := slices.Contains(f.AllowedOperators, op)
+	return allowsOperator
 }
 
 // EffectiveOperators are the operators the field takes (AllowsOperator):
@@ -286,7 +293,10 @@ func (f *FieldSchema) EffectiveOperators() []FilterOperator {
 // nullTests are the NULL tests, in the order the vocabulary is documented.
 var nullTests = []FilterOperator{OpNull, OpNotNull, OpExists}
 
-func isNullTest(op FilterOperator) bool { return slices.Contains(nullTests, op) }
+func isNullTest(op FilterOperator) bool {
+	contains := slices.Contains(nullTests, op)
+	return contains
+}
 
 // --- Filter AST ---
 
@@ -346,7 +356,8 @@ func (f *ParsedFilter) AST() *FilterAST {
 	}
 	// A copy, so assigning Root changes nothing the filter holds.
 	ast := *f.ast
-	return &ast
+	filterAST := &ast
+	return filterAST
 }
 
 // EstimatedCost is the filter's cost under the default cost factors.
@@ -368,7 +379,8 @@ func (f *ParsedFilter) ConditionCount() int {
 // ParsedFor reports whether the filter was parsed against schema
 // (NewParsedFilterFor): a resource compiles only the filters it parsed.
 func (f *ParsedFilter) ParsedFor(schema *ResourceSchema) bool {
-	return f != nil && schema != nil && f.schema == schema
+	parsedFor := f != nil && schema != nil && f.schema == schema
+	return parsedFor
 }
 
 // --- Sort Schema ---
@@ -452,15 +464,18 @@ func columnSQL(d dialect.Dialect, table, column, expr string) string {
 	case expr != "":
 		return expr
 	case table == "":
-		return d.QuoteIdent(column)
+		sql := d.QuoteIdent(column)
+		return sql
 	}
-	return qualified(d, table, column)
+	sql := qualified(d, table, column)
+	return sql
 }
 
 // qualified is column of qualifier, a table or a statement's alias of one,
 // each quoted.
 func qualified(d dialect.Dialect, qualifier, column string) string {
-	return d.QuoteIdent(qualifier) + "." + d.QuoteIdent(column)
+	s := d.QuoteIdent(qualifier) + "." + d.QuoteIdent(column)
+	return s
 }
 
 // quoteTable is a table name that may name its schema, each part quoted.
@@ -469,12 +484,16 @@ func quoteTable(d dialect.Dialect, table string) string {
 	for i, part := range parts {
 		parts[i] = d.QuoteIdent(part)
 	}
-	return strings.Join(parts, ".")
+	joined := strings.Join(parts, ".")
+	return joined
 }
 
 // sql is the SQL that reads the field's column (columnSQL): the document's,
 // for a path.
-func (f *FieldSchema) sql(d dialect.Dialect) string { return columnSQL(d, f.Table, f.Column, f.Expr) }
+func (f *FieldSchema) sql(d dialect.Dialect) string {
+	sql := columnSQL(d, f.Table, f.Column, f.Expr)
+	return sql
+}
 
 // SortResult holds parsed sort fields.
 type SortResult struct {

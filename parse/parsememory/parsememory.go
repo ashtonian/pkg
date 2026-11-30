@@ -82,7 +82,8 @@ type options struct {
 // its own, and not reported. Without it nothing is reported, at the cost
 // of one check a part.
 func Observer(o parse.Observer) Option {
-	return func(opts *options) { opts.observer = o }
+	observer := func(opts *options) { opts.observer = o }
+	return observer
 }
 
 // Open opens an empty database and the provider on it, its tables holding
@@ -90,7 +91,8 @@ func Observer(o parse.Observer) Option {
 // out of its range.
 func Open(_ context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if cfg.MaxRows < 1 {
-		return nil, fmt.Errorf("parsememory: max_rows: %d: must be at least 1", cfg.MaxRows)
+		err := fmt.Errorf("parsememory: max_rows: %d: must be at least 1", cfg.MaxRows)
+		return nil, err
 	}
 	var o options
 	for _, opt := range opts {
@@ -120,7 +122,8 @@ func (d *Database) Provider() *parse.Provider { return d.provider }
 // Ping reports ErrClosed once the database is closed, and nil before: the
 // database is in the process, so it always answers.
 func (d *Database) Ping(context.Context) error {
-	return d.open()
+	err := d.open()
+	return err
 }
 
 // Close drops every row; every later operation is ErrClosed. A transaction
@@ -143,7 +146,11 @@ func (d *Database) open() error {
 // ctx. A table or column no resource declared, a row without a value for
 // a key column, and a value its column cannot hold are errors.
 func (d *Database) Put(ctx context.Context, table string, rows ...Row) error {
-	return d.writeAlone(ctx, func(w *write) error { return d.put(w, table, rows) })
+	err := d.writeAlone(ctx, func(w *write) error {
+		err := d.put(w, table, rows)
+		return err
+	})
+	return err
 }
 
 // Delete deletes the rows of keys from table, in one write; a key no row
@@ -151,7 +158,11 @@ func (d *Database) Put(ctx context.Context, table string, rows ...Row) error {
 // pair table's key is every column of its relation, sources, targets, then
 // the tenant.
 func (d *Database) Delete(ctx context.Context, table string, keys ...parse.Key) error {
-	return d.writeAlone(ctx, func(w *write) error { return d.delete(w, table, keys) })
+	err := d.writeAlone(ctx, func(w *write) error {
+		err := d.delete(w, table, keys)
+		return err
+	})
+	return err
 }
 
 // writeAlone runs apply in a write of its own, committed when apply
@@ -170,20 +181,23 @@ func (d *Database) writeAlone(ctx context.Context, apply func(*write) error) err
 		w.abort()
 		return err
 	}
-	return w.commit()
+	err = w.commit()
+	return err
 }
 
 // put writes rows to table in w.
 func (d *Database) put(w *write, table string, rows []Row) error {
 	def, err := d.declared(table)
 	if err != nil {
-		return fmt.Errorf("parsememory: putting into %q: %w", table, err)
+		err = fmt.Errorf("parsememory: putting into %q: %w", table, err)
+		return err
 	}
 	records := make([]*record, len(rows))
 	for i, row := range rows {
 		records[i], err = def.record(row)
 		if err != nil {
-			return fmt.Errorf("parsememory: putting into %q: row %d: %w", table, i, err)
+			err = fmt.Errorf("parsememory: putting into %q: row %d: %w", table, i, err)
+			return err
 		}
 	}
 	t := w.mutable(def)
@@ -200,16 +214,19 @@ func (d *Database) put(w *write, table string, rows []Row) error {
 func (d *Database) delete(w *write, table string, keys []parse.Key) error {
 	def, err := d.declared(table)
 	if err != nil {
-		return fmt.Errorf("parsememory: deleting from %q: %w", table, err)
+		err = fmt.Errorf("parsememory: deleting from %q: %w", table, err)
+		return err
 	}
 	probes := make([]*record, len(keys))
 	for i, k := range keys {
 		probes[i], err = def.probe(k)
 		if err != nil {
-			return fmt.Errorf("parsememory: deleting from %q: key %d: %w", table, i, err)
+			err = fmt.Errorf("parsememory: deleting from %q: key %d: %w", table, i, err)
+			return err
 		}
 	}
-	if w.rows(table) == nil {
+	wRows := w.rows(table)
+	if wRows == nil {
 		return nil
 	}
 	t := w.mutable(def)
@@ -224,7 +241,8 @@ func (d *Database) delete(w *write, table string, keys []parse.Key) error {
 func (d *Database) declared(table string) (*tableDef, error) {
 	def, ok := d.catalog.table(table)
 	if !ok {
-		return nil, errors.New("no resource declares the table")
+		err := errors.New("no resource declares the table")
+		return nil, err
 	}
 	return def, nil
 }
@@ -241,7 +259,8 @@ func (def *tableDef) record(row Row) (*record, error) {
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		return nil, fmt.Errorf("no resource declares the column %s", strings.Join(unknown, ", "))
+		err := fmt.Errorf("no resource declares the column %s", strings.Join(unknown, ", "))
+		return nil, err
 	}
 	values := make([]any, len(def.columns))
 	for i, c := range def.columns {
@@ -254,7 +273,8 @@ func (def *tableDef) record(row Row) (*record, error) {
 			err = checkHolds(c.typ, stored)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("column %s: %w", c.name, err)
+			err = fmt.Errorf("column %s: %w", c.name, err)
+			return nil, err
 		}
 		values[i] = holding(c.typ, stored)
 	}
@@ -289,9 +309,11 @@ func keyScalar(c column, stored any) (core.Scalar, error) {
 	s, present, err := core.StoredScalarOf(c.typ, stored)
 	switch {
 	case err != nil:
-		return core.Scalar{}, fmt.Errorf("key column %s: %w", c.name, err)
+		err = fmt.Errorf("key column %s: %w", c.name, err)
+		return core.Scalar{}, err
 	case !present:
-		return core.Scalar{}, fmt.Errorf("key column %s: NULL", c.name)
+		err = fmt.Errorf("key column %s: NULL", c.name)
+		return core.Scalar{}, err
 	}
 	return s, nil
 }
@@ -335,7 +357,8 @@ func (def *tableDef) normalizedKey(normalized core.Key) ([]core.Scalar, error) {
 		c := def.columns[def.key[i]]
 		stored, err := core.StorageValue(c.typ, v)
 		if err != nil {
-			return nil, fmt.Errorf("key column %s: %w", c.name, err)
+			err = fmt.Errorf("key column %s: %w", c.name, err)
+			return nil, err
 		}
 		keys[i], err = keyScalar(c, stored)
 		if err != nil {
@@ -383,7 +406,10 @@ func (d *Database) Begin(ctx context.Context) (*Txn, error) {
 	if err != nil {
 		return nil, err
 	}
-	txn.cause = func() error { return context.Cause(ctx) }
+	txn.cause = func() error {
+		causeErr := context.Cause(ctx)
+		return causeErr
+	}
 	txn.stop = context.AfterFunc(ctx, func() {
 		txn.mu.Lock()
 		defer txn.mu.Unlock()
@@ -438,13 +464,21 @@ func (t *Txn) settled() {
 // Put writes rows to table in the transaction, as Database.Put does: all
 // of them or, on an error, none. ErrRowLimit rolls the transaction back.
 func (t *Txn) Put(_ context.Context, table string, rows ...Row) error {
-	return t.apply(func(w *write) error { return t.db.put(w, table, rows) })
+	err := t.apply(func(w *write) error {
+		err := t.db.put(w, table, rows)
+		return err
+	})
+	return err
 }
 
 // Delete deletes the rows of keys from table in the transaction, as
 // Database.Delete does.
 func (t *Txn) Delete(_ context.Context, table string, keys ...parse.Key) error {
-	return t.apply(func(w *write) error { return t.db.delete(w, table, keys) })
+	err := t.apply(func(w *write) error {
+		err := t.db.delete(w, table, keys)
+		return err
+	})
+	return err
 }
 
 // apply runs apply, a write that checks every row before it writes any,
@@ -474,7 +508,8 @@ func (t *Txn) Commit(context.Context) error {
 		return err
 	}
 	t.settled()
-	return t.w.commit()
+	err = t.w.commit()
+	return err
 }
 
 // done reports whether the transaction is committed or rolled back.

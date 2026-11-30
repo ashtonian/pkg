@@ -60,7 +60,8 @@ func TestQueryParamParser_NumbersTakeTheJSONGrammar(t *testing.T) {
 		t.Run(tt.name+"="+tt.value, func(t *testing.T) {
 			ast, err := qp.Parse(url.Values{tt.name: {tt.value}})
 			require.NoError(t, err)
-			result, err := filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(ast)
+			// SQLite binds the normalized value as it is.
+			result, err := filter.NewSQLBuilder(schema, filter.SQLiteDialect{}).Build(ast)
 			require.NoError(t, err)
 			assert.Equal(t, []any{tt.want}, result.Args)
 		})

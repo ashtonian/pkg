@@ -21,17 +21,21 @@ func ParseList[T any](r *http.Request, res *parse.Resource[T]) (*parse.ListReque
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodPost:
 	default:
-		return nil, core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("a list is read with GET, HEAD or POST, not %s", r.Method),
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("a list is read with GET, HEAD or POST, not %s", r.Method),
 			core.WithParameter("method"))
+		return nil, err
 	}
 	q, err := Query(r)
 	if err != nil {
 		return nil, err
 	}
 	if r.Method == http.MethodPost {
-		return res.ParseListPost(q, r.Header.Get("Content-Type"), r.Body)
+		var listPost *parse.ListRequest
+		listPost, err = res.ParseListPost(q, r.Header.Get("Content-Type"), r.Body)
+		return listPost, err
 	}
-	return res.ParseList(q)
+	listRequest, err := res.ParseList(q)
+	return listRequest, err
 }
 
 // Query decodes r's query string, refusing it whole, as E2067, when any of
@@ -42,8 +46,9 @@ func ParseList[T any](r *http.Request, res *parse.Resource[T]) (*parse.ListReque
 func Query(r *http.Request) (url.Values, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return nil, core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("the query string does not decode: %v", err),
+		err = core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("the query string does not decode: %v", err),
 			core.WithCause(err))
+		return nil, err
 	}
 	return q, nil
 }
@@ -58,5 +63,6 @@ func ParseFacets[T any](r *http.Request, res *parse.Resource[T]) (*parse.ListReq
 	if err != nil {
 		return nil, err
 	}
-	return res.ParseFacets(q)
+	facets, err := res.ParseFacets(q)
+	return facets, err
 }

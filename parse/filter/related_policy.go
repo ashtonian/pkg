@@ -33,11 +33,13 @@ func (r relatedPolicies) on(f *FieldSchema, nested *FilterNode) (*FilterNode, er
 	table := f.Relation.RelatedTable()
 	pc, ok := r.byTable[table]
 	if !ok {
-		return nil, fmt.Errorf("relation %s on %s: %w", f.ExternalName, table, ErrRelatedPolicyRequired)
+		err := fmt.Errorf("relation %s on %s: %w", f.ExternalName, table, ErrRelatedPolicyRequired)
+		return nil, err
 	}
 	ast, err := applyPolicyConstraints(f.Related, &FilterAST{Root: nested}, pc, r.now)
 	if err != nil {
-		return nil, fmt.Errorf("relation %s: %w", f.ExternalName, err)
+		err = fmt.Errorf("relation %s: %w", f.ExternalName, err)
+		return nil, err
 	}
 	return ast.Root, nil
 }

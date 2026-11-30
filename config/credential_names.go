@@ -42,7 +42,8 @@ func isSensitiveName(name string) bool {
 // its plural, or ends with one of compoundSuffixMin letters or more.
 func credentialWord(word string) bool {
 	singular, plural := word, false
-	if n := len(word); n > 1 && (word[n-1] == 's' || word[n-1] == 'S') {
+	n := len(word)
+	if n > 1 && (word[n-1] == 's' || word[n-1] == 'S') {
 		singular, plural = word[:n-1], true
 	}
 	for _, w := range credentialWords {
@@ -59,7 +60,8 @@ func credentialWord(word string) bool {
 // hasSuffixFold reports whether s ends with suffix, an ASCII word, in any
 // case. A cut inside a multi-byte character cannot equal ASCII.
 func hasSuffixFold(s, suffix string) bool {
-	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
+	ok := len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
+	return ok
 }
 
 // nameWords yields the words of name, as substrings of it: name splits at
@@ -70,7 +72,7 @@ func hasSuffixFold(s, suffix string) bool {
 // password and S3Secret is S 3 Secret; an all-capitals run such as APIKEY
 // stays one word.
 func nameWords(name string) iter.Seq[string] {
-	return func(yield func(string) bool) {
+	words := func(yield func(string) bool) {
 		start := -1 // the byte offset of the word being read, or -1 between words
 		var prev rune
 		for i, r := range name {
@@ -81,7 +83,8 @@ func nameWords(name string) iter.Seq[string] {
 				start = -1
 				continue
 			}
-			if start >= 0 && wordBoundary(prev, r, name[i+utf8.RuneLen(r):]) {
+			matched := start >= 0 && wordBoundary(prev, r, name[i+utf8.RuneLen(r):])
+			if matched {
 				if !yield(name[start:i]) {
 					return
 				}
@@ -96,6 +99,7 @@ func nameWords(name string) iter.Seq[string] {
 			yield(name[start:])
 		}
 	}
+	return words
 }
 
 // wordBoundary reports whether a word starts at r, a letter or digit after
@@ -108,7 +112,8 @@ func wordBoundary(prev, r rune, rest string) bool {
 		return true
 	case unicode.IsUpper(prev) && unicode.IsUpper(r):
 		next, _ := utf8.DecodeRuneInString(rest)
-		return unicode.IsLower(next)
+		isLower := unicode.IsLower(next)
+		return isLower
 	}
 	return false
 }

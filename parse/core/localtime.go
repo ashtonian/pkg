@@ -29,25 +29,35 @@ func ParseLocalTime(value string) (LocalTime, error) {
 	if len(clock) != 8 || clock[2] != ':' || clock[5] != ':' ||
 		!digits(clock[0:2]) || !digits(clock[3:5]) || !digits(clock[6:8]) ||
 		clock[0:2] > "23" || clock[3:5] > "59" || clock[6:8] > "59" {
-		return "", fmt.Errorf("invalid time of day %q: expected HH:MM:SS with hours 00-23", value)
+		err := fmt.Errorf("invalid time of day %q: expected HH:MM:SS with hours 00-23", value)
+		return "", err
 	}
 	if !hasFraction {
-		return LocalTime(clock), nil
+		localTime := LocalTime(clock)
+		return localTime, nil
 	}
 	if len(fraction) == 0 || len(fraction) > 9 || !digits(fraction) {
-		return "", fmt.Errorf("invalid time of day %q: a fraction has 1 to 9 digits", value)
+		err := fmt.Errorf("invalid time of day %q: a fraction has 1 to 9 digits", value)
+		return "", err
 	}
-	if len(fraction) > 6 && strings.TrimRight(fraction[6:], "0") != "" {
-		return "", fmt.Errorf("invalid time of day %q: precision finer than a microsecond", value)
+	matched := len(fraction) > 6 && strings.TrimRight(fraction[6:], "0") != ""
+	if matched {
+		err := fmt.Errorf("invalid time of day %q: precision finer than a microsecond", value)
+		return "", err
 	}
 	fraction = strings.TrimRight(fraction, "0")
 	if fraction == "" {
-		return LocalTime(clock), nil
+		localTime := LocalTime(clock)
+		return localTime, nil
 	}
-	return LocalTime(clock + "." + fraction), nil
+	localTime := LocalTime(clock + "." + fraction)
+	return localTime, nil
 }
 
-func (t LocalTime) String() string { return string(t) }
+func (t LocalTime) String() string {
+	s := string(t)
+	return s
+}
 
 // MarshalText writes the canonical text, also of a LocalTime converted from a
 // valid non-canonical string.
@@ -56,7 +66,8 @@ func (t LocalTime) MarshalText() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []byte(parsed), nil
+	data := []byte(parsed)
+	return data, nil
 }
 
 func (t *LocalTime) UnmarshalText(value []byte) error {
@@ -73,7 +84,8 @@ func (t LocalTime) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(string(text))
+	data, err := json.Marshal(string(text))
+	return data, err
 }
 
 func (t *LocalTime) UnmarshalJSON(value []byte) error {
@@ -81,7 +93,8 @@ func (t *LocalTime) UnmarshalJSON(value []byte) error {
 	if err != nil {
 		return err
 	}
-	return t.UnmarshalText([]byte(text))
+	err = t.UnmarshalText([]byte(text))
+	return err
 }
 
 // Value writes the canonical text, which PostgreSQL's TIME and SQLite's TEXT
@@ -91,7 +104,8 @@ func (t LocalTime) Value() (driver.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return string(parsed), nil
+	s := string(parsed)
+	return s, nil
 }
 
 // Scan accepts the text a driver reads a TIME column as, including pgx's
@@ -100,9 +114,11 @@ func (t LocalTime) Value() (driver.Value, error) {
 func (t *LocalTime) Scan(value any) error {
 	switch v := value.(type) {
 	case string:
-		return t.UnmarshalText([]byte(v))
+		err := t.UnmarshalText([]byte(v))
+		return err
 	case []byte:
-		return t.UnmarshalText(v)
+		err := t.UnmarshalText(v)
+		return err
 	case time.Time:
 		parsed, err := localTimeOf(v)
 		if err != nil {
@@ -111,15 +127,19 @@ func (t *LocalTime) Scan(value any) error {
 		*t = parsed
 		return nil
 	}
-	return fmt.Errorf("scanning %s as a time of day: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	err := fmt.Errorf("scanning %s as a time of day: unsupported source type", gowalker.TypeText(reflect.TypeOf(value)))
+	return err
 }
 
 // localTimeOf is t's wall clock, as written: its location is not applied.
 func localTimeOf(t time.Time) (LocalTime, error) {
-	if t.Nanosecond()%1000 != 0 {
-		return "", errors.New("a time of day has microsecond precision")
+	nanosecond := t.Nanosecond()
+	if nanosecond%1000 != 0 {
+		err := errors.New("a time of day has microsecond precision")
+		return "", err
 	}
-	return ParseLocalTime(t.Format("15:04:05.000000"))
+	timeOf, err := ParseLocalTime(t.Format("15:04:05.000000"))
+	return timeOf, err
 }
 
 // normalizeLocalTime is NormalizeScalar's FieldTypeTime: the canonical text
@@ -129,15 +149,19 @@ func normalizeLocalTime(v any) (string, error) {
 	switch t := v.(type) {
 	case LocalTime:
 		parsed, err := ParseLocalTime(string(t))
-		return string(parsed), err
+		localTime := string(parsed)
+		return localTime, err
 	case string:
 		parsed, err := ParseLocalTime(t)
-		return string(parsed), err
+		localTime := string(parsed)
+		return localTime, err
 	case time.Time:
 		parsed, err := localTimeOf(t)
-		return string(parsed), err
+		localTime := string(parsed)
+		return localTime, err
 	}
-	return "", fmt.Errorf("expected time of day string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	err := fmt.Errorf("expected time of day string, got %s", gowalker.TypeText(reflect.TypeOf(v)))
+	return "", err
 }
 
 // digits reports whether s is non-empty ASCII decimal digits.
@@ -157,10 +181,12 @@ func digits(s string) bool {
 // nullable the pointer type that admits null.
 func jsonText(value []byte, what, nullable string) (string, error) {
 	if string(value) == "null" {
-		return "", fmt.Errorf("%s cannot be null; use %s", what, nullable)
+		err := fmt.Errorf("%s cannot be null; use %s", what, nullable)
+		return "", err
 	}
 	var text string
-	if err := json.Unmarshal(value, &text); err != nil {
+	err := json.Unmarshal(value, &text)
+	if err != nil {
 		return "", err
 	}
 	return text, nil

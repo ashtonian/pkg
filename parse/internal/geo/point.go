@@ -20,7 +20,9 @@ func ReadPoint(doc any, latKey, lonKey string) (Point, bool) {
 	}
 	lat, latOK := Coordinate(obj[latKey])
 	lon, lonOK := Coordinate(obj[lonKey])
-	return Point{Lat: lat, Lon: lon}, latOK && lonOK
+	point := Point{Lat: lat, Lon: lon}
+	ok := latOK && lonOK
+	return point, ok
 }
 
 // ReadPointJSON is ReadPoint of the point's JSON text. A duplicated member
@@ -29,8 +31,10 @@ func ReadPointJSON(text []byte, latKey, lonKey string) (Point, bool, error) {
 	dec := json.NewDecoder(bytes.NewReader(text))
 	dec.UseNumber()
 	var doc any
-	if err := dec.Decode(&doc); err != nil {
-		return Point{}, false, fmt.Errorf("geo: decode point: %w", err)
+	err := dec.Decode(&doc)
+	if err != nil {
+		err = fmt.Errorf("geo: decode point: %w", err)
+		return Point{}, false, err
 	}
 	p, ok := ReadPoint(doc, latKey, lonKey)
 	return p, ok, nil
@@ -48,9 +52,11 @@ func ReadPointJSON(text []byte, latKey, lonKey string) (Point, bool, error) {
 func Coordinate(member any) (float64, bool) {
 	switch m := member.(type) {
 	case json.Number:
-		return float8(string(m))
+		x, ok := float8(string(m))
+		return x, ok
 	case string:
-		return float8(m)
+		x, ok := float8(m)
+		return x, ok
 	}
 	return 0, false
 }
@@ -67,27 +73,36 @@ func float8(s string) (float64, bool) {
 	if s != "" && (s[0] == '+' || s[0] == '-') {
 		sign, s = s[:1], s[1:]
 	}
-	switch lower := strings.ToLower(s); {
+	lower := strings.ToLower(s)
+	switch {
 	case lower == "inf" || lower == "infinity":
 		if sign == "-" {
-			return math.Inf(-1), true
+			inf := math.Inf(-1)
+			return inf, true
 		}
-		return math.Inf(1), true
+		inf := math.Inf(1)
+		return inf, true
 	case lower == "nan" || nanPayload(lower):
-		return math.NaN(), true
+		naN := math.NaN()
+		return naN, true
 	}
 	if s == "" || s[0] == '+' || s[0] == '-' || strings.ContainsRune(s, '_') {
 		return 0, false
 	}
 	mantissa := s
-	if hex := len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'); hex {
-		if i := strings.IndexAny(s, "pP"); i >= 0 {
+	hex := len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')
+	if hex {
+		i := strings.IndexAny(s, "pP")
+		if i >= 0 {
 			mantissa = s[2:i]
 		} else {
 			mantissa, s = s[2:], s+"p0"
 		}
-	} else if i := strings.IndexAny(s, "eE"); i >= 0 {
-		mantissa = s[:i]
+	} else {
+		i := strings.IndexAny(s, "eE")
+		if i >= 0 {
+			mantissa = s[:i]
+		}
 	}
 	f, err := strconv.ParseFloat(sign+s, 64)
 	if err != nil {
@@ -107,7 +122,8 @@ func nanPayload(s string) bool {
 	if !ok {
 		return false
 	}
-	if inner, ok = strings.CutSuffix(inner, ")"); !ok {
+	inner, ok = strings.CutSuffix(inner, ")")
+	if !ok {
 		return false
 	}
 	for _, c := range inner {

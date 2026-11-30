@@ -3,7 +3,6 @@ package config
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -44,7 +43,8 @@ func watchedReloader(t *testing.T, opts ...Option) (*fakeClock, <-chan ReloadEve
 func awaitHost(t *testing.T, clk *fakeClock, reloads <-chan ReloadEvent[reloaderCfg], want string) {
 	t.Helper()
 	for {
-		if ev := receive(t, clk, reloads, "a reload producing host "+want); ev.New.Host == want {
+		ev := receive(t, clk, reloads, "a reload producing host "+want)
+		if ev.New.Host == want {
 			return
 		}
 	}
@@ -55,18 +55,22 @@ func awaitHost(t *testing.T, clk *fakeClock, reloads <-chan ReloadEvent[reloader
 func TestFileWatch_EditOfTheSymlinkTarget(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "releases", "target.yaml")
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	err := os.MkdirAll(filepath.Dir(target), 0o755)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(target, []byte("host: before\n"), 0o644); err != nil {
+	err = os.WriteFile(target, []byte("host: before\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "config.yaml")
-	if err := os.Symlink(target, link); err != nil {
+	err = os.Symlink(target, link)
+	if err != nil {
 		t.Fatal(err)
 	}
 	clk, reloads := watchedReloader(t, WithRequiredFile(link))
-	if err := os.WriteFile(target, []byte("host: after\n"), 0o644); err != nil {
+	err = os.WriteFile(target, []byte("host: after\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 	awaitHost(t, clk, reloads, "after")
@@ -77,8 +81,9 @@ func TestFileWatch_EditOfTheSymlinkTarget(t *testing.T) {
 // failure is reported rather than waiting for some later trigger.
 func TestFileWatch_RemovalIsReported(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(file, []byte("host: from-file\n"), 0o644); err != nil {
-		t.Fatal(err)
+	writeFileErr := os.WriteFile(file, []byte("host: from-file\n"), 0o644)
+	if writeFileErr != nil {
+		t.Fatal(writeFileErr)
 	}
 	clk := newFakeClock()
 	failed := make(chan error, 16)
@@ -95,13 +100,16 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 	armReloader(t, r)
 	runReloader(t, r)
 
-	if err := os.Remove(file); err != nil {
+	err = os.Remove(file)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := receive(t, clk, failed, "the reload removing the file triggers"); !errors.Is(err, os.ErrNotExist) {
+	err = receive(t, clk, failed, "the reload removing the file triggers")
+	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("reload error %v does not identify the missing file", err)
 	}
-	if r.Config().Host != "from-file" {
+	config := r.Config()
+	if config.Host != "from-file" {
 		t.Fatalf("a failed reload replaced the config: host %q", r.Config().Host)
 	}
 }
@@ -112,10 +120,12 @@ func TestFileWatch_DirectoryCreatedLater(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "later", "deeper", "config.yaml")
 	clk, reloads := watchedReloader(t, WithFile(file))
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	err := os.MkdirAll(filepath.Dir(file), 0o755)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, []byte("host: appeared\n"), 0o644); err != nil {
+	err = os.WriteFile(file, []byte("host: appeared\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
 	awaitHost(t, clk, reloads, "appeared")
@@ -128,15 +138,18 @@ func TestFileWatch_RelinksDropRetiredDirectories(t *testing.T) {
 	link := filepath.Join(root, "current.yaml")
 	release := func(name string) string {
 		p := filepath.Join(root, name, "config.yaml")
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		err := os.MkdirAll(filepath.Dir(p), 0o755)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte("host: "+name+"\n"), 0o644); err != nil {
+		err = os.WriteFile(p, []byte("host: "+name+"\n"), 0o644)
+		if err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
-	if err := os.Symlink(release("v1"), link); err != nil {
+	err := os.Symlink(release("v1"), link)
+	if err != nil {
 		t.Fatal(err)
 	}
 	w, err := newFileWatch([]string{link}, time.Millisecond, newFakeClock(), discardLogger)
@@ -146,14 +159,17 @@ func TestFileWatch_RelinksDropRetiredDirectories(t *testing.T) {
 	defer w.close()
 	for _, name := range []string{"v2", "v3", "v4"} {
 		target := release(name)
-		if err := os.Remove(link); err != nil {
+		err = os.Remove(link)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(target, link); err != nil {
+		err = os.Symlink(target, link)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, changed, err := w.settle(); err != nil || !changed {
-			t.Fatalf("relink to %s: changed=%v err=%v", name, changed, err)
+		_, changed, settleErr := w.settle()
+		if settleErr != nil || !changed {
+			t.Fatalf("relink to %s: changed=%v err=%v", name, changed, settleErr)
 		}
 	}
 	_, watchesRoot := w.watching[root]
@@ -161,7 +177,8 @@ func TestFileWatch_RelinksDropRetiredDirectories(t *testing.T) {
 	if len(w.watching) != 2 || !watchesRoot || !watchesV4 {
 		t.Fatalf("watching %v; want only the link's directory and the current release", slices.Collect(maps.Keys(w.watching)))
 	}
-	if got := len(w.watcher.WatchList()); got != 2 {
+	got := len(w.watcher.WatchList())
+	if got != 2 {
 		t.Fatalf("%d kernel watches after three relinks, want 2", got)
 	}
 }
@@ -176,11 +193,13 @@ func TestFileWatch_EventsOnTargetsAndRemovals(t *testing.T) {
 	plain := filepath.Join(dir, "plain.yaml")
 	link := filepath.Join(dir, "link.yaml")
 	for _, p := range []string{target, plain} {
-		if err := os.WriteFile(p, []byte("host: x\n"), 0o644); err != nil {
+		err := os.WriteFile(p, []byte("host: x\n"), 0o644)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(target, link); err != nil {
+	err := os.Symlink(target, link)
+	if err != nil {
 		t.Fatal(err)
 	}
 	w, err := newFileWatch([]string{link, plain}, time.Millisecond, newFakeClock(), discardLogger)
@@ -220,7 +239,8 @@ func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 	}
 	newReloader := func(t *testing.T) harness {
 		file := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(file, []byte("host: at-load\n"), 0o644); err != nil {
+		err := os.WriteFile(file, []byte("host: at-load\n"), 0o644)
+		if err != nil {
 			t.Fatal(err)
 		}
 		clk := newFakeClock()
@@ -236,10 +256,12 @@ func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return harness{r: r, file: file, clk: clk, reloads: reloads, logs: logs}
+		reloader := harness{r: r, file: file, clk: clk, reloads: reloads, logs: logs}
+		return reloader
 	}
 	write := func(t *testing.T, file, content string) {
-		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		err := os.WriteFile(file, []byte(content), 0o644)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -249,7 +271,8 @@ func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 		armReloader(t, h.r)
 		runReloader(t, h.r)
 		h.logs.waitFor(t, "config reloader started")
-		if s := h.r.Stats(); s.Attempts != 0 {
+		s := h.r.Stats()
+		if s.Attempts != 0 {
 			t.Fatalf("Run reloaded unchanged files (%d attempts)", s.Attempts)
 		}
 	})
@@ -284,12 +307,16 @@ func realTempDir(t *testing.T) string {
 
 func writeFile(t *testing.T, path, data string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+	err := os.WriteFile(path, []byte(data), 0o600)
+	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func discardLogger() *slog.Logger {
+	logger := slog.New(slog.DiscardHandler)
+	return logger
+}
 
 // waitForEvent waits for the watcher to report an event on name, feeding
 // every event it sees to the watch as Start's loop would.
@@ -317,7 +344,8 @@ func waitForEvent(t *testing.T, w *fileWatch, name string) {
 func TestFileWatch_RecreatedDirectoryIsWatchedAgain(t *testing.T) {
 	dir := filepath.Join(realTempDir(t), "config")
 	file := filepath.Join(dir, "config.yaml")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	err := os.MkdirAll(dir, 0o700)
+	if err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, file, "port: 9000\n")
@@ -327,7 +355,8 @@ func TestFileWatch_RecreatedDirectoryIsWatchedAgain(t *testing.T) {
 	}
 	defer w.close()
 
-	if err := os.RemoveAll(dir); err != nil {
+	err = os.RemoveAll(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
 	// Run settles after the watcher reports the removal, as here. On Linux the
@@ -335,14 +364,17 @@ func TestFileWatch_RecreatedDirectoryIsWatchedAgain(t *testing.T) {
 	// watcher dropping the dead watch, not the directory's identity, that
 	// tells the two apart.
 	waitForEvent(t, w, dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	err = os.MkdirAll(dir, 0o700)
+	if err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, file, "port: 9001\n")
-	if _, changed, err := w.settle(); err != nil || !changed {
+	_, changed, err := w.settle()
+	if err != nil || !changed {
 		t.Fatalf("settle after the directory was replaced: changed=%v err=%v", changed, err)
 	}
-	if !slices.Contains(w.watcher.WatchList(), dir) {
+	watchList := w.watcher.WatchList()
+	if !slices.Contains(watchList, dir) {
 		t.Fatalf("watches %v after the directory was replaced; want %s", w.watcher.WatchList(), dir)
 	}
 
@@ -355,13 +387,15 @@ func TestFileWatch_RecreatedDirectoryIsWatchedAgain(t *testing.T) {
 func TestFileWatch_DirectoryComponentSymlink(t *testing.T) {
 	root := realTempDir(t)
 	for _, name := range []string{"v1", "v2"} {
-		if err := os.MkdirAll(filepath.Join(root, name), 0o700); err != nil {
+		err := os.MkdirAll(filepath.Join(root, name), 0o700)
+		if err != nil {
 			t.Fatal(err)
 		}
 		writeFile(t, filepath.Join(root, name, "config.yaml"), "release: "+name+"\n")
 	}
 	link := filepath.Join(root, "current")
-	if err := os.Symlink(filepath.Join(root, "v1"), link); err != nil {
+	err := os.Symlink(filepath.Join(root, "v1"), link)
+	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(link, "config.yaml")
@@ -370,14 +404,17 @@ func TestFileWatch_DirectoryComponentSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.close()
-	if !slices.Contains(w.watcher.WatchList(), root) {
+	watchList := w.watcher.WatchList()
+	if !slices.Contains(watchList, root) {
 		t.Fatalf("watches %v; want the directory holding the link, %s", w.watcher.WatchList(), root)
 	}
 
-	if err := os.Remove(link); err != nil {
+	err = os.Remove(link)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(root, "v2"), link); err != nil {
+	err = os.Symlink(filepath.Join(root, "v2"), link)
+	if err != nil {
 		t.Fatal(err)
 	}
 	// A durable new name: kqueue reports a directory change by the names it
@@ -394,7 +431,9 @@ func TestFileWatch_DirectoryComponentSymlink(t *testing.T) {
 	if path != want || w.paths[file].target != want {
 		t.Fatalf("settle reported %q, resolved %q; want %q", path, w.paths[file].target, want)
 	}
-	if !slices.Contains(w.watcher.WatchList(), filepath.Join(root, "v2")) {
+	watchList = w.watcher.WatchList()
+	s := filepath.Join(root, "v2")
+	if !slices.Contains(watchList, s) {
 		t.Fatalf("watches %v; want the new target directory", w.watcher.WatchList())
 	}
 }
@@ -405,17 +444,20 @@ func TestFileWatch_DirectoryComponentSymlink(t *testing.T) {
 func TestResolvePath(t *testing.T) {
 	root := realTempDir(t)
 	for _, dir := range []string{"real", "b", "actual/child"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+		err := os.MkdirAll(filepath.Join(root, dir), 0o700)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeFile(t, filepath.Join(root, "real", "c.yaml"), "x: 1\n")
 	writeFile(t, filepath.Join(root, "actual", "c.yaml"), "x: 2\n")
 	// a -> b (relative directory link); b/c.yaml -> ../real/c.yaml (file link).
-	if err := os.Symlink("b", filepath.Join(root, "a")); err != nil {
+	err := os.Symlink("b", filepath.Join(root, "a"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join("..", "real", "c.yaml"), filepath.Join(root, "b", "c.yaml")); err != nil {
+	err = os.Symlink(filepath.Join("..", "real", "c.yaml"), filepath.Join(root, "b", "c.yaml"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	r := resolvePath(filepath.Join(root, "a", "c.yaml"))
@@ -424,7 +466,8 @@ func TestResolvePath(t *testing.T) {
 	assert.Equal(t, []string{root, filepath.Join(root, "b"), filepath.Join(root, "real")}, r.dirs)
 
 	// ".." after a link climbs from the link's target, as the kernel does.
-	if err := os.Symlink(filepath.Join(root, "actual", "child"), filepath.Join(root, "jump")); err != nil {
+	err = os.Symlink(filepath.Join(root, "actual", "child"), filepath.Join(root, "jump"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	dotdot := root + "/jump/../c.yaml"
@@ -442,10 +485,12 @@ func TestResolvePath(t *testing.T) {
 	assert.Equal(t, []string{root}, r.dirs, "a missing component: the deepest directory that exists")
 
 	// A loop ends.
-	if err := os.Symlink("y", filepath.Join(root, "x")); err != nil {
+	err = os.Symlink("y", filepath.Join(root, "x"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("x", filepath.Join(root, "y")); err != nil {
+	err = os.Symlink("x", filepath.Join(root, "y"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	r = resolvePath(filepath.Join(root, "x", "c.yaml"))
@@ -458,11 +503,13 @@ func TestResolvePath(t *testing.T) {
 func TestFileWatch_DotDotAfterSymlink(t *testing.T) {
 	root := realTempDir(t)
 	for _, dir := range []string{"actual/child", "declared"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+		err := os.MkdirAll(filepath.Join(root, dir), 0o700)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(filepath.Join(root, "actual", "child"), filepath.Join(root, "declared", "jump")); err != nil {
+	err := os.Symlink(filepath.Join(root, "actual", "child"), filepath.Join(root, "declared", "jump"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(root, "declared", "jump") + "/../config.yaml"
@@ -485,18 +532,21 @@ func TestFileWatch_DotDotAfterSymlink(t *testing.T) {
 func TestFileWatch_RelinkInsideALinkTarget(t *testing.T) {
 	root := realTempDir(t)
 	for _, dir := range []string{"branch", "v1/child", "v2/child"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+		err := os.MkdirAll(filepath.Join(root, dir), 0o700)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeFile(t, filepath.Join(root, "v1", "config.yaml"), "value: first\n")
 	writeFile(t, filepath.Join(root, "v2", "config.yaml"), "value: second\n")
 	jump := filepath.Join(root, "branch", "jump")
-	if err := os.Symlink(filepath.Join(root, "v1", "child"), jump); err != nil {
+	err := os.Symlink(filepath.Join(root, "v1", "child"), jump)
+	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(root, "config.yaml")
-	if err := os.Symlink("branch/jump/../config.yaml", file); err != nil {
+	err = os.Symlink("branch/jump/../config.yaml", file)
+	if err != nil {
 		t.Fatal(err)
 	}
 	w, err := newFileWatch([]string{file}, time.Hour, newFakeClock(), discardLogger)
@@ -632,10 +682,12 @@ func TestResolvePath_RootLevelLinkDoesNotWatchRoot(t *testing.T) {
 	var link string
 	for _, name := range []string{"/var", "/tmp", "/etc", "/bin", "/lib"} {
 		info, err := os.Lstat(name)
-		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		failed := err != nil || info.Mode()&fs.ModeSymlink == 0
+		if failed {
 			continue
 		}
-		if target, err := os.Stat(name); err == nil && target.IsDir() {
+		target, err := os.Stat(name)
+		if err == nil && target.IsDir() {
 			link = name
 			break
 		}
@@ -874,7 +926,8 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 		clk := newFakeClock()
 		onReload, reloads := reloadEvents[reloaderCfg]()
 		r, err := NewReloaderFunc(t.Context(), func(ctx context.Context) (*reloaderCfg, error) {
-			return Load[reloaderCfg](ctx, WithRequiredFile(read), WithSkipValidation())
+			cfg, err := Load[reloaderCfg](ctx, WithRequiredFile(read), WithSkipValidation())
+			return cfg, err
 		}, opt, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 		require.NoError(t, err)
 		armReloader(t, r)

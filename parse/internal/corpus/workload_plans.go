@@ -17,8 +17,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/ashtonian/pkg/parse/internal/dbtest"
 )
 
 // WorkloadPlansEnv names a directory the workload writes every plan it
@@ -40,9 +38,10 @@ type wlPlan struct {
 	scans   []wlScan
 	// sorts are the plan's sort nodes, as the engine names them.
 	sorts []string
-	// read is the rows the plan read from its tables, -1 where the engine
-	// does not report it (SQLite).
-	read float64
+	// read is the rows the plan read from its tables but one read of each
+	// lookup table (wlLookupTables); -1 where the engine does not report it
+	// (SQLite). lookups is the part of read that reads lookup tables.
+	read, lookups float64
 	// estimates are the nodes whose estimated rows the engine reports
 	// beside the rows they produced, but for those a limit above may stop
 	// early.
@@ -51,12 +50,14 @@ type wlPlan struct {
 
 // wlScan is one read of a table, under the alias the statement names it
 // by: through index, or whole when full. A lookup by an index's key (a
-// join probing it) is no full read. SQLite names only the alias.
+// join probing it) is no full read. A read is repeated where the plan runs
+// it again for each row of a loop around it.
 type wlScan struct {
-	table string
-	alias string
-	index string
-	full  bool
+	table    string
+	alias    string
+	index    string
+	full     bool
+	repeated bool
 }
 
 // wlEstimate is a plan node's estimated and actual rows.
@@ -80,40 +81,59 @@ type wlBudget struct {
 	// indexes are the indexes the plan must read through.
 	indexes []string
 	// full are the tables (or the aliases a statement reads them under) the
-	// plan may read whole, each with why. The catalog's lookup tables,
-	// wl_suppliers and wl_tags, a page or two each, may always be.
+	// plan may read whole, each with why. Each of the catalog's lookup
+	// tables (wlLookupTables) may be read whole once.
 	full map[string]string
 	// sorted is why the plan may sort; empty, an index order serves it.
 	sorted string
-	// rows is the most rows the plan may read, on an engine that reports
-	// them; zero bounds nothing.
+	// rows is the most rows the plan may read (wlPlan.read), on an engine
+	// that reports them; zero bounds nothing.
 	rows float64
 	// estimates is why the plan's estimates may stray past
 	// wlEstimateFactor; empty, they may not.
 	estimates string
 }
 
-// wlLookupTables may be read whole by any plan: a lookup table of a page
-// or two, which a planner scans rather than probe.
+// wlLookupTables are the catalog's tables of what its products refer to,
+// their suppliers and tags, whose size is the catalog's, not the page's: a
+// plan may read each whole once, at a cost that does not grow with what
+// the request reads, and that read is neither a full read a budget names
+// nor rows it counts. A second read of one, as a read for each row of a
+// loop, costs the table's size again for each row, and counts.
 func wlLookupTables() []string {
 	tables := []string{"wl_suppliers", "wl_tags"}
 	return tables
 }
 
+// wlLookupTable reports whether table is a lookup table.
+func wlLookupTable(table string) bool {
+	contains := slices.Contains(wlLookupTables(), table)
+	return contains
+}
+
 // judge checks plan against the budget: every index named is read, no
-// table but those allowed is read whole, no sort unless allowed, at most
-// rows read, every estimate of a plan not generic within the factor.
+// table but those allowed and one read of each lookup table is read whole,
+// no sort unless allowed, at most rows read, every estimate of a plan not
+// generic within the factor.
 func (bud wlBudget) judge(t testing.TB, label string, plan wlPlan) {
 	t.Helper()
 	used := map[string]bool{}
+	// once are the lookup tables a read has read whole, the one whole read
+	// of each the budget need not name.
+	once := map[string]bool{}
 	for _, s := range plan.scans {
 		used[s.index] = true
-		if !s.full || slices.Contains(wlLookupTables(), s.table) {
+		if !s.full {
+			continue
+		}
+		first := wlLookupTable(s.table) && !s.repeated && !once[s.table]
+		if first {
+			once[s.table] = true
 			continue
 		}
 		_, byTable := bud.full[s.table]
 		_, byAlias := bud.full[s.alias]
-		assert.True(t, byTable || byAlias, "%s: reads %s whole\n%s", label, cmp.Or(s.table, s.alias), plan.text)
+		assert.True(t, byTable || byAlias, "%s: reads %s whole\n%s", label, s.table, plan.text)
 	}
 	for _, index := range bud.indexes {
 		assert.True(t, used[index], "%s: reads no row through %s\n%s", label, index, plan.text)
@@ -178,13 +198,10 @@ func (x wlExplainer) plans(t testing.TB, query string, args []any) map[string]wl
 	t.Helper()
 	ctx := t.Context()
 	if x.engine.Kind == SQLite {
-		var details []string
-		for _, row := range dbtest.QueryRows[[]any](t, x.db, "EXPLAIN QUERY PLAN "+query, args...) {
-			detail, ok := row[3].(string)
-			require.True(t, ok, "a plan's detail is text: %T", row[3])
-			details = append(details, detail)
-		}
-		plans := map[string]wlPlan{"plan": sqlitePlan(details)}
+		steps := sqlitePlanNodes(t, x.db, query, args)
+		aliases := sqlTableAliases(t, query)
+		plan := sqlitePlan(t, steps, aliases)
+		plans := map[string]wlPlan{"plan": plan}
 		return plans
 	}
 	require.Contains(t, []Kind{Postgres, Cockroach}, x.engine.Kind, "the %s engine has no plans", x.engine.Kind)
@@ -199,10 +216,14 @@ func (x wlExplainer) plans(t testing.TB, query string, args []any) map[string]wl
 		return lines
 	}
 	explain, read := "EXPLAIN (ANALYZE, BUFFERS OFF, FORMAT JSON) ", func(lines []string, generic bool) wlPlan {
-		return postgresPlan(t, strings.Join(lines, "\n"), generic)
+		plan := postgresPlan(t, strings.Join(lines, "\n"), generic)
+		return plan
 	}
 	if x.engine.Kind == Cockroach {
-		explain, read = "EXPLAIN ANALYZE ", func(lines []string, generic bool) wlPlan { return cockroachPlan(t, lines, generic) }
+		explain, read = "EXPLAIN ANALYZE ", func(lines []string, generic bool) wlPlan {
+			plan := cockroachPlan(t, lines, generic)
+			return plan
+		}
 	}
 
 	out := map[string]wlPlan{}
@@ -242,7 +263,10 @@ func (x wlExplainer) plans(t testing.TB, query string, args []any) map[string]wl
 	lines := simple(explain+execute, args)
 	// CockroachDB's plan says its type; PostgreSQL counts the generic plans
 	// a prepared statement ran.
-	generic := slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, "plan type: generic") })
+	generic := slices.ContainsFunc(lines, func(line string) bool {
+		hasPrefix := strings.HasPrefix(line, "plan type: generic")
+		return hasPrefix
+	})
 	if x.engine.Kind == Postgres {
 		counts := simple("SELECT generic_plans FROM pg_prepared_statements WHERE name = 'wl_plan'", nil)
 		require.Len(t, counts, 1)
@@ -278,7 +302,8 @@ func wlTextArray(text string) []string {
 			element.WriteRune(r)
 		}
 	}
-	return append(out, element.String())
+	out = append(out, element.String())
+	return out
 }
 
 func wlFirstColumn(t testing.TB, rows *sql.Rows) []string {
@@ -295,9 +320,9 @@ func wlFirstColumn(t testing.TB, rows *sql.Rows) []string {
 }
 
 // keep writes plan to the WorkloadPlansEnv directory, when it is set, as
-// <engine>/<case>.<statement>.<kind>.txt: the rows it read (-1 where the
-// engine does not say), its summary, then the plan as the engine printed
-// it.
+// <engine>/<case>.<statement>.<kind>.txt: the rows it read and those of
+// lookup tables among them (-1 where the engine does not say), its
+// summary, then the plan as the engine printed it.
 func (x wlExplainer) keep(t testing.TB, name, statement, kind string, plan wlPlan) {
 	t.Helper()
 	dir := os.Getenv(WorkloadPlansEnv)
@@ -306,7 +331,7 @@ func (x wlExplainer) keep(t testing.TB, name, statement, kind string, plan wlPla
 	}
 	dir = filepath.Join(dir, string(x.engine.Kind))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	body := fmt.Sprintf("rows read: %.0f, sorts: %d, generic: %t\n\n", plan.read, len(plan.sorts), plan.generic) + plan.text + "\n"
+	body := fmt.Sprintf("rows read: %.0f, of lookup tables: %.0f, sorts: %d, generic: %t\n\n", plan.read, plan.lookups, len(plan.sorts), plan.generic) + plan.text + "\n"
 	if plan.raw != plan.text {
 		body += "\n" + plan.raw + "\n"
 	}
@@ -314,39 +339,154 @@ func (x wlExplainer) keep(t testing.TB, name, statement, kind string, plan wlPla
 	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644))
 }
 
-// sqlitePlan reads EXPLAIN QUERY PLAN's details: SEARCH is a read bounded
-// by an index's leading columns, SCAN a read of a whole table or index,
-// and USE TEMP B-TREE a sort. A SCAN of a co-routine or a materialized
-// view (a CTE or subquery the plan builds first) or of a virtual table
-// reads no table.
-func sqlitePlan(details []string) wlPlan {
+// sqlitePlan reads EXPLAIN QUERY PLAN's steps: SEARCH is a read bounded by
+// an index's leading columns, SCAN a read of a whole table or index, and
+// USE TEMP B-TREE a sort. A SCAN of a co-routine or a materialized view (a
+// CTE or subquery the plan builds first) or of a virtual table reads no
+// table. A read names the alias the statement gives its table, which
+// aliases (sqlTableAliases) resolves. SQLite joins by nested loops, the
+// reads under one step its loops from the outermost in, so a read after
+// another under the same step, or under a correlated subquery, which runs
+// for each row of the query around it, is repeated. A SCAN or SEARCH the
+// patterns do not read fails the test rather than go unjudged.
+func sqlitePlan(t testing.TB, steps []sqlitePlanNode, aliases map[string]string) wlPlan {
+	t.Helper()
 	search := regexp.MustCompile(`^SEARCH (\S+)(?: EXISTS)? USING (?:COVERING INDEX (\S+)|INDEX (\S+)|(INTEGER PRIMARY KEY))`)
 	scan := regexp.MustCompile(`^SCAN (\S+)(?: USING (?:COVERING )?INDEX (\S+))?$`)
+	virtual := regexp.MustCompile(`^SCAN \S+(?: EXISTS)? VIRTUAL TABLE`)
 	built := regexp.MustCompile(`^(?:CO-ROUTINE|MATERIALIZE) (\S+)`)
+	byID := map[int64]sqlitePlanNode{}
 	derived := map[string]bool{}
-	for _, d := range details {
-		m := built.FindStringSubmatch(d)
+	for _, s := range steps {
+		byID[s.id] = s
+		m := built.FindStringSubmatch(s.detail)
 		if m != nil {
 			derived[m[1]] = true
 		}
 	}
-	text := strings.Join(details, "\n")
-	plan := wlPlan{raw: text, text: text, read: -1}
-	for _, d := range details {
-		switch {
-		case strings.HasPrefix(d, "USE TEMP B-TREE"):
-			plan.sorts = append(plan.sorts, d)
-		case search.MatchString(d):
-			m := search.FindStringSubmatch(d)
-			plan.scans = append(plan.scans, wlScan{alias: m[1], index: m[2] + m[3] + m[4]})
-		case scan.MatchString(d):
-			m := scan.FindStringSubmatch(d)
-			if !derived[m[1]] {
-				plan.scans = append(plan.scans, wlScan{alias: m[1], index: m[2], full: true})
+	correlated := func(s sqlitePlanNode) bool {
+		parent, ok := byID[s.parent]
+		for ok {
+			if strings.HasPrefix(parent.detail, "CORRELATED ") {
+				return true
 			}
+			parent, ok = byID[parent.parent]
 		}
+		return false
+	}
+	tableOf := func(alias string) string {
+		table, ok := aliases[alias]
+		if ok {
+			return table
+		}
+		return alias
+	}
+
+	text := planText(steps)
+	plan := wlPlan{raw: text, text: text, read: -1, lookups: -1}
+	// looped are the steps a read has been found under: a later read there
+	// is a loop inside it.
+	looped := map[int64]bool{}
+	for _, s := range steps {
+		d := s.detail
+		if strings.HasPrefix(d, "USE TEMP B-TREE") {
+			plan.sorts = append(plan.sorts, d)
+			continue
+		}
+		if !strings.HasPrefix(d, "SCAN ") && !strings.HasPrefix(d, "SEARCH ") {
+			continue
+		}
+		repeated := looped[s.parent] || correlated(s)
+		looped[s.parent] = true
+		m := search.FindStringSubmatch(d)
+		if m != nil {
+			read := wlScan{table: tableOf(m[1]), alias: m[1], index: m[2] + m[3] + m[4], repeated: repeated}
+			plan.scans = append(plan.scans, read)
+			continue
+		}
+		m = scan.FindStringSubmatch(d)
+		if m != nil && derived[m[1]] {
+			continue
+		}
+		if m != nil {
+			read := wlScan{table: tableOf(m[1]), alias: m[1], index: m[2], full: true, repeated: repeated}
+			plan.scans = append(plan.scans, read)
+			continue
+		}
+		require.True(t, virtual.MatchString(d), "a plan step the workload does not read: %s\n%s", d, text)
 	}
 	return plan
+}
+
+// sqlTableAliases are the aliases query gives its tables, each with the
+// table it names: after FROM, JOIN or a FROM list's comma, a table's name,
+// then AS and an alias or an alias alone. A subquery's or a table
+// function's alias names no table. An alias naming two tables fails the
+// test: a read under it would name either.
+func sqlTableAliases(t testing.TB, query string) map[string]string {
+	t.Helper()
+	tokens := regexp.MustCompile(`"(?:[^"]|"")*"|'(?:[^']|'')*'|\w+|\S`).FindAllString(query, -1)
+	at := func(i int) string {
+		if i < len(tokens) {
+			token := tokens[i]
+			return token
+		}
+		return ""
+	}
+	aliases := map[string]string{}
+	for i, token := range tokens {
+		keyword := strings.ToUpper(token)
+		if keyword != "FROM" && keyword != "JOIN" {
+			continue
+		}
+		next := i + 1
+		for {
+			table, isTable := sqlName(at(next))
+			matched := !isTable || at(next+1) == "("
+			if matched {
+				break
+			}
+			next++
+			s := at(next)
+			if strings.EqualFold(s, "AS") {
+				next++
+			}
+			alias, isAlias := sqlName(at(next))
+			if isAlias {
+				named, seen := aliases[alias]
+				require.False(t, seen && named != table, "alias %s names %s and %s: %s", alias, named, table, query)
+				aliases[alias] = table
+				next++
+			}
+			s = at(next)
+			if s != "," {
+				break
+			}
+			next++
+		}
+	}
+	return aliases
+}
+
+// sqlName is the name token spells, unquoted, and whether it spells one: a
+// quoted identifier, or a bare word that is no keyword a table's name or
+// alias can be followed by.
+func sqlName(token string) (string, bool) {
+	if strings.HasPrefix(token, `"`) {
+		name := strings.ReplaceAll(strings.Trim(token, `"`), `""`, `"`)
+		return name, true
+	}
+	word := regexp.MustCompile(`^[A-Za-z_]\w*$`).MatchString(token)
+	if !word {
+		return "", false
+	}
+	follows := []string{"WHERE", "ON", "USING", "JOIN", "LEFT", "RIGHT", "INNER", "CROSS", "FULL", "OUTER", "NATURAL",
+		"GROUP", "ORDER", "LIMIT", "OFFSET", "UNION", "EXCEPT", "INTERSECT", "WINDOW", "HAVING", "INDEXED", "NOT", "RETURNING", "SET", "SELECT", "VALUES", "AS"}
+	keyword := slices.Contains(follows, strings.ToUpper(token))
+	if keyword {
+		return "", false
+	}
+	return token, true
 }
 
 // pgNode is a node of PostgreSQL's EXPLAIN (ANALYZE, FORMAT JSON).
@@ -376,7 +516,8 @@ func (n pgNode) blocking() bool {
 	case "Sort", "Hash":
 		return true
 	case "Aggregate":
-		return n.Strategy != "Sorted"
+		blocking := n.Strategy != "Sorted"
+		return blocking
 	}
 	return false
 }
@@ -384,9 +525,12 @@ func (n pgNode) blocking() bool {
 // postgresPlan reads PostgreSQL's EXPLAIN (ANALYZE, FORMAT JSON): a Seq
 // Scan reads its table whole, an index scan reads through its index, a
 // Bitmap Heap Scan through the Bitmap Index Scan below it; a Sort or
-// Incremental Sort sorts. The rows its table scans produced and filtered
-// out are what it read. Each node a limit cannot stop early compares its
-// estimate with its rows, per loop as PostgreSQL reports both.
+// Incremental Sort sorts. A node runs once for each of its loops, and a
+// read of more than one loop is repeated. The rows its table scans
+// produced and filtered out, in every loop, are what it read, but the
+// largest loop of a read of each lookup table. Each node a limit cannot
+// stop early compares its estimate with its rows, per loop as PostgreSQL
+// reports both.
 func postgresPlan(t testing.TB, doc string, generic bool) wlPlan {
 	t.Helper()
 	var top []struct {
@@ -395,6 +539,9 @@ func postgresPlan(t testing.TB, doc string, generic bool) wlPlan {
 	require.NoError(t, json.Unmarshal([]byte(doc), &top), doc)
 	require.Len(t, top, 1, doc)
 	plan := wlPlan{raw: doc, generic: generic}
+	// once is each lookup table's largest loop, the one read of it that
+	// goes uncounted.
+	once := map[string]float64{}
 	var text strings.Builder
 	var walk func(n pgNode, depth int, limited bool)
 	walk = func(n pgNode, depth int, limited bool) {
@@ -413,19 +560,26 @@ func postgresPlan(t testing.TB, doc string, generic bool) wlPlan {
 		}
 		text.WriteString("\n")
 
+		repeated := n.ActualLoops > 1
 		switch n.NodeType {
 		case "Seq Scan":
-			plan.scans = append(plan.scans, wlScan{table: n.Relation, alias: n.Alias, full: true})
+			plan.scans = append(plan.scans, wlScan{table: n.Relation, alias: n.Alias, full: true, repeated: repeated})
 		case "Index Scan", "Index Only Scan":
-			plan.scans = append(plan.scans, wlScan{table: n.Relation, alias: n.Alias, index: n.Index})
+			plan.scans = append(plan.scans, wlScan{table: n.Relation, alias: n.Alias, index: n.Index, repeated: repeated})
 		case "Bitmap Index Scan":
-			plan.scans = append(plan.scans, wlScan{index: n.Index})
+			plan.scans = append(plan.scans, wlScan{index: n.Index, repeated: repeated})
 		case "Sort", "Incremental Sort":
 			plan.sorts = append(plan.sorts, n.NodeType)
 		}
 		switch n.NodeType {
 		case "Seq Scan", "Index Scan", "Index Only Scan", "Bitmap Heap Scan":
-			plan.read += (n.ActualRows + n.RemovedFilter + n.RemovedRecheck) * n.ActualLoops
+			loop := n.ActualRows + n.RemovedFilter + n.RemovedRecheck
+			read := loop * n.ActualLoops
+			plan.read += read
+			if wlLookupTable(n.Relation) {
+				plan.lookups += read
+				once[n.Relation] = max(once[n.Relation], loop)
+			}
 		}
 		if !limited && n.ActualLoops > 0 && n.NodeType != "Bitmap Index Scan" {
 			plan.estimates = append(plan.estimates, wlEstimate{node: n.NodeType + " " + cmp.Or(n.Alias, n.Relation), estimated: n.PlanRows, actual: n.ActualRows})
@@ -436,6 +590,10 @@ func postgresPlan(t testing.TB, doc string, generic bool) wlPlan {
 		}
 	}
 	walk(top[0].Plan, 0, false)
+	for _, loop := range once {
+		plan.read -= loop
+		plan.lookups -= loop
+	}
 	plan.text = strings.TrimSuffix(text.String(), "\n")
 	return plan
 }
@@ -445,8 +603,10 @@ func postgresPlan(t testing.TB, doc string, generic bool) wlPlan {
 // a table attribute (t@index) reads through that index, whole when its
 // spans are FULL SCAN; a sort or top-k sorts. The KV rows its nodes decoded
 // are what it read, but those of a join that fetches again the rows its
-// input read. Each node a limit cannot stop early compares its estimated
-// row count with its actual one.
+// input read and the largest scan of each lookup table: a scan reads its
+// spans once, and a lookup join, which reads a table for each row of its
+// input, is no one read. Each node a limit cannot stop early compares its
+// estimated row count with its actual one.
 func cockroachPlan(t testing.TB, lines []string, generic bool) wlPlan {
 	t.Helper()
 	text := strings.Join(lines, "\n")
@@ -470,11 +630,13 @@ func cockroachPlan(t testing.TB, lines []string, generic bool) wlPlan {
 	var open []*crdbNode
 	number := func(s string) (float64, bool) {
 		f, err := strconv.ParseFloat(strings.ReplaceAll(strings.Fields(s)[0], ",", ""), 64)
-		return f, err == nil
+		ok := err == nil
+		return f, ok
 	}
 	for _, line := range lines {
 		prefix, name, isNode := strings.Cut(line, "• ")
-		if isNode && strings.Trim(prefix, "│├└─ ") == "" {
+		matched := isNode && strings.Trim(prefix, "│├└─ ") == ""
+		if matched {
 			n := &crdbNode{name: name, column: len([]rune(prefix))}
 			for len(open) > 0 && open[len(open)-1].column >= n.column {
 				open = open[:len(open)-1]
@@ -500,7 +662,8 @@ func cockroachPlan(t testing.TB, lines []string, generic bool) wlPlan {
 			continue
 		}
 		n := nodes[len(nodes)-1]
-		switch key, value := m[1], m[2]; key {
+		key, value := m[1], m[2]
+		switch key {
 		case "table":
 			n.table, n.index, _ = strings.Cut(value, "@")
 		case "spans":
@@ -536,9 +699,19 @@ func cockroachPlan(t testing.TB, lines []string, generic bool) wlPlan {
 			refetches[p] = true
 		}
 	}
+	// once is each lookup table's largest scan, the one read of it that goes
+	// uncounted.
+	once := map[string]float64{}
 	for _, n := range nodes {
-		if !refetches[n] {
+		counted := !refetches[n]
+		if counted {
 			plan.read += n.decoded
+		}
+		if counted && wlLookupTable(n.table) {
+			plan.lookups += n.decoded
+		}
+		if counted && wlLookupTable(n.table) && strings.HasPrefix(n.name, "scan") {
+			once[n.table] = max(once[n.table], n.decoded)
 		}
 		if n.table != "" {
 			plan.scans = append(plan.scans, wlScan{table: n.table, alias: n.table, index: n.index, full: n.full})
@@ -546,6 +719,10 @@ func cockroachPlan(t testing.TB, lines []string, generic bool) wlPlan {
 		if n.estimated != nil && n.actual != nil && !n.limited {
 			plan.estimates = append(plan.estimates, wlEstimate{node: n.name + " " + n.table, estimated: *n.estimated, actual: *n.actual})
 		}
+	}
+	for _, scanned := range once {
+		plan.read -= scanned
+		plan.lookups -= scanned
 	}
 	return plan
 }

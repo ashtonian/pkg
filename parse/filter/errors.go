@@ -47,7 +47,7 @@ const (
 
 // Codes returns the codes defined by this package.
 func Codes() []core.Code {
-	return []core.Code{
+	codes := []core.Code{
 		ECodeQueryTooExpensive, ECodeInvalidArray, ECodeInputTooLarge, ECodeCursorTooLarge,
 		ECodeUnknownField, ECodeInvalidOperator, ECodeValueTypeMismatch,
 		ECodeDepthExceeded, ECodeSortFieldNotAllowed,
@@ -57,6 +57,7 @@ func Codes() []core.Code {
 		ECodeInvalidGeoCoords, ECodeInvalidDistance, ECodeInvalidGeoPolygon, ECodeGeoNotSupported,
 		ECodeInvalidUUID, ECodeInvalidListParam,
 	}
+	return codes
 }
 
 // ErrUnsupportedDialect is what application SQL, such as a computed column's
@@ -68,11 +69,13 @@ var ErrUnsupportedDialect = errors.New("unsupported SQL dialect")
 // two cannot disagree.
 func fieldError(code core.Code, name, problem string, opts ...core.ErrorOption) *core.ParseError {
 	all := append([]core.ErrorOption{core.WithField(name)}, opts...)
-	return core.NewError(code, fmt.Sprintf("field '%s': %s", name, problem), all...)
+	parseError := core.NewError(code, fmt.Sprintf("field '%s': %s", name, problem), all...)
+	return parseError
 }
 
 // valueMismatch is E2073 for a request value field cannot hold, naming the
 // field, caused by cause.
 func valueMismatch(field *FieldSchema, cause error) *core.ParseError {
-	return fieldError(ECodeValueTypeMismatch, field.ExternalName, cause.Error(), core.WithCause(cause))
+	mismatch := fieldError(ECodeValueTypeMismatch, field.ExternalName, cause.Error(), core.WithCause(cause))
+	return mismatch
 }

@@ -63,15 +63,18 @@ func DecodeKey[T any](ctx context.Context, key string, value any, opts ...Option
 	case err != nil:
 		return nil, err
 	case refused == nil:
-		return result.(*T), nil
+		p := result.(*T)
+		return p, nil
 	case len(refused.Refused) > 0:
 		keys := make([]*KeyError, len(refused.Refused))
 		for i := range refused.Refused {
 			keys[i] = &refused.Refused[i]
 		}
-		return nil, joinKeyErrors(keys)
+		err = joinKeyErrors(keys)
+		return nil, err
 	}
-	return nil, newKeyError(c.schema, edits[0].path, false, refused.Err)
+	err = newKeyError(c.schema, edits[0].path, false, refused.Err)
+	return nil, err
 }
 
 // CanonicalKey returns key spelled the one way this package prints it, for
@@ -99,7 +102,8 @@ func CanonicalKey[T any](key string) (string, error) {
 	if ke != nil {
 		return "", ke
 	}
-	return p.String(), nil
+	canonicalKey := p.String()
+	return canonicalKey, nil
 }
 
 // DecodeEdits returns the configuration a batch of edits makes of a
@@ -168,7 +172,8 @@ func DecodeEdits[T any](ctx context.Context, baseline *T, edits map[string]any, 
 	case refused != nil:
 		return nil, refused
 	}
-	return result.(*T), nil
+	p := result.(*T)
+	return p, nil
 }
 
 // EditsError is a batch of edits DecodeEdits refuses. Refused holds every
@@ -213,7 +218,8 @@ func (e *EditsError) Error() string {
 			b.WriteString("the configuration of keys " + strings.Join(e.Keys, ", ") + " is invalid")
 		}
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
 func (e *EditsError) Unwrap() []error {
@@ -243,10 +249,12 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 		return nil, err
 	}
 	l := &loader{k: koanf.New("."), root: t, schema: root}
-	if _, err := l.addSchemaDefaults(o); err != nil {
+	_, err = l.addSchemaDefaults(o)
+	if err != nil {
 		return nil, err
 	}
-	if err := l.addFlat("WithDefaults", o.defaults, constant(Source{Kind: SourceDefaults})); err != nil {
+	err = l.addFlat("WithDefaults", o.defaults, constant(Source{Kind: SourceDefaults}))
+	if err != nil {
 		return nil, err
 	}
 	checker := &keyChecker{root: t, schema: root, defaults: l.k.Raw(), unkeyed: l.unkeyed, options: o}
@@ -313,7 +321,8 @@ func keyErrorValues(errs []*KeyError) []KeyError {
 
 // defaultsTree is a copy of the defaults' tree.
 func (c *keyChecker) defaultsTree() map[string]any {
-	return deepcopy.Value(reflect.ValueOf(c.defaults)).Interface().(map[string]any)
+	defaultsTree := deepcopy.Value(reflect.ValueOf(c.defaults)).Interface().(map[string]any)
+	return defaultsTree
 }
 
 // baselineTree is cfg's tree, as a source carrying it whole would merge:
@@ -323,7 +332,8 @@ func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, unkeyedSec
 	w := keyWalk{schema: c.schema}
 	tree := w.section(c.root, deepcopy.Value(cfg), nil)
 	if len(w.noText) > 0 {
-		return nil, nil, fmt.Errorf("config: the baseline holds values that do not marshal to text: %s", keyList(w.noText))
+		err := fmt.Errorf("config: the baseline holds values that do not marshal to text: %s", keyList(w.noText))
+		return nil, nil, err
 	}
 	base := settled(tree).(map[string]any)
 	var unkeyed unkeyedSections
@@ -347,7 +357,8 @@ func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed un
 			unknown.Keys = append(unknown.Keys, unusedKey(c.schema, tree, name))
 		}
 	}
-	return out.Interface(), unknown, validation
+	result = out.Interface()
+	return result, unknown, validation
 }
 
 // decodeTree decodes tree, a tree as the merge holds it, into a new *T with
@@ -362,7 +373,8 @@ func (c *keyChecker) decodeTree(tree map[string]any, unkeyed unkeyedSections) (o
 	out = reflect.New(c.root)
 	md, err = c.options.decodeInput(c.schema, tree, out.Interface(), nil)
 	if err != nil {
-		return reflect.Value{}, md, fmt.Errorf("%w: %w", ErrValidation, err)
+		err = fmt.Errorf("%w: %w", ErrValidation, err)
+		return reflect.Value{}, md, err
 	}
 	unkeyed.apply(c.schema, out.Elem())
 	return out, md, nil

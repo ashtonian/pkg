@@ -13,7 +13,8 @@ import (
 // a document of it holds is the type's own business. A nil type is false.
 func CustomJSON(t reflect.Type) bool {
 	unmarshalers := shapes.JSONUnmarshalers()
-	return MarshalsJSON(t) || implementsOnValueOrPointer(t, unmarshalers[:]...)
+	customJSON := MarshalsJSON(t) || implementsOnValueOrPointer(t, unmarshalers[:]...)
+	return customJSON
 }
 
 // MarshalsJSON reports a type that encodes itself as JSON: CustomJSON's
@@ -21,7 +22,8 @@ func CustomJSON(t reflect.Type) bool {
 // pointer. A nil type is false.
 func MarshalsJSON(t reflect.Type) bool {
 	marshalers := shapes.JSONMarshalers()
-	return implementsOnValueOrPointer(t, marshalers[:]...)
+	marshalsJSON := implementsOnValueOrPointer(t, marshalers[:]...)
+	return marshalsJSON
 }
 
 // implementsOnValueOrPointer reports t or *t implementing one of ifaces, as
@@ -31,7 +33,8 @@ func implementsOnValueOrPointer(t reflect.Type, ifaces ...reflect.Type) bool {
 		return false
 	}
 	for _, iface := range ifaces {
-		if t.Implements(iface) || reflect.PointerTo(t).Implements(iface) {
+		matched := t.Implements(iface) || reflect.PointerTo(t).Implements(iface)
+		if matched {
 			return true
 		}
 	}

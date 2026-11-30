@@ -62,7 +62,7 @@ func main() {
 // scope reports whether a path is read: every path outside the skipped prefixes, and
 // under them only the files with a kept suffix.
 func scope(skip, keep []string) func(string) bool {
-	return func(path string) bool {
+	fn := func(path string) bool {
 		for _, prefix := range skip {
 			if !strings.HasPrefix(path, prefix) {
 				continue
@@ -76,4 +76,5 @@ func scope(skip, keep []string) func(string) bool {
 		}
 		return true
 	}
+	return fn
 }

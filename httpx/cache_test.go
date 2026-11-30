@@ -38,13 +38,15 @@ func (o *origin) RoundTrip(r *http.Request) (*http.Response, error) {
 func (o *origin) count() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return len(o.requests)
+	count := len(o.requests)
+	return count
 }
 
 func (o *origin) last() *http.Request {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.requests[len(o.requests)-1]
+	last := o.requests[len(o.requests)-1]
+	return last
 }
 
 // reply builds a response dated now with the given status, headers and body.
@@ -53,7 +55,8 @@ func reply(status int, body string, kv ...string) *http.Response {
 	for i := 0; i+1 < len(kv); i += 2 {
 		h.Add(kv[i], kv[i+1])
 	}
-	return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body))}
+	response := &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body))}
+	return response
 }
 
 func newCache(t *testing.T, o *origin, opts ...CacheOption) *CacheTransport {
@@ -80,7 +83,8 @@ func get(t *testing.T, rt http.RoundTripper, target string, kv ...string) (int, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode, string(b), resp.Header
+	s := string(b)
+	return resp.StatusCode, s, resp.Header
 }
 
 const itemsURL = "https://api.example.com/items"
@@ -88,26 +92,32 @@ const itemsURL = "https://api.example.com/items"
 func TestCacheFreshHitAndExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(n int, r *http.Request) *http.Response {
-			if r.Header.Get("If-None-Match") == `"v1"` {
-				return reply(http.StatusNotModified, "", "Cache-Control", "max-age=60", "ETag", `"v1"`)
+			ifNoneMatch := r.Header.Get("If-None-Match")
+			if ifNoneMatch == `"v1"` {
+				respond := reply(http.StatusNotModified, "", "Cache-Control", "max-age=60", "ETag", `"v1"`)
+				return respond
 			}
-			return reply(200, "body-v1", "Cache-Control", "max-age=60", "ETag", `"v1"`)
+			respond := reply(200, "body-v1", "Cache-Control", "max-age=60", "ETag", `"v1"`)
+			return respond
 		}}
 		ct := newCache(t, o)
 
 		get(t, ct, itemsURL)
 		time.Sleep(30 * time.Second)
 		status, body, h := get(t, ct, itemsURL)
-		if o.count() != 1 || status != 200 || body != "body-v1" {
+		count := o.count()
+		if count != 1 || status != 200 || body != "body-v1" {
 			t.Fatalf("fresh hit expected, origin saw %d requests", o.count())
 		}
-		if h.Get("Age") != "30" || h.Get("Cache-Status") != "httpx; hit" {
+		unexpected := h.Get("Age") != "30" || h.Get("Cache-Status") != "httpx; hit"
+		if unexpected {
 			t.Errorf("Age=%q Cache-Status=%q", h.Get("Age"), h.Get("Cache-Status"))
 		}
 
 		time.Sleep(31 * time.Second) // now stale
 		status, body, _ = get(t, ct, itemsURL)
-		if o.count() != 2 || o.last().Header.Get("If-None-Match") != `"v1"` {
+		unexpected = o.count() != 2 || o.last().Header.Get("If-None-Match") != `"v1"`
+		if unexpected {
 			t.Fatalf("stale entry should be revalidated with its validator")
 		}
 		if status != 200 || body != "body-v1" {
@@ -119,18 +129,23 @@ func TestCacheFreshHitAndExpiry(t *testing.T) {
 func TestCacheValidatorOnlyResponsesRevalidateEveryTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(_ int, r *http.Request) *http.Response {
-			if r.Header.Get("If-None-Match") == `"e"` {
-				return reply(http.StatusNotModified, "", "ETag", `"e"`)
+			ifNoneMatch := r.Header.Get("If-None-Match")
+			if ifNoneMatch == `"e"` {
+				respond := reply(http.StatusNotModified, "", "ETag", `"e"`)
+				return respond
 			}
-			return reply(200, "payload", "ETag", `"e"`)
+			respond := reply(200, "payload", "ETag", `"e"`)
+			return respond
 		}}
 		ct := newCache(t, o)
 		for range 3 {
-			if _, body, _ := get(t, ct, itemsURL); body != "payload" {
+			_, body, _ := get(t, ct, itemsURL)
+			if body != "payload" {
 				t.Fatalf("body = %q", body)
 			}
 		}
-		if o.count() != 3 {
+		count := o.count()
+		if count != 3 {
 			t.Fatalf("each use must revalidate, origin saw %d", o.count())
 		}
 	})
@@ -139,31 +154,39 @@ func TestCacheValidatorOnlyResponsesRevalidateEveryTime(t *testing.T) {
 func TestCacheNotModifiedMergesHeaders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(n int, r *http.Request) *http.Response {
-			if r.Header.Get("If-None-Match") == `"e"` {
-				return reply(http.StatusNotModified, "", "Cache-Control", "max-age=100", "ETag", `"e"`,
+			ifNoneMatch := r.Header.Get("If-None-Match")
+			if ifNoneMatch == `"e"` {
+				respond := reply(http.StatusNotModified, "", "Cache-Control", "max-age=100", "ETag", `"e"`,
 					"X-Version", "2", "Content-Length", "0")
+				return respond
 			}
-			return reply(200, "payload", "Cache-Control", "max-age=10", "ETag", `"e"`,
+			respond := reply(200, "payload", "Cache-Control", "max-age=10", "ETag", `"e"`,
 				"X-Version", "1", "Content-Length", "7")
+			return respond
 		}}
 		ct := newCache(t, o)
 
 		get(t, ct, itemsURL)
 		time.Sleep(11 * time.Second)
 		_, body, h := get(t, ct, itemsURL)
-		if o.count() != 2 || body != "payload" {
+		count := o.count()
+		if count != 2 || body != "payload" {
 			t.Fatalf("stale entry should revalidate and keep its body, origin saw %d, body %q", o.count(), body)
 		}
-		if h.Get("X-Version") != "2" || h.Get("Content-Length") != "7" {
+		unexpected := h.Get("X-Version") != "2" || h.Get("Content-Length") != "7"
+		if unexpected {
 			t.Errorf("304 fields must replace stored ones except framing: X-Version=%q Content-Length=%q",
 				h.Get("X-Version"), h.Get("Content-Length"))
 		}
-		if h.Get("Cache-Status") != "httpx; fwd=stale; fwd-status=304" {
+		cacheStatus := h.Get("Cache-Status")
+		if cacheStatus != "httpx; fwd=stale; fwd-status=304" {
 			t.Errorf("Cache-Status = %q", h.Get("Cache-Status"))
 		}
 
 		time.Sleep(50 * time.Second) // fresh again under the 304's max-age=100
-		if _, _, h = get(t, ct, itemsURL); o.count() != 2 || h.Get("Cache-Status") != "httpx; hit" {
+		_, _, h = get(t, ct, itemsURL)
+		unexpected = o.count() != 2 || h.Get("Cache-Status") != "httpx; hit"
+		if unexpected {
 			t.Fatalf("the 304's freshness should apply, origin saw %d, Cache-Status %q", o.count(), h.Get("Cache-Status"))
 		}
 	})
@@ -192,12 +215,14 @@ func TestCacheResponseDirectives(t *testing.T) {
 							kv[i] = time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)
 						}
 					}
-					return reply(200, "b", kv...)
+					respond := reply(200, "b", kv...)
+					return respond
 				}}
 				ct := newCache(t, o)
 				get(t, ct, itemsURL)
 				get(t, ct, itemsURL)
-				if o.count() != tt.wantCalls {
+				count := o.count()
+				if count != tt.wantCalls {
 					t.Fatalf("origin requests = %d, want %d", o.count(), tt.wantCalls)
 				}
 			})
@@ -224,13 +249,15 @@ func TestCacheRequestDirectives(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := &origin{respond: func(int, *http.Request) *http.Response {
-					return reply(200, "b", "Cache-Control", "max-age=60", "ETag", `"v"`)
+					respond := reply(200, "b", "Cache-Control", "max-age=60", "ETag", `"v"`)
+					return respond
 				}}
 				ct := newCache(t, o)
 				get(t, ct, itemsURL)
 				time.Sleep(tt.after)
 				get(t, ct, itemsURL, tt.probe...)
-				if o.count() != tt.wantCalls {
+				count := o.count()
+				if count != tt.wantCalls {
 					t.Fatalf("origin requests = %d, want %d", o.count(), tt.wantCalls)
 				}
 			})
@@ -241,13 +268,15 @@ func TestCacheRequestDirectives(t *testing.T) {
 func TestCacheMustRevalidateForbidsStale(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(int, *http.Request) *http.Response {
-			return reply(200, "b", "Cache-Control", "max-age=10, must-revalidate", "ETag", `"v"`)
+			respond := reply(200, "b", "Cache-Control", "max-age=10, must-revalidate", "ETag", `"v"`)
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL)
 		time.Sleep(20 * time.Second)
 		get(t, ct, itemsURL, "Cache-Control", "max-stale=3600")
-		if o.count() != 2 {
+		count := o.count()
+		if count != 2 {
 			t.Fatal("must-revalidate must win over max-stale")
 		}
 	})
@@ -256,17 +285,21 @@ func TestCacheMustRevalidateForbidsStale(t *testing.T) {
 func TestCacheOnlyIfCached(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(int, *http.Request) *http.Response {
-			return reply(200, "b", "Cache-Control", "max-age=60")
+			respond := reply(200, "b", "Cache-Control", "max-age=60")
+			return respond
 		}}
 		ct := newCache(t, o)
-		if status, _, _ := get(t, ct, itemsURL, "Cache-Control", "only-if-cached"); status != http.StatusGatewayTimeout {
-			t.Fatalf("empty cache: status %d, want 504", status)
+		n, _, _ := get(t, ct, itemsURL, "Cache-Control", "only-if-cached")
+		if n != http.StatusGatewayTimeout {
+			t.Fatalf("empty cache: status %d, want 504", n)
 		}
 		get(t, ct, itemsURL)
-		if status, _, _ := get(t, ct, itemsURL, "Cache-Control", "only-if-cached"); status != 200 {
-			t.Fatalf("stored: status %d, want 200", status)
+		count, _, _ := get(t, ct, itemsURL, "Cache-Control", "only-if-cached")
+		if count != 200 {
+			t.Fatalf("stored: status %d, want 200", count)
 		}
-		if o.count() != 1 {
+		oCount := o.count()
+		if oCount != 1 {
 			t.Fatalf("only-if-cached must never reach the origin, saw %d", o.count())
 		}
 	})
@@ -275,12 +308,14 @@ func TestCacheOnlyIfCached(t *testing.T) {
 func TestCacheAgeHeaderShortensFreshness(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(int, *http.Request) *http.Response {
-			return reply(200, "b", "Cache-Control", "max-age=60", "Age", "60")
+			respond := reply(200, "b", "Cache-Control", "max-age=60", "Age", "60")
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL)
 		get(t, ct, itemsURL)
-		if o.count() != 2 {
+		count := o.count()
+		if count != 2 {
 			t.Fatal("a response already 60s old with max-age=60 is stale on arrival")
 		}
 	})
@@ -289,24 +324,31 @@ func TestCacheAgeHeaderShortensFreshness(t *testing.T) {
 func TestCacheBypassesRangeHeadAndConditionalRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(_ int, r *http.Request) *http.Response {
-			if r.Header.Get("Range") != "" {
-				return reply(http.StatusPartialContent, "par", "Cache-Control", "max-age=60", "Content-Range", "bytes 0-2/9")
+			header := r.Header.Get("Range")
+			if header != "" {
+				respond := reply(http.StatusPartialContent, "par", "Cache-Control", "max-age=60", "Content-Range", "bytes 0-2/9")
+				return respond
 			}
-			return reply(200, "full-body", "Cache-Control", "max-age=60", "ETag", `"full"`)
+			respond := reply(200, "full-body", "Cache-Control", "max-age=60", "ETag", `"full"`)
+			return respond
 		}}
 		ct := newCache(t, o)
 
-		if status, body, _ := get(t, ct, itemsURL, "Range", "bytes=0-2"); status != 206 || body != "par" {
-			t.Fatalf("range request: %d %q", status, body)
+		n, body, _ := get(t, ct, itemsURL, "Range", "bytes=0-2")
+		if n != 206 || body != "par" {
+			t.Fatalf("range request: %d %q", n, body)
 		}
-		if status, body, _ := get(t, ct, itemsURL); status != 200 || body != "full-body" {
-			t.Fatalf("a full request after a range must not see the partial body: %d %q", status, body)
+		count, body, _ := get(t, ct, itemsURL)
+		if count != 200 || body != "full-body" {
+			t.Fatalf("a full request after a range must not see the partial body: %d %q", count, body)
 		}
-		if status, body, _ := get(t, ct, itemsURL, "Range", "bytes=0-2"); status != 206 || body != "par" {
+		status, body, _ := get(t, ct, itemsURL, "Range", "bytes=0-2")
+		if status != 206 || body != "par" {
 			t.Fatalf("a range request must not be answered with the stored full body: %d %q", status, body)
 		}
 		get(t, ct, itemsURL, "If-None-Match", `"caller"`)
-		if got := o.last().Header.Get("If-None-Match"); got != `"caller"` {
+		got := o.last().Header.Get("If-None-Match")
+		if got != `"caller"` {
 			t.Fatalf("caller precondition replaced: %q", got)
 		}
 		req, _ := http.NewRequest(http.MethodHead, itemsURL, nil)
@@ -315,7 +357,8 @@ func TestCacheBypassesRangeHeadAndConditionalRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if o.count() != 5 {
+		oCount := o.count()
+		if oCount != 5 {
 			t.Fatalf("range, conditional and HEAD requests all go to the origin; saw %d", o.count())
 		}
 	})
@@ -324,14 +367,18 @@ func TestCacheBypassesRangeHeadAndConditionalRequests(t *testing.T) {
 func TestCacheVary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(_ int, r *http.Request) *http.Response {
-			return reply(200, "lang="+r.Header.Get("Accept-Language"), "Cache-Control", "max-age=60", "Vary", "Accept-Language")
+			respond := reply(200, "lang="+r.Header.Get("Accept-Language"), "Cache-Control", "max-age=60", "Vary", "Accept-Language")
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL, "Accept-Language", "en")
-		if _, body, _ := get(t, ct, itemsURL, "Accept-Language", "fr"); body != "lang=fr" {
+		_, body, _ := get(t, ct, itemsURL, "Accept-Language", "fr")
+		if body != "lang=fr" {
 			t.Fatalf("a French request received %q", body)
 		}
-		if _, body, _ := get(t, ct, itemsURL, "Accept-Language", "fr"); body != "lang=fr" || o.count() != 2 {
+		_, body, _ = get(t, ct, itemsURL, "Accept-Language", "fr")
+		unexpected := body != "lang=fr" || o.count() != 2
+		if unexpected {
 			t.Fatalf("the French variant should now be stored: %q after %d requests", body, o.count())
 		}
 	})
@@ -351,14 +398,18 @@ func TestCachePartitionsByIdentity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := &origin{respond: func(_ int, r *http.Request) *http.Response {
-					return reply(200, "for "+r.Header.Get(tt.header), "Cache-Control", "private, max-age=60")
+					respond := reply(200, "for "+r.Header.Get(tt.header), "Cache-Control", "private, max-age=60")
+					return respond
 				}}
 				ct := newCache(t, o, tt.opts...)
 				get(t, ct, itemsURL, tt.header, "alice")
-				if _, body, _ := get(t, ct, itemsURL, tt.header, "bob"); body != "for bob" {
+				_, body, _ := get(t, ct, itemsURL, tt.header, "bob")
+				if body != "for bob" {
 					t.Fatalf("bob received %q", body)
 				}
-				if _, body, _ := get(t, ct, itemsURL, tt.header, "alice"); body != "for alice" || o.count() != 2 {
+				_, body, _ = get(t, ct, itemsURL, tt.header, "alice")
+				unexpected := body != "for alice" || o.count() != 2
+				if unexpected {
 					t.Fatalf("alice's stored response: %q after %d requests", body, o.count())
 				}
 			})
@@ -369,7 +420,8 @@ func TestCachePartitionsByIdentity(t *testing.T) {
 func TestCachePreservesStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(int, *http.Request) *http.Response {
-			return reply(http.StatusNotFound, "missing", "Cache-Control", "max-age=60")
+			respond := reply(http.StatusNotFound, "missing", "Cache-Control", "max-age=60")
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL)
@@ -379,7 +431,8 @@ func TestCachePreservesStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != 404 || resp.Status != "404 Not Found" || o.count() != 1 {
+		unexpected := resp.StatusCode != 404 || resp.Status != "404 Not Found" || o.count() != 1
+		if unexpected {
 			t.Fatalf("stored 404 served as %d %q", resp.StatusCode, resp.Status)
 		}
 	})
@@ -420,7 +473,8 @@ func TestCacheSurfacesBodyReadErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if o.count() != 2 {
+		count := o.count()
+		if count != 2 {
 			t.Fatal("a truncated response must not be stored")
 		}
 	})
@@ -429,14 +483,17 @@ func TestCacheSurfacesBodyReadErrors(t *testing.T) {
 func TestCacheOversizedBodyPassesThrough(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(int, *http.Request) *http.Response {
-			return reply(200, "0123456789", "Cache-Control", "max-age=60")
+			respond := reply(200, "0123456789", "Cache-Control", "max-age=60")
+			return respond
 		}}
 		ct := newCache(t, o, WithMaxCacheBodyBytes(4))
-		if _, body, _ := get(t, ct, itemsURL); body != "0123456789" {
+		_, body, _ := get(t, ct, itemsURL)
+		if body != "0123456789" {
 			t.Fatalf("oversized body altered: %q", body)
 		}
 		get(t, ct, itemsURL)
-		if o.count() != 2 {
+		count := o.count()
+		if count != 2 {
 			t.Fatal("a body over the limit must not be stored")
 		}
 	})
@@ -446,9 +503,11 @@ func TestCacheUnsafeMethodsInvalidate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(_ int, r *http.Request) *http.Response {
 			if r.Method == http.MethodPost {
-				return reply(http.StatusCreated, "", "Location", "/items/7")
+				respond := reply(http.StatusCreated, "", "Location", "/items/7")
+				return respond
 			}
-			return reply(200, "b", "Cache-Control", "max-age=60")
+			respond := reply(200, "b", "Cache-Control", "max-age=60")
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL)
@@ -463,7 +522,8 @@ func TestCacheUnsafeMethodsInvalidate(t *testing.T) {
 
 		get(t, ct, itemsURL)
 		get(t, ct, itemsURL+"/7")
-		if o.count() != 5 {
+		count := o.count()
+		if count != 5 {
 			t.Fatalf("POST must invalidate the target and its Location; origin saw %d", o.count())
 		}
 	})
@@ -488,11 +548,14 @@ func TestCacheStaleIfError(t *testing.T) {
 				o := &origin{respond: func(n int, _ *http.Request) *http.Response {
 					if n == 1 {
 						if tt.name == "entry without a validator" {
-							return reply(200, "good", "Cache-Control", tt.cc)
+							respond := reply(200, "good", "Cache-Control", tt.cc)
+							return respond
 						}
-						return reply(200, "good", "Cache-Control", tt.cc, "ETag", `"g"`)
+						respond := reply(200, "good", "Cache-Control", tt.cc, "ETag", `"g"`)
+						return respond
 					}
-					return reply(http.StatusServiceUnavailable, "down")
+					respond := reply(http.StatusServiceUnavailable, "down")
+					return respond
 				}}
 				ct := newCache(t, o, tt.opts...)
 				get(t, ct, itemsURL)
@@ -511,10 +574,12 @@ func TestCacheStaleWhileRevalidateCoalesces(t *testing.T) {
 		release := make(chan struct{})
 		o := &origin{respond: func(n int, _ *http.Request) *http.Response {
 			if n == 1 {
-				return reply(200, "v1", "Cache-Control", "max-age=10, stale-while-revalidate=60", "ETag", `"1"`)
+				respond := reply(200, "v1", "Cache-Control", "max-age=10, stale-while-revalidate=60", "ETag", `"1"`)
+				return respond
 			}
 			<-release // background revalidations stay in flight
-			return reply(200, "v2", "Cache-Control", "max-age=10, stale-while-revalidate=60", "ETag", `"2"`)
+			respond := reply(200, "v2", "Cache-Control", "max-age=10, stale-while-revalidate=60", "ETag", `"2"`)
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL)
@@ -534,12 +599,14 @@ func TestCacheStaleWhileRevalidateCoalesces(t *testing.T) {
 			req.Header.Set("X-Reused", "yes") // callers may reuse a request once it returns
 		}
 		synctest.Wait()
-		if o.count() != 2 {
+		count := o.count()
+		if count != 2 {
 			t.Fatalf("5 stale hits must share one revalidation; origin saw %d", o.count())
 		}
 		close(release)
 		synctest.Wait()
-		if _, body, _ := get(t, ct, itemsURL); body != "v2" {
+		_, body, _ := get(t, ct, itemsURL)
+		if body != "v2" {
 			t.Fatalf("revalidated response not stored: %q", body)
 		}
 	})
@@ -549,16 +616,19 @@ func TestCacheCloseStopsRevalidation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(n int, r *http.Request) *http.Response {
 			if n == 1 {
-				return reply(200, "v1", "Cache-Control", "max-age=1, stale-while-revalidate=60", "ETag", `"1"`)
+				respond := reply(200, "v1", "Cache-Control", "max-age=1, stale-while-revalidate=60", "ETag", `"1"`)
+				return respond
 			}
 			<-r.Context().Done()
-			return reply(http.StatusServiceUnavailable, "")
+			respond := reply(http.StatusServiceUnavailable, "")
+			return respond
 		}}
 		ct := must(NewCacheTransport(o, nil))
 		get(t, ct, itemsURL)
 		time.Sleep(5 * time.Second)
 		get(t, ct, itemsURL) // starts a revalidation that blocks until cancelled
-		if err := ct.Close(); err != nil {
+		err := ct.Close()
+		if err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -567,16 +637,20 @@ func TestCacheCloseStopsRevalidation(t *testing.T) {
 func TestCacheStaleWhileRevalidateWithoutValidator(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &origin{respond: func(n int, _ *http.Request) *http.Response {
-			return reply(200, fmt.Sprintf("v%d", n), "Cache-Control", "max-age=10, stale-while-revalidate=60")
+			respond := reply(200, fmt.Sprintf("v%d", n), "Cache-Control", "max-age=10, stale-while-revalidate=60")
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL)
 		time.Sleep(20 * time.Second)
-		if _, body, _ := get(t, ct, itemsURL); body != "v1" {
+		_, body, _ := get(t, ct, itemsURL)
+		if body != "v1" {
 			t.Fatalf("stale body expected, got %q", body)
 		}
 		synctest.Wait()
-		if _, body, _ := get(t, ct, itemsURL); body != "v2" || o.count() != 2 {
+		_, body, _ = get(t, ct, itemsURL)
+		unexpected := body != "v2" || o.count() != 2
+		if unexpected {
 			t.Fatalf("background refresh should store v2: %q after %d requests", body, o.count())
 		}
 	})
@@ -590,18 +664,22 @@ func TestCacheRevalidationReappliesStoragePolicy(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := &origin{respond: func(n int, _ *http.Request) *http.Response {
 					if n != 2 {
-						return reply(200, "old", "Cache-Control", "max-age=0", "ETag", `"v1"`)
+						respond := reply(200, "old", "Cache-Control", "max-age=0", "ETag", `"v1"`)
+						return respond
 					}
 					if policy == "no-store" {
-						return reply(304, "", "Cache-Control", "no-store, max-age=60")
+						respond := reply(304, "", "Cache-Control", "no-store, max-age=60")
+						return respond
 					}
-					return reply(304, "", "Cache-Control", "max-age=60", "Vary", "*")
+					respond := reply(304, "", "Cache-Control", "max-age=60", "Vary", "*")
+					return respond
 				}}
 				ct := newCache(t, o)
 				for range 3 {
 					get(t, ct, itemsURL)
 				}
-				if o.count() != 3 {
+				count := o.count()
+				if count != 3 {
 					t.Errorf("a response the 304 made unstorable was reused: %d origin calls, want 3", o.count())
 				}
 			})
@@ -612,12 +690,14 @@ func TestCacheRevalidationReappliesStoragePolicy(t *testing.T) {
 // A * anywhere in a Vary list makes the response unstorable.
 func TestCacheVaryListWithWildcardIsNotStored(t *testing.T) {
 	o := &origin{respond: func(int, *http.Request) *http.Response {
-		return reply(200, "one", "Cache-Control", "max-age=60", "Vary", "Accept, *")
+		respond := reply(200, "one", "Cache-Control", "max-age=60", "Vary", "Accept, *")
+		return respond
 	}}
 	ct := newCache(t, o)
 	get(t, ct, itemsURL)
 	get(t, ct, itemsURL)
-	if o.count() != 2 {
+	count := o.count()
+	if count != 2 {
 		t.Errorf("Vary: Accept, * was reused: %d origin calls, want 2", o.count())
 	}
 }
@@ -629,18 +709,21 @@ func TestCacheRefreshDoesNotOutliveAnInvalidation(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})
 		o := &origin{respond: func(n int, r *http.Request) *http.Response {
 			if r.Method == http.MethodPost {
-				return reply(204, "")
+				respond := reply(204, "")
+				return respond
 			}
 			if n == 2 {
 				close(started)
 				<-release
-				return reply(304, "", "Cache-Control", "max-age=60")
+				respond := reply(304, "", "Cache-Control", "max-age=60")
+				return respond
 			}
 			body := "old"
 			if n > 2 {
 				body = "new"
 			}
-			return reply(200, body, "Cache-Control", "max-age=1, stale-while-revalidate=60", "ETag", `"v1"`)
+			respond := reply(200, body, "Cache-Control", "max-age=1, stale-while-revalidate=60", "ETag", `"v1"`)
+			return respond
 		}}
 		ct := newCache(t, o)
 		get(t, ct, itemsURL)
@@ -655,7 +738,8 @@ func TestCacheRefreshDoesNotOutliveAnInvalidation(t *testing.T) {
 		resp.Body.Close()
 		close(release)
 		synctest.Wait()
-		if _, body, _ := get(t, ct, itemsURL); body != "new" {
+		_, body, _ := get(t, ct, itemsURL)
+		if body != "new" {
 			t.Errorf("the revalidation restored %q after the POST invalidated it", body)
 		}
 	})
@@ -665,7 +749,8 @@ func TestCacheRefreshDoesNotOutliveAnInvalidation(t *testing.T) {
 // share a response.
 func TestCacheKeysOnTheEffectiveAuthority(t *testing.T) {
 	o := &origin{respond: func(_ int, r *http.Request) *http.Response {
-		return reply(200, r.Host, "Cache-Control", "max-age=60", "Vary", "Host")
+		respond := reply(200, r.Host, "Cache-Control", "max-age=60", "Vary", "Host")
+		return respond
 	}}
 	ct := newCache(t, o)
 	for _, host := range []string{"tenant-a.example", "tenant-b.example", "tenant-a.example"} {
@@ -681,7 +766,8 @@ func TestCacheKeysOnTheEffectiveAuthority(t *testing.T) {
 			t.Errorf("Host %q received %q", host, body)
 		}
 	}
-	if o.count() != 2 {
+	count := o.count()
+	if count != 2 {
 		t.Errorf("%d origin calls, want one per host", o.count())
 	}
 }
@@ -690,7 +776,8 @@ func TestCacheKeysOnTheEffectiveAuthority(t *testing.T) {
 // answers it nor stores the answer.
 func TestCacheBypassesBodyBearingGets(t *testing.T) {
 	o := &origin{respond: func(int, *http.Request) *http.Response {
-		return reply(200, "cached", "Cache-Control", "max-age=60")
+		respond := reply(200, "cached", "Cache-Control", "max-age=60")
+		return respond
 	}}
 	ct := newCache(t, o)
 	get(t, ct, itemsURL)
@@ -700,7 +787,8 @@ func TestCacheBypassesBodyBearingGets(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if o.count() != 2 {
+	count := o.count()
+	if count != 2 {
 		t.Fatalf("a body-bearing GET was answered from the cache (%d origin calls)", o.count())
 	}
 }
@@ -709,13 +797,17 @@ func TestCacheBypassesBodyBearingGets(t *testing.T) {
 func TestCacheArithmeticSaturates(t *testing.T) {
 	t.Run("largest body limit", func(t *testing.T) {
 		o := &origin{respond: func(int, *http.Request) *http.Response {
-			return reply(200, "payload", "Cache-Control", "max-age=60")
+			respond := reply(200, "payload", "Cache-Control", "max-age=60")
+			return respond
 		}}
 		ct := newCache(t, o, WithMaxCacheBodyBytes(math.MaxInt64))
-		if _, body, _ := get(t, ct, itemsURL); body != "payload" {
+		_, body, _ := get(t, ct, itemsURL)
+		if body != "payload" {
 			t.Errorf("body = %q", body)
 		}
-		if _, body, _ := get(t, ct, itemsURL); body != "payload" || o.count() != 1 {
+		_, body, _ = get(t, ct, itemsURL)
+		unexpected := body != "payload" || o.count() != 1
+		if unexpected {
 			t.Errorf("stored body = %q after %d origin calls", body, o.count())
 		}
 	})
@@ -723,12 +815,14 @@ func TestCacheArithmeticSaturates(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			o := &origin{respond: func(int, *http.Request) *http.Response {
 				time.Sleep(time.Nanosecond)
-				return reply(200, "ancient", "Cache-Control", "max-age=60", "Age", "9223372037")
+				respond := reply(200, "ancient", "Cache-Control", "max-age=60", "Age", "9223372037")
+				return respond
 			}}
 			ct := newCache(t, o)
 			get(t, ct, itemsURL)
 			get(t, ct, itemsURL)
-			if o.count() != 2 {
+			count := o.count()
+			if count != 2 {
 				t.Errorf("a saturated Age read as fresh: %d origin calls, want 2", o.count())
 			}
 		})

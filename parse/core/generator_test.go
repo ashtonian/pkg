@@ -56,7 +56,8 @@ func TestSchemaGenerator_ColumnName(t *testing.T) {
 type quotingMapper struct{}
 
 func (quotingMapper) MapColumn(table, column string, _ core.FieldType) string {
-	return `lower("` + table + `"."` + column + `")`
+	mapColumn := `lower("` + table + `"."` + column + `")`
+	return mapColumn
 }
 
 func TestSchemaGenerator_MappedExpr(t *testing.T) {
@@ -65,7 +66,8 @@ func TestSchemaGenerator_MappedExpr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `lower("items"."display_name")`; got != want {
+	want := `lower("items"."display_name")`
+	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -107,24 +109,28 @@ func (mockTypeName) Name() string { return "MockType" }
 
 func TestSchemaGenerator_FieldNameTag(t *testing.T) {
 	gen := core.NewSchemaGenerator()
-	if gen.FieldNameTag() != "json" {
+	fieldNameTag := gen.FieldNameTag()
+	if fieldNameTag != "json" {
 		t.Errorf("default should be json, got %q", gen.FieldNameTag())
 	}
 
 	gen2 := core.NewSchemaGenerator(core.WithFieldNameTag("bson"))
-	if gen2.FieldNameTag() != "bson" {
+	nameTag := gen2.FieldNameTag()
+	if nameTag != "bson" {
 		t.Errorf("expected bson, got %q", gen2.FieldNameTag())
 	}
 }
 
 func TestSchemaGenerator_ColumnTagKey(t *testing.T) {
 	gen := core.NewSchemaGenerator()
-	if gen.ColumnTagKey() != "db" {
+	columnTagKey := gen.ColumnTagKey()
+	if columnTagKey != "db" {
 		t.Errorf("default should be db, got %q", gen.ColumnTagKey())
 	}
 
 	gen2 := core.NewSchemaGenerator(core.WithColumnTag("sql"))
-	if gen2.ColumnTagKey() != "sql" {
+	tagKey := gen2.ColumnTagKey()
+	if tagKey != "sql" {
 		t.Errorf("expected sql, got %q", gen2.ColumnTagKey())
 	}
 }
@@ -143,10 +149,12 @@ func TestSchemaGenerator_CopiesItsOptions(t *testing.T) {
 		t.Fatalf("DefaultFilterOps(string) = %v, %v; want [eq], true", got, ok)
 	}
 	got[0] = "ne"
-	if again, _ := gen.DefaultFilterOps(core.FieldTypeString); !slices.Equal(again, []string{"eq"}) {
+	again, _ := gen.DefaultFilterOps(core.FieldTypeString)
+	if !slices.Equal(again, []string{"eq"}) {
 		t.Errorf("DefaultFilterOps(string) after a write to its result = %v; want [eq]", again)
 	}
-	if _, ok := gen.DefaultFilterOps(core.FieldTypeInt); ok {
+	_, ok = gen.DefaultFilterOps(core.FieldTypeInt)
+	if ok {
 		t.Error("a type the options named after construction is served")
 	}
 }

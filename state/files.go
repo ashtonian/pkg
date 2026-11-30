@@ -15,37 +15,49 @@ import (
 
 // ReadJSON reads one bounded state document. Missing files retain os.ErrNotExist.
 func ReadJSON(ctx context.Context, file string, maxBytes int64, target any) error {
-	return readJSON(ctx, file, maxBytes, target, false)
+	err := readJSON(ctx, file, maxBytes, target, false)
+	return err
 }
 
 // ReadJSONStrict also rejects fields outside the owning versioned schema.
 func ReadJSONStrict(ctx context.Context, file string, maxBytes int64, target any) error {
-	return readJSON(ctx, file, maxBytes, target, true)
+	err := readJSON(ctx, file, maxBytes, target, true)
+	return err
 }
 func readJSON(ctx context.Context, file string, maxBytes int64, target any, strict bool) error {
 	data, err := ReadFile(ctx, file, maxBytes)
 	if err != nil {
 		return err
 	}
-	return decodeDocument(ctx, data, target, strict)
+	err = decodeDocument(ctx, data, target, strict)
+	return err
 }
 
 func decodeDocument(ctx context.Context, data []byte, target any, strict bool) error {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return err
 	}
 	if strict {
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(target); err != nil {
-			return fmt.Errorf("decode state: %w", err)
+		err = decoder.Decode(target)
+		if err != nil {
+			err = fmt.Errorf("decode state: %w", err)
+			return err
 		}
 		var extra any
-		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-			return errors.New("state must contain exactly one JSON document")
+		err = decoder.Decode(&extra)
+		if !errors.Is(err, io.EOF) {
+			err = errors.New("state must contain exactly one JSON document")
+			return err
 		}
-	} else if err := json.Unmarshal(data, target); err != nil {
-		return fmt.Errorf("decode state: %w", err)
+	} else {
+		err = json.Unmarshal(data, target)
+		if err != nil {
+			err = fmt.Errorf("decode state: %w", err)
+			return err
+		}
 	}
 	return nil
 }
@@ -53,65 +65,82 @@ func decodeDocument(ctx context.Context, data []byte, target any, strict bool) e
 // WriteJSON replaces a state document atomically with owner-only permissions and fsync.
 // A directory-sync failure after rename means the new value exists but durability is uncertain.
 func WriteJSON(ctx context.Context, file string, value any) error {
-	return writeJSON(ctx, file, value, 0)
+	err := writeJSON(ctx, file, value, 0)
+	return err
 }
 
 // WriteJSONBounded rejects an unreadable-size replacement before creating files or directories.
 func WriteJSONBounded(ctx context.Context, file string, maxBytes int64, value any) error {
 	if maxBytes <= 0 || maxBytes > 128<<20 {
-		return errors.New("state write bound must be between 1 byte and 128 MiB")
+		err := errors.New("state write bound must be between 1 byte and 128 MiB")
+		return err
 	}
-	return writeJSON(ctx, file, value, maxBytes)
+	err := writeJSON(ctx, file, value, maxBytes)
+	return err
 }
 func writeJSON(ctx context.Context, file string, value any, maxBytes int64) (err error) {
-	return commitJSON(ctx, file, value, maxBytes, true)
+	err = commitJSON(ctx, file, value, maxBytes, true)
+	return err
 }
 
 // CreateJSONBounded atomically creates private state without replacing an existing run or symlink.
 func CreateJSONBounded(ctx context.Context, file string, maxBytes int64, value any) error {
 	if maxBytes <= 0 || maxBytes > 128<<20 {
-		return errors.New("state write bound must be between 1 byte and 128 MiB")
+		err := errors.New("state write bound must be between 1 byte and 128 MiB")
+		return err
 	}
-	return commitJSON(ctx, file, value, maxBytes, false)
+	err := commitJSON(ctx, file, value, maxBytes, false)
+	return err
 }
 
 func encodeJSON(ctx context.Context, value any, maxBytes int64) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
+	err := ctx.Err()
+	if err != nil {
 		return nil, err
 	}
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("encode state: %w", err)
+		err = fmt.Errorf("encode state: %w", err)
+		return nil, err
 	}
 	data = append(data, '\n')
 	if maxBytes > 0 && int64(len(data)) > maxBytes {
-		return nil, errors.New("state document exceeds write bound")
+		err = errors.New("state document exceeds write bound")
+		return nil, err
 	}
-	return data, ctx.Err()
+	err = ctx.Err()
+	return data, err
 }
 
 func commitJSON(ctx context.Context, file string, value any, maxBytes int64, replace bool) (err error) {
-	if file == "" || os.IsPathSeparator(file[len(file)-1]) || !stateName(filepath.Base(file)) {
-		return errors.New("state destination requires a file name")
+	matched := file == "" || os.IsPathSeparator(file[len(file)-1]) || !stateName(filepath.Base(file))
+	if matched {
+		err = errors.New("state destination requires a file name")
+		return err
 	}
 	data, err := encodeJSON(ctx, value, maxBytes)
 	if err != nil {
 		return err
 	}
 	directory := filepath.Dir(file)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return fmt.Errorf("create state directory: %w", err)
+	mkdirAllErr := os.MkdirAll(directory, 0o700)
+	if mkdirAllErr != nil {
+		err = fmt.Errorf("create state directory: %w", mkdirAllErr)
+		return err
 	}
 	root, err := os.OpenRoot(directory)
 	if err != nil {
-		return fmt.Errorf("open state directory: %w", err)
+		err = fmt.Errorf("open state directory: %w", err)
+		return err
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
-	return commitAt(ctx, root, filepath.Base(file), data, replace)
+	err = commitAt(ctx, root, filepath.Base(file), data, replace)
+	return err
 }
 
 func stateName(name string) bool {
-	return name != "" && name != "." && name != ".." && !filepath.IsAbs(name) && filepath.Base(name) == name
+	ok := name != "" && name != "." && name != ".." && !filepath.IsAbs(name) && filepath.Base(name) == name
+	return ok
 }
 
 // ReadJSONStrictAt reads one regular, non-symlink state file beneath a caller-owned directory handle.
@@ -120,97 +149,124 @@ func ReadJSONStrictAt(ctx context.Context, root *os.Root, name string, maxBytes 
 	if err != nil {
 		return err
 	}
-	return decodeDocument(ctx, data, target, true)
+	err = decodeDocument(ctx, data, target, true)
+	return err
 }
 
 // WriteJSONAt atomically replaces private bounded state within a caller-owned directory handle.
 func WriteJSONAt(ctx context.Context, root *os.Root, name string, maxBytes int64, value any) error {
-	return writeAt(ctx, root, name, maxBytes, value, true)
+	err := writeAt(ctx, root, name, maxBytes, value, true)
+	return err
 }
 
 // WriteBytesAt atomically replaces one bounded private file without reformatting its content.
 func WriteBytesAt(ctx context.Context, root *os.Root, name string, maxBytes int64, data []byte) error {
 	if root == nil || !stateName(name) || maxBytes <= 0 || maxBytes > 128<<20 || int64(len(data)) > maxBytes {
-		return errors.New("rooted byte write requires a directory, leaf name and bounded content")
-	}
-	if err := ctx.Err(); err != nil {
+		err := errors.New("rooted byte write requires a directory, leaf name and bounded content")
 		return err
 	}
-	return commitAt(ctx, root, name, bytes.Clone(data), true)
+	err := ctx.Err()
+	if err != nil {
+		return err
+	}
+	err = commitAt(ctx, root, name, bytes.Clone(data), true)
+	return err
 }
 
 // CreateJSONAt atomically creates private bounded state without replacing any existing directory entry.
 func CreateJSONAt(ctx context.Context, root *os.Root, name string, maxBytes int64, value any) error {
-	return writeAt(ctx, root, name, maxBytes, value, false)
+	err := writeAt(ctx, root, name, maxBytes, value, false)
+	return err
 }
 
 func writeAt(ctx context.Context, root *os.Root, name string, maxBytes int64, value any, replace bool) error {
 	if root == nil || !stateName(name) || maxBytes <= 0 || maxBytes > 128<<20 {
-		return errors.New("rooted state write requires a directory, leaf name and bounded size")
+		err := errors.New("rooted state write requires a directory, leaf name and bounded size")
+		return err
 	}
 	data, err := encodeJSON(ctx, value, maxBytes)
 	if err != nil {
 		return err
 	}
-	return commitAt(ctx, root, name, data, replace)
+	err = commitAt(ctx, root, name, data, replace)
+	return err
 }
 
 func commitAt(ctx context.Context, root *os.Root, name string, data []byte, replace bool) (err error) {
-	if err := ctx.Err(); err != nil {
-		return err
+	ctxErr := ctx.Err()
+	if ctxErr != nil {
+		return ctxErr
 	}
 	temporary := ".ops-state-" + rand.Text()
 	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("create state temporary file: %w", err)
+		err = fmt.Errorf("create state temporary file: %w", err)
+		return err
 	}
 	defer func() {
 		if file != nil {
 			err = errors.Join(err, file.Close())
 		}
 		if temporary != "" {
-			if removeErr := root.Remove(temporary); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			removeErr := root.Remove(temporary)
+			if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				err = errors.Join(err, removeErr)
 			}
 		}
 	}()
-	if err := file.Chmod(0o600); err != nil {
+	chmodErr := file.Chmod(0o600)
+	if chmodErr != nil {
+		return chmodErr
+	}
+	_, writeErr := file.Write(data)
+	if writeErr != nil {
+		err = fmt.Errorf("write state: %w", writeErr)
 		return err
 	}
-	if _, err := file.Write(data); err != nil {
-		return fmt.Errorf("write state: %w", err)
-	}
-	if err := file.Sync(); err != nil {
-		return fmt.Errorf("sync state: %w", err)
+	syncErr := file.Sync()
+	if syncErr != nil {
+		err = fmt.Errorf("sync state: %w", syncErr)
+		return err
 	}
 	closeErr := file.Close()
 	file = nil
 	if closeErr != nil {
-		return fmt.Errorf("close state: %w", closeErr)
-	}
-	if err := ctx.Err(); err != nil {
+		err = fmt.Errorf("close state: %w", closeErr)
 		return err
 	}
+	ctxErr = ctx.Err()
+	if ctxErr != nil {
+		return ctxErr
+	}
 	if replace {
-		if err := root.Rename(temporary, name); err != nil {
-			return fmt.Errorf("replace state: %w", err)
+		renameErr := root.Rename(temporary, name)
+		if renameErr != nil {
+			err = fmt.Errorf("replace state: %w", renameErr)
+			return err
 		}
 	} else {
-		if err := root.Link(temporary, name); err != nil {
-			return fmt.Errorf("create state: %w", err)
+		linkErr := root.Link(temporary, name)
+		if linkErr != nil {
+			err = fmt.Errorf("create state: %w", linkErr)
+			return err
 		}
-		if err := root.Remove(temporary); err != nil {
-			return fmt.Errorf("remove committed state temporary file: %w", err)
+		removeErr := root.Remove(temporary)
+		if removeErr != nil {
+			err = fmt.Errorf("remove committed state temporary file: %w", removeErr)
+			return err
 		}
 	}
 	temporary = ""
-	return SyncRoot(ctx, root)
+	err = SyncRoot(ctx, root)
+	return err
 }
 
 // CreateBytesAt commits bounded byte-exact output without replacing any existing entry.
 func CreateBytesAt(ctx context.Context, root *os.Root, name string, maxBytes int64, data []byte) error {
 	if root == nil || !stateName(name) || maxBytes < 1 || maxBytes > 128<<20 || int64(len(data)) > maxBytes {
-		return errors.New("byte creation requires a rooted bounded payload")
+		err := errors.New("byte creation requires a rooted bounded payload")
+		return err
 	}
-	return commitAt(ctx, root, name, bytes.Clone(data), false)
+	err := commitAt(ctx, root, name, bytes.Clone(data), false)
+	return err
 }

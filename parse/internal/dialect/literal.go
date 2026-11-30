@@ -11,21 +11,27 @@ import "strings"
 func (Postgres) QuoteLiteral(s string) string {
 	quoted := strings.ReplaceAll(s, "'", "''")
 	if !strings.Contains(s, `\`) {
-		return "'" + quoted + "'"
+		quoteLiteral := "'" + quoted + "'"
+		return quoteLiteral
 	}
-	return "E'" + strings.ReplaceAll(quoted, `\`, `\\`) + "'"
+	quoteLiteral := "E'" + strings.ReplaceAll(quoted, `\`, `\\`) + "'"
+	return quoteLiteral
 }
 
 // QuoteLiteral is s as a string literal that reads as s: Postgres's
 // literal, since CockroachDB reads escape strings alike and holds
 // standard_conforming_strings on.
-func (Cockroach) QuoteLiteral(s string) string { return Postgres{}.QuoteLiteral(s) }
+func (Cockroach) QuoteLiteral(s string) string {
+	quoteLiteral := Postgres{}.QuoteLiteral(s)
+	return quoteLiteral
+}
 
 // QuoteLiteral is s as a string literal, its single quotes doubled: the
 // whole escape, since a backslash is an ordinary character in SQLite's
 // literals.
 func (SQLite) QuoteLiteral(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	quoteLiteral := "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	return quoteLiteral
 }
 
 // SQLiteMinVersion is the oldest SQLite release whose JSON functions read
@@ -53,7 +59,8 @@ func SQLiteJSONPath(labels []string) string {
 		b.WriteString(sqliteLabelEscaper.Replace(label))
 		b.WriteString(`"`)
 	}
-	return b.String()
+	sqliteJSONPath := b.String()
+	return sqliteJSONPath
 }
 
 var sqliteLabelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`) //nolint:gochecknoglobals // an immutable replacer, safe for concurrent use, built once rather than per label

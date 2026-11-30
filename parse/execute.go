@@ -3,6 +3,7 @@ package parse
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/ashtonian/pkg/parse/filter"
 	"github.com/ashtonian/pkg/parse/internal/backend"
@@ -40,23 +41,28 @@ func (r *Resource[T]) In(tx *Tx) (*Resource[T], error) {
 	}
 	exec, err := r.provider.db.Join(tx.tx)
 	if err != nil {
-		return nil, fmt.Errorf("parse: %s: %s transaction: %w", r.table, tx.provider, err)
+		err = fmt.Errorf("parse: %s: %s transaction: %w", r.table, tx.provider, err)
+		return nil, err
 	}
 	scoped := *r
 	scoped.exec, scoped.view = exec, true
-	return &scoped, nil
+	resource := &scoped
+	return resource, nil
 }
 
 // joins refuses a transaction the resource cannot run in (In).
 func (r *resourceCore) joins(tx *Tx) error {
 	if tx == nil {
-		return fmt.Errorf("parse: %s: nil transaction", r.table)
+		err := fmt.Errorf("parse: %s: nil transaction", r.table)
+		return err
 	}
 	if tx.provider != r.provider.name {
-		return fmt.Errorf("parse: %s: %s transaction for a resource on %s: %w", r.table, tx.provider, r.provider.name, ErrProviderMismatch)
+		err := fmt.Errorf("parse: %s: %s transaction for a resource on %s: %w", r.table, tx.provider, r.provider.name, ErrProviderMismatch)
+		return err
 	}
 	if tx.began != nil && tx.began != r.provider {
-		return fmt.Errorf("parse: %s: transaction another %s provider began: %w", r.table, tx.provider, ErrProviderMismatch)
+		err := fmt.Errorf("parse: %s: transaction another %s provider began: %w", r.table, tx.provider, ErrProviderMismatch)
+		return err
 	}
 	return nil
 }
@@ -81,7 +87,8 @@ type listConfig struct {
 // SERIALIZABLE — and is refused with ErrSnapshotIsolation otherwise. The
 // memory provider reads every list from one snapshot, asked or not.
 func OneSnapshot() ListOption {
-	return func(c *listConfig) { c.snapshot = true }
+	oneSnapshot := func(c *listConfig) { c.snapshot = true }
+	return oneSnapshot
 }
 
 // listOptions applies opts to the composed list.
@@ -113,7 +120,8 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 		return nil, err
 	}
 	listOptions(&list, opts)
-	return r.list(ctx, list, req.expansions())
+	page, err := r.list(ctx, list, req.expansions())
+	return page, err
 }
 
 // ListPartial reads the page as List does under the request's field mask
@@ -142,7 +150,8 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 	if err != nil {
 		return nil, err
 	}
-	return partialPage(page, mask), nil
+	partial := partialPage(page, mask)
+	return partial, nil
 }
 
 // list runs the composed list, which expands expand, on the resource's
@@ -161,7 +170,8 @@ func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand
 	if err != nil {
 		return nil, err
 	}
-	return sink.result()
+	page, err := sink.result()
+	return page, err
 }
 
 // Facets composes a facets request (ParseFacets) under scope s, as
@@ -180,7 +190,8 @@ func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (m
 	if err != nil {
 		return nil, err
 	}
-	return filter.FacetMap(results), nil
+	facets := filter.FacetMap(results)
+	return facets, nil
 }
 
 // Query runs st, a statement of the application's own over the resource's
@@ -232,12 +243,13 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	sink := &updateSink[T]{r: r}
+	sink := &updateSink[T]{r: r, keys: len(req.Keys)}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	return sink.result(), nil
+	updateResult := sink.result()
+	return updateResult, nil
 }
 
 // UpdateBatch composes rows under scope s within limits, as
@@ -267,32 +279,42 @@ func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope
 
 // scanRows scans rows, a result's over Columns, through the row contract.
 func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
-	return r.scanRowsOver(rows, nil)
+	scanRows, err := r.scanRowsOver(rows, nil, 0)
+	return scanRows, err
 }
 
 // scanRowsOver scans rows, a result's over columns, a subsequence of the
 // columns the resource reads, or over every one when columns is nil. A
 // provider that reports which of the result's columns are documents
 // (backend.Rows.Documents) does so once the first row is read; they decode
-// as stored documents, so their rules are built then.
-func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, error) {
+// as stored documents, so their rules, and the scan every row reuses, are
+// built then. Each row is scanned in place, into the result's next element.
+//
+// capacity is the rows the result is allocated for when its first row
+// arrives: no more than the caller knows the result can hold, so a result
+// that holds them never grows, and one that holds more grows as append
+// grows it. An empty result allocates nothing.
+func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string, capacity int) ([]T, error) {
 	var (
-		out   []T
-		rules *rowRules
+		out  []T
+		scan *rowScan
 	)
 	for rows.Next() {
-		if rules == nil {
-			var err error
-			rules, err = r.rulesFor(columns, rows.Documents())
+		if scan == nil {
+			rules, err := r.rulesFor(columns, rows.Documents())
 			if err != nil {
 				return nil, err
 			}
+			scan = newRowScan(rules)
+			out = make([]T, 0, capacity)
 		}
-		item, err := scanRow[T](rules, rows.Scan)
+		var zero T
+		out = append(out, zero)
+		item := reflect.ValueOf(&out[len(out)-1]).Elem()
+		err := scan.row(item, rows.Scan)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, item)
 	}
 	err := rows.Err()
 	if err != nil {
@@ -307,7 +329,8 @@ func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string) ([]T, er
 // Its errors, as a scan's, are a statement's, which name the table.
 func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) {
 	if columns == nil && len(documents) == 0 {
-		return &r.scanRules, nil
+		rulesFor := &r.scanRules
+		return rulesFor, nil
 	}
 	if columns == nil {
 		columns = r.read
@@ -316,7 +339,8 @@ func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &rules, nil
+	rulesFor := &rules
+	return rulesFor, nil
 }
 
 // keys are the rows' keys (Key), in the rows' order.
@@ -341,10 +365,12 @@ func (r *resourceCore) ownsPlan(plan *ListPlan) error {
 		return err
 	}
 	if plan == nil {
-		return fmt.Errorf("parse: %s: nil list plan", r.table)
+		err = fmt.Errorf("parse: %s: nil list plan", r.table)
+		return err
 	}
 	if plan.table != r.table {
-		return fmt.Errorf("parse: %s: list plan built for %q", r.table, plan.table)
+		err = fmt.Errorf("parse: %s: list plan built for %q", r.table, plan.table)
+		return err
 	}
 	return nil
 }

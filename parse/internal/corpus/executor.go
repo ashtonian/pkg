@@ -110,7 +110,10 @@ func execFailureOf(t *testing.T, b sqlBackend, r *parse.Resource[parsetest.ExecI
 				return err
 			},
 			statement: "relations",
-			name:      func(t *testing.T) string { return columnOf(t, b, db, "exec_items", "name", "id", "e1")[0] },
+			name: func(t *testing.T) string {
+				name := columnOf(t, b, db, "exec_items", "name", "id", "e1")[0]
+				return name
+			},
 		}
 		return failure
 	}
@@ -126,7 +129,10 @@ func execFailureOf(t *testing.T, b sqlBackend, r *parse.Resource[parsetest.ExecI
 			return err
 		},
 		statement: "owner",
-		name:      func(t *testing.T) string { return columnOf(t, b, db, "exec_docs", "name", "id", "d1")[0] },
+		name: func(t *testing.T) string {
+			name := columnOf(t, b, db, "exec_docs", "name", "id", "d1")[0]
+			return name
+		},
 	}
 	return failure
 }
@@ -180,7 +186,8 @@ type execPanicItem struct {
 }
 
 func execPanics(p *parse.Provider) *parse.Resource[execPanicItem] {
-	return parse.MustResource[execPanicItem](p, "exec_panics")
+	panics := parse.MustResource[execPanicItem](p, "exec_panics")
+	return panics
 }
 
 // callerTx runs fn in a transaction of the application's own: on a SQL
@@ -225,13 +232,15 @@ type inTx struct {
 func (x inTx) values(ctx context.Context, table, column, by, key string) []string {
 	x.t.Helper()
 	if x.store == nil {
-		return x.run("SELECT " + column + " FROM " + table + " WHERE " + by + " = '" + key + "' ORDER BY " + column)
+		values := x.run("SELECT " + column + " FROM " + table + " WHERE " + by + " = '" + key + "' ORDER BY " + column)
+		return values
 	}
 	rows, err := x.store.Rows(ctx, table)
 	require.NoError(x.t, err)
 	var out []string
 	for _, row := range rows {
-		if fmt.Sprint(row[by]) == key {
+		s := fmt.Sprint(row[by])
+		if s == key {
 			out = append(out, fmt.Sprint(row[column]))
 		}
 	}
@@ -245,7 +254,8 @@ func (x inTx) values(ctx context.Context, table, column, by, key string) []strin
 func (x inTx) set(ctx context.Context, table, column, id, value string) []string {
 	x.t.Helper()
 	if x.store == nil {
-		return x.run("UPDATE " + table + " SET " + column + " = '" + value + "' WHERE id = '" + id + "' RETURNING id")
+		values := x.run("UPDATE " + table + " SET " + column + " = '" + value + "' WHERE id = '" + id + "' RETURNING id")
+		return values
 	}
 	rows, err := x.store.Rows(ctx, table)
 	require.NoError(x.t, err)
@@ -297,7 +307,7 @@ func updateAlone(ctx context.Context, b sqlBackend, db *sql.DB, r *parse.Resourc
 	if err != nil {
 		return err
 	}
-	return b.opener.CallerTx(ctx, conn, func(tx *parse.Tx, _ func(string) ([]string, error)) error {
+	callerTxErr := b.opener.CallerTx(ctx, conn, func(tx *parse.Tx, _ func(string) ([]string, error)) error {
 		scoped, err := r.In(tx)
 		if err != nil {
 			return err
@@ -306,8 +316,10 @@ func updateAlone(ctx context.Context, b sqlBackend, db *sql.DB, r *parse.Resourc
 		if err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		err = tx.Commit(ctx)
+		return err
 	})
+	return callerTxErr
 }
 
 // Every provider holds to one contract: what an update reports as changed
@@ -356,7 +368,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	timestamp := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
 	setup := func(t *testing.T) (*parse.Resource[parsetest.ExecItem], *sql.DB) {
 		t.Helper()
-		return openExec(t, b)
+		resource, db := openExec(t, b)
+		return resource, db
 	}
 	parsed := func(t *testing.T, r *parse.Resource[parsetest.ExecItem], body string) *patch.ParsedPatch {
 		t.Helper()
@@ -367,7 +380,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	// update applies body to target in t1, counting versions.
 	update := func(ctx context.Context, t *testing.T, r *parse.Resource[parsetest.ExecItem], body string, target parse.Target, opts ...parse.UpdateOption) (parse.UpdateResult[parsetest.ExecItem], error) {
 		t.Helper()
-		return r.Update(ctx, parsed(t, r, body), target, execScope(), append([]parse.UpdateOption{parse.Increment("version")}, opts...)...)
+		updateResult, err := r.Update(ctx, parsed(t, r, body), target, execScope(), append([]parse.UpdateOption{parse.Increment("version")}, opts...)...)
+		return updateResult, err
 	}
 	// stored is the row of id as the table holds it, whatever its tenant
 	// or deletion.
@@ -381,18 +395,21 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				}
 			}
 			require.Len(t, got, 1)
-			return got[0]
+			stored := got[0]
+			return stored
 		}
 		got := parsetest.ResourceRows(t, r, parse.Statement{
 			SQL:  `SELECT ` + parsetest.JoinColumns(r.Columns()) + ` FROM "exec_items" WHERE "exec_items"."id" = ` + d.Placeholder(1),
 			Args: []any{id},
 		})
 		require.Len(t, got, 1)
-		return got[0]
+		stored := got[0]
+		return stored
 	}
 	tags := func(t *testing.T, db *sql.DB, id string) []string {
 		t.Helper()
-		return columnOf(t, b, db, "exec_tags", "tag_id", "item_id", id)
+		tags := columnOf(t, b, db, "exec_tags", "tag_id", "item_id", id)
+		return tags
 	}
 	statementOf := func(t *testing.T, err error) string {
 		t.Helper()
@@ -459,7 +476,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		b.sqlOnly(t, "fails statements on tables dropped after the check, where a memory resource declares its own")
 		r, db := setup(t)
 		on := func(table string) *parse.Resource[execMissing] {
-			return parse.MustResource[execMissing](r.Provider(), table, parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+			resource := parse.MustResource[execMissing](r.Provider(), table, parse.TenantColumn("tenant_id"), parse.DeletedColumn("deleted_at"))
+			return resource
 		}
 		missing, orphans := on("exec_missing"), on("exec_items")
 		rename, err := missing.ParseMergePatch([]byte(`{"name":"x"}`))
@@ -736,7 +754,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		renaming, err := panics.ParseMergePatch([]byte(`{"name":"renamed"}`))
 		require.NoError(t, err)
 		updating := func(r *parse.Resource[execPanicItem]) func() {
-			return func() { _, _ = r.Update(t.Context(), renaming, parse.ByID("p1"), parse.Scope{}) }
+			fn := func() { _, _ = r.Update(t.Context(), renaming, parse.ByID("p1"), parse.Scope{}) }
+			return fn
 		}
 
 		assert.PanicsWithValue(t, execPanicked, updating(panics))
@@ -856,7 +875,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 			}) {
 				updates = append(updates, parse.RowUpdate{Key: parse.Key{id}, Patch: parsed(t, r, rows[id])})
 			}
-			return r.UpdateBatch(t.Context(), updates, execScope(), parse.UpdateBatchLimits{}, parse.SkipUnchanged(), parse.Increment("version"))
+			batch, err := r.UpdateBatch(t.Context(), updates, execScope(), parse.UpdateBatchLimits{}, parse.SkipUnchanged(), parse.Increment("version"))
+			return batch, err
 		}
 		res, err := batch(t, map[string]string{"e1": `{"name":"one"}`, "e2": `{"name":"new"}`})
 		require.NoError(t, err)

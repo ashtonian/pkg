@@ -35,24 +35,30 @@ func (u *scriptedUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	defer u.mu.Unlock()
 	u.bodies = append(u.bodies, string(body))
 	status := u.statuses[min(len(u.bodies), len(u.statuses))-1]
-	return &http.Response{StatusCode: status, Header: u.header.Clone(), Body: http.NoBody, Request: r}, nil
+	roundTrip := &http.Response{StatusCode: status, Header: u.header.Clone(), Body: http.NoBody, Request: r}
+	return roundTrip, nil
 }
 
 func (u *scriptedUpstream) attempts() int {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return len(u.bodies)
+	attempts := len(u.bodies)
+	return attempts
 }
 
 func fastRetry(up http.RoundTripper, opts ...RetryOption) *RetryTransport {
-	return must(NewRetryTransport(up, append([]RetryOption{
+	retry := must(NewRetryTransport(up, append([]RetryOption{
 		WithMaxAttempts(3),
 		WithBackoff(time.Millisecond, 10*time.Millisecond, 2),
 	}, opts...)...))
+	return retry
 }
 
 // opaqueBody hides the reader type so http.NewRequest cannot set GetBody.
-func opaqueBody(s string) io.ReadCloser { return io.NopCloser(strings.NewReader(s)) }
+func opaqueBody(s string) io.ReadCloser {
+	body := io.NopCloser(strings.NewReader(s))
+	return body
+}
 
 func TestRetryReplaysOnlySafeRequests(t *testing.T) {
 	tests := []struct {
@@ -83,7 +89,8 @@ func TestRetryReplaysOnlySafeRequests(t *testing.T) {
 				t.Fatal(err)
 			}
 			resp.Body.Close()
-			if got := up.attempts(); got != tt.attempts {
+			got := up.attempts()
+			if got != tt.attempts {
 				t.Fatalf("attempts = %d, want %d", got, tt.attempts)
 			}
 			for i, b := range up.bodies {
@@ -108,7 +115,8 @@ func TestRetryBuffersBodiesWithoutGetBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if up.attempts() != 2 || up.bodies[0] != "small body" || up.bodies[1] != "small body" {
+	attempts := up.attempts()
+	if attempts != 2 || up.bodies[0] != "small body" || up.bodies[1] != "small body" {
 		t.Fatalf("bodies = %q", up.bodies)
 	}
 }
@@ -123,7 +131,8 @@ func TestRetrySendsOversizedUnreplayableBodyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if up.attempts() != 1 || up.bodies[0] != "larger than four bytes" {
+	attempts := up.attempts()
+	if attempts != 1 || up.bodies[0] != "larger than four bytes" {
 		t.Fatalf("an unreplayable body must be sent once and whole, got %q", up.bodies)
 	}
 }
@@ -177,10 +186,12 @@ func TestRetryHonoursRetryAfterLimits(t *testing.T) {
 					t.Fatal(err)
 				}
 				resp.Body.Close()
-				if resp.StatusCode != http.StatusServiceUnavailable || up.attempts() != 1 {
+				unexpected := resp.StatusCode != http.StatusServiceUnavailable || up.attempts() != 1
+				if unexpected {
 					t.Fatalf("want the 503 back after one attempt, got %d after %d", resp.StatusCode, up.attempts())
 				}
-				if elapsed := time.Since(start); elapsed != 0 {
+				elapsed := time.Since(start)
+				if elapsed != 0 {
 					t.Fatalf("returned after %s; it should not wait", elapsed)
 				}
 			})
@@ -210,17 +221,21 @@ func (b *trackedBody) wasClosed() bool {
 
 func TestRejectionsCloseTheRequestBody(t *testing.T) {
 	ok := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}
+		return response, nil
 	})
 	failing := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 503, Body: http.NoBody, Request: r}, nil
+		response := &http.Response{StatusCode: 503, Body: http.NoBody, Request: r}
+		return response, nil
 	})
 	tripped := must(NewCircuitTransport(failing, WithFailureThreshold(1), WithOpenTimeout(time.Hour)))
-	if err := send(t, tripped, "https://api.example.com/trip"); err != nil {
+	err := send(t, tripped, "https://api.example.com/trip")
+	if err != nil {
 		t.Fatal(err)
 	}
 	limited := must(NewRateLimitTransport(ok, 1, 1))
-	if err := send(t, limited, "https://api.example.com/spend"); err != nil { // spend the only token
+	err = send(t, limited, "https://api.example.com/spend") // spend the only token
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -228,7 +243,8 @@ func TestRejectionsCloseTheRequestBody(t *testing.T) {
 	full.sem <- struct{}{} // occupy the only slot
 
 	failingAuth := must(NewAuthTransport(ok, AuthBinding{URL: "https://api.example.com", Provider: FuncAuthProvider(func(*http.Request) error {
-		return errors.New("no token")
+		tokenErr := errors.New("no token")
+		return tokenErr
 	})}))
 
 	for name, rt := range map[string]http.RoundTripper{
@@ -240,7 +256,14 @@ func TestRejectionsCloseTheRequestBody(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			body := &trackedBody{Reader: strings.NewReader("payload")}
 			req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/x", body)
-			if _, err := rt.RoundTrip(req); err == nil {
+			resp, roundTripErr := rt.RoundTrip(req)
+			if resp != nil {
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Error(closeErr)
+				}
+			}
+			if roundTripErr == nil {
 				t.Fatal("expected a rejection")
 			}
 			if !body.wasClosed() {
@@ -256,7 +279,8 @@ func TestRejectionsCloseTheRequestBody(t *testing.T) {
 func TestEncodeRequestReplaysTheNewPayload(t *testing.T) {
 	up := &scriptedUpstream{statuses: []int{http.StatusServiceUnavailable, http.StatusOK}}
 	req, _ := http.NewRequest(http.MethodPut, "https://api.example.com/x", strings.NewReader(`"old"`))
-	if err := EncodeRequest(req, JSON, "new"); err != nil {
+	err := EncodeRequest(req, JSON, "new")
+	if err != nil {
 		t.Fatal(err)
 	}
 	resp, err := fastRetry(up).RoundTrip(req)
@@ -283,7 +307,8 @@ func TestEncodeRequestReplaysTheNewPayload(t *testing.T) {
 	}))
 	defer origin.Close()
 	req, _ = http.NewRequest(http.MethodPut, origin.URL, strings.NewReader(`"old"`))
-	if err := EncodeRequest(req, JSON, "new"); err != nil {
+	err = EncodeRequest(req, JSON, "new")
+	if err != nil {
 		t.Fatal(err)
 	}
 	resp, err = origin.Client().Do(req)
@@ -306,7 +331,8 @@ func TestReplayDoesNotReadAheadOfTheTransport(t *testing.T) {
 			up := stubRoundTripper(func(r *http.Request) (*http.Response, error) {
 				<-r.Context().Done() // the stream never produces; wait to be cancelled
 				_ = r.Body.Close()
-				return nil, r.Context().Err()
+				err := r.Context().Err()
+				return nil, err
 			})
 			opts := []Option{WithTransport(up), WithTimeout(time.Second)}
 			if hedge {

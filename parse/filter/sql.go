@@ -188,6 +188,15 @@ type Dialect interface {
 	// float's NaN where a float column stores NaN as NULL, a decimal's NaN
 	// or infinity (core.NonFinite) where a decimal column holds none.
 	readsAsNull(t core.FieldType, v any) bool
+	// param is v, a value of a column of type t in its canonical form, as
+	// the dialect binds it in a parameter the column types: a seek's
+	// bound, a relation table's tenant.
+	param(t core.TypeInfo, v any) (any, error)
+	// rangeBound is a range facet's bound, a finite number the schema
+	// declares, as the argument placeholder ph binds and the operand a
+	// number field's value compares with, by value: a fractional bound
+	// meets an integer column as itself.
+	rangeBound(bound float64, ph string) (arg any, operand string, err error)
 	// pathNumberBound renders a seek's bound for an int or float path key,
 	// bound at ph as the member's canonical decimal text
 	// (KeyValueOrder.Value), as the
@@ -251,6 +260,18 @@ type Dialect interface {
 	// row of such a key by it.
 	keyText(exprs []string) string
 
+	// includeSQL renders an include's statement (BuildIncludeQuery): r's
+	// first pairs of each owner, each row an owner's text and a related
+	// key's, an owner's rows together and in key order.
+	includeSQL(r *pairRead) (string, error)
+	// expandSQL renders an expansion's statement (BuildExpandQuery): r's
+	// first pairs of each owner, each with r's columns of the related row
+	// its key names, read once per pair, and whether the owner has more.
+	expandSQL(r *pairRead) (string, error)
+	// pairSpelling is how includeSQL and expandSQL read a junction that
+	// spells a target row's key otherwise than the row does.
+	pairSpelling() pairSpelling
+
 	// search renders a free-text search of schema's fields for query, its
 	// parameters numbered after startIdx.
 	search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error)
@@ -266,7 +287,7 @@ type Dialect interface {
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	ChangedDocumentCondition(column, doc string) (string, error)
 	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
-	ArrayAppend(table, column, array string, element any, bind func(any) string) (string, error)
+	ArrayAppend(table, column, array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
 	MemberDocument(expr string) (string, error)
 	SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error)
 	RemoveMember(doc string, member []string, bind func(any) string) (string, error)
@@ -307,31 +328,37 @@ const (
 // DecimalColumn is a decimal column, or a column mapper's expression, as
 // expr reads it: the database's own encoding of the value.
 func DecimalColumn(expr string) DecimalOperand {
-	return DecimalOperand{source: decimalFromColumn, sql: expr}
+	decimalColumn := DecimalOperand{source: decimalFromColumn, sql: expr}
+	return decimalColumn
 }
 
 // DecimalMember is a decimal member of a document: a JSON number, or a
 // string holding a decimal.
 func DecimalMember(p *JSONPath) DecimalOperand {
-	return DecimalOperand{source: decimalFromMember, path: p}
+	decimalMember := DecimalOperand{source: decimalFromMember, path: p}
+	return decimalMember
 }
 
 // DecimalParam is a bound decimal's placeholder: its canonical text
 // (core.DecimalText).
 func DecimalParam(placeholder string) DecimalOperand {
-	return DecimalOperand{source: decimalFromParam, sql: placeholder}
+	decimalParam := DecimalOperand{source: decimalFromParam, sql: placeholder}
+	return decimalParam
 }
 
 func (o DecimalOperand) invalid() string {
-	return "parse: DecimalOperand of source " + strconv.Itoa(int(o.source)) + " is no operand"
+	invalid := "parse: DecimalOperand of source " + strconv.Itoa(int(o.source)) + " is no operand"
+	return invalid
 }
 
 // fieldDecimal is the operand a decimal field's value is read from.
 func fieldDecimal(d Dialect, f *FieldSchema) DecimalOperand {
 	if f.Path != nil {
-		return DecimalMember(f.Path)
+		decimal := DecimalMember(f.Path)
+		return decimal
 	}
-	return DecimalColumn(f.sql(d))
+	decimal := DecimalColumn(f.sql(d))
+	return decimal
 }
 
 // decimalComparison renders a decimal field's equality or ordering: the
@@ -344,12 +371,18 @@ func decimalComparison(d Dialect, field *FieldSchema, op FilterOperator, value a
 		return "", false, nil
 	}
 	if value != nil {
-		if value, err = core.DecimalText(value); err != nil {
-			return "", true, fmt.Errorf("field %s: %w", field.ExternalName, err)
+		value, err = core.DecimalText(value)
+		if err != nil {
+			err = fmt.Errorf("field %s: %w", field.ExternalName, err)
+			return "", true, err
 		}
 	}
-	param := func(v any) string { return d.DecimalOrder(DecimalParam(bind(v))) }
-	return comparison(d.DecimalOrder(fieldDecimal(d, field)), op, value, param)
+	param := func(v any) string {
+		param := d.DecimalOrder(DecimalParam(bind(v)))
+		return param
+	}
+	sql, ok, err = comparison(d.DecimalOrder(fieldDecimal(d, field)), op, value, param)
+	return sql, ok, err
 }
 
 // intervalOperand is what an interval is compared from: a column, an array
@@ -395,21 +428,29 @@ func intervalComparison(d Dialect, field *FieldSchema, op FilterOperator, value 
 func comparison(expr string, op FilterOperator, value any, bind func(any) string) (sql string, ok bool, err error) {
 	switch op {
 	case OpEq:
-		return expr + " = " + bind(value), true, nil
+		sql = expr + " = " + bind(value)
+		return sql, true, nil
 	case OpNe:
-		return expr + " <> " + bind(value), true, nil
+		sql = expr + " <> " + bind(value)
+		return sql, true, nil
 	case OpGt:
-		return expr + " > " + bind(value), true, nil
+		sql = expr + " > " + bind(value)
+		return sql, true, nil
 	case OpGte:
-		return expr + " >= " + bind(value), true, nil
+		sql = expr + " >= " + bind(value)
+		return sql, true, nil
 	case OpLt:
-		return expr + " < " + bind(value), true, nil
+		sql = expr + " < " + bind(value)
+		return sql, true, nil
 	case OpLte:
-		return expr + " <= " + bind(value), true, nil
+		sql = expr + " <= " + bind(value)
+		return sql, true, nil
 	case OpNull:
-		return expr + " IS NULL", true, nil
+		sql = expr + " IS NULL"
+		return sql, true, nil
 	case OpNotNull:
-		return expr + " IS NOT NULL", true, nil
+		sql = expr + " IS NOT NULL"
+		return sql, true, nil
 	}
 	return "", false, nil
 }
@@ -436,7 +477,8 @@ func membership(op FilterOperator, value any, render func(members []any, in bool
 	for i, m := range arr {
 		stored, null, err := core.StoredValue(m)
 		if err != nil {
-			return "", fmt.Errorf("$%s member %d: %w", op, i, err)
+			err = fmt.Errorf("$%s member %d: %w", op, i, err)
+			return "", err
 		}
 		if !null {
 			members = append(members, stored)
@@ -450,16 +492,19 @@ func membership(op FilterOperator, value any, render func(members []any, in bool
 		return sql, err
 	}
 	if op == OpIn {
-		return "(" + sql + " OR NULL)", nil
+		s := "(" + sql + " OR NULL)"
+		return s, nil
 	}
-	return "(" + sql + " AND NULL)", nil
+	s := "(" + sql + " AND NULL)"
+	return s, nil
 }
 
 // memberList is a `$in` / `$nin`'s members: its value, a list.
 func memberList(op FilterOperator, value any) ([]any, error) {
 	members, ok := core.AnySlice(value)
 	if !ok {
-		return nil, fmt.Errorf("$%s requires an array value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+		err := fmt.Errorf("$%s requires an array value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+		return nil, err
 	}
 	return members, nil
 }
@@ -470,7 +515,8 @@ func memberList(op FilterOperator, value any) ([]any, error) {
 var errNilNode = errors.New("filter: nil AST node")
 
 func noChildren(n *FilterNode) error {
-	return fmt.Errorf("filter: %s node has no children", n.Op)
+	err := fmt.Errorf("filter: %s node has no children", n.Op)
+	return err
 }
 
 func checkNot(n *FilterNode) error {
@@ -478,30 +524,36 @@ func checkNot(n *FilterNode) error {
 	case 1:
 		return nil
 	case 0:
-		return errors.New("filter: $not node has no children")
+		err := errors.New("filter: $not node has no children")
+		return err
 	}
-	return fmt.Errorf("filter: $not node has %d children, want 1", len(n.Children))
+	err := fmt.Errorf("filter: $not node has %d children, want 1", len(n.Children))
+	return err
 }
 
 func noFieldSchema(n *FilterNode) error {
-	return fmt.Errorf("filter: $%s condition has no field schema", n.Op)
+	err := fmt.Errorf("filter: $%s condition has no field schema", n.Op)
+	return err
 }
 
 func noElements(n *FilterNode) error {
-	return fmt.Errorf("filter: $%s on %s: the field has no elements", n.Op, n.Field.ExternalName)
+	err := fmt.Errorf("filter: $%s on %s: the field has no elements", n.Op, n.Field.ExternalName)
+	return err
 }
 
 // isOrdering reports the range operators; on strings they compare by code
 // point on every backend.
 func isOrdering(op FilterOperator) bool {
-	return op == OpGt || op == OpGte || op == OpLt || op == OpLte
+	ok := op == OpGt || op == OpGte || op == OpLt || op == OpLte
+	return ok
 }
 
 // textValue returns a `$contains` / `$like` / `$ilike` operand.
 func textValue(op FilterOperator, value any) (string, error) {
 	s, ok := value.(string)
 	if !ok {
-		return "", fmt.Errorf("$%s requires a string value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+		err := fmt.Errorf("$%s requires a string value, got %s", op, gowalker.TypeText(reflect.TypeOf(value)))
+		return "", err
 	}
 	return s, nil
 }
@@ -510,7 +562,8 @@ func textValue(op FilterOperator, value any) (string, error) {
 // define; parsed filters never reach it (CheckOperators), programmatic
 // ASTs can.
 func unsupportedOperator(field *FieldSchema, op FilterOperator) error {
-	return fmt.Errorf("operator %q is not defined for %s field %q", op, field.DataType, field.ExternalName)
+	err := fmt.Errorf("operator %q is not defined for %s field %q", op, field.DataType, field.ExternalName)
+	return err
 }
 
 // SQLBuilderOption configures a SQLBuilder.
@@ -557,12 +610,14 @@ type RelationScope struct {
 
 // tenancy is s's hold on tenant-scoped relations.
 func (s RelationScope) tenancy() relationScope {
-	return relationScope{tenant: s.Tenant, unscoped: s.Unscoped, row: rowTenant{column: s.RowTenant}}
+	tenancy := relationScope{tenant: s.Tenant, unscoped: s.Unscoped, row: rowTenant{column: s.RowTenant}}
+	return tenancy
 }
 
 // policies is s's policy for policy-scoped relations.
 func (s RelationScope) policies() relatedPolicies {
-	return relatedPolicies{byTable: s.Related, now: s.Now}
+	policies := relatedPolicies{byTable: s.Related, now: s.Now}
+	return policies
 }
 
 // relationScope is how a builder scopes tenant-scoped junctions: bound to a
@@ -604,11 +659,13 @@ func tenantColumnType(schema *ResourceSchema, column string) core.FieldType {
 	if schema == nil {
 		return ""
 	}
-	if f, ok := schema.SystemFields[column]; ok {
-		return f.DataType
+	systemField, ok := schema.SystemFields[column]
+	if ok {
+		return systemField.DataType
 	}
 	for _, f := range schema.Fields {
-		if f.Relation == nil && f.Path == nil && f.RowColumn() == column {
+		matched := f.Relation == nil && f.Path == nil && f.RowColumn() == column
+		if matched {
 			return f.DataType
 		}
 	}
@@ -622,10 +679,12 @@ func (sc relationScope) check() error {
 		return nil
 	}
 	if sc.tenant != nil || sc.unscoped {
-		return errors.New("filter: relations follow the row's tenant, a bound tenant or none; more than one was set")
+		err := errors.New("filter: relations follow the row's tenant, a bound tenant or none; more than one was set")
+		return err
 	}
 	if !core.IsIdentifier(sc.row.column) {
-		return fmt.Errorf("filter: row tenant column %q is not an identifier", sc.row.column)
+		err := fmt.Errorf("filter: row tenant column %q is not an identifier", sc.row.column)
+		return err
 	}
 	return nil
 }
@@ -648,9 +707,20 @@ func (sc relationScope) clause(d Dialect, table, column, alias string, typ core.
 	case column == "" || sc.unscoped:
 		return "", nil
 	case sc.row.column != "":
-		return sc.row.match(qualified(d, alias, column), typ), nil
+		clause := sc.row.match(qualified(d, alias, column), typ)
+		return clause, nil
 	}
-	return " AND " + qualified(d, alias, column) + " = " + bind(sc.tenant), nil
+	t := core.TypeInfo{Type: typ}
+	if typ == "" {
+		t = core.TypeOf(reflect.TypeOf(sc.tenant))
+	}
+	tenant, err := d.param(t, sc.tenant)
+	if err != nil {
+		err = fmt.Errorf("relation table %s tenant: %w", table, err)
+		return "", err
+	}
+	clause := " AND " + qualified(d, alias, column) + " = " + bind(tenant)
+	return clause, nil
 }
 
 // tenantMissing is ErrRelationTenantRequired for a relation table whose
@@ -661,7 +731,8 @@ func (sc relationScope) tenantMissing(table, column string) error {
 	if column == "" || sc.unscoped || sc.row.column != "" || sc.tenant != nil {
 		return nil
 	}
-	return fmt.Errorf("relation table %s (tenant column %s): %w", table, column, ErrRelationTenantRequired)
+	err := fmt.Errorf("relation table %s (tenant column %s): %w", table, column, ErrRelationTenantRequired)
+	return err
 }
 
 // match is " AND <col> = <the row's tenant>". A UUID column and a string
@@ -677,7 +748,8 @@ func (rt rowTenant) match(col string, typ core.FieldType) string {
 	case typ == core.FieldTypeString && rt.typ == core.FieldTypeUUID:
 		row = "CAST(" + row + " AS TEXT)"
 	}
-	return " AND " + col + " = " + row
+	s := " AND " + col + " = " + row
+	return s
 }
 
 // WithStartParam sets the starting parameter index offset. The first generated
@@ -685,20 +757,23 @@ func (rt rowTenant) match(col string, typ core.FieldType) string {
 // $4, $5, ... (Postgres) or ?4, ?5, ... (SQLite). Default is 0 (first param $1).
 // A negative offset is an error from Build.
 func WithStartParam(n int) SQLBuilderOption {
-	return func(c *sqlBuilderConfig) { c.startParam = n }
+	sqlBuilderOption := func(c *sqlBuilderConfig) { c.startParam = n }
+	return sqlBuilderOption
 }
 
 // WithRelationScope scopes the relations the filter reaches
 // (RelationScope).
 func WithRelationScope(s RelationScope) SQLBuilderOption {
-	return func(c *sqlBuilderConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	sqlBuilderOption := func(c *sqlBuilderConfig) { c.scope, c.related = s.tenancy(), s.policies() }
+	return sqlBuilderOption
 }
 
 // checkStartParam refuses a negative placeholder offset: the first
 // placeholder, n+1, would be one no dialect numbers.
 func checkStartParam(n int) error {
 	if n < 0 {
-		return fmt.Errorf("filter: start parameter %d is negative: the first placeholder is the offset plus one", n)
+		err := fmt.Errorf("filter: start parameter %d is negative: the first placeholder is the offset plus one", n)
+		return err
 	}
 	return nil
 }
@@ -741,7 +816,8 @@ func (s *buildState) selecting(build func() (string, error)) (string, error) {
 	enclosing := s.negated
 	s.negated = false
 	defer func() { s.negated = enclosing }()
-	return build()
+	selecting, err := build()
+	return selecting, err
 }
 
 func (s *buildState) nextParam() int {
@@ -755,10 +831,12 @@ func (s *buildState) binder(d Dialect) func(any) string {
 	if s.bind != nil {
 		return s.bind
 	}
-	return func(v any) string {
+	binder := func(v any) string {
 		s.args = append(s.args, v)
-		return d.Placeholder(s.nextParam())
+		binder := d.Placeholder(s.nextParam())
+		return binder
 	}
+	return binder
 }
 
 // NewSQLBuilder creates a new SQLBuilder for the given schema and dialect.
@@ -767,13 +845,14 @@ func NewSQLBuilder(schema *ResourceSchema, dialect Dialect, opts ...SQLBuilderOp
 	for _, o := range opts {
 		o(cfg)
 	}
-	return &SQLBuilder{
+	sqlBuilder := &SQLBuilder{
 		schema:     schema,
 		dialect:    dialect,
 		startParam: cfg.startParam,
 		scope:      cfg.scope.over(dialect, schema),
 		related:    cfg.related,
 	}
+	return sqlBuilder
 }
 
 // rowsTable is the table b's schema reads its rows from, as the catalog
@@ -800,19 +879,23 @@ func targetTable(rel *core.RelationSchema) string {
 // a programmatic AST, the dialect — is a plain error wrapping its cause,
 // such as ErrRelatedPolicyRequired or ErrPolicyInvalid.
 func (b *SQLBuilder) Build(ast *FilterAST) (*SQLResult, error) {
-	return b.build(ast, b.schema.ComputedSQL())
+	sqlResult, err := b.build(ast, b.schema.ComputedSQL())
+	return sqlResult, err
 }
 
 // build is Build with the schema's computed columns read (ComputedSQL).
 func (b *SQLBuilder) build(ast *FilterAST, exprs columnExprs) (*SQLResult, error) {
-	if err := checkStartParam(b.startParam); err != nil {
+	err := checkStartParam(b.startParam)
+	if err != nil {
 		return nil, err
 	}
-	if err := b.scope.check(); err != nil {
+	err = b.scope.check()
+	if err != nil {
 		return nil, err
 	}
 	if ast == nil || ast.Root == nil {
-		return &SQLResult{Where: "1=1"}, nil
+		sqlResult := &SQLResult{Where: "1=1"}
+		return sqlResult, nil
 	}
 	root := *b
 	root.exprs = exprs
@@ -822,17 +905,20 @@ func (b *SQLBuilder) build(ast *FilterAST, exprs columnExprs) (*SQLResult, error
 
 	where, err := root.buildNode(s, ast.Root)
 	if err != nil {
-		if pe, ok := errors.AsType[*core.ParseError](err); ok {
+		pe, ok := errors.AsType[*core.ParseError](err)
+		if ok {
 			return nil, pe
 		}
-		return nil, fmt.Errorf("filter: building SQL: %w", err)
+		err = fmt.Errorf("filter: building SQL: %w", err)
+		return nil, err
 	}
 
-	return &SQLResult{
+	sqlResult := &SQLResult{
 		Where:      where,
 		Args:       s.args,
 		ParamCount: s.paramIndex - b.startParam,
-	}, nil
+	}
+	return sqlResult, nil
 }
 
 func (b *SQLBuilder) buildNode(s *buildState, node *FilterNode) (string, error) {
@@ -841,21 +927,28 @@ func (b *SQLBuilder) buildNode(s *buildState, node *FilterNode) (string, error) 
 	}
 	switch node.Op {
 	case OpAnd:
-		return b.buildLogical(s, node, " AND ")
+		logical, err := b.buildLogical(s, node, " AND ")
+		return logical, err
 	case OpOr:
-		return b.buildLogical(s, node, " OR ")
+		logical, err := b.buildLogical(s, node, " OR ")
+		return logical, err
 	case OpNot:
-		return b.buildNot(s, node)
+		text, err := b.buildNot(s, node)
+		return text, err
 	case OpRawSQL:
-		return b.buildRawSQL(s, node)
+		rawSQL, err := b.buildRawSQL(s, node)
+		return rawSQL, err
 	case OpUnknown:
 		return unknownSQL, nil
 	case OpMember:
-		return b.buildMember(s, node)
+		member, err := b.buildMember(s, node)
+		return member, err
 	case OpKeyIn:
-		return b.buildKeySet(s, node)
+		keySet, err := b.buildKeySet(s, node)
+		return keySet, err
 	default:
-		return b.buildCondition(s, node)
+		condition, err := b.buildCondition(s, node)
+		return condition, err
 	}
 }
 
@@ -870,8 +963,10 @@ func (b *SQLBuilder) buildNode(s *buildState, node *FilterNode) (string, error) 
 // positional (`?`) dialects, repeated and out-of-order placeholders included.
 // rawPlaceholderRe matches whole tokens, so `$1` never matches inside `$10`.
 func (b *SQLBuilder) buildRawSQL(s *buildState, node *FilterNode) (string, error) {
-	if strings.TrimSpace(node.RawSQL) == "" { // an empty predicate would admit every row
-		return "", errors.New("filter: raw SQL node has no SQL")
+	trimmed := strings.TrimSpace(node.RawSQL) // an empty predicate would admit every row
+	if trimmed == "" {
+		err := errors.New("filter: raw SQL node has no SQL")
+		return "", err
 	}
 	var rebuildErr error
 	out := rawPlaceholderRe.ReplaceAllStringFunc(node.RawSQL, func(tok string) string {
@@ -882,20 +977,24 @@ func (b *SQLBuilder) buildRawSQL(s *buildState, node *FilterNode) (string, error
 		}
 		idx := s.nextParam()
 		s.args = append(s.args, node.RawArgs[n-1])
-		return b.dialect.Placeholder(idx)
+		repl := b.dialect.Placeholder(idx)
+		return repl
 	})
 	if rebuildErr != nil {
 		return "", rebuildErr
 	}
-	return "(" + out + ")", nil
+	rawSQL := "(" + out + ")"
+	return rawSQL, nil
 }
 
 func (b *SQLBuilder) buildLogical(s *buildState, node *FilterNode, joiner string) (string, error) {
 	if len(node.Children) == 0 { // never emit `()` — parser rejects these; programmatic ASTs fail loud
-		return "", noChildren(node)
+		err := noChildren(node)
+		return "", err
 	}
 	if len(node.Children) == 1 {
-		return b.buildNode(s, node.Children[0])
+		logical, err := b.buildNode(s, node.Children[0])
+		return logical, err
 	}
 	var sb strings.Builder
 	sb.WriteByte('(')
@@ -910,7 +1009,8 @@ func (b *SQLBuilder) buildLogical(s *buildState, node *FilterNode, joiner string
 		sb.WriteString(sql)
 	}
 	sb.WriteByte(')')
-	return sb.String(), nil
+	logical := sb.String()
+	return logical, nil
 }
 
 func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
@@ -924,19 +1024,23 @@ func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "NOT (" + sql + ")", nil
+	text := "NOT (" + sql + ")"
+	return text, nil
 }
 
 func (b *SQLBuilder) buildCondition(s *buildState, node *FilterNode) (string, error) {
 	if node.Field == nil {
-		return "", noFieldSchema(node)
+		err := noFieldSchema(node)
+		return "", err
 	}
 	node = b.computed(node)
 	if node.Field.Relation == nil && (node.Op == OpSome || node.Op == OpNone) {
 		if node.Field.Elements == nil && !isScalarArray(node.Field) {
-			return "", noElements(node)
+			err := noElements(node)
+			return "", err
 		}
-		return b.buildElements(s, node)
+		condition, err := b.buildElements(s, node)
+		return condition, err
 	}
 	if node.Field.Relation != nil {
 		if node.Field.Related != nil && node.Op != OpSome && node.Op != OpNone {
@@ -949,9 +1053,11 @@ func (b *SQLBuilder) buildCondition(s *buildState, node *FilterNode) (string, er
 			node = n
 		}
 		if node.Field.Related == nil {
-			return b.buildPairTable(s, node)
+			condition, err := b.buildPairTable(s, node)
+			return condition, err
 		}
-		return b.buildRelated(s, node)
+		condition, err := b.buildRelated(s, node)
+		return condition, err
 	}
 	bind := s.binder(b.dialect)
 	if !s.negated {
@@ -961,9 +1067,11 @@ func (b *SQLBuilder) buildCondition(s *buildState, node *FilterNode) (string, er
 		}
 	}
 	if node.Field.Path != nil && node.Field.DataType == core.FieldTypeArray {
-		return b.buildArrayPath(s, node)
+		condition, err := b.buildArrayPath(s, node)
+		return condition, err
 	}
-	return b.dialect.Condition(node.Field, node.Op, node.Value, bind)
+	condition, err := b.dialect.Condition(node.Field, node.Op, node.Value, bind)
+	return condition, err
 }
 
 // computed is n reading its field through the computed column's expression
@@ -975,7 +1083,8 @@ func (b *SQLBuilder) computed(n *FilterNode) *FilterNode {
 	}
 	out := *n
 	out.Field = f
-	return &out
+	computed := &out
+	return computed
 }
 
 // buildPairTable compiles a key comparison on a pair table the relation tag
@@ -1008,7 +1117,8 @@ func (b *SQLBuilder) buildPairTable(s *buildState, node *FilterNode) (string, er
 	case OpIn, OpNin:
 		arr, ok := core.AnySlice(node.Value)
 		if !ok {
-			return "", fmt.Errorf("$%s requires an array value, got %s", node.Op, gowalker.TypeText(reflect.TypeOf(node.Value)))
+			err = fmt.Errorf("$%s requires an array value, got %s", node.Op, gowalker.TypeText(reflect.TypeOf(node.Value)))
+			return "", err
 		}
 		if len(arr) == 0 {
 			if node.Op == OpIn {
@@ -1034,7 +1144,8 @@ func (b *SQLBuilder) buildPairTable(s *buildState, node *FilterNode) (string, er
 			lowered.Children = []*FilterNode{{Field: key, Op: cond, Value: node.Value}}
 		}
 	}
-	return b.buildRelated(s, lowered)
+	pairTable, err := b.buildRelated(s, lowered)
+	return pairTable, err
 }
 
 // checkPairKeyOp refuses a comparison on a pair table compared by a target
@@ -1044,14 +1155,6 @@ func checkPairKeyOp(f *FieldSchema, op FilterOperator) error {
 	if len(f.Relation.TargetColumns) == 1 || op == OpNull || op == OpNotNull {
 		return nil
 	}
-	return invalidRelation(f, fmt.Sprintf("compares a key of several columns, which $%s cannot name; it takes $null", op))
-}
-
-// boundScalar is value, bound to a column of type t, as the column holds
-// it (core.StoredScalar): a pointer followed, a Valuer read as the value it
-// writes, then the type's canonical value; nil for SQL NULL, which request
-// normalization refuses for a scalar operand on its own.
-func boundScalar(t core.FieldType, value any) (any, error) {
-	v, _, err := core.StoredScalar(t, reflect.Invalid, value)
-	return v, err
+	err := invalidRelation(f, fmt.Sprintf("compares a key of several columns, which $%s cannot name; it takes $null", op))
+	return err
 }

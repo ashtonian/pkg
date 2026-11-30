@@ -35,11 +35,13 @@ type ServeCmd struct {
 func (c *ServeCmd) Run(r *config.Reloader[AppConfig]) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := r.Arm(ctx); err != nil {
-		return err // a config directory that cannot be watched
+	armErr := r.Arm(ctx)
+	if armErr != nil {
+		return armErr // a config directory that cannot be watched
 	}
 	go func() {
-		if err := r.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		err := r.Run(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.ErrorContext(ctx, "config reloader ended", "error", err)
 		}
 	}()
@@ -60,7 +62,8 @@ func (c *ServeCmd) Run(r *config.Reloader[AppConfig]) error {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.ShutdownTimeout)
 	defer cancel()
-	return errors.Join(err, server.Shutdown(shutdownCtx), r.Stop(shutdownCtx))
+	err = errors.Join(err, server.Shutdown(shutdownCtx), r.Stop(shutdownCtx))
+	return err
 }
 
 type CLI struct {
@@ -71,7 +74,8 @@ type CLI struct {
 func main() {
 	var cli CLI
 	files := func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithFile(cli.Config)}, nil
+		files := []config.Option{config.WithFile(cli.Config)}
+		return files, nil
 	}
 	kctx := kong.Parse(&cli,
 		kongprovider.LoadReloader(context.Background(), &cli.Serve.AppConfig, []string{"APP"}, files,
@@ -79,7 +83,8 @@ func main() {
 			config.WithSignalReload(syscall.SIGHUP),
 		),
 	)
-	if err := kctx.Run(); err != nil {
+	err := kctx.Run()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err) // names the failing key, never a secret's value
 		os.Exit(1)
 	}

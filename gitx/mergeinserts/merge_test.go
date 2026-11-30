@@ -10,7 +10,8 @@ import (
 // isolateGit keeps the user's and the system's git configuration out of a test.
 func isolateGit(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
+	_, err := exec.LookPath("git")
+	if err != nil {
 		t.Skip("git is not installed")
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -99,7 +100,8 @@ func TestMerge(t *testing.T) {
 			dir := t.TempDir()
 			write := func(name, text string) string {
 				p := filepath.Join(dir, name)
-				if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+				err := os.WriteFile(p, []byte(text), 0o644)
+				if err != nil {
 					t.Fatal(err)
 				}
 				return p
@@ -123,10 +125,12 @@ func TestMergeReportsAMissingSide(t *testing.T) {
 	isolateGit(t)
 	dir := t.TempDir()
 	ours := filepath.Join(dir, "ours")
-	if err := os.WriteFile(ours, []byte("a\n"), 0o644); err != nil {
+	err := os.WriteFile(ours, []byte("a\n"), 0o644)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Merge(ours, filepath.Join(dir, "missing"), ours, 7, StyleMerge, Labels{}); err == nil {
+	_, err = Merge(ours, filepath.Join(dir, "missing"), ours, 7, StyleMerge, Labels{})
+	if err == nil {
 		t.Fatal("a merge against a missing base returned no error")
 	}
 }

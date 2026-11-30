@@ -54,14 +54,16 @@ func runReadExpr(t *testing.T, b sqlBackend) {
 	provider, db := b.open(t)
 	accessGroups, computedAccounts, accountTenants, accountMemberships := parsetest.NewComputedResources(provider)
 	page := func(t *testing.T, req *parse.ListRequest) *filter.Page[parsetest.ComputedAccount] {
-		return listPage(t, computedAccounts, req, parse.Scope{Tenant: "t1"})
+		page := listPage(t, computedAccounts, req, parse.Scope{Tenant: "t1"})
+		return page
 	}
 	dbtest.Exec(t, db, parsetest.ComputedAccountFixture()...)
 	list := func(t *testing.T, q url.Values) []int {
 		t.Helper()
 		req, err := computedAccounts.ParseList(q)
 		require.NoError(t, err)
-		return parsetest.ItemIDs(page(t, req).Items, computedAccountID)
+		itemIDs := parsetest.ItemIDs(page(t, req).Items, computedAccountID)
+		return itemIDs
 	}
 
 	t.Run("a page scans every computed column", func(t *testing.T) {
@@ -75,7 +77,8 @@ func runReadExpr(t *testing.T, b sqlBackend) {
 
 	t.Run("a policy compares a computed column requests cannot filter by", func(t *testing.T) {
 		contact := func(value string) *filter.PolicyConstraints {
-			return &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: "contact", Operator: filter.OpEq, Value: value}}}
+			contact := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: "contact", Operator: filter.OpEq, Value: value}}}
+			return contact
 		}
 		assert.Equal(t, []string{"2"}, keysOf(t, db, computedAccounts, `{}`, parse.Scope{Tenant: "t1", Policy: contact("b")}), "the name stands in for the NULL email")
 		assert.Equal(t, []string{"t1"}, keysOf(t, db, accountTenants, `{"shared_accounts":{"$some":{}}}`, parse.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{"accounts": contact("b")}}), "the target's policy")
@@ -85,7 +88,8 @@ func runReadExpr(t *testing.T, b sqlBackend) {
 	t.Run("relations filter by their targets' computed columns", func(t *testing.T) {
 		t1 := parse.Scope{Tenant: "t1"}
 		related := func(policy *filter.PolicyConstraint) parse.Scope {
-			return parse.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{"accounts": {Constraints: []*filter.PolicyConstraint{policy}}}}
+			related := parse.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{"accounts": {Constraints: []*filter.PolicyConstraint{policy}}}}
+			return related
 		}
 		tests := []struct {
 			name string
@@ -335,7 +339,8 @@ func computedInt(t *testing.T, v any) int64 {
 	case int64:
 		return n
 	case int32:
-		return int64(n)
+		count := int64(n)
+		return count
 	}
 	require.Fail(t, fmt.Sprintf("not an integer: %T %v", v, v))
 	return 0

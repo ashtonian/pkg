@@ -61,7 +61,11 @@ func callerTx(ctx context.Context, conn *sql.Conn, fn func(tx *parse.Tx, query f
 	}
 	tx := parsesql.Tx(sqlTx)
 	defer func() { err = errors.Join(err, tx.Rollback(context.WithoutCancel(ctx))) }()
-	return fn(tx, func(stmt string) ([]string, error) { return queryText(ctx, sqlTx, stmt) })
+	err = fn(tx, func(stmt string) ([]string, error) {
+		query, queryTextErr := queryText(ctx, sqlTx, stmt)
+		return query, queryTextErr
+	})
+	return err
 }
 
 // queryText is the first column of stmt's rows as text.
@@ -79,5 +83,6 @@ func queryText(ctx context.Context, tx *sql.Tx, stmt string) (out []string, err 
 		}
 		out = append(out, s)
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	return out, err
 }

@@ -22,7 +22,8 @@ func TestNumericBoundsSaturate(t *testing.T) {
 		// integer cap instead of a rounded or negative delay.
 		for _, limit := range []time.Duration{math.MaxInt64, math.MaxInt64 - 512} {
 			rt := must(NewRetryTransport(http.DefaultTransport, WithBackoff(time.Second, limit, math.MaxFloat64), WithJitter(0)))
-			if got := rt.exponential(2); got != limit {
+			got := rt.exponential(2)
+			if got != limit {
 				t.Errorf("max wait %d: backoff = %d, want %d", limit, got, limit)
 			}
 		}
@@ -30,26 +31,30 @@ func TestNumericBoundsSaturate(t *testing.T) {
 	t.Run("huge finite multiplier", func(t *testing.T) {
 		rt := must(NewRetryTransport(http.DefaultTransport, WithBackoff(time.Nanosecond, time.Second, math.MaxFloat64), WithJitter(0.1)))
 		for attempt := 2; attempt <= 4; attempt++ {
-			if d := rt.exponential(attempt); d <= 0 || d > time.Second {
+			d := rt.exponential(attempt)
+			if d <= 0 || d > time.Second {
 				t.Errorf("attempt %d backoff = %s, want within (0, 1s]", attempt, d)
 			}
 		}
 	})
 	t.Run("Retry-After beyond int64", func(t *testing.T) {
 		resp := &http.Response{Header: http.Header{"Retry-After": {"9223372036854775808"}}}
-		if d, ok := retryAfter(resp); !ok || d != time.Duration(math.MaxInt64) {
-			t.Errorf("retryAfter = (%s, %v), want the longest Duration", d, ok)
+		d, retryAfterOK := retryAfter(resp)
+		if !retryAfterOK || d != time.Duration(math.MaxInt64) {
+			t.Errorf("retryAfter = (%s, %v), want the longest Duration", d, retryAfterOK)
 		}
 	})
 	t.Run("largest decode budget", func(t *testing.T) {
 		resp := &http.Response{Body: io.NopCloser(strings.NewReader(`"payload"`))}
 		var out string
-		if err := DecodeResponse(resp, JSON, &out, WithMaxResponseBytes(math.MaxInt64)); err != nil || out != "payload" {
+		err := DecodeResponse(resp, JSON, &out, WithMaxResponseBytes(math.MaxInt64))
+		if err != nil || out != "payload" {
 			t.Errorf("DecodeResponse = (%q, %v)", out, err)
 		}
 	})
 	t.Run("negative buffer pool", func(t *testing.T) {
-		if _, err := NewBufferPool(-1); !errors.Is(err, ErrInvalidConfig) {
+		_, err := NewBufferPool(-1)
+		if !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("NewBufferPool(-1) = %v, want ErrInvalidConfig", err)
 		}
 	})
@@ -65,11 +70,13 @@ func TestCircuitRejectsThresholdsThatOverflowItsCounters(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			maxThreshold := uint64(math.MaxUint32)
-			if _, err := NewCircuitTransport(http.DefaultTransport, option(int(maxThreshold))); err != nil {
+			_, err := NewCircuitTransport(http.DefaultTransport, option(int(maxThreshold)))
+			if err != nil {
 				t.Fatalf("largest supported threshold: %v", err)
 			}
 			for _, n := range []uint64{maxThreshold + 1, maxThreshold + 2} {
-				if _, err := NewCircuitTransport(http.DefaultTransport, option(int(n))); !errors.Is(err, ErrInvalidConfig) {
+				_, err = NewCircuitTransport(http.DefaultTransport, option(int(n)))
+				if !errors.Is(err, ErrInvalidConfig) {
 					t.Errorf("threshold %d: error = %v, want ErrInvalidConfig", n, err)
 				}
 			}

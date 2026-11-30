@@ -147,22 +147,12 @@ class ReleaseChecks(unittest.TestCase):
 
 
     def test_lint_configuration_runs_the_lint_job(self):
-        # golangci-lint's configuration and ruleguard rules reach no package
-        # and run lint over every package. The configuration reaches no release
-        # check; the rules are a module, which the documentation check reads.
-        config, rules = [".golangci.yml"], ["tools/gorules/rules.go", "tools/gorules/go.mod"]
-        self.assertEqual(ci.release_checks(config), [])
-        self.assertEqual(ci.plan(["modules", "lint"], config), (["lint"], []))
-        self.assertEqual(ci.release_checks(rules), ["docs-check"])
-        self.assertEqual(ci.plan(["modules", "lint"], rules), (["modules", "lint"], ["docs-check"]))
-        paths = config + rules
-        self.assertEqual(SCOPE_JOBS["lint"]["paths"], [".golangci.yml", "tools/gorules/**"])
+        paths = [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"]
+        self.assertCountEqual(SCOPE_JOBS["lint"]["paths"], paths)
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(ignored(path))
-        rules = re.search(r'rules: "\$\{base-path\}/(\S+)"', (ROOT / ".golangci.yml").read_text())[1]
-        self.assertEqual(rules, "tools/gorules/rules.go")
-        self.assertIn("go work edit -use=./tools/gorules", MAKEFILE)
+                self.assertEqual(ci.plan(["modules", "lint"], [path]), (["lint"], []))
         # new-from-merge-base needs main's history in the lint job's checkout.
         self.assertIn("fetch-depth: 0", job("lint"))
 
@@ -399,9 +389,11 @@ class Scope(unittest.TestCase):
             self.assertTrue(any(glob(pattern).match(path) for pattern in shared), path)
 
     def test_the_nightly_is_ci_at_full_scope(self):
+        # A scheduled run's base is the scope's own: nightly.yml's last green
+        # scheduled run, whatever the workflow input names.
         self.assertIn("uses: ./.github/workflows/ci.yml", NIGHTLY)
         self.assertIn("nightly: true", NIGHTLY)
-        self.assertIn("workflow: ci.yml", job("scope"))
+        self.assertIn("  schedule:\n", NIGHTLY)
 
 
 class PnpmContract(unittest.TestCase):

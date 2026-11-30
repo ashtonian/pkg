@@ -83,7 +83,10 @@ type liveVaultCfg struct {
 // section[*], which an applier owning it or its section claims; an
 // applier owning only the section's restart fields owns no live key.
 func TestApplier_ReloadTagChecksClaimASensitiveRemainFieldWhole(t *testing.T) {
-	load := func(context.Context) (*liveVaultCfg, error) { return &liveVaultCfg{}, nil }
+	load := func(context.Context) (*liveVaultCfg, error) {
+		vaultCfg := &liveVaultCfg{}
+		return vaultCfg, nil
+	}
 	apply := func(context.Context, ApplyEvent[liveVaultCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(owners ...[]string) error {
 		opts := []ReloadOption{WithReloadTagChecks(), WithReloadLogger(discardLogger())}
@@ -123,7 +126,8 @@ func TestApplier_DeferredRemainChangeOutlivesItsSectionTurningNil(t *testing.T) 
 		t.Helper()
 		res, err := r.Reload(t.Context())
 		require.NoError(t, err)
-		return changeKeys(res.Snapshot.PendingRestart)
+		keys := changeKeys(res.Snapshot.PendingRestart)
+		return keys
 	}
 
 	src.edit(func(c *remainDiffCfg) { c.Vault.Paths = map[string]string{"prod_db": "s2"} })

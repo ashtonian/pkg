@@ -21,7 +21,8 @@ func fromWire(field *FieldSchema, op FilterOperator, value any) (any, error) {
 	}
 	switch op {
 	case OpEq, OpNe, OpGt, OpGte, OpLt, OpLte:
-		return wireMember(field, value)
+		member, err := wireMember(field, value)
+		return member, err
 	case OpIn, OpNin:
 		items, ok := core.AnySlice(value)
 		if !ok {
@@ -43,7 +44,8 @@ func fromWire(field *FieldSchema, op FilterOperator, value any) (any, error) {
 func wireMember(field *FieldSchema, value any) (any, error) {
 	v, err := core.FromWire(field.Wire, field.DataType, value)
 	if err != nil {
-		return nil, valueMismatch(field, err)
+		err = valueMismatch(field, err)
+		return nil, err
 	}
 	return v, nil
 }
@@ -63,7 +65,8 @@ func (p *FilterParser) normalizeValue(field *FieldSchema, op FilterOperator, val
 	}
 	err = core.CheckValueText(v)
 	if err != nil {
-		return nil, valueMismatch(field, err)
+		err = valueMismatch(field, err)
+		return nil, err
 	}
 	return v, nil
 }
@@ -71,23 +74,30 @@ func (p *FilterParser) normalizeValue(field *FieldSchema, op FilterOperator, val
 func (p *FilterParser) normalizeOperand(field *FieldSchema, op FilterOperator, value any) (any, error) {
 	switch {
 	case op == OpHasKey:
-		return p.normalizeText(field, value, false)
+		operand, err := p.normalizeText(field, value, false)
+		return operand, err
 	case core.IsDocument(field.DataType):
-		return p.normalizeDocument(field, value)
+		operand, err := p.normalizeDocument(field, value)
+		return operand, err
 	case field.DataType == core.FieldTypeArray:
-		return p.normalizeElements(field, value)
+		operand, err := p.normalizeElements(field, value)
+		return operand, err
 	case op == OpContains:
-		return p.normalizeText(field, value, false)
+		operand, err := p.normalizeText(field, value, false)
+		return operand, err
 	case op == OpLike || op == OpILike:
-		return p.normalizeText(field, value, true)
+		operand, err := p.normalizeText(field, value, true)
+		return operand, err
 	case op == OpIn || op == OpNin:
 		arr, ok := core.AnySlice(value)
 		if !ok {
-			return nil, fieldError(ECodeInvalidArray, field.ExternalName, fmt.Sprintf("$%s requires an array value", op))
+			err := fieldError(ECodeInvalidArray, field.ExternalName, fmt.Sprintf("$%s requires an array value", op))
+			return nil, err
 		}
 		if len(arr) > p.config.MaxArraySize {
-			return nil, core.NewError(ECodeArrayTooLarge, fmt.Sprintf("array size %d exceeds maximum %d", len(arr), p.config.MaxArraySize),
+			err := core.NewError(ECodeArrayTooLarge, fmt.Sprintf("array size %d exceeds maximum %d", len(arr), p.config.MaxArraySize),
 				core.WithField(field.ExternalName))
+			return nil, err
 		}
 		out := make([]any, len(arr))
 		for i, item := range arr {
@@ -99,9 +109,11 @@ func (p *FilterParser) normalizeOperand(field *FieldSchema, op FilterOperator, v
 		}
 		return out, nil
 	case isGeoOp(op):
-		return parseGeoValue(field, op, value)
+		operand, err := parseGeoValue(field, op, value)
+		return operand, err
 	}
-	return p.normalizeMember(field, value)
+	operand, err := p.normalizeMember(field, value)
+	return operand, err
 }
 
 // normalizeText returns a `$contains` substring or a `$like` / `$ilike`
@@ -118,7 +130,8 @@ func (p *FilterParser) normalizeText(field *FieldSchema, value any, pattern bool
 		err = checkLike(s)
 	}
 	if err != nil {
-		return nil, valueMismatch(field, err)
+		err = valueMismatch(field, err)
+		return nil, err
 	}
 	return v, nil
 }
@@ -129,24 +142,32 @@ func (p *FilterParser) normalizeText(field *FieldSchema, value any, pattern bool
 // `$null` tests for a missing value.
 func (p *FilterParser) normalizeDocument(field *FieldSchema, value any) (any, error) {
 	if value == nil {
-		return nil, fieldError(ECodeValueTypeMismatch, field.ExternalName, "null is not a comparable document; use $null")
+		err := fieldError(ECodeValueTypeMismatch, field.ExternalName, "null is not a comparable document; use $null")
+		return nil, err
 	}
-	if err := portableNumbers(value); err != nil {
-		return nil, valueMismatch(field, err)
+	err := portableNumbers(value)
+	if err != nil {
+		err = valueMismatch(field, err)
+		return nil, err
 	}
 	doc, err := core.NormalizeJSON(value)
 	if err != nil {
-		return nil, valueMismatch(field, err)
+		err = valueMismatch(field, err)
+		return nil, err
 	}
-	if err := portableNumbers(doc); err != nil {
-		return nil, valueMismatch(field, err)
+	err = portableNumbers(doc)
+	if err != nil {
+		err = valueMismatch(field, err)
+		return nil, err
 	}
 	depth, nodes := jsonShape(doc)
 	if depth > p.config.MaxDepth {
-		return nil, fieldError(ECodeDepthExceeded, field.ExternalName, fmt.Sprintf("document depth %d exceeds maximum %d", depth, p.config.MaxDepth))
+		err = fieldError(ECodeDepthExceeded, field.ExternalName, fmt.Sprintf("document depth %d exceeds maximum %d", depth, p.config.MaxDepth))
+		return nil, err
 	}
 	if nodes > p.config.MaxArraySize {
-		return nil, fieldError(ECodeArrayTooLarge, field.ExternalName, fmt.Sprintf("document has %d values, maximum %d", nodes, p.config.MaxArraySize))
+		err = fieldError(ECodeArrayTooLarge, field.ExternalName, fmt.Sprintf("document has %d values, maximum %d", nodes, p.config.MaxArraySize))
+		return nil, err
 	}
 	return doc, nil
 }
@@ -160,8 +181,9 @@ func (p *FilterParser) normalizeElements(field *FieldSchema, value any) (any, er
 		arr = []any{value}
 	}
 	if len(arr) > p.config.MaxArraySize {
-		return nil, core.NewError(ECodeArrayTooLarge, fmt.Sprintf("array size %d exceeds maximum %d", len(arr), p.config.MaxArraySize),
+		err := core.NewError(ECodeArrayTooLarge, fmt.Sprintf("array size %d exceeds maximum %d", len(arr), p.config.MaxArraySize),
 			core.WithField(field.ExternalName))
+		return nil, err
 	}
 	// Enum values constrain elements; Validate judges a whole field value.
 	elem := &FieldSchema{ExternalName: field.ExternalName, DataType: field.Elem, NumberKind: field.NumberKind, EnumValues: field.EnumValues}
@@ -175,8 +197,10 @@ func (p *FilterParser) normalizeElements(field *FieldSchema, value any) (any, er
 	}
 	// SQLite stores arrays as JSON text and compares their elements as JSON
 	// numbers, so elements share the document domain.
-	if err := portableNumbers(out); err != nil {
-		return nil, valueMismatch(field, err)
+	err := portableNumbers(out)
+	if err != nil {
+		err = valueMismatch(field, err)
+		return nil, err
 	}
 	return out, nil
 }
@@ -190,30 +214,38 @@ func portableNumbers(v any) error {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, e := range x {
-			if err := portableNumbers(e); err != nil {
-				return fmt.Errorf("%s: %w", k, err)
+			err := portableNumbers(e)
+			if err != nil {
+				err = fmt.Errorf("%s: %w", k, err)
+				return err
 			}
 		}
 	case []any:
 		for i, e := range x {
-			if err := portableNumbers(e); err != nil {
-				return fmt.Errorf("[%d]: %w", i, err)
+			err := portableNumbers(e)
+			if err != nil {
+				err = fmt.Errorf("[%d]: %w", i, err)
+				return err
 			}
 		}
 	case uint64:
 		if x > math.MaxInt64 {
-			return fmt.Errorf("%d is outside the portable JSON integer range (int64)", x)
+			err := fmt.Errorf("%d is outside the portable JSON integer range (int64)", x)
+			return err
 		}
 	case json.Number:
 		s := string(x)
 		if !strings.ContainsAny(s, ".eE") {
-			if _, err := strconv.ParseInt(s, 10, 64); err != nil {
-				return fmt.Errorf("%s is outside the portable JSON integer range (int64)", s)
+			_, err := strconv.ParseInt(s, 10, 64)
+			if err != nil {
+				err = fmt.Errorf("%s is outside the portable JSON integer range (int64)", s)
+				return err
 			}
 			return nil
 		}
 		if !core.PortableDecimal(s) {
-			return fmt.Errorf("%s has more precision than a float64 holds; send its shortest float64 form", s)
+			err := fmt.Errorf("%s has more precision than a float64 holds; send its shortest float64 form", s)
+			return err
 		}
 	}
 	return nil
@@ -228,16 +260,21 @@ func (p *FilterParser) normalizeMember(field *FieldSchema, value any) (any, erro
 		if field.DataType == core.FieldTypeUUID {
 			code = ECodeInvalidUUID
 		}
-		return nil, fieldError(code, field.ExternalName, err.Error(), core.WithCause(err))
+		err = fieldError(code, field.ExternalName, err.Error(), core.WithCause(err))
+		return nil, err
 	}
 	if len(field.EnumValues) > 0 {
-		if err := validateEnum(field.EnumValues, v); err != nil {
-			return nil, fieldError(ECodeInvalidEnumValue, field.ExternalName, err.Error())
+		err = validateEnum(field.EnumValues, v)
+		if err != nil {
+			err = fieldError(ECodeInvalidEnumValue, field.ExternalName, err.Error())
+			return nil, err
 		}
 	}
 	if field.Validate != nil {
-		if err := field.Validate(v); err != nil {
-			return nil, valueMismatch(field, err)
+		err = field.Validate(v)
+		if err != nil {
+			err = valueMismatch(field, err)
+			return nil, err
 		}
 	}
 	return v, nil
@@ -257,20 +294,25 @@ func (p *FilterParser) normalizeScalar(field *FieldSchema, value any) (any, erro
 		return nil, err
 	}
 	if field.DataType == core.FieldTypeTimestamp {
-		if s, ok := value.(string); ok {
+		s, ok := value.(string)
+		if ok {
 			resolved, isToken, err := ResolveRelativeTime(s, p.now())
 			if err != nil {
 				return nil, err
 			}
 			if isToken {
-				return core.FormatTimestamp(resolved), nil
+				scalar := core.FormatTimestamp(resolved)
+				return scalar, nil
 			}
-			if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
-				return nil, fmt.Errorf("invalid timestamp %q, expected RFC 3339 or a relative token such as now-7d", s)
+			_, err = time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				err = fmt.Errorf("invalid timestamp %q, expected RFC 3339 or a relative token such as now-7d", s)
+				return nil, err
 			}
 		}
 	}
-	return core.NormalizeScalar(field.DataType, field.NumberKind, value)
+	scalar, normalizeScalarErr := core.NormalizeScalar(field.DataType, field.NumberKind, value)
+	return scalar, normalizeScalarErr
 }
 
 func validateEnum(allowed []string, value any) error {
@@ -281,5 +323,6 @@ func validateEnum(allowed []string, value any) error {
 	if core.EnumAllows(allowed, s) {
 		return nil
 	}
-	return fmt.Errorf("value '%s' not in allowed values %v", s, allowed)
+	err := fmt.Errorf("value '%s' not in allowed values %v", s, allowed)
+	return err
 }

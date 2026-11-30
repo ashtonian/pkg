@@ -111,7 +111,8 @@ func rootValue[T any](cfg *T) reflect.Value {
 	if cfg == nil {
 		return reflect.Value{}
 	}
-	return reflect.ValueOf(cfg).Elem()
+	elem := reflect.ValueOf(cfg).Elem()
+	return elem
 }
 
 // ordSeg is one step of a walk position: a field's declaration position, an
@@ -123,14 +124,17 @@ type ordSeg struct {
 
 func compareOrd(a, b []ordSeg) int {
 	for i := range min(len(a), len(b)) {
-		if c := cmp.Compare(a[i].n, b[i].n); c != 0 {
+		c := cmp.Compare(a[i].n, b[i].n)
+		if c != 0 {
 			return c
 		}
-		if c := strings.Compare(a[i].s, b[i].s); c != 0 {
+		c = strings.Compare(a[i].s, b[i].s)
+		if c != 0 {
 			return c
 		}
 	}
-	return cmp.Compare(len(a), len(b))
+	ord := cmp.Compare(len(a), len(b))
+	return ord
 }
 
 // compare walks a and b, two values of root's type, side by side and calls
@@ -201,11 +205,14 @@ func ancestorOf(s side) (ancestor, bool) {
 	}
 	switch {
 	case s.v.Kind() == reflect.Map:
-		return ancestor{addr: s.v.Pointer(), typ: s.v.Type()}, true
+		a := ancestor{addr: s.v.Pointer(), typ: s.v.Type()}
+		return a, true
 	case s.v.Kind() == reflect.Slice:
-		return ancestor{addr: s.v.Pointer(), len: s.v.Len(), typ: s.v.Type()}, true
+		a := ancestor{addr: s.v.Pointer(), len: s.v.Len(), typ: s.v.Type()}
+		return a, true
 	case s.v.CanAddr():
-		return ancestor{addr: s.v.Addr().Pointer(), typ: s.v.Type()}, true
+		a := ancestor{addr: s.v.Addr().Pointer(), typ: s.v.Type()}
+		return a, true
 	}
 	return ancestor{}, false
 }
@@ -221,14 +228,18 @@ type frame struct {
 	beneathInterface bool
 }
 
-func (f frame) sensitive() bool { return f.tagged || f.covered }
+func (f frame) sensitive() bool {
+	sensitive := f.tagged || f.covered
+	return sensitive
+}
 
 func (f frame) field(fld *schemaField) frame {
-	return frame{
+	field := frame{
 		tagged:           f.tagged || fld.tagged,
 		covered:          f.covered || fld.named && fld.node.kind != nodeBranch,
 		beneathInterface: f.beneathInterface,
 	}
+	return field
 }
 
 func (f frame) entry(name string, typ reflect.Type) frame {
@@ -267,25 +278,30 @@ func (d *delta) value(i int) Value {
 	s := d.sides[i]
 	switch d.mode {
 	case deltaShape:
-		return shape(s)
+		v := shape(s)
+		return v
 	case deltaCycle:
 		if d.cycle[i] {
-			return cycleSide(s)
+			v := cycleSide(s)
+			return v
 		}
-		return shape(s)
+		v := shape(s)
+		return v
 	}
-	return describe(s, d.sensitive || uncheckedValue(d.sides[0]) || uncheckedValue(d.sides[1]))
+	v := describe(s, d.sensitive || uncheckedValue(d.sides[0]) || uncheckedValue(d.sides[1]))
+	return v
 }
 
 // change is d as a [Change] of a config whose schema is root.
 func (d *delta) change(root *schemaNode) Change {
-	return Change{
+	change := Change{
 		Key:        d.path.String(),
 		Structural: d.structural,
 		Field:      ownerOf(root, d.path),
 		Old:        d.value(0),
 		New:        d.value(1),
 	}
+	return change
 }
 
 // ownerOf is the declared field that owns key p of a config whose schema is
@@ -465,7 +481,8 @@ func (w *comparer) container(n *schemaNode, f frame, sa, sb side) {
 // same reports two sides the walk need not report: equal ones, unless it
 // reports every key.
 func (w *comparer) same(a, b side) bool {
-	return !w.every && sameValue(a, b)
+	same := !w.every && sameValue(a, b)
+	return same
 }
 
 // checked reports whether s can be compared by content, recording the
@@ -474,7 +491,8 @@ func (w *comparer) checked(s side) bool {
 	if !s.v.IsValid() || s.isNil {
 		return true
 	}
-	if t := uncomparableIn(s.v); t != nil {
+	t := uncomparableIn(s.v)
+	if t != nil {
 		w.fail(fmt.Errorf("%w: %s holds a %s, which cannot be compared", ErrSchema, w.path.orRoot(), gowalker.TypeText(t)))
 		return false
 	}
@@ -495,23 +513,29 @@ func resolve(v reflect.Value) side {
 		return side{}
 	}
 	for range maxPointerDepth {
-		if v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface {
+		matched := v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface
+		if matched {
 			break
 		}
 		if v.IsNil() {
-			return side{present: true, isNil: true}
+			s := side{present: true, isNil: true}
+			return s
 		}
 		v = v.Elem()
 	}
-	if (v.Kind() == reflect.Map || v.Kind() == reflect.Slice) && v.IsNil() {
-		return side{v: v, present: true, isNil: true}
+	matched := (v.Kind() == reflect.Map || v.Kind() == reflect.Slice) && v.IsNil()
+	if matched {
+		s := side{v: v, present: true, isNil: true}
+		return s
 	}
-	return side{v: v, present: true}
+	s := side{v: v, present: true}
+	return s
 }
 
 func (s side) typeName() string {
 	if s.v.IsValid() {
-		return gowalker.TypeText(s.v.Type())
+		typeName := gowalker.TypeText(s.v.Type())
+		return typeName
 	}
 	return ""
 }
@@ -542,7 +566,8 @@ type mapKey struct {
 }
 
 func readMap(c *keyCodec, s side) mapRead {
-	if !s.v.IsValid() || s.isNil || s.v.Len() == 0 {
+	matched := !s.v.IsValid() || s.isNil || s.v.Len() == 0
+	if matched {
 		return mapRead{}
 	}
 	n := s.v.Len()
@@ -556,12 +581,18 @@ func readMap(c *keyCodec, s side) mapRead {
 		r.vals.Index(i).SetIterValue(&it)
 		r.keys = append(r.keys, mapKey{name: entryText(c, k), i: i})
 	}
-	slices.SortFunc(r.keys, func(a, b mapKey) int { return strings.Compare(a.name, b.name) })
+	slices.SortFunc(r.keys, func(a, b mapKey) int {
+		count := strings.Compare(a.name, b.name)
+		return count
+	})
 	return r
 }
 
 // at is the value of the i-th entry in key order.
-func (r mapRead) at(i int) reflect.Value { return r.vals.Index(r.keys[i].i) }
+func (r mapRead) at(i int) reflect.Value {
+	index := r.vals.Index(r.keys[i].i)
+	return index
+}
 
 // locate finds key p in v, a config of root's schema: the value there, the
 // node of its declared type, and the frame that makes it sensitive. A key
@@ -605,14 +636,16 @@ func locate(root *schemaNode, v reflect.Value, p keyPath) (side, *schemaNode, fr
 // entryOfSide is the value of map side s's entry name, read by its key's
 // codec c; invalid when there is none.
 func entryOfSide(c *keyCodec, s side, name string) reflect.Value {
-	if !s.v.IsValid() || s.isNil || s.v.Kind() != reflect.Map {
+	matched := !s.v.IsValid() || s.isNil || s.v.Kind() != reflect.Map
+	if matched {
 		return reflect.Value{}
 	}
 	k, err := c.parse(name)
 	if err != nil {
 		return reflect.Value{}
 	}
-	return s.v.MapIndex(k)
+	ofSide := s.v.MapIndex(k)
+	return ofSide
 }
 
 // entryText is key k's text by codec c; one whose MarshalText fails is
@@ -622,21 +655,25 @@ func entryText(c *keyCodec, k reflect.Value) string {
 	if err == nil {
 		return text
 	}
-	return fmt.Sprint(k.Interface())
+	interfaceText := fmt.Sprint(k.Interface())
+	return interfaceText
 }
 
 func listLen(s side) int {
 	if !s.v.IsValid() || s.isNil {
 		return 0
 	}
-	return s.v.Len()
+	v := s.v.Len()
+	return v
 }
 
 func elementOf(s side, i int) reflect.Value {
-	if i >= listLen(s) {
+	n := listLen(s)
+	if i >= n {
 		return reflect.Value{}
 	}
-	return s.v.Index(i)
+	index := s.v.Index(i)
+	return index
 }
 
 // composite reports a side holding a struct, map or list.
@@ -644,7 +681,8 @@ func composite(s side) bool {
 	if !s.v.IsValid() {
 		return false
 	}
-	switch s.v.Kind() {
+	kind := s.v.Kind()
+	switch kind {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array:
 		return true
 	}
@@ -658,36 +696,49 @@ func sameValue(a, b side) bool {
 		return false
 	}
 	if !a.v.IsValid() || !b.v.IsValid() {
-		return a.v.IsValid() == b.v.IsValid()
+		ok := a.v.IsValid() == b.v.IsValid()
+		return ok
 	}
-	if a.v.Type() != b.v.Type() {
+	v := a.v.Type()
+	vType := b.v.Type()
+	if v != vType {
 		return false
 	}
-	switch a.v.Kind() {
+	kind := a.v.Kind()
+	switch kind {
 	case reflect.Bool:
-		return a.v.Bool() == b.v.Bool()
+		ok := a.v.Bool() == b.v.Bool()
+		return ok
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return a.v.Int() == b.v.Int()
+		ok := a.v.Int() == b.v.Int()
+		return ok
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return a.v.Uint() == b.v.Uint()
+		ok := a.v.Uint() == b.v.Uint()
+		return ok
 	case reflect.Float32, reflect.Float64:
-		return a.v.Float() == b.v.Float()
+		ok := a.v.Float() == b.v.Float()
+		return ok
 	case reflect.Complex64, reflect.Complex128:
-		return a.v.Complex() == b.v.Complex()
+		ok := a.v.Complex() == b.v.Complex()
+		return ok
 	case reflect.String:
-		return a.v.String() == b.v.String()
+		ok := a.v.String() == b.v.String()
+		return ok
 	}
-	return reflect.DeepEqual(a.v.Interface(), b.v.Interface())
+	deepEqual := reflect.DeepEqual(a.v.Interface(), b.v.Interface())
+	return deepEqual
 }
 
 // uncomparableIn returns the type of a non-nil func, channel or unsafe
 // pointer anywhere in v — reflect.DeepEqual compares those by identity,
 // which a config cannot mean — or nil when there is none.
 func uncomparableIn(v reflect.Value) reflect.Type {
-	if !mayHoldUncomparable(v.Type()) {
+	vType := v.Type()
+	if !mayHoldUncomparable(vType) {
 		return nil
 	}
-	return (&uncomparableSearch{}).value(v)
+	value := (&uncomparableSearch{}).value(v)
+	return value
 }
 
 // uncomparableSearch looks through one value, each map, slice and pointer
@@ -697,30 +748,37 @@ type uncomparableSearch struct {
 }
 
 func (s *uncomparableSearch) value(v reflect.Value) reflect.Type {
-	if !mayHoldUncomparable(v.Type()) {
+	vType := v.Type()
+	if !mayHoldUncomparable(vType) {
 		return nil
 	}
-	switch v.Kind() {
+	kind := v.Kind()
+	switch kind {
 	case reflect.Func, reflect.Chan, reflect.UnsafePointer:
 		if v.IsNil() {
 			return nil
 		}
-		return v.Type()
+		vType = v.Type()
+		return vType
 	case reflect.Interface:
 		if v.IsNil() {
 			return nil
 		}
-		return s.value(v.Elem())
+		value := s.value(v.Elem())
+		return value
 	case reflect.Pointer, reflect.Map, reflect.Slice:
 		if v.IsNil() || s.visited(v) {
 			return nil
 		}
-		switch v.Kind() {
+		kind = v.Kind()
+		switch kind {
 		case reflect.Pointer:
-			return s.value(v.Elem())
+			value := s.value(v.Elem())
+			return value
 		case reflect.Map:
 			for it := v.MapRange(); it.Next(); {
-				if t := cmp.Or(s.value(it.Key()), s.value(it.Value())); t != nil {
+				t := cmp.Or(s.value(it.Key()), s.value(it.Value()))
+				if t != nil {
 					return t
 				}
 			}
@@ -729,13 +787,15 @@ func (s *uncomparableSearch) value(v reflect.Value) reflect.Type {
 		fallthrough
 	case reflect.Array:
 		for i := range v.Len() {
-			if t := s.value(v.Index(i)); t != nil {
+			t := s.value(v.Index(i))
+			if t != nil {
 				return t
 			}
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
-			if t := s.value(v.Field(i)); t != nil {
+			t := s.value(v.Field(i))
+			if t != nil {
 				return t
 			}
 		}
@@ -745,7 +805,8 @@ func (s *uncomparableSearch) value(v reflect.Value) reflect.Type {
 
 func (s *uncomparableSearch) visited(v reflect.Value) bool {
 	key := ancestor{addr: v.Pointer(), typ: v.Type()}
-	if v.Kind() == reflect.Slice {
+	kind := v.Kind()
+	if kind == reflect.Slice {
 		key.len = v.Len()
 	}
 	if s.seen == nil {
@@ -763,8 +824,10 @@ var uncomparableTypes sync.Map // reflect.Type → bool
 // mayHoldUncomparable reports whether a value of type t can hold a func,
 // channel or unsafe pointer: one that is, or holds an interface that could.
 func mayHoldUncomparable(t reflect.Type) bool {
-	if v, ok := uncomparableTypes.Load(t); ok {
-		return v.(bool)
+	v, ok := uncomparableTypes.Load(t)
+	if ok {
+		matched := v.(bool)
+		return matched
 	}
 	may := typeMayHoldUncomparable(t, map[reflect.Type]bool{})
 	uncomparableTypes.Store(t, may)
@@ -776,16 +839,20 @@ func typeMayHoldUncomparable(t reflect.Type, visiting map[reflect.Type]bool) boo
 		return false // whatever the type holds is judged where it was first met
 	}
 	visiting[t] = true
-	switch t.Kind() {
+	kind := t.Kind()
+	switch kind {
 	case reflect.Func, reflect.Chan, reflect.UnsafePointer, reflect.Interface:
 		return true
 	case reflect.Pointer, reflect.Slice, reflect.Array:
-		return typeMayHoldUncomparable(t.Elem(), visiting)
+		ok := typeMayHoldUncomparable(t.Elem(), visiting)
+		return ok
 	case reflect.Map:
-		return typeMayHoldUncomparable(t.Key(), visiting) || typeMayHoldUncomparable(t.Elem(), visiting)
+		ok := typeMayHoldUncomparable(t.Key(), visiting) || typeMayHoldUncomparable(t.Elem(), visiting)
+		return ok
 	case reflect.Struct:
 		for i := range t.NumField() {
-			if typeMayHoldUncomparable(t.Field(i).Type, visiting) {
+			field := t.Field(i)
+			if typeMayHoldUncomparable(field.Type, visiting) {
 				return true
 			}
 		}
@@ -796,20 +863,24 @@ func typeMayHoldUncomparable(t reflect.Type, visiting map[reflect.Type]bool) boo
 // uncheckedValue reports a side whose text would show what the walk did not
 // inspect: see uncheckedHolder.
 func uncheckedValue(s side) bool {
-	return s.v.IsValid() && !s.isNil && uncheckedHolder(s.v)
+	ok := s.v.IsValid() && !s.isNil && uncheckedHolder(s.v)
+	return ok
 }
 
 // shape describes a struct, map, list or interface by presence and type.
 func shape(s side) Value {
 	v := Value{Present: s.present, Nil: s.isNil, Type: s.typeName()}
 	if s.present && !s.isNil && s.v.IsValid() {
-		switch s.v.Kind() {
+		kind := s.v.Kind()
+		switch kind {
 		case reflect.Map:
-			if s.v.Len() == 0 {
+			vLen := s.v.Len()
+			if vLen == 0 {
 				v.Text = "{}"
 			}
 		case reflect.Slice, reflect.Array:
-			if s.v.Len() == 0 {
+			vLen := s.v.Len()
+			if vLen == 0 {
 				v.Text = "[]"
 			}
 		}
@@ -823,7 +894,8 @@ func cycleSide(s side) Value {
 	if !s.present {
 		return Value{}
 	}
-	return Value{Present: true, Nil: s.isNil, Type: s.typeName(), Text: cycleValue}
+	v := Value{Present: true, Nil: s.isNil, Type: s.typeName(), Text: cycleValue}
+	return v
 }
 
 // describe describes a value, its text redacted when redact.
@@ -835,12 +907,13 @@ func describe(s side, redact bool) Value {
 		v.Text, v.Redacted = redactedValue, true
 	case s.isNil:
 	default:
-		if masked, changed := redactByteText(s.v); changed {
+		masked, changed := redactByteText(s.v)
+		if changed {
 			v.Text, v.Redacted = masked, true
 			break
 		}
 		v.Text = fmt.Sprintf("%v", s.v.Interface())
-		masked := RedactText(v.Text)
+		masked = RedactText(v.Text)
 		v.Text, v.Redacted = masked, masked != v.Text
 	}
 	return v

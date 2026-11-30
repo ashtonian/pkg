@@ -58,10 +58,11 @@ func fieldRuleItems(t *testing.T) *Resource[fieldRuleItem] {
 	tags, err := NewResource[fieldRuleTag](p, "tags")
 	require.NoError(t, err)
 	items, err := NewResource[fieldRuleItem](p, "items", CustomizeSchemas(func(s Schemas) error {
-		return s.Patch.AddPath("/attrs/**", &patch.PathSchema{
+		addPathErr := s.Patch.AddPath("/attrs/**", &patch.PathSchema{
 			AllowedOps: []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove},
 			DataType:   core.FieldTypeAny, SQLColumn: "attrs",
 		})
+		return addPathErr
 	}))
 	require.NoError(t, err)
 	require.NoError(t, items.Relate("tags", ManyToMany(tags, Through("item_tags", "item_id", "tag_id"), Writable())))
@@ -118,45 +119,52 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 	t.Helper()
 	def := core.DefaultConfig()
 	repeated := func(n int, item string) string {
-		return strings.TrimSuffix(strings.Repeat(item+",", n), ",")
+		repeated := strings.TrimSuffix(strings.Repeat(item+",", n), ",")
+		return repeated
 	}
 	filterDoc := func(f string) func(*testing.T) error {
-		return func(*testing.T) error {
+		filterDoc := func(*testing.T) error {
 			_, err := items.ParseFilterWithCost(f, 1<<20)
 			return err
 		}
+		return filterDoc
 	}
 	list := func(in ListInput) func(*testing.T) error {
-		return func(*testing.T) error {
+		fn := func(*testing.T) error {
 			_, err := items.ParseListInput(in)
 			return err
 		}
+		return fn
 	}
 	query := func(q url.Values) func(*testing.T) error {
-		return func(*testing.T) error {
+		query := func(*testing.T) error {
 			_, err := items.ParseList(q)
 			return err
 		}
+		return query
 	}
 	build := func(f string) func(*testing.T) error {
-		return func(t *testing.T) error {
+		fn := func(t *testing.T) error {
 			req, err := items.ParseListInput(ListInput{Filter: f})
 			require.NoError(t, err)
 			_, err = items.BuildList(req, Scope{})
 			return err
 		}
+		return fn
 	}
 	jsonPatch := func(body string, opts ...PatchOption) func(*testing.T) error {
-		return func(*testing.T) error {
+		jsonPatch := func(*testing.T) error {
 			_, err := items.ParsePatch([]byte(body), opts...)
 			return err
 		}
+		return jsonPatch
 	}
 	merge := func(body string) func(*testing.T) error {
-		return func(*testing.T) error {
+		merge := func(*testing.T) error {
 			_, err := items.ParseMergePatch([]byte(body))
 			return err
 		}
+		return merge
 	}
 	parsed := func(t *testing.T, body string) *patch.ParsedPatch {
 		t.Helper()
@@ -165,21 +173,24 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		return p
 	}
 	update := func(body string) func(*testing.T) error {
-		return func(t *testing.T) error {
+		fn := func(t *testing.T) error {
 			_, err := items.BuildUpdate(parsed(t, body), ByID(int64(1)), Scope{})
 			return err
 		}
+		return fn
 	}
 	apply := func(body string) func(*testing.T) error {
-		return func(*testing.T) error {
+		fn := func(*testing.T) error {
 			_, err := items.ApplyPatch([]byte(body), fieldRuleItem{Name: "a", Attrs: map[string]any{}})
 			return err
 		}
+		return fn
 	}
 	policy := func(t *testing.T, opt patch.PolicyOption) PatchOption {
 		pc, err := patch.NewPatchPolicyConstraints(opt)
 		require.NoError(t, err)
-		return WithPatchPolicy(pc, nil)
+		policy := WithPatchPolicy(pc, nil)
+		return policy
 	}
 	deepDoc := strings.Repeat(`{"a":`, def.MaxDepth+1) + "1" + strings.Repeat("}", def.MaxDepth+1)
 	distinctKeys := func(n int) string {
@@ -187,7 +198,8 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		for i := range keys {
 			keys[i] = strconv.Itoa(i)
 		}
-		return strings.Join(keys, ",")
+		distinctKeys := strings.Join(keys, ",")
+		return distinctKeys
 	}
 
 	rules := map[core.Code]fieldRule{
@@ -263,7 +275,8 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 			{"stored member", func(t *testing.T) error {
 				plan, err := items.BuildUpdate(parsed(t, `[{"op":"replace","path":"/attrs/color","value":"red"}]`), ByID(int64(1)), Scope{})
 				require.NoError(t, err)
-				return plan.conflictError(0)
+				err = plan.conflictError(0)
+				return err
 			}, "attrs"},
 		}},
 		core.CodeSchemaNotFound: {noField: "a resource lookup"},
@@ -276,13 +289,15 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		core.CodeInvalidRelation: {requests: []fieldRequest{{"include", list(ListInput{Include: []string{"name"}}), "name"}}},
 		core.CodePatchPolicyForbidden: {requests: []fieldRequest{
 			{"forbidden path", func(t *testing.T) error {
-				return jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, policy(t, patch.ForbidPaths("/name")))(t)
+				err := jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, policy(t, patch.ForbidPaths("/name")))(t)
+				return err
 			}, "name"},
 		}},
 		core.CodePatchPolicyValue: {requests: []fieldRequest{
 			{"value constraint", func(t *testing.T) error {
 				constrain := patch.ConstrainValues("/name", patch.ValueConstraint{AllowedValues: []any{"y"}})
-				return jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, policy(t, constrain))(t)
+				err := jsonPatch(`[{"op":"replace","path":"/name","value":"x"}]`, policy(t, constrain))(t)
+				return err
 			}, "name"},
 		}},
 		core.CodeInvalidJSON: {requests: []fieldRequest{
@@ -353,7 +368,8 @@ func TestSource_BuildsParseErrorsThroughNewError(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
-			return moduleDir(path, entry)
+			err = moduleDir(path, entry)
+			return err
 		}
 		if !strings.HasSuffix(path, ".go") {
 			return nil
@@ -423,9 +439,11 @@ func parseErrorLiterals(file *ast.File, rootPackage bool) []token.Pos {
 		switch t := t.(type) {
 		case *ast.SelectorExpr:
 			x, ok := t.X.(*ast.Ident)
-			return ok && qualifiers[x.Name] && t.Sel.Name == "ParseError"
+			isParseError := ok && qualifiers[x.Name] && t.Sel.Name == "ParseError"
+			return isParseError
 		case *ast.Ident:
-			return unqualified && t.Name == "ParseError"
+			isParseError := unqualified && t.Name == "ParseError"
+			return isParseError
 		}
 		return false
 	}

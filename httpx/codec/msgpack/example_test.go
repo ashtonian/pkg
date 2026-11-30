@@ -27,7 +27,8 @@ func Example() {
 			return
 		}
 		var in User
-		if err := msgpack.Codec.Decode(data, &in); err != nil {
+		err = msgpack.Codec.Decode(data, &in)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -51,7 +52,8 @@ func Example() {
 		fmt.Println(err)
 		return
 	}
-	if err := httpx.EncodeRequest(req, msgpack.Codec, User{ID: 1, Name: "Ada"}); err != nil {
+	err = httpx.EncodeRequest(req, msgpack.Codec, User{ID: 1, Name: "Ada"})
+	if err != nil {
 		fmt.Println(err)
 		return
 	}

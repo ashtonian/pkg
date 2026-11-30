@@ -79,7 +79,8 @@ func TestCapabilityMatrix(t *testing.T) {
 		var declared []core.FieldType
 		for _, s := range doctable.DeclaredConstants(t, "../../core", func(_ string, typ ast.Expr) bool {
 			ident, ok := typ.(*ast.Ident)
-			return ok && ident.Name == "FieldType"
+			keep := ok && ident.Name == "FieldType"
+			return keep
 		}) {
 			declared = append(declared, core.FieldType(s))
 		}
@@ -157,7 +158,8 @@ func matrixCell(t *testing.T, row capabilityRow, k Kind, cases []sqlCase) string
 	if !assert.NotEmpty(t, links, "no case covers %q on %s: name it in the covers of a case that runs there", row.capability, k) {
 		return ""
 	}
-	return string(row.on(k)) + ": " + strings.Join(links, ", ")
+	cell := string(row.on(k)) + ": " + strings.Join(links, ", ")
+	return cell
 }
 
 // runFile is the name of the corpus file declaring c's run function.
@@ -166,5 +168,6 @@ func runFile(t *testing.T, c sqlCase) string {
 	fn := runtime.FuncForPC(reflect.ValueOf(c.run).Pointer())
 	require.NotNil(t, fn, c.name)
 	file, _ := fn.FileLine(fn.Entry())
-	return filepath.Base(file)
+	base := filepath.Base(file)
+	return base
 }

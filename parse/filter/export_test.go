@@ -6,5 +6,6 @@ package filter
 // decoded, read as PathValue read decoded documents: the reading a
 // Document's entries are held to.
 func DecodedPathValue(root any, f *FieldSchema) (any, bool, error) {
-	return decodedPathValue(root, f.Path.Segments, f.DataType, f.Elem)
+	pathValue, ok, err := decodedPathValue(root, f.Path.Segments, f.DataType, f.Elem)
+	return pathValue, ok, err
 }

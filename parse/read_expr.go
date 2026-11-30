@@ -21,7 +21,8 @@ type ColumnExpr func(filter.Dialect) (string, error)
 
 // SQL is a ColumnExpr that every dialect reads alike.
 func SQL(sql string) ColumnExpr {
-	return func(filter.Dialect) (string, error) { return sql, nil }
+	expr := func(filter.Dialect) (string, error) { return sql, nil }
+	return expr
 }
 
 // ReadExpr reads column through expr instead of the table's column: a value
@@ -44,7 +45,8 @@ func SQL(sql string) ColumnExpr {
 // column; the filter schema carries the resolved expressions
 // (filter.ResourceSchema.Computed), ListQuery's statements included.
 func ReadExpr(column string, expr ColumnExpr) ResourceOption {
-	return func(c *resourceConfig) { c.readExprs = append(c.readExprs, columnExpr{column, expr}) }
+	resourceOption := func(c *resourceConfig) { c.readExprs = append(c.readExprs, columnExpr{column, expr}) }
+	return resourceOption
 }
 
 type columnExpr struct {
@@ -69,15 +71,20 @@ func newComputedColumns(table string, cfg resourceConfig, columns map[string]ref
 	for _, d := range cfg.readExprs {
 		switch {
 		case columns[d.column] == nil:
-			return nil, c.errorf(d.column, "is not a column of the resource")
+			err := c.errorf(d.column, "is not a column of the resource")
+			return nil, err
 		case c.has(d.column):
-			return nil, c.errorf(d.column, "is declared twice")
+			err := c.errorf(d.column, "is declared twice")
+			return nil, err
 		case d.expr == nil:
-			return nil, c.errorf(d.column, "has no expression")
+			err := c.errorf(d.column, "has no expression")
+			return nil, err
 		case slices.Contains(cfg.pk, d.column), d.column == cfg.tenant, d.column == cfg.deleted:
-			return nil, c.errorf(d.column, "is the key, tenant or deleted column, which a table holds itself")
+			err := c.errorf(d.column, "is the key, tenant or deleted column, which a table holds itself")
+			return nil, err
 		case read != nil && !read[d.column]:
-			return nil, c.errorf(d.column, "is not read (ReadColumns)")
+			err := c.errorf(d.column, "is not read (ReadColumns)")
+			return nil, err
 		}
 		c.columns = append(c.columns, d)
 	}
@@ -85,27 +92,34 @@ func newComputedColumns(table string, cfg resourceConfig, columns map[string]ref
 }
 
 func (c *computedColumns) errorf(column, format string, args ...any) error {
-	return fmt.Errorf("parse: %s: computed column %q: %w", c.table, column, fmt.Errorf(format, args...))
+	err := fmt.Errorf("parse: %s: computed column %q: %w", c.table, column, fmt.Errorf(format, args...))
+	return err
 }
 
 // writeError refuses an update that writes a computed column: there is no
 // stored column to write.
 func (c *computedColumns) writeError(column, how string) error {
-	return c.errorf(column, "%s; an update writes the table's own columns", how)
+	err := c.errorf(column, "%s; an update writes the table's own columns", how)
+	return err
 }
 
 // computedCorrelation refuses a relation, declared by Relate or a relation
 // tag, that correlates on a computed column: the related rows' subquery
 // compares a stored column with it.
 func computedCorrelation(table, relation, column string) error {
-	return fmt.Errorf("parse: %s: relation %q correlates on computed column %q", table, relation, column)
+	err := fmt.Errorf("parse: %s: relation %q correlates on computed column %q", table, relation, column)
+	return err
 }
 
 func (c *computedColumns) has(column string) bool {
 	if c == nil {
 		return false
 	}
-	return slices.ContainsFunc(c.columns, func(d columnExpr) bool { return d.column == column })
+	containsFunc := slices.ContainsFunc(c.columns, func(d columnExpr) bool {
+		ok := d.column == column
+		return ok
+	})
+	return containsFunc
 }
 
 // checkDocuments refuses document paths and element members on a computed
@@ -119,13 +133,17 @@ func (c *computedColumns) checkDocuments(fs *filter.ResourceSchema, ss *filter.S
 			continue
 		}
 		if f.Path != nil {
-			if column := f.RowColumn(); c.has(column) {
-				return c.errorf(column, "declares document paths, which read a stored document")
+			column := f.RowColumn()
+			if c.has(column) {
+				err := c.errorf(column, "declares document paths, which read a stored document")
+				return err
 			}
 			continue
 		}
-		if column := f.RowColumn(); c.has(column) && f.Elements != nil {
-			return c.errorf(column, "declares element members, which read a stored document")
+		column := f.RowColumn()
+		if c.has(column) && f.Elements != nil {
+			err := c.errorf(column, "declares element members, which read a stored document")
+			return err
 		}
 	}
 	if ss == nil {
@@ -135,8 +153,10 @@ func (c *computedColumns) checkDocuments(fs *filter.ResourceSchema, ss *filter.S
 		if f.Path == nil {
 			continue
 		}
-		if column := f.RowColumn(); c.has(column) {
-			return c.errorf(column, "declares document sort paths, which read a stored document")
+		column := f.RowColumn()
+		if c.has(column) {
+			err := c.errorf(column, "declares document sort paths, which read a stored document")
+			return err
 		}
 	}
 	return nil
@@ -154,10 +174,13 @@ func (c *computedColumns) resolve(d filter.Dialect) ([]filter.ComputedColumn, er
 	for i, col := range c.columns {
 		sql, err := col.expr(d)
 		if err != nil {
-			return nil, fmt.Errorf("parse: %s: computed column %q for dialect %s: %w", c.table, col.column, d.Name(), err)
+			err = fmt.Errorf("parse: %s: computed column %q for dialect %s: %w", c.table, col.column, d.Name(), err)
+			return nil, err
 		}
-		if strings.TrimSpace(sql) == "" {
-			return nil, fmt.Errorf("parse: %s: computed column %q for dialect %s: no expression", c.table, col.column, d.Name())
+		trimmed := strings.TrimSpace(sql)
+		if trimmed == "" {
+			err = fmt.Errorf("parse: %s: computed column %q for dialect %s: no expression", c.table, col.column, d.Name())
+			return nil, err
 		}
 		out[i] = filter.ComputedColumn{Column: col.column, SQL: sql}
 	}
@@ -175,8 +198,10 @@ func (r *resourceCore) checkComputedPatches() error {
 			continue
 		}
 		for path, ps := range schema.Paths() {
-			if column := ps.SQLColumn; r.computed(column) {
-				return r.readExprs.writeError(column, "is patched at "+path)
+			column := ps.SQLColumn
+			if r.computed(column) {
+				err := r.readExprs.writeError(column, "is patched at "+path)
+				return err
 			}
 		}
 	}
@@ -184,4 +209,7 @@ func (r *resourceCore) checkComputedPatches() error {
 }
 
 // computed reports whether column is read through an expression.
-func (r *resourceCore) computed(column string) bool { return r.readExprs.has(column) }
+func (r *resourceCore) computed(column string) bool {
+	computed := r.readExprs.has(column)
+	return computed
+}

@@ -27,7 +27,10 @@ func TestUnknownInput_AdjacentTranspositions(t *testing.T) {
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
 	assert.Equal(t, []UnknownKey{{Key: "mail.hots", Suggestion: "mail.host"}, {Key: "mail.prot", Suggestion: "mail.port"}}, unknown.Keys)
-	_, err = Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return []string{"APP_MAIL_HOTS=localhost", "APP_MAIL_PROT=25"} }), WithUnknownKeys(func(_ context.Context, report *UnknownKeysError) error {
+	_, err = Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string {
+		values := []string{"APP_MAIL_HOTS=localhost", "APP_MAIL_PROT=25"}
+		return values
+	}), WithUnknownKeys(func(_ context.Context, report *UnknownKeysError) error {
 		assert.Equal(t, []UnknownKey{{Key: "APP_MAIL_HOTS", Suggestion: "APP_MAIL_HOST"}, {Key: "APP_MAIL_PROT", Suggestion: "APP_MAIL_PORT"}}, report.Variables)
 		return nil
 	}))
@@ -81,7 +84,8 @@ func TestSnapshot_UnknownInputFollowsPublication(t *testing.T) {
 	}), WithPostLoad(func(ctx context.Context, _ *cfg) error {
 		if abandon {
 			cancelAttempt()
-			return ctx.Err()
+			ctxErr := ctx.Err()
+			return ctxErr
 		}
 		return nil
 	})}
@@ -153,7 +157,8 @@ func TestUnknownInput_ReferencedVariables(t *testing.T) {
 	var report *UnknownKeysError
 	got, err := Decode[cfg](t.Context(), map[string]any{"password_env": "APP_PASSWORD", "names": []string{"APP_FIRST", "APP_SECOND"}, "items": []any{map[string]any{"name": "APP_ITEM"}}},
 		WithEnvPrefix("APP"), WithEnviron(func() []string {
-			return []string{"APP_PASSWORD=s", "APP_FIRST=a", "APP_SECOND=b", "APP_ITEM=c", "APP_TYPO=x"}
+			values := []string{"APP_PASSWORD=s", "APP_FIRST=a", "APP_SECOND=b", "APP_ITEM=c", "APP_TYPO=x"}
+			return values
 		}),
 		WithUnknownKeys(func(_ context.Context, u *UnknownKeysError) error { report = u; return nil }))
 	require.NoError(t, err)
@@ -172,9 +177,13 @@ func TestUnknownInput_ClaimsAndEffectiveReferences(t *testing.T) {
 		Refs map[string]ref `koanf:"refs"`
 	}
 	var report *UnknownKeysError
-	opts := []Option{WithEnvPrefix("APP"), WithKnownVariables("APP_KNOWN"), WithVariableFilter(func(name string) bool { return strings.HasPrefix(name, "APP_EXTERNAL_") }),
+	opts := []Option{WithEnvPrefix("APP"), WithKnownVariables("APP_KNOWN"), WithVariableFilter(func(name string) bool {
+		claimed := strings.HasPrefix(name, "APP_EXTERNAL_")
+		return claimed
+	}),
 		WithEnviron(func() []string {
-			return []string{"ref=APP_REPLACED", "APP_DEFAULT=secret", "APP_REPLACED=secret", "APP_MAP=secret", "APP_KNOWN=secret", "APP_EXTERNAL_ONE=secret", "APP_WRONG=secret"}
+			values := []string{"ref=APP_REPLACED", "APP_DEFAULT=secret", "APP_REPLACED=secret", "APP_MAP=secret", "APP_KNOWN=secret", "APP_EXTERNAL_ONE=secret", "APP_WRONG=secret"}
+			return values
 		}),
 		WithUnknownKeys(func(_ context.Context, u *UnknownKeysError) error { report = u; return nil })}
 	got, err := Decode[cfg](t.Context(), map[string]any{"refs": map[string]any{"a": map[string]any{"name": "APP_MAP"}}, "wrong_key": "secret"}, opts...)
@@ -214,10 +223,14 @@ func TestUnknownInput_ClaimsFilterDebugDiagnostics(t *testing.T) {
 		opts := []Option{
 			WithEnvPrefix("APP"),
 			WithEnviron(func() []string {
-				return []string{"APP_SECRET=hidden", "APP_KNOWN=hidden", "APP_EXTERNAL=hidden", "APP_TYPO=hidden"}
+				values := []string{"APP_SECRET=hidden", "APP_KNOWN=hidden", "APP_EXTERNAL=hidden", "APP_TYPO=hidden"}
+				return values
 			}),
 			WithKnownVariables("APP_KNOWN"),
-			WithVariableFilter(func(name string) bool { return name == "APP_EXTERNAL" }),
+			WithVariableFilter(func(name string) bool {
+				claimed := name == "APP_EXTERNAL"
+				return claimed
+			}),
 			WithLogger(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))),
 		}
 		if handler {
@@ -239,12 +252,14 @@ func TestSnapshot_UnknownInputCopiesAndApplyFailure(t *testing.T) {
 	value := 1
 	var handled *UnknownKeysError
 	p, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-		return map[string]any{"port": value, "extra": true}, nil
+		entries := map[string]any{"port": value, "extra": true}
+		return entries, nil
 	}, "")
 	require.NoError(t, err)
 	r, err := NewReloader[cfg](t.Context(), []Option{WithBaseProvider(p, nil), WithUnknownKeys(func(_ context.Context, u *UnknownKeysError) error { handled = u; return nil })},
 		WithApplier(Applier[cfg]{Name: "port", Prefixes: []string{"port"}, Apply: func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) {
-			return ApplyResult{}, errors.New("apply failed")
+			applyErr := errors.New("apply failed")
+			return ApplyResult{}, applyErr
 		}}),
 		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[cfg]) { ev.Result.Snapshot.UnknownKeys.Keys[0].Key = "callback" }))
 	require.NoError(t, err)

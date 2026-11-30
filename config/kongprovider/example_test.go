@@ -35,7 +35,11 @@ func ExampleLoad() {
 	}
 	parser, err := kong.New(&cli,
 		kongprovider.Load(context.Background(), &cli.Serve.AppConfig, []string{"APP"}, func(*kong.Context) ([]config.Option, error) {
-			return []config.Option{config.WithEnviron(func() []string { return []string{"APP_PORT=9000"} })}, nil
+			opts := []config.Option{config.WithEnviron(func() []string {
+				environ := []string{"APP_PORT=9000"}
+				return environ
+			})}
+			return opts, nil
 		}),
 	)
 	if err != nil {
@@ -47,7 +51,8 @@ func ExampleLoad() {
 		fmt.Println(err)
 		return
 	}
-	if err := kctx.Run(); err != nil {
+	err = kctx.Run()
+	if err != nil {
 		fmt.Println(err)
 	}
 
@@ -77,7 +82,10 @@ func ExampleWithOverridesFromStruct() {
 
 	cfg, err := config.Load[AppConfig](context.Background(),
 		config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string { return []string{"APP_PORT=9000"} }),
+		config.WithEnviron(func() []string {
+			environ := []string{"APP_PORT=9000"}
+			return environ
+		}),
 		kongprovider.WithOverridesFromStruct(kctx, &cli.AppConfig),
 	)
 	if err != nil {
@@ -115,7 +123,8 @@ func ExampleUsageFlags() {
 		fmt.Println(err)
 		return
 	}
-	if err := config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown), flags); err != nil {
+	err = config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown), flags)
+	if err != nil {
 		fmt.Println(err)
 	}
 

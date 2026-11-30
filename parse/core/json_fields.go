@@ -22,12 +22,15 @@ func JSONFieldsOf(t reflect.Type) (*StructFields, error) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected struct type, got %s", t.Kind())
+	kind := t.Kind()
+	if kind != reflect.Struct {
+		err := fmt.Errorf("expected struct type, got %s", t.Kind())
+		return nil, err
 	}
 	fields, err := jsonFields.Get(t)
 	if err != nil {
-		return nil, shapes.WalkError(t, err)
+		err = shapes.WalkError(t, err)
+		return nil, err
 	}
 	return fields, nil
 }

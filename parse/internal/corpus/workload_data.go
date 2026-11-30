@@ -21,12 +21,19 @@ import (
 // enough products that an engine's planner prefers an index to a scan
 // where one serves the request, and the catalog stays under PostgreSQL's
 // ANALYZE sample (30,000 rows a table at the default statistics target),
-// so every run plans from the same statistics.
+// so every run plans from the same statistics. A tenant's tags are a
+// vocabulary of wlTagsEach, of which its products carry the first
+// wlTagsCarried: a planner reads a table of a page or two whole, once for
+// each row of a loop where it would read a larger one by key, and the tag
+// table is as large as a catalog's vocabulary, so the plans read it as
+// they would in production, while each carried tag marks some hundreds of
+// a tenant's products.
 const (
 	wlTenants          = 4
 	wlProductsEach     = 6000
 	wlSuppliersEach    = 50
-	wlTagsEach         = 20
+	wlTagsEach         = 2500
+	wlTagsCarried      = 20
 	wlInsertRowsAtOnce = 500
 )
 
@@ -89,12 +96,16 @@ func wlHash(i uint64) uint64 {
 	z := i + 0x9e3779b97f4a7c15
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-	return z ^ (z >> 31)
+	hash := z ^ (z >> 31)
+	return hash
 }
 
 // wlEpoch is the earliest creation time. Times are whole seconds, which
 // every engine's timestamp holds exactly.
-func wlEpoch() time.Time { return time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC) }
+func wlEpoch() time.Time {
+	epoch := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	return epoch
+}
 
 // The catalog's vocabularies. Names mix cases and a non-ASCII letter, so a
 // text sort's order is code point order only under parse's collation.
@@ -120,7 +131,8 @@ func wlWords() []string {
 // wlStatus is a product's status: three in five active, a quarter draft,
 // the rest archived.
 func wlStatus(h uint64) string {
-	switch n := h % 20; {
+	n := h % 20
+	switch {
 	case n < 12:
 		return "active"
 	case n < 17:
@@ -131,7 +143,10 @@ func wlStatus(h uint64) string {
 
 // wlTenantOf is the tenant product id belongs to: the tenants' products
 // interleave, as rows inserted over time by every tenant do.
-func wlTenantOf(id int64) int64 { return (id-1)%wlTenants + 1 }
+func wlTenantOf(id int64) int64 {
+	tenantOf := (id-1)%wlTenants + 1
+	return tenantOf
+}
 
 // wlProducts is every product of the catalog, by id.
 func wlProducts() []wlProduct {
@@ -174,16 +189,16 @@ func wlAttrs(id int64, color string, size int, first, second string) json.RawMes
 	return doc
 }
 
-// wlProductTags are each product's tags, none to two of its tenant's,
-// as (tenant, product, tag) rows.
+// wlProductTags are each product's tags, none to two of its tenant's
+// carried tags, as (tenant, product, tag) rows.
 func wlProductTags(products []wlProduct) [][]any {
 	var rows [][]any
 	for _, p := range products {
 		h := wlHash(uint64(p.ID) ^ 0x5bd1e995)
-		first := h % wlTagsEach
+		first := h % wlTagsCarried
 		count := (h >> 8) % 3
 		for k := range count {
-			tag := (p.TenantID-1)*wlTagsEach + int64((first+k*7)%wlTagsEach) + 1
+			tag := (p.TenantID-1)*wlTagsEach + int64((first+k*7)%wlTagsCarried) + 1
 			rows = append(rows, []any{p.TenantID, p.ID, tag})
 		}
 	}
@@ -192,8 +207,14 @@ func wlProductTags(products []wlProduct) [][]any {
 
 // wlTables are the catalog's tables, as the resources read them.
 func wlTables() (products, suppliers, tags, pairs sqlTable) {
-	id := func(name string) sqlColumn { return column[int64](name).required() }
-	text := func(name string) sqlColumn { return column[string](name).required() }
+	id := func(name string) sqlColumn {
+		id := column[int64](name).required()
+		return id
+	}
+	text := func(name string) sqlColumn {
+		text := column[string](name).required()
+		return text
+	}
 	products = sqlTable{name: "wl_products", key: []string{"id"}, columns: []sqlColumn{
 		id("id"), id("tenant_id"), id("supplier_id"), text("name"), text("status"),
 		column[float64]("price").required(), column[*float64]("rating"),
@@ -226,19 +247,22 @@ func wlIndexes(engine Kind) []string {
 	}
 	switch engine {
 	case SQLite:
-		return append(common,
+		common = append(common,
 			"CREATE INDEX wl_products_name ON wl_products (tenant_id, name, id)",
 			"CREATE INDEX wl_products_rating ON wl_products (tenant_id, rating, id)")
+		return common
 	case Postgres:
-		return append(common,
+		common = append(common,
 			"CREATE INDEX wl_products_name ON wl_products (tenant_id, name COLLATE pg_c_utf8, id)",
 			"CREATE INDEX wl_products_rating ON wl_products (tenant_id, rating NULLS LAST, id)",
 			"CREATE INDEX wl_products_attrs ON wl_products USING gin (attrs jsonb_path_ops)")
+		return common
 	case Cockroach:
-		return append(common,
+		common = append(common,
 			"CREATE INDEX wl_products_name ON wl_products (tenant_id, name, id)",
 			"CREATE INDEX wl_products_rating ON wl_products (tenant_id, rating, id)",
 			"CREATE INVERTED INDEX wl_products_attrs ON wl_products (attrs)")
+		return common
 	}
 	return nil
 }

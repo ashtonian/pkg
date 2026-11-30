@@ -80,7 +80,10 @@ const (
 const AllCapabilities = SQLBuilders | Query | Search | ComputedColumns | StampSQL
 
 // Has reports whether c holds every capability in want.
-func (c Capabilities) Has(want Capabilities) bool { return c&want == want }
+func (c Capabilities) Has(want Capabilities) bool {
+	ok := c&want == want
+	return ok
+}
 
 // String names c's capabilities, in declaration order: the name
 // parse.UnsupportedError gives the one a provider lacks.
@@ -104,7 +107,8 @@ func (c Capabilities) String() string {
 	if len(held) == 0 {
 		return "no capability"
 	}
-	return strings.Join(held, ", ")
+	joined := strings.Join(held, ", ")
+	return joined
 }
 
 // Transaction is a transaction a provider package wraps for the root
@@ -506,7 +510,8 @@ func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, erro
 	for _, column := range o.Increments {
 		opts = append(opts, patch.WithIncrement(column))
 	}
-	return patch.ComposePatch(p, opts...)
+	compose, err := patch.ComposePatch(p, opts...)
+	return compose, err
 }
 
 // CheckUpdate refuses an update that assigns a key column or the tenant
@@ -515,7 +520,8 @@ func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, erro
 // holds every update to the rule before it runs one, and an update that
 // assigns nothing is never refused.
 func (r *Resource) CheckUpdate(update *patch.ComposedPatch) error {
-	return r.checkIdentity(update, "update")
+	err := r.checkIdentity(update, "update")
+	return err
 }
 
 // CheckBatchRow refuses a row of an update batch that the batch cannot
@@ -525,8 +531,10 @@ func (r *Resource) CheckUpdate(update *patch.ComposedPatch) error {
 // a single update's to report), and one that assigns an identity column
 // (CheckUpdate).
 func (r *Resource) CheckBatchRow(key core.Key, update *patch.ComposedPatch) error {
-	if len(update.RelationOps()) != 0 {
-		return fmt.Errorf("parse: %s: update batch relation mutations are unsupported", r.Table)
+	relationOps := update.RelationOps()
+	if len(relationOps) != 0 {
+		err := fmt.Errorf("parse: %s: update batch relation mutations are unsupported", r.Table)
+		return err
 	}
 	preconditions := update.Preconditions()
 	if len(preconditions) != 0 {
@@ -534,13 +542,15 @@ func (r *Resource) CheckBatchRow(key core.Key, update *patch.ComposedPatch) erro
 			core.WithPath(preconditions[0].Path))
 		return refused
 	}
-	return r.checkIdentity(update, "update batch")
+	err := r.checkIdentity(update, "update batch")
+	return err
 }
 
 func (r *Resource) checkIdentity(update *patch.ComposedPatch, builder string) error {
 	for _, column := range update.Columns() {
 		if slices.Contains(r.Key, column) || (r.Tenant != "" && column == r.Tenant) {
-			return fmt.Errorf("parse: %s: %s cannot change identity column %s", r.Table, builder, column)
+			err := fmt.Errorf("parse: %s: %s cannot change identity column %s", r.Table, builder, column)
+			return err
 		}
 	}
 	return nil

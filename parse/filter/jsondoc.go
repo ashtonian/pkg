@@ -13,7 +13,8 @@ import "github.com/ashtonian/pkg/parse/core"
 // equal scalar, and — at the top level only — an array contains a scalar
 // needle that is one of its elements.
 func JSONContains(doc, needle any) bool {
-	if arr, ok := doc.([]any); ok && isJSONScalar(needle) {
+	arr, ok := doc.([]any)
+	if ok && isJSONScalar(needle) {
 		for _, e := range arr {
 			if core.JSONEqual(e, needle) {
 				return true
@@ -21,7 +22,8 @@ func JSONContains(doc, needle any) bool {
 		}
 		return false
 	}
-	return jsonContains(doc, needle)
+	matched := jsonContains(doc, needle)
+	return matched
 }
 
 func jsonContains(doc, needle any) bool {
@@ -57,7 +59,8 @@ func jsonContains(doc, needle any) bool {
 		}
 		return true
 	}
-	return isJSONScalar(doc) && core.JSONEqual(doc, needle)
+	ok := isJSONScalar(doc) && core.JSONEqual(doc, needle)
+	return ok
 }
 
 func isJSONScalar(v any) bool {
@@ -104,12 +107,14 @@ func JSONHasKey(doc any, key string) bool {
 		return ok
 	case []any:
 		for _, e := range d {
-			if s, ok := e.(string); ok && s == key {
+			s, ok := e.(string)
+			if ok && s == key {
 				return true
 			}
 		}
 	case string:
-		return d == key
+		jsonHasKey := d == key
+		return jsonHasKey
 	}
 	return false
 }

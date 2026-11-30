@@ -20,7 +20,8 @@ func (r *columnRecorder) MapColumn(table, column string, _ core.FieldType) strin
 	if !slices.Contains(r.columns, column) {
 		r.columns = append(r.columns, column)
 	}
-	return "m_" + table + "." + column
+	mapColumn := "m_" + table + "." + column
+	return mapColumn
 }
 
 type mappedFields struct {

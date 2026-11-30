@@ -31,7 +31,8 @@ func (e *ResponseError) Error() string {
 		b.WriteString(": ")
 		b.WriteString(e.Err.Error())
 	}
-	return b.String()
+	msg := b.String()
+	return msg
 }
 
 // Unwrap is the cause.
@@ -48,5 +49,6 @@ type SchemaResourceError struct {
 }
 
 func (e *SchemaResourceError) Error() string {
-	return fmt.Sprintf("resource: asked for the schema of %q, the server answered the schema of %q", e.Requested, e.Resource)
+	msg := fmt.Sprintf("resource: asked for the schema of %q, the server answered the schema of %q", e.Requested, e.Resource)
+	return msg
 }

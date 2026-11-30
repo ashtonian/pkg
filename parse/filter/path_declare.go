@@ -56,21 +56,27 @@ func (s *ResourceSchema) WithPaths(decls ...PathDecl) (*ResourceSchema, error) {
 		name, members, _ := strings.Cut(d.Path, ".")
 		doc, ok := s.Fields[name]
 		if !ok || !core.IsDocument(doc.DataType) || doc.Path != nil {
-			return nil, fmt.Errorf("path %q: %q is not a document field of %s", d.Path, name, s.Name)
+			err := fmt.Errorf("path %q: %q is not a document field of %s", d.Path, name, s.Name)
+			return nil, err
 		}
 		if members == "" {
-			return nil, fmt.Errorf("path %q names no member", d.Path)
+			err := fmt.Errorf("path %q names no member", d.Path)
+			return nil, err
 		}
 		f, err := newPathField(doc, strings.Split(members, "."), d, kindOf(d.elemOrType()))
 		if err != nil {
-			return nil, fmt.Errorf("path %q: %w", d.Path, err)
+			err = fmt.Errorf("path %q: %w", d.Path, err)
+			return nil, err
 		}
-		if _, dup := out.Fields[f.ExternalName]; dup {
-			return nil, fmt.Errorf("path %q is already a field of %s", d.Path, s.Name)
+		_, dup := out.Fields[f.ExternalName]
+		if dup {
+			err = fmt.Errorf("path %q is already a field of %s", d.Path, s.Name)
+			return nil, err
 		}
 		out.Fields[f.ExternalName] = f
 	}
-	return &out, nil
+	resourceSchema := &out
+	return resourceSchema, nil
 }
 
 // elemOrType is an array member's element type, or a scalar's type.
@@ -97,10 +103,12 @@ func storageOf(tag string) (storage JSONStorage, scalar core.FieldType, err erro
 	if tag == "" {
 		return StorageJSONB, "", nil
 	}
-	if name, ok := strings.CutPrefix(tag, "scalar:"); ok {
+	name, ok := strings.CutPrefix(tag, "scalar:")
+	if ok {
 		t := core.FieldType(name)
 		if !pathTypes[t] {
-			return "", "", fmt.Errorf("storage %q: a scalar is %s", tag, pathTypeNames)
+			err = fmt.Errorf("storage %q: a scalar is %s", tag, pathTypeNames)
+			return "", "", err
 		}
 		return "", t, nil
 	}
@@ -109,7 +117,8 @@ func storageOf(tag string) (storage JSONStorage, scalar core.FieldType, err erro
 	case StorageJSONB, StorageJSON, StorageText:
 		return s, "", nil
 	}
-	return "", "", fmt.Errorf("unknown storage %q (jsonb, json, text or scalar:<type>)", tag)
+	err = fmt.Errorf("unknown storage %q (jsonb, json, text or scalar:<type>)", tag)
+	return "", "", err
 }
 
 // newPathField builds the field schema of d, a member of doc at segs, kind
@@ -121,7 +130,8 @@ func newPathField(doc *FieldSchema, segs []string, d PathDecl, kind reflect.Kind
 		storage = doc.Storage
 	}
 	p := &JSONPath{Table: doc.Table, Column: doc.Column, Expr: doc.Expr, Segments: segs, Storage: storage}
-	if err := p.validate(d.Type, d.Elem, MaxPathDepth); err != nil {
+	err := p.validate(d.Type, d.Elem, MaxPathDepth)
+	if err != nil {
 		return nil, err
 	}
 	ops := slices.Clone(d.Ops)
@@ -134,7 +144,8 @@ func newPathField(doc *FieldSchema, segs []string, d PathDecl, kind reflect.Kind
 		}
 	}
 	if len(d.Enum) > 0 && !enumApplies(d.Type, d.Elem) {
-		return nil, errEnumType(d.Type, d.Elem)
+		err = errEnumType(d.Type, d.Elem)
+		return nil, err
 	}
 	f := &FieldSchema{
 		ExternalName:     doc.ExternalName + "." + strings.Join(segs, "."),
@@ -151,7 +162,7 @@ func newPathField(doc *FieldSchema, segs []string, d PathDecl, kind reflect.Kind
 		f.Elem = d.Elem
 		f.Element = newElement(f)
 	}
-	err := CheckOperators(f)
+	err = CheckOperators(f)
 	if err != nil {
 		return nil, err
 	}
@@ -175,15 +186,18 @@ func parsePathsTag(tag string) ([]PathDecl, error) {
 		}
 		parts := strings.Split(entry, ":")
 		if len(parts) < 2 || len(parts) > 3 {
-			return nil, fmt.Errorf("paths entry %q: want member:type[:caps]", entry)
+			err := fmt.Errorf("paths entry %q: want member:type[:caps]", entry)
+			return nil, err
 		}
 		d := PathDecl{Path: strings.TrimSpace(parts[0]), Type: core.FieldType(strings.TrimSpace(parts[1]))}
-		if elem, ok := strings.CutPrefix(string(d.Type), "[]"); ok {
+		elem, ok := strings.CutPrefix(string(d.Type), "[]")
+		if ok {
 			d.Type, d.Elem = core.FieldTypeArray, core.FieldType(elem)
 		}
 		if len(parts) == 3 {
 			for c := range strings.SplitSeq(parts[2], "+") {
-				switch core.Capability(strings.TrimSpace(c)) {
+				trimmed := strings.TrimSpace(c)
+				switch core.Capability(trimmed) {
 				case core.CapabilityFilter:
 				case core.CapabilitySort:
 					d.Sort = true
@@ -192,7 +206,8 @@ func parsePathsTag(tag string) ([]PathDecl, error) {
 				case "indexed":
 					d.Indexed = true
 				default:
-					return nil, fmt.Errorf("paths entry %q: unknown capability %q", entry, c)
+					err := fmt.Errorf("paths entry %q: unknown capability %q", entry, c)
+					return nil, err
 				}
 			}
 		}
@@ -223,10 +238,13 @@ func structPaths(g *core.SchemaGenerator, t reflect.Type, prefix []string, want 
 		}
 		segs := append(slices.Clone(prefix), name)
 		if len(segs) > MaxPathDepth {
-			return nil, nil, fmt.Errorf("member %s is more than %d members deep", strings.Join(segs, "."), MaxPathDepth)
+			err = fmt.Errorf("member %s is more than %d members deep", strings.Join(segs, "."), MaxPathDepth)
+			return nil, nil, err
 		}
-		if m.Wire() != "" {
-			return nil, nil, quotedMemberError(strings.Join(segs, "."))
+		wire := m.Wire()
+		if wire != "" {
+			err = quotedMemberError(strings.Join(segs, "."))
+			return nil, nil, err
 		}
 		info := core.MemberTypeOf(m.Type())
 		elem, elemKind, isArray := scalarElements(m.Type())
@@ -238,12 +256,14 @@ func structPaths(g *core.SchemaGenerator, t reflect.Type, prefix []string, want 
 				d.Type, d.Elem, kind = core.FieldTypeArray, elem, elemKind
 			}
 			if want == core.CapabilityFilter && tags.Facet != "" && !caps.Facet {
-				return nil, nil, fmt.Errorf("member %s: facet:%q on a member without the facet capability", d.Path, tags.Facet)
+				err = fmt.Errorf("member %s: facet:%q on a member without the facet capability", d.Path, tags.Facet)
+				return nil, nil, err
 			}
 			if want == core.CapabilityFilter && caps.Facet {
 				fs, err := ParseFacetTag(tags.Facet)
 				if err != nil {
-					return nil, nil, fmt.Errorf("member %s: facet:%q: %w", d.Path, tags.Facet, err)
+					err = fmt.Errorf("member %s: facet:%q: %w", d.Path, tags.Facet, err)
+					return nil, nil, err
 				}
 				if fs == nil {
 					fs = &FacetSchema{Type: FacetTerms}
@@ -253,7 +273,8 @@ func structPaths(g *core.SchemaGenerator, t reflect.Type, prefix []string, want 
 			if tags.FilterOps != "" {
 				ops, err := parseOpsTag(tags.FilterOps)
 				if err != nil {
-					return nil, nil, fmt.Errorf("member %s: %w", d.Path, err)
+					err = fmt.Errorf("member %s: %w", d.Path, err)
+					return nil, nil, err
 				}
 				d.Ops = ops
 			}
@@ -267,7 +288,8 @@ func structPaths(g *core.SchemaGenerator, t reflect.Type, prefix []string, want 
 			decls = append(decls, nested...)
 			kinds = append(kinds, nestedKinds...)
 		default:
-			return nil, nil, fmt.Errorf("member %s has type %s; paths hold scalars, slices of scalars and nested structs", strings.Join(segs, "."), info.Type)
+			memberErr := fmt.Errorf("member %s has type %s; paths hold scalars, slices of scalars and nested structs", strings.Join(segs, "."), info.Type)
+			return nil, nil, memberErr
 		}
 	}
 	return decls, kinds, nil
@@ -280,7 +302,8 @@ func scalarElements(t reflect.Type) (core.FieldType, reflect.Kind, bool) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if (t.Kind() != reflect.Slice && t.Kind() != reflect.Array) || t.Elem().Kind() == reflect.Uint8 {
+	matched := (t.Kind() != reflect.Slice && t.Kind() != reflect.Array) || t.Elem().Kind() == reflect.Uint8
+	if matched {
 		return "", reflect.Invalid, false
 	}
 	info := core.MemberTypeOf(t.Elem())
@@ -291,14 +314,16 @@ func scalarElements(t reflect.Type) (core.FieldType, reflect.Kind, bool) {
 }
 
 func parseOpsTag(tag string) ([]FilterOperator, error) {
-	return parseOperatorList(strings.Split(tag, ","))
+	opsTag, err := parseOperatorList(strings.Split(tag, ","))
+	return opsTag, err
 }
 
 // quotedMemberError refuses a path onto a struct member encoding/json quotes
 // (json:",string"): the document holds it as a JSON string, which a number
 // or bool path reads as NULL on every backend.
 func quotedMemberError(path string) error {
-	return fmt.Errorf("member %s: json:\",string\" stores the value as text, which its path cannot compare; drop the option, or declare the member a string", path)
+	err := fmt.Errorf("member %s: json:\",string\" stores the value as text, which its path cannot compare; drop the option, or declare the member a string", path)
+	return err
 }
 
 // checkDeclaredMember refuses a declared path (the paths or elements tag, or
@@ -309,7 +334,8 @@ func checkDeclaredMember(g *core.SchemaGenerator, t reflect.Type, path string) e
 		return err
 	}
 	if w != "" {
-		return quotedMemberError(path)
+		err = quotedMemberError(path)
+		return err
 	}
 	return nil
 }
@@ -344,7 +370,8 @@ func documentPathFields(g *core.SchemaGenerator, field *core.Field, doc *FieldSc
 	for i, d := range decls {
 		f, err := newPathField(doc, strings.Split(d.Path, "."), d, kinds[i])
 		if err != nil {
-			return nil, fmt.Errorf("path %s: %w", d.Path, err)
+			err = fmt.Errorf("path %s: %w", d.Path, err)
+			return nil, err
 		}
 		out = append(out, f)
 	}
@@ -360,7 +387,8 @@ func fieldStorage(g *core.SchemaGenerator, field *core.Field) (string, error) {
 	if info.SQLType.IsJSON() {
 		storage := string(info.SQLType)
 		if tag != "" && tag != storage {
-			return "", fmt.Errorf("storage %q conflicts with declared column type %q", tag, storage)
+			err = fmt.Errorf("storage %q conflicts with declared column type %q", tag, storage)
+			return "", err
 		}
 		return storage, nil
 	}
@@ -401,7 +429,8 @@ func applyStorage(g *core.SchemaGenerator, fs *FieldSchema, field *core.Field) e
 		return nil
 	}
 	if !core.IsDocument(fs.DataType) {
-		return fmt.Errorf("storage %q applies to json and object fields, not %s; storage:%q declares a string field's database enum", tag, fs.DataType, core.StorageEnum)
+		err = fmt.Errorf("storage %q applies to json and object fields, not %s; storage:%q declares a string field's database enum", tag, fs.DataType, core.StorageEnum)
+		return err
 	}
 	storage, scalar, err := storageOf(tag)
 	if err != nil {
@@ -413,7 +442,8 @@ func applyStorage(g *core.SchemaGenerator, fs *FieldSchema, field *core.Field) e
 	}
 	tags := field.Tags()
 	if tags.Paths != "" {
-		return fmt.Errorf("a scalar (%s) has no paths", tag)
+		err = fmt.Errorf("a scalar (%s) has no paths", tag)
+		return err
 	}
 	fs.DataType, fs.NumberKind = scalar, kindOf(scalar)
 	if tags.FilterOps == "" {
@@ -463,14 +493,16 @@ func docSortPaths(g *core.SchemaGenerator, field *core.Field, docType core.Field
 		return nil, err
 	}
 	if scalar != "" {
-		return nil, fmt.Errorf("a scalar (%s) has no paths", tag)
+		err = fmt.Errorf("a scalar (%s) has no paths", tag)
+		return nil, err
 	}
 	name := field.External()
 	out := make(map[string]*SortFieldSchema, len(decls))
 	for i, d := range decls {
 		key, err := newPathSortField(table, column, expr, storage, strings.Split(d.Path, "."), d.Type, kinds[i], d.Indexed)
 		if err != nil {
-			return nil, fmt.Errorf("path %s: %w", d.Path, err)
+			err = fmt.Errorf("path %s: %w", d.Path, err)
+			return nil, err
 		}
 		out[name+"."+d.Path] = key
 	}
@@ -479,19 +511,23 @@ func docSortPaths(g *core.SchemaGenerator, field *core.Field, docType core.Field
 
 func newPathSortField(table, column, expr string, storage JSONStorage, segs []string, t core.FieldType, kind reflect.Kind, indexed bool) (*SortFieldSchema, error) {
 	if t == core.FieldTypeArray {
-		return nil, fmt.Errorf("path %s is an array; an array member is no sort key", strings.Join(segs, "."))
+		err := fmt.Errorf("path %s is an array; an array member is no sort key", strings.Join(segs, "."))
+		return nil, err
 	}
 	if storage == "" {
 		storage = StorageJSONB
 	}
 	p := &JSONPath{Table: table, Column: column, Expr: expr, Segments: segs, Storage: storage}
-	if err := p.validate(t, "", MaxPathDepth); err != nil {
+	err := p.validate(t, "", MaxPathDepth)
+	if err != nil {
 		return nil, err
 	}
 	if column == "" {
-		return nil, fmt.Errorf("document %s has no row column to resume a cursor from", expr)
+		err = fmt.Errorf("document %s has no row column to resume a cursor from", expr)
+		return nil, err
 	}
-	return &SortFieldSchema{Table: table, Column: column, Expr: expr, DataType: t, NumberKind: kind, Nullable: true, Indexed: indexed, Path: p}, nil
+	pathSortField := &SortFieldSchema{Table: table, Column: column, Expr: expr, DataType: t, NumberKind: kind, Nullable: true, Indexed: indexed, Path: p}
+	return pathSortField, nil
 }
 
 // WithPaths returns a copy of s with the decls marked Sort added as sort
@@ -507,21 +543,27 @@ func (s *SortSchema) WithPaths(fields *ResourceSchema, decls ...PathDecl) (*Sort
 		name, members, _ := strings.Cut(d.Path, ".")
 		doc, ok := fields.Fields[name]
 		if !ok || !core.IsDocument(doc.DataType) || doc.Path != nil {
-			return nil, fmt.Errorf("sort path %q: %q is not a document field", d.Path, name)
+			err := fmt.Errorf("sort path %q: %q is not a document field", d.Path, name)
+			return nil, err
 		}
 		if members == "" {
-			return nil, fmt.Errorf("sort path %q names no member", d.Path)
+			err := fmt.Errorf("sort path %q names no member", d.Path)
+			return nil, err
 		}
-		if _, dup := out.Fields[d.Path]; dup {
-			return nil, fmt.Errorf("sort path %q is already a sort key", d.Path)
+		_, dup := out.Fields[d.Path]
+		if dup {
+			err := fmt.Errorf("sort path %q is already a sort key", d.Path)
+			return nil, err
 		}
 		key, err := newPathSortField(doc.Table, doc.RowColumn(), doc.Expr, doc.Storage, strings.Split(members, "."), d.Type, kindOf(d.Type), d.Indexed)
 		if err != nil {
-			return nil, fmt.Errorf("sort path %q: %w", d.Path, err)
+			err = fmt.Errorf("sort path %q: %w", d.Path, err)
+			return nil, err
 		}
 		out.Fields[d.Path] = key
 	}
-	return &out, nil
+	sortSchema := &out
+	return sortSchema, nil
 }
 
 // setPathFacet makes a path facetable with a copy of facet's
@@ -531,7 +573,8 @@ func setPathFacet(f *FieldSchema, facet *FacetSchema) error {
 	if facet == nil {
 		return nil
 	}
-	if err := checkFacet(f, facet); err != nil {
+	err := checkFacet(f, facet)
+	if err != nil {
 		return err
 	}
 	cfg := facet.clone()
