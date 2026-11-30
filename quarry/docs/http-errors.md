@@ -120,7 +120,7 @@ The TypeScript SDK also reads RFC 9457 problem documents (`application/problem+j
 
 ## Error codes
 
-All known codes describe permanent failures and are listed below; retry and catalog classification belong to the consumer. A `*core.ParseError` answers its code's status itself (`ErrorHTTPStatus()`), so a handler writes `quarryhttp.Body` with the status below and needs no table of its own.
+All known codes describe permanent failures and are listed below; retry and catalog classification belong to the consumer. A `*core.ParseError` answers its code's status itself (`ErrorHTTPStatus()`), so a handler writes `quarryhttp.Body` with the status below and needs no table of its own. A code quarry no longer raises is retired, never given to another error: [`testdata/retired_error_codes.json`](../testdata/retired_error_codes.json) lists each with the release that last raised it.
 
 <!-- BEGIN rendered error-codes: edit the code, then go test -tags=unit -run TestDocTables -update -->
 

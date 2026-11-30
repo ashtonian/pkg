@@ -1,0 +1,14 @@
+[
+  {
+    "code": "E2069",
+    "status": 500,
+    "message": "patch path has no SQL column mapping",
+    "last_released": "parse/v0.17.1"
+  },
+  {
+    "code": "E2080",
+    "status": 422,
+    "message": "SQL generation failed",
+    "last_released": "parse/v0.17.1"
+  }
+]

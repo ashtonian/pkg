@@ -134,6 +134,37 @@ func TestQuarryCodesCatalog(t *testing.T) {
 	assert.Contains(t, seen, quarry.Code("E2064"))
 }
 
+// A retired code is one a release raised and quarry raises no longer. Its
+// identifier never names another error: a client that branches on it, or a
+// log that recorded it, would read the new error as the old one.
+func TestCodeCatalog_NeverReusesARetiredCode(t *testing.T) {
+	type retiredCode struct {
+		Code         string `json:"code"`
+		Status       int    `json:"status"`
+		Message      string `json:"message"`
+		LastReleased string `json:"last_released"`
+	}
+	data, err := os.ReadFile("testdata/retired_error_codes.json")
+	require.NoError(t, err)
+	var retired []retiredCode
+	err = json.Unmarshal(data, &retired)
+	require.NoError(t, err)
+	require.NotEmpty(t, retired)
+	catalog := make(map[string]bool)
+	for _, code := range quarry.Codes() {
+		catalog[code.String()] = true
+	}
+	seen := make(map[string]bool)
+	for _, code := range retired {
+		assert.False(t, catalog[code.Code], "%s was retired after %s and names no other error", code.Code, code.LastReleased)
+		assert.False(t, seen[code.Code], "%s is listed twice", code.Code)
+		assert.NotZero(t, code.Status, code.Code)
+		assert.NotEmpty(t, code.Message, code.Code)
+		assert.NotEmpty(t, code.LastReleased, code.Code)
+		seen[code.Code] = true
+	}
+}
+
 func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	type entry struct {
 		Code    string `json:"code"`
