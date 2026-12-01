@@ -26,8 +26,9 @@
  */
 
 // Core (shared types and errors)
+export { Code } from "./core/index.js";
 export { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaValidationErrors, SchemaVersionError, UnencodableValueError } from "./core/index.js";
-export type { ErrorBody, FieldType, KeyValue, ListRequestOptions, Payload, RequestOptions, ResourceKey, ResourceOperation, ResourceSendOptions, SendOptions, WriteOperation } from "./core/index.js";
+export type { ErrorBody, FieldType, KeyValue, ListRequestOptions, Payload, RequestOptions, ResourceKey, ResourceOperation, ResourceSendOptions, SendOptions, WriteOperation, WriteRequestOptions } from "./core/index.js";
 export type { FieldError, Problem } from "./core/index.js";
 
 // Filter
@@ -35,7 +36,9 @@ export { and, filter, FilterBuilder, not, or, sort, SortBuilder } from "./filter
 export type { Filterable } from "./filter/index.js";
 export { validateFilter, validateSort } from "./filter/index.js";
 export type {
+  BodyCapabilities,
   CapabilityFilter,
+  CreateInput,
   ExpandableField,
   ExpandFields,
   FacetableField,
@@ -48,10 +51,14 @@ export type {
   ListFacetField,
   MaskField,
   NestedCapability,
+  ReplaceCapabilities,
+  ReplaceInput,
   ResourceCapabilities,
   SortableField,
   SortString,
   SortText,
+  WriteCapabilities,
+  WriteCapability,
 } from "./filter/index.js";
 export type {
   ElementCondition,
@@ -78,8 +85,8 @@ export type {
   SortSchema,
 } from "./filter/index.js";
 
-// Patch
-export { validatePatch } from "./patch/index.js";
+// Patch, and the create and replace bodies
+export { validateCreateBody, validatePatch, validateReplaceBody } from "./patch/index.js";
 export type {
   BatchItemError,
   MergeDocument,
@@ -96,9 +103,10 @@ export type {
   ValueSchema,
 } from "./patch/index.js";
 
-// Combined (client + schema + validator)
+// Combined (client + rows + schema + validator)
 export { createClient } from "./client.js";
 export type { Client, ClientConfig, Resource } from "./client.js";
+export type { CreateResult, DeleteResult, GetOptions, Row } from "./rows.js";
 export { SCHEMA_VERSION } from "./schema.js";
 export type { KeySource, ListSchema, MaskSchema, ResourceSchema, WriteSchema } from "./schema.js";
 export { SchemaValidator } from "./validate.js";

@@ -44,8 +44,8 @@ cat > tsconfig.json <<'JSON'
 JSON
 cat > index.ts <<'TS'
 import { filter, or, sort, SCHEMA_VERSION } from "@ashtonian/quarry";
-import { ApiError } from "@ashtonian/quarry/core";
-import type { ExpandableField, FieldCapability, FilterExpression, FilterField, FilterValue, ListOptions, ListResult, ResourceCapabilities } from "@ashtonian/quarry/filter";
+import { ApiError, Code } from "@ashtonian/quarry/core";
+import type { CreateInput, ExpandableField, FieldCapability, FilterExpression, FilterField, FilterValue, ListOptions, ListResult, ReplaceInput, ResourceCapabilities, WriteCapability } from "@ashtonian/quarry/filter";
 import { validatePatch } from "@ashtonian/quarry/patch";
 
 type Product = { id: string; price: number };
@@ -107,6 +107,29 @@ if (JSON.stringify(expanding<Products>("reviews", { fields: ["id"] }).expand) !=
 if (JSON.stringify(expanding<Product>("anything", {}).expand) !== '["anything"]') throw new Error("generic row expansion");
 // @ts-expect-error price declares no eq, in generic code too
 scoped<Products>({ price: 20 });
+// A declaration's create and replace sections type the bodies; without
+// them a body is any part of the row, and the row whole.
+interface Priced extends ResourceCapabilities {
+  filter: { id: FieldCapability<string, "eq"> };
+  sort: never;
+  include: never;
+  facet: never;
+  mask: never;
+  expand: never;
+  create: { fields: { id: WriteCapability<string, true>; price: WriteCapability<number> }; refused: "version" };
+  replace: { fields: { price: WriteCapability<number, true> }; refused: never; held: "id" | "version" };
+}
+const createBody: CreateInput<Priced, Product> = { id: "a" };
+const replaceBody: ReplaceInput<Priced, Product> = { id: "a", price: 2 };
+const untypedCreate: CreateInput<Products, Product> = { price: 1 };
+if (JSON.stringify([createBody, replaceBody, untypedCreate]) !== '[{"id":"a"},{"id":"a","price":2},{"price":1}]') throw new Error("typed write bodies");
+// @ts-expect-error id is required
+const keyless: CreateInput<Priced, Product> = { price: 1 };
+// @ts-expect-error version is quarry's to write
+const versioned: CreateInput<Priced, Product> = { id: "a", version: 1 };
+// @ts-expect-error price is required
+const priceless: ReplaceInput<Priced, Product> = { id: "a" };
+if (Code.PreconditionFailed !== "E2094" || Code.NotFound !== "E2101") throw new Error("error codes");
 const page: ListResult<Product> = {
   items: [], page_info: { has_next_page: false, has_prev_page: false },
 };

@@ -240,7 +240,7 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 				require.Len(t, whole.Items, 2)
 				require.Len(t, masked.Items, 2)
 				for i, item := range masked.Items {
-					assert.Equal(t, []string{"category", "created_at", "id", "labels", "name", "price", "supplier_id"}, slices.Sorted(maps.Keys(whole.Items[i])), "an unmasked item has every member")
+					assert.Equal(t, []string{"category", "created_at", "deleted_at", "id", "labels", "name", "price", "supplier_id", "version"}, slices.Sorted(maps.Keys(whole.Items[i])), "an unmasked item has every member")
 					assert.Equal(t, []string{"name", "price"}, slices.Sorted(maps.Keys(item)))
 					assert.Equal(t, whole.Items[i]["name"], item["name"])
 					assert.Equal(t, whole.Items[i]["price"], item["price"])
@@ -390,7 +390,7 @@ func TestServer_BatchMergePatchRefusals(t *testing.T) {
 		assert.Equal(t, client.CodeInvalidListParam, body.Code)
 
 		many := url.Values{}
-		for i := range maxPatchIDs + 1 {
+		for i := range maxBatchRows + 1 {
 			many.Add("id[]", fmt.Sprintf("p%03d", i))
 		}
 		assert.Equal(t, http.StatusUnprocessableEntity, call(t, srv, http.MethodPatch, "/api/products?"+many.Encode(), `{"price":7}`, &body), "too many keys")
@@ -663,8 +663,15 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 			{http.MethodGet, "/api/products", ""},
 			{http.MethodPost, "/api/products/query", `{"page_size":2}`},
 			{http.MethodGet, "/api/products?facets=category&page_size=0", ""},
+			{http.MethodGet, "/api/products/p03", ""},
+			{http.MethodPost, "/api/products", createdP14},
+			{http.MethodPost, "/api/products", "[" + createdP14 + "]"},
+			{http.MethodPut, "/api/products/p03", `{"name":"Hub","category":"electronics","price":7}`},
 			{http.MethodPatch, "/api/products/p03", `{"price":7}`},
 			{http.MethodPatch, "/api/products?id[]=p03", `{"price":7}`},
+			{http.MethodDelete, "/api/products/p03", ""},
+			{http.MethodDelete, "/api/products?id[]=p03", ""},
+			{http.MethodPost, "/api/products/p03/restore", ""},
 		}
 		serve := func(ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
 			logs.Reset()
@@ -701,27 +708,42 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 
 // The README's route table is the example's half of the SDK contract: every
 // route it lists answers the request the SDK sends, and every request here
-// is a row of it.
+// is a row of it. They run in order, each on rows the ones before left: the
+// restore brings back the product the delete removed.
 func TestServer_ServesEveryRouteItsREADMEDocuments(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		readme, err := os.ReadFile("README.md")
 		require.NoError(t, err)
-		requests := map[string]struct{ method, path, body string }{
-			"GET /api/products":                      {http.MethodGet, "/api/products?page_size=2", ""},
-			"POST /api/products/query":               {http.MethodPost, "/api/products/query", `{"page_size":2}`},
-			"GET /api/products?page_size=0&facets=…": {http.MethodGet, "/api/products?page_size=0&facets=category", ""},
-			"PATCH /api/products/{id}":               {http.MethodPatch, "/api/products/p01", `{}`},
-			"PATCH /api/products?id[]=…":             {http.MethodPatch, "/api/products?id[]=p01&id[]=p02", `{}`},
-			"GET /api/schemas/{resource}":            {http.MethodGet, "/api/schemas/products", ""},
-			"GET /api/schemas":                       {http.MethodGet, "/api/schemas", ""},
-			"GET /readyz":                            {http.MethodGet, "/readyz", ""},
+		requests := []struct {
+			route, method, path, body string
+			status                    int
+		}{
+			{"GET /api/products", http.MethodGet, "/api/products?page_size=2", "", http.StatusOK},
+			{"POST /api/products/query", http.MethodPost, "/api/products/query", `{"page_size":2}`, http.StatusOK},
+			{"GET /api/products?page_size=0&facets=…", http.MethodGet, "/api/products?page_size=0&facets=category", "", http.StatusOK},
+			{"GET /api/products/{id}", http.MethodGet, "/api/products/p01", "", http.StatusOK},
+			{"POST /api/products", http.MethodPost, "/api/products", createdP14, http.StatusCreated},
+			{"POST /api/products", http.MethodPost, "/api/products", `[{"id":"p15","supplier_id":"s01","name":"Kettle","category":"home","price":25}]`, http.StatusCreated},
+			{"PUT /api/products/{id}", http.MethodPut, "/api/products/p14", `{"name":"Linen Shirt","category":"clothing","price":32}`, http.StatusOK},
+			{"PATCH /api/products/{id}", http.MethodPatch, "/api/products/p01", `{}`, http.StatusOK},
+			{"PATCH /api/products?id[]=…", http.MethodPatch, "/api/products?id[]=p01&id[]=p02", `{}`, http.StatusOK},
+			{"DELETE /api/products/{id}", http.MethodDelete, "/api/products/p14", "", http.StatusOK},
+			{"DELETE /api/products?id[]=…", http.MethodDelete, "/api/products?id[]=p15", "", http.StatusOK},
+			{"POST /api/products/{id}/restore", http.MethodPost, "/api/products/p14/restore", "", http.StatusOK},
+			{"GET /api/schemas/{resource}", http.MethodGet, "/api/schemas/products", "", http.StatusOK},
+			{"GET /api/schemas", http.MethodGet, "/api/schemas", "", http.StatusOK},
+			{"GET /readyz", http.MethodGet, "/readyz", "", http.StatusOK},
 		}
-		assert.ElementsMatch(t, slices.Collect(maps.Keys(requests)), readmeRoutes(t, string(readme)))
+		routes := make([]string, len(requests))
+		for i, req := range requests {
+			routes[i] = req.route
+		}
+		assert.ElementsMatch(t, routes, readmeRoutes(t, string(readme)))
 
 		srv := b.server(t)
-		for route, req := range requests {
+		for _, req := range requests {
 			var body json.RawMessage
-			assert.Equal(t, http.StatusOK, call(t, srv, req.method, req.path, req.body, &body), "%s: %s", route, body)
+			assert.Equal(t, req.status, call(t, srv, req.method, req.path, req.body, &body), "%s: %s", req.route, body)
 		}
 	})
 }

@@ -641,9 +641,11 @@ describe("schema", () => {
 describe("patch", () => {
   const updated = exchange<PatchResult<WireItem>>("patch").response.body;
 
-  it("sends the recorded merge patch and reads the rows it updated", async () => {
+  it("sends the recorded merge patch and reads the rows it updated, with the row's ETag", async () => {
     const items = client(replay(exchange("patch")).fetch).resource<WireItem>("wire_items");
-    await expect(items.patch("b", { labels: { env: "prod" } })).resolves.toEqual(updated);
+    const etag = exchange("patch").response.header?.["ETag"];
+    expect(etag).toBeDefined();
+    await expect(items.patch("b", { labels: { env: "prod" } })).resolves.toStrictEqual({ ...updated, etag });
   });
 
   it("sends the recorded batch patch and reads the keys it could not update", async () => {
@@ -856,9 +858,10 @@ describe("request", () => {
     expect(err).toMatchObject({ status: 404, code: "E2078", body: missing.response.body });
   });
 
-  // The reads and writes of a row quarry's routes serve, which the handle
-  // has no method for: each request, headers and all, is the recorded one,
-  // and each answer or refusal the recorded one.
+  // The reads and writes of a row reach quarry's routes through request
+  // too, with header fields the typed methods do not send (a Prefer): each
+  // request, headers and all, is the recorded one, and each answer or
+  // refusal the recorded one.
   it("sends the recorded reads and writes of a row through request", async () => {
     const names = [
       "get", "get_masked", "get_not_found", "create", "create_many", "create_conflict", "replace", "replace_stale",
@@ -1821,5 +1824,116 @@ describe("listAll over cursors that do not advance", () => {
     const pages = client(server.fetch).resource<WireItem>("items").listAll();
     await pages.next();
     await expect(pages.next()).rejects.toThrow("has_next_page is true without an end_cursor");
+  });
+});
+
+describe("the reads and writes of a row", () => {
+  const answer = (name: string) => exchange(name).response.body;
+  const header = (name: string, field: string): string => exchange(name).response.header?.[field] ?? "";
+  const refusal = (name: string) => {
+    const { status, body } = exchange<{ code: string }>(name).response;
+    return { status, code: body.code, body };
+  };
+  const tag = header("create", "ETag");
+  const put = { id: "f", name: "bravo", labels: { env: "dev" }, "unit/si~v": "kg" };
+
+  // silent fails a request sent at all: each refusal here is the client's.
+  const silent = () => fakeServer(() => {
+    throw new Error("nothing is sent");
+  });
+
+  it("reads the recorded row with its ETag, its projections split off the row's members", async () => {
+    const items = client(replay(exchange("get"), exchange("get_masked"), exchange("get_expanded"), exchange("get_not_found")).fetch).resource<WireItem>("wire_items");
+    await expect(items.get("b")).resolves.toStrictEqual({ item: answer("get"), etag: header("get", "ETag") });
+    await expect(items.get("b", { fields: ["name"] })).resolves.toStrictEqual({ item: { name: "alpha" }, etag: header("get_masked", "ETag") });
+
+    const { _relations: relations, _truncated: truncated, _expanded: expanded, ...members } = exchange<Record<string, unknown>>("get_expanded").response.body;
+    const row = await items.get("b", { include: ["tags"], expand: ["parts"], expandFields: { parts: ["state"] } });
+    expect(row).toStrictEqual({ item: members, _relations: relations, _truncated: truncated, _expanded: expanded, etag: header("get_expanded", "ETag") });
+    expect(Object.keys(row.item)).toEqual(["id", "name", "labels", "unit/si~v"]);
+
+    await expect(items.get("f")).rejects.toMatchObject(refusal("get_not_found"));
+  });
+
+  it("creates one row with its ETag and Location, and a batch with neither", async () => {
+    const items = client(replay(exchange("create"), exchange("create_many"), exchange("create_conflict")).fetch).resource<WireItem>("wire_items");
+    expect(tag).not.toBe("");
+    const created = exchange<{ created: WireItem[] }>("create").response.body;
+    await expect(items.create({ id: "f", name: "alpha", labels: {} })).resolves.toStrictEqual({ ...created, etag: tag, location: header("create", "Location") });
+    const two = [{ id: "g", name: "bravo", labels: {} }, { id: "h", name: "charlie", labels: {} }];
+    await expect(items.createMany(two)).resolves.toStrictEqual(answer("create_many"));
+    await expect(items.create({ id: "f", name: "delta", labels: {} })).rejects.toMatchObject(refusal("create_conflict"));
+  });
+
+  it("replaces the row under the If-Match its create answered, and refuses a stale one", async () => {
+    const items = client(replay(exchange("replace"), exchange("replace_stale")).fetch).resource<WireItem>("wire_items");
+    const replaced = exchange<PatchResult<WireItem>>("replace").response.body;
+    await expect(items.replace("f", put, { ifMatch: tag })).resolves.toStrictEqual({ ...replaced, etag: header("replace", "ETag") });
+    const stale = { id: "f", name: "charlie", labels: {}, "unit/si~v": null };
+    await expect(items.replace("f", stale, { ifMatch: [tag] })).rejects.toMatchObject(refusal("replace_stale"));
+  });
+
+  it("deletes a row and a batch, and restores a row of a key of several columns", async () => {
+    const c = client(replay(...["delete", "delete_many", "delete_composite_key", "restore_composite_key"].map((name) => exchange(name))).fetch);
+    const items = c.resource<WireItem>("wire_items");
+    const stock = c.resource<WireStock, [string, string]>("wire_stock");
+    await expect(items.delete("f")).resolves.toStrictEqual(answer("delete"));
+    const many = await items.deleteMany(["g", "zz"]);
+    expect(many).toStrictEqual(answer("delete_many"));
+    expect(many.failed?.map((f) => f.code)).toEqual(["E2101"]);
+    await expect(stock.delete(["w2", "a/b"])).resolves.toStrictEqual(answer("delete_composite_key"));
+    await expect(stock.restore(["w2", "a/b"])).resolves.toStrictEqual(answer("restore_composite_key"));
+  });
+
+  it("sends each tag ifMatch names as the server sent it, in one If-Match field", async () => {
+    const server = fakeServer((call) => json(answer(call.method === "DELETE" ? "delete" : "patch")));
+    const items = client(server.fetch).resource<WireItem>("wire_items");
+    await items.patch("b", { name: "alpha" }, { ifMatch: ['"a"', 'W/"b"'], headers: { "X-Trace": "t1" } });
+    await items.delete("b", { ifMatch: "*" });
+    expect(server.calls.map((call) => call.headers.get("If-Match"))).toEqual(['"a", W/"b"', "*"]);
+    expect(server.calls[0]?.headers.get("X-Trace")).toBe("t1");
+  });
+
+  it("refuses before sending an If-Match that names no state, or one named twice", async () => {
+    const server = silent();
+    const items = client(server.fetch).resource<WireItem>("wire_items");
+    await expect(items.replace("f", put, { ifMatch: "" })).rejects.toThrow(RangeError);
+    await expect(items.patch("f", { name: "alpha" }, { ifMatch: [] })).rejects.toThrow(RangeError);
+    await expect(items.delete("f", { ifMatch: [tag, ""] })).rejects.toThrow(RangeError);
+    await expect(items.delete("f", { ifMatch: tag, headers: { "if-match": tag } })).rejects.toThrow("ifMatch and an If-Match header both name the row's state");
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("refuses before sending a batch of no row, an array to create one, and an id[] of a tuple", async () => {
+    const server = silent();
+    const c = client(server.fetch);
+    const items = c.resource<WireItem>("wire_items");
+    await expect(items.createMany([])).rejects.toThrow("createMany needs at least one row");
+    await expect(items.create([] as unknown as Partial<WireItem>)).rejects.toThrow("send a batch with createMany");
+    await expect(items.deleteMany([])).rejects.toThrow("deleteMany needs at least one id");
+    const untyped = c.resource<WireStock>("wire_stock") as unknown as { deleteMany: (ids: unknown[]) => Promise<unknown> };
+    await expect(untyped.deleteMany([["w1", "a/b"]])).rejects.toThrow("deleteMany names each row by one id[] value");
+    await expect(items.get("")).rejects.toThrow(RangeError);
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("validates each body and key against the schema document before sending", async () => {
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(call.url.pathname.endsWith("/wire_stock") ? related["wire_stock"] : schema);
+      throw new Error(`nothing but the schema is sent: ${call.method} ${call.url.pathname}`);
+    });
+    const c = client(server.fetch, true);
+    const items = c.resource<WireItem>("wire_items");
+    const stock = c.resource<WireStock, [string, string]>("wire_stock");
+    await expect(items.create({ name: "alpha" })).rejects.toMatchObject({ code: "E2090", field: "id" });
+    await expect(items.create({ id: "f", name: "zulu" })).rejects.toMatchObject({ code: "E2077", field: "name" });
+    await expect(items.createMany([{ id: "f", name: "alpha" }, { name: "bravo" }])).rejects.toMatchObject({ code: "E2090", field: "id", index: 1 });
+    await expect(items.replace("f", { ...put, name: "zulu" })).rejects.toMatchObject({ code: "E2077", field: "name" });
+    await expect(items.replace("f", { labels: {} } as unknown as WireItem)).rejects.toMatchObject({ code: "E2090", field: "name" });
+    await expect(items.get("b", { fields: ["colour"] })).rejects.toMatchObject({ code: "E2071" });
+    await expect(stock.get(["w1"] as unknown as [string, string])).rejects.toThrow(RangeError);
+    await expect(stock.restore(["w1", "a/b", "x"] as unknown as [string, string])).rejects.toThrow(RangeError);
+    await expect(stock.deleteMany(["w1"] as never[])).rejects.toThrow("deleteMany cannot address wire_stock: its key is (warehouse_id, sku)");
+    expect(server.calls.every((call) => call.url.pathname.includes("/schemas/"))).toBe(true);
   });
 });

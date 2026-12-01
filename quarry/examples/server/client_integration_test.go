@@ -190,7 +190,7 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		var ready readyAnswer
 		require.NoError(t, apiAt(t, srv, "", quarryclient.Config{}).Do(ctx, http.MethodGet, quarryclient.Call{Path: "readyz"}, &ready))
 		assert.Equal(t, "ready", ready.Status)
-		err = products.Do(ctx, http.MethodDelete, quarryclient.Key{"p01"}, quarryclient.Call{}, nil)
+		err = products.Do(ctx, http.MethodPut, nil, quarryclient.Call{}, nil)
 		refused, ok := errors.AsType[*client.Error](err)
 		require.True(t, ok, "%v is a *client.Error", err)
 		assert.Equal(t, http.StatusMethodNotAllowed, refused.Status)

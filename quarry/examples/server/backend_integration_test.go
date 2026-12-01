@@ -154,7 +154,7 @@ func (b backend) server(t *testing.T) *apiServer {
 // ends; closing it sooner is harmless, as Close may be called again.
 func openAt(t *testing.T, cfg dbSettings) *store {
 	t.Helper()
-	db, err := openDB(t.Context(), cfg)
+	db, err := openDB(t.Context(), cfg, testClock)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	return db

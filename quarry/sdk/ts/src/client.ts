@@ -6,15 +6,17 @@
  * @module
  */
 
+import { Code } from "./core/codes.js";
 import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError } from "./core/errors.js";
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
-import type { ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions } from "./core/types.js";
+import type { ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions, WriteRequestOptions } from "./core/types.js";
 import { trimSpace } from "./core/wire.js";
-import type { FacetableField } from "./filter/capabilities.js";
+import type { CreateInput, FacetableField, ReplaceInput } from "./filter/capabilities.js";
 import type { FacetOptions, FacetResult, FilterSchema, ListOptions, ListResult, SortField } from "./filter/types.js";
 import type { RelatedSchemas } from "./filter/validate.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
+import type { CreateResult, DeleteResult, GetOptions, Row } from "./rows.js";
 import { checkListBounds, type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
 import { SchemaValidator } from "./validate.js";
 
@@ -111,20 +113,49 @@ function buildListQuery<T>(opts: ListOptions<T>, filter: Encoded<unknown> | unde
   if (opts.search) {
     params.set("search", opts.search);
   }
-  if (opts.include && opts.include.length > 0) {
-    params.set("include", opts.include.join(","));
-  }
   if (opts.facets && opts.facets.length > 0) {
     params.set("facets", opts.facets.join(","));
   }
-  if (opts.fields && opts.fields.length > 0) {
-    params.set("fields", opts.fields.join(","));
+  for (const [param, names] of projectionParams(opts)) {
+    params.set(param, names.join(","));
   }
-  if (opts.expand && opts.expand.length > 0) {
-    params.set("expand", opts.expand.join(","));
+  return query(params);
+}
+
+// The projection a list or a get names of its rows: the relations it
+// includes, its field mask, the relations it expands and their masks.
+interface Projection {
+  readonly include?: readonly string[] | undefined;
+  readonly fields?: readonly string[] | undefined;
+  readonly expand?: readonly string[] | undefined;
+  readonly expandFields?: Readonly<Record<string, readonly string[] | undefined>> | undefined;
+}
+
+// projectionParams are p's parameters (Go filter.ParamInclude, ParamFields,
+// ParamExpand and ExpandFieldsParam), each with the names it lists: those
+// that name one, so the server applies its defaults to the others.
+function projectionParams(p: Projection): [string, readonly string[]][] {
+  const params: [string, readonly string[]][] = [];
+  if (p.include && p.include.length > 0) {
+    params.push(["include", p.include]);
   }
-  for (const [relation, fields] of expandMasks(opts)) {
-    params.set(expandFieldsParam(relation), fields.join(","));
+  if (p.fields && p.fields.length > 0) {
+    params.push(["fields", p.fields]);
+  }
+  if (p.expand && p.expand.length > 0) {
+    params.push(["expand", p.expand]);
+  }
+  for (const [relation, fields] of expandMasks(p)) {
+    params.push([expandFieldsParam(relation), fields]);
+  }
+  return params;
+}
+
+// A get's query: its projection's parameters (Go client.GetParams).
+function buildGetQuery(p: Projection): string {
+  const params = new URLSearchParams();
+  for (const [param, names] of projectionParams(p)) {
+    params.set(param, names.join(","));
   }
   return query(params);
 }
@@ -137,9 +168,9 @@ function expandFieldsParam(relation: string): string {
 
 // expandMasks are the expanded relations' masks a request sends: those
 // naming a field, as the other name lists are sent only when they do.
-function expandMasks<T>(opts: ListOptions<T>): [string, readonly string[]][] {
-  // The names by relation, as the wire carries them whatever T types them by.
-  const masks: Readonly<Record<string, readonly string[] | undefined>> = opts.expandFields ?? {};
+function expandMasks(p: Projection): [string, readonly string[]][] {
+  // The names by relation, as the wire carries them whatever X types them by.
+  const masks: Readonly<Record<string, readonly string[] | undefined>> = p.expandFields ?? {};
   const sent: [string, readonly string[]][] = [];
   for (const [relation, fields] of Object.entries(masks)) {
     if (fields !== undefined && fields.length > 0) sent.push([relation, fields]);
@@ -162,11 +193,8 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
   if (opts.includeTotal) body["include_total"] = true;
   if (opts.includeDeleted) body["include_deleted"] = true;
   if (opts.search) body["search"] = opts.search;
-  if (opts.include && opts.include.length > 0) body["include"] = [...opts.include];
   if (opts.facets && opts.facets.length > 0) body["facets"] = [...opts.facets];
-  if (opts.fields && opts.fields.length > 0) body["fields"] = [...opts.fields];
-  if (opts.expand && opts.expand.length > 0) body["expand"] = [...opts.expand];
-  for (const [relation, fields] of expandMasks(opts)) body[expandFieldsParam(relation)] = [...fields];
+  for (const [param, names] of projectionParams(opts)) body[param] = [...names];
   return body;
 }
 
@@ -307,6 +335,112 @@ const pageShape: Shape = (doc) => {
 const patchShape: Shape = (doc) =>
   isRecord(doc) && Array.isArray(doc["updated"]) ? undefined : "the patch answer has no updated array";
 
+const createShape: Shape = (doc) =>
+  isRecord(doc) && Array.isArray(doc["created"]) ? undefined : "the create answer has no created array";
+
+const deleteShape: Shape = (doc) =>
+  isRecord(doc) && Array.isArray(doc["deleted"]) ? undefined : "the delete answer has no deleted array";
+
+// A get's row: an object, whose projection members, when present, have
+// the forms readRow splits off.
+const rowShape: Shape = (doc) => {
+  if (!isRecord(doc)) return "the row is not a JSON object";
+  const relations = doc["_relations"];
+  if (relations !== undefined && !isRecord(relations)) return "the row's _relations is not an object";
+  const truncated = doc["_truncated"];
+  if (truncated !== undefined && !Array.isArray(truncated)) return "the row's _truncated is not an array";
+  const expanded = doc["_expanded"];
+  if (expanded !== undefined && !isRecord(expanded)) return "the row's _expanded is not an object";
+  return undefined;
+};
+
+// An answer's body, as its shape admits it, and its header.
+interface Answer<B> {
+  body: B;
+  headers: Headers;
+}
+
+// headerField is an answer's header field, or undefined when it has none.
+function headerField(headers: Headers, name: string): string | undefined {
+  const value = headers.get(name);
+  return value === null || value === "" ? undefined : value;
+}
+
+// tagged is answer, a write's, with the ETag its header carries; the
+// body never carries one.
+function tagged<A extends { etag?: string }>(answer: A, headers: Headers): A {
+  const etag = headerField(headers, "ETag");
+  if (etag !== undefined) answer.etag = etag;
+  return answer;
+}
+
+// created is a create's answer with the ETag and Location its header
+// carries.
+function created<T>(answer: CreateResult<T>, headers: Headers): CreateResult<T> {
+  const location = headerField(headers, "Location");
+  if (location !== undefined) answer.location = location;
+  return tagged(answer, headers);
+}
+
+// readRow splits a get's answer into the row's members and what the
+// request projects of it, with the answer's ETag. The members keep the
+// order the server sent them in.
+function readRow<T>(doc: Record<string, unknown>, headers: Headers): Row<T> {
+  const { _relations: relations, _truncated: truncated, _expanded: expanded, ...item } = doc;
+  const row: Row<T> = { item: item as T };
+  if (relations !== undefined) row._relations = relations as Record<string, string[]>;
+  if (truncated !== undefined) row._truncated = truncated as string[];
+  if (expanded !== undefined) row._expanded = expanded as Record<string, Record<string, Record<string, unknown>>>;
+  return tagged(row, headers);
+}
+
+// preconditioned is reqOpts as a write of one row sends them: with the
+// If-Match field ifMatch names, each tag as the server sent it, never
+// parsed or quoted again. It throws before anything is sent for a tag
+// that names no state, or a precondition named twice.
+function preconditioned(reqOpts: WriteRequestOptions | undefined): RequestOptions | undefined {
+  const ifMatch = reqOpts?.ifMatch;
+  if (reqOpts === undefined || ifMatch === undefined) {
+    return reqOpts;
+  }
+  const tags: readonly string[] = typeof ifMatch === "string" ? [ifMatch] : ifMatch;
+  if (tags.length === 0 || tags.includes("")) {
+    throw new RangeError("ifMatch names the ETags a get or a write of the row answered: an empty tag, or none, names no state the row could be in");
+  }
+  const headers: Record<string, string> = { ...reqOpts.headers };
+  if (Object.keys(headers).some((header) => header.toLowerCase() === "if-match")) {
+    throw new RangeError("ifMatch and an If-Match header both name the row's state; give one");
+  }
+  headers["If-Match"] = tags.join(", ");
+  const sent: RequestOptions = { headers };
+  if (reqOpts.signal) sent.signal = reqOpts.signal;
+  return sent;
+}
+
+// batchQuery is the id[] query a batch write names its rows by, each the
+// one value of a key of one column. method names the write in its
+// refusals.
+function batchQuery(method: string, ids: readonly KeyValue[]): string {
+  if (ids.length === 0) {
+    throw new RangeError(`${method} needs at least one id: a batch without one targets no row`);
+  }
+  // The type admits no tuple here; an untyped caller's still has no id[] form.
+  if (ids.some((id) => Array.isArray(id))) {
+    throw new RangeError(`${method} names each row by one id[] value, which cannot hold a key of several columns; write each such row by its key`);
+  }
+  const params = new URLSearchParams();
+  for (const id of ids) params.append("id[]", keyText(id));
+  return query(params);
+}
+
+// checkBatchKey refuses a batch write, method, of a resource whose key has
+// several columns, which id[] cannot name.
+function checkBatchKey(method: string, resource: string, columns: readonly string[]): void {
+  if (columns.length > 1) {
+    throw new RangeError(`${method} cannot address ${resource}: its key is (${columns.join(", ")}) and id[] holds one value per row; write each row by its key`);
+  }
+}
+
 // A list for no rows that asked for facets: a page beside its facets.
 const facetsShape: Shape = (doc) => pageShape(doc) ?? (isRecord(doc) && isRecord(doc["facets"]) ? undefined : "the page has no facets object");
 
@@ -417,23 +551,27 @@ export interface ClientConfig {
 // ---------------------------------------------------------------------------
 
 /**
- * A typed handle to a single REST resource collection.
- * Provides list (with filter, sort, facets, search, includes, pagination), patch,
- * schema discovery, client-side validation, and a request method for the
- * resource's other routes.
+ * A typed handle to a single REST resource collection, with a method per
+ * route quarry serves for it (Go `exchange.Routes`): list (with filter,
+ * sort, facets, search, includes, pagination) and facets; get, create,
+ * replace, patch, delete and restore of a row, and the batch create, patch
+ * and delete; schema discovery, client-side validation, and a request
+ * method for the resource's other routes.
  *
  * `K` is the type of a row's key: one value by default, a tuple of a value
  * per key column, in key order, for a key of several (`[string, string]`
  * for the schema `key` `["warehouse_id", "sku"]`), so a key of another
  * arity does not compile.
  *
- * `C` describes what a list and a facets request may name: the row type
- * `T` by default, which takes any member with any operator, or a
- * declaration of the resource's capabilities (`ResourceCapabilities`, as a
- * generated SDK emits it from the schema document), which takes the
- * declared fields with their operators, the sortable fields, the includable
- * relations, the facetable fields and the maskable fields alone. `T` types
- * the items and patches either way.
+ * `C` describes what a request may name and a body write: the row type
+ * `T` by default, which takes any member with any operator, creates any
+ * part of a row and replaces it with a whole `T`, or a declaration of the
+ * resource's capabilities (`ResourceCapabilities`, as a generated SDK emits
+ * it from the schema document), which takes the declared fields with their
+ * operators, the sortable fields, the includable relations, the facetable
+ * fields and the maskable fields alone, and types a create and a replace
+ * body by its `create` and `replace` sections ({@link CreateInput},
+ * {@link ReplaceInput}). `T` types the rows and patches either way.
  *
  * Its methods do not depend on their receiver (`this: void`): a method
  * destructured from the handle, or passed as a callback, makes the requests
@@ -457,6 +595,50 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
   listAll(this: void, opts?: Omit<ListOptions<C>, "cursor">, reqOpts?: ListRequestOptions): AsyncIterableIterator<ListResult<T>>;
 
   /**
+   * Read the row `key` names (`GET {collection}/{value}/…`), with what
+   * `opts` projects of it: its includes, field mask and expansions, as a
+   * list's of its items. The key is a path segment per value, escaped and
+   * refused as {@link Resource.patch} does it. Under `validateBeforeSend`
+   * the projection is validated as a list's of one row. A row the scope
+   * does not reach is an {@link ApiError} of 404 (E2101).
+   */
+  get(this: void, key: K, opts?: GetOptions<C>, reqOpts?: RequestOptions): Promise<Row<T>>;
+
+  /**
+   * Create one row from `body` (`POST {collection}`): each member it
+   * leaves out takes its default, or NULL. An array throws `RangeError`
+   * before sending: a batch is {@link Resource.createMany}'s. Under
+   * `validateBeforeSend` the body is validated against the schema
+   * document's `create` section ({@link SchemaValidator.validateCreate}).
+   * The answer carries the row as created, with its ETag and Location.
+   */
+  create(this: void, body: CreateInput<C, T>, reqOpts?: RequestOptions): Promise<CreateResult<T>>;
+
+  /**
+   * Create a row from each of `bodies` in one request (`POST {collection}`
+   * of an array), all or none. A batch of no rows throws `RangeError`
+   * before sending; under `validateBeforeSend` each row is validated as
+   * {@link Resource.create} validates it, and the batch held to the
+   * document's `write.max_rows` ({@link SchemaValidator.validateCreateMany}),
+   * a refusal naming its row by `index`.
+   */
+  createMany(this: void, bodies: readonly CreateInput<C, T>[], reqOpts?: RequestOptions): Promise<CreateResult<T>>;
+
+  /**
+   * Replace the row `key` names with `row`, written whole
+   * (`PUT {collection}/{value}/…`): each member the replace writes takes
+   * its value, and one `row` leaves out its default, or NULL. Send the row
+   * as a get read it, changed: a member the replace does not write (the
+   * key, a create-only, server or read-only field) is compared with the
+   * stored value (409, E2092 for another), and a row read under a field
+   * mask would reset what it leaves out. Under `validateBeforeSend` the
+   * body is validated against the document's `replace` section
+   * ({@link SchemaValidator.validateReplace}). `reqOpts.ifMatch` holds the
+   * write to the row's state a get answered.
+   */
+  replace(this: void, key: K, row: ReplaceInput<C, T>, reqOpts?: WriteRequestOptions): Promise<PatchResult<T>>;
+
+  /**
    * Partially update the row `key` names with a JSON Merge Patch (RFC
    * 7396): set a field to replace it (objects merge), set it to null to
    * remove it. The request is `PATCH {collection}/{value}/…`, a path segment
@@ -465,8 +647,9 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
    * value, or a value no path segment can carry (`""`, `"."`, `".."`), throws
    * `RangeError` before sending; so does, under `validateBeforeSend`, a key
    * whose number of values is not the schema's number of `key` columns.
+   * `reqOpts.ifMatch` holds the patch to the row's state a get answered.
    */
-  patch(this: void, key: K, input: PatchInput<T>, reqOpts?: RequestOptions): Promise<PatchResult<T>>;
+  patch(this: void, key: K, input: PatchInput<T>, reqOpts?: WriteRequestOptions): Promise<PatchResult<T>>;
 
   /**
    * Apply one JSON Merge Patch to several rows (`PATCH ?id[]=…`), each named
@@ -478,6 +661,28 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
    * not apply, and the server contract has no body form for them.
    */
   patchMany(this: void, ids: readonly Extract<K, KeyValue>[], input: PatchInput<T>, reqOpts?: RequestOptions): Promise<PatchResult<T>>;
+
+  /**
+   * Delete the row `key` names (`DELETE {collection}/{value}/…`), the key
+   * sent as {@link Resource.patch} sends it. The answer carries the row as
+   * it stood. `reqOpts.ifMatch` holds the delete to the row's state a get
+   * answered.
+   */
+  delete(this: void, key: K, reqOpts?: WriteRequestOptions): Promise<DeleteResult<T>>;
+
+  /**
+   * Delete several rows (`DELETE ?id[]=…`), each named by the one value of a
+   * key of one column, refused as {@link Resource.patchMany} refuses its
+   * ids. An id that matches no row is in the answer's `failed`.
+   */
+  deleteMany(this: void, ids: readonly Extract<K, KeyValue>[], reqOpts?: RequestOptions): Promise<DeleteResult<T>>;
+
+  /**
+   * Restore the soft-deleted row `key` names (`POST {collection}/{value}/…/restore`).
+   * It takes no precondition: a deleted row is outside every read, so no
+   * tag a client holds names its state.
+   */
+  restore(this: void, key: K, reqOpts?: RequestOptions): Promise<PatchResult<T>>;
 
   /**
    * Facet counts for facetable fields, optionally under a filter: the list
@@ -503,9 +708,9 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
 
   /**
    * Send `method` to the collection, or to the row `opts.key` names, with
-   * `opts.path` below it: one of quarry's routes the handle has no method
-   * for (a create, a get, a replace, a delete, a restore), or a route the
-   * server serves beside them. The key is a path segment per value, escaped and
+   * `opts.path` below it: a route the server serves beside quarry's, or one
+   * of quarry's with a header field the methods do not send (a `Prefer`).
+   * The key is a path segment per value, escaped and
    * refused as {@link Resource.patch} does it. It is {@link Client.request}
    * on the handle's URL: the client's transport, body encoder and error
    * decoding, and no schema, whatever `validateBeforeSend`.
@@ -531,9 +736,9 @@ export interface ResourceOptions {
  *  methods, like a {@link Resource}'s, do not depend on their receiver. */
 export interface Client {
   /** Create a typed resource handle for a collection path below `baseURL`;
-   *  `K` is its rows' key type and `C` the declaration of its capabilities,
-   *  the row type unless given ({@link Resource}). An empty path throws a
-   *  `RangeError`. */
+   *  `K` is its rows' key type and `C` the declaration of its
+   *  capabilities, the row type unless given ({@link Resource}). An empty
+   *  path throws a `RangeError`. */
   resource<T, K extends ResourceKey = KeyValue, C = T>(this: void, path: string, opts?: ResourceOptions): Resource<T, K, C>;
 
   /** Fetch schemas for all registered resources. Populates the schema
@@ -553,7 +758,7 @@ export interface Client {
   /**
    * Send `method` to `path` below `baseURL` (slashes at either end ignored,
    * dynamic segments escaped by the caller) for a route the server serves
-   * beside quarry's: create, get, delete, or any other a generated SDK binds.
+   * beside quarry's, any a generated SDK binds.
    * The request takes the client's headers, timeout and `fetch`; its body is
    * encoded as every payload is, refusing a value JSON would write as null before
    * anything is sent; a non-2xx is an {@link ApiError} read as the resource
@@ -639,7 +844,15 @@ export function createClient(cfg: ClientConfig): Client {
   }
 
   async function fetchJSON<R>(method: string, url: string, body: JSONText | undefined, reqOpts: RequestOptions | undefined, shape: Shape): Promise<R> {
-    return parseResponse<R>(await send(method, url, body, reqOpts), url, shape);
+    return (await fetchAnswer<R>(method, url, body, reqOpts, shape)).body;
+  }
+
+  // fetchAnswer is fetchJSON's answer with its header, whose ETag and
+  // Location the body does not carry.
+  async function fetchAnswer<R>(method: string, url: string, body: JSONText | undefined, reqOpts: RequestOptions | undefined, shape: Shape): Promise<Answer<R>> {
+    const res = await send(method, url, body, reqOpts);
+    const doc = await parseResponse<R>(res, url, shape);
+    return { body: doc, headers: res.headers };
   }
 
   // sendRequest is the request methods' call. Its query and body are encoded
@@ -895,7 +1108,7 @@ export function createClient(cfg: ClientConfig): Client {
       }));
     }
     if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
-      throw new SchemaValidationError("search", "E2067", "this resource has no search fields");
+      throw new SchemaValidationError("search", Code.InvalidListParam, "this resource has no search fields");
     }
   }
 
@@ -981,42 +1194,118 @@ export function createClient(cfg: ClientConfig): Client {
         }
       }
 
-      async function patch(key: K, input: PatchInput<T>, reqOpts?: RequestOptions): Promise<PatchResult<T>> {
+      // checkKey refuses, under validateBeforeSend, a key of values whose
+      // number is not the schema's key columns', with what else check
+      // refuses of the request against the validator.
+      async function checkKey(values: readonly KeyValue[], reqOpts: RequestOptions | undefined, check?: (v: SchemaValidator, reads: SchemaReads) => void | Promise<void>): Promise<void> {
+        if (!validate) return;
+        await validated(async (reads) => {
+          const v = validatorFor(await fetchSchema(name, reqOpts, reads));
+          checkKeyArity(name, v.keyColumns(), values.length);
+          await check?.(v, reads);
+        }, reqOpts?.signal);
+      }
+
+      // The schema is fetched with reqOpts' own headers, never the write's
+      // If-Match, which names the row's state and not the document's.
+      async function get(key: K, opts: GetOptions<C> = {}, reqOpts?: RequestOptions): Promise<Row<T>> {
         const values = keyValues(key);
         const item = itemPath(values);
-        const body = encode(input, "patch");
+        await checkKey(values, reqOpts, (_, reads) => validateRequest(name, { ...opts, pageSize: 1 }, undefined, reqOpts, reads));
+        const url = `${collectionURL}/${item}${buildGetQuery(opts)}`;
+        const answer = await fetchAnswer<Record<string, unknown>>("GET", url, undefined, reqOpts, rowShape);
+        return readRow<T>(answer.body, answer.headers);
+      }
+
+      async function create(input: CreateInput<C, T>, reqOpts?: RequestOptions): Promise<CreateResult<T>> {
+        const body = encode(input, "create body");
+        if (Array.isArray(body.value)) {
+          throw new RangeError("create sends one row, an object; send a batch with createMany");
+        }
         if (validate) {
           await validated(async (reads) => {
-            const v = validatorFor(await fetchSchema(name, reqOpts, reads));
-            checkKeyArity(name, v.keyColumns(), values.length);
-            v.validatePatch(body.value as Record<string, unknown>);
+            validatorFor(await fetchSchema(name, reqOpts, reads)).validateCreate(body.value);
           }, reqOpts?.signal);
         }
-        return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}/${item}`, body.text, reqOpts, patchShape);
+        const answer = await fetchAnswer<CreateResult<T>>("POST", collectionURL, body.text, reqOpts, createShape);
+        return created(answer.body, answer.headers);
+      }
+
+      async function createMany(inputs: readonly CreateInput<C, T>[], reqOpts?: RequestOptions): Promise<CreateResult<T>> {
+        if (inputs.length === 0) {
+          throw new RangeError("createMany needs at least one row: a batch of none creates nothing");
+        }
+        const body = encode(inputs, "create body");
+        if (validate) {
+          await validated(async (reads) => {
+            validatorFor(await fetchSchema(name, reqOpts, reads)).validateCreateMany(body.value as unknown[]);
+          }, reqOpts?.signal);
+        }
+        const answer = await fetchAnswer<CreateResult<T>>("POST", collectionURL, body.text, reqOpts, createShape);
+        return created(answer.body, answer.headers);
+      }
+
+      async function replace(key: K, row: ReplaceInput<C, T>, reqOpts?: WriteRequestOptions): Promise<PatchResult<T>> {
+        const values = keyValues(key);
+        const item = itemPath(values);
+        const sent = preconditioned(reqOpts);
+        const body = encode(row, "replace body");
+        await checkKey(values, reqOpts, (v) => {
+          v.validateReplace(body.value);
+        });
+        const answer = await fetchAnswer<PatchResult<T>>("PUT", `${collectionURL}/${item}`, body.text, sent, patchShape);
+        return tagged(answer.body, answer.headers);
+      }
+
+      async function patch(key: K, input: PatchInput<T>, reqOpts?: WriteRequestOptions): Promise<PatchResult<T>> {
+        const values = keyValues(key);
+        const item = itemPath(values);
+        const sent = preconditioned(reqOpts);
+        const body = encode(input, "patch");
+        await checkKey(values, reqOpts, (v) => {
+          v.validatePatch(body.value as Record<string, unknown>);
+        });
+        const answer = await fetchAnswer<PatchResult<T>>("PATCH", `${collectionURL}/${item}`, body.text, sent, patchShape);
+        return tagged(answer.body, answer.headers);
       }
 
       async function patchMany(ids: readonly Extract<K, KeyValue>[], input: PatchInput<T>, reqOpts?: RequestOptions): Promise<PatchResult<T>> {
-        if (ids.length === 0) {
-          throw new RangeError("patchMany needs at least one id: PATCH without one targets no row");
-        }
-        // The type admits no tuple here; an untyped caller's still has no id[] form.
-        if (ids.some((id) => Array.isArray(id))) {
-          throw new RangeError("patchMany names each row by one id[] value, which cannot hold a key of several columns; patch each such row with patch(key)");
-        }
-        const params = new URLSearchParams();
-        for (const id of ids) params.append("id[]", keyText(id));
+        const targets = batchQuery("patchMany", ids);
         const body = encode(input, "patch");
         if (validate) {
           await validated(async (reads) => {
             const v = validatorFor(await fetchSchema(name, reqOpts, reads));
-            const columns = v.keyColumns();
-            if (columns.length > 1) {
-              throw new RangeError(`patchMany cannot address ${name}: its key is (${columns.join(", ")}) and id[] holds one value per row; patch each row with patch(key)`);
-            }
+            checkBatchKey("patchMany", name, v.keyColumns());
             v.validatePatch(body.value as Record<string, unknown>);
           }, reqOpts?.signal);
         }
-        return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}${query(params)}`, body.text, reqOpts, patchShape);
+        return fetchJSON<PatchResult<T>>("PATCH", `${collectionURL}${targets}`, body.text, reqOpts, patchShape);
+      }
+
+      async function deleteRow(key: K, reqOpts?: WriteRequestOptions): Promise<DeleteResult<T>> {
+        const values = keyValues(key);
+        const item = itemPath(values);
+        const sent = preconditioned(reqOpts);
+        await checkKey(values, reqOpts);
+        return fetchJSON<DeleteResult<T>>("DELETE", `${collectionURL}/${item}`, undefined, sent, deleteShape);
+      }
+
+      async function deleteMany(ids: readonly Extract<K, KeyValue>[], reqOpts?: RequestOptions): Promise<DeleteResult<T>> {
+        const targets = batchQuery("deleteMany", ids);
+        if (validate) {
+          await validated(async (reads) => {
+            checkBatchKey("deleteMany", name, validatorFor(await fetchSchema(name, reqOpts, reads)).keyColumns());
+          }, reqOpts?.signal);
+        }
+        return fetchJSON<DeleteResult<T>>("DELETE", `${collectionURL}${targets}`, undefined, reqOpts, deleteShape);
+      }
+
+      async function restore(key: K, reqOpts?: RequestOptions): Promise<PatchResult<T>> {
+        const values = keyValues(key);
+        const item = itemPath(values);
+        await checkKey(values, reqOpts);
+        const answer = await fetchAnswer<PatchResult<T>>("POST", joinURL(collectionURL, item, "restore"), undefined, reqOpts, patchShape);
+        return tagged(answer.body, answer.headers);
       }
 
       async function facets(fields: FacetableField<C>[], opts: FacetOptions<C> = {}, reqOpts?: RequestOptions): Promise<FacetResult> {
@@ -1039,7 +1328,7 @@ export function createClient(cfg: ClientConfig): Client {
         return sendRequest(method, joinURL(collectionURL, item, opts.path ?? ""), opts, reqOpts);
       }
 
-      return { list, listAll, patch, patchMany, facets, schema, validator, request };
+      return { list, listAll, get, create, createMany, replace, patch, patchMany, delete: deleteRow, deleteMany, restore, facets, schema, validator, request };
     },
 
     // Every document is checked before any is cached, so a listing the

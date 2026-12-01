@@ -22,7 +22,8 @@ import (
 // verdict recorded in testdata/create_conformance.json and
 // replace_conformance.json, with the schema document whose create and
 // replace members a client validates a body against. quarry/client's
-// conformance tests classify every case.
+// conformance tests classify every case, and the TypeScript SDK's
+// src/patch/body.conformance.test.ts validates each.
 //
 // Regenerate after an intentional change:
 //

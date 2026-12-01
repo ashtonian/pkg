@@ -61,6 +61,20 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/** Options for a write of one row: a request's, and the state of the row
+ *  it is held to. */
+export interface WriteRequestOptions extends RequestOptions {
+  /**
+   * `If-Match`: the ETag a get or a write of the row answered (`Row.etag`,
+   * `CreateResult.etag`, `PatchResult.etag`), sent as the server sent it;
+   * several name several states, one field listing them all. The server
+   * writes nothing unless the row is in one of them (412, E2094). An empty
+   * tag, or a list of none, throws `RangeError` before sending, as does an
+   * `If-Match` in `headers` beside it.
+   */
+  ifMatch?: string | readonly string[];
+}
+
 /**
  * What a request method sends besides its method and path, and what it reads
  * back. `B` is the body's type and `R` the response's, both the caller's: no

@@ -1,6 +1,6 @@
 # quarry/examples/server
 
-Serve a seeded, tenant-scoped product API from the database its settings name: an in-memory SQLite database by default, PostgreSQL, CockroachDB, or the memory provider, which holds the rows in the process and needs no database. The example exercises Resource lists over both transports (a GET query string, or the same request as a POST body to the collection's `/query` for a filter too large for a URL), relation filters (`{"supplier":{"$is":{"country":"DE"}}}`), keyset pages, schema discovery, facets and Merge Patch of one product or a batch, each request held to the tenant its bearer token names and each patch to its holder's role. [`quarryprovider`](../../quarryprovider/README.md) opens the provider the `db` settings name, once at startup, among the four the binary links ([`quarrysql`](../../quarrysql/README.md) for SQLite, [`quarrypgx`](../../quarrypgx/README.md) for PostgreSQL, [`quarrycrdb`](../../quarrycrdb/README.md) for CockroachDB, [`quarrymem`](../../quarrymem/README.md) for memory), and the resources run every request on it; the handlers, the resources and the answers are the same on each. It serves every route the TypeScript SDK calls ([server contract](../../sdk/ts/README.md#server-contract)) and the Go resource client [`quarry/client/quarryclient`](../../client/quarryclient/README.md) sends, and a readiness probe.
+Serve a seeded, tenant-scoped product API from the database its settings name: an in-memory SQLite database by default, PostgreSQL, CockroachDB, or the memory provider, which holds the rows in the process and needs no database. The example exercises Resource lists over both transports (a GET query string, or the same request as a POST body to the collection's `/query` for a filter too large for a URL), relation filters (`{"supplier":{"$is":{"country":"DE"}}}`), keyset pages, schema discovery and facets; the get, replace, Merge Patch, soft delete and restore of one product, each answer naming the product's state in an `ETag` that a write's `If-Match` holds it to; and the create, Merge Patch and delete of one product or a batch. Each request is held to the tenant its bearer token names, and each create, replace and patch body to its holder's role. [`quarryprovider`](../../quarryprovider/README.md) opens the provider the `db` settings name, once at startup, among the four the binary links ([`quarrysql`](../../quarrysql/README.md) for SQLite, [`quarrypgx`](../../quarrypgx/README.md) for PostgreSQL, [`quarrycrdb`](../../quarrycrdb/README.md) for CockroachDB, [`quarrymem`](../../quarrymem/README.md) for memory), and the resources run every request on it; the handlers, the resources and the answers are the same on each. It serves every route the TypeScript SDK calls ([server contract](../../sdk/ts/README.md#server-contract)) and the Go resource client [`quarry/client/quarryclient`](../../client/quarryclient/README.md) sends, and a readiness probe.
 
 It is also the complete recipe for serving a quarry resource over `net/http`: one declaration of the resources (`catalog.go`), an authenticated tenant scope (`auth.go`), and the routes [`quarry/exchange`](../../exchange/README.md) builds from them, mounted by [`quarryhttp`](../../quarryhttp/README.md) behind the bearer token check, with the application's error handling (`server.go`). The example writes no handler of its own but the readiness probe. Its [walkthrough](#walkthrough) is the README's and the tests' alike: `TestWalkthrough` runs every step on every provider.
 
@@ -8,16 +8,16 @@ It is also the complete recipe for serving a quarry resource over `net/http`: on
 
 ```mermaid
 flowchart LR
-    client["HTTP client"] -->|"Send a list, schema or patch request with a bearer token"| server["examples/server [Service]<br/>Resource API on a quarry provider"]
+    client["HTTP client"] -->|"Send a list, schema, read or write request with a bearer token"| server["examples/server [Service]<br/>Resource API on a quarry provider"]
     server -->|"Return JSON or MessagePack, or a native error envelope"| client
     server -->|"Parameterized SQL, or requests evaluated in Go"| db[("SQLite (embedded), PostgreSQL, CockroachDB, or the memory provider's tables")]
 ```
 
-**Entry points:** `main` reads the command line: `serve`, the command run when none is named, loads settings and runs the HTTP server; `token` prints a bearer token. `openDB` opens the configured database through `quarryprovider.Open`, handing it `quarrysql.Choice`, `quarrypgx.Choice`, `quarrycrdb.Choice` and `quarrymem.Choice`, builds the resources on its provider once (`newCatalog`: suppliers, and products related to them), seeds them, and checks them against the database's catalog (`Provider.Check`) before anything is served; `newServer` builds the products' routes (`exchange.Routes`, the verbs `quarry.Operations` names: list, facets, update) and the schema routes (`exchange.SchemaRoutes`), and mounts them through a `quarryhttp.Binding`, each behind the bearer token check (`authenticate`).
+**Entry points:** `main` reads the command line: `serve`, the command run when none is named, loads settings and runs the HTTP server; `token` prints a bearer token. `openDB` opens the configured database through `quarryprovider.Open`, handing it `quarrysql.Choice`, `quarrypgx.Choice`, `quarrycrdb.Choice` and `quarrymem.Choice`, builds the resources on its provider once (`newCatalog`: suppliers, and products related to them), seeds them, and checks them against the database's catalog (`Provider.Check`) before anything is served; `newServer` builds the products' routes (`exchange.Routes`, every verb the products serve: list, facets, get, create, replace, update, delete and restore, each one-row answer tagged with the product's version by `rowtag.Version`) and the schema routes (`exchange.SchemaRoutes`), and mounts them through a `quarryhttp.Binding`, each behind the bearer token check (`authenticate`).
 
 **Exit points:** Parameterized SQL goes to SQLite, PostgreSQL or CockroachDB; on the memory provider every request is evaluated in the process; JSON pages, schema documents, facets and native error envelopes go to the HTTP client, in MessagePack where its `Accept` prefers it.
 
-**Failure modes:** Invalid settings fail startup, and so does a database setting the chosen provider refuses (`quarrysql: <setting>: …`, `quarrypgx: <setting>: …`, `quarrycrdb: <setting>: …`, `quarrymem: max_rows: …`, never quoting the DSN), an `auth.signing_key` that is not hex of at least 32 bytes, a database that does not answer, a SQLite older than 3.47.0, a PostgreSQL without the configured collation (`pg_c_utf8` before 17: set `db.postgres.collation` to `C`), or a CockroachDB older than the provider supports, and so do resources the PostgreSQL or CockroachDB catalog contradicts (`*quarry.EnumMismatchError`) or a catalog read that times out or is denied ([the catalog check](../../docs/operations.md#the-catalog-check)); without `auth.signing_key` the server starts, logs a WARN, and refuses every `/api` request. A request without a bearer token, or with one that does not verify or has expired, is 401 `E4010` with a `WWW-Authenticate: Bearer` challenge; invalid requests return quarry E-codes, and a patch writing a path its role may not is 422 `E2084`; a patch of a missing product, another tenant's included, or of a key its columns cannot hold, is 404 `E2101`, and a batch's missing keys, and those its column cannot hold, are its `failed` items, each `E2101`; a batch that names no `id[]` key, or a patch given a query parameter its route does not read, is 422 `E2067`, and a batch of more than 100 keys is 422 `E2098`; a request body the client did not finish sending is 400 `E4001`, logged at WARN; a request that outlives `--request-timeout` is 504 `E5004`, logged at WARN, and a request whose client left is not answered and is logged at DEBUG; any other database failure is 500 `E5001`, logged at ERROR; a database that stops answering makes `GET /readyz` 503 `E5003`, logged at WARN; response failures are observed by the handler; an expired shutdown grace forces connections closed.
+**Failure modes:** Invalid settings fail startup, and so does a database setting the chosen provider refuses (`quarrysql: <setting>: …`, `quarrypgx: <setting>: …`, `quarrycrdb: <setting>: …`, `quarrymem: max_rows: …`, never quoting the DSN), an `auth.signing_key` that is not hex of at least 32 bytes, a database that does not answer, a SQLite older than 3.47.0, a PostgreSQL without the configured collation (`pg_c_utf8` before 17: set `db.postgres.collation` to `C`), or a CockroachDB older than the provider supports, and so do resources the PostgreSQL or CockroachDB catalog contradicts (`*quarry.EnumMismatchError`), a table without a column a resource names (`quarry.ErrColumnNotFound`, such as a `products` table from before `version` and `deleted_at`), or a catalog read that times out or is denied ([the catalog check](../../docs/operations.md#the-catalog-check)); without `auth.signing_key` the server starts, logs a WARN, and refuses every `/api` request. A request without a bearer token, or with one that does not verify or has expired, is 401 `E4010` with a `WWW-Authenticate: Bearer` challenge; invalid requests return quarry E-codes, and a create, replace or patch writing a path its role may not is 422 `E2084`; a create body that leaves out a required member is 422 `E2090`, and one naming a member quarry writes (`version`, `created_at`, `deleted_at`) 422 `E2091`; a create of a key another product holds is 409 `E2093`, and one naming a supplier its tenant does not have 409 `E2099` on SQLite, PostgreSQL and CockroachDB, whose foreign key refuses it, while the memory provider, which holds no foreign key, writes it; a replace that names another supplier, or another value of a member quarry writes, is 409 `E2092`; a write whose `If-Match` names a state the product has left is 412 `E2094`, with nothing written; a get, replace, patch, delete or restore of a missing product, another tenant's included, or of a key its columns cannot hold, is 404 `E2101`, and a batch's missing keys, and those its column cannot hold, are its `failed` items, each `E2101`; a batch patch or delete that names no `id[]` key, or a write given a query parameter its route does not read, is 422 `E2067`, a batch create of more than 100 rows is 422 `E2096`, and a batch patch or delete of more than 100 keys 422 `E2098`; a request body the client did not finish sending is 400 `E4001`, logged at WARN; a request that outlives `--request-timeout` is 504 `E5004`, logged at WARN, and a request whose client left is not answered and is logged at DEBUG; any other database failure is 500 `E5001`, logged at ERROR; a database that stops answering makes `GET /readyz` 503 `E5003`, logged at WARN; response failures are observed by the handler; an expired shutdown grace forces connections closed.
 
 **Dependencies:** The example is a module of its own. It imports quarry and its provider modules `quarrysql`, `quarrypgx`, `quarrycrdb` and `quarrymem`, each replaced by the working tree it sits in, and the released `httpx/codec/msgpack`, the MessagePack codec its binding speaks, and its tests the Go client modules `quarry/client` and `quarry/client/quarryclient`, replaced the same way (with the released `httpx` they require), the released `pkg/config` and Kong provider, Kong, and pgx for the PostgreSQL and CockroachDB seed; through the provider modules it links the pure-Go SQLite driver, pgx's pool and the memory provider's B-tree (`github.com/tidwall/btree`). Quarry itself requires no database driver and none of the CLI and configuration modules: a binary that links only `quarrysql` carries no pgx. The bearer token is the standard library's HMAC-SHA256; a service verifies its identity provider's credentials instead.
 
@@ -36,7 +36,7 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/api/products/query
 ```
 
-The second request is the same list as a POST body to the collection's `/query` ([HTTP contract](../../docs/http-errors.md#the-same-request-as-a-post-body)), so `POST /api/products` is left to the create route of a resource that serves one; the products serve lists, facets and patches alone (`quarry.Operations`).
+The second request is the same list as a POST body to the collection's `/query` ([HTTP contract](../../docs/http-errors.md#the-same-request-as-a-post-body)), so `POST /api/products` stays the create route.
 
 On PostgreSQL 17 or later, the database selected by the environment (the `db` and `auth` settings have no flags, so a DSN's password and the signing key stay out of the process list and shell history):
 
@@ -56,7 +56,7 @@ QUARRY_SERVER_DB_COCKROACHDB_DSN='postgresql://root@127.0.0.1:26257/defaultdb?ss
 ./server --addr 127.0.0.1:8080
 ```
 
-Startup creates the `suppliers` and `products` tables when they are missing, with indexes that lead with the tenant (on PostgreSQL a GIN index and on CockroachDB an inverted index on `labels`, the index its `indexed` tag declares), and inserts the demonstration rows they do not hold, so a database that persists — PostgreSQL, CockroachDB, or SQLite at a file path such as `QUARRY_SERVER_DB_SQLITE_DSN=./products.db` — keeps the changes made to them across restarts. On PostgreSQL 14 to 16 add `QUARRY_SERVER_DB_POSTGRES_COLLATION=C`.
+Startup creates the `suppliers` and `products` tables when they are missing, with indexes that lead with the tenant (on PostgreSQL a GIN index and on CockroachDB an inverted index on `labels`, the index its `indexed` tag declares), checks the resources against the tables (`Provider.Check`), and then inserts the demonstration rows they do not hold, so a database that persists — PostgreSQL, CockroachDB, or SQLite at a file path such as `QUARRY_SERVER_DB_SQLITE_DSN=./products.db` — keeps the changes made to them across restarts. It alters no table it finds: a `products` table from before the `version` and `deleted_at` columns stops startup, before any row is written, with `quarry: products: table products: column version: the table has no such column` and the same for `deleted_at` (`quarry.ErrColumnNotFound`); drop the table, or add the two columns, and start again. On PostgreSQL 14 to 16 add `QUARRY_SERVER_DB_POSTGRES_COLLATION=C`.
 
 On the memory provider, nothing outside the process:
 
@@ -93,8 +93,8 @@ curl -sS -H "Authorization: Bearer $ACME_EDITOR" -H 'Content-Type: application/j
 ```json
 {
   "items": [
-    {"id": "p09", "supplier_id": "s01", "name": "Desk Lamp", "category": "home", "price": 55, "labels": {}, "created_at": "2026-01-01T08:00:00Z"},
-    {"id": "p05", "supplier_id": "s01", "name": "Running Shoes", "category": "clothing", "price": 120, "labels": {"sizes": [40, 41, 42]}, "created_at": "2026-01-01T04:00:00Z"}
+    {"id": "p09", "supplier_id": "s01", "name": "Desk Lamp", "category": "home", "price": 55, "labels": {}, "created_at": "2026-01-01T08:00:00Z", "version": 1, "deleted_at": null},
+    {"id": "p05", "supplier_id": "s01", "name": "Running Shoes", "category": "clothing", "price": 120, "labels": {"sizes": [40, 41, 42]}, "created_at": "2026-01-01T04:00:00Z", "version": 1, "deleted_at": null}
   ],
   "page_info": {
     "has_next_page": true,
@@ -123,8 +123,8 @@ curl -sS -H "Authorization: Bearer $ACME_EDITOR" -H 'Content-Type: application/j
 ```json
 {
   "items": [
-    {"id": "p03", "supplier_id": "s01", "name": "USB-C Hub", "category": "electronics", "price": 45, "labels": {"brand": "volt"}, "created_at": "2026-01-01T02:00:00Z"},
-    {"id": "p01", "supplier_id": "s01", "name": "Gaming Laptop", "category": "electronics", "price": 1299.99, "labels": {"brand": "zephyr", "refurb": false}, "created_at": "2026-01-01T00:00:00Z"}
+    {"id": "p03", "supplier_id": "s01", "name": "USB-C Hub", "category": "electronics", "price": 45, "labels": {"brand": "volt"}, "created_at": "2026-01-01T02:00:00Z", "version": 1, "deleted_at": null},
+    {"id": "p01", "supplier_id": "s01", "name": "Gaming Laptop", "category": "electronics", "price": 1299.99, "labels": {"brand": "zephyr", "refurb": false}, "created_at": "2026-01-01T00:00:00Z", "version": 1, "deleted_at": null}
   ],
   "page_info": {
     "has_next_page": false,
@@ -154,7 +154,7 @@ curl -sS -H "Authorization: Bearer $ACME_EDITOR" "$API/api/products?facets=suppl
 }
 ```
 
-**A patch.** The `pricing` role writes a price; the answer is the product as the update left it.
+**A patch.** The `pricing` role writes a price; the answer is the product as the update left it, one version on.
 
 ```bash
 curl -sS -X PATCH -H "Authorization: Bearer $ACME_PRICING" -H 'Content-Type: application/merge-patch+json' \
@@ -164,7 +164,7 @@ curl -sS -X PATCH -H "Authorization: Bearer $ACME_PRICING" -H 'Content-Type: app
 ```json
 {
   "updated": [
-    {"id": "p04", "supplier_id": "s02", "name": "Cotton T-Shirt", "category": "clothing", "price": 17.5, "labels": {}, "created_at": "2026-01-01T03:00:00Z"}
+    {"id": "p04", "supplier_id": "s02", "name": "Cotton T-Shirt", "category": "clothing", "price": 17.5, "labels": {}, "created_at": "2026-01-01T03:00:00Z", "version": 2, "deleted_at": null}
   ]
 }
 ```
@@ -223,28 +223,131 @@ curl -sS -X PATCH -H "Authorization: Bearer $ACME_PRICING" -H 'Content-Type: app
 }
 ```
 
+**A product created.** The body names the key, the supplier, set once, and every required member; the labels it leaves out take their default. Quarry writes the creation time from the server's clock (the test runs the walkthrough at `2026-06-01T12:00:00Z`, so a session of your own answers its own time here and in the deletion below), the first version and the live row's NULL deletion time. The answer's `Location` is `/api/products/p14` and its `ETag` `"1"`, the product's version.
+
+```bash
+curl -sS -H "Authorization: Bearer $ACME_EDITOR" -H 'Content-Type: application/json' \
+  -d '{"id":"p14","supplier_id":"s02","name":"Linen Shirt","category":"clothing","price":35}' \
+  "$API/api/products" # 201
+```
+
+```json
+{
+  "created": [
+    {"id": "p14", "supplier_id": "s02", "name": "Linen Shirt", "category": "clothing", "price": 35, "labels": {}, "created_at": "2026-06-01T12:00:00Z", "version": 1, "deleted_at": null}
+  ]
+}
+```
+
+**A replace that names the state it read.** The product written whole: every member a replace writes takes the body's value, and one it leaves out its default. The members it does not write, the key, the supplier and those quarry writes, may be left out, as here, or carry the stored values, so a row a get answered can be put back as it was read with one value changed. `If-Match` holds the write to version 1; the answer's `ETag` is `"2"`.
+
+```bash
+curl -sS -X PUT -H "Authorization: Bearer $ACME_EDITOR" -H 'Content-Type: application/json' -H 'If-Match: "1"' \
+  -d '{"name":"Linen Shirt","category":"clothing","price":32}' \
+  "$API/api/products/p14" # 200
+```
+
+```json
+{
+  "updated": [
+    {"id": "p14", "supplier_id": "s02", "name": "Linen Shirt", "category": "clothing", "price": 32, "labels": {}, "created_at": "2026-06-01T12:00:00Z", "version": 2, "deleted_at": null}
+  ]
+}
+```
+
+**A write of a state the product has left.** The same `If-Match` again: the product is at version 2, so the patch is refused under the row's lock and nothing is written.
+
+```bash
+curl -sS -X PATCH -H "Authorization: Bearer $ACME_EDITOR" -H 'Content-Type: application/merge-patch+json' -H 'If-Match: "1"' \
+  -d '{"price":30}' "$API/api/products/p14" # 412
+```
+
+```json
+{"code": "E2094", "message": "a precondition the request names does not hold for the target's state"}
+```
+
+**A supplier set once.** A replace naming another supplier than the stored one is refused, naming the member.
+
+```bash
+curl -sS -X PUT -H "Authorization: Bearer $ACME_EDITOR" -H 'Content-Type: application/json' \
+  -d '{"supplier_id":"s01","name":"Linen Shirt","category":"clothing","price":32}' \
+  "$API/api/products/p14" # 409
+```
+
+```json
+{
+  "code": "E2092",
+  "message": "member \"supplier_id\" is not written by a replace, and its value is not the stored one",
+  "path": "/supplier_id",
+  "details": {"field": "supplier_id"}
+}
+```
+
+**A soft delete.** The answer is the product as the delete left it: its deletion time stamped, one version on. Lists and gets no longer reach it.
+
+```bash
+curl -sS -X DELETE -H "Authorization: Bearer $ACME_EDITOR" -H 'If-Match: "2"' "$API/api/products/p14" # 200
+```
+
+```json
+{
+  "deleted": [
+    {"id": "p14", "supplier_id": "s02", "name": "Linen Shirt", "category": "clothing", "price": 32, "labels": {}, "created_at": "2026-06-01T12:00:00Z", "version": 3, "deleted_at": "2026-06-01T12:00:00Z"}
+  ]
+}
+```
+
+```bash
+curl -sS -H "Authorization: Bearer $ACME_EDITOR" "$API/api/products/p14" # 404
+```
+
+```json
+{"code": "E2101", "message": "the scope reaches no row with this key"}
+```
+
+**A restore.** The deleted product comes back as the delete left it, live again.
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $ACME_EDITOR" "$API/api/products/p14/restore" # 200
+```
+
+```json
+{
+  "updated": [
+    {"id": "p14", "supplier_id": "s02", "name": "Linen Shirt", "category": "clothing", "price": 32, "labels": {}, "created_at": "2026-06-01T12:00:00Z", "version": 4, "deleted_at": null}
+  ]
+}
+```
+
 Stop the server with `kill %1`.
 
 ## Routes
 
 Every route but `GET /readyz` takes `Authorization: Bearer <token>` and serves the tenant the token names alone; without a token that verifies, it is 401 `E4010`.
 
-Each `/api/products` route is one `exchange.Routes(products, scopeOf, exchange.WithPatchOptions(…))` builds for the verbs the products' `quarry.Operations` names, mounted at `/api/products` by `quarryhttp.Binding.Mount`; the schema routes are `exchange.SchemaRoutes(reg)`, mounted at `/api`. Each answers through the binding: its answer with `Vary: Prefer`, or its E-code's problem. The binding speaks JSON and MessagePack (`quarryhttp.WithCodec(msgpack.Codec)`, httpx's codec, which carries the JSON data model): an answer is MessagePack where `Accept` prefers `application/msgpack` (`Vary: Accept`), and a body may be sent as `application/msgpack`, `application/merge-patch+msgpack` or `application/json-patch+msgpack`, read as the JSON it carries; one the codec does not decode is 422 `E2086`.
+Each `/api/products` route is one `exchange.Routes(products, scopeOf, exchange.WithTagger(…), exchange.WithPatchOptions(…))` builds for the verbs the products serve, every one (`Resource.Operations`), mounted at `/api/products` by `quarryhttp.Binding.Mount`; the schema routes are `exchange.SchemaRoutes(reg)`, mounted at `/api`. Each answers through the binding: its answer with `Vary: Prefer`, or its E-code's problem. The binding speaks JSON and MessagePack (`quarryhttp.WithCodec(msgpack.Codec)`, httpx's codec, which carries the JSON data model): an answer is MessagePack where `Accept` prefers `application/msgpack` (`Vary: Accept`), and a body may be sent as `application/msgpack`, `application/merge-patch+msgpack` or `application/json-patch+msgpack`, read as the JSON it carries; one the codec does not decode is 422 `E2086`.
 
 | Route | SDK call | Served by |
 |---|---|---|
 | `GET /api/products` | `list` | `Resource.ParseList`, then `Resource.List` under the principal's tenant: the page, with the count and facets when asked; under a `fields` mask `Resource.ListPartial` selects only the masked columns and the page's own, and each product carries the masked members ([field mask](../../docs/queries.md#field-mask)) |
 | `POST /api/products/query` | `list` over the body transport | `Resource.ParseListPost`, then as the GET: the same pages, each transport's cursors continuing the other's |
 | `GET /api/products?page_size=0&facets=…` | `facets` | The list for no rows: a page with `"items": []` and the facets of the whole match (the total too with `include_total`); `cursor`, `sort`, `fields` or another page parameter beside it is 422 `E2067`, and so is `page_size=0` without facets or the total |
-| `PATCH /api/products/{id}` | `patch` | A path parameter per key column; `Resource.ParseKey` reads the key, `Resource.ParsePatchRequest` the patch under the role's write policy, then `Resource.Update(…, quarry.ByKey(key), …)`: `{"updated": [product]}`, or 404 `E2101` for a key that names no product of the tenant, one its columns cannot hold included |
+| `GET /api/products/{id}` | `get` | A path parameter per key column; `Resource.ParseKey` reads the key, then `Resource.Get` under the principal's tenant, with the row's `include`, `fields`, `expand` and `fields[<relation>]` as a list's items take them: the product, its `ETag` its version, 304 for an `If-None-Match` that names it, or 404 `E2101` for a key that names no live product of the tenant |
+| `POST /api/products` | `create` | `Resource.ParseCreate` reads one product's body under the role's write policy, then `Resource.Create`: 201 `{"created": [product]}`, its `ETag` and its `Location`, `/api/products/{id}`; a required member left out is 422 `E2090`, a member quarry writes 422 `E2091`, a key another product holds 409 `E2093` |
+| `POST /api/products` | `createMany` | The same route given an array: 1 to 100 products created together, or none, 201 `{"created": [...]}` in the body's order with no `ETag` or `Location`; a refusal names its row by `index`, and more than 100 rows is 422 `E2096` |
+| `PUT /api/products/{id}` | `replace` | `Resource.ParseReplace` reads the product written whole under the role's write policy, then `Resource.Replace(…, key, …)` under the `If-Match` the request names, held to the version under the row's lock: `{"updated": [product]}` and its `ETag`; a member the replace does not write (the key, the supplier, those quarry writes) may be left out or carry the stored value, and is 409 `E2092` with another; a stale `If-Match` is 412 `E2094` |
+| `PATCH /api/products/{id}` | `patch` | `Resource.ParseKey` reads the key, `Resource.ParsePatchRequest` the patch under the role's write policy, then `Resource.Update(…, quarry.ByKey(key), …)` under the request's `If-Match`: `{"updated": [product]}` and its `ETag`, or 404 `E2101` for a key that names no product of the tenant, one its columns cannot hold included |
 | `PATCH /api/products?id[]=…` | `patchMany` | `Resource.ParseKey` per `id[]`, `Resource.ParsePatchRequest`, `Resource.Update(…, quarry.ByKeys(…), …)` for 1 to 100 keys: `{"updated": [...], "failed": [{"id", "code": "E2101", "error"}]}`; no key is 422 `E2067`, more than 100 422 `E2098` |
+| `DELETE /api/products/{id}` | `delete` | `Resource.Delete(…, quarry.ByKey(key), …)` under the request's `If-Match`: the soft delete stamps `deleted_at` and moves the version, `{"deleted": [product]}` as it left the row, which lists and gets no longer reach |
+| `DELETE /api/products?id[]=…` | `deleteMany` | `Resource.ParseKey` per `id[]`, `Resource.Delete(…, quarry.ByKeys(…), …)` for 1 to 100 keys: `{"deleted": [...], "failed": [{"id", "code": "E2101", "error"}]}`; no key is 422 `E2067`, more than 100 422 `E2098` |
+| `POST /api/products/{id}/restore` | `restore` | `Resource.Restore(…, quarry.ByKey(key), …)`: the soft-deleted product live again as the delete left it, `{"updated": [product]}` and its `ETag`; a live product is answered as it is, and a key no product of the tenant holds, deleted or live, is 404 `E2101` |
 | `GET /api/schemas/{resource}` | `schema` | The document of `products` or `suppliers`, the relation's target, with its `ETag`, 304 for an `If-None-Match` that names it, or 404 `E2078` |
 | `GET /api/schemas` | `schemas` | `{"schemas": [...]}`, every registered resource's document |
 | `GET /readyz` | none: the readiness probe | The opened provider's `Ping` (`quarryprovider.Database`), its reader's too when one is configured, under the request timeout, with no credential: 200 `{"status": "ready"}`, or 503 `E5003` while the database does not answer |
 
-The patch routes read no query parameter but a batch's `id[]`, and answer any other with 422 `E2067`: a parameter a patch ignored, a filter meant to narrow it, would let it write rows the client did not mean to.
+The write routes read no query parameter but a batch's `id[]`, and answer any other with 422 `E2067`: a parameter a write ignored, a filter meant to narrow it, would let it write rows the client did not mean to. A get reads only the projection parameters a list's items take.
 
-The item route derives from the resource's key: products, keyed by `id`, are `/api/products/{id}`, and a resource keyed by several columns, `quarry.PrimaryKey("warehouse_id", "sku")`, would be `/api/stock/{warehouse_id}/{sku}` from the same code. Each key value is a path segment escaped on its own, so the SKU `a/b` travels as `a%2Fb` and stays in its segment: `PATCH /api/stock/w1/a%2Fb`, as the TypeScript SDK's `patch(["w1", "a/b"], …)` sends it. The binding unescapes each segment, and the route reads it as its column's text (`Resource.ParseKey`, an integer column's as decimal digits). A batch's `id[]` holds one value per row, so `exchange.Routes` builds the batch route only for a key of one column.
+The item route derives from the resource's key: products, keyed by `id`, are `/api/products/{id}`, and a resource keyed by several columns, `quarry.PrimaryKey("warehouse_id", "sku")`, would be `/api/stock/{warehouse_id}/{sku}` from the same code. Each key value is a path segment escaped on its own, so the SKU `a/b` travels as `a%2Fb` and stays in its segment: `PATCH /api/stock/w1/a%2Fb`, as the TypeScript SDK's `patch(["w1", "a/b"], …)` sends it, and so on for the get, replace, delete and restore of the row. The binding unescapes each segment, and the route reads it as its column's text (`Resource.ParseKey`, an integer column's as decimal digits). A batch's `id[]` holds one value per row, so `exchange.Routes` builds the batch route only for a key of one column.
 
 Suppliers have no list route: they are registered for schema discovery, so a client reads the relation target's fields to build a `supplier` filter.
 
@@ -255,8 +358,8 @@ Suppliers have no list route: they are registered for schema discovery, so a cli
 The token is the example's own minimal scheme, there to show how an authenticated identity becomes quarry's `Scope`: the seam, not a product. A real service uses its own authentication, verifying its identity provider's credentials (OIDC tokens, mTLS, API keys) where `authenticate` verifies these, and keeps the rest.
 
 - **The token** is `v1.<claims>.<mac>`: the claims `{"tenant", "sub", "role", "exp"}` as base64url JSON, and the HMAC-SHA256 of `v1.<claims>` under `auth.signing_key`, compared in constant time (`hmac.Equal`). A token is at most 1 KiB; its claims are read strictly, an unknown claim refused; the tenant and user are 1 to 64 of `a-z`, `0-9`, `-` and `_`; it is refused from its `exp` on. `token` prints one, valid for `--ttl` (an hour by default).
-- **The tenant** is the token's alone, never the request's: `authenticate` puts the verified principal on the request's context, and every list, facet and patch runs under the `quarry.Scope{Tenant: …}` `scopeOf` reads from it, so no route runs without one, the tenant floor of both resources (`quarry.TenantColumn("tenant_id")`), the `supplier` relation's included. Another tenant's product is not found, and no request names a tenant.
-- **The role** decides what a patch may write: `editor` every patchable path, `pricing` `/price` alone, through `quarry.WithPatchConstraints`, which `exchange.WithPatchOptions` hands each patch, with a policy `patch.PatchPolicyFromWritableFields` builds from the resource's patch schema (`writePolicies`), so a path added to `Product` is forbidden to `pricing` until it is granted. A forbidden path is 422 `E2084`, refused before any statement runs.
+- **The tenant** is the token's alone, never the request's: `authenticate` puts the verified principal on the request's context, and every list, facet and patch runs under the `quarry.Scope{Tenant: …}` `scopeOf` reads from it, so no route runs without one, the tenant floor of both resources (`quarry.TenantColumn("tenant_id")`), the `supplier` relation's included, and a create's tenant column, which the scope fills and no body names. Another tenant's product is not found, for a read and every write alike, and no request names a tenant.
+- **The role** decides what a create, replace or patch body may write: `editor` every writable path, `pricing` `/price` alone, through `quarry.WithPatchConstraints`, which `exchange.WithPatchOptions` hands each body, with a policy `patch.PatchPolicyFromWritableFields` builds from the resource's patch schema (`writePolicies`), so a path added to `Product` is forbidden to `pricing` until it is granted. A forbidden path is 422 `E2084`, refused before any statement runs, so `pricing` changes prices and neither creates nor replaces a product. A delete and a restore carry no body, and any role sends them.
 - **The answer** to a request that is not authenticated is 401 `E4010` with `WWW-Authenticate: Bearer realm="quarry-example"`, adding `error="invalid_token"` when the request carried a token that did not verify (RFC 6750 §3), with a message that says only whether the token was missing, invalid or expired.
 
 The `token` command:
@@ -265,7 +368,7 @@ The `token` command:
 |---|---|---|---|
 | `--tenant` | string, required | none | Tenant every request with the token is held to |
 | `--user` | string, required | none | The token's holder, which the request log names as `user_id` |
-| `--role` | `editor` or `pricing` | `editor` | What the holder may patch |
+| `--role` | `editor` or `pricing` | `editor` | What the holder's create, replace and patch bodies may write |
 | `--ttl` | duration, positive | `1h` | How long the token is valid |
 | `--config` | path | none | Settings file holding `auth.signing_key`, read beneath the environment |
 
@@ -347,9 +450,9 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.cockroachdb.catalog_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_CATALOG_TIMEOUT` | duration, positive | `5s` | Bound on the startup read of the catalog that checks the resources' declared column types, unique constraints and has-many rules, its wait for a connection included |
 | `db.cockroachdb.skip_catalog_check` | `QUARRY_SERVER_DB_COCKROACHDB_SKIP_CATALOG_CHECK` | bool | `false` | Read no constraint, for a role that may not read `pg_index`, `pg_class` or `pg_constraint`: no declared unique constraint or has-many rule is checked |
 | `db.cockroachdb.containment_max_values` | `QUARRY_SERVER_DB_COCKROACHDB_CONTAINMENT_MAX_VALUES` | int | `0` | Largest `$in` set a JSONB path compares in a form an inverted index serves; 0 is quarry's default, negative compares none |
-| `db.cockroachdb.max_attempts` | `QUARRY_SERVER_DB_COCKROACHDB_MAX_ATTEMPTS` | int, at least 1 | `5` | Most times a patch runs after serialization failures (`40001`), its first attempt included; 1 never retries |
-| `db.cockroachdb.retry_backoff` | `QUARRY_SERVER_DB_COCKROACHDB_RETRY_BACKOFF` | duration, positive | `10ms` | Bound on the random wait before a patch's second attempt; each later bound doubles |
-| `db.cockroachdb.retry_backoff_max` | `QUARRY_SERVER_DB_COCKROACHDB_RETRY_BACKOFF_MAX` | duration, at least `retry_backoff` | `1s` | Largest bound on the wait between a patch's attempts |
+| `db.cockroachdb.max_attempts` | `QUARRY_SERVER_DB_COCKROACHDB_MAX_ATTEMPTS` | int, at least 1 | `5` | Most times a write runs after serialization failures (`40001`), its first attempt included; 1 never retries |
+| `db.cockroachdb.retry_backoff` | `QUARRY_SERVER_DB_COCKROACHDB_RETRY_BACKOFF` | duration, positive | `10ms` | Bound on the random wait before a write's second attempt; each later bound doubles |
+| `db.cockroachdb.retry_backoff_max` | `QUARRY_SERVER_DB_COCKROACHDB_RETRY_BACKOFF_MAX` | duration, at least `retry_backoff` | `1s` | Largest bound on the wait between a write's attempts |
 | `db.cockroachdb.follower_read_staleness` | `QUARRY_SERVER_DB_COCKROACHDB_FOLLOWER_READ_STALENESS` | duration, not negative | `0s` | How far in the past `quarrycrdb.Database.FollowerRead` reads; the example's routes read the current state and begin no follower read |
 | `db.cockroachdb.max_conns` | `QUARRY_SERVER_DB_COCKROACHDB_MAX_CONNS` | int, at least 1 | `10` | Most connections the pool opens |
 | `db.cockroachdb.min_conns` | `QUARRY_SERVER_DB_COCKROACHDB_MIN_CONNS` | int, 0 to `max_conns` | `0` | Connections the pool keeps open while idle |
@@ -392,11 +495,11 @@ sequenceDiagram
 
 **Failure modes:** A request whose token is missing, invalid or expired is 401 `E4010` before anything is parsed. Query validation returns the native Parse error. A POST with list parameters in its query string, or a body that is not `application/json`, is E2067; a body over the resource's list body limit (80 KiB at the default limits) is E2063, read no further. Database execution and page construction errors reach the HTTP error boundary.
 
-**Dependencies:** The request's context, carrying `--request-timeout`, flows to database execution; the Resource compiles the request for its provider's dialect, runs the statements on the provider's database (an update in one transaction, on SQLite begun IMMEDIATE, as `quarrysql.Open` opens it, and on CockroachDB run again after a serialization failure within `db.cockroachdb.max_attempts`), or on the memory provider evaluates it over the published snapshot of the tables (an update under its one writer), and owns grammar and page construction. A patch answers every target row it matched: those it wrote and those it left as they were.
+**Dependencies:** The request's context, carrying `--request-timeout`, flows to database execution; the Resource compiles the request for its provider's dialect, runs the statements on the provider's database (an update in one transaction, on SQLite begun IMMEDIATE, as `quarrysql.Open` opens it, and on CockroachDB run again after a serialization failure within `db.cockroachdb.max_attempts`), or on the memory provider evaluates it over the published snapshot of the tables (an update under its one writer), and owns grammar and page construction. A write of one product runs in one transaction that reads the row under its lock, holds it to the request's `If-Match`, writes it, and tags the answer with the version it left. A patch answers every target row it matched: those it wrote and those it left as they were.
 
 ## Security and operation
 
-The default listener is loopback, and the example serves no TLS: put it behind a proxy that terminates TLS before a bearer token crosses a network. Every `/api` route is authenticated and tenant-scoped, and patches are held to the role's policy ([Authentication and authorization](#authentication-and-authorization)); the token scheme is an example, without revocation or key rotation, and a service replaces it with its identity provider's. With the default DSN, and on the memory provider, the data is in memory and disappears when the process exits. The secrets are the DSNs and `auth.signing_key`: set them in the environment or a settings file readable only by the service, never on the command line (they have no flags); they are redacted from the startup entry, the providers' errors name a DSN's setting without quoting it, and no entry carries a token. Anyone holding the signing key mints tokens for any tenant.
+The default listener is loopback, and the example serves no TLS: put it behind a proxy that terminates TLS before a bearer token crosses a network. Every `/api` route is authenticated and tenant-scoped, and create, replace and patch bodies are held to the role's policy ([Authentication and authorization](#authentication-and-authorization)); the token scheme is an example, without revocation or key rotation, and a service replaces it with its identity provider's. With the default DSN, and on the memory provider, the data is in memory and disappears when the process exits. The secrets are the DSNs and `auth.signing_key`: set them in the environment or a settings file readable only by the service, never on the command line (they have no flags); they are redacted from the startup entry, the providers' errors name a DSN's setting without quoting it, and no entry carries a token. Anyone holding the signing key mints tokens for any tenant.
 
 JSON logs report startup at any level, request and response failures at WARN and ERROR, and, at `info`, the database opened, every request and the shutdown. To follow one request, filter the entries by its `request_id`, the `X-Request-ID` of its answer; to follow one tenant or user, by `tenant` or `user_id`. Every `/api` request answering 401 with the server's own tokens: check that the server started with `auth.signing_key` set (the `auth.signing_key is unset` WARN), then that the token was minted with the same key and has not expired; the `request not authenticated` DEBUG entry says which. `request deadline exceeded` (WARN) means a request's queries outlived `--request-timeout`: when ordinary requests log it, check the filter and sort in the entry's path against the indexed fields, then the timeout; on PostgreSQL and CockroachDB also check the pool's `max_conns` against the requests in flight, since a request waiting for a connection spends its deadline. `request failed` (ERROR) is a server fault: its `error` names the table and the statement (`quarry: products: page: …`); on CockroachDB, `quarry: serialization failure` on a patch means it conflicted on every one of `db.cockroachdb.max_attempts` attempts. `database not ready` (WARN) is `GET /readyz` failing its ping: check that the database is up and reachable at the provider's DSN (`db.sqlite.dsn`, `db.postgres.dsn`, `db.cockroachdb.dsn`), then the pool's connections; the memory provider fails its ping only once it is closed (`quarrymem: database closed`), during shutdown. On the memory provider, `quarrymem: row limit` on a patch means a membership change would hold more than `db.memory.max_rows` rows in a pair table: raise it, or keep fewer memberships. HTTP and database deadlines bound active work; the example has a readiness probe and no metrics endpoint.
 
@@ -421,17 +524,18 @@ QUARRY_COCKROACH_DSN='postgresql://root@127.0.0.1:26257/defaultdb?sslmode=disabl
 | File | Responsibility |
 |---|---|
 | `go.mod` | The example's own module: Kong, the released config modules, `httpx/codec/msgpack` and pgx, quarry, its provider modules and its Go client modules replaced by this working tree |
-| `main.go` | The command line (`serve`, the default, and `token`), configuration and its reloads (the `db` settings name the provider and hold `quarrysql.Config`, `quarrypgx.Config`, `quarrycrdb.Config` and `quarrymem.Config`; the `auth` settings hold the signing key), the live log level, HTTP lifecycle, and the database: `openDB` opens it through `quarryprovider.Open` and builds the resources on it, and the seed creates and fills the tables in the opened provider's SQL, or puts the rows through `quarrymem.Database.Put` |
-| `catalog.go` | The resources, declared once: `Product` and `Supplier`, both tenant-scoped, the products' `supplier` relation, the verbs they serve and the batch bound (`newCatalog`) |
+| `main.go` | The command line (`serve`, the default, and `token`), configuration and its reloads (the `db` settings name the provider and hold `quarrysql.Config`, `quarrypgx.Config`, `quarrycrdb.Config` and `quarrymem.Config`; the `auth` settings hold the signing key), the live log level, HTTP lifecycle, and the database: `openDB` opens it through `quarryprovider.Open`, builds the resources on it, has the seeder create the missing tables in the opened provider's SQL, checks the resources against them (`Provider.Check`), and only then has the seeder insert the rows, or put them through `quarrymem.Database.Put` |
+| `catalog.go` | The resources, declared once: `Product` and `Supplier`, both tenant-scoped, who writes each product field, the products' lifecycle columns (creation time, version, soft delete) on the clock `newCatalog` is given, the labels' default, the `supplier` relation and the batch bound (`newCatalog`) |
 | `auth.go` | The bearer token (`tokens`: mint, verify), the principal and its roles, the principal on a request's context (`withPrincipal`, `principalOf`), and each role's write policy (`writePolicies`) |
 | `log.go` | The JSON logger: the TRACE level, the request's facts (its ID, then its principal) on every entry, entries written past the level |
 | `request_log.go` | The request ID and the one entry per request, with its detail by level |
-| `server.go` | The routes: the products' and the schema routes `quarry/exchange` builds, mounted by a `quarryhttp.Binding` behind authentication (`authenticate`, the 401 challenge), the scope and patch policy each runs under (`scopeOf`, `patchOptions`), the error handler that answers what the routes leave to the application (`fail`: a deadline, a cancelled request, a body not finished, a server fault), the readiness probe, the example's error codes |
+| `server.go` | The routes: the products' and the schema routes `quarry/exchange` builds, the products' tagged by version (`rowtag.Version`), mounted by a `quarryhttp.Binding` behind authentication (`authenticate`, the 401 challenge), the scope and patch policy each runs under (`scopeOf`, `patchOptions`), the error handler that answers what the routes leave to the application (`fail`: a deadline, a cancelled request, a body not finished, a server fault), the readiness probe, the example's error codes |
 | `settings_test.go` | Configuration source precedence, bounded shutdown, the log level, its live change, the database and authentication settings and the startup entry |
 | `auth_test.go` | Tokens: minting, verification and every refusal, the signing key's checks, the bearer header |
 | `server_test.go` | The request timeout on every request's context, the request log, listening and shutdown |
 | `tokens_fixture_test.go` | The test signing key, clock and tokens both lanes share |
 | `server_integration_test.go` | Requests against the HTTP server, one per row of the Routes table, on each database, in JSON and MessagePack |
+| `writes_integration_test.go` | The writes of one product and of a batch on each database: the `ETag` each one-row answer names the version by, `If-None-Match` and a stale `If-Match`, `Location`, the creation and deletion times on the clock, the restore, a batch all or none, and the tenant, role and member refusals |
 | `auth_integration_test.go` | Authentication on every route, tenant isolation, the roles' write policies and the principal on the request log, on each database |
 | `walkthrough_integration_test.go` | `TestWalkthrough`: the README's walkthrough, parsed and run on each database, and the shell splitting it relies on |
 | `client_integration_test.go` | The Go resource client against the routes on each database, its requests carrying the editor's bearer token, and its settings loaded through `pkg/config` |

@@ -1,3 +1,4 @@
+export { validateCreateBody, validateReplaceBody } from "./body.js";
 export { validatePatch } from "./validate.js";
 export type {
   BatchItemError,

@@ -12,12 +12,14 @@
  * @module
  */
 
-import { SchemaValidationError } from "./core/errors.js";
+import { Code } from "./core/codes.js";
+import { SchemaValidationError, SchemaValidationErrors } from "./core/errors.js";
 import { trimSpace } from "./core/wire.js";
 import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from "./filter/types.js";
 import { type RelatedSchemas, relatedTargets, validateFilter } from "./filter/validate.js";
 import { validateSort as validateSortImpl } from "./filter/validate.js";
-import type { PatchSchema } from "./patch/types.js";
+import { validateCreateBody, validateReplaceBody } from "./patch/body.js";
+import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.js";
 import { validatePatch } from "./patch/validate.js";
 import { checkListBounds, type ResourceSchema } from "./schema.js";
 
@@ -25,6 +27,7 @@ export { SchemaValidationError };
 export { relatedTargets, validateFilter } from "./filter/validate.js";
 export type { RelatedSchemas } from "./filter/validate.js";
 export { validatePatch } from "./patch/validate.js";
+export { validateCreateBody, validateReplaceBody } from "./patch/body.js";
 export { validateSort } from "./filter/validate.js";
 
 // A document without a filter, patch or sort section has nothing to filter,
@@ -34,6 +37,20 @@ export { validateSort } from "./filter/validate.js";
 const noFilter: FilterSchema = { fields: {} };
 const noPatch: PatchSchema = { paths: {}, max_operations: 0 };
 const noSort: SortSchema = { fields: {}, max_fields: 0 };
+const noBody: BodySchema & ReplaceBodySchema = { fields: {}, max_relation_values: 0 };
+
+// atRow is err, a create batch row's failure, naming the row by its
+// position, as the server's error does.
+function atRow(err: unknown, index: number): unknown {
+  if (err instanceof SchemaValidationErrors) {
+    return new SchemaValidationErrors(err.errors.map((e) => atRow(e, index) as SchemaValidationError));
+  }
+  if (!(err instanceof SchemaValidationError)) {
+    return err;
+  }
+  const constraint = err.constraint !== undefined && err.limit !== undefined ? { constraint: err.constraint, limit: err.limit } : undefined;
+  return new SchemaValidationError(err.field, err.code, err.detail, constraint, index);
+}
 
 /** The names a list parameter (`include`, `expand`, a `fields` mask)
  *  lists, as the server reads them: each trimmed as Go trims it, blank and
@@ -84,6 +101,39 @@ export class SchemaValidator {
     validatePatch(input, this.schema.patch ?? noPatch);
   }
 
+  /** Validate a create body against the document's `create` section, as
+   *  the server does (`validateCreateBody`). Throws
+   *  {@link SchemaValidationError}; a document without the section writes
+   *  no member, so every member is E2076. */
+  validateCreate(body: unknown): void {
+    validateCreateBody(body, this.schema.create ?? noBody);
+  }
+
+  /** Validate a create batch as the server reads it, row by row: each as
+   *  {@link validateCreate} validates it, the first refused one's failures
+   *  naming it (`index`), and a row past the document's `write.max_rows`
+   *  E2096 naming it. A document without `write` bounds no batch. */
+  validateCreateMany(rows: readonly unknown[]): void {
+    const maxRows = this.schema.write?.max_rows ?? 0;
+    rows.forEach((row, index) => {
+      if (maxRows > 0 && index === maxRows) {
+        throw new SchemaValidationError("*", Code.TooManyCreateRows, `a create batch holds at most ${String(maxRows)} rows`, undefined, index);
+      }
+      try {
+        this.validateCreate(row);
+      } catch (err) {
+        throw atRow(err, index);
+      }
+    });
+  }
+
+  /** Validate a replace body, the row whole, against the document's
+   *  `replace` section, as the server does (`validateReplaceBody`). Throws
+   *  {@link SchemaValidationError}. */
+  validateReplace(row: unknown): void {
+    validateReplaceBody(row, this.schema.replace ?? noBody);
+  }
+
   /** Validate a sort string (e.g. `"-price,name"`). Throws on unknown fields or exceeding max sort fields. */
   validateSort(sortStr: string): void {
     validateSortImpl(sortStr, this.schema.sort ?? noSort);
@@ -94,10 +144,10 @@ export class SchemaValidator {
     for (const field of listNames(fields)) {
       const f = this.filterField(field);
       if (!f) {
-        throw new SchemaValidationError(field, "E2071", `include field '${field}' does not exist`);
+        throw new SchemaValidationError(field, Code.UnknownField, `include field '${field}' does not exist`);
       }
       if (!f.includable) {
-        throw new SchemaValidationError(field, "E2083", `field '${field}' is not an includable relation`);
+        throw new SchemaValidationError(field, Code.InvalidRelation, `field '${field}' is not an includable relation`);
       }
     }
   }
@@ -116,7 +166,7 @@ export class SchemaValidator {
     for (const relation of masked) {
       if (!expanded.includes(relation)) {
         const param = `fields[${relation}]`;
-        throw new SchemaValidationError(param, "E2067", `${param} masks the rows of a relation the list does not expand`);
+        throw new SchemaValidationError(param, Code.InvalidListParam, `${param} masks the rows of a relation the list does not expand`);
       }
     }
     const page = this.pageRows(pageSize);
@@ -157,10 +207,10 @@ export class SchemaValidator {
     for (const field of expanded) {
       const f = this.filterField(field);
       if (!f) {
-        throw new SchemaValidationError(field, "E2071", `expand field '${field}' does not exist`);
+        throw new SchemaValidationError(field, Code.UnknownField, `expand field '${field}' does not exist`);
       }
       if (!f.expandable) {
-        throw new SchemaValidationError(field, "E2083", `field '${field}' is not an expandable relation`);
+        throw new SchemaValidationError(field, Code.InvalidRelation, `field '${field}' is not an expandable relation`);
       }
     }
   }
@@ -186,7 +236,7 @@ export class SchemaValidator {
     const share = Math.floor(rows / expansions);
     const perItem = Math.floor(share / page);
     if (perItem === 0) {
-      throw new SchemaValidationError("page_size", "E2067",
+      throw new SchemaValidationError("page_size", Code.InvalidListParam,
         `a page expanding ${String(expansions)} relations holds at most ${String(share)} rows, its share of the ${String(rows)} related rows a page expands; got page_size ${String(page)}`);
     }
     return perItem;
@@ -210,7 +260,7 @@ export class SchemaValidator {
   validateFacets(fields: readonly string[]): void {
     for (const field of fields) {
       if (!this.filterField(field)?.facetable) {
-        throw new SchemaValidationError(field, "E2071", `facet field '${field}' does not exist or is not facetable`);
+        throw new SchemaValidationError(field, Code.UnknownField, `facet field '${field}' does not exist or is not facetable`);
       }
     }
   }
@@ -229,7 +279,7 @@ export class SchemaValidator {
     }
     for (const field of listNames(fields)) {
       if (!known.includes(field)) {
-        throw new SchemaValidationError(field, "E2071", unknown(field));
+        throw new SchemaValidationError(field, Code.UnknownField, unknown(field));
       }
     }
   }

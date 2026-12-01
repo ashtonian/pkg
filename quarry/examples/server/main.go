@@ -282,7 +282,7 @@ func (c *serveCommand) run(ctx context.Context, stop context.CancelFunc, parsed 
 	if startup.Auth.SigningKey == "" {
 		log.WarnContext(ctx, "auth.signing_key is unset: every /api request is refused")
 	}
-	db, err := openDB(ctx, startup.DB)
+	db, err := openDB(ctx, startup.DB, now)
 	if err != nil {
 		return err
 	}
@@ -345,23 +345,32 @@ type store struct {
 	catalog
 }
 
-// openDB opens the database cfg names, builds the resources on it, seeds
-// them, and checks them against the database's catalog, so a declaration
-// the schema contradicts stops the server before it serves. The resources
-// come first: on the memory provider they declare the tables the seed
-// writes. The check comes last, once the seed has created the tables.
-func openDB(ctx context.Context, cfg dbSettings) (*store, error) {
+// openDB opens the database cfg names, builds the resources on it with now
+// as their clock, creates the tables that are missing, checks the
+// resources against the database's catalog, so a declaration the schema
+// contradicts stops the server before it serves, and then seeds the
+// rows. The resources come first: on the memory provider they declare the
+// tables the seed writes. The check comes before the rows, so a table it
+// refuses gets none.
+func openDB(ctx context.Context, cfg dbSettings, now func() time.Time) (*store, error) {
 	db, err := quarryprovider.Open(ctx, cfg.Provider,
 		quarrysql.Choice(cfg.SQLite), quarrypgx.Choice(cfg.Postgres), quarrycrdb.Choice(cfg.Cockroach), quarrymem.Choice(cfg.Memory))
 	if err != nil {
 		return nil, err
 	}
-	cat, err := newCatalog(db.Provider())
+	cat, err := newCatalog(db.Provider(), now)
+	var seeds seeder
 	if err == nil {
-		err = seed(ctx, db)
+		seeds, err = seederOf(db)
+	}
+	if err == nil {
+		err = seeds.createTables(ctx)
 	}
 	if err == nil {
 		err = db.Provider().Check(ctx)
+	}
+	if err == nil {
+		err = seeds.insertRows(ctx)
 	}
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
@@ -421,7 +430,7 @@ func seedCreatedAt(i int) time.Time { return seedEpoch.Add(time.Duration(i) * ti
 // one product (its id, tenant, supplier, name, category, price, labels and
 // creation time).
 type seedSchema struct {
-	create   []string
+	tables   []string
 	supplier string
 	product  string
 	// createdAt is a creation time as the provider's column holds it.
@@ -429,17 +438,18 @@ type seedSchema struct {
 }
 
 // The tables hold what the resources' types read: on SQLite the labels as
-// JSON text and the creation time as quarry's timestamp text
+// JSON text and the creation and deletion times as quarry's timestamp text
 // (core.FormatTimestamp), on PostgreSQL and CockroachDB jsonb and
-// timestamptz. A product's supplier is one of its own tenant's, which the
-// foreign key over both columns holds. The indexes lead with the tenant,
-// which every statement quarry sends filters by: the default sort's, and the
+// timestamptz. A seeded product is at its first version, and live. A
+// product's supplier is one of its own tenant's, which the foreign key
+// over both columns holds. The indexes lead with the tenant, which every
+// statement quarry sends filters by: the default sort's, and the
 // supplier's, which the relation filter and its facet read; the labels'
 // index is the one their indexed tag declares, PostgreSQL's GIN and
 // CockroachDB's inverted index, which the containment filter uses.
 var (
 	sqliteSeed = seedSchema{
-		create: []string{`CREATE TABLE IF NOT EXISTS suppliers (
+		tables: []string{`CREATE TABLE IF NOT EXISTS suppliers (
 			id        TEXT PRIMARY KEY,
 			tenant_id TEXT NOT NULL,
 			name      TEXT NOT NULL,
@@ -454,6 +464,8 @@ var (
 			price       REAL NOT NULL,
 			labels      TEXT NOT NULL DEFAULT '{}',
 			created_at  TEXT NOT NULL,
+			version     INTEGER NOT NULL DEFAULT 1,
+			deleted_at  TEXT,
 			FOREIGN KEY (tenant_id, supplier_id) REFERENCES suppliers (tenant_id, id)
 		)`,
 			`CREATE INDEX IF NOT EXISTS products_tenant_created ON products (tenant_id, created_at)`,
@@ -464,13 +476,13 @@ var (
 		createdAt: func(t time.Time) any { return core.FormatTimestamp(t) },
 	}
 	postgresSeed = seedSchema{
-		create:    append(pgxTables(), `CREATE INDEX IF NOT EXISTS products_labels ON products USING gin (labels)`),
+		tables:    append(pgxTables(), `CREATE INDEX IF NOT EXISTS products_labels ON products USING gin (labels)`),
 		supplier:  pgxSupplierInsert,
 		product:   pgxProductInsert,
 		createdAt: func(t time.Time) any { return t },
 	}
 	cockroachSeed = seedSchema{
-		create:    append(pgxTables(), `CREATE INVERTED INDEX IF NOT EXISTS products_labels ON products (labels)`),
+		tables:    append(pgxTables(), `CREATE INVERTED INDEX IF NOT EXISTS products_labels ON products (labels)`),
 		supplier:  pgxSupplierInsert,
 		product:   pgxProductInsert,
 		createdAt: func(t time.Time) any { return t },
@@ -495,6 +507,8 @@ func pgxTables() []string {
 			price       double precision NOT NULL,
 			labels      jsonb NOT NULL DEFAULT '{}',
 			created_at  timestamptz NOT NULL,
+			version     bigint NOT NULL DEFAULT 1,
+			deleted_at  timestamptz,
 			FOREIGN KEY (tenant_id, supplier_id) REFERENCES suppliers (tenant_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS products_tenant_created ON products (tenant_id, created_at)`,
@@ -508,28 +522,52 @@ const (
 	pgxProductInsert  = `INSERT INTO products (id, tenant_id, supplier_id, name, category, price, labels, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING`
 )
 
-// seed creates the tables when they are missing and adds the
-// demonstration suppliers and products they do not hold, so a database that
+// seeder gives a provider's database the demonstration's tables, then
+// the suppliers and products they do not hold, so a database that
 // persists keeps the changes made to them across restarts. The memory
 // provider's database starts empty on every start, its tables declared by
-// the resources: the seed puts every row.
-func seed(ctx context.Context, db quarryprovider.Database) error {
+// the resources: its seeder creates none and puts every row.
+type seeder interface {
+	createTables(ctx context.Context) error
+	insertRows(ctx context.Context) error
+}
+
+// seederOf is the seeder of db's provider.
+func seederOf(db quarryprovider.Database) (seeder, error) {
 	switch opened := db.(type) {
 	case *quarrysql.Database:
-		return sqliteSeed.run(ctx, sqliteExec(opened.DB()))
+		s := sqlSeeder{schema: sqliteSeed, exec: sqliteExec(opened.DB())}
+		return s, nil
 	case *quarrypgx.Database:
-		return postgresSeed.run(ctx, poolExec(opened.Pool()))
+		s := sqlSeeder{schema: postgresSeed, exec: poolExec(opened.Pool())}
+		return s, nil
 	case *quarrycrdb.Database:
-		return cockroachSeed.run(ctx, poolExec(opened.Pool()))
+		s := sqlSeeder{schema: cockroachSeed, exec: poolExec(opened.Pool())}
+		return s, nil
 	case *quarrymem.Database:
-		return memorySeed(ctx, opened)
+		s := memorySeeder{db: opened}
+		return s, nil
 	}
-	return fmt.Errorf("seeding: provider %s: no schema for it", db.Provider().Name())
+	err := fmt.Errorf("seeding: provider %s: no schema for it", db.Provider().Name())
+	return nil, err
+}
+
+// memorySeeder seeds the memory provider's tables.
+type memorySeeder struct {
+	db *quarrymem.Database
+}
+
+func (memorySeeder) createTables(context.Context) error { return nil }
+
+func (m memorySeeder) insertRows(ctx context.Context) error {
+	err := memorySeed(ctx, m.db)
+	return err
 }
 
 // memorySeed puts the suppliers and products into the memory provider's
 // tables, each value as the application would bind it to SQL: the labels
-// as their JSON text, the creation time as a time.Time.
+// as their JSON text, the creation time as a time.Time, each product at its
+// first version and live.
 func memorySeed(ctx context.Context, db *quarrymem.Database) error {
 	suppliers := make([]quarrymem.Row, len(seedSuppliers))
 	for i, s := range seedSuppliers {
@@ -544,6 +582,7 @@ func memorySeed(ctx context.Context, db *quarrymem.Database) error {
 		products[i] = quarrymem.Row{
 			"id": seedID(i), "tenant_id": p.tenant, "supplier_id": p.supplier, "name": p.name, "category": p.category,
 			"price": p.price, "labels": json.RawMessage(p.labels), "created_at": seedCreatedAt(i),
+			"version": int64(1), "deleted_at": nil,
 		}
 	}
 	err = db.Put(ctx, "products", products...)
@@ -570,24 +609,35 @@ func poolExec(pool *pgxpool.Pool) execFunc {
 	}
 }
 
-// run creates the tables and inserts the suppliers, then the products,
-// through exec.
-func (s seedSchema) run(ctx context.Context, exec execFunc) error {
-	for _, stmt := range s.create {
-		err := exec(ctx, stmt)
+// sqlSeeder runs schema's statements through exec.
+type sqlSeeder struct {
+	schema seedSchema
+	exec   execFunc
+}
+
+// createTables creates the tables and indexes that are missing.
+func (s sqlSeeder) createTables(ctx context.Context) error {
+	for _, stmt := range s.schema.tables {
+		err := s.exec(ctx, stmt)
 		if err != nil {
 			return fmt.Errorf("creating tables: %w", err)
 		}
 	}
+	return nil
+}
+
+// insertRows inserts the suppliers, then the products, that the tables
+// do not hold.
+func (s sqlSeeder) insertRows(ctx context.Context) error {
 	for _, sup := range seedSuppliers {
-		err := exec(ctx, s.supplier, sup.id, sup.tenant, sup.name, sup.country)
+		err := s.exec(ctx, s.schema.supplier, sup.id, sup.tenant, sup.name, sup.country)
 		if err != nil {
 			return fmt.Errorf("seeding supplier %s: %w", sup.id, err)
 		}
 	}
 	for i, p := range seedProducts {
 		id := seedID(i)
-		err := exec(ctx, s.product, id, p.tenant, p.supplier, p.name, p.category, p.price, p.labels, s.createdAt(seedCreatedAt(i)))
+		err := s.exec(ctx, s.schema.product, id, p.tenant, p.supplier, p.name, p.category, p.price, p.labels, s.schema.createdAt(seedCreatedAt(i)))
 		if err != nil {
 			return fmt.Errorf("seeding product %s: %w", id, err)
 		}

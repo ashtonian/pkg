@@ -13,6 +13,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/exchange/rowtag"
 	"github.com/ashtonian/pkg/quarry/patch"
 	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
@@ -37,10 +38,12 @@ type database interface {
 }
 
 // server serves the products' routes quarry/exchange builds (lists by GET
-// and by a POST of the list body to /query, facets as a list for no rows,
-// merge patches of one product or of the products a batch's id[] keys
-// name) and schema discovery of one resource or of all of them, mounted by
-// quarryhttp in JSON and MessagePack. Each needs a bearer token, and
+// and by a POST of the list body to /query, facets as a list for no rows;
+// the get, replace, merge patch, delete and restore of one product, each
+// answer naming its state in an ETag; the create of one product or of a
+// batch; the merge patch and the delete of the products a batch's id[]
+// keys name) and schema discovery of one resource or of all of them,
+// mounted by quarryhttp in JSON and MessagePack. Each needs a bearer token, and
 // serves the tenant it names alone. It also answers a readiness probe,
 // which needs none.
 type server struct {
@@ -95,10 +98,17 @@ func newServer(db database, cat catalog, tokens *tokens, log *slog.Logger, reque
 		err = fmt.Errorf("binding: %w", err)
 		return nil, err
 	}
+	// A product's version names its state: a one-row answer sends it as
+	// the ETag, and a write's If-Match is held to it under the row's lock.
+	tagger, err := rowtag.Version(cat.products)
+	if err != nil {
+		err = fmt.Errorf("products tagger: %w", err)
+		return nil, err
+	}
 	// The routes the products' Operations name, an item route a path
 	// segment per key column, so a resource keyed by several columns
 	// routes as products, keyed by id, do.
-	products, err := exchange.Routes(cat.products, scopeOf, exchange.WithPatchOptions(s.patchOptions))
+	products, err := exchange.Routes(cat.products, scopeOf, exchange.WithTagger(tagger), exchange.WithPatchOptions(s.patchOptions))
 	if err != nil {
 		err = fmt.Errorf("products routes: %w", err)
 		return nil, err

@@ -1,8 +1,9 @@
 // What a resource's fields can do, declared as types the way a generated
 // SDK emits them from the server's schema document, and the filter, sort,
-// include, facet, mask and expand types derived from a declaration. A
-// resource described by its row type instead is untyped: any member of the
-// row, any operator.
+// include, facet, mask and expand types, and the create and replace bodies,
+// derived from a declaration. A resource described by its row type instead
+// is untyped: any member of the row, any operator, any part of the row
+// created.
 
 import type { FilterOperator, FilterOperators } from "./types.js";
 
@@ -33,6 +34,44 @@ export interface FieldCapabilities {
 export type NestedCapability = ResourceCapabilities | FieldCapabilities;
 
 /**
+ * One member a create or a replace body writes, as its section's `fields`
+ * entry describes it: `V`, the value the body gives it (`null` among its
+ * values when the entry is `nullable`; a relation's, the related keys), and
+ * `R`, whether the body must name it (the entry's `required`).
+ */
+export interface WriteCapability<V, R extends boolean = false> {
+  readonly value: V;
+  readonly required: R;
+}
+
+/** The members a body writes by name, a type literal: a section's `fields`. */
+export interface WriteCapabilities {
+  readonly [name: string]: WriteCapability<unknown, boolean>;
+}
+
+/**
+ * What a create body takes, as the schema document's `create` section
+ * states it: `fields`, the members it writes; `refused`, a union of the
+ * members a response carries that it may not name (E2091), `never` for
+ * none.
+ */
+export interface BodyCapabilities {
+  readonly fields: WriteCapabilities;
+  readonly refused: string;
+}
+
+/**
+ * What a replace body takes, as the schema document's `replace` section
+ * states it: those of {@link BodyCapabilities}, and `held`, a union of the
+ * members it compares with the stored value rather than writes (E2092 for
+ * another value), `never` for none. A held member is typed as the row type
+ * carries it.
+ */
+export interface ReplaceCapabilities extends BodyCapabilities {
+  readonly held: string;
+}
+
+/**
  * A resource's capabilities, which a generated SDK declares per resource
  * from its schema document by extending this interface:
  *
@@ -48,6 +87,20 @@ export type NestedCapability = ResourceCapabilities | FieldCapabilities;
  *   facet: "category";
  *   mask: "id" | "name" | "price" | "category";
  *   expand: "reviews";
+ *   create: {
+ *     fields: {
+ *       id: WriteCapability<string, true>;
+ *       name: WriteCapability<string, true>;
+ *       category: WriteCapability<"books" | "games">;
+ *       reviews: WriteCapability<string[]>;
+ *     };
+ *     refused: "version";
+ *   };
+ *   replace: {
+ *     fields: { name: WriteCapability<string, true>; category: WriteCapability<"books" | "games", true> };
+ *     refused: never;
+ *     held: "id" | "version";
+ *   };
  * }
  * ```
  *
@@ -56,11 +109,14 @@ export type NestedCapability = ResourceCapabilities | FieldCapabilities;
  * `facet`, `mask` and `expand` are unions of the sortable, includable,
  * facetable, maskable and expandable names (`sort.fields`, the `includable`
  * and `facetable` fields, `mask.fields`, the expandable relations), `never`
- * for none. A member a declaration leaves out keeps this interface's
- * `string`, which takes any name, so a declaration states every member.
- * Pass the declaration where the row type goes (`filter<Products>()`,
- * `ListOptions<Products>`), or as the third type parameter of
- * `client.resource`, and only what it declares compiles.
+ * for none. `create` and `replace` are the document's sections of the same
+ * names ({@link BodyCapabilities}, {@link ReplaceCapabilities}), from which
+ * {@link CreateInput} and {@link ReplaceInput} type the bodies. A member a
+ * declaration leaves out keeps this interface's `string`, which takes any
+ * name, or for `create` and `replace` the row type's members, so a
+ * declaration states every member. Pass the declaration where the row type
+ * goes (`filter<Products>()`, `ListOptions<Products>`), or as the third
+ * type parameter of `client.resource`, and only what it declares compiles.
  */
 export interface ResourceCapabilities {
   /** Tells a declaration from a row type; never present at run time. */
@@ -71,6 +127,8 @@ export interface ResourceCapabilities {
   readonly facet: string;
   readonly mask: string;
   readonly expand: string;
+  readonly create: BodyCapabilities;
+  readonly replace: ReplaceCapabilities;
 }
 
 // Whether X declares capabilities rather than being a row type. The test is
@@ -200,3 +258,54 @@ type RelationTarget<X, R> = R extends keyof Caps<X>["filter"] ? Caps<X>["filter"
 export type ExpandFields<X> = Declared<X> extends true
   ? { readonly [R in Caps<X>["expand"]]?: readonly TargetMask<RelationTarget<X, R>>[] }
   : Readonly<Record<string, readonly string[]>>;
+
+// Whether a section declares its fields rather than keep the base
+// interface's index signature, which a declaration leaving it out has.
+type DeclaresFields<B extends BodyCapabilities> = string extends keyof B["fields"] ? false : true;
+
+// The members of F a body must name.
+type RequiredMember<F extends WriteCapabilities> = { [M in keyof F]: F[M]["required"] extends true ? M : never }[keyof F];
+
+// A union of names a section lists: none when the declaration left it as
+// the base interface's string.
+type Listed<N extends string> = string extends N ? never : N;
+
+// Each member F writes: one the body must name as its value, any other
+// optional, left out to take its default or NULL.
+type WrittenMembers<F extends WriteCapabilities> = { [M in RequiredMember<F>]: F[M]["value"] } & {
+  [M in Exclude<keyof F, RequiredMember<F>>]?: F[M]["value"];
+};
+
+// The members N names, which a body may not name at all.
+type RefusedMembers<N extends string> = { [M in Listed<N>]?: never };
+
+// The members N names as T carries them, which a body may leave out.
+type HeldMembers<N extends string, T> = { [M in Listed<N>]?: M extends keyof T ? T[M] : unknown };
+
+/**
+ * A create body of X, rows of type T: for a declared X stating its
+ * `create` section, each member it requires as its value, each other it
+ * writes optional, left out to take its default or NULL, and none it
+ * refuses; otherwise `Partial<T>`.
+ */
+export type CreateInput<X, T> =
+  Declared<X> extends true
+    ? DeclaresFields<Caps<X>["create"]> extends true
+      ? WrittenMembers<Caps<X>["create"]["fields"]> & RefusedMembers<Caps<X>["create"]["refused"]>
+      : Partial<T>
+    : Partial<T>;
+
+/**
+ * A replace body of X, rows of type T: for a declared X stating its
+ * `replace` section, each member it requires as its value, each other it
+ * writes optional, left out to be reset to its default or NULL, each it
+ * holds optional as T carries it, and none it refuses, so the row a get
+ * read is a replace body when its members agree with the declaration;
+ * otherwise T.
+ */
+export type ReplaceInput<X, T> =
+  Declared<X> extends true
+    ? DeclaresFields<Caps<X>["replace"]> extends true
+      ? WrittenMembers<Caps<X>["replace"]["fields"]> & HeldMembers<Caps<X>["replace"]["held"], T> & RefusedMembers<Caps<X>["replace"]["refused"]>
+      : T
+    : T;

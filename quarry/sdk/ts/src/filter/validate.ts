@@ -1,3 +1,4 @@
+import { Code } from "../core/codes.js";
 import { isCivilDate } from "../core/date.js";
 import { decimalInteger, isDecimal } from "../core/decimal.js";
 import { SchemaValidationError } from "../core/errors.js";
@@ -51,7 +52,7 @@ export function validateFilter(
     const field = Object.hasOwn(schema.fields, key) ? schema.fields[key] : undefined;
     if (!field) {
       throw new SchemaValidationError(
-        key, "E2071",
+        key, Code.UnknownField,
         `Unknown filter field "${key}". Valid fields: ${Object.keys(schema.fields).join(", ")}`,
       );
     }
@@ -72,27 +73,27 @@ export function validateFilter(
 function validateLogical(key: "$and" | "$or" | "$not", value: unknown, validate: (branch: Record<string, unknown>) => void): void {
   if (key === "$not") {
     if (!isObject(value)) {
-      throw new SchemaValidationError(key, "E2086", "$not requires an object value");
+      throw new SchemaValidationError(key, Code.InvalidJSON, "$not requires an object value");
     }
     if (Object.keys(value).length === 0) {
-      throw new SchemaValidationError(key, "E2086", "$not requires a non-empty object");
+      throw new SchemaValidationError(key, Code.InvalidJSON, "$not requires a non-empty object");
     }
     validate(value);
     return;
   }
   if (!Array.isArray(value)) {
-    throw new SchemaValidationError(key, "E2086", `${key} requires an array value`);
+    throw new SchemaValidationError(key, Code.InvalidJSON, `${key} requires an array value`);
   }
   let conditions = 0;
   for (const branch of value) {
     if (!isObject(branch)) {
-      throw new SchemaValidationError(key, "E2086", `${key} array items must be objects`);
+      throw new SchemaValidationError(key, Code.InvalidJSON, `${key} array items must be objects`);
     }
     validate(branch);
     conditions += Object.keys(branch).length;
   }
   if (conditions === 0) {
-    throw new SchemaValidationError(key, "E2086", `${key} requires at least one non-empty condition`);
+    throw new SchemaValidationError(key, Code.InvalidJSON, `${key} requires at least one non-empty condition`);
   }
 }
 
@@ -100,12 +101,12 @@ function validateOperators(name: string, ops: Record<string, unknown>, field: Fi
   for (const key of Object.keys(ops).toSorted()) {
     if (!key.startsWith("$")) {
       throw new SchemaValidationError(
-        name, "E2072",
+        name, Code.InvalidOperator,
         `Unexpected key "${key}" in operator object (keys must start with $)`,
       );
     }
     if (!OPERATOR_KEYS.has(key)) {
-      throw new SchemaValidationError(name, "E2072", `Unknown operator "${key}"`);
+      throw new SchemaValidationError(name, Code.InvalidOperator, `Unknown operator "${key}"`);
     }
     const op = key.slice(1) as FilterOperator;
     assertAllowed(name, op, field);
@@ -116,7 +117,7 @@ function validateOperators(name: string, ops: Record<string, unknown>, field: Fi
     }
     if (isNullTest(op)) {
       if (typeof val !== "boolean") {
-        throw new SchemaValidationError(name, "E2073", `$${op} requires a boolean value`);
+        throw new SchemaValidationError(name, Code.ValueTypeMismatch, `$${op} requires a boolean value`);
       }
       continue;
     }
@@ -131,13 +132,13 @@ function validateOperators(name: string, ops: Record<string, unknown>, field: Fi
 function validateNested(name: string, op: FilterOperator, val: unknown, field: FilterFieldSchema, related?: RelatedSchemas): void {
   if (field.element) {
     if (!isObject(val)) {
-      throw new SchemaValidationError(name, "E2086", `$${op} on "${name}" requires a condition on its elements, such as {"$in": [...]}`);
+      throw new SchemaValidationError(name, Code.InvalidJSON, `$${op} on "${name}" requires a condition on its elements, such as {"$in": [...]}`);
     }
     validateElementCondition(name, val, field.element);
     return;
   }
   if (!isObject(val)) {
-    throw new SchemaValidationError(name, "E2086", `$${op} on "${name}" requires a filter object`);
+    throw new SchemaValidationError(name, Code.InvalidJSON, `$${op} on "${name}" requires a filter object`);
   }
   const nested = field.elements
     ? { fields: field.elements }
@@ -200,7 +201,7 @@ function isNullTest(op: FilterOperator): boolean {
 function assertAllowed(name: string, op: FilterOperator, field: FilterFieldSchema): void {
   if (!field.operators.includes(op)) {
     throw new SchemaValidationError(
-      name, "E2072",
+      name, Code.InvalidOperator,
       `Operator "${op}" is not allowed on field "${name}". Allowed: ${field.operators.join(", ")}`,
     );
   }
@@ -209,13 +210,13 @@ function assertAllowed(name: string, op: FilterOperator, field: FilterFieldSchem
 function validateValue(name: string, op: FilterOperator, val: unknown, field: FilterFieldSchema): void {
   if (op === "has_key") {
     if (typeof val !== "string") {
-      throw new SchemaValidationError(name, "E2073", `$has_key on "${name}" requires a string key`);
+      throw new SchemaValidationError(name, Code.ValueTypeMismatch, `$has_key on "${name}" requires a string key`);
     }
     return;
   }
   if (field.data_type === "json" || field.data_type === "object") {
     if (val === null) {
-      throw new SchemaValidationError(name, "E2073", "null is not a comparable document; use $null");
+      throw new SchemaValidationError(name, Code.ValueTypeMismatch, "null is not a comparable document; use $null");
     }
     return;
   }
@@ -233,22 +234,22 @@ function validateValue(name: string, op: FilterOperator, val: unknown, field: Fi
   switch (op) {
     case "contains":
       if (typeof val !== "string") {
-        throw new SchemaValidationError(name, "E2073", `$contains on "${name}" requires a string`);
+        throw new SchemaValidationError(name, Code.ValueTypeMismatch, `$contains on "${name}" requires a string`);
       }
       return;
     case "like":
     case "ilike":
       if (typeof val !== "string") {
-        throw new SchemaValidationError(name, "E2073", `$${op} on "${name}" requires a string pattern`);
+        throw new SchemaValidationError(name, Code.ValueTypeMismatch, `$${op} on "${name}" requires a string pattern`);
       }
       if (endsWithEscape(val)) {
-        throw new SchemaValidationError(name, "E2073", "pattern ends with the escape character \\");
+        throw new SchemaValidationError(name, Code.ValueTypeMismatch, "pattern ends with the escape character \\");
       }
       return;
     case "in":
     case "nin":
       if (!Array.isArray(val)) {
-        throw new SchemaValidationError(name, "E2062", `$${op} on "${name}" requires an array value`);
+        throw new SchemaValidationError(name, Code.InvalidArray, `$${op} on "${name}" requires an array value`);
       }
       for (const member of val) validateMember(name, member, field);
       return;
@@ -304,12 +305,12 @@ function validateMember(name: string, val: unknown, field: FilterFieldSchema): v
       break;
   }
   if (!ok) {
-    const code = type === "uuid" ? "E2116" : "E2073";
+    const code = type === "uuid" ? Code.InvalidUUID : Code.ValueTypeMismatch;
     throw new SchemaValidationError(name, code, `Field "${name}" expects ${type}, got ${val === null ? "null" : typeof val}`);
   }
   if (field.enum_values && field.enum_values.length > 0 && typeof val === "string" && !field.enum_values.includes(val)) {
     throw new SchemaValidationError(
-      name, "E2087",
+      name, Code.InvalidEnumValue,
       `Value "${val}" is not a valid enum value for "${name}". Allowed: ${field.enum_values.join(", ")}`,
     );
   }
@@ -324,7 +325,7 @@ function validateQuotedMember(name: string, val: unknown, type: FieldType): void
   if (type === "int") ok = typeof v === "string" && decimalInteger(v) !== undefined;
   if (type === "float") ok = typeof v === "number" && Number.isFinite(v);
   if (!ok) {
-    throw new SchemaValidationError(name, "E2073",
+    throw new SchemaValidationError(name, Code.ValueTypeMismatch,
       `Field "${name}" expects its ${type} as a JSON string holding it (json:",string"), got ${describe(val)}`);
   }
 }
@@ -343,7 +344,7 @@ export function validateSort(sortStr: string, schema: SortSchema): void {
   const maxFields = schema.max_fields === 0 ? 3 : schema.max_fields;
   if (fields.length > maxFields) {
     throw new SchemaValidationError(
-      "*", "E2081",
+      "*", Code.SortFieldLimit,
       `Too many sort fields (${String(fields.length)}). Maximum: ${String(maxFields)}`,
     );
   }
@@ -352,12 +353,12 @@ export function validateSort(sortStr: string, schema: SortSchema): void {
     const field = raw.startsWith("-") || raw.startsWith("+") ? raw.slice(1) : raw;
     if (!Object.hasOwn(schema.fields, field) || !schema.fields[field]) {
       throw new SchemaValidationError(
-        field, "E2079",
+        field, Code.SortFieldNotAllowed,
         `Sort field "${field}" is not allowed. Sortable fields: ${Object.keys(schema.fields).join(", ")}`,
       );
     }
     if (named.has(field)) {
-      throw new SchemaValidationError(field, "E2079", `Sort field "${field}" is named more than once`);
+      throw new SchemaValidationError(field, Code.SortFieldNotAllowed, `Sort field "${field}" is named more than once`);
     }
     named.add(field);
   }

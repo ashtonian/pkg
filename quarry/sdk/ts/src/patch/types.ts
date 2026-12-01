@@ -165,10 +165,14 @@ export type MergeValue<T> =
       : T extends object ? MergeDocument<T>
         : T;
 
-/** Result of a patch, as quarry's routes answer it (Go `client.PatchAnswer`). */
+/** Result of a patch, a replace or a restore, as quarry's routes answer it (Go `client.PatchAnswer`). */
 export interface PatchResult<T> {
   updated: T[];
   failed?: BatchItemError[];
+  /** The answer's ETag field, which the body does not carry: the row's
+   *  state after a write of one row, from routes that tag rows. A batch's
+   *  answer sends none. */
+  etag?: string;
 }
 
 /** One key of a batch write that matched no row: the key's text as the
