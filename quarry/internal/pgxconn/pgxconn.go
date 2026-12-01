@@ -225,10 +225,10 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 		}
 	}()
 	err = op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
-		var err error
-		tx, err = conn.Begin(ctx)
-		err = classify(err)
-		return err
+		var beginErr error
+		tx, beginErr = conn.Begin(ctx)
+		beginErr = classify(beginErr)
+		return beginErr
 	})
 	if err != nil {
 		err = quarry.StatementFailed(op.Table, core.StageBegin, "", err)
@@ -373,10 +373,10 @@ func (d DB) BeginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions)
 	}()
 	var tx pgx.Tx
 	err = op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
-		var err error
-		tx, err = conn.BeginTx(ctx, opts)
-		err = classify(err)
-		return err
+		var beginErr error
+		tx, beginErr = conn.BeginTx(ctx, opts)
+		beginErr = classify(beginErr)
+		return beginErr
 	})
 	if err != nil {
 		err = quarry.StatementFailed("", core.StageBegin, "", err)
