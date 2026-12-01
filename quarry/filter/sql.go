@@ -299,8 +299,9 @@ type Dialect interface {
 	RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
 
 	// InsertRows renders what an INSERT INTO table (columns, then a
-	// column per exprs) writes: rows, each a value per column typed as
-	// types, then exprs, expressions the database evaluates for every row
+	// column per exprs) writes: rows, each a value per column of the type
+	// types names, in its storage form (core.StorageValue, as a patch
+	// writes it), then exprs, expressions the database evaluates for every row
 	// alike (the server's trusted SQL, such as NOW()), as a SELECT reading
 	// one bound document (PostgreSQL, CockroachDB), whose text names the
 	// columns alone, or a VALUES list of a parameter per value (SQLite).

@@ -5,6 +5,7 @@ package corpus
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -617,4 +618,79 @@ func createRereadsComputedColumns(t *testing.T, engine Engine) {
 		assert.Empty(t, plain.Created[0].GroupIDs)
 		assert.Equal(t, []quarry.StageName{quarry.StageInsert}, writeStageNames(recorder.take(t)))
 	})
+}
+
+// createdDoc is a row of cr_docs, whose columns hold each kind of value
+// a column stores as JSON on some engine: a map, a struct, raw JSON, and
+// arrays of text, integers and timestamps, native on PostgreSQL and
+// CockroachDB.
+type createdDoc struct {
+	ID     string          `json:"id"     db:"id"     quarry:"filter"`
+	Attrs  map[string]any  `json:"attrs"  db:"attrs"  quarry:"patch"`
+	Dims   *createdDims    `json:"dims"   db:"dims"   quarry:"patch"`
+	Raw    json.RawMessage `json:"raw"    db:"raw"    quarry:"patch"`
+	Tags   []string        `json:"tags"   db:"tags"   quarry:"patch"`
+	Scores []int64         `json:"scores" db:"scores" quarry:"patch"`
+	Seen   []time.Time     `json:"seen"   db:"seen"   quarry:"patch"`
+}
+
+type createdDims struct {
+	W    int    `json:"w"`
+	Unit string `json:"unit"`
+}
+
+// createStoresValuesAsAnUpdateDoes: a create stores each value once, as
+// an update writing the same members stores it, so a created document is
+// the document and not its text as a JSON string: the row Create returns,
+// a get of it and its stored columns are those of a row the update wrote.
+func createStoresValuesAsAnUpdateDoes(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		b.create(t, db, sqlTable{name: "cr_docs", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id"), column[map[string]any]("attrs"), column[*createdDims]("dims"), column[json.RawMessage]("raw"),
+			column[[]string]("tags"), column[[]int64]("scores"), column[[]time.Time]("seen"),
+		}})
+		docs, err := quarry.New[createdDoc](p, "cr_docs")
+		require.NoError(t, err)
+		require.NoError(t, p.Check(t.Context()))
+		ctx := t.Context()
+		const members = `"attrs":{"env":"prod","n":2},"dims":{"w":3,"unit":"cm"},"raw":{"k":[1,2]},"tags":["x","y"],"scores":[1,2],"seen":["2026-11-20T09:00:00Z"]`
+		want := createdDoc{
+			ID: "a", Attrs: map[string]any{"env": "prod", "n": float64(2)}, Dims: &createdDims{W: 3, Unit: "cm"},
+			Raw: json.RawMessage(`{"k":[1,2]}`), Tags: []string{"x", "y"}, Scores: []int64{1, 2}, Seen: []time.Time{createClock},
+		}
+
+		made, err := docs.Create(ctx, batch(t, docs, `[{"id":"a",`+members+`},{"id":"b"}]`), quarry.Scope{})
+		require.NoError(t, err)
+		require.Len(t, made.Created, 2)
+		assertSameDoc(t, want, made.Created[0], "the row the create read back")
+		got, err := docs.Get(ctx, nil, quarry.Key{"a"}, quarry.Scope{})
+		require.NoError(t, err)
+		assertSameDoc(t, want, got.Item, "a get of the created row")
+
+		parsed, err := docs.ParseMergePatch([]byte(`{` + members + `}`))
+		require.NoError(t, err)
+		_, err = docs.Update(ctx, parsed, quarry.ByID("b"), quarry.Scope{})
+		require.NoError(t, err)
+		stored := b.tableRows(t, db, "cr_docs", "id", "attrs", "dims", "raw", "tags", "scores", "seen")
+		require.Len(t, stored, 2)
+		byID := map[string][]any{}
+		for _, row := range stored {
+			byID[columnText(t, row[0])] = row[1:]
+		}
+		assert.Equal(t, byID["b"], byID["a"], "the created row's columns are the updated row's")
+	})
+}
+
+// assertSameDoc holds got to want member by member: the raw document by
+// its JSON, and each timestamp by its instant, whatever zone a driver
+// reads an array's elements in.
+func assertSameDoc(t *testing.T, want, got createdDoc, msg string) {
+	t.Helper()
+	assert.JSONEq(t, string(want.Raw), string(got.Raw), "%s: raw", msg)
+	want.Raw, got.Raw = nil, nil
+	for i := range got.Seen {
+		got.Seen[i] = got.Seen[i].UTC()
+	}
+	assert.Equal(t, want, got, msg)
 }

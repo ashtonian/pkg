@@ -641,7 +641,8 @@ func insertDatabaseKeys(t *testing.T, engine Engine) {
 }
 
 // insertStoresEveryKind: an insert stores a value of every kind of column
-// a patch writes as the fixture's own insert stores it, through the
+// a patch writes, each in its storage form as a create composes it
+// (core.StorageValue), as the fixture's own insert stores it, through the
 // document PostgreSQL and CockroachDB read each value from by its column's
 // type, and SQLite's bound values; the resource reads the row back alike.
 func insertStoresEveryKind(t *testing.T, engine Engine) {
@@ -659,9 +660,14 @@ func insertStoresEveryKind(t *testing.T, engine Engine) {
 		columns := make([]string, len(f.table.columns))
 		for i, c := range f.table.columns {
 			columns[i] = c.name
-			v, err := core.Deref(values[i])
-			require.NoError(t, err)
-			values[i] = v
+			at := slices.IndexFunc(desc.TableColumns, func(dc backend.Column) bool {
+				named := dc.Name == c.name
+				return named
+			})
+			require.GreaterOrEqual(t, at, 0, "column %s", c.name)
+			stored, err := core.StorageValue(desc.TableColumns[at].Type, values[i])
+			require.NoError(t, err, "column %s", c.name)
+			values[i] = stored
 		}
 		req := backend.InsertRequest{Resource: desc, Columns: columns, Rows: [][]any{values}, Catalog: b.catalog(t, s.db)}
 		require.NoError(t, s.exec.Insert(t.Context(), req, newWrittenRows(desc)))

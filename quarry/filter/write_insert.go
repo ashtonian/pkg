@@ -1,13 +1,12 @@
 package filter
 
 import (
-	"database/sql/driver"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
@@ -105,31 +104,40 @@ func pgInsertRows(d postgresFamily, table string, columns []string, types []core
 	return source, nil
 }
 
-// pgRecordValue is value, of a column of type t, as the member of a row's
-// object json_populate_recordset reads: a scalar's text (pgValueText) as
-// a JSON string, which the column's input reads, as a bound parameter's
-// text is read; a native array of scalars as a JSON array of their texts;
-// a document, a geo shape or a column declared JSON as the document
-// itself; a Valuer's value as its driver value's text; NULL as null. A
-// Valuer whose driver value is bytes has no text the document can carry
-// and is an error.
-func pgRecordValue(value any, t core.TypeInfo) (json.RawMessage, error) {
-	if t.Type == core.FieldTypeInt || t.Type == core.FieldTypeArray && t.Elem == core.FieldTypeInt {
-		err := core.StoredInteger(value)
+// pgRecordValue is stored, a value of a column of type t in its storage
+// form (core.StorageValue), as the member of a row's object
+// json_populate_recordset reads: NULL as null; a document, a geo shape or
+// a column declared JSON as its JSON text (pgJSONMember); a native array
+// as a JSON array of its elements' texts, which the element type's input
+// reads; bytes as bytea's hex text (\x…), which bytea's input reads; and
+// a scalar as its text (pgValueText) in a JSON string, which the column's
+// input reads, as a bound parameter's text is read.
+func pgRecordValue(stored any, t core.TypeInfo) (json.RawMessage, error) {
+	if stored == nil {
+		null := json.RawMessage("null")
+		return null, nil
+	}
+	if t.Type == core.FieldTypeInt {
+		err := core.StoredInteger(stored)
 		if err != nil {
 			return nil, err
 		}
 	}
-	held, err := core.Deref(value)
-	if err != nil {
-		return nil, err
-	}
-	if held == nil {
-		null := json.RawMessage("null")
-		return null, nil
-	}
-	if core.IsKeyType(t.Type) {
-		text, present, err := pgValueText(t, value)
+	raw, isBytes := stored.([]byte)
+	storedAsJSON := core.IsDocument(t.Type) || t.Type == core.FieldTypeGeo || t.SQLType.IsJSON()
+	switch {
+	case storedAsJSON:
+		member, err := pgJSONMember(stored)
+		return member, err
+	case isBytes && !core.IsKeyType(t.Type):
+		text := `\x` + hex.EncodeToString(raw)
+		member, err := json.Marshal(text)
+		return member, err
+	case t.Type == core.FieldTypeArray:
+		member, err := pgArrayMember(stored)
+		return member, err
+	case core.IsKeyType(t.Type):
+		text, present, err := pgValueText(t, stored)
 		if err != nil || !present {
 			null := json.RawMessage("null")
 			return null, err
@@ -137,26 +145,71 @@ func pgRecordValue(value any, t core.TypeInfo) (json.RawMessage, error) {
 		member, err := json.Marshal(text)
 		return member, err
 	}
-	_, valuer := value.(driver.Valuer)
-	if valuer && !t.SQLType.IsJSON() {
-		member, err := pgValuerMember(value)
+	member, err := json.Marshal(stored)
+	return member, err
+}
+
+// pgJSONMember is stored, a document's storage form, as the member that
+// writes it: its JSON text itself, whether a string or bytes, as a
+// Valuer of a column declared JSON may write it; text that is no JSON, as
+// a Valuer of a column not declared JSON may write, as a JSON string of
+// it. Bytes that are no JSON text have no text the document can carry.
+func pgJSONMember(stored any) (json.RawMessage, error) {
+	var text []byte
+	switch v := stored.(type) {
+	case string:
+		text = []byte(v)
+	case []byte:
+		text = v
+	default:
+		member, err := json.Marshal(stored)
 		return member, err
 	}
-	if t.Type == core.FieldTypeArray && !t.SQLType.IsJSON() {
-		elem := core.TypeInfo{Type: t.Elem, NumberKind: t.NumberKind}
-		if elem.Type == "" {
-			elem.Type = elementType(held) // a hand-built schema naming no element type
-		}
-		if core.IsKeyType(elem.Type) {
-			texts, err := pgArrayTexts(elem, held)
+	if json.Valid(text) {
+		member := json.RawMessage(text)
+		return member, nil
+	}
+	_, isBytes := stored.([]byte)
+	if isBytes {
+		err := errors.New("a document's stored bytes are no JSON text, which a create's document cannot carry")
+		return nil, err
+	}
+	member, err := json.Marshal(string(text))
+	return member, err
+}
+
+// pgArrayMember is stored, a native array's storage form, its JSON text,
+// as a JSON array of its elements' texts: a string as itself, a number or
+// a boolean as its literal, an object or an array as its JSON text. A NULL
+// element is an error, as an array parameter refuses one.
+func pgArrayMember(stored any) (json.RawMessage, error) {
+	text, ok := stored.(string)
+	if !ok {
+		err := fmt.Errorf("an array column's stored value is %s, not its JSON text", gowalker.TypeText(reflect.TypeOf(stored)))
+		return nil, err
+	}
+	var elements []json.RawMessage
+	err := json.Unmarshal([]byte(text), &elements)
+	if err != nil {
+		err = fmt.Errorf("an array column's stored value is no JSON array: %w", err)
+		return nil, err
+	}
+	texts := make([]string, len(elements))
+	for i, element := range elements {
+		switch element[0] {
+		case 'n':
+			err = fmt.Errorf("array element %d is NULL, which an array parameter cannot hold", i)
+			return nil, err
+		case '"':
+			err = json.Unmarshal(element, &texts[i])
 			if err != nil {
 				return nil, err
 			}
-			member, err := json.Marshal(texts)
-			return member, err
+		default:
+			texts[i] = string(element)
 		}
 	}
-	member, err := json.Marshal(value)
+	member, err := json.Marshal(texts)
 	return member, err
 }
 
@@ -201,39 +254,10 @@ func textTypeName(base string) bool {
 	return false
 }
 
-// pgValuerMember is the driver value of a Valuer, as the column's input
-// reads it: its text as a JSON string.
-func pgValuerMember(value any) (json.RawMessage, error) {
-	v, err := driver.DefaultParameterConverter.ConvertValue(value)
-	if err != nil {
-		return nil, err
-	}
-	var text string
-	switch v := v.(type) {
-	case nil:
-		null := json.RawMessage("null")
-		return null, nil
-	case string:
-		text = v
-	case int64:
-		text = strconv.FormatInt(v, 10)
-	case float64:
-		text = strconv.FormatFloat(v, 'g', -1, 64)
-	case bool:
-		text = strconv.FormatBool(v)
-	case time.Time:
-		text = core.FormatTimestamp(v)
-	default:
-		err = fmt.Errorf("a %s Valuer's driver value is %s, which a create's document holds no text of", gowalker.TypeText(reflect.TypeOf(value)), gowalker.TypeText(reflect.TypeOf(v)))
-		return nil, err
-	}
-	member, err := json.Marshal(text)
-	return member, err
-}
-
-// InsertRows renders rows as a VALUES list, a parameter per value, each
-// as its column stores it (MarshalValue), then exprs.
-func (d SQLiteDialect) InsertRows(_ string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
+// InsertRows renders rows as a VALUES list, a parameter per value, then
+// exprs. Each value is in its storage form already, which is what SQLite
+// binds (MarshalValue), so it is bound as it is.
+func (d SQLiteDialect) InsertRows(_ string, columns []string, _ []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	var b strings.Builder
 	b.WriteString("VALUES ")
 	for i, row := range rows {
@@ -245,12 +269,7 @@ func (d SQLiteDialect) InsertRows(_ string, columns []string, types []core.TypeI
 			b.WriteString(", ")
 		}
 		b.WriteByte('(')
-		for j, v := range row {
-			stored, err := d.MarshalValue(v, types[j])
-			if err != nil {
-				err = fmt.Errorf("insert row %d: column %s: %w", i, columns[j], err)
-				return "", err
-			}
+		for j, stored := range row {
 			if j > 0 {
 				b.WriteString(", ")
 			}

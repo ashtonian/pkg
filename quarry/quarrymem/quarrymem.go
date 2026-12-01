@@ -293,8 +293,11 @@ func (def *tableDef) record(row Row) (*record, error) {
 	return rec, err
 }
 
-// recordOf is the row an insert writes, values by columns, as def's table
-// holds it (record); a column the table lacks is an error.
+// recordOf is the row an insert writes, values by columns, each in its
+// column's storage form as a create composes it
+// (backend.InsertRequest.Rows), as def's table holds it (record); a column
+// the table lacks, or a value its column cannot hold (checkHolds), is an
+// error.
 func (def *tableDef) recordOf(columns []string, values []any) (*record, error) {
 	if len(values) != len(columns) {
 		err := fmt.Errorf("%d values for %d columns", len(values), len(columns))
@@ -307,11 +310,13 @@ func (def *tableDef) recordOf(columns []string, values []any) (*record, error) {
 			err := fmt.Errorf("no resource declares the column %s", name)
 			return nil, err
 		}
-		v, err := def.columns[at].held(values[i])
+		c := def.columns[at]
+		err := checkHolds(c.typ, values[i])
 		if err != nil {
+			err = fmt.Errorf("column %s: %w", c.name, err)
 			return nil, err
 		}
-		held[at] = v
+		held[at] = holding(c.typ, values[i])
 	}
 	rec, err := def.keyed(held)
 	return rec, err
