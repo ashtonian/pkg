@@ -284,3 +284,36 @@ func relationWritesTargetKeySpelling(t *testing.T, engine Engine) {
 		}
 	})
 }
+
+// A has-many's expansion keeps the include's typed key order, including
+// CITEXT's order, rather than reordering the kept rows by their wire text.
+func includeReadsCitextHasManyOrder(t *testing.T, engine Engine) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		if b.engine == Postgres {
+			dbtest.Exec(t, db, "CREATE EXTENSION IF NOT EXISTS citext SCHEMA public")
+		}
+		text := func(name string) sqlColumn {
+			value := column[string](name).required()
+			return value
+		}
+		b.load(t, db, sqlTable{name: "ordered_children", key: []string{"id"}, columns: []sqlColumn{
+			text("id").holding(b.engine, "citext"), text("owner_id"),
+		}}, [][]any{{"a", "o"}, {"B", "o"}, {"z", "o"}})
+		b = b.typed(t, db)
+		field := pairField("ordered_owners", hasManyOf("ordered_children"))
+		owners := []core.Key{{"o"}}
+		capped := filter.WithMaxIncludePerRelation(2)
+		want := filter.IncludeRows{IDs: map[string][]string{"o": {"a", "B"}}, Truncated: []string{"o"}}
+		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, capped)
+		require.NoError(t, err)
+		assert.Equal(t, want, includeRows(t, db, include))
+		expand, err := filter.BuildExpandQuery(field, b.dialect, owners,
+			[]filter.ExpandColumn{{Name: "id", Term: `"ordered_children"."id"`}}, capped)
+		require.NoError(t, err)
+		expanded, values, err := expandedPairs(t, db, expand, 1)
+		require.NoError(t, err)
+		assert.Equal(t, want, expanded)
+		assert.Equal(t, [][]string{{"a"}, {"B"}}, values)
+	})
+}

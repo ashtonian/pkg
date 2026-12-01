@@ -100,20 +100,25 @@ func (SQLiteDialect) pairSpelling() pairSpelling { return spellingsFirst }
 // reaches the statement. The rows are not numbered: ordering by the
 // owners' values costs less (ownerRows.order).
 func pgOwners(d Dialect, r *pairRead) (ownerRows, error) {
+	owners, err := pgOwnersAlias(d, r, ownersAlias)
+	return owners, err
+}
+
+func pgOwnersAlias(d Dialect, r *pairRead, alias string) (ownerRows, error) {
 	set, err := r.sources()
 	if err != nil {
 		return ownerRows{}, err
 	}
 	rel := r.pairs.field.Relation
 	columns := includeColumns(ownerColumn, len(rel.SourceColumns))
-	from, err := set.pgRows(d, ownersAlias, columns, r.pairs.s.binder(d))
+	from, err := set.pgRows(d, alias, columns, r.pairs.s.binder(d))
 	if err != nil {
 		err = fmt.Errorf("owner keys: %w", err)
 		return ownerRows{}, err
 	}
 	rows := ownerRows{from: from, fields: set.fields, types: rel.SourceTypes}
 	for i, c := range columns {
-		value := qualified(d, ownersAlias, c)
+		value := qualified(d, alias, c)
 		rows.values = append(rows.values, value)
 		rows.operands = append(rows.operands, keyOperand(d, keyField(c, value, rel.SourceTypes[i])))
 	}

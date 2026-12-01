@@ -151,6 +151,7 @@ func sqlCases() []sqlCase {
 		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
 		{name: "IncludeReads_SmallTablesByKey", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsSmallTablesByKey},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
+		{name: "IncludeReads_WorkBudget", only: []Kind{Postgres, Cockroach}, run: includeReadsWorkBudget},
 		{name: "RelationE2E_Facet_TenantScoped", covers: []Capability{RelationFacets}, run: relationE2EFacetTenantScoped},
 		{name: "RelationE2E_Filter_CrossTenantBlocked", covers: []Capability{Tenants}, run: relationE2EFilterCrossTenantBlocked},
 		{name: "RelationE2E_Filter_TenantScopedJunction", covers: []Capability{RelationFilters}, run: relationE2EFilterTenantScopedJunction},
@@ -158,6 +159,7 @@ func sqlCases() []sqlCase {
 		{name: "RelationE2E_Include_TenantScoped", covers: []Capability{Includes}, run: relationE2EIncludeTenantScoped},
 		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: relationE2EPatchReplaceAddRemoveAtomic},
 		{name: "RelationReads_TargetKeySpellings", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationReadsTargetKeySpellings},
+		{name: "IncludeReads_CitextHasManyOrder", only: []Kind{Postgres, Cockroach}, run: includeReadsCitextHasManyOrder},
 		{name: "RelationWrites_TargetKeySpelling", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationWritesTargetKeySpelling},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
