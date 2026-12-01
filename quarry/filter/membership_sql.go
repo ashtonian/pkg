@@ -219,7 +219,10 @@ func (b *SQLBuilder) lookupMemberSQL(s *buildState, c *LookupCond, table string,
 			return "", err
 		}
 	}
-	sub, err := b.lookupSQL(s, c.Lookup, func(i int, _ string) string { return selected[i] })
+	sub, err := b.lookupSQL(s, c.Lookup, func(i int, _ string) string {
+		projection := selected[i]
+		return projection
+	})
 	if err != nil {
 		return "", err
 	}

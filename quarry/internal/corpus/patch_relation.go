@@ -286,6 +286,7 @@ func renderRelationOpFindsKeysByTheirColumnsText(t *testing.T, engine Engine) {
 		dbtest.Exec(t, db,
 			`CREATE TABLE dated_text_pairs (owner_id TEXT NOT NULL, day TEXT NOT NULL, note TEXT NOT NULL DEFAULT 'added', PRIMARY KEY (owner_id, day))`,
 			`INSERT INTO dated_text_pairs VALUES ('1', '2026-01-01', 'dropped'), ('1', '2026-01-02', 'kept')`)
+		b = b.typed(t, db)
 		d := patchDialectOf(t, b)
 		rel := &core.RelationSchema{
 			JoinTable: "dated_text_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"},

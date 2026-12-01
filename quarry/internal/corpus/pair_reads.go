@@ -718,6 +718,7 @@ func includeReadsOwnerTextOfDeclaredStorage(t *testing.T, engine Engine) {
 		addr := column[core.Inet]("owner_id").required()
 		b.load(t, db, sqlTable{name: "inet_children", key: []string{"id"}, columns: []sqlColumn{text("id"), addr}},
 			[][]any{{"c1", "10.0.0.1"}, {"c2", "10.0.0.1"}, {"c3", "192.168.0.0/16"}})
+		b = b.typed(t, db)
 		inet := core.TypeInfo{Type: core.FieldTypeInet, SQLType: core.SQLInet}
 		rel := &core.RelationSchema{
 			Kind: core.HasMany, JoinTable: "inet_children", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"id"},
