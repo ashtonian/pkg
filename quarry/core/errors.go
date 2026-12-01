@@ -3,10 +3,14 @@ package core
 import "fmt"
 
 // The Details keys a ParseError carries: DetailField names the request
-// field a refusal is about, DetailParameter the list parameter.
+// field a refusal is about, DetailParameter the list parameter,
+// DetailRows the rows of a batch it is about, and DetailConstraint the
+// unique constraint they share values of.
 const (
-	DetailField     = "field"
-	DetailParameter = "parameter"
+	DetailField      = "field"
+	DetailParameter  = "parameter"
+	DetailRows       = "rows"
+	DetailConstraint = "constraint"
 )
 
 // ParseError is the error a request is refused with. Build one with

@@ -8,6 +8,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // Insert is a composed insert compiled for a dialect: its rows in chunks,
@@ -24,8 +25,9 @@ type InsertChunk struct {
 	Statement
 }
 
-// CompileInsert compiles req for d: INSERT INTO the table (req.Columns),
-// the rows as the dialect reads them back (filter.Dialect.InsertRows),
+// CompileInsert compiles req for d: INSERT INTO the table (req.Columns,
+// then the req.Stamps columns), the rows as the dialect reads them back
+// (filter.Dialect.InsertRows), each stamped by the stamps' expressions,
 // RETURNING the resource's Columns. Rows are chunked so that no statement
 // binds more than req.MaxParameters parameters (the dialect's budget when
 // zero): on PostgreSQL and CockroachDB a chunk binds one document, so
@@ -43,6 +45,19 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 	if err != nil {
 		return nil, err
 	}
+	stamped := make([]string, len(req.Stamps))
+	exprs := make([]string, len(req.Stamps))
+	for i, stamp := range req.Stamps {
+		if stamp.SQL == "" {
+			err = fmt.Errorf("quarry: %s: an insert stamps %s with no expression; a stamp at a time is a value of its rows", res.Table, stamp.Column)
+			return nil, err
+		}
+		stamped[i], exprs[i] = stamp.Column, stamp.SQL
+	}
+	_, err = insertTypes(res, slices.Concat(req.Columns, stamped))
+	if err != nil {
+		return nil, err
+	}
 	types, err := insertTypes(res, req.Columns)
 	if err != nil {
 		return nil, err
@@ -52,9 +67,9 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 		budget = d.MaxParams()
 	}
 	perRow := req.DatabaseKeys() && !d.ReturnsInsertOrder()
-	quoted := make([]string, len(req.Columns))
-	for i, column := range req.Columns {
-		quoted[i] = d.QuoteIdent(column)
+	quoted := make([]string, 0, len(req.Columns)+len(stamped))
+	for _, column := range slices.Concat(req.Columns, stamped) {
+		quoted = append(quoted, d.QuoteIdent(column))
 	}
 	head := "INSERT INTO " + d.QuoteIdent(res.Table) + " (" + strings.Join(quoted, ", ") + ") "
 	plan := &Insert{}
@@ -70,7 +85,7 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 			placeholder := d.Placeholder(len(args))
 			return placeholder
 		}
-		rows, err := d.InsertRows(res.Table, req.Columns, types, req.Rows[first:first+n], bind)
+		rows, err := d.InsertRows(res.Table, req.Columns, types, req.Rows[first:first+n], exprs, bind)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
 			return nil, err
@@ -80,6 +95,88 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 		first += n
 	}
 	return plan, nil
+}
+
+// InsertRelations are the statements that write req's pairs for owners,
+// the inserted rows' keys in the request's order (backend.InsertSink.Keys):
+// one per relation whose rows name a target, every row's pairs bound as
+// one set (patch.RenderRelationPairs), so a create's statements for its
+// pairs do not grow with its rows. An insert runs them after its rows, in
+// their transaction.
+func InsertRelations(untyped filter.Dialect, req backend.InsertRequest, owners []core.Key) ([]patch.RenderedRelationStatement, error) {
+	if len(req.Relations) == 0 {
+		return nil, nil
+	}
+	res := req.Resource
+	d, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
+	var out []patch.RenderedRelationStatement
+	for _, rel := range req.Relations {
+		pairs, err := rel.Pairs(owners)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
+			return nil, err
+		}
+		opts := relationOptions(d, res, req.RelationScope, rel.Field, rel.Schema)
+		st, err := patch.RenderRelationPairs(pairs, d, opts)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
+			return nil, err
+		}
+		if st.SQL != "" {
+			out = append(out, st)
+		}
+	}
+	return out, nil
+}
+
+// RereadInserted is the statement that reads the inserted rows with keys
+// owners again, in the insert's transaction once their pairs are written.
+// Under the insert's Admit it selects the rows Admit passes, so a row it
+// does not return is one the scope's policy refuses
+// (backend.InsertSink.Admitted). Without Admit it reads them for a
+// resource whose computed columns (quarry.ReadExpr) may read the pairs the
+// insert wrote, held to the insert's tenant alone, and is nil when the
+// insert writes no pairs or the resource computes no column. No keys read
+// nothing.
+func RereadInserted(untyped filter.Dialect, req backend.InsertRequest, owners []core.Key) (*Statement, error) {
+	if req.Admit == nil {
+		if !req.HasPairs() {
+			return nil, nil
+		}
+		stmt, err := reread(untyped, req.Resource, req.Catalog, req.RelationScope.Tenant, owners)
+		return stmt, err
+	}
+	if len(owners) == 0 {
+		return nil, nil
+	}
+	res := req.Resource
+	d, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
+	sql, err := sqlOf(res)
+	if err != nil {
+		return nil, err
+	}
+	keys := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Fields: res.Key, Operator: filter.OpIn, Value: owners}}}
+	admitted, err := filter.ApplyPolicyConstraints(res.Schema, req.Admit, keys)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
+		return nil, err
+	}
+	where, args, err := compileWhere(d, res, admitted, req.RelationScope, 0)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
+		return nil, err
+	}
+	stmt := &Statement{
+		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where,
+		Args: args,
+	}
+	return stmt, nil
 }
 
 // chunkRows is how many of the next left rows one statement inserts: one

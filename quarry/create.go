@@ -1,0 +1,767 @@
+package quarry
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlplan"
+	"github.com/ashtonian/pkg/quarry/patch"
+)
+
+// CreateResult is what Create reports: the rows as the create stored them,
+// their keys, defaults and stamps included, in the order of its requests,
+// and how many pairs it wrote of their many-to-many relations.
+type CreateResult[T any] struct {
+	Created      []T
+	RelationRows int64
+}
+
+// Create composes rows under scope s, as BuildCreate does, and inserts them
+// in one transaction, or under a savepoint of the one the resource is
+// scoped to (In): an error means nothing it wrote is kept, unless
+// errors.Is(err, ErrCommitUnknown).
+//
+// Each row is composed before anything runs: the members its request
+// names, then each member it leaves out that has a default (Default, or
+// DefaultFunc called with ctx), then the key (the request's under
+// ClientKeys, KeyGenerator.NewKey(ctx)'s under GenerateKeys, the
+// database's under DatabaseKeys), the tenant from s.Tenant, the CreatedAt
+// and UpdatedAt columns at the resource clock's time (or a call's Stamp),
+// and NULL for every other column, the soft-delete column included. A
+// tenant-scoped resource needs s.Tenant (ErrTenantRequired), which its
+// tenant column must hold (ErrTenantInvalid); Governance or IncludeDeleted
+// is ErrWriteScope, since a create writes its tenant's live rows. A
+// request another resource parsed is ErrForeign.
+//
+// Refused before any statement: more rows than MaxRows (Limits) is E2096,
+// which also matches ErrTooManyRows; two rows with one key, or with the
+// values of one declared Unique (NULLs distinct), are E2097, its details
+// naming both rows. A key or a unique value the table already holds is a
+// *ConstraintError matching ErrConflict.
+//
+// Under a policy (s.Policy), the rows are read back once their pairs are
+// written, in the create's transaction, under the floor and the policy a
+// list in s reads: a row that read does not return is E2085, naming the
+// first, and nothing is kept. A create therefore makes only rows its scope
+// then lists, whatever the policy reaches: memberships, raw SQL, relation
+// predicates over the pairs the create wrote, columns the database fills.
+//
+// On a SQL provider the rows go in chunks of at most MaxParameters
+// parameters (Limits), each one INSERT … RETURNING: one statement for
+// every row on PostgreSQL and CockroachDB, whose chunk binds one document.
+// Then each Writable many-to-many relation the rows name targets of
+// writes their pairs, one statement for every row's, a target the scope
+// may not relate skipped as a membership add skips it, and a resource with
+// computed columns (ReadExpr) reads its rows again.
+func (r *Resource[T]) Create(ctx context.Context, rows []*CreateRequest, s Scope, opts ...CreateOption) (CreateResult[T], error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return CreateResult[T]{}, err
+	}
+	composed, err := r.composeCreate(ctx, rows, s, opts)
+	if err != nil {
+		return CreateResult[T]{}, err
+	}
+	sink := newCreateSink(r, composed)
+	err = r.exec.Insert(ctx, composed.req, sink)
+	if err != nil {
+		return CreateResult[T]{}, err
+	}
+	result, err := sink.result()
+	return result, err
+}
+
+// CreatePlan is a create compiled for its resource's provider
+// (BuildCreate): the statements Create runs, in one transaction.
+type CreatePlan struct {
+	// Inserts are the INSERT … RETURNING statements of the rows, in the
+	// create's order, each returning the resource's Columns of the rows
+	// from First, Rows of them. Run them in order.
+	Inserts []CreateChunk
+
+	req     backend.InsertRequest
+	dialect filter.Dialect
+	table   string
+}
+
+// CreateChunk is one INSERT of a create's rows: the rows from First, Rows
+// of them.
+type CreateChunk struct {
+	First, Rows int
+	Statement
+}
+
+// HasRelations reports whether the plan writes pairs of a many-to-many
+// relation once its rows are inserted (Relations).
+func (p *CreatePlan) HasRelations() bool {
+	hasPairs := p.req.HasPairs()
+	return hasPairs
+}
+
+// Admits reports whether the plan's scope holds a policy, which every row
+// must pass: Reread then reads the rows back under it, and a row it does
+// not return must refuse the create (E2085) and roll it back.
+func (p *CreatePlan) Admits() bool {
+	admits := p.req.Admit != nil
+	return admits
+}
+
+// Relations are the statements that write the pairs of the plan's rows,
+// run after Inserts in their transaction: owners are the inserted rows'
+// keys, in the create's order, as Inserts returned them, which a
+// database-filled key (DatabaseKeys) is known by only then. One statement
+// per relation whose rows name a target.
+func (p *CreatePlan) Relations(owners []Key) ([]Statement, error) {
+	stmts, err := sqlplan.InsertRelations(p.dialect, p.req, owners)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Statement, len(stmts))
+	for i, st := range stmts {
+		out[i] = Statement{SQL: st.SQL, Args: st.Args}
+	}
+	return out, nil
+}
+
+// Reread is the statement that reads the rows with keys owners again once
+// Relations has run. When the plan Admits, it selects the rows the scope's
+// floor and policy pass, and a row it does not return is one the policy
+// refuses. Otherwise it reads them for a resource whose computed columns
+// (ReadExpr) may read the pairs, and is nil when the plan writes no pairs
+// or the resource computes no column.
+func (p *CreatePlan) Reread(owners []Key) (*Statement, error) {
+	stmt, err := sqlplan.RereadInserted(p.dialect, p.req, owners)
+	if err != nil || stmt == nil {
+		return nil, err
+	}
+	reread := new(Statement(*stmt))
+	return reread, nil
+}
+
+// BuildCreate compiles a create of rows under scope s for the resource's
+// provider, composed as Create composes it, ctx passed to the resource's
+// KeyGenerator and DefaultFuncs: Inserts, then Relations for the inserted
+// rows' keys, then Reread, which under a policy (Admits) must return
+// every row. The SQL is the provider's dialect's, typed as
+// BuildList's is by the catalog the provider's checks have read; a provider
+// that compiles no SQL refuses it (ErrUnsupported).
+func (r *resourceCore) BuildCreate(ctx context.Context, rows []*CreateRequest, s Scope, opts ...CreateOption) (*CreatePlan, error) {
+	err := r.provider.supports(r.table, backend.SQLBuilders)
+	if err != nil {
+		return nil, err
+	}
+	composed, err := r.composeCreate(ctx, rows, s, opts)
+	if err != nil {
+		return nil, err
+	}
+	compiled, err := sqlplan.CompileInsert(r.dialect, composed.req)
+	if err != nil {
+		return nil, err
+	}
+	plan := &CreatePlan{req: composed.req, dialect: r.dialect, table: r.table}
+	for _, chunk := range compiled.Chunks {
+		plan.Inserts = append(plan.Inserts, CreateChunk{First: chunk.First, Rows: chunk.Rows, Statement: Statement(chunk.Statement)})
+	}
+	return plan, nil
+}
+
+// composedCreate is a create composed for the provider's executor: the
+// insert, and each row's key identity as the database holds it
+// (keyColumns.identity), by which its returned row is told; nil when the
+// database fills the keys, whose rows come back in the request's order.
+type composedCreate struct {
+	req backend.InsertRequest
+	ids []string
+}
+
+// composeCreate composes rows under s (Create).
+func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest, s Scope, opts []CreateOption) (composedCreate, error) {
+	cfg := newCreateConfig(opts)
+	limits, err := r.limits(cfg.limits)
+	if err != nil {
+		return composedCreate{}, err
+	}
+	if len(rows) > limits.MaxRows {
+		err = core.NewError(ECodeTooManyCreateRows, fmt.Sprintf("a create batch holds at most %d rows", limits.MaxRows),
+			core.WithIndex(limits.MaxRows), core.WithCause(ErrTooManyRows))
+		return composedCreate{}, err
+	}
+	for i, row := range rows {
+		err = r.ownsCreate(row, i)
+		if err != nil {
+			return composedCreate{}, err
+		}
+	}
+	scope, err := r.bindUpdateScope(s)
+	if err != nil {
+		return composedCreate{}, err
+	}
+	stamps, err := r.createStamps(cfg.stamps, scope.now)
+	if err != nil {
+		return composedCreate{}, err
+	}
+	columns := r.insertColumns(stamps)
+	req := backend.InsertRequest{
+		Resource:      r.desc,
+		Columns:       columns,
+		Rows:          make([][]any, len(rows)),
+		RelationScope: scope.relations(),
+		MaxParameters: limits.MaxParameters,
+		Catalog:       r.provider.typing(),
+	}
+	written := make([]map[string]any, len(rows))
+	relations := newCreateRelations(len(rows))
+	for i, row := range rows {
+		values, err := r.createValues(ctx, row, scope.tenant, stamps)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: create row %d: %w", r.table, i, err)
+			return composedCreate{}, err
+		}
+		written[i] = values.columns
+		relations.add(i, values)
+		req.Rows[i] = make([]any, len(columns))
+		for j, column := range columns {
+			req.Rows[i][j] = values.columns[column]
+		}
+	}
+	for _, stamp := range stamps {
+		if stamp.SQL != "" {
+			req.Stamps = append(req.Stamps, stamp)
+		}
+	}
+	req.Relations = relations.list
+	if !scope.policy.IsEmpty() {
+		// A create reads its rows back under the floor and the policy an
+		// update selects its targets by, with no target.
+		req.Admit, err = r.updateFilter(nil, nil, scope)
+		if err != nil {
+			return composedCreate{}, err
+		}
+	}
+	ids, err := r.createIdentities(written)
+	if err != nil {
+		return composedCreate{}, err
+	}
+	err = r.checkBatchUniques(written)
+	if err != nil {
+		return composedCreate{}, err
+	}
+	composed := composedCreate{req: req, ids: ids}
+	return composed, nil
+}
+
+// newCreateConfig is opts applied in order.
+func newCreateConfig(opts []CreateOption) createConfig {
+	var cfg createConfig
+	for _, opt := range opts {
+		opt.applyCreate(&cfg)
+	}
+	return cfg
+}
+
+// ownsCreate refuses row i of a create unless the resource's own parsers
+// made it: its body validated by the create schema, its server members by
+// the server patch schema.
+func (r *resourceCore) ownsCreate(row *CreateRequest, i int) error {
+	owned := row != nil && row.body.ParsedFor(r.createSchema)
+	if owned && row.server != nil {
+		owned = row.server.ParsedFor(r.serverPatchSchema)
+	}
+	if owned {
+		return nil
+	}
+	err := fmt.Errorf("quarry: %s: create row %d: %w", r.table, i, ErrForeign)
+	return err
+}
+
+// createStamps are the stamps of a create at now: the declared CreatedAt
+// column at now, then the declared UpdatedAt column, at now unless the call
+// stamps it, then the call's other stamps (stamps).
+func (r *resourceCore) createStamps(calls []callStamp, now time.Time) ([]backend.Stamp, error) {
+	var created []backend.Stamp
+	createdAt := r.writes.createdAt
+	if createdAt != "" {
+		created = append(created, backend.Stamp{Column: createdAt, At: now})
+	}
+	stamps, err := r.stamps(calls, now)
+	if err != nil {
+		return nil, err
+	}
+	created = append(created, stamps...)
+	return created, nil
+}
+
+// insertColumns are the columns a create writes a value of for every row,
+// in field order: every column of T but a computed one, one the database
+// fills (DatabaseKeys' key columns but the tenant's, DatabaseDefault's),
+// and one stamped by an expression the database evaluates (StampSQL).
+func (r *resourceCore) insertColumns(stamps []backend.Stamp) []string {
+	databaseKeys := r.writes.keys.kind() == KeySourceDatabase
+	var columns []string
+	for _, column := range r.columnOrder {
+		if r.computed(column) {
+			continue
+		}
+		if databaseKeys && column != r.tenant && slices.Contains(r.pk, column) {
+			continue
+		}
+		def, defaulted := r.writes.defaults[column]
+		if defaulted && def.kind == defaultDatabase {
+			continue
+		}
+		stamped := slices.ContainsFunc(stamps, func(s backend.Stamp) bool {
+			bySQL := s.Column == column && s.SQL != ""
+			return bySQL
+		})
+		if stamped {
+			continue
+		}
+		columns = append(columns, column)
+	}
+	return columns
+}
+
+// createRow is what one row of a create writes: the stored value of each
+// column it sets, a column it leaves out NULL, and the targets of each
+// relation it names, by field.
+type createRow struct {
+	columns   map[string]any
+	relations map[string]patch.RelationPatchOp
+	// named are the relation fields in the order the row's requests name
+	// them.
+	named []string
+}
+
+// nullRow is a row that holds NULL in every column, which a create's
+// members are applied to: a merge into a document member merges into {},
+// as into a stored NULL.
+func nullRow(string) (any, bool) { return nil, true }
+
+// createValues composes row: its members (the body's, then the server's)
+// as a merge patch writes them into a row of NULLs, then the defaults of the
+// columns they leave out, then the key, the tenant and the stamps at a
+// time. A create's members are values a merge patch takes, so the values
+// are stored as an update stores them (patch.ComposedPatch.Apply).
+func (r *resourceCore) createValues(ctx context.Context, row *CreateRequest, tenant any, stamps []backend.Stamp) (createRow, error) {
+	values := createRow{columns: map[string]any{}, relations: map[string]patch.RelationPatchOp{}}
+	for _, p := range []*patch.ParsedPatch{row.body, row.server} {
+		if p == nil {
+			continue
+		}
+		err := values.apply(p)
+		if err != nil {
+			return createRow{}, err
+		}
+	}
+	err := r.applyDefaults(ctx, &values)
+	if err != nil {
+		return createRow{}, err
+	}
+	err = r.applyGeneratedKey(ctx, &values)
+	if err != nil {
+		return createRow{}, err
+	}
+	if r.tenant != "" {
+		stored, err := core.StorageValue(r.columnTypeInfo(r.tenant), tenant)
+		if err != nil {
+			err = fmt.Errorf("tenant column %s: %w", r.tenant, err)
+			return createRow{}, err
+		}
+		values.columns[r.tenant] = stored
+	}
+	for _, stamp := range stamps {
+		if stamp.SQL == "" {
+			values.columns[stamp.Column] = core.FormatTimestamp(stamp.At)
+		}
+	}
+	return values, nil
+}
+
+// apply writes p's columns into the row and keeps its relation members'
+// targets.
+func (c *createRow) apply(p *patch.ParsedPatch) error {
+	composed, err := patch.ComposePatch(p)
+	if err != nil {
+		return err
+	}
+	write, err := composed.Apply(nullRow)
+	if err != nil {
+		return err
+	}
+	for i, column := range composed.Columns() {
+		c.columns[column] = write.Values[i]
+	}
+	for _, op := range composed.RelationOps() {
+		_, seen := c.relations[op.Field]
+		if !seen {
+			c.named = append(c.named, op.Field)
+		}
+		c.relations[op.Field] = op
+	}
+	return nil
+}
+
+// applyDefaults writes the default of each column the row leaves out that
+// declares one (Default, DefaultFunc called with ctx), held to what a
+// server patch of the column takes, as ServerMergePatchMap holds it. A
+// DefaultFunc that fails, or returns a value its field does not take, is
+// the server's error, never a request's.
+func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error {
+	members := map[string]any{}
+	for _, column := range r.columnOrder {
+		def, ok := r.writes.defaults[column]
+		if !ok || def.kind == defaultDatabase {
+			continue
+		}
+		_, set := row.columns[column]
+		if set {
+			continue
+		}
+		value := def.value
+		if def.kind == defaultFunc {
+			var err error
+			value, err = def.fn(ctx)
+			if err != nil {
+				err = fmt.Errorf("DefaultFunc of column %s: %w", column, err)
+				return err
+			}
+		}
+		members[def.member] = value
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	parsed, err := r.ServerMergePatchMap(members)
+	if err != nil {
+		err = fmt.Errorf("a default is not a value its field takes: %s", err.Error())
+		return err
+	}
+	err = row.apply(parsed)
+	return err
+}
+
+// applyGeneratedKey writes the row's key under GenerateKeys: the
+// generator's values for the key columns but the tenant's, in key order,
+// each held to its column's type (core.NormalizeKey).
+func (r *resourceCore) applyGeneratedKey(ctx context.Context, row *createRow) error {
+	keys := r.writes.keys
+	source := keys.kind()
+	if source != KeySourceGenerated {
+		return nil
+	}
+	columns := scopedKeyColumns(r.pk, r.tenant)
+	key, err := keys.generator.NewKey(ctx)
+	if err != nil {
+		err = fmt.Errorf("KeyGenerator: %w", err)
+		return err
+	}
+	if len(key) != len(columns) {
+		err = fmt.Errorf("KeyGenerator returned %d values for the key columns %v", len(key), columns)
+		return err
+	}
+	for i, column := range columns {
+		info := r.columnTypeInfo(column)
+		normalized, err := core.NormalizeKey([]core.TypeInfo{info}, Key{key[i]})
+		if err != nil {
+			err = fmt.Errorf("KeyGenerator: key column %s: %w", column, err)
+			return err
+		}
+		stored, err := core.StorageValue(info, normalized[0])
+		if err != nil {
+			err = fmt.Errorf("KeyGenerator: key column %s: %w", column, err)
+			return err
+		}
+		row.columns[column] = stored
+	}
+	return nil
+}
+
+// createRelations are the relations a create's rows name targets of, in
+// the order the rows first name them, each with every row's targets.
+type createRelations struct {
+	rows  int
+	list  []backend.InsertRelation
+	index map[string]int
+}
+
+func newCreateRelations(rows int) *createRelations {
+	relations := &createRelations{rows: rows, index: map[string]int{}}
+	return relations
+}
+
+// add keeps row i's targets of each relation row names.
+func (c *createRelations) add(i int, row createRow) {
+	for _, field := range row.named {
+		op := row.relations[field]
+		at, ok := c.index[field]
+		if !ok {
+			at = len(c.list)
+			c.index[field] = at
+			c.list = append(c.list, backend.InsertRelation{Field: field, Schema: op.Schema, Targets: make([][]any, c.rows)})
+		}
+		c.list[at].Targets[i] = op.Values
+	}
+}
+
+// createIdentities are the rows' key identities as the database holds the
+// keys (keyColumns.stored), refusing two rows of one key: E2097 for keys
+// the requests name, the server's error for keys its KeyGenerator gave;
+// nil when the database fills the keys.
+func (r *resourceCore) createIdentities(rows []map[string]any) ([]string, error) {
+	source := r.writes.keys.kind()
+	if source == KeySourceDatabase {
+		return nil, nil
+	}
+	kc := r.keyColumns()
+	ids := make([]string, len(rows))
+	first := make(map[string]int, len(rows))
+	for i, row := range rows {
+		key := make(Key, len(r.pk))
+		for j, column := range r.pk {
+			key[j] = row[column]
+		}
+		normalized, err := kc.requested(key)
+		if err == nil && r.dialect != nil {
+			normalized, err = kc.stored(r.dialect, normalized)
+		}
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: create row %d key: %w", r.table, i, err)
+			return nil, err
+		}
+		id, err := kc.identity(normalized)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: create row %d key: %w", r.table, i, err)
+			return nil, err
+		}
+		earlier, dup := first[id]
+		if dup && source == KeySourceGenerated {
+			err = fmt.Errorf("quarry: %s: KeyGenerator gave create rows %d and %d one key", r.table, earlier, i)
+			return nil, err
+		}
+		if dup {
+			err = duplicateRows(earlier, i, "")
+			return nil, err
+		}
+		first[id] = i
+		ids[i] = id
+	}
+	return ids, nil
+}
+
+// checkBatchUniques refuses two rows holding the values of one declared
+// unique constraint (Unique) with E2097, each value compared as the
+// memory provider's index compares it (core.StoredScalarOf); a row holding
+// NULL in one of its columns holds none, as NULLs are distinct.
+func (r *resourceCore) checkBatchUniques(rows []map[string]any) error {
+	for _, u := range r.writes.uniques {
+		first := make(map[string]int, len(rows))
+		for i, row := range rows {
+			id, held, err := r.uniqueIdentity(u, row)
+			if err != nil {
+				err = fmt.Errorf("quarry: %s: create row %d: %w", r.table, i, err)
+				return err
+			}
+			if !held {
+				continue
+			}
+			earlier, dup := first[id]
+			if dup {
+				err = duplicateRows(earlier, i, u.name)
+				return err
+			}
+			first[id] = i
+		}
+	}
+	return nil
+}
+
+// uniqueIdentity is the identity of row's values of u's columns: their
+// canonical texts, encoded as one JSON array; false when one is NULL.
+func (r *resourceCore) uniqueIdentity(u uniqueConstraint, row map[string]any) (string, bool, error) {
+	texts := make([]string, len(u.columns))
+	for i, column := range u.columns {
+		info := r.columnTypeInfo(column)
+		scalar, present, err := core.StoredScalarOf(info, row[column])
+		if err != nil {
+			err = fmt.Errorf("unique constraint %s: column %s: %w", u.name, column, err)
+			return "", false, err
+		}
+		if !present {
+			return "", false, nil
+		}
+		texts[i], err = scalar.CanonicalText(info)
+		if err != nil {
+			err = fmt.Errorf("unique constraint %s: column %s: %w", u.name, column, err)
+			return "", false, err
+		}
+	}
+	encoded, err := json.Marshal(texts)
+	if err != nil {
+		return "", false, err
+	}
+	identity := string(encoded)
+	return identity, true, nil
+}
+
+// duplicateRows is E2097 for rows earlier and later of one batch sharing a
+// key, or the values of the unique constraint named constraint: its index
+// the later row, and its details both rows and the constraint.
+func duplicateRows(earlier, later int, constraint string) error {
+	shared := "a key"
+	opts := []core.ErrorOption{core.WithIndex(later), core.WithDetail(core.DetailRows, []int{earlier, later})}
+	if constraint != "" {
+		shared = fmt.Sprintf("the values of unique constraint %s", constraint)
+		opts = append(opts, core.WithDetail(core.DetailConstraint, constraint))
+	}
+	err := core.NewError(ECodeDuplicateBatchRows, fmt.Sprintf("rows %d and %d of the batch share %s", earlier, later, shared), opts...)
+	return err
+}
+
+// createSink keeps a create's rows (backend.InsertSink), each in the
+// position of its request: by the order of the parts under DatabaseKeys,
+// whose rows the executor hands in the request's order, and by the key
+// identity composeCreate gave its request otherwise.
+type createSink[T any] struct {
+	r         *Resource[T]
+	byID      map[string]int
+	created   []T
+	filled    []bool
+	reread    []bool
+	relations int64
+}
+
+func newCreateSink[T any](r *Resource[T], c composedCreate) *createSink[T] {
+	n := len(c.req.Rows)
+	s := &createSink[T]{r: r, created: make([]T, n), filled: make([]bool, n), reread: make([]bool, n)}
+	if c.ids != nil {
+		s.byID = make(map[string]int, len(c.ids))
+		for i, id := range c.ids {
+			s.byID[id] = i
+		}
+	}
+	return s
+}
+
+func (s *createSink[T]) Inserted(first int, rows backend.Rows) error {
+	items, err := s.r.scanRowsOver(rows, nil, len(s.created)-first)
+	if err != nil {
+		return err
+	}
+	for j, item := range items {
+		at := first + j
+		if s.byID != nil {
+			at, err = s.position(item)
+			if err != nil {
+				return err
+			}
+		}
+		if at >= len(s.created) || s.filled[at] {
+			err = fmt.Errorf("quarry: %s: the insert returned row %d twice or past its %d rows", s.r.table, at, len(s.created))
+			return err
+		}
+		s.created[at], s.filled[at] = item, true
+	}
+	return nil
+}
+
+// position is the request item's key names (byID).
+func (s *createSink[T]) position(item T) (int, error) {
+	id, err := s.r.rowKey(item)
+	if err != nil {
+		return 0, err
+	}
+	at, ok := s.byID[id]
+	if !ok {
+		err = fmt.Errorf("quarry: %s: the insert returned a row of a key no request names", s.r.table)
+		return 0, err
+	}
+	return at, nil
+}
+
+func (s *createSink[T]) Keys() ([]core.Key, error) {
+	err := s.complete()
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.r.keys(s.created)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := s.r.ownerKeys(keys)
+	return owners, err
+}
+
+func (s *createSink[T]) RelationRows(n int64) { s.relations += n }
+
+// Reread replaces each inserted row by its key with the row read again.
+func (s *createSink[T]) Reread(rows backend.Rows) error {
+	items, err := s.r.scanRowsOver(rows, nil, len(s.created))
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]int, len(s.created))
+	for i, item := range s.created {
+		id, err := s.r.rowKey(item)
+		if err != nil {
+			return err
+		}
+		byID[id] = i
+	}
+	for _, item := range items {
+		id, err := s.r.rowKey(item)
+		if err != nil {
+			return err
+		}
+		at, ok := byID[id]
+		if !ok {
+			err = fmt.Errorf("quarry: %s: the reread returned a row the insert did not", s.r.table)
+			return err
+		}
+		s.created[at], s.reread[at] = item, true
+	}
+	return nil
+}
+
+// Admitted refuses a create under a policy unless Reread returned every
+// row: the first it did not is E2085.
+func (s *createSink[T]) Admitted() error {
+	refused := slices.Index(s.reread, false)
+	if refused < 0 {
+		return nil
+	}
+	err := core.NewError(patch.ECodePatchPolicyValue, "the scope's policy does not admit the created row", core.WithIndex(refused))
+	return err
+}
+
+func (s *createSink[T]) Reset() {
+	clear(s.created)
+	clear(s.filled)
+	clear(s.reread)
+	s.relations = 0
+}
+
+// complete refuses an insert that returned fewer rows than it was asked
+// to write.
+func (s *createSink[T]) complete() error {
+	missing := slices.Index(s.filled, false)
+	if missing < 0 {
+		return nil
+	}
+	err := fmt.Errorf("quarry: %s: the insert returned no row for create row %d", s.r.table, missing)
+	return err
+}
+
+func (s *createSink[T]) result() (CreateResult[T], error) {
+	err := s.complete()
+	if err != nil {
+		return CreateResult[T]{}, err
+	}
+	result := CreateResult[T]{Created: s.created, RelationRows: s.relations}
+	return result, nil
+}

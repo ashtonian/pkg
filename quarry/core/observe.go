@@ -65,7 +65,8 @@ const (
 	// OperationGet reads rows by their keys (quarry.Resource.Get,
 	// GetPartial, GetMany): a list's stages, reported under it.
 	OperationGet Operation = "get"
-	// OperationCreate inserts a row from a create body.
+	// OperationCreate inserts rows (quarry.Resource.Create): their
+	// inserts, then their pairs and the reread.
 	OperationCreate Operation = "create"
 	// OperationReplace sets every replaceable field of a row from a
 	// replace body.

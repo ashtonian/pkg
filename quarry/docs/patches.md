@@ -172,7 +172,7 @@ res, err := products.Update(ctx, parsed, quarry.ByID(id),
 	quarry.Scope{Tenant: tenantID, Policy: policy},
 	quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 if err != nil {
-	/* ErrNoTarget, ErrKeyInvalid, ErrUpdateScope, ErrTenantRequired, ErrTenantInvalid or a patch error,
+	/* ErrNoTarget, ErrKeyInvalid, ErrWriteScope, ErrTenantRequired, ErrTenantInvalid or a patch error,
 	   built before any statement; or a *StatementError, the database's: the row and membership
 	   changes are rolled back together */
 }
@@ -199,7 +199,7 @@ The rows `Owner` returns are the rows the scope admits. Zero rows means the targ
 | `Increment(column)` | Set the integer `column` to one more than it holds on every row the update writes — a counter the server moves; `RETURNING` reports the moved value. Repeat for each counter; composes with the stamps. A lifecycle column is refused |
 | `WithLimits(l)` | Bound the call's rows, over the resource's `WriteLimits` limit by limit: a target naming more keys than `l.MaxRows`, or a filter matching more rows, fails with `ErrTooManyRows` and writes nothing ([write limits](schema-configuration.md#write-limits)) |
 | `SkipUnchanged()` | Update only the target rows the patch's columns change, so a row the patch leaves as it is keeps its stamp and counters and `RETURNING` omits it; `plan.Current` reads every target row. See [Skipping unchanged rows](#skipping-unchanged-rows) |
-| `Scope.Governance`, `Scope.IncludeDeleted` | Refused with `ErrUpdateScope`: an update reaches only its own tenant's live rows |
+| `Scope.Governance`, `Scope.IncludeDeleted` | Refused with `ErrWriteScope`: an update reaches only its own tenant's live rows |
 
 The options are typed by the writes they apply to: `Stamp`, `StampSQL` and `WithLimits` are `WriteOption`s, which every write takes, and `Increment` and `SkipUnchanged` are `UpdateOption`s, which `Update`, `UpdateBatch`, `BuildUpdate` and `BuildUpdateBatch` take; a `CreateOption` or `DeleteOption` configures only its own verb. The compiler refuses an option a call does not take.
 

@@ -18,8 +18,8 @@ import (
 // table's row type: each value converted by its column's own type, so the
 // statement binds one parameter and its text names the columns alone,
 // whatever the rows' number (pgInsertRows).
-func (d PostgresDialect) InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, bind func(any) string) (string, error) {
-	insertRows, err := pgInsertRows(d, table, columns, types, rows, bind)
+func (d PostgresDialect) InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
+	insertRows, err := pgInsertRows(d, table, columns, types, rows, exprs, bind)
 	return insertRows, err
 }
 
@@ -32,8 +32,8 @@ func (PostgresDialect) ReturnsInsertOrder() bool { return true }
 
 // InsertRows is PostgresDialect.InsertRows: CockroachDB reads the same
 // SQL.
-func (d CockroachDialect) InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, bind func(any) string) (string, error) {
-	insertRows, err := pgInsertRows(d, table, columns, types, rows, bind)
+func (d CockroachDialect) InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
+	insertRows, err := pgInsertRows(d, table, columns, types, rows, exprs, bind)
 	return insertRows, err
 }
 
@@ -47,11 +47,12 @@ func (CockroachDialect) ReturnsInsertOrder() bool { return false }
 // pgInsertRows renders rows as the SELECT an INSERT INTO table (columns)
 // writes: the columns of json_populate_recordset(NULL::table, document),
 // the document a JSON array of an object per row holding each column's
-// value (pgRecordValue). The row type is the table's, so each value is
-// read by its column's type, a domain's or an enum's included, as an
-// assignment reads it. A document written to a column that keeps text
-// (postgresFamily.keepsText) is its JSON text, as an update binds it.
-func pgInsertRows(d postgresFamily, table string, columns []string, types []core.TypeInfo, rows [][]any, bind func(any) string) (string, error) {
+// value (pgRecordValue), and then exprs. The row type is the table's, so
+// each value is read by its column's type, a domain's or an enum's
+// included, as an assignment reads it. A document written to a column that
+// keeps text (postgresFamily.keepsText) is its JSON text, as an update
+// binds it.
+func pgInsertRows(d postgresFamily, table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	asText := make([]bool, len(columns))
 	for j, column := range columns {
 		keeps, err := d.keepsText(table, column)
@@ -95,10 +96,11 @@ func pgInsertRows(d postgresFamily, table string, columns []string, types []core
 		doc.WriteByte('}')
 	}
 	doc.WriteByte(']')
-	selected := make([]string, len(columns))
+	selected := make([]string, len(columns), len(columns)+len(exprs))
 	for i, column := range columns {
 		selected[i] = d.QuoteIdent(column)
 	}
+	selected = append(selected, exprs...)
 	source := "SELECT " + strings.Join(selected, ", ") + " FROM json_populate_recordset(NULL::" + quoteTable(d, table) + ", " + bind(doc.String()) + "::json)"
 	return source, nil
 }
@@ -230,8 +232,8 @@ func pgValuerMember(value any) (json.RawMessage, error) {
 }
 
 // InsertRows renders rows as a VALUES list, a parameter per value, each
-// as its column stores it (MarshalValue).
-func (d SQLiteDialect) InsertRows(_ string, columns []string, types []core.TypeInfo, rows [][]any, bind func(any) string) (string, error) {
+// as its column stores it (MarshalValue), then exprs.
+func (d SQLiteDialect) InsertRows(_ string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	var b strings.Builder
 	b.WriteString("VALUES ")
 	for i, row := range rows {
@@ -253,6 +255,9 @@ func (d SQLiteDialect) InsertRows(_ string, columns []string, types []core.TypeI
 				b.WriteString(", ")
 			}
 			b.WriteString(bind(stored))
+		}
+		for _, expr := range exprs {
+			b.WriteString(", " + expr)
 		}
 		b.WriteByte(')')
 	}

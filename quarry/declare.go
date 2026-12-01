@@ -113,6 +113,13 @@ func (k keySource) bodyColumns(pk []string, tenant string) []string {
 	if source != KeySourceClient {
 		return nil
 	}
+	columns := scopedKeyColumns(pk, tenant)
+	return columns
+}
+
+// scopedKeyColumns are the key columns pk but tenant, which the scope
+// fills: those a create body or a KeyGenerator gives.
+func scopedKeyColumns(pk []string, tenant string) []string {
 	var columns []string
 	for _, column := range pk {
 		if column != tenant {
@@ -282,7 +289,7 @@ func Operations(ops ...Operation) ResourceOption {
 // servedOperations are the verbs a resource serves a client, in the order
 // the schema document lists them.
 func servedOperations() []Operation {
-	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationUpdate}
+	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationCreate, OperationUpdate}
 	return ops
 }
 

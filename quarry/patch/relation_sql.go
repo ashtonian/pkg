@@ -105,20 +105,9 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 		return nil, err
 	}
 	rel := op.Schema
-	if rel.TenantColumn != "" && opts.TenantValue == nil && !opts.Unscoped {
-		err = fmt.Errorf("relation junction %s is tenant-scoped (%s): set TenantValue or Unscoped", rel.JoinTable, rel.TenantColumn)
+	err = opts.check(op.Field, rel)
+	if err != nil {
 		return nil, err
-	}
-	if rel.TargetTable != "" {
-		if opts.Owner.Table == "" || len(opts.Owner.Key) == 0 || opts.TargetVisible == nil {
-			err = fmt.Errorf("relation %s: a membership change through a target needs the owner table and the target's visibility", op.Field)
-			return nil, err
-		}
-		if len(opts.Owner.Key) != len(rel.SourceColumns) {
-			err = fmt.Errorf("relation %s: the owner key (%s) does not pair with the source columns (%s)",
-				op.Field, strings.Join(opts.Owner.Key, ", "), strings.Join(rel.SourceColumns, ", "))
-			return nil, err
-		}
 	}
 	owners, err := relationKeys(ownerKeys, rel.SourceColumns, rel.SourceTypes)
 	if err != nil {
@@ -152,6 +141,30 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 		stmts = append(stmts, st)
 	}
 	return stmts, nil
+}
+
+// check refuses options a relation's statements cannot be rendered with: a
+// tenant-scoped pair table without TenantValue (or Unscoped), and a
+// relation through a target table without the owner table, an owner key
+// pairing with its source columns, and the target's visibility.
+func (opts RenderRelationOpOptions) check(field string, rel *core.RelationSchema) error {
+	if rel.TenantColumn != "" && opts.TenantValue == nil && !opts.Unscoped {
+		err := fmt.Errorf("relation junction %s is tenant-scoped (%s): set TenantValue or Unscoped", rel.JoinTable, rel.TenantColumn)
+		return err
+	}
+	if rel.TargetTable == "" {
+		return nil
+	}
+	if opts.Owner.Table == "" || len(opts.Owner.Key) == 0 || opts.TargetVisible == nil {
+		err := fmt.Errorf("relation %s: a membership change through a target needs the owner table and the target's visibility", field)
+		return err
+	}
+	if len(opts.Owner.Key) != len(rel.SourceColumns) {
+		err := fmt.Errorf("relation %s: the owner key (%s) does not pair with the source columns (%s)",
+			field, strings.Join(opts.Owner.Key, ", "), strings.Join(rel.SourceColumns, ", "))
+		return err
+	}
+	return nil
 }
 
 // Check refuses a membership change no store applies: one without a valid
@@ -275,6 +288,12 @@ type RelationDialect interface {
 	// (core.PairRows), and the conditions the statement's own are ANDed
 	// after.
 	RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
+	// RelationPairRows renders the rows an insert into rel.JoinTable
+	// selects for pairs, each a key of rel.SourceColumns followed by one of
+	// rel.TargetColumns, bound as one set whatever its size, as
+	// RelationRows renders its own: the pairs of owners that each relate
+	// their own targets, which a create writes.
+	RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
 }
 
 // relationRenderer renders one membership change's statements.
@@ -284,6 +303,87 @@ type relationRenderer struct {
 	opts           RenderRelationOpOptions
 	owners, values []core.Key
 	hasTenant      bool
+}
+
+// RelationPairs are the pairs a create writes of one relation: each owner,
+// a created row's key as its table holds it, with its own targets, values
+// as RelationPatchOp.Values holds them.
+type RelationPairs struct {
+	Field  string
+	Schema *core.RelationSchema
+	// Owners are the owners' keys and Targets each owner's targets, by
+	// position: Targets[i] are Owners[i]'s.
+	Owners  []core.Key
+	Targets [][]any
+}
+
+// RenderRelationPairs renders the one statement that writes pairs, every
+// owner with each of its own targets, ON CONFLICT DO NOTHING: an add of
+// each owner's values, for owners that do not share them. The pairs bind
+// as one set (RelationDialect.RelationPairRows), so the statement's
+// parameters do not grow with the pairs. Through a target table
+// (RelationSchema.TargetTable) a pair is written only for a visible target
+// row, with the owner row's and the target row's keys as they hold them,
+// each equated with the pair's as a statement equating them compares
+// them:
+//
+//	INSERT INTO j (source, target [, tenant])
+//	SELECT owner__.key, target__.key [, owner__.tenant | target__.tenant]
+//	FROM <pairs> , owners owner__, targets target__
+//	WHERE <owner__.key = pair source> [AND owner__.tenant = t] AND <target__.key = pair target> <visible>
+//
+// No pair needs no statement, and the rendered statement is empty. It
+// refuses what RenderRelationOp refuses of an add.
+func RenderRelationPairs(p RelationPairs, d RelationDialect, opts RenderRelationOpOptions) (RenderedRelationStatement, error) {
+	rel := p.Schema
+	if rel == nil {
+		err := errors.New("patch: relation pairs have nil schema")
+		return RenderedRelationStatement{}, err
+	}
+	err := rel.Check()
+	if err != nil {
+		err = fmt.Errorf("patch: relation %s: %w", p.Field, err)
+		return RenderedRelationStatement{}, err
+	}
+	err = opts.check(p.Field, rel)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
+	if len(p.Owners) != len(p.Targets) {
+		err = fmt.Errorf("patch: relation %s: %d owners for %d target sets", p.Field, len(p.Owners), len(p.Targets))
+		return RenderedRelationStatement{}, err
+	}
+	var pairs []core.Key
+	for i, owner := range p.Owners {
+		if len(p.Targets[i]) == 0 {
+			continue
+		}
+		op := RelationPatchOp{Field: p.Field, Schema: rel, Verb: RelationVerbAdd, Values: p.Targets[i]}
+		targets, err := op.TargetKeys()
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
+		for _, target := range targets {
+			pairs = append(pairs, slices.Concat(owner, target))
+		}
+	}
+	if len(pairs) == 0 {
+		return RenderedRelationStatement{}, nil
+	}
+	columns := slices.Concat(rel.SourceColumns, rel.TargetColumns)
+	types := slices.Concat(rel.SourceTypes, rel.TargetTypes)
+	pairs, err = relationKeys(pairs, columns, types)
+	if err != nil {
+		err = fmt.Errorf("patch: relation %s: pairs: %w", p.Field, err)
+		return RenderedRelationStatement{}, err
+	}
+	r := relationRenderer{rel: rel, d: d, opts: opts, hasTenant: rel.TenantColumn != "" && !opts.Unscoped}
+	st, err := r.insertPairs(pairs)
+	if err != nil {
+		err = fmt.Errorf("relation %s: %w", p.Field, err)
+		return RenderedRelationStatement{}, err
+	}
+	return st, nil
 }
 
 // statement accumulates one statement's arguments, numbering placeholders
@@ -493,30 +593,12 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	var sb strings.Builder
 	sb.WriteString("INSERT INTO " + q(rel.JoinTable) + " (" + cols + ") SELECT ")
 	if rel.TargetTable == "" {
-		var tenant *core.PairTenant
-		if r.hasTenant {
-			tenant = &core.PairTenant{Value: r.opts.TenantValue}
-		}
-		rows, err := r.d.RelationRows(rel, r.owners, r.values, tenant, s.bind)
+		rows, err := r.d.RelationRows(rel, r.owners, r.values, r.pairTenant(), s.bind)
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
-		pair := newPair{sources: unheldKeys(rows.Sources), targets: unheldKeys(rows.Targets), tenant: rows.Tenant}
-		sb.WriteString(pair.selectList() + rows.From)
-		where := rows.Where
-		held, err := r.held(pair)
-		if err != nil {
-			return RenderedRelationStatement{}, err
-		}
-		if held != "" {
-			where = append(slices.Clip(where), "NOT "+held)
-		}
-		if len(where) > 0 {
-			sb.WriteString(" WHERE " + strings.Join(where, " AND "))
-		}
-		sb.WriteString(" ON CONFLICT DO NOTHING")
-		renderedRelationStatement := RenderedRelationStatement{SQL: sb.String(), Args: s.args}
-		return renderedRelationStatement, nil
+		st, err := r.insertRows(s, &sb, rows)
+		return st, err
 	}
 
 	owner := func(name string) string {
@@ -529,15 +611,11 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	}
 	pair := newPair{sources: keyColumns(r.opts.Owner.Table, owner, r.opts.Owner.Key), targets: keyColumns(rel.TargetTable, target, rel.TargetKeys)}
 	if r.hasTenant {
-		switch {
-		case r.opts.Owner.Tenant != "":
-			pair.tenant = owner(r.opts.Owner.Tenant)
-		case rel.TargetTenant != "":
-			pair.tenant = target(rel.TargetTenant)
-		default:
-			err := fmt.Errorf("relation junction %s is tenant-scoped, but neither its owners nor its targets hold a tenant", rel.JoinTable)
+		tenant, err := r.joinedTenant(owner, target)
+		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
+		pair.tenant = tenant
 	}
 	sb.WriteString(pair.selectList())
 	sb.WriteString(" FROM " + q(r.opts.Owner.Table) + " " + relationOwner + ", " + q(rel.TargetTable) + " " + relationTarget)
@@ -573,6 +651,164 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	sb.WriteString(" ON CONFLICT DO NOTHING")
 	renderedRelationStatement := RenderedRelationStatement{SQL: sb.String(), Args: s.args}
 	return renderedRelationStatement, nil
+}
+
+// pairTenant is the tenant an insert without a target table writes every
+// pair for, nil when the pair table holds none.
+func (r relationRenderer) pairTenant() *core.PairTenant {
+	if !r.hasTenant {
+		return nil
+	}
+	tenant := &core.PairTenant{Value: r.opts.TenantValue}
+	return tenant
+}
+
+// insertRows ends sb, an insert's head and SELECT, with the pairs rows
+// renders, which no table holds: their select list and FROM, the pairs
+// the pair table holds under another spelling left out (held), ON
+// CONFLICT DO NOTHING.
+func (r relationRenderer) insertRows(s *statement, sb *strings.Builder, rows core.PairRows) (RenderedRelationStatement, error) {
+	pair := newPair{sources: unheldKeys(rows.Sources), targets: unheldKeys(rows.Targets), tenant: rows.Tenant}
+	sb.WriteString(pair.selectList() + rows.From)
+	where := rows.Where
+	held, err := r.held(pair)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
+	if held != "" {
+		where = append(slices.Clip(where), "NOT "+held)
+	}
+	if len(where) > 0 {
+		sb.WriteString(" WHERE " + strings.Join(where, " AND "))
+	}
+	sb.WriteString(" ON CONFLICT DO NOTHING")
+	renderedRelationStatement := RenderedRelationStatement{SQL: sb.String(), Args: s.args}
+	return renderedRelationStatement, nil
+}
+
+// insertPairs is insert for pairs, each an owner's key followed by one of
+// its targets' (RenderRelationPairs). Without a target table the pairs are
+// the rows the dialect renders for them (RelationDialect.RelationPairRows);
+// through one they are joined with the owner rows and the visible target
+// rows, whose keys the pairs are written with.
+func (r relationRenderer) insertPairs(pairs []core.Key) (RenderedRelationStatement, error) {
+	rel := r.rel
+	s := &statement{d: r.d}
+	q := r.d.QuoteIdent
+	cols := columnList(q, rel.SourceColumns) + ", " + columnList(q, rel.TargetColumns)
+	if r.hasTenant {
+		cols += ", " + q(rel.TenantColumn)
+	}
+	var sb strings.Builder
+	sb.WriteString("INSERT INTO " + q(rel.JoinTable) + " (" + cols + ") SELECT ")
+	if rel.TargetTable == "" {
+		rows, err := r.d.RelationPairRows(rel, pairs, r.pairTenant(), s.bind)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
+		st, err := r.insertRows(s, &sb, rows)
+		return st, err
+	}
+	rows, err := r.d.RelationPairRows(rel, pairs, nil, s.bind)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
+	owner := func(name string) string {
+		owner := r.qualified(relationOwner, name)
+		return owner
+	}
+	target := func(name string) string {
+		target := r.qualified(relationTarget, name)
+		return target
+	}
+	ownerKeys := keyColumns(r.opts.Owner.Table, owner, r.opts.Owner.Key)
+	targetKeys := keyColumns(rel.TargetTable, target, rel.TargetKeys)
+	pair := newPair{sources: ownerKeys, targets: targetKeys}
+	if r.hasTenant {
+		pair.tenant, err = r.joinedTenant(owner, target)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
+	}
+	sb.WriteString(pair.selectList())
+	sb.WriteString(rows.From + ", " + q(r.opts.Owner.Table) + " " + relationOwner + ", " + q(rel.TargetTable) + " " + relationTarget)
+	conds := slices.Clip(rows.Where)
+	pairSources := pairedColumns(rel.JoinTable, rel.SourceColumns, rows.Sources)
+	ownerJoin, err := equalities(r.d, ownerKeys, pairSources, rel.SourceTypes)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
+	conds = append(conds, ownerJoin...)
+	if r.hasTenant && r.opts.Owner.Tenant != "" {
+		tenant, err := s.tenant(r.opts.TenantValue)
+		if err != nil {
+			return RenderedRelationStatement{}, err
+		}
+		conds = append(conds, owner(r.opts.Owner.Tenant)+" = "+tenant)
+	}
+	pairTargets := pairedColumns(rel.JoinTable, rel.TargetColumns, rows.Targets)
+	targetJoin, err := equalities(r.d, targetKeys, pairTargets, rel.TargetTypes)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
+	conds = append(conds, targetJoin...)
+	sb.WriteString(" WHERE " + strings.Join(conds, " AND "))
+	visible, err := r.opts.TargetVisible(relationTarget, s.bind)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
+	sb.WriteString(visible)
+	held, err := r.held(pair)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
+	if held != "" {
+		sb.WriteString(" AND NOT " + held)
+	}
+	sb.WriteString(" ON CONFLICT DO NOTHING")
+	renderedRelationStatement := RenderedRelationStatement{SQL: sb.String(), Args: s.args}
+	return renderedRelationStatement, nil
+}
+
+// joinedTenant is what an insert through a target table writes a pair's
+// tenant column from: the owner row's tenant, or the target row's when
+// the owners hold none.
+func (r relationRenderer) joinedTenant(owner, target func(string) string) (string, error) {
+	rel := r.rel
+	switch {
+	case r.opts.Owner.Tenant != "":
+		tenant := owner(r.opts.Owner.Tenant)
+		return tenant, nil
+	case rel.TargetTenant != "":
+		tenant := target(rel.TargetTenant)
+		return tenant, nil
+	}
+	err := fmt.Errorf("relation junction %s is tenant-scoped, but neither its owners nor its targets hold a tenant", rel.JoinTable)
+	return "", err
+}
+
+// pairedColumns are exprs, the expressions a pair's rows read columns of
+// table by, as key columns of table.
+func pairedColumns(table string, columns, exprs []string) []core.KeyColumn {
+	keys := make([]core.KeyColumn, len(columns))
+	for i, c := range columns {
+		keys[i] = core.KeyColumn{Table: table, Column: c, Expr: exprs[i]}
+	}
+	return keys
+}
+
+// equalities equate key columns left and right, typed by types, position
+// by position, as a statement equating them compares them (equatedRows).
+func equalities(d RelationDialect, left, right []core.KeyColumn, types []core.TypeInfo) ([]string, error) {
+	l, rr, err := equatedRows(d, left, right, types)
+	if err != nil {
+		return nil, err
+	}
+	conds := make([]string, len(l))
+	for i := range l {
+		conds[i] = l[i] + " = " + rr[i]
+	}
+	return conds, nil
 }
 
 // newPair is what an insert's select list writes a pair's columns from:

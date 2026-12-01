@@ -166,6 +166,20 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		}
 		return merge
 	}
+	create := func(body string) func(*testing.T) error {
+		create := func(*testing.T) error {
+			_, err := items.ParseCreate([]byte(body))
+			return err
+		}
+		return create
+	}
+	createBatch := func(body string) func(*testing.T) error {
+		createBatch := func(*testing.T) error {
+			_, err := items.ParseCreateBatch([]byte(body))
+			return err
+		}
+		return createBatch
+	}
 	parsed := func(t *testing.T, body string) *patch.ParsedPatch {
 		t.Helper()
 		p, err := items.ParsePatch([]byte(body))
@@ -346,6 +360,16 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		}},
 		core.CodeSchemaEncodingFailed: {noField: "a schema document the server could not encode"},
 		core.CodeSchemaViewFailed:     {noField: "a view function the server could not run"},
+		core.CodeRequiredMember: {requests: []fieldRequest{
+			{"create", create(`{"name":"a"}`), "id"},
+			{"batch row", createBatch(`[{"id":1},{"name":"a"}]`), "id"},
+		}},
+		core.CodeMemberNotWritable: {requests: []fieldRequest{
+			{"create", create(`{"id":1,"owner":"00000000-0000-0000-0000-000000000001"}`), "owner"},
+			{"batch row", createBatch(`[{"id":1},{"id":2,"count":"3"}]`), "count"},
+		}},
+		core.CodeTooManyCreateRows:  {noField: "the batch's row count"},
+		core.CodeDuplicateBatchRows: {noField: "two rows of the batch, which details.rows names, sharing a key or every column of a unique constraint"},
 	}
 	return rules
 }

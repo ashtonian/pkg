@@ -188,7 +188,7 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 		}, `Unique constraint "u" names the key's columns, which the key holds unique already`},
 		{"two constraints of one set of columns", define(quarry.Unique("a", "title", "kind"), quarry.Unique("b", "kind", "title")), `Unique constraints "a" and "b" name the same columns`},
 		{"a negative limit", define(quarry.WriteLimits(quarry.Limits{MaxRows: -1})), `WriteLimits: MaxRows -1 and MaxParameters 0 must not be negative`},
-		{"an operation not served", define(quarry.Operations(quarry.OperationCreate)), `Operations: the resource serves no "create" operation`},
+		{"an operation not served", define(quarry.Operations(quarry.OperationReplace)), `Operations: the resource serves no "replace" operation`},
 		{"an operation named twice", define(quarry.Operations(quarry.OperationList, quarry.OperationList)), `Operations: "list" is named twice`},
 		{"two writability words", func() error {
 			_, err := quarry.Define[twoWords]("rows")
@@ -211,7 +211,7 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 // and the verbs that take each field.
 func TestSchema_StatesTheWrites(t *testing.T) {
 	doc := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"), quarry.DefaultFunc("note", func(context.Context) (any, error) { return nil, nil }))...).Schema()
-	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet, quarry.OperationUpdate}, doc.Operations)
+	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet, quarry.OperationCreate, quarry.OperationUpdate}, doc.Operations)
 	assert.Equal(t, quarry.KeySourceClient, doc.KeySource)
 
 	require.NotNil(t, doc.Create)

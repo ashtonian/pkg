@@ -295,17 +295,69 @@ func pgRelationRows(d postgresFamily, rel *core.RelationSchema, owners, values [
 	for i, c := range rel.TargetColumns {
 		rows.Targets[i] = qualified(d, "v", c)
 	}
-	if tenant != nil {
-		value := tenant.Value
-		if value != nil {
-			var err error
-			value, err = d.param(core.TypeOf(reflect.TypeOf(value)), value)
-			if err != nil {
-				err = fmt.Errorf("tenant: %w", err)
-				return core.PairRows{}, err
-			}
-		}
-		rows.Tenant = pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)
+	rows.Tenant, err = pgPairTenant(d, rel, tenant, bind)
+	if err != nil {
+		return core.PairRows{}, err
 	}
 	return rows, nil
+}
+
+// RelationPairRows reads the pairs back as rows of the pair table's source
+// and target columns, each column's values one parameter typed as its
+// column, as RelationRows reads owners and values.
+func (d PostgresDialect) RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	pairRows, err := pgRelationPairRows(d, rel, pairs, tenant, bind)
+	return pairRows, err
+}
+
+func pgRelationPairRows(d postgresFamily, rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	columns := slices.Concat(rel.SourceColumns, rel.TargetColumns)
+	types := slices.Concat(rel.SourceTypes, rel.TargetTypes)
+	read := aliasColumns(d, "")
+	set, err := newKeySet(rel.JoinTable, read, columns, types, pairs)
+	if err != nil {
+		err = fmt.Errorf("pairs: %w", err)
+		return core.PairRows{}, err
+	}
+	pairRows, err := set.pgRows(d, "p", columns, bind)
+	if err != nil {
+		err = fmt.Errorf("pairs: %w", err)
+		return core.PairRows{}, err
+	}
+	rows := core.PairRows{
+		Sources: make([]string, len(rel.SourceColumns)),
+		Targets: make([]string, len(rel.TargetColumns)),
+		From:    " FROM " + pairRows,
+	}
+	for i, c := range rel.SourceColumns {
+		rows.Sources[i] = qualified(d, "p", c)
+	}
+	for i, c := range rel.TargetColumns {
+		rows.Targets[i] = qualified(d, "p", c)
+	}
+	rows.Tenant, err = pgPairTenant(d, rel, tenant, bind)
+	if err != nil {
+		return core.PairRows{}, err
+	}
+	return rows, nil
+}
+
+// pgPairTenant is the tenant every pair is written for, bound as one
+// parameter typed as rel's tenant column (pgColumnTyped); empty without
+// one.
+func pgPairTenant(d postgresFamily, rel *core.RelationSchema, tenant *core.PairTenant, bind func(any) string) (string, error) {
+	if tenant == nil {
+		return "", nil
+	}
+	value := tenant.Value
+	if value != nil {
+		var err error
+		value, err = d.param(core.TypeOf(reflect.TypeOf(value)), value)
+		if err != nil {
+			err = fmt.Errorf("tenant: %w", err)
+			return "", err
+		}
+	}
+	typed := pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)
+	return typed, nil
 }

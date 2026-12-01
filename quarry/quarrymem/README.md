@@ -1,6 +1,6 @@
 # quarry/quarrymem
 
-quarry's in-memory provider, a module of its own: `github.com/ashtonian/pkg/quarry/quarrymem`. It holds every table in the process and needs no database, no file and no driver, so it runs wherever Go builds, `GOOS=wasip1 GOARCH=wasm` with no filesystem included. `Open` opens an empty database (`Database`) and the provider on it. Each resource built on the provider (`quarry.New(p, …)`) declares its table to the database: its key, every column of its type, and the pair table of each many-to-many relation it filters by or patches. The application writes rows with `Put` and `Delete`, alone or in a transaction of its own (`Begin`, `Txn`), and the resources list, facet and update them through the API every provider has, each request evaluated in Go under the rules the SQL providers render.
+quarry's in-memory provider, a module of its own: `github.com/ashtonian/pkg/quarry/quarrymem`. It holds every table in the process and needs no database, no file and no driver, so it runs wherever Go builds, `GOOS=wasip1 GOARCH=wasm` with no filesystem included. `Open` opens an empty database (`Database`) and the provider on it. Each resource built on the provider (`quarry.New(p, …)`) declares its table to the database: its key, every column of its type, and the pair table of each many-to-many relation it filters by or patches. The application writes rows with `Put` and `Delete`, alone or in a transaction of its own (`Begin`, `Txn`), and the resources list, facet, get, create and update them through the API every provider has, each request evaluated in Go under the rules the SQL providers render.
 
 The provider's API is the one every quarry provider has: [`quarrysql`](../quarrysql/README.md) is SQLite's, [`quarrypgx`](../quarrypgx/README.md) PostgreSQL's, and [`quarryprovider`](../quarryprovider/README.md) opens whichever an application's configuration names among those its binary links (`Choice`). Providers are alternatives chosen at startup for different runtime requirements ([choosing a provider](../docs/providers.md)): quarry never moves data between them or runs one beside another. The memory provider serves a process whose data lives and dies with it — a test suite, an embedded tool, a WebAssembly module, a demonstration — and refuses what only SQL can do (`quarry.ErrUnsupported`): SQL builders, `Query`, full-text search, computed columns (`quarry.ReadExpr`), `StampSQL` and raw SQL policy constraints.
 
@@ -38,7 +38,7 @@ A `Row` holds a value per column, each a Go value of the column's type as the ap
 ```mermaid
 flowchart LR
     app["Application: Put / Delete / Begin"] -->|"one writer at a time"| writer["write: copied trees"]
-    res["quarry.Resource (List / Facets / Update / UpdateBatch)"] -->|"composed request, sink"| exec["executor (this package)"]
+    res["quarry.Resource (List / Facets / Get / Create / Update / UpdateBatch)"] -->|"composed request, sink"| exec["executor (this package)"]
     exec -->|"reads"| snap["published snapshot: a B-tree per table"]
     exec -->|"updates"| writer
     writer -->|"commit: publish the next snapshot"| snap

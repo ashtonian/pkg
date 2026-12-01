@@ -102,7 +102,7 @@ func TestRootSentinels_OnePrefixShape(t *testing.T) {
 		{"a widening scope", run(func() error {
 			_, err := devices.BuildUpdate(rename, quarry.ByID("a"), quarry.Scope{Tenant: "1", IncludeDeleted: true})
 			return err
-		}), quarry.ErrUpdateScope},
+		}), quarry.ErrWriteScope},
 		{"another resource's patch", run(func() error { _, err := devices.BuildUpdate(foreign, quarry.ByID("a"), tenant); return err }), quarry.ErrForeign},
 		{"a taken name", quarry.RegisterResource(reg, other), quarry.ErrRegistered},
 	} {

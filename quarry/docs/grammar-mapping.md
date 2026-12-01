@@ -166,7 +166,8 @@ A quarry patch is RFC 7396 JSON Merge Patch (`application/merge-patch+json`, or 
 | Different patches per row, all or nothing | `BuildUpdateBatch`: a `RowUpdate` per key, each with an optional narrowing `Policy` such as a revision; one missing or stale target writes nothing (`ErrUpdateBatchTargets`) ([varied native update batches](operations.md#varied-native-update-batches)) | — | — : a custom `ListSerializer` update | — |
 | Relation membership | `{"tags":["red","blue"]}` replaces the set, JSON Patch `add` / `remove` on `/tags` change it ([change membership](relations.md#change-membership)) | — | — | `AddGroups`, `RemoveGroup` |
 | A counter or stamp the server moves | `quarry.Increment`, `quarry.Stamp`, `quarry.StampSQL` | — | — | `AddVersion(1)` |
-| Insert, upsert, delete | — : quarry compiles updates only | `POST` (`Prefer: resolution=merge-duplicates`, `on_conflict`), `PUT` for one row, `DELETE` with filters | — | `OnConflict()` upserts; `Delete().Where(…)` |
+| Insert | `Create` of one row or a batch of at most `MaxRows`, all or nothing: each row composed with its defaults, key, tenant, stamps and relation pairs, held to the scope's policy ([creates](writes.md#creates)) | `POST` of an object or an array | `create`; `many=True` creates a list | `Create()`, `CreateBulk()` |
+| Upsert, delete | — : quarry inserts and updates only | `POST` (`Prefer: resolution=merge-duplicates`, `on_conflict`), `PUT` for one row, `DELETE` with filters | — | `OnConflict()` upserts; `Delete().Where(…)` |
 
 ## Gaps
 
@@ -180,7 +181,7 @@ What quarry refuses that one of the others accepts:
 - **Repeated list parameters** (E2067) and repeated non-equality flat parameters (E2072), each of which another server might read as first or last.
 - **Search variants.** One search parameter per request, matched in the resource's mode: the whole query as one substring, not split into terms as DRF's is, or `plainto_tsquery` in the resource's language; no per-request mode or language, no phrase or web-search syntax, no DRF prefix (`^`, `=`, `$`, `@`).
 - **Nested rows and other aggregates.** `include` returns related keys, `expand` the related rows one hop away beside the page's rows rather than nested in each, `facets` counts; no rows two hops away, sums or averages.
-- **Writes other than updates.** No insert, upsert or delete; `move`, `copy`, `test` and writes of an array element other than an `add` at a native array's end apply to a Go value only (E2068 / E2070 in SQL).
+- **Upserts, deletes, and patch operations SQL cannot run.** No upsert or delete; `move`, `copy`, `test` and writes of an array element other than an `add` at a native array's end apply to a Go value only (E2068 / E2070 in SQL).
 
 What quarry offers that the cited documentation of the others does not:
 

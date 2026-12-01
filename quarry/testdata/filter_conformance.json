@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "714c415a70f4f39ec9242f1960093d6e",
+      "revision": "793a9eb642c4abbb549c4f9212451ca6",
       "key": [
         "id"
       ],
@@ -11,6 +11,7 @@
         "list",
         "facets",
         "get",
+        "create",
         "update"
       ],
       "key_source": "client",
@@ -61,7 +62,7 @@
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "5f7a4eba59790fa1bff46350c9deadd6",
+      "revision": "e08209ae10c4fcc4d1a46131743b7c31",
       "key": [
         "id"
       ],
@@ -69,6 +70,7 @@
         "list",
         "facets",
         "get",
+        "create",
         "update"
       ],
       "key_source": "client",
@@ -563,7 +565,7 @@
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "1dc681d8a3e48ec884a6ad1fd70185da",
+      "revision": "d0b64a81e7bce523081e44d3760515d8",
       "key": [
         "id"
       ],
@@ -571,6 +573,7 @@
         "list",
         "facets",
         "get",
+        "create",
         "update"
       ],
       "key_source": "client",
@@ -625,7 +628,7 @@
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "c2738d45d417c658fa07761f4d570e3e",
+      "revision": "714c29cbe2660efd051a019b7f3f46d9",
       "key": [
         "id"
       ],
@@ -633,6 +636,7 @@
         "list",
         "facets",
         "get",
+        "create",
         "update"
       ],
       "key_source": "client",

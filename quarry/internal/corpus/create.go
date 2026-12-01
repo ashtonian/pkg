@@ -1,0 +1,620 @@
+//go:build integration
+
+package corpus
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/dbtest"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
+)
+
+// The cases of Resource.Create: a row composed from its request, its
+// defaults, its key source, its tenant and its stamps; a batch's
+// conflicts, refusals and chunks; the pairs of its many-to-many relations.
+
+// createdItem is a row of cr_items, which declares every column a create
+// composes: a client key, a required member, a unique SKU, constant and
+// computed defaults, a create-only and a server-only member, the tenant,
+// the lifecycle columns and the soft-delete column.
+type createdItem struct {
+	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
+	TenantID  string     `json:"-"          db:"tenant_id"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,required"`
+	SKU       *string    `json:"sku"        db:"sku"        quarry:"filter,patch"`
+	State     string     `json:"state"      db:"state"      quarry:"filter,patch" enum:"open,closed"`
+	Rank      int64      `json:"rank"       db:"rank"       quarry:"filter,patch"`
+	Kind      *string    `json:"kind"       db:"kind"       quarry:"filter,create"`
+	Secret    *string    `json:"secret"     db:"secret"     quarry:"server"`
+	CreatedAt time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at" db:"updated_at"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+func createdItemID(item createdItem) string { return item.ID }
+
+// createdTag is a row of cr_tags, the target of cr_items' tags.
+type createdTag struct {
+	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
+	TenantID  string     `json:"-"          db:"tenant_id"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+// createdSKU is cr_items' unique constraint over sku.
+const createdSKU = "cr_items_sku"
+
+// createClock is the resource clock every create fixture stamps at.
+var createClock = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // a constant instant; time.Time has no constant form
+
+// createRank is the rank DefaultFunc gives a row that names none.
+const createRank = 7
+
+func createdItemTable() sqlTable {
+	table := sqlTable{name: "cr_items", key: []string{"id"}, columns: []sqlColumn{
+		column[string]("id"), column[string]("tenant_id").required(), column[string]("name").required(),
+		column[string]("sku"), column[string]("state").required(), column[int64]("rank").required(),
+		column[string]("kind"), column[string]("secret"),
+		column[time.Time]("created_at").required(), column[time.Time]("updated_at").required(), column[time.Time]("deleted_at"),
+	}, unique: []sqlUnique{{name: createdSKU, columns: []string{"sku"}}}}
+	return table
+}
+
+func createdTagTable() sqlTable {
+	table := sqlTable{name: "cr_tags", key: []string{"id"}, columns: []sqlColumn{
+		column[string]("id"), column[string]("tenant_id").required(), column[time.Time]("deleted_at"),
+	}}
+	return table
+}
+
+func createdItemTagTable() sqlTable {
+	table := sqlTable{name: "cr_item_tags", key: []string{"item_id", "tag_id", "tenant_id"}, columns: []sqlColumn{
+		column[string]("item_id").required(), column[string]("tag_id").required(), column[string]("tenant_id").required(),
+	}}
+	return table
+}
+
+// createFixture is a fresh database of cr_items, holding i0 (SKU held) of
+// t1, and cr_tags: t1's red and blue, t1's deleted gone, t2's other.
+type createFixture struct {
+	p     *quarry.Provider
+	db    *sql.DB
+	items *quarry.Resource[createdItem]
+}
+
+// createdItemOptions are cr_items' declarations, with opts.
+func createdItemOptions(opts ...quarry.ResourceOption) []quarry.ResourceOption {
+	rank := func(context.Context) (any, error) { return int64(createRank), nil }
+	clock := func() time.Time { return createClock }
+	base := []quarry.ResourceOption{
+		quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"),
+		quarry.CreatedAt("created_at"), quarry.UpdatedAt("updated_at"),
+		quarry.Default("state", "open"), quarry.DefaultFunc("rank", rank),
+		quarry.Unique(createdSKU, "sku"), quarry.ParserOptions(core.WithClock(clock)),
+	}
+	all := slices.Concat(base, opts)
+	return all
+}
+
+// openCreates opens a create fixture on b, cr_items declared with opts.
+func openCreates(t *testing.T, b sqlBackend, opts ...quarry.ResourceOption) createFixture {
+	t.Helper()
+	p, db := b.open(t)
+	at := createClock
+	b.load(t, db, createdItemTable(), [][]any{{"i0", "t1", "zero", "held", "open", 1, nil, nil, at, at, nil}})
+	b.load(t, db, createdTagTable(), [][]any{{"red", "t1", nil}, {"blue", "t1", nil}, {"gone", "t1", at}, {"other", "t2", nil}})
+	b.create(t, db, createdItemTagTable())
+	items, err := quarry.New[createdItem](p, "cr_items", createdItemOptions(opts...)...)
+	require.NoError(t, err)
+	tags, err := quarry.New[createdTag](p, "cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	require.NoError(t, err)
+	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags,
+		quarry.Junction{Table: "cr_item_tags", Source: []string{"item_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
+		quarry.Writable(), quarry.Includable())))
+	require.NoError(t, p.Check(t.Context()))
+	f := createFixture{p: p, db: db, items: items}
+	return f
+}
+
+// batch is body, a create batch, parsed by r.
+func batch[T any](t *testing.T, r *quarry.Resource[T], body string) []*quarry.CreateRequest {
+	t.Helper()
+	rows, err := r.ParseCreateBatch([]byte(body))
+	require.NoError(t, err)
+	return rows
+}
+
+// ids are the keys of cr_items' live rows of every tenant, sorted.
+func (f createFixture) ids(t *testing.T) []string {
+	t.Helper()
+	governed := quarry.Scope{Governance: &filter.PolicyConstraints{Or: []*filter.PolicyConstraints{quarrytest.GovEq("tenant_id", "t1"), quarrytest.GovEq("tenant_id", "t2")}}}
+	page := listPage(t, f.items, listAll(t, f.items), governed)
+	ids := sortedIDs(page.Items, createdItemID)
+	return ids
+}
+
+// pairs are cr_item_tags' pairs as "item:tag@tenant", sorted.
+func (f createFixture) pairs(t *testing.T, b sqlBackend) []string {
+	t.Helper()
+	var pairs []string
+	for _, row := range b.tableRows(t, f.db, "cr_item_tags", "item_id", "tag_id", "tenant_id") {
+		pairs = append(pairs, columnText(t, row[0])+":"+columnText(t, row[1])+"@"+columnText(t, row[2]))
+	}
+	slices.Sort(pairs)
+	return pairs
+}
+
+// createComposesTheRow: a created row holds what its request names, and
+// for each member it leaves out, its default: Default's value,
+// DefaultFunc's, or NULL. Its tenant is the scope's, its CreatedAt and
+// UpdatedAt the resource clock's (a call's Stamp of UpdatedAt stamps it
+// instead), and it is live. The server's create writes the server's own
+// fields and leaves nothing to a default. Create returns each row as a
+// get then reads it, in the order of the requests.
+func createComposesTheRow(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openCreates(t, b)
+		ctx := t.Context()
+		t1 := quarry.Scope{Tenant: "t1"}
+		res, err := f.items.Create(ctx, batch(t, f.items, `[
+			{"id":"b","name":"two","state":"closed","rank":2,"sku":"s-b","kind":"k"},
+			{"id":"a","name":"one","sku":null}
+		]`), t1)
+		require.NoError(t, err)
+		require.Len(t, res.Created, 2)
+		assert.Zero(t, res.RelationRows)
+		stamped := func(t *testing.T, item createdItem, created, updated time.Time) {
+			t.Helper()
+			assert.True(t, created.Equal(item.CreatedAt), "%s created at %v", item.ID, item.CreatedAt)
+			assert.True(t, updated.Equal(item.UpdatedAt), "%s updated at %v", item.ID, item.UpdatedAt)
+			assert.Nil(t, item.DeletedAt, "%s is live", item.ID)
+			assert.Equal(t, "t1", item.TenantID, "%s is the scope's tenant's", item.ID)
+		}
+		named, defaulted := res.Created[0], res.Created[1]
+		assert.Equal(t, "b", named.ID, "in the order of the requests")
+		assert.Equal(t, "two", named.Name)
+		assert.Equal(t, "closed", named.State)
+		assert.Equal(t, int64(2), named.Rank)
+		assert.Equal(t, new("s-b"), named.SKU)
+		assert.Equal(t, new("k"), named.Kind)
+		assert.Nil(t, named.Secret)
+		stamped(t, named, createClock, createClock)
+		assert.Equal(t, "a", defaulted.ID)
+		assert.Equal(t, "open", defaulted.State, "Default")
+		assert.Equal(t, int64(createRank), defaulted.Rank, "DefaultFunc")
+		assert.Nil(t, defaulted.SKU)
+		assert.Nil(t, defaulted.Kind, "NULL")
+		stamped(t, defaulted, createClock, createClock)
+		for _, item := range res.Created {
+			row, err := f.items.Get(ctx, nil, quarry.Key{item.ID}, t1)
+			require.NoError(t, err)
+			assert.Equal(t, item, row.Item, "Create returns the row a get reads")
+		}
+
+		later := createClock.Add(time.Hour)
+		stampedRes, err := f.items.Create(ctx, batch(t, f.items, `[{"id":"c","name":"three"}]`), t1, quarry.Stamp("updated_at", later))
+		require.NoError(t, err)
+		require.Len(t, stampedRes.Created, 1)
+		stamped(t, stampedRes.Created[0], createClock, later)
+
+		server, err := f.items.ServerCreateMap(map[string]any{"id": "d", "name": "four", "secret": "s"})
+		require.NoError(t, err)
+		whole, err := f.items.ServerCreate(createdItem{ID: "e", Name: "five", State: "closed", Rank: 3, Secret: new("x")})
+		require.NoError(t, err)
+		serverRes, err := f.items.Create(ctx, []*quarry.CreateRequest{server, whole}, t1)
+		require.NoError(t, err)
+		require.Len(t, serverRes.Created, 2)
+		assert.Equal(t, new("s"), serverRes.Created[0].Secret)
+		assert.Equal(t, int64(createRank), serverRes.Created[0].Rank, "a member the map leaves out takes its default")
+		assert.Equal(t, new("x"), serverRes.Created[1].Secret)
+		assert.Equal(t, "closed", serverRes.Created[1].State)
+		assert.Equal(t, int64(3), serverRes.Created[1].Rank, "a row's every field as it is")
+		assert.Equal(t, []string{"a", "b", "c", "d", "e", "i0"}, f.ids(t))
+	})
+}
+
+// countingKeys gives each key a prefix ctx carries and a count.
+type countingKeys struct{ n *atomic.Int64 }
+
+type keyPrefix struct{}
+
+func (k countingKeys) NewKey(ctx context.Context) (quarry.Key, error) {
+	prefix, ok := ctx.Value(keyPrefix{}).(string)
+	if !ok {
+		err := errors.New("no key prefix in the context")
+		return nil, err
+	}
+	n := k.n.Add(1)
+	key := quarry.Key{fmt.Sprintf("%s-%d", prefix, n)}
+	return key, nil
+}
+
+// createGeneratesKeys: under GenerateKeys each row's key is the
+// generator's, called with the create's context once a row, in the
+// requests' order; a generator's failure fails the create before anything
+// runs.
+func createGeneratesKeys(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openCreates(t, b, quarry.GenerateKeys(countingKeys{n: &atomic.Int64{}}))
+		t1 := quarry.Scope{Tenant: "t1"}
+		ctx := context.WithValue(t.Context(), keyPrefix{}, "new")
+		res, err := f.items.Create(ctx, batch(t, f.items, `[{"name":"one"},{"name":"two"}]`), t1)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"new-1", "new-2"}, quarrytest.ItemIDs(res.Created, createdItemID))
+		assert.Equal(t, []string{"one", "two"}, quarrytest.ItemIDs(res.Created, func(item createdItem) string { return item.Name }))
+
+		_, err = f.items.Create(t.Context(), batch(t, f.items, `[{"name":"three"}]`), t1)
+		require.ErrorContains(t, err, "KeyGenerator: no key prefix in the context")
+		assert.Equal(t, []string{"i0", "new-1", "new-2"}, f.ids(t))
+	})
+}
+
+// createdSerial is a row of cr_serials, whose key the database fills.
+type createdSerial struct {
+	ID       int64  `json:"id"   db:"id"   quarry:"filter,sort"`
+	TenantID string `json:"-"    db:"tenant_id"`
+	Name     string `json:"name" db:"name" quarry:"filter,patch"`
+}
+
+// createTakesTheDatabasesKeys: under DatabaseKeys each row comes back with
+// the key the database gave it, in the requests' order, and its pairs are
+// written for that key. A provider that fills no column refuses the
+// declaration.
+func createTakesTheDatabasesKeys(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		if !b.supports(DatabaseFills) {
+			_, err := quarry.New[createdSerial](p, "cr_serials", quarry.TenantColumn("tenant_id"), quarry.DatabaseKeys())
+			require.ErrorIs(t, err, quarry.ErrUnsupported)
+			return
+		}
+		key := map[Kind]string{
+			SQLite:    "id INTEGER PRIMARY KEY",
+			Postgres:  "id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY",
+			Cockroach: "id INT8 PRIMARY KEY DEFAULT unique_rowid()",
+		}[b.engine]
+		dbtest.Exec(t, db, "CREATE TABLE cr_serials ("+key+", tenant_id TEXT NOT NULL, name TEXT NOT NULL)")
+		b.load(t, db, createdTagTable(), [][]any{{"red", "t1", nil}, {"blue", "t1", nil}})
+		b.create(t, db, sqlTable{name: "cr_serial_tags", key: []string{"serial_id", "tag_id"}, columns: []sqlColumn{
+			column[int64]("serial_id").required(), column[string]("tag_id").required(),
+		}})
+		serials, err := quarry.New[createdSerial](p, "cr_serials", quarry.TenantColumn("tenant_id"), quarry.DatabaseKeys())
+		require.NoError(t, err)
+		tags, err := quarry.New[createdTag](p, "cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+		require.NoError(t, err)
+		require.NoError(t, serials.Relate("tags", quarry.ManyToMany(tags, quarry.Through("cr_serial_tags", "serial_id", "tag_id"), quarry.Writable())))
+		require.NoError(t, p.Check(t.Context()))
+
+		res, err := serials.Create(t.Context(), batch(t, serials, `[{"name":"a","tags":["red"]},{"name":"b"},{"name":"c","tags":["blue","red"]}]`), quarry.Scope{Tenant: "t1"})
+		require.NoError(t, err)
+		require.Len(t, res.Created, 3)
+		names := quarrytest.ItemIDs(res.Created, func(s createdSerial) string { return s.Name })
+		assert.Equal(t, []string{"a", "b", "c"}, names, "in the order of the requests")
+		ids := map[int64]string{}
+		for _, s := range res.Created {
+			ids[s.ID] = s.Name
+		}
+		assert.Len(t, ids, 3, "each row its own key")
+		assert.Equal(t, int64(3), res.RelationRows)
+		var pairs []string
+		for _, row := range b.tableRows(t, db, "cr_serial_tags", "serial_id", "tag_id") {
+			id := computedInt(t, row[0])
+			pairs = append(pairs, ids[id]+":"+columnText(t, row[1]))
+		}
+		slices.Sort(pairs)
+		assert.Equal(t, []string{"a:red", "c:blue", "c:red"}, pairs, "each row's pairs written for the key the database gave it")
+	})
+}
+
+// createRefusesBeforeAnyStatement: a create is refused, running no
+// statement, when its batch holds more rows than MaxRows (E2096, also
+// ErrTooManyRows) or two rows of one key or one declared unique value
+// (E2097), or its scope reaches past its tenant's live rows.
+func createRefusesBeforeAnyStatement(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		recorder := &stageRecorder{}
+		f := openCreates(t, b.with(observing(recorder)), quarry.WriteLimits(quarry.Limits{MaxRows: 2}))
+		recorder.take(t)
+		t1 := quarry.Scope{Tenant: "t1"}
+		_, err := f.items.ParseCreateBatch([]byte(`[{"id":"a","name":"one"},{"id":"b","name":"two"},{"id":"c","name":"three"}]`))
+		require.ErrorIs(t, err, quarry.ErrTooManyRows, "a body of more rows than MaxRows is refused as it is read")
+		// Three rows parsed apart, as a server may gather them.
+		parsedThree := func(t *testing.T) []*quarry.CreateRequest {
+			t.Helper()
+			rows := batch(t, f.items, `[{"id":"a","name":"one"},{"id":"b","name":"two"}]`)
+			one, err := f.items.ParseCreate([]byte(`{"id":"c","name":"three"}`))
+			require.NoError(t, err)
+			rows = append(rows, one)
+			return rows
+		}
+
+		// Each case's rows are its body parsed as one batch, or what parsed
+		// makes of them.
+		for _, tc := range []struct {
+			name   string
+			body   string
+			parsed func(t *testing.T) []*quarry.CreateRequest
+			scope  quarry.Scope
+			opts   []quarry.CreateOption
+			code   core.Code
+			is     error
+		}{
+			{"more rows than MaxRows", "", parsedThree, t1, nil, quarry.ECodeTooManyCreateRows, quarry.ErrTooManyRows},
+			{"more rows than the call's MaxRows", `[{"id":"a","name":"one"},{"id":"b","name":"two"}]`, nil,
+				t1, []quarry.CreateOption{quarry.WithLimits(quarry.Limits{MaxRows: 1})}, quarry.ECodeTooManyCreateRows, quarry.ErrTooManyRows},
+			{"two rows of one key", `[{"id":"a","name":"one"},{"id":"a","name":"two"}]`, nil, t1, nil, quarry.ECodeDuplicateBatchRows, nil},
+			{"two rows of one SKU", `[{"id":"a","name":"one","sku":"s"},{"id":"b","name":"two","sku":"s"}]`, nil, t1, nil, quarry.ECodeDuplicateBatchRows, nil},
+			{"governance", `[{"id":"a","name":"one"}]`, nil, quarry.Scope{Tenant: "t1", Governance: &filter.PolicyConstraints{}}, nil, "", quarry.ErrWriteScope},
+			{"no tenant", `[{"id":"a","name":"one"}]`, nil, quarry.Scope{}, nil, "", quarry.ErrTenantRequired},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var rows []*quarry.CreateRequest
+				if tc.parsed != nil {
+					rows = tc.parsed(t)
+				} else {
+					rows = batch(t, f.items, tc.body)
+				}
+				recorder.take(t)
+				_, err := f.items.Create(t.Context(), rows, tc.scope, tc.opts...)
+				require.Error(t, err)
+				if tc.code != "" {
+					pe, ok := errors.AsType[*core.ParseError](err)
+					require.True(t, ok, "%v", err)
+					assert.Equal(t, tc.code.String(), pe.Code, pe.Message)
+				}
+				if tc.is != nil {
+					require.ErrorIs(t, err, tc.is)
+				}
+				assert.Empty(t, recorder.take(t), "no statement runs")
+			})
+		}
+		assert.Equal(t, []string{"i0"}, f.ids(t))
+	})
+}
+
+// createConflicts: a create of a key or a unique value the table holds is
+// a *ConstraintError matching ErrConflict, and keeps none of its rows.
+func createConflicts(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openCreates(t, b)
+		t1 := quarry.Scope{Tenant: "t1"}
+		for _, tc := range []struct {
+			name string
+			body string
+			want conflict
+		}{
+			{"a held key", `[{"id":"n1","name":"new"},{"id":"i0","name":"again"}]`,
+				conflict{Table: "cr_items", Kind: core.ConstraintUnique, Key: true, Columns: []string{"id"}, Index: b.batchIndex(1)}},
+			{"a held unique value", `[{"id":"n1","name":"new"},{"id":"n2","name":"again","sku":"held"}]`,
+				conflict{Table: "cr_items", Kind: core.ConstraintUnique, Constraint: createdSKU, Columns: []string{"sku"}, Index: b.batchIndex(1)}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := f.items.Create(t.Context(), batch(t, f.items, tc.body), t1)
+				assert.Equal(t, tc.want, conflictOf(t, err, "insert"))
+				assert.Equal(t, []string{"i0"}, f.ids(t), "nothing is kept")
+			})
+		}
+	})
+}
+
+// createWritesThePairs: the targets a created row names of a Writable
+// many-to-many relation are its pairs, each in its tenant; a target the
+// scope cannot relate (another tenant's, a deleted one, none) is skipped
+// as a membership add skips it. Every row's pairs of a relation go in one
+// statement after the rows' inserts, however many chunks those take, and
+// RelationRows counts the pairs written.
+func createWritesThePairs(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		recorder := &stageRecorder{}
+		f := openCreates(t, b.with(observing(recorder)))
+		recorder.take(t)
+		t1 := quarry.Scope{Tenant: "t1"}
+		res, err := f.items.Create(t.Context(), batch(t, f.items, `[
+			{"id":"a","name":"one","tags":["red","gone","other","nope","blue"]},
+			{"id":"b","name":"two"},
+			{"id":"c","name":"three","tags":["red"]},
+			{"id":"d","name":"four","tags":[]}
+		]`), t1)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), res.RelationRows)
+		assert.Equal(t, []string{"a:blue@t1", "a:red@t1", "c:red@t1"}, f.pairs(t, b))
+		created := writeStageNames(recorder.take(t))
+		assert.Equal(t, []quarry.StageName{quarry.StageInsert, quarry.StageRelations}, created, "one insert of the rows and one statement of their pairs")
+
+		get, err := f.items.ParseGet(url.Values{filter.ParamInclude: {"tags"}})
+		require.NoError(t, err)
+		row, err := f.items.Get(t.Context(), get, quarry.Key{"a"}, t1)
+		require.NoError(t, err)
+		tagsOfA := slices.Sorted(slices.Values(row.Relations["tags"]))
+		assert.Equal(t, []string{"blue", "red"}, tagsOfA)
+
+		var body []string
+		for i := range 40 {
+			body = append(body, fmt.Sprintf(`{"id":"bulk%02d","name":"bulk","tags":["blue"]}`, i))
+		}
+		bulk, err := f.items.Create(t.Context(), batch(t, f.items, "["+strings.Join(body, ",")+"]"), t1, quarry.WithLimits(quarry.Limits{MaxParameters: 40}))
+		require.NoError(t, err)
+		assert.Equal(t, int64(40), bulk.RelationRows)
+		assert.Len(t, bulk.Created, 40)
+		stages := writeStageNames(recorder.take(t))
+		inserts := 0
+		for _, name := range stages {
+			if name == quarry.StageInsert {
+				inserts++
+			}
+		}
+		if b.engine == SQLite {
+			assert.Greater(t, inserts, 1, "SQLite binds every value, so the budget splits the rows")
+		}
+		assert.Equal(t, quarry.StageRelations, stages[len(stages)-1])
+		assert.Len(t, stages, inserts+1, "one statement of every chunk's pairs")
+	})
+}
+
+// writeStageNames are the names of the create's statements of stages, in
+// order: its inserts, relations and reread, leaving out the transaction's.
+func writeStageNames(stages []observedStage) []quarry.StageName {
+	statements := []quarry.StageName{quarry.StageInsert, quarry.StageRelations, quarry.StageReread}
+	var names []quarry.StageName
+	for _, s := range stages {
+		if s.Operation == quarry.OperationCreate && slices.Contains(statements, s.Name) {
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
+// createHoldsThePolicy: a create under a policy makes only rows its scope
+// then lists. The rows are read back under the floor and the policy once
+// their pairs are written, in the create's transaction, in one statement:
+// a row the read does not return is E2085 naming the first, and nothing is
+// kept, the rows the policy admits included. The policy judges the row as
+// stored, its defaults included, and a membership it reads sees the pairs
+// the create just wrote.
+func createHoldsThePolicy(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		recorder := &stageRecorder{}
+		f := openCreates(t, b.with(observing(recorder)))
+		recorder.take(t)
+		refused := func(t *testing.T, err error, index int) {
+			t.Helper()
+			requireParseCode(t, err, core.CodePatchPolicyValue)
+			pe, _ := errors.AsType[*core.ParseError](err)
+			require.NotNil(t, pe.Index)
+			assert.Equal(t, index, *pe.Index, "the first row the policy refuses")
+		}
+
+		open := quarry.Scope{Tenant: "t1", Policy: &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{
+			{Field: "state", Operator: filter.OpEq, Value: "open"},
+		}}}
+		_, err := f.items.Create(t.Context(), batch(t, f.items, `[{"id":"a","name":"one","tags":["red"]},{"id":"b","name":"two","state":"closed"}]`), open)
+		refused(t, err, 1)
+		assert.Equal(t, []string{"i0"}, f.ids(t), "nothing is kept, the row the policy admits included")
+		assert.Empty(t, f.pairs(t, b))
+		recorder.take(t)
+
+		res, err := f.items.Create(t.Context(), batch(t, f.items, `[{"id":"a","name":"one"}]`), open)
+		require.NoError(t, err)
+		require.Len(t, res.Created, 1)
+		assert.Equal(t, "open", res.Created[0].State, "the default the policy admits")
+		assert.Equal(t, []quarry.StageName{quarry.StageInsert, quarry.StageReread}, writeStageNames(recorder.take(t)), "one statement reads the rows back")
+
+		tagged := quarry.Scope{Tenant: "t1", Policy: &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{
+			{Field: "id", Member: &filter.Lookup{Table: "cr_item_tags", Project: "item_id", Where: filter.WhereEq("tag_id", "red")}},
+		}}}
+		_, err = f.items.Create(t.Context(), batch(t, f.items, `[{"id":"c","name":"three","tags":["blue"]}]`), tagged)
+		refused(t, err, 0)
+		res, err = f.items.Create(t.Context(), batch(t, f.items, `[{"id":"c","name":"three","tags":["red","blue"]}]`), tagged)
+		require.NoError(t, err, "the membership reads the pairs the create wrote")
+		assert.Equal(t, int64(2), res.RelationRows)
+		assert.Equal(t, []string{"a", "c", "i0"}, f.ids(t))
+		assert.Equal(t, []string{"c:blue@t1", "c:red@t1"}, f.pairs(t, b))
+	})
+}
+
+// createStampsTheDatabaseEvaluates: a create stamped by StampSQL writes
+// the expression's value, which the database evaluates, and the resource
+// clock's time to CreatedAt; a provider that evaluates no SQL refuses it
+// before anything runs.
+func createStampsTheDatabaseEvaluates(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openCreates(t, b)
+		t1 := quarry.Scope{Tenant: "t1"}
+		stamp := quarry.StampSQL("updated_at", b.clock())
+		res, err := f.items.Create(t.Context(), batch(t, f.items, `[{"id":"a","name":"one"},{"id":"b","name":"two"}]`), t1, stamp)
+		if !b.supports(DatabaseStamps) {
+			require.ErrorIs(t, err, quarry.ErrUnsupported)
+			assert.Equal(t, []string{"i0"}, f.ids(t))
+			return
+		}
+		require.NoError(t, err)
+		require.Len(t, res.Created, 2)
+		for _, item := range res.Created {
+			assert.True(t, createClock.Equal(item.CreatedAt), "%s created at the resource clock", item.ID)
+			assert.WithinDuration(t, time.Now(), item.UpdatedAt, time.Minute, "%s stamped at the database clock", item.ID)
+		}
+	})
+}
+
+// createInTheCallersTransaction: a create in a transaction runs under a
+// savepoint of it, so one that fails leaves it usable, holding what it
+// wrote before; what the transaction rolls back is not kept.
+func createInTheCallersTransaction(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openCreates(t, b)
+		ctx := t.Context()
+		t1 := quarry.Scope{Tenant: "t1"}
+
+		tx, err := f.p.Begin(ctx)
+		require.NoError(t, err)
+		scoped, err := f.items.In(tx)
+		require.NoError(t, err)
+		_, err = scoped.Create(ctx, batch(t, f.items, `[{"id":"a","name":"one","tags":["red"]}]`), t1)
+		require.NoError(t, err)
+		_, err = scoped.Create(ctx, batch(t, f.items, `[{"id":"b","name":"two"},{"id":"a","name":"again"}]`), t1)
+		require.ErrorIs(t, err, quarry.ErrConflict)
+		_, err = scoped.Create(ctx, batch(t, f.items, `[{"id":"c","name":"three"}]`), t1)
+		require.NoError(t, err, "the transaction is still usable")
+		page := listPage(t, scoped, listAll(t, scoped), t1)
+		assert.Equal(t, []string{"a", "c", "i0"}, sortedIDs(page.Items, createdItemID), "the failed create kept nothing")
+		require.NoError(t, tx.Rollback(ctx))
+		assert.Equal(t, []string{"i0"}, f.ids(t))
+		assert.Empty(t, f.pairs(t, b))
+
+		tx, err = f.p.Begin(ctx)
+		require.NoError(t, err)
+		scoped, err = f.items.In(tx)
+		require.NoError(t, err)
+		_, err = scoped.Create(ctx, batch(t, f.items, `[{"id":"d","name":"four","tags":["blue"]}]`), t1)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+		assert.Equal(t, []string{"d", "i0"}, f.ids(t))
+		assert.Equal(t, []string{"d:blue@t1"}, f.pairs(t, b))
+	})
+}
+
+// createRereadsComputedColumns: a create that writes pairs reads its rows
+// again after them, in its transaction, so a computed column that reads
+// the pairs returns them; a create of no pairs reads nothing again.
+func createRereadsComputedColumns(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		if !b.supports(ComputedColumns) {
+			requireComputedRefused(t, b)
+			return
+		}
+		recorder := &stageRecorder{}
+		provider, db := b.with(observing(recorder)).open(t)
+		dbtest.Exec(t, db, quarrytest.ComputedAccountFixture()...)
+		_, accounts, _, _ := quarrytest.NewComputedResources(provider)
+		require.NoError(t, provider.Check(t.Context()))
+		recorder.take(t)
+		t1 := quarry.Scope{Tenant: "t1"}
+
+		res, err := accounts.Create(t.Context(), batch(t, accounts, `[{"id":7,"name":"g","groups":[30,10]},{"id":8,"name":"h"}]`), t1)
+		require.NoError(t, err)
+		require.Len(t, res.Created, 2)
+		assert.Equal(t, []int64{10, 30}, res.Created[0].GroupIDs, "the pairs the relation statement wrote")
+		assert.Empty(t, res.Created[1].GroupIDs)
+		assert.Equal(t, []quarry.StageName{quarry.StageInsert, quarry.StageRelations, quarry.StageReread}, writeStageNames(recorder.take(t)))
+
+		plain, err := accounts.Create(t.Context(), batch(t, accounts, `[{"id":9,"name":"i"}]`), t1)
+		require.NoError(t, err)
+		require.Len(t, plain.Created, 1)
+		assert.Empty(t, plain.Created[0].GroupIDs)
+		assert.Equal(t, []quarry.StageName{quarry.StageInsert}, writeStageNames(recorder.take(t)))
+	})
+}

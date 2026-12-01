@@ -141,6 +141,27 @@ func (p *UpdatePlan) Describe() PlanDescription {
 	return d
 }
 
+// Describe describes the create's stages in the order Create runs them:
+// every chunk's insert, then, when its rows name targets, the relations,
+// then the reread, under a policy (Admits) or for a resource with computed
+// columns whose rows the create wrote pairs of.
+func (p *CreatePlan) Describe() PlanDescription {
+	stages := make([]StageDescription, 0, len(p.Inserts)+2)
+	for _, chunk := range p.Inserts {
+		stages = append(stages, core.DescribeStage(StageInsert, "", chunk.Args))
+	}
+	relations := p.HasRelations()
+	if relations {
+		stages = append(stages, core.DescribeStage(StageRelations, "", nil))
+	}
+	rereads := p.Admits() || (relations && p.req.Resource.Computed)
+	if rereads {
+		stages = append(stages, core.DescribeStage(StageReread, "", nil))
+	}
+	d := PlanDescription{Operation: OperationCreate, Table: p.table, Stages: stages}
+	return d
+}
+
 // Describe describes the batch's stages in the order UpdateBatch runs
 // them: every chunk's current, then every chunk's owner.
 func (p *UpdateBatchPlan) Describe() PlanDescription {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -69,6 +70,89 @@ func (u *updater) relate(ctx context.Context, op patch.RelationPatchOp, owners [
 		n += added
 	}
 	return n, nil
+}
+
+// relatePairs writes rel's pairs for owners, the inserted rows' keys in the
+// request's order, each owner with its own targets, as
+// patch.RenderRelationPairs's statement writes them: a pair already held
+// is kept, every pair is the insert's tenant's when the pair table holds
+// one, and through a target table only targets the insert may relate are
+// paired, every owner's judged in one lookup (filter.VisibleTargets). It
+// reports how many pairs it wrote.
+func (u *updater) relatePairs(ctx context.Context, rel backend.InsertRelation, owners []core.Key) (int64, error) {
+	pairs, err := rel.Pairs(owners)
+	if err != nil {
+		return 0, err
+	}
+	err = rel.Schema.Check()
+	if err != nil {
+		err = fmt.Errorf("quarrymem: relation %s: %w", rel.Field, err)
+		return 0, err
+	}
+	op := patch.RelationPatchOp{Field: rel.Field, Schema: rel.Schema, Verb: patch.RelationVerbAdd}
+	pt, err := u.pairsOf(op)
+	if err != nil {
+		err = fmt.Errorf("quarrymem: relation %s: %w", rel.Field, err)
+		return 0, err
+	}
+	owners, err = normalizedKeys(rel.Schema.SourceTypes, pairs.Owners)
+	if err != nil {
+		err = fmt.Errorf("quarrymem: relation %s: owners: %w", rel.Field, err)
+		return 0, err
+	}
+	targets := make([][]core.Key, len(owners))
+	var named []core.Key
+	for i := range owners {
+		op.Values = pairs.Targets[i]
+		targets[i], err = op.TargetKeys()
+		if err != nil {
+			return 0, err
+		}
+		named = append(named, targets[i]...)
+	}
+	if rel.Schema.TargetTable != "" && len(named) > 0 {
+		visible, err := filter.VisibleTargets(ctx, pt.field, named, u.lookup, u.scope)
+		if err != nil {
+			err = fmt.Errorf("quarrymem: relation %s: %w", rel.Field, err)
+			return 0, err
+		}
+		shown, err := keyTexts(rel.Schema.TargetTypes, visible)
+		if err != nil {
+			return 0, err
+		}
+		for i := range targets {
+			targets[i], err = shownKeys(rel.Schema.TargetTypes, targets[i], shown)
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
+	var n int64
+	for i, owner := range owners {
+		added, err := u.pair(pt, []core.Key{owner}, targets[i])
+		if err != nil {
+			err = fmt.Errorf("quarrymem: relation %s: %w", rel.Field, err)
+			return 0, err
+		}
+		n += added
+	}
+	return n, nil
+}
+
+// shownKeys are those of keys, of a key typed by types, whose text shown
+// holds (keyTexts).
+func shownKeys(types []core.TypeInfo, keys []core.Key, shown map[string]bool) ([]core.Key, error) {
+	var out []core.Key
+	for _, k := range keys {
+		text, err := core.KeyTextOf(types, k)
+		if err != nil {
+			return nil, err
+		}
+		if shown[text] {
+			out = append(out, k)
+		}
+	}
+	return out, nil
 }
 
 // pairs is one relation's pair table as a membership change writes it: the

@@ -230,6 +230,26 @@ func (k *keptKeys) Reset() {
 	k.resets++
 }
 
+// Keys refuses: the sink keeps its keys as text, and the inserts that
+// drive it write no pairs.
+func (k *keptKeys) Keys() ([]core.Key, error) {
+	err := errors.New("keptKeys: the retried inserts write no pairs")
+	return nil, err
+}
+
+func (k *keptKeys) RelationRows(int64) {}
+
+// Reread refuses, as Keys does.
+func (k *keptKeys) Reread(backend.Rows) error {
+	err := errors.New("keptKeys: the retried inserts write no pairs")
+	return err
+}
+
+func (k *keptKeys) Admitted() error {
+	err := errors.New("keptKeys: the retried inserts run under no policy")
+	return err
+}
+
 // scan keeps the key of each of an account's rows.
 func (k *keptKeys) scan(rows backend.Rows) error {
 	for rows.Next() {
@@ -466,6 +486,35 @@ func TestUpdate_RetriesRelationMembershipPatches(t *testing.T) {
 			assert.Equal(t, []string{"blue"}, l.labelsOf(t, "a"))
 			_, version := l.balance(t, "a")
 			assert.Equal(t, int64(2), version)
+		})
+	}
+}
+
+// A create runs again from its start as an update does: each attempt
+// starts from an empty result, so Create returns the committed attempt's
+// rows, and RelationRows counts that attempt's pairs alone.
+func TestCreate_RetriesSerializationFailuresToSuccess(t *testing.T) {
+	for _, inj := range injections() {
+		t.Run(inj.name, func(t *testing.T) {
+			l := newLedger(t)
+			pool, injected := l.injecting(t, inj.setting)
+			p, err := quarrycrdb.New(crdbtest.Context(t), pool, retries(3))
+			require.NoError(t, err)
+			r := quarry.MustNew[account](p, "accounts", quarry.DatabaseDefault("version"))
+			labels := quarry.MustNew[label](p, "labels")
+			r.MustRelate("labels", quarry.ManyToMany(labels, quarry.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, quarry.Writable()))
+			checked(t, r)
+			rows, err := r.ParseCreateBatch([]byte(`[{"id":"c","balance":30,"labels":["blue","red"]},{"id":"d","balance":40}]`))
+			require.NoError(t, err)
+			injected.arm(2)
+
+			res, err := r.Create(t.Context(), rows, quarry.Scope{})
+			require.NoError(t, err)
+			assert.Equal(t, int64(3), injected.sent.begins.Load(), "two aborted attempts, then the one that committed")
+			assert.Equal(t, []account{{ID: "c", Balance: 30, Version: 1}, {ID: "d", Balance: 40, Version: 1}}, res.Created)
+			assert.Equal(t, int64(2), res.RelationRows, "the committed attempt's pairs")
+			assert.Equal(t, []string{"blue", "red"}, l.labelsOf(t, "c"))
+			assert.Equal(t, []string{"a", "b", "c", "d"}, l.ids(t))
 		})
 	}
 }

@@ -110,6 +110,36 @@ func TestDescribe(t *testing.T) {
 				}
 			})
 
+			t.Run("create", func(t *testing.T) {
+				rows, err := accounts.ParseCreateBatch([]byte(`[{"id":77003,"name":"` + name + `","groups":[8812,5531]},{"id":77004,"name":"` + name + `"}]`))
+				require.NoError(t, err)
+				plan, err := accounts.BuildCreate(t.Context(), rows, scope)
+				require.NoError(t, err)
+				require.Len(t, plan.Inserts, 1)
+				assert.Equal(t, 2, plan.Inserts[0].Rows)
+				d := plan.Describe()
+				assert.Equal(t, quarry.OperationCreate, d.Operation)
+				assert.Equal(t, "accounts", d.Table)
+				// The pairs and the reread are compiled once the inserted
+				// rows' keys are known.
+				stages(t, d, []stage{{"insert", plan.Inserts[0].Args}, {"relations", nil}, {"reread", nil}})
+				redacted(t, d)
+
+				owners := []quarry.Key{{77003}, {77004}}
+				relations, err := plan.Relations(owners)
+				require.NoError(t, err)
+				assert.Len(t, relations, 1, "one statement of every row's pairs")
+				reread, err := plan.Reread(owners)
+				require.NoError(t, err)
+				assert.NotNil(t, reread, "the computed columns read the pairs")
+
+				plain, err := accounts.ParseCreate([]byte(`{"id":77005,"name":"` + name + `"}`))
+				require.NoError(t, err)
+				unpaired, err := accounts.BuildCreate(t.Context(), []*quarry.CreateRequest{plain}, scope)
+				require.NoError(t, err)
+				stages(t, unpaired.Describe(), []stage{{"insert", unpaired.Inserts[0].Args}})
+			})
+
 			t.Run("update batch", func(t *testing.T) {
 				p, err := accounts.ParseMergePatch([]byte(`{"name":"` + name + `"}`))
 				require.NoError(t, err)

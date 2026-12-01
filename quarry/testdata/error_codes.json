@@ -135,6 +135,26 @@
     "message": "max conditions exceeded"
   },
   {
+    "code": "E2090",
+    "status": 422,
+    "message": "required member missing"
+  },
+  {
+    "code": "E2091",
+    "status": 422,
+    "message": "member not writable"
+  },
+  {
+    "code": "E2096",
+    "status": 422,
+    "message": "too many rows in a create batch"
+  },
+  {
+    "code": "E2097",
+    "status": 422,
+    "message": "rows of a batch share a key or unique value"
+  },
+  {
     "code": "E2112",
     "status": 400,
     "message": "invalid geo coordinates"

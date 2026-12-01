@@ -158,7 +158,7 @@ func (p *UpdatePlan) HasRelations() bool {
 // every tenant column it reaches must hold (ErrTenantInvalid); a patch or a
 // ByFilter filter the resource did not parse is ErrForeign; a zero Target
 // is ErrNoTarget, and a key the key columns cannot hold ErrKeyInvalid;
-// Governance or IncludeDeleted is ErrUpdateScope. Update runs the plan;
+// Governance or IncludeDeleted is ErrWriteScope. Update runs the plan;
 // the SQL is the provider's dialect's, typed as BuildList's is by the
 // catalog the provider's checks have read, and refused as BuildList is
 // with ErrCatalogUnchecked on CockroachDB before Provider.Check has read
@@ -360,13 +360,13 @@ func (s updateScope) relations() filter.RelationScope {
 
 // bindUpdateScope is the updateScope every statement of one update binds,
 // Update's and UpdateBatch's alike. An update writes live rows of one
-// tenant, so Governance or IncludeDeleted is ErrUpdateScope; the tenant is
+// tenant, so Governance or IncludeDeleted is ErrWriteScope; the tenant is
 // bound as bindTenant binds it. The clock is read once: Owner and Current
 // split one set of rows, so a policy token (`now-1h`) must admit the same
 // rows in each.
 func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
 	if s.Governance != nil || s.IncludeDeleted {
-		err := fmt.Errorf("quarry: %s: %w", r.table, ErrUpdateScope)
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
 		return updateScope{}, err
 	}
 	tenant, err := r.bindTenant(s.Tenant)

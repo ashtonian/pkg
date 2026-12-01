@@ -67,9 +67,18 @@ const (
 	OneSnapshot    Capability = "One snapshot per list (`quarry.OneSnapshot`)"
 	// Gets is a get's rows by key, reached as a list in its scope reaches
 	// them.
-	Gets            Capability = "Rows by key (`Resource.Get`, `Resource.GetMany`)"
-	GetRelations    Capability = "Includes and expansions of a get's rows (`quarry.Row`)"
-	GetMasks        Capability = "Field masks of a get (`Resource.GetPartial`)"
+	Gets         Capability = "Rows by key (`Resource.Get`, `Resource.GetMany`)"
+	GetRelations Capability = "Includes and expansions of a get's rows (`quarry.Row`)"
+	GetMasks     Capability = "Field masks of a get (`Resource.GetPartial`)"
+	// Creates is a created row's composition: its request's members, its
+	// defaults, its tenant and its stamps.
+	Creates         Capability = "Rows from a create body or the server's, with their defaults (`Resource.Create`)"
+	CreateBatches   Capability = "Batches of rows, refused whole before any statement (`Resource.ParseCreateBatch`)"
+	GeneratedKeys   Capability = "Keys a generator gives (`quarry.GenerateKeys`)"
+	CreateRelations Capability = "The pairs of a created row's many-to-many relations"
+	// CreatePolicies is a create held to its scope's policy: its rows read
+	// back with their pairs, and refused unless the policy admits each.
+	CreatePolicies  Capability = "Rows the scope's policy admits, read back with their pairs (`quarry.Scope.Policy`)"
 	MergePatch      Capability = "Merge Patch"
 	DocumentMembers Capability = "Document members (`/attrs/color`)"
 	RelationWrites  Capability = "Relation membership changes"
@@ -91,7 +100,7 @@ const (
 	RawPolicies       Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
 	ProviderTx        Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
 	ApplicationTx     Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
-	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
+	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
 	Statements        Capability = "The application's own statements (`Resource.Query`)"
 	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
 	DatabaseFills     Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
@@ -191,6 +200,13 @@ func capabilityTables() []capabilityTable {
 			{capability: Gets},
 			{capability: GetRelations},
 			{capability: GetMasks},
+		}},
+		{name: "capabilities-creates", header: "Create", rows: []capabilityRow{
+			{capability: Creates},
+			{capability: CreateBatches},
+			{capability: GeneratedKeys},
+			{capability: CreateRelations},
+			{capability: CreatePolicies},
 		}},
 		{name: "capabilities-updates", header: "Update", rows: append(patches, []capabilityRow{
 			{capability: MergePatch},
@@ -387,9 +403,11 @@ func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 	require.NoError(t, err)
 	_, updateErr := gadgets.BuildUpdate(rename, quarry.ByID("g1"), scope)
 	_, batchErr := gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope)
+	_, createErr := gadgets.BuildCreate(t.Context(), batch(t, gadgets, `[{"id":"g9","name":"x"}]`), scope)
 	calls := []call{
 		{"BuildList", listErr}, {"BuildFacets", facetsErr}, {"IncludeQueries", includesErr}, {"Page", pageErr},
-		{"PagePointers", pointersErr}, {"ListQuery", queryErr}, {"BuildUpdate", updateErr}, {"BuildUpdateBatch", batchErr},
+		{"PagePointers", pointersErr}, {"ListQuery", queryErr}, {"BuildCreate", createErr}, {"BuildUpdate", updateErr},
+		{"BuildUpdateBatch", batchErr},
 	}
 	return calls
 }
@@ -441,6 +459,8 @@ func databaseStampCalls(t *testing.T, b sqlBackend) []call {
 	stamp := quarry.StampSQL("updated_at", b.clock())
 	_, updateErr := gadgets.Update(t.Context(), rename, quarry.ByID("g1"), scope, stamp)
 	_, batchErr := gadgets.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"g2"}, Patch: rename}}, scope, stamp)
-	calls := []call{{"Update", updateErr}, {"UpdateBatch", batchErr}}
+	creates := openCreates(t, b)
+	_, createErr := creates.items.Create(t.Context(), batch(t, creates.items, `[{"id":"a","name":"one"}]`), scope, stamp)
+	calls := []call{{"Update", updateErr}, {"UpdateBatch", batchErr}, {"Create", createErr}}
 	return calls
 }

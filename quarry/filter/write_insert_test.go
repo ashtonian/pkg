@@ -72,7 +72,7 @@ func TestInsertRows_RefusesWhatTheDocumentCannotCarry(t *testing.T) {
 				},
 			} {
 				t.Run(tt.name, func(t *testing.T) {
-					_, err := d.InsertRows(tt.table, tt.columns, tt.types, tt.rows, bind)
+					_, err := d.InsertRows(tt.table, tt.columns, tt.types, tt.rows, nil, bind)
 					require.Error(t, err)
 					assert.ErrorContains(t, err, tt.want)
 				})
@@ -81,7 +81,7 @@ func TestInsertRows_RefusesWhatTheDocumentCannotCarry(t *testing.T) {
 	}
 	t.Run("a table CockroachDB's catalog lacks", func(t *testing.T) {
 		d := filter.CockroachDialect{}.WithCatalog(catalog)
-		_, err := d.InsertRows("absent", []string{"id"}, []core.TypeInfo{text}, [][]any{{"a"}}, bind)
+		_, err := d.InsertRows("absent", []string{"id"}, []core.TypeInfo{text}, [][]any{{"a"}}, nil, bind)
 		require.ErrorIs(t, err, core.ErrCatalogUnchecked)
 		assert.ErrorContains(t, err, "column id: ")
 	})

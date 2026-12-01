@@ -52,8 +52,8 @@ var ErrNoSuchKey = errors.New("no key of the key columns has this text")
 var ErrTenantInvalid = errors.New("Scope.Tenant is not a value of the tenant column's type")
 
 // ErrTenantRequired is a list of a tenant-scoped resource built with
-// neither Scope.Tenant nor Scope.Governance, or an update without
-// Scope.Tenant. It is the server's mistake, never the request's.
+// neither Scope.Tenant nor Scope.Governance, or an update or a create
+// without Scope.Tenant. It is the server's mistake, never the request's.
 var ErrTenantRequired = errors.New("a tenant-scoped resource needs Scope.Tenant")
 
 // ErrNoTarget is an update built without keys or a non-empty filter.
@@ -78,10 +78,15 @@ var ErrNotFound = errors.New("no such row")
 // the value with it.
 var ErrForeign = errors.New("not parsed by this resource")
 
-// ErrUpdateScope is an update built with a widening Scope: an update
-// reaches only its own tenant's live rows, so Governance and IncludeDeleted
-// do not apply to it.
-var ErrUpdateScope = errors.New("an update reaches only its tenant's live rows")
+// ErrWriteScope is an update or a create built with a widening Scope: an
+// update reaches only its own tenant's live rows, and a create writes
+// them, so Governance and IncludeDeleted do not apply to either.
+var ErrWriteScope = errors.New("a write reaches only its tenant's live rows")
+
+// ErrUpdateScope is ErrWriteScope.
+//
+// Deprecated: use ErrWriteScope, which a create returns too.
+var ErrUpdateScope = ErrWriteScope
 
 // ErrTooManyRows is a multi-row write that reaches more rows than its
 // MaxRows (Limits): an update batch of more rows, a target naming more

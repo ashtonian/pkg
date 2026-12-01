@@ -101,6 +101,28 @@ func (w *writtenRows) Inserted(first int, rows backend.Rows) error {
 	return err
 }
 
+// Keys refuses: the sink keeps its rows as text, and the executor cases
+// that drive it write no pairs, which a resource's create writes.
+func (w *writtenRows) Keys() ([]core.Key, error) {
+	err := errors.New("corpus: the executor cases write no pairs")
+	return nil, err
+}
+
+func (w *writtenRows) RelationRows(int64) {}
+
+// Reread refuses, as Keys does.
+func (w *writtenRows) Reread(backend.Rows) error {
+	err := errors.New("corpus: the executor cases write no pairs")
+	return err
+}
+
+// Admitted refuses, as Keys does: the executor cases insert under no
+// policy.
+func (w *writtenRows) Admitted() error {
+	err := errors.New("corpus: the executor cases insert under no policy")
+	return err
+}
+
 func (w *writtenRows) Deleted(rows backend.Rows) error {
 	w.rows = nil
 	err := w.scan(rows)

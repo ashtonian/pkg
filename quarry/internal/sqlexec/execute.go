@@ -416,8 +416,15 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 // database fills the keys and its RETURNING keeps no order, when each row
 // is a statement of its own; on SQLite as many rows a statement as its
 // parameter budget holds. A violation names the batch row of a statement
-// that wrote one, and no row of one that wrote several. An insert of no
-// rows sends nothing.
+// that wrote one, and no row of one that wrote several. The pairs go once
+// every row has scanned, for the keys the rows were written with
+// (backend.InsertSink.Keys), a statement per relation whose rows name a
+// target (sqlplan.InsertRelations), then the reread of the rows
+// (sqlplan.RereadInserted): under the scope's policy, when the insert has
+// one (backend.InsertRequest.Admit), the insert refused before it commits
+// unless every row is read back (backend.InsertSink.Admitted); otherwise
+// for a resource whose computed columns may read the pairs. An insert of
+// no rows sends nothing.
 func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink backend.InsertSink) error {
 	if len(req.Rows) == 0 {
 		return nil
@@ -444,10 +451,57 @@ func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink ba
 		if op.Attempt > 1 {
 			sink.Reset()
 		}
-		sendErr := tx.Send(ctx, op, steps...)
-		return sendErr
+		err := tx.Send(ctx, op, steps...)
+		if err != nil {
+			return err
+		}
+		after, err := e.afterInsertSteps(req, sink)
+		if err != nil {
+			return err
+		}
+		if len(after) > 0 {
+			err = tx.Send(ctx, op, after...)
+			if err != nil {
+				return err
+			}
+		}
+		if req.Admit == nil {
+			return nil
+		}
+		admitErr := sink.Admitted()
+		return admitErr
 	})
 	return transactErr
+}
+
+// afterInsertSteps are what an insert sends once its rows have scanned:
+// the pairs of the rows' keys, then their reread. An insert with neither
+// pairs nor a policy sends nothing more, and asks its sink for no key.
+func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.InsertSink) ([]Step, error) {
+	if !req.HasPairs() && req.Admit == nil {
+		return nil, nil
+	}
+	owners, err := sink.Keys()
+	if err != nil {
+		return nil, err
+	}
+	relations, err := sqlplan.InsertRelations(e.dialect, req, owners)
+	if err != nil {
+		return nil, err
+	}
+	reread, err := sqlplan.RereadInserted(e.dialect, req, owners)
+	if err != nil {
+		return nil, err
+	}
+	violation := e.violation(req.Resource, -1)
+	steps := make([]Step, 0, len(relations)+1)
+	for _, stmt := range relations {
+		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows, Violation: violation})
+	}
+	if reread != nil {
+		steps = append(steps, rowsStep(core.StageReread, *reread, sink.Reread))
+	}
+	return steps, nil
 }
 
 // Delete runs the delete in one transaction, or under a savepoint of the

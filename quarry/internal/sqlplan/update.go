@@ -217,15 +217,7 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 	}
 	var out []patch.RenderedRelationStatement
 	for _, op := range plan.relations {
-		opts := patch.RenderRelationOpOptions{Owner: patch.RelationOwner{Table: res.Table, Key: slices.Clone(res.Key), Tenant: res.Tenant}}
-		opts.TenantValue = req.Relations.Tenant
-		if op.Schema.TargetTable != "" {
-			field := res.Schema.Fields[op.Field]
-			opts.TargetVisible = func(alias string, bind func(any) string) (string, error) {
-				visibleRelated, err := filter.VisibleRelated(field, d, alias, req.Relations, bind)
-				return visibleRelated, err
-			}
-		}
+		opts := relationOptions(d, res, req.Relations, op.Field, op.Schema)
 		var stmts []patch.RenderedRelationStatement
 		stmts, err = patch.RenderRelationOp(op, d, owners, opts)
 		if err != nil {
@@ -235,6 +227,23 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 		out = append(out, stmts...)
 	}
 	return out, nil
+}
+
+// relationOptions are what the pair statements of res's relation field,
+// of schema rel, are rendered with under scope: res's rows as the owners,
+// scope's tenant, and, through a target table, the targets scope may
+// relate (filter.VisibleRelated).
+func relationOptions(d filter.Dialect, res *backend.Resource, scope filter.RelationScope, field string, rel *core.RelationSchema) patch.RenderRelationOpOptions {
+	opts := patch.RenderRelationOpOptions{Owner: patch.RelationOwner{Table: res.Table, Key: slices.Clone(res.Key), Tenant: res.Tenant}}
+	opts.TenantValue = scope.Tenant
+	if rel.TargetTable != "" {
+		schema := res.Schema.Fields[field]
+		opts.TargetVisible = func(alias string, bind func(any) string) (string, error) {
+			visibleRelated, err := filter.VisibleRelated(schema, d, alias, scope, bind)
+			return visibleRelated, err
+		}
+	}
+	return opts
 }
 
 // Reread is the statement that reads the rows with keys owners, keys
@@ -250,11 +259,21 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 // the rows the update wrote, which RETURNING reports whatever their deleted
 // column or the policy now say.
 func Reread(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, owners []core.Key) (*Statement, error) {
-	res := req.Resource
-	if len(plan.relations) == 0 || !res.Computed || len(owners) == 0 {
+	if len(plan.relations) == 0 {
 		return nil, nil
 	}
-	d, err := Typed(untyped, req.Catalog, res)
+	stmt, err := reread(untyped, req.Resource, req.Catalog, req.Relations.Tenant, owners)
+	return stmt, err
+}
+
+// reread is the statement that reads res's rows of tenant with keys owners
+// as its Columns, for a write whose relation statements a computed column
+// may read; nil without computed columns or keys.
+func reread(untyped filter.Dialect, res *backend.Resource, catalog core.Catalog, tenant any, owners []core.Key) (*Statement, error) {
+	if !res.Computed || len(owners) == 0 {
+		return nil, nil
+	}
+	d, err := Typed(untyped, catalog, res)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +281,7 @@ func Reread(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, own
 	if err != nil {
 		return nil, err
 	}
-	pc := filter.BuildBaseConstraints(res.Tenant, req.Relations.Tenant, "", false)
+	pc := filter.BuildBaseConstraints(res.Tenant, tenant, "", false)
 	pc.Constraints = append(pc.Constraints, &filter.PolicyConstraint{Fields: res.Key, Operator: filter.OpIn, Value: owners})
 	ast, err := filter.ApplyPolicyConstraints(res.Schema, nil, pc)
 	if err != nil {

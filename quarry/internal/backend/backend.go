@@ -64,8 +64,9 @@ type Capabilities uint8
 
 const (
 	// SQLBuilders compiles a resource's requests to SQL for the caller:
-	// quarry.Resource's BuildList, BuildFacets, IncludeQueries, BuildUpdate,
-	// BuildUpdateBatch, Page and PagePointers. It needs a Dialect.
+	// quarry.Resource's BuildList, BuildFacets, IncludeQueries, BuildCreate,
+	// BuildUpdate, BuildUpdateBatch, Page and PagePointers. It needs a
+	// Dialect.
 	SQLBuilders Capabilities = 1 << iota
 	// Query runs a statement of the application's own (quarry.Resource.Query).
 	Query
@@ -75,8 +76,8 @@ const (
 	LanguageSearch
 	// ComputedColumns reads a column through an expression (quarry.ReadExpr).
 	ComputedColumns
-	// StampSQL stamps an update with an expression the database evaluates
-	// (quarry.StampSQL).
+	// StampSQL stamps an update or a create with an expression the
+	// database evaluates (quarry.StampSQL).
 	StampSQL
 	// DatabaseDefaults fills a column a create leaves out with the
 	// database's default and reads it back (quarry.DatabaseKeys,
@@ -479,11 +480,75 @@ type InsertRequest struct {
 	// Rows are the rows, in the create's order: a value per Columns entry,
 	// each of its column's type as a patch writes it, nil for NULL.
 	Rows [][]any
+	// Stamps are the columns the database stamps every row with, each by
+	// its expression (Stamp.SQL), written after Columns: a stamp at a time
+	// is a value of Rows. Only a provider that evaluates SQL is handed one
+	// (StampSQL).
+	Stamps []Stamp
+	// Relations are the many-to-many relations whose pairs the insert
+	// writes for its rows, after them and in their transaction, in the
+	// order the create named them.
+	Relations []InsertRelation
+	// RelationScope is the scope the pairs are written under: the tenant
+	// a tenant-scoped pair table's pairs are written for, and the targets
+	// the insert may relate, a pair to any other skipped as a membership
+	// add skips it. Admit's relation predicates reach related rows under
+	// it too.
+	RelationScope filter.RelationScope
+	// Admit is the floor and the policy of the create's scope, which every
+	// inserted row must pass as a list in that scope would read it: the
+	// rows are read back under it once their pairs are written, in the
+	// insert's transaction (InsertSink.Reread), and the sink refuses the
+	// insert when one is missing (InsertSink.Admitted). Nil when the scope
+	// holds no policy.
+	Admit *filter.FilterAST
 	// MaxParameters bounds the parameters of each statement an executor
 	// that binds parameters sends; zero is its own default.
 	MaxParameters int
 	// Catalog types the insert's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+}
+
+// HasPairs reports whether a row names a target of one of the insert's
+// relations: the insert writes pairs.
+func (r InsertRequest) HasPairs() bool {
+	for _, rel := range r.Relations {
+		if rel.HasPairs() {
+			return true
+		}
+	}
+	return false
+}
+
+// InsertRelation is one relation an insert writes pairs of: each row's
+// targets, as patch.RelationPatchOp.Values holds them, by the row's
+// position in InsertRequest.Rows, nil for a row that names none.
+type InsertRelation struct {
+	Field   string
+	Schema  *core.RelationSchema
+	Targets [][]any
+}
+
+// HasPairs reports whether a row names a target: an insert writes pairs
+// of r.
+func (r InsertRelation) HasPairs() bool {
+	for _, targets := range r.Targets {
+		if len(targets) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Pairs are r's pairs of owners, the inserted rows' keys in the request's
+// order (InsertSink.Keys).
+func (r InsertRelation) Pairs(owners []core.Key) (patch.RelationPairs, error) {
+	if len(owners) != len(r.Targets) {
+		err := fmt.Errorf("relation %s: %d owners for %d rows", r.Field, len(owners), len(r.Targets))
+		return patch.RelationPairs{}, err
+	}
+	pairs := patch.RelationPairs{Field: r.Field, Schema: r.Schema, Owners: owners, Targets: r.Targets}
+	return pairs, nil
 }
 
 // DatabaseKeys reports whether the database fills the rows' keys: a key
@@ -505,6 +570,23 @@ type InsertSink interface {
 	// (InsertRequest.DatabaseKeys) and in any order otherwise, when the
 	// sink matches each to its row by key. Each call is the next part.
 	Inserted(first int, rows Rows) error
+	// Keys are the keys of the rows Inserted scanned, in the request's
+	// order, each as its row holds it, normalized to the key columns'
+	// types: the owners of the insert's pairs.
+	Keys() ([]core.Key, error)
+	// RelationRows counts pairs the insert wrote.
+	RelationRows(int64)
+	// Reread scans inserted rows read again once their pairs are written,
+	// under InsertRequest.Admit when the insert has one, otherwise because
+	// a computed column may read the pairs (Resource.Computed): each
+	// replaces the row Inserted scanned with its key, in any order.
+	Reread(rows Rows) error
+	// Admitted refuses the insert unless Reread scanned every row it
+	// wrote, for an insert under InsertRequest.Admit: a row the read did
+	// not return is one the scope's policy refuses. The executor asks it
+	// once the reread has run, inside the insert's transaction, and
+	// returns its error, so nothing is kept.
+	Admitted() error
 	// Reset discards every part the sink kept (UpdateSink.Reset).
 	Reset()
 }

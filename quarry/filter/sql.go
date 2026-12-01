@@ -296,9 +296,12 @@ type Dialect interface {
 	HasMember(doc string, member []string, bind func(any) string) (string, error)
 	IsObject(doc string, member []string, bind func(any) string) (string, error)
 	RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
+	RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
 
-	// InsertRows renders what an INSERT INTO table (columns) writes:
-	// rows, each a value per column typed as types, as a SELECT reading
+	// InsertRows renders what an INSERT INTO table (columns, then a
+	// column per exprs) writes: rows, each a value per column typed as
+	// types, then exprs, expressions the database evaluates for every row
+	// alike (the server's trusted SQL, such as NOW()), as a SELECT reading
 	// one bound document (PostgreSQL, CockroachDB), whose text names the
 	// columns alone, or a VALUES list of a parameter per value (SQLite).
 	// InsertParams is how many parameters it binds for rows rows of
@@ -306,7 +309,7 @@ type Dialect interface {
 	// RETURNING reports the rows in the order InsertRows lists them, which
 	// an insert whose keys the database fills relies on to tell its rows
 	// apart.
-	InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, bind func(any) string) (string, error)
+	InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error)
 	InsertParams(columns, rows int) int
 	ReturnsInsertOrder() bool
 

@@ -969,6 +969,13 @@ func (d CockroachDialect) RelationRows(rel *core.RelationSchema, owners, values 
 	return relationRows, err
 }
 
+// RelationPairRows is PostgresDialect.RelationPairRows: CockroachDB reads
+// the same SQL.
+func (d CockroachDialect) RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	pairRows, err := pgRelationPairRows(d, rel, pairs, tenant, bind)
+	return pairRows, err
+}
+
 // KeyOperand is PostgresDialect.KeyOperand: CockroachDB reads the same SQL.
 func (d CockroachDialect) KeyOperand(expr string, t core.TypeInfo) string {
 	operand := pgKeyOperand(d, expr, t)

@@ -57,6 +57,10 @@ const (
 	CodeInvalidEnumValue       Code = "E2087"
 	CodeArrayTooLarge          Code = "E2088"
 	CodeMaxConditions          Code = "E2089"
+	CodeRequiredMember         Code = "E2090"
+	CodeMemberNotWritable      Code = "E2091"
+	CodeTooManyCreateRows      Code = "E2096"
+	CodeDuplicateBatchRows     Code = "E2097"
 	CodeInvalidGeoCoords       Code = "E2112"
 	CodeInvalidDistance        Code = "E2113"
 	CodeInvalidGeoPolygon      Code = "E2114"
@@ -102,6 +106,10 @@ var codeInfo = map[Code]struct {
 	CodeInvalidEnumValue:       {422, "invalid enum value"},
 	CodeArrayTooLarge:          {422, "array too large"},
 	CodeMaxConditions:          {422, "max conditions exceeded"},
+	CodeRequiredMember:         {422, "required member missing"},
+	CodeMemberNotWritable:      {422, "member not writable"},
+	CodeTooManyCreateRows:      {422, "too many rows in a create batch"},
+	CodeDuplicateBatchRows:     {422, "rows of a batch share a key or unique value"},
 	CodeInvalidGeoCoords:       {400, "invalid geo coordinates"},
 	CodeInvalidDistance:        {400, "invalid distance value"},
 	CodeInvalidGeoPolygon:      {400, "invalid geo polygon"},

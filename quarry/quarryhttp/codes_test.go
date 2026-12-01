@@ -293,6 +293,28 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			responseRecorder := answer(jsonPatch(`[{"op":"add","path":"/tags","value":[` + repeated(patch.DefaultMaxRelationValues+1, "%d", ",") + `]}]`))
 			return responseRecorder
 		},
+		quarry.ECodeRequiredMember: func() *httptest.ResponseRecorder {
+			_, err := items.ParseCreate([]byte(`{"name":"a"}`))
+			responseRecorder := answer(err)
+			return responseRecorder
+		},
+		quarry.ECodeMemberNotWritable: func() *httptest.ResponseRecorder {
+			_, err := items.ParseCreate([]byte(`{"id":1,"owner":"00000000-0000-0000-0000-000000000001"}`))
+			responseRecorder := answer(err)
+			return responseRecorder
+		},
+		quarry.ECodeTooManyCreateRows: func() *httptest.ResponseRecorder {
+			_, err := items.ParseCreateBatch([]byte(`[` + repeated(quarry.DefaultMaxRows+1, `{"id":%d}`, ",") + `]`))
+			responseRecorder := answer(err)
+			return responseRecorder
+		},
+		quarry.ECodeDuplicateBatchRows: func() *httptest.ResponseRecorder {
+			rows, err := items.ParseCreateBatch([]byte(`[{"id":1},{"id":1}]`))
+			require.NoError(t, err)
+			_, err = items.BuildCreate(t.Context(), rows, quarry.Scope{})
+			responseRecorder := answer(err)
+			return responseRecorder
+		},
 		quarry.ECodeSchemaEncodingFailed: func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
 			newOptions(nil).serveSchema(rec, get, http.StatusOK, unencodableSchema{})
@@ -325,13 +347,14 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 }
 
 // The table is the catalog, and each grammar lists the codes it raises:
-// together with schema discovery's they are the table, and none lists a code
-// outside it.
+// together with schema discovery's and a create's they are the table, and
+// none lists a code outside it.
 func TestCodes_TheGrammarsListTheTable(t *testing.T) {
 	table := quarry.Codes()
 	assert.True(t, slices.IsSorted(table))
 	discovery := []quarry.Code{quarry.ECodeSchemaNotFound, quarry.ECodeSchemaEncodingFailed, quarry.ECodeSchemaViewFailed}
-	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery)
+	create := []quarry.Code{quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeTooManyCreateRows, quarry.ECodeDuplicateBatchRows}
+	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery, create)
 	for _, code := range listed {
 		assert.Contains(t, table, code, "listed and not in the table")
 	}

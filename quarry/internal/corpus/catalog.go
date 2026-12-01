@@ -359,20 +359,30 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 			ns := quarrytest.ItemIDs(rows, func(l leveled) int64 { return l.N })
 			return ns, nil
 		}
+		created := func(t *testing.T) error {
+			t.Helper()
+			rows, err := first.ParseCreateBatch([]byte(`[{"n":4}]`))
+			require.NoError(t, err)
+			_, err = first.BuildCreate(t.Context(), rows, quarry.Scope{})
+			return err
+		}
 		refuses := b.engine == Cockroach
 
 		ns, err := listed(t)
 		if refuses {
 			require.ErrorIs(t, err, quarry.ErrCatalogUnchecked)
 			require.EqualError(t, err, "quarry: cc_first: table cc_first: not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements")
+			require.ErrorIs(t, created(t), quarry.ErrCatalogUnchecked, "a create's document is typed by the catalog too")
 		} else {
 			require.NoError(t, err, "a database that types every parameter itself needs no check")
 			assert.Equal(t, []int64{1, 3}, ns)
+			require.NoError(t, created(t))
 		}
 		require.NoError(t, p.Check(t.Context()))
 		ns, err = listed(t)
 		require.NoError(t, err)
 		assert.Equal(t, []int64{1, 3}, ns)
+		require.NoError(t, created(t))
 
 		second := quarry.MustNew[leveled](p, "cc_second", quarry.PrimaryKey("n"))
 		require.NoError(t, first.Relate("seconds", quarry.ManyToMany(second, quarry.Through("cc_pairs", "first_n", "second_n"))))

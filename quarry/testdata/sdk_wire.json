@@ -1058,13 +1058,13 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"e3203f682c604405a284bcdeeff32822\""
+          "ETag": "\"a9e6854e5df8ffde5d36ca0cccce8a51\""
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "e3203f682c604405a284bcdeeff32822",
+          "revision": "a9e6854e5df8ffde5d36ca0cccce8a51",
           "key": [
             "id"
           ],
@@ -1072,6 +1072,7 @@
             "list",
             "facets",
             "get",
+            "create",
             "update"
           ],
           "key_source": "client",
@@ -1304,13 +1305,13 @@
         "method": "GET",
         "path": "/wire_items/schema",
         "header": {
-          "If-None-Match": "\"e3203f682c604405a284bcdeeff32822\""
+          "If-None-Match": "\"a9e6854e5df8ffde5d36ca0cccce8a51\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"e3203f682c604405a284bcdeeff32822\""
+          "ETag": "\"a9e6854e5df8ffde5d36ca0cccce8a51\""
         }
       }
     },
@@ -1325,13 +1326,13 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"d3946ffaa4f9456de330adce338c9e83\""
+          "ETag": "\"1ab39295cc837c541f0b85d3c3c8f637\""
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "d3946ffaa4f9456de330adce338c9e83",
+          "revision": "1ab39295cc837c541f0b85d3c3c8f637",
           "key": [
             "id"
           ],
@@ -1339,6 +1340,7 @@
             "list",
             "facets",
             "get",
+            "create",
             "update"
           ],
           "key_source": "client",
@@ -1585,7 +1587,7 @@
             {
               "version": 2,
               "resource": "wire_items",
-              "revision": "e3203f682c604405a284bcdeeff32822",
+              "revision": "a9e6854e5df8ffde5d36ca0cccce8a51",
               "key": [
                 "id"
               ],
@@ -1593,6 +1595,7 @@
                 "list",
                 "facets",
                 "get",
+                "create",
                 "update"
               ],
               "key_source": "client",
@@ -1804,7 +1807,7 @@
             {
               "version": 2,
               "resource": "wire_parts",
-              "revision": "5d6fd677b7fe75c5fba02de1bb806503",
+              "revision": "2a05d9702c428130894cc480dd7ffc6f",
               "key": [
                 "id"
               ],
@@ -1812,6 +1815,7 @@
                 "list",
                 "facets",
                 "get",
+                "create",
                 "update"
               ],
               "key_source": "client",
@@ -1894,7 +1898,7 @@
             {
               "version": 2,
               "resource": "wire_stock",
-              "revision": "3a7aece726c95ff6e37a5c34d0f6c1d1",
+              "revision": "e05d14c26036e349f47568f1c56879dc",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -1903,6 +1907,7 @@
                 "list",
                 "facets",
                 "get",
+                "create",
                 "update"
               ],
               "key_source": "client",

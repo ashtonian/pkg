@@ -99,6 +99,17 @@ func sqlCases() []sqlCase {
 		{name: "ExecutorContract", run: executorContract},
 		{name: "Observer", run: observer},
 
+		{name: "Create_ComposesTheRow", covers: []Capability{Creates, Lifecycle, Stamps, Tenants}, run: createComposesTheRow},
+		{name: "Create_Conflicts", covers: []Capability{UniqueConstraints}, run: createConflicts},
+		{name: "Create_GeneratesKeys", covers: []Capability{GeneratedKeys}, run: createGeneratesKeys},
+		{name: "Create_HoldsThePolicy", covers: []Capability{CreatePolicies, Memberships}, run: createHoldsThePolicy},
+		{name: "Create_InTheCallersTransaction", covers: []Capability{ProviderTx, CreateRelations}, run: createInTheCallersTransaction},
+		{name: "Create_RefusesBeforeAnyStatement", covers: []Capability{CreateBatches, WriteLimits}, run: createRefusesBeforeAnyStatement},
+		{name: "Create_RereadsComputedColumns", covers: []Capability{ComputedColumns, CreateRelations}, run: createRereadsComputedColumns},
+		{name: "Create_StampsTheDatabaseEvaluates", covers: []Capability{DatabaseStamps}, run: createStampsTheDatabaseEvaluates},
+		{name: "Create_TakesTheDatabasesKeys", covers: []Capability{DatabaseFills, CreateRelations}, run: createTakesTheDatabasesKeys},
+		{name: "Create_WritesThePairs", covers: []Capability{CreateRelations, CreateBatches}, run: createWritesThePairs},
+
 		{name: "Delete_ReturnsTheRows", run: deleteReturnsTheRows},
 		{name: "Insert_ChunksAtTheParameterBudget", run: insertChunksAtTheParameterBudget},
 		{name: "Insert_Conflicts", covers: []Capability{UniqueConstraints}, run: insertConflicts},

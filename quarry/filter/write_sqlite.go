@@ -179,3 +179,35 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 	}
 	return rows, nil
 }
+
+// RelationPairRows reads the pairs from one bound JSON array of an array
+// per pair, its source columns then its target columns by position, each
+// of no affinity, as RelationRows reads a longer key.
+func (d SQLiteDialect) RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	arr, err := d.MarshalValue(pairs, core.TypeInfo{Type: core.FieldTypeArray})
+	if err != nil {
+		err = fmt.Errorf("pairs: %w", err)
+		return core.PairRows{}, err
+	}
+	param := bind(arr)
+	position := func(i int) string {
+		extracted := "json_extract(p.value, '$[" + strconv.Itoa(i) + "]')"
+		return extracted
+	}
+	rows := core.PairRows{
+		Sources: make([]string, len(rel.SourceColumns)),
+		Targets: make([]string, len(rel.TargetColumns)),
+		From:    " FROM json_each(" + param + ") AS p",
+		Where:   []string{"true"},
+	}
+	for i := range rel.SourceColumns {
+		rows.Sources[i] = position(i)
+	}
+	for i := range rel.TargetColumns {
+		rows.Targets[i] = position(len(rel.SourceColumns) + i)
+	}
+	if tenant != nil {
+		rows.Tenant = bind(tenant.Value)
+	}
+	return rows, nil
+}
