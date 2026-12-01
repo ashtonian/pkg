@@ -33,7 +33,7 @@ func BenchStages(b *testing.B, owners *quarry.Resource[BenchOwner]) {
 	ctx := b.Context()
 	req, err := owners.ParseList(url.Values{
 		filter.ParamSort: {"id"}, filter.ParamPageSize: {strconv.Itoa(benchExpandPage)},
-		filter.ParamIncludeTotal: {"true"}, filter.ParamExpand: {"children"},
+		filter.ParamIncludeTotal: {"exact"}, filter.ParamExpand: {"children"},
 	})
 	if err != nil {
 		b.Fatal(err)

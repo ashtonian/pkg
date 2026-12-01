@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/quarrymem"
 )
 
@@ -50,10 +51,10 @@ func BenchmarkListArrays(b *testing.B) {
 		name  string
 		input quarry.ListInput
 	}{
-		{"contains", quarry.ListInput{Filter: `{"labels":{"$contains":["l3"]}}`, PageSize: 50, IncludeTotal: true}},
-		{"contains two", quarry.ListInput{Filter: `{"labels":{"$contains":["l3","l5"]}}`, PageSize: 50, IncludeTotal: true}},
-		{"some in", quarry.ListInput{Filter: `{"scores":{"$some":{"$in":[7,70,700]}}}`, PageSize: 50, IncludeTotal: true}},
-		{"none in a range", quarry.ListInput{Filter: `{"scores":{"$none":{"$gte":100,"$lt":900}}}`, PageSize: 50, IncludeTotal: true}},
+		{"contains", quarry.ListInput{Filter: `{"labels":{"$contains":["l3"]}}`, PageSize: 50, IncludeTotal: filter.TotalExact}},
+		{"contains two", quarry.ListInput{Filter: `{"labels":{"$contains":["l3","l5"]}}`, PageSize: 50, IncludeTotal: filter.TotalExact}},
+		{"some in", quarry.ListInput{Filter: `{"scores":{"$some":{"$in":[7,70,700]}}}`, PageSize: 50, IncludeTotal: filter.TotalExact}},
+		{"none in a range", quarry.ListInput{Filter: `{"scores":{"$none":{"$gte":100,"$lt":900}}}`, PageSize: 50, IncludeTotal: filter.TotalExact}},
 		{"terms facet", quarry.ListInput{PageSize: 50, Facets: []string{"labels"}}},
 	}
 	for _, l := range lists {

@@ -71,7 +71,7 @@ func listPartialReadsTheMaskAndWhatThePageNeeds(t *testing.T, engine Engine) {
 			{name: "no mask", sort: "-rank", reads: []string{"attrs", "name", "notes", "rank"}, walked: byRank},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				q := url.Values{filter.ParamSort: {tc.sort}, filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}}
+				q := url.Values{filter.ParamSort: {tc.sort}, filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}}
 				carried := []string{"id", "name", "rank", "notes", "attrs", "tags"}
 				if tc.fields != "" {
 					q.Set(filter.ParamFields, tc.fields)

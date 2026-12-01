@@ -642,6 +642,8 @@ func listInputs() []listCase {
 		{Name: "err_fields_unknown", Input: url.Values{filter.ParamFields: {"nope"}}},
 		{Name: "err_fields_a_hidden_field", Input: url.Values{filter.ParamFields: {"owner_id"}}},
 		{Name: "err_include_total_word", Input: url.Values{filter.ParamIncludeTotal: {"yes"}}, TSApplicable: &no},
+		{Name: "err_include_total_boolean", Input: url.Values{filter.ParamIncludeTotal: {"true"}}, TSApplicable: &no},
+		{Name: "include_total_estimated", Input: url.Values{filter.ParamIncludeTotal: {"estimated"}}},
 		{Name: "err_cursor_garbage", Input: url.Values{filter.ParamCursor: {"garbage"}}, TSApplicable: &no},
 		{Name: "err_list_parameter_twice", Input: url.Values{filter.ParamSort: {"name", "-name"}}, TSApplicable: &no},
 		{Name: "bare_defaults", Resource: confBare, Input: url.Values{}},
@@ -1192,7 +1194,7 @@ func TestClient_ListParamsAreTheServersParameters(t *testing.T) {
 	require.NoError(t, err)
 	want, err := res.ParseListInput(quarry.ListInput{
 		Filter: `{"$and":[{"name":{"$eq":"beta"}},{"rank":{"$gte":1}}]}`, Sort: "-rank,name", Cursor: "abc",
-		PageSize: 3, IncludeTotal: true, IncludeDeleted: true, Search: "b",
+		PageSize: 3, IncludeTotal: filter.TotalExact, IncludeDeleted: true, Search: "b",
 		Facets: []string{"name"}, Include: []string{"tags"}, Fields: []string{"id", "name"},
 	})
 	require.NoError(t, err)

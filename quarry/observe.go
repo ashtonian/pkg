@@ -51,6 +51,7 @@ type StageName = core.StageName
 const (
 	StagePage                = core.StagePage
 	StageCount               = core.StageCount
+	StageEstimate            = core.StageEstimate
 	StageFacets              = core.StageFacets
 	StageInclude             = core.StageInclude
 	StageExpand              = core.StageExpand
@@ -98,13 +99,18 @@ type PlanDescription struct {
 }
 
 // Describe describes the list's stages: page, unless the list asks for no
-// rows (NoRows), then count and facets when asked for, then an include for
-// each relation the list includes. An include is compiled once the page's
-// keys are known, so it is described without parameters.
+// rows (NoRows), then estimate, count and facets when asked for, then an
+// include for each relation the list includes. An estimated total's count
+// runs only for an estimate below the threshold, and is described
+// whether it runs or not. An include is compiled once the page's keys are
+// known, so it is described without parameters.
 func (p *ListPlan) Describe() PlanDescription {
 	var stages []StageDescription
 	if !p.NoRows {
 		stages = append(stages, core.DescribeStage(StagePage, "", p.Page.Args))
+	}
+	if p.Estimate != nil {
+		stages = append(stages, core.DescribeStage(StageEstimate, "", p.Estimate.Args))
 	}
 	if p.Count != nil {
 		stages = append(stages, core.DescribeStage(StageCount, "", p.Count.Args))

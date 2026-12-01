@@ -437,7 +437,7 @@ func TestList_PagesCountsFacetsAndIncludes(t *testing.T) {
 		t.Helper()
 		req, err := items.ParseListInput(quarry.ListInput{
 			Filter: `{"rank":{"$gte":2}}`, Sort: "-rank", Cursor: string(cursor), PageSize: 1,
-			IncludeTotal: true, Facets: []string{"name", "labels"}, Include: []string{"tags"},
+			IncludeTotal: filter.TotalExact, Facets: []string{"name", "labels"}, Include: []string{"tags"},
 		})
 		require.NoError(t, err)
 		page, err := items.List(t.Context(), req, quarry.Scope{})
@@ -733,14 +733,14 @@ func TestList_KeyOrderPagesAsAFullPass(t *testing.T) {
 			total := int64(len(tt.want))
 			for _, input := range []quarry.ListInput{
 				{Sort: tt.sort, PageSize: 4},
-				{Sort: tt.sort, PageSize: 4, IncludeTotal: true},
-				{Sort: tt.sort, PageSize: 4, IncludeTotal: true, Filter: `{"bin":{"$gte":1}}`},
+				{Sort: tt.sort, PageSize: 4, IncludeTotal: filter.TotalExact},
+				{Sort: tt.sort, PageSize: 4, IncludeTotal: filter.TotalExact, Filter: `{"bin":{"$gte":1}}`},
 			} {
 				forward, backward, totals := walkPages(t, r, input)
 				assert.Equal(t, tt.want, forward, "%+v", input)
 				assert.Equal(t, tt.want, backward, "%+v", input)
 				for _, got := range totals {
-					if input.IncludeTotal {
+					if input.IncludeTotal != filter.TotalNone {
 						assert.Equal(t, &total, got, "%+v", input)
 					} else {
 						assert.Nil(t, got, "%+v", input)

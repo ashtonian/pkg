@@ -44,7 +44,7 @@ func searchedItems(t *testing.T, b sqlBackend, rows [][]any, opts ...quarry.Reso
 // requires the count to agree with the page.
 func searchIDs(t *testing.T, items *quarry.Resource[searchedItem], query string) []string {
 	t.Helper()
-	req, err := items.ParseList(url.Values{filter.ParamSearch: {query}, filter.ParamSort: {"id"}, filter.ParamPageSize: {"100"}, filter.ParamIncludeTotal: {"true"}})
+	req, err := items.ParseList(url.Values{filter.ParamSearch: {query}, filter.ParamSort: {"id"}, filter.ParamPageSize: {"100"}, filter.ParamIncludeTotal: {"exact"}})
 	require.NoError(t, err)
 	page, err := items.List(t.Context(), req, quarry.Scope{})
 	require.NoError(t, err, query)

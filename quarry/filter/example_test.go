@@ -116,7 +116,7 @@ func ExampleNewListQuery() {
 		filter.ListFilter(`{"category":"electronics"}`),
 		filter.ListSort("-price"),
 		filter.ListLimit(10),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 		filter.ListFacets("category"),
 	)
 	if err != nil {

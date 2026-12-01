@@ -35,14 +35,11 @@ type product struct {
 
 // productsDB is a fresh database of b holding the products: three
 // electronics (Keyboard inactive), two clothing (Jacket inactive) and two
-// books. On the Memory engine, products is the resource listing them; on a
-// SQL engine it is nil.
+// books, and products, the resource listing them.
 func productsDB(t *testing.T, b sqlBackend) (products *quarry.Resource[product], db *sql.DB) {
 	t.Helper()
 	p, db := b.open(t)
-	if b.engine == Memory {
-		products = quarry.MustNew[product](p, "products")
-	}
+	products = quarry.MustNew[product](p, "products")
 	table := sqlTable{name: "products", key: []string{"id"}, columns: []sqlColumn{
 		column[int64]("id"), column[string]("name").required(), column[string]("category").required(),
 		column[float64]("price").required(), column[string]("status").required(),
@@ -209,18 +206,58 @@ func integrationListQueryWithCount(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		products, db := productsDB(t, b)
 		if b.engine == Memory {
-			page := productPage(t, products, quarry.ListInput{Filter: `{"status":"active"}`, IncludeTotal: true, PageSize: 2}, quarry.Scope{})
+			page := productPage(t, products, quarry.ListInput{Filter: `{"status":"active"}`, IncludeTotal: filter.TotalExact, PageSize: 2}, quarry.Scope{})
 			require.NotNil(t, page.PageInfo.TotalCount)
 			assert.Equal(t, int64(5), *page.PageInfo.TotalCount)
 			return
 		}
 		result, err := mustListQuery(t, productSchema(), nil, b.dialect).Build(
 			filter.ListFilter(`{"status":"active"}`),
-			filter.ListWithCount(true),
+			filter.ListWithTotal(filter.TotalExact),
 			filter.ListLimit(2),
 		)
 		require.NoError(t, err)
 		assert.Equal(t, []int64{5}, dbtest.QueryRows[int64](t, db, result.CountSQL, result.CountArgs...))
+	})
+}
+
+// An estimated total is the planner's estimate on PostgreSQL alone, and
+// there only at or above the threshold, flagged: below it, and on every
+// other engine, it is the count, unflagged. The estimate's value depends on
+// the planner, so the test holds it to nothing but being positive.
+func integrationEstimatedTotals(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		products, db := productsDB(t, b)
+		in := quarry.ListInput{Filter: `{"status":"active"}`, IncludeTotal: filter.TotalEstimated, PageSize: 2}
+		counted := productPage(t, products, in, quarry.Scope{})
+		require.NotNil(t, counted.PageInfo.TotalCount)
+		assert.Equal(t, int64(5), *counted.PageInfo.TotalCount, "an estimate below the default threshold is counted")
+		assert.False(t, counted.PageInfo.TotalCountEstimated)
+
+		if b.engine == Postgres {
+			_, err := db.ExecContext(t.Context(), "ANALYZE products")
+			require.NoError(t, err)
+		}
+		req, err := products.ParseListInput(in)
+		require.NoError(t, err)
+		for name, opts := range map[string][]quarry.ListOption{
+			"own snapshots": {quarry.ExactBelow(0)},
+			"one snapshot":  {quarry.ExactBelow(0), quarry.OneSnapshot()},
+		} {
+			t.Run(name, func(t *testing.T) {
+				page, err := products.List(t.Context(), req, quarry.Scope{}, opts...)
+				require.NoError(t, err)
+				assert.Len(t, page.Items, 2)
+				require.NotNil(t, page.PageInfo.TotalCount)
+				if b.engine != Postgres {
+					assert.Equal(t, int64(5), *page.PageInfo.TotalCount, "only PostgreSQL estimates")
+					assert.False(t, page.PageInfo.TotalCountEstimated)
+					return
+				}
+				assert.Positive(t, *page.PageInfo.TotalCount)
+				assert.True(t, page.PageInfo.TotalCountEstimated)
+			})
+		}
 	})
 }
 

@@ -148,7 +148,7 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 	list := func(t *testing.T, doc string, facets ...string) ([]string, int64, map[string]map[string]int64) {
 		t.Helper()
 		if b.engine == Memory {
-			req, err := p.ParseListInput(quarry.ListInput{Filter: doc, PageSize: 50, IncludeTotal: true, Facets: facets})
+			req, err := p.ParseListInput(quarry.ListInput{Filter: doc, PageSize: 50, IncludeTotal: filter.TotalExact, Facets: facets})
 			require.NoError(t, err)
 			page := listPage(t, p, req, scope)
 			require.NotNil(t, page.PageInfo.TotalCount)
@@ -158,7 +158,7 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 		}
 		res, err := lq.Build(
 			filter.ListFilter(doc), filter.ListPolicy(tenantA()), filter.ListRelationScope(filter.RelationScope{Tenant: "A"}),
-			filter.ListLimit(100), filter.ListWithCount(true), filter.ListFacets(facets...))
+			filter.ListLimit(100), filter.ListWithTotal(filter.TotalExact), filter.ListFacets(facets...))
 		require.NoError(t, err)
 		got := dbtest.QueryRows[string](t, db, "SELECT widgets.id FROM widgets "+res.Fragment, res.Args...)
 		var count int64

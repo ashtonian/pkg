@@ -12,6 +12,18 @@
     "ParamSearch": "search",
     "ParamSort": "sort"
   },
+  "totals": [
+    "exact",
+    "estimated"
+  ],
+  "page_info": [
+    "has_next_page",
+    "has_prev_page",
+    "start_cursor",
+    "end_cursor",
+    "total_count",
+    "total_count_estimated"
+  ],
   "page_size": 2,
   "sort": "name",
   "list": [
@@ -1097,7 +1109,7 @@
             "tags"
           ],
           "include_total": [
-            "true"
+            "exact"
           ]
         }
       },
@@ -1113,6 +1125,55 @@
             "has_next_page": false,
             "has_prev_page": false,
             "total_count": 0
+          }
+        }
+      }
+    },
+    "list_estimated": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items",
+        "query": {
+          "filter": [
+            "{\"name\":{\"$ne\":\"echo\"}}"
+          ],
+          "include_total": [
+            "estimated"
+          ],
+          "page_size": [
+            "2"
+          ],
+          "sort": [
+            "-name"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "c",
+              "name": "delta",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "e",
+              "name": "charlie",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2p2NoYXJsaWWhZKRkZXNjg6FuomlkoXahZaFkpGRlc2M",
+            "total_count": 4
           }
         }
       }
@@ -1280,7 +1341,7 @@
             "{\"name\":{\"$ne\":\"echo\"}}"
           ],
           "include_total": [
-            "true"
+            "exact"
           ],
           "page_size": [
             "2"
@@ -1327,7 +1388,7 @@
           },
           "sort": "-name",
           "page_size": 2,
-          "include_total": true
+          "include_total": "exact"
         }
       },
       "response": {
@@ -1369,7 +1430,7 @@
             "{\"name\":{\"$ne\":\"echo\"}}"
           ],
           "include_total": [
-            "true"
+            "exact"
           ],
           "page_size": [
             "2"

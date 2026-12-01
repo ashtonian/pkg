@@ -172,7 +172,7 @@ func runReadExpr(t *testing.T, b sqlBackend) {
 	t.Run("filters and counts compare the computed value", func(t *testing.T) {
 		req, err := computedAccounts.ParseList(url.Values{
 			filter.ParamFilter:       {`{"member_count":{"$gte":2}}`},
-			filter.ParamIncludeTotal: {"true"},
+			filter.ParamIncludeTotal: {"exact"},
 			filter.ParamPageSize:     {"10"},
 		})
 		require.NoError(t, err)

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
 import { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
-import type { FacetResult, ListResult } from "./filter/types.js";
+import type { FacetResult, IncludeTotal, ListResult, PageInfo } from "./filter/types.js";
 import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
 import { type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
@@ -80,7 +80,7 @@ describe("listAll", () => {
 });
 
 describe("list", () => {
-  const filtered = { filter: { name: { $ne: "echo" } }, sort: [{ field: "name" as const, order: "desc" as const }], pageSize: 2, includeTotal: true };
+  const filtered = { filter: { name: { $ne: "echo" } }, sort: [{ field: "name" as const, order: "desc" as const }], pageSize: 2, includeTotal: "exact" as const };
 
   it("reads total_count over GET", async () => {
     const items = client(replay(exchange("list_total")).fetch).resource<WireItem>("wire_items");
@@ -89,10 +89,32 @@ describe("list", () => {
     expect(res.page_info.total_count).toBe(4);
   });
 
+  it("asks for an estimated total, which a population this small answers with its count", async () => {
+    const items = client(replay(exchange("list_estimated")).fetch).resource<WireItem>("wire_items");
+    const res = await items.list({ ...filtered, includeTotal: "estimated" });
+    expect(res).toEqual(exchange("list_estimated").response.body);
+    expect(res.page_info.total_count).toBe(4);
+    expect(res.page_info.total_count_estimated).toBeUndefined();
+  });
+
+  it("holds its totals and page info to the server's", () => {
+    const totals: Record<IncludeTotal, true> = { exact: true, estimated: true };
+    expect(Object.keys(totals).toSorted()).toEqual(wire.totals.toSorted());
+    const members: Record<keyof PageInfo, true> = {
+      has_next_page: true,
+      has_prev_page: true,
+      start_cursor: true,
+      end_cursor: true,
+      total_count: true,
+      total_count_estimated: true,
+    };
+    expect(Object.keys(members).toSorted()).toEqual(wire.page_info.toSorted());
+  });
+
   it("reads a list that matches nothing as an empty items array", async () => {
     const recorded = exchange<ListResult<WireItem>>("list_empty");
     const items = client(replay(recorded).fetch).resource<WireItem>("wire_items");
-    const res = await items.list({ filter: { id: { $eq: "zz" } }, includeTotal: true, include: ["tags"], facets: ["name"] });
+    const res = await items.list({ filter: { id: { $eq: "zz" } }, includeTotal: "exact", include: ["tags"], facets: ["name"] });
     expect(res).toEqual(recorded.response.body);
     expect(res.items.map((i) => i.name)).toEqual([]);
     expect(res.page_info).toEqual({ has_next_page: false, has_prev_page: false, total_count: 0 });
@@ -140,7 +162,7 @@ describe("list", () => {
       sort: [{ field: "name", order: "desc" }],
       cursor: "c1",
       pageSize: 10,
-      includeTotal: true,
+      includeTotal: "exact",
       includeDeleted: true,
       search: "al",
       include: ["tags"],
@@ -154,7 +176,7 @@ describe("list", () => {
       [p("ParamSort")]: "-name",
       [p("ParamCursor")]: "c1",
       [p("ParamPageSize")]: "10",
-      [p("ParamIncludeTotal")]: "true",
+      [p("ParamIncludeTotal")]: "exact",
       [p("ParamIncludeDeleted")]: "true",
       [p("ParamSearch")]: "al",
       [p("ParamInclude")]: "tags",
@@ -208,7 +230,7 @@ describe("list transport", () => {
       sort: "-name",
       cursor: "c1",
       pageSize: 10,
-      includeTotal: true,
+      includeTotal: "exact",
       includeDeleted: true,
       search: "al",
       include: ["tags"],
@@ -224,7 +246,7 @@ describe("list transport", () => {
       [p("ParamSort")]: "-name",
       [p("ParamCursor")]: "c1",
       [p("ParamPageSize")]: 10,
-      [p("ParamIncludeTotal")]: true,
+      [p("ParamIncludeTotal")]: "exact",
       [p("ParamIncludeDeleted")]: true,
       [p("ParamSearch")]: "al",
       [p("ParamInclude")]: ["tags"],
@@ -288,8 +310,8 @@ describe("list transport", () => {
   it("refuses a list for no rows with a page size before sending", async () => {
     const server = fakeServer(() => json(noRows()));
     const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
-    await expect(items.list({ noRows: true, pageSize: 5, includeTotal: true })).rejects.toBeInstanceOf(RangeError);
-    await items.list({ noRows: true, includeTotal: true });
+    await expect(items.list({ noRows: true, pageSize: 5, includeTotal: "exact" })).rejects.toBeInstanceOf(RangeError);
+    await items.list({ noRows: true, includeTotal: "exact" });
     expect(server.calls.map((c) => c.url.searchParams.get(p("ParamPageSize")))).toEqual(["0"]);
   });
 

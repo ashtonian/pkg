@@ -314,7 +314,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		return res
 	}
-	listing := url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}}
+	listing := url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}}
 
 	t.Run("a list reports each statement, as its plan describes it, and the rows it read", func(t *testing.T) {
 		r, _, rec := open(t)
@@ -609,7 +609,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		b.sqlOnly(t, "lists a table dropped after the check")
 		r, db, rec := open(t)
 		missing := quarry.MustNew[execMissing](r.Provider(), "exec_missing", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-		req, err := missing.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+		req, err := missing.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
 		require.NoError(t, err)
 		droppedAfterCheck(t, b, r.Provider(), db)
 		rec.take(t)
@@ -643,7 +643,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		{
 			name: "a list with its total",
 			run: func(t *testing.T, panics *quarry.Resource[execPanicItem]) {
-				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
 				require.NoError(t, err)
 				_, _ = panics.List(t.Context(), req, quarry.Scope{})
 			},
@@ -653,7 +653,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		{
 			name: "a list in one snapshot",
 			run: func(t *testing.T, panics *quarry.Resource[execPanicItem]) {
-				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
 				require.NoError(t, err)
 				_, _ = panics.List(t.Context(), req, quarry.Scope{}, quarry.OneSnapshot())
 			},

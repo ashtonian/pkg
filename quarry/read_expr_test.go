@@ -58,7 +58,7 @@ func TestReadExpr_SchemasCompileAgainstEachDialectsExpression(t *testing.T) {
 				filter.ParamSort:         {"-member_count,email"},
 				filter.ParamFacets:       {"member_count"},
 				filter.ParamSearch:       {"example"},
-				filter.ParamIncludeTotal: {"true"},
+				filter.ParamIncludeTotal: {"exact"},
 			})
 			require.NoError(t, err)
 			plan, err := accounts.BuildList(req, quarry.Scope{Tenant: "t1"})
@@ -123,7 +123,7 @@ func TestReadExpr_UnderAColumnMapper(t *testing.T) {
 		filter.ParamSort:         {"label"},
 		filter.ParamFacets:       {"label"},
 		filter.ParamSearch:       {"x"},
-		filter.ParamIncludeTotal: {"true"},
+		filter.ParamIncludeTotal: {"exact"},
 	})
 	require.NoError(t, err)
 	plan, err := tallies.BuildList(req, quarry.Scope{})
@@ -175,7 +175,7 @@ func TestReadExpr_RefusedDialect(t *testing.T) {
 		filter.ParamFilter:       {`{"member_count":{"$gte":1}}`},
 		filter.ParamFacets:       {"member_count"},
 		filter.ParamInclude:      {"groups"},
-		filter.ParamIncludeTotal: {"true"},
+		filter.ParamIncludeTotal: {"exact"},
 	})
 	require.NoError(t, err)
 	scope := quarry.Scope{Tenant: "t1"}

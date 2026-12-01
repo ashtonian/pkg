@@ -659,7 +659,7 @@ func buildClientRequests(t *testing.T) clientRequests {
 		Sort:           Sort{rank.Desc(), name.Asc()},
 		Cursor:         "abc",
 		PageSize:       3,
-		IncludeTotal:   true,
+		IncludeTotal:   TotalExact,
 		IncludeDeleted: true,
 		Search:         "b",
 		Facets:         []string{"name"},

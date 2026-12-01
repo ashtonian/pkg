@@ -733,16 +733,16 @@ describe("a typed resource handle", () => {
 
   it("sends the recorded lists, filters, sorts and masks", async () => {
     const byName = filter<WireItems>().where("name", { $ne: "echo" }).build();
-    const total = await typed(replay(exchange("list_total")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").build(), pageSize: 2, includeTotal: true });
+    const total = await typed(replay(exchange("list_total")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").build(), pageSize: 2, includeTotal: "exact" });
     expect(total).toEqual(exchange("list_total").response.body);
 
-    const masked = await typed(replay(exchange("list_masked")).fetch).list({ filter: byName, sort: "-name", pageSize: 2, includeTotal: true, fields: ["name"] });
+    const masked = await typed(replay(exchange("list_masked")).fetch).list({ filter: byName, sort: "-name", pageSize: 2, includeTotal: "exact", fields: ["name"] });
     expect(masked).toEqual(exchange("list_masked").response.body);
 
-    const posted = await typed(replay(exchange("list_post")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").toString(), pageSize: 2, includeTotal: true }, { method: "POST" });
+    const posted = await typed(replay(exchange("list_post")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").toString(), pageSize: 2, includeTotal: "exact" }, { method: "POST" });
     expect(posted).toEqual(exchange("list_total").response.body);
 
-    const empty = await typed(replay(exchange("list_empty")).fetch).list({ filter: { id: { $eq: "zz" } }, includeTotal: true, include: ["tags"], facets: ["name"] });
+    const empty = await typed(replay(exchange("list_empty")).fetch).list({ filter: { id: { $eq: "zz" } }, includeTotal: "exact", include: ["tags"], facets: ["name"] });
     expect(empty).toEqual(exchange("list_empty").response.body);
     expect(empty.items).toEqual([]);
   });

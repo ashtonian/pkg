@@ -181,7 +181,7 @@ func ExampleNew_facetedListPage() {
 		filter.ListFilterAST(ast),
 		filter.ListSort("-created_at"),
 		filter.ListLimit(25),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 		filter.ListFacets("category", "condition", "price"),
 	)
 
@@ -310,7 +310,7 @@ func ExampleResource_BuildList() {
 func ExampleListPlan_Describe() {
 	devices := quarry.MustNew[Device](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
 
-	q, _ := url.ParseQuery(`status=active&include_total=true&page_size=10`)
+	q, _ := url.ParseQuery(`status=active&include_total=estimated&page_size=10`)
 	req, err := devices.ParseList(q)
 	if err != nil {
 		fmt.Println(err)
@@ -328,7 +328,7 @@ func ExampleListPlan_Describe() {
 	}
 	fmt.Println(string(described))
 	// Output:
-	// {"operation":"list","table":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
+	// {"operation":"list","table":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"estimate","params":["string","string"]},{"name":"count","params":["string","string"]}]}
 }
 
 // A merge patch applied to one device, compiled for PostgreSQL under the

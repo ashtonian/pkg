@@ -318,7 +318,7 @@ func wlNextPageCase(name, query string, first func(q wlSQL) (string, []any), see
 
 // wlTotalCase is a first page in key order with its total.
 func wlTotalCase() wlCase {
-	const query = "status=active&include_total=true"
+	const query = "status=active&include_total=exact"
 	c := wlCase{
 		name: "list/total",
 		quarry: func(t testing.TB, c wlCatalog) wlRun {

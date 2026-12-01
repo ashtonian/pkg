@@ -82,6 +82,10 @@ func TestNew_RefusesBadDeclarations(t *testing.T) {
 			_, err := quarry.New[widget](onSQLite, "widgets", quarry.PageSize(20, 10))
 			return err
 		},
+		"negative estimate threshold": func() error {
+			_, err := quarry.New[widget](onSQLite, "widgets", quarry.EstimateThreshold(-1))
+			return err
+		},
 		"relation column": func() error {
 			_, err := quarry.New[widget](onSQLite, "widgets", quarry.PrimaryKey("tags"))
 			return err

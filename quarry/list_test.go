@@ -25,7 +25,7 @@ import (
 
 func TestParseList_ReadsEveryListParameter(t *testing.T) {
 	r := widgets(t)
-	q, err := url.ParseQuery(`filter={"rank":1}&name=beta&sort=-rank&cursor=abc&page_size=9&include_total=true` +
+	q, err := url.ParseQuery(`filter={"rank":1}&name=beta&sort=-rank&cursor=abc&page_size=9&include_total=exact` +
 		`&include_deleted=1&search=b&facets=name,name&include=tags&fields=id,name,id`)
 	require.NoError(t, err)
 	req, err := r.ParseList(q)
@@ -36,7 +36,7 @@ func TestParseList_ReadsEveryListParameter(t *testing.T) {
 	assert.Equal(t, filter.SortDesc, req.Sort().Fields[0].Direction)
 	assert.Equal(t, "abc", req.Cursor())
 	assert.Equal(t, 3, req.PageSize(), "clamped to the maximum")
-	assert.True(t, req.IncludeTotal())
+	assert.Equal(t, filter.TotalExact, req.Total())
 	assert.True(t, req.IncludeDeleted())
 	assert.Equal(t, "b", req.Search())
 	assert.Equal(t, []string{"name"}, req.Facets())
@@ -321,11 +321,11 @@ func listCorpus() []listCorpusCase {
 		{name: "no parameters", resource: "widgets"},
 		{
 			name: "every list parameter", resource: "widgets",
-			query: `filter={"rank":1}&name=beta&sort=-rank&cursor=abc&page_size=9&include_total=true` +
+			query: `filter={"rank":1}&name=beta&sort=-rank&cursor=abc&page_size=9&include_total=exact` +
 				`&include_deleted=1&search=b&facets=name,name&include=tags&fields=id,name,id`,
 			input: quarry.ListInput{
 				Filter: `{"rank":1}`, FieldFilters: map[string][]string{"name": {"beta"}}, Sort: "-rank", Cursor: "abc",
-				PageSize: 9, IncludeTotal: true, IncludeDeleted: true, Search: "b",
+				PageSize: 9, IncludeTotal: filter.TotalExact, IncludeDeleted: true, Search: "b",
 				Facets: []string{"name", "name"}, Include: []string{"tags"}, Fields: []string{"id", "name", "id"},
 			},
 		},
@@ -446,7 +446,7 @@ func TestListCorpus_ReadsEveryParameter(t *testing.T) {
 	assert.Equal(t, "rank", req.Sort().Fields[0].Name)
 	assert.Equal(t, "abc", req.Cursor())
 	assert.Equal(t, 3, req.PageSize(), "clamped to the maximum")
-	assert.True(t, req.IncludeTotal())
+	assert.Equal(t, filter.TotalExact, req.Total())
 	assert.True(t, req.IncludeDeleted())
 	assert.Equal(t, "b", req.Search())
 	assert.Equal(t, []string{"name"}, req.Facets())
@@ -458,7 +458,7 @@ func TestListCorpus_ReadsEveryParameter(t *testing.T) {
 // each entry point refuses its own malformed spelling.
 func TestParseList_RefusesMalformedText(t *testing.T) {
 	r := widgets(t)
-	for _, query := range []string{"page_size=ten", "page_size=0", "page_size=-1", "include_total=yes", "include_deleted=2"} {
+	for _, query := range []string{"page_size=ten", "page_size=0", "page_size=-1", "include_total=yes", "include_total=true", "include_total=1", "include_deleted=2"} {
 		t.Run(query, func(t *testing.T) {
 			q, err := url.ParseQuery(query)
 			require.NoError(t, err)
@@ -466,6 +466,45 @@ func TestParseList_RefusesMalformedText(t *testing.T) {
 			var pe *core.ParseError
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
+		})
+	}
+}
+
+// include_total names a total, exact or estimated, in a query string and
+// a body alike; a boolean, the parameter's old spelling, is refused, as is
+// any other name.
+func TestParseList_ReadsTheTotalItNames(t *testing.T) {
+	r := widgets(t)
+	for _, tt := range []struct {
+		name, query, body string
+		want              filter.Total
+		wantErr           string
+	}{
+		{name: "none", query: ``, body: `{}`, want: filter.TotalNone},
+		{name: "exact", query: `include_total=exact`, body: `{"include_total":"exact"}`, want: filter.TotalExact},
+		{name: "estimated", query: `include_total=estimated`, body: `{"include_total":"estimated"}`, want: filter.TotalEstimated},
+		{name: "a boolean", query: `include_total=true`, body: `{"include_total":true}`, wantErr: "include_total must be"},
+		{name: "another name", query: `include_total=planned`, body: `{"include_total":"planned"}`, wantErr: `include_total must be exact or estimated, got "planned"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			q, err := url.ParseQuery(tt.query)
+			require.NoError(t, err)
+			fromQuery, queryErr := r.ParseList(q)
+			fromBody, bodyErr := r.ParseListBody(strings.NewReader(tt.body))
+			if tt.wantErr != "" {
+				for _, err := range []error{queryErr, bodyErr} {
+					var pe *core.ParseError
+					require.ErrorAs(t, err, &pe)
+					assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
+					assert.Equal(t, filter.ParamIncludeTotal, pe.Details["parameter"])
+					require.ErrorContains(t, err, tt.wantErr)
+				}
+				return
+			}
+			require.NoError(t, queryErr)
+			require.NoError(t, bodyErr)
+			assert.Equal(t, tt.want, fromQuery.Total())
+			assert.Equal(t, tt.want, fromBody.Total())
 		})
 	}
 }
@@ -608,7 +647,7 @@ func TestParseList_AListParameterIsGivenOnce(t *testing.T) {
 		filter.ParamSort:           {"name", "-name"},
 		filter.ParamCursor:         {"c1", "c2"},
 		filter.ParamPageSize:       {"2", "3"},
-		filter.ParamIncludeTotal:   {"true", "false"},
+		filter.ParamIncludeTotal:   {"exact", "estimated"},
 		filter.ParamIncludeDeleted: {"false", "true"},
 		filter.ParamSearch:         {"a", "b"},
 		filter.ParamFacets:         {"name", "name"},

@@ -102,11 +102,11 @@ func TestAuth_ATenantReachesItsOwnProductsAlone(t *testing.T) {
 		}
 
 		var all page
-		require.Equal(t, http.StatusOK, call(t, globex, http.MethodGet, "/api/products?include_total=true", "", &all))
+		require.Equal(t, http.StatusOK, call(t, globex, http.MethodGet, "/api/products?include_total=exact", "", &all))
 		assert.Equal(t, []string{"p13", "p12", "p11"}, ids(all))
 		require.NotNil(t, all.PageInfo.TotalCount)
 		assert.Equal(t, int64(3), *all.PageInfo.TotalCount)
-		require.Equal(t, http.StatusOK, call(t, acme, http.MethodGet, "/api/products?include_total=true", "", &all))
+		require.Equal(t, http.StatusOK, call(t, acme, http.MethodGet, "/api/products?include_total=exact", "", &all))
 		require.NotNil(t, all.PageInfo.TotalCount)
 		assert.Equal(t, int64(acmeProducts()), *all.PageInfo.TotalCount)
 

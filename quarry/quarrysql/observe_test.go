@@ -82,7 +82,7 @@ func TestObserver_EachStatementRunsUnderItsStagesContext(t *testing.T) {
 	assert.Equal(t, []quarry.StageName{quarry.StageCatalog, quarry.StageConstraints, quarry.StageBegin, quarry.StageOwner, quarry.StageRelations, quarry.StageRelations, quarry.StageCommit}, update, "the first request checks its resource first")
 	assert.Equal(t, []int{0, 1, 2, 3, 4, 5, 6}, taken(), "each stage's statements, in the order the stages ran")
 
-	req, err := items.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+	req, err := items.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
 	require.NoError(t, err)
 	_, err = items.List(ctx, req, quarry.Scope{}, quarry.OneSnapshot())
 	require.NoError(t, err)

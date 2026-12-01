@@ -503,6 +503,10 @@ func (SQLiteDialect) CTEMaterializeHint() string { return "" }
 // already holds what a row lock would.
 func (SQLiteDialect) RowLock() string { return "" }
 
+// EstimateRows is false: SQLite's query plan holds no row estimate, so an
+// estimated total counts exactly.
+func (SQLiteDialect) EstimateRows(string) (string, bool) { return "", false }
+
 // ReadColumn returns column: SQLite stores network and interval values as
 // TEXT, which a string field scans.
 func (SQLiteDialect) ReadColumn(column string, t core.SQLType) string {

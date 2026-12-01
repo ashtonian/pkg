@@ -212,8 +212,9 @@ export interface ListOptions<X> {
    *  refuses `cursor`, `sort`, `include`, `fields` and `expand` beside it
    *  (E2067), since each shapes rows. */
   noRows?: boolean;
-  /** `include_total` — populate `page_info.total_count`. */
-  includeTotal?: boolean;
+  /** `include_total` — populate `page_info.total_count`: counted, or the
+   *  database's estimate of a large population (see {@link IncludeTotal}). */
+  includeTotal?: IncludeTotal;
   /** `include_deleted` — include soft-deleted rows. */
   includeDeleted?: boolean;
   /** `search` — free-text search. */
@@ -241,6 +242,15 @@ export interface ListOptions<X> {
   expandFields?: ExpandFields<X>;
 }
 
+/**
+ * How a list asks for the number of rows it matches (`include_total`):
+ * `"exact"` counts every matching row; `"estimated"` answers the database
+ * planner's estimate where the server estimates (PostgreSQL) and the
+ * estimate is at or above the resource's threshold, flagged
+ * `page_info.total_count_estimated`, and the count otherwise.
+ */
+export type IncludeTotal = "exact" | "estimated";
+
 /** Pagination state (mirrors Go filter.PageInfo). */
 export interface PageInfo {
   has_next_page: boolean;
@@ -248,6 +258,9 @@ export interface PageInfo {
   start_cursor?: string;
   end_cursor?: string;
   total_count?: number;
+  /** `true` when `total_count` is the database's estimate, which only
+   *  `includeTotal: "estimated"` asks for; absent for a count. */
+  total_count_estimated?: boolean;
 }
 
 /** A list page (mirrors Go filter.Page). */

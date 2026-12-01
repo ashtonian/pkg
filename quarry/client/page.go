@@ -83,6 +83,9 @@ type PageInfo struct {
 	// TotalCount is the number of matched rows, when the request set
 	// IncludeTotal.
 	TotalCount *int64 `json:"total_count,omitempty"`
+	// TotalCountEstimated is a TotalCount the database estimated, which
+	// only TotalEstimated asks for; false for a count.
+	TotalCountEstimated bool `json:"total_count_estimated,omitempty"`
 }
 
 // FacetBucket is one value of a faceted field and the number of matched

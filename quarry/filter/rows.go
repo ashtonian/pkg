@@ -1,6 +1,6 @@
 package filter
 
-// Rows is the row reader the Scan helpers ([ScanFacetUnion],
+// Rows is the row reader the Scan helpers ([ScanFacetUnion], [ScanEstimate],
 // [IncludeQuery.Scan]) consume. *database/sql.Rows and pgx.Rows both satisfy
 // it; the caller owns Close.
 type Rows interface {

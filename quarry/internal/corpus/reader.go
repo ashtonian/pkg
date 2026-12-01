@@ -51,7 +51,7 @@ func readerServesReadsOutsideATransaction(t *testing.T, engine Engine) {
 			}
 		}
 
-		listing, err := r.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
+		listing, err := r.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
 		require.NoError(t, err)
 		page, err := r.List(ctx, listing, scope)
 		require.NoError(t, err)

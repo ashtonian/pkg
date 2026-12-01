@@ -211,7 +211,7 @@ func productIDs(products []product) []uuid.UUID {
 	return ids
 }
 
-const walkQuery = `filter={"sizes":{"$contains":["m"]}}&sort=-price&include_total=true&facets=category,price,sizes&include=labels`
+const walkQuery = `filter={"sizes":{"$contains":["m"]}}&sort=-price&include_total=exact&facets=category,price,sizes&include=labels`
 
 // A walk reads every matched row once, in order, each page with the
 // population's total and facets and its own rows' labels in its tenant; the
@@ -282,7 +282,7 @@ func TestList_ReportsTruncatedIncludes(t *testing.T) {
 // Another tenant's list reaches neither A's rows nor A's labels.
 func TestList_HoldsRowsAndIncludesToTheTenant(t *testing.T) {
 	c := newCatalog(t)
-	page, err := listProducts(t, testContext(t), c.products, "include=labels&include_total=true", quarry.Scope{Tenant: c.tenantB.String()})
+	page, err := listProducts(t, testContext(t), c.products, "include=labels&include_total=exact", quarry.Scope{Tenant: c.tenantB.String()})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{c.ids["g"]}, pageIDs(page))
 	assert.EqualValues(t, 1, *page.PageInfo.TotalCount)
@@ -342,7 +342,7 @@ func everyExecMode(t *testing.T, c *catalog, config *pgxpool.Config) {
 	ctx := testContext(t)
 	query := `filter=` + url.QueryEscape(`{"sizes":{"$contains":["m"]},"id":{"$in":["`+
 		c.ids["a"].String()+`","`+c.ids["b"].String()+`","`+c.ids["e"].String()+`","`+c.ids["g"].String()+`"]}}`) +
-		`&sort=-price&include_total=true&facets=category&include=labels`
+		`&sort=-price&include_total=exact&facets=category&include=labels`
 
 	for name, mode := range execModes() {
 		t.Run(name, func(t *testing.T) {
@@ -363,6 +363,18 @@ func everyExecMode(t *testing.T, c *catalog, config *pgxpool.Config) {
 				require.NoError(t, err, q)
 				assert.Equal(t, plain, one, q)
 			}
+
+			// An estimated total plans its rows in every mode: below the
+			// threshold it is the count, at it the planner's estimate.
+			estimated := strings.Replace(query, "include_total=exact", "include_total=estimated", 1)
+			counted, err := listProducts(t, ctx, products, estimated, c.scopeA)
+			require.NoError(t, err)
+			assert.Equal(t, page, counted, "an estimate below the threshold is counted")
+			planned, err := products.List(ctx, listRequest(t, products, estimated), c.scopeA, quarry.ExactBelow(0))
+			require.NoError(t, err)
+			assert.True(t, planned.PageInfo.TotalCountEstimated)
+			assert.Positive(t, *planned.PageInfo.TotalCount)
+			assert.Equal(t, page.Items, planned.Items)
 
 			next, err := listProducts(t, ctx, products, query+"&cursor="+url.QueryEscape(string(page.PageInfo.EndCursor)), c.scopeA)
 			require.NoError(t, err)
@@ -430,7 +442,7 @@ type facetedProduct struct {
 // the writer then deletes e, labels a green and commits, before the facets
 // and the includes read.
 func TestList_OneSnapshot(t *testing.T) {
-	const query = `sort=name&include_total=true&facets=category,labels&include=labels`
+	const query = `sort=name&include_total=exact&facets=category,labels&include=labels`
 	for _, tc := range []struct {
 		name string
 		opts []quarry.ListOption

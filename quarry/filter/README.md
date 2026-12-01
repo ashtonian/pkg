@@ -66,7 +66,7 @@ Start with the [runnable package example](../README.md#quick-start). The focused
 | `document_decode.go` | `DecodeDocument`, `DecodeDocumentString`: the parser, which accepts and reads what encoding/json's Decoder does; a pooled parser of bounded retention |
 | `document_eval.go` | jsonb's `=`, `@>` and `?` on a document, decoded or on a `Document`'s entries; which member types compare by their `core.Scalar` alone |
 | `path_declare.go` | Path declaration: `paths` / `storage` tags, struct members, `PathDecl`, `WithPaths` |
-| `list.go` | `ListQuery`, `ListOption`s, `ComposedList` (`Compose`, `Compile`), `ListResult` |
+| `list.go` | `ListQuery`, `ListOption`s, `Total` (`ListWithTotal`), `ComposedList` (`Compose`, `Compile`), `ListResult` |
 | `page.go` | Resource `Cursor` and `PageInfo` wire types |
 | `keyset.go` | Keyset plan, cursors, `NewPage`, `Page[T]` (items, page info, `Relations`, `Truncated`, `Expanded`, `Facets`), `KeyValueOrder` |
 | `sort_segments.go` | A page read as the segments a dialect's indexes order (CockroachDB's NULLs and NaNs apart from a key's values): the segments, each one's seek past the cursor, and the `IN` of their keys `ListResult.Fragment` holds |
@@ -89,6 +89,7 @@ Start with the [runnable package example](../README.md#quick-start). The focused
 | `geo.go` | Geo types, validation, tag parsing, WKT |
 | `time_token.go` | Relative-time tokens |
 | `rows.go` | `Rows` |
+| `estimate.go` | `ScanEstimate`: the row estimate `ListResult.EstimateSQL` reads, from a PostgreSQL plan's top node |
 | `errors.go` | E-codes |
 | `filtertest/` | Conformance fixture, run on every dialect and `Evaluate`: the operator × type cases (`Run`), the membership cases with their lookup tables and reference lookup (`RunMembership`, `LookupTables`, `Lookups`), the policy trees with their search (`RunPolicy`, `PolicyCases`, `SearchSchema`), the JSON path cases (`RunPaths`, `PathRecords`, `PathSchema`), the exact-decimal cases (`RunDecimals`), the scalar-array cases (`RunArrays`, `ArrayRecords`, `ArraySchema`, `ArrayFacets`), the stored-point geo cases (`RunGeo`, `GeoRecords`, `GeoSchema`), the numeric facet keys (`NumberKeyRecords`, `NumberKeyFacets`) a timestamp column written in several offsets (`TimestampRecords`, `TimestampSchema`, `TimestampFacets`, `TimestampOrders`, `TimestampFilters`) the quoted-integer cases (`RunQuoted`, `QuotedRecords`, `QuotedSchema`) and the `$ilike` case cases (`RunFold`, `FoldRecords`, `FoldSchema`; `FoldUnicodeCases` on PostgreSQL under `pg_c_utf8`, on CockroachDB and in memory only) |
 

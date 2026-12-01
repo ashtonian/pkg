@@ -68,7 +68,7 @@ func inTransactionsOfItsProvider(t *testing.T, engine Engine) {
 // transaction at READ COMMITTED, are each provider's own tests.
 func oneSnapshotListsInTransactionsThatHoldOne(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		query := url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}}
+		query := url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}}
 		list := func(t *testing.T, r *quarry.Resource[quarrytest.ExecItem], refused bool) {
 			t.Helper()
 			req, err := r.ParseList(query)

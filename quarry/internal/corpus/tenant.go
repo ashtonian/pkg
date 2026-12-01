@@ -229,7 +229,7 @@ func runIntegerTenantKeys(t *testing.T, b sqlBackend) {
 	}
 
 	t.Run("lists and counts the tenant's rows", func(t *testing.T) {
-		page := list("1", url.Values{filter.ParamIncludeTotal: {"true"}})
+		page := list("1", url.Values{filter.ParamIncludeTotal: {"exact"}})
 		assert.Equal(t, []int{1, 2}, ids(page))
 		require.NotNil(t, page.PageInfo.TotalCount)
 		assert.Equal(t, int64(2), *page.PageInfo.TotalCount)

@@ -171,7 +171,7 @@ func listGoverned(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.GovD
 func listRelated[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], filterJSON string, scope quarry.Scope, relations []string) governedResult {
 	t.Helper()
 	q := url.Values{
-		filter.ParamPageSize: {"50"}, filter.ParamIncludeTotal: {"true"},
+		filter.ParamPageSize: {"50"}, filter.ParamIncludeTotal: {"exact"},
 		filter.ParamInclude: {strings.Join(relations, ",")}, filter.ParamFacets: {strings.Join(relations, ",")},
 	}
 	if filterJSON != "" {
@@ -692,7 +692,7 @@ func listOffsetDoesNotOffsetStandaloneQueries(t *testing.T, engine Engine) {
 		search := &filter.SearchSchema{Fields: []filter.SearchField{{Name: "status", Table: "items", Column: "status"}}}
 		result, err := mustListQuery(t, schema, nil, b.dialect).WithSearchSchema(search).Build(
 			filter.ListFilter(`{"status":"active"}`), filter.ListSearch("active"),
-			filter.ListStartParam(3), filter.ListWithCount(true), filter.ListFacets("status", "price"),
+			filter.ListStartParam(3), filter.ListWithTotal(filter.TotalExact), filter.ListFacets("status", "price"),
 		)
 		require.NoError(t, err)
 		require.Contains(t, result.Where, b.dialect.Placeholder(4), "main fragment preserves the requested offset")

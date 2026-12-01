@@ -18,7 +18,9 @@ import (
 // List sends the page, count and facet statements together (a list for no
 // rows, the count and facets alone), then, once the
 // page's keys are known (backend.ListSink.Keys), the includes and the
-// expansions (sqlplan.Expansions) together. Each
+// expansions (sqlplan.Expansions) together. An estimated total sends the
+// estimate in the count's place, and the count with the includes only
+// when the estimate falls below the list's EstimateThreshold. Each
 // statement runs in its own snapshot unless the executor runs in a
 // transaction that holds one (on PostgreSQL at REPEATABLE READ or
 // stricter), or the list asks for one snapshot, which the connection holds
@@ -33,36 +35,53 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if !req.NoRows {
 		first = append(first, rowsStep(core.StagePage, plan.Page, sink.Page))
 	}
+	var count Step
 	if plan.Count != nil {
-		first = append(first, Step{Name: core.StageCount, SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {
-			var total int64
-			err := ReadOne(rows, &total)
-			if err != nil {
-				return err
-			}
-			sink.Count(total)
-			return nil
-		}})
+		count = countStep(*plan.Count, sink.Count)
+	}
+	var estimate int64
+	switch {
+	case plan.Estimate != nil:
+		first = append(first, estimateStep(*plan.Estimate, func(n int64) { estimate = n }))
+	case plan.Count != nil:
+		first = append(first, count)
 	}
 	if plan.Facets != nil {
 		first = append(first, facetStep(*plan.Facets, sink.Facets))
 	}
-	// A list without includes or expansions ends with its first send. A
-	// one-snapshot list the provider reads again (Conn.Snapshot) starts
-	// from an empty sink.
+	readsRelations := !req.NoRows && (len(req.Include) > 0 || len(req.Expand) > 0)
+	// A list without includes, expansions or an estimate ends with its
+	// first send. A one-snapshot list the provider reads again
+	// (Conn.Snapshot) starts from an empty sink.
 	read := func(s Sender, op backend.Request) ([]Step, error) {
 		if op.Attempt > 1 {
 			sink.Reset()
 		}
-		if req.NoRows || (len(req.Include) == 0 && len(req.Expand) == 0) {
+		if plan.Estimate == nil && !readsRelations {
 			return first, nil
 		}
 		err := s.Send(ctx, op, first...)
 		if err != nil {
 			return nil, err
 		}
+		// A small population is where the planner errs most against the
+		// truth, and where a count costs least.
+		var then []Step
+		if plan.Estimate != nil && estimate < req.EstimateThreshold {
+			then = append(then, count)
+		}
+		if plan.Estimate != nil && estimate >= req.EstimateThreshold {
+			sink.Estimate(estimate)
+		}
+		if !readsRelations {
+			return then, nil
+		}
 		includeSteps, err := e.includeSteps(req, sink)
-		return includeSteps, err
+		if err != nil {
+			return nil, err
+		}
+		then = append(then, includeSteps...)
+		return then, nil
 	}
 	if req.Snapshot {
 		snapshotErr := e.conn.Snapshot(ctx, op, e.settle, read)
@@ -672,6 +691,34 @@ func drain(rows backend.Rows) error {
 // its rows to read, a sink's.
 func rowsStep(name core.StageName, stmt sqlplan.Statement, read func(backend.Rows) error) Step {
 	step := Step{Name: name, SQL: stmt.SQL, Args: stmt.Args, Read: read}
+	return step
+}
+
+// countStep runs the count and hands its total to keep.
+func countStep(stmt sqlplan.Statement, keep func(int64)) Step {
+	step := Step{Name: core.StageCount, SQL: stmt.SQL, Args: stmt.Args, Read: func(rows backend.Rows) error {
+		var total int64
+		err := ReadOne(rows, &total)
+		if err != nil {
+			return err
+		}
+		keep(total)
+		return nil
+	}}
+	return step
+}
+
+// estimateStep runs the estimate and hands the planner's rows to keep
+// (filter.ScanEstimate).
+func estimateStep(stmt sqlplan.Statement, keep func(int64)) Step {
+	step := Step{Name: core.StageEstimate, SQL: stmt.SQL, Args: stmt.Args, Read: func(rows backend.Rows) error {
+		estimate, err := filter.ScanEstimate(rows)
+		if err != nil {
+			return err
+		}
+		keep(estimate)
+		return nil
+	}}
 	return step
 }
 

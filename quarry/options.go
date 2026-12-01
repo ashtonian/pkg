@@ -16,6 +16,7 @@ type resourceConfig struct {
 	tenant, deleted   string
 	pageSize, maxPage int
 	maxExpandRows     int
+	estimateThreshold int64
 	parserOpts        []core.Option
 	accepted          []string
 	read              []string
@@ -108,6 +109,23 @@ func DeletedColumn(column string) ResourceOption {
 func PageSize(def, max int) ResourceOption {
 	pageSize := func(c *resourceConfig) { c.pageSize, c.maxPage = def, max }
 	return pageSize
+}
+
+// DefaultEstimateThreshold is the estimate below which an estimated
+// total is counted exactly (EstimateThreshold).
+const DefaultEstimateThreshold = 10_000
+
+// EstimateThreshold sets the estimate below which a list asking for an
+// estimated total (include_total=estimated) is counted exactly: a small
+// population is where the planner's estimate errs most against the truth,
+// and where a count costs least. n is not negative; 0 answers every
+// estimated total with the estimate. The default is
+// DefaultEstimateThreshold. Only PostgreSQL estimates (Dialect.EstimateRows):
+// every other provider counts an estimated total exactly. ExactBelow
+// overrides it for one list.
+func EstimateThreshold(n int64) ResourceOption {
+	estimateThreshold := func(c *resourceConfig) { c.estimateThreshold = n }
+	return estimateThreshold
 }
 
 // DefaultMaxExpandRows is the most related rows one page of a list

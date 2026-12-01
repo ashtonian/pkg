@@ -105,7 +105,7 @@ function buildListQuery<T>(opts: ListOptions<T>, filter: Encoded<unknown> | unde
     params.set("page_size", "0");
   }
   if (opts.includeTotal) {
-    params.set("include_total", "true");
+    params.set("include_total", opts.includeTotal);
   }
   if (opts.includeDeleted) {
     params.set("include_deleted", "true");
@@ -190,7 +190,7 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
   if (opts.cursor) body["cursor"] = opts.cursor;
   if (opts.pageSize) body["page_size"] = opts.pageSize;
   if (opts.noRows) body["page_size"] = 0;
-  if (opts.includeTotal) body["include_total"] = true;
+  if (opts.includeTotal) body["include_total"] = opts.includeTotal;
   if (opts.includeDeleted) body["include_deleted"] = true;
   if (opts.search) body["search"] = opts.search;
   if (opts.facets && opts.facets.length > 0) body["facets"] = [...opts.facets];

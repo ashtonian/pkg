@@ -139,6 +139,9 @@ type declaration struct {
 	maxPageSize int
 	// maxExpand is the most related rows a page expands (MaxExpandRows).
 	maxExpand int
+	// estimateThreshold is the estimate below which an estimated total is
+	// counted (EstimateThreshold).
+	estimateThreshold int64
 	// tenantColumn is the tenant column's type, nil without one: each
 	// resource bound from the declaration roots a tenant graph of its own
 	// at it (newTenantNode).
@@ -189,7 +192,10 @@ type schemaGenerator func(gen *core.SchemaGenerator, createKeys []string) (Schem
 
 // newResourceConfig is the configuration of a resource no option changes.
 func newResourceConfig() resourceConfig {
-	cfg := resourceConfig{pk: []string{core.DefaultPrimaryKey}, pageSize: filter.DefaultListLimit, maxPage: filter.MaxListLimit, maxExpandRows: DefaultMaxExpandRows}
+	cfg := resourceConfig{
+		pk: []string{core.DefaultPrimaryKey}, pageSize: filter.DefaultListLimit, maxPage: filter.MaxListLimit,
+		maxExpandRows: DefaultMaxExpandRows, estimateThreshold: DefaultEstimateThreshold,
+	}
 	return cfg
 }
 
@@ -212,6 +218,10 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		err := fmt.Errorf("quarry: %s: MaxExpandRows %d is not positive", table, cfg.maxExpandRows)
 		return nil, err
 	}
+	if cfg.estimateThreshold < 0 {
+		err := fmt.Errorf("quarry: %s: EstimateThreshold %d is negative", table, cfg.estimateThreshold)
+		return nil, err
+	}
 	tableOptions := func(pc *core.ParserConfig) {
 		types := make(map[string]core.SQLType, len(cfg.sqlTypes))
 		for _, declaration := range cfg.sqlTypes {
@@ -221,15 +231,16 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 	}
 	parserOpts := slices.Concat(cfg.parserOpts, []core.Option{tableOptions})
 	r := &declaration{
-		rowType:     rowType,
-		table:       table,
-		pk:          cfg.pk,
-		tenant:      cfg.tenant,
-		deleted:     cfg.deleted,
-		pageSize:    cfg.pageSize,
-		maxPageSize: cfg.maxPage,
-		maxExpand:   cfg.maxExpandRows,
-		accepted:    slices.Clone(cfg.accepted),
+		rowType:           rowType,
+		table:             table,
+		pk:                cfg.pk,
+		tenant:            cfg.tenant,
+		deleted:           cfg.deleted,
+		pageSize:          cfg.pageSize,
+		maxPageSize:       cfg.maxPage,
+		maxExpand:         cfg.maxExpandRows,
+		estimateThreshold: cfg.estimateThreshold,
+		accepted:          slices.Clone(cfg.accepted),
 	}
 	createKeys := cfg.keys.bodyColumns(cfg.pk, cfg.tenant)
 	err := r.generateSchemas(parserOpts, generate, createKeys)

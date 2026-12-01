@@ -92,9 +92,13 @@ type StageName string
 
 // The stages a provider runs.
 const (
-	StagePage   StageName = "page"
-	StageCount  StageName = "count"
-	StageFacets StageName = "facets"
+	StagePage  StageName = "page"
+	StageCount StageName = "count"
+	// StageEstimate reads the planner's estimate of the rows a list
+	// matches, for an estimated total (filter.TotalEstimated); a count
+	// follows it when the estimate falls below the resource's threshold.
+	StageEstimate StageName = "estimate"
+	StageFacets   StageName = "facets"
 	// StageInclude reads an included relation's related keys; the stage's
 	// Relation names the relation.
 	StageInclude StageName = "include"

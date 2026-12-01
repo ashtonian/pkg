@@ -121,7 +121,8 @@ function listOptions(q: Record<string, string[]>): ListOptions<Record<string, un
   if (cursor !== undefined) opts.cursor = cursor;
   const pageSize = one("page_size");
   if (pageSize !== undefined) opts.pageSize = Number(pageSize);
-  if (one("include_total") === "true") opts.includeTotal = true;
+  const total = one("include_total");
+  if (total === "exact" || total === "estimated") opts.includeTotal = total;
   if (one("include_deleted") === "true") opts.includeDeleted = true;
   const search = one("search");
   if (search !== undefined) opts.search = search;

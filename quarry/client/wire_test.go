@@ -52,7 +52,11 @@ type wireCall struct {
 type sdkWire struct {
 	// Params are the server's list parameter names, by the name of their
 	// constant in quarry's filter package.
-	Params    map[string]string   `json:"params"`
+	Params map[string]string `json:"params"`
+	// Totals are the server's include_total values, and PageInfo the
+	// members its page_info encodes.
+	Totals    []Total             `json:"totals"`
+	PageInfo  []string            `json:"page_info"`
 	PageSize  int                 `json:"page_size"`
 	Sort      string              `json:"sort"`
 	List      []wireCall          `json:"list"`
@@ -216,6 +220,24 @@ func TestWire_ParamsAreTheServersNames(t *testing.T) {
 	}, readWire(t).Params)
 }
 
+// The client's totals are the server's include_total values.
+func TestWire_TotalsAreTheServersValues(t *testing.T) {
+	checkDeep(t, []Total{TotalExact, TotalEstimated}, readWire(t).Totals)
+}
+
+// The client's PageInfo decodes every member the server's page_info
+// encodes, the estimate flag among them.
+func TestWire_PageInfoIsTheServers(t *testing.T) {
+	var members []string
+	typ := reflect.TypeFor[PageInfo]()
+	for i := range typ.NumField() {
+		tag := typ.Field(i).Tag.Get("json")
+		name, _, _ := strings.Cut(tag, ",")
+		members = append(members, name)
+	}
+	checkDeep(t, readWire(t).PageInfo, members)
+}
+
 // wireItem is a row of the recorded resource, wire_items.
 type wireItem struct {
 	ID     string            `json:"id"`
@@ -276,17 +298,20 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 	}
 	name := NewSortableText("name")
 	env := NewSortableText("labels.env")
-	filtered := ListParams{Filter: name.Ne("echo"), Sort: Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: true}
+	filtered := ListParams{Filter: name.Ne("echo"), Sort: Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: TotalExact}
+	estimated := filtered
+	estimated.IncludeTotal = TotalEstimated
 	masked := filtered
 	masked.Fields = []string{"name"}
 	expanded := ListParams{Sort: Sort{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
 	queries := map[string]ListParams{
-		"list_total":    filtered,
-		"list_masked":   masked,
-		"list_expanded": expanded,
-		"list_empty":    {Filter: NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}},
-		"facets":        {Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true},
-		"error":         {Filter: NewField[int]("nope").Eq(1)},
+		"list_total":     filtered,
+		"list_estimated": estimated,
+		"list_masked":    masked,
+		"list_expanded":  expanded,
+		"list_empty":     {Filter: NewField[string]("id").Eq("zz"), IncludeTotal: TotalExact, Include: []string{"tags"}, Facets: []string{"name"}},
+		"facets":         {Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true},
+		"error":          {Filter: NewField[int]("nope").Eq(1)},
 		// A view's path is a field of the view's catalog like any other.
 		"list_view": {Filter: env.In("prod", "test"), Sort: Sort{env.Desc()}, Facets: []string{"labels.env"}},
 	}

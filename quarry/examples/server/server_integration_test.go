@@ -86,7 +86,7 @@ func TestServer_ListWalk(t *testing.T) {
 		cursor := ""
 		for n := 0; ; n++ {
 			require.Less(t, n, 10)
-			q := url.Values{filter.ParamSort: {"-price"}, filter.ParamPageSize: {"2"}, "category": {"books"}, filter.ParamIncludeTotal: {"true"}}
+			q := url.Values{filter.ParamSort: {"-price"}, filter.ParamPageSize: {"2"}, "category": {"books"}, filter.ParamIncludeTotal: {"exact"}}
 			if cursor != "" {
 				q.Set(filter.ParamCursor, cursor)
 			}
@@ -114,7 +114,7 @@ func TestServer_ListThroughAPOSTBody(t *testing.T) {
 		const doc = `{"price":{"$lte":50}}`
 		get := func(cursor string) page {
 			t.Helper()
-			q := url.Values{filter.ParamFilter: {doc}, filter.ParamSort: {"-price"}, filter.ParamPageSize: {"2"}, filter.ParamIncludeTotal: {"true"}}
+			q := url.Values{filter.ParamFilter: {doc}, filter.ParamSort: {"-price"}, filter.ParamPageSize: {"2"}, filter.ParamIncludeTotal: {"exact"}}
 			if cursor != "" {
 				q.Set(filter.ParamCursor, cursor)
 			}
@@ -124,7 +124,7 @@ func TestServer_ListThroughAPOSTBody(t *testing.T) {
 		}
 		post := func(cursor string) page {
 			t.Helper()
-			members := map[string]any{filter.ParamFilter: json.RawMessage(doc), filter.ParamSort: "-price", filter.ParamPageSize: 2, filter.ParamIncludeTotal: true}
+			members := map[string]any{filter.ParamFilter: json.RawMessage(doc), filter.ParamSort: "-price", filter.ParamPageSize: 2, filter.ParamIncludeTotal: "exact"}
 			if cursor != "" {
 				members[filter.ParamCursor] = cursor
 			}
@@ -202,7 +202,7 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 		srv := b.server(t)
 		byGET := func(t *testing.T, doc string, fields []string, cursor string, out any) int {
 			t.Helper()
-			q := url.Values{filter.ParamFilter: {doc}, filter.ParamSort: {"-price"}, filter.ParamPageSize: {"2"}, filter.ParamIncludeTotal: {"true"}, filter.ParamFacets: {"category"}}
+			q := url.Values{filter.ParamFilter: {doc}, filter.ParamSort: {"-price"}, filter.ParamPageSize: {"2"}, filter.ParamIncludeTotal: {"exact"}, filter.ParamFacets: {"category"}}
 			if len(fields) > 0 {
 				q.Set(filter.ParamFields, strings.Join(fields, ","))
 			}
@@ -213,7 +213,7 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 		}
 		byPOST := func(t *testing.T, doc string, fields []string, cursor string, out any) int {
 			t.Helper()
-			members := map[string]any{filter.ParamFilter: json.RawMessage(doc), filter.ParamSort: "-price", filter.ParamPageSize: 2, filter.ParamIncludeTotal: true, filter.ParamFacets: []string{"category"}}
+			members := map[string]any{filter.ParamFilter: json.RawMessage(doc), filter.ParamSort: "-price", filter.ParamPageSize: 2, filter.ParamIncludeTotal: "exact", filter.ParamFacets: []string{"category"}}
 			if len(fields) > 0 {
 				members[filter.ParamFields] = fields
 			}
@@ -310,7 +310,7 @@ func TestServer_ListCarriesFacetsForTheFilteredPopulation(t *testing.T) {
 			filter.ParamFacets:       {"category"},
 			filter.ParamFilter:       {`{"price":{"$lte":50}}`},
 			filter.ParamPageSize:     {"2"},
-			filter.ParamIncludeTotal: {"true"},
+			filter.ParamIncludeTotal: {"exact"},
 		}
 		var body filter.Page[Product]
 		require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, "/api/products?"+q.Encode(), "", &body))

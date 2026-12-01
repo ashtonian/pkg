@@ -34,7 +34,7 @@ func runPolicyServerFields(t *testing.T, b sqlBackend) {
 	b.load(t, db, sqlTable{name: "documents", key: []string{"id"}, columns: []sqlColumn{integer("id"), integer("owner_id"), text("region_code"), text("title"), integer("folder_id")}},
 		[][]any{{1, 7, "eu", "alpha", 1}, {2, 7, "us", "beta", 1}, {3, 8, "eu", "alpha", 2}, {4, 7, "eu", "gamma", 2}})
 	docs := quarrytest.ServerFieldDocuments(t, p)
-	req, err := docs.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamFacets: {"title"}})
+	req, err := docs.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamFacets: {"title"}})
 	require.NoError(t, err)
 	page := listPage(t, docs, req, quarrytest.OwnerEUPolicy())
 
@@ -167,7 +167,7 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 			filter.ParamFilter:       {`{"title":{"$ne":"alpha five"}}`},
 			filter.ParamSearch:       {"alpha"},
 			filter.ParamPageSize:     {"1"},
-			filter.ParamIncludeTotal: {"true"},
+			filter.ParamIncludeTotal: {"exact"},
 		}
 		var seen []string
 		for n := 0; ; n++ {

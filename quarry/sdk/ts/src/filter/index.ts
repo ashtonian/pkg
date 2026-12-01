@@ -39,6 +39,7 @@ export type {
   GeoDistance,
   GeoPoint,
   GeoShape,
+  IncludeTotal,
   ListOptions,
   NestedFilter,
   ListResult,

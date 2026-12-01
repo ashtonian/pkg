@@ -51,7 +51,7 @@ func TestComputed_ListReadsTheExpression(t *testing.T) {
 				filter.ListFilter(`{"count":{"$gt":1},"name":"a"}`),
 				filter.ListSort("-count"),
 				filter.ListSearch("x"),
-				filter.ListWithCount(true),
+				filter.ListWithTotal(filter.TotalExact),
 				filter.ListFacets("count"),
 			)
 			require.NoError(t, err)

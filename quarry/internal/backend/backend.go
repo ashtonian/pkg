@@ -353,6 +353,9 @@ type ListRequest struct {
 	// IncludeLimits is the per-owner cap of each included relation that
 	// is not filter.DefaultMaxIncludePerRelation (quarry.IncludeKeys).
 	IncludeLimits map[string]int
+	// EstimateThreshold is the estimate below which an estimated total is
+	// counted exactly (quarry.EstimateThreshold, quarry.ExactBelow).
+	EstimateThreshold int64
 	// Snapshot asks for every part of a list (page, count, facets and
 	// includes) to read one snapshot of the database (quarry.OneSnapshot).
 	Snapshot bool
@@ -743,6 +746,10 @@ type ListSink interface {
 	// Count keeps the size of the population the list matches without its
 	// cursor, when it counts.
 	Count(int64)
+	// Estimate keeps the planner's estimate of that size, in place of a
+	// count, for an estimated total at or above the list's
+	// EstimateThreshold.
+	Estimate(int64)
 	// Facets keeps the population's facet counts, when the list asks for
 	// them.
 	Facets([]filter.FacetResult)

@@ -21,9 +21,11 @@ type listSink[T any] struct {
 
 	items []T
 	// total is the population's size, once Count has kept it.
-	total    *int64
-	facets   []filter.FacetResult
-	includes []pageInclude
+	total *int64
+	// estimated is a total the planner estimated (Estimate).
+	estimated bool
+	facets    []filter.FacetResult
+	includes  []pageInclude
 	// expand are the request's expansions, and expanded the rows each
 	// relation's Expanded scanned, by relation.
 	expand   []listExpansion
@@ -46,7 +48,9 @@ func (s *listSink[T]) Page(rows backend.Rows) error {
 	return err
 }
 
-func (s *listSink[T]) Count(n int64) { s.total = &n }
+func (s *listSink[T]) Count(n int64) { s.total, s.estimated = &n, false }
+
+func (s *listSink[T]) Estimate(n int64) { s.total, s.estimated = &n, true }
 
 func (s *listSink[T]) Facets(results []filter.FacetResult) { s.facets = results }
 
@@ -117,6 +121,7 @@ func (s *listSink[T]) result() (*filter.Page[T], error) {
 	}
 	if s.total != nil {
 		page.PageInfo.TotalCount = s.total
+		page.PageInfo.TotalCountEstimated = s.estimated
 	}
 	page.Facets = filter.FacetMap(s.facets)
 	for _, include := range s.includes {

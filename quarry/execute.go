@@ -88,6 +88,23 @@ type (
 type listConfig struct {
 	snapshot bool
 	primary  bool
+	// exactBelow is ExactBelow's threshold, nil for the resource's.
+	exactBelow *int64
+}
+
+// listOption is an option of a list alone.
+type listOption func(*listConfig)
+
+func (o listOption) applyList(c *listConfig) { o(c) }
+
+// ExactBelow counts this list's estimated total exactly below an estimate
+// of n, in place of the resource's EstimateThreshold: a server's own
+// choice for one list, such as a larger threshold for a report that must
+// be near the truth. It never comes from a request. An n of 0 or less
+// answers every estimated total with the estimate.
+func ExactBelow(n int64) ListOption {
+	exactBelow := listOption(func(c *listConfig) { c.exactBelow = &n })
+	return exactBelow
 }
 
 // getConfig is what a get's options set: a get reads as a list does,
@@ -183,6 +200,9 @@ func (r *resourceCore) listOptions(list *backend.ListRequest, opts []ListOption)
 		opt.applyList(&cfg)
 	}
 	list.Snapshot = cfg.snapshot
+	if cfg.exactBelow != nil {
+		list.EstimateThreshold = *cfg.exactBelow
+	}
 	reads := r.readsOn(cfg)
 	return reads
 }
@@ -286,7 +306,10 @@ func (r *resourceCore) readsOn(cfg listConfig) backend.Reader {
 // List composes req under scope s, as BuildList does, and reads the page on
 // the provider's database: its rows, its total when the request asks for
 // it, its facet counts, and the related keys of its rows for each relation
-// it includes. On a SQL provider the page, count and facet statements are
+// it includes. An estimated total is the planner's estimate, flagged
+// PageInfo.TotalCountEstimated, on PostgreSQL at or above the resource's
+// EstimateThreshold (ExactBelow), and a count otherwise. On a SQL
+// provider the page, count and facet statements are
 // sent together, and the includes, which need the page's keys, after them.
 // Each statement runs in its own snapshot unless the list asks for one
 // (OneSnapshot) or the resource runs in a transaction that holds one (In,

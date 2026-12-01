@@ -374,7 +374,7 @@ func Example_countFacetsSearch() {
 	res, err := lq.Build(
 		filter.ListFilter(`{"price":{"$lt":200}}`),
 		filter.ListSearch("cordless drill"),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 		filter.ListFacets("category"),
 	)
 	if err != nil {

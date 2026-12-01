@@ -305,7 +305,7 @@ func runPolicyMatrix(t *testing.T, b sqlBackend) {
 		var seen []string
 		cursor := ""
 		for range len(filtertest.Records()) {
-			opts := []filter.ListOption{filter.ListLimit(2), filter.ListPolicy(q.Policy), filter.ListSearch(q.Search), filter.ListWithCount(true)}
+			opts := []filter.ListOption{filter.ListLimit(2), filter.ListPolicy(q.Policy), filter.ListSearch(q.Search), filter.ListWithTotal(filter.TotalExact)}
 			if q.Filter != nil {
 				opts = append(opts, filter.ListFilterAST(q.Filter))
 			}

@@ -96,7 +96,7 @@ A list endpoint reads the `filter.Param*` parameters ([request parameters](http-
 
 What quarry does with each, where it differs:
 
-- `include_total` runs `SELECT COUNT(*)` over the same filter, policy and search, ignoring the cursor; there is no planned or estimated count.
+- `include_total=exact` runs `SELECT COUNT(*)` over the same filter, policy and search, ignoring the cursor. `include_total=estimated` is PostgREST's `count=estimated`: on PostgreSQL the planner's estimate of the same rows at or above the resource's threshold, flagged `page_info.total_count_estimated`, and the count below it; every other provider counts ([totals](queries.md#totals)). There is no `planned` count, an estimate whatever its size, since a small population is where the planner errs most.
 - `include_deleted` is the request asking; the server grants it through `Scope.IncludeDeleted`, and it is E2067 on a resource without a `quarry.DeletedColumn`.
 - `search` is one predicate that never orders the page: a case-insensitive substring match of the whole query, alike on every provider, or under `quarry.SearchLanguage` `to_tsvector` / `plainto_tsquery` in the resource's language on PostgreSQL and CockroachDB ([search and facets](queries.md#search-and-facets)). The search fields are the schema's, not the request's.
 - `facets` counts the matched rows per term or per declared range of a `quarry:"facet"` field, or per related key of a `Facetable()` relation ([facet by related keys](relations.md#facet-by-related-keys)); no sum, average, minimum or maximum.
@@ -125,7 +125,7 @@ quarry pages by keyset only. `page_size` sets the page (the resource's default, 
 | Offset | — | `limit` / `offset`, `Range: 10-` | `LimitOffsetPagination`, `PageNumberPagination` | `Limit`, `Offset` |
 | Cursor | Keyset under any allowed sort, both directions | — | `CursorPagination`: an opaque cursor, forward and reverse only, needing a unique, unchanging ordering (`-created` by default) | entgql's Relay connections |
 | Page size | `page_size`, clamped to the maximum | `limit`, or the `Range` header; the server may return fewer | `page_size_query_param`, `max_page_size` | `Limit` |
-| Total | `include_total` | `Prefer: count=…` in `Content-Range` | `count` on page-number and limit-offset pages | `Count` |
+| Total | `include_total=exact` or `estimated` | `Prefer: count=exact`, `planned` or `estimated` in `Content-Range` | `count` on page-number and limit-offset pages | `Count` |
 
 ## Relations
 

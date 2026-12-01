@@ -455,7 +455,7 @@ func TestOnDisk_OneSnapshot(t *testing.T) {
 					otherErr = errors.Join(otherErr, err)
 				}
 			})
-			req, err := shelf.ParseList(url.Values{filter.ParamSort: {"id"}, filter.ParamIncludeTotal: {"true"}, filter.ParamFacets: {"kind"}, filter.ParamInclude: {"tags"}})
+			req, err := shelf.ParseList(url.Values{filter.ParamSort: {"id"}, filter.ParamIncludeTotal: {"exact"}, filter.ParamFacets: {"kind"}, filter.ParamInclude: {"tags"}})
 			require.NoError(t, err)
 			page, err := shelf.List(ctx, req, quarry.Scope{}, tc.opts...)
 			require.NoError(t, err)

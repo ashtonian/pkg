@@ -44,6 +44,10 @@ export interface WireCall<R = unknown> {
 
 export interface Wire {
   params: Record<string, string>;
+  // The server's include_total values, and the members its page_info
+  // encodes.
+  totals: string[];
+  page_info: string[];
   page_size: number;
   sort: string;
   list: WireCall<ListResult<WireItem>>[];

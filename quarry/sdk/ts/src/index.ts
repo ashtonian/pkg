@@ -16,7 +16,7 @@
  *   filter: filter<Product>().where("status", "active").build(),
  *   sort: sort<Product>().desc("price").toString(),
  *   pageSize: 25,
- *   includeTotal: true,
+ *   includeTotal: "exact",
  * });
  * page.page_info.end_cursor; // next page cursor
  * const counts = await products.facets(["category"]);
@@ -73,6 +73,7 @@ export type {
   GeoDistance,
   GeoPoint,
   GeoShape,
+  IncludeTotal,
   ListOptions,
   ListResult,
   NestedFilter,

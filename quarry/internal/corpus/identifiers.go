@@ -109,7 +109,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 			filter.ParamFilter:       {`{"group":{"$in":["alpha","beta"]},"createdAt":{"$ne":"2026-01-09"},"order":{"$gt":0}}`},
 			filter.ParamSort:         {"-order"},
 			filter.ParamPageSize:     {"2"},
-			filter.ParamIncludeTotal: {"true"},
+			filter.ParamIncludeTotal: {"exact"},
 		}
 		first := list(q)
 		assert.Equal(t, []int64{1, 3}, ids(first))

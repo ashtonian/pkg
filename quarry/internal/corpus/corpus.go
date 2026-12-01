@@ -301,6 +301,7 @@ func sqlCases() []sqlCase {
 		{name: "PolicyServerFields", covers: []Capability{FieldPolicies}, run: policyServerFields},
 		{name: "RawPolicy", covers: []Capability{RawPolicies}, run: rawPolicy},
 
+		{name: "Integration_EstimatedTotals", covers: []Capability{EstimatedTotals}, run: integrationEstimatedTotals},
 		{name: "Integration_Facets", covers: []Capability{Facets}, run: integrationFacets},
 		{name: "Integration_InOperator", run: integrationInOperator},
 		{name: "Integration_ListQuery_PolicyConstraints", covers: []Capability{FieldPolicies}, run: integrationListQueryPolicyConstraints},

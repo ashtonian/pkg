@@ -22,6 +22,11 @@ type List struct {
 	// Count is the matched population's size (filter, policy and search,
 	// no cursor) when the list counts.
 	Count *Statement
+	// Estimate is the planner's estimate of Count's population, when the
+	// list asks for an estimated total and the dialect estimates
+	// (filter.Dialect.EstimateRows); Count runs after it only for an
+	// estimate below the list's EstimateThreshold.
+	Estimate *Statement
 	// Facets counts the same population by the list's facets.
 	Facets *filter.FacetQuery
 }
@@ -56,6 +61,9 @@ func CompileList(untyped filter.Dialect, req backend.ListRequest) (*List, error)
 	}
 	if req.List.Count() {
 		list.Count = &Statement{SQL: res.CountSQL, Args: res.CountArgs}
+	}
+	if res.EstimateSQL != "" {
+		list.Estimate = &Statement{SQL: res.EstimateSQL, Args: res.EstimateArgs}
 	}
 	return list, nil
 }

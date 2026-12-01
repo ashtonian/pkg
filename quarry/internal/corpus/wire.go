@@ -14,8 +14,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,9 +90,14 @@ type wireViewKey struct{}
 type sdkWire struct {
 	// Params are the list request parameter names (filter.Param*), keyed by
 	// constant, so the SDK's query encoding follows the server's names.
-	Params   map[string]string `json:"params"`
-	PageSize int               `json:"page_size"`
-	Sort     string            `json:"sort"`
+	Params map[string]string `json:"params"`
+	// Totals are the include_total values (filter.Total), and PageInfo the
+	// members a page's page_info encodes (filter.PageInfo), so the SDK's
+	// totals and page info follow the server's.
+	Totals   []filter.Total `json:"totals"`
+	PageInfo []string       `json:"page_info"`
+	PageSize int            `json:"page_size"`
+	Sort     string         `json:"sort"`
 	// List is a keyset walk of the list route, a page per call, each
 	// request carrying the end cursor of the page before it.
 	List []exchangetest.Exchange `json:"list"`
@@ -359,6 +366,19 @@ const (
 	wireUnknown = `{"nope":{"$eq":1}}`
 )
 
+// jsonMembers are the JSON member names of struct type typ's fields, in
+// field order.
+func jsonMembers(typ reflect.Type) []string {
+	var members []string
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		tag := field.Tag.Get("json")
+		name, _, _ := strings.Cut(tag, ",")
+		members = append(members, name)
+	}
+	return members
+}
+
 // pageOf decodes the page of a list call.
 func pageOf(t *testing.T, c exchangetest.Exchange) filter.Page[wireItem] {
 	t.Helper()
@@ -378,6 +398,8 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 			"ParamFacets": filter.ParamFacets, "ParamFields": filter.ParamFields, "ParamInclude": filter.ParamInclude,
 			"ParamExpand": filter.ParamExpand,
 		},
+		Totals:    []filter.Total{filter.TotalExact, filter.TotalEstimated},
+		PageInfo:  jsonMembers(reflect.TypeFor[filter.PageInfo]()),
 		PageSize:  2,
 		Sort:      "name",
 		Exchanges: map[string]exchangetest.Exchange{},
@@ -411,10 +433,16 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 
 	filtered := url.Values{
 		filter.ParamFilter: {wireNotEcho}, filter.ParamSort: {"-name"},
-		filter.ParamPageSize: {pageSize}, filter.ParamIncludeTotal: {"true"},
+		filter.ParamPageSize: {pageSize}, filter.ParamIncludeTotal: {"exact"},
 	}
 	rec.record("list_total", listGET(filtered))
-	body := json.RawMessage(`{"filter":` + wireNotEcho + `,"sort":"-name","page_size":` + pageSize + `,"include_total":true}`)
+	// An estimated total of a population this small is counted, on every
+	// engine: PostgreSQL's estimate falls below the default threshold.
+	estimated := maps.Clone(filtered)
+	estimated.Set(filter.ParamIncludeTotal, string(filter.TotalEstimated))
+	rec.record("list_estimated", listGET(estimated))
+	require.JSONEq(t, string(wire.Exchanges["list_total"].Response.Body), string(wire.Exchanges["list_estimated"].Response.Body))
+	body := json.RawMessage(`{"filter":` + wireNotEcho + `,"sort":"-name","page_size":` + pageSize + `,"include_total":"exact"}`)
 	rec.record("list_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: body})
 
 	// The same list under a field mask: each item has the masked members
@@ -452,7 +480,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 
 	// A list that matches nothing: items [], with its total and facets.
 	none := url.Values{
-		filter.ParamFilter: {wireNoRow}, filter.ParamIncludeTotal: {"true"},
+		filter.ParamFilter: {wireNoRow}, filter.ParamIncludeTotal: {"exact"},
 		filter.ParamInclude: {"tags"}, filter.ParamFacets: {"name"},
 	}
 	rec.record("list_empty", listGET(none))
@@ -517,7 +545,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	}
 	require.Equal(t, []string{
 		"create", "create_conflict", "create_many", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
-		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_expanded", "list_expanded_post",
+		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_estimated", "list_expanded", "list_expanded_post",
 		"list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
 		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified",
 		"schema_view", "schemas",

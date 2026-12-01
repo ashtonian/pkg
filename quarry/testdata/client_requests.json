@@ -775,7 +775,7 @@
         "true"
       ],
       "include_total": [
-        "true"
+        "exact"
       ],
       "page_size": [
         "3"
@@ -805,7 +805,7 @@
       "sort": "-rank,name",
       "cursor": "abc",
       "page_size": 3,
-      "include_total": true,
+      "include_total": "exact",
       "include_deleted": true,
       "search": "b",
       "facets": [

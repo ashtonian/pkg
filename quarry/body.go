@@ -87,7 +87,8 @@ func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]by
 // body beside the query string ParseList reads. Its members are the list
 // parameters (filter.Param*): filter is the filter document itself, an
 // object; sort, cursor and search are strings in their grammars; page_size
-// is a positive integer; include_total and include_deleted are booleans;
+// is a positive integer; include_total is "exact" or "estimated";
+// include_deleted is a boolean;
 // facets, include, fields, expand and each expanded relation's
 // fields[relation] are arrays of names. It is validated as
 // ParseListInput validates, with the same limits and error codes. The
@@ -178,7 +179,7 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 		in.NoRows = size == 0
 		return nil
 	case filter.ParamIncludeTotal:
-		err := decode(&in.IncludeTotal, "a boolean")
+		err := decode(&in.IncludeTotal, `"exact" or "estimated"`)
 		return err
 	case filter.ParamIncludeDeleted:
 		err := decode(&in.IncludeDeleted, "a boolean")

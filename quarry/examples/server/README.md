@@ -86,7 +86,7 @@ GLOBEX_EDITOR=$(./server token --tenant globex --user gus --role editor)
 
 ```bash
 curl -sS -H "Authorization: Bearer $ACME_EDITOR" -H 'Content-Type: application/json' \
-  -d '{"filter":{"supplier":{"$is":{"country":"DE"}}},"facets":["category"],"include_total":true,"page_size":2}' \
+  -d '{"filter":{"supplier":{"$is":{"country":"DE"}}},"facets":["category"],"include_total":"exact","page_size":2}' \
   "$API/api/products/query" # 200
 ```
 

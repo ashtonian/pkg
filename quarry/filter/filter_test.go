@@ -288,7 +288,7 @@ func TestFlatParamFields(t *testing.T) {
 
 func TestQueryParamParser_IgnoresReserved(t *testing.T) {
 	qp := queryParams(t, testSchema())
-	ast, err := qp.Parse(url.Values{"sort": {"-name"}, "page_size": {"10"}, "cursor": {"abc"}, "include_total": {"true"}, "filter": {"{}"}})
+	ast, err := qp.Parse(url.Values{"sort": {"-name"}, "page_size": {"10"}, "cursor": {"abc"}, "include_total": {"exact"}, "filter": {"{}"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestListQuery_WithCount(t *testing.T) {
 	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{})
 	result, err := lq.Build(
 		filter.ListFilter(`{"status":"active"}`),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +341,46 @@ func TestListQuery_WithCount(t *testing.T) {
 	if len(result.CountArgs) != 1 {
 		t.Errorf("expected 1 count arg, got %d", len(result.CountArgs))
 	}
+}
+
+// An estimated total plans the rows behind the count, with the count's
+// arguments, on the dialect that estimates; every dialect builds the count
+// it falls back to, and an exact total builds no estimate.
+func TestListQuery_WithTotal(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		dialect  filter.Dialect
+		total    filter.Total
+		estimate string
+	}{
+		{name: "postgres estimated", dialect: filter.PostgresDialect{}, total: filter.TotalEstimated, estimate: `EXPLAIN (FORMAT JSON) SELECT 1 FROM "items" WHERE `},
+		{name: "postgres exact", dialect: filter.PostgresDialect{}, total: filter.TotalExact},
+		{name: "cockroach estimated", dialect: filter.CockroachDialect{}, total: filter.TotalEstimated},
+		{name: "sqlite estimated", dialect: filter.SQLiteDialect{}, total: filter.TotalEstimated},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lq := mustListQuery(t, testSchema(), nil, tt.dialect)
+			result, err := lq.Build(filter.ListFilter(`{"status":"active"}`), filter.ListWithTotal(tt.total))
+			require.NoError(t, err)
+			assert.Contains(t, result.CountSQL, "SELECT COUNT(*)")
+			require.Len(t, result.CountArgs, 1)
+			if tt.estimate == "" {
+				assert.Empty(t, result.EstimateSQL)
+				assert.Empty(t, result.EstimateArgs)
+				return
+			}
+			countWhere := strings.TrimPrefix(result.CountSQL, `SELECT COUNT(*) FROM "items" WHERE `)
+			assert.Equal(t, tt.estimate+countWhere, result.EstimateSQL)
+			assert.Equal(t, result.CountArgs, result.EstimateArgs)
+		})
+	}
+}
+
+// A total that is none of the three is refused, not read as none.
+func TestListQuery_RefusesAnUnknownTotal(t *testing.T) {
+	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{})
+	_, err := lq.Build(filter.ListWithTotal("true"))
+	assert.ErrorContains(t, err, `total "true" is none of "exact" and "estimated"`)
 }
 
 func testSearchSchema() *filter.SearchSchema {
@@ -369,7 +409,7 @@ func TestListQuery_WithSearch(t *testing.T) {
 			result, err := lq.Build(
 				filter.ListFilter(`{"status":"active"}`),
 				filter.ListSearch("thermostat"),
-				filter.ListWithCount(true),
+				filter.ListWithTotal(filter.TotalExact),
 			)
 			require.NoError(t, err)
 			assert.Contains(t, result.Where, tt.predicate)

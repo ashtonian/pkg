@@ -3492,6 +3492,26 @@
       "tsApplicable": false
     },
     {
+      "name": "err_include_total_boolean",
+      "input": {
+        "include_total": [
+          "true"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067",
+      "tsApplicable": false
+    },
+    {
+      "name": "include_total_estimated",
+      "input": {
+        "include_total": [
+          "estimated"
+        ]
+      },
+      "valid": true
+    },
+    {
       "name": "err_cursor_garbage",
       "input": {
         "cursor": [

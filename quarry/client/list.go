@@ -26,6 +26,21 @@ const (
 	paramExpand         = "expand"
 )
 
+// Total is how a list asks for the number of rows it matches
+// (ListParams.IncludeTotal), the include_total parameter's value.
+type Total string
+
+// The totals a list asks for.
+const (
+	// TotalExact counts every matching row.
+	TotalExact Total = "exact"
+	// TotalEstimated answers the database planner's estimate where the
+	// server estimates (PostgreSQL) and the estimate is at or above the
+	// resource's threshold, flagged PageInfo.TotalCountEstimated, and the
+	// count otherwise.
+	TotalEstimated Total = "estimated"
+)
+
 // expandFieldsParam is the parameter naming the field mask of an expanded
 // relation's rows (quarry/filter's ExpandFieldsParam).
 func expandFieldsParam(relation string) string {
@@ -50,8 +65,10 @@ type ListParams struct {
 	// IncludeTotal, and a PageSize, Cursor, Sort, Include, Fields or Expand
 	// beside it is E2067, since each shapes rows.
 	NoRows bool
-	// IncludeTotal asks for the number of matching rows.
-	IncludeTotal bool
+	// IncludeTotal asks for the number of matching rows, counted
+	// (TotalExact) or, on a large population, the database's estimate
+	// (TotalEstimated); the zero value asks for none.
+	IncludeTotal Total
 	// IncludeDeleted lists soft-deleted rows too.
 	IncludeDeleted bool
 	// Search is free text matched against the resource's search fields.
@@ -108,9 +125,7 @@ func (p ListParams) Values() (url.Values, error) {
 	if p.NoRows {
 		q.Set(paramPageSize, "0")
 	}
-	if p.IncludeTotal {
-		q.Set(paramIncludeTotal, "true")
-	}
+	setNonEmpty(q, paramIncludeTotal, string(p.IncludeTotal))
 	if p.IncludeDeleted {
 		q.Set(paramIncludeDeleted, "true")
 	}
@@ -136,7 +151,7 @@ func (p ListParams) Body() ([]byte, error) {
 		Sort           string          `json:"sort,omitempty"`
 		Cursor         string          `json:"cursor,omitempty"`
 		PageSize       *int            `json:"page_size,omitempty"`
-		IncludeTotal   bool            `json:"include_total,omitempty"`
+		IncludeTotal   Total           `json:"include_total,omitempty"`
 		IncludeDeleted bool            `json:"include_deleted,omitempty"`
 		Search         string          `json:"search,omitempty"`
 		Facets         []string        `json:"facets,omitempty"`

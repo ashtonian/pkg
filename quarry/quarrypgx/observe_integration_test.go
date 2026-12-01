@@ -176,11 +176,52 @@ func TestObserver_StageContextReachesPgx(t *testing.T) {
 	assert.Equal(t, []string{"acquire", "begin", "owner", "commit"}, names)
 	assert.Equal(t, []string{"acquire acquire", "query begin begin", "batch 1 owner", "query commit commit"}, tracer.take())
 
-	_, err = listProducts(t, ctx, o.products, `include_total=true`, c.scopeA)
+	_, err = listProducts(t, ctx, o.products, `include_total=exact`, c.scopeA)
 	require.NoError(t, err)
 	names, _ = log.take(t)
 	assert.Equal(t, []string{"acquire", "page", "count"}, names)
 	assert.Equal(t, []string{"acquire acquire", "batch 2 "}, tracer.take())
+}
+
+// An estimated total sends its estimate with the page, in the count's
+// place. Below the threshold the count follows, with the includes, on a
+// second batch; at or above it the estimate is the total and no count runs.
+// In one snapshot both batches run in its transaction.
+func TestObserver_EstimatedTotalStages(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	log := &stageLog{}
+	o := c.logged(t, 1, log)
+	exact, err := listProducts(t, ctx, o.products, `include_total=exact&include=labels`, c.scopeA)
+	require.NoError(t, err)
+	log.take(t)
+	req := listRequest(t, o.products, `include_total=estimated&include=labels`)
+	for _, tt := range []struct {
+		name      string
+		opts      []quarry.ListOption
+		stages    []string
+		estimated bool
+	}{
+		{name: "below the threshold", stages: []string{"acquire", "page", "estimate", "acquire", "count", "include labels"}},
+		{name: "at the threshold", opts: []quarry.ListOption{quarry.ExactBelow(0)}, stages: []string{"acquire", "page", "estimate", "acquire", "include labels"}, estimated: true},
+		{
+			name:   "one snapshot",
+			opts:   []quarry.ListOption{quarry.OneSnapshot()},
+			stages: []string{"acquire", "begin", "page", "estimate", "count", "include labels", "commit"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			page, err := o.products.List(ctx, req, c.scopeA, tt.opts...)
+			require.NoError(t, err)
+			names, _ := log.take(t)
+			assert.Equal(t, tt.stages, names)
+			require.NotNil(t, page.PageInfo.TotalCount)
+			assert.Equal(t, tt.estimated, page.PageInfo.TotalCountEstimated)
+			if !tt.estimated {
+				assert.Equal(t, exact.PageInfo.TotalCount, page.PageInfo.TotalCount, "tenant A's products, counted")
+			}
+		})
+	}
 }
 
 // A list cancelled while the first statement of its batch waits ends that
@@ -194,7 +235,7 @@ func TestObserver_CancelledMidBatch(t *testing.T) {
 	o := c.logged(t, 1, log)
 	release := c.hold(t, ctx, `LOCK TABLE products IN ACCESS EXCLUSIVE MODE`)
 
-	req := listRequest(t, o.products, `include_total=true`)
+	req := listRequest(t, o.products, `include_total=exact`)
 	listCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
@@ -217,7 +258,7 @@ func TestObserver_CancelledMidBatch(t *testing.T) {
 	o.ended(t, ctx, c)
 	release()
 
-	_, err = listProducts(t, ctx, o.products, `include_total=true`, c.scopeA)
+	_, err = listProducts(t, ctx, o.products, `include_total=exact`, c.scopeA)
 	require.NoError(t, err)
 }
 
@@ -237,7 +278,7 @@ func TestObserver_BatchRefusedAtTheStatementThatDidNotPrepare(t *testing.T) {
 	log.take(t)
 	rename(t, ctx, c, "products", "category", "kind")
 
-	_, err = listProducts(t, ctx, o.products, `include_total=true&facets=category`, c.scopeA)
+	_, err = listProducts(t, ctx, o.products, `include_total=exact&facets=category`, c.scopeA)
 	var refused pgx.ErrPreprocessingBatch
 	require.ErrorAs(t, err, &refused)
 	failed, ok := errors.AsType[*quarry.StatementError](err)

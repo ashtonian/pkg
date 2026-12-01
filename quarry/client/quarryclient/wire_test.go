@@ -203,7 +203,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	ctx := t.Context()
 
 	name := client.NewSortableText(wire.Sort)
-	filtered := client.ListParams{Filter: name.Ne("echo"), Sort: client.Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: true}
+	filtered := client.ListParams{Filter: name.Ne("echo"), Sort: client.Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: client.TotalExact}
 
 	t.Run("a walk follows the decoded cursors", func(t *testing.T) {
 		walk := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
@@ -235,6 +235,15 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 			t.Errorf("the total is %v, want 4", page.PageInfo.TotalCount)
 		}
 
+		estimated := filtered
+		estimated.IncludeTotal = client.TotalEstimated
+		counted, err := items.List(ctx, estimated)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["list_estimated"].Response.Body), encode(t, counted))
+		if counted.PageInfo.TotalCountEstimated {
+			t.Error("a population this small is counted, not estimated")
+		}
+
 		type named struct {
 			Name string `json:"name"`
 		}
@@ -245,7 +254,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		must(t, err)
 		check(t, "delta", narrow.Items[0].Name)
 
-		empty, err := items.List(ctx, client.ListParams{Filter: client.NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}})
+		empty, err := items.List(ctx, client.ListParams{Filter: client.NewField[string]("id").Eq("zz"), IncludeTotal: client.TotalExact, Include: []string{"tags"}, Facets: []string{"name"}})
 		must(t, err)
 		if empty.Items == nil || len(empty.Items) != 0 {
 			t.Errorf("a list that matches nothing answers items %#v, want []", empty.Items)

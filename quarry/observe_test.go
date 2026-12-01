@@ -55,7 +55,7 @@ func TestDescribe(t *testing.T) {
 					filter.ParamFilter:       {`{"name":{"$eq":"` + name + `"}}`},
 					filter.ParamSort:         {"-member_count"},
 					filter.ParamFacets:       {"member_count"},
-					filter.ParamIncludeTotal: {"true"},
+					filter.ParamIncludeTotal: {"exact"},
 					filter.ParamInclude:      {"groups"},
 				})
 				require.NoError(t, err)
@@ -67,6 +67,30 @@ func TestDescribe(t *testing.T) {
 				stages(t, d, []stage{{"page", plan.Page.Args}, {"count", plan.Count.Args}, {"facets", plan.Facets.Args}, {"include groups", nil}})
 				assert.Equal(t, quarry.StageDescription{Name: quarry.StageInclude, Relation: "groups"}, d.Stages[3], "an include's relation is its own field")
 				assert.Contains(t, d.Stages[0].Params, "string", "the tenant and the name bind as strings")
+				redacted(t, d)
+			})
+
+			// PostgreSQL estimates, ahead of the count it runs below the
+			// threshold; SQLite counts an estimated total.
+			t.Run("estimated list", func(t *testing.T) {
+				req, err := accounts.ParseList(url.Values{
+					filter.ParamFilter:       {`{"name":{"$eq":"` + name + `"}}`},
+					filter.ParamIncludeTotal: {"estimated"},
+				})
+				require.NoError(t, err)
+				plan, err := accounts.BuildList(req, scope)
+				require.NoError(t, err)
+				assert.Equal(t, int64(quarry.DefaultEstimateThreshold), plan.EstimateThreshold)
+				d := plan.Describe()
+				dialect := tt.dialect.Name()
+				if dialect != "postgres" {
+					assert.Nil(t, plan.Estimate)
+					stages(t, d, []stage{{"page", plan.Page.Args}, {"count", plan.Count.Args}})
+					return
+				}
+				require.NotNil(t, plan.Estimate)
+				assert.Equal(t, plan.Count.Args, plan.Estimate.Args, "the estimate plans the count's rows")
+				stages(t, d, []stage{{"page", plan.Page.Args}, {"estimate", plan.Estimate.Args}, {"count", plan.Count.Args}})
 				redacted(t, d)
 			})
 

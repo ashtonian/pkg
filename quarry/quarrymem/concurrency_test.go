@@ -17,6 +17,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
 	"github.com/ashtonian/pkg/quarry/quarrymem"
 )
@@ -90,7 +91,7 @@ func swap(patches map[string]*patch.ParsedPatch, k int, first string) []quarry.R
 // reports whether they read one state that holds the invariant: as many
 // rows in a as in b, by the page, the facet and the count alike.
 func checkOneState(ctx context.Context, r *quarry.Resource[member], opts ...quarry.ListOption) error {
-	req, err := r.ParseListInput(quarry.ListInput{PageSize: 2 * memberPairs, IncludeTotal: true, Facets: []string{"group"}})
+	req, err := r.ParseListInput(quarry.ListInput{PageSize: 2 * memberPairs, IncludeTotal: filter.TotalExact, Facets: []string{"group"}})
 	if err != nil {
 		return err
 	}
@@ -188,7 +189,7 @@ func TestConcurrentUpdates_AFailedUpdateWritesNothing(t *testing.T) {
 			}
 		})
 	}
-	never, err := r.ParseListInput(quarry.ListInput{Filter: `{"group":"never"}`, IncludeTotal: true})
+	never, err := r.ParseListInput(quarry.ListInput{Filter: `{"group":"never"}`, IncludeTotal: filter.TotalExact})
 	require.NoError(t, err)
 	workers.Go(func() {
 		for range memberRounds {

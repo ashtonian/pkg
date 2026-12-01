@@ -816,6 +816,13 @@ func (PostgresDialect) RowLock() string {
 
 func pgRowLock() string { return " FOR UPDATE" }
 
+// EstimateRows is EXPLAIN (FORMAT JSON) of query, which plans it with its
+// bound values without running it.
+func (PostgresDialect) EstimateRows(query string) (string, bool) {
+	explain := "EXPLAIN (FORMAT JSON) " + query
+	return explain, true
+}
+
 // ReadColumn reads network and interval values as text, since pgx scans
 // their binary encoding into no string: an inet in its display form (abbrev
 // drops a host's /32 or /128), a cidr in its output form, an interval as

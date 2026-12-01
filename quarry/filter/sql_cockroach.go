@@ -748,6 +748,11 @@ func (CockroachDialect) RowLock() string {
 	return rowLock
 }
 
+// EstimateRows is false: CockroachDB's EXPLAIN has no JSON format, and its
+// text plan carries no format promise, so an estimated total counts
+// exactly.
+func (CockroachDialect) EstimateRows(string) (string, bool) { return "", false }
+
 // DecimalValue is PostgresDialect.DecimalValue: CockroachDB reads the same SQL.
 func (d CockroachDialect) DecimalValue(o DecimalOperand) string {
 	decimalValue := pgDecimalValue(d, o)

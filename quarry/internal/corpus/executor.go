@@ -895,7 +895,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 
 	t.Run("a page carries its total and its includes", func(t *testing.T) {
 		r, _ := setup(t)
-		req, err := r.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
+		req, err := r.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
 		require.NoError(t, err)
 		page := listPage(t, r, req, execScope())
 		assert.Equal(t, []string{"e1", "e2"}, sortedIDs(page.Items, execItemID))
@@ -906,7 +906,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 
 	t.Run("a page of no rows carries an empty items array and its total", func(t *testing.T) {
 		r, _ := setup(t)
-		req, err := r.ParseList(url.Values{"name": {"none"}, filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}})
+		req, err := r.ParseList(url.Values{"name": {"none"}, filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}})
 		require.NoError(t, err)
 		page := listPage(t, r, req, execScope())
 		require.NotNil(t, page.Items)

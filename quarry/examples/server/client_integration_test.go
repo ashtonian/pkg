@@ -109,7 +109,7 @@ func TestClient_WalksThePagesOnEitherTransport(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
 		f := productCatalog()
-		params := client.ListParams{Filter: f.Category.Eq("books"), Sort: client.Sort{f.Price.Desc()}, PageSize: 2, IncludeTotal: true}
+		params := client.ListParams{Filter: f.Category.Eq("books"), Sort: client.Sort{f.Price.Desc()}, PageSize: 2, IncludeTotal: client.TotalExact}
 		for _, bound := range []int{0, 1} {
 			var names []string
 			for page, err := range productsAt(t, srv, quarryclient.Config{MaxURLLength: bound}).Pages(t.Context(), params) {

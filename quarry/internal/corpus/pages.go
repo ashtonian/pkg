@@ -155,7 +155,7 @@ func runWidgetLists(t *testing.T, b sqlBackend) {
 		r, db := widgetStore(t, b)
 		scope := quarry.Scope{Tenant: "t1"}
 		var seen []string
-		query := "sort=rank&include_total=true"
+		query := "sort=rank&include_total=exact"
 		var last *filter.Page[pagedWidget]
 		for range 5 {
 			page, plan := widgetList(t, b, r, query, scope)
@@ -173,7 +173,7 @@ func runWidgetLists(t *testing.T, b sqlBackend) {
 			if !page.PageInfo.HasNextPage {
 				break
 			}
-			query = "sort=rank&include_total=true&cursor=" + url.QueryEscape(string(page.PageInfo.EndCursor))
+			query = "sort=rank&include_total=exact&cursor=" + url.QueryEscape(string(page.PageInfo.EndCursor))
 		}
 		assert.Equal(t, []string{"w1", "w2", "w3", "w5"}, seen)
 

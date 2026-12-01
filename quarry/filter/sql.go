@@ -60,6 +60,13 @@ type Dialect interface {
 	// writers as a whole (SQLite).
 	RowLock() string
 
+	// EstimateRows renders the statement that reads the planner's estimate
+	// of the rows query selects: one row of one column, the plan as a JSON
+	// array whose first element's "Plan" node holds the estimate as "Plan
+	// Rows" (PostgreSQL's EXPLAIN (FORMAT JSON)). False where the database
+	// has no estimate in a form it promises to keep (SQLite, CockroachDB).
+	EstimateRows(query string) (string, bool)
+
 	// PathExpr renders a JSON path's typed value: the member when it has
 	// type t's JSON kind (and shape), else NULL.
 	PathExpr(p *JSONPath, t core.FieldType) string

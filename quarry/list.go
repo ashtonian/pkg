@@ -31,7 +31,7 @@ type ListRequest struct {
 	// noRows is a request for no rows, only its facets and total
 	// (NoRows); pageSize stays the default the list composes with.
 	noRows         bool
-	includeTotal   bool
+	total          filter.Total
 	includeDeleted bool
 	search         string
 	facets         []string
@@ -97,9 +97,9 @@ func (req *ListRequest) PageSize() int {
 // answers no items and no cursors.
 func (req *ListRequest) NoRows() bool { return req.noRows }
 
-// IncludeTotal reports whether the request asks for the matched
-// population's size.
-func (req *ListRequest) IncludeTotal() bool { return req.includeTotal }
+// Total is how the request asks for the matched population's size:
+// filter.TotalNone for none.
+func (req *ListRequest) Total() filter.Total { return req.total }
 
 // IncludeDeleted reports whether the request asks for soft-deleted rows too;
 // Scope.IncludeDeleted decides whether the caller gets them.
@@ -198,8 +198,11 @@ type ListInput struct {
 	// of them (page_size=0 in a query or a body). A page size, cursor,
 	// sort, include, field mask or expansion shapes rows, so each is E2067
 	// beside it, as is NoRows without facets or a total.
-	NoRows         bool
-	IncludeTotal   bool
+	NoRows bool
+	// IncludeTotal asks for the matched population's size, counted
+	// (filter.TotalExact) or estimated (filter.TotalEstimated); the zero
+	// value asks for none, and another value is E2067.
+	IncludeTotal   filter.Total
 	IncludeDeleted bool
 	Search         string
 	// Facets, Include, Fields and Expand are field names. Each name is
@@ -218,15 +221,16 @@ type ListInput struct {
 // ParseListInput validates a list request against its resource: the JSON and
 // flat filters, bounded as one expression, sort, cursor, page size, the total,
 // deleted rows, search, facets, includes, the field mask and the expansions
-// with their field masks. A negative page size, deleted rows of a resource
-// without them, or search on a resource without search fields is E2067; a
+// with their field masks. A negative page size, a total neither exact nor
+// estimated, deleted rows of a resource without them, or search on a
+// resource without search fields is E2067; a
 // field filter, facet, include, expansion or field mask name that names no
 // field it can serve is E2071 (an include or expansion that is no such
 // relation, E2083). The expansions are bounded as parseExpand bounds them.
 func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 	req := &ListRequest{
 		cursor: in.Cursor, pageSize: r.pageSize,
-		includeTotal: in.IncludeTotal, includeDeleted: in.IncludeDeleted,
+		total: in.IncludeTotal, includeDeleted: in.IncludeDeleted,
 		now: r.cfg.Now(), schema: r.filterSchema,
 	}
 	switch {
@@ -235,6 +239,10 @@ func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 		return nil, err
 	case in.PageSize > 0:
 		req.pageSize = min(in.PageSize, r.maxPageSize)
+	}
+	if !in.IncludeTotal.Known() {
+		err := listParamError(filter.ParamIncludeTotal, fmt.Sprintf("include_total must be %s or %s, got %q", filter.TotalExact, filter.TotalEstimated, in.IncludeTotal))
+		return nil, err
 	}
 	if in.NoRows {
 		err := checkNoRows(in)
@@ -353,7 +361,7 @@ func checkNoRows(in ListInput) error {
 			return err
 		}
 	}
-	if len(in.Facets) == 0 && !in.IncludeTotal {
+	if len(in.Facets) == 0 && in.IncludeTotal == filter.TotalNone {
 		err := listParamError(filter.ParamPageSize, "page_size=0 asks for no rows, and needs facets or include_total to answer anything")
 		return err
 	}
@@ -392,10 +400,7 @@ func (r *resourceCore) listInput(q url.Values) (ListInput, error) {
 		in.PageSize = n
 		in.NoRows = n == 0
 	}
-	in.IncludeTotal, err = boolParam(q, filter.ParamIncludeTotal)
-	if err != nil {
-		return ListInput{}, err
-	}
+	in.IncludeTotal = filter.Total(q.Get(filter.ParamIncludeTotal))
 	in.IncludeDeleted, err = boolParam(q, filter.ParamIncludeDeleted)
 	if err != nil {
 		return ListInput{}, err
@@ -699,6 +704,12 @@ type ListPlan struct {
 	// Count is the matched population's size — filter, policy and search,
 	// no cursor — when the request asked for it.
 	Count *Statement
+	// Estimate reads the planner's estimate of Count's population, when the
+	// request asks for an estimated total and the dialect estimates
+	// (filter.Dialect.EstimateRows, read by filter.ScanEstimate). List
+	// runs Count after it only for an estimate below EstimateThreshold.
+	Estimate          *Statement
+	EstimateThreshold int64
 	// Facets counts the same population by the requested fields.
 	Facets *filter.FacetQuery
 	// Include names the relation fields to read once the page's keys are
@@ -757,16 +768,18 @@ func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
 		return nil, err
 	}
 	plan := &ListPlan{
-		Page:     Statement(compiled.Page),
-		Fragment: compiled.Fragment,
-		Count:    (*Statement)(compiled.Count),
-		Facets:   compiled.Facets,
-		Include:  list.Include,
-		Keyset:   list.List.Plan(),
-		Limit:    list.List.Limit(),
-		NoRows:   list.NoRows,
-		table:    r.table,
-		request:  list,
+		Page:              Statement(compiled.Page),
+		Fragment:          compiled.Fragment,
+		Count:             (*Statement)(compiled.Count),
+		Estimate:          (*Statement)(compiled.Estimate),
+		EstimateThreshold: list.EstimateThreshold,
+		Facets:            compiled.Facets,
+		Include:           list.Include,
+		Keyset:            list.List.Plan(),
+		Limit:             list.List.Limit(),
+		NoRows:            list.NoRows,
+		table:             r.table,
+		request:           list,
 	}
 	if list.NoRows {
 		plan.Page, plan.Fragment, plan.Include = Statement{}, "", nil
@@ -827,7 +840,7 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 		filter.ListNow(req.now),
 		filter.ListCursor(req.cursor),
 		filter.ListSearch(req.search),
-		filter.ListWithCount(req.includeTotal),
+		filter.ListWithTotal(req.total),
 		filter.ListRelationScope(relations),
 	}
 	if req.filter != nil {
@@ -855,7 +868,10 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 		})
 		return del
 	})
-	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand), Catalog: r.provider.typing(), NoRows: req.noRows}
+	composed := backend.ListRequest{
+		Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand),
+		Catalog: r.provider.typing(), NoRows: req.noRows, EstimateThreshold: r.estimateThreshold,
+	}
 	return composed, nil
 }
 

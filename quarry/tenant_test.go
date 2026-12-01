@@ -13,6 +13,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
@@ -502,7 +503,7 @@ func tenantKeyStatements[T any](t *testing.T, tenant string) (quarry.Statement, 
 	t.Helper()
 	r, err := quarry.New[T](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	req, err := r.ParseListInput(quarry.ListInput{IncludeTotal: true})
+	req, err := r.ParseListInput(quarry.ListInput{IncludeTotal: filter.TotalExact})
 	require.NoError(t, err)
 	plan, err := r.BuildList(req, quarry.Scope{Tenant: tenant})
 	if err != nil {
