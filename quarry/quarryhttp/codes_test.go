@@ -340,7 +340,7 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			var body Body
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
 			assert.Equal(t, code.String(), body.Code, body.Message)
-			assert.Equal(t, code.ErrorHTTPStatus(), rec.Code, body.Message)
+			assert.Equal(t, Status(code), rec.Code, body.Message)
 		})
 	}
 	assert.Len(t, cases, len(quarry.Codes()), "a case for a code the table does not define")

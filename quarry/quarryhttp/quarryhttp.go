@@ -115,7 +115,8 @@ func (o options) writeError(w http.ResponseWriter, r *http.Request, pe *core.Par
 		}
 		o.report(r, fmt.Errorf("quarryhttp: answering %s: %w: %w", pe.Code, ErrUnencodableDetails, dropped))
 	}
-	o.send(w, r, pe.ErrorHTTPStatus(), body)
+	status := Status(core.Code(pe.Code))
+	o.send(w, r, status, body)
 }
 
 // WriteJSON answers v as an application/json response with status: encoded

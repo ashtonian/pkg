@@ -168,7 +168,8 @@ func (o options) schemaFailed(w http.ResponseWriter, r *http.Request, err error)
 	}
 	code := quarry.ECodeSchemaViewFailed
 	o.report(r, fmt.Errorf("quarryhttp: %w: %w", code, err))
-	o.send(w, r, code.ErrorHTTPStatus(), mustEncode(Body{Code: code.String(), Message: code.ErrorMessage()}))
+	status := Status(code)
+	o.send(w, r, status, mustEncode(Body{Code: code.String(), Message: code.ErrorMessage()}))
 }
 
 // noneMatch reports whether r's If-None-Match names etag: "*", or a tag
@@ -231,5 +232,6 @@ func (o options) serveSchema(w http.ResponseWriter, r *http.Request, status int,
 func (o options) encodingFailed(w http.ResponseWriter, r *http.Request, err error) {
 	code := quarry.ECodeSchemaEncodingFailed
 	o.report(r, err)
-	o.send(w, r, code.ErrorHTTPStatus(), mustEncode(Body{Code: code.String(), Message: code.ErrorMessage()}))
+	status := Status(code)
+	o.send(w, r, status, mustEncode(Body{Code: code.String(), Message: code.ErrorMessage()}))
 }

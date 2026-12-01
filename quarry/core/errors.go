@@ -1,6 +1,10 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/ashtonian/pkg/quarry/internal/httpstatus"
+)
 
 // The Details keys a ParseError carries: DetailField names the request
 // field a refusal is about, DetailParameter the list parameter,
@@ -127,9 +131,12 @@ func (e *ParseError) ErrorCode() string { return e.Code }
 func (e *ParseError) ErrorMessage() string { return e.Message }
 
 // ErrorHTTPStatus returns the code's status, or 422 for unknown codes.
+//
+// Deprecated: a status is the transport's: use quarryhttp.Status, which
+// quarryhttp.WriteError answers with.
 func (e *ParseError) ErrorHTTPStatus() int {
-	errorHTTPStatus := Code(e.Code).ErrorHTTPStatus()
-	return errorHTTPStatus
+	status := httpstatus.Of(e.Code)
+	return status
 }
 
 // IsErrorUserFacing reports whether the message is safe to show the caller,

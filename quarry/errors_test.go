@@ -19,6 +19,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
+	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 type isEntity struct {
@@ -127,7 +128,7 @@ func TestQuarryCodesCatalog(t *testing.T) {
 		assert.False(t, seen[code], "duplicate code %s", code)
 		seen[code] = true
 		assert.NotEmpty(t, code.ErrorMessage(), code)
-		assert.Contains(t, []int{400, 404, 422, 500}, code.ErrorHTTPStatus(), code)
+		assert.Contains(t, []int{400, 404, 422, 500}, quarryhttp.Status(code), code)
 		assert.True(t, code.IsErrorUserFacing(), code)
 	}
 	assert.Contains(t, seen, quarry.Code("E2061"))
@@ -175,7 +176,7 @@ func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	slices.Sort(codes)
 	got := make([]entry, len(codes))
 	for i, code := range codes {
-		got[i] = entry{code.String(), code.ErrorHTTPStatus(), code.ErrorMessage()}
+		got[i] = entry{code.String(), quarryhttp.Status(code), code.ErrorMessage()}
 	}
 	encoded, err := json.Marshal(got)
 	require.NoError(t, err)
@@ -184,12 +185,26 @@ func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	assert.JSONEq(t, string(want), string(encoded))
 }
 
-func TestParseError_AnswersItsCodesStatus(t *testing.T) {
+// statusAnswerer is how middleware that imports no quarry package reads a
+// status from an error, through the deprecated ErrorHTTPStatus methods.
+type statusAnswerer interface {
+	ErrorHTTPStatus() int
+}
+
+// quarryhttp answers each code with its status, an undefined code as
+// invalid input; the deprecated ErrorHTTPStatus methods answer the same
+// until they go.
+func TestStatus_AnswersEachCode(t *testing.T) {
+	assert.Equal(t, http.StatusUnprocessableEntity, quarryhttp.Status("E9999"))
+	assert.Equal(t, http.StatusBadRequest, quarryhttp.Status(filter.ECodeInvalidUUID))
+	assert.Equal(t, http.StatusNotFound, quarryhttp.Status(quarry.ECodeSchemaNotFound))
 	for _, code := range quarry.Codes() {
-		assert.Equal(t, code.ErrorHTTPStatus(), core.NewError(code, "").ErrorHTTPStatus(), code)
+		var fromCode statusAnswerer = code
+		var fromError statusAnswerer = core.NewError(code, "")
+		want := quarryhttp.Status(code)
+		assert.Equal(t, want, fromCode.ErrorHTTPStatus(), code)
+		assert.Equal(t, want, fromError.ErrorHTTPStatus(), code)
 	}
-	assert.Equal(t, http.StatusUnprocessableEntity, core.NewError("E9999", "").ErrorHTTPStatus())
-	assert.Equal(t, http.StatusBadRequest, core.NewError(filter.ECodeInvalidUUID, "").ErrorHTTPStatus())
 }
 
 // tagMarker is a tag value an error must not repeat: reflect writes an
