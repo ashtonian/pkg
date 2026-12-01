@@ -55,9 +55,9 @@ type Schema struct {
 	// Create is a create body's members, absent when it has none.
 	Create *BodySchema `json:"create,omitempty"`
 	// Replace is a replace body's members, absent when it has none.
-	Replace *BodySchema   `json:"replace,omitempty"`
-	Sort    *SortSchema   `json:"sort,omitempty"`
-	Search  *SearchSchema `json:"search,omitempty"`
+	Replace *ReplaceSchema `json:"replace,omitempty"`
+	Sort    *SortSchema    `json:"sort,omitempty"`
+	Search  *SearchSchema  `json:"search,omitempty"`
 	// Mask is what a list's field mask (ListParams.Fields) may name.
 	// Absent for a schema the server registered without a resource, whose
 	// mask it does not know.
@@ -65,6 +65,18 @@ type Schema struct {
 	// List is a list's page bounds. Absent for a schema the server
 	// registered without a resource, whose lists it does not bound.
 	List *ListSchema `json:"list,omitempty"`
+	// Write is the bounds of a multi-row write. Absent for a schema the
+	// server registered without a resource, whose writes it does not
+	// bound.
+	Write *WriteSchema `json:"write,omitempty"`
+}
+
+// WriteSchema is a resource's multi-row write bounds.
+type WriteSchema struct {
+	// MaxRows is the most rows one write names: a create batch's rows
+	// (CodeTooManyCreateRows, naming the row past it), and the keys a batch
+	// patch or delete names (CodeTooManyRows).
+	MaxRows int `json:"max_rows"`
 }
 
 // ExpandPerItem is the most rows of relation each item of p's page carries
@@ -297,9 +309,31 @@ type PatchPathSchema struct {
 	ValueSchema
 }
 
-// BodySchema is a create or a replace body's members, by JSON name.
+// BodySchema is a create or a replace body: the members it writes, and
+// those a response carries that it does not take. A member it names that
+// is neither, and no member a replace holds (ReplaceSchema.Held), is no
+// field of the resource (CodePatchFieldNotFound).
 type BodySchema struct {
+	// Fields are the members the body writes, by JSON name.
 	Fields map[string]BodyFieldSchema `json:"fields"`
+	// Refused are the members a response carries that the body may not
+	// name, sorted (CodeMemberNotWritable): a create's, each it does not
+	// write; a replace's, each the resource stores no column of.
+	Refused []string `json:"refused,omitempty"`
+	// MaxRelationValues is the most keys one relation member names,
+	// repeats counted once (CodeRelationPatchTooLarge); 0 is unlimited.
+	MaxRelationValues int `json:"max_relation_values"`
+}
+
+// ReplaceSchema is a replace body: a body's members, and those it holds
+// rather than writes.
+type ReplaceSchema struct {
+	BodySchema
+	// Held are the members a response carries from a column that a replace
+	// does not write, sorted (the key, a create, server or read-only
+	// field): a body may leave each out or carry its stored value, which
+	// the replace compares (CodeStoredValueDiffers otherwise).
+	Held []string `json:"held,omitempty"`
 }
 
 // BodyFieldSchema is one member of a create or a replace body: what the
@@ -307,6 +341,10 @@ type BodySchema struct {
 // value it takes when absent.
 type BodyFieldSchema struct {
 	ValueSchema
+	// Required reports a member the body must name
+	// (CodeRequiredMember): in a replace body, one tagged required or one
+	// the replace could not reset, whose field holds no NULL and declares
+	// no default.
 	Required bool `json:"required,omitempty"`
 	// Default is the value an absent member takes when the resource
 	// declares a constant one; empty otherwise.

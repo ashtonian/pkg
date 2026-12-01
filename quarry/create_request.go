@@ -92,7 +92,7 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 	if err != nil {
 		return nil, err
 	}
-	body, err := patch.ParseMergePatchMap(members, r.createSchema, r.cfg)
+	body, err := patch.ParseMergeMembers(members, r.createSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -131,8 +131,18 @@ func (r *resourceCore) checkCreateMembers(members map[string]any, schema *patch.
 // (maskable), each with its column: "" for a field the resource fills
 // from no column of its own.
 func (r *resourceCore) responseColumns() map[string]string {
-	columns := make(map[string]string, len(r.maskable))
-	for _, f := range r.maskable {
+	columns := memberColumns(r.maskable)
+	return columns
+}
+
+// memberColumns are the JSON members of maskable's fields, each with its
+// column ("" for none); nil for no fields.
+func memberColumns(maskable map[string]maskField) map[string]string {
+	if maskable == nil {
+		return nil
+	}
+	columns := make(map[string]string, len(maskable))
+	for _, f := range maskable {
 		if f.member != "" {
 			columns[f.member] = f.column
 		}
@@ -319,7 +329,7 @@ func (r *resourceCore) ServerCreateMap(values map[string]any) (*CreateRequest, e
 	if err != nil {
 		return nil, err
 	}
-	body, err := patch.ParseMergePatchMap(bodyMembers, r.createSchema, r.cfg)
+	body, err := patch.ParseMergeMembers(bodyMembers, r.createSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +341,7 @@ func (r *resourceCore) ServerCreateMap(values map[string]any) (*CreateRequest, e
 	if len(serverMembers) == 0 {
 		return req, nil
 	}
-	req.server, err = patch.ParseMergePatchMap(serverMembers, r.serverPatchSchema, r.cfg)
+	req.server, err = patch.ParseMergeMembers(serverMembers, r.serverPatchSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}

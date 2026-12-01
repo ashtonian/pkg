@@ -63,21 +63,32 @@ func (p *Parser) ParseOps(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	validateOps, err := p.validateOps(ops, true)
+	validateOps, err := p.validateOps(ops, patchOps)
 	return validateOps, err
 }
 
 // ParseMembers validates ops as the members of one document written whole,
 // a replace body's, each operation writing one member: as ParseOps
 // validates them, but a refusal names its member's path alone, with no
-// index, since the document holds no operations a client could count.
+// index, and MaxOperations does not bound them, since the document holds
+// no operations a client could count: its members are the schema's.
 func (p *Parser) ParseMembers(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	members, err := p.validateOps(ops, false)
+	members, err := p.validateOps(ops, memberOps)
 	return members, err
 }
+
+// opsForm is what a list of operations is: a JSON Patch document's, which
+// its client counts and orders, or one per member of a document written
+// whole (ParseMembers, ParseMergeMembers).
+type opsForm int
+
+const (
+	patchOps opsForm = iota
+	memberOps
+)
 
 // Parse validates and parses a JSON Patch document from JSON bytes.
 func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
@@ -110,7 +121,7 @@ func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
 		}
 		ops[i] = op
 	}
-	validateOps, err := p.validateOps(ops, true)
+	validateOps, err := p.validateOps(ops, patchOps)
 	return validateOps, err
 }
 
@@ -137,11 +148,11 @@ func rawOpFrom(doc map[string]any, i int) (RawPatchOp, error) {
 	return op, nil
 }
 
-// validateOps validates ops, each refusal naming its operation's index
-// when indexed (a JSON Patch document's) and its path alone otherwise (a
-// replace body's members).
-func (p *Parser) validateOps(ops []RawPatchOp, indexed bool) (*ParsedPatch, error) {
-	if p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
+// validateOps validates ops, each refusal naming its operation's index in
+// a JSON Patch document and its path alone for a document's members. Only
+// a JSON Patch document is bounded by MaxOperations.
+func (p *Parser) validateOps(ops []RawPatchOp, form opsForm) (*ParsedPatch, error) {
+	if form == patchOps && p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
 		err := core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", len(ops), p.schema.MaxOperations))
 		return nil, err
 	}
@@ -153,7 +164,7 @@ func (p *Parser) validateOps(ops []RawPatchOp, indexed bool) (*ParsedPatch, erro
 
 	var failures []error
 	for i, raw := range ops {
-		at := position{index: i, indexed: indexed}
+		at := position{index: i, indexed: form == patchOps}
 		operation, err := p.validateOperation(raw, at)
 		if err != nil {
 			failures = append(failures, err)

@@ -223,6 +223,15 @@
     "$.create.fields.warehouse_id.required": [
       "boolean"
     ],
+    "$.create.max_relation_values": [
+      "number"
+    ],
+    "$.create.refused": [
+      "array"
+    ],
+    "$.create.refused[]": [
+      "string"
+    ],
     "$.filter": [
       "object"
     ],
@@ -379,6 +388,9 @@
     "$.replace.fields.name.enum_values[]": [
       "string"
     ],
+    "$.replace.fields.name.required": [
+      "boolean"
+    ],
     "$.replace.fields.qty": [
       "object"
     ],
@@ -388,6 +400,9 @@
     "$.replace.fields.qty.number_kind": [
       "string"
     ],
+    "$.replace.fields.qty.required": [
+      "boolean"
+    ],
     "$.replace.fields.unit/si~v": [
       "object"
     ],
@@ -396,6 +411,15 @@
     ],
     "$.replace.fields.unit/si~v.nullable": [
       "boolean"
+    ],
+    "$.replace.held": [
+      "array"
+    ],
+    "$.replace.held[]": [
+      "string"
+    ],
+    "$.replace.max_relation_values": [
+      "number"
     ],
     "$.resource": [
       "string"
@@ -416,6 +440,12 @@
       "number"
     ],
     "$.version": [
+      "number"
+    ],
+    "$.write": [
+      "object"
+    ],
+    "$.write.max_rows": [
       "number"
     ]
   },

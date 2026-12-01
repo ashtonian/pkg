@@ -11,5 +11,6 @@ export type {
   PatchResult,
   PatchSchema,
   RelationKeyColumn,
+  ReplaceBodySchema,
   ValueSchema,
 } from "./types.js";

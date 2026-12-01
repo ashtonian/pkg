@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "3fbf8e5e44f4d5b5016bf51248e12580",
+      "revision": "73231a21f688d79e675717b26e13af9a",
       "key": [
         "id"
       ],
@@ -48,7 +48,8 @@
             "data_type": "string",
             "required": true
           }
-        }
+        },
+        "max_relation_values": 1000
       },
       "mask": {
         "fields": [
@@ -59,12 +60,15 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     },
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "e8520f8c3186c6f36645b690673c8121",
+      "revision": "a0ed4eaf70d6043fe2023691a78ac35a",
       "key": [
         "id"
       ],
@@ -519,7 +523,35 @@
             "data_type": "string",
             "required": true
           }
-        }
+        },
+        "refused": [
+          "active",
+          "addr",
+          "at",
+          "big",
+          "blob",
+          "count",
+          "created",
+          "day",
+          "dims",
+          "key",
+          "lines",
+          "live",
+          "mac",
+          "meta",
+          "name",
+          "note",
+          "price",
+          "ratio",
+          "score",
+          "serial",
+          "span",
+          "spot",
+          "status",
+          "subnet",
+          "tags"
+        ],
+        "max_relation_values": 1000
       },
       "sort": {
         "fields": {
@@ -564,12 +596,15 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     },
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "4b037ece6a427f686936b7d14e51bea7",
+      "revision": "3b9abbcdf5e0c720bc3aded3890b0ba4",
       "key": [
         "id"
       ],
@@ -617,7 +652,11 @@
             "data_type": "string",
             "required": true
           }
-        }
+        },
+        "refused": [
+          "name"
+        ],
+        "max_relation_values": 1000
       },
       "mask": {
         "fields": [
@@ -629,12 +668,15 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     },
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "c077466a0683d366fdf9409e1094da41",
+      "revision": "f2d9d72e34f0cc7219daf09c96f34ea5",
       "key": [
         "id"
       ],
@@ -686,7 +728,11 @@
             "data_type": "string",
             "required": true
           }
-        }
+        },
+        "refused": [
+          "state"
+        ],
+        "max_relation_values": 1000
       },
       "mask": {
         "fields": [
@@ -698,6 +744,9 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     }
   },

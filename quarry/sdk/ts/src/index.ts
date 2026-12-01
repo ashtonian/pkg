@@ -92,6 +92,7 @@ export type {
   PatchResult,
   PatchSchema,
   RelationKeyColumn,
+  ReplaceBodySchema,
   ValueSchema,
 } from "./patch/index.js";
 
@@ -99,7 +100,7 @@ export type {
 export { createClient } from "./client.js";
 export type { Client, ClientConfig, Resource } from "./client.js";
 export { SCHEMA_VERSION } from "./schema.js";
-export type { KeySource, MaskSchema, ResourceSchema } from "./schema.js";
+export type { KeySource, ListSchema, MaskSchema, ResourceSchema, WriteSchema } from "./schema.js";
 export { SchemaValidator } from "./validate.js";
 
 export type { ConstraintName, ConstraintFailure } from "./core/errors.js";

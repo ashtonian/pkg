@@ -157,11 +157,8 @@ func (r *resourceCore) clientReplace(members map[string]any, opts []PatchOption)
 
 // replaceResets are the members of the patch schema a client's replace
 // body, members, leaves out that a response carries (carried), in member
-// order: each is reset at the replace. A left-out member that is required
-// (patch.PathSchema.Required), or a column's whose field holds no NULL and
-// that declares no default, which the replace could not reset, is E2090,
-// naming the first in member order. A relation's member is never
-// required: left out, its memberships empty.
+// order: each is reset at the replace. A left-out member the replace
+// requires (replaceRequires) is E2090, naming the first in member order.
 func (r *resourceCore) replaceResets(members map[string]any, carried map[string]string) ([]resetMember, error) {
 	var resets []resetMember
 	var missing []string
@@ -175,9 +172,8 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 			continue
 		}
 		_, defaulted := r.writes.defaults[ps.SQLColumn]
-		resettable := ps.Relation != nil || ps.Nullable() || defaulted
 		_, responds := carried[name[0]]
-		if ps.Required || (responds && !resettable) {
+		if replaceRequires(ps, responds, defaulted) {
 			missing = append(missing, name[0])
 			continue
 		}
@@ -191,6 +187,21 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 	err := core.NewError(ECodeRequiredMember, fmt.Sprintf("a replace body must name member %q", missing[0]),
 		core.WithPath(core.FormatPointer(missing[0])), core.WithField(missing[0]))
 	return nil, err
+}
+
+// replaceRequires reports whether a replace body must name the member of
+// path p: one tagged required, or one a response carries (responds) whose
+// field holds no NULL and declares no default (defaulted), which a replace
+// that left it out could not reset. A relation's member never is: left
+// out, its memberships empty. The schema document's replace section marks
+// each such member required.
+func replaceRequires(p *patch.PathSchema, responds, defaulted bool) bool {
+	if p.Required {
+		return true
+	}
+	resettable := p.Relation != nil || p.Nullable() || defaulted
+	requires := responds && !resettable
+	return requires
 }
 
 // ServerReplace is a replace the server makes of row: every field the

@@ -18,14 +18,47 @@ export interface PatchPathSchema extends ValueSchema {
   allowed_ops: PatchOp[];
 }
 
-/** A create or a replace body (mirrors Go quarry.BodySchemaResponse): the members it may name, by JSON name. */
+/**
+ * A create or a replace body (mirrors Go quarry.BodySchemaResponse): the
+ * members it writes, and those a response carries that it does not take.
+ * A member it names that is neither, and no member a replace holds
+ * ({@link ReplaceBodySchema.held}), is no field of the resource (E2076).
+ */
 export interface BodySchema {
+  /** The members the body writes, by JSON name. */
   fields: Record<string, BodyFieldSchema>;
+  /**
+   * The members a response carries that the body may not name, sorted:
+   * E2091, judged before any member's value. A create refuses each it does
+   * not write (a server, read-only or computed field, the tenant, a
+   * lifecycle column, a key it does not take); a replace, each the
+   * resource stores no column of, a field the service fills.
+   */
+  refused?: string[];
+  /** The most keys one relation member names, repeats counted once (E2119); 0 is unlimited. */
+  max_relation_values: number;
+}
+
+/** A replace body (mirrors Go quarry.ReplaceSchemaResponse): a body's members, and those it holds rather than writes. */
+export interface ReplaceBodySchema extends BodySchema {
+  /**
+   * The members a response carries from a column that a replace does not
+   * write, sorted: the key, the tenant, a lifecycle column, a create,
+   * server or read-only field. A body may leave each out or carry its
+   * stored value, which the replace compares under the row's lock (E2092
+   * otherwise).
+   */
+  held?: string[];
 }
 
 /** A member of a create or a replace body (mirrors Go quarry.BodyFieldResponse). */
 export interface BodyFieldSchema extends ValueSchema {
-  /** The body must name the member: a field tagged required, and in a create body a key the client names. */
+  /**
+   * The body must name the member (E2090): a field tagged required; in a
+   * create body a key the client names; in a replace body a member a
+   * response carries whose field holds no NULL and declares no default,
+   * which the replace could not reset.
+   */
   required?: boolean;
   /**
    * The constant an absent member takes. Absent when the member has none,

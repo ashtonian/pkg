@@ -406,8 +406,9 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 
 // documentWrites is what the schema document states of w.
 func (r *declaration) documentWrites(w writeDeclaration) *documentWrites {
-	doc := &documentWrites{operations: w.operations, keySource: w.keys.kind()}
+	doc := &documentWrites{operations: w.operations, keySource: w.keys.kind(), defaultedColumns: map[string]bool{}, maxRows: w.limits.MaxRows}
 	for _, d := range w.defaults {
+		doc.defaultedColumns[d.column] = true
 		if d.document == nil {
 			continue
 		}

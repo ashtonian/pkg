@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "544950724a2ff83650b9037578eaeb3b",
+    "revision": "fae06f3ea587418c062c4099b9c82a77",
     "key": [
       "id"
     ],
@@ -488,22 +488,29 @@
           "max_items": 2,
           "elem": "string"
         }
-      }
+      },
+      "refused": [
+        "readonly"
+      ],
+      "max_relation_values": 1000
     },
     "replace": {
       "fields": {
         "active": {
-          "data_type": "bool"
+          "data_type": "bool",
+          "required": true
         },
         "amount": {
           "data_type": "decimal",
           "minimum": "0.01",
-          "maximum": "999.99"
+          "maximum": "999.99",
+          "required": true
         },
         "big": {
           "data_type": "int",
           "wire": "string",
-          "number_kind": "uint64"
+          "number_kind": "uint64",
+          "required": true
         },
         "codes": {
           "data_type": "array",
@@ -513,12 +520,14 @@
         },
         "count": {
           "data_type": "int",
-          "number_kind": "int32"
+          "number_kind": "int32",
+          "required": true
         },
         "currency": {
           "data_type": "string",
           "min_length": 3,
-          "max_length": 3
+          "max_length": 3,
+          "required": true
         },
         "labels": {
           "data_type": "json",
@@ -528,11 +537,13 @@
           "data_type": "int",
           "minimum": "1",
           "maximum": "10",
-          "number_kind": "int32"
+          "number_kind": "int32",
+          "required": true
         },
         "live": {
           "data_type": "bool",
-          "wire": "string"
+          "wire": "string",
+          "required": true
         },
         "members": {
           "data_type": "array",
@@ -558,7 +569,8 @@
           "elem": "string"
         },
         "name": {
-          "data_type": "string"
+          "data_type": "string",
+          "required": true
         },
         "nick": {
           "data_type": "string",
@@ -575,14 +587,16 @@
           "nullable": true
         },
         "price": {
-          "data_type": "decimal"
+          "data_type": "decimal",
+          "required": true
         },
         "quota": {
           "data_type": "int",
           "wire": "string",
           "minimum": "0",
           "maximum": "9007199254740993",
-          "number_kind": "int64"
+          "number_kind": "int64",
+          "required": true
         },
         "quoted_tags": {
           "data_type": "array",
@@ -596,11 +610,13 @@
           "data_type": "float",
           "minimum": "0",
           "maximum": "0.1",
-          "number_kind": "float32"
+          "number_kind": "float32",
+          "required": true
         },
         "ratio": {
           "data_type": "float",
-          "number_kind": "float64"
+          "number_kind": "float64",
+          "required": true
         },
         "scores": {
           "data_type": "array",
@@ -615,23 +631,27 @@
         "serial": {
           "data_type": "int",
           "wire": "string",
-          "number_kind": "int64"
+          "number_kind": "int64",
+          "required": true
         },
         "share": {
           "data_type": "float",
           "wire": "string",
-          "number_kind": "float32"
+          "number_kind": "float32",
+          "required": true
         },
         "small": {
           "data_type": "int",
-          "number_kind": "int8"
+          "number_kind": "int8",
+          "required": true
         },
         "status": {
           "data_type": "string",
           "enum_values": [
             "active",
             "offline"
-          ]
+          ],
+          "required": true
         },
         "tags": {
           "data_type": "array",
@@ -642,9 +662,15 @@
           "data_type": "array",
           "min_items": 1,
           "max_items": 2,
-          "elem": "string"
+          "elem": "string",
+          "required": true
         }
-      }
+      },
+      "max_relation_values": 1000,
+      "held": [
+        "id",
+        "readonly"
+      ]
     },
     "mask": {
       "fields": [
@@ -684,6 +710,9 @@
       "default_page_size": 50,
       "max_page_size": 1000,
       "max_expand_rows": 500
+    },
+    "write": {
+      "max_rows": 500
     }
   },
   "cases": [

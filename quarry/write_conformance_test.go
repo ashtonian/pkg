@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -194,5 +195,69 @@ func TestEmitWriteConformance(t *testing.T) {
 			require.NoError(t, err, "missing corpus; regenerate with -update")
 			require.JSONEq(t, string(want), string(got), "%s is stale; regenerate with -update", tt.path)
 		})
+	}
+}
+
+// The create and replace sections of confWrite's schema document are the
+// parsers' rules: each member a section refuses is E2091, each a replace
+// holds is taken, and each field a replace leaves out is E2090 exactly when
+// the section requires it.
+func TestWriteSchema_StatesTheParsersRules(t *testing.T) {
+	res, schema := confWrites(t)
+	require.NotNil(t, schema.Create)
+	require.NotNil(t, schema.Replace)
+	asRead := map[string]any{"id": "w1", "name": "a", "status": "open", "rank": 1, "note": nil, "kind": "k",
+		"secret": nil, "seen": 0, "tags": []any{"t1"}, "score": 1}
+	codeOf := func(err error) string {
+		pe, ok := errors.AsType[*core.ParseError](err)
+		if !ok {
+			return ""
+		}
+		return pe.Code
+	}
+	bodyOf := func(members ...string) []byte {
+		body := map[string]any{}
+		for _, m := range members {
+			body[m] = asRead[m]
+		}
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		return data
+	}
+
+	for _, member := range schema.Create.Refused {
+		_, err := res.ParseCreate(bodyOf("id", "name", member))
+		require.Equal(t, "E2091", codeOf(err), "a create naming %s", member)
+	}
+	for member := range schema.Create.Fields {
+		_, err := res.ParseCreate(bodyOf("id", "name", member))
+		require.NoError(t, err, "a create naming %s", member)
+	}
+
+	var written []string
+	for member := range schema.Replace.Fields {
+		written = append(written, member)
+	}
+	for _, member := range schema.Replace.Held {
+		_, err := res.ParseReplace(bodyOf(append(slices.Clone(written), member)...))
+		require.NoError(t, err, "a replace carrying %s as read", member)
+	}
+	for _, member := range schema.Replace.Refused {
+		_, err := res.ParseReplace(bodyOf(append(slices.Clone(written), member)...))
+		require.Equal(t, "E2091", codeOf(err), "a replace naming %s", member)
+	}
+	for member, field := range schema.Replace.Fields {
+		var others []string
+		for _, m := range written {
+			if m != member {
+				others = append(others, m)
+			}
+		}
+		_, err := res.ParseReplace(bodyOf(others...))
+		if field.Required {
+			require.Equal(t, "E2090", codeOf(err), "a replace leaving out %s", member)
+			continue
+		}
+		require.NoError(t, err, "a replace leaving out %s", member)
 	}
 }

@@ -142,6 +142,32 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 
 // A document's operations are refused by index, as a client counts them;
 // a replace body's members, which it does not count, by path alone.
+// MaxOperations bounds the operations a patch counts, never the members of
+// a document written whole: a create or a replace body names each member
+// of its schema once, however many there are.
+func TestMaxOperations_BoundsPatchesAlone(t *testing.T) {
+	schema := catalogSchema()
+	require.Equal(t, 2, schema.MaxOperations)
+	members := map[string]any{"name": "a", "note": "n", "loose": "l"}
+	var ops []patch.RawPatchOp
+	for _, name := range []string{"loose", "name", "note"} {
+		ops = append(ops, patch.RawPatchOp{Op: "replace", Path: "/" + name, Value: members[name], HasValue: true})
+	}
+	parser := patch.NewParser(schema, nil)
+
+	_, err := parser.ParseOps(ops)
+	requireCode(t, err, patch.ECodeTooManyOps.String())
+	_, err = patch.ParseMergePatchMap(members, schema, nil)
+	requireCode(t, err, patch.ECodeTooManyOps.String())
+
+	replaced, err := parser.ParseMembers(ops)
+	require.NoError(t, err)
+	assert.Len(t, replaced.Operations, 3)
+	created, err := patch.ParseMergeMembers(members, schema, nil)
+	require.NoError(t, err)
+	assert.Len(t, created.Operations, 3)
+}
+
 func TestParseMembers_RefusesAMemberByItsPath(t *testing.T) {
 	parser := patch.NewParser(catalogSchema(), nil)
 	ops := []patch.RawPatchOp{

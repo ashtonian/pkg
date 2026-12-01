@@ -214,7 +214,7 @@ A constraint is checked row by row as each row is written, as SQLite, PostgreSQL
 
 ### Write limits
 
-`quarry.Limits` bound a multi-row write: a create batch, an update by a filter or by keys, and an update batch. `MaxRows` is the most rows it reaches: an update batch of more rows, a key target naming more keys, or a filter matching more rows fails with `quarry.ErrTooManyRows` and writes nothing, and a create batch of more rows is E2096, which matches `ErrTooManyRows` ([creates](writes.md#creates)). A filter's reads stop one row past the bound (`LIMIT MaxRows+1`), so the refusal costs at most that many rows. `MaxParameters` is the most parameters one statement of a create or an update batch binds, which chunks it. `quarry.WriteLimits(l)` sets the resource's limits; a call's `quarry.WithLimits(l)` overrides them limit by limit, and a limit neither sets takes its default: `quarry.DefaultMaxRows` (500) rows, and the dialect's parameter budget (SQLite `999`, PostgreSQL and CockroachDB `65535`). A negative limit is refused, by `Define` or by the call.
+`quarry.Limits` bound a multi-row write: a create batch, an update by a filter or by keys, and an update batch. `MaxRows` is the most rows it reaches: an update batch of more rows, a key target naming more keys, or a filter matching more rows fails with `quarry.ErrTooManyRows` and writes nothing, and a create batch of more rows is E2096, which matches `ErrTooManyRows` ([creates](writes.md#creates)). A filter's reads stop one row past the bound (`LIMIT MaxRows+1`), so the refusal costs at most that many rows. `MaxParameters` is the most parameters one statement of a create or an update batch binds, which chunks it. `quarry.WriteLimits(l)` sets the resource's limits; a call's `quarry.WithLimits(l)` overrides them limit by limit, and a limit neither sets takes its default: `quarry.DefaultMaxRows` (500) rows, and the dialect's parameter budget (SQLite `999`, PostgreSQL and CockroachDB `65535`). A negative limit is refused, by `Define` or by the call. The schema document states the resource's `MaxRows` as `write.max_rows`, which a client holds a batch to before it sends.
 
 ### Served operations
 
@@ -264,7 +264,7 @@ A patch schema carries the two limits a patch is held to beside the parser's. Se
 
 | Field | Type | Default | Description |
 |--------|------|---------|-------------|
-| `PatchSchema.MaxOperations` | int | `patch.DefaultMaxOperations` (`50`) | Operations in one patch, a merge patch's members and merged objects counted (E2066); `0` is unlimited |
+| `PatchSchema.MaxOperations` | int | `patch.DefaultMaxOperations` (`50`) | Operations in one patch, a merge patch's members and merged objects counted (E2066); `0` is unlimited. A create or a replace body is not counted |
 | `PatchSchema.MaxRelationValues` | int | `patch.DefaultMaxRelationValues` (`1000`) | Keys one operation on a relation path names, repeats counted once (E2119, `Details` `count` and `limit`); `0` is unlimited. Served in the schema document as `max_relation_values` |
 
 Table names and columns must be SQL identifiers (`[A-Za-z_][A-Za-z0-9_]*`); `TableName`, `ColumnName` and `MappedExpr` return an error otherwise, so a bad tag fails at schema generation. `MappedExpr` leaves the column unchecked when a `ColumnMapper` renders it. A resource's column must not begin with `quarry__`, in any case, which `New` refuses ([reserved column names](providers.md#reserved-column-names)).

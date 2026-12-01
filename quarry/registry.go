@@ -88,6 +88,11 @@ type documentWrites struct {
 	keySource  KeySource
 	// defaults are the constant defaults (Default) as JSON, by member.
 	defaults map[string]json.RawMessage
+	// defaultedColumns are the columns a declared default fills, which a
+	// replace that leaves their members out resets them to.
+	defaultedColumns map[string]bool
+	// maxRows is the most rows one multi-row write names (Limits.MaxRows).
+	maxRows int
 }
 
 // NewSchemaRegistry creates a registry; opts configure the generator
@@ -360,9 +365,9 @@ type SchemaResponse struct {
 	Create *BodySchemaResponse `json:"create,omitempty"`
 	// Replace is a replace body's members: the patch paths' fields. Absent
 	// when it has none.
-	Replace *BodySchemaResponse   `json:"replace,omitempty"`
-	Sort    *SortSchemaResponse   `json:"sort,omitempty"`
-	Search  *SearchSchemaResponse `json:"search,omitempty"`
+	Replace *ReplaceSchemaResponse `json:"replace,omitempty"`
+	Sort    *SortSchemaResponse    `json:"sort,omitempty"`
+	Search  *SearchSchemaResponse  `json:"search,omitempty"`
 	// Mask is what a list's field mask may name. Absent for a schema
 	// registered without a resource (Register), whose mask it does not
 	// know.
@@ -370,6 +375,19 @@ type SchemaResponse struct {
 	// List is a list's page bounds. Absent for a schema registered without
 	// a resource (Register), whose lists it does not bound.
 	List *ListSchemaResponse `json:"list,omitempty"`
+	// Write is the bounds of a multi-row write. Absent for a schema
+	// registered without a resource (Register), whose writes it does not
+	// bound.
+	Write *WriteSchemaResponse `json:"write,omitempty"`
+}
+
+// WriteSchemaResponse is the JSON representation of a resource's
+// multi-row write bounds (WriteLimits).
+type WriteSchemaResponse struct {
+	// MaxRows is the most rows one write names: a create batch's rows
+	// (E2096, naming the row past it), and the keys a batch patch or
+	// delete names (E2098).
+	MaxRows int `json:"max_rows"`
 }
 
 // ListSchemaResponse is the JSON representation of a resource's list
@@ -490,10 +508,34 @@ type PatchPathResponse struct {
 }
 
 // BodySchemaResponse is the JSON representation of a create or a replace
-// body: the members it may name.
+// body: the members it writes, and those a response carries that it does
+// not take. A member it names that is neither, and no member a replace
+// holds (ReplaceSchemaResponse.Held), is no field of the resource (E2076).
 type BodySchemaResponse struct {
-	// Fields are the members, by JSON name.
+	// Fields are the members the body writes, by JSON name.
 	Fields map[string]*BodyFieldResponse `json:"fields"`
+	// Refused are the members a response carries that the body may not
+	// name, sorted: E2091, judged before any member's value. A create
+	// refuses each it does not write (a `quarry:"server"`, read-only or
+	// computed field, the tenant, a lifecycle column, a key it does not
+	// take); a replace, each the resource stores no column of, a field the
+	// service fills.
+	Refused []string `json:"refused,omitempty"`
+	// MaxRelationValues is the most keys one relation member names,
+	// repeats counted once (E2119); 0 is unlimited.
+	MaxRelationValues int `json:"max_relation_values"`
+}
+
+// ReplaceSchemaResponse is the JSON representation of a replace body:
+// a body's members, and those it holds rather than writes.
+type ReplaceSchemaResponse struct {
+	BodySchemaResponse
+	// Held are the members a response carries from a column that a replace
+	// does not write, sorted: the key, the tenant, a lifecycle column, a
+	// `quarry:"create"`, `"server"` or read-only field. A body may leave
+	// each out or carry its stored value, which the replace compares
+	// under the row's lock (E2092 otherwise).
+	Held []string `json:"held,omitempty"`
 }
 
 // BodyFieldResponse is a member of a create or a replace body: what its
@@ -501,9 +543,10 @@ type BodySchemaResponse struct {
 // when absent.
 type BodyFieldResponse struct {
 	ValueSchemaResponse
-	// Required reports a member the body must name: a field tagged
-	// `quarry:"required"`, and in a create body a key it names
-	// (ClientKeys).
+	// Required reports a member the body must name (E2090): a field tagged
+	// `quarry:"required"`; in a create body a key it names (ClientKeys);
+	// in a replace body a member a response carries whose field holds no
+	// NULL and declares no default, which the replace could not reset.
 	Required bool `json:"required,omitempty"`
 	// Default is the value an absent member takes when the resource
 	// declares a constant one (Default); absent otherwise, as for a value
@@ -738,12 +781,11 @@ func (e registryEntry) response() *SchemaResponse {
 	if e.patch != nil {
 		resp.Patch = patchSchemaToResponse(e.patch)
 	}
-	var defaults map[string]json.RawMessage
+	resp.Create = e.createBody()
+	resp.Replace = e.replaceBody()
 	if e.writes != nil {
-		defaults = e.writes.defaults
+		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows}
 	}
-	resp.Create = bodySchemaToResponse(e.create, defaults)
-	resp.Replace = bodySchemaToResponse(e.patch, defaults)
 	if e.sort != nil {
 		resp.Sort = sortSchemaToResponse(e.sort)
 	}
@@ -848,10 +890,80 @@ func valueSchemaToResponse(p *patch.PathSchema) ValueSchemaResponse {
 	return resp
 }
 
+// createBody is the document's create section: the create schema's
+// fields, and the members a response carries that a create does not write
+// (checkCreateMembers). Nil when it has no field.
+func (e registryEntry) createBody() *BodySchemaResponse {
+	tagged := func(_ string, p *patch.PathSchema) bool { return p.Required }
+	body := bodySchemaToResponse(e.create, e.constantDefaults(), tagged)
+	if body == nil {
+		return nil
+	}
+	carried := memberColumns(e.mask)
+	for _, member := range slices.Sorted(maps.Keys(carried)) {
+		if !writesMember(e.create, member) {
+			body.Refused = append(body.Refused, member)
+		}
+	}
+	return body
+}
+
+// replaceBody is the document's replace section: the patch schema's
+// fields, each required as replaceResets requires it, and the members a
+// response carries that a replace does not write, held from a column and
+// refused from none (clientReplace). Nil when it has no field.
+func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
+	carried := memberColumns(e.mask)
+	var defaulted map[string]bool
+	if e.writes != nil {
+		defaulted = e.writes.defaultedColumns
+	}
+	required := func(member string, p *patch.PathSchema) bool {
+		_, responds := carried[member]
+		requires := replaceRequires(p, responds, defaulted[p.SQLColumn])
+		return requires
+	}
+	body := bodySchemaToResponse(e.patch, e.constantDefaults(), required)
+	if body == nil {
+		return nil
+	}
+	replace := &ReplaceSchemaResponse{BodySchemaResponse: *body}
+	for _, member := range slices.Sorted(maps.Keys(carried)) {
+		if writesMember(e.patch, member) {
+			continue
+		}
+		if carried[member] == "" {
+			replace.Refused = append(replace.Refused, member)
+			continue
+		}
+		replace.Held = append(replace.Held, member)
+	}
+	return replace
+}
+
+// constantDefaults are the constant defaults of a registered resource, by
+// member; nil for a schema registered without one.
+func (e registryEntry) constantDefaults() map[string]json.RawMessage {
+	if e.writes == nil {
+		return nil
+	}
+	return e.writes.defaults
+}
+
+// writesMember reports whether a body s validates writes member: a path of
+// the member alone.
+func writesMember(s *patch.PatchSchema, member string) bool {
+	if s == nil {
+		return false
+	}
+	_, writes := s.Path(core.FormatPointer(member))
+	return writes
+}
+
 // bodySchemaToResponse is the body whose members are s's fields: its
-// paths of one member, each with its constant default from defaults. Nil
-// when s has none.
-func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMessage) *BodySchemaResponse {
+// paths of one member, each with its constant default from defaults and
+// required as required reports. Nil when s has none.
+func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMessage, required func(member string, p *patch.PathSchema) bool) *BodySchemaResponse {
 	if s == nil {
 		return nil
 	}
@@ -861,7 +973,7 @@ func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMess
 		if !ok {
 			continue
 		}
-		field := &BodyFieldResponse{ValueSchemaResponse: valueSchemaToResponse(p), Required: p.Required}
+		field := &BodyFieldResponse{ValueSchemaResponse: valueSchemaToResponse(p), Required: required(member, p)}
 		def, declared := defaults[member]
 		if declared {
 			field.Default = slices.Clone(def)
@@ -871,7 +983,7 @@ func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMess
 	if len(fields) == 0 {
 		return nil
 	}
-	body := &BodySchemaResponse{Fields: fields}
+	body := &BodySchemaResponse{Fields: fields, MaxRelationValues: s.MaxRelationValues}
 	return body
 }
 

@@ -3,7 +3,7 @@
 
 import type { ResourceOperation } from "./core/types.js";
 import type { FilterSchema, SearchSchema, SortSchema } from "./filter/types.js";
-import type { BodySchema, PatchSchema } from "./patch/types.js";
+import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.js";
 
 /** The schema document format this client reads (Go `quarry.SchemaVersion`). */
 export const SCHEMA_VERSION = 2;
@@ -51,7 +51,7 @@ export interface ResourceSchema {
    */
   create?: BodySchema;
   /** A replace body's members: the patch paths' fields. Absent when it has none. */
-  replace?: BodySchema;
+  replace?: ReplaceBodySchema;
   sort?: SortSchema;
   search?: SearchSchema;
   /**
@@ -64,6 +64,20 @@ export interface ResourceSchema {
    * without a resource, whose lists the client does not bound.
    */
   list?: ListSchema;
+  /**
+   * A multi-row write's bounds. Absent for a schema the server registered
+   * without a resource, whose writes the client does not bound.
+   */
+  write?: WriteSchema;
+}
+
+/** A resource's multi-row write bounds (mirrors Go quarry.WriteSchemaResponse). */
+export interface WriteSchema {
+  /**
+   * The most rows one write names: a create batch's rows (E2096, naming
+   * the row past it), and the keys a batch patch or delete names (E2098).
+   */
+  max_rows: number;
 }
 
 /** A resource's list bounds (mirrors Go quarry.ListSchemaResponse). A quarry

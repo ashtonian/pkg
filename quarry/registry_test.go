@@ -573,8 +573,9 @@ const schemaDocumentPath = "testdata/schema_document.json"
 // schemaDocEntity exercises every member of the schema document: field metadata,
 // enums, bounds, facets, search, geo, JSON paths, array elements, a junction
 // relation, a declared relation (schemaDocPart), patch paths of every kind,
-// create and replace bodies with required members and a default, and the
-// version field.
+// create and replace bodies with required members, a default, members a
+// replace holds and members each refuses (Rating, which the service
+// fills), the version field and the write bounds.
 type schemaDocEntity struct {
 	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true"`
 	TenantID string          `json:"tenant_id" db:"tenant_id"`
@@ -590,6 +591,7 @@ type schemaDocEntity struct {
 	Serial   int64           `json:"serial,string" db:"serial" quarry:"filter,sort,patch"`
 	Code     string          `json:"code"      db:"code"      quarry:"filter,create,required"`
 	Version  int64           `json:"version"   db:"version"`
+	Rating   float64         `json:"rating"    db:"-"`
 }
 
 type schemaDocLine struct {

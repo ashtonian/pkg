@@ -1720,14 +1720,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"9c504afee92d1058117858c20350b5b5\"",
+          "ETag": "\"7dc9c84fd369ec9d760e68a6a30d877b\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "9c504afee92d1058117858c20350b5b5",
+          "revision": "7dc9c84fd369ec9d760e68a6a30d877b",
           "key": [
             "id"
           ],
@@ -1901,7 +1901,8 @@
                 "data_type": "string",
                 "nullable": true
               }
-            }
+            },
+            "max_relation_values": 1000
           },
           "replace": {
             "fields": {
@@ -1917,13 +1918,18 @@
                   "charlie",
                   "delta",
                   "echo"
-                ]
+                ],
+                "required": true
               },
               "unit/si~v": {
                 "data_type": "string",
                 "nullable": true
               }
-            }
+            },
+            "max_relation_values": 1000,
+            "held": [
+              "id"
+            ]
           },
           "sort": {
             "fields": {
@@ -1944,6 +1950,9 @@
             "default_page_size": 50,
             "max_page_size": 1000,
             "max_expand_rows": 500
+          },
+          "write": {
+            "max_rows": 500
           }
         }
       }
@@ -1973,13 +1982,13 @@
         "method": "GET",
         "path": "/schemas/wire_items",
         "header": {
-          "If-None-Match": "\"9c504afee92d1058117858c20350b5b5\""
+          "If-None-Match": "\"7dc9c84fd369ec9d760e68a6a30d877b\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"9c504afee92d1058117858c20350b5b5\"",
+          "ETag": "\"7dc9c84fd369ec9d760e68a6a30d877b\"",
           "Vary": "Prefer"
         }
       }
@@ -1995,14 +2004,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"3955caa7da62a6fafdf7ba95e604a4f9\"",
+          "ETag": "\"974b2cb1f8b930ae233fd66adc8326c5\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "3955caa7da62a6fafdf7ba95e604a4f9",
+          "revision": "974b2cb1f8b930ae233fd66adc8326c5",
           "key": [
             "id"
           ],
@@ -2198,7 +2207,8 @@
                 "data_type": "string",
                 "nullable": true
               }
-            }
+            },
+            "max_relation_values": 1000
           },
           "replace": {
             "fields": {
@@ -2214,13 +2224,18 @@
                   "charlie",
                   "delta",
                   "echo"
-                ]
+                ],
+                "required": true
               },
               "unit/si~v": {
                 "data_type": "string",
                 "nullable": true
               }
-            }
+            },
+            "max_relation_values": 1000,
+            "held": [
+              "id"
+            ]
           },
           "sort": {
             "fields": {
@@ -2242,6 +2257,9 @@
             "default_page_size": 50,
             "max_page_size": 1000,
             "max_expand_rows": 500
+          },
+          "write": {
+            "max_rows": 500
           }
         }
       }
@@ -2262,7 +2280,7 @@
             {
               "version": 2,
               "resource": "wire_items",
-              "revision": "9c504afee92d1058117858c20350b5b5",
+              "revision": "7dc9c84fd369ec9d760e68a6a30d877b",
               "key": [
                 "id"
               ],
@@ -2436,7 +2454,8 @@
                     "data_type": "string",
                     "nullable": true
                   }
-                }
+                },
+                "max_relation_values": 1000
               },
               "replace": {
                 "fields": {
@@ -2452,13 +2471,18 @@
                       "charlie",
                       "delta",
                       "echo"
-                    ]
+                    ],
+                    "required": true
                   },
                   "unit/si~v": {
                     "data_type": "string",
                     "nullable": true
                   }
-                }
+                },
+                "max_relation_values": 1000,
+                "held": [
+                  "id"
+                ]
               },
               "sort": {
                 "fields": {
@@ -2479,12 +2503,15 @@
                 "default_page_size": 50,
                 "max_page_size": 1000,
                 "max_expand_rows": 500
+              },
+              "write": {
+                "max_rows": 500
               }
             },
             {
               "version": 2,
               "resource": "wire_parts",
-              "revision": "6d7eaa76416992700061e889815a4130",
+              "revision": "397148ad3d417c5403b194f5a0a5d13a",
               "key": [
                 "id"
               ],
@@ -2559,7 +2586,12 @@
                     "data_type": "string",
                     "required": true
                   }
-                }
+                },
+                "refused": [
+                  "item_id",
+                  "state"
+                ],
+                "max_relation_values": 1000
               },
               "mask": {
                 "fields": [
@@ -2572,12 +2604,15 @@
                 "default_page_size": 50,
                 "max_page_size": 1000,
                 "max_expand_rows": 500
+              },
+              "write": {
+                "max_rows": 500
               }
             },
             {
               "version": 2,
               "resource": "wire_stock",
-              "revision": "719e5da3247b84f16f1d39977a8fd3cf",
+              "revision": "34949d884cb865893b1aa7ce67be97cb",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -2656,15 +2691,22 @@
                     "data_type": "string",
                     "required": true
                   }
-                }
+                },
+                "max_relation_values": 1000
               },
               "replace": {
                 "fields": {
                   "qty": {
                     "data_type": "int",
-                    "number_kind": "int"
+                    "number_kind": "int",
+                    "required": true
                   }
-                }
+                },
+                "max_relation_values": 1000,
+                "held": [
+                  "sku",
+                  "warehouse_id"
+                ]
               },
               "mask": {
                 "fields": [
@@ -2677,6 +2719,9 @@
                 "default_page_size": 50,
                 "max_page_size": 1000,
                 "max_expand_rows": 500
+              },
+              "write": {
+                "max_rows": 500
               }
             }
           ]

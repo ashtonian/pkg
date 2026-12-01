@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_writes",
-    "revision": "ee48b46d254a9fd92371e8ba5ff2feb9",
+    "revision": "327a6d2d3039a67b3d967ee0a4a3c74b",
     "key": [
       "id"
     ],
@@ -126,7 +126,13 @@
           "elem": "string",
           "relation": true
         }
-      }
+      },
+      "refused": [
+        "score",
+        "secret",
+        "seen"
+      ],
+      "max_relation_values": 1000
     },
     "replace": {
       "fields": {
@@ -143,7 +149,8 @@
           "data_type": "int",
           "minimum": "0",
           "maximum": "9",
-          "number_kind": "int32"
+          "number_kind": "int32",
+          "required": true
         },
         "status": {
           "data_type": "string",
@@ -159,7 +166,17 @@
           "elem": "string",
           "relation": true
         }
-      }
+      },
+      "refused": [
+        "score"
+      ],
+      "max_relation_values": 1000,
+      "held": [
+        "id",
+        "kind",
+        "secret",
+        "seen"
+      ]
     },
     "mask": {
       "fields": [
@@ -179,6 +196,9 @@
       "default_page_size": 50,
       "max_page_size": 1000,
       "max_expand_rows": 500
+    },
+    "write": {
+      "max_rows": 3
     }
   },
   "cases": [
