@@ -482,6 +482,10 @@ func (r *routes[T]) create(ctx context.Context, req Request, scope quarry.Scope)
 	if err != nil {
 		return Response{}, err
 	}
+	err = noParameters(req, collectionTarget)
+	if err != nil {
+		return Response{}, err
+	}
 	opts, err := r.patchOptions(ctx, req)
 	if err != nil {
 		return Response{}, err
@@ -568,6 +572,10 @@ func (r *routes[T]) replace(ctx context.Context, req Request, scope quarry.Scope
 	if err != nil {
 		return Response{}, err
 	}
+	err = noParameters(req, itemTarget)
+	if err != nil {
+		return Response{}, err
+	}
 	opts, err := r.patchOptions(ctx, req)
 	if err != nil {
 		return Response{}, err
@@ -624,7 +632,7 @@ func (r *routes[T]) updateOne(ctx context.Context, req Request, scope quarry.Sco
 	if err != nil {
 		return Response{}, err
 	}
-	err = noParameters(req)
+	err = noParameters(req, itemTarget)
 	if err != nil {
 		return Response{}, err
 	}
@@ -685,7 +693,7 @@ func (r *routes[T]) deleteOne(ctx context.Context, req Request, scope quarry.Sco
 	if err != nil {
 		return Response{}, err
 	}
-	err = noParameters(req)
+	err = noParameters(req, itemTarget)
 	if err != nil {
 		return Response{}, err
 	}
@@ -726,7 +734,7 @@ func (r *routes[T]) restore(ctx context.Context, req Request, scope quarry.Scope
 	if err != nil {
 		return Response{}, err
 	}
-	err = noParameters(req)
+	err = noParameters(req, itemTarget)
 	if err != nil {
 		return Response{}, err
 	}
@@ -765,14 +773,14 @@ type batchKeys struct {
 func (r *routes[T]) batch(req Request) (batchKeys, error) {
 	for _, name := range slices.Sorted(maps.Keys(req.Query)) {
 		if name != idsParam {
-			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s {collection} reads no %q parameter, only %s", req.Method, name, idsParam),
+			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s reads no %q parameter, only %s", req.Method, collectionTarget, name, idsParam),
 				core.WithParameter(name))
 			return batchKeys{}, err
 		}
 	}
 	ids := req.Query[idsParam]
 	if len(ids) == 0 {
-		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s {collection} names its rows by %s", req.Method, idsParam),
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s names its rows by %s", req.Method, collectionTarget, idsParam),
 			core.WithParameter(idsParam))
 		return batchKeys{}, err
 	}
@@ -842,14 +850,22 @@ func (r *routes[T]) failures(targets batchKeys, rows []T) ([]client.Failure, err
 	return failed, nil
 }
 
-// noParameters refuses a query string on a one-row write, which reads
-// none: a parameter meant to narrow it would be ignored.
-func noParameters(req Request) error {
+// The targets a write route's refusal names: the collection a create
+// writes to, and the row a one-row write writes.
+const (
+	collectionTarget = "{collection}"
+	itemTarget       = "{item}"
+)
+
+// noParameters refuses a query string on a write that reads none, a
+// create or a one-row write of target: a parameter meant to narrow it
+// would be ignored.
+func noParameters(req Request, target string) error {
 	if len(req.Query) == 0 {
 		return nil
 	}
 	names := slices.Sorted(maps.Keys(req.Query))
-	err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s {item} reads no %q parameter", req.Method, names[0]),
+	err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s reads no %q parameter", req.Method, target, names[0]),
 		core.WithParameter(names[0]))
 	return err
 }

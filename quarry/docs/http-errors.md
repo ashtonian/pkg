@@ -138,7 +138,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2064 | 422 | Patch operation not allowed on the path |
 | E2065 | 422 | Sort values at a page boundary too large for a cursor |
 | E2066 | 422 | Too many patch operations |
-| E2067 | 422 | Malformed or unsupported list parameter, a list parameter given twice, or a query string that does not decode |
+| E2067 | 422 | Malformed or unsupported list parameter, a list parameter given twice, a query string that does not decode, or a query parameter a write route does not read (any but a batch's `id[]`) |
 | E2068 | 422 | `test` cannot compile to SQL |
 | E2070 | 422 | Patch operation cannot compile to SQL (move, copy, a nested path SQL cannot address, a native array's element other than an `add` at its end, `array_append` on a document, or what the dialect refuses to write, test or compare) |
 | E2071 | 422 | Unknown filter field |

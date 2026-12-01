@@ -63,7 +63,7 @@ The [server example](../examples/server) is a complete server built this way.
 
 - **Facets** are the list with `page_size=0`: `GET {collection}?page_size=0&facets=category` answers a page of no items with its `facets` (and its total under `include_total=true`), filtered as the list is. The `facets` parameter needs the facets operation; a list without it that names facets is 422 E2067.
 - **A batch** names its rows by `id[]`, one key column's text each, so it is served only for a key of one column. Any other query parameter is 422 E2067 (a filter meant to narrow it would otherwise widen it), as is a batch that names no `id[]`. A batch that reaches more rows than the resource's `WriteLimits` `MaxRows` is 422 E2098, refused before any statement runs. Each id that names no row the scope reaches is a `failed` entry, `{"id": "…", "code": "E2101", "error": "the scope reaches no row with key …"}`, and the rest are written.
-- **A one-row write** refuses a query parameter (422 E2067): it reads none, and one meant to narrow it would be ignored.
+- **A create and a one-row write** (replace, update, delete, restore) refuse a query parameter (422 E2067): each reads none, and one meant to narrow it would be ignored.
 - **A key no row has** — not in the scope, not stored, or text no key column holds (letters for an integer key) — is 404 E2101 "the scope reaches no row with this key": the answer does not tell a row outside the scope from one that does not exist.
 - **The get route** reads `fields`, `include` and `expand` as a list does (`Resource.ParseGet`); a masked row is the masked members alone.
 - **Views.** A resource registered with views (`quarry.RegisterResourceViews`) is served with `WithViews` and the same function, so each request is parsed and run with the view its schema document describes: a tenant's declared field filters, sorts and facets its lists.
@@ -141,7 +141,7 @@ make test-quarry-unit                                     # go test -tags=unit .
 go test -tags=integration -run 'TestCorpus/(SDKWire|Conditional|RowTags)' ./quarry/quarrysql   # every route on SQLite
 ```
 
-The unit tests need no database: `codes_test.go` raises every code of the catalog through a route or the store and holds it to its status; `etag_test.go` and `prefer_test.go` hold the precondition and preference grammars to their RFCs. The routes themselves are recorded on SQLite, PostgreSQL and CockroachDB by the corpus (`internal/corpus/wire.go`, `testdata/sdk_wire.json`), which both SDKs replay, and replayed through the bare routes and quarryhttp in two encodings (`quarry/exchange/exchangetest`).
+The unit tests need no database: `codes_test.go` raises every code of the catalog through a route or the store and holds it to its status; `etag_test.go` and `prefer_test.go` hold the precondition and preference grammars to their RFCs; `params_test.go` holds each write route to the query parameters it reads. The routes themselves are recorded on SQLite, PostgreSQL and CockroachDB by the corpus (`internal/corpus/wire.go`, `testdata/sdk_wire.json`), which both SDKs replay, and replayed through the bare routes and quarryhttp in two encodings (`quarry/exchange/exchangetest`).
 
 On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditional` to:
 
@@ -190,6 +190,7 @@ On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditiona
 | `etag_test.go` | Entity-tags sent strong, preconditions evaluated in order, a malformed `If-Match` refused |
 | `prefer_test.go` | The `Prefer` grammar, and what a route applies, refuses and reports |
 | `views_test.go` | `WithViews`: a request parsed in its view, the view function's refusals, a resource that is no view, a function of another type |
+| `params_test.go` | Every write route's refusal of a query parameter it does not read |
 | `exchangetest/` | [`exchangetest`](exchangetest/README.md): recording and replaying exchanges through any binding |
 | `rowtag/` | [`rowtag`](rowtag/README.md): the `Version` and `Digest` taggers |
 
