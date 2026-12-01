@@ -45,7 +45,7 @@ func (r *Resource[T]) In(tx *Tx) (*Resource[T], error) {
 		return nil, err
 	}
 	scoped := *r
-	scoped.exec, scoped.view, scoped.inTx = exec, true, true
+	scoped.exec, scoped.reads, scoped.view, scoped.inTx = exec, exec, true, true
 	resource := &scoped
 	return resource, nil
 }
@@ -83,6 +83,7 @@ type (
 
 type listConfig struct {
 	snapshot bool
+	primary  bool
 }
 
 // getConfig is what a get's options set: a get reads as a list does,
@@ -135,28 +136,52 @@ func OneSnapshot() ReadOption {
 	return oneSnapshot
 }
 
-// listOptions applies opts to the composed list.
-func listOptions(list *backend.ListRequest, opts []ListOption) {
+// Primary reads a list or a get on the provider's writer, not the reader
+// handle it was opened with (quarrysql.Reader, quarrypgx.Reader,
+// quarrycrdb.Reader): a read that must see the caller's own last write,
+// which a replica may not have applied yet. A read in a transaction (In),
+// or on a provider without a reader, is the writer's already.
+func Primary() ReadOption {
+	primary := readOption(func(c *listConfig) { c.primary = true })
+	return primary
+}
+
+// listOptions applies opts to the composed list and returns the executor
+// it reads on.
+func (r *resourceCore) listOptions(list *backend.ListRequest, opts []ListOption) backend.Reader {
 	var cfg listConfig
 	for _, opt := range opts {
 		opt.applyList(&cfg)
 	}
 	list.Snapshot = cfg.snapshot
+	reads := r.readsOn(cfg)
+	return reads
 }
 
 // getOptions applies opts to the list a get composed, refusing a lock
-// (ForUpdate) outside a transaction.
-func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) error {
+// (ForUpdate) outside a transaction, and returns the executor it reads
+// on.
+func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) (backend.Reader, error) {
 	var cfg getConfig
 	for _, opt := range opts {
 		opt.applyGet(&cfg)
 	}
 	if cfg.lock && !r.inTx {
 		err := fmt.Errorf("quarry: %s: ForUpdate: %w", r.table, ErrNoTransaction)
-		return err
+		return nil, err
 	}
 	list.Snapshot, list.Lock = cfg.snapshot, cfg.lock
-	return nil
+	reads := r.readsOn(cfg.listConfig)
+	return reads, nil
+}
+
+// readsOn is the executor a read cfg configures runs on: the writer's
+// when it asks for it (Primary), the resource's reads otherwise.
+func (r *resourceCore) readsOn(cfg listConfig) backend.Reader {
+	if cfg.primary {
+		return r.exec
+	}
+	return r.reads
 }
 
 // List composes req under scope s, as BuildList does, and reads the page on
@@ -168,7 +193,9 @@ func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) e
 // (OneSnapshot) or the resource runs in a transaction that holds one (In,
 // on PostgreSQL at REPEATABLE READ or stricter): ask for one when the total,
 // facets and includes must describe exactly the page's rows under
-// concurrent writes.
+// concurrent writes. Outside a transaction it reads on the provider's
+// reader when it was opened with one, unless the list asks for the writer
+// (Primary).
 func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
 	err := r.ready(ctx, s)
 	if err != nil {
@@ -178,8 +205,8 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 	if err != nil {
 		return nil, err
 	}
-	listOptions(&list, opts)
-	page, err := r.list(ctx, list, req.expansions())
+	reads := r.listOptions(&list, opts)
+	page, err := r.list(ctx, reads, list, req.expansions())
 	return page, err
 }
 
@@ -199,13 +226,13 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 	if err != nil {
 		return nil, err
 	}
-	listOptions(&list, opts)
+	reads := r.listOptions(&list, opts)
 	var mask *fieldMask
 	if req != nil && len(req.fields) > 0 {
 		mask = newFieldMask(req.fields, req.members)
 		list.Columns = r.maskColumns(req.fields, list.List.Plan())
 	}
-	page, err := r.list(ctx, list, req.expansions())
+	page, err := r.list(ctx, reads, list, req.expansions())
 	if err != nil {
 		return nil, err
 	}
@@ -213,11 +240,11 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 	return partial, nil
 }
 
-// list runs the composed list, which expands expand, on the resource's
-// executor and builds its page, once each resource it expands is checked
-// (checked), as the resource itself is before it composes the list: an
-// expansion reads and orders the target's rows.
-func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
+// list runs the composed list, which expands expand, on reads and builds
+// its page, once each resource it expands is checked (checked), as the
+// resource itself is before it composes the list: an expansion reads and
+// orders the target's rows.
+func (r *Resource[T]) list(ctx context.Context, reads backend.Reader, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
 	for _, e := range expand {
 		err := e.exp.target.checkedOn(ctx, r.exec)
 		if err != nil {
@@ -225,7 +252,7 @@ func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand
 		}
 	}
 	sink := &listSink[T]{r: r, list: list, expand: expand}
-	err := r.exec.List(ctx, list, sink)
+	err := reads.List(ctx, list, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +262,8 @@ func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand
 
 // Facets composes a facets request (ParseFacets) under scope s, as
 // BuildFacets does, and counts the rows it matches by each facet it names;
-// nil when it names none.
+// nil when it names none. It reads on the provider's reader when it was
+// opened with one.
 func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
 	err := r.ready(ctx, s)
 	if err != nil {
@@ -245,7 +273,7 @@ func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (m
 	if err != nil {
 		return nil, err
 	}
-	results, err := r.exec.Facets(ctx, list)
+	results, err := r.reads.Facets(ctx, list)
 	if err != nil {
 		return nil, err
 	}

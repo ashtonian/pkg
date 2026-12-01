@@ -1,8 +1,9 @@
 // Package quarrycrdb is quarry's CockroachDB provider. New opens a
 // quarry.Provider over a pgx pool on a CockroachDB cluster, and every
 // resource built on it (quarry.New) compiles for
-// filter.CockroachDialect and runs its lists, facets, queries and updates on
-// that pool, over the pgx transport it shares with quarrypgx
+// filter.CockroachDialect and runs its requests on that pool, and its reads
+// outside a transaction on another's when it was opened with one (Reader),
+// over the pgx transport it shares with quarrypgx
 // (internal/pgxconn); Tx wraps a transaction of the application's own for a
 // resource to run in (quarry.Resource.In), and FollowerRead begins one that
 // reads a consistent snapshot a little in the past, which the replicas
@@ -196,6 +197,9 @@ type config struct {
 	skipConstraints bool
 	retry           RetryPolicy
 	observer        quarry.Observer
+	// reader is Reader's pool, readerSet whether Reader was given.
+	reader    *pgxpool.Pool
+	readerSet bool
 }
 
 // ContainmentMaxValues bounds the `$in` sets a JSONB path, or a `$some` of
@@ -270,6 +274,26 @@ func Observer(o quarry.Observer) Option {
 	return observer
 }
 
+// Reader runs the reads outside a transaction on pool, the pool of another
+// cluster serving this one's data for reads, such as a physical cluster
+// replication standby, or of a gateway the application reads through:
+// lists, facets and gets, and the read-only transaction of a one-snapshot
+// read (quarry.OneSnapshot), run again under the provider's Retries as on
+// the writer. Every write, every read in a transaction
+// (quarry.Resource.In), and every read that asks for the writer
+// (quarry.Primary) runs on New's pool, as do the catalog check and the
+// application's own statements (quarry.Resource.Query). A standby applies
+// the primary's commits after they return, so a read there may miss the
+// caller's own last write: read that one with quarry.Primary. A follower
+// read of the writer's cluster needs no reader (FollowerRead). New checks
+// pool's server as it checks its own, and refuses a nil pool and New's own.
+// pool is the application's, and stays open and owned by it. The stages
+// that run on it report quarry.Stage.Reader.
+func Reader(pool *pgxpool.Pool) Option {
+	reader := func(cfg *config) { cfg.reader, cfg.readerSet = pool, true }
+	return reader
+}
+
 // New opens the CockroachDB provider over pool: it checks under ctx that the
 // server is CockroachDB, whose SQL the provider compiles. pool is the
 // application's, and stays open and owned by it; the provider runs every
@@ -309,30 +333,62 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	if err != nil {
 		return backend.Provider{}, err
 	}
+	if cfg.readerSet {
+		err = pgxconn.ReaderPool("quarrycrdb", pool, cfg.reader)
+		if err != nil {
+			return backend.Provider{}, err
+		}
+	}
 	product, err := pgxconn.CheckServer(ctx, pool, "quarrycrdb", pgxconn.ProductCockroachDB)
 	if err != nil {
 		return backend.Provider{}, err
 	}
-	err = onlyCockroachDB(product)
+	err = onlyCockroachDB("quarrycrdb", product)
 	if err != nil {
 		return backend.Provider{}, err
 	}
 	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run, CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
-	p := sqlexec.Provider(sqlexec.Config{
+	sqlConfig := sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
-	})
+	}
+	if cfg.readerSet {
+		var reader pgxconn.DB
+		reader, err = openReader(ctx, cfg)
+		if err != nil {
+			return backend.Provider{}, err
+		}
+		sqlConfig.Reader = reader
+	}
+	p := sqlexec.Provider(sqlConfig)
 	p.DB = database{DB: p.DB}
 	return p, nil
 }
 
+// openReader checks the server of cfg's reader handle, as New checks its
+// own, and returns it as the database reads run on, under cfg's retry
+// policy.
+func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
+	product, err := pgxconn.CheckServer(ctx, cfg.reader, "quarrycrdb: reader", pgxconn.ProductCockroachDB)
+	if err != nil {
+		return pgxconn.DB{}, err
+	}
+	err = onlyCockroachDB("quarrycrdb: reader", product)
+	if err != nil {
+		return pgxconn.DB{}, err
+	}
+	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run})
+	return reader, nil
+}
+
 // onlyCockroachDB refuses a server product other than CockroachDB, beyond
 // the PostgreSQL pgxconn.CheckServer refuses: the provider's SQL gives
-// CockroachDB's results on CockroachDB alone.
-func onlyCockroachDB(product string) error {
+// CockroachDB's results on CockroachDB alone. Its refusal starts with
+// name.
+func onlyCockroachDB(name, product string) error {
 	if product == pgxconn.ProductCockroachDB {
 		return nil
 	}
-	err := fmt.Errorf("quarrycrdb: the server is %q, not CockroachDB", product)
+	err := fmt.Errorf("%s: the server is %q, not CockroachDB", name, product)
 	return err
 }
 

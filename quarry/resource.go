@@ -68,9 +68,12 @@ type resourceCore struct {
 	// provider is the provider the resource was built on, and dialect its
 	// dialect, nil for one that compiles no SQL; exec runs the resource's
 	// requests: the provider's database, or a transaction it joined (In).
+	// reads runs its lists, facets and gets: the provider's reader handle,
+	// or its database, outside a transaction; exec in one.
 	provider *Provider
 	dialect  filter.Dialect
 	exec     backend.Executor
+	reads    backend.Reader
 	// desc is the descriptor every request carries (backend.Resource),
 	// fixed at construction; a view's holds the view's filter schema.
 	desc *backend.Resource

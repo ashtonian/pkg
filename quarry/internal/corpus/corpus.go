@@ -99,6 +99,7 @@ func sqlCases() []sqlCase {
 
 		{name: "ExecutorContract", run: executorContract},
 		{name: "Observer", run: observer},
+		{name: "Reader_ServesReadsOutsideATransaction", only: []Kind{SQLite, Postgres, Cockroach}, run: readerServesReadsOutsideATransaction},
 
 		{name: "Create_ComposesTheRow", covers: []Capability{Creates, Lifecycle, Stamps, Tenants}, run: createComposesTheRow},
 		{name: "Create_Conflicts", covers: []Capability{UniqueConstraints}, run: createConflicts},

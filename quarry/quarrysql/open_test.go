@@ -56,6 +56,7 @@ func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	assert.Equal(t, quarry.DefaultCatalogTimeout, defaults.CatalogTimeout)
 	assert.False(t, defaults.SkipCatalogCheck)
 	assert.False(t, defaults.NoForeignKeys)
+	assert.Zero(t, defaults.ReaderMaxOpenConns, "no reader by default")
 }
 
 // Open's connections enforce the schema's foreign keys, which carry out a
@@ -150,6 +151,12 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 			c.DSN = "file:app?mode=memory"
 			c.MaxOpenConns = 2
 		}, "an in-memory database without cache=shared"},
+		{"a negative reader pool", func(c *quarrysql.Config) { c.ReaderMaxOpenConns = -1 }, "quarrysql: reader_max_open_conns: -1: must not be negative"},
+		{"a reader of an in-memory database", func(c *quarrysql.Config) { c.ReaderMaxOpenConns = 2 }, "quarrysql: reader_max_open_conns: 2: the DSN names an in-memory database, which no other pool shares as a file; keep 0"},
+		{"a reader of a shared in-memory database", func(c *quarrysql.Config) {
+			c.DSN = "file:app?mode=memory&cache=shared"
+			c.ReaderMaxOpenConns = 2
+		}, "quarrysql: reader_max_open_conns: 2: the DSN names an in-memory database"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := providertest.Defaults[quarrysql.Config](t)
@@ -160,6 +167,47 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 			assert.NotContains(t, err.Error(), secret, "an error never quotes the DSN")
 		})
 	}
+}
+
+// reader_max_open_conns opens a read-only pool of the database's file
+// beside it, with that many connections: it reads what the writer
+// committed and writes nothing, and a read in its transaction, which
+// begins DEFERRED, holds no lock the writer waits for in WAL mode. Ping
+// covers both pools, and Close closes both.
+func TestOpen_ReaderReadsTheFileAndWritesNothing(t *testing.T) {
+	ctx := t.Context()
+	cfg := providertest.Defaults[quarrysql.Config](t)
+	cfg.DSN = filepath.Join(t.TempDir(), "app.db") + "?_pragma=journal_mode(WAL)"
+	cfg.BusyTimeout = 0
+	cfg.ReaderMaxOpenConns = 2
+	opened, err := quarrysql.Open(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = opened.Close() })
+	reader := opened.Reader()
+	require.NotNil(t, reader)
+	assert.Equal(t, 2, reader.Stats().MaxOpenConnections)
+	require.NoError(t, opened.Ping(ctx))
+
+	db := opened.DB()
+	_, err = db.ExecContext(ctx, `CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT NOT NULL)`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO notes VALUES ('n1', 'first')`)
+	require.NoError(t, err)
+	_, err = reader.ExecContext(ctx, `INSERT INTO notes VALUES ('n2', 'second')`)
+	require.ErrorContains(t, err, "readonly", "the reader writes nothing (query_only)")
+
+	read, err := reader.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = read.Rollback() })
+	var body string
+	require.NoError(t, read.QueryRowContext(ctx, `SELECT body FROM notes WHERE id = 'n1'`).Scan(&body))
+	assert.Equal(t, "first", body)
+	_, err = db.ExecContext(ctx, `UPDATE notes SET body = 'edited' WHERE id = 'n1'`)
+	require.NoError(t, err, "the writer commits beside an open read, with no busy timeout to wait in")
+	require.NoError(t, read.Rollback())
+
+	require.NoError(t, opened.Close())
+	require.Error(t, reader.PingContext(ctx), "Close closed the reader")
 }
 
 // A file: URI to a shared in-memory database is one database on every

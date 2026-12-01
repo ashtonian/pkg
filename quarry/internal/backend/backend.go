@@ -39,12 +39,27 @@ type Provider struct {
 	// Storage is how the provider's database stores the values a row scan
 	// reads back; nil is the Dialect's. A provider without a dialect whose
 	// rows hold values as text sets it.
-	Storage      Storage
-	DB           DB
+	Storage Storage
+	DB      DB
+	// Reader runs the reads outside a transaction, lists, facets and gets,
+	// on the provider's reader handle (quarrysql.Reader, quarrypgx.Reader,
+	// quarrycrdb.Reader); nil reads them on DB. Everything else, and every
+	// read in a transaction or that asks for the writer (quarry.Primary),
+	// runs on DB.
+	Reader       Reader
 	Capabilities Capabilities
 	// Catalog reads the database's catalog; nil for a database quarry
 	// reads none of (CatalogReader).
 	Catalog CatalogReader
+}
+
+// Reader is the part of an Executor that reads: what a provider's reader
+// handle runs (Provider.Reader). Every Executor is one.
+type Reader interface {
+	List(ctx context.Context, req ListRequest, sink ListSink) error
+	// Facets counts the rows the request matches by each facet it names;
+	// nil when it names none.
+	Facets(ctx context.Context, req ListRequest) ([]filter.FacetResult, error)
 }
 
 // Storage is how a provider's database stores column values, as a row scan
@@ -814,10 +829,7 @@ type BatchSink interface {
 // database aborted it whole, as CockroachDB's 40001 does once it has read
 // or written.
 type Executor interface {
-	List(ctx context.Context, req ListRequest, sink ListSink) error
-	// Facets counts the rows the request matches by each facet it names;
-	// nil when it names none.
-	Facets(ctx context.Context, req ListRequest) ([]filter.FacetResult, error)
+	Reader
 	Query(ctx context.Context, req QueryRequest, sink QuerySink) error
 	Update(ctx context.Context, req UpdateRequest, sink UpdateSink) error
 	UpdateBatch(ctx context.Context, req UpdateBatchRequest, sink BatchSink) error

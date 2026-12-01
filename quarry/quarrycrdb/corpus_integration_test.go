@@ -97,6 +97,19 @@ func corpusTables(ctx context.Context, conn *sql.Conn) ([]string, error) {
 	return tables, nil
 }
 
+// readOnlyPool is a pool on the cluster and database config names whose
+// sessions refuse every write (default_transaction_read_only), as a
+// standby's do, closed at test cleanup.
+func readOnlyPool(t testing.TB, config *pgxpool.Config) *pgxpool.Pool {
+	t.Helper()
+	readOnly := config.Copy()
+	readOnly.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), readOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { pgxtest.ClosePool(t, pool) })
+	return pool
+}
+
 // openCorpusDB opens a fresh schema of the CockroachDB test server, on a
 // pool of up to v's connections, each starting with v's session parameters,
 // and the backend of the provider on it with v's settings. CockroachDB's
@@ -121,6 +134,10 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
 	}
 	if v.SkipCatalogCheck {
 		opts = append(opts, quarrycrdb.SkipCatalogCheck())
+	}
+	if v.Reader {
+		reader := readOnlyPool(t, config)
+		opts = append(opts, quarrycrdb.Reader(reader))
 	}
 	p, err := quarrycrdb.NewBackend(crdbtest.Context(t), pool, opts...)
 	require.NoError(t, err)

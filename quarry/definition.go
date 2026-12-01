@@ -446,6 +446,7 @@ func (d *declaration) bind(p *Provider) (*resourceCore, error) {
 		provider:    p,
 		dialect:     p.dialect,
 		exec:        p.db,
+		reads:       p.reads,
 	}
 	err := r.checkSearchSupport()
 	if err != nil {

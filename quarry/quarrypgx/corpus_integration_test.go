@@ -40,6 +40,19 @@ func corpusEngine() corpus.Engine {
 	return engine
 }
 
+// readOnlyPool is a pool on the database and schema config names whose
+// sessions refuse every write (default_transaction_read_only), as a
+// replica's do, closed at test cleanup.
+func readOnlyPool(t testing.TB, config *pgxpool.Config) *pgxpool.Pool {
+	t.Helper()
+	readOnly := config.Copy()
+	readOnly.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	pool, err := pgxpool.NewWithConfig(pgtest.Context(t), readOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { pgxtest.ClosePool(t, pool) })
+	return pool
+}
+
 // openCorpusDB opens a fresh schema of the PostgreSQL test server, or of the
 // PostGIS one, on a pool of up to v's connections, each starting with v's
 // session parameters, and the backend of the provider on it with v's
@@ -68,6 +81,10 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
 	}
 	if v.SkipCatalogCheck {
 		opts = append(opts, quarrypgx.SkipCatalogCheck())
+	}
+	if v.Reader {
+		reader := readOnlyPool(t, config)
+		opts = append(opts, quarrypgx.Reader(reader))
 	}
 	p, err := quarrypgx.NewBackend(pgtest.Context(t), pool, opts...)
 	require.NoError(t, err)

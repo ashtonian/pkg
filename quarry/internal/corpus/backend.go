@@ -128,6 +128,11 @@ type Variant struct {
 	// (quarrysql.SkipCatalogCheck, quarrypgx.SkipCatalogCheck,
 	// quarrycrdb.SkipCatalogCheck).
 	SkipCatalogCheck bool
+	// Reader opens a SQL provider with a reader handle on the same
+	// database, one that refuses every write (quarrysql.Reader on a
+	// query_only pool of a WAL file, quarrypgx.Reader and quarrycrdb.Reader
+	// on a pool of default_transaction_read_only sessions).
+	Reader bool
 }
 
 // sqlStateError is a database error that carries its SQLSTATE code, as
@@ -213,7 +218,7 @@ func (b sqlBackend) openSeam(t testing.TB, settle time.Duration) *seam {
 	var p backend.Provider
 	var db *sql.DB
 	if b.engine == Memory {
-		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0, "the memory engine has no PostGIS server or session parameters")
+		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0 || b.variant.Reader, "the memory engine has no PostGIS server, session parameters or reader")
 		var store Store
 		p, store = b.opener.OpenStore(t, b.variant)
 		db = storeDB(t, store)
@@ -348,6 +353,12 @@ func sessionParams(engine Kind, params map[string]string) sqlBackendOption {
 // observing reports every stage of the provider b opens to o.
 func observing(o quarry.Observer) sqlBackendOption {
 	backendOption := func(b *sqlBackend) { b.variant.Observer = o }
+	return backendOption
+}
+
+// reading opens a SQL provider with a read-only reader handle (Variant.Reader).
+func reading() sqlBackendOption {
+	backendOption := func(b *sqlBackend) { b.variant.Reader = true }
 	return backendOption
 }
 

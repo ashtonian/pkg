@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,8 +24,9 @@ import (
 // limits are the embedded pool settings (max_conns, min_conns,
 // max_conn_lifetime and the rest), keys of this Config's own in
 // configuration and set by assignment in code (cfg.MaxConns = 20), so the
-// DSN sets no pool_* parameter. Open checks every setting whichever way the
-// Config was built.
+// DSN sets no pool_* parameter. Reader opens a reader handle's pool with
+// limits of its own (Reader) when its DSN is set. Open checks every
+// setting whichever way the Config was built.
 type Config struct {
 	DSN                  string        `koanf:"dsn" sensitive:"true" desc:"PostgreSQL connection string: a postgres:// URL or a keyword/value string; required when the application runs on PostgreSQL"`
 	SettleTimeout        time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: an update's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
@@ -33,14 +35,19 @@ type Config struct {
 	Collation            string        `koanf:"collation" default:"pg_c_utf8" validate:"oneof=pg_c_utf8 C" desc:"Code-point collation string sorts and ranges compile under: pg_c_utf8 (PostgreSQL 17+) or C (PostgreSQL 14 to 16)"`
 	ContainmentMaxValues int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a jsonb path compares by containment; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
 	pgxconn.PoolSettings `koanf:",squash"`
+	// Reader is the pool of a read replica the reads outside a transaction
+	// run on (Reader): reader.dsn, and its own limits, reader.max_conns
+	// and the rest, set by assignment in code (cfg.Reader.DSN = …).
+	Reader pgxconn.ReaderSettings `koanf:"reader"`
 }
 
-// Database is the provider Open opened and the pool under it: Provider, the
-// provider to build resources on (quarry.New); Pool, for the
+// Database is the provider Open opened and the pools under it: Provider,
+// the provider to build resources on (quarry.New); Pool, for the
 // application's own SQL on it (its schema, its own statements, a
-// transaction it shares with quarry through Tx); Ping, a readiness probe;
-// and Close, which closes the pool once the work on it is done, waiting for
-// every connection in use to be released.
+// transaction it shares with quarry through Tx); Reader, the reader
+// handle's pool, nil without one; Ping, a readiness probe of both; and
+// Close, which closes them once the work on them is done, waiting for every
+// connection in use to be released.
 type Database struct {
 	pgxconn.Database
 }
@@ -59,11 +66,12 @@ func Choice(cfg Config, opts ...Option) quarryprovider.Choice {
 }
 
 // Open opens a pool on the database cfg.DSN names, with the limits cfg
-// sets, and the provider on it (New) under ctx, configured by cfg and then
-// by opts, such as Observer. It refuses, naming the setting, an empty
-// DSN, one of another database or one pgx does not read, a DSN that sets
-// the pool's limits, and a setting out of its range. Errors never quote
-// the DSN.
+// sets, one on cfg.Reader.DSN's with its own when it is set, and the
+// provider on them (New, Reader) under ctx, configured by cfg and then by
+// opts, such as Observer. It refuses, naming the setting, an empty DSN,
+// one of another database or one pgx does not read, a DSN that sets the
+// pool's limits, and a setting out of its range. Errors never quote a
+// DSN.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	collation, err := collationNamed(cfg.Collation)
 	if err != nil {
@@ -72,6 +80,13 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	poolConfig, err := cfg.pool()
 	if err != nil {
 		return nil, err
+	}
+	var readerConfig *pgxpool.Config
+	if cfg.Reader.DSN != "" {
+		readerConfig, err = poolFor(cfg.Reader.DSN, cfg.Reader.PoolSettings, pgxconn.ReaderPrefix)
+		if err != nil {
+			return nil, err
+		}
 	}
 	configured := []Option{
 		Collation(collation),
@@ -82,8 +97,13 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if cfg.SkipCatalogCheck {
 		configured = append(configured, SkipCatalogCheck())
 	}
-	db, err := pgxconn.Open(ctx, "quarrypgx", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*quarry.Provider, error) {
-		provider, newErr := New(ctx, pool, append(configured, opts...)...)
+	db, err := pgxconn.Open(ctx, "quarrypgx", poolConfig, readerConfig, func(ctx context.Context, pool, reader *pgxpool.Pool) (*quarry.Provider, error) {
+		all := slices.Clone(configured)
+		if reader != nil {
+			all = append(all, Reader(reader))
+		}
+		all = append(all, opts...)
+		provider, newErr := New(ctx, pool, all...)
 		return provider, newErr
 	})
 	if err != nil {
@@ -119,23 +139,30 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 		err := fmt.Errorf("quarrypgx: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
 		return nil, err
 	}
-	kind, kindErr := dialect.KindOfDSN(cfg.DSN)
+	poolConfig, err := poolFor(cfg.DSN, cfg.PoolSettings, "")
+	return poolConfig, err
+}
+
+// poolFor is the pool configuration for dsn with settings, each named in a
+// refusal by its configuration key under prefix (pgxconn.PoolConfig).
+func poolFor(dsn string, settings pgxconn.PoolSettings, prefix string) (*pgxpool.Config, error) {
+	kind, kindErr := dialect.KindOfDSN(dsn)
 	switch {
 	case kindErr == nil && kind == dialect.KindCockroach:
-		err := fmt.Errorf("quarrypgx: dsn: a %s connection string; open CockroachDB with quarrycrdb", kind)
+		err := fmt.Errorf("quarrypgx: %sdsn: a %s connection string; open CockroachDB with quarrycrdb", prefix, kind)
 		return nil, err
 	case kindErr == nil && kind != dialect.KindPostgres:
-		err := fmt.Errorf("quarrypgx: dsn: a %s connection string", kind)
+		err := fmt.Errorf("quarrypgx: %sdsn: a %s connection string", prefix, kind)
 		return nil, err
 	}
 	// A URL of another scheme is refused as KindOfDSN names it; pgx reads
 	// the keyword/value form, which KindOfDSN does not judge.
-	_, isURL := dialect.URLScheme(cfg.DSN)
+	_, isURL := dialect.URLScheme(dsn)
 	if isURL && kindErr != nil {
-		err := fmt.Errorf("quarrypgx: dsn: %w", kindErr)
+		err := fmt.Errorf("quarrypgx: %sdsn: %w", prefix, kindErr)
 		return nil, err
 	}
-	poolConfig, err := pgxconn.PoolConfig(cfg.DSN, cfg.PoolSettings)
+	poolConfig, err := pgxconn.PoolConfig(dsn, settings, prefix)
 	if err != nil {
 		err = fmt.Errorf("quarrypgx: %w", err)
 		return nil, err

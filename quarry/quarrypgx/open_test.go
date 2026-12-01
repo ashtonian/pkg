@@ -22,6 +22,8 @@ func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	assert.Equal(t, quarry.DefaultSettleTimeout, defaults.SettleTimeout)
 	assert.Equal(t, quarry.DefaultCatalogTimeout, defaults.CatalogTimeout)
 	assert.False(t, defaults.SkipCatalogCheck)
+	assert.Empty(t, defaults.Reader.DSN, "no reader by default")
+	assert.Equal(t, defaults.PoolSettings, defaults.Reader.PoolSettings, "a reader's limits default to the writer's")
 }
 
 // Open refuses every setting it checks before it connects, naming it.
@@ -47,9 +49,18 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"connections never idle out", func(c *quarrypgx.Config) { c.MaxConnIdleTime = 0 }, "quarrypgx: max_conn_idle_time: 0s: must be positive"},
 		{"no health check", func(c *quarrypgx.Config) { c.HealthCheckPeriod = 0 }, "quarrypgx: health_check_period: 0s: must be positive"},
 		{"no connect timeout", func(c *quarrypgx.Config) { c.ConnectTimeout = 0 }, "quarrypgx: connect_timeout: 0s: must be positive"},
+		{"a CockroachDB reader", func(c *quarrypgx.Config) { c.Reader.DSN = "cockroach://root:" + secret + "@replica:26257/app" }, "quarrypgx: reader.dsn: a cockroachdb connection string; open CockroachDB with quarrycrdb"},
+		{"a reader pgx does not read", func(c *quarrypgx.Config) { c.Reader.DSN = "host=replica port=notaport password=" + secret }, "quarrypgx: reader.dsn: not a PostgreSQL connection string pgx reads"},
+		{"the reader DSN's pool size", func(c *quarrypgx.Config) {
+			c.Reader.DSN = "postgres://app:" + secret + "@replica/app?pool_max_conns=50"
+		}, "quarrypgx: reader.dsn: pool_max_conns: the pool is set by the reader.max_conns, reader.min_conns and other pool settings"},
+		{"no reader connection", func(c *quarrypgx.Config) { c.Reader.MaxConns = 0 }, "quarrypgx: reader.max_conns: 0: must be at least 1"},
+		{"more idle reader connections than its pool holds", func(c *quarrypgx.Config) { c.Reader.MinConns = 11 }, "quarrypgx: reader.min_conns: 11: must be from 0 to reader.max_conns (10)"},
+		{"no reader connect timeout", func(c *quarrypgx.Config) { c.Reader.ConnectTimeout = 0 }, "quarrypgx: reader.connect_timeout: 0s: must be positive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := configOn(t, "postgres://app:"+secret+"@db/app")
+			cfg.Reader.DSN = "postgres://app:" + secret + "@replica/app"
 			tc.edit(&cfg)
 			opened, err := quarrypgx.Open(t.Context(), cfg)
 			require.ErrorContains(t, err, tc.want)

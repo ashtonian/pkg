@@ -236,7 +236,7 @@ Every route but `GET /readyz` takes `Authorization: Bearer <token>` and serves t
 | `PATCH /api/products?id[]=…` | `patchMany` | `quarryhttp.Query`, `Resource.ParseKey` per `id[]`, `quarryhttp.ParsePatch`, `Resource.Update(…, quarry.ByKeys(…), …)` for 1 to 100 keys: `{"updated": [...], "failed": [{"id", "code": "E4004", "error"}]}`; no key or more than 100 is 400 `E4001` |
 | `GET /api/{resource}/schema` | `schema` | `quarryhttp.SchemaHandler`: the document of `products` or `suppliers`, the relation's target, or 404 `E2078` |
 | `GET /api/schemas` | `schemas` | `quarryhttp.SchemaListHandler`: `{"schemas": [...]}`, every registered resource's document |
-| `GET /readyz` | none: the readiness probe | The opened provider's `Ping` (`quarryprovider.Database`) under the request timeout, with no credential: 200 `{"status": "ready"}`, or 503 `E5003` while the database does not answer |
+| `GET /readyz` | none: the readiness probe | The opened provider's `Ping` (`quarryprovider.Database`), its reader's too when one is configured, under the request timeout, with no credential: 200 `{"status": "ready"}`, or 503 `E5003` while the database does not answer |
 
 The patch routes read no query parameter but a batch's `id[]`, and answer any other with 400 `E4001`: a parameter a patch ignored, a filter meant to narrow it, would let it write rows the client did not mean to.
 
@@ -316,6 +316,7 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.sqlite.catalog_timeout` | `QUARRY_SERVER_DB_SQLITE_CATALOG_TIMEOUT` | duration, positive | `5s` | Bound on the startup read of the catalog that checks the resources' tables, unique constraints and has-many rules |
 | `db.sqlite.skip_catalog_check` | `QUARRY_SERVER_DB_SQLITE_SKIP_CATALOG_CHECK` | bool | `false` | Read no catalog: no table, declared unique constraint or has-many rule is checked |
 | `db.sqlite.no_foreign_keys` | `QUARRY_SERVER_DB_SQLITE_NO_FOREIGN_KEYS` | bool | `false` | Open connections that enforce no foreign key; the catalog check then refuses every has-many whose `OnDelete` is not `Orphan` |
+| `db.sqlite.reader_max_open_conns` | `QUARRY_SERVER_DB_SQLITE_READER_MAX_OPEN_CONNS` | int, at least 0 | `0` | Connections of a read-only pool on the database's file that lists, facets and gets outside a transaction read on; 0 opens none. Pays off on a file in WAL mode; refused for an in-memory database |
 | `db.postgres.dsn` | `QUARRY_SERVER_DB_POSTGRES_DSN` | string, secret | none | A `postgres://` URL or a keyword/value string, without `pool_*` parameters; required on `postgres`. Redacted in the startup entry |
 | `db.postgres.settle_timeout` | `QUARRY_SERVER_DB_POSTGRES_SETTLE_TIMEOUT` | duration, positive | `10s` | Bound on each statement that settles an update's transaction: commit, rollback, savepoint release |
 | `db.postgres.catalog_timeout` | `QUARRY_SERVER_DB_POSTGRES_CATALOG_TIMEOUT` | duration, positive | `5s` | Bound on the startup read of the catalog that checks the resources' declared column types, unique constraints and has-many rules, its wait for a connection included |
@@ -329,6 +330,14 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.postgres.max_conn_idle_time` | `QUARRY_SERVER_DB_POSTGRES_MAX_CONN_IDLE_TIME` | duration, positive | `30m` | Idle time after which the pool closes a connection |
 | `db.postgres.health_check_period` | `QUARRY_SERVER_DB_POSTGRES_HEALTH_CHECK_PERIOD` | duration, positive | `1m` | How often the pool checks idle connections |
 | `db.postgres.connect_timeout` | `QUARRY_SERVER_DB_POSTGRES_CONNECT_TIMEOUT` | duration, positive | `5s` | Bound on opening one connection, TLS and authentication included |
+| `db.postgres.reader.dsn` | `QUARRY_SERVER_DB_POSTGRES_READER_DSN` | string, secret | none | A read replica's DSN, or a pooler's that routes to one, read as `dsn` is: lists, facets and gets outside a transaction read there, writes and the reads that must see them on `dsn`; empty opens none. Redacted in the startup entry |
+| `db.postgres.reader.max_conns` | `QUARRY_SERVER_DB_POSTGRES_READER_MAX_CONNS` | int, at least 1 | `10` | Most connections the reader's pool opens |
+| `db.postgres.reader.min_conns` | `QUARRY_SERVER_DB_POSTGRES_READER_MIN_CONNS` | int, 0 to `reader.max_conns` | `0` | Connections the reader's pool keeps open while idle |
+| `db.postgres.reader.max_conn_lifetime` | `QUARRY_SERVER_DB_POSTGRES_READER_MAX_CONN_LIFETIME` | duration, positive | `1h` | Age at which the reader's pool closes a connection once it is released |
+| `db.postgres.reader.max_conn_lifetime_jitter` | `QUARRY_SERVER_DB_POSTGRES_READER_MAX_CONN_LIFETIME_JITTER` | duration, not negative | `5m` | Most time the reader's pool adds at random to each connection's age limit |
+| `db.postgres.reader.max_conn_idle_time` | `QUARRY_SERVER_DB_POSTGRES_READER_MAX_CONN_IDLE_TIME` | duration, positive | `30m` | Idle time after which the reader's pool closes a connection |
+| `db.postgres.reader.health_check_period` | `QUARRY_SERVER_DB_POSTGRES_READER_HEALTH_CHECK_PERIOD` | duration, positive | `1m` | How often the reader's pool checks idle connections |
+| `db.postgres.reader.connect_timeout` | `QUARRY_SERVER_DB_POSTGRES_READER_CONNECT_TIMEOUT` | duration, positive | `5s` | Bound on opening one of the reader's connections, TLS and authentication included |
 | `db.cockroachdb.dsn` | `QUARRY_SERVER_DB_COCKROACHDB_DSN` | string, secret | none | A `postgresql://`, `cockroach://`, `cockroachdb://` or `crdb://` URL or a keyword/value string, without `pool_*` parameters; required on `cockroachdb`. Redacted in the startup entry |
 | `db.cockroachdb.settle_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_SETTLE_TIMEOUT` | duration, positive | `10s` | Bound on each statement that settles an update's transaction: commit, rollback, savepoint release |
 | `db.cockroachdb.catalog_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_CATALOG_TIMEOUT` | duration, positive | `5s` | Bound on the startup read of the catalog that checks the resources' declared column types, unique constraints and has-many rules, its wait for a connection included |
@@ -345,6 +354,14 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.cockroachdb.max_conn_idle_time` | `QUARRY_SERVER_DB_COCKROACHDB_MAX_CONN_IDLE_TIME` | duration, positive | `30m` | Idle time after which the pool closes a connection |
 | `db.cockroachdb.health_check_period` | `QUARRY_SERVER_DB_COCKROACHDB_HEALTH_CHECK_PERIOD` | duration, positive | `1m` | How often the pool checks idle connections |
 | `db.cockroachdb.connect_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_CONNECT_TIMEOUT` | duration, positive | `5s` | Bound on opening one connection, TLS and authentication included |
+| `db.cockroachdb.reader.dsn` | `QUARRY_SERVER_DB_COCKROACHDB_READER_DSN` | string, secret | none | The DSN of another cluster serving this one's data for reads, read as `dsn` is: lists, facets and gets outside a transaction read there, writes and the reads that must see them on `dsn`; empty opens none. Redacted in the startup entry |
+| `db.cockroachdb.reader.max_conns` | `QUARRY_SERVER_DB_COCKROACHDB_READER_MAX_CONNS` | int, at least 1 | `10` | Most connections the reader's pool opens |
+| `db.cockroachdb.reader.min_conns` | `QUARRY_SERVER_DB_COCKROACHDB_READER_MIN_CONNS` | int, 0 to `reader.max_conns` | `0` | Connections the reader's pool keeps open while idle |
+| `db.cockroachdb.reader.max_conn_lifetime` | `QUARRY_SERVER_DB_COCKROACHDB_READER_MAX_CONN_LIFETIME` | duration, positive | `1h` | Age at which the reader's pool closes a connection once it is released |
+| `db.cockroachdb.reader.max_conn_lifetime_jitter` | `QUARRY_SERVER_DB_COCKROACHDB_READER_MAX_CONN_LIFETIME_JITTER` | duration, not negative | `5m` | Most time the reader's pool adds at random to each connection's age limit |
+| `db.cockroachdb.reader.max_conn_idle_time` | `QUARRY_SERVER_DB_COCKROACHDB_READER_MAX_CONN_IDLE_TIME` | duration, positive | `30m` | Idle time after which the reader's pool closes a connection |
+| `db.cockroachdb.reader.health_check_period` | `QUARRY_SERVER_DB_COCKROACHDB_READER_HEALTH_CHECK_PERIOD` | duration, positive | `1m` | How often the reader's pool checks idle connections |
+| `db.cockroachdb.reader.connect_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_READER_CONNECT_TIMEOUT` | duration, positive | `5s` | Bound on opening one of the reader's connections, TLS and authentication included |
 | `db.memory.max_rows` | `QUARRY_SERVER_DB_MEMORY_MAX_ROWS` | int, at least 1 | `100000` | Rows one table of the memory provider may hold; a write past it fails with `quarrymem.ErrRowLimit` and keeps nothing it wrote |
 
 ## Request flow

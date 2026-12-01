@@ -42,6 +42,7 @@ The [capability matrix](capabilities.md) lists what each provider runs and refus
 | `quarry.ErrCommitUnknown` (a commit that went unanswered) | Never: the commit runs in the process | Never: SQLite's commit always answers | Possible ([`commit_test.go`](../internal/pgxconn/commit_test.go)) | Possible, and on an ambiguous result (`40003`) ([`commit_test.go`](../internal/pgxconn/commit_test.go)) |
 | `quarry.ErrSerialization` (an update aborted to keep transactions serializable) | Never: one writer at a time | Never: one writer at a time | Under `REPEATABLE READ` or `SERIALIZABLE`, or a deadlock; returned, never run again | Any update or one-snapshot list: one in a transaction of its own runs again, up to `max_attempts`; one in the application's transaction returns it, and the transaction is aborted ([transactions and retries](../quarrycrdb/README.md#transactions-and-retries)) |
 | Follower reads (a snapshot in the past, served by the nearest replica) | No | No | No | `quarrycrdb.FollowerRead`; a write in one refused: [`TestFollowerRead_RefusesWrites`, `TestFollowerRead_RefusesInsertsAndDeletes`](../quarrycrdb/open_integration_test.go) |
+| Reads outside a transaction on a reader ([reader handles](#reader-handles)) | No: one store in the process | A read-only pool of the same file (`reader_max_open_conns`, `quarrysql.Reader`), which sees every commit; beside one writer in WAL mode | A replica's pool (`reader.dsn`, `quarrypgx.Reader`), which may lag the primary; `quarry.Primary()` reads on the writer | Another cluster's pool, or a gateway's (`reader.dsn`, `quarrycrdb.Reader`); a stale read of the cluster itself needs none (follower reads). Held by [`Reader_ServesReadsOutsideATransaction`](../internal/corpus/reader.go) on the three |
 
 On every provider an update, insert or delete that fails in the application's transaction leaves the transaction usable, its own writes undone by its savepoint ([`Writes_InTheCallersTransaction`](../internal/corpus/writes.go)), with one exception: on CockroachDB an update's `quarry.ErrSerialization`, once the transaction has read or written, means the database aborted the whole transaction, which no savepoint recovers, so the application rolls it back and runs it again from its start ([`TestUpdate_InTheCallersTransactionReturnsTheSentinel`](../quarrycrdb/retry_integration_test.go)). An update that is the transaction's first statement keeps the contract there too: CockroachDB restarts the transaction at its savepoint ([`TestUpdate_FirstInTheCallersTransactionRecoversAtItsSavepoint`](../quarrycrdb/retry_integration_test.go)).
 
@@ -66,6 +67,24 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 - an append to a `CITEXT[]` column, which CockroachDB serves through no function, made to it as `STRING[]` and cast back;
 - a `CITEXT` key column equated with a `STRING` one, which CockroachDB does not compare, read as a `STRING`, so it pairs as PostgreSQL's `text = text` does;
 - not rendered around yet: a membership change on a junction of domain-typed columns, which CockroachDB refuses in some pgx execution modes; and an include's or expansion's read of each owner's pairs, which CockroachDB does not stop at the cap.
+
+## Reader handles
+
+A SQL provider opened with a reader runs every read outside a transaction there: `List`, `ListPartial`, `Facets`, `Get`, `GetPartial` and `GetMany`, their includes and expansions, and a one-snapshot list's transaction (`quarry.OneSnapshot`). The rest runs on the provider's database, the writer: every write, every request in a transaction the resource runs in (`Resource.In`, `Provider.Transact`), the application's own statements (`Resource.Query`), the catalog check, and a read that asks for the writer with `quarry.Primary()`. Writes are never sent to the reader, so its sessions can refuse every write, and the split is per request, never per statement: a list's page, total, facets and includes read on one handle.
+
+```go
+db, err := quarrypgx.Open(ctx, cfg) // cfg.Reader.DSN names the replica; reader.dsn in configuration
+page, err := devices.List(ctx, req, scope)                       // on the replica
+_, err = devices.Update(ctx, patch, quarry.ByKey(key), scope)    // on the primary
+row, err := devices.Get(ctx, nil, key, scope, quarry.Primary())  // on the primary: sees the update
+```
+
+- **SQLite** opens a second pool on the same file, `query_only` and `DEFERRED` (`reader_max_open_conns`, or `quarrysql.Reader` on a pool the application opens). It reads what the writer committed, so it never lags; in WAL mode its reads and the writer's transactions never wait for each other ([reader pool](../quarrysql/README.md#sqlite-configuration)).
+- **PostgreSQL** opens a pool on a read replica, or a pooler that routes to one (`reader.dsn` and its own pool limits, or `quarrypgx.Reader`). A replica applies commits after they return, so a read there may miss the caller's own write: read it with `quarry.Primary()` ([read replicas](../quarrypgx/README.md#read-replicas)).
+- **CockroachDB** opens a pool on another cluster that serves this one's data for reads, or a gateway (`reader.dsn`, or `quarrycrdb.Reader`), its one-snapshot lists retried as the writer's are ([reader](../quarrycrdb/README.md#reader)). Reads of the cluster itself that may be a little stale need no reader: a follower read is served by the nearest replica.
+- **Memory** has none: its reads never wait for its writer.
+
+Every stage run on the reader reports `quarry.Stage.Reader`, its `acquire` included ([observing stages](operations.md#observing-stages)). `New` checks the reader as it checks the database, its server or SQLite version, and refuses a nil reader and the writer's own handle before any statement; SQLite's also refuses a pool of another file. `Database.Ping` covers both handles, and `Database.Close` closes both.
 
 ## Integer storage
 
@@ -94,6 +113,7 @@ An expansion computes the related rows' columns, a computed column (`ReadExpr`) 
 - The process has no filesystem or may load no driver (a WebAssembly module under WASI, a sandbox), or every test should run without a database: memory. Its tables hold at most `max_rows` rows each, so size it from the largest table the process holds.
 - Requests need stemmed full-text search (`quarry.SearchLanguage`): PostgreSQL or CockroachDB. Substring search runs on every provider, the memory provider's included.
 - Requests need computed columns, the application's own SQL or SQL a handler composes (`ListQuery`, the builders): SQLite, PostgreSQL or CockroachDB.
+- Reads outgrow the server that takes the writes: PostgreSQL with a reader on a read replica, or SQLite in WAL mode with a reader pool for one process ([reader handles](#reader-handles)); read what must follow a write with `quarry.Primary()`.
 - The data must survive a node's or a region's failure, or writes must scale past one server: CockroachDB. Its updates retry serialization failures themselves, but a handler that runs updates in its own transaction must be able to run that transaction again.
 - One binary that runs on any of them, chosen by its configuration: link each provider's module and pass each `Choice` to `quarryprovider.Open` (the [server example](../examples/server/README.md) links all three).
 

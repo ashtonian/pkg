@@ -75,6 +75,45 @@ func TestOpen_PoolRunsResources(t *testing.T) {
 	assert.Equal(t, "edited", page.Items[0].Body)
 }
 
+// Open opens the reader's pool beside the writer's, with limits of its own:
+// the provider writes on the writer, and reads on a reader whose sessions
+// refuse every write; Ping covers both pools, and Close closes both.
+func TestOpen_OpensTheReadersPool(t *testing.T) {
+	ctx := pgtest.Context(t)
+	dsn := serverDSN(t)
+	cfg := configOn(t, dsn)
+	cfg.Reader.DSN = dsn + "&default_transaction_read_only=on"
+	cfg.Reader.MaxConns = 2
+	opened, err := quarrypgx.Open(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, opened.Close()) })
+	reader := opened.Reader()
+	require.NotNil(t, reader)
+	assert.NotSame(t, opened.Pool(), reader)
+	assert.Equal(t, int32(2), reader.Config().MaxConns, "the reader's limits are its own")
+	assert.Equal(t, int32(10), opened.Pool().Config().MaxConns)
+	require.NoError(t, opened.Ping(ctx))
+
+	_, err = opened.Pool().Exec(ctx, `CREATE TABLE notes (id text PRIMARY KEY, body text NOT NULL)`)
+	require.NoError(t, err)
+	_, err = opened.Pool().Exec(ctx, `INSERT INTO notes VALUES ('n1', 'first')`)
+	require.NoError(t, err)
+	notes := quarry.MustNew[note](opened.Provider(), "notes")
+	patch, err := notes.ParseMergePatch([]byte(`{"body":"edited"}`))
+	require.NoError(t, err)
+	_, err = notes.Update(ctx, patch, quarry.ByID("n1"), quarry.Scope{})
+	require.NoError(t, err, "the update runs on the writer")
+	page, err := notes.List(ctx, nil, quarry.Scope{})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, "edited", page.Items[0].Body)
+	_, err = reader.Exec(ctx, `INSERT INTO notes VALUES ('n2', 'second')`)
+	require.ErrorContains(t, err, "read-only transaction", "the reader's sessions write nothing")
+
+	require.NoError(t, opened.Close())
+	require.Error(t, reader.Ping(ctx), "Close closed the reader's pool")
+}
+
 // The server's version() names PostgreSQL first, the product the provider
 // checks for (pgxconn.ServerProduct).
 func TestServerProduct_IsPostgreSQL(t *testing.T) {
@@ -91,7 +130,7 @@ var cockroach = pgxtest.NewServer(pgxtest.CockroachDSNEnv, pgxtest.RequireCockro
 
 // New, and Open through it, refuse a CockroachDB server, which answers
 // PostgreSQL's protocol and would run the provider's SQL with other
-// results, naming the provider that opens it. The test runs where both
+// results, naming the provider that opens it, as a writer or a reader. The test runs where both
 // servers are set (make test-quarry-cross-server).
 func TestNew_RefusesACockroachDBServer(t *testing.T) {
 	const refusal = "quarrypgx: the server is CockroachDB, not PostgreSQL; open it with quarrycrdb"
@@ -99,5 +138,14 @@ func TestNew_RefusesACockroachDBServer(t *testing.T) {
 	require.EqualError(t, err, refusal)
 	opened, err := quarrypgx.Open(pgtest.Context(t), configOn(t, os.Getenv(pgxtest.CockroachDSNEnv)))
 	require.EqualError(t, err, refusal)
+	assert.Nil(t, opened)
+
+	const readerRefusal = "quarrypgx: reader: the server is CockroachDB, not PostgreSQL; open it with quarrycrdb"
+	_, err = quarrypgx.New(pgtest.Context(t), pgtest.PostgresPool(t), quarrypgx.Reader(cockroach.Pool(t)))
+	require.EqualError(t, err, readerRefusal)
+	cfg := configOn(t, serverDSN(t))
+	cfg.Reader.DSN = os.Getenv(pgxtest.CockroachDSNEnv)
+	opened, err = quarrypgx.Open(pgtest.Context(t), cfg)
+	require.EqualError(t, err, readerRefusal)
 	assert.Nil(t, opened)
 }

@@ -1,7 +1,8 @@
 // Package quarrypgx is quarry's PostgreSQL provider. New opens a
 // quarry.Provider over a pgx pool, and every resource built on it
 // (quarry.New) compiles for filter.PostgresDialect and runs its
-// lists, facets, queries and updates on that pool; Tx wraps a transaction
+// requests on that pool, and its reads outside a transaction on a
+// replica's when it was opened with one (Reader); Tx wraps a transaction
 // of the application's own for a resource to run in (quarry.Resource.In).
 // The statements of one step go to the database in one pgx batch, one
 // round trip, over the transport quarrycrdb shares (internal/pgxconn). Rows
@@ -44,6 +45,9 @@ type config struct {
 	// skipConstraints is SkipCatalogCheck's.
 	skipConstraints bool
 	observer        quarry.Observer
+	// reader is Reader's pool, readerSet whether Reader was given.
+	reader    *pgxpool.Pool
+	readerSet bool
 }
 
 // Collation is the code-point collation string sorts, keyset seeks and
@@ -113,6 +117,23 @@ func Observer(o quarry.Observer) Option {
 	return observer
 }
 
+// Reader runs the reads outside a transaction on pool, the pool of a read
+// replica or of a pooler that routes to one: lists, facets and gets, and
+// the read-only transaction of a one-snapshot read (quarry.OneSnapshot),
+// which a hot standby holds at REPEATABLE READ. Every write, every read in
+// a transaction (quarry.Resource.In), and every read that asks for the
+// writer (quarry.Primary) runs on New's pool, as do the catalog check and
+// the application's own statements (quarry.Resource.Query). A replica
+// applies the primary's commits after they return, so a read there may
+// miss the caller's own last write: read that one with quarry.Primary.
+// New checks pool's server as it checks its own, and refuses a nil pool
+// and New's own. pool is the application's, and stays open and owned by
+// it. The stages that run on it report quarry.Stage.Reader.
+func Reader(pool *pgxpool.Pool) Option {
+	reader := func(cfg *config) { cfg.reader, cfg.readerSet = pool, true }
+	return reader
+}
+
 // New opens the PostgreSQL provider over pool: it checks under ctx that the
 // server is PostgreSQL, not CockroachDB (quarrycrdb), and has the provider's
 // collation, so no string comparison meets one it lacks. pool is the
@@ -148,37 +169,67 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 		err := fmt.Errorf("quarrypgx: collation %d: no such collation", cfg.dialect.Collation)
 		return backend.Provider{}, err
 	}
+	if cfg.readerSet {
+		err := pgxconn.ReaderPool("quarrypgx", pool, cfg.reader)
+		if err != nil {
+			return backend.Provider{}, err
+		}
+	}
 	// A product quarry does not know is left to the collation check.
 	_, err := pgxconn.CheckServer(ctx, pool, "quarrypgx", pgxconn.ProductPostgreSQL)
 	if err != nil {
 		return backend.Provider{}, err
 	}
-	err = checkCollation(ctx, pool, cfg.dialect.Collation)
+	err = checkCollation(ctx, "quarrypgx", pool, cfg.dialect.Collation)
 	if err != nil {
 		return backend.Provider{}, err
 	}
 	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
-	p := sqlexec.Provider(sqlexec.Config{
+	sqlConfig := sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
-	})
+	}
+	if cfg.readerSet {
+		var reader pgxconn.DB
+		reader, err = openReader(ctx, cfg)
+		if err != nil {
+			return backend.Provider{}, err
+		}
+		sqlConfig.Reader = reader
+	}
+	p := sqlexec.Provider(sqlConfig)
 	return p, nil
+}
+
+// openReader checks the server of cfg's reader handle, as New checks its
+// own, and returns it as the database reads run on.
+func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
+	_, err := pgxconn.CheckServer(ctx, cfg.reader, "quarrypgx: reader", pgxconn.ProductPostgreSQL)
+	if err != nil {
+		return pgxconn.DB{}, err
+	}
+	err = checkCollation(ctx, "quarrypgx: reader", cfg.reader, cfg.dialect.Collation)
+	if err != nil {
+		return pgxconn.DB{}, err
+	}
+	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint})
+	return reader, nil
 }
 
 // checkCollation refuses a collation the database cannot compare its
 // strings under, by comparing two strings under it as the plans' SQL does:
 // pg_c_utf8 is missing before PostgreSQL 17 and in a database not encoded
-// UTF8 (undefined_object, 42704).
-func checkCollation(ctx context.Context, pool *pgxpool.Pool, c filter.PostgresCollation) error {
+// UTF8 (undefined_object, 42704). Its refusals start with name.
+func checkCollation(ctx context.Context, name string, pool *pgxpool.Pool, c filter.PostgresCollation) error {
 	const undefinedObject = "42704"
 	var ok bool
 	err := pool.QueryRow(ctx, "SELECT 'a' COLLATE "+c.String()+" < 'b'").Scan(&ok)
 	pgErr, answered := errors.AsType[*pgconn.PgError](err)
 	if answered && pgErr.Code == undefinedObject {
-		err = fmt.Errorf("quarrypgx: collation %s: %s; on PostgreSQL 14 to 16 open the provider with Collation(filter.CollationC)", c, pgErr.Message)
+		err = fmt.Errorf("%s: collation %s: %s; on PostgreSQL 14 to 16 open the provider with Collation(filter.CollationC)", name, c, pgErr.Message)
 		return err
 	}
 	if err != nil {
-		err = fmt.Errorf("quarrypgx: checking collation %s: %w", c, err)
+		err = fmt.Errorf("%s: checking collation %s: %w", name, c, err)
 		return err
 	}
 	return nil

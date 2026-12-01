@@ -4,6 +4,7 @@ package quarrysql
 
 import (
 	"database/sql"
+	"path/filepath"
 	"testing"
 
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
@@ -32,6 +33,37 @@ func HookedMemoryDB(t testing.TB) *sql.DB {
 	if err != nil {
 		t.Fatalf("closing the sqlite handle: %v", err)
 	}
+	return db
+}
+
+// ReaderFileDB is a fresh database file in WAL mode with quarry's
+// functions, opened as Open opens it with a reader: writer on one
+// connection whose transactions begin IMMEDIATE and that enforces foreign
+// keys, and reader, a query_only pool of the same file whose transactions
+// begin DEFERRED. Both close at test cleanup.
+func ReaderFileDB(t testing.TB) (writer, reader *sql.DB) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "app.db")
+	writer = fileHandle(t, path+"?_journal_mode=WAL&_txlock=immediate&_busy_timeout=5000&_pragma=foreign_keys(1)", 1)
+	reader = fileHandle(t, path+"?_journal_mode=WAL&_txlock=deferred&_busy_timeout=5000&_pragma=query_only(1)", 4)
+	return writer, reader
+}
+
+// fileHandle opens dsn with quarry's functions on conns connections, all
+// kept, closed at test cleanup.
+func fileHandle(t testing.TB, dsn string, conns int) *sql.DB {
+	t.Helper()
+	err := Register()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("opening sqlite: %v", err)
+	}
+	db.SetMaxOpenConns(conns)
+	db.SetMaxIdleConns(conns)
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 

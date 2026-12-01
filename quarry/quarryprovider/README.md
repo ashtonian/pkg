@@ -36,9 +36,9 @@ This package has no settings of its own. The application holds the provider's na
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `provider` (the application's) | string | the application's | The provider to open: a `Choice`'s name, `quarrysql.Name` (`sqlite`), `quarrypgx.Name` (`postgres`), `quarrycrdb.Name` (`cockroachdb`) or `quarrymem.Name` (`memory`). `Open` refuses one no choice has, listing those the binary links. |
-| `sqlite.*` | `quarrysql.Config` | in-memory SQLite | [quarrysql's settings](../quarrysql/README.md#configuration): `dsn`, `max_open_conns`, `busy_timeout`, `settle_timeout`, `catalog_timeout`, `skip_catalog_check`, `no_foreign_keys`. |
-| `postgres.*` | `quarrypgx.Config` | no DSN | [quarrypgx's settings](../quarrypgx/README.md#configuration): `dsn`, `settle_timeout`, `catalog_timeout`, `collation`, `containment_max_values`, the pool's limits and `connect_timeout`. |
-| `cockroachdb.*` | `quarrycrdb.Config` | no DSN | [quarrycrdb's settings](../quarrycrdb/README.md#configuration): `dsn`, `settle_timeout`, `catalog_timeout`, `containment_max_values`, `max_attempts`, `retry_backoff`, `retry_backoff_max`, `follower_read_staleness`, the pool's limits and `connect_timeout`. |
+| `sqlite.*` | `quarrysql.Config` | in-memory SQLite | [quarrysql's settings](../quarrysql/README.md#configuration): `dsn`, `max_open_conns`, `busy_timeout`, `settle_timeout`, `catalog_timeout`, `skip_catalog_check`, `no_foreign_keys`, `reader_max_open_conns`. |
+| `postgres.*` | `quarrypgx.Config` | no DSN | [quarrypgx's settings](../quarrypgx/README.md#configuration): `dsn`, `settle_timeout`, `catalog_timeout`, `collation`, `containment_max_values`, the pool's limits and `connect_timeout`, and the reader's DSN and limits under `reader.*`. |
+| `cockroachdb.*` | `quarrycrdb.Config` | no DSN | [quarrycrdb's settings](../quarrycrdb/README.md#configuration): `dsn`, `settle_timeout`, `catalog_timeout`, `containment_max_values`, `max_attempts`, `retry_backoff`, `retry_backoff_max`, `follower_read_staleness`, the pool's limits and `connect_timeout`, and the reader's DSN and limits under `reader.*`. |
 | `memory.*` | `quarrymem.Config` | `max_rows` 100000 | [quarrymem's settings](../quarrymem/README.md#configuration): `max_rows`. |
 
 Only the named provider's settings are read: the others' `Open` never runs, so an unset PostgreSQL DSN beside a SQLite configuration is not an error. Each provider checks its own settings in `Open`, naming the key it refuses (`quarrysql: max_open_conns: 2: …`).

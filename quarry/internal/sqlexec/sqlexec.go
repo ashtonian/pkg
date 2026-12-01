@@ -30,6 +30,11 @@ type Config struct {
 	// the database they run on.
 	Dialect filter.Dialect
 	DB      DB
+	// Reader, when set, is the handle the reads outside a transaction run
+	// on (backend.Provider.Reader): lists, facets and gets, each statement
+	// in a snapshot of its own or in a read-only transaction of the
+	// reader's (Conn.Snapshot). Nothing is written on it.
+	Reader Conn
 	// Settle bounds each statement that settles an update (Settle); it
 	// must be positive.
 	Settle time.Duration
@@ -72,6 +77,12 @@ func Provider(cfg Config) backend.Provider {
 		db.txCatalog = cfg.TxCatalog
 	}
 	p := backend.Provider{Name: cfg.Name, Dialect: cfg.Dialect, DB: db, Capabilities: capabilities}
+	if cfg.Reader != nil {
+		reader := e
+		reader.observing = observing.OnReader()
+		reader.conn = cfg.Reader
+		p.Reader = reader
+	}
 	if cfg.Catalog != nil {
 		p.Catalog = catalogReader{observing: observing, catalog: cfg.Catalog, keys: keys}
 	}

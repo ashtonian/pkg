@@ -4,8 +4,10 @@
 // (Database). New opens a quarry.Provider over a *sql.DB the application
 // opened itself, on any SQLite driver that has the functions (Register,
 // RegisterOn, Functions). Every resource built on the provider
-// (quarry.New) compiles for filter.SQLiteDialect and runs its lists,
-// facets, queries and updates on that database; Tx wraps a transaction of
+// (quarry.New) compiles for filter.SQLiteDialect and runs its requests on
+// that database, and its reads outside a transaction on a read-only pool
+// of the same file when it was opened with one (Reader); Tx wraps a
+// transaction of
 // the application's own for a resource to run in (quarry.Resource.In). Rows
 // scan through the resource's row contract (quarry.RowScanner), which
 // decodes the JSON text SQLite stores documents and arrays in and parses
@@ -132,6 +134,9 @@ type options struct {
 	catalog  time.Duration
 	skip     bool
 	observer quarry.Observer
+	// reader is Reader's database, readerSet whether Reader was given.
+	reader    *sql.DB
+	readerSet bool
 }
 
 // SettleTimeout bounds each statement that settles an update in a
@@ -184,6 +189,28 @@ func Observer(o quarry.Observer) Option {
 	return observer
 }
 
+// Reader runs the reads outside a transaction on db, a pool of read-only
+// connections to New's database file: lists, facets and gets, and the
+// deferred read transaction of a one-snapshot read (quarry.OneSnapshot).
+// Every write, every read in a transaction (quarry.Resource.In), and every
+// read that asks for the writer (quarry.Primary) runs on New's database,
+// as do the catalog check and the application's own statements
+// (quarry.Resource.Query). In WAL mode (journal_mode=WAL) a read never
+// waits for the writer, nor the writer for a read, so several readers read
+// beside the one writer connection (max_open_conns 1) while it writes, and
+// see every write it committed; in the default rollback journal a read
+// holds off the writer's commit until it ends. Open db with the quarry
+// functions (Register) and _pragma=query_only(1), so that no statement
+// writes on it. New reads sqlite_version() on db as on its own, and
+// refuses a nil database, New's own, and one whose main database is not
+// New's file: another file, or an in-memory database, which no other pool
+// shares as a file. db is the application's, and stays open and owned by
+// it. The stages that run on it report quarry.Stage.Reader.
+func Reader(db *sql.DB) Option {
+	reader := func(o *options) { o.reader, o.readerSet = db, true }
+	return reader
+}
+
 // New opens the SQLite provider over db: it reads sqlite_version() once
 // under ctx and refuses a release older than MinSQLiteVersion with a
 // *VersionError, so no statement meets a library that misreads it. db is
@@ -222,16 +249,29 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (ba
 	case o.catalog <= 0:
 		err := fmt.Errorf("quarrysql: catalog timeout %s: must be positive", o.catalog)
 		return backend.Provider{}, err
+	case o.readerSet && o.reader == nil:
+		err := errors.New("quarrysql: reader: nil database")
+		return backend.Provider{}, err
+	case o.readerSet && o.reader == db:
+		err := errors.New("quarrysql: reader: the writer's database; pass a read-only pool of its file, or no reader")
+		return backend.Provider{}, err
 	}
-	version, err := libraryVersion(ctx, db)
+	version, err := libraryVersion(ctx, db, false)
 	if err != nil {
 		return backend.Provider{}, err
 	}
-	err = checkVersion(version, need)
+	err = checkVersion(version, need, false)
 	if err != nil {
 		return backend.Provider{}, err
 	}
 	cfg := sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}
+	if o.readerSet {
+		err = checkReader(ctx, db, o.reader, need)
+		if err != nil {
+			return backend.Provider{}, err
+		}
+		cfg.Reader = database{db: o.reader}
+	}
 	if !o.skip {
 		cfg.Catalog = catalog{on: database{db: db}, timeout: o.catalog}
 		// A transaction holding a pool's only connection (max_open_conns
@@ -251,6 +291,49 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (ba
 	}
 	p := sqlexec.Provider(cfg)
 	return p, nil
+}
+
+// checkReader refuses reader as a reader handle beside db (Reader): a
+// SQLite older than need, or a pool whose main database is not db's file.
+func checkReader(ctx context.Context, db, reader *sql.DB, need string) error {
+	version, err := libraryVersion(ctx, reader, true)
+	if err != nil {
+		return err
+	}
+	err = checkVersion(version, need, true)
+	if err != nil {
+		return err
+	}
+	file, err := mainFile(ctx, db, false)
+	if err != nil {
+		return err
+	}
+	if file == "" {
+		err = errors.New("quarrysql: reader: the writer's database is in memory, which no other pool shares as a file; open no reader")
+		return err
+	}
+	readerFile, err := mainFile(ctx, reader, true)
+	if err != nil {
+		return err
+	}
+	if readerFile != file {
+		err = errors.New("quarrysql: reader: its main database is not the writer's file")
+		return err
+	}
+	return nil
+}
+
+// mainFile is the file of db's main database, "" for one in memory or
+// temporary (pragma_database_list); reader marks the reader handle's
+// database (handlePrefix).
+func mainFile(ctx context.Context, db *sql.DB, reader bool) (string, error) {
+	var file string
+	err := db.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file)
+	if err != nil {
+		err = fmt.Errorf("%sreading the main database's file: %w", handlePrefix(reader), err)
+		return "", err
+	}
+	return file, nil
 }
 
 // Tx is tx, a transaction the application began on the provider's

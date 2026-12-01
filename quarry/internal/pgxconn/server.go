@@ -43,6 +43,22 @@ func CheckServer(ctx context.Context, pool *pgxpool.Pool, name, want string) (st
 	return product, err
 }
 
+// ReaderPool refuses reader as the pool of a provider's reader handle
+// beside writer, its writer's, for the provider package name, before any
+// statement: a nil pool, and the writer's own, whose reads the provider
+// would report as a reader's.
+func ReaderPool(name string, writer, reader *pgxpool.Pool) error {
+	switch reader {
+	case nil:
+		err := fmt.Errorf("%s: reader: nil pool", name)
+		return err
+	case writer:
+		err := fmt.Errorf("%s: reader: the writer's pool; pass a replica's, or no reader", name)
+		return err
+	}
+	return nil
+}
+
 // checkProduct refuses, for the provider package name compiling for want, a
 // product another pgx provider compiles for.
 func checkProduct(name, want, product string) error {

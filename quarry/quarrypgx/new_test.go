@@ -13,9 +13,9 @@ import (
 	"github.com/ashtonian/pkg/quarry/quarrypgx"
 )
 
-// New refuses a nil pool, a settle timeout that is not positive and a
-// collation filter does not define before it sends any statement, so none
-// needs a server.
+// New refuses a nil pool, a settle timeout that is not positive, a
+// collation filter does not define, and a nil reader or one on its own
+// pool before it sends any statement, so none needs a server.
 func TestNew_RefusesBeforeAnyStatement(t *testing.T) {
 	_, err := quarrypgx.New(t.Context(), nil)
 	require.EqualError(t, err, "quarrypgx: nil pool")
@@ -36,4 +36,8 @@ func TestNew_RefusesBeforeAnyStatement(t *testing.T) {
 	}
 	_, err = quarrypgx.New(t.Context(), pool, quarrypgx.Collation(filter.PostgresCollation(9)))
 	require.EqualError(t, err, "quarrypgx: collation 9: no such collation")
+	_, err = quarrypgx.New(t.Context(), pool, quarrypgx.Reader(nil))
+	require.EqualError(t, err, "quarrypgx: reader: nil pool")
+	_, err = quarrypgx.New(t.Context(), pool, quarrypgx.Reader(pool))
+	require.EqualError(t, err, "quarrypgx: reader: the writer's pool; pass a replica's, or no reader")
 }

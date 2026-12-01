@@ -179,7 +179,9 @@ type GetResult[T any] struct {
 // error does not tell apart, so a caller outside the scope learns nothing
 // of the row. The row carries every field (List reads every column whatever
 // the mask names) and what req includes and expands of it; a nil req reads
-// the row alone. A key its columns cannot hold is ErrKeyInvalid.
+// the row alone. A key its columns cannot hold is ErrKeyInvalid. Outside a
+// transaction it reads on the provider's reader when it was opened with
+// one, unless the get asks for the writer (Primary).
 func (r *Resource[T]) Get(ctx context.Context, req *GetRequest, key Key, s Scope, opts ...GetOption) (Row[T], error) {
 	read, err := r.get(ctx, req, []Key{key}, s, opts, false)
 	if err != nil {
@@ -265,7 +267,7 @@ func (r *Resource[T]) get(ctx context.Context, req *GetRequest, keys []Key, s Sc
 		empty := getRead[T]{target: target, page: &filter.Page[T]{}}
 		return empty, nil
 	}
-	err = r.getOptions(&list.composed, opts)
+	reads, err := r.getOptions(&list.composed, opts)
 	if err != nil {
 		return getRead[T]{}, err
 	}
@@ -274,7 +276,7 @@ func (r *Resource[T]) get(ctx context.Context, req *GetRequest, keys []Key, s Sc
 		mask = newFieldMask(req.list.fields, req.list.members)
 		list.composed.Columns = r.maskColumns(req.list.fields, list.composed.List.Plan())
 	}
-	page, err := r.list(ctx, list.composed, list.expand)
+	page, err := r.list(ctx, reads, list.composed, list.expand)
 	if err != nil {
 		return getRead[T]{}, err
 	}

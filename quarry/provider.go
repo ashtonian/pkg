@@ -28,6 +28,9 @@ type Provider struct {
 	// the dialect's, unless the provider names its own.
 	storage backend.Storage
 	db      backend.DB
+	// reads runs the reads outside a transaction: the reader handle the
+	// provider was opened with, or db (backend.Provider.Reader).
+	reads backend.Reader
 	// capabilities are the operations the provider supports; the others
 	// are refused (supports).
 	capabilities backend.Capabilities
@@ -39,7 +42,10 @@ type Provider struct {
 // NewProvider is for quarry's provider packages, which open a provider for
 // an application (quarrysql.New, quarrypgx.New).
 func NewProvider(p backend.Provider) *Provider {
-	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, capabilities: p.Capabilities}
+	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, reads: p.Reader, capabilities: p.Capabilities}
+	if provider.reads == nil {
+		provider.reads = p.DB
+	}
 	if provider.storage == nil && p.Dialect != nil {
 		provider.storage = p.Dialect
 	}

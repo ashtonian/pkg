@@ -12,6 +12,9 @@ import (
 type Observing struct {
 	Provider string
 	Observer core.Observer
+	// Reader marks the stages of the provider's reader handle
+	// (core.Stage.Reader).
+	Reader bool
 }
 
 // NewObserving is the provider's observing of o; nil when o is nil.
@@ -21,6 +24,16 @@ func NewObserving(provider string, o core.Observer) *Observing {
 	}
 	observing := &Observing{Provider: provider, Observer: o}
 	return observing
+}
+
+// OnReader is o for the stages of the provider's reader handle; nil when
+// o is nil.
+func (o *Observing) OnReader() *Observing {
+	if o == nil {
+		return nil
+	}
+	reader := &Observing{Provider: o.Provider, Observer: o.Observer, Reader: true}
+	return reader
 }
 
 // Request is the first attempt of a request of operation name on table,
@@ -70,7 +83,7 @@ func (op Request) start(ctx context.Context, name core.StageName, relation strin
 	o := op.observing.Observer
 	s := &observedStage{observer: o, stage: core.Stage{
 		Provider: op.observing.Provider, Table: op.Table, Operation: op.Name, Attempt: op.Attempt,
-		StageDescription: core.DescribeStage(name, relation, args),
+		Reader: op.observing.Reader, StageDescription: core.DescribeStage(name, relation, args),
 	}}
 	s.ctx = o.StageStart(ctx, s.stage)
 	span := StageSpan{s: s}

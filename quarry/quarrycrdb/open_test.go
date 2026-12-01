@@ -87,9 +87,16 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"connections never idle out", func(c *Config) { c.MaxConnIdleTime = 0 }, "quarrycrdb: max_conn_idle_time: 0s: must be positive"},
 		{"no health check", func(c *Config) { c.HealthCheckPeriod = 0 }, "quarrycrdb: health_check_period: 0s: must be positive"},
 		{"no connect timeout", func(c *Config) { c.ConnectTimeout = 0 }, "quarrycrdb: connect_timeout: 0s: must be positive"},
+		{"a reader of another database", func(c *Config) { c.Reader.DSN = "./app.db" }, "quarrycrdb: reader.dsn: a sqlite connection string"},
+		{"a reader of another scheme", func(c *Config) { c.Reader.DSN = "mysql://app:" + secret + "@db/app" }, `quarrycrdb: reader.dsn: quarry: unsupported DSN: scheme "mysql"`},
+		{"the reader DSN's pool size", func(c *Config) { c.Reader.DSN = "cockroach://app:" + secret + "@replica/app?pool_max_conns=50" }, "quarrycrdb: reader.dsn: pool_max_conns: the pool is set by the reader.max_conns, reader.min_conns and other pool settings"},
+		{"no reader connection", func(c *Config) { c.Reader.MaxConns = 0 }, "quarrycrdb: reader.max_conns: 0: must be at least 1"},
+		{"more idle reader connections than its pool holds", func(c *Config) { c.Reader.MinConns = 11 }, "quarrycrdb: reader.min_conns: 11: must be from 0 to reader.max_conns (10)"},
+		{"reader connections that never expire", func(c *Config) { c.Reader.MaxConnLifetime = 0 }, "quarrycrdb: reader.max_conn_lifetime: 0s: must be positive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := configOn(t, "cockroach://app:"+secret+"@db:26257/app")
+			cfg.Reader.DSN = "cockroach://app:" + secret + "@replica:26257/app"
 			tc.edit(&cfg)
 			opened, err := Open(t.Context(), cfg)
 			require.ErrorContains(t, err, tc.want)
@@ -99,9 +106,9 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 	}
 }
 
-// New refuses a nil pool, a settle timeout that is not positive and a
-// retry policy out of range before it sends any statement, so none needs a
-// server.
+// New refuses a nil pool, a settle timeout that is not positive, a retry
+// policy out of range, and a nil reader or one on its own pool before it
+// sends any statement, so none needs a server.
 func TestNew_RefusesBeforeAnyStatement(t *testing.T) {
 	_, err := New(t.Context(), nil)
 	require.EqualError(t, err, "quarrycrdb: nil pool")
@@ -118,6 +125,23 @@ func TestNew_RefusesBeforeAnyStatement(t *testing.T) {
 	require.EqualError(t, err, "quarrycrdb: catalog timeout 0s: must be positive")
 	_, err = New(t.Context(), pool, Retries(RetryPolicy{MaxAttempts: 0, Backoff: time.Millisecond, MaxBackoff: time.Second}))
 	require.EqualError(t, err, "quarrycrdb: retry max attempts 0: must be at least 1")
+	_, err = New(t.Context(), pool, Reader(nil))
+	require.EqualError(t, err, "quarrycrdb: reader: nil pool")
+	_, err = New(t.Context(), pool, Reader(pool))
+	require.EqualError(t, err, "quarrycrdb: reader: the writer's pool; pass a replica's, or no reader")
+}
+
+// The reader's pool takes its own limits, and its DSN is read as the
+// writer's is.
+func TestConfig_ReaderPoolTakesItsOwnLimits(t *testing.T) {
+	cfg := configOn(t, "cockroach://app@db.example.com:26257/shop")
+	assert.Empty(t, cfg.Reader.DSN, "no reader by default")
+	assert.Equal(t, cfg.PoolSettings, cfg.Reader.PoolSettings, "a reader's limits default to the writer's")
+	cfg.Reader.MaxConns = 40
+	readerConfig, err := poolFor("crdb://app@replica.example.com:26257/shop", cfg.Reader.PoolSettings, "reader.")
+	require.NoError(t, err)
+	assert.Equal(t, "replica.example.com", readerConfig.ConnConfig.Host)
+	assert.Equal(t, int32(40), readerConfig.MaxConns)
 }
 
 // quarryprovider refuses a name the binary does not link, naming the ones
@@ -130,6 +154,7 @@ func TestChoice_RefusesAnotherName(t *testing.T) {
 // The provider runs on CockroachDB alone: a product quarry does not know is
 // refused too (pgxconn.CheckServer refuses PostgreSQL).
 func TestOnlyCockroachDB_RefusesAnotherProduct(t *testing.T) {
-	require.NoError(t, onlyCockroachDB("CockroachDB"))
-	require.EqualError(t, onlyCockroachDB("MySQL"), `quarrycrdb: the server is "MySQL", not CockroachDB`)
+	require.NoError(t, onlyCockroachDB("quarrycrdb", "CockroachDB"))
+	require.EqualError(t, onlyCockroachDB("quarrycrdb", "MySQL"), `quarrycrdb: the server is "MySQL", not CockroachDB`)
+	require.EqualError(t, onlyCockroachDB("quarrycrdb: reader", "MySQL"), `quarrycrdb: reader: the server is "MySQL", not CockroachDB`)
 }
