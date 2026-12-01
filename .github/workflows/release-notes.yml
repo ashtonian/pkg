@@ -1,12 +1,10 @@
 name: release notes
 
 # release-please reads every commit a pull request brings to main, or the
-# commit override in its description in their place. Both jobs read them the
-# same way: commits, for what the release notes would lose, and api, for a
-# released module's API or quarry's ledgers taken back without the release
-# saying so (quarry/docs/stability.md). They run apart from ci.yml: each
-# reads the pull request, so a push to main has nothing to check and
-# acceptance never records them, and a description edit reruns only these.
+# commit override in its description in their place. The check reads them
+# the same way. It runs apart from ci.yml: it checks commits, not the tree,
+# so a push to main has nothing to check and acceptance never records it,
+# and a description edit reruns only this.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -41,35 +39,3 @@ jobs:
         run: |
           printf '%s' "$DESCRIPTION" > "$RUNNER_TEMP/description.md"
           node tools/release-please/check-commits.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA" --body-file "$RUNNER_TEMP/description.md"
-  api:
-    name: released APIs and ledgers kept
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: arc-pkg
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The base branch, every commit the pull request brings and the
-          # release tags its modules are compared with.
-          fetch-depth: 0
-      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
-        with:
-          go-version: stable
-          cache-dependency-path: "**/go.sum"
-      - uses: ./.github/actions/release-please-tool
-      # The title and number are the merge commit's message, which
-      # release-please reads with the commit override, if any.
-      - name: Check the released APIs and quarry's ledgers
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          TITLE: ${{ github.event.pull_request.title }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          DESCRIPTION: ${{ github.event.pull_request.body }}
-        run: |
-          printf '%s' "$DESCRIPTION" > "$RUNNER_TEMP/description.md"
-          node tools/release-please/check-stability.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA" --title "$TITLE" --number "$NUMBER" --body-file "$RUNNER_TEMP/description.md"

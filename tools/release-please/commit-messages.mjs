@@ -1,8 +1,9 @@
 // What release-please leaves out of the release notes when it reads a commit
 // message: the rules the pull-request check (check-commits.mjs) fails on and
 // the release job warns about. README.md describes each rule.
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { commitMessages, commitOverride, refuseShallow, revertsWithin } from './first-parent.mjs';
+import { commitOverride, revertsWithin } from './first-parent.mjs';
 
 // parseConventionalCommits logs a parse error at debug level and keeps no
 // syntax tree, so each entry goes through the parser it calls, resolved from
@@ -76,9 +77,18 @@ const firstLine = text => text.split(/\r?\n/)[0];
 // are left out; so are commits a revert among them undid, and those reverts,
 // which the first-parent plugin reads as nothing.
 export function pullRequestCommits(repoDir, base, head) {
+  const git = (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', maxBuffer: 256 << 20 });
   // Without the merge base, the range would reach back to the shallow boundary.
-  refuseShallow(repoDir, `checking ${base}..${head} needs the whole history`);
-  const messageOf = commitMessages(repoDir, '--no-merges', '--reverse', `${base}..${head}`);
+  if (git('rev-parse', '--is-shallow-repository').trim() === 'true') {
+    throw new Error(`${repoDir} is a shallow clone; checking ${base}..${head} needs the whole history (fetch-depth: 0)`);
+  }
+  const messageOf = new Map();
+  const range = git('rev-list', '--no-merges', '--reverse', '--no-commit-header', '--format=%x00%H%x1f%B', `${base}..${head}`);
+  for (const record of range.split('\0')) {
+    const separator = record.indexOf('\x1f');
+    if (separator < 0) continue;
+    messageOf.set(record.slice(0, separator), record.slice(separator + 1).replace(/\n+$/, ''));
+  }
   const undone = revertsWithin(messageOf);
   return [...messageOf].filter(([sha]) => !undone.has(sha)).map(([sha, message]) => ({ sha, message }));
 }

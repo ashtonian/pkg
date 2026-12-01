@@ -31,7 +31,6 @@ updates:
       - /quarry/quarrypgx
       - /quarry/quarrysql
       - /state
-      - /tools/apicompat
       - /tools/doccheck
       - /tools/modarchive
     schedule:
