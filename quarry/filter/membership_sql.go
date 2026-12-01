@@ -25,15 +25,20 @@ func (b *SQLBuilder) buildMember(s *buildState, node *FilterNode) (string, error
 	if err != nil {
 		return "", err
 	}
-	t := core.TypeInfo{Type: node.Field.DataType, NumberKind: node.Field.NumberKind}
-	sub, err := b.lookupSQL(s, l, func(_ int, project string) string {
-		operand := keyOperand(b.dialect, keyField(l.Project, project, t))
-		return operand
-	})
+	t := core.TypeInfo{Type: node.Field.DataType, NumberKind: node.Field.NumberKind, Enum: node.Field.Enum}
+	ref, _ := node.Field.storedColumn()
+	left := core.KeyColumn{Table: ref.Table, Column: ref.Column, Expr: FieldExpr(b.dialect, node.Field)}
+	column := l.projected()[0]
+	right := core.KeyColumn{Table: l.Table, Column: column, Expr: quoteTable(b.dialect, l.Table) + "." + b.dialect.QuoteIdent(column)}
+	operand, projected, err := equatedOperands(b.dialect, left, right, t)
 	if err != nil {
 		return "", err
 	}
-	member := keyOperand(b.dialect, node.Field) + " IN " + sub
+	sub, err := b.lookupSQL(s, l, func(_ int, _ string) string { return projected })
+	if err != nil {
+		return "", err
+	}
+	member := operand + " IN " + sub
 	return member, nil
 }
 
@@ -167,7 +172,7 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 		condSQL := q(c.Column) + " IS NOT NULL"
 		return condSQL, nil
 	case LookupOpMember, LookupOpKeyMember:
-		condSQL, err := b.lookupMemberSQL(s, c, q)
+		condSQL, err := b.lookupMemberSQL(s, c, lookupTable, q)
 		return condSQL, err
 	case LookupOpKeyIn:
 		if len(c.Keys) == 0 {
@@ -192,29 +197,31 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 // its Columns, IN the inner lookup's projection. Typed (LookupCond.Types),
 // each column and its projected column compare as the type compares
 // (keyOperand); untyped, as stored.
-func (b *SQLBuilder) lookupMemberSQL(s *buildState, c *LookupCond, q func(column string) string) (string, error) {
+func (b *SQLBuilder) lookupMemberSQL(s *buildState, c *LookupCond, table string, q func(column string) string) (string, error) {
 	columns := c.Columns
 	if c.Op == LookupOpMember {
 		columns = []string{c.Column}
 	}
-	operand := func(i int, name, expr string) string {
-		if c.Types == nil {
-			return expr
-		}
-		operand := keyOperand(b.dialect, keyField(name, expr, c.Types[i]))
-		return operand
-	}
 	projected := c.Lookup.projected()
-	sub, err := b.lookupSQL(s, c.Lookup, func(i int, project string) string {
-		text := operand(i, projected[i], project)
-		return text
-	})
+	operands := make([]string, len(columns))
+	selected := make([]string, len(columns))
+	for i, column := range columns {
+		t := core.TypeInfo{Type: core.FieldTypeString}
+		if c.Types != nil {
+			t = c.Types[i]
+		}
+		left := core.KeyColumn{Table: table, Column: column, Expr: q(column)}
+		right := core.KeyColumn{Table: c.Lookup.Table, Column: projected[i],
+			Expr: quoteTable(b.dialect, c.Lookup.Table) + "." + b.dialect.QuoteIdent(projected[i])}
+		var err error
+		operands[i], selected[i], err = equatedOperands(b.dialect, left, right, t)
+		if err != nil {
+			return "", err
+		}
+	}
+	sub, err := b.lookupSQL(s, c.Lookup, func(i int, _ string) string { return selected[i] })
 	if err != nil {
 		return "", err
-	}
-	operands := make([]string, len(columns))
-	for i, column := range columns {
-		operands[i] = operand(i, column, q(column))
 	}
 	if len(operands) == 1 {
 		memberSQL := operands[0] + " IN " + sub

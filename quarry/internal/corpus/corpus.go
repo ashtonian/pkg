@@ -125,6 +125,7 @@ func sqlCases() []sqlCase {
 		{name: "JSONIntegerEdges_SameRowsOnEveryBackend", run: jsonIntegerEdgesSameRowsOnEveryBackend},
 		{name: "LookupSets", run: lookupSets},
 		{name: "MembershipMatrix", covers: []Capability{Memberships}, run: membershipMatrix},
+		{name: "Membership_ColumnTypes", only: []Kind{Postgres, Cockroach}, run: membershipColumnTypes},
 		{name: "NullOperands", run: nullOperands},
 		{name: "PathMatrix", covers: []Capability{JSONPaths}, run: pathMatrix},
 		{name: "PolicyMatrix", covers: []Capability{FieldPolicies}, run: policyMatrix},
