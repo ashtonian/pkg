@@ -97,8 +97,9 @@ class ReleaseChecks(unittest.TestCase):
             ("quarry/internal/dialect/dialect.go",): ["quarry-release-check", "docs-check"],
             ("quarry/sdk/ts/src/client.ts", "quarry/README.md"): ["quarry-release-check", "docs-check"],
             # quarry/client is a module of its own; quarry's tests read the
-            # requests it records in quarry's testdata.
-            ("quarry/client/page.go",): ["quarry-client-release-check", "docs-check"],
+            # requests it records in quarry's testdata. The resource client's
+            # check archives it beside its own.
+            ("quarry/client/page.go",): ["quarry-client-release-check", "quarryclient-release-check", "docs-check"],
             ("tools/check-quarry-client-release.sh",): ["quarry-client-release-check"],
             # The resource client is a module of its own, nested in the
             # client's, requiring the client's release.

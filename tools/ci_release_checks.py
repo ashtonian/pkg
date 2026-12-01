@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Select the release checks a change requires, from go-ci-actions scope's result.
 
-Each release check reads only its module's tree, its own script and the archive
-tooling, with every other dependency at the version its go.mod requires, so a
-change runs the checks of the module trees it touches. The scope selects the
+Each release check reads only its module's tree, its own script, the archive
+tooling and the trees of the modules it archives beside its own, with every
+other dependency at the version its go.mod requires, so a change runs the
+checks of the module trees it touches. The scope selects the
 jobs; this narrows the modules job to those checks, drops it when none is
 selected, and adds lint when the cookbook check runs, since the cookbook lints
 with it.
@@ -48,6 +49,12 @@ NESTED = {
     "quarry-release-check": ("quarry/examples/server/", "quarry/client/"),
     "quarry-client-release-check": ("quarry/client/quarryclient/",),
 }
+# Modules a check archives from the working tree beside its own, since its
+# module requires them at the version they release with it: each tree, and
+# the modules nested in it, which that archive does not hold.
+ARCHIVED = {
+    "quarryclient-release-check": {"quarry/client/": ("quarry/client/quarryclient/",)},
+}
 # Prose outside every module, and the scripts only their own job runs: the
 # quarry benchmarks' and the SDK's.
 UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh"}
@@ -62,6 +69,9 @@ JOBS = VALIDATION_JOBS + ("quarry-benchmarks",)
 
 
 def reads(check, path):
+    for tree, nested in ARCHIVED.get(check, {}).items():
+        if path.startswith(tree) and not any(path.startswith(n) for n in nested):
+            return True
     if any(path.startswith(nested) for nested in NESTED.get(check, ())):
         return False
     return any(path == tree or path.startswith(tree) for tree in CHECKS[check])
