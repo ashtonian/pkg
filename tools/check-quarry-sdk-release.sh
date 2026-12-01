@@ -110,7 +110,7 @@ scoped<Products>({ price: 20 });
 const page: ListResult<Product> = {
   items: [], page_info: { has_next_page: false, has_prev_page: false },
 };
-if (page.items.length || SCHEMA_VERSION !== 1) throw new Error("schema/page contract");
+if (page.items.length || SCHEMA_VERSION !== 2) throw new Error("schema/page contract");
 if (typeof ApiError !== "function" || typeof validatePatch !== "function") throw new Error("public subpath exports");
 TS
 node "$sdk/node_modules/typescript/bin/tsc6" -p tsconfig.json --noEmit
