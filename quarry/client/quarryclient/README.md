@@ -2,9 +2,16 @@
 
 ## Overview
 
-The Go resource client of a quarry server: it sends the requests [`quarry/client`](../README.md) builds and decodes their answers, over an `*http.Client` built with [`httpx`](../../../httpx/README.md). A generated Go SDK emits a resource's row, merge-patch and catalog types and binds the resource to a `Client`; everything between a typed call and the server's answer is here, once, instead of in every SDK.
+The Go resource client of a quarry server: it sends the requests [`quarry/client`](../README.md) builds and decodes their answers, over an `*http.Client` built with [`httpx`](../../../httpx/README.md). A generated Go SDK emits a resource's row, create, merge-patch and catalog types and binds the resource to a `Client`; everything between a typed call and the server's answer is here, once, instead of in every SDK.
 
-A `Client` serves the routes quarry defines for a collection: a list (a GET with the query, or the same request as a POST body once the URL would pass `Config.MaxURLLength`), a walk over its pages, its facets, a merge patch or JSON Patch of one row or of a batch, and the resource's schema document. `Do` sends any other route, quarry's (a create, a get, a replace, a delete, a restore) or one the application serves beside them (an action), through the same transport, encoding and error decoding, with the header fields the call names (`Call.Header`: an `If-Match`, a `Prefer`).
+A `Client` serves the routes quarry defines for a collection ([exchange](../../exchange/README.md#routes)):
+
+- a list (a GET with the query, or the same request as a POST body once the URL would pass `Config.MaxURLLength`), a walk over its pages, and its facets;
+- a get of one row with its includes, mask and expansions, and its `ETag`;
+- a create of one row or of a batch, a replace, a merge patch or JSON Patch of one row or of a batch, a delete of one row or of a batch, and a restore;
+- the resource's schema document.
+
+A write of one row holds to the `IfMatch` it is given, the `ETag` a get or a write of the row answered, so it never writes over a state its caller did not read. `Do` sends any other route, one the application serves beside quarry's (an action) or one of quarry's with a header field the methods do not send (a `Prefer`), through the same transport, encoding and error decoding, with the header fields the call names (`Call.Header`).
 
 It is a module of its own, `github.com/ashtonian/pkg/quarry/client/quarryclient`, released with quarry at its version and requiring `quarry/client` at that version, the released `httpx`, and nothing of the quarry server: a program that imports it links the client's wire types, httpx's transports and httpx's two dependencies (`github.com/sony/gobreaker/v2`, `golang.org/x/time`), and no quarry server package. Its tests replay the exchanges quarry records from its handlers, and the [example server](../../examples/server/README.md) drives it on every provider ([Testing](#testing)).
 
@@ -33,6 +40,14 @@ type Device struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
+}
+
+// DeviceCreate is the devices resource's create body: the key and the
+// required member, and a member the create may leave to its default.
+type DeviceCreate struct {
+	ID      string                `json:"id"`
+	Name    string                `json:"name"`
+	Enabled client.Nullable[bool] `json:"enabled,omitzero"`
 }
 
 // DevicePatch is the devices resource's merge patch: a member per patchable
@@ -69,7 +84,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	devices, err := quarryclient.NewClient[Device, DevicePatch](api, "devices")
+	devices, err := quarryclient.NewClient[Device, DeviceCreate, DevicePatch](api, "devices")
 	if err != nil {
 		return err
 	}
@@ -92,11 +107,30 @@ func run(ctx context.Context) error {
 		}
 	}
 
-	// PATCH /api/devices/d1 with {"name":"pump-7"}.
-	answer, err := devices.Patch(ctx, quarryclient.Key{"d1"}, DevicePatch{Name: client.Set("pump-7")})
-	if errors.Is(err, client.CodePatchValueInvalid) {
-		return fmt.Errorf("the server refused the new name: %w", err)
+	// POST /api/devices with {"id":"d1","name":"pump-1"}.
+	made, err := devices.Create(ctx, DeviceCreate{ID: "d1", Name: "pump-1"})
+	if errors.Is(err, client.CodeConflict) {
+		return fmt.Errorf("d1 exists already: %w", err)
 	}
+	if err != nil {
+		return err
+	}
+	fmt.Println(made.Location)
+
+	// GET /api/devices/d1, then PUT it back renamed, only if no one wrote it
+	// since (If-Match).
+	d, err := devices.Get(ctx, quarryclient.Key{"d1"}, client.GetParams{})
+	if err != nil {
+		return err
+	}
+	d.Item.Name = "pump-7"
+	_, err = devices.Replace(ctx, quarryclient.Key{"d1"}, d.Item, quarryclient.IfMatch(d.ETag))
+	if errors.Is(err, client.CodePreconditionFailed) {
+		return fmt.Errorf("d1 changed since it was read: %w", err)
+	}
+
+	// PATCH /api/devices/d1 with {"enabled":false}.
+	answer, err := devices.Patch(ctx, quarryclient.Key{"d1"}, DevicePatch{Enabled: client.Set(false)})
 	refused, ok := errors.AsType[*client.Error](err)
 	if ok {
 		return fmt.Errorf("HTTP %d, code %s: %s", refused.Status, refused.Code, refused.Message)
@@ -118,18 +152,29 @@ A collection's path is below `Config.BaseURL`: `NewClient(api, "devices")`, or `
 | `Client.List` | `GET {collection}?{ListParams.Values}`; once that URL is longer than `Config.MaxURLLength`, `POST {collection}/query` with `ListParams.Body` as `application/json` | `client.Page[T]` |
 | `Client.Pages` | `List`, then `List` again with each page's `end_cursor` as the cursor while `has_next_page` is true | `iter.Seq2[client.Page[T], error]` |
 | `Client.Facets` | `List` of `{facets, filter, search, include_deleted}` with `NoRows` (`page_size=0`): a GET, or past `Config.MaxURLLength` a POST to `{collection}/query` | `client.FacetsAnswer` |
-| `Client.Patch` | `PATCH {collection}/{client.ItemPath(key…)}`, the merge patch as `application/json` | `client.PatchAnswer[T]` |
-| `Client.PatchOps` | The same path, the JSON Patch as `application/json-patch+json` | `client.PatchAnswer[T]` |
+| `Client.Get` | `GET {collection}/{client.ItemPath(key…)}?{GetParams.Values}` | `client.Row[T]`, its `ETag` from the answer's |
+| `Client.Create` | `POST {collection}`, the create body as `application/json` | `client.CreateAnswer[T]`, its `ETag` and `Location` from the answer's |
+| `Client.CreateMany` | `POST {collection}`, the bodies as a JSON array | `client.CreateAnswer[T]`, the rows in the request's order |
+| `Client.Replace` | `PUT {collection}/{client.ItemPath(key…)}`, the row as `application/json` | `client.PatchAnswer[T]`, its `ETag` |
+| `Client.Patch` | `PATCH {collection}/{client.ItemPath(key…)}`, the merge patch as `application/json` | `client.PatchAnswer[T]`, its `ETag` |
+| `Client.PatchOps` | The same path, the JSON Patch as `application/json-patch+json` | `client.PatchAnswer[T]`, its `ETag` |
 | `Client.PatchMany` | `PATCH {collection}?id[]=…&id[]=…`, the merge patch as `application/json` | `client.PatchAnswer[T]`, its `Failed` the ids that updated no row |
 | `Client.PatchManyOps` | The same query, the JSON Patch as `application/json-patch+json` | `client.PatchAnswer[T]` |
+| `Client.Delete` | `DELETE {collection}/{client.ItemPath(key…)}` | `client.DeleteAnswer[T]` |
+| `Client.DeleteMany` | `DELETE {collection}?id[]=…&id[]=…` | `client.DeleteAnswer[T]`, its `Failed` the ids that reached no row |
+| `Client.Restore` | `POST {collection}/{client.ItemPath(key…)}/restore` | `client.PatchAnswer[T]`, its `ETag` |
 | `Client.Schema` | `GET {SchemaPrefix}/schemas/{schema name}` | `client.Schema` |
 | `API.Schemas` | `GET {SchemaPrefix}/schemas` | `client.SchemaList` |
 | `Client.Do` | Any method to `Call.Path` below the collection, or below a row when the key is not nil; `Call.Query`; `Call.Header`; `Call.Body` as `application/json` | Decoded into `out`; `out` nil reads no body |
 | `API.Do` | Any method to `Call.Path` below the base URL | As `Client.Do` |
 
-Every request carries `Accept: application/json`. A merge patch travels as `application/json`, which quarry's patch route reads as a merge patch beside `application/merge-patch+json` (`Resource.ParsePatchRequest`), as the TypeScript SDK sends it and quarry records it. A key value is one path segment, escaped on its own: `Key{"w1", "a/b"}` is `{collection}/w1/a%2Fb`. A batch's ids travel as `id[]` parameters in the URL whatever `Config.MaxURLLength` says, as the route has no body form for them, and each id is the value of a key of one column. The schema name is the path's last segment unless `WithSchemaName` names it, for a collection served under a path other than its registry name.
+`Replace`, `Patch`, `PatchOps` and `Delete` take `IfMatch(etag)`, which sends `If-Match` with the tag as the server sent it: the write is made only while the row holds that state, and is refused 412 (`client.CodePreconditionFailed`) with nothing written otherwise; `IfMatch("*")` asserts only that the row exists. Given more than once it names several states, any of which the write holds to. A server that requires preconditions (`exchange.RequirePreconditions`) answers a write without one 428 (`client.CodePreconditionRequired`). A row read from routes that tag no rows has no `ETag`, and `IfMatch("")` is `ErrNoETag` before anything is sent. `Restore` takes none: a deleted row is outside every read, so no tag a client holds names its state.
 
-A list's includes and expansions (`ListParams.Include`, `Expand`, `ExpandFields`) travel with its other parameters, in the query or the POST body. The page answers them in `Relations`, `Truncated` and `Expanded`: `page.Relations[relation][owner]` names an item's related keys, and `client.ExpandedRows[U](page, relation)` decodes the expanded rows by those keys into `U`, the target's row type or a narrower one for the relation's mask.
+`Replace` sends `T` whole, as a get answers it: read the row whole, not under a field mask, since a member the type holds is written as it holds it and one the body leaves out is reset. A row type holding a member the service fills, which no column stores, cannot be sent whole: the server refuses the member (`client.CodeMemberNotWritable`), so such a resource is replaced through `Do` with a body of its own.
+
+Every request carries `Accept: application/json`. A merge patch travels as `application/json`, which quarry's patch route reads as a merge patch beside `application/merge-patch+json` (`Resource.ParsePatchRequest`), as the TypeScript SDK sends it and quarry records it. A key value is one path segment, escaped on its own: `Key{"w1", "a/b"}` is `{collection}/w1/a%2Fb`. A batch's ids (`PatchMany`, `DeleteMany`) travel as `id[]` parameters in the URL whatever `Config.MaxURLLength` says, as the route has no body form for them, and each id is the value of a key of one column; a batch of no ids, or a `CreateMany` of no rows, is refused before anything is sent. The schema name is the path's last segment unless `WithSchemaName` names it, for a collection served under a path other than its registry name.
+
+A list's includes and expansions (`ListParams.Include`, `Expand`, `ExpandFields`) travel with its other parameters, in the query or the POST body. The page answers them in `Relations`, `Truncated` and `Expanded`: `page.Relations[relation][owner]` names an item's related keys, and `client.ExpandedRows[U](page, relation)` decodes the expanded rows by those keys into `U`, the target's row type or a narrower one for the relation's mask. A get's (`GetParams`) come back on the row: `row.Relations[relation]` and `client.ExpandedRowsOf[U](row.Expanded, relation)`.
 
 `Client.Schema` reads the whole document on each call and keeps none, so it sends no `If-None-Match`; a caller that caches documents keys them by `Resource` and `Revision`. A server whose grammar differs per request (quarry's `RegisterResourceViews`) answers the document of the view the request picks, by what the `*http.Client`'s transport sends (its credentials, a tenant header), and parses the same client's lists against that view.
 
@@ -139,11 +184,12 @@ A list's includes and expansions (`ListParams.Include`, `Expand`, `ExpandFields`
 
 | Error | When | Match with |
 |---|---|---|
-| `*client.Error` | The server answered a status outside 2xx: its status and quarry's error body (`client.DecodeError`), or only the status when the body is not quarry's (a proxy, a load balancer) | `errors.As`; its code with `errors.Is(err, client.CodeUnknownField)` |
+| `*client.Error` | The server answered a status outside 2xx: its status and quarry's error body (`client.DecodeError`), or only the status when the body is not quarry's (a proxy, a load balancer). The writes' codes: `CodeNotFound` (404, a key the scope reaches no row with), `CodeConflict` (409, a key or a unique value another row holds; `Details["constraint"]` names a declared constraint), `CodePreconditionFailed` (412), `CodePreconditionRequired` (428), `CodeRequiredMember` and `CodeMemberNotWritable` (a create or replace body the resource refuses), `CodeStoredValueDiffers` (a replace changing a member it does not write), `CodeTooManyCreateRows` and `CodeDuplicateBatchRows` (a batch create; `Index` names the row) | `errors.As`; its code with `errors.Is(err, client.CodeUnknownField)` |
 | `*ResponseError` | A 2xx answer the call cannot read: no body where it reads one (a 204 included), a body past `Config.MaxResponseBytes` (its `Err` is `httpx.ErrResponseTooLarge`), a body that is not JSON, a document without the members the call reads (a page's `items` and `page_info.has_next_page`, a patch answer's `updated`, a facets answer's `facets` object, a schema list's `schemas`), one that does not decode into the call's type, or a walk whose cursors would not advance | `errors.As`; the cause with `errors.Is` / `errors.As` on its `Err` |
 | `*SchemaResourceError` | The schema route answered the document of another resource than the one asked for: `WithSchemaName` or `Config.SchemaPrefix` points at another route | `errors.As` |
 | `*client.SchemaVersionError` | A schema document in a format version `quarry/client` does not read, inside a `*ResponseError` | `errors.As` |
 | `client.ErrKeyValue`, the filter and operation errors | What `quarry/client` refuses to build (`client.Filter.Err`, `client.Operation.Err`, a key value with no path text); nothing is sent | `errors.Is` |
+| `ErrNoETag` | `IfMatch("")`: the row was read from routes that tag no rows; nothing is sent | `errors.Is` |
 | The transport's error | The `*http.Client` failed the request: a dial or TLS failure, the context's deadline, an httpx layer's error (`httpx.ErrCircuitOpen`, `httpx.ErrRateLimited`) | `errors.Is` |
 
 Every error names the call's method and URL without its query: the query holds filter and search text, and the URL errors of `net/http` that would repeat it are unwrapped to their cause.
@@ -152,8 +198,9 @@ Every error names the call's method and URL without its query: the query holds f
 
 A generator emits, per resource, the types [`quarry/client`'s generator notes](../README.md#for-generated-sdks) list (the catalog, the row type, the merge-patch struct and the key's columns) and a binding over this module:
 
-- **A constructor** per resource: `quarryclient.NewClient[Row, RowPatch](api, path)`, with `WithSchemaName` when the collection's path does not end in its registry name.
-- **Typed calls** that forward to the `Client`: `List`, `Pages`, `Facets`, `Patch`, `PatchMany`, `PatchOps`, `PatchManyOps` and `Schema`, keyed by `Key` in the schema document's `key` order.
+- **A create struct** per resource, from the schema document's `create` section: a member per entry, a `required` one (and the key, when `key_source` is `client`) as its value, every other one a `client.Nullable` tagged `omitzero`, so a member left out takes its `default`.
+- **A constructor** per resource: `quarryclient.NewClient[Row, RowCreate, RowPatch](api, path)`, with `WithSchemaName` when the collection's path does not end in its registry name.
+- **Typed calls** that forward to the `Client`: `List`, `Pages`, `Facets`, `Get`, `Create`, `CreateMany`, `Replace`, `Patch`, `PatchMany`, `PatchOps`, `PatchManyOps`, `Delete`, `DeleteMany`, `Restore` and `Schema`, keyed by `Key` in the schema document's `key` order, for the verbs the schema document's `operations` lists.
 - **Typed expansions**: for each relation the schema document marks `expandable`, a reader of a page's rows over `client.ExpandedRows`, typed by the target resource's row type, or by a narrower type when the SDK offers the relation's mask (`ExpandFields`).
 - **The application's routes** through `Client.Do` and `API.Do`, which keeps their encoding, error decoding and transport the same as quarry's.
 
@@ -163,8 +210,11 @@ The SDK takes the `Config` and `*http.Client` from its caller, so the applicatio
 
 - `Config` — where the API is and how much of an answer a call reads
 - `API`, `NewAPI` — the server's API on an `*http.Client`; `API.Schemas`, `API.Do`
-- `Client[T, P]`, `NewClient`, `ClientOption`, `WithSchemaName` — one collection; `Client.List`, `Client.Pages`, `Client.Facets`, `Client.Schema`, `Client.Do`
+- `Client[T, C, P]`, `NewClient`, `ClientOption`, `WithSchemaName` — one collection; `Client.List`, `Client.Pages`, `Client.Facets`, `Client.Schema`, `Client.Do`
+- `Client.Get` — one row, with its includes, mask and expansions (`client.GetParams`), and its `ETag`
+- `Client.Create`, `Client.CreateMany`, `Client.Replace`, `Client.Delete`, `Client.DeleteMany`, `Client.Restore` — the writes of one row or a batch
 - `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps` — merge patches and JSON Patch documents, of one row or a batch
+- `WriteOption`, `IfMatch`, `ErrNoETag` — a one-row write's precondition
 - `Key` — a row's key, a value per key column
 - `FacetParams` — what a facets request counts
 - `Call`, `ErrCallHeader` — a request `Do` sends: its path, query, header fields and body; a `Header` naming `Accept` or `Content-Type`, which the call sets itself, is refused
@@ -208,8 +258,8 @@ From the repository root, `make test-quarry-client` runs this module's tests wit
 
 ## Testing
 
-- `wire_test.go` replays `../../testdata/sdk_wire.json`, the exchanges quarry records from its handlers on every engine, as a server: each request the client sends must be a recorded one (method, escaped path, query, content type and JSON body), and each recorded answer decodes into the call's type. It walks the recorded pages through `Pages`, sends the recorded list as a POST once the URL passes `MaxURLLength`, patches a row of a composite key, reads the facets, the schemas and the recorded refusals, and, through a transport that sends the recorded view header, the view's schema document and a list on its declared path. It lists the recorded expansion over both transports and decodes its rows with `client.ExpandedRows`. A request matches only with the headers the recording names as it names them. Every recorded exchange is sent at least once but the conditional GET, which the client never sends. A module ZIP does not carry quarry's testdata, so outside the repository the test skips.
-- `client_test.go` holds the client to what no recorded exchange shows: the configuration `NewAPI` refuses, answers that are not the call's (no body, not JSON, the wrong shape, past the bound, another resource's schema document, an unknown schema version), refused requests with and without quarry's body, walks whose cursors would not advance, what is refused before anything is sent, the patch bodies and content types, `Do`'s requests, a call ending with its context, and the POST fallback's bound.
+- `wire_test.go` replays `../../testdata/sdk_wire.json`, the exchanges quarry records from its handlers on every engine, as a server: each request the client sends must be a recorded one (method, escaped path, query, content type and JSON body), and each recorded answer decodes into the call's type. It walks the recorded pages through `Pages`, sends the recorded list as a POST once the URL passes `MaxURLLength`, patches a row of a composite key, reads the facets, the schemas and the recorded refusals, and, through a transport that sends the recorded view header, the view's schema document and a list on its declared path. It lists the recorded expansion over both transports and decodes its rows with `client.ExpandedRows`. It sends the recorded reads and writes of one row through the typed methods (a get, masked and of a missing row; creates of one row, of a batch and of a key held already; a replace under the create's `ETag` and under that tag once stale; deletes of one row and of a batch; a restore), each answer with the `ETag` and `Location` the method reads. A request matches only with the headers the recording names as it names them. Every recorded exchange is sent at least once but the conditional GET, which the client never sends. A module ZIP does not carry quarry's testdata, so outside the repository the test skips.
+- `client_test.go` holds the client to what no recorded exchange shows: `IfMatch`'s header and `ErrNoETag`, empty batches, the configuration `NewAPI` refuses, answers that are not the call's (no body, not JSON, the wrong shape, past the bound, another resource's schema document, an unknown schema version), refused requests with and without quarry's body, walks whose cursors would not advance, what is refused before anything is sent, the patch bodies and content types, `Do`'s requests, a call ending with its context, and the POST fallback's bound.
 - `../../examples/server/client_integration_test.go` drives the client against the example server on SQLite, PostgreSQL and the memory provider: page walks over both transports, facets, merge patches and JSON Patches of a row and a batch, the schema routes, coded errors, `Do`, and `Config` loaded through `pkg/config`.
 
 ## Operations
@@ -236,8 +286,9 @@ Credentials are the transport's: `httpx.WithAuth` binds a provider to the API's 
 | `doc.go` | Package overview |
 | `api.go` | `Config`, `API`, `NewAPI`, `Call`, `ErrCallHeader`, `API.Do`, `API.Schemas`: the base URL, its validation, sending a request and reading its answer within the bound |
 | `client.go` | `Client`, `NewClient`, `ClientOption`, `WithSchemaName`, `FacetParams`: lists with the POST fallback, the page walk, facets, the schema document, `Client.Do` |
-| `patch.go` | `Key`, `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps`: a row's or a batch's merge patch or JSON Patch |
-| `shape.go` | The members each answer must hold before it decodes: a page, a patch answer, a facets answer, a schema list |
+| `write.go` | `Client.Get`, `Client.Create`, `Client.CreateMany`, `Client.Replace`, `Client.Delete`, `Client.DeleteMany`, `Client.Restore`, `WriteOption`, `IfMatch`, `ErrNoETag`: a row's reads and writes, their preconditions and the header fields their answers carry |
+| `patch.go` | `Key`, `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps`: a row's or a batch's merge patch or JSON Patch; the `id[]` query of a batch |
+| `shape.go` | The members each answer must hold before it decodes: a row, a page, a create, patch or delete answer, a facets answer, a schema list |
 | `errors.go` | `ResponseError`, `SchemaResourceError` |
 | `../../../tools/check-quarryclient-release.sh` | The candidate archive in a fresh consumer against the released requirements: module graph, linked modules, tests, the quick start and tidiness |
 

@@ -176,6 +176,8 @@ jobs:
               "gitx/README.md": ["./gitx/cmd/mergeinserts"],
               "quarry/testdata/filter_conformance.json": ["./quarry/filter", "./quarry/client"],
               "quarry/testdata/patch_conformance.json": ["./quarry/client"],
+              "quarry/testdata/create_conformance.json": ["./quarry/client"],
+              "quarry/testdata/replace_conformance.json": ["./quarry/client"],
               "quarry/testdata/sdk_wire.json": ["./quarry/client", "./quarry/client/quarryclient", "./quarry/quarrypgx", "./quarry/quarrysql"],
               "quarry/testdata/error_codes.json": ["./quarry/client"],
               "quarry/testdata/schema_document.json": ["./quarry/client"],

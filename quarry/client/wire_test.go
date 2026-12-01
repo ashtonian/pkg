@@ -176,7 +176,7 @@ func TestWire_AnswersRoundTrip(t *testing.T) {
 				must(t, json.Unmarshal(body, &counts))
 				checkDeep(t, page.Facets, counts.Facets, "FacetsAnswer reads the page's facets")
 			case kindRow:
-				roundTrip[map[string]json.RawMessage](t, name, body)
+				roundTrip[Row[json.RawMessage]](t, name, body)
 			case kindCreate:
 				roundTrip[CreateAnswer[json.RawMessage]](t, name, body)
 			case kindPatch:
@@ -296,6 +296,15 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		checkDeep(t, call(exchange).Request.Query, q, exchange)
 	}
 
+	gets := map[string]GetParams{
+		"get":          {},
+		"get_masked":   {Fields: []string{"name"}},
+		"get_expanded": {Include: []string{"tags"}, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}},
+	}
+	for exchange, params := range gets {
+		check(t, call(exchange).Request.Query.Encode(), params.Values().Encode(), exchange)
+	}
+
 	facets := ListParams{Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true}
 	for exchange, params := range map[string]ListParams{"list_post": filtered, "list_expanded_post": expanded, "facets_post": facets} {
 		body, err := params.Body()
@@ -311,7 +320,7 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		key    []any
 		action string
 	}{
-		"get": {[]any{"b"}, ""}, "replace": {[]any{"f"}, ""}, "delete": {[]any{"f"}, ""},
+		"get": {[]any{"b"}, ""}, "get_expanded": {[]any{"b"}, ""}, "replace": {[]any{"f"}, ""}, "delete": {[]any{"f"}, ""},
 		"delete_composite_key":  {[]any{"w2", "a/b"}, ""},
 		"restore_composite_key": {[]any{"w2", "a/b"}, "/restore"},
 	}
@@ -383,6 +392,15 @@ func TestWire_AnswersDecodeIntoTheirTypes(t *testing.T) {
 	if err == nil {
 		t.Error("a part decoded as an int")
 	}
+
+	var row Row[wireItem]
+	must(t, json.Unmarshal(wire.Exchanges["get_expanded"].Response.Body, &row))
+	check(t, "b", row.Item.ID)
+	rowParts, err := ExpandedRowsOf[partState](row.Expanded, "parts")
+	must(t, err)
+	checkDeep(t, map[string]partState{"p1": {"ok"}, "p2": {"worn"}}, rowParts)
+	checkDeep(t, []string{"p1", "p2"}, row.Relations["parts"])
+	checkDeep(t, []string{"parts", "tags"}, row.Truncated, "b has more of each than the server carries")
 
 	var empty Page[wireItem]
 	must(t, json.Unmarshal(wire.Exchanges["list_empty"].Response.Body, &empty))

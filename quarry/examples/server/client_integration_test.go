@@ -58,9 +58,9 @@ func apiAt(t *testing.T, srv *apiServer, path string, cfg quarryclient.Config) *
 
 // productsAt is the products collection of the example at srv, the API at
 // its /api with cfg's other settings.
-func productsAt(t *testing.T, srv *apiServer, cfg quarryclient.Config) *quarryclient.Client[Product, productPatch] {
+func productsAt(t *testing.T, srv *apiServer, cfg quarryclient.Config) *quarryclient.Client[Product, Product, productPatch] {
 	t.Helper()
-	products, err := quarryclient.NewClient[Product, productPatch](apiAt(t, srv, "/api", cfg), "products")
+	products, err := quarryclient.NewClient[Product, Product, productPatch](apiAt(t, srv, "/api", cfg), "products")
 	require.NoError(t, err)
 	return products
 }
@@ -74,7 +74,7 @@ func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
 	assert.Equal(t, quarryclient.Config{BaseURL: srv.URL + "/api", MaxURLLength: 2048, MaxResponseBytes: 10 << 20}, *cfg)
 	api, err := quarryclient.NewAPI(*cfg, srv.httpClient())
 	require.NoError(t, err)
-	products, err := quarryclient.NewClient[Product, productPatch](api, "products")
+	products, err := quarryclient.NewClient[Product, Product, productPatch](api, "products")
 	require.NoError(t, err)
 	page, err := products.List(t.Context(), client.ListParams{PageSize: 1})
 	require.NoError(t, err)
@@ -180,7 +180,7 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		require.Len(t, list.Schemas, 2, "the products and the suppliers")
 		assert.Equal(t, doc, list.Schemas[0])
 		assert.Equal(t, "suppliers", list.Schemas[1].Resource)
-		gadgets, err := quarryclient.NewClient[Product, productPatch](apiAt(t, srv, "/api", quarryclient.Config{}), "products", quarryclient.WithSchemaName("gadgets"))
+		gadgets, err := quarryclient.NewClient[Product, Product, productPatch](apiAt(t, srv, "/api", quarryclient.Config{}), "products", quarryclient.WithSchemaName("gadgets"))
 		require.NoError(t, err)
 		_, err = gadgets.Schema(ctx)
 		assert.ErrorIs(t, err, client.CodeSchemaNotFound, "no resource is registered as gadgets")

@@ -116,12 +116,8 @@ func (p ListParams) Values() (url.Values, error) {
 	}
 	setNonEmpty(q, paramSearch, p.Search)
 	setNonEmpty(q, paramFacets, strings.Join(p.Facets, ","))
-	setNonEmpty(q, paramInclude, strings.Join(p.Include, ","))
-	setNonEmpty(q, paramFields, strings.Join(p.Fields, ","))
-	setNonEmpty(q, paramExpand, strings.Join(p.Expand, ","))
-	for relation, fields := range p.ExpandFields {
-		setNonEmpty(q, expandFieldsParam(relation), strings.Join(fields, ","))
-	}
+	rows := GetParams{Include: p.Include, Fields: p.Fields, Expand: p.Expand, ExpandFields: p.ExpandFields}
+	rows.setOn(q)
 	return q, nil
 }
 

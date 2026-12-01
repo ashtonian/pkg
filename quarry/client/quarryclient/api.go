@@ -217,10 +217,10 @@ func (r request) unread(status int, reason string, err error) error {
 	return unread
 }
 
-// call sends r and reads its answer. A 2xx body decodes into out once shape,
-// if any, accepts it; out nil reads no body. Any other status is the
-// *client.Error its body holds.
-func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
+// call sends r and reads its answer, returning its header. A 2xx body
+// decodes into out once shape, if any, accepts it; out nil reads no body.
+// Any other status is the *client.Error its body holds.
+func (a *API) call(ctx context.Context, r request, out any, shape shape) (http.Header, error) {
 	var body io.Reader
 	if r.body != nil {
 		body = bytes.NewReader(r.body)
@@ -228,7 +228,7 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	req, err := http.NewRequestWithContext(ctx, r.method, r.url, body)
 	if err != nil {
 		err = r.failed(err)
-		return err
+		return nil, err
 	}
 	for name, values := range r.header {
 		for _, value := range values {
@@ -242,24 +242,27 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	resp, err := a.http.Do(req)
 	if err != nil {
 		err = r.failed(err)
-		return err
+		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		err = a.refused(r, resp)
-		return err
+		return nil, err
 	}
 	if out == nil {
 		httpx.DrainAndClose(ctx, resp.Body, discardBytes)
-		return nil
+		return resp.Header, nil
 	}
 	data, err := httpx.ReadAtMost(resp.Body, a.maxBytes)
 	err = errors.Join(err, resp.Body.Close())
 	if err != nil {
 		err = r.unread(resp.StatusCode, "reading the answer", err)
-		return err
+		return nil, err
 	}
 	err = decodeAnswer(r, resp, data, out, shape)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return resp.Header, nil
 }
 
 // decodeAnswer decodes a 2xx answer's body into out.
@@ -320,7 +323,7 @@ func (a *API) refused(r request, resp *http.Response) error {
 func (a *API) Schemas(ctx context.Context) (client.SchemaList, error) {
 	var list client.SchemaList
 	r := request{method: http.MethodGet, url: joinURL(a.base, a.schemaPrefix, "schemas")}
-	err := a.call(ctx, r, &list, schemaListShape)
+	_, err := a.call(ctx, r, &list, schemaListShape)
 	if err != nil {
 		return client.SchemaList{}, err
 	}
@@ -387,6 +390,6 @@ func (a *API) do(ctx context.Context, method, target string, call Call, out any)
 		}
 		r.contentType = jsonMediaType
 	}
-	err = a.call(ctx, r, out, nil)
+	_, err = a.call(ctx, r, out, nil)
 	return err
 }

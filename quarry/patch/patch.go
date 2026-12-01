@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -62,8 +63,20 @@ func (p *Parser) ParseOps(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	validateOps, err := p.validateOps(ops)
+	validateOps, err := p.validateOps(ops, true)
 	return validateOps, err
+}
+
+// ParseMembers validates ops as the members of one document written whole,
+// a replace body's, each operation writing one member: as ParseOps
+// validates them, but a refusal names its member's path alone, with no
+// index, since the document holds no operations a client could count.
+func (p *Parser) ParseMembers(ops []RawPatchOp) (*ParsedPatch, error) {
+	if p.schema == nil {
+		return nil, errNoSchema
+	}
+	members, err := p.validateOps(ops, false)
+	return members, err
 }
 
 // Parse validates and parses a JSON Patch document from JSON bytes.
@@ -97,7 +110,7 @@ func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
 		}
 		ops[i] = op
 	}
-	validateOps, err := p.validateOps(ops)
+	validateOps, err := p.validateOps(ops, true)
 	return validateOps, err
 }
 
@@ -124,7 +137,10 @@ func rawOpFrom(doc map[string]any, i int) (RawPatchOp, error) {
 	return op, nil
 }
 
-func (p *Parser) validateOps(ops []RawPatchOp) (*ParsedPatch, error) {
+// validateOps validates ops, each refusal naming its operation's index
+// when indexed (a JSON Patch document's) and its path alone otherwise (a
+// replace body's members).
+func (p *Parser) validateOps(ops []RawPatchOp, indexed bool) (*ParsedPatch, error) {
 	if p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
 		err := core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", len(ops), p.schema.MaxOperations))
 		return nil, err
@@ -137,7 +153,8 @@ func (p *Parser) validateOps(ops []RawPatchOp) (*ParsedPatch, error) {
 
 	var failures []error
 	for i, raw := range ops {
-		operation, err := p.validateOperation(raw, i)
+		at := position{index: i, indexed: indexed}
+		operation, err := p.validateOperation(raw, at)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -154,10 +171,38 @@ func (p *Parser) validateOps(ops []RawPatchOp) (*ParsedPatch, error) {
 	return result, nil
 }
 
-func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, error) {
+// position names an operation in the refusals of its validation: by its
+// index in a JSON Patch document, or by its path alone for a member of a
+// document a replace writes whole (ParseMembers).
+type position struct {
+	index   int
+	indexed bool
+}
+
+// phrase names the operation in a message: " at index i", or "" for a
+// member.
+func (at position) phrase() string {
+	if !at.indexed {
+		return ""
+	}
+	phrase := fmt.Sprintf(" at index %d", at.index)
+	return phrase
+}
+
+// options are opts and, for an operation of a JSON Patch document, its
+// index.
+func (at position) options(opts ...core.ErrorOption) []core.ErrorOption {
+	if !at.indexed {
+		return opts
+	}
+	options := append(slices.Clone(opts), core.WithIndex(at.index))
+	return options
+}
+
+func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation, error) {
 	if !isValidPatchOp(raw.Op) {
-		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s' at index %d", raw.Op, i),
-			core.WithIndex(i))
+		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s'%s", raw.Op, at.phrase()),
+			at.options()...)
 		return nil, err
 	}
 	op := PatchOp(raw.Op)
@@ -165,12 +210,12 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 		// RFC 6902 §4.1, §4.3, §4.6: add, replace and test carry a
 		// value (as array_append carries its element); without one an
 		// operation is malformed, not a clear.
-		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'value' required for %s at index %d", raw.Op, i),
-			core.WithPath(raw.Path), core.WithIndex(i))
+		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'value' required for %s%s", raw.Op, at.phrase()),
+			at.options(core.WithPath(raw.Path))...)
 		return nil, err
 	}
 
-	pathSchema, depth, err := p.resolvePath(raw.Path, i)
+	pathSchema, depth, err := p.resolvePath(raw.Path, at)
 	if err != nil {
 		return nil, err
 	}
@@ -186,20 +231,20 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 	supplied := value
 	value, failures := checker.check(pathSchema, op, value, depth, false)
 	if len(failures) > 0 {
-		err = operationFailures(failures, op, raw.Path, i)
+		err = operationFailures(failures, op, raw.Path, at)
 		return nil, err
 	}
 	array, element, failures := p.arrayEnd(checker, op, raw.Path, supplied)
 	if len(failures) > 0 {
-		err = operationFailures(failures, op, raw.Path, i)
+		err = operationFailures(failures, op, raw.Path, at)
 		return nil, err
 	}
 
 	if depth > 1 {
-		err := checkDocumentMember(p.schema, op, raw.Path, value)
+		err = checkDocumentMember(p.schema, op, raw.Path, value)
 		if err != nil {
-			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s' at index %d: %v", raw.Path, i, err),
-				core.WithPath(raw.Path), core.WithIndex(i), core.WithCause(err))
+			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
+				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
 			return nil, invalid
 		}
 	}
@@ -207,21 +252,23 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 	var fromSchema *PathSchema
 	if op == PatchOpMove || op == PatchOpCopy {
 		if raw.From == "" {
-			newErrorErr := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'from' required for %s at index %d", raw.Op, i),
-				core.WithPath(raw.Path), core.WithIndex(i))
+			newErrorErr := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'from' required for %s%s", raw.Op, at.phrase()),
+				at.options(core.WithPath(raw.Path))...)
 			return nil, newErrorErr
 		}
 		// The source must itself be a schema path: move/copy read it, and
 		// an unlisted source would expose a field the schema never made
 		// patchable.
-		from, fromDepth, err := p.resolvePath(raw.From, i)
+		var from *PathSchema
+		var fromDepth int
+		from, fromDepth, err = p.resolvePath(raw.From, at)
 		if err != nil {
 			return nil, err
 		}
 		transfer := checkTransfer(op, from, fromDepth, pathSchema, depth)
 		if transfer != nil {
-			err = core.NewError(transfer.code, fmt.Sprintf("%s from '%s' to '%s' at index %d: %s", op, raw.From, raw.Path, i, transfer.msg),
-				core.WithPath(raw.Path), core.WithIndex(i), core.WithCause(transfer.cause))
+			err = core.NewError(transfer.code, fmt.Sprintf("%s from '%s' to '%s'%s: %s", op, raw.From, raw.Path, at.phrase(), transfer.msg),
+				at.options(core.WithPath(raw.Path), core.WithCause(transfer.cause))...)
 			return nil, err
 		}
 		fromSchema = from
@@ -230,18 +277,18 @@ func (p *Parser) validateOperation(raw RawPatchOp, i int) (*PatchOperation, erro
 	return parsed, nil
 }
 
-// operationFailures frames the failures of operation i, an op of path, as
-// the parser reports them.
-func operationFailures(failures []stepFailure, op PatchOp, path string, i int) error {
+// operationFailures frames the failures of the operation at, an op of
+// path, as the parser reports them.
+func operationFailures(failures []stepFailure, op PatchOp, path string, at position) error {
 	errs := make([]error, len(failures))
 	for j, f := range failures {
 		if f.code == ECodeOpNotAllowed {
-			errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s' at index %d", op, path, i),
-				core.WithPath(path), core.WithIndex(i))
+			errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'%s", op, path, at.phrase()),
+				at.options(core.WithPath(path))...)
 			continue
 		}
-		errs[j] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s' at index %d: %v", path, i, f.cause),
-			f.options(core.WithPath(path), core.WithIndex(i))...)
+		errs[j] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s'%s: %v", path, at.phrase(), f.cause),
+			f.options(at.options(core.WithPath(path))...)...)
 	}
 	err := errors.Join(errs...)
 	return err
@@ -275,31 +322,31 @@ func (p *Parser) arrayEnd(checker valueChecker, op PatchOp, path string, value a
 // resolvePath validates a JSON Pointer (RFC 6901 syntax, valid UTF-8
 // without U+0000, depth within ParserConfig.MaxDepth) and returns its
 // schema entry and token count.
-func (p *Parser) resolvePath(path string, index int) (*PathSchema, int, error) {
+func (p *Parser) resolvePath(path string, at position) (*PathSchema, int, error) {
 	tokens, err := core.ParsePointer(path)
 	if err == nil {
 		// SQL binds a member's tokens as text (a jsonb path).
 		err = core.CheckText(path)
 	}
 	if err != nil {
-		err = core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid path at index %d: %v", index, err),
-			core.WithPath(path), core.WithIndex(index), core.WithCause(err))
+		err = core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid path%s: %v", at.phrase(), err),
+			at.options(core.WithPath(path), core.WithCause(err))...)
 		return nil, 0, err
 	}
 	if len(tokens) == 0 {
-		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path at index %d targets the whole document; patch a field instead", index),
-			core.WithPath(path), core.WithIndex(index))
+		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path%s targets the whole document; patch a field instead", at.phrase()),
+			at.options(core.WithPath(path))...)
 		return nil, 0, err
 	}
 	if len(tokens) > p.config.MaxDepth {
-		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("path '%s' at index %d has %d segments; maximum is %d", path, index, len(tokens), p.config.MaxDepth),
-			core.WithPath(path), core.WithIndex(index))
+		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("path '%s'%s has %d segments; maximum is %d", path, at.phrase(), len(tokens), p.config.MaxDepth),
+			at.options(core.WithPath(path))...)
 		return nil, 0, err
 	}
 	ps, err := matchPath(p.schema, path)
 	if err != nil {
-		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path '%s' at index %d: %v", path, index, err),
-			core.WithPath(path), core.WithIndex(index), core.WithCause(err))
+		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path '%s'%s: %v", path, at.phrase(), err),
+			at.options(core.WithPath(path), core.WithCause(err))...)
 		return nil, 0, err
 	}
 	n := len(tokens)

@@ -534,3 +534,49 @@ func TestListParams_LeavesZeroMembersOut(t *testing.T) {
 	must(t, err)
 	checkJSON(t, `{"expand":["parts"]}`, string(body))
 }
+
+// A row's object is its item's members and, beside them, its own: decoding
+// splits them, the item keeping its members in the order sent, and
+// encoding writes the row's own after the item's, each only when not empty.
+func TestRow_SplitsTheItemFromItsOwnMembers(t *testing.T) {
+	sent := `{"name":"pump","id":"d1","_relations":{"tags":["red"]},"_truncated":["tags"],"_expanded":{"tags":{"red":{"id":"red"}}}}`
+	var raw Row[json.RawMessage]
+	must(t, json.Unmarshal([]byte(sent), &raw))
+	check(t, `{"name":"pump","id":"d1"}`, string(raw.Item), "the item's members, in the order sent")
+	checkDeep(t, map[string][]string{"tags": {"red"}}, raw.Relations)
+	checkDeep(t, []string{"tags"}, raw.Truncated)
+	encoded, err := json.Marshal(raw)
+	must(t, err)
+	check(t, sent, string(encoded))
+
+	var bare Row[map[string]string]
+	must(t, json.Unmarshal([]byte(`{"id":"d1"}`), &bare))
+	encoded, err = json.Marshal(bare)
+	must(t, err)
+	check(t, `{"id":"d1"}`, string(encoded), "a row with no relations writes none")
+	empty := Row[json.RawMessage]{Item: json.RawMessage(`{}`), Truncated: []string{"tags"}}
+	encoded, err = json.Marshal(empty)
+	must(t, err)
+	check(t, `{"_truncated":["tags"]}`, string(encoded))
+
+	untouched := Row[map[string]string]{ETag: `"t1"`}
+	must(t, json.Unmarshal([]byte(`null`), &untouched))
+	check(t, `"t1"`, untouched.ETag, "null leaves the row as it is")
+	for _, body := range []string{`[]`, `"d1"`, `{"_relations":[]}`} {
+		var row Row[json.RawMessage]
+		err = json.Unmarshal([]byte(body), &row)
+		if err == nil {
+			t.Errorf("%s decoded as a row", body)
+		}
+	}
+	_, err = json.Marshal(Row[[]string]{Item: []string{"d1"}})
+	if err == nil {
+		t.Error("an item that is no object encoded as a row")
+	}
+}
+
+func TestGetParams_LeavesZeroMembersOut(t *testing.T) {
+	check(t, "", GetParams{}.Values().Encode())
+	p := GetParams{Include: []string{"tags", "owner"}, Fields: []string{"id"}, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
+	check(t, "expand=parts&fields=id&fields%5Bparts%5D=state&include=tags%2Cowner", p.Values().Encode())
+}

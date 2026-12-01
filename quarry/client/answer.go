@@ -26,6 +26,12 @@ func (a FacetsAnswer) MarshalJSON() ([]byte, error) {
 // as [], never null.
 type CreateAnswer[T any] struct {
 	Created []T `json:"created"`
+	// ETag and Location are the answer's ETag and Location fields, which
+	// its body does not carry: a Go client reads them from a one-row
+	// create's answer, the ETag from routes that tag rows. A batch's
+	// answer sends neither.
+	ETag     string `json:"-"`
+	Location string `json:"-"`
 }
 
 // MarshalJSON writes Created as [] when it is nil, as the server does.
@@ -48,6 +54,10 @@ func (a CreateAnswer[T]) MarshalJSON() ([]byte, error) {
 type PatchAnswer[T any] struct {
 	Updated []T       `json:"updated"`
 	Failed  []Failure `json:"failed,omitempty"`
+	// ETag is the answer's ETag field, which its body does not carry: a Go
+	// client reads it from a one-row write's answer, from routes that tag
+	// rows. A batch's answer sends none.
+	ETag string `json:"-"`
 }
 
 // MarshalJSON writes Updated as [] when it is nil, as the server does.

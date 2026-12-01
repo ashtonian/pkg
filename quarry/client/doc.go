@@ -1,8 +1,9 @@
 // Package client builds requests in quarry's grammar from Go: filters, sort
-// orders, list parameters, a row's item path (ItemPath), merge-patch members
-// and JSON Patch operations. It decodes the answers: a list's Page, a
-// FacetsAnswer, a PatchAnswer, a refused request's Error with its Code, and
-// the Schema document. The module requires nothing beyond the standard
+// orders, list and get parameters, a row's item path (ItemPath),
+// merge-patch members and JSON Patch operations. It decodes the answers: a
+// list's Page, a FacetsAnswer, a get's Row, a CreateAnswer, PatchAnswer or
+// DeleteAnswer, a refused request's Error with its Code, and the Schema
+// document. The module requires nothing beyond the standard
 // library, so an SDK built on it depends on no server code.
 //
 // A catalog of typed fields per resource, usually generated, names the
@@ -29,8 +30,9 @@
 //
 // The routes are those quarry/exchange builds (exchange.Routes): a list is a
 // GET of the collection's path or a POST of its "/query", its facets a list
-// with page_size=0, a patch a PATCH of the item's path (the collection's, a
-// slash and ItemPath). A refused request's body reads with DecodeError:
+// with page_size=0, a create a POST of the collection's path, and a get,
+// replace, patch or delete a GET, PUT, PATCH or DELETE of the item's path
+// (the collection's, a slash and ItemPath). A refused request's body reads with DecodeError:
 //
 //	var page client.Page[Device]
 //	if resp.StatusCode != http.StatusOK {

@@ -53,9 +53,9 @@ func newAPI(t *testing.T, srv *httptest.Server, cfg Config) *API {
 }
 
 // newClient is the collection at path of api.
-func newClient[T, P any](t *testing.T, api *API, path string, opts ...ClientOption) *Client[T, P] {
+func newClient[T, C, P any](t *testing.T, api *API, path string, opts ...ClientOption) *Client[T, C, P] {
 	t.Helper()
-	c, err := NewClient[T, P](api, path, opts...)
+	c, err := NewClient[T, C, P](api, path, opts...)
 	must(t, err)
 	return c
 }

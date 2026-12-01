@@ -139,3 +139,45 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 	_, isParseError := errors.AsType[*core.ParseError](err)
 	assert.False(t, isParseError)
 }
+
+// A document's operations are refused by index, as a client counts them;
+// a replace body's members, which it does not count, by path alone.
+func TestParseMembers_RefusesAMemberByItsPath(t *testing.T) {
+	parser := patch.NewParser(catalogSchema(), nil)
+	ops := []patch.RawPatchOp{
+		{Op: "replace", Path: "/colour", Value: "red", HasValue: true},
+		{Op: "replace", Path: "/name", Value: 7, HasValue: true},
+	}
+	for _, tt := range []struct {
+		name  string
+		parse func([]patch.RawPatchOp) (*patch.ParsedPatch, error)
+		index []int
+	}{
+		{"a document's operations", parser.ParseOps, []int{0, 1}},
+		{"a replace body's members", parser.ParseMembers, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.parse(ops)
+			require.Error(t, err)
+			joined, ok := err.(interface{ Unwrap() []error })
+			require.True(t, ok, "every refusal is reported: %v", err)
+			refusals := joined.Unwrap()
+			require.Len(t, refusals, 2)
+			var paths []string
+			var indexes []int
+			for _, refusal := range refusals {
+				pe, isParseError := errors.AsType[*core.ParseError](refusal)
+				require.True(t, isParseError, "%v", refusal)
+				paths = append(paths, pe.Path)
+				if pe.Index != nil {
+					indexes = append(indexes, *pe.Index)
+				}
+				if tt.index == nil {
+					assert.NotContains(t, pe.Message, "index", "a member's refusal names no operation")
+				}
+			}
+			assert.Equal(t, []string{"/colour", "/name"}, paths)
+			assert.Equal(t, tt.index, indexes)
+		})
+	}
+}

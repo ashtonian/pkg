@@ -140,7 +140,7 @@ func (r *resourceCore) clientReplace(members map[string]any, opts []PatchOption)
 		// validation refuses it as a patch refuses it (E2076).
 		req.writes = append(req.writes, patch.RawPatchOp{Op: replaceOp, Path: pointer, Value: value, HasValue: true})
 	}
-	parsed, err := patch.NewParser(r.patchSchema, r.cfg).ParseOps(req.writes)
+	parsed, err := patch.NewParser(r.patchSchema, r.cfg).ParseMembers(req.writes)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (r *Resource[T]) ServerReplace(row T) (*ReplaceRequest, error) {
 		}
 		req.writes = append(req.writes, patch.RawPatchOp{Op: replaceOp, Path: key, Value: value, HasValue: true})
 	}
-	_, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseOps(req.writes)
+	_, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseMembers(req.writes)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +299,7 @@ func (r *resourceCore) composeReplace(ctx context.Context, req *ReplaceRequest) 
 		return nil, err
 	}
 	ops := slices.Concat(req.writes, resets)
-	parsed, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseOps(ops)
+	parsed, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseMembers(ops)
 	return parsed, err
 }
 
@@ -317,7 +317,7 @@ func (r *resourceCore) absentMembers(ctx context.Context, resets []resetMember) 
 		}
 		ops = append(ops, patch.RawPatchOp{Op: replaceOp, Path: m.key, Value: value, HasValue: true})
 	}
-	_, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseOps(ops)
+	_, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseMembers(ops)
 	if err != nil {
 		err = fmt.Errorf("a reset member is not a value its field takes: %s", err.Error())
 		return nil, err

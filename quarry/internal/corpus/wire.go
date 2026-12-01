@@ -517,7 +517,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	}
 	require.Equal(t, []string{
 		"create", "create_conflict", "create_many", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
-		"get", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_expanded", "list_expanded_post",
+		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_expanded", "list_expanded_post",
 		"list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
 		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified",
 		"schema_view", "schemas",
@@ -560,8 +560,8 @@ func requireDistinctRequests(t *testing.T, wire sdkWire) {
 }
 
 // recordWireWrites records the reads and writes of one row the contract
-// adds, into exchanges: a get, tagged, by its ETag and under a mask; a
-// create of one row and of two, and of a key held already; a replace
+// adds, into exchanges: a get, tagged, by its ETag, under a mask, and with
+// its relations' keys and rows (cut at their caps); a create of one row and of two, and of a key held already; a replace
 // guarded by the create's ETag, and again by that stale tag; a patch under
 // return=minimal and a preference refused under handling=strict; deletes
 // of one row and of the rows id[] names, then a get of the deleted row;
@@ -575,6 +575,19 @@ func recordWireWrites(rec *wireRecorder) {
 	require.NotEmpty(t, etag, "a tagged row's get sends its ETag")
 	rec.record("get_masked", exchangetest.Request{Method: http.MethodGet, Path: "/wire_items/b", Query: url.Values{filter.ParamFields: {"name"}}})
 	require.Equal(t, etag, exchanges["get_masked"].Response.Header["ETag"], "a masked read carries the row's tag")
+	related := url.Values{filter.ParamInclude: {"tags"}, filter.ParamExpand: {"parts"}, filter.ExpandFieldsParam("parts"): {"state"}}
+	rec.record("get_expanded", exchangetest.Request{Method: http.MethodGet, Path: "/wire_items/b", Query: related})
+	require.Equal(t, etag, exchanges["get_expanded"].Response.Header["ETag"], "a read with its relations carries the row's tag")
+	var expandedRow struct {
+		Relations map[string][]string            `json:"_relations"`
+		Truncated []string                       `json:"_truncated"`
+		Expanded  map[string]map[string]wirePart `json:"_expanded"`
+	}
+	require.NoError(t, json.Unmarshal(exchanges["get_expanded"].Response.Body, &expandedRow))
+	require.Len(t, expandedRow.Relations["tags"], filter.DefaultMaxIncludePerRelation)
+	require.Equal(t, []string{"p1", "p2"}, expandedRow.Relations["parts"])
+	require.Equal(t, []string{"parts", "tags"}, expandedRow.Truncated, "b has more of each than the server carries")
+	require.Equal(t, map[string]wirePart{"p1": {State: "ok"}, "p2": {State: "worn"}}, expandedRow.Expanded["parts"])
 	rec.record("get_not_modified", exchangetest.Request{Method: http.MethodGet, Path: "/wire_items/b", Header: map[string]string{"If-None-Match": etag}})
 
 	rec.record("create", exchangetest.Request{
