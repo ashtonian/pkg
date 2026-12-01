@@ -5,7 +5,7 @@
 # cookbook-postgres-up run it.
 #
 #   tools/db-up.sh --engine postgres|cockroachdb --name N --image I --port P --user U --ready-seconds S
-#                  [--platform OS/ARCH] [--memory M]
+#                  [--platform OS/ARCH] [--memory M] [--gc-ttl-seconds S]
 #                  [--pgbouncer-image B --pgbouncer NAME:PORT:MODE ...]
 #
 # The server listens on 127.0.0.1:P. PostgreSQL has U as its user, password
@@ -26,11 +26,12 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 --engine postgres|cockroachdb --name N --image I --port P --user U --ready-seconds S [--platform OS/ARCH] [--memory M] [--pgbouncer-image B --pgbouncer NAME:PORT:MODE ...]" >&2
+	echo "usage: $0 --engine postgres|cockroachdb --name N --image I --port P --user U --ready-seconds S [--platform OS/ARCH] [--memory M] [--gc-ttl-seconds S] [--pgbouncer-image B --pgbouncer NAME:PORT:MODE ...]" >&2
 	exit 2
 }
 
 engine='' name='' image='' port='' user='' ready_seconds='' platform='' memory='' pgbouncer_image=''
+gc_ttl_seconds=600
 pgbouncers=()
 while [ $# -gt 0 ]; do
 	[ $# -ge 2 ] || usage
@@ -43,6 +44,7 @@ while [ $# -gt 0 ]; do
 	--ready-seconds) ready_seconds=$2 ;;
 	--platform) platform=$2 ;;
 	--memory) memory=$2 ;;
+	--gc-ttl-seconds) gc_ttl_seconds=$2 ;;
 	--pgbouncer-image) pgbouncer_image=$2 ;;
 	--pgbouncer) pgbouncers+=("$2") ;;
 	*) usage ;;
@@ -56,6 +58,9 @@ postgres | cockroachdb) ;;
 esac
 case $ready_seconds in
 '' | *[!0-9]* | 0) echo "$name: --ready-seconds must be a positive integer, got '$ready_seconds'" >&2 && exit 2 ;;
+esac
+case $gc_ttl_seconds in
+'' | *[!0-9]* | 0) echo "$name: --gc-ttl-seconds must be a positive integer, got '$gc_ttl_seconds'" >&2 && exit 2 ;;
 esac
 # CockroachDB's database is named in SQL, unquoted.
 case $engine:$user in
@@ -145,7 +150,11 @@ postgres_ready() {
 # CockroachDB's passes once the node serves SQL and holds the database.
 cockroachdb_ready() {
 	docker exec "$1" cockroach sql --insecure --host=127.0.0.1:26257 \
-		-e "CREATE DATABASE IF NOT EXISTS $user" >/dev/null 2>&1
+		-e "CREATE DATABASE IF NOT EXISTS $user" >/dev/null 2>&1 || return 1
+	# Dropped schemas retain descriptors until GC; repeated suites must not
+	# accumulate four hours of them and exhaust the node's descriptor cap.
+	docker exec "$1" cockroach sql --insecure --host=127.0.0.1:26257 \
+		-e "ALTER DATABASE $user CONFIGURE ZONE USING gc.ttlseconds = $gc_ttl_seconds" >/dev/null 2>&1
 }
 
 # A query through PgBouncer passes once it reaches the server and logs in.

@@ -214,6 +214,7 @@ QUARRY_CRDB_NAME ?= quarry-cockroach
 QUARRY_CRDB_PORT ?= 56257
 QUARRY_CRDB_MEMORY ?= 2g
 QUARRY_CRDB_READY_SECONDS ?= 120
+QUARRY_CRDB_GC_TTL_SECONDS ?= 600
 QUARRY_CRDB_DSN = postgresql://root@127.0.0.1:$(QUARRY_CRDB_PORT)/quarry?sslmode=disable
 
 ## quarry-cockroach-up: start the CockroachDB integration server and print the
@@ -222,7 +223,7 @@ QUARRY_CRDB_DSN = postgresql://root@127.0.0.1:$(QUARRY_CRDB_PORT)/quarry?sslmode
 ## after its log is printed (tools/db-up.sh).
 quarry-cockroach-up:
 	@bash tools/db-up.sh --engine cockroachdb --name '$(QUARRY_CRDB_NAME)' --image '$(QUARRY_CRDB_IMAGE)' \
-		--port '$(QUARRY_CRDB_PORT)' --user quarry --memory '$(QUARRY_CRDB_MEMORY)' --ready-seconds '$(QUARRY_CRDB_READY_SECONDS)'
+		--port '$(QUARRY_CRDB_PORT)' --user quarry --memory '$(QUARRY_CRDB_MEMORY)' --ready-seconds '$(QUARRY_CRDB_READY_SECONDS)' --gc-ttl-seconds '$(QUARRY_CRDB_GC_TTL_SECONDS)'
 	@echo "export QUARRY_COCKROACH_DSN='$(QUARRY_CRDB_DSN)'"
 
 ## quarry-cockroach-down: stop and remove the CockroachDB integration server.
