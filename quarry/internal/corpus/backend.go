@@ -106,6 +106,8 @@ type Variant struct {
 	// SessionParams are PostgreSQL or CockroachDB runtime parameters, such
 	// as TimeZone, every connection starts with.
 	SessionParams map[string]string
+	// QueryExecMode selects pgx's parameter protocol; empty keeps its default.
+	QueryExecMode string
 	// Observer is told of every stage the provider runs (quarrysql.Observer,
 	// quarrypgx.Observer, quarrycrdb.Observer, quarrymem.Observer); nil for
 	// none.
@@ -176,6 +178,20 @@ func sqlBackendOf(engine Engine, opts ...sqlBackendOption) sqlBackend {
 func runOn(t *testing.T, engine Engine, fn func(t *testing.T, b sqlBackend), opts ...sqlBackendOption) {
 	t.Helper()
 	fn(t, sqlBackendOf(engine, opts...))
+}
+
+// runInExecModes holds parameter-sensitive cases to every pgx protocol.
+func runInExecModes(t *testing.T, engine Engine, fn func(t *testing.T, b sqlBackend)) {
+	t.Helper()
+	if engine.Kind != Postgres && engine.Kind != Cockroach {
+		runOn(t, engine, fn)
+		return
+	}
+	for _, mode := range []string{"cache_statement", "cache_describe", "describe_exec", "exec", "simple_protocol"} {
+		t.Run(mode, func(t *testing.T) {
+			runOn(t, engine, fn, func(b *sqlBackend) { b.variant.QueryExecMode = mode })
+		})
+	}
 }
 
 // open opens a fresh database on b: the provider resources run on there,
@@ -656,11 +672,15 @@ func (b sqlBackend) insert(t testing.TB, db *sql.DB, table sqlTable, rows ...[]a
 		require.NoError(t, storeOf(t, db).Put(t.Context(), table.name, storeRows(t, table, rows)...), "writing %s", table.name)
 		return
 	}
+	b = b.typed(t, db)
 	names := make([]string, len(table.columns))
 	phs := make([]string, len(table.columns))
 	for i, c := range table.columns {
 		names[i] = c.name
 		phs[i] = b.placeholder(i+1, c)
+		var err error
+		phs[i], err = b.dialect.AssignedParam(table.name, c.name, phs[i])
+		require.NoError(t, err)
 	}
 	insert := "INSERT INTO " + b.dialect.QuoteIdent(table.name) + " (" + b.quoteIdents(names) + ") VALUES (" + strings.Join(phs, ", ") + ")"
 	for _, row := range rows {

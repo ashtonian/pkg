@@ -317,7 +317,11 @@ func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any)
 			err = fmt.Errorf("key set on %s: %w", s.table, err)
 			return "", err
 		}
-		arrays[i], quoted[i] = pgColumnTyped(d, s.table, f.ExternalName, bind(array), true), d.QuoteIdent(names[i])
+		arrays[i], err = pgColumnTyped(d, s.table, f.ExternalName, bind(array), true)
+		if err != nil {
+			return "", err
+		}
+		quoted[i] = d.QuoteIdent(names[i])
 	}
 	pgRows := "unnest(" + strings.Join(arrays, ", ") + ") AS " + d.QuoteIdent(alias) + "(" + strings.Join(quoted, ", ") + ")"
 	return pgRows, nil
@@ -331,13 +335,19 @@ func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any)
 // names. No row of table is populated (jsonb_populate_recordset), which
 // would run every other column's input as well, and fail on a NOT NULL
 // domain the row leaves out before any default applies.
-func pgColumnTyped(d Dialect, table, column, param string, array bool) string {
+func pgColumnTyped(d Dialect, table, column, param string, array bool) (string, error) {
 	null := "(NULL::" + quoteTable(d, table) + ")." + d.QuoteIdent(column)
+	// CockroachDB cannot decode a domain parameter. Infer from its base
+	// type; the destination column still applies the domain's constraints.
+	null, err := d.AssignedParam(table, column, null)
+	if err != nil {
+		return "", err
+	}
 	if array {
 		null = "ARRAY[" + null + "]"
 	}
 	columnTyped := "COALESCE(" + param + ", " + null + ")"
-	return columnTyped
+	return columnTyped, nil
 }
 
 // pgColumnArray is members, values of f, as one array literal (pgArray) of

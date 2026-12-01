@@ -11,6 +11,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -104,6 +105,11 @@ func corpusTables(ctx context.Context, conn *sql.Conn) ([]string, error) {
 func openCorpusDB(t testing.TB, v corpus.Variant) (*quarry.Provider, *sql.DB) {
 	t.Helper()
 	config := crdbtest.PoolConfig(t)
+	if v.QueryExecMode != "" {
+		modeConfig, err := pgx.ParseConfig("default_query_exec_mode=" + v.QueryExecMode)
+		require.NoError(t, err)
+		config.ConnConfig.DefaultQueryExecMode = modeConfig.DefaultQueryExecMode
+	}
 	maps.Copy(config.ConnConfig.RuntimeParams, v.SessionParams)
 	if v.MaxConns > 0 {
 		config.MaxConns = v.MaxConns
