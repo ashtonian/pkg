@@ -343,6 +343,10 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 	if err != nil {
 		return nil, err
 	}
+	err = r.checkRequiredWrites()
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range order {
 		if read == nil || read[name] {
 			r.read = append(r.read, name)

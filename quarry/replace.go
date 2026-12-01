@@ -65,19 +65,22 @@ type heldMember struct {
 // ParseReplace validates body, one JSON object, as the replacement of one
 // row: what a get answers for it, every member by its JSON name.
 //
-// Each member a patch writes (`quarry:"patch"`, the memberships of
-// Writable relations) is held to what a patch of its field takes, as a
-// replace operation of the whole member: a document is replaced, not
-// merged, and a relation's memberships become exactly the keys given, none
-// for null, which a get answers for a relation field it does not fill.
+// Each member a patch may replace (`quarry:"patch"` and the memberships
+// of Writable relations, unless their operations allow no replace) is held
+// to what a patch of its field takes, as a replace operation of the whole
+// member: a document is replaced, not merged, and a relation's memberships
+// become exactly the keys given, none for null, which a get answers for a
+// relation field it does not fill.
 //
 // A member a response carries that the replace does not write — the key,
 // the tenant, a lifecycle column, a `quarry:"create"`, `"server"`,
-// computed or read-only field — may be left out or carry the stored value,
-// which Replace compares under the row's lock (E2092 otherwise). A member
-// the resource stores no column of (a field the service fills) is E2091,
-// as in a create: there is no stored value to hold it to. A member no
-// field has is E2076, as in a patch.
+// computed or read-only field, a patch field whose operations allow no
+// replace (an append-only array's) — may be left out or carry the stored
+// value, which Replace compares under the row's lock (E2092 otherwise). A
+// member the resource stores no column of (a field the service fills) is
+// E2091, as in a create: there is no stored value to hold it to, as is a
+// member no response carries whose operations allow no replace. A member
+// no field has is E2076, as in a patch.
 //
 // A writable member a response carries that the body leaves out is reset
 // at the replace: to its default (Default, DefaultFunc), or NULL, and a
@@ -120,7 +123,8 @@ func (r *resourceCore) clientReplace(members map[string]any, opts []PatchOption)
 	carried := r.responseColumns()
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		pointer := core.FormatPointer(name)
-		ps, writable := r.patchSchema.Path(pointer)
+		ps, inSchema := r.patchSchema.Path(pointer)
+		writable := inSchema && writesWhole(ps)
 		column, responds := carried[name]
 		value := members[name]
 		switch {
@@ -133,6 +137,10 @@ func (r *resourceCore) clientReplace(members map[string]any, opts []PatchOption)
 			continue
 		case responds:
 			err := core.NewError(ECodeMemberNotWritable, fmt.Sprintf("member %q is not written by a replace: the resource stores no column of it", name),
+				core.WithPath(pointer), core.WithField(name))
+			return nil, err
+		case inSchema:
+			err := core.NewError(ECodeMemberNotWritable, fmt.Sprintf("member %q is not written by a replace: its operations allow no replace", name),
 				core.WithPath(pointer), core.WithField(name))
 			return nil, err
 		}
@@ -156,9 +164,12 @@ func (r *resourceCore) clientReplace(members map[string]any, opts []PatchOption)
 }
 
 // replaceResets are the members of the patch schema a client's replace
-// body, members, leaves out that a response carries (carried), in member
-// order: each is reset at the replace. A left-out member the replace
-// requires (replaceRequires) is E2090, naming the first in member order.
+// body, members, leaves out that a response carries (carried) and that a
+// replace writes (writesWhole), in key order: each is reset at the
+// replace. A left-out member the replace requires (replaceRequires) is
+// E2090, naming the first by member name, as a create's (checkRequired)
+// and the clients' do: a key escapes "/" and "~", so key order is not
+// member order.
 func (r *resourceCore) replaceResets(members map[string]any, carried map[string]string) ([]resetMember, error) {
 	var resets []resetMember
 	var missing []string
@@ -168,7 +179,7 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 			continue
 		}
 		_, named := members[name[0]]
-		if named {
+		if named || !writesWhole(ps) {
 			continue
 		}
 		_, defaulted := r.writes.defaults[ps.SQLColumn]
@@ -184,6 +195,7 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 	if len(missing) == 0 {
 		return resets, nil
 	}
+	slices.Sort(missing)
 	err := core.NewError(ECodeRequiredMember, fmt.Sprintf("a replace body must name member %q", missing[0]),
 		core.WithPath(core.FormatPointer(missing[0])), core.WithField(missing[0]))
 	return nil, err
@@ -209,15 +221,16 @@ func replaceRequires(p *patch.PathSchema, responds, defaulted bool) bool {
 // memberships of Writable relations T has a field of), each taken from row
 // as it is and held to what a server patch of its field takes, none left
 // to a default; a nil relation field empties its memberships. The key, the
-// tenant, the lifecycle columns and read-only fields are neither written
-// nor compared, so row may be one the server read or built, and a Writable
-// relation T has no field of keeps its memberships.
+// tenant, the lifecycle columns, read-only fields and a field whose
+// operations allow no replace (an append-only array's) are neither
+// written nor compared, so row may be one the server read or built, and a
+// Writable relation T has no field of keeps its memberships.
 func (r *Resource[T]) ServerReplace(row T) (*ReplaceRequest, error) {
 	rv := reflect.ValueOf(row)
 	req := &ReplaceRequest{schema: r.patchSchema}
 	for key, ps := range r.serverPatchSchema.Paths() {
 		name, err := core.ParsePointer(key)
-		if err != nil || len(name) != 1 {
+		if err != nil || len(name) != 1 || !writesWhole(ps) {
 			continue
 		}
 		value, held, err := r.memberValue(rv, name[0], ps)

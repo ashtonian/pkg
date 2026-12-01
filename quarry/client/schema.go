@@ -310,15 +310,17 @@ type PatchPathSchema struct {
 }
 
 // BodySchema is a create or a replace body: the members it writes, and
-// those a response carries that it does not take. A member it names that
+// those it does not take. A member it names that
 // is neither, and no member a replace holds (ReplaceSchema.Held), is no
 // field of the resource (CodePatchFieldNotFound).
 type BodySchema struct {
 	// Fields are the members the body writes, by JSON name.
 	Fields map[string]BodyFieldSchema `json:"fields"`
-	// Refused are the members a response carries that the body may not
-	// name, sorted (CodeMemberNotWritable): a create's, each it does not
-	// write; a replace's, each the resource stores no column of.
+	// Refused are the members the body may not name, sorted
+	// (CodeMemberNotWritable): a create's, each a response carries that it
+	// does not write; a replace's, each the resource stores no column of;
+	// either's, a field whose operations allow no replace that the replace
+	// does not hold.
 	Refused []string `json:"refused,omitempty"`
 	// MaxRelationValues is the most keys one relation member names,
 	// repeats counted once (CodeRelationPatchTooLarge); 0 is unlimited.
@@ -331,7 +333,8 @@ type ReplaceSchema struct {
 	BodySchema
 	// Held are the members a response carries from a column that a replace
 	// does not write, sorted (the key, a create, server or read-only
-	// field): a body may leave each out or carry its stored value, which
+	// field, one whose operations allow no replace): a body may leave each
+	// out or carry its stored value, which
 	// the replace compares (CodeStoredValueDiffers otherwise).
 	Held []string `json:"held,omitempty"`
 }

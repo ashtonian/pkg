@@ -37,8 +37,8 @@ const (
 // a key the client gives, a required member, an enum with a default,
 // bounds, a member that holds no NULL and has no default, a nullable
 // member, a create-only and a server-only member, a read-only column, a
-// writable relation, and a member the service fills, which no column
-// stores.
+// writable relation, a member the service fills, which no column stores,
+// and an append-only array, which no body writes.
 type confWrite struct {
 	ID     string   `json:"id"     db:"id"`
 	Name   string   `json:"name"   db:"name"   quarry:"patch,required" maxlen:"8"`
@@ -50,6 +50,7 @@ type confWrite struct {
 	Seen   int64    `json:"seen"   db:"seen"`
 	Tags   []string `json:"tags"   db:"-"      quarry:"patch" relation:"conf_write_tags,write_id,tag_id"`
 	Score  float64  `json:"score"  db:"-"`
+	Log    []string `json:"log"    db:"log"    quarry:"patch" patch_ops:"array_append"`
 }
 
 // confWriteMaxRows is the most rows a create batch of confWrite holds.
@@ -89,6 +90,7 @@ func createInputs() []writeInput {
 		{"err_read_only_member", `{"id":"w1","name":"a","seen":1}`},
 		{"err_unstored_member", `{"id":"w1","name":"a","score":1}`},
 		{"err_unknown_member", `{"id":"w1","name":"a","colour":"red"}`},
+		{"err_append_only_member", `{"id":"w1","name":"a","log":["e"]}`},
 		{"err_enum", `{"id":"w1","name":"a","status":"busy"}`},
 		{"err_int_max", `{"id":"w1","name":"a","rank":10}`},
 		{"err_int_type", `{"id":"w1","name":"a","rank":"1"}`},
@@ -106,7 +108,7 @@ func createInputs() []writeInput {
 
 func replaceInputs() []writeInput {
 	inputs := []writeInput{
-		{"the_row_as_read", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
+		{"the_row_as_read", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"log":["e"]}`},
 		{"writable_members_alone", `{"name":"a","status":"closed","rank":1,"note":"n","tags":[]}`},
 		{"left_out_writable_members_reset", `{"name":"a","rank":1}`},
 		{"null_relation_empties_it", `{"name":"a","rank":1,"tags":null}`},
@@ -207,7 +209,7 @@ func TestWriteSchema_StatesTheParsersRules(t *testing.T) {
 	require.NotNil(t, schema.Create)
 	require.NotNil(t, schema.Replace)
 	asRead := map[string]any{"id": "w1", "name": "a", "status": "open", "rank": 1, "note": nil, "kind": "k",
-		"secret": nil, "seen": 0, "tags": []any{"t1"}, "score": 1}
+		"secret": nil, "seen": 0, "tags": []any{"t1"}, "score": 1, "log": []any{"e"}}
 	codeOf := func(err error) string {
 		pe, ok := errors.AsType[*core.ParseError](err)
 		if !ok {

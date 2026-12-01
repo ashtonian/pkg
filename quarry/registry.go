@@ -441,9 +441,11 @@ type FilterFieldResponse struct {
 	Indexed   bool                    `json:"indexed,omitempty"`
 	// Writable are the verbs that take the field from a client: create,
 	// replace and update for a `quarry:"patch"` field or a writable
-	// relation, create alone for a `quarry:"create"` field and for a key a
-	// create body names (ClientKeys). Absent for a field no client writes,
-	// and on an element's fields, which are written with their field.
+	// relation, update alone for one whose operations allow no replace,
+	// which no body writes whole, create alone for a `quarry:"create"`
+	// field and for a key a create body names (ClientKeys). Absent for a
+	// field no client writes, and on an element's fields, which are
+	// written with their field.
 	Writable   []Operation `json:"writable,omitempty"`
 	EnumValues []string    `json:"enum_values,omitempty"`
 	Facetable  bool        `json:"facetable,omitempty"`
@@ -508,18 +510,18 @@ type PatchPathResponse struct {
 }
 
 // BodySchemaResponse is the JSON representation of a create or a replace
-// body: the members it writes, and those a response carries that it does
-// not take. A member it names that is neither, and no member a replace
+// body: the members it writes, and those it does not take. A member it names that is neither, and no member a replace
 // holds (ReplaceSchemaResponse.Held), is no field of the resource (E2076).
 type BodySchemaResponse struct {
 	// Fields are the members the body writes, by JSON name.
 	Fields map[string]*BodyFieldResponse `json:"fields"`
-	// Refused are the members a response carries that the body may not
-	// name, sorted: E2091, judged before any member's value. A create
-	// refuses each it does not write (a `quarry:"server"`, read-only or
-	// computed field, the tenant, a lifecycle column, a key it does not
-	// take); a replace, each the resource stores no column of, a field the
-	// service fills.
+	// Refused are the members the body may not name, sorted: E2091, judged
+	// before any member's value. A create refuses each a response carries
+	// that it does not write (a `quarry:"server"`, read-only or computed
+	// field, the tenant, a lifecycle column, a key it does not take); a
+	// replace, each the resource stores no column of, a field the service
+	// fills. Both refuse a field whose operations allow no replace that the
+	// replace does not hold.
 	Refused []string `json:"refused,omitempty"`
 	// MaxRelationValues is the most keys one relation member names,
 	// repeats counted once (E2119); 0 is unlimited.
@@ -532,7 +534,8 @@ type ReplaceSchemaResponse struct {
 	BodySchemaResponse
 	// Held are the members a response carries from a column that a replace
 	// does not write, sorted: the key, the tenant, a lifecycle column, a
-	// `quarry:"create"`, `"server"` or read-only field. A body may leave
+	// `quarry:"create"`, `"server"` or read-only field, a field whose
+	// operations allow no replace. A body may leave
 	// each out or carry its stored value, which the replace compares
 	// under the row's lock (E2092 otherwise).
 	Held []string `json:"held,omitempty"`
@@ -891,7 +894,8 @@ func valueSchemaToResponse(p *patch.PathSchema) ValueSchemaResponse {
 }
 
 // createBody is the document's create section: the create schema's
-// fields, and the members a response carries that a create does not write
+// fields a create writes, and the members it refuses: those a response
+// carries that it does not write, and the schema's own it does not
 // (checkCreateMembers). Nil when it has no field.
 func (e registryEntry) createBody() *BodySchemaResponse {
 	tagged := func(_ string, p *patch.PathSchema) bool { return p.Required }
@@ -899,19 +903,22 @@ func (e registryEntry) createBody() *BodySchemaResponse {
 	if body == nil {
 		return nil
 	}
-	carried := memberColumns(e.mask)
-	for _, member := range slices.Sorted(maps.Keys(carried)) {
+	refused := unwrittenMembers(e.create)
+	for member := range memberColumns(e.mask) {
 		if !writesMember(e.create, member) {
-			body.Refused = append(body.Refused, member)
+			refused[member] = true
 		}
 	}
+	body.Refused = slices.Sorted(maps.Keys(refused))
 	return body
 }
 
 // replaceBody is the document's replace section: the patch schema's
-// fields, each required as replaceResets requires it, and the members a
-// response carries that a replace does not write, held from a column and
-// refused from none (clientReplace). Nil when it has no field.
+// fields a replace writes, each required as replaceResets requires it;
+// the members a response carries that it does not write, held from a
+// column and refused from none; and the schema's own no response carries
+// that it does not write, refused (clientReplace). Nil when it has no
+// field.
 func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
 	carried := memberColumns(e.mask)
 	var defaulted map[string]bool
@@ -928,16 +935,20 @@ func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
 		return nil
 	}
 	replace := &ReplaceSchemaResponse{BodySchemaResponse: *body}
-	for _, member := range slices.Sorted(maps.Keys(carried)) {
+	refused := unwrittenMembers(e.patch)
+	for member, column := range carried {
 		if writesMember(e.patch, member) {
 			continue
 		}
-		if carried[member] == "" {
-			replace.Refused = append(replace.Refused, member)
+		delete(refused, member)
+		if column == "" {
+			refused[member] = true
 			continue
 		}
 		replace.Held = append(replace.Held, member)
 	}
+	slices.Sort(replace.Held)
+	replace.Refused = slices.Sorted(maps.Keys(refused))
 	return replace
 }
 
@@ -951,18 +962,32 @@ func (e registryEntry) constantDefaults() map[string]json.RawMessage {
 }
 
 // writesMember reports whether a body s validates writes member: a path of
-// the member alone.
+// the member alone that a body writes (writesWhole).
 func writesMember(s *patch.PatchSchema, member string) bool {
 	if s == nil {
 		return false
 	}
-	_, writes := s.Path(core.FormatPointer(member))
+	p, inSchema := s.Path(core.FormatPointer(member))
+	writes := inSchema && writesWhole(p)
 	return writes
 }
 
-// bodySchemaToResponse is the body whose members are s's fields: its
-// paths of one member, each with its constant default from defaults and
-// required as required reports. Nil when s has none.
+// unwrittenMembers are the members of s's paths of one member that no
+// body writes (writesWhole), as a set.
+func unwrittenMembers(s *patch.PatchSchema) map[string]bool {
+	unwritten := map[string]bool{}
+	for key, p := range s.Paths() {
+		member, ok := pathMember(key)
+		if ok && !writesWhole(p) {
+			unwritten[member] = true
+		}
+	}
+	return unwritten
+}
+
+// bodySchemaToResponse is the body whose members are s's fields a body
+// writes: its paths of one member, each with its constant default from
+// defaults and required as required reports. Nil when s has none.
 func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMessage, required func(member string, p *patch.PathSchema) bool) *BodySchemaResponse {
 	if s == nil {
 		return nil
@@ -970,7 +995,7 @@ func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMess
 	fields := map[string]*BodyFieldResponse{}
 	for key, p := range s.Paths() {
 		member, ok := pathMember(key)
-		if !ok {
+		if !ok || !writesWhole(p) {
 			continue
 		}
 		field := &BodyFieldResponse{ValueSchemaResponse: valueSchemaToResponse(p), Required: required(member, p)}
@@ -1015,7 +1040,8 @@ func newBodyWrites(patchSchema, createSchema *patch.PatchSchema) bodyWrites {
 }
 
 // add records ops for each member path of s, replacing what a schema added
-// before.
+// before: those of ops a body is, OperationCreate and OperationReplace, only
+// for a path a body writes (writesWhole).
 func (w bodyWrites) add(s *patch.PatchSchema, ops []Operation) {
 	if s == nil {
 		return
@@ -1025,14 +1051,25 @@ func (w bodyWrites) add(s *patch.PatchSchema, ops []Operation) {
 		if !ok {
 			continue
 		}
+		pathOps := ops
+		if !writesWhole(p) {
+			pathOps = slices.DeleteFunc(slices.Clone(ops), isBodyOperation)
+		}
 		if p.Relation != nil {
-			w.relations[member] = ops
+			w.relations[member] = pathOps
 			continue
 		}
 		if p.SQLColumn != "" {
-			w.columns[p.SQLColumn] = ops
+			w.columns[p.SQLColumn] = pathOps
 		}
 	}
+}
+
+// isBodyOperation reports whether op writes a row from a body that holds
+// each member whole: a create or a replace.
+func isBodyOperation(op Operation) bool {
+	body := op == OperationCreate || op == OperationReplace
+	return body
 }
 
 // of is the verbs that take filter field f from a client: a relation's by

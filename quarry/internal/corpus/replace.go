@@ -40,6 +40,22 @@ type replacedItem struct {
 	Tags      []string   `json:"tags"       db:"-"`
 }
 
+// clearOnlyItem is a row of cr_items whose SKU a patch may clear but never
+// set (patch_ops), so no create or replace body writes it.
+type clearOnlyItem struct {
+	ID        string     `json:"id"         db:"id"`
+	TenantID  string     `json:"-"          db:"tenant_id"`
+	Name      string     `json:"name"       db:"name"       quarry:"patch,required"`
+	SKU       *string    `json:"sku"        db:"sku"        quarry:"patch" patch_ops:"remove"`
+	State     string     `json:"state"      db:"state"      quarry:"patch" enum:"open,closed"`
+	Rank      int64      `json:"rank"       db:"rank"       quarry:"patch"`
+	Kind      *string    `json:"kind"       db:"kind"       quarry:"create"`
+	Secret    *string    `json:"secret"     db:"secret"     quarry:"server"`
+	CreatedAt time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at" db:"updated_at"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
 // replaceFixture is a fresh database of cr_items holding i0 of t1 (named
 // zero, SKU held, kind k0, secret s0) tagged red, d0 of t1 deleted, and o0
 // of t2; and cr_tags: t1's red and blue, t1's deleted gone, t2's other.
@@ -246,6 +262,56 @@ func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine) {
 				}
 			})
 		}
+	})
+}
+
+// replaceLeavesWhatOnlyItsPatchesWrite: a member whose operations allow no
+// replace, a SKU a patch may clear but never set, is written by no body. A
+// replace that leaves it out keeps it as stored, one that carries the
+// stored value passes and one that carries another is E2092, as for every
+// member a replace holds; the server's replace keeps it too, and a patch
+// still clears it.
+func replaceLeavesWhatOnlyItsPatchesWrite(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openReplaces(t, b)
+		items, err := quarry.New[clearOnlyItem](f.p, "cr_items", createdItemOptions()...)
+		require.NoError(t, err)
+		ctx := t.Context()
+		t1 := quarry.Scope{Tenant: "t1"}
+		replace := func(t *testing.T, req *quarry.ReplaceRequest) clearOnlyItem {
+			t.Helper()
+			res, err := items.Replace(ctx, req, quarry.Key{"i0"}, t1)
+			require.NoError(t, err)
+			require.Len(t, res.Changed, 1)
+			row := res.Changed[0]
+			return row
+		}
+		parsed := func(t *testing.T, body string) *quarry.ReplaceRequest {
+			t.Helper()
+			req, err := items.ParseReplace([]byte(body))
+			require.NoError(t, err)
+			return req
+		}
+
+		row := replace(t, parsed(t, `{"name":"left","rank":1}`))
+		assert.Equal(t, new("held"), row.SKU, "left out, it stays")
+		row = replace(t, parsed(t, `{"name":"carried","rank":1,"sku":"held"}`))
+		assert.Equal(t, new("held"), row.SKU, "carried as read, it stays")
+		_, err = items.Replace(ctx, parsed(t, `{"name":"changed","rank":1,"sku":"other"}`), quarry.Key{"i0"}, t1)
+		assert.Equal(t, quarry.ECodeStoredValueDiffers.String(), codeOf(t, err))
+
+		server, err := items.ServerReplace(clearOnlyItem{Name: "server", State: "open", Rank: 2})
+		require.NoError(t, err)
+		row = replace(t, server)
+		assert.Equal(t, "server", row.Name)
+		assert.Equal(t, new("held"), row.SKU, "the server's replace keeps it")
+
+		cleared, err := items.ParseMergePatch([]byte(`{"sku":null}`))
+		require.NoError(t, err)
+		patched, err := items.Update(ctx, cleared, quarry.ByID("i0"), t1)
+		require.NoError(t, err)
+		require.Len(t, patched.Changed, 1)
+		assert.Nil(t, patched.Changed[0].SKU, "a patch clears it")
 	})
 }
 

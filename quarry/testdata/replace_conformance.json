@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_writes",
-    "revision": "327a6d2d3039a67b3d967ee0a4a3c74b",
+    "revision": "e3a9f670ce9e9f77a7bb41ddc249b24f",
     "key": [
       "id"
     ],
@@ -38,6 +38,14 @@
     },
     "patch": {
       "paths": {
+        "/log": {
+          "allowed_ops": [
+            "array_append"
+          ],
+          "data_type": "array",
+          "nullable": true,
+          "elem": "string"
+        },
         "/name": {
           "allowed_ops": [
             "replace"
@@ -128,6 +136,7 @@
         }
       },
       "refused": [
+        "log",
         "score",
         "secret",
         "seen"
@@ -174,6 +183,7 @@
       "held": [
         "id",
         "kind",
+        "log",
         "secret",
         "seen"
       ]
@@ -182,6 +192,7 @@
       "fields": [
         "id",
         "kind",
+        "log",
         "name",
         "note",
         "rank",
@@ -215,6 +226,9 @@
         "seen": 0,
         "tags": [
           "t1"
+        ],
+        "log": [
+          "e"
         ]
       },
       "valid": true

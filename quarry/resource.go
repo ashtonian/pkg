@@ -832,6 +832,25 @@ func (r *declaration) checkIdentityPatches() error {
 	return nil
 }
 
+// checkRequiredWrites refuses a required path of the create or the patch
+// schema that no body writes (writesWhole): a body must name its member,
+// and naming it is E2091, so no create or replace could be written.
+func (r *declaration) checkRequiredWrites() error {
+	for _, schema := range []*patch.PatchSchema{r.createSchema, r.patchSchema} {
+		if schema == nil {
+			continue
+		}
+		for path, ps := range schema.Paths() {
+			if !ps.Required || writesWhole(ps) {
+				continue
+			}
+			err := fmt.Errorf("quarry: %s: path %s is required, but its operations %v allow no replace, so no create or replace body can write it", r.table, path, ps.AllowedOps)
+			return err
+		}
+	}
+	return nil
+}
+
 // checkIdentityWrite refuses a write of column when it is the key or the
 // tenant column.
 func (r *declaration) checkIdentityWrite(column string) error {

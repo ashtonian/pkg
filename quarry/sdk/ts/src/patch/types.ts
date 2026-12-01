@@ -20,7 +20,7 @@ export interface PatchPathSchema extends ValueSchema {
 
 /**
  * A create or a replace body (mirrors Go quarry.BodySchemaResponse): the
- * members it writes, and those a response carries that it does not take.
+ * members it writes, and those it does not take.
  * A member it names that is neither, and no member a replace holds
  * ({@link ReplaceBodySchema.held}), is no field of the resource (E2076).
  */
@@ -28,11 +28,13 @@ export interface BodySchema {
   /** The members the body writes, by JSON name. */
   fields: Record<string, BodyFieldSchema>;
   /**
-   * The members a response carries that the body may not name, sorted:
-   * E2091, judged before any member's value. A create refuses each it does
+   * The members the body may not name, sorted: E2091, judged before any
+   * member's value. A create refuses each a response carries that it does
    * not write (a server, read-only or computed field, the tenant, a
    * lifecycle column, a key it does not take); a replace, each the
-   * resource stores no column of, a field the service fills.
+   * resource stores no column of, a field the service fills. Either
+   * refuses a field whose operations allow no replace that the replace
+   * does not hold.
    */
   refused?: string[];
   /** The most keys one relation member names, repeats counted once (E2119); 0 is unlimited. */
@@ -44,9 +46,9 @@ export interface ReplaceBodySchema extends BodySchema {
   /**
    * The members a response carries from a column that a replace does not
    * write, sorted: the key, the tenant, a lifecycle column, a create,
-   * server or read-only field. A body may leave each out or carry its
-   * stored value, which the replace compares under the row's lock (E2092
-   * otherwise).
+   * server or read-only field, one whose operations allow no replace. A
+   * body may leave each out or carry its stored value, which the replace
+   * compares under the row's lock (E2092 otherwise).
    */
   held?: string[];
 }

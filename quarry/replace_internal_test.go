@@ -3,6 +3,7 @@
 package quarry
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
 // A held member carries the stored value when its column would compare
@@ -70,4 +73,108 @@ func TestSameStoredValue_ComparesAsTheColumnDoes(t *testing.T) {
 func TestSameStoredValue_RefusesAStoredValueThatIsNoJSON(t *testing.T) {
 	_, err := sameStoredValue(core.TypeOf(reflect.TypeFor[string]()), []byte(`{`), []byte(`"a"`))
 	require.Error(t, err)
+}
+
+// ledger is a row whose entries its patches append to and nothing else
+// writes (patch_ops), so no create or replace body writes them.
+type ledger struct {
+	ID      string   `json:"id"      db:"id"`
+	Name    string   `json:"name"    db:"name"    quarry:"filter,patch"`
+	Entries []string `json:"entries" db:"entries" quarry:"filter,patch" patch_ops:"array_append"`
+}
+
+// requiredLedger is a ledger whose entries a body must name and none may.
+type requiredLedger struct {
+	ID      string   `json:"id"      db:"id"`
+	Entries []string `json:"entries" db:"entries" quarry:"patch,required" patch_ops:"array_append"`
+}
+
+// A member whose operations allow no replace is written by the patches
+// that may and by no body: a create naming it is E2091; a replace holds
+// it, carried as read or left out and kept; the server's create and
+// replace leave it as stored. The schema document says so: the create
+// refuses it, the replace holds it and the update alone writes its field.
+// A field a body must name that none may is refused when it is declared.
+func TestBodies_LeaveAMemberOnlyItsPatchesWrite(t *testing.T) {
+	ctx := t.Context()
+	p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities})
+	r, err := New[ledger](p, "ledgers", ClientKeys())
+	require.NoError(t, err)
+	refusedAs := func(t *testing.T, err error, code core.Code, field string) {
+		t.Helper()
+		pe, ok := errors.AsType[*core.ParseError](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, code.String(), pe.Code, pe.Message)
+		assert.Equal(t, field, pe.Details[core.DetailField])
+	}
+	writtenPaths := func(t *testing.T, req *ReplaceRequest) []string {
+		t.Helper()
+		composed, err := r.composeReplace(ctx, req)
+		require.NoError(t, err)
+		var paths []string
+		for _, op := range composed.Operations {
+			paths = append(paths, op.Path)
+		}
+		return paths
+	}
+
+	_, err = r.ParseCreate([]byte(`{"id":"l1","name":"a"}`))
+	require.NoError(t, err)
+	_, err = r.ParseCreate([]byte(`{"id":"l1","name":"a","entries":["e"]}`))
+	refusedAs(t, err, ECodeMemberNotWritable, "entries")
+	_, err = r.ServerCreate(ledger{ID: "l1", Name: "a", Entries: []string{"e"}})
+	require.NoError(t, err)
+	_, err = r.ServerCreateMap(map[string]any{"id": "l1", "name": "a", "entries": []any{"e"}})
+	refusedAs(t, err, ECodeMemberNotWritable, "entries")
+
+	for _, body := range []string{`{"name":"a"}`, `{"id":"l1","name":"a","entries":["e"]}`} {
+		req, err := r.ParseReplace([]byte(body))
+		require.NoError(t, err, body)
+		assert.Equal(t, []string{"/name"}, writtenPaths(t, req), body)
+	}
+	server, err := r.ServerReplace(ledger{Name: "b", Entries: []string{"e"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/name"}, writtenPaths(t, server))
+	_, err = r.ParsePatch([]byte(`[{"op":"array_append","path":"/entries","value":"e"}]`))
+	require.NoError(t, err)
+
+	reg := NewSchemaRegistry()
+	require.NoError(t, RegisterResource(reg, r))
+	doc := reg.SchemaFor("ledgers")
+	require.NotNil(t, doc.Create)
+	require.NotNil(t, doc.Replace)
+	assert.Equal(t, []string{"entries"}, doc.Create.Refused)
+	assert.NotContains(t, doc.Create.Fields, "entries")
+	assert.Equal(t, []string{"entries", "id"}, doc.Replace.Held)
+	assert.NotContains(t, doc.Replace.Fields, "entries")
+	assert.Equal(t, []Operation{OperationUpdate}, doc.Filter.Fields["entries"].Writable)
+
+	_, err = New[requiredLedger](p, "required_ledgers")
+	require.ErrorContains(t, err, "path /entries is required, but its operations [array_append] allow no replace")
+}
+
+// escapedNames are required members whose keys sort apart from their
+// names: "a/b" is key /a~1b, after /ab.
+type escapedNames struct {
+	ID    string `json:"id"  db:"id"`
+	AB    string `json:"ab"  db:"ab"  quarry:"patch,required"`
+	ASlab string `json:"a/b" db:"a_b" quarry:"patch,required"`
+}
+
+// A create and a replace that leave out required members name the first
+// by member name, as the clients' validators do, not by its key's order.
+func TestBodies_NameTheFirstMissingMemberByName(t *testing.T) {
+	p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities})
+	r, err := New[escapedNames](p, "escaped", ClientKeys())
+	require.NoError(t, err)
+	_, err = r.ParseCreate([]byte(`{"id":"e1"}`))
+	pe, ok := errors.AsType[*core.ParseError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, ECodeRequiredMember.String(), pe.Code)
+	assert.Equal(t, "a/b", pe.Details[core.DetailField])
+	_, err = r.ParseReplace([]byte(`{}`))
+	pe, ok = errors.AsType[*core.ParseError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, ECodeRequiredMember.String(), pe.Code)
+	assert.Equal(t, "a/b", pe.Details[core.DetailField])
 }

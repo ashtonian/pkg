@@ -23,8 +23,9 @@ const (
 	ECodeRequiredMember = core.CodeRequiredMember
 	// ECodeMemberNotWritable is a create body naming a member the client
 	// does not write on a create: a `quarry:"server"` or read-only field,
-	// the tenant, soft-delete or a lifecycle column, a computed column, or
-	// the key under GenerateKeys or DatabaseKeys.
+	// the tenant, soft-delete or a lifecycle column, a computed column, the
+	// key under GenerateKeys or DatabaseKeys, or a field whose operations
+	// allow no replace.
 	ECodeMemberNotWritable = core.CodeMemberNotWritable
 	// ECodeTooManyCreateRows is a create batch of more rows than its
 	// MaxRows (Limits).
@@ -109,15 +110,19 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 }
 
 // checkCreateMembers refuses a member of members, a create body's, that
-// names a response field schema does not write: E2091, naming the member.
-// A member no field has is left to the merge patch's validation (E2076).
+// schema does not write (writesWhole) and that names a response field or
+// a path of schema: E2091, naming the first in member order. A member no
+// field has is left to the merge patch's validation (E2076).
 func (r *resourceCore) checkCreateMembers(members map[string]any, schema *patch.PatchSchema) error {
 	responseColumns := r.responseColumns()
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		pointer := core.FormatPointer(name)
-		_, writable := schema.Path(pointer)
+		ps, inSchema := schema.Path(pointer)
 		_, responds := responseColumns[name]
-		if writable || !responds {
+		if inSchema && writesWhole(ps) {
+			continue
+		}
+		if !inSchema && !responds {
 			continue
 		}
 		err := core.NewError(ECodeMemberNotWritable, fmt.Sprintf("member %q is not written by a create", name),
@@ -125,6 +130,15 @@ func (r *resourceCore) checkCreateMembers(members map[string]any, schema *patch.
 		return err
 	}
 	return nil
+}
+
+// writesWhole reports whether a create or a replace writes the member of
+// path p: one its operations (patch_ops) let a patch replace, since either
+// writes the member whole. A member they leave unwritable, an append-only
+// array's, is written by the patches that may, never by a body.
+func writesWhole(p *patch.PathSchema) bool {
+	writes := p.AllowsOp(patch.PatchOpReplace)
+	return writes
 }
 
 // responseColumns are the JSON members of the fields a response carries
@@ -291,7 +305,7 @@ func (r *Resource[T]) ServerCreate(row T) (*CreateRequest, error) {
 				continue
 			}
 			_, done := members[name[0]]
-			if done {
+			if done || !writesWhole(ps) {
 				continue
 			}
 			value, held, err := r.memberValue(rv, name[0], ps)
@@ -318,8 +332,8 @@ func (r *resourceCore) ServerCreateMap(values map[string]any) (*CreateRequest, e
 	serverMembers := map[string]any{}
 	for name, value := range values {
 		pointer := core.FormatPointer(name)
-		_, created := r.createSchema.Path(pointer)
-		if created {
+		ps, created := r.createSchema.Path(pointer)
+		if created && writesWhole(ps) {
 			bodyMembers[name] = value
 			continue
 		}
