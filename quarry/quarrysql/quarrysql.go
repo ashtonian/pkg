@@ -164,10 +164,11 @@ func CatalogTimeout(d time.Duration) Option {
 
 // SkipCatalogCheck reads no catalog, for a database whose schema the
 // connection cannot inspect: the provider checks nothing and
-// quarry.Provider.Check returns nil. A table a resource names that the
-// database lacks then fails the statements that name it, with SQLite's
-// "no such table", where the check refuses the resource with
-// quarry.ErrTableNotFound; and a unique constraint a resource declares
+// quarry.Provider.Check returns nil. A table or a column a resource names
+// that the database lacks then fails the statements that name it, with
+// SQLite's "no such table" or "no such column", where the check refuses
+// the resource with quarry.ErrTableNotFound or quarry.ErrColumnNotFound;
+// and a unique constraint a resource declares
 // (quarry.Unique) that no index holds goes unnoticed until a write
 // violates the index the database does hold; and no has-many's OnDelete
 // is held to the schema's foreign keys. Violations are named alike either

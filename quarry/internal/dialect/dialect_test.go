@@ -112,3 +112,15 @@ func TestKindOfDSNRefuses(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLite_FoldIdent(t *testing.T) {
+	for _, tc := range []struct{ name, folded string }{
+		{"version", "version"},
+		{"Deleted_AT", "deleted_at"},
+		{"ÉTAT", "État"},
+		{"straße", "straße"},
+		{"", ""},
+	} {
+		assert.Equal(t, tc.folded, SQLite{}.FoldIdent(tc.name), tc.name)
+	}
+}

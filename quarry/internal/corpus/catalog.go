@@ -304,6 +304,91 @@ func catalogTableCreatedLater(t *testing.T, engine Engine) {
 	})
 }
 
+// versioned is a row of a table whose version column a migration adds
+// once the provider is open.
+type versioned struct {
+	N       int64 `json:"n"       db:"n"`
+	Version int64 `json:"version" db:"version"`
+}
+
+// keyOnly is a row of a table of keys alone.
+type keyOnly struct {
+	N int64 `json:"n" db:"n"`
+}
+
+// catalogColumnAddedLater refuses a resource whose table lacks a column
+// its statements name, its own or a relation's key column, naming each,
+// without caching the refusal: Check and each request read the catalog
+// again, and the check passes once a migration adds the columns.
+func catalogColumnAddedLater(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		recorder := &stageRecorder{}
+		p, db := b.with(observing(recorder)).open(t)
+		ctx := t.Context()
+		for _, stmt := range []string{
+			"CREATE TABLE cc_marked (n bigint PRIMARY KEY)",
+			"CREATE TABLE cc_versioned (n bigint PRIMARY KEY)",
+			"CREATE TABLE cc_marks (versioned_n bigint)",
+		} {
+			_, err := db.ExecContext(ctx, stmt)
+			require.NoError(t, err)
+		}
+		marked := quarry.MustNew[keyOnly](p, "cc_marked", quarry.PrimaryKey("n"))
+		require.NoError(t, p.Check(ctx))
+		recorder.take(t)
+		res := quarry.MustNew[versioned](p, "cc_versioned", quarry.PrimaryKey("n"))
+		require.NoError(t, res.Relate("marks", quarry.ManyToMany(marked, quarry.Through("cc_marks", "versioned_n", "marked_n"))))
+
+		err := p.Check(ctx)
+		require.ErrorIs(t, err, quarry.ErrColumnNotFound)
+		require.EqualError(t, err, "quarry: cc_versioned: table cc_versioned: column version: the table has no such column\n"+
+			"quarry: cc_versioned: relation marks: table cc_marks: column marked_n: the table has no such column")
+		require.ErrorIs(t, firstPage(ctx, t, res), quarry.ErrColumnNotFound)
+		assert.Equal(t, []string{"cc_versioned", "cc_versioned"}, checkReads(recorder.take(t)), "each reads the catalog again")
+
+		for _, stmt := range []string{
+			"ALTER TABLE cc_versioned ADD COLUMN version bigint NOT NULL DEFAULT 1",
+			"ALTER TABLE cc_marks ADD COLUMN marked_n bigint",
+		} {
+			_, err = db.ExecContext(ctx, stmt)
+			require.NoError(t, err)
+		}
+		require.NoError(t, p.Check(ctx))
+		require.NoError(t, firstPage(ctx, t, res))
+		assert.Equal(t, []string{"cc_versioned"}, checkReads(recorder.take(t)))
+	})
+}
+
+// cased is a row of a table whose columns SQLite names in another case
+// than the resource, one of them generated.
+type cased struct {
+	N       int64 `json:"n"       db:"n"`
+	Version int64 `json:"version" db:"version"`
+	Doubled int64 `json:"doubled" db:"doubled"`
+}
+
+// catalogSQLiteColumnNames finds each column a SQLite statement can name:
+// in any ASCII case, as SQLite compares names, quoted or not, and a
+// generated column, which SQLite's pragma_table_info leaves out.
+func catalogSQLiteColumnNames(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		ctx := t.Context()
+		_, err := db.ExecContext(ctx, `CREATE TABLE cc_cased (N bigint PRIMARY KEY, "VERSION" bigint NOT NULL, Doubled bigint GENERATED ALWAYS AS (N * 2) VIRTUAL)`)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `INSERT INTO cc_cased (N, "VERSION") VALUES (3, 1)`)
+		require.NoError(t, err)
+		res := quarry.MustNew[cased](p, "cc_cased", quarry.PrimaryKey("n"))
+
+		require.NoError(t, p.Check(ctx))
+		req, err := res.ParseListInput(quarry.ListInput{})
+		require.NoError(t, err)
+		page, err := res.List(ctx, req, quarry.Scope{})
+		require.NoError(t, err)
+		assert.Equal(t, []cased{{N: 3, Version: 1, Doubled: 6}}, page.Items)
+	})
+}
+
 // catalogReadInTheTransaction: on SQLite, whose database is by default the
 // one connection a transaction holds, a request in a transaction checks
 // its resource by reading the catalog in that transaction, where a read on

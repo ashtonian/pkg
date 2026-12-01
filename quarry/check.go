@@ -51,7 +51,9 @@ import (
 // of it, and the catalog is not read again for it.
 //
 // What is not a verdict is not cached, and the next Check or request
-// reads again: a table the catalog lacks (ErrTableNotFound), and a read
+// reads again: a table the catalog lacks (ErrTableNotFound), a column a
+// table lacks that the resource's statements name (ErrColumnNotFound),
+// which would fail each statement naming it, and a read
 // that fails, a timeout, a lost connection or a catalog the database's
 // role may not read, which is a *StatementError of the catalog stage
 // (StageCatalog), reported to the provider's observer as a stage of
@@ -70,10 +72,11 @@ import (
 // values, so the observer sees its ids and trace. The verdict is
 // the catalog's when it was read, so a schema change the resources must
 // see takes a restart, as a change of provider does. SQLite declares no
-// column type a resource could contradict, so its check judges the tables
-// and the unique constraints alone. The memory provider holds its tables
-// itself, checks nothing, and Check returns nil; so does a SQLite
-// provider opened with quarrysql.SkipCatalogCheck.
+// column type a resource could contradict, so its check finds the tables
+// and their columns, comparing names as SQLite does, ignoring ASCII case,
+// and judges the unique constraints and foreign keys alone. The memory
+// provider holds its tables itself, checks nothing, and Check returns
+// nil; so does a SQLite provider opened with quarrysql.SkipCatalogCheck.
 //
 // tables are tables no resource names whose columns statements compare,
 // a policy's membership lookup tables (filter.PolicyConstraints.LookupTables):
@@ -688,7 +691,7 @@ func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 }
 
 // checkSubject is what a resource's check reads and judges: the tables its
-// statements name, the columns among them whose types it declares, the
+// statements name, the columns of them they name, the
 // unique constraints it declares of its own table, and what deleting its
 // rows does to its has-many relations' rows.
 type checkSubject struct {
@@ -708,9 +711,9 @@ type checkedTable struct {
 	relation string
 }
 
-// checkedColumn is a column a resource's check judges: one of its table's,
-// or of the table of the relation field relation, and the enum the
-// resource declares of it, nil for none.
+// checkedColumn is a column a resource's statements name, which its check
+// finds and judges: one of its table's, or of the table of the relation
+// field relation, and the enum the resource declares of it, nil for none.
 type checkedColumn struct {
 	relation string
 	table    string
@@ -782,7 +785,8 @@ func (s *checkSubject) addTable(table, relation string) {
 }
 
 // judge is the verdict read, the catalog, gives the check of resource's
-// subject s; or, when the catalog lacks a table s names, why it gives none.
+// subject s; or, when the catalog lacks a table or a column s names, why
+// it gives none: a migration may yet create it.
 func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVerdict, error) {
 	var missing []error
 	for _, t := range s.tables {
@@ -798,15 +802,19 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 	}
 	var refusals []error
 	for _, c := range s.columns {
-		declared, ok := read.Columns[c.table][c.column]
+		declared, ok := read.Column(c.table, c.column)
 		if !ok {
-			// A column the table lacks fails the statements that name it.
+			missing = append(missing, c.notFound(resource))
 			continue
 		}
 		mismatch := c.mismatch(resource, declared)
 		if mismatch != nil {
 			refusals = append(refusals, mismatch)
 		}
+	}
+	if len(missing) > 0 {
+		notFound := errors.Join(missing...)
+		return nil, notFound
 	}
 	constraints, judged := read.Constraints[s.table]
 	if judged {
@@ -1005,10 +1013,25 @@ func tableNotFound(resource string, t checkedTable) error {
 	return err
 }
 
+// notFound is ErrColumnNotFound for c, a column resource's statements
+// name.
+func (c checkedColumn) notFound(resource string) error {
+	if c.relation == "" {
+		err := fmt.Errorf("quarry: %s: table %s: column %s: %w", resource, c.table, c.column, ErrColumnNotFound)
+		return err
+	}
+	err := fmt.Errorf("quarry: %s: relation %s: table %s: column %s: %w", resource, c.relation, c.table, c.column, ErrColumnNotFound)
+	return err
+}
+
 // mismatch is the *EnumMismatchError of c, a column of resource's, when
 // what the resource declares of it disagrees with declared, the catalog's
-// type of it; nil when they agree.
+// type of it; nil when they agree, or when the catalog declares no type
+// a resource could contradict (SQLite's).
 func (c checkedColumn) mismatch(resource string, declared core.CatalogColumn) error {
+	if declared.Type == "" {
+		return nil
+	}
 	if c.enum == nil && !declared.Enum {
 		return nil
 	}

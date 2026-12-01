@@ -210,6 +210,13 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 // found by the next check.
 var ErrTableNotFound = errors.New("the database has no such table")
 
+// ErrColumnNotFound is a column a resource's statements name that its
+// table, by the database's catalog, lacks (Provider.Check): a column of
+// the resource's own table but a computed one (ReadExpr), or a key column
+// of a relation's pair or target table. It is not cached, so a column a
+// migration adds once the provider is open is found by the next check.
+var ErrColumnNotFound = errors.New("the table has no such column")
+
 // ErrCatalogUnchecked is a SQL builder (BuildList, BuildFacets,
 // IncludeQueries, ListQuery, BuildUpdate, BuildUpdateBatch) called on a
 // CockroachDB resource whose tables no read of the catalog has found, or

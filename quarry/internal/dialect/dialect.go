@@ -308,6 +308,20 @@ func (SQLite) QuoteIdent(name string) string {
 	return ident
 }
 
+// FoldIdent is name as SQLite compares identifiers, quoted or not: its
+// ASCII letters in lower case, every other character as it is, so two
+// names that fold alike name one table or column.
+func (SQLite) FoldIdent(name string) string {
+	folded := []byte(name)
+	for i, c := range folded {
+		if 'A' <= c && c <= 'Z' {
+			folded[i] = c + ('a' - 'A')
+		}
+	}
+	ident := string(folded)
+	return ident
+}
+
 func placeholder(sigil byte, n int) string {
 	if n < 1 {
 		panic("quarry: placeholder index must be >= 1, got " + strconv.Itoa(n))

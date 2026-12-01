@@ -25,8 +25,8 @@ type CatalogReader interface {
 	// resources' statements quote, and their constraints unless the
 	// provider skips them, in one round trip: the stage
 	// core.StageCatalog of a request of operation core.OperationCheck on
-	// table's resource ("" for a check of several), and on PostgreSQL and
-	// CockroachDB core.StageConstraints after it, bounded by the
+	// table's resource ("" for a check of several), and
+	// core.StageConstraints after it, bounded by the
 	// provider's catalog timeout. On the database that is its only bound,
 	// since one read answers every caller waiting on it and ctx, the
 	// starting caller's, carries its values but not its cancellation
@@ -38,10 +38,15 @@ type CatalogReader interface {
 // CatalogRead is what one read of the catalog found of the tables it
 // read.
 type CatalogRead struct {
-	// Columns are each table's columns with their types. A table the read
-	// found is present, with no column where the database declares no
-	// type a resource could contradict (SQLite).
+	// Columns are each table's columns with their types: a table the read
+	// found is present with every column it has, each keyed by its name
+	// as FoldName folds it. A column has no type where the database
+	// declares none a resource could contradict (SQLite).
 	Columns core.Catalog
+	// FoldName is how the database compares column names, which Columns
+	// keys them by: nil for exactly, as PostgreSQL and CockroachDB compare
+	// the quoted names statements send; SQLite ignores ASCII case.
+	FoldName func(string) string
 	// Constraints are each table's constraints, by table, as Columns holds
 	// its columns; nil when the provider reads none (the SQL providers'
 	// SkipCatalogCheck).
@@ -50,6 +55,17 @@ type CatalogRead struct {
 	// the foreign keys the read found: SQLite's, unless PRAGMA
 	// foreign_keys is on.
 	ForeignKeysUnenforced bool
+}
+
+// Column is what r found of column of table, and whether it found it: the
+// name compared as the database compares it (FoldName).
+func (r CatalogRead) Column(table, column string) (core.CatalogColumn, bool) {
+	name := column
+	if r.FoldName != nil {
+		name = r.FoldName(column)
+	}
+	found, ok := r.Columns.Column(table, name)
+	return found, ok
 }
 
 // TableConstraints are the constraints of one table a check judges.

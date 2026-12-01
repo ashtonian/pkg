@@ -83,6 +83,8 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogBuildersBeforeCheck},
 		{name: "CatalogCheck_ConcurrentFirstRequestsShareOneRead", only: []Kind{Postgres, Cockroach}, run: catalogSharedRead},
 		{name: "CatalogCheck_HoldsTheDeleteRules", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{DeleteRules}, run: catalogHoldsTheDeleteRules},
+		{name: "CatalogCheck_FindsAColumnAddedLater", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogColumnAddedLater},
+		{name: "CatalogCheck_FindsAColumnAsSQLiteNamesIt", only: []Kind{SQLite}, run: catalogSQLiteColumnNames},
 		{name: "CatalogCheck_FindsATableCreatedLater", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogTableCreatedLater},
 		{name: "CatalogCheck_NothingToCheckWithoutACatalog", only: []Kind{Memory}, run: catalogNothingToCheck},
 		{name: "CatalogCheck_ReadInTheRequestsTransaction", only: []Kind{SQLite}, run: catalogReadInTheTransaction},

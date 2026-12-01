@@ -9,26 +9,38 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/dialect"
 	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
 
-// catalogSQL reads, through SQLite's pragma functions, the unique indexes
-// of the tables its parameter names, a JSON array of [name, schema,
-// table] for each, schema null for a name a statement resolves as SQLite
-// does (temp, then main, then the attached databases): one row for each
-// key column of each unique index over whole rows, in index order, and
-// one with no index for a table or view present without one. A table
-// absent from every schema has no row. An index over an expression has a
-// column without a name, and is left out as it is read (scanUnique).
+// catalogSQL reads, through SQLite's pragma functions, the columns and
+// unique indexes of the tables its parameter names, a JSON array of
+// [name, schema, table] for each, schema null for a name a statement
+// resolves as SQLite does (temp, then main, then the attached databases).
+// Each row is of one table present, by its name in the parameter, and of
+// one kind: a column ('c', its name), generated and hidden ones included
+// (pragma_table_xinfo), as a statement may name each; or a key column of
+// a unique index over whole rows ('i', the index's name, its origin and
+// the column), in index order, and one with no index for a table or view
+// present without one. A table absent from every schema has no row. An
+// index over an expression has a column without a name, and is left out
+// as it is read (scanCatalog).
 const catalogSQL = `WITH named (name, schema, tbl) AS (
 	SELECT value ->> '$[0]', value ->> '$[1]', value ->> '$[2]' FROM json_each(?1)
+),
+present AS (
+	SELECT named.name, named.schema, named.tbl FROM named
+	WHERE EXISTS (SELECT 1 FROM pragma_table_list(named.tbl) AS t WHERE named.schema IS NULL OR t.schema = named.schema)
 )
-SELECT named.name, coalesce(il.name, ''), coalesce(il.origin, ''), ii.name
-FROM named
-LEFT JOIN pragma_index_list(named.tbl, named.schema) AS il ON il."unique" AND NOT il.partial
-LEFT JOIN pragma_index_info(il.name, named.schema) AS ii
-WHERE EXISTS (SELECT 1 FROM pragma_table_list(named.tbl) AS t WHERE named.schema IS NULL OR t.schema = named.schema)
-ORDER BY named.name, il.name, ii.seqno`
+SELECT present.name, 'c', col.name, '', NULL, col.cid
+FROM present
+JOIN pragma_table_xinfo(present.tbl, present.schema) AS col
+UNION ALL
+SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0)
+FROM present
+LEFT JOIN pragma_index_list(present.tbl, present.schema) AS il ON il."unique" AND NOT il.partial
+LEFT JOIN pragma_index_info(il.name, present.schema) AS ii
+ORDER BY 1, 2, 3, 6`
 
 // foreignSQL reads the foreign keys of the tables its parameter names, as
 // catalogSQL's do: a row for each column of each foreign key, in its
@@ -56,16 +68,18 @@ ORDER BY named.name, fk.id, fk.seq`
 
 // catalog reads SQLite's catalog for the root package's check
 // (sqlexec.Catalog) on on, the database or a transaction a request runs in
-// (sqlexec.Config.TxCatalog): which tables are present, their unique
-// indexes and their foreign keys. SQLite declares no column type a
-// resource could contradict, so a present table has no columns.
+// (sqlexec.Config.TxCatalog): which tables are present, their columns'
+// names, their unique indexes and their foreign keys. SQLite declares no
+// column type a resource could contradict, so a column has none, and it
+// compares column names ignoring ASCII case, as the read keys them.
 type catalog struct {
 	on      sqlexec.Sender
 	timeout time.Duration
 }
 
-// ReadCatalog reads tables' unique indexes, the stage core.StageCatalog
-// of op, then their foreign keys, the stage core.StageConstraints, sent
+// ReadCatalog reads tables' columns and unique indexes, the stage
+// core.StageCatalog of op, then their foreign keys, the stage
+// core.StageConstraints, sent
 // together, bounded by the catalog timeout, a deadline of its own: ctx
 // carries no cancellation (sqlexec.Catalog). An index SQLite names
 // itself, a UNIQUE or PRIMARY KEY clause's, has no name, nor has a
@@ -77,9 +91,13 @@ func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []s
 	if err != nil {
 		return backend.CatalogRead{}, err
 	}
-	read := backend.CatalogRead{Columns: core.Catalog{}, Constraints: map[string]backend.TableConstraints{}}
-	scanIndexes := func(rows backend.Rows) error {
-		scanErr := scanUnique(rows, read)
+	read := backend.CatalogRead{
+		Columns:     core.Catalog{},
+		FoldName:    dialect.SQLite{}.FoldIdent,
+		Constraints: map[string]backend.TableConstraints{},
+	}
+	scanTables := func(rows backend.Rows) error {
+		scanErr := scanCatalog(rows, read)
 		return scanErr
 	}
 	scanForeign := func(rows backend.Rows) error {
@@ -87,7 +105,7 @@ func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []s
 		return scanErr
 	}
 	err = c.on.Send(ctx, op,
-		sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{named}, Read: scanIndexes},
+		sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{named}, Read: scanTables},
 		sqlexec.Step{Name: core.StageConstraints, SQL: foreignSQL, Args: []any{named}, Read: scanForeign})
 	if err != nil {
 		return backend.CatalogRead{}, err
@@ -158,24 +176,31 @@ func namedTables(tables []string) (string, error) {
 	return text, nil
 }
 
-// scanUnique adds the rows of catalogSQL to read: each table present, and
-// each of its unique indexes whose every column has a name. The rows of
-// one index are adjacent, in index order.
-func scanUnique(rows backend.Rows, read backend.CatalogRead) error {
+// scanCatalog adds the rows of catalogSQL to read: each table present,
+// each of its columns, by its name folded as SQLite compares it, and each
+// of its unique indexes whose every column has a name. The rows of one
+// index are adjacent, in index order.
+func scanCatalog(rows backend.Rows, read backend.CatalogRead) error {
 	var pending pendingIndex
 	for rows.Next() {
 		var (
-			table, name, origin string
-			column              sql.NullString
+			table, kind, name, origin string
+			column                    sql.NullString
+			// seq orders the rows alone.
+			seq int
 		)
-		err := rows.Scan(&table, &name, &origin, &column)
+		err := rows.Scan(&table, &kind, &name, &origin, &column, &seq)
 		if err != nil {
 			return err
 		}
-		read.Columns[table] = map[string]core.CatalogColumn{}
-		_, seen := read.Constraints[table]
+		_, seen := read.Columns[table]
 		if !seen {
+			read.Columns[table] = map[string]core.CatalogColumn{}
 			read.Constraints[table] = backend.TableConstraints{}
+		}
+		if kind == "c" {
+			read.Columns[table][read.FoldName(name)] = core.CatalogColumn{}
+			continue
 		}
 		if name == "" {
 			continue
@@ -200,7 +225,7 @@ func scanUnique(rows backend.Rows, read backend.CatalogRead) error {
 	return err
 }
 
-// pendingIndex is the index scanUnique is reading the rows of: of table,
+// pendingIndex is the index scanCatalog is reading the rows of: of table,
 // SQLite's name for it, name; empty before the first.
 type pendingIndex struct {
 	table, name    string

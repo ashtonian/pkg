@@ -641,10 +641,12 @@ func rename(t *testing.T, ctx context.Context, c *catalog, table, from, to strin
 }
 
 // A failing statement returns the database's error as the statement it
-// failed, the batch closed.
+// failed, the batch closed. The statement names a column renamed after the
+// catalog check passed, whose verdict holds for the resource's life.
 func TestList_StatementErrors(t *testing.T) {
 	c := newCatalog(t)
 	ctx := testContext(t)
+	require.NoError(t, c.provider.Check(ctx))
 	_, err := c.pool.Exec(ctx, `ALTER TABLE products RENAME COLUMN category TO kind`)
 	require.NoError(t, err)
 	_, err = listProducts(t, ctx, c.products, "", c.scopeA)
