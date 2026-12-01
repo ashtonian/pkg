@@ -30,39 +30,39 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 		}
 		var deleted []*record
 		err = runStage(ctx, op, core.StageDelete, "", func(ctx context.Context, span backend.StageSpan) error {
-			where, err := u.resolve(ctx, req.Where)
-			if err != nil {
-				return err
+			where, deleteErr := u.resolve(ctx, req.Where)
+			if deleteErr != nil {
+				return deleteErr
 			}
-			targets, err := u.targets(ctx, where, req.Keys)
-			if err != nil {
-				return err
+			targets, deleteErr := u.targets(ctx, where, req.Keys)
+			if deleteErr != nil {
+				return deleteErr
 			}
 			if req.MaxRows > 0 && len(targets) > req.MaxRows {
-				err = refuse(backend.TooManyRows(res.Table, req.MaxRows))
-				return err
+				deleteErr = refuse(backend.TooManyRows(res.Table, req.MaxRows))
+				return deleteErr
 			}
-			err = w.removeAll(u.def, targets)
-			if err != nil {
-				return err
+			deleteErr = w.removeAll(u.def, targets)
+			if deleteErr != nil {
+				return deleteErr
 			}
-			err = u.references(ctx, u.def, targets, req.Tables)
-			if err != nil {
-				return err
+			deleteErr = u.references(ctx, u.def, targets, req.Tables)
+			if deleteErr != nil {
+				return deleteErr
 			}
 			span.SetRows(int64(len(targets)))
 			deleted = targets
-			err = u.scan(sink.Deleted, targets)
-			return err
+			deleteErr = u.scan(sink.Deleted, targets)
+			return deleteErr
 		})
 		if err != nil {
 			return err
 		}
 		for _, rel := range req.Pairs() {
 			err = runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
-				n, err := u.unpairDeleted(ctx, u.def, deleted, rel)
-				if err != nil {
-					return err
+				n, unpairErr := u.unpairDeleted(ctx, u.def, deleted, rel)
+				if unpairErr != nil {
+					return unpairErr
 				}
 				span.SetRows(n)
 				sink.RelationRows(n)
@@ -181,9 +181,9 @@ func (u *updater) referencing(ctx context.Context, def *tableDef, rows []*record
 		if slices.ContainsFunc(key, isNull) {
 			return true
 		}
-		text, err := core.KeyTextOf(types, key)
-		if err != nil {
-			scanErr = fmt.Errorf("quarrymem: table %q: foreign key (%s): %w", child.name, rel.SourceColumns, err)
+		text, keyErr := core.KeyTextOf(types, key)
+		if keyErr != nil {
+			scanErr = fmt.Errorf("quarrymem: table %q: foreign key (%s): %w", child.name, rel.SourceColumns, keyErr)
 			return false
 		}
 		if deleted[text] {
@@ -207,7 +207,8 @@ func (u *updater) setNull(def *tableDef, rows []*record, columns []string) error
 	nulls := make([]any, len(at))
 	t := u.w.mutable(def)
 	for _, rec := range rows {
-		next, err := def.rewritten(rec, at, nulls)
+		var next *record
+		next, err = def.rewritten(rec, at, nulls)
 		if err != nil {
 			err = fmt.Errorf("quarrymem: table %q: %w", def.name, err)
 			return err

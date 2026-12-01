@@ -56,8 +56,8 @@ func evaluated(req Request, h ResponseHeader, etag string, answer Response) Resp
 		refused, _ := problemFor(h, err)
 		return refused
 	}
-	outcome := p.evaluate(req.Method, etag)
-	switch outcome {
+	verdict := p.evaluate(req.Method, etag)
+	switch verdict {
 	case notModified:
 		unmodified := Response{Status: statusNotModified, Header: h}
 		return unmodified

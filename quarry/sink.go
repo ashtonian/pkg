@@ -233,7 +233,8 @@ func (s *updateSink[T]) Bumped(rows backend.Rows) error {
 	}
 	moved := make(map[string]bool, len(items))
 	for _, row := range items {
-		k, err := s.r.rowKey(row)
+		var k string
+		k, err = s.r.rowKey(row)
 		if err != nil {
 			return err
 		}
@@ -241,7 +242,8 @@ func (s *updateSink[T]) Bumped(rows backend.Rows) error {
 	}
 	kept := s.unchanged[:0]
 	for _, row := range s.unchanged {
-		k, err := s.r.rowKey(row)
+		var k string
+		k, err = s.r.rowKey(row)
 		if err != nil {
 			return err
 		}

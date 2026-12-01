@@ -2,6 +2,7 @@ package quarry
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -218,7 +219,8 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 	written := make([]map[string]any, len(rows))
 	relations := newCreateRelations(len(rows))
 	for i, row := range rows {
-		values, err := r.createValues(ctx, row, scope.tenant, stamps)
+		var values createRow
+		values, err = r.createValues(ctx, row, scope.tenant, stamps)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: create row %d: %w", r.table, i, err)
 			return composedCreate{}, err
@@ -368,7 +370,8 @@ func (r *resourceCore) createValues(ctx context.Context, row *CreateRequest, ten
 		return createRow{}, err
 	}
 	if r.tenant != "" {
-		stored, err := core.StorageValue(r.columnTypeInfo(r.tenant), tenant)
+		var stored driver.Value
+		stored, err = core.StorageValue(r.columnTypeInfo(r.tenant), tenant)
 		if err != nil {
 			err = fmt.Errorf("tenant column %s: %w", r.tenant, err)
 			return createRow{}, err
@@ -382,7 +385,8 @@ func (r *resourceCore) createValues(ctx context.Context, row *CreateRequest, ten
 	}
 	version := r.writes.version
 	if version != "" {
-		first, err := core.StorageValue(r.columnTypeInfo(version), int64(1))
+		var first driver.Value
+		first, err = core.StorageValue(r.columnTypeInfo(version), int64(1))
 		if err != nil {
 			err = fmt.Errorf("version column %s: %w", version, err)
 			return createRow{}, err
@@ -476,12 +480,14 @@ func (r *resourceCore) applyGeneratedKey(ctx context.Context, row *createRow) er
 	}
 	for i, column := range columns {
 		info := r.columnTypeInfo(column)
-		normalized, err := core.NormalizeKey([]core.TypeInfo{info}, Key{key[i]})
+		var normalized Key
+		normalized, err = core.NormalizeKey([]core.TypeInfo{info}, Key{key[i]})
 		if err != nil {
 			err = fmt.Errorf("KeyGenerator: key column %s: %w", column, err)
 			return err
 		}
-		stored, err := core.StorageValue(info, normalized[0])
+		var stored driver.Value
+		stored, err = core.StorageValue(info, normalized[0])
 		if err != nil {
 			err = fmt.Errorf("KeyGenerator: key column %s: %w", column, err)
 			return err
@@ -716,14 +722,16 @@ func (s *createSink[T]) Reread(rows backend.Rows) error {
 	}
 	byID := make(map[string]int, len(s.created))
 	for i, item := range s.created {
-		id, err := s.r.rowKey(item)
+		var id string
+		id, err = s.r.rowKey(item)
 		if err != nil {
 			return err
 		}
 		byID[id] = i
 	}
 	for _, item := range items {
-		id, err := s.r.rowKey(item)
+		var id string
+		id, err = s.r.rowKey(item)
 		if err != nil {
 			return err
 		}

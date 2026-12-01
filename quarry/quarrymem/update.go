@@ -110,10 +110,10 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if res.Version == "" {
 			owners := slices.Concat(changedKeys, unchangedKeys)
 			for _, rel := range relationOps {
-				err := runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
-					n, err := u.relate(ctx, rel, owners)
-					if err != nil {
-						return err
+				err = runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
+					n, relateErr := u.relate(ctx, rel, owners)
+					if relateErr != nil {
+						return relateErr
 					}
 					span.SetRows(n)
 					sink.RelationRows(n)
@@ -195,7 +195,7 @@ func (u *updater) bump(owners []core.Key) ([]*record, error) {
 		err := fmt.Errorf("quarrymem: table %q: no resource declares the version column %s", u.def.name, u.res.Version)
 		return nil, err
 	}
-	column := u.def.columns[pos]
+	versionColumn := u.def.columns[pos]
 	t := u.w.rows(u.def.name)
 	current := make([]*record, 0, len(owners))
 	next := make([]*record, 0, len(owners))
@@ -214,12 +214,12 @@ func (u *updater) bump(owners []core.Key) ([]*record, error) {
 		}
 		stored := reflect.ValueOf(rec.value(pos))
 		if !stored.CanInt() {
-			err = fmt.Errorf("quarrymem: table %q: version column %s holds %T, not an integer", u.def.name, column.name, rec.value(pos))
+			err = fmt.Errorf("quarrymem: table %q: version column %s holds %T, not an integer", u.def.name, versionColumn.name, rec.value(pos))
 			return nil, err
 		}
-		version, err := core.StorageValue(column.typ, stored.Int()+1)
+		version, err := core.StorageValue(versionColumn.typ, stored.Int()+1)
 		if err != nil {
-			err = fmt.Errorf("quarrymem: table %q: version column %s: %w", u.def.name, column.name, err)
+			err = fmt.Errorf("quarrymem: table %q: version column %s: %w", u.def.name, versionColumn.name, err)
 			return nil, err
 		}
 		moved, err := u.def.rewritten(rec, []int{pos}, []any{version})
@@ -317,9 +317,9 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 				if rec == nil {
 					continue
 				}
-				written, _, err := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged, i)
-				if err != nil {
-					return err
+				written, _, applyErr := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged, i)
+				if applyErr != nil {
+					return applyErr
 				}
 				changed = append(changed, written...)
 			}

@@ -85,7 +85,8 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 			placeholder := d.Placeholder(len(args))
 			return placeholder
 		}
-		rows, err := d.InsertRows(res.Table, req.Columns, types, req.Rows[first:first+n], exprs, bind)
+		var rows string
+		rows, err = d.InsertRows(res.Table, req.Columns, types, req.Rows[first:first+n], exprs, bind)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
 			return nil, err
@@ -114,13 +115,15 @@ func InsertRelations(untyped filter.Dialect, req backend.InsertRequest, owners [
 	}
 	var out []patch.RenderedRelationStatement
 	for _, rel := range req.Relations {
-		pairs, err := rel.Pairs(owners)
+		var pairs patch.RelationPairs
+		pairs, err = rel.Pairs(owners)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
 			return nil, err
 		}
 		opts := relationOptions(d, res, req.RelationScope, rel.Field, rel.Schema)
-		st, err := patch.RenderRelationPairs(pairs, d, opts)
+		var st patch.RenderedRelationStatement
+		st, err = patch.RenderRelationPairs(pairs, d, opts)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
 			return nil, err

@@ -880,8 +880,8 @@ func collectionPrecondition(req Request) error {
 	if err != nil {
 		return err
 	}
-	outcome := p.evaluate(req.Method, "")
-	if outcome != proceed {
+	verdict := p.evaluate(req.Method, "")
+	if verdict != proceed {
 		err = preconditionFailed()
 		return err
 	}

@@ -188,8 +188,8 @@ func compare[T any](ctx context.Context, in *quarry.Resource[T], key quarry.Key,
 	if err != nil {
 		return err
 	}
-	outcome := p.evaluate(method, etag)
-	if outcome != proceed {
+	verdict := p.evaluate(method, etag)
+	if verdict != proceed {
 		err = preconditionFailed()
 		return err
 	}

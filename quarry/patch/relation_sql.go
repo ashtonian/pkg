@@ -359,7 +359,8 @@ func RenderRelationPairs(p RelationPairs, d RelationDialect, opts RenderRelation
 			continue
 		}
 		op := RelationPatchOp{Field: p.Field, Schema: rel, Verb: RelationVerbAdd, Values: p.Targets[i]}
-		targets, err := op.TargetKeys()
+		var targets []core.Key
+		targets, err = op.TargetKeys()
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
@@ -740,7 +741,8 @@ func (r relationRenderer) insertPairs(pairs []core.Key) (RenderedRelationStateme
 	}
 	conds = append(conds, ownerJoin...)
 	if r.hasTenant && r.opts.Owner.Tenant != "" {
-		tenant, err := s.tenant(r.opts.TenantValue)
+		var tenant string
+		tenant, err = s.tenant(r.opts.TenantValue)
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}

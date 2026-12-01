@@ -182,7 +182,9 @@ func (w *write) unindex(def *tableDef, rows []*record) error {
 			return err
 		}
 		for _, rec := range rows {
-			entry, indexed, err := u.entry(def, rec)
+			var entry *record
+			var indexed bool
+			entry, indexed, err = u.entry(def, rec)
 			if err != nil {
 				return err
 			}

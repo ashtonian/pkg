@@ -73,13 +73,16 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 	ownerWhere.WriteString(where)
 	ownerArgs := slices.Clone(args)
 	for _, rel := range pairs {
-		removal, err := pairRemoval(d, res, rel, where, args, req.Relations.Tenant)
+		var removal Statement
+		removal, err = pairRemoval(d, res, rel, where, args, req.Relations.Tenant)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: pairs of %s: %w", res.Table, rel.JoinTable, err)
 			return nil, err
 		}
 		plan.Pairs = append(plan.Pairs, removal)
-		held, heldArgs, err := pairsHeld(d, res, rel, req.Relations.Tenant, len(ownerArgs))
+		var held string
+		var heldArgs []any
+		held, heldArgs, err = pairsHeld(d, res, rel, req.Relations.Tenant, len(ownerArgs))
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: pairs of %s: %w", res.Table, rel.JoinTable, err)
 			return nil, err

@@ -105,7 +105,8 @@ func (r *resourceCore) BuildDelete(target Target, s Scope, opts ...DeleteOption)
 		return nil, err
 	}
 	if composed.soft != nil {
-		compiled, err := sqlplan.CompileUpdate(r.dialect, *composed.soft)
+		var compiled *sqlplan.Update
+		compiled, err = sqlplan.CompileUpdate(r.dialect, *composed.soft)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +265,8 @@ func (r *resourceCore) composeDelete(target Target, s Scope, cfg deleteConfig) (
 	}
 	targetFilter, maxRows := target.bound(limits)
 	if r.deleted != "" && !cfg.hard {
-		soft, err := r.composeSoftDelete(keys.keys, targetFilter, maxRows, s, cfg.writeConfig)
+		var soft backend.UpdateRequest
+		soft, err = r.composeSoftDelete(keys.keys, targetFilter, maxRows, s, cfg.writeConfig)
 		if err != nil {
 			return composedDelete{}, err
 		}

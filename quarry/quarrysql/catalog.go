@@ -79,12 +79,12 @@ func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []s
 	}
 	read := backend.CatalogRead{Columns: core.Catalog{}, Constraints: map[string]backend.TableConstraints{}}
 	scanIndexes := func(rows backend.Rows) error {
-		err := scanUnique(rows, read)
-		return err
+		scanErr := scanUnique(rows, read)
+		return scanErr
 	}
 	scanForeign := func(rows backend.Rows) error {
-		err := scanForeignKeys(rows, &read)
-		return err
+		scanErr := scanForeignKeys(rows, &read)
+		return scanErr
 	}
 	err = c.on.Send(ctx, op,
 		sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{named}, Read: scanIndexes},

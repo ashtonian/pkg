@@ -183,16 +183,16 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if op.Attempt > 1 {
 			sink.Reset()
 		}
-		err := updateTargets(ctx, tx, op, plan, sink, violation)
-		if err != nil {
-			return err
+		attemptErr := updateTargets(ctx, tx, op, plan, sink, violation)
+		if attemptErr != nil {
+			return attemptErr
 		}
-		err = sink.Split()
-		if err != nil || !plan.HasRelations() {
-			return err
+		attemptErr = sink.Split()
+		if attemptErr != nil || !plan.HasRelations() {
+			return attemptErr
 		}
-		err = e.relate(ctx, tx, op, req, plan, sink, violation)
-		return err
+		attemptErr = e.relate(ctx, tx, op, req, plan, sink, violation)
+		return attemptErr
 	})
 	return transactErr
 }
@@ -344,11 +344,13 @@ func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req b
 		return err
 	}
 	if req.Resource.Version == "" {
-		steps, err := e.relationSteps(req, plan, slices.Concat(changed, unchanged), sink.RelationRows, violation)
+		var steps []Step
+		steps, err = e.relationSteps(req, plan, slices.Concat(changed, unchanged), sink.RelationRows, violation)
 		if err != nil || len(steps) == 0 {
 			return err
 		}
-		rereads, err := e.rereadSteps(req, plan, changed, unchanged, sink)
+		var rereads []Step
+		rereads, err = e.rereadSteps(req, plan, changed, unchanged, sink)
 		if err != nil {
 			return err
 		}
@@ -358,7 +360,8 @@ func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req b
 	}
 	var steps []Step
 	for _, owner := range changed {
-		ownerSteps, err := e.relationSteps(req, plan, []core.Key{owner}, sink.RelationRows, violation)
+		var ownerSteps []Step
+		ownerSteps, err = e.relationSteps(req, plan, []core.Key{owner}, sink.RelationRows, violation)
 		if err != nil {
 			return err
 		}
@@ -372,7 +375,8 @@ func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req b
 				moved[i] = true
 			}
 		}
-		ownerSteps, err := e.relationSteps(req, plan, []core.Key{owner}, counted, violation)
+		var ownerSteps []Step
+		ownerSteps, err = e.relationSteps(req, plan, []core.Key{owner}, counted, violation)
 		if err != nil {
 			return err
 		}
@@ -546,18 +550,18 @@ func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink ba
 		if op.Attempt > 1 {
 			sink.Reset()
 		}
-		err := tx.Send(ctx, op, steps...)
-		if err != nil {
-			return err
+		attemptErr := tx.Send(ctx, op, steps...)
+		if attemptErr != nil {
+			return attemptErr
 		}
-		after, err := e.afterInsertSteps(req, sink)
-		if err != nil {
-			return err
+		after, attemptErr := e.afterInsertSteps(req, sink)
+		if attemptErr != nil {
+			return attemptErr
 		}
 		if len(after) > 0 {
-			err = tx.Send(ctx, op, after...)
-			if err != nil {
-				return err
+			attemptErr = tx.Send(ctx, op, after...)
+			if attemptErr != nil {
+				return attemptErr
 			}
 		}
 		if req.Admit == nil {
@@ -624,13 +628,13 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 			steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(drain)})
 		}
 		if bound.max > 0 && len(steps) > 0 {
-			err := tx.Send(ctx, op, steps...)
-			if err != nil {
-				return err
+			lockErr := tx.Send(ctx, op, steps...)
+			if lockErr != nil {
+				return lockErr
 			}
-			err = bound.check()
-			if err != nil {
-				return err
+			lockErr = bound.check()
+			if lockErr != nil {
+				return lockErr
 			}
 			steps = nil
 			bound.read = 0
@@ -641,16 +645,16 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 		deleteStep := rowsStep(core.StageDelete, plan.Owner, bound.counted(sink.Deleted))
 		deleteStep.Violation = e.violation(req.Resource, -1)
 		steps = append(steps, deleteStep)
-		err := tx.Send(ctx, op, steps...)
-		if err != nil {
-			return err
+		attemptErr := tx.Send(ctx, op, steps...)
+		if attemptErr != nil {
+			return attemptErr
 		}
-		err = bound.check()
-		if err != nil {
-			return err
+		attemptErr = bound.check()
+		if attemptErr != nil {
+			return attemptErr
 		}
-		err = sink.Judge()
-		return err
+		attemptErr = sink.Judge()
+		return attemptErr
 	})
 	return transactErr
 }

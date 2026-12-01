@@ -256,7 +256,8 @@ func resourceTable(res *backend.Resource) (*tableDef, error) {
 		return nil, err
 	}
 	for _, u := range res.Unique {
-		def, err := table.uniqueOf(u)
+		var def uniqueDef
+		def, err = table.uniqueOf(u)
 		if err != nil {
 			return nil, err
 		}

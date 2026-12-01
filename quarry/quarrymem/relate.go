@@ -111,12 +111,14 @@ func (u *updater) relatePairs(ctx context.Context, rel backend.InsertRelation, o
 		named = append(named, targets[i]...)
 	}
 	if rel.Schema.TargetTable != "" && len(named) > 0 {
-		visible, err := filter.VisibleTargets(ctx, pt.field, named, u.lookup, u.scope)
+		var visible []core.Key
+		visible, err = filter.VisibleTargets(ctx, pt.field, named, u.lookup, u.scope)
 		if err != nil {
 			err = fmt.Errorf("quarrymem: relation %s: %w", rel.Field, err)
 			return 0, err
 		}
-		shown, err := keyTexts(rel.Schema.TargetTypes, visible)
+		var shown map[string]bool
+		shown, err = keyTexts(rel.Schema.TargetTypes, visible)
 		if err != nil {
 			return 0, err
 		}
@@ -129,7 +131,8 @@ func (u *updater) relatePairs(ctx context.Context, rel backend.InsertRelation, o
 	}
 	var n int64
 	for i, owner := range owners {
-		added, err := u.pair(pt, []core.Key{owner}, targets[i])
+		var added int64
+		added, err = u.pair(pt, []core.Key{owner}, targets[i])
 		if err != nil {
 			err = fmt.Errorf("quarrymem: relation %s: %w", rel.Field, err)
 			return 0, err
@@ -351,9 +354,9 @@ func (u *updater) eachPair(ctx context.Context, pt *pairs, owners []core.Key, vi
 				return false
 			}
 		}
-		owner, err := core.KeyTextOf(pt.rel.SourceTypes, pt.sourceOf(rec))
-		if err != nil {
-			visitErr = fmt.Errorf("owner: %w", err)
+		owner, keyErr := core.KeyTextOf(pt.rel.SourceTypes, pt.sourceOf(rec))
+		if keyErr != nil {
+			visitErr = fmt.Errorf("owner: %w", keyErr)
 			return false
 		}
 		if ownedBy[owner] {

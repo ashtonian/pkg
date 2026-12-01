@@ -282,7 +282,8 @@ func (r *Resource[T]) get(ctx context.Context, req *GetRequest, keys []Key, s Sc
 	}
 	read := getRead[T]{target: target, page: page, rowIDs: make([]string, len(page.Items)), mask: mask}
 	for i, item := range page.Items {
-		id, err := r.rowKey(item)
+		var id string
+		id, err = r.rowKey(item)
 		if err != nil {
 			return getRead[T]{}, err
 		}

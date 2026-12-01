@@ -281,7 +281,8 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 	}
 	for _, f := range q.searchFields {
 		column := f.RowColumn()
-		at, ok := def.index[column]
+		var at int
+		at, ok = def.index[column]
 		if f.Expr != "" || !ok {
 			err = fmt.Errorf("quarrymem: search field %q reads no column of table %q; the memory provider evaluates no SQL expression", f.Name, table)
 			return nil, err

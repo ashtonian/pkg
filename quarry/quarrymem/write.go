@@ -109,21 +109,21 @@ func (e executor) admit(ctx context.Context, op backend.Request, w *write, req b
 		return err
 	}
 	err = runStage(ctx, op, core.StageReread, "", func(ctx context.Context, span backend.StageSpan) error {
-		where, err := u.resolve(ctx, req.Admit)
-		if err != nil {
-			return err
+		where, rereadErr := u.resolve(ctx, req.Admit)
+		if rereadErr != nil {
+			return rereadErr
 		}
-		admitted, err := u.targets(ctx, where, owners)
-		if err != nil {
-			return err
+		admitted, rereadErr := u.targets(ctx, where, owners)
+		if rereadErr != nil {
+			return rereadErr
 		}
 		span.SetRows(int64(len(admitted)))
-		rows, err := newRows(u.def, req.Resource.Columns, admitted)
-		if err != nil {
-			return err
+		rows, rereadErr := newRows(u.def, req.Resource.Columns, admitted)
+		if rereadErr != nil {
+			return rereadErr
 		}
-		err = sink.Reread(rows)
-		return err
+		rereadErr = sink.Reread(rows)
+		return rereadErr
 	})
 	if err != nil {
 		return err
@@ -148,9 +148,9 @@ func (e executor) insertPairs(ctx context.Context, op backend.Request, w *write,
 			continue
 		}
 		err = runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
-			n, err := u.relatePairs(ctx, rel, owners)
-			if err != nil {
-				return err
+			n, relateErr := u.relatePairs(ctx, rel, owners)
+			if relateErr != nil {
+				return relateErr
 			}
 			span.SetRows(n)
 			sink.RelationRows(n)
