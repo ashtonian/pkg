@@ -525,3 +525,25 @@ func pgStoredKeyValue(t core.TypeInfo, v any) (any, error) {
 	storedKeyValue, err := core.MicrosecondTimestamp(text)
 	return storedKeyValue, err
 }
+
+func (PostgresDialect) pairOrder(_ core.KeyColumn, order string, _ core.TypeInfo) (string, error) {
+	return order, nil
+}
+
+func (SQLiteDialect) pairOrder(_ core.KeyColumn, order string, _ core.TypeInfo) (string, error) {
+	return order, nil
+}
+
+func (d CockroachDialect) pairOrder(column core.KeyColumn, order string, t core.TypeInfo) (string, error) {
+	if t.Type != core.FieldTypeString || t.Enum != nil {
+		return order, nil
+	}
+	declared, err := d.columnType(column.Table, column.Column)
+	if err != nil {
+		return "", err
+	}
+	if declared.Base == "citext" {
+		return column.Expr, nil
+	}
+	return order, nil
+}

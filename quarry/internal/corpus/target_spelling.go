@@ -47,7 +47,7 @@ type spellingNote struct {
 // whether a read's cap counts each row an owner pairs once however many
 // spellings the junction holds of it, as SQLite's reads and a PostgreSQL
 // citext junction's DISTINCT do; a DISTINCT by code point counts each
-// spelling, as CockroachDB's does, which reads a key as a STRING.
+// spelling where an explicit column collation keeps them apart.
 type spellingShape struct {
 	name, key, pair   string
 	joins, countsRows bool
@@ -67,7 +67,7 @@ func spellingShapes(engine Kind) []spellingShape {
 	}
 	if engine == Cockroach {
 		cockroach := []spellingShape{
-			{name: "a CITEXT key over a CITEXT junction", key: "CITEXT", pair: "CITEXT", joins: true},
+			{name: "a CITEXT key over a CITEXT junction", key: "CITEXT", pair: "CITEXT", joins: true, countsRows: true},
 			{name: "a CITEXT key over a STRING junction", key: "CITEXT", pair: "STRING"},
 			{name: "a key of no case over a junction of no case", key: `STRING COLLATE "und-u-ks-level2"`, pair: `STRING COLLATE "und-u-ks-level2"`, joins: true},
 		}
@@ -126,7 +126,7 @@ func spellingPairMark(t *testing.T, b sqlBackend, db *sql.DB, table, owner, key 
 // bucket the pairs by the junction's spelling. The memory provider
 // compares keys byte for byte, so no spelling names another row there.
 func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
 		for _, s := range spellingShapes(b.engine) {
 			t.Run(s.name, func(t *testing.T) {
 				p, db := b.open(t)
