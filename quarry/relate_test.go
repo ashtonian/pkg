@@ -110,6 +110,41 @@ func TestRelate_RefusesBadDeclarations(t *testing.T) {
 	}
 }
 
+// OnDelete is a has-many's: a belongs-to's owner holds the foreign key,
+// and a hard delete removes a many-to-many's pairs. SetNull needs a
+// foreign key that holds NULL, and a rule is one of the four.
+func TestRelate_RefusesADeleteRuleItCannotCarryOut(t *testing.T) {
+	commands := quarry.MustNew[quarrytest.RelCommand](onPostgres, "commands", quarry.TenantColumn("tenant_id"))
+	for name, tc := range map[string]struct {
+		relName string
+		rel     quarry.Relation
+		want    string
+	}{
+		"a rule of a belongs-to": {"command", quarry.BelongsTo(commands, "type_id", quarry.OnDelete(quarry.Cascade)), "a belongs-to's owner is the row holding the foreign key"},
+		"a rule of a many-to-many": {"pairs", quarry.ManyToMany(commands, quarry.Through("device_commands", "device_id", "command_id"), quarry.OnDelete(quarry.Cascade)),
+			"a hard delete removes a Writable many-to-many's pairs"},
+		"set null over a foreign key that holds none": {"commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.SetNull)),
+			`OnDelete(SetNull) sets foreign key "device_id" of commands to NULL, which string cannot hold`},
+		"no rule": {"commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.DeleteRule(9))), "is no rule: Restrict, Cascade, SetNull or Orphan"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			devices := quarry.MustNew[quarrytest.RelDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
+			err := devices.Relate(tc.relName, tc.rel)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+	devices := quarry.MustNew[quarrytest.RelDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
+	require.NoError(t, devices.Relate("commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.Cascade))))
+	assert.Equal(t, core.DeleteCascade, devices.FilterSchema().Fields["commands"].Relation.OnDelete)
+	require.NoError(t, devices.Relate("history", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.Orphan))), "a foreign key that holds no NULL")
+	types := quarry.MustNew[quarrytest.RelDevice](onPostgres, "device_types", quarry.TenantColumn("tenant_id"))
+	require.NoError(t, types.Relate("devices", quarry.HasMany(devices, "type_id", quarry.OnDelete(quarry.SetNull))), "a foreign key that holds NULL")
+	require.NoError(t, types.Relate("restricted", quarry.HasMany(devices, "type_id")))
+	restricted := types.FilterSchema().Fields["restricted"].Relation
+	assert.Equal(t, core.DeleteRestrict, restricted.OnDelete, "the default")
+	assert.False(t, restricted.OnDeleteDeclared)
+}
+
 type keyedLine struct {
 	ID     string          `json:"id"      db:"id"      quarry:"filter,sort"`
 	TierID decimal.Decimal `json:"tier_id" db:"tier_id" quarry:"filter"`

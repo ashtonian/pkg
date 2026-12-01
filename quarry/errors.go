@@ -78,14 +78,17 @@ var ErrNotFound = errors.New("no such row")
 // the value with it.
 var ErrForeign = errors.New("not parsed by this resource")
 
-// ErrWriteScope is an update or a create built with a widening Scope: an
-// update reaches only its own tenant's live rows, and a create writes
-// them, so Governance and IncludeDeleted do not apply to either.
-var ErrWriteScope = errors.New("a write reaches only its tenant's live rows")
+// ErrWriteScope is a write built with a Scope that reaches past the rows
+// it writes: Governance on any write, which reaches its own tenant's rows
+// alone, and IncludeDeleted on a create, an update, a replace or a soft
+// delete, which write live rows alone. A hard delete takes IncludeDeleted
+// to purge soft-deleted rows, and a restore implies it.
+var ErrWriteScope = errors.New("the scope reaches past the rows the write writes")
 
 // ErrTooManyRows is a multi-row write that reaches more rows than its
 // MaxRows (Limits): an update batch of more rows, a target naming more
-// keys, or a ByFilter target matching more rows. Nothing is written. A
+// keys, or a ByFilter target of an update, a delete or a restore matching
+// more rows. Nothing is written. A
 // GetMany naming more keys than it reads in one page (PageSize,
 // MaxExpandRows) is ErrTooManyRows too, refused before anything is read.
 var ErrTooManyRows = backend.ErrTooManyRows

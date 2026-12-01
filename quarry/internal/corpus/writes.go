@@ -129,6 +129,8 @@ func (w *writtenRows) Deleted(rows backend.Rows) error {
 	return err
 }
 
+func (w *writtenRows) Judge() error { return nil }
+
 func (w *writtenRows) Reset() {
 	w.rows, w.first, w.sizes = nil, nil, nil
 	w.resets++

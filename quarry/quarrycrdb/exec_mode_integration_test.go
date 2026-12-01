@@ -201,7 +201,7 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 	assert.Contains(t, list[0].SQL, "::CITEXT[]", "the $in is typed")
 
 	handles := quarry.MustNew[handle](p, "handles")
-	r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed()))
+	r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 	_, err = r.BuildList(req, quarry.Scope{})
 	require.ErrorIs(t, err, quarry.ErrCatalogUnchecked)
 	require.ErrorContains(t, err, "quarry: people: table handles: not yet read by a catalog check")
@@ -359,7 +359,7 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 			p, _ := crdbtest.ProviderOn(t, pool)
 			r := quarry.MustNew[person](p, "people")
 			handles := quarry.MustNew[handle](p, "handles")
-			r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed()))
+			r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 			r.MustRelate("mentor", quarry.BelongsTo(r, "mentor_id"))
 			for _, l := range lists {
 				t.Run(l.name, func(t *testing.T) {

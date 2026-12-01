@@ -21,14 +21,17 @@ import (
 // checks every setting whichever way the Config was built. Open sets the
 // busy timeout and begins every transaction IMMEDIATE (_txlock=immediate),
 // the application's own on DB() included, the write transaction an update
-// that reads before it writes needs, so the DSN sets neither.
+// that reads before it writes needs, and has every connection enforce the
+// schema's foreign keys (PRAGMA foreign_keys), which carry out a
+// has-many's OnDelete, so the DSN sets none of them.
 type Config struct {
 	DSN              string        `koanf:"dsn" default:":memory:" validate:"required" sensitive:"true" desc:"SQLite database: a file path (absolute, ./ or ../, ending .db, .sqlite or .sqlite3), a file: URI or :memory:"`
 	MaxOpenConns     int           `koanf:"max_open_conns" default:"1" validate:"min=1" desc:"Connections the database holds open, all kept idle and never recycled; an in-memory database without cache=shared is one database per connection and needs 1"`
 	BusyTimeout      time.Duration `koanf:"busy_timeout" default:"5s" validate:"gte=0" desc:"How long a statement waits for another connection's write lock before failing with SQLITE_BUSY"`
 	SettleTimeout    time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles an update in a transaction the application holds (savepoint release and rollback)"`
-	CatalogTimeout   time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks the tables and unique constraints the resources declare (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
-	SkipCatalogCheck bool          `koanf:"skip_catalog_check" default:"false" desc:"Read no catalog, for a database whose schema the connection cannot inspect: no table or declared unique constraint is checked (SkipCatalogCheck)"`
+	CatalogTimeout   time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks the tables, unique constraints and has-many rules the resources declare (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
+	SkipCatalogCheck bool          `koanf:"skip_catalog_check" default:"false" desc:"Read no catalog, for a database whose schema the connection cannot inspect: no table, declared unique constraint or has-many rule is checked (SkipCatalogCheck)"`
+	NoForeignKeys    bool          `koanf:"no_foreign_keys" default:"false" desc:"Open connections that enforce no foreign key (PRAGMA foreign_keys off); the catalog check then refuses every has-many whose OnDelete is not Orphan"`
 }
 
 // Database is the provider Open opened and the SQLite database under it.
@@ -136,7 +139,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 }
 
 // dsn checks cfg and returns the DSN the driver opens: cfg.DSN with the
-// transaction mode and busy timeout Open sets.
+// transaction mode, busy timeout and foreign key enforcement Open sets.
 func (cfg Config) dsn() (string, error) {
 	switch {
 	case cfg.DSN == "":
@@ -187,12 +190,25 @@ func (cfg Config) dsn() (string, error) {
 			return "", err
 		}
 	}
+	for _, pragma := range params["_pragma"] {
+		pragmaCall, _, _ := strings.Cut(pragma, "(")
+		pragmaName := strings.TrimSpace(pragmaCall)
+		if strings.EqualFold(pragmaName, "foreign_keys") {
+			err = errors.New("quarrysql: dsn: _pragma=foreign_keys: Open sets it (the no_foreign_keys setting)")
+			return "", err
+		}
+	}
 	if cfg.MaxOpenConns > 1 && privateMemory(name, params) {
 		err = fmt.Errorf("quarrysql: max_open_conns: %d: the DSN names an in-memory database without cache=shared, a database per connection; keep 1", cfg.MaxOpenConns)
 		return "", err
 	}
 	params.Set("_txlock", "immediate")
 	params.Set("_busy_timeout", strconv.FormatInt(cfg.BusyTimeout.Milliseconds(), 10))
+	foreignKeys := "foreign_keys(1)"
+	if cfg.NoForeignKeys {
+		foreignKeys = "foreign_keys(0)"
+	}
+	params.Add("_pragma", foreignKeys)
 	dsn := name + "?" + params.Encode()
 	return dsn, nil
 }

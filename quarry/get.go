@@ -231,7 +231,7 @@ func (r *Resource[T]) GetMany(ctx context.Context, req *GetRequest, keys []Key, 
 
 // getRead is a get's page, read for its target.
 type getRead[T any] struct {
-	target getTarget
+	target keyTarget
 	page   *filter.Page[T]
 	// rowIDs are the identities (keyColumns.identity) of the page's items'
 	// keys, in the page's order.
@@ -316,8 +316,9 @@ func oneRow[T, I any](table string, read getRead[T], items []I) (Row[I], error) 
 	return row, nil
 }
 
-// getTarget is a get's keys as the database holds them, each once.
-type getTarget struct {
+// keyTarget is a get's keys, or a delete's, as the database holds them,
+// each once.
+type keyTarget struct {
 	// keys are the distinct keys, normalized (keyColumns.requested) and as
 	// the database holds them (keyColumns.stored), in the order first
 	// named; ids are their identities.
@@ -328,13 +329,14 @@ type getTarget struct {
 	named []int
 }
 
-// getTarget is keys, a get's, as the database holds them, each once: a
-// key the key columns cannot hold is ErrKeyInvalid, refused as an update's
-// target key is (targetKeys), and two keys the database holds equal, a
-// timestamp's at its precision, are one row's.
-func (r *resourceCore) getTarget(keys []Key) (getTarget, error) {
+// keyTarget is keys, a get's or a delete's, as the database holds them,
+// each once: a key the key columns cannot hold is ErrKeyInvalid, refused
+// as an update's target key is (targetKeys) and named as what, and two
+// keys the database holds equal, a timestamp's at its precision, are one
+// row's.
+func (r *resourceCore) keyTarget(keys []Key, what string) (keyTarget, error) {
 	kc := r.keyColumns()
-	target := getTarget{keys: make([]Key, 0, len(keys)), ids: make([]string, 0, len(keys)), named: make([]int, 0, len(keys))}
+	target := keyTarget{keys: make([]Key, 0, len(keys)), ids: make([]string, 0, len(keys)), named: make([]int, 0, len(keys))}
 	seen := make(map[string]bool, len(keys))
 	for i, key := range keys {
 		normalized, err := kc.requested(key)
@@ -347,11 +349,11 @@ func (r *resourceCore) getTarget(keys []Key) (getTarget, error) {
 		}
 		if err != nil {
 			if len(keys) == 1 {
-				err = fmt.Errorf("quarry: %s: get key: %w", r.table, err)
-				return getTarget{}, err
+				err = fmt.Errorf("quarry: %s: %s: %w", r.table, what, err)
+				return keyTarget{}, err
 			}
-			err = fmt.Errorf("quarry: %s: get key %d: %w", r.table, i, err)
-			return getTarget{}, err
+			err = fmt.Errorf("quarry: %s: %s %d: %w", r.table, what, i, err)
+			return keyTarget{}, err
 		}
 		if seen[id] {
 			continue
@@ -377,14 +379,14 @@ type composedGet struct {
 // reads (composeListOf). More distinct keys than the resource's maximum
 // page size, or than its expansions hold a row each for, is
 // ErrTooManyRows.
-func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (composedGet, getTarget, error) {
+func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (composedGet, keyTarget, error) {
 	if req != nil && req.list.schema != r.filterSchema {
 		err := fmt.Errorf("quarry: %s: get request: %w", r.table, ErrForeign)
-		return composedGet{}, getTarget{}, err
+		return composedGet{}, keyTarget{}, err
 	}
-	target, err := r.getTarget(keys)
+	target, err := r.keyTarget(keys, "get key")
 	if err != nil {
-		return composedGet{}, getTarget{}, err
+		return composedGet{}, keyTarget{}, err
 	}
 	if len(target.keys) == 0 {
 		return composedGet{}, target, nil
@@ -392,7 +394,7 @@ func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (compose
 	rows := len(target.keys)
 	if rows > r.maxPageSize {
 		err = fmt.Errorf("quarry: %s: get of %d keys: at most %d, the resource's maximum page size: %w", r.table, rows, r.maxPageSize, ErrTooManyRows)
-		return composedGet{}, getTarget{}, err
+		return composedGet{}, keyTarget{}, err
 	}
 	list := ListRequest{now: r.cfg.Now(), schema: r.filterSchema}
 	if req != nil {
@@ -401,7 +403,7 @@ func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (compose
 	list.pageSize = rows
 	list.expand, err = r.expansionsOver(list.expand, rows)
 	if err != nil {
-		return composedGet{}, getTarget{}, err
+		return composedGet{}, keyTarget{}, err
 	}
 	key := &filter.PolicyConstraint{Fields: r.pk, Operator: filter.OpEq, Value: target.keys[0]}
 	if rows > 1 {
@@ -409,7 +411,7 @@ func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (compose
 	}
 	composed, err := r.composeListOf(&list, s, key)
 	if err != nil {
-		return composedGet{}, getTarget{}, err
+		return composedGet{}, keyTarget{}, err
 	}
 	composed.Get = true
 	get := composedGet{composed: composed, expand: list.expand}

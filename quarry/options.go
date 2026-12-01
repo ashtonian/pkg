@@ -91,9 +91,12 @@ func TenantColumn(column string) ResourceOption {
 // NULL, so its field must hold NULL (core.IsNullableType: a pointer, slice,
 // map or interface, or a type such as sql.NullTime whose zero value writes
 // NULL and scans NULL back; an sql.Scanner with no Value, or whose zero
-// value writes a value, does not), and it is neither the key nor the tenant
-// column. Lists exclude deleted rows unless Scope.IncludeDeleted; updates
-// never reach them.
+// value writes a value, does not), it must be a timestamp, which Delete
+// stamps with the instant it deletes the row at (*time.Time,
+// sql.NullTime), and it is neither the key nor the tenant column. Lists
+// exclude deleted rows unless Scope.IncludeDeleted; updates never reach
+// them; Delete soft-deletes rows unless Hard, and Restore brings them
+// back.
 func DeletedColumn(column string) ResourceOption {
 	deletedColumn := func(c *resourceConfig) { c.deleted = column }
 	return deletedColumn

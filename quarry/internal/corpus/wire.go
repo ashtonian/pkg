@@ -209,7 +209,7 @@ func wireServer(t *testing.T, p *quarry.Provider) http.Handler {
 	t.Helper()
 	items := quarry.MustNew[wireItem](p, "wire_items")
 	parts := quarry.MustNew[wirePart](p, "wire_parts")
-	items.MustRelate("parts", quarry.HasMany(parts, "item_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(wirePartsPerOwner)))
+	items.MustRelate("parts", quarry.HasMany(parts, "item_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(wirePartsPerOwner), quarry.OnDelete(quarry.Orphan)))
 	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	view := func(ctx context.Context) (*quarry.Resource[wireItem], error) {

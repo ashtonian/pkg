@@ -440,6 +440,7 @@ func (d *declaration) bind(p *Provider) (*resourceCore, error) {
 	r := &resourceCore{
 		declaration: d.clone(),
 		expansions:  map[string]*expansion{},
+		children:    map[string]RelatedResource{},
 		tenantNode:  newTenantNode(d.table, d.tenantColumn),
 		doc:         newDocumentCache(),
 		provider:    p,

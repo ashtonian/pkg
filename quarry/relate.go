@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -36,6 +38,10 @@ type RelatedResource interface {
 	// relatedRows is the target as an expansion reads its rows
 	// (Expandable).
 	relatedRows() expandTarget
+	// deletes adds what a hard delete of the target's rows removes and
+	// does to the rows that reference them, which a cascade into it
+	// carries on to.
+	deletes(tables map[string]backend.TableDelete)
 }
 
 func (r *resourceCore) liveFilterSchema() *filter.ResourceSchema { return r.filterSchema }
@@ -71,6 +77,8 @@ type Relation struct {
 	facetable  bool
 	writable   bool
 	expandable bool
+	// onDelete is the declared OnDelete, zero for none.
+	onDelete core.DeleteRule
 	// expandLimit is the most related rows an expansion carries per owner
 	// (ExpandLimit); nil is DefaultExpandLimit.
 	expandLimit *int
@@ -225,6 +233,40 @@ func ExpandLimit(n int) RelationOption {
 func Writable() RelationOption {
 	writable := func(r *Relation) { r.writable = true }
 	return writable
+}
+
+// DeleteRule is what deleting an owner does to the rows of its has-many
+// relation (OnDelete).
+type DeleteRule = core.DeleteRule
+
+// The rules OnDelete declares.
+const (
+	// Restrict refuses to delete an owner while a row of the relation holds
+	// its key: the default, as a foreign key's NO ACTION is.
+	Restrict = core.DeleteRestrict
+	// Cascade deletes the rows that hold a deleted owner's key, and does
+	// to their own relations' rows what deleting them does.
+	Cascade = core.DeleteCascade
+	// SetNull sets the foreign key of the rows that hold a deleted owner's
+	// key to NULL; its columns must hold NULL.
+	SetNull = core.DeleteSetNull
+	// Orphan leaves the rows that hold a deleted owner's key as they are:
+	// a relation the schema enforces no foreign key of.
+	Orphan = core.DeleteOrphan
+)
+
+// OnDelete declares what a hard delete of an owner does to the rows of
+// its has-many relation: Restrict (the default), Cascade, SetNull or
+// Orphan. A soft delete changes no related row, as an update does not.
+// The memory provider carries the rule out; the SQL providers leave it to
+// the schema, which the catalog check holds to the rule, the default
+// included: Restrict, Cascade and SetNull need an enforced foreign key
+// from the relation's columns to the owner's whose ON DELETE carries it
+// out, and Orphan none. A foreign key that restricts the delete fails it
+// with a *ConstraintError of kind ConstraintReference.
+func OnDelete(rule DeleteRule) RelationOption {
+	onDelete := func(r *Relation) { r.onDelete = rule }
+	return onDelete
 }
 
 // Describe gives the relation field the label and description schema
@@ -439,6 +481,9 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	if rel.expandable {
 		r.expansions[name] = r.newExpansion(field, rel)
 	}
+	if rel.kind == core.HasMany {
+		r.children[name] = t
+	}
 	// Deferred past the membership paths, so a document built at the new
 	// count holds them too.
 	defer r.doc.changed()
@@ -627,12 +672,35 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 				return nil, err
 			}
 		}
+		onDelete, declared := rel.onDelete, rel.onDelete != 0
+		if !declared {
+			onDelete = core.DeleteRestrict
+		}
+		switch onDelete {
+		case core.DeleteRestrict, core.DeleteCascade, core.DeleteOrphan:
+		case core.DeleteSetNull:
+			for _, c := range rel.foreignKey {
+				typ, _ := t.columnType(c)
+				if !core.IsNullableType(typ) {
+					err = fail("OnDelete(SetNull) sets foreign key %q of %s to NULL, which %s cannot hold", c, t.Table(), gowalker.TypeText(typ))
+					return nil, err
+				}
+			}
+		default:
+			err = fail("OnDelete(%s) is no rule: Restrict, Cascade, SetNull or Orphan", onDelete)
+			return nil, err
+		}
 		relationSchema := &core.RelationSchema{
 			Kind: core.HasMany, JoinTable: t.Table(), SourceColumns: slices.Clone(rel.foreignKey), TargetColumns: targetKey,
 			OwnerKey: local, TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+			OnDelete: onDelete, OnDeleteDeclared: declared,
 		}
 		return relationSchema, nil
 	case core.BelongsTo:
+		if rel.onDelete != 0 {
+			err := fail("OnDelete declares what deleting an owner does to a has-many's rows; a belongs-to's owner is the row holding the foreign key")
+			return nil, err
+		}
 		remote, held := rel.references, "references"
 		if len(remote) == 0 {
 			remote, held = slices.Clone(targetKey), t.Table()+"'s key"
@@ -661,6 +729,10 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 		return relationSchema, nil
 	default:
 		j := rel.through
+		if rel.onDelete != 0 {
+			err := fail("OnDelete declares what deleting an owner does to a has-many's rows; a hard delete removes a Writable many-to-many's pairs")
+			return nil, err
+		}
 		if len(rel.references) > 0 {
 			err := fail("a many-to-many references both keys; References does not apply")
 			return nil, err

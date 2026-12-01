@@ -225,6 +225,8 @@ func (k *keptKeys) Deleted(rows backend.Rows) error {
 	return err
 }
 
+func (k *keptKeys) Judge() error { return nil }
+
 func (k *keptKeys) Reset() {
 	k.keys = nil
 	k.resets++

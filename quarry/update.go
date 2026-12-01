@@ -69,6 +69,17 @@ func (t Target) empty() bool {
 	return empty
 }
 
+// bound is the filter a target of no keys selects its rows by, and limits'
+// MaxRows, the most of them it may hold; neither for a target of keys,
+// which writeTarget bounds itself.
+func (t Target) bound(limits Limits) (*filter.FilterAST, int) {
+	if len(t.keys) > 0 {
+		return nil, 0
+	}
+	ast := t.filter.AST()
+	return ast, limits.MaxRows
+}
+
 // UpdatePlan is a patch compiled for its resource's provider
 // (BuildUpdate): the statements Update runs, in one transaction.
 type UpdatePlan struct {
@@ -126,6 +137,9 @@ type UpdatePlan struct {
 	// Conflict's operations and holds the relation changes.
 	compiled *sqlplan.Update
 	table    string
+	// operation is the operation the update's stages are reported under
+	// (backend.UpdateRequest.Op): a soft delete's is OperationDelete.
+	operation Operation
 	// computed reports a resource with computed columns, whose rows an
 	// update of relations reads again (Describe).
 	computed bool
@@ -180,6 +194,12 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 	if err != nil {
 		return nil, err
 	}
+	plan := r.updatePlan(compiled, req)
+	return plan, nil
+}
+
+// updatePlan is compiled, req compiled, as BuildUpdate describes it.
+func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRequest) *UpdatePlan {
 	plan := &UpdatePlan{
 		Owner:     Statement(compiled.Owner),
 		Current:   (*Statement)(compiled.Current),
@@ -189,10 +209,11 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 		MaxRows:   compiled.MaxRows,
 		compiled:  compiled,
 		table:     r.table,
+		operation: req.Op(),
 		computed:  req.Resource.Computed,
 		versioned: req.Resource.Version != "",
 	}
-	return plan, nil
+	return plan
 }
 
 // composeUpdate composes p for target under scope s (BuildUpdate) as the
@@ -205,21 +226,9 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	if target.filter != nil && !target.filter.ParsedFor(r.filterSchema) {
-		err = fmt.Errorf("quarry: %s: target filter: %w", r.table, ErrForeign)
-		return backend.UpdateRequest{}, err
-	}
-	if target.empty() {
-		err = fmt.Errorf("quarry: %s: %w", r.table, ErrNoTarget)
-		return backend.UpdateRequest{}, err
-	}
 	cfg := newUpdateConfig(opts)
-	limits, err := r.limits(cfg.limits)
+	limits, err := r.writeTarget(target, cfg.limits)
 	if err != nil {
-		return backend.UpdateRequest{}, err
-	}
-	if len(target.keys) > limits.MaxRows {
-		err = fmt.Errorf("quarry: %s: the target names %d keys, more than %d: %w", r.table, len(target.keys), limits.MaxRows, ErrTooManyRows)
 		return backend.UpdateRequest{}, err
 	}
 	keys, err := r.targetKeys(target.keys)
@@ -234,14 +243,40 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	var (
-		targetFilter *filter.FilterAST
-		maxRows      int
-	)
-	if len(keys) == 0 {
-		targetFilter = target.filter.AST()
-		maxRows = limits.MaxRows
+	targetFilter, maxRows := target.bound(limits)
+	req, err := r.composeUpdateOf(p, keys, targetFilter, maxRows, scope, options)
+	return req, err
+}
+
+// writeTarget is the limits of a write of target under the call's call
+// limits (WithLimits, over the resource's WriteLimits), refusing a filter
+// the resource did not parse (ErrForeign), the zero Target (ErrNoTarget)
+// and a target naming more keys than MaxRows (ErrTooManyRows).
+func (r *resourceCore) writeTarget(target Target, call Limits) (Limits, error) {
+	if target.filter != nil && !target.filter.ParsedFor(r.filterSchema) {
+		err := fmt.Errorf("quarry: %s: target filter: %w", r.table, ErrForeign)
+		return Limits{}, err
 	}
+	if target.empty() {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrNoTarget)
+		return Limits{}, err
+	}
+	limits, err := r.limits(call)
+	if err != nil {
+		return Limits{}, err
+	}
+	if len(target.keys) > limits.MaxRows {
+		err = fmt.Errorf("quarry: %s: the target names %d keys, more than %d: %w", r.table, len(target.keys), limits.MaxRows, ErrTooManyRows)
+		return Limits{}, err
+	}
+	return limits, nil
+}
+
+// composeUpdateOf is the update of p, with options, over the rows of keys,
+// or of targetFilter bounded at maxRows, under scope: the WHERE's filter
+// (updateFilter), the scope its relations are reached under, and the
+// catalog its statements are typed by (composeList).
+func (r *resourceCore) composeUpdateOf(p *patch.ParsedPatch, keys []Key, targetFilter *filter.FilterAST, maxRows int, scope updateScope, options backend.UpdateOptions) (backend.UpdateRequest, error) {
 	where, err := r.updateFilter(keys, targetFilter, scope)
 	if err != nil {
 		return backend.UpdateRequest{}, err
@@ -348,11 +383,14 @@ func (r *resourceCore) rowKey(row any) (string, error) {
 // updateScope is what an update's filter binds: the scope's tenant as
 // bindTenant returned it, its policies, and the instant their relative-time
 // tokens resolve against (the resource clock, read once per update).
+// includeDeleted reaches soft-deleted rows too: a hard delete's under
+// IncludeDeleted, and a restore's.
 type updateScope struct {
-	tenant  any
-	policy  *filter.PolicyConstraints
-	related map[string]*filter.PolicyConstraints
-	now     time.Time
+	tenant         any
+	policy         *filter.PolicyConstraints
+	related        map[string]*filter.PolicyConstraints
+	now            time.Time
+	includeDeleted bool
 }
 
 // relations is the scope an update's filter and relation changes reach
@@ -364,12 +402,24 @@ func (s updateScope) relations() filter.RelationScope {
 
 // bindUpdateScope is the updateScope every statement of one update binds,
 // Update's and UpdateBatch's alike. An update writes live rows of one
-// tenant, so Governance or IncludeDeleted is ErrWriteScope; the tenant is
-// bound as bindTenant binds it. The clock is read once: Owner and Current
-// split one set of rows, so a policy token (`now-1h`) must admit the same
-// rows in each.
+// tenant, so IncludeDeleted is ErrWriteScope, as Governance is
+// (bindWriteScope).
 func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
-	if s.Governance != nil || s.IncludeDeleted {
+	if s.IncludeDeleted {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
+		return updateScope{}, err
+	}
+	scope, err := r.bindWriteScope(s)
+	return scope, err
+}
+
+// bindWriteScope is the updateScope of a write that reaches one tenant's
+// rows, live ones unless the caller sets includeDeleted: Governance is
+// ErrWriteScope; the tenant is bound as bindTenant binds it. The clock is
+// read once: Owner and Current split one set of rows, so a policy token
+// (`now-1h`) must admit the same rows in each.
+func (r *resourceCore) bindWriteScope(s Scope) (updateScope, error) {
+	if s.Governance != nil {
 		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
 		return updateScope{}, err
 	}
@@ -383,11 +433,15 @@ func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
 
 // updateFilter is the filter every statement of an update selects its
 // targets by: the floor a list in the same scope reads
-// (filter.ComposeConstraints: the tenant, live rows, the policy), ANDed
-// with the target, keys (normalized, targetKeys) or, without keys,
-// targetFilter.
+// (filter.ComposeConstraints: the tenant, live rows unless
+// s.includeDeleted, the policy), ANDed with the target, keys (normalized,
+// targetKeys) or, without keys, targetFilter.
 func (r *resourceCore) updateFilter(keys []Key, targetFilter *filter.FilterAST, s updateScope) (*filter.FilterAST, error) {
-	pc := filter.ComposeConstraints(filter.RepositoryScope{TenantColumn: r.tenant, TenantID: s.tenant, DeleteColumn: r.deleted}, nil, s.policy)
+	deleted := r.deleted
+	if s.includeDeleted {
+		deleted = ""
+	}
+	pc := filter.ComposeConstraints(filter.RepositoryScope{TenantColumn: r.tenant, TenantID: s.tenant, DeleteColumn: deleted}, nil, s.policy)
 	var key *filter.PolicyConstraint
 	switch {
 	case len(keys) == 1:

@@ -134,9 +134,11 @@ const (
 	// covers (OperationCheck): their columns on PostgreSQL and
 	// CockroachDB, their presence and unique indexes on SQLite.
 	StageCatalog StageName = "catalog"
-	// StageConstraints reads the unique indexes of the tables a check
-	// covers on PostgreSQL and CockroachDB, in the round trip of its
-	// StageCatalog, unless the provider skips the constraint check.
+	// StageConstraints reads the constraints of the tables a check covers
+	// after its StageCatalog: their unique indexes and foreign keys on
+	// PostgreSQL and CockroachDB, in the same round trip, unless the
+	// provider skips the constraint check; their foreign keys and whether
+	// the connection enforces them on SQLite.
 	StageConstraints StageName = "constraints"
 )
 

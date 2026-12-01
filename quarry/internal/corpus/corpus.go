@@ -82,6 +82,7 @@ func sqlCases() []sqlCase {
 
 		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogBuildersBeforeCheck},
 		{name: "CatalogCheck_ConcurrentFirstRequestsShareOneRead", only: []Kind{Postgres, Cockroach}, run: catalogSharedRead},
+		{name: "CatalogCheck_HoldsTheDeleteRules", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{DeleteRules}, run: catalogHoldsTheDeleteRules},
 		{name: "CatalogCheck_FindsATableCreatedLater", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogTableCreatedLater},
 		{name: "CatalogCheck_NothingToCheckWithoutACatalog", only: []Kind{Memory}, run: catalogNothingToCheck},
 		{name: "CatalogCheck_ReadInTheRequestsTransaction", only: []Kind{SQLite}, run: catalogReadInTheTransaction},
@@ -109,6 +110,14 @@ func sqlCases() []sqlCase {
 		{name: "Create_StampsTheDatabaseEvaluates", covers: []Capability{DatabaseStamps}, run: createStampsTheDatabaseEvaluates},
 		{name: "Create_TakesTheDatabasesKeys", covers: []Capability{DatabaseFills, CreateRelations}, run: createTakesTheDatabasesKeys},
 		{name: "Create_WritesThePairs", covers: []Capability{CreateRelations, CreateBatches}, run: createWritesThePairs},
+
+		{name: "BuildDeleteAndRestore_DescribeWhatRuns", covers: []Capability{SQLBuilders, Deletes, HardDeletes, Restores}, run: buildDeleteAndRestoreDescribeWhatRuns},
+		{name: "Delete_CarriesOutTheRules", covers: []Capability{DeleteRules}, run: deleteCarriesOutTheRules},
+		{name: "Delete_HardRemovesThePairs", covers: []Capability{HardDeletes, SoftDeletes, Tenants}, run: deleteHardRemovesThePairs},
+		{name: "Delete_HoldsItsBound", covers: []Capability{Deletes, HardDeletes, WriteLimits}, run: deleteHoldsItsBound},
+		{name: "Delete_SoftDeletes", covers: []Capability{Deletes, SoftDeletes, Tenants}, run: deleteSoftDeletes},
+		{name: "Delete_StagesUnderItsOperation", covers: []Capability{Deletes, HardDeletes, Restores}, run: deleteStagesUnderItsOperation},
+		{name: "Restore_BringsRowsBack", covers: []Capability{Restores, SoftDeletes, WriteLimits}, run: restoreBringsRowsBack},
 
 		{name: "Replace_ByTheServer", covers: []Capability{Replaces}, run: replaceByTheServer},
 		{name: "Replace_HoldsWhatItDoesNotWrite", covers: []Capability{ReplaceHolds}, run: replaceHoldsWhatItDoesNotWrite},

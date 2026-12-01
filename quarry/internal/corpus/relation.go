@@ -246,9 +246,10 @@ func crxResources(t *testing.T, p *quarry.Provider) crxGraph {
 	}
 	key := []string{"warehouse_id", "sku"}
 	all := []quarry.RelationOption{quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable()}
-	require.NoError(t, g.bins.Relate("stock", quarry.HasMany(g.stock, "warehouse_id", all...)))
+	orphans := slices.Concat(all, []quarry.RelationOption{quarry.OnDelete(quarry.Orphan)})
+	require.NoError(t, g.bins.Relate("stock", quarry.HasMany(g.stock, "warehouse_id", orphans...)))
 	require.NoError(t, g.stock.Relate("bin", quarry.BelongsTo(g.bins, "warehouse_id", quarry.Expandable())))
-	require.NoError(t, g.stock.Relate("moves", quarry.HasMany(g.moves, key, all...)))
+	require.NoError(t, g.stock.Relate("moves", quarry.HasMany(g.moves, key, orphans...)))
 	require.NoError(t, g.stock.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("crx_stock_tags", key, "tag_id"), append(all, quarry.Writable())...)))
 	require.NoError(t, g.moves.Relate("stock", quarry.BelongsTo(g.stock, key, quarry.Expandable())))
 	require.NoError(t, g.tags.Relate("stock", quarry.ManyToMany(g.stock, quarry.Through("crx_stock_tags", "tag_id", key), append(all, quarry.Writable())...)))

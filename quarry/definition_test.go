@@ -189,6 +189,10 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 		{"two constraints of one set of columns", define(quarry.Unique("a", "title", "kind"), quarry.Unique("b", "kind", "title")), `Unique constraints "a" and "b" name the same columns`},
 		{"a negative limit", define(quarry.WriteLimits(quarry.Limits{MaxRows: -1})), `WriteLimits: MaxRows -1 and MaxParameters 0 must not be negative`},
 		{"an operation not served", define(quarry.Operations(quarry.OperationQuery)), `Operations: the resource serves no "query" operation`},
+		{"a restore of a resource without a deleted column", func() error {
+			_, err := quarry.Define[written]("rows", quarry.Operations(quarry.OperationRestore))
+			return err
+		}, `Operations: the resource serves no "restore" operation`},
 		{"an operation named twice", define(quarry.Operations(quarry.OperationList, quarry.OperationList)), `Operations: "list" is named twice`},
 		{"two writability words", func() error {
 			_, err := quarry.Define[twoWords]("rows")
@@ -211,7 +215,7 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 // and the verbs that take each field.
 func TestSchema_StatesTheWrites(t *testing.T) {
 	doc := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"), quarry.DefaultFunc("note", func(context.Context) (any, error) { return nil, nil }))...).Schema()
-	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet, quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate}, doc.Operations)
+	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet, quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate, quarry.OperationDelete, quarry.OperationRestore}, doc.Operations)
 	assert.Equal(t, quarry.KeySourceClient, doc.KeySource)
 
 	require.NotNil(t, doc.Create)
@@ -280,6 +284,27 @@ func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
 			assert.ErrorContains(t, err, tc.want)
 		})
 	}
+}
+
+// A restore's plan clears the deleted column and stamps UpdatedAt on the
+// target's rows, deleted or not, reading them first so a live row is left
+// unchanged; a resource without a deleted column refuses it.
+func TestBuildRestore_ClearsTheDeletedColumn(t *testing.T) {
+	r, err := quarry.New[issue](onPostgres, "tickets", issueOptions()...)
+	require.NoError(t, err)
+	scope := quarry.Scope{Tenant: "t1"}
+	plan, err := r.BuildRestore(quarry.ByID("a"), scope)
+	require.NoError(t, err)
+	assert.Contains(t, plan.Owner.SQL, `"deleted_at" = NULL`)
+	assert.Contains(t, plan.Owner.SQL, `"updated_at" = $`)
+	assert.NotContains(t, plan.Owner.SQL, `"deleted_at" IS NULL`, "a restore reaches deleted rows")
+	assert.NotNil(t, plan.Current, "a restore reads its targets, so a live row is left unchanged")
+	assert.Equal(t, quarry.OperationRestore, plan.Describe().Operation)
+
+	bare, err := quarry.New[issue](onPostgres, "bare_tickets", quarry.TenantColumn("tenant_id"))
+	require.NoError(t, err)
+	_, err = bare.BuildRestore(quarry.ByID("a"), scope)
+	require.ErrorIs(t, err, quarry.ErrUnsupported)
 }
 
 // A target of keys is bounded before anything is composed, and a filter's

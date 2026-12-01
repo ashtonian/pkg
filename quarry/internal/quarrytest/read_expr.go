@@ -134,8 +134,8 @@ func NewComputedAccounts(groups *quarry.Resource[AccessGroup], groupIDs quarry.C
 // NewAccountTenants declares tenants on its accounts' provider.
 func NewAccountTenants(accounts *quarry.Resource[ComputedAccount]) *quarry.Resource[AccountTenant] {
 	tenants := quarry.MustNew[AccountTenant](accounts.Provider(), "tenants")
-	tenants.MustRelate("accounts", quarry.HasMany(accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
-	tenants.MustRelate("shared_accounts", quarry.HasMany(accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.PolicyScoped()))
+	tenants.MustRelate("accounts", quarry.HasMany(accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan)))
+	tenants.MustRelate("shared_accounts", quarry.HasMany(accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.PolicyScoped(), quarry.OnDelete(quarry.Orphan)))
 	return tenants
 }
 

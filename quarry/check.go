@@ -688,13 +688,17 @@ func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 }
 
 // checkSubject is what a resource's check reads and judges: the tables its
-// statements name, the columns among them whose types it declares, and
-// the unique constraints it declares of its own table.
+// statements name, the columns among them whose types it declares, the
+// unique constraints it declares of its own table, and what deleting its
+// rows does to its has-many relations' rows.
 type checkSubject struct {
 	table   string
 	tables  []checkedTable
 	columns []checkedColumn
 	unique  []backend.Unique
+	// children are the resource's has-many relations, by field, whose
+	// OnDelete the foreign keys of their tables hold.
+	children map[string]*core.RelationSchema
 }
 
 // checkedTable is a table a resource's statements name: its own, or a
@@ -734,7 +738,14 @@ func checkSubjectOf(desc *backend.Resource) checkSubject {
 	}
 	relations := maps.Collect(desc.Relations())
 	for _, name := range slices.Sorted(maps.Keys(relations)) {
-		s.addRelation(name, relations[name])
+		rel := relations[name]
+		s.addRelation(name, rel)
+		if rel.Kind == core.HasMany {
+			if s.children == nil {
+				s.children = map[string]*core.RelationSchema{}
+			}
+			s.children[name] = rel
+		}
 	}
 	return s
 }
@@ -806,8 +817,127 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 			}
 		}
 	}
+	for _, field := range slices.Sorted(maps.Keys(s.children)) {
+		refusal := onDeleteRefusal(resource, s.table, field, s.children[field], read)
+		if refusal != nil {
+			refusals = append(refusals, refusal)
+		}
+	}
 	verdict := &checkVerdict{refusal: errors.Join(refusals...)}
 	return verdict, nil
+}
+
+// onDeleteRefusal is the *DeclarationError of rel's OnDelete, the rule of
+// resource's has-many field on table owner, declared or the default, that
+// the foreign keys read found of rel's JoinTable do not carry out; nil
+// when they do, or when read judged no constraint of the table. A foreign
+// key references the owner when it references owner's rel.OwnerColumns
+// from rel.SourceColumns, paired in any order. Restrict, Cascade and
+// SetNull need one, on a connection that enforces it, whose ON DELETE is
+// the rule's: NO ACTION or RESTRICT, CASCADE, SET NULL. Orphan needs none
+// the connection enforces, since any would act on the rows.
+func onDeleteRefusal(resource, owner, field string, rel *core.RelationSchema, read backend.CatalogRead) error {
+	constraints, judged := read.Constraints[rel.JoinTable]
+	if !judged {
+		return nil
+	}
+	ownerColumns := rel.OwnerColumns()
+	var references []backend.ForeignKey
+	for _, fk := range constraints.Foreign {
+		if fk.Referenced == owner && samePairs(fk.Columns, fk.ReferencedColumns, rel.SourceColumns, ownerColumns) {
+			references = append(references, fk)
+		}
+	}
+	declared := fmt.Sprintf("OnDelete(%s) of relation %q", deleteRuleName(rel.OnDelete), field)
+	if !rel.OnDeleteDeclared {
+		declared += " (the default)"
+	}
+	refusal := &DeclarationError{Resource: resource, Table: rel.JoinTable, Declared: declared}
+	orphans := rel.OnDelete == core.DeleteOrphan
+	switch {
+	case orphans && (len(references) == 0 || read.ForeignKeysUnenforced):
+		return nil
+	case len(references) == 0:
+		refusal.Database = fmt.Sprintf("no foreign key of its references %s (%s) from (%s); OnDelete(Orphan) declares a relation the schema enforces none of",
+			owner, strings.Join(ownerColumns, ", "), strings.Join(rel.SourceColumns, ", "))
+		return refusal
+	case read.ForeignKeysUnenforced:
+		refusal.Database = "the connection enforces no foreign key (PRAGMA foreign_keys is off)"
+		return refusal
+	}
+	described := make([]string, len(references))
+	for i, fk := range references {
+		if carriesOut(rel.OnDelete, fk.OnDelete) {
+			return nil
+		}
+		described[i] = describeForeignKey(fk)
+	}
+	refusal.Database = "its foreign key " + strings.Join(described, ", its foreign key ")
+	return refusal
+}
+
+// deleteRuleName is rule as OnDelete's argument is written.
+func deleteRuleName(rule core.DeleteRule) string {
+	switch rule {
+	case core.DeleteRestrict:
+		return "Restrict"
+	case core.DeleteCascade:
+		return "Cascade"
+	case core.DeleteSetNull:
+		return "SetNull"
+	case core.DeleteOrphan:
+		return "Orphan"
+	}
+	name := rule.String()
+	return name
+}
+
+// carriesOut reports whether a foreign key ON DELETE action, its SQL
+// words, does what rule declares. No action leaves the rows as Orphan
+// does.
+func carriesOut(rule core.DeleteRule, action string) bool {
+	switch rule {
+	case core.DeleteRestrict:
+		restricts := action == "NO ACTION" || action == "RESTRICT"
+		return restricts
+	case core.DeleteCascade:
+		cascades := action == "CASCADE"
+		return cascades
+	case core.DeleteSetNull:
+		setsNull := action == "SET NULL"
+		return setsNull
+	}
+	return false
+}
+
+// samePairs reports whether columns paired with referenced, a foreign
+// key's, are the pairs of from and to, in any order.
+func samePairs(columns, referenced, from, to []string) bool {
+	if len(columns) != len(from) || len(referenced) != len(to) || len(columns) != len(referenced) {
+		return false
+	}
+	pairs := make(map[[2]string]bool, len(columns))
+	for i, c := range columns {
+		pairs[[2]string{c, referenced[i]}] = true
+	}
+	for i, c := range from {
+		if !pairs[[2]string{c, to[i]}] {
+			return false
+		}
+	}
+	same := len(pairs) == len(from)
+	return same
+}
+
+// describeForeignKey is a foreign key as a DeclarationError names it: its
+// name, when it has one, its columns, what it references and its ON
+// DELETE action.
+func describeForeignKey(fk backend.ForeignKey) string {
+	described := "(" + strings.Join(fk.Columns, ", ") + ") REFERENCES " + fk.Referenced + " (" + strings.Join(fk.ReferencedColumns, ", ") + ") ON DELETE " + fk.OnDelete
+	if fk.Name != "" {
+		described = fk.Name + " " + described
+	}
+	return described
 }
 
 // uniqueRefusal is the *DeclarationError of u, a unique constraint

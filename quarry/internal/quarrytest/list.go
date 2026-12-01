@@ -53,8 +53,8 @@ func GovernedDocuments(t *testing.T, p *quarry.Provider) *quarry.Resource[GovDoc
 	notes := quarry.MustNew[govNote](p, "notes", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
 	reactions := quarry.MustNew[govReaction](p, "reactions", quarry.TenantColumn("tenant_id"))
 	labels := quarry.MustNew[GovLabel](p, "labels", quarry.TenantColumn("tenant_id"))
-	notes.MustRelate("reactions", quarry.HasMany(reactions, "note_id", quarry.Indexed()))
-	documents.MustRelate("notes", quarry.HasMany(notes, "document_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
+	notes.MustRelate("reactions", quarry.HasMany(reactions, "note_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
+	documents.MustRelate("notes", quarry.HasMany(notes, "document_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan)))
 	documents.MustRelate("labels", quarry.ManyToMany(labels,
 		quarry.Junction{Table: "document_labels", Source: []string{"document_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"},
 		quarry.Indexed(), quarry.Includable(), quarry.Facetable()))

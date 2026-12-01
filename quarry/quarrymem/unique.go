@@ -240,6 +240,22 @@ func (w *write) replace(def *tableDef, t *tree, rec *record, index int) error {
 	return err
 }
 
+// removeAll deletes recs, rows def's table holds, from it and from its
+// unique indexes.
+func (w *write) removeAll(def *tableDef, recs []*record) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	t := w.mutable(def)
+	for _, rec := range recs {
+		_, err := w.remove(def, t, rec)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // remove deletes the row of probe's key from t, def's table, and from the
 // table's unique indexes, and is the row it deleted; nil when none holds
 // the key.

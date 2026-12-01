@@ -433,14 +433,15 @@ func ktResources(t *testing.T, p *quarry.Provider) ktGraph {
 	}
 	all := []quarry.RelationOption{quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable()}
 	writable := slices.Concat(all, []quarry.RelationOption{quarry.Writable()})
+	orphans := slices.Concat(all, []quarry.RelationOption{quarry.OnDelete(quarry.Orphan)})
 	reading := []string{"device_id", "at"}
-	require.NoError(t, g.prices.Relate("notes", quarry.HasMany(g.notes, "price_id", all...)))
+	require.NoError(t, g.prices.Relate("notes", quarry.HasMany(g.notes, "price_id", orphans...)))
 	require.NoError(t, g.prices.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_price_tags", "price_id", "tag_id"), writable...)))
 	require.NoError(t, g.notes.Relate("price", quarry.BelongsTo(g.prices, "price_id", quarry.Expandable())))
 	require.NoError(t, g.tags.Relate("prices", quarry.ManyToMany(g.prices, quarry.Through("kt_price_tags", "tag_id", "price_id"), writable...)))
 	require.NoError(t, g.ticks.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_tick_tags", "tick_at", "tag_id"), writable...)))
 	require.NoError(t, g.tags.Relate("ticks", quarry.ManyToMany(g.ticks, quarry.Through("kt_tick_tags", "tag_id", "tick_at"), writable...)))
-	require.NoError(t, g.readings.Relate("alerts", quarry.HasMany(g.alerts, reading, all...)))
+	require.NoError(t, g.readings.Relate("alerts", quarry.HasMany(g.alerts, reading, orphans...)))
 	require.NoError(t, g.readings.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_reading_tags", reading, "tag_id"), writable...)))
 	require.NoError(t, g.alerts.Relate("reading", quarry.BelongsTo(g.readings, reading, quarry.Expandable())))
 	require.NoError(t, g.tags.Relate("readings", quarry.ManyToMany(g.readings, quarry.Through("kt_reading_tags", "tag_id", reading), writable...)))

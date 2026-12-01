@@ -96,7 +96,9 @@
 // application's *sql.Tx in that mode, so one passed to Tx is begun on a
 // connection with _txlock=immediate, as Open's are. A database the
 // application opens for New also takes _busy_timeout, which
-// modernc.org/sqlite leaves at 0, failing at once. The README's SQLite
+// modernc.org/sqlite leaves at 0, failing at once, and
+// _pragma=foreign_keys(1), which SQLite leaves off: without it the catalog
+// check refuses every has-many whose OnDelete is not Orphan. The README's SQLite
 // configuration covers the journal mode, the busy timeout, the transaction
 // mode and backups.
 package quarrysql
@@ -145,7 +147,7 @@ func SettleTimeout(d time.Duration) Option {
 }
 
 // CatalogTimeout bounds each read of the database's catalog that checks
-// the tables and unique constraints resources declare
+// the tables, unique constraints and has-many rules resources declare
 // (quarry.Provider.Check, and a resource's first request): its only bound,
 // since one read answers every caller waiting on it, whatever the context
 // of the one that started it. It must be positive; the default is
@@ -162,9 +164,10 @@ func CatalogTimeout(d time.Duration) Option {
 // "no such table", where the check refuses the resource with
 // quarry.ErrTableNotFound; and a unique constraint a resource declares
 // (quarry.Unique) that no index holds goes unnoticed until a write
-// violates the index the database does hold. Violations are named alike
-// either way: SQLite reports a violation's columns, by which the
-// provider finds the declared constraint or the key.
+// violates the index the database does hold; and no has-many's OnDelete
+// is held to the schema's foreign keys. Violations are named alike either
+// way: SQLite reports a violation's columns, by which the provider finds
+// the declared constraint or the key.
 func SkipCatalogCheck() Option {
 	option := func(o *options) { o.skip = true }
 	return option

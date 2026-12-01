@@ -98,14 +98,14 @@ func RelationResources(t *testing.T, p *quarry.Provider) RelResources {
 	tags := quarry.MustNew[relTag](p, "tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
 	assets := quarry.MustNew[RelAsset](p, "assets", quarry.TenantColumn("tenant_id"))
 
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable()))
+	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan)))
 	devices.MustRelate("type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped(), quarry.Expandable()))
 	devices.MustRelate("tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable(), quarry.Expandable()))
 	devices.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("device_shared_types", "device_id", "type_id"), quarry.PolicyScoped(), quarry.Includable(), quarry.Facetable(), quarry.Writable(), quarry.Expandable()))
 	commands.MustRelate("device", quarry.BelongsTo(devices, "device_id"))
-	commands.MustRelate("receipts", quarry.HasMany(receipts, "command_id", quarry.Indexed()))
+	commands.MustRelate("receipts", quarry.HasMany(receipts, "command_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 	assets.MustRelate("parent", quarry.BelongsTo(assets, "parent_id", quarry.Expandable()))
-	assets.MustRelate("children", quarry.HasMany(assets, "parent_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(1)))
+	assets.MustRelate("children", quarry.HasMany(assets, "parent_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(1), quarry.OnDelete(quarry.Orphan)))
 	resources := RelResources{Devices: devices, Assets: assets}
 	return resources
 }

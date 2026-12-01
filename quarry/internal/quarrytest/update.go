@@ -120,7 +120,7 @@ type updateBatchRow struct {
 	Version   int64               `json:"version" db:"version" quarry:"filter,server"`
 	Meta      updateBatchDocument `json:"meta" db:"meta" quarry:"patch"`
 	UpdatedAt string              `json:"updated_at" db:"updated_at"`
-	DeletedAt *string             `json:"deleted_at" db:"deleted_at"`
+	DeletedAt *time.Time          `json:"deleted_at" db:"deleted_at"`
 	Tags      []string            `json:"tags" db:"-" quarry:"patch" relation:"batch_tags,row_id,tag_id,id,tenant_id" indexed:"true"`
 }
 

@@ -151,7 +151,7 @@ A field is written one way, named by one word of its `quarry` tag, and the schem
 
 `required` beside `patch` or `create` makes the member required in a create body, and in a replace body for a `patch` field; a field with no default is optional otherwise. Two writability words on one field, and `required` without `patch` or `create`, fail schema generation.
 
-Quarry writes some columns itself, and `Define` refuses a writability word on any of them, naming the column and what writes it: a key column (its key source, below), the tenant column (`Scope.Tenant`), the soft-delete column and the lifecycle columns. A patch path `CustomizeSchemas` adds over one of them is refused the same way.
+Quarry writes some columns itself, and `Define` refuses a writability word on any of them, naming the column and what writes it: a key column (its key source, below), the tenant column (`Scope.Tenant`), the soft-delete column (`Delete` and `Restore`, [deletes](writes.md#deletes)) and the lifecycle columns. A patch path `CustomizeSchemas` adds over one of them is refused the same way.
 
 ### Keys of created rows
 
@@ -218,7 +218,7 @@ A constraint is checked row by row as each row is written, as SQLite, PostgreSQL
 
 ### Served operations
 
-`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. The default is every verb the resource serves, `list`, `facets`, `get`, `create`, `replace` and `update`, in that order; the document lists the named ones in that order whatever order they were named in. `Define` refuses a verb the resource does not serve and one named twice. The server's own code is not held to it.
+`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. The default is every verb the resource serves, `list`, `facets`, `get`, `create`, `replace`, `update`, `delete` and, on a resource with a `DeletedColumn`, `restore`, in that order; the document lists the named ones in that order whatever order they were named in. `Define` refuses a verb the resource does not serve, `restore` without a `DeletedColumn` among them, and one named twice. The server's own code is not held to it.
 
 ## Parser and generator options
 

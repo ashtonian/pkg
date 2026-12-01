@@ -18,7 +18,8 @@ type (
 	// UpdateOption configures an update: Update, UpdateBatch and their
 	// builds (BuildUpdate, BuildUpdateBatch).
 	UpdateOption interface{ applyUpdate(*updateConfig) }
-	// DeleteOption configures a delete.
+	// DeleteOption configures a delete: Delete and its build
+	// (BuildDelete).
 	DeleteOption interface{ applyDelete(*deleteConfig) }
 	// WriteOption configures every write: a create, an update and a
 	// delete.
@@ -65,7 +66,10 @@ type updateConfig struct {
 	skipUnchanged bool
 }
 
-type deleteConfig struct{ writeConfig }
+type deleteConfig struct {
+	writeConfig
+	hard, requireAll bool
+}
 
 // writeOption is an option every write takes.
 type writeOption func(*writeConfig)
@@ -80,7 +84,8 @@ type updateOption func(*updateConfig)
 func (o updateOption) applyUpdate(c *updateConfig) { o(c) }
 
 // Stamp sets column to at on every row the write writes: an update's
-// rows whose columns it writes. A later Stamp or StampSQL of the same
+// rows whose columns it writes, and a soft delete's rows; a hard delete
+// writes no column and refuses it. A later Stamp or StampSQL of the same
 // column replaces it; each column is stamped once. A Stamp of the
 // UpdatedAt column replaces the resource clock's time for the call. The
 // key, tenant, soft-delete and CreatedAt columns are quarry's and refused.

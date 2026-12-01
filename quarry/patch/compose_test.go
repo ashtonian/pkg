@@ -80,6 +80,47 @@ func TestComposedPatch_ColumnsAreTheSetClauses(t *testing.T) {
 	assert.Equal(t, patch.RowWrite{}, write, "an update assigning nothing writes nothing")
 }
 
+// A set is a column the update assigns as its own change: an update whose
+// patch assigns nothing writes it, with the stamps and counters, and the
+// change predicate compares it, so a row holding its value already is
+// unchanged. A set's column is a server column, named once.
+func TestComposedPatch_SetsAssignTheirColumns(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	stored := "2026-11-27T12:00:00.000000000Z"
+	none, err := patch.NewParser(composeSchema(t), nil).ParseOps(nil)
+	require.NoError(t, err)
+	clock := patch.WithTimeFunc(func() time.Time { return at })
+
+	deleted, err := patch.ComposePatch(none, patch.WithSetTimestamp("deleted_at", at), patch.WithAutoTimestamp("updated_at"), clock, patch.WithIncrement("version"))
+	require.NoError(t, err)
+	assert.True(t, deleted.Assigns())
+	assert.False(t, deleted.Empty())
+	assert.Equal(t, []string{"deleted_at", "updated_at", "version"}, deleted.Columns())
+	built, err := deleted.SQL(filter.SQLiteDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, []any{stored, stored}, built.Args)
+	write, err := deleted.Apply(storedRow(map[string]any{"deleted_at": nil, "updated_at": nil, "version": int64(1)}))
+	require.NoError(t, err)
+	assert.Equal(t, patch.RowWrite{Values: []any{stored, stored, int64(2)}, Changed: true}, write)
+
+	restored, err := patch.ComposePatch(none, patch.WithSetNull("deleted_at"), patch.WithAutoTimestamp("updated_at"), clock)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"deleted_at", "updated_at"}, restored.Columns())
+	built, err = restored.SQL(filter.SQLiteDialect{}, patch.WithChangePredicate())
+	require.NoError(t, err)
+	assert.Contains(t, built.SetClause, `"deleted_at" = NULL`)
+	assert.NotEmpty(t, built.ChangePredicate, "the set is compared")
+	write, err = restored.Apply(storedRow(map[string]any{"deleted_at": nil}))
+	require.NoError(t, err)
+	assert.False(t, write.Changed, "a row holding NULL already")
+	write, err = restored.Apply(storedRow(map[string]any{"deleted_at": stored}))
+	require.NoError(t, err)
+	assert.Equal(t, patch.RowWrite{Values: []any{nil, stored}, Changed: true}, write)
+
+	_, err = patch.ComposePatch(none, patch.WithSetNull("updated_at"), patch.WithAutoTimestamp("updated_at"))
+	require.ErrorContains(t, err, `patch: server column "updated_at" is named twice`)
+}
+
 // Each step takes its own options: composing decides what the update
 // writes, rendering how its SQL reads.
 func TestComposePatch_TakesTheCompositionOptionsAlone(t *testing.T) {

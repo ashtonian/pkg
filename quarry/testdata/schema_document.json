@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "3f6950ca029ce74ecffcf4185cbb9512",
+  "revision": "80ff4b021c2feae85f242a297fa61dd8",
   "key": [
     "id"
   ],
@@ -11,7 +11,8 @@
     "get",
     "create",
     "replace",
-    "update"
+    "update",
+    "delete"
   ],
   "key_source": "client",
   "filter": {

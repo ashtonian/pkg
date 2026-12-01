@@ -55,6 +55,39 @@ func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	assert.Equal(t, quarry.DefaultSettleTimeout, defaults.SettleTimeout)
 	assert.Equal(t, quarry.DefaultCatalogTimeout, defaults.CatalogTimeout)
 	assert.False(t, defaults.SkipCatalogCheck)
+	assert.False(t, defaults.NoForeignKeys)
+}
+
+// Open's connections enforce the schema's foreign keys, which carry out a
+// has-many's OnDelete, unless no_foreign_keys says otherwise.
+func TestOpen_EnforcesForeignKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		noForeignKeys bool
+		want          string
+	}{
+		{name: "by default", want: "FOREIGN KEY constraint failed"},
+		{name: "no_foreign_keys", noForeignKeys: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := providertest.Defaults[quarrysql.Config](t)
+			cfg.NoForeignKeys = tc.noForeignKeys
+			opened, err := quarrysql.Open(t.Context(), cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, opened.Close()) })
+			db := opened.DB()
+			_, err = db.ExecContext(t.Context(), `CREATE TABLE owners (id TEXT PRIMARY KEY)`)
+			require.NoError(t, err)
+			_, err = db.ExecContext(t.Context(), `CREATE TABLE kids (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners (id))`)
+			require.NoError(t, err)
+			_, err = db.ExecContext(t.Context(), `INSERT INTO kids VALUES ('k1', 'none')`)
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }
 
 // quarryprovider opens the SQLite provider by its name, and refuses another
@@ -108,6 +141,7 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"the DSN's write mode", func(c *quarrysql.Config) { c.DSN = "./app.db?_txlock=deferred" }, "quarrysql: dsn: _txlock: Open sets it"},
 		{"the DSN's busy timeout", func(c *quarrysql.Config) { c.DSN = "./app.db?_busy_timeout=1" }, "quarrysql: dsn: _busy_timeout: Open sets it (the busy_timeout setting)"},
 		{"the DSN's busy timeout alias", func(c *quarrysql.Config) { c.DSN = "./app.db?_timeout=1" }, "quarrysql: dsn: _timeout: Open sets it"},
+		{"the DSN's foreign keys", func(c *quarrysql.Config) { c.DSN = "./app.db?_pragma=journal_mode(WAL)&_pragma=FOREIGN_KEYS(0)" }, "quarrysql: dsn: _pragma=foreign_keys: Open sets it (the no_foreign_keys setting)"},
 		{"a malformed parameter", func(c *quarrysql.Config) { c.DSN = "./app.db?x=%zz" + secret }, "quarrysql: dsn: its parameters are no URL query"},
 		{"no connection", func(c *quarrysql.Config) { c.MaxOpenConns = 0 }, "quarrysql: max_open_conns: 0: must be at least 1"},
 		{"a negative busy timeout", func(c *quarrysql.Config) { c.BusyTimeout = -time.Second }, "quarrysql: busy_timeout: -1s: must not be negative"},

@@ -19,7 +19,7 @@ import (
 func BenchStageOwners(p *quarry.Provider) *quarry.Resource[BenchOwner] {
 	owners := quarry.MustNew[BenchOwner](p, "bench_owners")
 	children := quarry.MustNew[BenchChild](p, "bench_children")
-	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Expandable()))
+	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan)))
 	return owners
 }
 

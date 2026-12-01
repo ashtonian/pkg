@@ -84,7 +84,18 @@ const (
 	Replaces Capability = "Rows replaced from a body or the server's row, absent members reset (`Resource.Replace`)"
 	// ReplaceHolds is a replace body's members the replace does not write,
 	// held to the stored row under its lock.
-	ReplaceHolds    Capability = "Members a replace does not write, held to the stored values (E2092)"
+	ReplaceHolds Capability = "Members a replace does not write, held to the stored values (E2092)"
+	// Deletes is a delete of rows by keys or a filter: soft-deleted, the
+	// deleted column and UpdatedAt stamped, on a resource with a deleted
+	// column; the keys it reaches no row of missing.
+	Deletes Capability = "Rows soft-deleted by keys or a filter, the keys of none missing (`Resource.Delete`)"
+	// HardDeletes is a delete that removes rows and their pairs.
+	HardDeletes Capability = "Rows deleted with their pairs, soft-deleted rows purged (`quarry.Hard`)"
+	// DeleteRules is what a hard delete does to a has-many's rows, and the
+	// rule held to the schema's foreign key.
+	DeleteRules Capability = "A has-many's rows restricted, cascaded, set to NULL or left (`quarry.OnDelete`)"
+	// Restores is soft-deleted rows brought back.
+	Restores        Capability = "Soft-deleted rows brought back, live rows left unchanged (`Resource.Restore`)"
 	MergePatch      Capability = "Merge Patch"
 	DocumentMembers Capability = "Document members (`/attrs/color`)"
 	RelationWrites  Capability = "Relation membership changes"
@@ -109,7 +120,7 @@ const (
 	ApplicationTx     Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
 	LockingReads      Capability = "Locking reads (`quarry.ForUpdate`)"
 	Transact          Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
-	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
+	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`, `Resource.BuildDelete`, `Resource.BuildRestore`)"
 	Statements        Capability = "The application's own statements (`Resource.Query`)"
 	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
 	DatabaseFills     Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
@@ -220,6 +231,14 @@ func capabilityTables() []capabilityTable {
 		{name: "capabilities-replaces", header: "Replace", rows: []capabilityRow{
 			{capability: Replaces},
 			{capability: ReplaceHolds},
+		}},
+		{name: "capabilities-deletes", header: "Delete", rows: []capabilityRow{
+			{capability: Deletes},
+			{capability: HardDeletes},
+			{capability: DeleteRules},
+		}},
+		{name: "capabilities-restores", header: "Restore", rows: []capabilityRow{
+			{capability: Restores},
 		}},
 		{name: "capabilities-updates", header: "Update", rows: append(patches, []capabilityRow{
 			{capability: MergePatch},

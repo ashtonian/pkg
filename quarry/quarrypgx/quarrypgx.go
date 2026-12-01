@@ -74,7 +74,8 @@ func SettleTimeout(d time.Duration) Option {
 }
 
 // CatalogTimeout bounds each read of the database's catalog that checks
-// what resources declare of their columns and unique constraints
+// what resources declare of their columns, unique constraints and
+// has-many rules
 // (quarry.Provider.Check, and a resource's first request): its only bound, since one read answers every
 // caller waiting on it, whatever the context of the one that started it.
 // It must be positive; the default is quarry.DefaultCatalogTimeout.
@@ -87,7 +88,8 @@ func CatalogTimeout(d time.Duration) Option {
 // role that cannot inspect the schema's indexes. The check then judges no
 // unique constraint a resource declares (quarry.Unique), so one the
 // migrations do not hold goes unnoticed until a write violates the index
-// the database does hold; and a violation of the key is not told from one
+// the database does hold, nor any has-many's OnDelete against the
+// schema's foreign keys; and a violation of the key is not told from one
 // of another unique constraint: its *quarry.ConstraintError has Key unset
 // and the database's name of the key's constraint. A violation of a
 // declared constraint is still named by it. The check still reads the

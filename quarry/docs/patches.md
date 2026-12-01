@@ -366,7 +366,7 @@ JSON Patch `test` checks the supplied document shape; missing struct members are
 
 ## Configuration
 
-`PatchSQLOption`s for `BuildPatchSQL`. `ComposePatch` takes the ones that decide what the update writes (`WithAutoTimestamp`, `WithAutoTimestampSQL`, `WithIncrement`, `WithTimeFunc`) and `ComposedPatch.SQL` the ones that decide how its SQL reads (`WithStartParam`, `WithTable`, `WithChangePredicate`); each refuses the other's ([composed updates](#composed-updates)):
+`PatchSQLOption`s for `BuildPatchSQL`. `ComposePatch` takes the ones that decide what the update writes (`WithAutoTimestamp`, `WithAutoTimestampAt`, `WithAutoTimestampSQL`, `WithIncrement`, `WithSetTimestamp`, `WithSetNull`, `WithTimeFunc`) and `ComposedPatch.SQL` the ones that decide how its SQL reads (`WithStartParam`, `WithTable`, `WithChangePredicate`); each refuses the other's ([composed updates](#composed-updates)):
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -374,7 +374,10 @@ JSON Patch `test` checks the supplied document shape; missing struct members are
 | `WithTable(table)` | string | none | The table the SET clause writes: each value written whole binds through the dialect's `AssignedParam(table, column, param)`, which a dialect typed by its database's catalog (`filter.Dialect.WithCatalog`) casts where the database cannot type the parameter itself, as CockroachDB cannot a domain-typed or a `CITEXT[]` column's in some pgx execution modes ([CockroachDB's differences](../quarrycrdb/README.md#differences-from-postgresql)). Without it each value binds as the database types it, and `filter.CockroachDialect`, which must be told each written column's type, refuses the write with `quarry.ErrCatalogUnchecked`, as it does a table its catalog lacks (`quarrycrdb.ReadCatalog`). `Resource.BuildUpdate` and `Resource.Update` pass the resource's table |
 | `WithAutoTimestamp(col)` | string | none | Also set `col` to the current time (once, even if the patch sets it) |
 | `WithAutoTimestampSQL(col, expr)` | string, string | none | `WithAutoTimestamp` with `col` set to the SQL expression `expr` (the database's clock, `NOW()`) instead of a bound time — for a repository whose other writes stamp the database's clock |
+| `WithAutoTimestampAt(col, at)` | string, `time.Time` | none | `WithAutoTimestamp` with `col` set to `at` rather than the clock's time |
 | `WithIncrement(col)` | string | none | Also set `col` to `col + 1` (once, even if the patch sets it); repeat for each counter. `col` must be an identifier and differ from the timestamp column |
+| `WithSetTimestamp(col, at)` | string, `time.Time` | none | Also set `col` to `at` as a change the update makes itself: unlike a stamp, written only beside a column the patch assigns, it is a column the update assigns, so an update whose patch assigns none still writes, stamps and counts its rows, and `WithChangePredicate` compares it. A soft delete writes its deleted column so. Each column is named once among the sets, stamps and counters |
+| `WithSetNull(col)` | string | none | `WithSetTimestamp` with `col` set to NULL: a restore clears its deleted column so |
 | `WithTimeFunc(fn)` | `func() time.Time` | `time.Now().UTC` | Clock for `WithAutoTimestamp` |
 | `WithChangePredicate()` | — | off | Also render `PatchSQLResult.ChangePredicate`: true for a row the patch's columns change, over the SET clause's own placeholders and without the timestamp or increments; [Skipping unchanged rows](#skipping-unchanged-rows) defines its comparisons, each the dialect's `ChangedCondition`, or `ChangedDocumentCondition` for a document whose members the patch writes |
 

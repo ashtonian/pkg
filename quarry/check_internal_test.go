@@ -42,6 +42,8 @@ type scriptedReader struct {
 	asked  [][]string
 	read   func(ctx context.Context, n int, tables []string) (core.Catalog, error)
 	unique map[string]backend.TableConstraints
+	// unenforced reads a connection that enforces no foreign key.
+	unenforced bool
 }
 
 func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []string) (backend.CatalogRead, error) {
@@ -54,7 +56,7 @@ func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []str
 	if err != nil {
 		return backend.CatalogRead{}, err
 	}
-	read := backend.CatalogRead{Columns: columns}
+	read := backend.CatalogRead{Columns: columns, ForeignKeysUnenforced: s.unenforced}
 	if s.unique != nil {
 		read.Constraints = map[string]backend.TableConstraints{}
 		for table := range columns {
@@ -426,6 +428,114 @@ func TestCheck_ALookupTableOnPostgreSQLIsNotRead(t *testing.T) {
 	items := checkedItems(t, reader)
 	require.NoError(t, items.ready(t.Context(), lookingUp("grants", "absent")))
 	assert.Equal(t, [][]string{{"items"}}, reader.asked)
+}
+
+// ruleOwner is a row of the owners table, keyed by region and id; ruleKid
+// a row of kids, each holding its owner's key, which it may leave NULL.
+type ruleOwner struct {
+	Region string `json:"region" db:"region"`
+	ID     string `json:"id"     db:"id"`
+}
+
+type ruleKid struct {
+	ID          string  `json:"id"           db:"id"`
+	OwnerRegion *string `json:"owner_region" db:"owner_region"`
+	OwnerID     *string `json:"owner_id"     db:"owner_id"`
+}
+
+// A has-many's OnDelete, declared or the default, holds to a foreign key
+// of the related table that references the owner's columns from the
+// relation's, paired in any order, whose ON DELETE carries it out:
+// RESTRICT or NO ACTION for Restrict. Without one, or on a connection
+// that enforces none, it is refused. Orphan holds where the connection
+// enforces no such key. A reader that reads no constraints judges none.
+func TestCheck_JudgesDeleteRules(t *testing.T) {
+	owner := backend.ForeignKey{Name: "kids_owner", Columns: []string{"owner_id", "owner_region"}, Referenced: "owners", ReferencedColumns: []string{"id", "region"}}
+	with := func(fk backend.ForeignKey, onDelete string) backend.ForeignKey {
+		fk.OnDelete = onDelete
+		return fk
+	}
+	otherColumns := backend.ForeignKey{Name: "kids_other", Columns: []string{"owner_id", "owner_region"}, Referenced: "owners", ReferencedColumns: []string{"region", "id"}, OnDelete: "CASCADE"}
+	otherTable := with(owner, "CASCADE")
+	otherTable.Referenced = "regions"
+	refusal := func(declared, database string) string {
+		msg := "quarry: owners: declares " + declared + ", which table kids does not hold: " + database
+		return msg
+	}
+	for _, tt := range []struct {
+		name       string
+		rule       []RelationOption
+		foreign    []backend.ForeignKey
+		unenforced bool
+		unread     bool
+		want       string
+	}{
+		{name: "the default, RESTRICT", foreign: []backend.ForeignKey{with(owner, "RESTRICT")}},
+		{name: "Restrict, NO ACTION", rule: []RelationOption{OnDelete(Restrict)}, foreign: []backend.ForeignKey{with(owner, "NO ACTION")}},
+		{name: "Cascade, one of two that reference the owner", rule: []RelationOption{OnDelete(Cascade)}, foreign: []backend.ForeignKey{with(owner, "NO ACTION"), with(owner, "CASCADE")}},
+		{name: "SetNull, SET NULL", rule: []RelationOption{OnDelete(SetNull)}, foreign: []backend.ForeignKey{with(owner, "SET NULL")}},
+		{
+			name: "SetNull, SET DEFAULT", rule: []RelationOption{OnDelete(SetNull)}, foreign: []backend.ForeignKey{with(owner, "SET DEFAULT")},
+			want: refusal(`OnDelete(SetNull) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET DEFAULT"),
+		},
+		{
+			name: "the default, CASCADE", foreign: []backend.ForeignKey{with(owner, "CASCADE")},
+			want: refusal(`OnDelete(Restrict) of relation "kids" (the default)`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE CASCADE"),
+		},
+		{
+			name: "a foreign key over other pairs, and one of another table", rule: []RelationOption{OnDelete(Cascade)}, foreign: []backend.ForeignKey{otherColumns, otherTable},
+			want: refusal(`OnDelete(Cascade) of relation "kids"`, "no foreign key of its references owners (region, id) from (owner_region, owner_id); OnDelete(Orphan) declares a relation the schema enforces none of"),
+		},
+		{
+			name: "the default, no foreign key",
+			want: refusal(`OnDelete(Restrict) of relation "kids" (the default)`, "no foreign key of its references owners (region, id) from (owner_region, owner_id); OnDelete(Orphan) declares a relation the schema enforces none of"),
+		},
+		{
+			name: "a declared rule on a connection that enforces no foreign key", rule: []RelationOption{OnDelete(Cascade)}, foreign: []backend.ForeignKey{with(owner, "CASCADE")}, unenforced: true,
+			want: refusal(`OnDelete(Cascade) of relation "kids"`, "the connection enforces no foreign key (PRAGMA foreign_keys is off)"),
+		},
+		{
+			name: "the default on a connection that enforces no foreign key", foreign: []backend.ForeignKey{with(owner, "RESTRICT")}, unenforced: true,
+			want: refusal(`OnDelete(Restrict) of relation "kids" (the default)`, "the connection enforces no foreign key (PRAGMA foreign_keys is off)"),
+		},
+		{name: "Orphan, no foreign key", rule: []RelationOption{OnDelete(Orphan)}},
+		{name: "Orphan, a foreign key of other pairs", rule: []RelationOption{OnDelete(Orphan)}, foreign: []backend.ForeignKey{otherColumns}},
+		{name: "Orphan, a foreign key the connection does not enforce", rule: []RelationOption{OnDelete(Orphan)}, foreign: []backend.ForeignKey{with(owner, "NO ACTION")}, unenforced: true},
+		{
+			name: "Orphan, a foreign key that sets NULL", rule: []RelationOption{OnDelete(Orphan)}, foreign: []backend.ForeignKey{with(owner, "SET NULL")},
+			want: refusal(`OnDelete(Orphan) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET NULL"),
+		},
+		{name: "a reader that reads no constraints", rule: []RelationOption{OnDelete(Cascade)}, unread: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := &scriptedReader{unenforced: tt.unenforced, read: func(context.Context, int, []string) (core.Catalog, error) {
+				held := core.Catalog{
+					"owners": {"region": {Type: "text", Base: "text"}, "id": {Type: "text", Base: "text"}},
+					"kids":   {"id": {Type: "text", Base: "text"}, "owner_region": {Type: "text", Base: "text"}, "owner_id": {Type: "text", Base: "text"}},
+				}
+				return held, nil
+			}}
+			if !tt.unread {
+				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
+			}
+			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
+			owners, err := New[ruleOwner](p, "owners", PrimaryKey("region", "id"))
+			require.NoError(t, err)
+			kids, err := New[ruleKid](p, "kids")
+			require.NoError(t, err)
+			require.NoError(t, owners.Relate("kids", HasMany(kids, []string{"owner_region", "owner_id"}, tt.rule...)))
+
+			err = p.Check(t.Context())
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.want)
+			declaration, ok := errors.AsType[*DeclarationError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, "kids", declaration.Table)
+		})
+	}
 }
 
 // uniqueChecked is a row of the items table whose resource declares unique

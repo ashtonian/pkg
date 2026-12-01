@@ -301,9 +301,13 @@ func Operations(ops ...Operation) ResourceOption {
 }
 
 // servedOperations are the verbs a resource serves a client, in the order
-// the schema document lists them.
-func servedOperations() []Operation {
-	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationCreate, OperationReplace, OperationUpdate}
+// the schema document lists them: restore only for one with a deleted
+// column (DeletedColumn), whose rows a delete leaves to restore.
+func servedOperations(softDeletes bool) []Operation {
+	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationCreate, OperationReplace, OperationUpdate, OperationDelete}
+	if softDeletes {
+		ops = append(ops, OperationRestore)
+	}
 	return ops
 }
 
@@ -391,7 +395,7 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		return writeDeclaration{}, err
 	}
 	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows})
-	w.operations, err = checkOperations(cfg.operations)
+	w.operations, err = checkOperations(cfg.operations, r.deleted != "")
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
@@ -688,9 +692,10 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 }
 
 // checkOperations is ops, the verbs Operations named, checked as verbs the
-// resource serves, each once; none named is every verb it serves.
-func checkOperations(ops []Operation) ([]Operation, error) {
-	served := servedOperations()
+// resource serves (servedOperations), each once; none named is every verb
+// it serves.
+func checkOperations(ops []Operation, softDeletes bool) ([]Operation, error) {
+	served := servedOperations(softDeletes)
 	if ops == nil {
 		return served, nil
 	}

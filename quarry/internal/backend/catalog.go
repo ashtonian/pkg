@@ -46,6 +46,10 @@ type CatalogRead struct {
 	// its columns; nil when the provider reads none (the SQL providers'
 	// SkipCatalogCheck).
 	Constraints map[string]TableConstraints
+	// ForeignKeysUnenforced reports a connection that enforces none of
+	// the foreign keys the read found: SQLite's, unless PRAGMA
+	// foreign_keys is on.
+	ForeignKeysUnenforced bool
 }
 
 // TableConstraints are the constraints of one table a check judges.
@@ -54,6 +58,24 @@ type TableConstraints struct {
 	// key's included; an index over an expression, or over some of the
 	// rows (a partial index), is none.
 	Unique []UniqueIndex
+	// Foreign are the table's foreign keys, in the order the catalog lists
+	// them.
+	Foreign []ForeignKey
+}
+
+// ForeignKey is a foreign key the catalog declares on a table: Columns
+// reference ReferencedColumns of Referenced, paired in order, and
+// OnDelete is what deleting a referenced row does to the rows that
+// reference it, the rule's SQL words (NO ACTION, RESTRICT, CASCADE, SET
+// NULL, SET DEFAULT).
+type ForeignKey struct {
+	// Name is the constraint's name; empty where the database keeps none
+	// (SQLite).
+	Name              string
+	Columns           []string
+	Referenced        string
+	ReferencedColumns []string
+	OnDelete          string
 }
 
 // UniqueIndex is a unique index the catalog declares: of a unique

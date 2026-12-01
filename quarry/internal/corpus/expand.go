@@ -280,7 +280,7 @@ func expandCapsResources(t *testing.T, b sqlBackend, maxRows int) *quarry.Resour
 	owners := quarry.MustNew[expandOwner](p, "xc_owners", quarry.MaxExpandRows(maxRows))
 	items := quarry.MustNew[expandItem](p, "xc_items")
 	tags := quarry.MustNew[expandTag](p, "xc_tags")
-	owners.MustRelate("items", quarry.HasMany(items, "owner_id", quarry.Expandable(), quarry.ExpandLimit(2)))
+	owners.MustRelate("items", quarry.HasMany(items, "owner_id", quarry.Expandable(), quarry.ExpandLimit(2), quarry.OnDelete(quarry.Orphan)))
 	owners.MustRelate("tags", quarry.ManyToMany(tags, quarry.Through("xc_owner_tags", "owner_id", "tag_id"), quarry.Expandable()))
 	return owners
 }

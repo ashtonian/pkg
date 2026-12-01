@@ -43,6 +43,9 @@ type resourceCore struct {
 
 	// expansions are the Expandable relations, by field name.
 	expansions map[string]*expansion
+	// children are the targets of the has-many relations, by field name:
+	// what a hard delete carries its relation's OnDelete through.
+	children map[string]RelatedResource
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
@@ -783,7 +786,8 @@ func (r *declaration) columnValue(rv reflect.Value, column string) (any, error) 
 // checkDeletedColumn refuses a deleted column no row can be live under: a
 // key column or the tenant column, which a live row always holds, or a
 // field that cannot hold NULL, such as a bool soft-delete flag, under which
-// every row would be live.
+// every row would be live; and one that is no timestamp, which a delete
+// cannot stamp.
 func checkDeletedColumn(cfg resourceConfig, t reflect.Type) error {
 	switch {
 	case cfg.deleted == "":
@@ -796,6 +800,9 @@ func checkDeletedColumn(cfg resourceConfig, t reflect.Type) error {
 		return err
 	case !core.IsNullableType(t):
 		err := fmt.Errorf("deleted column %q is %s, which cannot hold NULL: a row is live while the column is NULL, so declare a pointer or a nullable type such as sql.NullTime", cfg.deleted, gowalker.TypeText(t))
+		return err
+	case core.TypeOf(t).Type != core.FieldTypeTimestamp:
+		err := fmt.Errorf("deleted column %q is %s, not a timestamp: a delete stamps it with the instant it deletes the row, so declare *time.Time or sql.NullTime", cfg.deleted, gowalker.TypeText(t))
 		return err
 	}
 	return nil

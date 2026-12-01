@@ -150,7 +150,7 @@ func newKeyTypeResources[O, C, T, G any](p *quarry.Provider) ktResources[O, C, G
 	children := quarry.MustNew[C](p, "kt_children", tenant)
 	targets := quarry.MustNew[T](p, "kt_targets", tenant)
 	grid := quarry.MustNew[G](p, "kt_grid", tenant, quarry.PrimaryKey("a", "b"))
-	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Includable(), quarry.Expandable()))
+	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Includable(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan)))
 	owners.MustRelate("targets", quarry.ManyToMany(targets,
 		quarry.Junction{Table: "kt_pairs", Source: []string{"owner_id"}, Target: []string{"target_id"}, Tenant: "tenant_id"},
 		quarry.Indexed(), quarry.Includable(), quarry.Writable(), quarry.Expandable()))

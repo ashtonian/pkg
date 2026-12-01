@@ -109,7 +109,7 @@ func BenchExpandLists(b *testing.B, p *quarry.Provider) {
 	ctx := b.Context()
 	owners := quarry.MustNew[BenchOwner](p, "bench_owners")
 	children := quarry.MustNew[BenchChild](p, "bench_children", quarry.PageSize(benchExpandPage, benchExpandPage*benchChildren))
-	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Includable(), quarry.Expandable()))
+	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Includable(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan)))
 	request := func(q url.Values) *quarry.ListRequest {
 		q.Set(filter.ParamSort, "id")
 		q.Set(filter.ParamPageSize, strconv.Itoa(benchExpandPage))

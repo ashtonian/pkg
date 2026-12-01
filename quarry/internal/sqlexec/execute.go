@@ -600,8 +600,10 @@ func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.Inser
 // target of several rows in key order, and reading a filter target to one
 // row past its bound, which fails the delete before the DELETE is sent;
 // a DELETE that returns more, a row committed between the two, fails it
-// after. A foreign key that restricts the delete is a violation of the
-// resource's (core.ConstraintReference).
+// after. The pairs the delete removes go before the DELETE, each counted
+// into the sink's relation rows. A foreign key that restricts the delete
+// is a violation of the resource's (core.ConstraintReference). The sink
+// judges the deleted rows last, and its refusal rolls the delete back.
 func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink backend.DeleteSink) error {
 	plan, err := sqlplan.CompileDelete(e.dialect, req)
 	if err != nil {
@@ -629,6 +631,9 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 			steps = nil
 			bound.read = 0
 		}
+		for _, pairs := range plan.Pairs {
+			steps = append(steps, Step{Name: core.StageRelations, SQL: pairs.SQL, Args: pairs.Args, Changed: sink.RelationRows})
+		}
 		deleteStep := rowsStep(core.StageDelete, plan.Owner, bound.counted(sink.Deleted))
 		deleteStep.Violation = e.violation(req.Resource, -1)
 		steps = append(steps, deleteStep)
@@ -637,6 +642,10 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 			return err
 		}
 		err = bound.check()
+		if err != nil {
+			return err
+		}
+		err = sink.Judge()
 		return err
 	})
 	return transactErr

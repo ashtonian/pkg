@@ -485,7 +485,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		include, err := orphans.ParseList(url.Values{filter.ParamInclude: {"tags"}})
 		require.NoError(t, err)
 		expanding := on("exec_items")
-		expanding.MustRelate("missing", quarry.HasMany(missing, "name", quarry.Expandable()))
+		expanding.MustRelate("missing", quarry.HasMany(missing, "name", quarry.Expandable(), quarry.OnDelete(quarry.Orphan)))
 		expand, err := expanding.ParseList(url.Values{filter.ParamExpand: {"missing"}})
 		require.NoError(t, err)
 		droppedAfterCheck(t, b, r.Provider(), db)

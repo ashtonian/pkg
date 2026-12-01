@@ -77,7 +77,7 @@ func reservedUsers(t *testing.T, p *quarry.Provider) *quarry.Resource[reservedUs
 	users := quarry.MustNew[reservedUser](p, "user", quarry.TenantColumn("tenant_id"))
 	checks := quarry.MustNew[reservedCheck](p, "check", quarry.TenantColumn("tenant_id"))
 	tables := quarry.MustNew[reservedTable](p, "table", quarry.TenantColumn("tenant_id"))
-	users.MustRelate("checks", quarry.HasMany(checks, "user", quarry.Indexed()))
+	users.MustRelate("checks", quarry.HasMany(checks, "user", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 	users.MustRelate("tables", quarry.ManyToMany(tables,
 		quarry.Junction{Table: "grant", Source: []string{"user"}, Target: []string{"table"}, Tenant: "tenant_id"},
 		quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable()))

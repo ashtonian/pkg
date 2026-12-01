@@ -53,38 +53,84 @@ FROM named
 LEFT JOIN cols ON cols.name = named.name
 LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 
-// uniqueSQL reads the unique indexes of the tables its parameters name, as
-// catalogSQL's do: one row for each index over the table's own columns,
-// its name, whether it is the key's, and its key columns in index order
-// (an INCLUDE or STORING column is none). An index over an expression or
-// over some of the rows (a partial index) holds no constraint a resource
-// declares, and is left out. PostgreSQL and CockroachDB answer it alike.
-const uniqueSQL = `WITH named AS (
+// constraintsSQL reads the constraints of the tables its parameters name,
+// as catalogSQL's do: a row for each unique index over the table's own
+// columns ('u'), its name, whether it is the key's, and its key columns in
+// index order (an INCLUDE or STORING column is none); and a row for each
+// foreign key ('f'), its name, its columns, the table it references, by
+// the name the parameters give it where they name it and as the search
+// path shows it otherwise, the referenced columns, paired in order, and
+// its ON DELETE action (pg_constraint.confdeltype). An index over an
+// expression or over some of the rows (a partial index) holds no
+// constraint a resource declares, and is left out. PostgreSQL and
+// CockroachDB answer it alike.
+const constraintsSQL = `WITH named AS (
 	SELECT n.name, to_regclass(n.quoted) AS rel
 	FROM unnest($1::text[], $2::text[]) AS n (name, quoted)
 )
-SELECT named.name, c.relname::text, i.indisprimary,
+SELECT named.name, 'u', c.relname::text, i.indisprimary,
 	ARRAY(
 		SELECT a.attname::text
 		FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k (attnum, ord)
 		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
 		WHERE k.ord <= i.indnkeyatts
 		ORDER BY k.ord
-	)
+	),
+	'', ARRAY[]::text[], ''
 FROM named
 JOIN pg_catalog.pg_index AS i ON i.indrelid = named.rel
 JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
 WHERE i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL
-ORDER BY named.name, c.relname`
+UNION ALL
+SELECT named.name, 'f', con.conname::text, false,
+	ARRAY(
+		SELECT a.attname::text
+		FROM unnest(con.conkey::int2[]) WITH ORDINALITY AS k (attnum, ord)
+		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+		ORDER BY k.ord
+	),
+	COALESCE(
+		(SELECT ref.name FROM named AS ref WHERE ref.rel = con.confrelid ORDER BY ref.name LIMIT 1),
+		con.confrelid::regclass::text
+	),
+	ARRAY(
+		SELECT a.attname::text
+		FROM unnest(con.confkey::int2[]) WITH ORDINALITY AS k (attnum, ord)
+		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+		ORDER BY k.ord
+	),
+	con.confdeltype::text
+FROM named
+JOIN pg_catalog.pg_constraint AS con ON con.conrelid = named.rel AND con.contype = 'f'
+ORDER BY 1, 2, 3`
+
+// deleteAction is the SQL words of a pg_constraint.confdeltype code; a
+// code PostgreSQL does not define is returned as it is, so a refusal
+// names it.
+func deleteAction(code string) string {
+	switch code {
+	case "a":
+		return "NO ACTION"
+	case "r":
+		return "RESTRICT"
+	case "c":
+		return "CASCADE"
+	case "n":
+		return "SET NULL"
+	case "d":
+		return "SET DEFAULT"
+	}
+	return code
+}
 
 // ReadCatalog reads the columns of tables from the database's catalog,
-// and their unique indexes unless the provider skips the constraint check
-// (Config.SkipConstraints): a statement of each, sent together in one
-// batch as any other statements are, its acquire included, the stages
-// core.StageCatalog and core.StageConstraints of op, and bounded by the
-// catalog timeout, a deadline of its own: ctx carries no cancellation
-// (sqlexec.Catalog). Every table the read finds has constraints, none
-// where it has no unique index.
+// and their unique indexes and foreign keys unless the provider skips the
+// constraint check (Config.SkipConstraints): a statement of each, sent
+// together in one batch as any other statements are, its acquire
+// included, the stages core.StageCatalog and core.StageConstraints of op,
+// and bounded by the catalog timeout, a deadline of its own: ctx carries
+// no cancellation (sqlexec.Catalog). Every table the read finds has
+// constraints, none where it has no unique index or foreign key.
 func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.cfg.CatalogTimeout)
 	defer cancel()
@@ -97,11 +143,11 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 	steps := []sqlexec.Step{{Name: core.StageCatalog, SQL: catalogSQL, Args: args, Read: readColumns}}
 	if !d.cfg.SkipConstraints {
 		read.Constraints = map[string]backend.TableConstraints{}
-		readUnique := func(rows backend.Rows) error {
-			err := scanUnique(rows, read.Constraints)
+		readConstraints := func(rows backend.Rows) error {
+			err := scanConstraints(rows, read.Constraints)
 			return err
 		}
-		steps = append(steps, sqlexec.Step{Name: core.StageConstraints, SQL: uniqueSQL, Args: args, Read: readUnique})
+		steps = append(steps, sqlexec.Step{Name: core.StageConstraints, SQL: constraintsSQL, Args: args, Read: readConstraints})
 	}
 	err := d.Send(ctx, op, steps...)
 	if err != nil {
@@ -118,20 +164,26 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 	return read, nil
 }
 
-// scanUnique adds the rows of uniqueSQL to constraints: each index to its
-// table's.
-func scanUnique(rows filter.Rows, constraints map[string]backend.TableConstraints) error {
+// scanConstraints adds the rows of constraintsSQL to constraints: each
+// unique index and foreign key to its table's.
+func scanConstraints(rows filter.Rows, constraints map[string]backend.TableConstraints) error {
 	for rows.Next() {
 		var (
-			table string
-			index backend.UniqueIndex
+			table, kind, name, referenced, action string
+			primary                               bool
+			columns, referencedColumns            []string
 		)
-		err := rows.Scan(&table, &index.Name, &index.Primary, &index.Columns)
+		err := rows.Scan(&table, &kind, &name, &primary, &columns, &referenced, &referencedColumns, &action)
 		if err != nil {
 			return err
 		}
 		c := constraints[table]
-		c.Unique = append(c.Unique, index)
+		if kind == "f" {
+			fk := backend.ForeignKey{Name: name, Columns: columns, Referenced: referenced, ReferencedColumns: referencedColumns, OnDelete: deleteAction(action)}
+			c.Foreign = append(c.Foreign, fk)
+		} else {
+			c.Unique = append(c.Unique, backend.UniqueIndex{Name: name, Primary: primary, Columns: columns})
+		}
 		constraints[table] = c
 	}
 	err := rows.Err()

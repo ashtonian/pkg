@@ -30,21 +30,46 @@ LEFT JOIN pragma_index_info(il.name, named.schema) AS ii
 WHERE EXISTS (SELECT 1 FROM pragma_table_list(named.tbl) AS t WHERE named.schema IS NULL OR t.schema = named.schema)
 ORDER BY named.name, il.name, ii.seqno`
 
+// foreignSQL reads the foreign keys of the tables its parameter names, as
+// catalogSQL's do: a row for each column of each foreign key, in its
+// order, with the table it references, by the name the parameter gives it
+// where it names it (SQLite compares names in any case) and as the schema
+// wrote it otherwise, the column it references, the referenced table's
+// key column at its position where the key names none, its ON DELETE
+// action, and whether the connection enforces foreign keys
+// (PRAGMA foreign_keys).
+const foreignSQL = `WITH named (name, schema, tbl) AS (
+	SELECT value ->> '$[0]', value ->> '$[1]', value ->> '$[2]' FROM json_each(?1)
+)
+SELECT named.name, fk.id, fk."from",
+	coalesce(
+		(SELECT r.name FROM named AS r
+			WHERE r.tbl = fk."table" COLLATE NOCASE AND (r.schema IS NULL OR named.schema IS NULL OR r.schema = named.schema)
+			ORDER BY r.name LIMIT 1),
+		fk."table"),
+	coalesce(fk."to", (SELECT p.name FROM pragma_table_info(fk."table", named.schema) AS p WHERE p.pk = fk.seq + 1), ''),
+	fk.on_delete,
+	(SELECT foreign_keys FROM pragma_foreign_keys)
+FROM named
+JOIN pragma_foreign_key_list(named.tbl, named.schema) AS fk
+ORDER BY named.name, fk.id, fk.seq`
+
 // catalog reads SQLite's catalog for the root package's check
 // (sqlexec.Catalog) on on, the database or a transaction a request runs in
-// (sqlexec.Config.TxCatalog): which tables are present, and their unique
-// indexes. SQLite declares no column type a resource could contradict, so
-// a present table has no columns.
+// (sqlexec.Config.TxCatalog): which tables are present, their unique
+// indexes and their foreign keys. SQLite declares no column type a
+// resource could contradict, so a present table has no columns.
 type catalog struct {
 	on      sqlexec.Sender
 	timeout time.Duration
 }
 
-// ReadCatalog reads tables' unique indexes in one statement, the stage
-// core.StageCatalog of op, bounded by the catalog timeout, a deadline of
-// its own: ctx carries no cancellation (sqlexec.Catalog). An index SQLite
-// names itself, a UNIQUE or PRIMARY KEY clause's, has no name: SQLite
-// keeps none of the clause's.
+// ReadCatalog reads tables' unique indexes, the stage core.StageCatalog
+// of op, then their foreign keys, the stage core.StageConstraints, sent
+// together, bounded by the catalog timeout, a deadline of its own: ctx
+// carries no cancellation (sqlexec.Catalog). An index SQLite names
+// itself, a UNIQUE or PRIMARY KEY clause's, has no name, nor has a
+// foreign key: SQLite keeps none of the clause's.
 func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -53,15 +78,62 @@ func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []s
 		return backend.CatalogRead{}, err
 	}
 	read := backend.CatalogRead{Columns: core.Catalog{}, Constraints: map[string]backend.TableConstraints{}}
-	scan := func(rows backend.Rows) error {
+	scanIndexes := func(rows backend.Rows) error {
 		err := scanUnique(rows, read)
 		return err
 	}
-	err = c.on.Send(ctx, op, sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{named}, Read: scan})
+	scanForeign := func(rows backend.Rows) error {
+		err := scanForeignKeys(rows, &read)
+		return err
+	}
+	err = c.on.Send(ctx, op,
+		sqlexec.Step{Name: core.StageCatalog, SQL: catalogSQL, Args: []any{named}, Read: scanIndexes},
+		sqlexec.Step{Name: core.StageConstraints, SQL: foreignSQL, Args: []any{named}, Read: scanForeign})
 	if err != nil {
 		return backend.CatalogRead{}, err
 	}
 	return read, nil
+}
+
+// scanForeignKeys adds the rows of foreignSQL to read: each foreign key to
+// its table's constraints, and whether the connection enforces them. The
+// rows of one foreign key are adjacent, in its order.
+func scanForeignKeys(rows backend.Rows, read *backend.CatalogRead) error {
+	var (
+		pending      backend.ForeignKey
+		pendingTable string
+		pendingID    = -1
+	)
+	keep := func() {
+		if pendingID < 0 {
+			return
+		}
+		c := read.Constraints[pendingTable]
+		c.Foreign = append(c.Foreign, pending)
+		read.Constraints[pendingTable] = c
+	}
+	for rows.Next() {
+		var (
+			table, from, referenced, to, onDelete string
+			id                                    int
+			enforced                              bool
+		)
+		err := rows.Scan(&table, &id, &from, &referenced, &to, &onDelete, &enforced)
+		if err != nil {
+			return err
+		}
+		read.ForeignKeysUnenforced = !enforced
+		if table != pendingTable || id != pendingID {
+			keep()
+			pending = backend.ForeignKey{Referenced: referenced, OnDelete: onDelete}
+			pendingTable, pendingID = table, id
+		}
+		pending.Columns = append(pending.Columns, from)
+		pending.ReferencedColumns = append(pending.ReferencedColumns, to)
+	}
+	keep()
+	err := rows.Err()
+	return err
 }
 
 // namedTables is tables as catalogSQL's parameter: each name, its schema

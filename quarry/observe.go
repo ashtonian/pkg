@@ -142,7 +142,31 @@ func (p *UpdatePlan) Describe() PlanDescription {
 			stages = append(stages, core.DescribeStage(StageReread, "", nil))
 		}
 	}
-	d := PlanDescription{Operation: OperationUpdate, Table: p.table, Stages: stages}
+	operation := p.operation
+	if operation == "" {
+		operation = OperationUpdate
+	}
+	d := PlanDescription{Operation: operation, Table: p.table, Stages: stages}
+	return d
+}
+
+// Describe describes the delete's stages in the order Delete runs them: a
+// soft delete's, its update's under OperationDelete; a hard delete's, the
+// lock, each relation's pairs, then the delete.
+func (p *DeletePlan) Describe() PlanDescription {
+	if p.Soft != nil {
+		d := p.Soft.Describe()
+		return d
+	}
+	stages := make([]StageDescription, 0, len(p.Pairs)+2)
+	if p.Lock != nil {
+		stages = append(stages, core.DescribeStage(StageLock, "", p.Lock.Args))
+	}
+	for _, pairs := range p.Pairs {
+		stages = append(stages, core.DescribeStage(StageRelations, "", pairs.Args))
+	}
+	stages = append(stages, core.DescribeStage(StageDelete, "", p.Owner.Args))
+	d := PlanDescription{Operation: OperationDelete, Table: p.table, Stages: stages}
 	return d
 }
 

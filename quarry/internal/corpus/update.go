@@ -356,22 +356,23 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	r := quarrytest.UpdateBatchResource(t, provider)
 	if b.engine != Memory {
 		jsonType := b.columnType(core.TypeInfo{Type: core.FieldTypeJSON})
-		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT)`,
+		timestampType := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
+		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at `+timestampType+`)`,
 			`CREATE TABLE batch_tags (row_id BIGINT NOT NULL, tag_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (row_id, tag_id, tenant_id))`)
 	}
 	table := sqlTable{name: "batch_rows", key: []string{"id"}, columns: []sqlColumn{
 		column[int64]("id").required(), column[string]("tenant_id").required(), column[*string]("reference"), column[int64]("version").required(),
-		column[map[string]any]("meta").required(), column[string]("updated_at").required(), column[*string]("deleted_at"),
+		column[map[string]any]("meta").required(), column[string]("updated_at").required(), column[*time.Time]("deleted_at"),
 	}}
 	var seeds [][]any
 	for id := int64(1); id <= 42; id++ {
 		tenant := "t1"
-		var deleted *string
+		var deleted *time.Time
 		if id == 41 {
 			tenant = "t2"
 		}
 		if id == 42 {
-			deleted = new("deleted")
+			deleted = new(time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC))
 		}
 		seeds = append(seeds, []any{id, tenant, fmt.Sprintf("old-%d", id), int64(3), `{"value":"old","count":9}`, "old", deleted})
 	}

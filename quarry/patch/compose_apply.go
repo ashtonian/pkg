@@ -24,10 +24,11 @@ type RowWrite struct {
 	// (ComposedPatch.Columns), in that order: each in the form a row
 	// stores it, nil for NULL.
 	Values []any
-	// Changed reports whether a patch column reads back other than the row
-	// held it: the rows WithChangePredicate's condition holds for. The
-	// stamps and the increments are left out, so an update that skips
-	// unchanged rows writes none of Values to a row it does not change.
+	// Changed reports whether a patch column or a set (WithSetTimestamp,
+	// WithSetNull) reads back other than the row held it: the rows
+	// WithChangePredicate's condition holds for. The stamps and the
+	// increments are left out, so an update that skips unchanged rows
+	// writes none of Values to a row it does not change.
 	Changed bool
 }
 
@@ -79,7 +80,7 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 			return RowWrite{}, err
 		}
 	}
-	write := RowWrite{Values: make([]any, 0, len(c.columns)+len(c.stamps)+len(c.increments))}
+	write := RowWrite{Values: make([]any, 0, len(c.columns)+len(c.sets)+len(c.stamps)+len(c.increments))}
 	for _, ch := range c.columns {
 		before, err := r.value(ch.column)
 		if err != nil {
@@ -92,6 +93,20 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 		same, err := storedEqual(ch.compareType(), before, after)
 		if err != nil {
 			err = fmt.Errorf("patch: comparing column %s: %w", ch.column, err)
+			return RowWrite{}, err
+		}
+		write.Changed = write.Changed || !same
+		write.Values = append(write.Values, after)
+	}
+	for _, set := range c.sets {
+		before, err := r.value(set.column)
+		if err != nil {
+			return RowWrite{}, err
+		}
+		after := set.stored()
+		same, err := storedEqual(core.TypeInfo{Type: core.FieldTypeTimestamp}, before, after)
+		if err != nil {
+			err = fmt.Errorf("patch: comparing column %s: %w", set.column, err)
 			return RowWrite{}, err
 		}
 		write.Changed = write.Changed || !same

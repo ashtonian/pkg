@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "d8775d055a9a9bd02a287c64ebe8e117",
+    "revision": "544950724a2ff83650b9037578eaeb3b",
     "key": [
       "id"
     ],
@@ -12,7 +12,8 @@
       "get",
       "create",
       "replace",
-      "update"
+      "update",
+      "delete"
     ],
     "key_source": "client",
     "filter": {

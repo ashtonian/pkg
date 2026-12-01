@@ -173,23 +173,32 @@ type pairs struct {
 	prefixed bool
 }
 
-// pairsOf is op's pair table. A tenant-scoped pair table needs the
-// update's tenant, as RenderRelationOp needs its TenantValue.
+// pairsOf is op's pair table (pairTable), with the field a membership
+// change through a target table reads the targets' visibility by.
 func (u *updater) pairsOf(op patch.RelationPatchOp) (*pairs, error) {
-	rel := op.Schema
+	pt, err := u.pairTable(op.Schema)
+	if err != nil {
+		return nil, err
+	}
+	if op.Schema.TargetTable != "" {
+		pt.field = u.res.Schema.Fields[op.Field]
+		if pt.field == nil || pt.field.Relation == nil {
+			err = fmt.Errorf("a membership change through the target table %s needs the field's schema", op.Schema.TargetTable)
+			return nil, err
+		}
+	}
+	return pt, nil
+}
+
+// pairTable is rel's pair table. A tenant-scoped pair table needs the
+// write's tenant, as RenderRelationOp needs its TenantValue.
+func (u *updater) pairTable(rel *core.RelationSchema) (*pairs, error) {
 	def, ok := u.db.catalog.table(rel.JoinTable)
 	if !ok {
 		err := fmt.Errorf("pair table %q: no resource declares it", rel.JoinTable)
 		return nil, err
 	}
 	pt := &pairs{rel: rel, def: def, tenantAt: -1}
-	if rel.TargetTable != "" {
-		pt.field = u.res.Schema.Fields[op.Field]
-		if pt.field == nil || pt.field.Relation == nil {
-			err := fmt.Errorf("a membership change through the target table %s needs the field's schema", rel.TargetTable)
-			return nil, err
-		}
-	}
 	var err error
 	pt.sources, err = def.positions(rel.SourceColumns)
 	if err != nil {
@@ -201,7 +210,7 @@ func (u *updater) pairsOf(op patch.RelationPatchOp) (*pairs, error) {
 	}
 	if rel.TenantColumn != "" {
 		if u.scope.Tenant == nil {
-			err = fmt.Errorf("pair table %s is tenant-scoped (%s) and the update binds no tenant", rel.JoinTable, rel.TenantColumn)
+			err = fmt.Errorf("pair table %s is tenant-scoped (%s) and the write binds no tenant", rel.JoinTable, rel.TenantColumn)
 			return nil, err
 		}
 		at, err := def.positions([]string{rel.TenantColumn})
@@ -233,84 +242,31 @@ func (def *tableDef) positions(columns []string) ([]int, error) {
 	return at, nil
 }
 
-// unpair removes the owners' pairs, the tenant's when the table holds one:
-// those whose target is among values (keep false, a remove), or those
-// whose target is not (keep true, a replace; with no values, every pair).
-// Through a target table only pairs to visible targets are removed. Each
-// owner's pairs are found by a range of the key when the table is keyed
-// by its source columns first, and by a scan otherwise.
+// unpair removes the owners' pairs, the tenant's when the table holds one
+// (eachPair): those whose target is among values (keep false, a remove),
+// or those whose target is not (keep true, a replace; with no values,
+// every pair). Through a target table only pairs to visible targets are
+// removed.
 func (u *updater) unpair(ctx context.Context, pt *pairs, owners, values []core.Key, keep bool) (int64, error) {
-	t := u.w.rows(pt.def.name)
-	if t == nil {
-		return 0, nil
-	}
 	named, err := keyTexts(pt.rel.TargetTypes, values)
 	if err != nil {
 		err = fmt.Errorf("values: %w", err)
 		return 0, err
 	}
 	var doomed []*record
-	var visitErr error
-	visit := func(rec *record) {
-		held, err := pt.heldFor(rec)
-		if err != nil || !held {
-			visitErr = err
-			return
-		}
+	err = u.eachPair(ctx, pt, owners, func(rec *record) error {
 		target, err := core.KeyTextOf(pt.rel.TargetTypes, pt.targetOf(rec))
 		if err != nil {
-			visitErr = fmt.Errorf("target: %w", err)
-			return
+			err = fmt.Errorf("target: %w", err)
+			return err
 		}
 		if named[target] != keep {
 			doomed = append(doomed, rec)
 		}
-	}
-	if pt.prefixed {
-		for _, owner := range owners {
-			r, err := pt.def.prefixRange(owner)
-			if err != nil {
-				err = fmt.Errorf("owner: %w", err)
-				return 0, err
-			}
-			pt.def.eachInRange(t, r, func(rec *record) bool {
-				visit(rec)
-				ok := visitErr == nil
-				return ok
-			})
-			if visitErr != nil {
-				return 0, visitErr
-			}
-		}
-	} else {
-		ownedBy, err := keyTexts(pt.rel.SourceTypes, owners)
-		if err != nil {
-			err = fmt.Errorf("owners: %w", err)
-			return 0, err
-		}
-		n := 0
-		t.Scan(func(rec *record) bool {
-			n++
-			if n%checkEvery == 0 {
-				visitErr = ctx.Err()
-				if visitErr != nil {
-					return false
-				}
-			}
-			owner, err := core.KeyTextOf(pt.rel.SourceTypes, pt.sourceOf(rec))
-			if err != nil {
-				visitErr = fmt.Errorf("owner: %w", err)
-				return false
-			}
-			if ownedBy[owner] {
-				visit(rec)
-			}
-			iter := visitErr == nil
-			return iter
-		})
-		if visitErr != nil {
-			return 0, visitErr
-		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
 	if pt.rel.TargetTable != "" && len(doomed) > 0 {
 		doomed, err = u.visiblePairs(ctx, pt, doomed)
@@ -318,15 +274,95 @@ func (u *updater) unpair(ctx context.Context, pt *pairs, owners, values []core.K
 			return 0, err
 		}
 	}
-	if len(doomed) == 0 {
-		return 0, nil
-	}
-	mt := u.w.mutable(pt.def)
-	for _, rec := range doomed {
-		mt.Delete(rec)
+	err = u.w.removeAll(pt.def, doomed)
+	if err != nil {
+		return 0, err
 	}
 	unpair := int64(len(doomed))
 	return unpair, nil
+}
+
+// unpairAll removes every pair of the owners, the tenant's when the table
+// holds one, whatever its target: a deleted owner's.
+func (u *updater) unpairAll(ctx context.Context, pt *pairs, owners []core.Key) (int64, error) {
+	var doomed []*record
+	err := u.eachPair(ctx, pt, owners, func(rec *record) error {
+		doomed = append(doomed, rec)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	err = u.w.removeAll(pt.def, doomed)
+	if err != nil {
+		return 0, err
+	}
+	removed := int64(len(doomed))
+	return removed, nil
+}
+
+// eachPair visits the owners' pairs, the tenant's when the table holds
+// one, until visit fails. Each owner's pairs are found by a range of the
+// key when the table is keyed by its source columns first, and by a scan
+// otherwise.
+func (u *updater) eachPair(ctx context.Context, pt *pairs, owners []core.Key, visit func(*record) error) error {
+	t := u.w.rows(pt.def.name)
+	if t == nil || len(owners) == 0 {
+		return nil
+	}
+	var visitErr error
+	held := func(rec *record) {
+		held, err := pt.heldFor(rec)
+		if err != nil || !held {
+			visitErr = err
+			return
+		}
+		visitErr = visit(rec)
+	}
+	if pt.prefixed {
+		for _, owner := range owners {
+			r, err := pt.def.prefixRange(owner)
+			if err != nil {
+				err = fmt.Errorf("owner: %w", err)
+				return err
+			}
+			pt.def.eachInRange(t, r, func(rec *record) bool {
+				held(rec)
+				ok := visitErr == nil
+				return ok
+			})
+			if visitErr != nil {
+				return visitErr
+			}
+		}
+		return nil
+	}
+	ownedBy, err := keyTexts(pt.rel.SourceTypes, owners)
+	if err != nil {
+		err = fmt.Errorf("owners: %w", err)
+		return err
+	}
+	n := 0
+	t.Scan(func(rec *record) bool {
+		n++
+		if n%checkEvery == 0 {
+			visitErr = ctx.Err()
+			if visitErr != nil {
+				return false
+			}
+		}
+		owner, err := core.KeyTextOf(pt.rel.SourceTypes, pt.sourceOf(rec))
+		if err != nil {
+			visitErr = fmt.Errorf("owner: %w", err)
+			return false
+		}
+		if ownedBy[owner] {
+			held(rec)
+		}
+		iter := visitErr == nil
+		return iter
+	})
+	return visitErr
 }
 
 // visiblePairs are those of recs whose target is visible.

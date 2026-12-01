@@ -124,6 +124,9 @@ type PatchSQLOption func(*patchSQLConfig)
 type patchSQLConfig struct {
 	startParam int
 	table      string
+	// sets are the columns the update writes as its own change, in the
+	// order they were named.
+	sets []setOption
 	// stamps are the stamped columns, in the order they were named.
 	stamps          []stampOption
 	increments      []string
@@ -138,6 +141,34 @@ type stampOption struct {
 	column, sql string
 	at          time.Time
 	fixed       bool
+}
+
+// setOption is a column the update writes as its own change: to NULL
+// when null (WithSetNull), else to at (WithSetTimestamp).
+type setOption struct {
+	column string
+	at     time.Time
+	null   bool
+}
+
+// schema is the path schema the change predicate compares a set as: a
+// timestamp, or NULL, which needs none.
+func (s setOption) schema() *PathSchema {
+	if s.null {
+		return nil
+	}
+	schema := &PathSchema{DataType: core.FieldTypeTimestamp}
+	return schema
+}
+
+// stored is the value a store writes the set as: the canonical timestamp
+// text a stamp is written as (core.FormatTimestamp), or nil for NULL.
+func (s setOption) stored() any {
+	if s.null {
+		return nil
+	}
+	stored := core.FormatTimestamp(s.at)
+	return stored
 }
 
 // WithStartParam offsets the SET clause's placeholders by n: the first is
@@ -182,6 +213,24 @@ func WithAutoTimestampAt(col string, at time.Time) PatchSQLOption {
 // timestamps incomparable once they skew.
 func WithAutoTimestampSQL(col, expr string) PatchSQLOption {
 	patchSQLOption := func(c *patchSQLConfig) { c.stamps = append(c.stamps, stampOption{column: col, sql: expr}) }
+	return patchSQLOption
+}
+
+// WithSetTimestamp also writes col, a timestamp column, to at, whatever
+// the patch writes there, as a change the update makes itself: unlike a
+// stamp, which is written only with a column the patch assigns, it is a
+// column the update assigns, so an update whose patch assigns none still
+// writes, stamps and counts the rows it reaches, and the change predicate
+// compares it. A soft delete writes its deleted column so.
+func WithSetTimestamp(col string, at time.Time) PatchSQLOption {
+	patchSQLOption := func(c *patchSQLConfig) { c.sets = append(c.sets, setOption{column: col, at: at}) }
+	return patchSQLOption
+}
+
+// WithSetNull is WithSetTimestamp with col written NULL, a column of any
+// nullable type: a restore clears its deleted column so.
+func WithSetNull(col string) PatchSQLOption {
+	patchSQLOption := func(c *patchSQLConfig) { c.sets = append(c.sets, setOption{column: col, null: true}) }
 	return patchSQLOption
 }
 
@@ -277,7 +326,7 @@ func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOptio
 // ComposePatch's, and SQL refuses them.
 func (c *ComposedPatch) SQL(d SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
-	if len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil {
+	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil {
 		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
 		return nil, err
 	}
@@ -303,6 +352,26 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 			changed, err := changedSQL(d, d.QuoteIdent(ch.column), write)
 			if err != nil {
 				err = dialectError("change predicate", fieldPath(ch.ops[0]), err)
+				return nil, err
+			}
+			changes = append(changes, changed)
+		}
+	}
+	for _, set := range c.sets {
+		value := "NULL"
+		if !set.null {
+			var err error
+			value, err = b.assigned(set.column, core.FormatTimestamp(set.at))
+			if err != nil {
+				err = fmt.Errorf("set %s: %w", set.column, err)
+				return nil, err
+			}
+		}
+		b.assignments = append(b.assignments, ColumnAssignment{Column: set.column, Expression: value})
+		if cfg.changePredicate {
+			changed, err := changedSQL(d, d.QuoteIdent(set.column), columnWrite{expr: value, schema: set.schema()})
+			if err != nil {
+				err = fmt.Errorf("set %s: change predicate: %w", set.column, err)
 				return nil, err
 			}
 			changes = append(changes, changed)
@@ -414,7 +483,7 @@ func fieldPath(op *PatchOperation) string {
 }
 
 // serverColumns are the columns the server writes on every update: the
-// stamps and the counters, each an identifier named once.
+// sets, the stamps and the counters, each an identifier named once.
 func serverColumns(cfg *patchSQLConfig) (map[string]bool, error) {
 	cols := map[string]bool{}
 	add := func(col string) error {
@@ -428,6 +497,12 @@ func serverColumns(cfg *patchSQLConfig) (map[string]bool, error) {
 		}
 		cols[col] = true
 		return nil
+	}
+	for _, set := range cfg.sets {
+		err := add(set.column)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, stamp := range cfg.stamps {
 		err := add(stamp.column)

@@ -54,7 +54,7 @@ func OrderRows() [][5]any {
 func OrderResource(t *testing.T, p *quarry.Provider) *quarry.Resource[Order] {
 	t.Helper()
 	orders := quarry.MustNew[Order](p, "orders")
-	orders.MustRelate("children", quarry.HasMany(orders, "parent_id", quarry.Indexed()))
+	orders.MustRelate("children", quarry.HasMany(orders, "parent_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 	return orders
 }
 

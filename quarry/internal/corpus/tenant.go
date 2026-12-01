@@ -61,11 +61,11 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 		)
 		devices := quarry.MustNew[quarrytest.UntenantedDevice](p, "devices")
 		commands := quarry.MustNew[quarrytest.UntenantedCommand](p, "commands")
-		devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed()))
+		devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 		devices.MustRelate("tags", quarry.ManyToMany(quarry.MustNew[quarrytest.UntenantedTag](p, "tags"),
 			quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
 		// Declared last: devices learns its key from a relation of its target.
-		commands.MustRelate("logs", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphLog[int]](p, "logs"), "command_id", quarry.Indexed()))
+		commands.MustRelate("logs", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphLog[int]](p, "logs"), "command_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 
 		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, quarrytest.DepthTwoFilter, "1", untenanted))
 		assert.Equal(t, []int{1, 2}, tenantIDs(t, b, db, devices, quarrytest.DepthTwoFilter, "2", untenanted), "tenant 2's error log on device 1's command is tenant 2's")
@@ -81,7 +81,7 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 				[][]any{{10, 1, 1, "sent"}, {11, 2, 2, "sent"}}},
 		)
 		devices := quarrytest.Tenanted[quarrytest.GraphDevice[int64]](p, "devices")
-		devices.MustRelate("commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[int32]](p, "commands"), "device_id", quarry.Indexed()))
+		devices.MustRelate("commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[int32]](p, "commands"), "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 
 		graphID := func(d quarrytest.GraphDevice[int64]) int { return d.ID }
 		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, `{"commands":{"$some":{"status":"sent"}}}`, "1", graphID))
@@ -106,7 +106,7 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 				[][]any{{10, tenant1, 1, "sent"}, {11, tenant2, 2, "sent"}}},
 		)
 		devices := quarrytest.Tenanted[quarrytest.GraphDevice[uuid.UUID]](p, "devices")
-		devices.MustRelate("commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[string]](p, "commands"), "device_id", quarry.Indexed()))
+		devices.MustRelate("commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[string]](p, "commands"), "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 
 		upper := strings.ToUpper(tenant1)
 		graphID := func(d quarrytest.GraphDevice[uuid.UUID]) int { return d.ID }
@@ -201,7 +201,7 @@ func intTenantResources(t *testing.T, p *quarry.Provider) *quarry.Resource[intTe
 	devices := quarry.MustNew[intTenantDevice](p, "devices", quarry.TenantColumn("tenant_id"))
 	commands := quarry.MustNew[quarrytest.TenantKeyCommand](p, "commands", quarry.TenantColumn("tenant_id"))
 	tags := quarry.MustNew[intTenantTag](p, "tags", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed()))
+	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
 	devices.MustRelate("tags", quarry.ManyToMany(tags,
 		quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
 		quarry.Indexed(), quarry.Includable(), quarry.Writable()))

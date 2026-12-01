@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -22,6 +23,42 @@ const (
 	// names.
 	BelongsTo RelationKind = "belongs_to"
 )
+
+// DeleteRule is what deleting an owner does to the rows of its has-many
+// relation: what a foreign key's ON DELETE says of the rows referencing a
+// deleted one.
+type DeleteRule uint8
+
+const (
+	// DeleteRestrict refuses to delete an owner while a row of the relation
+	// holds its key, as a foreign key's NO ACTION or RESTRICT does: the
+	// default.
+	DeleteRestrict DeleteRule = iota + 1
+	// DeleteCascade deletes the rows that hold a deleted owner's key, and
+	// what deleting each of them does in turn.
+	DeleteCascade
+	// DeleteSetNull sets the foreign key of the rows that hold a deleted
+	// owner's key to NULL.
+	DeleteSetNull
+	// DeleteOrphan leaves the rows that hold a deleted owner's key as they
+	// are, as a schema with no enforced foreign key of them does.
+	DeleteOrphan
+)
+
+func (r DeleteRule) String() string {
+	switch r {
+	case DeleteRestrict:
+		return "restrict"
+	case DeleteCascade:
+		return "cascade"
+	case DeleteSetNull:
+		return "set null"
+	case DeleteOrphan:
+		return "orphan"
+	}
+	unknown := "delete rule " + strconv.Itoa(int(r))
+	return unknown
+}
 
 // RelationSchema describes how a field's owner rows relate to other rows.
 // Every predicate correlates JoinTable's rows to the owner by the AND of
@@ -89,6 +126,13 @@ type RelationSchema struct {
 	// Policy scopes the related target rows by the server's policy for the
 	// target table instead of the tenant column.
 	Policy bool
+
+	// OnDelete is what deleting an owner does to a has-many's rows:
+	// DeleteRestrict unless the relation declares another; zero for any
+	// other kind. The schema must carry it out, the default as a declared
+	// rule; OnDeleteDeclared reports one the relation declares.
+	OnDelete         DeleteRule
+	OnDeleteDeclared bool
 }
 
 // DefaultPrimaryKey is the key column of a resource, or a relation's owner,

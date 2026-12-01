@@ -677,6 +677,7 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 		Amount    decimal.Decimal `json:"amount"     db:"amount"`
 		Scanned   scanOnly        `json:"scanned"    db:"scanned"`
 		Marked    markedNull      `json:"marked"     db:"marked"`
+		Note      *string         `json:"note"       db:"note"`
 	}
 	type createdKey struct {
 		ID   string `json:"id"   db:"id"   quarry:"create"`
@@ -739,6 +740,10 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 			_, err := quarry.New[softDeleted](onPostgres, "odds", quarry.DeletedColumn("marked"))
 			return err
 		}, `quarry: odds: deleted column "marked" is quarry_test.markedNull, which cannot hold NULL`},
+		{"a nullable deleted column that is no timestamp", func() error {
+			_, err := quarry.New[softDeleted](onPostgres, "odds", quarry.DeletedColumn("note"))
+			return err
+		}, `quarry: odds: deleted column "note" is *string, not a timestamp: a delete stamps it`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.ErrorContains(t, tc.build(), tc.want)

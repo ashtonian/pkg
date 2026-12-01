@@ -452,6 +452,12 @@ func TooManyRows(table string, max int) error {
 type UpdateOptions struct {
 	// SkipUnchanged writes only the target rows the patch's columns change.
 	SkipUnchanged bool
+	// Sets are columns the update writes as its own change, beyond the
+	// patch: a soft delete's deleted column at its instant, a restore's
+	// cleared. Unlike a stamp, each is a column the update assigns, so an
+	// update whose patch assigns none still writes, stamps and counts the
+	// rows it reaches, and SkipUnchanged compares it.
+	Sets []Set
 	// Stamps are the columns stamped on every update that writes one, each
 	// named once, in the order the resource composed them: the declared
 	// UpdatedAt column, then the caller's.
@@ -459,6 +465,15 @@ type UpdateOptions struct {
 	// Increments are integer columns moved one up on every update that
 	// writes a column, in the order they were named.
 	Increments []string
+}
+
+// Set is a column an update writes as its own change
+// (patch.WithSetTimestamp, patch.WithSetNull): to NULL when Null, else to
+// the instant At.
+type Set struct {
+	Column string
+	At     time.Time
+	Null   bool
 }
 
 // Stamp is the column an update stamps and what it stamps it with: At, or
@@ -637,6 +652,37 @@ type DeleteRequest struct {
 	MaxRows int
 	// Catalog types the delete's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// Tables are what deleting a table's rows removes with them and does
+	// to the rows that reference them, by table: the resource's own
+	// table's, and each table a cascade (core.DeleteCascade) reaches from
+	// it. Every provider removes the resource's own table's pairs (Pairs);
+	// the memory provider carries every table's rules out, and the SQL
+	// providers leave them to the schema's foreign keys, which the catalog
+	// check holds to the declared rules.
+	Tables map[string]TableDelete
+}
+
+// Pairs are the many-to-many relations whose pairs the delete removes for
+// the rows it deletes, before it deletes them (TableDelete.Pairs of the
+// resource's table). A pair table's tenant column holds Relations.Tenant.
+func (r DeleteRequest) Pairs() []*core.RelationSchema {
+	pairs := r.Tables[r.Resource.Table].Pairs
+	return pairs
+}
+
+// TableDelete is what deleting rows of one table removes with them and
+// does to the rows that reference them.
+type TableDelete struct {
+	// Pairs are the table's many-to-many relations a deleted row's pairs
+	// are removed from: those its resource's patches write
+	// (quarry.Writable), in field order.
+	Pairs []*core.RelationSchema
+	// Children are the table's has-many relations whose OnDelete acts on
+	// the rows, every one but an Orphan, in name order: the rows of each
+	// JoinTable whose SourceColumns hold a deleted row's OwnerColumns
+	// refuse the delete, are deleted as rows of their own table are, or
+	// are set to NULL, by its OnDelete.
+	Children []*core.RelationSchema
 }
 
 // DeleteSink keeps a delete's rows.
@@ -645,6 +691,13 @@ type DeleteSink interface {
 	// Columns, as they stood, in any order. Each scan replaces the rows
 	// scanned before it.
 	Deleted(Rows) error
+	// Judge refuses the rows Deleted scanned, before the delete commits:
+	// an error it returns fails the delete, which deletes nothing, as it
+	// returns it.
+	Judge() error
+	// RelationRows adds n, how many pairs the delete removed
+	// (DeleteRequest.Pairs).
+	RelationRows(n int64)
 	// Reset discards the rows the sink kept (UpdateSink.Reset).
 	Reset()
 }
@@ -812,11 +865,18 @@ type Tx interface {
 }
 
 // Compose is p composed for any executor under o's writes beyond the
-// patch: the stamps and the increments, in the order they were named
-// (patch.ComposePatch). An executor renders it (patch.ComposedPatch.SQL),
+// patch: the sets, the stamps and the increments, in the order they were
+// named (patch.ComposePatch). An executor renders it (patch.ComposedPatch.SQL),
 // or applies it to each target's stored values (patch.ComposedPatch.Apply).
 func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, error) {
 	var opts []patch.PatchSQLOption
+	for _, set := range o.Sets {
+		if set.Null {
+			opts = append(opts, patch.WithSetNull(set.Column))
+			continue
+		}
+		opts = append(opts, patch.WithSetTimestamp(set.Column, set.At))
+	}
 	for _, stamp := range o.Stamps {
 		if stamp.SQL != "" {
 			opts = append(opts, patch.WithAutoTimestampSQL(stamp.Column, stamp.SQL))

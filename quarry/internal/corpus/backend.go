@@ -550,12 +550,28 @@ type sqlTable struct {
 	// (CONSTRAINT name UNIQUE), held on Memory by the resources that
 	// declare them (quarry.Unique).
 	unique []sqlUnique
+	// foreign are the table's foreign keys, created on a SQL engine
+	// (CONSTRAINT name FOREIGN KEY), whose ON DELETE the has-many
+	// relations that reach the table carry out on Memory
+	// (quarry.OnDelete).
+	foreign []sqlForeign
 }
 
 // sqlUnique is a unique constraint of a fixture table.
 type sqlUnique struct {
 	name    string
 	columns []string
+}
+
+// sqlForeign is a foreign key of a fixture table: its columns reference
+// the referenced columns of references, paired in order, and onDelete is
+// its ON DELETE action, the SQL words.
+type sqlForeign struct {
+	name       string
+	columns    []string
+	references string
+	referenced []string
+	onDelete   string
 }
 
 // holding is table with its column name declared as columnType on engine.
@@ -683,6 +699,10 @@ func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 		}
 		for _, u := range table.unique {
 			defs = append(defs, "CONSTRAINT "+b.dialect.QuoteIdent(u.name)+" UNIQUE ("+b.quoteIdents(u.columns)+")")
+		}
+		for _, fk := range table.foreign {
+			defs = append(defs, "CONSTRAINT "+b.dialect.QuoteIdent(fk.name)+" FOREIGN KEY ("+b.quoteIdents(fk.columns)+") REFERENCES "+
+				b.dialect.QuoteIdent(fk.references)+" ("+b.quoteIdents(fk.referenced)+") ON DELETE "+fk.onDelete)
 		}
 		dbtest.Exec(t, db, "CREATE TABLE "+b.dialect.QuoteIdent(table.name)+" ("+strings.Join(defs, ", ")+")")
 	}

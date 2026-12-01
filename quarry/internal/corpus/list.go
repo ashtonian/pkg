@@ -510,7 +510,7 @@ func mixedDevices[O, R any](p *quarry.Provider, prefix string) *quarry.Resource[
 	devices := quarry.MustNew[mixDevice[O]](p, prefix+"devices", quarry.TenantColumn("tenant_id"))
 	commands := quarry.MustNew[mixCommand[R]](p, prefix+"commands", quarry.TenantColumn("tenant_id"))
 	tags := quarry.MustNew[mixTag[R]](p, prefix+"tags", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
+	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan)))
 	devices.MustRelate("tags", quarry.ManyToMany(tags,
 		quarry.Junction{Table: prefix + "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
 		quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
