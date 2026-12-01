@@ -90,7 +90,8 @@ LINT_TAGS := unit,integration
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
-## the test cache cannot see: processes it starts, the installed git, servers.
+## the test cache cannot see: processes it starts, the installed git, servers,
+## files outside its module.
 test: test-native-unit test-native-integration test-gitx test-jsonvalue test-gowalker test-config test-httpx-unit test-httpx-integration test-quarry-race-all test-quarry-wasip1 test-quarry-integration test-quarry-client test-quarry-sdk
 
 test-native-unit:
@@ -231,8 +232,11 @@ quarry-cockroach-down:
 
 ## test-quarry-client: quarry/client's and quarry/client/quarryclient's unit tests,
 ## race detector on, against quarry's recorded wire and corpora (quarry/testdata).
+## Always -count=1: quarry/testdata is outside both modules, and go test's cache
+## checks no file a test reads outside its module, so a changed corpus would
+## replay the last passing result.
 test-quarry-client:
-	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(QUARRY_CLIENT_MODULES),unit)
+	$(call scoped,go test $(RACE) -count=1,$(QUARRY_CLIENT_MODULES),unit)
 
 quarry-client-release-check:
 	bash tools/check-quarry-client-release.sh
