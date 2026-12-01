@@ -190,13 +190,13 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 	}
 	entry := resourceEntry(&res.resourceCore)
 	entry.view = func(ctx context.Context) (registryEntry, error) {
-		v, err := view(ctx)
-		if err != nil {
-			return registryEntry{}, err
+		v, viewErr := view(ctx)
+		if viewErr != nil {
+			return registryEntry{}, viewErr
 		}
 		if !v.IsViewOf(res) {
-			err = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
-			return registryEntry{}, err
+			viewErr = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
+			return registryEntry{}, viewErr
 		}
 		viewEntry := resourceEntry(&v.resourceCore)
 		return viewEntry, nil

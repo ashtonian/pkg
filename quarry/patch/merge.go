@@ -79,7 +79,8 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 	// SET clause and apply order — vary run to run.
 	var failures []error
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
-		operation, err := validateMergeMember(schema, codec, key, raw[key])
+		var operation *PatchOperation
+		operation, err = validateMergeMember(schema, codec, key, raw[key])
 		if err != nil {
 			failures = append(failures, err)
 			continue

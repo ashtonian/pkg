@@ -254,7 +254,8 @@ func (r *resourceCore) ParseCreateRequest(contentType string, body io.Reader, op
 	}
 	trimmed := bytes.TrimLeft(data, " \t\r\n")
 	if len(trimmed) > 0 && trimmed[0] == '[' {
-		reqs, err := r.ParseCreateBatch(data, opts...)
+		var reqs []*CreateRequest
+		reqs, err = r.ParseCreateBatch(data, opts...)
 		return reqs, err
 	}
 	req, err := r.ParseCreate(data, opts...)

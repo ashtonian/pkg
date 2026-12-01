@@ -580,7 +580,8 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 		return opValue, err
 	}
 	if ps.SQLType.IsJSON() && ps.GoType != nil {
-		normalized, err := normalizeDeclaredJSON(ps.GoType, v)
+		var normalized any
+		normalized, err = normalizeDeclaredJSON(ps.GoType, v)
 		if err == nil {
 			err = checkNullability(ps, op, normalized, depth)
 		}
@@ -666,8 +667,8 @@ func normalizeCompositeKeys(columns []RelationKey, v any, codec core.Codec) (any
 	}
 	keys := make([]any, len(items))
 	for i, item := range items {
-		values, ok := core.AnySlice(item)
-		if !ok || len(values) != len(columns) {
+		values, isKey := core.AnySlice(item)
+		if !isKey || len(values) != len(columns) {
 			err := fmt.Errorf("element %d: a key is an array of %d values, one per key column", i, len(columns))
 			return nil, err
 		}
