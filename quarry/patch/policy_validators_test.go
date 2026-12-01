@@ -78,12 +78,3 @@ func TestApplyPolicy_RefusesANilValidator(t *testing.T) {
 	assert.False(t, isParseError)
 	assert.False(t, called)
 }
-
-// The deprecated entry point is ApplyPolicy of its policy alone.
-func TestApplyPatchPolicyConstraints_IsApplyPolicyOfThePolicy(t *testing.T) {
-	pc := mustPolicy(t, patch.ForbidPaths("/doc/**"))
-	err := patch.ApplyPatchPolicyConstraints(parseWrites(t, false, `[{"op":"replace","path":"/doc","value":{}}]`), pc, nil)
-	requireCode(t, err, patch.ECodePatchPolicyForbidden.String())
-	err = patch.ApplyPatchPolicyConstraints(parseWrites(t, false, `[{"op":"replace","path":"/tags","value":["a"]}]`), pc, nil)
-	assert.NoError(t, err)
-}

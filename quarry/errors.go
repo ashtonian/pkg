@@ -83,11 +83,6 @@ var ErrForeign = errors.New("not parsed by this resource")
 // them, so Governance and IncludeDeleted do not apply to either.
 var ErrWriteScope = errors.New("a write reaches only its tenant's live rows")
 
-// ErrUpdateScope is ErrWriteScope.
-//
-// Deprecated: use ErrWriteScope, which a create returns too.
-var ErrUpdateScope = ErrWriteScope
-
 // ErrTooManyRows is a multi-row write that reaches more rows than its
 // MaxRows (Limits): an update batch of more rows, a target naming more
 // keys, or a ByFilter target matching more rows. Nothing is written. A

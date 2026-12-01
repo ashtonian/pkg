@@ -9,22 +9,6 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// PolicySubject described the actor making a request, for a policy's
-// validators.
-//
-// Deprecated: quarry reads no subject. A PatchValidator closes over the
-// application's own identity of the caller instead (ValidateWith, or
-// quarry.WithPatchValidators for one request's).
-type PolicySubject struct {
-	ID          string
-	TenantID    string
-	TenantPath  string
-	Roles       []string
-	Groups      []string
-	Permissions []string
-	Attributes  map[string]any
-}
-
 // PatchPolicyConstraints restricts the paths a patch may write and the
 // values it may write there. Build one with NewPatchPolicyConstraints, which
 // checks every pattern and compiles every value pattern, so a bad pattern is
@@ -205,15 +189,6 @@ func ApplyPolicy(patch *ParsedPatch, pc *PatchPolicyConstraints, validators ...P
 	}
 	patch.policy = pc
 	return nil
-}
-
-// ApplyPatchPolicyConstraints is ApplyPolicy of pc alone.
-//
-// Deprecated: use ApplyPolicy, which takes a request's validators; quarry
-// reads no subject.
-func ApplyPatchPolicyConstraints(patch *ParsedPatch, pc *PatchPolicyConstraints, _ *PolicySubject) error {
-	err := ApplyPolicy(patch, pc)
-	return err
 }
 
 // runValidator is validator v's verdict on op, operation i of its patch.

@@ -185,26 +185,13 @@ func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	assert.JSONEq(t, string(want), string(encoded))
 }
 
-// statusAnswerer is how middleware that imports no quarry package reads a
-// status from an error, through the deprecated ErrorHTTPStatus methods.
-type statusAnswerer interface {
-	ErrorHTTPStatus() int
-}
-
 // quarryhttp answers each code with its status, an undefined code as
-// invalid input; the deprecated ErrorHTTPStatus methods answer the same
-// until they go.
+// invalid input.
 func TestStatus_AnswersEachCode(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, quarryhttp.Status("E9999"))
 	assert.Equal(t, http.StatusBadRequest, quarryhttp.Status(filter.ECodeInvalidUUID))
 	assert.Equal(t, http.StatusNotFound, quarryhttp.Status(quarry.ECodeSchemaNotFound))
-	for _, code := range quarry.Codes() {
-		var fromCode statusAnswerer = code
-		var fromError statusAnswerer = core.NewError(code, "")
-		want := quarryhttp.Status(code)
-		assert.Equal(t, want, fromCode.ErrorHTTPStatus(), code)
-		assert.Equal(t, want, fromError.ErrorHTTPStatus(), code)
-	}
+	assert.Equal(t, http.StatusConflict, quarryhttp.Status(quarry.ECodeStoredValueDiffers))
 }
 
 // tagMarker is a tag value an error must not repeat: reflect writes an

@@ -3,8 +3,6 @@ package core
 import (
 	"maps"
 	"slices"
-
-	"github.com/ashtonian/pkg/quarry/internal/httpstatus"
 )
 
 // Code identifies a parse error independently of an application error catalog.
@@ -128,15 +126,6 @@ var codeMessages = map[Code]string{ //nolint:gochecknoglobals // the catalog, re
 func Codes() []Code {
 	codes := slices.Sorted(maps.Keys(codeMessages))
 	return codes
-}
-
-// ErrorHTTPStatus returns the code's HTTP status; unknown codes are invalid
-// input (422).
-//
-// Deprecated: a status is the transport's: use quarryhttp.Status.
-func (c Code) ErrorHTTPStatus() int {
-	status := httpstatus.Of(string(c))
-	return status
 }
 
 // ErrorMessage returns the code's default message, or empty for an unknown code.

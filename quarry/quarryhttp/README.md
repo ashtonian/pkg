@@ -117,7 +117,7 @@ The tests are unit tests over `httptest`; they need no database.
 | File | Responsibility |
 |------|----------------|
 | `quarryhttp.go` | `Body`, `Option`, `WithErrorHandler`, `WriteError`, `WriteJSON`, `ErrUnencodableDetails` |
-| `status.go` | `Status`: each code's HTTP status, read from the module's one status table (`internal/httpstatus`) |
+| `status.go` | `Status` and the status table: each code's HTTP status, the module's one table of them, which a test holds to the catalog |
 | `schema.go` | `SchemaHandler`, `SchemaListHandler`: discovery routes writing the documents the registry encoded once, the request's view of each document, its `ETag` and 304, `Cache-Control: private, no-cache` for a resource registered with views, 500/E2120 for a document that cannot be encoded, 500/E2121 for a view function that failed |
 | `list.go` | `ParseList`: GET query strings and POST bodies; `ParseFacets`: a facets request; `Query`: the query string decoded whole or refused |
 | `patch.go` | `ParsePatch`: a patch body by its media type, bounded by `MaxInputSize`, or 1 MiB when it is unlimited |

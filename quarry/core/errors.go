@@ -2,8 +2,6 @@ package core
 
 import (
 	"fmt"
-
-	"github.com/ashtonian/pkg/quarry/internal/httpstatus"
 )
 
 // The Details keys a ParseError carries: DetailField names the request
@@ -129,15 +127,6 @@ func (e *ParseError) ErrorCode() string { return e.Code }
 
 // ErrorMessage returns the human-readable message.
 func (e *ParseError) ErrorMessage() string { return e.Message }
-
-// ErrorHTTPStatus returns the code's status, or 422 for unknown codes.
-//
-// Deprecated: a status is the transport's: use quarryhttp.Status, which
-// quarryhttp.WriteError answers with.
-func (e *ParseError) ErrorHTTPStatus() int {
-	status := httpstatus.Of(e.Code)
-	return status
-}
 
 // IsErrorUserFacing reports whether the message is safe to show the caller,
 // as its code's catalog row says: quarry raises a ParseError only for what

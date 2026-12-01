@@ -148,12 +148,3 @@ func WithPatchValidators(validators ...patch.PatchValidator) PatchOption {
 	patchOption := func(c *patchOptConfig) { c.validators = append(c.validators, validators...) }
 	return patchOption
 }
-
-// WithPatchPolicy is WithPatchConstraints(pc).
-//
-// Deprecated: use WithPatchConstraints, and WithPatchValidators for a
-// request's checks; quarry reads no subject.
-func WithPatchPolicy(pc *patch.PatchPolicyConstraints, _ *patch.PolicySubject) PatchOption {
-	patchOption := WithPatchConstraints(pc)
-	return patchOption
-}
