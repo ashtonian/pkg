@@ -52,10 +52,11 @@ type Device struct {
 func main() {
 	ctx := context.Background()
 	db, err := quarrysql.Open(ctx, quarrysql.Config{
-		DSN:           ":memory:",
-		MaxOpenConns:  1,
-		BusyTimeout:   5 * time.Second,
-		SettleTimeout: quarry.DefaultSettleTimeout,
+		DSN:            ":memory:",
+		MaxOpenConns:   1,
+		BusyTimeout:    5 * time.Second,
+		SettleTimeout:  quarry.DefaultSettleTimeout,
+		CatalogTimeout: quarry.DefaultCatalogTimeout,
 	})
 	if err != nil {
 		fmt.Println(err)
