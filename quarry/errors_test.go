@@ -128,7 +128,7 @@ func TestQuarryCodesCatalog(t *testing.T) {
 		assert.False(t, seen[code], "duplicate code %s", code)
 		seen[code] = true
 		assert.NotEmpty(t, code.ErrorMessage(), code)
-		assert.Contains(t, []int{400, 404, 422, 500}, quarryhttp.Status(code), code)
+		assert.Contains(t, []int{400, 404, 409, 422, 500}, quarryhttp.Status(code), code)
 		assert.True(t, code.IsErrorUserFacing(), code)
 	}
 	assert.Contains(t, seen, quarry.Code("E2061"))

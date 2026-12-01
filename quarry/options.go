@@ -26,12 +26,12 @@ type resourceConfig struct {
 	// search is the search mode SearchSubstring or SearchLanguage chose;
 	// nil keeps the generated schema's.
 	search *searchMode
-	// createdAt and updatedAt are the lifecycle columns.
-	createdAt, updatedAt string
-	keys                 keySource
-	defaults             []columnDefault
-	uniques              []uniqueConstraint
-	limits               Limits
+	// createdAt, updatedAt and version are the lifecycle columns.
+	createdAt, updatedAt, version string
+	keys                          keySource
+	defaults                      []columnDefault
+	uniques                       []uniqueConstraint
+	limits                        Limits
 	// operations are the verbs Operations named; nil is every verb the
 	// resource serves.
 	operations []Operation

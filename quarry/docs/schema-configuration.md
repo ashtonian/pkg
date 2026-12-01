@@ -171,8 +171,9 @@ Quarry writes the lifecycle columns a resource declares, and no request or write
 |---|---|---|---|
 | `quarry.CreatedAt(column)` | timestamp | The resource clock's time | Never changed |
 | `quarry.UpdatedAt(column)` | timestamp | The resource clock's time | Stamped at the resource clock's time on every row the update writes, read once for the whole write; a call's `Stamp` or `StampSQL` of the column stamps that call's rows instead (`StampSQL("updated_at", "now()")`: the database's clock) |
+| `quarry.VersionColumn(column)` | integer, never NULL | 1 | One more on every row an update, batch row or replace writes the columns of, and on every row whose memberships a write changed on their own; once for a write that does both ([version columns](writes.md#version-columns)) |
 
-A timestamp field is a `time.Time`, or a pointer to or nullable wrapper of one. The resource clock is `quarry.ParserOptions(core.WithClock(fn))`, `time.Now().UTC` by default. An update batch writes them as an update does, and a row a `SkipUnchanged` update leaves unchanged keeps its stamp, which says it did not change. `Define` refuses a lifecycle column that is not a column of T, that is the key, tenant, soft-delete or a computed column, that two lifecycle options name, whose field has the wrong type, or whose field a writability word writes. A call's `Stamp`, `StampSQL` or `Increment` of a lifecycle column other than `UpdatedAt`'s stamp, or of the soft-delete column, is refused before anything runs, as one of the key or tenant is ([resource updates](patches.md#resource-updates)): `quarry: gadgets: increment: writes the UpdatedAt column "updated_at", which quarry writes`. A counter column, such as a version an application keeps, is an ordinary column: it moves only when a call increments it (`quarry.Increment("version")`).
+A timestamp field is a `time.Time`, or a pointer to or nullable wrapper of one; a version field is an integer type that holds no NULL (`int64`, not `*int64`). The resource clock is `quarry.ParserOptions(core.WithClock(fn))`, `time.Now().UTC` by default. An update batch writes them as an update does, and a row a `SkipUnchanged` update leaves unchanged keeps its stamp, which says it did not change. `Define` refuses a lifecycle column that is not a column of T, that is the key, tenant, soft-delete or a computed column, that two lifecycle options name, whose field has the wrong type, or whose field a writability word writes. A call's `Stamp`, `StampSQL` or `Increment` of a lifecycle column other than `UpdatedAt`'s stamp, or of the soft-delete column, is refused before anything runs, as one of the key or tenant is ([resource updates](patches.md#resource-updates)): `quarry: gadgets: increment: writes the UpdatedAt column "updated_at", which quarry writes`. A counter column the application keeps without `VersionColumn` is an ordinary column: it moves only when a call increments it (`quarry.Increment("hits")`).
 
 ### Defaults
 
@@ -181,7 +182,7 @@ A default fills a member a create body leaves out, and a replace resets an absen
 | Option | Value | In the schema document |
 |---|---|---|
 | `quarry.Default(column, value)` | `value`, held when `Define` runs to what a server patch of the column takes: type, `enum`, bounds and document schema (`ServerMergePatchMap`) | The member's `default`, in `create` and `replace` |
-| `quarry.DefaultFunc(column, fn)` | `fn(ctx)` for each row a create fills, such as a value derived from the request's context; checked when the create runs | No `default` |
+| `quarry.DefaultFunc(column, fn)` | `fn(ctx)` for each row a create fills or a replace resets, such as a value derived from the request's context; checked when the write runs | No `default` |
 | `quarry.DatabaseDefault(column)` | The database's default on create, read back with the row | No member: the resource never writes the column |
 
 `Default` and `DefaultFunc` take a field a writability word writes that is not `required`. `DatabaseDefault` takes a column the resource never writes: a field with no writability word that is not the key (see `DatabaseKeys`), tenant, soft-delete, a lifecycle or a computed column. A database default on a column the resource writes is never consulted, since quarry always sends that column, so every provider stores the same row. A column has one default; a second is refused, naming both options. `Bind` refuses `DatabaseDefault` on the memory provider.
@@ -217,7 +218,7 @@ A constraint is checked row by row as each row is written, as SQLite, PostgreSQL
 
 ### Served operations
 
-`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. The default is every verb the resource serves, `list`, `facets`, `get`, `create` and `update`, in that order; the document lists the named ones in that order whatever order they were named in. `Define` refuses a verb the resource does not serve and one named twice. The server's own code is not held to it.
+`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. The default is every verb the resource serves, `list`, `facets`, `get`, `create`, `replace` and `update`, in that order; the document lists the named ones in that order whatever order they were named in. `Define` refuses a verb the resource does not serve and one named twice. The server's own code is not held to it.
 
 ## Parser and generator options
 

@@ -153,8 +153,9 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2087 | 422 | Value not in the enum |
 | E2088 | 422 | Array or document exceeds `MaxArraySize` |
 | E2089 | 422 | Too many filter conditions |
-| E2090 | 422 | A create body leaves out a member it must name: a `quarry:"required"` field, or a key column under `ClientKeys` |
-| E2091 | 422 | A create body names a member a create does not take from a client: a server, read-only, tenant, lifecycle or computed field, or the key under `GenerateKeys` or `DatabaseKeys` |
+| E2090 | 422 | A create body leaves out a member it must name: a `quarry:"required"` field, or a key column under `ClientKeys`; a replace body leaves out a `required` member, or one whose field holds no NULL and declares no default |
+| E2091 | 422 | A create body names a member a create does not take from a client: a server, read-only, tenant, lifecycle or computed field, or the key under `GenerateKeys` or `DatabaseKeys`; a replace body names a member the resource stores no column of |
+| E2092 | 409 | A replace body carries a member the replace does not write (the key, the tenant, a lifecycle, `create`, `server`, computed or read-only field) with a value other than the stored one; nothing is written |
 | E2096 | 422 | A create batch of more rows than its `MaxRows` (`WriteLimits`); also matches `quarry.ErrTooManyRows` |
 | E2097 | 422 | Two rows of a create batch share a key, or the values of a declared `Unique` (NULLs distinct); `details.rows` names both |
 | E2112 | 400 | Invalid geo coordinates or box |

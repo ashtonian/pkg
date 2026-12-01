@@ -41,6 +41,20 @@ func UpdatedAt(column string) ResourceOption {
 	return updatedAt
 }
 
+// VersionColumn names the column that counts a row's writes: a create sets
+// it to 1, and every write that changes the row, its memberships of
+// Writable relations included, moves it one up. An update that writes a
+// row's columns moves it as it stamps UpdatedAt (SkipUnchanged leaves an
+// unchanged row's), and a membership change that inserts or deletes a pair
+// of the row moves it once for the write; a write that does both moves it
+// once. A read-modify-write compares it to know the row is as it read it.
+// Its field is an integer, never NULL; Define holds it to CreatedAt's
+// rules, and an Increment or Stamp naming it is refused.
+func VersionColumn(column string) ResourceOption {
+	versionColumn := func(c *resourceConfig) { c.version = column }
+	return versionColumn
+}
+
 // KeySource is where a created row's key comes from, as the schema
 // document names it (SchemaResponse.KeySource).
 type KeySource string
@@ -289,15 +303,15 @@ func Operations(ops ...Operation) ResourceOption {
 // servedOperations are the verbs a resource serves a client, in the order
 // the schema document lists them.
 func servedOperations() []Operation {
-	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationCreate, OperationUpdate}
+	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationCreate, OperationReplace, OperationUpdate}
 	return ops
 }
 
 // writeDeclaration is how a resource's rows are written: what declareWrites
 // checked of the options.
 type writeDeclaration struct {
-	createdAt, updatedAt string
-	keys                 keySource
+	createdAt, updatedAt, version string
+	keys                          keySource
 	// defaults are the declared defaults, by column.
 	defaults map[string]columnDefault
 	uniques  []uniqueConstraint
@@ -314,7 +328,7 @@ type writeDeclaration struct {
 // with the option that named it.
 func (w writeDeclaration) lifecycleColumns() map[string]string {
 	columns := map[string]string{}
-	for _, l := range []struct{ option, column string }{{"CreatedAt", w.createdAt}, {"UpdatedAt", w.updatedAt}} {
+	for _, l := range []struct{ option, column string }{{"CreatedAt", w.createdAt}, {"UpdatedAt", w.updatedAt}, {"VersionColumn", w.version}} {
 		if l.column != "" {
 			columns[l.column] = l.option
 		}
@@ -350,7 +364,7 @@ func (w writeDeclaration) checkSupport(p *Provider, table string) error {
 // lifecycle columns, the key source, the defaults, the unique constraints,
 // the limits and the operations.
 func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error) {
-	w := writeDeclaration{createdAt: cfg.createdAt, updatedAt: cfg.updatedAt, keys: cfg.keys}
+	w := writeDeclaration{createdAt: cfg.createdAt, updatedAt: cfg.updatedAt, version: cfg.version, keys: cfg.keys}
 	err := r.checkLifecycleColumns(w)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
@@ -416,7 +430,7 @@ func (r *declaration) checkWritableColumns(cfg resourceConfig) error {
 	if cfg.deleted != "" {
 		owners[cfg.deleted] = "deleted column %q is tagged %s: quarry writes it"
 	}
-	for _, l := range []struct{ option, column string }{{"CreatedAt", cfg.createdAt}, {"UpdatedAt", cfg.updatedAt}} {
+	for _, l := range []struct{ option, column string }{{"CreatedAt", cfg.createdAt}, {"UpdatedAt", cfg.updatedAt}, {"VersionColumn", cfg.version}} {
 		if l.column != "" {
 			owners[l.column] = l.option + " column %q is tagged %s: quarry writes it"
 		}
@@ -458,7 +472,7 @@ func (r *declaration) checkLifecycleColumns(w writeDeclaration) error {
 	for _, l := range []struct {
 		option, column string
 		want           core.FieldType
-	}{{"CreatedAt", w.createdAt, core.FieldTypeTimestamp}, {"UpdatedAt", w.updatedAt, core.FieldTypeTimestamp}} {
+	}{{"CreatedAt", w.createdAt, core.FieldTypeTimestamp}, {"UpdatedAt", w.updatedAt, core.FieldTypeTimestamp}, {"VersionColumn", w.version, core.FieldTypeInt}} {
 		if l.column == "" {
 			continue
 		}
@@ -484,6 +498,10 @@ func (r *declaration) checkLifecycleColumns(w writeDeclaration) error {
 		info := core.TypeOf(t)
 		if info.Type != l.want {
 			err := fmt.Errorf("%s column %q is %s, not %s", l.option, l.column, info.Type, l.want)
+			return err
+		}
+		if l.column == w.version && core.IsNullableType(t) {
+			err := fmt.Errorf("VersionColumn column %q holds NULL: a version is an integer every row has", l.column)
 			return err
 		}
 	}

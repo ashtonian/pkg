@@ -61,6 +61,7 @@ const (
 	CodeMaxConditions          Code = "E2089"
 	CodeRequiredMember         Code = "E2090"
 	CodeMemberNotWritable      Code = "E2091"
+	CodeStoredValueDiffers     Code = "E2092"
 	CodeTooManyCreateRows      Code = "E2096"
 	CodeDuplicateBatchRows     Code = "E2097"
 	CodeInvalidGeoCoords       Code = "E2112"
@@ -106,6 +107,7 @@ var codeMessages = map[Code]string{ //nolint:gochecknoglobals // the catalog, re
 	CodeMaxConditions:          "max conditions exceeded",
 	CodeRequiredMember:         "required member missing",
 	CodeMemberNotWritable:      "member not writable",
+	CodeStoredValueDiffers:     "member differs from the stored value",
 	CodeTooManyCreateRows:      "too many rows in a create batch",
 	CodeDuplicateBatchRows:     "rows of a batch share a key or unique value",
 	CodeInvalidGeoCoords:       "invalid geo coordinates",

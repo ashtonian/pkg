@@ -166,15 +166,13 @@ func (e executor) Query(ctx context.Context, req backend.QueryRequest, sink back
 // before anything is written (E2077); then Lock, which takes a multi-row
 // target's rows in key order; then Owner. A patch that changes relation
 // memberships changes them for the keys of the rows Owner returned
-// (changed, then unchanged), never the requested keys, then, for a
-// resource with computed columns, reads those rows again, so a column over
-// a relation's pairs reads them as the update left them.
+// (changed, then unchanged), never the requested keys (relate).
 func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink backend.UpdateSink) error {
 	plan, err := sqlplan.CompileUpdate(e.dialect, req)
 	if err != nil {
 		return err
 	}
-	op := e.request(req.Resource.Table, core.OperationUpdate)
+	op := e.request(req.Resource.Table, req.Op())
 	violation := e.violation(req.Resource, -1)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		// An attempt the provider runs again starts from an empty sink.
@@ -189,33 +187,36 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if err != nil || !plan.HasRelations() {
 			return err
 		}
-		steps, err := e.relationSteps(req, plan, sink, violation)
-		if err != nil || len(steps) == 0 {
-			return err
-		}
-		err = tx.Send(ctx, op, steps...)
+		err = e.relate(ctx, tx, op, req, plan, sink, violation)
 		return err
 	})
 	return transactErr
 }
 
 // updateTargets runs plan's statements up to its owner statement in tx.
-// Current goes first, in the same send as Owner unless a Conflict or a
-// bound comes between: its lock holds every target while the guarded
-// update compares them, so the rows it read and the update did not return
-// are exactly the unchanged ones. A Conflict row fails the update before
-// Owner is sent, and so does a filter target that reads more rows than its
-// bound (sqlplan.Update.MaxRows); an UPDATE that returns more, a row
-// committed between the two, fails it after. A constraint Owner violates
-// is reported as violation reports it.
+// The reads that lock the targets go first: Current, which reads them, or
+// Lock, which takes them in key order, then Conflict. They share Owner's
+// send unless something must be decided before Owner runs: a Conflict row,
+// which fails the update; a filter target that reads more rows than its
+// bound (sqlplan.Update.MaxRows), ErrTooManyRows; or targets the sink
+// refuses (backend.UpdateSink.Judge). Current's lock holds every target
+// while the guarded update compares them, so the rows it read and the
+// update did not return are exactly the unchanged ones. An UPDATE that
+// returns more rows than the bound, a row committed between the two, fails
+// the update after Owner. Without Current, Owner is a SELECT that reads
+// the targets itself, and the sink judges its rows before any relation
+// changes. A constraint Owner violates is reported as violation reports it.
 func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) error {
 	bound := &targetBound{table: op.Table, max: plan.MaxRows}
 	var steps []Step
 	if plan.Current != nil {
 		steps = append(steps, rowsStep(core.StageCurrent, *plan.Current, bound.counted(sink.Targets)))
 	}
+	if plan.Lock != nil {
+		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(drain)})
+	}
+	var unmet *int64
 	if plan.Conflict != nil {
-		var unmet *int64
 		steps = append(steps, Step{Name: core.StageConflict, SQL: plan.Conflict.SQL, Args: plan.Conflict.Args, Read: func(rows backend.Rows) error {
 			if rows.Next() {
 				var op int64
@@ -228,30 +229,31 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 			err := rows.Err()
 			return err
 		}})
+	}
+	decideFirst := plan.Conflict != nil || bound.max > 0 || plan.Judged
+	if decideFirst && len(steps) > 0 {
 		err := tx.Send(ctx, op, steps...)
 		if err != nil {
-			return err
-		}
-		if unmet != nil {
-			err = plan.ConflictError(*unmet)
 			return err
 		}
 		steps = nil
-	}
-	if plan.Lock != nil {
-		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(drain)})
-	}
-	if bound.max > 0 && len(steps) > 0 {
-		err := tx.Send(ctx, op, steps...)
-		if err != nil {
+		if unmet != nil {
+			err = plan.ConflictError(*unmet)
 			return err
 		}
 		err = bound.check()
 		if err != nil {
 			return err
 		}
-		steps = nil
+		// Owner's rows are counted apart: the targets it writes, which a
+		// row committed since Current or Lock would push past the bound.
 		bound.read = 0
+		if plan.Judged && plan.Current != nil {
+			err = sink.Judge()
+			if err != nil {
+				return err
+			}
+		}
 	}
 	// The rows an UPDATE returns are the ones it wrote; a SELECT's are the
 	// targets it left.
@@ -267,6 +269,10 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 		return err
 	}
 	err = bound.check()
+	if err != nil || !plan.Judged || plan.Current != nil {
+		return err
+	}
+	err = sink.Judge()
 	return err
 }
 
@@ -314,21 +320,112 @@ func (r *countedRows) Next() bool {
 	return next
 }
 
-// relationSteps are what an update that changes relations sends once its
+// relate sends what an update that changes relations sends once its
 // targets are split: the membership changes for the keys of the rows the
-// owner statement returned, then the rereads of the changed and the
-// unchanged rows apart, so each row keeps its side of the split. No
-// membership change sends nothing, rereads included. A constraint a
-// membership change violates is reported as violation reports it.
-func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) ([]Step, error) {
+// owner statement returned, then, for a resource with computed columns,
+// the rereads of the changed and the unchanged rows apart, so each row
+// keeps its side of the split and a column over a relation's pairs reads
+// them as the update left them. No membership change sends nothing,
+// rereads included. A constraint a membership change violates is
+// reported as violation reports it.
+//
+// On a resource with a version column (backend.Resource.Version) each
+// owner's changes are statements of their own, so the rows each changes
+// say whose pairs changed without reading a pair's key back; the version
+// of each such owner whose columns Owner did not write, and so did not
+// move, then moves (sqlplan.Bump), and it is a changed row from then on.
+func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req backend.UpdateRequest, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) error {
 	changed, unchanged, err := sink.Keys()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	relations, err := sqlplan.Relations(e.dialect, req, plan, slices.Concat(changed, unchanged))
+	if req.Resource.Version == "" {
+		steps, err := e.relationSteps(req, plan, slices.Concat(changed, unchanged), sink.RelationRows, violation)
+		if err != nil || len(steps) == 0 {
+			return err
+		}
+		rereads, err := e.rereadSteps(req, plan, changed, unchanged, sink)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, rereads...)
+		err = tx.Send(ctx, op, steps...)
+		return err
+	}
+	var steps []Step
+	for _, owner := range changed {
+		ownerSteps, err := e.relationSteps(req, plan, []core.Key{owner}, sink.RelationRows, violation)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, ownerSteps...)
+	}
+	moved := make([]bool, len(unchanged))
+	for i, owner := range unchanged {
+		counted := func(n int64) {
+			sink.RelationRows(n)
+			if n > 0 {
+				moved[i] = true
+			}
+		}
+		ownerSteps, err := e.relationSteps(req, plan, []core.Key{owner}, counted, violation)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, ownerSteps...)
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	err = tx.Send(ctx, op, steps...)
+	if err != nil {
+		return err
+	}
+	var bumped, left []core.Key
+	for i, owner := range unchanged {
+		if moved[i] {
+			bumped = append(bumped, owner)
+			continue
+		}
+		left = append(left, owner)
+	}
+	bump, err := sqlplan.Bump(e.dialect, req, bumped)
+	if err != nil {
+		return err
+	}
+	var after []Step
+	if bump != nil {
+		after = append(after, rowsStep(core.StageVersion, *bump, sink.Bumped))
+	}
+	rereads, err := e.rereadSteps(req, plan, slices.Concat(changed, bumped), left, sink)
+	if err != nil {
+		return err
+	}
+	after = append(after, rereads...)
+	if len(after) == 0 {
+		return nil
+	}
+	err = tx.Send(ctx, op, after...)
+	return err
+}
+
+// relationSteps are the membership changes for owners, each statement's
+// rows changed counted by counted.
+func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update, owners []core.Key, counted func(int64), violation func(backend.Violation) error) ([]Step, error) {
+	relations, err := sqlplan.Relations(e.dialect, req, plan, owners)
 	if err != nil {
 		return nil, err
 	}
+	steps := make([]Step, 0, len(relations))
+	for _, stmt := range relations {
+		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: counted, Violation: violation})
+	}
+	return steps, nil
+}
+
+// rereadSteps read the changed and the unchanged rows again apart, for a
+// resource with computed columns; none for one without.
+func (e executor) rereadSteps(req backend.UpdateRequest, plan *sqlplan.Update, changed, unchanged []core.Key, sink backend.UpdateSink) ([]Step, error) {
 	rereadChanged, err := sqlplan.Reread(e.dialect, req, plan, changed)
 	if err != nil {
 		return nil, err
@@ -337,13 +434,7 @@ func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update,
 	if err != nil {
 		return nil, err
 	}
-	if len(relations) == 0 {
-		return nil, nil
-	}
-	steps := make([]Step, 0, len(relations)+2)
-	for _, stmt := range relations {
-		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows, Violation: violation})
-	}
+	var steps []Step
 	if rereadChanged != nil {
 		steps = append(steps, rowsStep(core.StageReread, *rereadChanged, sink.Changed))
 	}

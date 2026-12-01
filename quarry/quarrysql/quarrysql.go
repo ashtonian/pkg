@@ -367,6 +367,14 @@ func (d database) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, er
 	return begun, nil
 }
 
+// Attempts runs attempt once: SQLite's writer transaction holds every
+// other writer off, so no transaction is aborted to keep them
+// serializable (sqlexec.DB.Attempts).
+func (d database) Attempts(_ context.Context, op backend.Request, attempt func(op backend.Request) (again bool, err error)) error {
+	_, err := attempt(op)
+	return err
+}
+
 // ownTransaction is a transaction the provider began on a connection of
 // its database (database.Begin), which it holds until settled and then
 // returns to the pool.

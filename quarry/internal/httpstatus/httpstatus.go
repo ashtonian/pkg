@@ -40,6 +40,7 @@ var statuses = map[string]int{ //nolint:gochecknoglobals // the status table, re
 	"E2089": 422, // max conditions exceeded
 	"E2090": 422, // required member missing
 	"E2091": 422, // member not writable
+	"E2092": 409, // member differs from the stored value
 	"E2096": 422, // too many rows in a create batch
 	"E2097": 422, // rows of a batch share a key or unique value
 	"E2112": 400, // invalid geo coordinates

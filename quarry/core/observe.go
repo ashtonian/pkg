@@ -107,7 +107,10 @@ const (
 	StageLock      StageName = "lock"
 	StageOwner     StageName = "owner"
 	StageRelations StageName = "relations"
-	StageReread    StageName = "reread"
+	// StageVersion moves the version column of the rows whose memberships
+	// an update changed and whose columns it did not write.
+	StageVersion StageName = "version"
+	StageReread  StageName = "reread"
 	// StageInsert inserts a create's rows: one statement per chunk of rows
 	// on a SQL provider, one stage for all of them on the memory provider.
 	StageInsert StageName = "insert"

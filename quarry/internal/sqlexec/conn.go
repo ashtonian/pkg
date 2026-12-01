@@ -179,6 +179,12 @@ type DB interface {
 	// (quarry.StatementFailed), and leaves nothing held, as does a panic of
 	// op's observer.
 	Begin(ctx context.Context, op backend.Request) (Tx, error)
+	// Attempts runs attempt, an application's transaction from its begin to
+	// its end (backend.DB.Attempts), under the policy the database runs its
+	// own transactions again by: again while attempt says another run may
+	// pass and the policy allows one, each run op's copy with its number as
+	// Attempt. A database without a policy runs it once.
+	Attempts(ctx context.Context, op backend.Request, attempt func(op backend.Request) (again bool, err error)) error
 }
 
 // Tx is a transaction a caller holds and settles. Rollback of a

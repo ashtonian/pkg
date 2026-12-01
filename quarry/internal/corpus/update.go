@@ -74,6 +74,12 @@ func updateMembers(t *testing.T, engine Engine) {
 	runOn(t, engine, runMemberUpdates)
 }
 
+// filteredAttrs is a row of gadget_attrs a filter reaches by its key.
+type filteredAttrs struct {
+	ID    int64          `json:"id"    db:"id"    quarry:"filter"`
+	Attrs map[string]any `json:"attrs" db:"attrs" quarry:"patch"`
+}
+
 // runMemberUpdates updates gadgets' documents member by member through
 // BuildUpdate and the dialect's executor: the rows equal what
 // ApplyValidatedPatch makes of them, and a patch a target row's document
@@ -114,6 +120,33 @@ func runMemberUpdates(t *testing.T, b sqlBackend) {
 		jsonOf := string(raw)
 		return jsonOf
 	}
+
+	// A filter target's rows count against its bound once: the rows
+	// Current reads, then the rows Owner writes, each apart, so a member
+	// patch (its preconditions sent with Current) over as many rows as
+	// the bound is served.
+	t.Run("a filter's rows count once against its bound", func(t *testing.T) {
+		r := setup(t)
+		filtered, err := quarry.New[filteredAttrs](r.Provider(), "gadget_attrs", quarry.CustomizeSchemas(func(s quarry.Schemas) error {
+			err := s.Patch.AddPath("/attrs/**", &patch.PathSchema{
+				AllowedOps: []patch.PatchOp{patch.PatchOpReplace},
+				DataType:   core.FieldTypeAny, SQLColumn: "attrs",
+			})
+			return err
+		}))
+		require.NoError(t, err)
+		parsed, err := filtered.ParsePatch([]byte(`[{"op":"replace","path":"/attrs/color","value":"red"}]`))
+		require.NoError(t, err)
+		pf, err := filtered.ParseFilter(`{"id":{"$in":[1,2]}}`)
+		require.NoError(t, err)
+		bound := quarry.WithLimits(quarry.Limits{MaxRows: 2})
+		res, err := filtered.Update(t.Context(), parsed, quarry.ByFilter(pf), quarry.Scope{}, bound)
+		require.NoError(t, err)
+		assert.Len(t, res.Changed, 2)
+		res, err = filtered.Update(t.Context(), parsed, quarry.ByFilter(pf), quarry.Scope{}, bound, quarry.SkipUnchanged())
+		require.NoError(t, err)
+		assert.Len(t, res.Unchanged, 2, "a write that changes nothing reads its rows once too")
+	})
 
 	t.Run("members written in one statement", func(t *testing.T) {
 		r := setup(t)

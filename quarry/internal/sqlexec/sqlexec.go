@@ -62,7 +62,7 @@ type Catalog interface {
 func Provider(cfg Config) backend.Provider {
 	observing := backend.NewObserving(cfg.Name, cfg.Observer)
 	keys := &keyConstraints{}
-	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle, keys: keys}
+	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle, keys: keys, attempt: 1}
 	capabilities := backend.AllCapabilities
 	if !filter.SearchesLanguage(cfg.Dialect) {
 		capabilities &^= backend.LanguageSearch
@@ -139,7 +139,7 @@ func (k *keyConstraints) of(table string) string {
 // dialect, settle timeout and observer; the transaction's own commit and
 // rollback, which no provider began, are reported to none.
 func NewTx(tx Tx) backend.Tx {
-	wrapped := transaction{tx: tx}
+	wrapped := transaction{tx: tx, attempt: 1}
 	return wrapped
 }
 
@@ -154,6 +154,9 @@ type executor struct {
 	dialect   filter.Dialect
 	settle    time.Duration
 	keys      *keyConstraints
+	// attempt is the attempt of the transaction conn is (Begin), which
+	// every request reports; 1 outside one.
+	attempt int
 }
 
 // violation is how a statement of a write of res reports a constraint it
@@ -170,12 +173,14 @@ func (e executor) violation(res *backend.Resource, index int) func(backend.Viola
 // request is the executor's request of operation name on table.
 func (e executor) request(table string, name core.Operation) backend.Request {
 	request := e.observing.Request(table, name)
+	request.Attempt = e.attempt
 	return request
 }
 
 // in is the executor, as configured, sending its statements on conn.
-func (e executor) in(conn Conn) executor {
+func (e executor) in(conn Conn, attempt int) executor {
 	e.conn = conn
+	e.attempt = attempt
 	return e
 }
 
@@ -187,17 +192,30 @@ type database struct {
 	txCatalog func(tx Tx) Catalog
 }
 
-func (d database) Begin(ctx context.Context) (backend.Tx, error) {
-	tx, err := d.db.Begin(ctx, d.request("", core.OperationTransaction))
+func (d database) Begin(ctx context.Context, attempt int) (backend.Tx, error) {
+	op := d.request("", core.OperationTransaction)
+	op.Attempt = attempt
+	tx, err := d.db.Begin(ctx, op)
 	if err != nil {
 		return nil, err
 	}
-	begun := transaction{tx: tx}
+	begun := transaction{tx: tx, attempt: attempt}
 	if d.observing != nil {
 		begun.observing = d.observing
 		begun.settled = new(atomic.Bool)
 	}
 	return begun, nil
+}
+
+// Attempts runs attempt as the database runs its own transactions again
+// (DB.Attempts), its stages and attempts reported as a transaction's.
+func (d database) Attempts(ctx context.Context, attempt func(n int) (again bool, err error)) error {
+	op := d.request("", core.OperationTransaction)
+	err := d.db.Attempts(ctx, op, func(op backend.Request) (bool, error) {
+		again, err := attempt(op.Attempt)
+		return again, err
+	})
+	return err
 }
 
 // Join runs requests in tx, a transaction of a SQL provider (Begin, NewTx),
@@ -210,7 +228,7 @@ func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 	if !ok {
 		return nil, errNotJoinable
 	}
-	joined := d.in(t.tx)
+	joined := d.in(t.tx, t.attempt)
 	if d.txCatalog == nil {
 		return joined, nil
 	}
@@ -247,12 +265,16 @@ type transaction struct {
 	// settled is set once the transaction commits or rolls back; nil when
 	// observing is, so an unobserved transaction allocates nothing for it.
 	settled *atomic.Bool
+	// attempt is the run of the application's transaction this is
+	// (backend.DB.Begin).
+	attempt int
 }
 
 // request is the transaction's own request, whose stages are its commit
 // and rollback.
 func (t transaction) request() backend.Request {
 	request := t.observing.Request("", core.OperationTransaction)
+	request.Attempt = t.attempt
 	return request
 }
 

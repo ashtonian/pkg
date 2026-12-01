@@ -110,6 +110,21 @@ func sqlCases() []sqlCase {
 		{name: "Create_TakesTheDatabasesKeys", covers: []Capability{DatabaseFills, CreateRelations}, run: createTakesTheDatabasesKeys},
 		{name: "Create_WritesThePairs", covers: []Capability{CreateRelations, CreateBatches}, run: createWritesThePairs},
 
+		{name: "Replace_ByTheServer", covers: []Capability{Replaces}, run: replaceByTheServer},
+		{name: "Replace_HoldsWhatItDoesNotWrite", covers: []Capability{ReplaceHolds}, run: replaceHoldsWhatItDoesNotWrite},
+		{name: "Replace_InTheCallersTransaction", covers: []Capability{Replaces, ProviderTx}, run: replaceInTheCallersTransaction},
+		{name: "Replace_KeepsWhatNoResponseCarries", covers: []Capability{Replaces}, run: replaceKeepsWhatNoResponseCarries},
+		{name: "Replace_NeverCreates", covers: []Capability{Replaces, Tenants, SoftDeletes}, run: replaceNeverCreates},
+		{name: "Replace_ResetsWhatTheBodyLeavesOut", covers: []Capability{Replaces, Lifecycle, Stamps}, run: replaceResetsWhatTheBodyLeavesOut},
+		{name: "Replace_SkipsWhatItLeaves", covers: []Capability{Replaces, SkipUnchanged}, run: replaceSkipsWhatItLeaves},
+
+		{name: "Version_MovesWithEachWrite", covers: []Capability{Versions}, run: versionMovesWithEachWrite},
+		{name: "ForUpdate_LocksTheRows", covers: []Capability{LockingReads}, run: forUpdateLocksTheRows},
+		{name: "ForUpdate_HoldsOtherWriters", only: []Kind{Postgres, Cockroach}, covers: []Capability{LockingReads}, run: forUpdateHoldsOtherWriters},
+		{name: "Transact_CommitsOrRollsBack", covers: []Capability{Transact}, run: transactCommitsOrRollsBack},
+		{name: "Transact_RunsAgainOnlyWhereThePolicyDoes", covers: []Capability{Transact}, run: transactRunsAgainOnlyWhereThePolicyDoes},
+		{name: "Transact_RunsAgainAfterALostRace", only: []Kind{Cockroach}, covers: []Capability{Transact}, run: transactRunsAgainAfterALostRace},
+
 		{name: "Delete_ReturnsTheRows", run: deleteReturnsTheRows},
 		{name: "Insert_ChunksAtTheParameterBudget", run: insertChunksAtTheParameterBudget},
 		{name: "Insert_Conflicts", covers: []Capability{UniqueConstraints}, run: insertConflicts},

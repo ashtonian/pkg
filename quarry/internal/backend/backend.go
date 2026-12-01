@@ -162,6 +162,11 @@ type Resource struct {
 	// none.
 	Tenant  string
 	Deleted string
+	// Version is the column that counts the row's writes
+	// (quarry.VersionColumn), "" for none: every executor moves it one up
+	// on a row whose memberships an update changed, as the update's
+	// increment moves it on a row whose columns it writes.
+	Version string
 	// Schema is the filter schema: the fields, system fields and relations
 	// the composed filters name.
 	Schema *filter.ResourceSchema
@@ -328,6 +333,11 @@ type ListRequest struct {
 	// Snapshot asks for every part of a list (page, count, facets and
 	// includes) to read one snapshot of the database (quarry.OneSnapshot).
 	Snapshot bool
+	// Lock asks for the page's rows to be locked until the transaction the
+	// request runs in ends (quarry.ForUpdate): a get's, which counts and
+	// facets nothing. An executor whose writer holds every other writer off
+	// for a transaction's life takes no lock of its own.
+	Lock bool
 	// Columns are the columns the page's rows hold, a subsequence of
 	// Resource.Columns, for a list read under a field mask
 	// (quarry.Resource.ListPartial): the mask's columns and the ones the
@@ -408,6 +418,23 @@ type UpdateRequest struct {
 	MaxRows int
 	// Catalog types the update's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// Operation is the operation the update's stages are reported under:
+	// a replace's (core.OperationReplace), or core.OperationUpdate when it
+	// is empty.
+	Operation core.Operation
+	// Judged asks the executor to hand the sink the target rows as they
+	// stand, under the update's lock and before anything is written, and
+	// to stop when the sink refuses them (UpdateSink.Judge).
+	Judged bool
+}
+
+// Op is the operation the update's stages are reported under
+// (UpdateRequest.Operation).
+func (r UpdateRequest) Op() core.Operation {
+	if r.Operation == "" {
+		return core.OperationUpdate
+	}
+	return r.Operation
 }
 
 // ErrTooManyRows is a write whose target holds more rows than its bound
@@ -678,6 +705,18 @@ type UpdateSink interface {
 	Keys() (changed, unchanged []core.Key, err error)
 	// RelationRows counts junction rows the relation changes touched.
 	RelationRows(int64)
+	// Judge refuses the target rows of a request that asks
+	// (UpdateRequest.Judged) before the update writes them: the rows
+	// Targets read, or, for an update whose owner statement writes no
+	// column and reads them itself, the rows Unchanged read. The executor
+	// calls it once, while the update's lock holds the rows, and returns its
+	// error with nothing written.
+	Judge() error
+	// Bumped scans the rows whose version column (Resource.Version) the
+	// update moved because it changed their memberships and not their
+	// columns, as it left them: each replaces the unchanged row of its key
+	// and is a changed row from then on (Keys).
+	Bumped(Rows) error
 	// Reset discards everything the sink kept, for an executor that runs
 	// the update again from its start after the database aborted its
 	// transaction (quarry.ErrSerialization).
@@ -738,11 +777,20 @@ type Executor interface {
 // DB is a provider's database, which runs requests outside a transaction.
 type DB interface {
 	Executor
-	// Begin begins a transaction the caller settles (quarry.Provider.Begin).
-	// The transaction is not bound to ctx's cancellation: it lasts until
-	// Commit or Rollback. A failure names the stage it failed at
+	// Begin begins a transaction the caller settles (quarry.Provider.Begin),
+	// the attempt-th run of an application's transaction (Attempts; 1 for
+	// one that never runs again): its begin, commit and rollback, and every
+	// request in it (Join), report that attempt (Request.Attempt). The
+	// transaction is not bound to ctx's cancellation: it lasts until Commit
+	// or Rollback. A failure names the stage it failed at
 	// (quarry.StatementFailed): the begin, or PostgreSQL's acquire.
-	Begin(ctx context.Context) (Tx, error)
+	Begin(ctx context.Context, attempt int) (Tx, error)
+	// Attempts runs attempt, an application's transaction from its Begin
+	// to its end (quarry.Provider.Transact), again while attempt says
+	// another run may pass, under the policy the database runs its own
+	// transactions again by (CockroachDB's retry policy), each run handed
+	// its number from 1; a database with none runs it once.
+	Attempts(ctx context.Context, attempt func(n int) (again bool, err error)) error
 	// Join is the executor that runs requests in tx, a transaction Begin
 	// began or a provider package wrapped (Transaction), configured as the
 	// database is: a resource in a transaction (quarry.Resource.In) runs as

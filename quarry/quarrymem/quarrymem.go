@@ -593,6 +593,6 @@ func (t *Txn) Rollback(context.Context) error {
 // in it that fails leaves the transaction as it was. Commit or roll back
 // txn itself, or through the returned Tx.
 func Tx(txn *Txn) *quarry.Tx {
-	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: transaction{executor: executor{db: txn.db, txn: txn}}})
+	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: transaction{executor: executor{db: txn.db, txn: txn, attempt: 1}}})
 	return wrapped
 }

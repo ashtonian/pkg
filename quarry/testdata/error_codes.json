@@ -145,6 +145,11 @@
     "message": "member not writable"
   },
   {
+    "code": "E2092",
+    "status": 409,
+    "message": "member differs from the stored value"
+  },
+  {
     "code": "E2096",
     "status": 422,
     "message": "too many rows in a create batch"

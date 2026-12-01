@@ -153,6 +153,17 @@ func (d DB) attempts(ctx context.Context, op backend.Request, again func(error) 
 	return err
 }
 
+// Attempts runs attempt under the retry (Config.Retry), or once without
+// one (sqlexec.DB.Attempts).
+func (d DB) Attempts(ctx context.Context, op backend.Request, attempt func(op backend.Request) (again bool, err error)) error {
+	if d.cfg.Retry == nil {
+		_, err := attempt(op)
+		return err
+	}
+	err := d.cfg.Retry(ctx, op, attempt)
+	return err
+}
+
 // updateAgain reports whether an update's attempt that failed with err may
 // run again: after a serialization failure alone, which kept nothing. A
 // commit whose outcome is unknown never does, whatever it wraps, since the

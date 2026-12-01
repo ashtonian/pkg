@@ -129,6 +129,9 @@ type UpdatePlan struct {
 	// computed reports a resource with computed columns, whose rows an
 	// update of relations reads again (Describe).
 	computed bool
+	// versioned reports a resource with a version column, which an update
+	// of relations moves on the rows whose pairs it changed (Describe).
+	versioned bool
 }
 
 // conflictError is the failure of an update whose Conflict statement
@@ -178,15 +181,16 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 		return nil, err
 	}
 	plan := &UpdatePlan{
-		Owner:    Statement(compiled.Owner),
-		Current:  (*Statement)(compiled.Current),
-		Lock:     (*Statement)(compiled.Lock),
-		Conflict: (*Statement)(compiled.Conflict),
-		Writes:   compiled.Writes,
-		MaxRows:  compiled.MaxRows,
-		compiled: compiled,
-		table:    r.table,
-		computed: req.Resource.Computed,
+		Owner:     Statement(compiled.Owner),
+		Current:   (*Statement)(compiled.Current),
+		Lock:      (*Statement)(compiled.Lock),
+		Conflict:  (*Statement)(compiled.Conflict),
+		Writes:    compiled.Writes,
+		MaxRows:   compiled.MaxRows,
+		compiled:  compiled,
+		table:     r.table,
+		computed:  req.Resource.Computed,
+		versioned: req.Resource.Version != "",
 	}
 	return plan, nil
 }
@@ -420,6 +424,10 @@ func (r *resourceCore) updateOptions(cfg updateConfig, now time.Time) (backend.U
 	increments, err := r.increments(cfg.increments)
 	if err != nil {
 		return backend.UpdateOptions{}, err
+	}
+	version := r.writes.version
+	if version != "" {
+		increments = slices.Insert(increments, 0, version)
 	}
 	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged, Stamps: stamps, Increments: increments}
 	return options, nil

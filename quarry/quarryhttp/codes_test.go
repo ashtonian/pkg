@@ -315,6 +315,16 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			responseRecorder := answer(err)
 			return responseRecorder
 		},
+		// Replace raises it once it reads the stored row under its lock,
+		// which no store here runs; the corpus raises it on every provider
+		// and answers it through WriteError.
+		quarry.ECodeStoredValueDiffers: func() *httptest.ResponseRecorder {
+			judged := core.NewError(quarry.ECodeStoredValueDiffers, `member "owner" is not written by a replace, and its value is not the stored one`,
+				core.WithPath("/owner"), core.WithField("owner"))
+			err := fmt.Errorf("quarry: items: %w", judged)
+			responseRecorder := answer(err)
+			return responseRecorder
+		},
 		quarry.ECodeSchemaEncodingFailed: func() *httptest.ResponseRecorder {
 			rec := httptest.NewRecorder()
 			newOptions(nil).serveSchema(rec, get, http.StatusOK, unencodableSchema{})
@@ -347,14 +357,15 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 }
 
 // The table is the catalog, and each grammar lists the codes it raises:
-// together with schema discovery's and a create's they are the table, and
-// none lists a code outside it.
+// together with schema discovery's, a create's and a replace's they are the
+// table, and none lists a code outside it.
 func TestCodes_TheGrammarsListTheTable(t *testing.T) {
 	table := quarry.Codes()
 	assert.True(t, slices.IsSorted(table))
 	discovery := []quarry.Code{quarry.ECodeSchemaNotFound, quarry.ECodeSchemaEncodingFailed, quarry.ECodeSchemaViewFailed}
 	create := []quarry.Code{quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeTooManyCreateRows, quarry.ECodeDuplicateBatchRows}
-	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery, create)
+	replace := []quarry.Code{quarry.ECodeStoredValueDiffers}
+	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery, create, replace)
 	for _, code := range listed {
 		assert.Contains(t, table, code, "listed and not in the table")
 	}

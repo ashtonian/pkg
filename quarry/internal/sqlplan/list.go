@@ -1,6 +1,7 @@
 package sqlplan
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -39,8 +40,16 @@ func CompileList(untyped filter.Dialect, req backend.ListRequest) (*List, error)
 	if err != nil {
 		return nil, err
 	}
+	page := "SELECT " + projection(req, sql) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment
+	if req.Lock {
+		if req.List.Count() || res.Facets != nil {
+			err = fmt.Errorf("quarry: %s: a locked read counts and facets nothing", req.Resource.Table)
+			return nil, err
+		}
+		page += d.RowLock()
+	}
 	list := &List{
-		Page:     Statement{SQL: "SELECT " + projection(req, sql) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment, Args: res.Args},
+		Page:     Statement{SQL: page, Args: res.Args},
 		Fragment: res.Fragment,
 		Facets:   res.Facets,
 	}

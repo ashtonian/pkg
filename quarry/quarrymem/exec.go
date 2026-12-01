@@ -17,12 +17,16 @@ import (
 type executor struct {
 	db  *Database
 	txn *Txn
+	// attempt is the attempt of the transaction txn is (Begin), which
+	// every request reports; 1 outside one.
+	attempt int
 }
 
 // request is the executor's request of operation name on table, reported
 // to the database's observer.
 func (e executor) request(table string, name core.Operation) backend.Request {
 	request := e.db.observing.Request(table, name)
+	request.Attempt = e.attempt
 	return request
 }
 
@@ -223,7 +227,7 @@ type database struct {
 }
 
 func newDatabase(db *Database) database {
-	d := database{executor: executor{db: db}}
+	d := database{executor: executor{db: db, attempt: 1}}
 	return d
 }
 
@@ -235,8 +239,9 @@ func (d database) Declare(res *backend.Resource) error {
 // Begin begins a transaction that lasts until Commit or Rollback, waiting
 // for the writer under ctx: quarry.Provider.Begin's contract, which the SQL
 // providers keep too, is a transaction not bound to ctx's cancellation.
-func (d database) Begin(ctx context.Context) (backend.Tx, error) {
+func (d database) Begin(ctx context.Context, attempt int) (backend.Tx, error) {
 	op := d.request("", core.OperationTransaction)
+	op.Attempt = attempt
 	var txn *Txn
 	handed := false
 	defer func() {
@@ -256,8 +261,15 @@ func (d database) Begin(ctx context.Context) (backend.Tx, error) {
 		return nil, err
 	}
 	handed = true
-	begun := transaction{executor: executor{db: d.db, txn: txn}, op: op}
+	begun := transaction{executor: executor{db: d.db, txn: txn, attempt: attempt}, op: op}
 	return begun, nil
+}
+
+// Attempts runs attempt once: the one writer holds every other writer off
+// for a transaction's life, so none is aborted (backend.DB.Attempts).
+func (d database) Attempts(_ context.Context, attempt func(n int) (again bool, err error)) error {
+	_, err := attempt(1)
+	return err
 }
 
 // Join runs requests in tx, a transaction of this database (Begin, Tx).

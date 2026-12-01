@@ -26,6 +26,10 @@ type Update struct {
 	// Assigns reports whether Owner is an UPDATE: the patch assigns a
 	// column, so the rows it returns are the ones it wrote.
 	Assigns bool
+	// Judged reports an update whose sink judges its targets before it
+	// writes (backend.UpdateRequest.Judged): Current, which an Owner that
+	// assigns always has then, or else Owner, reads them.
+	Judged bool
 	// MaxRows is the most rows a filter target may hold
 	// (backend.UpdateRequest.MaxRows), zero for a key target: Current or
 	// Lock, whichever the plan has, reads at most one more, and so does an
@@ -114,7 +118,7 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 		bound = " LIMIT " + strconv.Itoa(req.MaxRows+1)
 	}
 	locked := order + bound + lock
-	plan := &Update{relations: set.RelationOps, table: res.Table, MaxRows: req.MaxRows}
+	plan := &Update{relations: set.RelationOps, table: res.Table, MaxRows: req.MaxRows, Judged: req.Judged}
 	switch {
 	case set.SetClause != "":
 		// where's root is a group, which renders parenthesized, or one
@@ -126,7 +130,7 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 		if req.Options.SkipUnchanged {
 			guarded += " AND " + set.ChangePredicate
 		}
-		guardedByCurrent := req.Options.SkipUnchanged || set.Precondition != ""
+		guardedByCurrent := req.Options.SkipUnchanged || set.Precondition != "" || req.Judged
 		// Without Current, the UPDATE would take its own locks in the order
 		// its plan reads the rows, so Lock takes them in key order first,
 		// and counts a filter target's rows before the UPDATE writes them.
@@ -281,23 +285,65 @@ func reread(untyped filter.Dialect, res *backend.Resource, catalog core.Catalog,
 	if err != nil {
 		return nil, err
 	}
-	pc := filter.BuildBaseConstraints(res.Tenant, tenant, "", false)
-	pc.Constraints = append(pc.Constraints, &filter.PolicyConstraint{Fields: res.Key, Operator: filter.OpIn, Value: owners})
-	ast, err := filter.ApplyPolicyConstraints(res.Schema, nil, pc)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
-		return nil, err
-	}
-	where, err := filter.NewSQLBuilder(res.Schema, d).Build(ast)
+	where, args, err := ownersWhere(d, res, tenant, owners)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
 		return nil, err
 	}
 	stmt := &Statement{
-		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where.Where,
-		Args: where.Args,
+		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where,
+		Args: args,
 	}
 	return stmt, nil
+}
+
+// Bump is the statement that moves the version column
+// (backend.Resource.Version) of the rows of the update's tenant with keys
+// owners one up, RETURNING the resource's Columns: an update runs it once
+// its relation statements have changed the pairs of owners whose columns
+// it did not write, which its own increment moved. Nil without a version
+// column or owners.
+func Bump(untyped filter.Dialect, req backend.UpdateRequest, owners []core.Key) (*Statement, error) {
+	res := req.Resource
+	if res.Version == "" || len(owners) == 0 {
+		return nil, nil
+	}
+	d, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
+	sql, err := sqlOf(res)
+	if err != nil {
+		return nil, err
+	}
+	where, args, err := ownersWhere(d, res, req.Relations.Tenant, owners)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: version: %w", res.Table, err)
+		return nil, err
+	}
+	version := d.QuoteIdent(res.Version)
+	stmt := &Statement{
+		SQL:  "UPDATE " + d.QuoteIdent(res.Table) + " SET " + version + " = " + version + " + 1 WHERE " + where + " RETURNING " + sql.Projection,
+		Args: args,
+	}
+	return stmt, nil
+}
+
+// ownersWhere is the WHERE that holds res's rows to tenant's with keys
+// owners, compiled for d. It reads no deleted column or policy: the owners
+// are rows the write already reached.
+func ownersWhere(d filter.Dialect, res *backend.Resource, tenant any, owners []core.Key) (string, []any, error) {
+	pc := filter.BuildBaseConstraints(res.Tenant, tenant, "", false)
+	pc.Constraints = append(pc.Constraints, &filter.PolicyConstraint{Fields: res.Key, Operator: filter.OpIn, Value: owners})
+	ast, err := filter.ApplyPolicyConstraints(res.Schema, nil, pc)
+	if err != nil {
+		return "", nil, err
+	}
+	where, err := filter.NewSQLBuilder(res.Schema, d).Build(ast)
+	if err != nil {
+		return "", nil, err
+	}
+	return where.Where, where.Args, nil
 }
 
 // renderOptions are the options an update of res's SQL is rendered with

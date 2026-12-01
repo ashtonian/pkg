@@ -51,6 +51,9 @@ type resourceCore struct {
 	// and tenant graph, so it declares no relation and is no relation's
 	// target.
 	view bool
+	// inTx marks a resource scoped to a transaction (In), whose locks last
+	// until the transaction ends (ForUpdate).
+	inTx bool
 	// doc caches the schema document of the resource's schemas
 	// (SchemaRegistry.EncodedSchemaForContext).
 	doc *documentCache
@@ -682,6 +685,7 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		TableColumns:   table,
 		Tenant:         r.tenant,
 		Deleted:        r.deleted,
+		Version:        r.writes.version,
 		Schema:         r.filterSchema,
 		PatchRelations: r.patchRelations(),
 		Computed:       r.readExprs != nil,

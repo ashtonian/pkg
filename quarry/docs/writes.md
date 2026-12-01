@@ -1,6 +1,6 @@
 # Writes
 
-A resource's writes are declared once ([definitions and writes](schema-configuration.md#definitions-and-writes)): who writes each field, where a created row's key comes from, the lifecycle columns, the defaults, the unique constraints and the row bounds. Each write is held to the scope a list in the same scope reads: the tenant, live rows and the policy. This guide covers creates; updates are in [resource updates](patches.md#resource-updates).
+A resource's writes are declared once ([definitions and writes](schema-configuration.md#definitions-and-writes)): who writes each field, where a created row's key comes from, the lifecycle columns, the defaults, the unique constraints and the row bounds. Each write is held to the scope a list in the same scope reads: the tenant, live rows and the policy. This guide covers creates, replaces and concurrency; updates are in [resource updates](patches.md#resource-updates).
 
 ## Creates
 
@@ -95,3 +95,87 @@ The read-back is one statement on a SQL provider, the keys bound as one paramete
 ### Observing a create
 
 A create's stages run under `quarry.OperationCreate`: `insert` for each chunk, `relations` for each relation's pairs and `reread`, each with its `*StatementError` name ([observing stages](operations.md#observing-stages)). A resource no read has answered checks itself on its first create, as on its first list.
+
+## Replaces
+
+A replace serves `PUT` on an item: its body is the row whole, what a get answers for it, and the row becomes that body. A parser validates it into a `*quarry.ReplaceRequest`, and `Replace` writes it over the row of a key under the server's scope.
+
+```go
+put, err := devices.ParseReplaceRequest(r.Header.Get("Content-Type"), r.Body)
+if err != nil {
+	quarryhttp.WriteError(w, r, err) // E2063, E2076, E2086, E2090, E2091, or a member's own code
+	return
+}
+res, err := devices.Replace(ctx, put, quarry.Key{id}, quarry.Scope{Tenant: tenantID})
+if err != nil {
+	/* E2092 is the request's (409): WriteError answers it; ErrNotFound is a key the scope reaches
+	   no row of; ErrConflict a unique value another row holds. Nothing was kept, unless ErrCommitUnknown */
+}
+// res.Changed: the row as stored, or res.Unchanged under SkipUnchanged when nothing changed.
+```
+
+### Reading a replace body
+
+- `ParseReplace(body)` validates one JSON object, every member by its JSON name. Each member a patch writes (`quarry:"patch"`, the memberships of `Writable` relations) is held to what a patch of its field takes, as a `replace` operation of the whole member: a document is replaced, not merged, and a relation's memberships become exactly the keys given, none for `null`, which a get answers for a relation field it does not fill.
+- A member a response carries that the replace does not write may be left out or carry the stored value: the key, the tenant, a lifecycle column, a `create`, `server`, computed or read-only field. `Replace` compares it with the row under the row's lock, before anything is written: as its column compares values, so a timestamp at the same instant in another offset, a UUID in either case or a document with its members in another order is the stored value. Another value is E2092, naming the member, and nothing is written. A client can therefore read a row, change it and put it back without stripping members.
+- A member the resource stores no column of, a field the service fills, is E2091, as in a create: there is no stored value to hold it to. A member no field has is E2076, as in a patch.
+- A writable member a response carries that the body leaves out is reset: to its default (`Default`, `DefaultFunc` called with the replace's context), or NULL, and a relation's memberships emptied. A `required` member left out, or one whose field holds no NULL and declares no default, is E2090.
+- A writable member no response carries, a `Writable` relation the row type has no field of or a patch column the resource does not read (`ReadColumns`), is not part of what the client read: leaving it out keeps it as stored, and naming it writes it.
+- `ParseReplaceRequest(contentType, body)` reads an HTTP body of `application/json`, no further than `PatchBodyLimit` (E2063); another media type is E2086, and a read that fails is a `*BodyReadError`.
+- `ServerReplace(row)` is the server's replace: every field the server writes (`patch`, `create` and `server` fields, the memberships of `Writable` relations the row type has a field of) taken from `row` as it is, none left to a default, a nil relation field emptying its memberships. The key, the tenant, the lifecycle columns and read-only fields are neither written nor compared, so `row` may be one the server read or built.
+
+The parsers take `PatchOption`s, as `ParseMergePatch` does ([policy](patches.md#policy)). A request is its resource's: a replace of another resource's request is `quarry.ErrForeign`.
+
+### How a replace runs
+
+`Replace(ctx, req, key, scope, opts...)` composes one patch that writes every member the request writes and every member it resets, and runs it as `Update` runs a patch by key: under the floor a list in the scope reads (the tenant, live rows, `Scope.Policy`), in one transaction or under a savepoint of the one the resource runs in (`In`), with the lifecycle columns, the call's `UpdateOption`s and the resource's observer. It needs no executor operation of its own.
+
+- A key the scope reaches no row of, none, another tenant's or a soft-deleted one, is `quarry.ErrNotFound`: a replace never creates a row; creating is `Create`'s.
+- A replace that names members it holds to the stored row reads the row first under its lock (the `current` stage), the sink compares them, and only then does the `owner` statement write.
+- Under `SkipUnchanged` a replace that writes the stored values reports the row `Unchanged` and leaves its `UpdatedAt` and version, so an ETag computed from the row does not move.
+- Its stages run under `quarry.OperationReplace`.
+
+A conditional replace runs in the application's own `Provider.Transact`, after a get with `ForUpdate` that checks the row is as the client read it (below).
+
+## Concurrency
+
+Three tools keep concurrent writers from losing each other's work, each on every provider.
+
+### Version columns
+
+`quarry.VersionColumn(column)` declares a lifecycle column quarry moves on every write that changes a row: 1 on create, one more on each update, batch row or replace that writes the row's columns, and one more on a row whose memberships a write changed on their own. A write that changes both moves it once. A row a `SkipUnchanged` write leaves, and a membership write that changes no pair, keep their version. The column is an integer that holds no NULL, and no call increments or stamps it (`Increment` and `Stamp` of it are refused). On a SQL provider a versioned resource's membership changes run owner by owner, so each statement's row count says whose pairs changed, then one `UPDATE … SET version = version + 1` covers the owners that changed only that way (the `version` stage).
+
+A server compares the version a client read with the row's, in the transaction that writes it after a get with `ForUpdate`, so a client that read a stale row is refused instead of overwriting the newer one.
+
+### Locking reads
+
+`quarry.ForUpdate()` locks the rows a get reads until the transaction the resource runs in ends, so no other transaction writes them first: read with `ForUpdate`, decide, write, in one transaction. PostgreSQL and CockroachDB take the lock with `SELECT … FOR UPDATE` on the resource's rows alone, not its includes' or expansions'; SQLite's write transaction and the memory provider's writer already hold every other writer off. A get outside a transaction, whose lock would end with its statement, is `quarry.ErrNoTransaction` before anything runs.
+
+The owner row is the lock unit of its memberships: every write that changes a row's memberships takes that row's lock first, as a column write does. A membership-only patch's `owner` statement is a `SELECT … FOR UPDATE` of the owners, a column write's `UPDATE` locks them, a replace rides the update, and a create's pairs follow its own `INSERT`. A locked read of a row therefore sees memberships no concurrent writer can change.
+
+### Transactions run again
+
+`Provider.Transact(ctx, fn)` runs `fn` in a transaction of its own and commits it. `fn` scopes each resource to the transaction (`Resource.In`), and none of its writes is kept unless all are:
+
+```go
+err := p.Transact(ctx, func(ctx context.Context, tx *quarry.Tx) error {
+	in, err := devices.In(tx)
+	if err != nil {
+		return err
+	}
+	row, err := in.Get(ctx, nil, quarry.Key{id}, scope, quarry.ForUpdate())
+	if err != nil {
+		return err
+	}
+	patch, err := devices.ParseMergePatch(renamed(row.Item))
+	if err != nil {
+		return err
+	}
+	_, err = in.Update(ctx, patch, quarry.ByID(id), scope)
+	return err
+})
+```
+
+- An error `fn` returns rolls the transaction back and is `Transact`'s, the rollback's failure joined when it fails too; so is a failed commit. A panic in `fn` rolls it back and panics on.
+- When the database aborts the transaction to keep transactions serializable (`quarry.ErrSerialization`, SQLSTATE 40001), at any statement or at the commit, `Transact` runs `fn` again from its start in a new transaction, under the provider's own retry policy: CockroachDB's `RetryPolicy` (`quarrycrdb.Retries`). `fn` must do nothing outside the transaction that another run would repeat. A commit whose outcome is unknown (`quarry.ErrCommitUnknown`) is never run again.
+- PostgreSQL's transactions run at `READ COMMITTED` and are not aborted for serializability, so `Transact` runs `fn` once there; a read-modify-write takes `ForUpdate`. SQLite and memory run it once: their writer holds every other writer off.

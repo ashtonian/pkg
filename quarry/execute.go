@@ -45,7 +45,7 @@ func (r *Resource[T]) In(tx *Tx) (*Resource[T], error) {
 		return nil, err
 	}
 	scoped := *r
-	scoped.exec, scoped.view = exec, true
+	scoped.exec, scoped.view, scoped.inTx = exec, true, true
 	resource := &scoped
 	return resource, nil
 }
@@ -85,9 +85,30 @@ type listConfig struct {
 	snapshot bool
 }
 
-// getConfig is what a get's options set: a get reads as a list does.
+// getConfig is what a get's options set: a get reads as a list does,
+// and may lock the rows it reads (ForUpdate).
 type getConfig struct {
 	listConfig
+	lock bool
+}
+
+// getOption is an option of a get alone.
+type getOption func(*getConfig)
+
+func (o getOption) applyGet(c *getConfig) { o(c) }
+
+// ForUpdate locks the rows a get reads until the transaction the resource
+// runs in ends (In), so no other transaction writes them before this one
+// does: a read-modify-write reads the row with ForUpdate, decides, and
+// writes in the same transaction (Provider.Transact). PostgreSQL and
+// CockroachDB take the lock with SELECT … FOR UPDATE on the resource's rows
+// alone, not its includes' or expansions'; SQLite's writer transaction and
+// the memory provider's already hold every other writer off. A get outside
+// a transaction, whose lock would end with its statement, is
+// ErrNoTransaction before anything runs.
+func ForUpdate() GetOption {
+	forUpdate := getOption(func(c *getConfig) { c.lock = true })
+	return forUpdate
 }
 
 // readOption is an option of every read.
@@ -123,13 +144,19 @@ func listOptions(list *backend.ListRequest, opts []ListOption) {
 	list.Snapshot = cfg.snapshot
 }
 
-// getOptions applies opts to the list a get composed.
-func getOptions(list *backend.ListRequest, opts []GetOption) {
+// getOptions applies opts to the list a get composed, refusing a lock
+// (ForUpdate) outside a transaction.
+func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) error {
 	var cfg getConfig
 	for _, opt := range opts {
 		opt.applyGet(&cfg)
 	}
-	list.Snapshot = cfg.snapshot
+	if cfg.lock && !r.inTx {
+		err := fmt.Errorf("quarry: %s: ForUpdate: %w", r.table, ErrNoTransaction)
+		return err
+	}
+	list.Snapshot, list.Lock = cfg.snapshot, cfg.lock
+	return nil
 }
 
 // List composes req under scope s, as BuildList does, and reads the page on

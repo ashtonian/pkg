@@ -78,7 +78,13 @@ const (
 	CreateRelations Capability = "The pairs of a created row's many-to-many relations"
 	// CreatePolicies is a create held to its scope's policy: its rows read
 	// back with their pairs, and refused unless the policy admits each.
-	CreatePolicies  Capability = "Rows the scope's policy admits, read back with their pairs (`quarry.Scope.Policy`)"
+	CreatePolicies Capability = "Rows the scope's policy admits, read back with their pairs (`quarry.Scope.Policy`)"
+	// Replaces is a row written whole: the members a body names, the
+	// writable members it leaves out reset, its relations set exactly.
+	Replaces Capability = "Rows replaced from a body or the server's row, absent members reset (`Resource.Replace`)"
+	// ReplaceHolds is a replace body's members the replace does not write,
+	// held to the stored row under its lock.
+	ReplaceHolds    Capability = "Members a replace does not write, held to the stored values (E2092)"
 	MergePatch      Capability = "Merge Patch"
 	DocumentMembers Capability = "Document members (`/attrs/color`)"
 	RelationWrites  Capability = "Relation membership changes"
@@ -88,6 +94,7 @@ const (
 	DatabaseStamps  Capability = "Stamps the database evaluates (`quarry.StampSQL`)"
 	Counters        Capability = "Counters (`quarry.Increment`)"
 	Lifecycle       Capability = "Lifecycle columns (`quarry.UpdatedAt`)"
+	Versions        Capability = "Version columns every change moves (`quarry.VersionColumn`)"
 	WriteLimits     Capability = "Row bounds (`quarry.WriteLimits`, `quarry.WithLimits`)"
 	// UniqueConstraints is a declared unique constraint: a write's
 	// conflict with it, or with the key, reported alike by every provider,
@@ -100,6 +107,8 @@ const (
 	RawPolicies       Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
 	ProviderTx        Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
 	ApplicationTx     Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
+	LockingReads      Capability = "Locking reads (`quarry.ForUpdate`)"
+	Transact          Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
 	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
 	Statements        Capability = "The application's own statements (`Resource.Query`)"
 	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
@@ -208,6 +217,10 @@ func capabilityTables() []capabilityTable {
 			{capability: CreateRelations},
 			{capability: CreatePolicies},
 		}},
+		{name: "capabilities-replaces", header: "Replace", rows: []capabilityRow{
+			{capability: Replaces},
+			{capability: ReplaceHolds},
+		}},
 		{name: "capabilities-updates", header: "Update", rows: append(patches, []capabilityRow{
 			{capability: MergePatch},
 			{capability: DocumentMembers},
@@ -218,6 +231,7 @@ func capabilityTables() []capabilityTable {
 			{capability: DatabaseStamps, needs: backend.StampSQL, support: refusedBy(Memory)},
 			{capability: Counters},
 			{capability: Lifecycle},
+			{capability: Versions},
 			{capability: WriteLimits},
 			{capability: UniqueConstraints},
 		}...)},
@@ -231,6 +245,8 @@ func capabilityTables() []capabilityTable {
 		{name: "capabilities-transactions", header: "Transaction", rows: []capabilityRow{
 			{capability: ProviderTx},
 			{capability: ApplicationTx},
+			{capability: LockingReads},
+			{capability: Transact},
 		}},
 		{name: "capabilities-sql", header: "Operation", rows: []capabilityRow{
 			{capability: SQLBuilders, needs: backend.SQLBuilders, support: refusedBy(Memory)},

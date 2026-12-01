@@ -61,7 +61,8 @@ const (
 )
 
 // RetryPolicy bounds how a transaction of the provider's own, an update's
-// or a one-snapshot list's, runs again after CockroachDB aborted it to keep
+// or a one-snapshot list's, or an application's run by
+// quarry.Provider.Transact, runs again after CockroachDB aborted it to keep
 // transactions serializable (quarry.ErrSerialization), or, for a list, after
 // a COMMIT whose outcome is unknown. Before the second attempt it waits a
 // random time from zero to Backoff, and each later bound doubles up to
@@ -227,8 +228,9 @@ func CatalogTimeout(d time.Duration) Option {
 }
 
 // Retries sets how an update, or a one-snapshot list, in a transaction of
-// its own runs again after a serialization failure, and a list after a
-// COMMIT whose outcome is unknown too (RetryPolicy). The default is
+// its own, and a quarry.Provider.Transact function, runs again after a
+// serialization failure, and a list after a COMMIT whose outcome is unknown
+// too (RetryPolicy). The default is
 // DefaultMaxAttempts attempts, backing off from DefaultRetryBackoff to
 // DefaultRetryBackoffMax.
 func Retries(p RetryPolicy) Option {

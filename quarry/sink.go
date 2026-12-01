@@ -155,6 +155,9 @@ type updateSink[T any] struct {
 	changed     []T
 	unchanged   []T
 	relations   int64
+	// judge refuses the targets before the update writes them (Judge); nil
+	// judges nothing.
+	judge func(targets []T) error
 }
 
 func (s *updateSink[T]) Targets(rows backend.Rows) error {
@@ -207,7 +210,51 @@ func (s *updateSink[T]) Keys() (changed, unchanged []core.Key, err error) {
 
 func (s *updateSink[T]) RelationRows(n int64) { s.relations += n }
 
-func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r, keys: s.keys} }
+// Judge refuses the targets as they stand: the rows Targets read, or the
+// rows an owner statement that writes no column read (Unchanged).
+func (s *updateSink[T]) Judge() error {
+	if s.judge == nil {
+		return nil
+	}
+	targets := s.unchanged
+	if s.targetsRead {
+		targets = s.targets
+	}
+	err := s.judge(targets)
+	return err
+}
+
+// Bumped moves the rows it scans from the unchanged rows to the changed:
+// their version moved, so the update changed them.
+func (s *updateSink[T]) Bumped(rows backend.Rows) error {
+	items, err := s.r.scanRowsOver(rows, nil, s.keys)
+	if err != nil {
+		return err
+	}
+	moved := make(map[string]bool, len(items))
+	for _, row := range items {
+		k, err := s.r.rowKey(row)
+		if err != nil {
+			return err
+		}
+		moved[k] = true
+	}
+	kept := s.unchanged[:0]
+	for _, row := range s.unchanged {
+		k, err := s.r.rowKey(row)
+		if err != nil {
+			return err
+		}
+		if !moved[k] {
+			kept = append(kept, row)
+		}
+	}
+	s.unchanged = kept
+	s.changed = append(s.changed, items...)
+	return nil
+}
+
+func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r, keys: s.keys, judge: s.judge} }
 
 func (s *updateSink[T]) result() UpdateResult[T] {
 	res := UpdateResult[T]{Changed: s.changed, Unchanged: s.unchanged, RelationRows: s.relations}

@@ -60,6 +60,7 @@ const (
 	StageLock                = core.StageLock
 	StageOwner               = core.StageOwner
 	StageRelations           = core.StageRelations
+	StageVersion             = core.StageVersion
 	StageReread              = core.StageReread
 	StageInsert              = core.StageInsert
 	StageDelete              = core.StageDelete
@@ -117,10 +118,11 @@ func (p *ListPlan) Describe() PlanDescription {
 
 // Describe describes the update's stages in the order Update runs them:
 // current, conflict and lock when the plan has them, then owner; then,
-// for a patch that changes relations, relations, and reread for a
-// resource with computed columns. Those last two are compiled once Owner's
-// rows are known, so each is described once and without parameters,
-// however many statements it runs.
+// for a patch that changes relations, relations, version for a resource
+// with a version column (VersionColumn), and reread for one with computed
+// columns. Those last three are compiled once Owner's rows are known, so
+// each is described once and without parameters, however many statements
+// it runs.
 func (p *UpdatePlan) Describe() PlanDescription {
 	var stages []StageDescription
 	for _, s := range []struct {
@@ -133,6 +135,9 @@ func (p *UpdatePlan) Describe() PlanDescription {
 	}
 	if p.HasRelations() {
 		stages = append(stages, core.DescribeStage(StageRelations, "", nil))
+		if p.versioned {
+			stages = append(stages, core.DescribeStage(StageVersion, "", nil))
+		}
 		if p.computed {
 			stages = append(stages, core.DescribeStage(StageReread, "", nil))
 		}

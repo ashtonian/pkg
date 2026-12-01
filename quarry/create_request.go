@@ -58,6 +58,18 @@ type CreateRequest struct {
 // out is E2090. A `null` member clears a nullable field. A member left out
 // takes its default at the create (Default, DefaultFunc), or NULL.
 func (r *resourceCore) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequest, error) {
+	members, err := r.decodeMembers(body, "create")
+	if err != nil {
+		return nil, err
+	}
+	req, err := r.clientCreate(members, opts)
+	return req, err
+}
+
+// decodeMembers is body, a request's JSON object, decoded by the codec
+// (core.ParserConfig.GetCodec) into its members: a body over MaxInputSize
+// is E2063, and one that is not a JSON object E2086, naming request.
+func (r *resourceCore) decodeMembers(body []byte, request string) (map[string]any, error) {
 	cfg := r.cfg.Effective()
 	if cfg.MaxInputSize > 0 && len(body) > cfg.MaxInputSize {
 		err := core.NewError(patch.ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), cfg.MaxInputSize))
@@ -67,11 +79,10 @@ func (r *resourceCore) ParseCreate(body []byte, opts ...PatchOption) (*CreateReq
 	codec := cfg.GetCodec()
 	err := codec.Decode(body, &members)
 	if err != nil || members == nil {
-		err = core.NewError(patch.ECodeInvalidJSON, "a create body is a JSON object", core.WithCause(err))
+		err = core.NewError(patch.ECodeInvalidJSON, "a "+request+" body is a JSON object", core.WithCause(err))
 		return nil, err
 	}
-	req, err := r.clientCreate(members, opts)
-	return req, err
+	return members, nil
 }
 
 // clientCreate validates members, a client's create body decoded, as
@@ -101,11 +112,12 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 // names a response field schema does not write: E2091, naming the member.
 // A member no field has is left to the merge patch's validation (E2076).
 func (r *resourceCore) checkCreateMembers(members map[string]any, schema *patch.PatchSchema) error {
-	responseMembers := r.responseMembers()
+	responseColumns := r.responseColumns()
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		pointer := core.FormatPointer(name)
 		_, writable := schema.Path(pointer)
-		if writable || !responseMembers[name] {
+		_, responds := responseColumns[name]
+		if writable || !responds {
 			continue
 		}
 		err := core.NewError(ECodeMemberNotWritable, fmt.Sprintf("member %q is not written by a create", name),
@@ -115,16 +127,17 @@ func (r *resourceCore) checkCreateMembers(members map[string]any, schema *patch.
 	return nil
 }
 
-// responseMembers are the JSON members of the fields a response carries
-// (maskable).
-func (r *resourceCore) responseMembers() map[string]bool {
-	members := make(map[string]bool, len(r.maskable))
+// responseColumns are the JSON members of the fields a response carries
+// (maskable), each with its column: "" for a field the resource fills
+// from no column of its own.
+func (r *resourceCore) responseColumns() map[string]string {
+	columns := make(map[string]string, len(r.maskable))
 	for _, f := range r.maskable {
 		if f.member != "" {
-			members[f.member] = true
+			columns[f.member] = f.column
 		}
 	}
-	return members
+	return columns
 }
 
 // checkRequired refuses members, a create body's, that leave out a member

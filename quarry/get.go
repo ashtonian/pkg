@@ -265,7 +265,10 @@ func (r *Resource[T]) get(ctx context.Context, req *GetRequest, keys []Key, s Sc
 		empty := getRead[T]{target: target, page: &filter.Page[T]{}}
 		return empty, nil
 	}
-	getOptions(&list.composed, opts)
+	err = r.getOptions(&list.composed, opts)
+	if err != nil {
+		return getRead[T]{}, err
+	}
 	var mask *fieldMask
 	if partial && req != nil && len(req.list.fields) > 0 {
 		mask = newFieldMask(req.list.fields, req.list.members)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -47,7 +48,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 	if err != nil {
 		return err
 	}
-	op := e.request(res.Table, core.OperationUpdate)
+	op := e.request(res.Table, req.Op())
 	writeErr := e.write(ctx, op, func(w *write) error {
 		u, err := e.updater(w, res, req.Relations)
 		if err != nil {
@@ -68,13 +69,27 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 				err = refuse(backend.TooManyRows(res.Table, req.MaxRows))
 				return err
 			}
+			if req.Judged {
+				// The sink keeps the targets and splits off the rows
+				// the update leaves (backend.UpdateSink.Split), as a SQL
+				// provider's Current lets it.
+				err = u.scan(sink.Targets, targets)
+				if err != nil {
+					return err
+				}
+				err = sink.Judge()
+				if err != nil {
+					refused := refuse(err)
+					return refused
+				}
+			}
 			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged, -1)
 			if err != nil {
 				return err
 			}
 			span.SetRows(int64(len(changed) + len(unchanged)))
 			err = u.scan(sink.Changed, changed)
-			if err != nil {
+			if err != nil || req.Judged {
 				return err
 			}
 			err = u.scan(sink.Unchanged, unchanged)
@@ -92,24 +107,143 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if err != nil {
 			return err
 		}
-		owners := slices.Concat(changedKeys, unchangedKeys)
-		for _, rel := range relationOps {
-			err := runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
-				n, err := u.relate(ctx, rel, owners)
+		if res.Version == "" {
+			owners := slices.Concat(changedKeys, unchangedKeys)
+			for _, rel := range relationOps {
+				err := runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
+					n, err := u.relate(ctx, rel, owners)
+					if err != nil {
+						return err
+					}
+					span.SetRows(n)
+					sink.RelationRows(n)
+					return nil
+				})
 				if err != nil {
 					return err
 				}
-				span.SetRows(n)
-				sink.RelationRows(n)
-				return nil
-			})
-			if err != nil {
-				return err
 			}
+			return nil
 		}
-		return nil
+		err = u.relateVersioned(ctx, op, relationOps, changedKeys, unchangedKeys, sink)
+		return err
 	})
 	return writeErr
+}
+
+// relateVersioned changes the memberships of a resource with a version
+// column, as the SQL providers do: each owner's changes apart, so the pairs
+// each changes say whose memberships changed, then the version of each such
+// owner whose columns the update did not write moves one up (bump), and
+// the sink takes it as a changed row (backend.UpdateSink.Bumped).
+func (u *updater) relateVersioned(ctx context.Context, op backend.Request, relationOps []patch.RelationPatchOp, changed, unchanged []core.Key, sink backend.UpdateSink) error {
+	moved := make([]bool, len(unchanged))
+	for _, rel := range relationOps {
+		err := runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
+			var total int64
+			for _, owner := range changed {
+				n, err := u.relate(ctx, rel, []core.Key{owner})
+				if err != nil {
+					return err
+				}
+				total += n
+			}
+			for i, owner := range unchanged {
+				n, err := u.relate(ctx, rel, []core.Key{owner})
+				if err != nil {
+					return err
+				}
+				total += n
+				moved[i] = moved[i] || n > 0
+			}
+			span.SetRows(total)
+			sink.RelationRows(total)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	var bumped []core.Key
+	for i, owner := range unchanged {
+		if moved[i] {
+			bumped = append(bumped, owner)
+		}
+	}
+	if len(bumped) == 0 {
+		return nil
+	}
+	err := runStage(ctx, op, core.StageVersion, "", func(ctx context.Context, span backend.StageSpan) error {
+		rows, err := u.bump(bumped)
+		if err != nil {
+			return err
+		}
+		span.SetRows(int64(len(rows)))
+		err = u.scan(sink.Bumped, rows)
+		return err
+	})
+	return err
+}
+
+// bump moves the version column of the rows with keys owners one up, as
+// sqlplan.Bump does on a SQL provider, and returns them as it left them.
+// The owners are rows the update reached, so a key with no row is the
+// writer's defect.
+func (u *updater) bump(owners []core.Key) ([]*record, error) {
+	pos, ok := u.def.index[u.res.Version]
+	if !ok {
+		err := fmt.Errorf("quarrymem: table %q: no resource declares the version column %s", u.def.name, u.res.Version)
+		return nil, err
+	}
+	column := u.def.columns[pos]
+	t := u.w.rows(u.def.name)
+	current := make([]*record, 0, len(owners))
+	next := make([]*record, 0, len(owners))
+	for _, owner := range owners {
+		probe, err := u.def.probe(owner)
+		if err != nil {
+			return nil, err
+		}
+		var rec *record
+		if t != nil {
+			rec, ok = t.Get(probe)
+		}
+		if rec == nil || !ok {
+			err = fmt.Errorf("quarrymem: table %q: the update's owner %v has no row", u.def.name, owner)
+			return nil, err
+		}
+		stored := reflect.ValueOf(rec.value(pos))
+		if !stored.CanInt() {
+			err = fmt.Errorf("quarrymem: table %q: version column %s holds %T, not an integer", u.def.name, column.name, rec.value(pos))
+			return nil, err
+		}
+		version, err := core.StorageValue(column.typ, stored.Int()+1)
+		if err != nil {
+			err = fmt.Errorf("quarrymem: table %q: version column %s: %w", u.def.name, column.name, err)
+			return nil, err
+		}
+		moved, err := u.def.rewritten(rec, []int{pos}, []any{version})
+		if err != nil {
+			return nil, err
+		}
+		current = append(current, rec)
+		next = append(next, moved)
+	}
+	for i, rec := range next {
+		err := u.w.unindex(u.def, current[i:i+1])
+		if err != nil {
+			return nil, err
+		}
+		err = u.w.index(u.def, rec, -1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	mt := u.w.mutable(u.def)
+	for _, rec := range next {
+		mt.Set(rec)
+	}
+	return next, nil
 }
 
 // UpdateBatch runs the batch under the writer, as the SQL providers run

@@ -165,6 +165,12 @@ var ErrSerialization = errors.New("transaction aborted to keep transactions seri
 // server's mistake, never the request's.
 var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per statement, not one for the list")
 
+// ErrNoTransaction is a get that locks the rows it reads (ForUpdate) on a
+// resource no transaction scopes (In): the lock would end with the
+// statement that took it. It is the server's mistake, never the
+// request's.
+var ErrNoTransaction = errors.New("a locking read needs a transaction")
+
 // ErrProviderMismatch is a resource given a transaction of another
 // provider (In), or a relation target built on another provider (Relate):
 // a transaction holds one database's statements, and a relation joins

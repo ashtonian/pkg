@@ -51,6 +51,7 @@ const (
 	CodeMaxConditions          Code = "E2089"
 	CodeRequiredMember         Code = "E2090"
 	CodeMemberNotWritable      Code = "E2091"
+	CodeStoredValueDiffers     Code = "E2092"
 	CodeTooManyCreateRows      Code = "E2096"
 	CodeDuplicateBatchRows     Code = "E2097"
 	CodeInvalidGeoCoords       Code = "E2112"

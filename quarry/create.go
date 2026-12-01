@@ -380,6 +380,15 @@ func (r *resourceCore) createValues(ctx context.Context, row *CreateRequest, ten
 			values.columns[stamp.Column] = core.FormatTimestamp(stamp.At)
 		}
 	}
+	version := r.writes.version
+	if version != "" {
+		first, err := core.StorageValue(r.columnTypeInfo(version), int64(1))
+		if err != nil {
+			err = fmt.Errorf("version column %s: %w", version, err)
+			return createRow{}, err
+		}
+		values.columns[version] = first
+	}
 	return values, nil
 }
 

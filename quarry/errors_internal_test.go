@@ -48,6 +48,7 @@ type fieldRuleItem struct {
 	Attrs    map[string]any `json:"attrs"    db:"attrs"    quarry:"filter,patch" paths:"size:int"`
 	Location map[string]any `json:"location" db:"location" quarry:"filter" filter_ops:"near,within" geo:"jsonb"`
 	Spot     map[string]any `json:"spot"     db:"spot"     quarry:"filter" filter_ops:"near" geo:"geography"`
+	Derived  string         `json:"derived"  db:"-"`
 }
 
 // fieldRuleItems is a resource with a field of every kind a field code
@@ -172,6 +173,24 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 			return err
 		}
 		return create
+	}
+	replace := func(body string) func(*testing.T) error {
+		replace := func(*testing.T) error {
+			_, err := items.ParseReplace([]byte(body))
+			return err
+		}
+		return replace
+	}
+	// judged replaces stored with body, judging the members body holds
+	// to it as Replace does under the row's lock.
+	judged := func(body string, stored fieldRuleItem) func(*testing.T) error {
+		judged := func(t *testing.T) error {
+			req, err := items.ParseReplace([]byte(body))
+			require.NoError(t, err)
+			err = items.judgeHeld(req.held, []fieldRuleItem{stored})
+			return err
+		}
+		return judged
 	}
 	createBatch := func(body string) func(*testing.T) error {
 		createBatch := func(*testing.T) error {
@@ -363,10 +382,16 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		core.CodeRequiredMember: {requests: []fieldRequest{
 			{"create", create(`{"name":"a"}`), "id"},
 			{"batch row", createBatch(`[{"id":1},{"name":"a"}]`), "id"},
+			{"replace", replace(`{"title":"t","status":"active","rank":1}`), "name"},
 		}},
 		core.CodeMemberNotWritable: {requests: []fieldRequest{
 			{"create", create(`{"id":1,"owner":"00000000-0000-0000-0000-000000000001"}`), "owner"},
 			{"batch row", createBatch(`[{"id":1},{"id":2,"count":"3"}]`), "count"},
+			{"replace", replace(`{"derived":"x"}`), "derived"},
+		}},
+		core.CodeStoredValueDiffers: {requests: []fieldRequest{
+			{"replace", judged(`{"name":"a","title":"t","status":"active","rank":1,"owner":"00000000-0000-0000-0000-000000000002"}`,
+				fieldRuleItem{Owner: uuid.MustParse("00000000-0000-0000-0000-000000000001")}), "owner"},
 		}},
 		core.CodeTooManyCreateRows:  {noField: "the batch's row count"},
 		core.CodeDuplicateBatchRows: {noField: "two rows of the batch, which details.rows names, sharing a key or every column of a unique constraint"},
