@@ -39,6 +39,8 @@ type confWriteRow struct {
 	Secret *string  `json:"secret"`
 	Seen   int64    `json:"seen"`
 	Tags   []string `json:"tags"`
+	// Log is append-only: a replace holds it as read, or leaves it out.
+	Log []string `json:"log,omitempty"`
 }
 
 func createBuilt() map[string]any {
@@ -65,6 +67,7 @@ func createInexpressible() map[string]string {
 		"err_required_null":               "Name is a string",
 		"err_server_member":               "the create struct holds the members a create writes",
 		"err_read_only_member":            "the create struct holds the members a create writes",
+		"err_append_only_member":          "the create struct holds the members a create writes",
 		"err_unstored_member":             "the create struct holds the members a create writes",
 		"err_unknown_member":              "the create struct holds declared members only",
 		"err_int_type":                    "Rank is a Nullable[int32]",
@@ -78,12 +81,14 @@ func createInexpressible() map[string]string {
 
 func replaceBuilt() map[string]any {
 	k := "k"
-	read := confWriteRow{ID: "w1", Name: "a", Status: "open", Rank: 1, Kind: &k, Tags: []string{"t1"}}
-	busy := read
+	unlogged := confWriteRow{ID: "w1", Name: "a", Status: "open", Rank: 1, Kind: &k, Tags: []string{"t1"}}
+	read := unlogged
+	read.Log = []string{"e"}
+	busy := unlogged
 	busy.Status = "busy"
-	ranked := read
+	ranked := unlogged
 	ranked.Rank = 10
-	long := read
+	long := unlogged
 	long.Name = "abcdefghi"
 	built := map[string]any{
 		"the_row_as_read": read,
