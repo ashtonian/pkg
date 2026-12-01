@@ -203,7 +203,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 	policy := func(t *testing.T, opt patch.PolicyOption) PatchOption {
 		pc, err := patch.NewPatchPolicyConstraints(opt)
 		require.NoError(t, err)
-		policy := WithPatchPolicy(pc, nil)
+		policy := WithPatchConstraints(pc)
 		return policy
 	}
 	deepDoc := strings.Repeat(`{"a":`, def.MaxDepth+1) + "1" + strings.Repeat("}", def.MaxDepth+1)

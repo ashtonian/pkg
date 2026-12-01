@@ -9,8 +9,12 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// PolicySubject describes the actor making the request, for a policy's
-// validators (ValidateWith).
+// PolicySubject described the actor making a request, for a policy's
+// validators.
+//
+// Deprecated: quarry reads no subject. A PatchValidator closes over the
+// application's own identity of the caller instead (ValidateWith, or
+// quarry.WithPatchValidators for one request's).
 type PolicySubject struct {
 	ID          string
 	TenantID    string
@@ -60,8 +64,13 @@ type valueRule struct {
 	pattern *regexp.Regexp
 }
 
-// PatchValidator is a function that validates a patch operation against policy.
-type PatchValidator func(op *PatchOperation, subject *PolicySubject) error
+// PatchValidator judges one operation of a patch: a non-nil error refuses
+// the patch with E2077 naming the operation, the error its cause. A
+// validator that depends on who is asking closes over the application's
+// own identity of the caller, so it is built for the request
+// (quarry.WithPatchValidators) or, when it holds for every request, given
+// to the policy (ValidateWith).
+type PatchValidator func(op *PatchOperation) error
 
 // PolicyOption configures NewPatchPolicyConstraints.
 type PolicyOption func(*policyConfig)
@@ -95,8 +104,8 @@ func ConstrainValues(pattern string, constraint ValueConstraint) PolicyOption {
 	return constrainValues
 }
 
-// ValidateWith adds validators each operation must pass, with the request's
-// subject.
+// ValidateWith adds validators each operation must pass, in order, after
+// the policy's paths and values.
 func ValidateWith(validators ...PatchValidator) PolicyOption {
 	validateWith := func(c *policyConfig) { c.validators = append(c.validators, validators...) }
 	return validateWith
@@ -158,40 +167,38 @@ func NewPatchPolicyConstraints(opts ...PolicyOption) (*PatchPolicyConstraints, e
 	return pc, nil
 }
 
-// ApplyPatchPolicyConstraints judges a ParsedPatch against policy by what
-// each operation writes and reads, not by its envelope: a whole value writes
-// every path below its own, a merge object the members it names, a remove
-// null and a move its source. On success the policy is recorded on patch
-// (AuditInfo). A patch no parser produced is ErrUnparsed.
-func ApplyPatchPolicyConstraints(patch *ParsedPatch, pc *PatchPolicyConstraints, subject *PolicySubject) error {
+// ApplyPolicy judges a ParsedPatch against policy pc and validators, the
+// request's own: each operation in order, by what it writes and reads, not
+// by its envelope (a whole value writes every path below its own, a merge
+// object the members it names, a remove null and a move its source),
+// against pc's forbidden paths, its value constraints and its validators,
+// then validators. A nil pc holds the patch to validators alone. On
+// success pc is recorded on patch (AuditInfo). A patch no parser produced
+// is ErrUnparsed, and a nil validator a server error, before any operation
+// is judged.
+func ApplyPolicy(patch *ParsedPatch, pc *PatchPolicyConstraints, validators ...PatchValidator) error {
 	checkParsedErr := checkParsed(patch)
 	if checkParsedErr != nil {
 		return checkParsedErr
 	}
-	if pc == nil {
+	for i, v := range validators {
+		if v == nil {
+			err := fmt.Errorf("patch policy: request validator %d is nil", i)
+			return err
+		}
+	}
+	if pc == nil && len(validators) == 0 {
 		return nil
 	}
 	j := policyJudge{pc: pc, schema: patch.schema}
 	for i, op := range patch.Operations {
-		checkForbiddenErr := j.checkForbidden(op, i)
-		if checkForbiddenErr != nil {
-			return checkForbiddenErr
+		err := j.holdOperation(op, i)
+		if err != nil {
+			return err
 		}
-		for _, w := range op.writes() {
-			err := j.checkElementWrite(op, w, i)
+		for _, v := range validators {
+			err = runValidator(v, op, i)
 			if err != nil {
-				return err
-			}
-			err = j.checkValues(w, i)
-			if err != nil {
-				return err
-			}
-		}
-		for _, v := range pc.validators {
-			err := v(op, subject)
-			if err != nil {
-				err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("policy validator failed for path '%s' at index %d: %v", op.Path, i, err),
-					core.WithPath(op.Path), core.WithIndex(i), core.WithCause(err))
 				return err
 			}
 		}
@@ -200,11 +207,60 @@ func ApplyPatchPolicyConstraints(patch *ParsedPatch, pc *PatchPolicyConstraints,
 	return nil
 }
 
+// ApplyPatchPolicyConstraints is ApplyPolicy of pc alone.
+//
+// Deprecated: use ApplyPolicy, which takes a request's validators; quarry
+// reads no subject.
+func ApplyPatchPolicyConstraints(patch *ParsedPatch, pc *PatchPolicyConstraints, _ *PolicySubject) error {
+	err := ApplyPolicy(patch, pc)
+	return err
+}
+
+// runValidator is validator v's verdict on op, operation i of its patch.
+func runValidator(v PatchValidator, op *PatchOperation, i int) error {
+	err := v(op)
+	if err == nil {
+		return nil
+	}
+	refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("policy validator failed for path '%s' at index %d: %v", op.Path, i, err),
+		core.WithPath(op.Path), core.WithIndex(i), core.WithCause(err))
+	return refused
+}
+
 // policyJudge applies one policy to one patch, reading the schema the patch
-// was parsed against for which paths are arrays.
+// was parsed against for which paths are arrays. A nil pc judges nothing.
 type policyJudge struct {
 	pc     *PatchPolicyConstraints
 	schema *PatchSchema
+}
+
+// holdOperation holds op, operation index of its patch, to the policy:
+// its forbidden paths, its value constraints, then its validators.
+func (j policyJudge) holdOperation(op *PatchOperation, index int) error {
+	if j.pc == nil {
+		return nil
+	}
+	err := j.checkForbidden(op, index)
+	if err != nil {
+		return err
+	}
+	for _, w := range op.writes() {
+		err = j.checkElementWrite(op, w, index)
+		if err != nil {
+			return err
+		}
+		err = j.checkValues(w, index)
+		if err != nil {
+			return err
+		}
+	}
+	for _, v := range j.pc.validators {
+		err = runValidator(v, op, index)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkForbidden refuses an operation that writes or reads a forbidden path:

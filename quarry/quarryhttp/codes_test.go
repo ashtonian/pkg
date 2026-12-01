@@ -124,7 +124,7 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 	policy := func(opt patch.PolicyOption) quarry.PatchOption {
 		pc, err := patch.NewPatchPolicyConstraints(opt)
 		require.NoError(t, err)
-		policy := quarry.WithPatchPolicy(pc, nil)
+		policy := quarry.WithPatchConstraints(pc)
 		return policy
 	}
 

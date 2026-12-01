@@ -227,7 +227,7 @@ func TestParseMergePatch_MaxOperations(t *testing.T) {
 func TestApplyPatchPolicy_ForbiddenPath(t *testing.T) {
 	parsed := parseSQLPatch(t, `[{"op":"replace","path":"/name","value":"x"}]`)
 	pc := mustPolicy(t, patch.ForbidPaths("/name"))
-	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	err := patch.ApplyPolicy(parsed, pc)
 	if err == nil {
 		t.Fatal("expected error for forbidden path")
 	}
@@ -235,12 +235,12 @@ func TestApplyPatchPolicy_ForbiddenPath(t *testing.T) {
 
 func TestApplyPatchPolicy_AllowedValues(t *testing.T) {
 	pc := mustPolicy(t, patch.ConstrainValues("/name", patch.ValueConstraint{AllowedValues: []any{"active", "inactive"}}))
-	err := patch.ApplyPatchPolicyConstraints(parseSQLPatch(t, `[{"op":"replace","path":"/name","value":"active"}]`), pc, nil)
+	err := patch.ApplyPolicy(parseSQLPatch(t, `[{"op":"replace","path":"/name","value":"active"}]`), pc)
 	if err != nil {
 		t.Fatalf("expected allowed: %v", err)
 	}
 
-	err = patch.ApplyPatchPolicyConstraints(parseSQLPatch(t, `[{"op":"replace","path":"/name","value":"forbidden"}]`), pc, nil)
+	err = patch.ApplyPolicy(parseSQLPatch(t, `[{"op":"replace","path":"/name","value":"forbidden"}]`), pc)
 	if err == nil {
 		t.Fatal("expected error for disallowed value")
 	}

@@ -126,7 +126,7 @@ func TestPolicy_JudgesWhatAnOperationWrites(t *testing.T) {
 		{"value: copy below it", false, `[{"op":"copy","from":"/doc/z","path":"/doc/a/b"}]`, constrainA, accepted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := patch.ApplyPatchPolicyConstraints(parseWrites(t, tc.merge, tc.body), tc.policy, nil)
+			err := patch.ApplyPolicy(parseWrites(t, tc.merge, tc.body), tc.policy)
 			if tc.want == accepted {
 				assert.NoError(t, err)
 				return
@@ -163,7 +163,7 @@ func TestPolicy_ArrayElementsAndUnjudgeableValues(t *testing.T) {
 		{"pattern on a number", false, `[{"op":"replace","path":"/doc","value":{"tag":1}}]`, "E2085"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := patch.ApplyPatchPolicyConstraints(parseWrites(t, tc.merge, tc.body), pc, nil)
+			err := patch.ApplyPolicy(parseWrites(t, tc.merge, tc.body), pc)
 			if tc.want == "" {
 				assert.NoError(t, err)
 				return
@@ -217,7 +217,7 @@ func TestPolicy_ArrayConstraintJudgesElementWrites(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			parsed, err := patch.NewParser(schema, nil).Parse([]byte(tc.body))
 			require.NoError(t, err)
-			err = patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+			err = patch.ApplyPolicy(parsed, pc)
 			if tc.want == "" {
 				assert.NoError(t, err)
 				return

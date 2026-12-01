@@ -49,7 +49,7 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 	policy := func(body string, opt patch.PolicyOption) error {
 		parsed, err := patch.NewParser(catalogSchema(), nil).Parse([]byte(body))
 		require.NoError(t, err, body)
-		err = patch.ApplyPatchPolicyConstraints(parsed, mustPolicy(t, opt), nil)
+		err = patch.ApplyPolicy(parsed, mustPolicy(t, opt))
 		return err
 	}
 	cases := map[core.Code]func() error{

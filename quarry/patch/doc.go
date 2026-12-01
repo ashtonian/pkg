@@ -57,9 +57,10 @@
 //
 // # Policy Enforcement
 //
-// [ApplyPatchPolicyConstraints] validates parsed patches against policy rules:
-// forbidden paths, allowed/denied values, regex patterns, and custom
-// validators. [NewPatchPolicyConstraints] checks every pattern when the policy
+// [ApplyPolicy] validates parsed patches against policy rules (forbidden
+// paths, allowed/denied values, regex patterns, the policy's validators)
+// and a request's own validators, which close over the application's
+// identity of the caller. [NewPatchPolicyConstraints] checks every pattern when the policy
 // is built: a token is a literal, * (one token) or ** (zero or more), so
 // "/internal/**" forbids /internal and everything below it.
 //
@@ -67,5 +68,5 @@
 //	    patch.ForbidPaths("/tenant_id", "/internal/**"),
 //	    patch.ConstrainValues("/status", patch.ValueConstraint{AllowedValues: []any{"active", "inactive"}}),
 //	)
-//	err = patch.ApplyPatchPolicyConstraints(parsed, pc, subject)
+//	err = patch.ApplyPolicy(parsed, pc, requestValidators...)
 package patch

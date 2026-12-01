@@ -349,11 +349,12 @@ The function runs on every discovery request, concurrently, so it must be safe f
 
 ## Request-specific options
 
-Parser limits, the codec, the clock and schema-generation options are `core.Option` / `core.GeneratorOption` values, listed above; `New` passes its resolved parser config to every sub-parser. The root package adds one option:
+Parser limits, the codec, the clock and schema-generation options are `core.Option` / `core.GeneratorOption` values, listed above; `New` passes its resolved parser config to every sub-parser. The root package adds the options of a patch or create body's parse:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `quarry.WithPatchPolicy(pc, subject)` | `quarry.PatchOption` | none | Applies `patch.PatchPolicyConstraints` inside `ParsePatch`, `ParseMergePatch` and `ApplyPatch` |
+| `quarry.WithPatchConstraints(pc)` | `quarry.PatchOption` | none | Holds the operations to `patch.PatchPolicyConstraints` inside `ParsePatch`, `ParseMergePatch`, `MergePatchMap`, `ValidateOperations`, `ApplyPatch` and the create parsers ([policy](patches.md#policy)) |
+| `quarry.WithPatchValidators(validators...)` | `quarry.PatchOption` | none | The request's `patch.PatchValidator`s, after the policy's: checks that close over who is asking. Repeated, they add up in order |
 
 Builder options (`filter.List*`, `filter.With*`, `patch.With*`) are in [queries](queries.md#configuration) and [patches](patches.md#configuration).
 

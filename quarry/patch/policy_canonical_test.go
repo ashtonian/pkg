@@ -32,8 +32,8 @@ func TestPolicy_ListedValuesCompareInTheirPathsType(t *testing.T) {
 					for _, listed := range y.Spellings {
 						allow := mustPolicy(t, patch.ConstrainValues("/v", patch.ValueConstraint{AllowedValues: []any{listed}}))
 						deny := mustPolicy(t, patch.ConstrainValues("/v", patch.ValueConstraint{DeniedValues: []any{listed}}))
-						allowed := patch.ApplyPatchPolicyConstraints(parsed, allow, nil)
-						denied := patch.ApplyPatchPolicyConstraints(parsed, deny, nil)
+						allowed := patch.ApplyPolicy(parsed, allow)
+						denied := patch.ApplyPolicy(parsed, deny)
 						if i == j {
 							require.NoError(t, allowed, "%#v allowed by %#v", written, listed)
 							require.Error(t, denied, "%#v denied by %#v", written, listed)
@@ -82,11 +82,11 @@ func TestPolicy_Float32PathComparesAtItsPrecision(t *testing.T) {
 	allow := mustPolicy(t, patch.ConstrainValues("/v", patch.ValueConstraint{AllowedValues: []any{0.1}}))
 	deny := mustPolicy(t, patch.ConstrainValues("/v", patch.ValueConstraint{DeniedValues: []any{0.1}}))
 
-	require.NoError(t, patch.ApplyPatchPolicyConstraints(write(0.1), within, nil), "0.1 is within [0.1, 0.1]")
-	require.NoError(t, patch.ApplyPatchPolicyConstraints(write(0.1), allow, nil), "0.1 is allowed")
-	require.Error(t, patch.ApplyPatchPolicyConstraints(write(0.1), deny, nil), "0.1 is denied")
-	require.Error(t, patch.ApplyPatchPolicyConstraints(write(0.2), within, nil), "0.2 is above 0.1")
-	require.NoError(t, patch.ApplyPatchPolicyConstraints(write(0.2), deny, nil), "0.2 is not denied")
+	require.NoError(t, patch.ApplyPolicy(write(0.1), within), "0.1 is within [0.1, 0.1]")
+	require.NoError(t, patch.ApplyPolicy(write(0.1), allow), "0.1 is allowed")
+	require.Error(t, patch.ApplyPolicy(write(0.1), deny), "0.1 is denied")
+	require.Error(t, patch.ApplyPolicy(write(0.2), within), "0.2 is above 0.1")
+	require.NoError(t, patch.ApplyPolicy(write(0.2), deny), "0.2 is not denied")
 }
 
 // A listed interval is its value, as PostgreSQL compares intervals: a
@@ -113,8 +113,8 @@ func TestPolicy_ListedIntervalsCompareByValue(t *testing.T) {
 	} {
 		parsed, err := patch.NewParser(schema, nil).ParseOps([]patch.RawPatchOp{{Op: "replace", Path: "/retention", Value: tc.written, HasValue: true}})
 		require.NoError(t, err, "%#v", tc.written)
-		allowed := patch.ApplyPatchPolicyConstraints(parsed, allow, nil)
-		denied := patch.ApplyPatchPolicyConstraints(parsed, deny, nil)
+		allowed := patch.ApplyPolicy(parsed, allow)
+		denied := patch.ApplyPolicy(parsed, deny)
 		if tc.listed {
 			require.NoError(t, allowed, "%#v allowed by P1M", tc.written)
 			require.Error(t, denied, "%#v denied by P1M", tc.written)
@@ -150,7 +150,7 @@ func TestPolicy_DeniedTimestampRefusesTheMicrosecondPostgreSQLHolds(t *testing.T
 		require.NoError(t, err, "%#v", tc.written)
 		for _, l := range listed {
 			deny := mustPolicy(t, patch.ConstrainValues("/at", patch.ValueConstraint{DeniedValues: []any{l}}))
-			err = patch.ApplyPatchPolicyConstraints(parsed, deny, nil)
+			err = patch.ApplyPolicy(parsed, deny)
 			if tc.denied {
 				require.Error(t, err, "%#v denied by %#v", tc.written, l)
 			} else {
@@ -161,5 +161,5 @@ func TestPolicy_DeniedTimestampRefusesTheMicrosecondPostgreSQLHolds(t *testing.T
 	allow := mustPolicy(t, patch.ConstrainValues("/at", patch.ValueConstraint{AllowedValues: listed[:1]}))
 	parsed, err := patch.NewParser(schema, nil).ParseOps([]patch.RawPatchOp{{Op: "replace", Path: "/at", Value: "2026-01-02T03:04:05.0000004Z", HasValue: true}})
 	require.NoError(t, err)
-	require.Error(t, patch.ApplyPatchPolicyConstraints(parsed, allow, nil), "an allow list admits the listed instant only")
+	require.Error(t, patch.ApplyPolicy(parsed, allow), "an allow list admits the listed instant only")
 }

@@ -89,7 +89,7 @@ func TestDecimal_PolicyConstraints(t *testing.T) {
 		t.Run(tt.value, func(t *testing.T) {
 			parsed, err := parser.Parse([]byte(`[{"op":"replace","path":"/total","value":` + tt.value + `}]`))
 			require.NoError(t, err)
-			err = patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+			err = patch.ApplyPolicy(parsed, pc)
 			if tt.allowed {
 				assert.NoError(t, err)
 			} else {
@@ -102,7 +102,7 @@ func TestDecimal_PolicyConstraints(t *testing.T) {
 	for value, ok := range map[string]bool{`"0.50"`: true, `"2.0"`: true, `2`: true, `"5e-1"`: true, `"0.25"`: false} {
 		parsed, err := parser.Parse([]byte(`[{"op":"replace","path":"/tip","value":` + value + `}]`))
 		require.NoError(t, err)
-		err = patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+		err = patch.ApplyPolicy(parsed, pc)
 		if ok {
 			assert.NoError(t, err, value)
 		} else {

@@ -347,7 +347,7 @@ func (s *server) update(r *http.Request, p principal, target quarry.Target) ([]P
 	var opts []quarry.PatchOption
 	policy := s.policies[p.Role]
 	if policy != nil {
-		opts = append(opts, quarry.WithPatchPolicy(policy, nil))
+		opts = append(opts, quarry.WithPatchConstraints(policy))
 	}
 	parsed, err := quarryhttp.ParsePatch(r, s.products, opts...)
 	if err != nil {

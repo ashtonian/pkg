@@ -775,9 +775,9 @@ func TestPatchPolicy_JudgesWhatIsWritten(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var err error
 			if tc.merge {
-				_, err = docs.ParseMergePatch([]byte(tc.body), quarry.WithPatchPolicy(tc.policy, nil))
+				_, err = docs.ParseMergePatch([]byte(tc.body), quarry.WithPatchConstraints(tc.policy))
 			} else {
-				_, err = docs.ParsePatch([]byte(tc.body), quarry.WithPatchPolicy(tc.policy, nil))
+				_, err = docs.ParsePatch([]byte(tc.body), quarry.WithPatchConstraints(tc.policy))
 			}
 			requireCode(t, err, tc.code)
 		})
@@ -878,7 +878,7 @@ func TestPatchTransferUsesCurrentValueAndCustomValidator(t *testing.T) {
 		require.Equal(t, "invalid", *target.Source)
 	}
 	// A policy-constrained destination remains rejected before document execution.
-	_, err = p.ParsePatch([]byte(`[{"op":"copy","from":"/source","path":"/status"}]`), quarry.WithPatchPolicy(mustPolicy(t, patch.ConstrainValues("/status", patch.ValueConstraint{AllowedValues: []any{"active"}})), nil))
+	_, err = p.ParsePatch([]byte(`[{"op":"copy","from":"/source","path":"/status"}]`), quarry.WithPatchConstraints(mustPolicy(t, patch.ConstrainValues("/status", patch.ValueConstraint{AllowedValues: []any{"active"}}))))
 	require.Error(t, err)
 }
 

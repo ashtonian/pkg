@@ -161,7 +161,7 @@ A SET clause is not a complete UPDATE. `Resource.BuildUpdate` builds the complet
 
 ## Patches built in code
 
-A server that builds a patch need not encode JSON to parse it back. `MergePatchMap(map[string]any{...})` validates a merge patch given as a map exactly as `ParseMergePatch` validates its body — a nested `map[string]any` merges into a document, any other value (a Go value of the path's type, such as a `time.Time` or a struct, which replaces the document whole) replaces, and null removes, null being what encoding/json writes as null: `nil` or a nil pointer, map or slice, at any depth — and `ValidateOperations([]patch.RawPatchOp{...})` validates JSON Patch operations as `ParsePatch` does. `ServerMergePatchMap` and `ValidateServerOperations` do the same against the server patch schema, for the server's own writes. A `patch.ParsedPatch` assembled by hand would skip validation, so it is refused: `BuildPatchSQL` and `ApplyPatchPolicyConstraints` return `patch.ErrUnparsed` for a patch no parser produced. A resource goes further and takes only the patches its own patch schemas validated (`ParsedPatch.ParsedFor`): `ApplyValidatedPatch`, `BuildUpdate` and `BuildUpdateBatch` return `quarry.ErrForeign` for one assembled by hand or parsed by another resource.
+A server that builds a patch need not encode JSON to parse it back. `MergePatchMap(map[string]any{...})` validates a merge patch given as a map exactly as `ParseMergePatch` validates its body — a nested `map[string]any` merges into a document, any other value (a Go value of the path's type, such as a `time.Time` or a struct, which replaces the document whole) replaces, and null removes, null being what encoding/json writes as null: `nil` or a nil pointer, map or slice, at any depth — and `ValidateOperations([]patch.RawPatchOp{...})` validates JSON Patch operations as `ParsePatch` does. `ServerMergePatchMap` and `ValidateServerOperations` do the same against the server patch schema, for the server's own writes. A `patch.ParsedPatch` assembled by hand would skip validation, so it is refused: `BuildPatchSQL` and `ApplyPolicy` return `patch.ErrUnparsed` for a patch no parser produced. A resource goes further and takes only the patches its own patch schemas validated (`ParsedPatch.ParsedFor`): `ApplyValidatedPatch`, `BuildUpdate` and `BuildUpdateBatch` return `quarry.ErrForeign` for one assembled by hand or parsed by another resource.
 
 ## Resource updates
 
@@ -382,23 +382,37 @@ Parsers take a `*core.ParserConfig` (`MaxDepth` — pointer segments, and merge-
 
 ## Policy
 
-A policy restricts the paths a patch may write and the values it may write there:
+A policy restricts the paths a patch may write and the values it may write there. It holds for every request it is given to, so it is built once, at startup:
 
 ```go
 pc, err := patch.NewPatchPolicyConstraints(
 	patch.ForbidPaths("/tenant_id", "/internal/**"),
 	patch.ConstrainValues("/status", patch.ValueConstraint{AllowedValues: []any{"active", "inactive"}}),
-	patch.ValidateWith(func(op *patch.PatchOperation, subject *patch.PolicySubject) error { return nil }),
+	patch.ValidateWith(noControlCharacters),
 )
+```
+
+A check that depends on who is asking is the request's own: a `patch.PatchValidator` (`func(op *patch.PatchOperation) error`) that closes over the application's identity of the caller, given to the parse with `quarry.WithPatchValidators`. quarry defines no identity and reads none:
+
+```go
+maintainer := caller.IsMaintainer() // caller: the application's own identity of the request's caller
+closer := func(op *patch.PatchOperation) error {
+	closing := op.Path == "/state" && op.Value == "closed"
+	if closing && !maintainer {
+		return errors.New("only a maintainer closes an issue")
+	}
+	return nil
+}
+parsed, err := issues.ParseMergePatch(body, quarry.WithPatchConstraints(pc), quarry.WithPatchValidators(closer))
 ```
 
 | Option | Effect |
 |---|---|
 | `ForbidPaths(patterns...)` | Forbid writing the paths the patterns match (E2084). A pattern is a JSON Pointer whose tokens are each a literal, `*` (exactly one token) or `**` (zero or more): `/tenant_id`, `/internal/**` |
 | `ConstrainValues(pattern, constraint)` | Restrict the values written at the paths `pattern` matches to a `ValueConstraint` (E2085) |
-| `ValidateWith(validators...)` | `PatchValidator`s each operation must pass, called with the request's `PolicySubject` |
+| `ValidateWith(validators...)` | `PatchValidator`s each operation must pass, in order, after the policy's paths and values: checks that hold for every request |
 
-`NewPatchPolicyConstraints` checks the policy when it is built, so a bad pattern is a startup error and never a request's: it refuses a path pattern whose token holds `*` among other characters, a value constraint given twice for one pattern, a `ValueConstraint.Pattern` that does not compile, and a nil validator. The policy is immutable. `ApplyPatchPolicyConstraints(parsed, pc, subject)` enforces it and records it on the patch (`AuditInfo`), and `quarry.WithPatchPolicy(pc, subject)` applies it inside a `Resource`'s `ParsePatch`, `ParseMergePatch`, `MergePatchMap`, `ValidateOperations` and `ApplyPatch`; `subject` is a `*patch.PolicySubject` for the validators. `AllowedValues` and `DeniedValues` compare as the path's scalar type orders it (`core.CompareCanonical`): numbers by value, a decimal path's exactly, a UUID in any spelling, a timestamp at its instant, an array path's elements as its element type; a document path, or one no schema types, compares as JSON (`core.JSONEqual`). `DeniedValues` also refuses a timestamp in the same microsecond as a listed one, as PostgreSQL rounds both (`core.MicrosecondTimestamp`), since a `TIMESTAMPTZ` column would hold the write as the denied value: `…05.0000004Z` is denied by `…05Z`, and is allowed only by itself. `PatchPolicyFromWritableFields` builds a policy forbidding every path a writable-field set leaves out.
+`NewPatchPolicyConstraints` checks the policy when it is built, so a bad pattern is a startup error and never a request's: it refuses a path pattern whose token holds `*` among other characters, a value constraint given twice for one pattern, a `ValueConstraint.Pattern` that does not compile, and a nil validator. The policy is immutable. `patch.ApplyPolicy(parsed, pc, validators...)` enforces it, then the request's validators, operation by operation, and records the policy on the patch (`AuditInfo`); a nil `pc` holds the patch to the validators alone. `quarry.WithPatchConstraints(pc)` and `quarry.WithPatchValidators(validators...)` apply both inside a `Resource`'s `ParsePatch`, `ParseMergePatch`, `MergePatchMap`, `ValidateOperations`, `ApplyPatch` and create parsers ([creates](writes.md#reading-a-create-body)). A validator's error refuses the patch with E2077, naming the operation's path and index, the error its cause (`errors.Is`); a nil validator is the server's error, before any operation is judged. A merge patch and a create body reach a validator as one operation per member. `patch.PolicySubject`, `ApplyPatchPolicyConstraints` and `quarry.WithPatchPolicy`, which carried a subject quarry never read, are deprecated. `AllowedValues` and `DeniedValues` compare as the path's scalar type orders it (`core.CompareCanonical`): numbers by value, a decimal path's exactly, a UUID in any spelling, a timestamp at its instant, an array path's elements as its element type; a document path, or one no schema types, compares as JSON (`core.JSONEqual`). `DeniedValues` also refuses a timestamp in the same microsecond as a listed one, as PostgreSQL rounds both (`core.MicrosecondTimestamp`), since a `TIMESTAMPTZ` column would hold the write as the denied value: `…05.0000004Z` is denied by `…05Z`, and is allowed only by itself. `PatchPolicyFromWritableFields` builds a policy forbidding every path a writable-field set leaves out.
 
 Policy judges what each operation writes, not its envelope. A whole value writes every path below its own, a merge object writes the members it names, a `remove` writes null whatever `value` it carries, a `move` writes its source as well as its destination, and a `test` writes nothing.
 

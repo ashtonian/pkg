@@ -511,7 +511,7 @@ type ParsedPatch struct {
 	// schema is the schema the parser validated the patch against; a patch
 	// without one was not produced by a parser (ErrUnparsed).
 	schema *PatchSchema
-	// policy is the policy ApplyPatchPolicyConstraints held the patch to.
+	// policy is the policy ApplyPolicy held the patch to.
 	policy *PatchPolicyConstraints
 }
 

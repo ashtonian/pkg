@@ -39,7 +39,7 @@ func parseOps(t *testing.T, schema *patch.PatchSchema, body string) *patch.Parse
 func TestCopyFromForbiddenPath(t *testing.T) {
 	pc := mustPolicy(t, patch.ForbidPaths("/secret_ref"))
 	parsed := parseOps(t, p2Schema(), `[{"op":"copy","from":"/secret_ref","path":"/notes"}]`)
-	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	err := patch.ApplyPolicy(parsed, pc)
 	if err == nil {
 		t.Fatal("copy from forbidden path allowed; want policy rejection")
 	}
@@ -54,7 +54,7 @@ func TestCopyFromForbiddenPath(t *testing.T) {
 func TestMoveFromForbiddenPathStillRejected(t *testing.T) {
 	pc := mustPolicy(t, patch.ForbidPaths("/secret_ref"))
 	parsed := parseOps(t, p2Schema(), `[{"op":"move","from":"/secret_ref","path":"/notes"}]`)
-	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	err := patch.ApplyPolicy(parsed, pc)
 	if err == nil {
 		t.Fatal("move from forbidden path allowed; want policy rejection")
 	}
@@ -70,7 +70,7 @@ func TestCopyIntoConstrainedPath(t *testing.T) {
 	for _, op := range []string{"copy", "move"} {
 		t.Run(op, func(t *testing.T) {
 			parsed := parseOps(t, p2Schema(), `[{"op":"`+op+`","from":"/name","path":"/status"}]`)
-			err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+			err := patch.ApplyPolicy(parsed, pc)
 			if err == nil {
 				t.Fatalf("%s into value-constrained path allowed; want rejection", op)
 			}
@@ -84,7 +84,7 @@ func TestCopyIntoConstrainedPath(t *testing.T) {
 
 	// add/replace with a valid value still passes.
 	parsed := parseOps(t, p2Schema(), `[{"op":"replace","path":"/status","value":"active"}]`)
-	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	err := patch.ApplyPolicy(parsed, pc)
 	if err != nil {
 		t.Fatalf("replace with allowed value rejected: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestValueConstraintDeterministicSelection(t *testing.T) {
 		patch.ConstrainValues("/config/*", patch.ValueConstraint{AllowedValues: []any{"a"}}),
 	)
 	parsed := parseOps(t, p2Schema(), `[{"op":"replace","path":"/config/x","value":"a"}]`)
-	err := patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	err := patch.ApplyPolicy(parsed, pc)
 	if err != nil {
 		t.Fatalf("allowed value rejected — a broader constraint won the pick: %v", err)
 	}
@@ -193,9 +193,9 @@ func TestForbiddenSubtreeCoversItsRoot(t *testing.T) {
 		`[{"op":"replace","path":"/doc","value":{}}]`,
 		`[{"op":"replace","path":"/doc/a","value":1}]`,
 	} {
-		requireCode(t, patch.ApplyPatchPolicyConstraints(parseWrites(t, false, body), pc, nil), patch.ECodePatchPolicyForbidden.String())
+		requireCode(t, patch.ApplyPolicy(parseWrites(t, false, body), pc), patch.ECodePatchPolicyForbidden.String())
 	}
-	assert.NoError(t, patch.ApplyPatchPolicyConstraints(parseWrites(t, false, `[{"op":"replace","path":"/other","value":{}}]`), pc, nil))
+	assert.NoError(t, patch.ApplyPolicy(parseWrites(t, false, `[{"op":"replace","path":"/other","value":{}}]`), pc))
 }
 
 // TestValidatorsRunOnExplicitNull: a replace carrying an explicit null runs

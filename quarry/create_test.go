@@ -27,7 +27,7 @@ func issues(t *testing.T, opts ...quarry.ResourceOption) *quarry.Resource[issue]
 }
 
 // requireFieldCode requires err to be a *core.ParseError of code, naming field
-// (none when field is empty), and returns it.
+// (none when field is empty).
 func requireFieldCode(t *testing.T, err error, code core.Code, field string) {
 	t.Helper()
 	pe, ok := errors.AsType[*core.ParseError](err)
@@ -243,4 +243,49 @@ func TestBuildCreate_RefusesBeforeAnyStatement(t *testing.T) {
 		_, isParse := errors.AsType[*core.ParseError](err)
 		assert.False(t, isParse, "the server's error, not the request's")
 	})
+}
+
+// A request's validators hold a create body as they hold a patch, each
+// member an operation, and close over who is asking; the policy's paths
+// are judged before them.
+func TestPatchOptions_HoldCreatesAndPatchesToTheRequestsValidators(t *testing.T) {
+	r := issues(t)
+	errClosing := errors.New("only a maintainer closes an issue")
+	closer := func(role string) quarry.PatchOption {
+		validator := func(op *patch.PatchOperation) error {
+			closing := op.Path == "/state" && op.Value == "closed"
+			if closing && role != "maintainer" {
+				return errClosing
+			}
+			return nil
+		}
+		option := quarry.WithPatchValidators(validator)
+		return option
+	}
+	created := []byte(`{"id":"i1","title":"one","state":"closed"}`)
+	closed := []byte(`{"state":"closed"}`)
+
+	_, err := r.ParseCreate(created, closer("maintainer"))
+	require.NoError(t, err)
+	_, err = r.ParseCreate(created, closer("reporter"))
+	requireFieldCode(t, err, patch.ECodePatchValueInvalid, "")
+	require.ErrorIs(t, err, errClosing)
+	_, err = r.ParseCreateBatch([]byte(`[{"id":"i1","title":"one"},{"id":"i2","title":"two","state":"closed"}]`), closer("reporter"))
+	pe := codedError(t, err, patch.ECodePatchValueInvalid, "")
+	require.NotNil(t, pe.Index)
+	assert.Equal(t, 1, *pe.Index, "the batch row the validator refused")
+
+	_, err = r.ParseMergePatch(closed, closer("maintainer"))
+	require.NoError(t, err)
+	_, err = r.ParseMergePatch(closed, closer("reporter"))
+	require.ErrorIs(t, err, errClosing)
+
+	forbidState := quarry.WithPatchConstraints(mustPolicy(t, patch.ForbidPaths("/state")))
+	_, err = r.ParseMergePatch(closed, forbidState, closer("maintainer"))
+	requireFieldCode(t, err, patch.ECodePatchPolicyForbidden, "")
+	_, err = r.ParseMergePatch([]byte(`{"title":"renamed"}`), forbidState, closer("reporter"))
+	require.NoError(t, err, "a path the policy admits and no validator refuses")
+
+	_, err = r.ParseMergePatch(closed, quarry.WithPatchValidators(nil))
+	require.ErrorContains(t, err, "request validator 0 is nil")
 }

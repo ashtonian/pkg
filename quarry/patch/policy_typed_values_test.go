@@ -72,7 +72,7 @@ func TestPolicy_JudgesTypedValuesByTheirDocument(t *testing.T) {
 				parsed, err = patch.NewParser(typedValuesSchema(), nil).ParseOps(tc.ops)
 			}
 			require.NoError(t, err)
-			err = patch.ApplyPatchPolicyConstraints(parsed, deny(tc.policy), nil)
+			err = patch.ApplyPolicy(parsed, deny(tc.policy))
 			requireCode(t, err, "E2085")
 		})
 	}
