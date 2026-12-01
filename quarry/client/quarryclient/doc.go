@@ -8,7 +8,7 @@
 //
 //	api, err := quarryclient.NewAPI(quarryclient.Config{BaseURL: "https://api.example.com/api"}, httpClient)
 //	devices, err := quarryclient.NewClient[Device, DeviceCreate, DevicePatch](api, "devices")
-//	for page, err := range devices.Pages(ctx, client.ListParams{Filter: Devices.Name.Like("pump-%")}) {
+//	for page, err := range devices.Pages(ctx, client.ListParams[Device]{Filter: Devices.Name.Like("pump-%")}) {
 //		...
 //	}
 //	d, err := devices.Get(ctx, quarryclient.Key{"d1"}, client.GetParams{})

@@ -130,7 +130,7 @@ const (
 	// its request names, against the state it replaces.
 	ConditionalWrites Capability = "Writes under `If-Match` and `If-None-Match` (`exchange.Conditional`)"
 	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`, `Resource.BuildDelete`, `Resource.BuildRestore`)"
-	Statements        Capability = "The application's own statements (`Resource.Query`)"
+	Statements        Capability = "The application's own statements (`Resource.QueryStatement`)"
 	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
 	DatabaseFills     Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
 	// RelationFilters is the filters on a relation field, which take
@@ -464,7 +464,7 @@ func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 // statementCalls reads rows through a statement of the caller's own.
 func statementCalls(t *testing.T, b sqlBackend) []call {
 	widgets, _ := widgetStore(t, b)
-	rows, err := widgets.Query(t.Context(), quarry.Statement{SQL: "SELECT " + quarrytest.JoinColumns(widgets.Columns()) + " FROM widgets WHERE id = 'w1'"})
+	rows, err := widgets.QueryStatement(t.Context(), quarry.Statement{SQL: "SELECT " + quarrytest.JoinColumns(widgets.Columns()) + " FROM widgets WHERE id = 'w1'"})
 	if err == nil {
 		assert.Equal(t, []string{"w1"}, quarrytest.ItemIDs(rows, widgetID))
 	}

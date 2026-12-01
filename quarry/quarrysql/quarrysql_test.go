@@ -93,9 +93,9 @@ func TestUpdateBatch_EmptyRunsNothing(t *testing.T) {
 
 // A statement the database refuses fails as the statement the resource
 // named, for a log attribute or a metric label.
-func TestQuery_NamesTheFailedStatement(t *testing.T) {
+func TestQueryStatement_NamesTheFailedStatement(t *testing.T) {
 	items, _ := taggedItems(t)
-	_, err := items.Query(t.Context(), quarry.Statement{SQL: "SELECT id, name FROM missing"})
+	_, err := items.QueryStatement(t.Context(), quarry.Statement{SQL: "SELECT id, name FROM missing"})
 	failed, ok := errors.AsType[*quarry.StatementError](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, "query", failed.Statement)

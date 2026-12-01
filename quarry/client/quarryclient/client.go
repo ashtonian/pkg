@@ -84,22 +84,31 @@ func NewClient[T, C, P any](api *API, path string, opts ...ClientOption) (*Clien
 // as its query, or, when that URL is longer than Config.MaxURLLength, a POST
 // of p as the list body (client.ListParams.Body) to {collection}/query. p's
 // error (client.ListParams.Values) fails the call before anything is sent.
-func (c *Client[T, C, P]) List(ctx context.Context, p client.ListParams) (client.Page[T], error) {
-	page, _, err := c.list(ctx, p)
+func (c *Client[T, C, P]) List(ctx context.Context, p client.ListParams[T]) (client.Page[T], error) {
+	page, err := c.ListInto[T](ctx, p)
 	return page, err
 }
 
-// list is List with the request it sent, which Pages names in its errors.
-func (c *Client[T, C, P]) list(ctx context.Context, p client.ListParams) (client.Page[T], request, error) {
+// ListInto is List with each item decoded into U: a projection of T's rows,
+// such as the members p.Fields leaves. p stays a list of T's rows, so its
+// conditions and sort are T's.
+func (c *Client[T, C, P]) ListInto[U any](ctx context.Context, p client.ListParams[T]) (client.Page[U], error) {
+	page, _, err := c.list[U](ctx, p)
+	return page, err
+}
+
+// list is ListInto with the request it sent, which PagesInto names in its
+// errors.
+func (c *Client[T, C, P]) list[U any](ctx context.Context, p client.ListParams[T]) (client.Page[U], request, error) {
 	r, err := c.listRequest(p)
 	if err != nil {
 		err = fmt.Errorf("resource: listing %s: %w", c.collection, err)
-		return client.Page[T]{}, request{}, err
+		return client.Page[U]{}, request{}, err
 	}
-	var page client.Page[T]
+	var page client.Page[U]
 	_, err = c.api.call(ctx, r, &page, pageShape)
 	if err != nil {
-		return client.Page[T]{}, r, err
+		return client.Page[U]{}, r, err
 	}
 	return page, r, nil
 }
@@ -107,7 +116,7 @@ func (c *Client[T, C, P]) list(ctx context.Context, p client.ListParams) (client
 // listRequest is the request that lists p: a GET of the collection with p
 // as its query, or a POST of p's body to {collection}/query when that URL
 // is longer than Config.MaxURLLength.
-func (c *Client[T, C, P]) listRequest(p client.ListParams) (request, error) {
+func (c *Client[T, C, P]) listRequest(p client.ListParams[T]) (request, error) {
 	q, err := p.Values()
 	if err != nil {
 		return request{}, err
@@ -133,14 +142,21 @@ func (c *Client[T, C, P]) listRequest(p client.ListParams) (request, error) {
 // walk early or page forever: a *ResponseError. Nothing is sent until the
 // first iteration. Each range over the sequence is a walk of its own from
 // p.Cursor, so it may be ranged again, and from several goroutines at once.
-func (c *Client[T, C, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2[client.Page[T], error] {
-	pages := func(yield func(client.Page[T], error) bool) {
+func (c *Client[T, C, P]) Pages(ctx context.Context, p client.ListParams[T]) iter.Seq2[client.Page[T], error] {
+	pages := c.PagesInto[T](ctx, p)
+	return pages
+}
+
+// PagesInto is Pages with each item decoded into U, as ListInto decodes
+// them.
+func (c *Client[T, C, P]) PagesInto[U any](ctx context.Context, p client.ListParams[T]) iter.Seq2[client.Page[U], error] {
+	pages := func(yield func(client.Page[U], error) bool) {
 		// The walk's own copy: the cursor it advances is never p's.
 		walk := p
 		for {
-			page, r, err := c.list(ctx, walk)
+			page, r, err := c.list[U](ctx, walk)
 			if err != nil {
-				yield(client.Page[T]{}, err)
+				yield(client.Page[U]{}, err)
 				return
 			}
 			if !yield(page, nil) || !page.PageInfo.HasNextPage {
@@ -149,10 +165,10 @@ func (c *Client[T, C, P]) Pages(ctx context.Context, p client.ListParams) iter.S
 			next := page.PageInfo.EndCursor
 			switch next {
 			case "":
-				yield(client.Page[T]{}, r.unread(http.StatusOK, "page_info.has_next_page is true without an end_cursor to fetch it with", nil))
+				yield(client.Page[U]{}, r.unread(http.StatusOK, "page_info.has_next_page is true without an end_cursor to fetch it with", nil))
 				return
 			case walk.Cursor:
-				yield(client.Page[T]{}, r.unread(http.StatusOK, "page_info.end_cursor repeats the cursor the request sent, so the next page would be this one", nil))
+				yield(client.Page[U]{}, r.unread(http.StatusOK, "page_info.end_cursor repeats the cursor the request sent, so the next page would be this one", nil))
 				return
 			}
 			walk.Cursor = next
@@ -161,13 +177,13 @@ func (c *Client[T, C, P]) Pages(ctx context.Context, p client.ListParams) iter.S
 	return pages
 }
 
-// FacetParams is a facets request: the fields to count values of, over the
-// rows the filter, search and soft-delete choice match. It holds only what
-// a list for no rows reads; a page's own facets come with List
-// (client.ListParams.Facets).
-type FacetParams struct {
+// FacetParams is a facets request of T's rows: the fields to count values
+// of, over the rows the filter, search and soft-delete choice match. It
+// holds only what a list for no rows reads; a page's own facets come with
+// List (client.ListParams.Facets).
+type FacetParams[T any] struct {
 	Facets         []string
-	Filter         client.Filter
+	Filter         client.Cond[T]
 	Search         string
 	IncludeDeleted bool
 }
@@ -176,8 +192,8 @@ type FacetParams struct {
 // (client.ListParams.NoRows), which the server answers with the facets
 // alone. It is sent as List sends a list, a GET or, past
 // Config.MaxURLLength, a POST to {collection}/query.
-func (c *Client[T, C, P]) Facets(ctx context.Context, p FacetParams) (client.FacetsAnswer, error) {
-	params := client.ListParams{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets, NoRows: true}
+func (c *Client[T, C, P]) Facets(ctx context.Context, p FacetParams[T]) (client.FacetsAnswer, error) {
+	params := client.ListParams[T]{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets, NoRows: true}
 	r, err := c.listRequest(params)
 	if err != nil {
 		err = fmt.Errorf("resource: counting facets of %s: %w", c.collection, err)

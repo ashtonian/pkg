@@ -189,7 +189,7 @@ func readAll[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], table str
 		}
 		return page.Items, nil
 	}
-	query, err := r.Query(t.Context(), quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(r.Columns()) + ` FROM ` + b.dialect.QuoteIdent(table) + ` ORDER BY "id"`})
+	query, err := r.QueryStatement(t.Context(), quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(r.Columns()) + ` FROM ` + b.dialect.QuoteIdent(table) + ` ORDER BY "id"`})
 	return query, err
 }
 

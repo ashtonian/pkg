@@ -1,141 +1,140 @@
 package client
 
-// Document is a JSON document field whose values have type V.
-type Document[V any] struct{ name string }
+// Document is T's JSON document field whose values have type V.
+type Document[T, V any] struct{ name string }
 
-// NewDocument returns the document field named name.
-func NewDocument[V any](name string) Document[V] {
-	document := Document[V]{name: name}
+// NewDocument returns T's document field named name.
+func NewDocument[T, V any](name string) Document[T, V] {
+	document := Document[T, V]{name: name}
 	return document
 }
 
 // Name is the field's name in the grammar.
-func (d Document[V]) Name() string { return d.name }
+func (d Document[T, V]) Name() string { return d.name }
 
 // Eq matches rows whose document equals v.
-func (d Document[V]) Eq(v V) Filter {
-	eq := condition(d.name, opEq, v)
+func (d Document[T, V]) Eq(v V) Cond[T] {
+	eq := condition[T](d.name, opEq, v)
 	return eq
 }
 
 // Ne matches rows whose document differs from v.
-func (d Document[V]) Ne(v V) Filter {
-	ne := condition(d.name, opNe, v)
+func (d Document[T, V]) Ne(v V) Cond[T] {
+	ne := condition[T](d.name, opNe, v)
 	return ne
 }
 
 // Contains matches rows whose document contains v: every member v encodes,
 // at any depth, is in the document with the same value.
-func (d Document[V]) Contains(v V) Filter {
-	contains := condition(d.name, opContains, v)
+func (d Document[T, V]) Contains(v V) Cond[T] {
+	contains := condition[T](d.name, opContains, v)
 	return contains
 }
 
 // HasKey matches rows whose document has the top-level member key.
-func (d Document[V]) HasKey(key string) Filter {
-	hasKey := condition(d.name, opHasKey, key)
+func (d Document[T, V]) HasKey(key string) Cond[T] {
+	hasKey := condition[T](d.name, opHasKey, key)
 	return hasKey
 }
 
 // Null matches rows whose document is null.
-func (d Document[V]) Null() Filter {
-	null := isNull(d.name)
+func (d Document[T, V]) Null() Cond[T] {
+	null := isNull[T](d.name)
 	return null
 }
 
 // NotNull matches rows whose document is not null.
-func (d Document[V]) NotNull() Filter {
-	null := notNull(d.name)
+func (d Document[T, V]) NotNull() Cond[T] {
+	null := notNull[T](d.name)
 	return null
 }
 
-// Elements is a JSON array of objects whose element members the server
-// declares; Some and None test one element against a filter over them.
-type Elements[V any] struct{ Document[V] }
+// Elements is T's JSON array of objects whose element members the server
+// declares, with values of type V; Some and None test one element against
+// a condition of E, the element, whose fields are the element's members.
+type Elements[T, E, V any] struct{ Document[T, V] }
 
-// NewElements returns the element array named name.
-func NewElements[V any](name string) Elements[V] {
-	e := Elements[V]{NewDocument[V](name)}
+// NewElements returns T's element array named name.
+func NewElements[T, E, V any](name string) Elements[T, E, V] {
+	e := Elements[T, E, V]{NewDocument[T, V](name)}
 	return e
 }
 
-// Some matches rows with an element that f matches. f's fields are the
-// element's members.
-func (e Elements[V]) Some(f Filter) Filter {
-	some := nested(e.name, opSome, f)
+// Some matches rows with an element that c matches.
+func (e Elements[T, E, V]) Some(c Cond[E]) Cond[T] {
+	some := nested[T](e.name, opSome, c)
 	return some
 }
 
-// None matches rows with no element that f matches.
-func (e Elements[V]) None(f Filter) Filter {
-	none := nested(e.name, opNone, f)
+// None matches rows with no element that c matches.
+func (e Elements[T, E, V]) None(c Cond[E]) Cond[T] {
+	none := nested[T](e.name, opNone, c)
 	return none
 }
 
-// Relation is a to-many relation, has-many or many-to-many, whose target
-// keys have type K. Its key comparisons (Eq, In, Null, ...) ask whether a
-// related row has that key; Some and None filter by the target's fields.
-type Relation[K any] struct{ Field[K] }
+// Relation is T's to-many relation, has-many or many-to-many, to the rows
+// of R, whose keys have type K. Its key comparisons (Eq, In, Null, ...) ask
+// whether a related row has that key; Some and None filter by R's fields.
+type Relation[T, R, K any] struct{ Field[T, K] }
 
-// NewRelation returns the relation named name.
-func NewRelation[K any](name string) Relation[K] {
-	relation := Relation[K]{NewField[K](name)}
+// NewRelation returns T's relation to R named name.
+func NewRelation[T, R, K any](name string) Relation[T, R, K] {
+	relation := Relation[T, R, K]{NewField[T, K](name)}
 	return relation
 }
 
-// Some matches rows with a related row that f matches. f's fields are the
-// target's; the empty filter matches rows with any related row.
-func (r Relation[K]) Some(f Filter) Filter {
-	some := nested(r.name, opSome, f)
+// Some matches rows with a related row that c matches; the empty filter
+// matches rows with any related row.
+func (r Relation[T, R, K]) Some(c Cond[R]) Cond[T] {
+	some := nested[T](r.name, opSome, c)
 	return some
 }
 
-// None matches rows with no related row that f matches; the empty filter
+// None matches rows with no related row that c matches; the empty filter
 // matches rows with no related row.
-func (r Relation[K]) None(f Filter) Filter {
-	none := nested(r.name, opNone, f)
+func (r Relation[T, R, K]) None(c Cond[R]) Cond[T] {
+	none := nested[T](r.name, opNone, c)
 	return none
 }
 
 // Replace sets the relation's members to keys, as a JSON Patch operation.
-func (r Relation[K]) Replace(keys ...K) Operation {
+func (r Relation[T, R, K]) Replace(keys ...K) Operation {
 	operation := Replace(Pointer(r.name), list(keys))
 	return operation
 }
 
 // Add adds keys to the relation's members, as a JSON Patch operation.
-func (r Relation[K]) Add(keys ...K) Operation {
+func (r Relation[T, R, K]) Add(keys ...K) Operation {
 	operation := Add(Pointer(r.name), list(keys))
 	return operation
 }
 
 // Remove removes keys from the relation's members, as a JSON Patch
 // operation. Unlike Remove of a path, it carries the keys.
-func (r Relation[K]) Remove(keys ...K) Operation {
+func (r Relation[T, R, K]) Remove(keys ...K) Operation {
 	operation := valued(patchRemove, Pointer(r.name), list(keys))
 	return operation
 }
 
-// Reference is a to-one (belongs-to) relation whose target key has type K.
-// Is and IsNot filter by the target's fields.
-type Reference[K any] struct{ Field[K] }
+// Reference is T's to-one (belongs-to) relation to the rows of R, whose
+// key has type K. Is and IsNot filter by R's fields.
+type Reference[T, R, K any] struct{ Field[T, K] }
 
-// NewReference returns the reference named name.
-func NewReference[K any](name string) Reference[K] {
-	reference := Reference[K]{NewField[K](name)}
+// NewReference returns T's reference to R named name.
+func NewReference[T, R, K any](name string) Reference[T, R, K] {
+	reference := Reference[T, R, K]{NewField[T, K](name)}
 	return reference
 }
 
-// Is matches rows whose referenced row f matches. f's fields are the
-// target's.
-func (r Reference[K]) Is(f Filter) Filter {
-	matched := nested(r.name, opIs, f)
+// Is matches rows whose referenced row c matches.
+func (r Reference[T, R, K]) Is(c Cond[R]) Cond[T] {
+	matched := nested[T](r.name, opIs, c)
 	return matched
 }
 
-// IsNot matches rows whose referenced row f does not match, or that
+// IsNot matches rows whose referenced row c does not match, or that
 // reference none.
-func (r Reference[K]) IsNot(f Filter) Filter {
-	isNot := nested(r.name, opIsNot, f)
+func (r Reference[T, R, K]) IsNot(c Cond[R]) Cond[T] {
+	isNot := nested[T](r.name, opIsNot, c)
 	return isNot
 }

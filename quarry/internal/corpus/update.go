@@ -813,7 +813,7 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 	defer func() { require.NoError(t, tx.Rollback(ctx)) }()
 	scoped, err := r.In(tx)
 	require.NoError(t, err)
-	owners, err := scoped.Query(ctx, plan.Owner)
+	owners, err := scoped.QueryStatement(ctx, plan.Owner)
 	require.NoError(t, err)
 	require.Len(t, owners, 1)
 

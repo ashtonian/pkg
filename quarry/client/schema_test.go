@@ -83,7 +83,7 @@ func TestSchema_ExpandPerItem(t *testing.T) {
 	for _, tc := range corpus.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			schema := tc.schema()
-			params := ListParams{Expand: tc.Expand, PageSize: tc.PageSize}
+			params := ListParams[item]{Expand: tc.Expand, PageSize: tc.PageSize}
 			for relation := range tc.Relations {
 				got, err := schema.ExpandPerItem(relation, params)
 				if tc.Error == nil {
@@ -109,11 +109,11 @@ func TestSchema_ExpandPerItem(t *testing.T) {
 	}
 
 	bounded := corpus.Cases[0].schema()
-	got, err := bounded.ExpandPerItem("a", ListParams{Expand: []string{"a"}, PageSize: -1})
+	got, err := bounded.ExpandPerItem("a", ListParams[item]{Expand: []string{"a"}, PageSize: -1})
 	must(t, err)
 	check(t, 0, got, "a negative page is the server's to refuse")
 	unbounded := &Schema{Filter: bounded.Filter}
-	got, err = unbounded.ExpandPerItem("a", ListParams{Expand: []string{"a", "nope"}, PageSize: 100000})
+	got, err = unbounded.ExpandPerItem("a", ListParams[item]{Expand: []string{"a", "nope"}, PageSize: 100000})
 	must(t, err)
 	check(t, 0, got, "a schema without list bounds bounds no page")
 }
@@ -145,7 +145,7 @@ func TestSchema_RefusesListBoundsNoServerSends(t *testing.T) {
 			}
 			list := tt.list
 			built := &Schema{Resource: "owners", List: &list, Filter: &FilterSchema{Fields: map[string]FilterFieldSchema{"a": {Name: "a", Expandable: true, ExpandLimit: 20}}}}
-			_, err = built.ExpandPerItem("a", ListParams{Expand: []string{"a"}, PageSize: 10})
+			_, err = built.ExpandPerItem("a", ListParams[item]{Expand: []string{"a"}, PageSize: 10})
 			unexpected = err == nil || err.Error() != want
 			if unexpected {
 				t.Fatalf("a Schema built with %+v: got %v, want %s", tt.list, err, want)

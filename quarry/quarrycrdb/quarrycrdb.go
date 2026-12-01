@@ -282,7 +282,7 @@ func Observer(o quarry.Observer) Option {
 // the writer. Every write, every read in a transaction
 // (quarry.Resource.In), and every read that asks for the writer
 // (quarry.Primary) runs on New's pool, as do the catalog check and the
-// application's own statements (quarry.Resource.Query). A standby applies
+// application's own statements (quarry.Resource.QueryStatement). A standby applies
 // the primary's commits after they return, so a read there may miss the
 // caller's own last write: read that one with quarry.Primary. A follower
 // read of the writer's cluster needs no reader (FollowerRead). New checks

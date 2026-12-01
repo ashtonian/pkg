@@ -83,7 +83,7 @@ const (
 	// BuildUpdate, BuildUpdateBatch, Page and PagePointers. It needs a
 	// Dialect.
 	SQLBuilders Capabilities = 1 << iota
-	// Query runs a statement of the application's own (quarry.Resource.Query).
+	// Query runs a statement of the application's own (quarry.Resource.QueryStatement).
 	Query
 	// LanguageSearch narrows a list or a facets request by stemmed
 	// full-text search (filter.SearchModeLanguage). Substring search needs
@@ -424,7 +424,7 @@ type Expansion struct {
 }
 
 // QueryRequest is a statement of the application's own over the resource's
-// table, selecting its Columns (quarry.Resource.Query).
+// table, selecting its Columns (quarry.Resource.QueryStatement).
 type QueryRequest struct {
 	Resource *Resource
 	SQL      string

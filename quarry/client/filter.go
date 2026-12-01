@@ -13,9 +13,6 @@ var (
 	// ErrNegatedEmpty reports Not of the empty filter, which would match no
 	// row; the grammar cannot express that either.
 	ErrNegatedEmpty = errors.New("client: Not of the empty filter matches nothing")
-	// ErrElementCondition reports a comparison of an array's Element outside
-	// that array's Some or None, or a field's condition inside them.
-	ErrElementCondition = errors.New("client: an array element's conditions belong alone in the array's Some or None")
 	// ErrOperand reports an operand the grammar has no spelling for: a
 	// non-finite number, a distance that is not positive, a relative time
 	// finer than a second (ErrSubSecond), or a value encoding/json cannot
@@ -23,14 +20,18 @@ var (
 	ErrOperand = errors.New("client: an operand the grammar cannot express")
 )
 
-// Filter is a filter expression in quarry's request grammar, sent as a list's
-// filter parameter. The zero value matches every row. Filters are immutable:
-// field methods build conditions, and And, Or and Not combine them.
+// Cond is a filter expression over the rows of type T in quarry's request
+// grammar, sent as a list's filter parameter. The zero value matches every
+// row. Conditions are immutable: T's field handles build them, and And, Or
+// and Not combine conditions of one row type. A relation's Some and None,
+// and a reference's Is and IsNot, take conditions of the target's row; an
+// array's Some and None take conditions on its element (ArrayElement), which
+// name no field.
 //
-// A filter the grammar cannot express (an Or of nothing, Not of the empty
+// A condition the grammar cannot express (an Or of nothing, Not of the empty
 // filter, an operand with no spelling in it) carries its error from the
 // moment it is built, and encoding it returns that error.
-type Filter struct {
+type Cond[T any] struct {
 	n   *node
 	err error
 }
@@ -79,46 +80,22 @@ const (
 	opIntersects = "$intersects"
 )
 
-// IsZero reports whether f is the empty filter, which matches every row.
-func (f Filter) IsZero() bool {
-	isZero := f.n == nil && f.err == nil
+// IsZero reports whether c is the empty filter, which matches every row.
+func (c Cond[T]) IsZero() bool {
+	isZero := c.n == nil && c.err == nil
 	return isZero
 }
 
-// Err is the error f carries, if the grammar cannot express it.
-func (f Filter) Err() error { return f.err }
+// Err is the error c carries, if the grammar cannot express it.
+func (c Cond[T]) Err() error { return c.err }
 
-// MarshalJSON encodes f as a filter document: {} for the empty filter.
-func (f Filter) MarshalJSON() ([]byte, error) {
-	if f.err != nil {
-		return nil, f.err
+// MarshalJSON encodes c as a filter document: {} for the empty filter.
+func (c Cond[T]) MarshalJSON() ([]byte, error) {
+	if c.err != nil {
+		return nil, c.err
 	}
-	element, _ := f.n.conditions()
-	if element {
-		return nil, ErrElementCondition
-	}
-	data, err := json.Marshal(f.n.document())
+	data, err := json.Marshal(c.n.document())
 	return data, err
-}
-
-// conditions reports whether n's conditions include ones on an array's
-// element and ones on a field. Operands are not searched: a nested filter
-// was checked when it was nested.
-func (n *node) conditions() (element, field bool) {
-	if n == nil {
-		return false, false
-	}
-	switch n.op {
-	case opAnd, opOr, opNot:
-		for _, c := range n.children {
-			e, f := c.conditions()
-			element, field = element || e, field || f
-		}
-		return element, field
-	}
-	element = n.field == ""
-	field = n.field != ""
-	return element, field
 }
 
 func (n *node) document() any {
@@ -145,104 +122,100 @@ func (n *node) document() any {
 	return document
 }
 
-// And matches the rows every filter matches; And of no filters is the empty
-// filter. Nested Ands are flattened, so a filter built up in a loop stays
-// within the server's nesting depth.
-func And(filters ...Filter) Filter {
+// And matches the rows every condition matches; And of no conditions is the
+// empty filter. Nested Ands are flattened, so a filter built up in a loop
+// stays within the server's nesting depth.
+func And[T any](conds ...Cond[T]) Cond[T] {
 	var kept []*node
-	for _, f := range filters {
+	for _, c := range conds {
 		switch {
-		case f.err != nil:
-			return f
-		case f.n == nil:
+		case c.err != nil:
+			return c
+		case c.n == nil:
 			continue
-		case f.n.op == opAnd:
-			kept = append(kept, f.n.children...)
+		case c.n.op == opAnd:
+			kept = append(kept, c.n.children...)
 		default:
-			kept = append(kept, f.n)
+			kept = append(kept, c.n)
 		}
 	}
-	f := logical(opAnd, kept)
-	return f
+	and := logical[T](opAnd, kept)
+	return and
 }
 
-// Or matches the rows any filter matches. An Or holding the empty filter
-// matches every row; an Or of no filters is ErrEmptyOr. Nested Ors are
+// Or matches the rows any condition matches. An Or holding the empty filter
+// matches every row; an Or of no conditions is ErrEmptyOr. Nested Ors are
 // flattened, as And's are.
-func Or(filters ...Filter) Filter {
-	if len(filters) == 0 {
-		f := Filter{err: ErrEmptyOr}
-		return f
+func Or[T any](conds ...Cond[T]) Cond[T] {
+	if len(conds) == 0 {
+		invalid := Cond[T]{err: ErrEmptyOr}
+		return invalid
 	}
 	var kept []*node
 	matchesAll := false
-	for _, f := range filters {
+	for _, c := range conds {
 		switch {
-		case f.err != nil:
-			return f
-		case f.n == nil:
+		case c.err != nil:
+			return c
+		case c.n == nil:
 			matchesAll = true
-		case f.n.op == opOr:
-			kept = append(kept, f.n.children...)
+		case c.n.op == opOr:
+			kept = append(kept, c.n.children...)
 		default:
-			kept = append(kept, f.n)
+			kept = append(kept, c.n)
 		}
 	}
 	if matchesAll {
-		return Filter{}
+		return Cond[T]{}
 	}
-	f := logical(opOr, kept)
-	return f
+	or := logical[T](opOr, kept)
+	return or
 }
 
-// Not matches the rows f does not. Not of the empty filter is
+// Not matches the rows c does not. Not of the empty filter is
 // ErrNegatedEmpty.
-func Not(f Filter) Filter {
+func Not[T any](c Cond[T]) Cond[T] {
 	switch {
-	case f.err != nil:
-		return f
-	case f.n == nil:
-		invalid := Filter{err: ErrNegatedEmpty}
+	case c.err != nil:
+		return c
+	case c.n == nil:
+		invalid := Cond[T]{err: ErrNegatedEmpty}
 		return invalid
 	}
-	negated := Filter{n: &node{op: opNot, children: []*node{f.n}}}
+	negated := Cond[T]{n: &node{op: opNot, children: []*node{c.n}}}
 	return negated
 }
 
-func logical(op string, children []*node) Filter {
+func logical[T any](op string, children []*node) Cond[T] {
 	switch len(children) {
 	case 0:
-		return Filter{}
+		return Cond[T]{}
 	case 1:
-		f := Filter{n: children[0]}
-		return f
+		only := Cond[T]{n: children[0]}
+		return only
 	}
-	f := Filter{n: &node{op: op, children: children}}
-	return f
+	combined := Cond[T]{n: &node{op: op, children: children}}
+	return combined
 }
 
-func condition(field, op string, operand any) Filter {
+func condition[T any](field, op string, operand any) Cond[T] {
 	raw, err := json.Marshal(operand)
 	if err != nil {
-		f := Filter{err: fmt.Errorf("%w: %s %s: %w", ErrOperand, field, op, err)}
-		return f
-	}
-	f := Filter{n: &node{field: field, op: op, operand: raw}}
-	return f
-}
-
-// nested is a condition whose operand is a filter over a relation's target
-// or a document array's elements.
-func nested(field, op string, f Filter) Filter {
-	if f.err != nil {
-		return f
-	}
-	element, _ := f.n.conditions()
-	if element {
-		invalid := Filter{err: ErrElementCondition}
+		invalid := Cond[T]{err: fmt.Errorf("%w: %s %s: %w", ErrOperand, field, op, err)}
 		return invalid
 	}
-	matched := condition(field, op, f)
+	c := Cond[T]{n: &node{field: field, op: op, operand: raw}}
+	return c
+}
+
+// nested is a condition on T's field whose operand is a condition of R: a
+// related row, a document array's element or a scalar array's element.
+func nested[T, R any](field, op string, c Cond[R]) Cond[T] {
+	if c.err != nil {
+		invalid := Cond[T]{err: c.err}
+		return invalid
+	}
+	matched := condition[T](field, op, c)
 	return matched
 }
 

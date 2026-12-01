@@ -516,7 +516,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				return err
 			}},
 			{"a query", "query", func(ctx context.Context) error {
-				_, err := missing.Query(ctx, quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(missing.Columns()) + ` FROM "exec_missing"`})
+				_, err := missing.QueryStatement(ctx, quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(missing.Columns()) + ` FROM "exec_missing"`})
 				return err
 			}},
 			{"an update's owner", "owner", func(ctx context.Context) error {

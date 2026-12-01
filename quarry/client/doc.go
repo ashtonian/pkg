@@ -7,25 +7,27 @@
 // library, so an SDK built on it depends on no server code.
 //
 // A catalog of typed fields per resource, usually generated, names the
-// fields and fixes their operand types, so a misspelt field or an operand of
-// the wrong type does not compile:
+// fields and fixes their operand types and the row type they belong to, so
+// a misspelt field, an operand of the wrong type and a condition on another
+// resource's field do not compile:
 //
 //	var Devices = struct {
-//		Name     client.SortableText
-//		Enabled  client.Field[bool]
-//		LastSeen client.SortableTime
-//	}{client.NewSortableText("name"), client.NewField[bool]("enabled"), client.NewSortableTime("last_seen")}
+//		Name     client.SortableText[Device]
+//		Enabled  client.Field[Device, bool]
+//		LastSeen client.SortableTime[Device]
+//	}{client.NewSortableText[Device]("name"), client.NewField[Device, bool]("enabled"), client.NewSortableTime[Device]("last_seen")}
 //
-//	q, err := client.ListParams{
+//	q, err := client.ListParams[Device]{
 //		Filter: client.And(Devices.Name.Like("pump-%"), Devices.LastSeen.Gte(client.Ago(24*time.Hour))),
-//		Sort:   client.Sort{Devices.LastSeen.Desc()},
+//		Sort:   client.Sort[Device]{Devices.LastSeen.Desc()},
 //	}.Values()
 //
 // The field types follow the operators each value type can declare; the
-// server still refuses an operator a field does not allow. The client
-// refuses only what the grammar cannot express, where the filter is built:
-// an Or of nothing, Not of the empty filter, an array element's condition
-// outside its array, and an operand with no spelling (a non-finite number, a
+// server still refuses an operator a field does not allow. An array
+// element's conditions are of their own row type (ArrayElement), which only
+// the array's Some and None take. The client refuses only what the grammar
+// cannot express, where the filter is built: an Or of nothing, Not of the
+// empty filter, and an operand with no spelling (a non-finite number, a
 // distance that is not positive, a relative time finer than a second).
 //
 // The routes are those quarry/exchange builds (exchange.Routes): a list is a

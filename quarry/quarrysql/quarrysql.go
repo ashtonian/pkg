@@ -196,7 +196,7 @@ func Observer(o quarry.Observer) Option {
 // Every write, every read in a transaction (quarry.Resource.In), and every
 // read that asks for the writer (quarry.Primary) runs on New's database,
 // as do the catalog check and the application's own statements
-// (quarry.Resource.Query). In WAL mode (journal_mode=WAL) a read never
+// (quarry.Resource.QueryStatement). In WAL mode (journal_mode=WAL) a read never
 // waits for the writer, nor the writer for a read, so several readers read
 // beside the one writer connection (max_open_conns 1) while it writes, and
 // see every write it committed; in the default rollback journal a read

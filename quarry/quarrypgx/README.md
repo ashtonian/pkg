@@ -56,7 +56,7 @@ sequenceDiagram
 - `Open(ctx, cfg, opts...)` — a pool from `Config` and the provider on it; `Choice(cfg, opts...)` is the same for `quarryprovider.Open`.
 - `New(ctx, pool, opts...)` — the provider over a pool; `Collation`, `ContainmentMaxValues`, `SettleTimeout`, `CatalogTimeout`, `SkipCatalogCheck` and `Observer` configure it.
 - `Tx(tx)` — the application's own `pgx.Tx` as a `*quarry.Tx` for `Resource.In`.
-- Every call on a resource built on the provider: `List`, `Facets`, `Get`, `GetPartial`, `GetMany`, `Query`, `Create`, `Replace`, `Update`, `UpdateBatch`, `Delete`, `Restore`, and `Provider.Begin`.
+- Every call on a resource built on the provider: `List`, `Facets`, `Get`, `GetPartial`, `GetMany`, `QueryStatement`, `Create`, `Replace`, `Update`, `UpdateBatch`, `Delete`, `Restore`, and `Provider.Begin`.
 - `Provider.Check(ctx, tables...)` — the resources' declared column types and unique constraints against PostgreSQL's catalog, in one batch for every resource not yet checked (a statement of the columns, `catalog`, and one of the unique indexes, `constraints`), and the catalog of `tables`, a policy's lookup tables no resource names; a resource's first request checks it when `Check` has not ([the catalog check](../docs/operations.md#the-catalog-check)).
 
 **Exit points**
@@ -140,7 +140,7 @@ What each path needs of the connection, and so of a pooler between the provider 
 
 | Path | Runs as | Needs | PgBouncer statement mode |
 |---|---|---|---|
-| `List`, `ListPartial`, `Facets`, `Query` | One batch, or two for a list with includes; no transaction | Nothing: each statement reads its own snapshot | Runs |
+| `List`, `ListPartial`, `Facets`, `QueryStatement` | One batch, or two for a list with includes; no transaction | Nothing: each statement reads its own snapshot | Runs |
 | `List` with `quarry.OneSnapshot()` | `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` leading the first batch, `COMMIT` ending the last | One server connection for the transaction | Refused before anything is sent (`quarry.ErrUnsupported`) |
 | `Create`, `Replace`, `Update`, `UpdateBatch`, `Delete`, `Restore` | `BEGIN`, its batches, `COMMIT` | One server connection for the transaction: an update's `Current` and a delete's `lock` hold every target through the later sends, which keeps an update's changed and unchanged split exact | Refused at `begin` |
 
@@ -155,7 +155,7 @@ Use a direct connection or a pooler in transaction (or session) mode for the sec
 
 ## Read replicas
 
-A provider opened with a reader (`Reader`, or `reader.dsn` through `Open`) runs every read outside a transaction on the reader's pool: `List`, `ListPartial`, `Facets`, `Get`, `GetPartial` and `GetMany`, their includes and expansions, and a one-snapshot list's `REPEATABLE READ READ ONLY` transaction (`quarry.OneSnapshot`), which a hot standby serves. Everything else runs on the pool `New` was given: every write, every request in a transaction the resource runs in (`In`, `Provider.Transact`), the application's own statements (`Query`), the catalog check, and a read that asks for the writer with `quarry.Primary()`. A write is therefore never sent to the reader, whose sessions may refuse every write (`default_transaction_read_only`), as a standby's do.
+A provider opened with a reader (`Reader`, or `reader.dsn` through `Open`) runs every read outside a transaction on the reader's pool: `List`, `ListPartial`, `Facets`, `Get`, `GetPartial` and `GetMany`, their includes and expansions, and a one-snapshot list's `REPEATABLE READ READ ONLY` transaction (`quarry.OneSnapshot`), which a hot standby serves. Everything else runs on the pool `New` was given: every write, every request in a transaction the resource runs in (`In`, `Provider.Transact`), the application's own statements (`QueryStatement`), the catalog check, and a read that asks for the writer with `quarry.Primary()`. A write is therefore never sent to the reader, whose sessions may refuse every write (`default_transaction_read_only`), as a standby's do.
 
 A replica applies the primary's commits after they return, so a read on it may miss a write committed a moment before, the caller's own included. Read what must follow a write with `quarry.Primary()` (`devices.Get(ctx, req, key, scope, quarry.Primary())`), or in the write's transaction. The reader's lag is the replica's (`pg_stat_replication.replay_lag` on the primary); quarry neither measures nor bounds it.
 

@@ -11,13 +11,13 @@ import (
 // A Quoted operand travels as encoding/json writes a json:",string" field,
 // exactly past 2^53 and at both 64-bit ends.
 func TestQuoted_EncodesAsJSONText(t *testing.T) {
-	id := NewOrdered[Quoted[int64]]("id")
+	id := NewOrdered[item, Quoted[int64]]("id")
 	check(t, `{"id":{"$eq":"9223372036854775807"}}`, encode(t, id.Eq(Quote(int64(math.MaxInt64)))))
 	check(t, `{"id":{"$gt":"-9223372036854775808"}}`, encode(t, id.Gt(Quote(int64(math.MinInt64)))))
 	check(t, `{"id":{"$in":["1","9007199254740993"]}}`, encode(t, id.In(Quote(int64(1)), Quote(int64(9007199254740993)))))
-	check(t, `{"big":{"$eq":"18446744073709551615"}}`, encode(t, NewField[Quoted[uint64]]("big").Eq(Quote(uint64(math.MaxUint64)))))
-	check(t, `{"on":{"$eq":"true"}}`, encode(t, NewField[Quoted[bool]]("on").Eq(Quote(true))))
-	check(t, `{"ratio":{"$eq":"0.5"}}`, encode(t, NewOrdered[Quoted[float64]]("ratio").Eq(Quote(0.5))))
+	check(t, `{"big":{"$eq":"18446744073709551615"}}`, encode(t, NewField[item, Quoted[uint64]]("big").Eq(Quote(uint64(math.MaxUint64)))))
+	check(t, `{"on":{"$eq":"true"}}`, encode(t, NewField[item, Quoted[bool]]("on").Eq(Quote(true))))
+	check(t, `{"ratio":{"$eq":"0.5"}}`, encode(t, NewOrdered[item, Quoted[float64]]("ratio").Eq(Quote(0.5))))
 
 	type patch struct {
 		ID  Nullable[Quoted[int64]] `json:"id,omitzero"`

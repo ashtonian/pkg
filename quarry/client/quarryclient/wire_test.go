@@ -202,11 +202,11 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	items := newClient[wireItem, wireItemCreate, wireItemPatch](t, api, "wire_items")
 	ctx := t.Context()
 
-	name := client.NewSortableText(wire.Sort)
-	filtered := client.ListParams{Filter: name.Ne("echo"), Sort: client.Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: client.TotalExact}
+	name := client.NewSortableText[wireItem](wire.Sort)
+	filtered := client.ListParams[wireItem]{Filter: name.Ne("echo"), Sort: client.Sort[wireItem]{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: client.TotalExact}
 
 	t.Run("a walk follows the decoded cursors", func(t *testing.T) {
-		walk := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
+		walk := client.ListParams[wireItem]{Sort: client.Sort[wireItem]{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
 		var pages []client.Page[wireItem]
 		for page, err := range items.Pages(ctx, walk) {
 			must(t, err)
@@ -249,12 +249,11 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		}
 		masked := filtered
 		masked.Fields = []string{"name"}
-		maskedItems := newClient[named, wireItemCreate, wireItemPatch](t, api, "wire_items")
-		narrow, err := maskedItems.List(ctx, masked)
+		narrow, err := items.ListInto[named](ctx, masked)
 		must(t, err)
 		check(t, "delta", narrow.Items[0].Name)
 
-		empty, err := items.List(ctx, client.ListParams{Filter: client.NewField[string]("id").Eq("zz"), IncludeTotal: client.TotalExact, Include: []string{"tags"}, Facets: []string{"name"}})
+		empty, err := items.List(ctx, client.ListParams[wireItem]{Filter: client.NewField[wireItem, string]("id").Eq("zz"), IncludeTotal: client.TotalExact, Include: []string{"tags"}, Facets: []string{"name"}})
 		must(t, err)
 		if empty.Items == nil || len(empty.Items) != 0 {
 			t.Errorf("a list that matches nothing answers items %#v, want []", empty.Items)
@@ -276,7 +275,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	})
 
 	t.Run("a list's expansions", func(t *testing.T) {
-		expanded := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
+		expanded := client.ListParams[wireItem]{Sort: client.Sort[wireItem]{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
 		q, err := expanded.Values()
 		must(t, err)
 		getURL := srv.URL + "/wire_items?" + q.Encode()
@@ -300,8 +299,8 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	})
 
 	t.Run("facets are a list for no rows", func(t *testing.T) {
-		params := FacetParams{Filter: name.Ne("echo"), Facets: []string{"name"}}
-		q, err := client.ListParams{Filter: params.Filter, Facets: params.Facets, NoRows: true}.Values()
+		params := FacetParams[wireItem]{Filter: name.Ne("echo"), Facets: []string{"name"}}
+		q, err := client.ListParams[wireItem]{Filter: params.Filter, Facets: params.Facets, NoRows: true}.Values()
 		must(t, err)
 		getURL := srv.URL + "/wire_items?" + q.Encode()
 		for limit, exchange := range map[int]string{len(getURL) - 1: "facets_post", len(getURL): "facets"} {
@@ -361,14 +360,14 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		must(t, err)
 		checkJSON(t, string(wire.Exchanges["schema_view"].Response.Body), encode(t, doc))
 
-		env := client.NewSortableText("labels.env")
-		page, err := viewed.List(ctx, client.ListParams{Filter: env.In("prod", "test"), Sort: client.Sort{env.Desc()}, Facets: []string{"labels.env"}})
+		env := client.NewSortableText[wireItem]("labels.env")
+		page, err := viewed.List(ctx, client.ListParams[wireItem]{Filter: env.In("prod", "test"), Sort: client.Sort[wireItem]{env.Desc()}, Facets: []string{"labels.env"}})
 		must(t, err)
 		checkJSON(t, string(wire.Exchanges["list_view"].Response.Body), encode(t, page))
 	})
 
 	t.Run("a refused list is its coded error", func(t *testing.T) {
-		_, err := items.List(ctx, client.ListParams{Filter: client.NewField[int]("nope").Eq(1)})
+		_, err := items.List(ctx, client.ListParams[wireItem]{Filter: client.NewField[wireItem, int]("nope").Eq(1)})
 		checkErrorIs(t, err, client.CodeUnknownField)
 		refused := errorAs[*client.Error](t, err)
 		check(t, http.StatusUnprocessableEntity, refused.Status)

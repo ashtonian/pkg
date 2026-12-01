@@ -12,28 +12,48 @@ import (
 	"github.com/ashtonian/pkg/quarry/client"
 )
 
+// Device and Tag are rows as an SDK declares them, for a device resource
+// and the tags it relates to.
+type (
+	Device struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	Tag struct {
+		Label string `json:"label"`
+	}
+)
+
 // A generated SDK declares one catalog per resource; this is a hand-written
-// one for a device resource.
+// one for the device resource. Its handles build conditions of a Device, so
+// a list of devices takes no condition on a tag's fields but through Tags.
 var Devices = struct {
-	Name     client.SortableText
-	Enabled  client.Field[bool]
-	LastSeen client.SortableTime
-	Tags     client.Relation[string]
+	Name     client.SortableText[Device]
+	Enabled  client.Field[Device, bool]
+	LastSeen client.SortableTime[Device]
+	Tags     client.Relation[Device, Tag, string]
 }{
-	Name:     client.NewSortableText("name"),
-	Enabled:  client.NewField[bool]("enabled"),
-	LastSeen: client.NewSortableTime("last_seen"),
-	Tags:     client.NewRelation[string]("tags"),
+	Name:     client.NewSortableText[Device]("name"),
+	Enabled:  client.NewField[Device, bool]("enabled"),
+	LastSeen: client.NewSortableTime[Device]("last_seen"),
+	Tags:     client.NewRelation[Device, Tag, string]("tags"),
 }
 
 func Example() {
-	params := client.ListParams{
+	// The tag resource's catalog: its handles build conditions of a Tag,
+	// which a device's Tags relation takes.
+	tags := struct {
+		Label client.Text[Tag]
+	}{client.NewText[Tag]("label")}
+
+	params := client.ListParams[Device]{
 		Filter: client.And(
 			Devices.Name.Like("pump-%"),
 			Devices.Enabled.Eq(true),
 			Devices.LastSeen.Gte(client.Ago(24*time.Hour)),
+			Devices.Tags.None(tags.Label.Eq("retired")),
 		),
-		Sort:     client.Sort{Devices.LastSeen.Desc(), Devices.Name.Asc()},
+		Sort:     client.Sort[Device]{Devices.LastSeen.Desc(), Devices.Name.Asc()},
 		PageSize: 50,
 	}
 	q, err := params.Values()
@@ -44,7 +64,7 @@ func Example() {
 	fmt.Println(q.Get("filter"))
 	fmt.Println(q.Get("sort"))
 	// Output:
-	// {"$and":[{"name":{"$like":"pump-%"}},{"enabled":{"$eq":true}},{"last_seen":{"$gte":"now-1d"}}]}
+	// {"$and":[{"name":{"$like":"pump-%"}},{"enabled":{"$eq":true}},{"last_seen":{"$gte":"now-1d"}},{"tags":{"$none":{"label":{"$eq":"retired"}}}}]}
 	// -last_seen,name
 }
 
@@ -78,10 +98,6 @@ func ExampleRelation_Add() {
 }
 
 func ExamplePage() {
-	type Device struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
 	answer := `{"items":[{"id":"d1","name":"pump-1"}],"page_info":{"has_next_page":true,"has_prev_page":false,"end_cursor":"c1"},"_relations":{"tags":{"d1":["outdoor"]}}}`
 	var page client.Page[Device]
 	err := json.Unmarshal([]byte(answer), &page)
@@ -92,7 +108,7 @@ func ExamplePage() {
 	fmt.Println(page.Items[0].Name, page.Relations["tags"]["d1"])
 
 	// The next page: the same parameters with the page's end cursor.
-	params := client.ListParams{Sort: client.Sort{Devices.Name.Asc()}, PageSize: 1}
+	params := client.ListParams[Device]{Sort: client.Sort[Device]{Devices.Name.Asc()}, PageSize: 1}
 	if page.PageInfo.HasNextPage {
 		params.Cursor = page.PageInfo.EndCursor
 	}

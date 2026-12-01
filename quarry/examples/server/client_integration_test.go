@@ -44,18 +44,18 @@ var linenShirt = newProduct{ID: "p14", SupplierID: "s02", Name: "Linen Shirt", C
 
 // productFields is the products' catalog, as a generator emits it.
 type productFields struct {
-	Name      client.SortableText
-	Category  client.Field[string]
-	Price     client.SortableOrdered[float64]
-	CreatedAt client.SortableTime
+	Name      client.SortableText[Product]
+	Category  client.Field[Product, string]
+	Price     client.SortableOrdered[Product, float64]
+	CreatedAt client.SortableTime[Product]
 }
 
 func productCatalog() productFields {
 	return productFields{
-		Name:      client.NewSortableText("name"),
-		Category:  client.NewField[string]("category"),
-		Price:     client.NewSortableOrdered[float64]("price"),
-		CreatedAt: client.NewSortableTime("created_at"),
+		Name:      client.NewSortableText[Product]("name"),
+		Category:  client.NewField[Product, string]("category"),
+		Price:     client.NewSortableOrdered[Product, float64]("price"),
+		CreatedAt: client.NewSortableTime[Product]("created_at"),
 	}
 }
 
@@ -91,7 +91,7 @@ func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
 	require.NoError(t, err)
 	products, err := quarryclient.NewClient[Product, newProduct, productPatch](api, "products")
 	require.NoError(t, err)
-	page, err := products.List(t.Context(), client.ListParams{PageSize: 1})
+	page, err := products.List(t.Context(), client.ListParams[Product]{PageSize: 1})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1)
 
@@ -109,7 +109,7 @@ func TestClient_WalksThePagesOnEitherTransport(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
 		f := productCatalog()
-		params := client.ListParams{Filter: f.Category.Eq("books"), Sort: client.Sort{f.Price.Desc()}, PageSize: 2, IncludeTotal: client.TotalExact}
+		params := client.ListParams[Product]{Filter: f.Category.Eq("books"), Sort: client.Sort[Product]{f.Price.Desc()}, PageSize: 2, IncludeTotal: client.TotalExact}
 		for _, bound := range []int{0, 1} {
 			var names []string
 			for page, err := range productsAt(t, srv, quarryclient.Config{MaxURLLength: bound}).Pages(t.Context(), params) {
@@ -129,11 +129,11 @@ func TestClient_CountsFacets(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		products := productsAt(t, b.server(t), quarryclient.Config{})
 		f := productCatalog()
-		counts, err := products.Facets(t.Context(), quarryclient.FacetParams{Facets: []string{"category"}, Filter: f.Price.Lte(50)})
+		counts, err := products.Facets(t.Context(), quarryclient.FacetParams[Product]{Facets: []string{"category"}, Filter: f.Price.Lte(50)})
 		require.NoError(t, err)
 		assert.Equal(t, []client.FacetBucket{{Key: "books", Count: 3}, {Key: "electronics", Count: 2}, {Key: "clothing", Count: 1}}, counts.Facets["category"])
 
-		page, err := products.List(t.Context(), client.ListParams{Filter: f.Price.Lte(50), Facets: []string{"category"}, PageSize: 1})
+		page, err := products.List(t.Context(), client.ListParams[Product]{Filter: f.Price.Lte(50), Facets: []string{"category"}, PageSize: 1})
 		require.NoError(t, err)
 		assert.Equal(t, counts.Facets, page.Facets, "a page carries the counts of the whole matched population")
 	})
@@ -185,9 +185,9 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		assert.Equal(t, []string{"id"}, doc.Key)
 		assert.Contains(t, doc.Filter.Fields["name"].Operators, "ilike")
 
-		_, err = products.List(ctx, client.ListParams{Filter: client.NewField[string]("colour").Eq("red")})
+		_, err = products.List(ctx, client.ListParams[Product]{Filter: client.NewField[Product, string]("colour").Eq("red")})
 		assert.ErrorIs(t, err, client.CodeUnknownField)
-		_, err = products.List(ctx, client.ListParams{Filter: productCatalog().Name.Gt("a")})
+		_, err = products.List(ctx, client.ListParams[Product]{Filter: productCatalog().Name.Gt("a")})
 		assert.ErrorIs(t, err, client.CodeInvalidOperator)
 
 		list, err := apiAt(t, srv, "/api", quarryclient.Config{}).Schemas(ctx)

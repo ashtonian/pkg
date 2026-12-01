@@ -404,12 +404,12 @@ func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (m
 	return facets, nil
 }
 
-// Query runs st, a statement of the application's own over the resource's
-// table that selects Columns, in the provider's dialect, and returns its
-// rows scanned through the row contract (RowScanner). A row that fails to
-// scan yields no rows at all. A provider that runs no SQL refuses it
-// (ErrUnsupported).
-func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
+// QueryStatement runs st, a statement of the application's own over the
+// resource's table that selects Columns, in the provider's dialect, and
+// returns its rows scanned through the row contract (RowScanner). A row
+// that fails to scan yields no rows at all. A provider that runs no SQL
+// refuses it (ErrUnsupported).
+func (r *Resource[T]) QueryStatement(ctx context.Context, st Statement) ([]T, error) {
 	err := r.provider.supports(r.table, backend.Query)
 	if err != nil {
 		return nil, err

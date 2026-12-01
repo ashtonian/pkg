@@ -250,8 +250,8 @@ type wireItem struct {
 // request, and the walk ends where the recording does.
 func TestWire_WalkFollowsTheDecodedCursors(t *testing.T) {
 	wire := readWire(t)
-	name := NewSortableText(wire.Sort)
-	walk := ListParams{Sort: Sort{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
+	name := NewSortableText[item](wire.Sort)
+	walk := ListParams[item]{Sort: Sort[item]{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
 	var pages []Page[wireItem]
 	for i, c := range wire.List {
 		q, err := walk.Values()
@@ -296,24 +296,24 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		}
 		return c
 	}
-	name := NewSortableText("name")
-	env := NewSortableText("labels.env")
-	filtered := ListParams{Filter: name.Ne("echo"), Sort: Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: TotalExact}
+	name := NewSortableText[item]("name")
+	env := NewSortableText[item]("labels.env")
+	filtered := ListParams[item]{Filter: name.Ne("echo"), Sort: Sort[item]{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: TotalExact}
 	estimated := filtered
 	estimated.IncludeTotal = TotalEstimated
 	masked := filtered
 	masked.Fields = []string{"name"}
-	expanded := ListParams{Sort: Sort{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
-	queries := map[string]ListParams{
+	expanded := ListParams[item]{Sort: Sort[item]{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
+	queries := map[string]ListParams[item]{
 		"list_total":     filtered,
 		"list_estimated": estimated,
 		"list_masked":    masked,
 		"list_expanded":  expanded,
-		"list_empty":     {Filter: NewField[string]("id").Eq("zz"), IncludeTotal: TotalExact, Include: []string{"tags"}, Facets: []string{"name"}},
+		"list_empty":     {Filter: NewField[item, string]("id").Eq("zz"), IncludeTotal: TotalExact, Include: []string{"tags"}, Facets: []string{"name"}},
 		"facets":         {Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true},
-		"error":          {Filter: NewField[int]("nope").Eq(1)},
+		"error":          {Filter: NewField[item, int]("nope").Eq(1)},
 		// A view's path is a field of the view's catalog like any other.
-		"list_view": {Filter: env.In("prod", "test"), Sort: Sort{env.Desc()}, Facets: []string{"labels.env"}},
+		"list_view": {Filter: env.In("prod", "test"), Sort: Sort[item]{env.Desc()}, Facets: []string{"labels.env"}},
 	}
 	for exchange, params := range queries {
 		q, err := params.Values()
@@ -330,8 +330,8 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		check(t, call(exchange).Request.Query.Encode(), params.Values().Encode(), exchange)
 	}
 
-	facets := ListParams{Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true}
-	for exchange, params := range map[string]ListParams{"list_post": filtered, "list_expanded_post": expanded, "facets_post": facets} {
+	facets := ListParams[item]{Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true}
+	for exchange, params := range map[string]ListParams[item]{"list_post": filtered, "list_expanded_post": expanded, "facets_post": facets} {
 		body, err := params.Body()
 		must(t, err)
 		post := call(exchange).Request

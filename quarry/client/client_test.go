@@ -10,17 +10,20 @@ import (
 	"time"
 )
 
-func TestFilter_EncodesEachOperator(t *testing.T) {
-	name, count := NewText("name"), NewOrdered[int]("count")
-	meta := NewDocument[map[string]any]("meta")
-	parts, owner := NewRelation[string]("parts"), NewReference[string]("owner")
-	loc := NewGeo("loc")
+// item is the row the tests' handles belong to, its own relations' target.
+type item struct{}
+
+func TestCond_EncodesEachOperator(t *testing.T) {
+	name, count := NewText[item]("name"), NewOrdered[item, int]("count")
+	meta := NewDocument[item, map[string]any]("meta")
+	parts, owner := NewRelation[item, item, string]("parts"), NewReference[item, item, string]("owner")
+	loc := NewGeo[item]("loc")
 	tests := []struct {
 		name string
-		f    Filter
+		f    Cond[item]
 		want string
 	}{
-		{"empty", Filter{}, `{}`},
+		{"empty", Cond[item]{}, `{}`},
 		{"eq", name.Eq("a"), `{"name":{"$eq":"a"}}`},
 		{"ne", count.Ne(1), `{"count":{"$ne":1}}`},
 		{"in", name.In("a", "b"), `{"name":{"$in":["a","b"]}}`},
@@ -39,7 +42,7 @@ func TestFilter_EncodesEachOperator(t *testing.T) {
 		{"document contains", meta.Contains(map[string]any{"env": "prod"}), `{"meta":{"$contains":{"env":"prod"}}}`},
 		{"has key", meta.HasKey("env"), `{"meta":{"$has_key":"env"}}`},
 		{"some", parts.Some(name.Eq("a")), `{"parts":{"$some":{"name":{"$eq":"a"}}}}`},
-		{"none of any", parts.None(Filter{}), `{"parts":{"$none":{}}}`},
+		{"none of any", parts.None(Cond[item]{}), `{"parts":{"$none":{}}}`},
 		{"is", owner.Is(name.Eq("a")), `{"owner":{"$is":{"name":{"$eq":"a"}}}}`},
 		{"is not", owner.IsNot(name.Eq("a")), `{"owner":{"$is_not":{"name":{"$eq":"a"}}}}`},
 		{"near", loc.Near(Point{Lat: 1, Lon: 2}, 1500.5), `{"loc":{"$near":{"lat":1,"lon":2,"distance":"1500.5m"}}}`},
@@ -54,20 +57,20 @@ func TestFilter_EncodesEachOperator(t *testing.T) {
 	}
 }
 
-func TestFilter_AndOrFlattenAndDropTheEmptyFilter(t *testing.T) {
-	a, b, c := NewField[int]("a").Eq(1), NewField[int]("b").Eq(2), NewField[int]("c").Eq(3)
+func TestCond_AndOrFlattenAndDropTheEmptyFilter(t *testing.T) {
+	a, b, c := NewField[item, int]("a").Eq(1), NewField[item, int]("b").Eq(2), NewField[item, int]("c").Eq(3)
 	tests := []struct {
 		name string
-		f    Filter
+		f    Cond[item]
 		want string
 	}{
-		{"and of nothing matches everything", And(), `{}`},
-		{"and drops empty filters", And(Filter{}, a, Filter{}), `{"a":{"$eq":1}}`},
+		{"and of nothing matches everything", And[item](), `{}`},
+		{"and drops empty filters", And(Cond[item]{}, a, Cond[item]{}), `{"a":{"$eq":1}}`},
 		{"nested ands flatten", And(And(a, b), c), `{"$and":[{"a":{"$eq":1}},{"b":{"$eq":2}},{"c":{"$eq":3}}]}`},
 		{"an and built in a loop stays flat", loopAnd(a, b, c), `{"$and":[{"a":{"$eq":1}},{"b":{"$eq":2}},{"c":{"$eq":3}}]}`},
 		{"or of one is that filter", Or(a), `{"a":{"$eq":1}}`},
 		{"nested ors flatten", Or(a, Or(b, c)), `{"$or":[{"a":{"$eq":1}},{"b":{"$eq":2}},{"c":{"$eq":3}}]}`},
-		{"an or holding the empty filter matches everything", Or(a, Filter{}), `{}`},
+		{"an or holding the empty filter matches everything", Or(a, Cond[item]{}), `{}`},
 		{"and inside or keeps its grouping", Or(And(a, b), c), `{"$or":[{"$and":[{"a":{"$eq":1}},{"b":{"$eq":2}}]},{"c":{"$eq":3}}]}`},
 	}
 	for _, tt := range tests {
@@ -77,28 +80,28 @@ func TestFilter_AndOrFlattenAndDropTheEmptyFilter(t *testing.T) {
 	}
 }
 
-func loopAnd(filters ...Filter) Filter {
-	var f Filter
-	for _, next := range filters {
-		f = And(f, next)
+func loopAnd(conds ...Cond[item]) Cond[item] {
+	var c Cond[item]
+	for _, next := range conds {
+		c = And(c, next)
 	}
-	return f
+	return c
 }
 
-func TestFilter_CarriesWhatTheGrammarCannotSay(t *testing.T) {
-	a := NewField[int]("a").Eq(1)
+func TestCond_CarriesWhatTheGrammarCannotSay(t *testing.T) {
+	a := NewField[item, int]("a").Eq(1)
 	tests := []struct {
 		name string
-		f    Filter
+		f    Cond[item]
 		want error
 	}{
-		{"or of nothing", Or(), ErrEmptyOr},
-		{"not of everything", Not(Filter{}), ErrNegatedEmpty},
-		{"inside and", And(a, Or()), ErrEmptyOr},
-		{"inside or beside the empty filter", Or(Filter{}, Not(Filter{})), ErrNegatedEmpty},
-		{"inside not", Not(Or()), ErrEmptyOr},
-		{"inside some", NewRelation[string]("parts").Some(Or()), ErrEmptyOr},
-		{"inside elements", NewElements[[]int]("lines").None(Not(Filter{})), ErrNegatedEmpty},
+		{"or of nothing", Or[item](), ErrEmptyOr},
+		{"not of everything", Not(Cond[item]{}), ErrNegatedEmpty},
+		{"inside and", And(a, Or[item]()), ErrEmptyOr},
+		{"inside or beside the empty filter", Or(Cond[item]{}, Not(Cond[item]{})), ErrNegatedEmpty},
+		{"inside not", Not(Or[item]()), ErrEmptyOr},
+		{"inside some", NewRelation[item, item, string]("parts").Some(Or[item]()), ErrEmptyOr},
+		{"inside elements", NewElements[item, item, []int]("lines").None(Not(Cond[item]{})), ErrNegatedEmpty},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -111,24 +114,24 @@ func TestFilter_CarriesWhatTheGrammarCannotSay(t *testing.T) {
 }
 
 func TestArray_EncodesElementConditions(t *testing.T) {
-	tags, sizes, flags := NewTextArray("tags"), NewOrderedArray[int]("sizes"), NewArray[bool]("flags")
+	tags, sizes, flags := NewTextArray[item]("tags"), NewOrderedArray[item, int]("sizes"), NewArray[item, bool]("flags")
 	tag, size := tags.Element(), sizes.Element()
 	tests := []struct {
 		name string
-		f    Filter
+		f    Cond[item]
 		want string
 	}{
 		{"some", tags.Some(tag.Eq("a")), `{"tags":{"$some":{"$eq":"a"}}}`},
 		{"one element in a range", sizes.Some(And(size.Gte(1), size.Lt(5))), `{"sizes":{"$some":{"$and":[{"$gte":1},{"$lt":5}]}}}`},
 		{"either", tags.Some(Or(tag.Like("a%"), tag.Eq("b"))), `{"tags":{"$some":{"$or":[{"$like":"a%"},{"$eq":"b"}]}}}`},
 		{"none outside a set", tags.None(Not(tag.In("a", "b"))), `{"tags":{"$none":{"$not":{"$in":["a","b"]}}}}`},
-		{"any element", tags.Some(Filter{}), `{"tags":{"$some":{}}}`},
-		{"no element", flags.None(Filter{}), `{"flags":{"$none":{}}}`},
+		{"any element", tags.Some(Cond[ArrayElement[string]]{}), `{"tags":{"$some":{}}}`},
+		{"no element", flags.None(Cond[ArrayElement[bool]]{}), `{"flags":{"$none":{}}}`},
 		{"boolean element", flags.Some(flags.Element().Eq(true)), `{"flags":{"$some":{"$eq":true}}}`},
 		{"contains", tags.Contains("a", "b"), `{"tags":{"$contains":["a","b"]}}`},
 		{"contains nothing", tags.Contains(), `{"tags":{"$contains":[]}}`},
 		{"null", sizes.Null(), `{"sizes":{"$null":true}}`},
-		{"beside a field", And(NewText("name").Eq("x"), tags.Some(tag.Eq("a"))), `{"$and":[{"name":{"$eq":"x"}},{"tags":{"$some":{"$eq":"a"}}}]}`},
+		{"beside a field", And(NewText[item]("name").Eq("x"), tags.Some(tag.Eq("a"))), `{"$and":[{"name":{"$eq":"x"}},{"tags":{"$some":{"$eq":"a"}}}]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,35 +140,9 @@ func TestArray_EncodesElementConditions(t *testing.T) {
 	}
 }
 
-func TestArray_ElementConditionsStayInTheirArray(t *testing.T) {
-	tags := NewTextArray("tags")
-	tag, name := tags.Element(), NewText("name")
-	tests := []struct {
-		name    string
-		f       Filter
-		carried bool // the filter carries the error; otherwise only encoding it fails
-	}{
-		{"a field's condition in Some", tags.Some(name.Eq("a")), true},
-		{"a field's condition beside the element's", tags.None(And(tag.Eq("a"), name.Eq("b"))), true},
-		{"an element's condition in a relation", NewRelation[string]("parts").Some(tag.Eq("a")), true},
-		{"an element's condition in a document array", NewElements[[]int]("lines").Some(Not(tag.Eq("a"))), true},
-		{"an element's condition alone", tag.Eq("a"), false},
-		{"an element's condition beside a field's", Or(name.Eq("a"), tag.Eq("a")), false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.carried {
-				checkErrorIs(t, tt.f.Err(), ErrElementCondition)
-			}
-			_, err := json.Marshal(tt.f)
-			checkErrorIs(t, err, ErrElementCondition)
-		})
-	}
-}
-
-func TestFilter_DoesNotShareTheCallersSlice(t *testing.T) {
+func TestCond_DoesNotShareTheCallersSlice(t *testing.T) {
 	keys := []string{"a", "b"}
-	f := NewField[string]("k").In(keys...)
+	f := NewField[item, string]("k").In(keys...)
 	keys[0] = "changed"
 	checkJSON(t, `{"k":{"$in":["a","b"]}}`, encode(t, f))
 }
@@ -195,7 +172,7 @@ func TestMoment_EncodesAbsoluteAndServerRelativeTimes(t *testing.T) {
 
 func TestMoment_RefusesSubSecondRelativeTimes(t *testing.T) {
 	for _, m := range []Moment{Ago(1500 * time.Millisecond), FromNow(time.Nanosecond), Ago(time.Duration(-1 << 63))} {
-		f := NewTime("t").Gt(m)
+		f := NewTime[item]("t").Gt(m)
 		checkErrorIs(t, f.Err(), ErrSubSecond, "the filter carries it where it is built")
 		checkErrorIs(t, f.Err(), ErrOperand)
 		_, err := json.Marshal(f)
@@ -206,13 +183,13 @@ func TestMoment_RefusesSubSecondRelativeTimes(t *testing.T) {
 }
 
 // Every operand the grammar has no spelling for is refused where its filter
-// is built, so Filter.Err, ListParams.Values and ListParams.Body all see it.
-func TestFilter_RefusesOperandsWithoutASpelling(t *testing.T) {
-	ratio, quoted := NewOrdered[float64]("ratio"), NewOrdered[Quoted[float64]]("q")
-	loc, meta := NewGeo("loc"), NewDocument[map[string]any]("meta")
+// is built, so Cond[item].Err, ListParams[item].Values and ListParams[item].Body all see it.
+func TestCond_RefusesOperandsWithoutASpelling(t *testing.T) {
+	ratio, quoted := NewOrdered[item, float64]("ratio"), NewOrdered[item, Quoted[float64]]("q")
+	loc, meta := NewGeo[item]("loc"), NewDocument[item, map[string]any]("meta")
 	tests := []struct {
 		name string
-		f    Filter
+		f    Cond[item]
 	}{
 		{"NaN", ratio.Eq(math.NaN())},
 		{"+Inf", ratio.Gt(math.Inf(1))},
@@ -224,24 +201,24 @@ func TestFilter_RefusesOperandsWithoutASpelling(t *testing.T) {
 		{"negative distance", loc.Near(Point{}, -5)},
 		{"infinite distance", loc.Near(Point{}, math.Inf(1))},
 		{"NaN distance", loc.Near(Point{}, math.NaN())},
-		{"nested", NewRelation[string]("parts").Some(ratio.Eq(math.NaN()))},
+		{"nested", NewRelation[item, item, string]("parts").Some(ratio.Eq(math.NaN()))},
 		{"inside or", Or(ratio.Eq(1), ratio.Eq(math.Inf(1)))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			checkErrorIs(t, tt.f.Err(), ErrOperand)
-			_, err := ListParams{Filter: tt.f}.Values()
+			_, err := ListParams[item]{Filter: tt.f}.Values()
 			checkErrorIs(t, err, ErrOperand)
-			_, err = ListParams{Filter: tt.f}.Body()
+			_, err = ListParams[item]{Filter: tt.f}.Body()
 			checkErrorIs(t, err, ErrOperand)
 		})
 	}
 	checkJSON(t, `{"loc":{"$near":{"lat":0,"lon":0,"distance":"0.001m"}}}`, encode(t, loc.Near(Point{}, 0.001)), "any positive distance has a spelling")
 }
 
-func TestFilter_DoesNotShareTheCallersDocument(t *testing.T) {
+func TestCond_DoesNotShareTheCallersDocument(t *testing.T) {
 	doc := map[string]any{"env": "prod"}
-	f := NewDocument[map[string]any]("meta").Contains(doc)
+	f := NewDocument[item, map[string]any]("meta").Contains(doc)
 	doc["env"] = "changed"
 	checkJSON(t, `{"meta":{"$contains":{"env":"prod"}}}`, encode(t, f))
 }
@@ -256,11 +233,11 @@ func (s stateful) MarshalJSON() ([]byte, error) {
 
 // encodings is every wire form of f: its document, a list's query string
 // and a list body.
-func encodings(t *testing.T, f Filter) []string {
+func encodings(t *testing.T, f Cond[item]) []string {
 	t.Helper()
-	q, err := ListParams{Filter: f}.Values()
+	q, err := ListParams[item]{Filter: f}.Values()
 	must(t, err)
-	body, err := ListParams{Filter: f}.Body()
+	body, err := ListParams[item]{Filter: f}.Body()
 	must(t, err)
 	forms := []string{encode(t, f), q.Encode(), string(body)}
 	return forms
@@ -270,68 +247,68 @@ func encodings(t *testing.T, f Filter) []string {
 // still holds — a document, a slice, a pointer's target, raw JSON, a list
 // element, the state a marshaler reads — changes no later encoding, in a
 // filter alone or combined. Numbers keep the text they were encoded with.
-func TestFilter_EncodingIsFixedWhenBuilt(t *testing.T) {
+func TestCond_EncodingIsFixedWhenBuilt(t *testing.T) {
 	tests := []struct {
 		name  string
-		build func() (Filter, func())
+		build func() (Cond[item], func())
 		want  string
 	}{
-		{"a document combined with And", func() (Filter, func()) {
+		{"a document combined with And", func() (Cond[item], func()) {
 			doc := map[string]any{"label": "a"}
-			f := And(NewText("name").Eq("pump"), NewDocument[map[string]any]("props").Contains(doc))
+			f := And(NewText[item]("name").Eq("pump"), NewDocument[item, map[string]any]("props").Contains(doc))
 			fn := func() { doc["label"] = "b" }
 			return f, fn
 		}, `{"$and":[{"name":{"$eq":"pump"}},{"props":{"$contains":{"label":"a"}}}]}`},
-		{"a nested document member", func() (Filter, func()) {
+		{"a nested document member", func() (Cond[item], func()) {
 			inner := map[string]any{"rpm": 10}
-			f := NewDocument[map[string]any]("props").Eq(map[string]any{"motor": inner})
+			f := NewDocument[item, map[string]any]("props").Eq(map[string]any{"motor": inner})
 			fn := func() { inner["rpm"] = 20 }
 			return f, fn
 		}, `{"props":{"$eq":{"motor":{"rpm":10}}}}`},
-		{"a slice document", func() (Filter, func()) {
+		{"a slice document", func() (Cond[item], func()) {
 			tags := []string{"a", "b"}
-			f := NewDocument[[]string]("tags").Eq(tags)
+			f := NewDocument[item, []string]("tags").Eq(tags)
 			fn := func() { tags[0] = "z" }
 			return f, fn
 		}, `{"tags":{"$eq":["a","b"]}}`},
-		{"a pointer's target", func() (Filter, func()) {
+		{"a pointer's target", func() (Cond[item], func()) {
 			note := "draft"
-			f := NewField[*string]("note").Eq(&note)
+			f := NewField[item, *string]("note").Eq(&note)
 			fn := func() { note = "final" }
 			return f, fn
 		}, `{"note":{"$eq":"draft"}}`},
-		{"raw JSON", func() (Filter, func()) {
+		{"raw JSON", func() (Cond[item], func()) {
 			raw := json.RawMessage(`{"k":1}`)
-			f := NewDocument[json.RawMessage]("props").Contains(raw)
+			f := NewDocument[item, json.RawMessage]("props").Contains(raw)
 			fn := func() { raw[5] = '2' }
 			return f, fn
 		}, `{"props":{"$contains":{"k":1}}}`},
-		{"list elements", func() (Filter, func()) {
+		{"list elements", func() (Cond[item], func()) {
 			pair := []string{"a", "b"}
-			f := NewField[[]string]("pair").In(pair, []string{"c"})
+			f := NewField[item, []string]("pair").In(pair, []string{"c"})
 			fn := func() { pair[1] = "z" }
 			return f, fn
 		}, `{"pair":{"$in":[["a","b"],["c"]]}}`},
-		{"array contents", func() (Filter, func()) {
+		{"array contents", func() (Cond[item], func()) {
 			sizes := []int{1, 2}
-			f := NewOrderedArray[int]("sizes").Contains(sizes...)
+			f := NewOrderedArray[item, int]("sizes").Contains(sizes...)
 			fn := func() { sizes[0] = 9 }
 			return f, fn
 		}, `{"sizes":{"$contains":[1,2]}}`},
-		{"a nested filter's document", func() (Filter, func()) {
+		{"a nested filter's document", func() (Cond[item], func()) {
 			doc := map[string]any{"sku": "a"}
-			f := NewElements[[]map[string]any]("lines").Some(NewDocument[map[string]any]("meta").Contains(doc))
+			f := NewElements[item, item, []map[string]any]("lines").Some(NewDocument[item, map[string]any]("meta").Contains(doc))
 			fn := func() { doc["sku"] = "b" }
 			return f, fn
 		}, `{"lines":{"$some":{"meta":{"$contains":{"sku":"a"}}}}}`},
-		{"a marshaler's state", func() (Filter, func()) {
+		{"a marshaler's state", func() (Cond[item], func()) {
 			n := 1
-			f := NewField[stateful]("n").Eq(stateful{&n})
+			f := NewField[item, stateful]("n").Eq(stateful{&n})
 			fn := func() { n = 2 }
 			return f, fn
 		}, `{"n":{"$eq":1}}`},
-		{"a number's text", func() (Filter, func()) {
-			gt := NewOrdered[json.Number]("big").Gt("12345678901234567890.000")
+		{"a number's text", func() (Cond[item], func()) {
+			gt := NewOrdered[item, json.Number]("big").Gt("12345678901234567890.000")
 			fn := func() {}
 			return gt, fn
 		}, `{"big":{"$gt":12345678901234567890.000}}`},
@@ -351,10 +328,10 @@ func TestFilter_EncodingIsFixedWhenBuilt(t *testing.T) {
 
 // A leaf shared by two expressions is one fixed value: changing its operand
 // or encoding one expression leaves both as they were built.
-func TestFilter_SharedLeafStaysFixed(t *testing.T) {
+func TestCond_SharedLeafStaysFixed(t *testing.T) {
 	doc := map[string]any{"label": "a"}
-	leaf := NewDocument[map[string]any]("props").Contains(doc)
-	name := NewText("name")
+	leaf := NewDocument[item, map[string]any]("props").Contains(doc)
+	name := NewText[item]("name")
 	both := And(name.Eq("pump"), leaf)
 	either := Or(leaf, Not(name.Like("x%")))
 	wantBoth, wantEither := encodings(t, both), encodings(t, either)
@@ -368,18 +345,18 @@ func TestFilter_SharedLeafStaysFixed(t *testing.T) {
 
 // A marshaler that fails is the filter's error from the moment it is built,
 // before any encoding.
-func TestFilter_MarshalerErrorIsVisibleWhenBuilt(t *testing.T) {
-	f := NewDocument[json.RawMessage]("props").Eq(json.RawMessage(`{"broken"`))
+func TestCond_MarshalerErrorIsVisibleWhenBuilt(t *testing.T) {
+	f := NewDocument[item, json.RawMessage]("props").Eq(json.RawMessage(`{"broken"`))
 	checkErrorIs(t, f.Err(), ErrOperand)
-	_, err := ListParams{Filter: And(NewText("name").Eq("a"), f)}.Values()
+	_, err := ListParams[item]{Filter: And(NewText[item]("name").Eq("a"), f)}.Values()
 	checkErrorIs(t, err, ErrOperand)
 }
 
 func TestSort_SpellsTheSortParameter(t *testing.T) {
-	name, rank := NewSortableText("name"), NewSortableOrdered[int]("rank")
-	created := NewSortableTime("created")
-	check(t, "-rank,name,-created,id", Sort{rank.Desc(), name.Asc(), created.Desc(), NewSortKey("id").Asc()}.String())
-	check(t, "", Sort{}.String())
+	name, rank := NewSortableText[item]("name"), NewSortableOrdered[item, int]("rank")
+	created := NewSortableTime[item]("created")
+	check(t, "-rank,name,-created,id", Sort[item]{rank.Desc(), name.Asc(), created.Desc(), NewSortKey[item]("id").Asc()}.String())
+	check(t, "", Sort[item]{}.String())
 	check(t, `{"name":{"$like":"a%"}}`, encode(t, name.Like("a%")), "a sortable field keeps its filter operators")
 }
 
@@ -443,7 +420,7 @@ func TestNullable_SetOfNilIsWhatItEncodes(t *testing.T) {
 }
 
 func TestOperation_EncodesTheMembersItsOpTakes(t *testing.T) {
-	tags := NewRelation[string]("tags")
+	tags := NewRelation[item, item, string]("tags")
 	tests := []struct {
 		name string
 		op   Operation
@@ -457,7 +434,7 @@ func TestOperation_EncodesTheMembersItsOpTakes(t *testing.T) {
 		{"copy", Copy("/a", "/b"), `{"op":"copy","path":"/b","from":"/a"}`},
 		{"append", Append("/scores", 3), `{"op":"array_append","path":"/scores","value":3}`},
 		{"append null", Append("/scores", nil), `{"op":"array_append","path":"/scores","value":null}`},
-		{"array append", NewOrderedArray[int]("scores").Append(4), `{"op":"array_append","path":"/scores","value":4}`},
+		{"array append", NewOrderedArray[item, int]("scores").Append(4), `{"op":"array_append","path":"/scores","value":4}`},
 		{"relation add", tags.Add("t1", "t2"), `{"op":"add","path":"/tags","value":["t1","t2"]}`},
 		{"relation remove carries its keys", tags.Remove("t1"), `{"op":"remove","path":"/tags","value":["t1"]}`},
 		{"relation replace with none", tags.Replace(), `{"op":"replace","path":"/tags","value":[]}`},
@@ -518,15 +495,15 @@ func TestPointer_EscapesMemberNames(t *testing.T) {
 }
 
 func TestListParams_LeavesZeroMembersOut(t *testing.T) {
-	q, err := ListParams{Sort: Sort{NewSortKey("a").Desc()}, PageSize: 5}.Values()
+	q, err := ListParams[item]{Sort: Sort[item]{NewSortKey[item]("a").Desc()}, PageSize: 5}.Values()
 	must(t, err)
 	check(t, "page_size=5&sort=-a", q.Encode())
 
-	_, err = ListParams{Filter: Or()}.Values()
+	_, err = ListParams[item]{Filter: Or[item]()}.Values()
 	checkErrorIs(t, err, ErrEmptyOr)
 
 	// An empty mask is no mask: the relation's rows carry every member.
-	expand := ListParams{Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": nil}}
+	expand := ListParams[item]{Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": nil}}
 	q, err = expand.Values()
 	must(t, err)
 	check(t, "expand=parts", q.Encode())

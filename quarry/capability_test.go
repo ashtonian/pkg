@@ -62,7 +62,7 @@ func TestCapabilities_RefusedBeforeTheExecutor(t *testing.T) {
 
 	t.Run("operations", func(t *testing.T) {
 		ctx := t.Context()
-		_, err := notes.Query(ctx, quarry.Statement{SQL: "SELECT 1"})
+		_, err := notes.QueryStatement(ctx, quarry.Statement{SQL: "SELECT 1"})
 		requireUnsupported(t, err, "Query")
 		_, err = notes.Update(ctx, patch, quarry.ByID(int64(1)), quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")

@@ -46,26 +46,26 @@ func (s Shape) MarshalJSON() ([]byte, error) {
 	return data, err
 }
 
-// Geo is a geographic field.
-type Geo struct{ name string }
+// Geo is T's geographic field.
+type Geo[T any] struct{ name string }
 
-// NewGeo returns the geographic field named name.
-func NewGeo(name string) Geo {
-	geo := Geo{name: name}
+// NewGeo returns T's geographic field named name.
+func NewGeo[T any](name string) Geo[T] {
+	geo := Geo[T]{name: name}
 	return geo
 }
 
 // Name is the field's name in the grammar.
-func (g Geo) Name() string { return g.name }
+func (g Geo[T]) Name() string { return g.name }
 
 // Near matches rows within meters of p. A distance that is not a positive,
 // finite length is ErrOperand: the grammar's distances are positive.
-func (g Geo) Near(p Point, meters float64) Filter {
+func (g Geo[T]) Near(p Point, meters float64) Cond[T] {
 	if !(meters > 0) || math.IsInf(meters, 1) {
-		near := Filter{err: fmt.Errorf("%w: %s %s: distance %vm is not a positive length", ErrOperand, g.name, opNear, meters)}
+		near := Cond[T]{err: fmt.Errorf("%w: %s %s: distance %vm is not a positive length", ErrOperand, g.name, opNear, meters)}
 		return near
 	}
-	near := condition(g.name, opNear, struct {
+	near := condition[T](g.name, opNear, struct {
 		Point
 		Distance string `json:"distance"`
 	}{p, strconv.FormatFloat(meters, 'f', -1, 64) + "m"})
@@ -73,25 +73,25 @@ func (g Geo) Near(p Point, meters float64) Filter {
 }
 
 // Within matches rows inside s.
-func (g Geo) Within(s Shape) Filter {
-	within := condition(g.name, opWithin, s)
+func (g Geo[T]) Within(s Shape) Cond[T] {
+	within := condition[T](g.name, opWithin, s)
 	return within
 }
 
 // Intersects matches rows whose geometry intersects s.
-func (g Geo) Intersects(s Shape) Filter {
-	intersects := condition(g.name, opIntersects, s)
+func (g Geo[T]) Intersects(s Shape) Cond[T] {
+	intersects := condition[T](g.name, opIntersects, s)
 	return intersects
 }
 
 // Null matches rows whose field is null.
-func (g Geo) Null() Filter {
-	null := isNull(g.name)
+func (g Geo[T]) Null() Cond[T] {
+	null := isNull[T](g.name)
 	return null
 }
 
 // NotNull matches rows whose field is not null.
-func (g Geo) NotNull() Filter {
-	null := notNull(g.name)
+func (g Geo[T]) NotNull() Cond[T] {
+	null := notNull[T](g.name)
 	return null
 }

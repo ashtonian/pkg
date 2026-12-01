@@ -96,7 +96,7 @@ type WriteSchema struct {
 // bound, a schema without List, or a negative page size, which the server
 // refuses on its own. A Schema built by hand whose List no quarry server
 // sends (ListSchema) is an error.
-func (s *Schema) ExpandPerItem(relation string, p ListParams) (int, error) {
+func (s *Schema) ExpandPerItem[T any](relation string, p ListParams[T]) (int, error) {
 	if s.List == nil {
 		return 0, nil
 	}

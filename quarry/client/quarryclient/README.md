@@ -89,13 +89,14 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// The resource's catalog, usually generated from its schema document.
-	name, enabled := client.NewSortableText("name"), client.NewField[bool]("enabled")
+	// The resource's catalog, usually generated from its schema document:
+	// handles that build conditions of a Device.
+	name, enabled := client.NewSortableText[Device]("name"), client.NewField[Device, bool]("enabled")
 
 	// GET /api/devices?…, a page at a time, following each page's cursor.
-	params := client.ListParams{
+	params := client.ListParams[Device]{
 		Filter:   client.And(enabled.Eq(true), name.Like("pump-%")),
-		Sort:     client.Sort{name.Asc()},
+		Sort:     client.Sort[Device]{name.Asc()},
 		PageSize: 50,
 	}
 	for page, err := range devices.Pages(ctx, params) {
@@ -150,7 +151,9 @@ A collection's path is below `Config.BaseURL`: `NewClient(api, "devices")`, or `
 | Call | Request | Answer |
 |---|---|---|
 | `Client.List` | `GET {collection}?{ListParams.Values}`; once that URL is longer than `Config.MaxURLLength`, `POST {collection}/query` with `ListParams.Body` as `application/json` | `client.Page[T]` |
+| `Client.ListInto[U]` | As `List` | `client.Page[U]`: the items decoded into `U`, a projection such as a field mask's |
 | `Client.Pages` | `List`, then `List` again with each page's `end_cursor` as the cursor while `has_next_page` is true | `iter.Seq2[client.Page[T], error]` |
+| `Client.PagesInto[U]` | As `Pages` | `iter.Seq2[client.Page[U], error]` |
 | `Client.Facets` | `List` of `{facets, filter, search, include_deleted}` with `NoRows` (`page_size=0`): a GET, or past `Config.MaxURLLength` a POST to `{collection}/query` | `client.FacetsAnswer` |
 | `Client.Get` | `GET {collection}/{client.ItemPath(key…)}?{GetParams.Values}` | `client.Row[T]`, its `ETag` from the answer's |
 | `Client.Create` | `POST {collection}`, the create body as `application/json` | `client.CreateAnswer[T]`, its `ETag` and `Location` from the answer's |
@@ -188,7 +191,7 @@ A list's includes and expansions (`ListParams.Include`, `Expand`, `ExpandFields`
 | `*ResponseError` | A 2xx answer the call cannot read: no body where it reads one (a 204 included), a body past `Config.MaxResponseBytes` (its `Err` is `httpx.ErrResponseTooLarge`), a body that is not JSON, a document without the members the call reads (a page's `items` and `page_info.has_next_page`, a patch answer's `updated`, a facets answer's `facets` object, a schema list's `schemas`), one that does not decode into the call's type, or a walk whose cursors would not advance | `errors.As`; the cause with `errors.Is` / `errors.As` on its `Err` |
 | `*SchemaResourceError` | The schema route answered the document of another resource than the one asked for: `WithSchemaName` or `Config.SchemaPrefix` points at another route | `errors.As` |
 | `*client.SchemaVersionError` | A schema document in a format version `quarry/client` does not read, inside a `*ResponseError` | `errors.As` |
-| `client.ErrKeyValue`, the filter and operation errors | What `quarry/client` refuses to build (`client.Filter.Err`, `client.Operation.Err`, a key value with no path text); nothing is sent | `errors.Is` |
+| `client.ErrKeyValue`, the filter and operation errors | What `quarry/client` refuses to build (`client.Cond.Err`, `client.Operation.Err`, a key value with no path text); nothing is sent | `errors.Is` |
 | `ErrNoETag` | `IfMatch("")`: the row was read from routes that tag no rows; nothing is sent | `errors.Is` |
 | The transport's error | The `*http.Client` failed the request: a dial or TLS failure, the context's deadline, an httpx layer's error (`httpx.ErrCircuitOpen`, `httpx.ErrRateLimited`) | `errors.Is` |
 
@@ -200,7 +203,7 @@ A generator emits, per resource, the types [`quarry/client`'s generator notes](.
 
 - **A create struct** per resource, from the schema document's `create` section: a member per entry, a `required` one (and the key, when `key_source` is `client`) as its value, every other one a `client.Nullable` tagged `omitzero`, so a member left out takes its `default`.
 - **A constructor** per resource: `quarryclient.NewClient[Row, RowCreate, RowPatch](api, path)`, with `WithSchemaName` when the collection's path does not end in its registry name.
-- **Typed calls** that forward to the `Client`: `List`, `Pages`, `Facets`, `Get`, `Create`, `CreateMany`, `Replace`, `Patch`, `PatchMany`, `PatchOps`, `PatchManyOps`, `Delete`, `DeleteMany`, `Restore` and `Schema`, keyed by `Key` in the schema document's `key` order, for the verbs the schema document's `operations` lists.
+- **Typed calls** that forward to the `Client`: `List`, `Pages`, `Facets`, and `ListInto` and `PagesInto` where the SDK offers a projection of the row, `Get`, `Create`, `CreateMany`, `Replace`, `Patch`, `PatchMany`, `PatchOps`, `PatchManyOps`, `Delete`, `DeleteMany`, `Restore` and `Schema`, keyed by `Key` in the schema document's `key` order, for the verbs the schema document's `operations` lists.
 - **Typed expansions**: for each relation the schema document marks `expandable`, a reader of a page's rows over `client.ExpandedRows`, typed by the target resource's row type, or by a narrower type when the SDK offers the relation's mask (`ExpandFields`).
 - **The application's routes** through `Client.Do` and `API.Do`, which keeps their encoding, error decoding and transport the same as quarry's.
 
@@ -210,13 +213,14 @@ The SDK takes the `Config` and `*http.Client` from its caller, so the applicatio
 
 - `Config` — where the API is and how much of an answer a call reads
 - `API`, `NewAPI` — the server's API on an `*http.Client`; `API.Schemas`, `API.Do`
-- `Client[T, C, P]`, `NewClient`, `ClientOption`, `WithSchemaName` — one collection; `Client.List`, `Client.Pages`, `Client.Facets`, `Client.Schema`, `Client.Do`
+- `Client[T, C, P]`, `NewClient`, `ClientOption`, `WithSchemaName` — one collection of `T`'s rows; `Client.List`, `Client.Pages`, `Client.Facets`, `Client.Schema`, `Client.Do`
+- `Client.ListInto`, `Client.PagesInto` — a list of `T`'s rows, its conditions and sort `T`'s, with the items decoded into another type
 - `Client.Get` — one row, with its includes, mask and expansions (`client.GetParams`), and its `ETag`
 - `Client.Create`, `Client.CreateMany`, `Client.Replace`, `Client.Delete`, `Client.DeleteMany`, `Client.Restore` — the writes of one row or a batch
 - `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps` — merge patches and JSON Patch documents, of one row or a batch
 - `WriteOption`, `IfMatch`, `ErrNoETag` — a one-row write's precondition
 - `Key` — a row's key, a value per key column
-- `FacetParams` — what a facets request counts
+- `FacetParams[T]` — what a facets request of `T`'s rows counts
 - `Call`, `ErrCallHeader` — a request `Do` sends: its path, query, header fields and body; a `Header` naming `Accept` or `Content-Type`, which the call sets itself, is refused
 - `ResponseError`, `SchemaResourceError` — a 2xx answer the call cannot read, and a schema document of another resource
 
@@ -285,7 +289,7 @@ Credentials are the transport's: `httpx.WithAuth` binds a provider to the API's 
 |------|----------------|
 | `doc.go` | Package overview |
 | `api.go` | `Config`, `API`, `NewAPI`, `Call`, `ErrCallHeader`, `API.Do`, `API.Schemas`: the base URL, its validation, sending a request and reading its answer within the bound |
-| `client.go` | `Client`, `NewClient`, `ClientOption`, `WithSchemaName`, `FacetParams`: lists with the POST fallback, the page walk, facets, the schema document, `Client.Do` |
+| `client.go` | `Client`, `NewClient`, `ClientOption`, `WithSchemaName`, `FacetParams`: lists with the POST fallback and their projections (`ListInto`, `PagesInto`), the page walk, facets, the schema document, `Client.Do` |
 | `write.go` | `Client.Get`, `Client.Create`, `Client.CreateMany`, `Client.Replace`, `Client.Delete`, `Client.DeleteMany`, `Client.Restore`, `WriteOption`, `IfMatch`, `ErrNoETag`: a row's reads and writes, their preconditions and the header fields their answers carry |
 | `patch.go` | `Key`, `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps`: a row's or a batch's merge patch or JSON Patch; the `id[]` query of a batch |
 | `shape.go` | The members each answer must hold before it decodes: a row, a page, a create, patch or delete answer, a facets answer, a schema list |

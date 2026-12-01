@@ -179,7 +179,7 @@ func TestClient_SchemaIsTheNamedResourcesDocument(t *testing.T) {
 func TestClient_AnAnswerThatIsNotTheCallsIsAResponseError(t *testing.T) {
 	type call func(api *API) error
 	list := func(api *API) error {
-		_, err := newClient[device, device, devicePatch](t, api, "devices").List(t.Context(), client.ListParams{Search: "pump"})
+		_, err := newClient[device, device, devicePatch](t, api, "devices").List(t.Context(), client.ListParams[device]{Search: "pump"})
 		return err
 	}
 	patch := func(api *API) error {
@@ -187,7 +187,7 @@ func TestClient_AnAnswerThatIsNotTheCallsIsAResponseError(t *testing.T) {
 		return err
 	}
 	facets := func(api *API) error {
-		_, err := newClient[device, device, devicePatch](t, api, "devices").Facets(t.Context(), FacetParams{Facets: []string{"name"}})
+		_, err := newClient[device, device, devicePatch](t, api, "devices").Facets(t.Context(), FacetParams[device]{Facets: []string{"name"}})
 		return err
 	}
 	cases := []struct {
@@ -232,7 +232,7 @@ func TestClient_AnAnswerThatIsNotTheCallsIsAResponseError(t *testing.T) {
 func TestClient_ARefusedRequestIsItsStatusAndCode(t *testing.T) {
 	srv, _ := serve(t, answer(http.StatusUnprocessableEntity, jsonMediaType, `{"code":"E2072","message":"operator $gt is not allowed on name","details":{"field":"name"}}`))
 	devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
-	_, err := devices.List(t.Context(), client.ListParams{Filter: client.NewOrdered[string]("name").Gt("a")})
+	_, err := devices.List(t.Context(), client.ListParams[device]{Filter: client.NewOrdered[device, string]("name").Gt("a")})
 	checkErrorIs(t, err, client.CodeInvalidOperator)
 	check(t, http.StatusUnprocessableEntity, errorAs[*client.Error](t, err).Status)
 
@@ -245,7 +245,7 @@ func TestClient_ARefusedRequestIsItsStatusAndCode(t *testing.T) {
 
 	srv, _ = serve(t, answer(http.StatusUnprocessableEntity, jsonMediaType, `{"code":"E2072","message":"`+strings.Repeat("x", 100)+`"}`))
 	devices = newClient[device, device, devicePatch](t, newAPI(t, srv, Config{MaxResponseBytes: 32}), "devices")
-	_, err = devices.List(t.Context(), client.ListParams{})
+	_, err = devices.List(t.Context(), client.ListParams[device]{})
 	check(t, http.StatusUnprocessableEntity, errorAs[*client.Error](t, err).Status)
 	checkErrorIs(t, err, httpx.ErrResponseTooLarge)
 }
@@ -263,7 +263,7 @@ func TestClient_PagesEndsAWalkItsCursorsWouldNotEnd(t *testing.T) {
 			answer(http.StatusOK, jsonMediaType, pages[r.URL.Query().Get("cursor")])(w, r)
 		})
 		var ids []string
-		for page, err := range newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices").Pages(t.Context(), client.ListParams{PageSize: 1}) {
+		for page, err := range newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices").Pages(t.Context(), client.ListParams[device]{PageSize: 1}) {
 			if err != nil {
 				sent := rec.sent()
 				return ids, sent, err
@@ -293,7 +293,7 @@ func TestClient_PagesEndsAWalkItsCursorsWouldNotEnd(t *testing.T) {
 	srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusOK, jsonMediaType, pages[r.URL.Query().Get("cursor")])(w, r)
 	})
-	walked := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices").Pages(t.Context(), client.ListParams{Cursor: "c1"})
+	walked := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices").Pages(t.Context(), client.ListParams[device]{Cursor: "c1"})
 	check(t, 0, len(rec.sent()), "nothing is sent before the first iteration")
 	for page, err := range walked {
 		must(t, err)
@@ -315,7 +315,7 @@ func TestClient_PagesWalksAgainEachRange(t *testing.T) {
 		answer(http.StatusOK, jsonMediaType, pages[r.URL.Query().Get("cursor")])(w, r)
 	})
 	devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
-	params := client.ListParams{PageSize: 1}
+	params := client.ListParams[device]{PageSize: 1}
 	ids := func(walk iter.Seq2[client.Page[device], error]) ([]string, error) {
 		var ids []string
 		for page, err := range walk {
@@ -365,9 +365,9 @@ func TestClient_RefusesWhatItCannotSend(t *testing.T) {
 	ctx := t.Context()
 	nan := client.Replace("/name", math.NaN())
 
-	_, err := devices.List(ctx, client.ListParams{Filter: client.Or()})
+	_, err := devices.List(ctx, client.ListParams[device]{Filter: client.Or[device]()})
 	checkErrorIs(t, err, client.ErrEmptyOr, "a list's filter")
-	_, err = devices.Facets(ctx, FacetParams{Filter: client.Not(client.Filter{}), Facets: []string{"name"}})
+	_, err = devices.Facets(ctx, FacetParams[device]{Filter: client.Not(client.Cond[device]{}), Facets: []string{"name"}})
 	checkErrorIs(t, err, client.ErrNegatedEmpty, "a facet request's filter")
 	_, err = devices.Patch(ctx, Key{}, devicePatch{})
 	checkErrorIs(t, err, client.ErrKeyValue, "a key of no value")
@@ -587,7 +587,7 @@ func TestClient_ACallEndsWithItsContext(t *testing.T) {
 	devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := devices.List(ctx, client.ListParams{Search: "secret-text"})
+	_, err := devices.List(ctx, client.ListParams[device]{Search: "secret-text"})
 	checkErrorIs(t, err, context.Canceled)
 	checkErrorHas(t, err, "GET "+srv.URL+"/devices")
 	msg := err.Error()
@@ -616,7 +616,7 @@ func TestAPI_ARequestThatCannotBeBuiltFailsWithoutItsQuery(t *testing.T) {
 // list for no rows.
 func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
 	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false}}`))
-	params := client.ListParams{Filter: client.NewField[string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id"}}
+	params := client.ListParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id"}}
 	q, err := params.Values()
 	must(t, err)
 	limit := len(srv.URL + "/devices?" + q.Encode())
@@ -636,8 +636,8 @@ func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
 	checkJSON(t, `["id"]`, string(members["fields"]))
 
 	srv, rec = serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false},"facets":{"name":[{"key":"a","count":2}]}}`))
-	counts := FacetParams{Filter: client.NewField[string]("id").In("a", "b"), Facets: []string{"name"}}
-	asList := client.ListParams{Filter: counts.Filter, Facets: counts.Facets, NoRows: true}
+	counts := FacetParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), Facets: []string{"name"}}
+	asList := client.ListParams[device]{Filter: counts.Filter, Facets: counts.Facets, NoRows: true}
 	q, err = asList.Values()
 	must(t, err)
 	check(t, "0", q.Get("page_size"), "a list for no rows")

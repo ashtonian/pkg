@@ -3,200 +3,206 @@ package client
 // The field types follow the operators each value type can declare on the
 // server. A field the server declares with fewer operators refuses the
 // others (E2072), as it refuses any operator it does not allow.
+//
+// Every handle carries the row type T of the resource it belongs to, the
+// row as the SDK declares it, and builds conditions of that row (Cond[T]):
+// a condition on another resource's field does not compile where one of T
+// is asked for.
 
-// Field is a filterable field whose values have type V, compared for
+// Field is a filterable field of T whose values have type V, compared for
 // equality, membership and null: a key, an enum, a boolean.
-type Field[V any] struct{ name string }
+type Field[T, V any] struct{ name string }
 
-// NewField returns the field named name.
-func NewField[V any](name string) Field[V] {
-	field := Field[V]{name: name}
+// NewField returns T's field named name.
+func NewField[T, V any](name string) Field[T, V] {
+	field := Field[T, V]{name: name}
 	return field
 }
 
 // Name is the field's name in the grammar.
-func (f Field[V]) Name() string { return f.name }
+func (f Field[T, V]) Name() string { return f.name }
 
 // Eq matches rows whose field equals v.
-func (f Field[V]) Eq(v V) Filter {
-	eq := condition(f.name, opEq, v)
+func (f Field[T, V]) Eq(v V) Cond[T] {
+	eq := condition[T](f.name, opEq, v)
 	return eq
 }
 
 // Ne matches rows whose field differs from v.
-func (f Field[V]) Ne(v V) Filter {
-	ne := condition(f.name, opNe, v)
+func (f Field[T, V]) Ne(v V) Cond[T] {
+	ne := condition[T](f.name, opNe, v)
 	return ne
 }
 
 // In matches rows whose field is one of vs.
-func (f Field[V]) In(vs ...V) Filter {
-	matched := condition(f.name, opIn, list(vs))
+func (f Field[T, V]) In(vs ...V) Cond[T] {
+	matched := condition[T](f.name, opIn, list(vs))
 	return matched
 }
 
 // Nin matches rows whose field is none of vs.
-func (f Field[V]) Nin(vs ...V) Filter {
-	nin := condition(f.name, opNin, list(vs))
+func (f Field[T, V]) Nin(vs ...V) Cond[T] {
+	nin := condition[T](f.name, opNin, list(vs))
 	return nin
 }
 
 // Null matches rows whose field is null.
-func (f Field[V]) Null() Filter {
-	null := isNull(f.name)
+func (f Field[T, V]) Null() Cond[T] {
+	null := isNull[T](f.name)
 	return null
 }
 
 // NotNull matches rows whose field is not null.
-func (f Field[V]) NotNull() Filter {
-	null := notNull(f.name)
+func (f Field[T, V]) NotNull() Cond[T] {
+	null := notNull[T](f.name)
 	return null
 }
 
-func isNull(name string) Filter {
-	null := condition(name, opNull, true)
+func isNull[T any](name string) Cond[T] {
+	null := condition[T](name, opNull, true)
 	return null
 }
-func notNull(name string) Filter {
-	null := condition(name, opNotNull, true)
+
+func notNull[T any](name string) Cond[T] {
+	null := condition[T](name, opNotNull, true)
 	return null
 }
 
 // Ordered is a field whose values have an order: a number, a decimal (any
 // type that marshals as its exact text, such as shopspring's), a timestamp.
-type Ordered[V any] struct{ Field[V] }
+type Ordered[T, V any] struct{ Field[T, V] }
 
-// NewOrdered returns the ordered field named name.
-func NewOrdered[V any](name string) Ordered[V] {
-	ordered := Ordered[V]{Field[V]{name: name}}
+// NewOrdered returns T's ordered field named name.
+func NewOrdered[T, V any](name string) Ordered[T, V] {
+	ordered := Ordered[T, V]{Field[T, V]{name: name}}
 	return ordered
 }
 
 // Gt matches rows whose field is greater than v.
-func (f Ordered[V]) Gt(v V) Filter {
-	gt := condition(f.name, opGt, v)
+func (f Ordered[T, V]) Gt(v V) Cond[T] {
+	gt := condition[T](f.name, opGt, v)
 	return gt
 }
 
 // Gte matches rows whose field is at least v.
-func (f Ordered[V]) Gte(v V) Filter {
-	gte := condition(f.name, opGte, v)
+func (f Ordered[T, V]) Gte(v V) Cond[T] {
+	gte := condition[T](f.name, opGte, v)
 	return gte
 }
 
 // Lt matches rows whose field is less than v.
-func (f Ordered[V]) Lt(v V) Filter {
-	lt := condition(f.name, opLt, v)
+func (f Ordered[T, V]) Lt(v V) Cond[T] {
+	lt := condition[T](f.name, opLt, v)
 	return lt
 }
 
 // Lte matches rows whose field is at most v.
-func (f Ordered[V]) Lte(v V) Filter {
-	lte := condition(f.name, opLte, v)
+func (f Ordered[T, V]) Lte(v V) Cond[T] {
+	lte := condition[T](f.name, opLte, v)
 	return lte
 }
 
-// Text is a string field, matched by pattern and substring as well.
-type Text struct{ Ordered[string] }
+// Text is a string field of T, matched by pattern and substring as well.
+type Text[T any] struct{ Ordered[T, string] }
 
-// NewText returns the text field named name.
-func NewText(name string) Text {
-	text := Text{NewOrdered[string](name)}
+// NewText returns T's text field named name.
+func NewText[T any](name string) Text[T] {
+	text := Text[T]{NewOrdered[T, string](name)}
 	return text
 }
 
 // Like matches rows whose field matches the SQL LIKE pattern (% any run, _
 // one character, \ escapes).
-func (f Text) Like(pattern string) Filter {
-	like := condition(f.name, opLike, pattern)
+func (f Text[T]) Like(pattern string) Cond[T] {
+	like := condition[T](f.name, opLike, pattern)
 	return like
 }
 
 // ILike is Like, ignoring case.
-func (f Text) ILike(pattern string) Filter {
-	iLike := condition(f.name, opILike, pattern)
+func (f Text[T]) ILike(pattern string) Cond[T] {
+	iLike := condition[T](f.name, opILike, pattern)
 	return iLike
 }
 
 // Contains matches rows whose field contains s.
-func (f Text) Contains(s string) Filter {
-	contains := condition(f.name, opContains, s)
+func (f Text[T]) Contains(s string) Cond[T] {
+	contains := condition[T](f.name, opContains, s)
 	return contains
 }
 
-// Time is a timestamp field. Its operands are Moments: an absolute time, or
-// one relative to the server's clock.
-type Time = Ordered[Moment]
+// Time is a timestamp field of T. Its operands are Moments: an absolute
+// time, or one relative to the server's clock.
+type Time[T any] = Ordered[T, Moment]
 
-// NewTime returns the timestamp field named name.
-func NewTime(name string) Time {
-	time := NewOrdered[Moment](name)
+// NewTime returns T's timestamp field named name.
+func NewTime[T any](name string) Time[T] {
+	time := NewOrdered[T, Moment](name)
 	return time
 }
 
-// SortKey sorts by a field. A sort-only field is a SortKey; the Sortable
-// field types embed one.
-type SortKey struct{ key string }
+// SortKey sorts T's rows by a field. A sort-only field is a SortKey; the
+// Sortable field types embed one.
+type SortKey[T any] struct{ key string }
 
-// NewSortKey returns the sort key of the field named name.
-func NewSortKey(name string) SortKey {
-	sortKey := SortKey{key: name}
+// NewSortKey returns the sort key of T's field named name.
+func NewSortKey[T any](name string) SortKey[T] {
+	sortKey := SortKey[T]{key: name}
 	return sortKey
 }
 
 // Asc sorts by the field, ascending.
-func (k SortKey) Asc() Order {
-	asc := Order{field: k.key}
+func (k SortKey[T]) Asc() Order[T] {
+	asc := Order[T]{field: k.key}
 	return asc
 }
 
 // Desc sorts by the field, descending.
-func (k SortKey) Desc() Order {
-	desc := Order{field: k.key, desc: true}
+func (k SortKey[T]) Desc() Order[T] {
+	desc := Order[T]{field: k.key, desc: true}
 	return desc
 }
 
 // SortableField is a Field the server also sorts by.
-type SortableField[V any] struct {
-	Field[V]
-	SortKey
+type SortableField[T, V any] struct {
+	Field[T, V]
+	SortKey[T]
 }
 
-// NewSortableField returns the sortable field named name.
-func NewSortableField[V any](name string) SortableField[V] {
-	sortableField := SortableField[V]{NewField[V](name), NewSortKey(name)}
+// NewSortableField returns T's sortable field named name.
+func NewSortableField[T, V any](name string) SortableField[T, V] {
+	sortableField := SortableField[T, V]{NewField[T, V](name), NewSortKey[T](name)}
 	return sortableField
 }
 
 // SortableOrdered is an Ordered field the server also sorts by.
-type SortableOrdered[V any] struct {
-	Ordered[V]
-	SortKey
+type SortableOrdered[T, V any] struct {
+	Ordered[T, V]
+	SortKey[T]
 }
 
-// NewSortableOrdered returns the sortable ordered field named name.
-func NewSortableOrdered[V any](name string) SortableOrdered[V] {
-	sortableOrdered := SortableOrdered[V]{NewOrdered[V](name), NewSortKey(name)}
+// NewSortableOrdered returns T's sortable ordered field named name.
+func NewSortableOrdered[T, V any](name string) SortableOrdered[T, V] {
+	sortableOrdered := SortableOrdered[T, V]{NewOrdered[T, V](name), NewSortKey[T](name)}
 	return sortableOrdered
 }
 
 // SortableText is a Text field the server also sorts by.
-type SortableText struct {
-	Text
-	SortKey
+type SortableText[T any] struct {
+	Text[T]
+	SortKey[T]
 }
 
-// NewSortableText returns the sortable text field named name.
-func NewSortableText(name string) SortableText {
-	sortableText := SortableText{NewText(name), NewSortKey(name)}
+// NewSortableText returns T's sortable text field named name.
+func NewSortableText[T any](name string) SortableText[T] {
+	sortableText := SortableText[T]{NewText[T](name), NewSortKey[T](name)}
 	return sortableText
 }
 
 // SortableTime is a Time field the server also sorts by.
-type SortableTime = SortableOrdered[Moment]
+type SortableTime[T any] = SortableOrdered[T, Moment]
 
-// NewSortableTime returns the sortable timestamp field named name.
-func NewSortableTime(name string) SortableTime {
-	sortableTime := NewSortableOrdered[Moment](name)
+// NewSortableTime returns T's sortable timestamp field named name.
+func NewSortableTime[T any](name string) SortableTime[T] {
+	sortableTime := NewSortableOrdered[T, Moment](name)
 	return sortableTime
 }

@@ -48,12 +48,12 @@ func expandFieldsParam(relation string) string {
 	return fieldsParam
 }
 
-// ListParams is one list request: what quarry's Resource.ParseList reads from
-// a query string. Zero members are left out, so the server applies its
-// defaults.
-type ListParams struct {
-	Filter Filter
-	Sort   Sort
+// ListParams is one list request of T's rows: what quarry's
+// Resource.ParseList reads from a query string. Zero members are left out,
+// so the server applies its defaults.
+type ListParams[T any] struct {
+	Filter Cond[T]
+	Sort   Sort[T]
 	// Cursor is a cursor from an earlier page's page_info: its end_cursor
 	// fetches the page after it, its start_cursor the page before it.
 	// Empty fetches the first page.
@@ -103,8 +103,8 @@ type ListParams struct {
 var ErrRowsAndNoRows = errors.New("client: a list for no rows has no page size")
 
 // Values encodes p as query parameters. It fails with the filter's error
-// (Filter.Err), and with ErrRowsAndNoRows.
-func (p ListParams) Values() (url.Values, error) {
+// (Cond.Err), and with ErrRowsAndNoRows.
+func (p ListParams[T]) Values() (url.Values, error) {
 	if p.NoRows && p.PageSize != 0 {
 		return nil, ErrRowsAndNoRows
 	}
@@ -142,7 +142,7 @@ func (p ListParams) Values() (url.Values, error) {
 // document and the name lists as arrays, each of ExpandFields under its
 // parameter's name (fields[relation]); zero members are left out, and
 // NoRows is page_size 0. It fails as Values does.
-func (p ListParams) Body() ([]byte, error) {
+func (p ListParams[T]) Body() ([]byte, error) {
 	if p.NoRows && p.PageSize != 0 {
 		return nil, ErrRowsAndNoRows
 	}

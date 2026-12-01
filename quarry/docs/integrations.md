@@ -11,7 +11,7 @@ quarry validates requests, compiles them under the server's scope, and runs them
 | A resource API: lists, gets and writes | A provider (`quarrysql.Open`, `quarrypgx.Open`, `quarrycrdb.Open` or `quarrymem.Open`, or `quarryprovider.Open` to choose one by configuration), `quarry.New[T](provider, table)`, then `exchange.Routes` mounted by `quarryhttp`, or `List`, `Get`, `Create`, `Replace`, `Update`, `Delete` and `Restore` from handlers of its own ([Serving over HTTP](#serving-over-http)) |
 | A router other than `net/http`'s, or an encoding beside JSON | A binding of its own over `exchange.Routes`, or `quarryhttp.WithCodec`, held to the contract by `exchangetest.Check` ([Another router](#another-router), [Another encoding](#another-encoding)) |
 | Entity-tags and conditional writes | `exchange.WithTagger` with `rowtag.Version`, `rowtag.Digest` or a tagger of its own ([Entity-tags](#entity-tags)) |
-| A typed repository with its own statements | `Resource.Query` with `Columns`, or `ListQuery` / `ListPlan.Fragment` to compose the request into its SQL |
+| A typed repository with its own statements | `Resource.QueryStatement` with `Columns`, or `ListQuery` / `ListPlan.Fragment` to compose the request into its SQL |
 | Writes of its own that must commit with quarry's | `Provider.Begin`, or its own transaction through `quarrysql.Tx` / `quarrypgx.Tx` / `quarrycrdb.Tx` / `quarrymem.Tx`, then `Resource.In` ([Transactions](#transactions)) |
 | A read-modify-write that runs again when the database aborts it | `Provider.Transact`, with `ForUpdate` reads ([Concurrency](writes.md#concurrency)) |
 | An existing SELECT or UPDATE builder | `filter.NewSQLBuilder` and placeholder offsets |
@@ -41,7 +41,7 @@ An application that opens its database itself hands it to the provider package i
 
 [`quarrypgx`](../quarrypgx/README.md) is the PostgreSQL provider on a `*pgxpool.Pool`. The [example server](../examples/server/README.md) is the complete recipe on `net/http`, its resources declared once and served on PostgreSQL as on every provider; its walkthrough runs there in CI. Its options are the string collation (`quarrypgx.Collation`, `pg_c_utf8` by default, `filter.CollationC` on PostgreSQL 14–16), the largest `$in` set a jsonb path compares by containment (`quarrypgx.ContainmentMaxValues`), the settle timeout (`quarrypgx.SettleTimeout`) and the bound on a read of the catalog (`quarrypgx.CatalogTimeout`), which `Provider.Check`, called in `main` once the resources are built, runs to hold each resource's declared column types to the schema ([the catalog check](operations.md#the-catalog-check)).
 
-Every plan argument that carries a field's value is a `string`: its canonical text, or for a set or an array one array literal of its elements' canonical text, written as PostgreSQL writes an array (`{a,"b c","d\"e"}`), which PostgreSQL reads as the type of the column it is compared with or written to, or as the cast the statement gives it where no column types it (`::jsonb`, `::numeric`, `::double precision`). So every pgx `QueryExecMode` the pool's configuration selects — including `QueryExecModeExec` and the simple protocol — runs them, and the column's own input reads each value, whatever type the column has (a date or an integer a text column holds). Arguments the application writes with its own SQL (a policy's `RawArgs`, `Resource.Query`'s) bind as given. Interpolating values into SQL defeats parameterization; `pgx.NamedArgs` rewrites whole statements and is not a replacement for the plans' positional arguments.
+Every plan argument that carries a field's value is a `string`: its canonical text, or for a set or an array one array literal of its elements' canonical text, written as PostgreSQL writes an array (`{a,"b c","d\"e"}`), which PostgreSQL reads as the type of the column it is compared with or written to, or as the cast the statement gives it where no column types it (`::jsonb`, `::numeric`, `::double precision`). So every pgx `QueryExecMode` the pool's configuration selects — including `QueryExecModeExec` and the simple protocol — runs them, and the column's own input reads each value, whatever type the column has (a date or an integer a text column holds). Arguments the application writes with its own SQL (a policy's `RawArgs`, `Resource.QueryStatement`'s) bind as given. Interpolating values into SQL defeats parameterization; `pgx.NamedArgs` rewrites whole statements and is not a replacement for the plans' positional arguments.
 
 ### CockroachDB
 
@@ -57,7 +57,7 @@ SQLite has no row lock, so a write that reads before it writes holds its targets
 
 [`quarrymem`](../quarrymem/README.md) is the provider that holds its tables in the process: no database, driver or file, so it runs under `GOOS=wasip1` and in any test without a server. Building a resource on it (`quarry.New`) declares the resource's table, its key, every column of its type and the pair table of each many-to-many relation it filters by or patches; the application then writes rows with `db.Put(ctx, table, rows...)` and `db.Delete(ctx, table, keys...)`, or in a transaction of its own (`db.Begin`, bound to its context as a `database/sql` `Tx` is, then `quarrymem.Tx(txn)` for `Resource.In`). The [example server](../examples/server/) runs on it with `QUARRY_SERVER_DB_PROVIDER=memory`, seeded through `Put`.
 
-Each request is evaluated in Go over one published snapshot of the tables, under the rules the SQL dialects render (`filter.Evaluate`), and each update runs under the one writer, deciding what the SQL providers' statements decide in their order. A list's page, count, facets and includes come from one snapshot, as a REPEATABLE READ transaction would read them. What needs SQL is refused before it runs (`quarry.ErrUnsupported`): `Query`, the SQL builders, search, computed columns, `StampSQL` and raw SQL policies. Each table holds at most `max_rows` rows (`quarrymem.ErrRowLimit`), and nothing outlives the process. [Its semantics](../quarrymem/README.md#semantics) lists where it differs from the SQL providers.
+Each request is evaluated in Go over one published snapshot of the tables, under the rules the SQL dialects render (`filter.Evaluate`), and each update runs under the one writer, deciding what the SQL providers' statements decide in their order. A list's page, count, facets and includes come from one snapshot, as a REPEATABLE READ transaction would read them. What needs SQL is refused before it runs (`quarry.ErrUnsupported`): `QueryStatement`, the SQL builders, search, computed columns, `StampSQL` and raw SQL policies. Each table holds at most `max_rows` rows (`quarrymem.ErrRowLimit`), and nothing outlives the process. [Its semantics](../quarrymem/README.md#semantics) lists where it differs from the SQL providers.
 
 Each provider has its own capabilities as well as its own SQL. Read [choosing a provider](providers.md) and [backend semantics](queries.md#type-capabilities), especially case folding ([search folds](capabilities.md#search-folds)), stemmed search, and geo differences. A custom SQL expression must be appropriate for the provider's database.
 
@@ -107,7 +107,7 @@ JSON is always spoken. `quarryhttp.WithCodec(codec)` adds an encoding whose code
 
 ## Transactions
 
-A resource runs each `List`, `Facets`, `Get` and `Query` in its own statements and each write (`Create`, `Replace`, `Update`, `UpdateBatch`, `Delete`, `Restore`) in a transaction of its own. To commit quarry's writes with the application's, run the resource in one transaction:
+A resource runs each `List`, `Facets`, `Get` and `QueryStatement` in its own statements and each write (`Create`, `Replace`, `Update`, `UpdateBatch`, `Delete`, `Restore`) in a transaction of its own. To commit quarry's writes with the application's, run the resource in one transaction:
 
 ```go
 tx, err := db.Provider().Begin(ctx) // or quarrysql.Tx(sqlTx), quarrypgx.Tx(pgxTx), quarrycrdb.Tx(pgxTx), quarrymem.Tx(txn): the application's own
@@ -160,32 +160,34 @@ The SDK binds every route `exchange.Routes` and `exchange.SchemaRoutes` build. `
 
 ## Go client
 
-[`quarry/client`](../client/README.md) builds requests from Go and decodes their answers. It is a module of its own (`go get github.com/ashtonian/pkg/quarry/client@latest`) that requires nothing beyond the standard library, so a Go SDK built on it carries no server code. A catalog of typed fields per resource, usually generated, fixes each field's name and operand type, so a misspelt field or a wrongly typed value does not compile:
+[`quarry/client`](../client/README.md) builds requests from Go and decodes their answers. It is a module of its own (`go get github.com/ashtonian/pkg/quarry/client@latest`) that requires nothing beyond the standard library, so a Go SDK built on it carries no server code. A catalog of typed fields per resource, usually generated, fixes each field's name, operand type and row type, so a misspelt field, a wrongly typed value and a condition on another resource's field do not compile:
 
 ```go
 var Products = struct {
-	Name  client.SortableText
-	Price client.SortableOrdered[float64]
-	Tags  client.Relation[string]
-}{client.NewSortableText("name"), client.NewSortableOrdered[float64]("price"), client.NewRelation[string]("tags")}
+	Name  client.SortableText[Product]
+	Price client.SortableOrdered[Product, float64]
+	Tags  client.Relation[Product, Tag, string]
+}{client.NewSortableText[Product]("name"), client.NewSortableOrdered[Product, float64]("price"), client.NewRelation[Product, Tag, string]("tags")}
 
-q, err := client.ListParams{
+q, err := client.ListParams[Product]{
 	Filter:   client.And(Products.Price.Lt(20), Products.Tags.In("sale")),
-	Sort:     client.Sort{Products.Name.Asc()},
+	Sort:     client.Sort[Product]{Products.Name.Asc()},
 	PageSize: 25,
 }.Values()
 ```
+
+A handle builds conditions of its row, `client.Cond[Product]`; a relation's `Some` and `None` take conditions of its target's row (`Tag`), and an array's take conditions on its element. quarry's root package names the same types through type aliases (`quarry.Cond`, `quarry.Field`, `quarry.And` and the rest), so server code that builds a condition builds the value the Go client sends; a to-many relation's handle and a JSON Patch operation keep their `client` names there (`client.Relation`, `client.Operation`), since `quarry.Relation` is a declared relation and `quarry.Operation` a request's kind.
 
 Patches are a struct of `client.Nullable` members with the `omitzero` option (a merge patch), or a `[]client.Operation` (a JSON Patch, which also adds and removes relation members). The client sends only what the grammar can express and leaves every other check to the server; its tests hold it to the same filter and patch corpora as the TypeScript SDK.
 
 The answers decode into the client's types, generic over the row type: `client.Page[Product]` for a list, `client.FacetsAnswer` for its facets, `client.Row[Product]` for a get, `client.CreateAnswer[Product]`, `client.PatchAnswer[Product]` and `client.DeleteAnswer[Product]` for the writes of one row or a batch, `client.Schema` for the schema document. A refused request reads with `client.DecodeError(status, body)`, an `*client.Error` matched with `errors.As` whose code is an `errors.Is` target (`client.CodeUnknownField`). The client's tests decode every answer this package's handlers recorded on every engine (`testdata/sdk_wire.json`, regenerated with `go test -tags=integration -run 'TestCorpus/SDKWire' ./quarrysql -update`) and encode it back unchanged. The client README's [For generated SDKs](../client/README.md#for-generated-sdks) says what a generator emits per resource.
 
-[`quarry/client/quarryclient`](../client/quarryclient/README.md) sends those requests and decodes the answers (`go get github.com/ashtonian/pkg/quarry/client/quarryclient@latest`), over an `*http.Client` built with [`httpx`](../../httpx/README.md), which carries the credentials, retries and deadlines. A `quarryclient.Client[Product, ProductCreate, ProductPatch]` is one collection: `List` (a GET, or the same request as a POST body once the URL passes `quarryclient.Config`'s `MaxURLLength`), `Pages` (an iterator that follows the cursors), `Facets`, `Get`, `Create`, `CreateMany`, `Replace`, `Patch`, `PatchOps`, `PatchMany`, `PatchManyOps`, `Delete`, `DeleteMany`, `Restore` and `Schema`, and `Do` for the routes the application serves beside quarry's, as the TypeScript client's `request` is. A write of one row takes `quarryclient.IfMatch(etag)`, the `ETag` its get or last write answered, and is refused with `client.CodePreconditionFailed` once another writer has changed the row. `quarryclient.Config` carries `pkg/config` tags, so the base URL and the bounds load with the application's settings. A refused request is the same `*client.Error`; a 2xx answer that is not quarry's is a `*quarryclient.ResponseError`. The example server's tests drive it on every provider.
+[`quarry/client/quarryclient`](../client/quarryclient/README.md) sends those requests and decodes the answers (`go get github.com/ashtonian/pkg/quarry/client/quarryclient@latest`), over an `*http.Client` built with [`httpx`](../../httpx/README.md), which carries the credentials, retries and deadlines. A `quarryclient.Client[Product, ProductCreate, ProductPatch]` is one collection: `List` (a GET, or the same request as a POST body once the URL passes `quarryclient.Config`'s `MaxURLLength`), `Pages` (an iterator that follows the cursors), `ListInto` and `PagesInto` (the same lists with the items decoded into a projection of the row, such as a field mask's), `Facets`, `Get`, `Create`, `CreateMany`, `Replace`, `Patch`, `PatchOps`, `PatchMany`, `PatchManyOps`, `Delete`, `DeleteMany`, `Restore` and `Schema`, and `Do` for the routes the application serves beside quarry's, as the TypeScript client's `request` is. A write of one row takes `quarryclient.IfMatch(etag)`, the `ETag` its get or last write answered, and is refused with `client.CodePreconditionFailed` once another writer has changed the row. `quarryclient.Config` carries `pkg/config` tags, so the base URL and the bounds load with the application's settings. A refused request is the same `*client.Error`; a 2xx answer that is not quarry's is a `*quarryclient.ResponseError`. The example server's tests drive it on every provider.
 
 ```go
 api, err := quarryclient.NewAPI(quarryclient.Config{BaseURL: "https://api.example.com/api"}, httpClient)
 products, err := quarryclient.NewClient[Product, ProductCreate, ProductPatch](api, "products")
-for page, err := range products.Pages(ctx, client.ListParams{Filter: Products.Price.Lt(20), PageSize: 25}) {
+for page, err := range products.Pages(ctx, client.ListParams[Product]{Filter: Products.Price.Lt(20), PageSize: 25}) {
 	// page.Items are []Product.
 }
 p, err := products.Get(ctx, quarryclient.Key{"p01"}, client.GetParams{})

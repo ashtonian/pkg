@@ -328,7 +328,7 @@ var accounts = quarry.MustNew[Account](provider, "accounts",
 )
 ```
 
-- `Columns()` selects the column as `(sql) AS column`, composed with a declared `ColumnType` read cast, so `plan.Page`, an update's `RETURNING` and `Query` scan it into the column's field by name.
+- `Columns()` selects the column as `(sql) AS column`, composed with a declared `ColumnType` read cast, so `plan.Page`, an update's `RETURNING` and `QueryStatement` scan it into the column's field by name.
 - The column's `filter`, `sort`, `facet` and `search` tags compile against the expression in `BuildList`, `BuildUpdate` and `BuildUpdateBatch`, and so does a server policy that names the column ([policy fields](#policy-fields)), on the resource's own statements and as a relation's target (`Scope.Related`), a hidden or unfilterable column included; a cursor reads a computed sort key's value from the column's field. Every other part of the statement, such as a sort's collation, follows the provider's dialect.
 - An update that changes relations runs `Owner` before the relation statements, so a computed column over a relation's pairs reads them as they were; `Update` reads the rows again once the statements have run.
 - `New` refuses a provider whose dialect an expression refuses, or answers with empty SQL, so no statement of the resource can fail on it later. The error names the table, the column and the dialect, and wraps the expression's own error, as the example after this list shows.

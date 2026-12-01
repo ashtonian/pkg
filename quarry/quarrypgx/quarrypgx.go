@@ -123,7 +123,7 @@ func Observer(o quarry.Observer) Option {
 // which a hot standby holds at REPEATABLE READ. Every write, every read in
 // a transaction (quarry.Resource.In), and every read that asks for the
 // writer (quarry.Primary) runs on New's pool, as do the catalog check and
-// the application's own statements (quarry.Resource.Query). A replica
+// the application's own statements (quarry.Resource.QueryStatement). A replica
 // applies the primary's commits after they return, so a read there may
 // miss the caller's own last write: read that one with quarry.Primary.
 // New checks pool's server as it checks its own, and refuses a nil pool
