@@ -61,7 +61,10 @@ func newCatalog(p *quarry.Provider) (catalog, error) {
 	if err != nil {
 		return catalog{}, fmt.Errorf("suppliers resource: %w", err)
 	}
-	products, err := quarry.New[Product](p, "products", quarry.TenantColumn(tenantColumn), quarry.PageSize(defaultPageSize, maxPageSize))
+	// The verbs the server routes: lists, facets and patches. A batch patch
+	// reaches at most maxPatchIDs products.
+	products, err := quarry.New[Product](p, "products", quarry.TenantColumn(tenantColumn), quarry.PageSize(defaultPageSize, maxPageSize),
+		quarry.Operations(quarry.OperationList, quarry.OperationFacets, quarry.OperationUpdate), quarry.WriteLimits(quarry.Limits{MaxRows: maxPatchIDs}))
 	if err != nil {
 		return catalog{}, fmt.Errorf("products resource: %w", err)
 	}

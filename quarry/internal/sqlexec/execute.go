@@ -15,7 +15,8 @@ import (
 // the steps below, and their rows go to the request's sink, which scans
 // them and builds the result.
 
-// List sends the page, count and facet statements together, then, once the
+// List sends the page, count and facet statements together (a list for no
+// rows, the count and facets alone), then, once the
 // page's keys are known (backend.ListSink.Keys), the includes and the
 // expansions (sqlplan.Expansions) together. Each
 // statement runs in its own snapshot unless the executor runs in a
@@ -28,7 +29,10 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		return err
 	}
 	op := e.request(req.Resource.Table, req.Operation())
-	first := []Step{rowsStep(core.StagePage, plan.Page, sink.Page)}
+	var first []Step
+	if !req.NoRows {
+		first = append(first, rowsStep(core.StagePage, plan.Page, sink.Page))
+	}
 	if plan.Count != nil {
 		first = append(first, Step{Name: core.StageCount, SQL: plan.Count.SQL, Args: plan.Count.Args, Read: func(rows backend.Rows) error {
 			var total int64
@@ -50,7 +54,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		if op.Attempt > 1 {
 			sink.Reset()
 		}
-		if len(req.Include) == 0 && len(req.Expand) == 0 {
+		if req.NoRows || (len(req.Include) == 0 && len(req.Expand) == 0) {
 			return first, nil
 		}
 		err := s.Send(ctx, op, first...)

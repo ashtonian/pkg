@@ -23,8 +23,8 @@ import (
 // BaseURL.
 type Config struct {
 	BaseURL          string `koanf:"base_url" validate:"required,url" desc:"The quarry server's API: an http or https origin and path prefix (https://api.example.com/api), with no query, fragment or credentials; every collection's path is below it"`
-	SchemaPrefix     string `koanf:"schema_prefix" desc:"Path below base_url of the schema routes ({prefix}/{name}/schema, {prefix}/schemas); empty, they are beside the collections"`
-	MaxURLLength     int    `koanf:"max_url_length" default:"0" validate:"gte=0" desc:"Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body in a POST to the collection, which the server must route (quarryhttp.ParseList). 0 sends every list as a GET"`
+	SchemaPrefix     string `koanf:"schema_prefix" desc:"Path below base_url of the schema routes ({prefix}/schemas/{name}, {prefix}/schemas); empty, they are beside the collections"`
+	MaxURLLength     int    `koanf:"max_url_length" default:"0" validate:"gte=0" desc:"Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body in a POST to {collection}/query. 0 sends every list as a GET"`
 	MaxResponseBytes int64  `koanf:"max_response_bytes" default:"10485760" validate:"gte=0" desc:"Largest answer body a call reads, error bodies included; 0 is httpx.DefaultMaxResponseBytes (10 MiB)"`
 }
 
@@ -188,6 +188,8 @@ type request struct {
 	url         string
 	body        []byte
 	contentType string
+	// header holds the fields a Call adds beside Accept and Content-Type.
+	header http.Header
 }
 
 // path is the request's URL without its query, as errors name it: a query
@@ -227,6 +229,11 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
 	if err != nil {
 		err = r.failed(err)
 		return err
+	}
+	for name, values := range r.header {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
 	}
 	req.Header.Set("Accept", jsonMediaType)
 	if r.body != nil {
@@ -320,8 +327,9 @@ func (a *API) Schemas(ctx context.Context) (client.SchemaList, error) {
 	return list, nil
 }
 
-// Call is a request to a route quarry does not serve: a create, a get, a
-// delete or an action the application serves beside quarry's.
+// Call is a request a Client has no method for: a create, a get, a
+// replace, a delete or a restore of quarry's routes, or a route the
+// application serves beside them.
 type Call struct {
 	// Path is below the call's target (the base URL, a collection or a row),
 	// sent as given: escape a dynamic segment of it with url.PathEscape.
@@ -330,10 +338,17 @@ type Call struct {
 	Path string
 	// Query is the request's query string.
 	Query url.Values
+	// Header holds the request's header fields beside the two the call
+	// sets, Accept and Content-Type, which it refuses: an If-Match, a
+	// Prefer.
+	Header http.Header
 	// Body is encoded with encoding/json and sent as application/json; nil
 	// sends no body.
 	Body any
 }
+
+// ErrCallHeader is a Call whose Header sets a field the call sets itself.
+var ErrCallHeader = errors.New("resource: a call sets Accept and Content-Type itself")
 
 // Do sends method to call.Path below the base URL, through the client's
 // transport, and decodes a 2xx JSON answer into out, a pointer as
@@ -356,7 +371,14 @@ func (a *API) do(ctx context.Context, method, target string, call Call, out any)
 		err = fmt.Errorf("resource: %s %s: path %q: %w", method, target, call.Path, err)
 		return err
 	}
-	r := request{method: method, url: withQuery(joinURL(target, below), call.Query)}
+	r := request{method: method, url: withQuery(joinURL(target, below), call.Query), header: call.Header}
+	for name := range call.Header {
+		canonical := http.CanonicalHeaderKey(name)
+		if canonical == "Accept" || canonical == "Content-Type" {
+			err = fmt.Errorf("resource: %s %s: header %s: %w", method, target, canonical, ErrCallHeader)
+			return err
+		}
+	}
 	if call.Body != nil {
 		r.body, err = json.Marshal(call.Body)
 		if err != nil {

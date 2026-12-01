@@ -961,6 +961,18 @@ func (r *Resource[T]) WithPaths(decls ...filter.PathDecl) (*Resource[T], error) 
 	return resource, nil
 }
 
+// IsViewOf reports whether r is base or a view of it (WithPaths, In): the
+// one declaration base was built with, seen as one request sees it.
+func (r *Resource[T]) IsViewOf(base *Resource[T]) bool {
+	if r == nil || base == nil {
+		return false
+	}
+	// A view shares its base's patch schemas, so the pointer tells base's
+	// views from another resource over its table.
+	same := r.table == base.table && r.patchSchema == base.patchSchema
+	return same
+}
+
 // pathSchemas are r's filter and sort schemas with decls declared
 // (WithPaths).
 func (r *resourceCore) pathSchemas(decls []filter.PathDecl) (*filter.ResourceSchema, *filter.SortSchema, error) {

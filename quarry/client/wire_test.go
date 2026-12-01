@@ -71,38 +71,56 @@ func readWire(t *testing.T) sdkWire {
 
 // The kinds of answer the server gives, each read by one type.
 const (
-	kindPage       = "page"
+	kindPage = "page"
+	// kindFacets is a list for no rows (page_size=0): a page of no items
+	// beside its facets.
 	kindFacets     = "facets"
+	kindRow        = "row"
+	kindCreate     = "create"
 	kindPatch      = "patch"
+	kindDelete     = "delete"
 	kindError      = "error"
 	kindSchema     = "schema"
 	kindSchemaList = "schema list"
-	// kindNotModified is a conditional GET of a schema document whose
-	// revision the request names: no body.
+	// kindNotModified is a conditional GET whose tag the request names: no
+	// body.
 	kindNotModified = "not modified"
+	// kindNoContent is a write under Prefer: return=minimal: no body.
+	kindNoContent = "no content"
 )
 
 // answerKind is the kind of c's answer, from the route the request took
-// (quarry/sdk/ts/README.md's server contract).
+// (quarry/exchange's route table).
 func answerKind(t *testing.T, name string, c wireCall) string {
 	t.Helper()
+	req := c.Request
+	segments := strings.Split(strings.TrimPrefix(req.Path, "/"), "/")
+	collection := len(segments) == 1
 	switch {
 	case c.Response.Status >= http.StatusBadRequest:
 		return kindError
 	case c.Response.Status == http.StatusNotModified:
 		return kindNotModified
-	case c.Request.Method == http.MethodOptions:
-		return kindFacets
-	case c.Request.Method == http.MethodPatch:
-		return kindPatch
-	case c.Request.Path == "/schemas":
+	case c.Response.Status == http.StatusNoContent:
+		return kindNoContent
+	case req.Path == "/schemas":
 		return kindSchemaList
-	case strings.HasSuffix(c.Request.Path, "/schema"):
+	case segments[0] == "schemas":
 		return kindSchema
-	case c.Request.Method == http.MethodGet, c.Request.Method == http.MethodPost:
+	case req.Query.Get(paramPageSize) == "0", strings.Contains(string(req.Body), `"page_size":0`):
+		return kindFacets
+	case req.Method == http.MethodGet && collection, req.Method == http.MethodPost && segments[len(segments)-1] == "query":
 		return kindPage
+	case req.Method == http.MethodGet:
+		return kindRow
+	case req.Method == http.MethodPost && collection:
+		return kindCreate
+	case req.Method == http.MethodPatch, req.Method == http.MethodPut, req.Method == http.MethodPost && segments[len(segments)-1] == "restore":
+		return kindPatch
+	case req.Method == http.MethodDelete:
+		return kindDelete
 	}
-	t.Fatalf("exchange %s: %s %s is no route this client reads the answer of", name, c.Request.Method, c.Request.Path)
+	t.Fatalf("exchange %s: %s %s is no route this client reads the answer of", name, req.Method, req.Path)
 	return ""
 }
 
@@ -141,9 +159,9 @@ func TestWire_AnswersRoundTrip(t *testing.T) {
 		read[kind]++
 		t.Run(name, func(t *testing.T) {
 			body := c.Response.Body
-			if kind == kindNotModified {
+			if kind == kindNotModified || kind == kindNoContent {
 				if len(body) != 0 {
-					t.Errorf("%s: a 304 has no body, the recording holds %s", name, body)
+					t.Errorf("%s: a %d has no body, the recording holds %s", name, c.Response.Status, body)
 				}
 				return
 			}
@@ -152,9 +170,19 @@ func TestWire_AnswersRoundTrip(t *testing.T) {
 			case kindPage:
 				roundTrip[Page[json.RawMessage]](t, name, body)
 			case kindFacets:
-				roundTrip[FacetsAnswer](t, name, body)
+				page := roundTrip[Page[json.RawMessage]](t, name, body)
+				check(t, 0, len(page.Items), "a list for no rows")
+				var counts FacetsAnswer
+				must(t, json.Unmarshal(body, &counts))
+				checkDeep(t, page.Facets, counts.Facets, "FacetsAnswer reads the page's facets")
+			case kindRow:
+				roundTrip[map[string]json.RawMessage](t, name, body)
+			case kindCreate:
+				roundTrip[CreateAnswer[json.RawMessage]](t, name, body)
 			case kindPatch:
 				roundTrip[PatchAnswer[json.RawMessage]](t, name, body)
+			case kindDelete:
+				roundTrip[DeleteAnswer[json.RawMessage]](t, name, body)
 			case kindSchema:
 				doc := roundTrip[Schema](t, name, body)
 				check(t, `"`+doc.Revision+`"`, c.Response.Header["ETag"], "the document's revision is its ETag")
@@ -170,7 +198,7 @@ func TestWire_AnswersRoundTrip(t *testing.T) {
 			}
 		})
 	}
-	for _, kind := range []string{kindPage, kindFacets, kindPatch, kindError, kindSchema, kindSchemaList, kindNotModified} {
+	for _, kind := range []string{kindPage, kindFacets, kindRow, kindCreate, kindPatch, kindDelete, kindError, kindSchema, kindSchemaList, kindNotModified, kindNoContent} {
 		if read[kind] == 0 {
 			t.Errorf("%s records no %s answer", sdkWirePath, kind)
 		}
@@ -257,7 +285,7 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		"list_masked":   masked,
 		"list_expanded": expanded,
 		"list_empty":    {Filter: NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}},
-		"facets":        {Filter: name.Ne("echo"), Facets: []string{"name"}},
+		"facets":        {Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true},
 		"error":         {Filter: NewField[int]("nope").Eq(1)},
 		// A view's path is a field of the view's catalog like any other.
 		"list_view": {Filter: env.In("prod", "test"), Sort: Sort{env.Desc()}, Facets: []string{"labels.env"}},
@@ -268,12 +296,31 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		checkDeep(t, call(exchange).Request.Query, q, exchange)
 	}
 
-	for exchange, params := range map[string]ListParams{"list_post": filtered, "list_expanded_post": expanded} {
+	facets := ListParams{Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true}
+	for exchange, params := range map[string]ListParams{"list_post": filtered, "list_expanded_post": expanded, "facets_post": facets} {
 		body, err := params.Body()
 		must(t, err)
 		post := call(exchange).Request
 		check(t, http.MethodPost, post.Method, exchange)
+		check(t, "/wire_items/query", post.Path, exchange)
 		checkJSON(t, string(post.Body), string(body), exchange)
+	}
+
+	// A row's routes are its item path, an action's below it.
+	items := map[string]struct {
+		key    []any
+		action string
+	}{
+		"get": {[]any{"b"}, ""}, "replace": {[]any{"f"}, ""}, "delete": {[]any{"f"}, ""},
+		"delete_composite_key":  {[]any{"w2", "a/b"}, ""},
+		"restore_composite_key": {[]any{"w2", "a/b"}, "/restore"},
+	}
+	for exchange, it := range items {
+		req := call(exchange).Request
+		item, err := ItemPath(it.key...)
+		must(t, err)
+		collection, _, _ := strings.Cut(strings.TrimPrefix(req.Path, "/"), "/")
+		check(t, req.Path, "/"+collection+"/"+item+it.action, exchange)
 	}
 
 	type itemPatch struct {

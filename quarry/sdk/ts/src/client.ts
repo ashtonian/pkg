@@ -77,6 +77,13 @@ function encodeSort<T>(sort: SortField<T>[] | string): string {
 // Query parameters the server's list handler reads (filter.Param*). Zero
 // members (an empty sort or name list, page size 0) are left out, so the
 // server applies its defaults, as the Go client does.
+// checkRows throws when opts asks for rows and for none.
+function checkRows<T>(opts: ListOptions<T>): void {
+  if (opts.noRows && opts.pageSize) {
+    throw new RangeError(`a list for no rows (noRows) has no pageSize, got ${String(opts.pageSize)}`);
+  }
+}
+
 function buildListQuery<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undefined): string {
   const params = new URLSearchParams();
   if (filter) {
@@ -91,6 +98,9 @@ function buildListQuery<T>(opts: ListOptions<T>, filter: Encoded<unknown> | unde
   }
   if (opts.pageSize) {
     params.set("page_size", String(opts.pageSize));
+  }
+  if (opts.noRows) {
+    params.set("page_size", "0");
   }
   if (opts.includeTotal) {
     params.set("include_total", "true");
@@ -139,7 +149,8 @@ function expandMasks<T>(opts: ListOptions<T>): [string, readonly string[]][] {
 
 // The same request as one JSON document, a POST body the server reads with
 // Resource.ParseListBody: the query parameters as members, the filter as a
-// document and the name lists as arrays; zero members are left out.
+// document and the name lists as arrays; zero members are left out, and
+// noRows is page_size 0.
 function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undefined): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (filter) body["filter"] = filter.value;
@@ -147,6 +158,7 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
   if (sort) body["sort"] = sort;
   if (opts.cursor) body["cursor"] = opts.cursor;
   if (opts.pageSize) body["page_size"] = opts.pageSize;
+  if (opts.noRows) body["page_size"] = 0;
   if (opts.includeTotal) body["include_total"] = true;
   if (opts.includeDeleted) body["include_deleted"] = true;
   if (opts.search) body["search"] = opts.search;
@@ -295,8 +307,8 @@ const pageShape: Shape = (doc) => {
 const patchShape: Shape = (doc) =>
   isRecord(doc) && Array.isArray(doc["updated"]) ? undefined : "the patch answer has no updated array";
 
-const facetsShape: Shape = (doc) =>
-  isRecord(doc) && (doc["facets"] === undefined || isRecord(doc["facets"])) ? undefined : "the facets answer is not an object of facets";
+// A list for no rows that asked for facets: a page beside its facets.
+const facetsShape: Shape = (doc) => pageShape(doc) ?? (isRecord(doc) && isRecord(doc["facets"]) ? undefined : "the page has no facets object");
 
 const schemaShape: Shape = (doc) =>
   isRecord(doc) && typeof doc["resource"] === "string" ? undefined : "the schema document is not an object naming its resource";
@@ -366,10 +378,10 @@ export interface ClientConfig {
   /** Custom fetch implementation. Defaults to `globalThis.fetch`. */
   fetch?: typeof globalThis.fetch;
   /** Path below `baseURL` under which the server serves schema documents:
-   *  `{schemaPrefix}/{resource}/schema` and `{schemaPrefix}/schemas`.
-   *  Unset, schemas are beside the collections,
-   *  `{baseURL}/{resource}/schema`, where quarry's example server serves
-   *  them. Leading and trailing slashes are ignored. */
+   *  `{schemaPrefix}/schemas/{resource}` and `{schemaPrefix}/schemas`.
+   *  Unset, they are beside the collections, `{baseURL}/schemas/{resource}`,
+   *  where quarry's example server mounts them. Leading and trailing
+   *  slashes are ignored. */
   schemaPrefix?: string;
   /** Validate filters, sorts, and patches against the server schema before sending. */
   validateBeforeSend?: boolean;
@@ -378,18 +390,15 @@ export interface ClientConfig {
    *  `AbortSignal.timeout()` and combined with any caller-provided signal,
    *  so whichever fires first wins. */
   timeout?: number;
-  /** Opts `list` and `listAll` into the POST body transport: the longest
-   *  list URL sent as a GET, in characters, past which the same request is
-   *  sent as a JSON body in a POST to the same path. Proxies and load
-   *  balancers in front of a server cap URL length (8 KB is common) below
-   *  what a filter may hold. Unset, every list is a GET unless a call passes
-   *  `{ method: "POST" }`.
-   *
-   *  Set it only once the server routes POST lists to the collection path,
-   *  through Go `quarryhttp.ParseList` or `Resource.ParseListPost`: a server
-   *  without that route answers 405, or hands the list to its create
-   *  handler. `facets` and `patchMany` always send in the URL. Must be a
-   *  positive integer. */
+  /** Opts `list`, `listAll` and `facets` into the POST body transport: the
+   *  longest list URL sent as a GET, in characters, past which the same
+   *  request is sent as a JSON body in a POST to `{collection}/query`.
+   *  Proxies and load balancers in front of a server cap URL length (8 KB
+   *  is common) below what a filter may hold. Unset, every list is a GET
+   *  unless a call passes `{ method: "POST" }`. quarry's routes serve the
+   *  POST (Go `exchange.Routes`); a server of its own routes it with
+   *  `Resource.ParseListPost`. `patchMany` always sends in the URL. Must be
+   *  a positive integer. */
   maxURLLength?: number;
   /** How long, in milliseconds, a cached schema document is fresh: a
    *  non-negative integer, `0` to fetch it again on every use, or
@@ -471,11 +480,10 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
   patchMany(this: void, ids: readonly Extract<K, KeyValue>[], input: PatchInput<T>, reqOpts?: RequestOptions): Promise<PatchResult<T>>;
 
   /**
-   * Facet counts for facetable fields, optionally under a filter
-   * (`OPTIONS ?facets=`). The filter always travels in the URL:
-   * {@link ClientConfig.maxURLLength} does not apply. For counts under a
-   * filter too large for a URL, ask {@link Resource.list} for `facets`
-   * over POST; a page carries the counts of the whole matched population.
+   * Facet counts for facetable fields, optionally under a filter: the list
+   * for no rows (`page_size=0`), which the server answers with the facets
+   * alone. A GET, or past {@link ClientConfig.maxURLLength} a POST of its
+   * body to `{collection}/query`.
    */
   facets(this: void, fields: FacetableField<C>[], opts?: FacetOptions<C>, reqOpts?: RequestOptions): Promise<FacetResult>;
 
@@ -495,8 +503,9 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
 
   /**
    * Send `method` to the collection, or to the row `opts.key` names, with
-   * `opts.path` below it: a route the server serves beside quarry's, such as
-   * create, get or delete. The key is a path segment per value, escaped and
+   * `opts.path` below it: one of quarry's routes the handle has no method
+   * for (a create, a get, a replace, a delete, a restore), or a route the
+   * server serves beside them. The key is a path segment per value, escaped and
    * refused as {@link Resource.patch} does it. It is {@link Client.request}
    * on the handle's URL: the client's transport, body encoder and error
    * decoding, and no schema, whatever `validateBeforeSend`.
@@ -512,7 +521,7 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
 export interface ResourceOptions {
   /** The resource's registry name: the server's name for its schema
    *  document (Go: its table), which relation targets name too. Its schema
-   *  is fetched from `{baseURL}/{schemaPrefix}/{schema}/schema`. Defaults
+   *  is fetched from `{baseURL}/{schemaPrefix}/schemas/{schema}`. Defaults
    *  to the path's last segment, for a collection served under its
    *  registry name. */
   schema?: string;
@@ -648,7 +657,7 @@ export function createClient(cfg: ClientConfig): Client {
   }
 
   function schemaURL(name: string): string {
-    return joinURL(cfg.baseURL, schemaPrefix, encodeURIComponent(name), "schema");
+    return joinURL(cfg.baseURL, schemaPrefix, "schemas", encodeURIComponent(name));
   }
 
   // Keyed by registry name: a handle's, a relation target's and a listed
@@ -903,6 +912,9 @@ export function createClient(cfg: ClientConfig): Client {
         throw new RangeError(`resource schema name must be one non-empty segment, got ${JSON.stringify(name)}`);
       }
       const collectionURL = joinURL(cfg.baseURL, collection);
+      // A list's body form, POST {collection}/query: POST {collection} is
+      // the create route.
+      const queryURL = joinURL(collectionURL, "query");
 
       // The operations close over the handle rather than reading `this`, so
       // a destructured method, or one passed as a callback, makes the calls
@@ -923,18 +935,26 @@ export function createClient(cfg: ClientConfig): Client {
       // The answer comes with the URL it answered, which listAll names when
       // the server's cursors would page forever.
       async function listPage(opts: ListOptions<C>, reqOpts: ListRequestOptions | undefined): Promise<{ page: ListResult<T>; url: string }> {
+        checkRows(opts);
         const filter = encodeFilter(opts.filter);
-        const target = `${collectionURL}${buildListQuery(opts, filter)}`;
         if (validate) {
           await validated((reads) => validateRequest(name, opts, filter, reqOpts, reads), reqOpts?.signal);
         }
+        const r = listRequest(opts, filter, reqOpts);
+        return { page: await fetchJSON<ListResult<T>>(r.method, r.url, r.body, reqOpts, pageShape), url: r.url };
+      }
+
+      // listRequest is the request that lists opts: a GET of the collection,
+      // or a POST of its body to {collection}/query when reqOpts asks for
+      // one or the GET's URL is past maxURLLength.
+      function listRequest(opts: ListOptions<C>, filter: Encoded<unknown> | undefined, reqOpts: ListRequestOptions | undefined): { method: "GET" | "POST"; url: string; body: JSONText | undefined } {
+        const target = `${collectionURL}${buildListQuery(opts, filter)}`;
         const tooLong = maxURLLength !== undefined && target.length > maxURLLength;
         const method = reqOpts?.method ?? (tooLong ? "POST" : "GET");
         if (method === "POST") {
-          const body = encodeJSON(buildListBody(opts, filter), "list body");
-          return { page: await fetchJSON<ListResult<T>>("POST", collectionURL, body, reqOpts, pageShape), url: collectionURL };
+          return { method, url: queryURL, body: encodeJSON(buildListBody(opts, filter), "list body") };
         }
-        return { page: await fetchJSON<ListResult<T>>("GET", target, undefined, reqOpts, pageShape), url: target };
+        return { method, url: target, body: undefined };
       }
 
       async function list(opts: ListOptions<C> = {}, reqOpts?: ListRequestOptions): Promise<ListResult<T>> {
@@ -1000,24 +1020,16 @@ export function createClient(cfg: ClientConfig): Client {
       }
 
       async function facets(fields: FacetableField<C>[], opts: FacetOptions<C> = {}, reqOpts?: RequestOptions): Promise<FacetResult> {
-        const params = new URLSearchParams({ facets: fields.join(",") });
         const filter = encodeFilter(opts.filter);
-        if (filter) {
-          params.set("filter", filter.text);
-        }
-        if (opts.search) {
-          params.set("search", opts.search);
-        }
-        if (opts.includeDeleted) {
-          params.set("include_deleted", "true");
-        }
+        const listOpts: ListOptions<C> = { facets: fields, noRows: true };
+        if (opts.search !== undefined) listOpts.search = opts.search;
         if (validate) {
-          const listOpts: ListOptions<C> = { facets: fields };
-          if (opts.search !== undefined) listOpts.search = opts.search;
           await validated((reads) => validateRequest(name, listOpts, filter, reqOpts, reads), reqOpts?.signal);
         }
-        const res = await fetchJSON<{ facets?: FacetResult }>("OPTIONS", `${collectionURL}${query(params)}`, undefined, reqOpts, facetsShape);
-        return res.facets ?? {};
+        if (opts.includeDeleted) listOpts.includeDeleted = true;
+        const r = listRequest(listOpts, filter, reqOpts);
+        const page = await fetchJSON<{ facets: FacetResult }>(r.method, r.url, r.body, reqOpts, facetsShape);
+        return page.facets;
       }
 
       // Not a quarry operation, so it never reads the schema: validation on

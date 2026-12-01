@@ -31,7 +31,7 @@ export type ResourceOperation = "list" | "facets" | "get" | "create" | "replace"
 export type WriteOperation = "create" | "replace" | "update";
 
 /**
- * Error body a quarry-backed server returns (Go `quarryhttp.Body`): an E-code, a
+ * Error body a quarry-backed server returns (Go `client.Error`): an E-code, a
  * message, the JSON Pointer of the patch member (`path`) and the position of
  * the JSON Patch operation (`index`) a patch error is about, and optional
  * structured details.
@@ -99,10 +99,10 @@ export interface ResourceSendOptions<K extends ResourceKey = KeyValue, B = unkno
 /** Options for one list request. */
 export interface ListRequestOptions extends RequestOptions {
   /** The list's transport: `"GET"` sends its parameters in the query
-   *  string, `"POST"` the same request as a JSON body to the same path,
-   *  which the server must route to its list handler (Go
-   *  `quarryhttp.ParseList` or `Resource.ParseListPost`). Unset, a list is a
-   *  GET unless `ClientConfig.maxURLLength` is set and its URL would be
-   *  longer. */
+   *  string, `"POST"` the same request as a JSON body to
+   *  `{collection}/query`, which quarry's routes serve (Go
+   *  `exchange.Routes`; a server of its own reads it with
+   *  `Resource.ParseListPost`). Unset, a list is a GET unless
+   *  `ClientConfig.maxURLLength` is set and its URL would be longer. */
   method?: "GET" | "POST";
 }

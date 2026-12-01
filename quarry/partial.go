@@ -13,10 +13,10 @@ import (
 // Partial is an item of a page read under a field mask (ListPartial). Item
 // holds the row as its selected columns hold it, and the item carries the
 // fields the mask names: Has reports them, and it encodes as Item narrowed
-// to their JSON members (MarshalJSONTo), the bytes quarryhttp.MaskPage
-// writes for the same item. A field the mask leaves out is absent, never a zero value
-// the row does not hold: its column is not selected, so Item holds the
-// field's zero value, which the item does not carry. Item also holds the
+// to their JSON members (MarshalJSONTo). A field the mask leaves out is
+// absent, never a zero value the row does not hold: its column is not
+// selected, so Item holds the field's zero value, which the item does not
+// carry. Item also holds the
 // key and the sort's columns, which the page reads its cursors and
 // includes from whatever the mask names; the item carries them only when
 // the mask names them. A field with no column (a relation's keys) is

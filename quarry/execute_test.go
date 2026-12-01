@@ -4,8 +4,6 @@ package quarry_test
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,10 +11,10 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // A statement's failure names its resource's table once, and its stage
@@ -102,8 +100,8 @@ type unsignedRow struct {
 // without its policy, a tenant-scoped pair table without a tenant, a policy
 // naming a field the resource lacks or holding a value of the wrong shape —
 // is the server's fault: a plain error matching its sentinel, which
-// quarryhttp.WriteError declines without writing, so the handler logs it and
-// answers its own 500 instead of telling the client its request was invalid.
+// exchange.Problem declines, so the application logs it and answers its
+// own 500 instead of telling the client its request was invalid.
 func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 	labels := quarry.MustNew[faultLabel](onPostgres, "labels", quarry.TenantColumn("tenant_id"))
 	devices := quarry.MustNew[faultDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
@@ -162,10 +160,9 @@ func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 			_, isParseError := errors.AsType[*core.ParseError](err)
 			assert.False(t, isParseError, "%v", err)
 
-			w := httptest.NewRecorder()
-			assert.False(t, quarryhttp.WriteError(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/devices", nil), err))
-			assert.Zero(t, w.Body.Len(), "nothing is written")
-			assert.Empty(t, w.Header())
+			problem, unanswered := exchange.Problem(err)
+			assert.Equal(t, err, unanswered, "the error is the server's to answer")
+			assert.Zero(t, problem.Status, "no problem answers it")
 		})
 	}
 }

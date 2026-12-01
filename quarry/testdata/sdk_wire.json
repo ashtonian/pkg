@@ -36,6 +36,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -223,6 +226,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -296,6 +302,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -340,6 +349,189 @@
     }
   ],
   "exchanges": {
+    "create": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "alpha",
+          "labels": {}
+        }
+      },
+      "response": {
+        "status": 201,
+        "header": {
+          "ETag": "\"aQMSKIlD9OCI_86n4ZmCVA\"",
+          "Location": "/wire_items/f",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [
+            {
+              "id": "f",
+              "name": "alpha",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ]
+        }
+      }
+    },
+    "create_conflict": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "delta",
+          "labels": {}
+        }
+      },
+      "response": {
+        "status": 409,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2093",
+          "message": "a row with this key exists already",
+          "index": 0,
+          "details": {
+            "key": true
+          }
+        }
+      }
+    },
+    "create_many": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": [
+          {
+            "id": "g",
+            "name": "bravo",
+            "labels": {}
+          },
+          {
+            "id": "h",
+            "name": "charlie",
+            "labels": {}
+          }
+        ]
+      },
+      "response": {
+        "status": 201,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [
+            {
+              "id": "g",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "h",
+              "name": "charlie",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ]
+        }
+      }
+    },
+    "delete": {
+      "request": {
+        "method": "DELETE",
+        "path": "/wire_items/f"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "deleted": [
+            {
+              "id": "f",
+              "name": "delta",
+              "labels": {
+                "env": "dev"
+              },
+              "unit/si~v": "kg"
+            }
+          ]
+        }
+      }
+    },
+    "delete_composite_key": {
+      "request": {
+        "method": "DELETE",
+        "path": "/wire_stock/w2/a%2Fb"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "deleted": [
+            {
+              "warehouse_id": "w2",
+              "sku": "a/b",
+              "qty": 0
+            }
+          ]
+        }
+      }
+    },
+    "delete_many": {
+      "request": {
+        "method": "DELETE",
+        "path": "/wire_items",
+        "query": {
+          "id[]": [
+            "g",
+            "zz"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "deleted": [
+            {
+              "id": "g",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "failed": [
+            {
+              "id": "zz",
+              "code": "E2101",
+              "error": "the scope reaches no row with key zz"
+            }
+          ]
+        }
+      }
+    },
     "error": {
       "request": {
         "method": "GET",
@@ -352,6 +544,9 @@
       },
       "response": {
         "status": 422,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "code": "E2071",
@@ -364,7 +559,7 @@
     },
     "facets": {
       "request": {
-        "method": "OPTIONS",
+        "method": "GET",
         "path": "/wire_items",
         "query": {
           "facets": [
@@ -372,13 +567,24 @@
           ],
           "filter": [
             "{\"name\":{\"$ne\":\"echo\"}}"
+          ],
+          "page_size": [
+            "0"
           ]
         }
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
+          "items": [],
+          "page_info": {
+            "has_next_page": false,
+            "has_prev_page": false
+          },
           "facets": {
             "name": [
               {
@@ -399,6 +605,135 @@
               }
             ]
           }
+        }
+      }
+    },
+    "facets_post": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items/query",
+        "content_type": "application/json",
+        "body": {
+          "filter": {
+            "name": {
+              "$ne": "echo"
+            }
+          },
+          "facets": [
+            "name"
+          ],
+          "page_size": 0
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [],
+          "page_info": {
+            "has_next_page": false,
+            "has_prev_page": false
+          },
+          "facets": {
+            "name": [
+              {
+                "key": "alpha",
+                "count": 1
+              },
+              {
+                "key": "bravo",
+                "count": 1
+              },
+              {
+                "key": "charlie",
+                "count": 1
+              },
+              {
+                "key": "delta",
+                "count": 1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "get": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/b"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "b",
+          "name": "alpha",
+          "labels": {
+            "env": "prod"
+          },
+          "unit/si~v": null
+        }
+      }
+    },
+    "get_masked": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/b",
+        "query": {
+          "fields": [
+            "name"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "name": "alpha"
+        }
+      }
+    },
+    "get_not_found": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/f"
+      },
+      "response": {
+        "status": 404,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2101",
+          "message": "the scope reaches no row with this key"
+        }
+      }
+    },
+    "get_not_modified": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/b",
+        "header": {
+          "If-None-Match": "\"ICBnLxjSMNOGMwkYA_rWcQ\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
         }
       }
     },
@@ -426,6 +761,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -610,6 +948,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [],
@@ -642,6 +983,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -698,7 +1042,7 @@
     "list_expanded_post": {
       "request": {
         "method": "POST",
-        "path": "/wire_items",
+        "path": "/wire_items/query",
         "content_type": "application/json",
         "body": {
           "sort": "name",
@@ -713,6 +1057,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -790,6 +1137,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -812,7 +1162,7 @@
     "list_post": {
       "request": {
         "method": "POST",
-        "path": "/wire_items",
+        "path": "/wire_items/query",
         "content_type": "application/json",
         "body": {
           "filter": {
@@ -827,6 +1177,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -873,6 +1226,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -919,6 +1275,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -971,6 +1330,10 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "updated": [
@@ -997,6 +1360,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "updated": [
@@ -1028,6 +1394,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "updated": [
@@ -1043,8 +1412,146 @@
           "failed": [
             {
               "id": "zz",
-              "code": "E4004",
-              "error": "wire item zz not found"
+              "code": "E2101",
+              "error": "the scope reaches no row with key zz"
+            }
+          ]
+        }
+      }
+    },
+    "patch_minimal": {
+      "request": {
+        "method": "PATCH",
+        "path": "/wire_items/f",
+        "header": {
+          "Prefer": "return=minimal"
+        },
+        "content_type": "application/json",
+        "body": {
+          "name": "delta"
+        }
+      },
+      "response": {
+        "status": 204,
+        "header": {
+          "ETag": "\"sJFaHKvby-shuXBscmmNBA\"",
+          "Preference-Applied": "return=minimal",
+          "Vary": "Prefer"
+        }
+      }
+    },
+    "preference_refused": {
+      "request": {
+        "method": "PATCH",
+        "path": "/wire_items/f",
+        "header": {
+          "Prefer": "handling=strict, respond-async"
+        },
+        "content_type": "application/json",
+        "body": {
+          "name": "echo"
+        }
+      },
+      "response": {
+        "status": 400,
+        "header": {
+          "Preference-Applied": "handling=strict",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2102",
+          "message": "handling=strict, and the route does not apply respond-async",
+          "details": {
+            "tokens": [
+              "respond-async"
+            ]
+          }
+        }
+      }
+    },
+    "replace": {
+      "request": {
+        "method": "PUT",
+        "path": "/wire_items/f",
+        "header": {
+          "If-Match": "\"aQMSKIlD9OCI_86n4ZmCVA\""
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "bravo",
+          "labels": {
+            "env": "dev"
+          },
+          "unit/si~v": "kg"
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"5wsNJvTbZinruuL5K9nWRg\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "updated": [
+            {
+              "id": "f",
+              "name": "bravo",
+              "labels": {
+                "env": "dev"
+              },
+              "unit/si~v": "kg"
+            }
+          ]
+        }
+      }
+    },
+    "replace_stale": {
+      "request": {
+        "method": "PUT",
+        "path": "/wire_items/f",
+        "header": {
+          "If-Match": "\"aQMSKIlD9OCI_86n4ZmCVA\""
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "charlie",
+          "labels": {},
+          "unit/si~v": null
+        }
+      },
+      "response": {
+        "status": 412,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2094",
+          "message": "a precondition the request names does not hold for the target's state"
+        }
+      }
+    },
+    "restore_composite_key": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_stock/w2/a%2Fb/restore"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "updated": [
+            {
+              "warehouse_id": "w2",
+              "sku": "a/b",
+              "qty": 0
             }
           ]
         }
@@ -1053,12 +1560,13 @@
     "schema": {
       "request": {
         "method": "GET",
-        "path": "/wire_items/schema"
+        "path": "/schemas/wire_items"
       },
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"9c504afee92d1058117858c20350b5b5\""
+          "ETag": "\"9c504afee92d1058117858c20350b5b5\"",
+          "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
@@ -1288,10 +1796,13 @@
     "schema_not_found": {
       "request": {
         "method": "GET",
-        "path": "/gadgets/schema"
+        "path": "/schemas/gadgets"
       },
       "response": {
         "status": 404,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "code": "E2078",
@@ -1305,7 +1816,7 @@
     "schema_not_modified": {
       "request": {
         "method": "GET",
-        "path": "/wire_items/schema",
+        "path": "/schemas/wire_items",
         "header": {
           "If-None-Match": "\"9c504afee92d1058117858c20350b5b5\""
         }
@@ -1313,14 +1824,15 @@
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"9c504afee92d1058117858c20350b5b5\""
+          "ETag": "\"9c504afee92d1058117858c20350b5b5\"",
+          "Vary": "Prefer"
         }
       }
     },
     "schema_view": {
       "request": {
         "method": "GET",
-        "path": "/wire_items/schema",
+        "path": "/schemas/wire_items",
         "header": {
           "X-Wire-View": "env"
         }
@@ -1328,7 +1840,8 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"3955caa7da62a6fafdf7ba95e604a4f9\""
+          "ETag": "\"3955caa7da62a6fafdf7ba95e604a4f9\"",
+          "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
@@ -1585,6 +2098,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "schemas": [
@@ -1906,7 +2422,7 @@
             {
               "version": 2,
               "resource": "wire_stock",
-              "revision": "cea171945bf75e417f2ef8c2698c0def",
+              "revision": "719e5da3247b84f16f1d39977a8fd3cf",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -1918,7 +2434,8 @@
                 "create",
                 "replace",
                 "update",
-                "delete"
+                "delete",
+                "restore"
               ],
               "key_source": "client",
               "filter": {

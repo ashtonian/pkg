@@ -260,12 +260,12 @@ func WithClock(now func() time.Time) Option {
 	return option
 }
 
-// WithCodec sets the codec that decodes filter and patch bodies and
-// round-trips documents during typed patch application. Default:
-// StdlibJSON (numbers decode exactly). Cursors do not use it: their
-// encoding is owned by the keyset cursor codec.
-//
-//	core.WithCodec(myMsgpackCodec{})
+// WithCodec sets the JSON implementation that decodes filter and patch
+// documents and round-trips documents during typed patch application.
+// Default: StdlibJSON (numbers decode exactly). The parser reads JSON
+// text whatever the request's encoding: a binding transcodes another
+// encoding to JSON before a route reads it (quarryhttp.WithCodec). Cursors
+// do not use it: their encoding is owned by the keyset cursor codec.
 func WithCodec(codec Codec) Option {
 	option := func(c *ParserConfig) { c.Codec = codec }
 	return option

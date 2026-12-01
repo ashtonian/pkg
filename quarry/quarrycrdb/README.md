@@ -16,11 +16,11 @@ defer db.Close()                    // after the HTTP server has drained
 devices, err := quarry.New[Device](db.Provider(), "devices", quarry.TenantColumn("tenant_id"), quarry.PageSize(25, 100))
 err = db.Provider().Check(ctx) // every resource built, before serving: refuses a declaration the schema contradicts
 
-page, err := devices.List(ctx, req, quarry.Scope{Tenant: tenant})  // req from quarryhttp.ParseList
+page, err := devices.List(ctx, req, quarry.Scope{Tenant: tenant})  // req from Resource.ParseList, or the list route's
 res, err := devices.Update(ctx, patch, quarry.ByID(id), quarry.Scope{Tenant: tenant}) // retried on 40001 within the bound
 ```
 
-The handlers are the ones every provider serves: the [example server](../examples/server/README.md) is the complete list, facet and Merge Patch API, unchanged on this provider, whose walkthrough CI runs on CockroachDB. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
+The routes are the ones every provider serves (`exchange.Routes`): the [example server](../examples/server/README.md) is the complete list, facet and Merge Patch API, unchanged on this provider, whose walkthrough CI runs on CockroachDB. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
 
 ```go
 pool, err := pgxpool.NewWithConfig(ctx, poolConfig) // the application's pool, its limits set
@@ -299,6 +299,7 @@ From the repository root, `eval "$(make -s quarry-cockroach-up)"` starts a singl
 | `open.go` | `Config` (the pool settings embedded from `quarry/internal/pgxconn`, and the reader's), `Open` and its checks, the pools' configuration with CockroachDB's URL schemes, `Database`, `Choice` |
 | `quarrycrdb.go` | `New` and its server check, the reader's (`Reader`), `Option`s, `RetryPolicy` and its jittered run, which the pgx transport runs each owned transaction's attempts under (`pgxconn.Config.Retry`), `Tx`; the database that joins follower reads read-only |
 | `export_test.go` | `NewBackend` and `BeginFollowerRead`: the provider's `backend.Provider` and a follower read's transaction, which the corpus and the follower tests drive below the root package |
+| `imports_test.go` | No HTTP stack linked (`net/http`) |
 | `follower.go` | `FollowerRead`: the `AS OF SYSTEM TIME` transaction and the executor that refuses its writes |
 | `catalog.go` | `ReadCatalog` and `Querier`: the catalog check's read (`pgxconn.QueryCatalog`) for SQL an application compiles for `filter.CockroachDialect` itself |
 | `snapshot_integration_test.go` | One-snapshot lists: on the pool beside a write committed between their batches, on sessions at `READ COMMITTED`, in a `SERIALIZABLE` transaction and a follower read, refused at `READ COMMITTED` with the transaction usable, and retried on injected `40001`s, at a statement or at `COMMIT`, with the committed attempt's page and each attempt's stages, or failing once every attempt is aborted |

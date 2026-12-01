@@ -67,17 +67,22 @@ func patchShape(data []byte) (string, error) {
 	return "", nil
 }
 
-// facetsShape is a facets answer: its facets, when present, an object.
+// facetsShape is a list for no rows that asked for facets: a page whose
+// facets is an object.
 func facetsShape(data []byte) (string, error) {
+	lacks, err := pageShape(data)
+	if lacks != "" || err != nil {
+		return lacks, err
+	}
 	var answer struct {
 		Facets kind `json:"facets"`
 	}
-	err := json.Unmarshal(data, &answer)
+	err = json.Unmarshal(data, &answer)
 	if err != nil {
 		return "", err
 	}
-	if answer.Facets != 0 && answer.Facets != '{' {
-		return "the facets answer's facets is not an object", nil
+	if answer.Facets != '{' {
+		return "the page has no facets object", nil
 	}
 	return "", nil
 }

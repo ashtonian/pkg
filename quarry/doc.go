@@ -41,18 +41,21 @@
 // # SchemaRegistry
 //
 // SchemaRegistry holds each registered resource's schema document, which
-// quarryhttp serves for frontend auto-generation of filter sidebars, search
-// UIs, and edit forms. A name is registered once; Register[T] generates
-// schemas for a type no Resource serves:
+// exchange.SchemaRoutes serve for frontend auto-generation of filter
+// sidebars, search UIs, and edit forms. A name is registered once;
+// Register[T] generates schemas for a type no Resource serves:
 //
 //	reg := quarry.NewSchemaRegistry()
 //	quarry.MustRegisterResource(reg, products)
-//	report := quarryhttp.WithErrorHandler(func(r *http.Request, err error) {
+//	routes, err := exchange.SchemaRoutes(reg)
+//	// …
+//	binding, err := quarryhttp.New(quarryhttp.WithReporter(func(r *http.Request, err error) {
 //		logger.ErrorContext(r.Context(), "serving schema", slog.Any("error", err))
-//	})
-//	mux.HandleFunc("GET /api/{resource}/schema", quarryhttp.SchemaHandler(reg, report))
-//	mux.HandleFunc("GET /api/schemas", quarryhttp.SchemaListHandler(reg, report))
+//	}))
+//	// …
+//	err = binding.Mount(mux, "/api", routes) // GET /api/schemas/{resource}, GET /api/schemas
 //
-// A schema document that cannot be encoded is answered 500/E2120 and handed
-// to the WithErrorHandler hook; without one, the 500 is its only trace.
+// A schema document that cannot be encoded is answered 500 E2120 and
+// handed to the binding's reporter; without one, the 500 is its only
+// trace.
 package quarry

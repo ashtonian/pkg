@@ -2,6 +2,7 @@ package sqlplan
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -127,8 +128,9 @@ func Includes(untyped filter.Dialect, req backend.ListRequest, owners []core.Key
 	opts := []filter.IncludeQueryOption{filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(schema)}
 	out := make([]filter.IncludeQuery, 0, len(req.Include))
 	for _, name := range req.Include {
+		capped := append(slices.Clip(opts), filter.WithMaxIncludePerRelation(req.IncludeLimit(name)))
 		var q filter.IncludeQuery
-		q, err = filter.BuildIncludeQuery(schema.Fields[name], d, owners, opts...)
+		q, err = filter.BuildIncludeQuery(schema.Fields[name], d, owners, capped...)
 		if err != nil {
 			return nil, err
 		}

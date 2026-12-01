@@ -559,3 +559,19 @@ func TestRelate_CorrelatesThroughTheOwnersMappedField(t *testing.T) {
 	members.MustRelate("team", quarry.BelongsTo(quarry.MustNew[team](onSQLite, "teams"), "team_id"))
 	assert.Equal(t, "(members.team_id)", members.FilterSchema().Fields["team"].RelatedBy[0].Expr)
 }
+
+// A server reads the related keys of a has-many or many-to-many on the
+// owner's key whether or not clients may include it; a relation on another
+// owner column, a belongs-to and a name that is no relation are refused
+// before anything is read.
+func TestCheckIncludeKeys_ReadsWhatAnIncludeGroups(t *testing.T) {
+	stock, moves, _ := crResources(t)
+	require.NoError(t, stock.Relate("moves", quarry.HasMany(moves, []string{"warehouse_id", "sku"})))
+	require.NoError(t, stock.Relate("by_sku", quarry.HasMany(moves, "sku", quarry.References("sku"))))
+	require.NoError(t, moves.Relate("stock", quarry.BelongsTo(stock, []string{"warehouse_id", "sku"})))
+
+	assert.NoError(t, stock.CheckIncludeKeys("moves"), "a relation clients may not include")
+	require.ErrorContains(t, stock.CheckIncludeKeys("by_sku"), `"by_sku" correlates on sku, and an include groups related keys by the owner's key (warehouse_id, sku)`)
+	require.ErrorContains(t, moves.CheckIncludeKeys("stock"), `"stock" is a belongs-to`)
+	assert.ErrorContains(t, stock.CheckIncludeKeys("moves", "nope"), `"nope" is no relation of the resource`)
+}

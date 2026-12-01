@@ -213,7 +213,7 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 }
 
 // ParseKey reads a key from its columns' texts, one per key column in key
-// order, as an item route's path segments carry them (quarryhttp.ItemKey).
+// order, as an item route's path segments carry them (exchange.Routes).
 // An integer column's text is decimal digits with an optional minus sign, a
 // float column's a JSON number, a bool column's what strconv.ParseBool
 // reads, as a filter's query parameter is read, and every other column's

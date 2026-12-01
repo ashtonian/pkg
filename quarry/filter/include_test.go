@@ -101,16 +101,26 @@ func TestBuildIncludeQuery_NoTenantBound_FailsClosed(t *testing.T) {
 	}
 }
 
-func TestBuildIncludeQuery_RejectsNonIncludable(t *testing.T) {
+// Includable is the request's capability: a client's include of a
+// relation without quarry:"include" is refused, and the server's own read
+// of its keys compiles.
+func TestIncludable_GatesTheRequestNotTheRead(t *testing.T) {
 	g := core.NewSchemaGenerator()
 	schema, err := filter.GenerateFilterSchema[widgetNoInclude](g)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 	withOwnerKeys(schema)
-	_, err = filter.BuildIncludeQuery(schema.Fields["tags"], filter.PostgresDialect{}, []core.Key{{"w1"}})
-	if err == nil {
-		t.Error("expected error on field without quarry:\"include\"")
+	_, err = filter.ParseIncludeNames(schema, []string{"tags"})
+	if !errors.Is(err, filter.ECodeInvalidRelation) {
+		t.Errorf("a client's include of a relation without quarry:\"include\": got %v, want E2083", err)
+	}
+	q, err := filter.BuildIncludeQuery(schema.Fields["tags"], filter.PostgresDialect{}, []core.Key{{"w1"}})
+	if err != nil {
+		t.Fatalf("the server's read of its keys: %v", err)
+	}
+	if q.SQL == "" {
+		t.Error("the server's read compiled no statement")
 	}
 }
 

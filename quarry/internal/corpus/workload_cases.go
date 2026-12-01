@@ -821,3 +821,11 @@ func (q wlSQL) buckets(ctx context.Context, query string, args ...any) ([]filter
 	err = rows.Err()
 	return out, err
 }
+
+func anys[T any](vs []T) []any {
+	out := make([]any, len(vs))
+	for i, v := range vs {
+		out[i] = v
+	}
+	return out
+}

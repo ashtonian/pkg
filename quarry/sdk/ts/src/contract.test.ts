@@ -22,7 +22,7 @@ function rows(markdown: string, heading: string): string[][] {
 // firstCode is the first code span of a cell.
 const firstCode = (cell: string | undefined): string => /`([^`]+)`/.exec(cell ?? "")?.[1] ?? "";
 
-const httpMethod = /^(GET|POST|PATCH|OPTIONS) /;
+const httpMethod = /^(GET|POST|PUT|PATCH|DELETE) /;
 
 const contract = rows(read("../README.md"), "Server Contract").map(([call, request]) => ({
   method: /^(\w+)\(/.exec(firstCode(call))?.[1] ?? "",

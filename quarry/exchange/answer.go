@@ -1,0 +1,124 @@
+package exchange
+
+import (
+	"slices"
+
+	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
+)
+
+// The statuses the answers send.
+const (
+	statusOK          = 200
+	statusCreated     = 201
+	statusNoContent   = 204
+	statusNotModified = 304
+)
+
+// answerHeader is a response's header fields with what req's preferences
+// set (Vary: Prefer, Preference-Applied), for a route that applies return=
+// when write.
+func answerHeader(req Request, write bool) (ResponseHeader, preferences) {
+	var h ResponseHeader
+	p := readPreferences(req, write)
+	p.apply(&h)
+	return h, p
+}
+
+// Found answers a read of one row: 200 with row, a value whose JSON is
+// the row (a quarry.Row, a masked row), and its ETag when etag is not "";
+// 304 with no body when If-None-Match names etag or is "*"; and 412 E2094
+// when If-Match names neither etag nor "*", as RFC 9110 §13.2.2 evaluates
+// them for a row that exists. A malformed If-Match is E2067.
+func Found(req Request, row any, etag string) Response {
+	h, _ := answerHeader(req, false)
+	h.ETag = etag
+	res := evaluated(req, h, etag, Response{Status: statusOK, Header: h, Body: row})
+	return res
+}
+
+// Listed answers a list: 200 with page, a filter.Page whose items may be
+// masked (quarry.Resource.ListPartial). A list has no tag, so If-Match
+// holds only as "*", and If-None-Match: * withholds it: 304 for a GET,
+// 412 for the POST of its query.
+func Listed(req Request, page any) Response {
+	h, _ := answerHeader(req, false)
+	res := evaluated(req, h, "", Response{Status: statusOK, Header: h, Body: page})
+	return res
+}
+
+// evaluated is answer, the read of a target tagged etag, under req's
+// preconditions: answer when they hold, otherwise 304 or 412 with h.
+func evaluated(req Request, h ResponseHeader, etag string, answer Response) Response {
+	p, err := readPreconditions(req)
+	if err != nil {
+		// readPreconditions refuses with E2067 alone, which is coded.
+		refused, _ := problemFor(h, err)
+		return refused
+	}
+	outcome := p.evaluate(req.Method, etag)
+	switch outcome {
+	case notModified:
+		unmodified := Response{Status: statusNotModified, Header: h}
+		return unmodified
+	case failed:
+		refused := problemWith(h, preconditionFailed())
+		return refused
+	}
+	return answer
+}
+
+// Created answers a create: 201 with {"created": [...]} (client.CreateAnswer),
+// and for one row its Location, location, and its ETag, etag, each when
+// not "". Under Prefer: return=minimal it is 201 with no body, the
+// Location and ETag still sent.
+func Created[T any](req Request, res quarry.CreateResult[T], location, etag string) Response {
+	h, p := answerHeader(req, true)
+	if len(res.Created) == 1 {
+		h.Location = location
+		h.ETag = etag
+	}
+	if p.minimal {
+		minimal := Response{Status: statusCreated, Header: h}
+		return minimal
+	}
+	body := client.CreateAnswer[T]{Created: res.Created}
+	created := Response{Status: statusCreated, Header: h, Body: body}
+	return created
+}
+
+// Updated answers a write that leaves its rows in place, a patch, a
+// replace or a restore: 200 with {"updated": [...], "failed": [...]}
+// (client.PatchAnswer), the rows as the write left them and, for a batch,
+// the keys that matched none; and for one row its ETag, etag, when not "".
+// Under Prefer: return=minimal it is 204 with no body, the ETag still
+// sent.
+func Updated[T any](req Request, res quarry.UpdateResult[T], failed []client.Failure, etag string) Response {
+	h, p := answerHeader(req, true)
+	rows := slices.Concat(res.Changed, res.Unchanged)
+	if len(rows) == 1 && len(failed) == 0 {
+		h.ETag = etag
+	}
+	if p.minimal {
+		minimal := Response{Status: statusNoContent, Header: h}
+		return minimal
+	}
+	body := client.PatchAnswer[T]{Updated: rows, Failed: failed}
+	updated := Response{Status: statusOK, Header: h, Body: body}
+	return updated
+}
+
+// Deleted answers a delete: 200 with {"deleted": [...], "failed": [...]}
+// (client.DeleteAnswer), the rows as they were and, for a batch, the keys
+// that matched none. A deleted row has no ETag. Under Prefer:
+// return=minimal it is 204 with no body.
+func Deleted[T any](req Request, res quarry.DeleteResult[T], failed []client.Failure) Response {
+	h, p := answerHeader(req, true)
+	if p.minimal {
+		minimal := Response{Status: statusNoContent, Header: h}
+		return minimal
+	}
+	body := client.DeleteAnswer[T]{Deleted: res.Deleted, Failed: failed}
+	deleted := Response{Status: statusOK, Header: h, Body: body}
+	return deleted
+}

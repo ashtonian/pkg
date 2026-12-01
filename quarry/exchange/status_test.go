@@ -1,6 +1,6 @@
 //go:build unit
 
-package quarryhttp
+package exchange
 
 import (
 	"testing"

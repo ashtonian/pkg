@@ -14,7 +14,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
+	"github.com/ashtonian/pkg/quarry/internal/jsonmask"
 )
 
 // partialItem is a row of partial_items, wider than the masks the case
@@ -31,7 +31,7 @@ type partialItem struct {
 
 // A list read under a field mask (Resource.ListPartial) pages as the list
 // does without one: the same cursors, total and includes, and items that
-// encode as quarryhttp.MaskPage narrows the List page's, byte for byte. It
+// encode as jsonmask.MaskPage narrows the List page's, byte for byte. It
 // reads only the mask's columns and the page's own (the key, the sort's,
 // a document whose member the sort reads): a column it leaves out is zero
 // in the item, though every row holds a value there, and a column it reads
@@ -90,7 +90,7 @@ func listPartialReadsTheMaskAndWhatThePageNeeds(t *testing.T, engine Engine) {
 					assert.Equal(t, plain.Relations, partial.Relations)
 					want := any(plain)
 					if tc.fields != "" {
-						want, err = quarryhttp.MaskPage(plain, req.FieldMembers())
+						want, err = jsonmask.MaskPage(plain, req.FieldMembers())
 						require.NoError(t, err)
 					}
 					wantJSON, err := json.Marshal(want)

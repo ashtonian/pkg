@@ -226,3 +226,4 @@ The provider runs no SQL: nothing a request carries is ever executed, and every 
 | [`bench_test.go`](bench_test.go) | `BenchmarkList` and `BenchmarkWrite` over 100,000 rows; `BenchmarkRowMemory`, the heap a row holds; `BenchmarkStages`: a list and an update on a provider without an observer and on one observed by a counter, the cost of reporting stages |
 | [`bench_arrays_test.go`](bench_arrays_test.go) | `BenchmarkListArrays`: lists of 100,000 rows filtered and faceted by their array columns |
 | [`layout_test.go`](layout_test.go) | No SQL package and no driver linked |
+| [`imports_test.go`](imports_test.go) | No HTTP stack linked (`net/http`) |

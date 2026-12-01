@@ -28,10 +28,10 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/doctable"
 	"github.com/ashtonian/pkg/quarry/patch"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // exampleMarker precedes a fenced block that shows what an example prints:
@@ -415,7 +415,7 @@ func errorCodeRows(_ *testing.T, kept doctable.Kept) [][]string {
 			r, size := utf8.DecodeRuneInString(c.ErrorMessage())
 			meaning = string(unicode.ToUpper(r)) + c.ErrorMessage()[size:]
 		}
-		rows = append(rows, []string{c.String(), strconv.Itoa(quarryhttp.Status(c)), meaning})
+		rows = append(rows, []string{c.String(), strconv.Itoa(exchange.Status(c)), meaning})
 	}
 	return rows
 }

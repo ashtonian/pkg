@@ -24,10 +24,13 @@ import (
 // (ErrForeign), and its fields are read through methods: a server that
 // wants another request parses another ListInput.
 type ListRequest struct {
-	filter         *filter.ParsedFilter
-	sort           *filter.SortResult
-	cursor         string
-	pageSize       int
+	filter   *filter.ParsedFilter
+	sort     *filter.SortResult
+	cursor   string
+	pageSize int
+	// noRows is a request for no rows, only its facets and total
+	// (NoRows); pageSize stays the default the list composes with.
+	noRows         bool
 	includeTotal   bool
 	includeDeleted bool
 	search         string
@@ -80,8 +83,19 @@ func (req *ListRequest) Sort() *filter.SortResult {
 func (req *ListRequest) Cursor() string { return req.cursor }
 
 // PageSize is the page size: the request's, clamped to the resource's
-// maximum, or the resource's default.
-func (req *ListRequest) PageSize() int { return req.pageSize }
+// maximum, or the resource's default; 0 for a request for no rows
+// (NoRows).
+func (req *ListRequest) PageSize() int {
+	if req.noRows {
+		return 0
+	}
+	return req.pageSize
+}
+
+// NoRows reports whether the request asks for no rows, only its facets or
+// its total (ListInput.NoRows, page_size=0): a list reads no page, and
+// answers no items and no cursors.
+func (req *ListRequest) NoRows() bool { return req.noRows }
 
 // IncludeTotal reports whether the request asks for the matched
 // population's size.
@@ -143,15 +157,16 @@ func (req *ListRequest) expansions() []listExpansion {
 // response carries, one whose column the resource reads or one with no
 // column, which the service fills. ListPartial reads only the columns the
 // mask and the page need, and its items carry the masked fields alone;
-// List reads every column whatever the mask names, and the service applies
-// the mask to the items it writes (quarryhttp.WriteList).
+// List reads every column whatever the mask names, and a service that
+// answers a List page applies the mask to the items it writes
+// (FieldMembers).
 func (req *ListRequest) Fields() []string {
 	fields := slices.Clone(req.fields)
 	return fields
 }
 
 // FieldMembers is the field mask as the JSON members its fields encode as,
-// the names a JSON response narrows each item to (quarryhttp.WriteList). They
+// the names a JSON response narrows each item to. They
 // are the Fields when the field-name tag is json. Under another tag each is
 // the name encoding/json gives the same struct field, and a field it writes
 // no member for has none, so a mask can name fields and have no members.
@@ -178,7 +193,12 @@ type ListInput struct {
 	Cursor string
 	// PageSize zero takes the resource's default; a size above its maximum is
 	// clamped, and a negative one is E2067.
-	PageSize       int
+	PageSize int
+	// NoRows asks for no rows, only the facets and the total, and needs one
+	// of them (page_size=0 in a query or a body). A page size, cursor,
+	// sort, include, field mask or expansion shapes rows, so each is E2067
+	// beside it, as is NoRows without facets or a total.
+	NoRows         bool
 	IncludeTotal   bool
 	IncludeDeleted bool
 	Search         string
@@ -215,6 +235,13 @@ func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
 		return nil, err
 	case in.PageSize > 0:
 		req.pageSize = min(in.PageSize, r.maxPageSize)
+	}
+	if in.NoRows {
+		err := checkNoRows(in)
+		if err != nil {
+			return nil, err
+		}
+		req.noRows = true
 	}
 	if req.includeDeleted && r.deleted == "" {
 		err := listParamError(filter.ParamIncludeDeleted, r.table+" has no deleted rows")
@@ -306,6 +333,33 @@ func (r *resourceCore) ParseList(q url.Values) (*ListRequest, error) {
 	return listInput, err
 }
 
+// checkNoRows refuses a request for no rows (ListInput.NoRows) that asks
+// for neither facets nor a total, or that names a parameter shaping rows.
+func checkNoRows(in ListInput) error {
+	shaping := []struct {
+		name  string
+		named bool
+	}{
+		{filter.ParamPageSize, in.PageSize != 0},
+		{filter.ParamCursor, in.Cursor != ""},
+		{filter.ParamSort, in.Sort != ""},
+		{filter.ParamInclude, len(in.Include) > 0},
+		{filter.ParamFields, len(in.Fields) > 0},
+		{filter.ParamExpand, len(in.Expand) > 0 || len(in.ExpandFields) > 0},
+	}
+	for _, p := range shaping {
+		if p.named {
+			err := listParamError(p.name, fmt.Sprintf("page_size=0 asks for no rows, and %s shapes rows", p.name))
+			return err
+		}
+	}
+	if len(in.Facets) == 0 && !in.IncludeTotal {
+		err := listParamError(filter.ParamPageSize, "page_size=0 asks for no rows, and needs facets or include_total to answer anything")
+		return err
+	}
+	return nil
+}
+
 // listInput is the transport half of ParseList: text to numbers and booleans,
 // comma-separated names to lists, and the remaining parameters to field
 // filters.
@@ -331,11 +385,12 @@ func (r *resourceCore) listInput(q url.Values) (ListInput, error) {
 	raw := q.Get(filter.ParamPageSize)
 	if raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n <= 0 {
-			err = listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must be a positive integer, got %q", raw))
+		if err != nil || n < 0 {
+			err = listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must be a positive integer, or 0 for no rows, got %q", raw))
 			return ListInput{}, err
 		}
 		in.PageSize = n
+		in.NoRows = n == 0
 	}
 	in.IncludeTotal, err = boolParam(q, filter.ParamIncludeTotal)
 	if err != nil {
@@ -649,6 +704,9 @@ type ListPlan struct {
 	// Include names the relation fields to read once the page's keys are
 	// known (IncludeQueries).
 	Include []string
+	// NoRows is a plan for no rows (ListRequest.NoRows): Page, Fragment
+	// and Include are empty, and only Count and Facets run.
+	NoRows bool
 	// Keyset turns the fetched rows into a page (Page).
 	Keyset filter.CursorPlan
 	Limit  int
@@ -706,8 +764,12 @@ func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
 		Include:  list.Include,
 		Keyset:   list.List.Plan(),
 		Limit:    list.List.Limit(),
+		NoRows:   list.NoRows,
 		table:    r.table,
 		request:  list,
+	}
+	if list.NoRows {
+		plan.Page, plan.Fragment, plan.Include = Statement{}, "", nil
 	}
 	return plan, nil
 }
@@ -793,7 +855,7 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 		})
 		return del
 	})
-	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand), Catalog: r.provider.typing()}
+	composed := backend.ListRequest{Resource: r.desc, List: list, Include: include, Expand: backendExpansions(req.expand), Catalog: r.provider.typing(), NoRows: req.noRows}
 	return composed, nil
 }
 

@@ -130,13 +130,15 @@ export type MergeValue<T> =
       : T extends object ? MergeDocument<T>
         : T;
 
-/** Result of a patch, as quarry's `quarryhttp.PatchAnswer` writes it. */
+/** Result of a patch, as quarry's routes answer it (Go `client.PatchAnswer`). */
 export interface PatchResult<T> {
   updated: T[];
   failed?: BatchItemError[];
 }
 
-/** One entity a batch patch could not update. */
+/** One key of a batch write that matched no row: the key's text as the
+ *  request named it, and its code and message (E2101 from quarry's routes,
+ *  a key the scope reaches no row with). */
 export interface BatchItemError {
   id: string;
   code: string;

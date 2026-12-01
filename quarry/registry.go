@@ -1,6 +1,7 @@
 package quarry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -175,8 +176,8 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 // for concurrent use. A resource caches its document, so a view built per
 // request builds its document per request; return a view held per set of
 // declarations to serve its cached one. view's error fails the request: a
-// parse error is answered as it is (quarryhttp.WriteError), so an unknown
-// tenant can be E2078, and any other 500/E2121. A resource it returns that
+// parse error is answered as its problem (exchange.SchemaRoutes), so an
+// unknown tenant can be E2078, and any other 500/E2121. A resource it returns that
 // is neither res nor a view of it fails the request too.
 func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func(context.Context) (*Resource[T], error)) error {
 	err := registrable(res)
@@ -193,9 +194,7 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 		if err != nil {
 			return registryEntry{}, err
 		}
-		// A view shares its base's patch schemas (WithPaths, In), so the
-		// pointer tells res's views from another resource over its table.
-		if v == nil || v.table != res.table || v.patchSchema != res.patchSchema {
+		if !v.IsViewOf(res) {
 			err = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
 			return registryEntry{}, err
 		}
@@ -319,8 +318,8 @@ func (r *SchemaRegistry) ResourceNames() []string {
 // --- Schema Response Types ---
 //
 // These *Response structs are the schema document: the JSON a
-// schema-introspection endpoint serves (GET /api/{resource}/schema, see
-// examples/server). Clients validate requests against it and generators read
+// schema-introspection endpoint serves (GET schemas/{resource},
+// exchange.SchemaRoutes). Clients validate requests against it and generators read
 // filter parameters from it, so it is a versioned format, pinned by a golden
 // snapshot (testdata/schema_document.json). quarry builds it with SchemaFor;
 // the consumer's HTTP layer serializes it.
@@ -653,9 +652,15 @@ func (s EncodedSchema) WriteTo(w io.Writer) (int64, error) {
 	return writeTo, err
 }
 
+// MarshalJSON is the document's JSON, a copy the caller owns.
+func (s EncodedSchema) MarshalJSON() ([]byte, error) {
+	text := bytes.Clone(s.json)
+	return text, nil
+}
+
 // EncodedSchemaForContext is SchemaForContext's document encoded, for a
 // handler that writes it without building or encoding it per request
-// (quarryhttp.SchemaHandler): the JSON json.Marshal gives for the document
+// (exchange.SchemaRoutes): the JSON json.Marshal gives for the document
 // SchemaForContext returns. A resource's document, and a view's, is built
 // and encoded on its first request and again only after Relate changes the
 // resource; a view function that builds a view per request

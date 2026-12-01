@@ -100,6 +100,19 @@ export function fakeServer(handler: (call: Call) => Response) {
   return { calls, fetch: fetchFn };
 }
 
+// noRows is a list for no rows that asked for facets, as the server answers
+// it: a page of no items beside facets.
+export function noRows(facets: Record<string, unknown> = {}) {
+  return { items: [], page_info: { has_next_page: false, has_prev_page: false }, facets };
+}
+
+// isNoRows reports whether call is a list for no rows, page_size=0 in its
+// query or its body: what facets() sends.
+export function isNoRows(call: Call): boolean {
+  const body = call.body as Record<string, unknown> | undefined;
+  return call.url.searchParams.get("page_size") === "0" || body?.["page_size"] === 0;
+}
+
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }

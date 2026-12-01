@@ -13,29 +13,17 @@ go get github.com/ashtonian/pkg/quarry@latest github.com/ashtonian/pkg/quarry/qu
 ```go
 db, err := quarrypgx.Open(ctx, cfg) // cfg quarrypgx.Config: its DSN, and the pool's limits
 defer db.Close()                   // after the HTTP server has drained
-products, err := quarry.New[Product](db.Provider(), "products", quarry.TenantColumn("tenant_id"), quarry.PageSize(25, 100))
+products, err := quarry.New[Product](db.Provider(), "products", quarry.TenantColumn("tenant_id"), quarry.PageSize(25, 100),
+	quarry.Operations(quarry.OperationList, quarry.OperationFacets, quarry.OperationUpdate))
 err = db.Provider().Check(ctx) // every resource built, before serving: refuses a declaration the schema contradicts
 
-// p is the principal the request's verified credential names, never the request's own.
-func (s *server) list(w http.ResponseWriter, r *http.Request, p principal) {
-	req, err := quarryhttp.ParseList(r, s.products)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	page, err := s.products.List(r.Context(), req, quarry.Scope{Tenant: p.Tenant})
-	if err != nil {
-		s.fail(w, r, err) // quarryhttp.WriteError for parse errors, 500 otherwise
-		return
-	}
-	err = quarryhttp.WriteList(w, r, req, page) // the page under its field mask
-	if err != nil {
-		s.encodingFailed(w, r, err)
-	}
-}
+// scopeOf scopes each request to the tenant its verified credential names, never the request's own.
+routes, err := exchange.Routes(products, scopeOf)
+binding, err := quarryhttp.New(quarryhttp.WithErrorHandler(s.fail)) // what no route answers: 401, a deadline, a 500
+err = binding.Mount(mux, "/api/products", routes) // GET /api/products, POST /api/products/query, PATCH /api/products/{id}, …
 ```
 
-The complete recipe — the resources' declaration, an authenticated tenant scope, the list, facet and Merge Patch endpoints, their error handling — is the [example server](../examples/server/README.md), which serves it on PostgreSQL through `Open` (`quarrypgx.Choice`) and runs its walkthrough there in CI. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
+The complete recipe — the resources' declaration, an authenticated tenant scope, the list, facet and Merge Patch routes, their error handling — is the [example server](../examples/server/README.md), which serves it on PostgreSQL through `Open` (`quarrypgx.Choice`) and runs its walkthrough there in CI. On a pool the application opens itself, with its own tracer or `pgxpool.Config` hooks, hand it to `New`:
 
 ```go
 pool, err := pgxpool.NewWithConfig(ctx, poolConfig) // the application's pool, its limits set
@@ -271,6 +259,7 @@ QUARRY_POSTGRES_DSN=postgres://… QUARRY_PGBOUNCER_TRANSACTION_DSN=postgres://�
 | `open.go` | `Config`, `Open` and its checks, the pools' configuration, the reader's included, `Database`, `Choice` |
 | `quarrypgx.go` | `New` and its server and collation checks, the reader's (`Reader`), `Option`s, `Tx`, over the pgx transport ([`internal/pgxconn`](../internal/pgxconn/README.md)) |
 | `export_test.go` | `NewBackend`: the provider's `backend.Provider`, which the corpus drives below the root package |
+| `imports_test.go` | No HTTP stack linked (`net/http`) |
 | `corpus_integration_test.go` | `TestCorpus`: quarry's database corpus (`internal/corpus`) on PostgreSQL, as `quarrysql`'s runs it on SQLite |
 | `workload_integration_test.go` | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on PostgreSQL, its plans, custom and from the plan cache, and its requests' allocations held to their budgets ([database workload](../docs/operations.md#database-workload)) |
 | `new_test.go` | What `New` refuses before any statement, a nil reader and one on its own pool included |

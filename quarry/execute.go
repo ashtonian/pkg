@@ -3,8 +3,12 @@ package quarry
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 
+	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -91,6 +95,8 @@ type listConfig struct {
 type getConfig struct {
 	listConfig
 	lock bool
+	// keys are the relations IncludeKeys names, each with its per-row cap.
+	keys map[string]int
 }
 
 // getOption is an option of a get alone.
@@ -110,6 +116,29 @@ func (o getOption) applyGet(c *getConfig) { o(c) }
 func ForUpdate() GetOption {
 	forUpdate := getOption(func(c *getConfig) { c.lock = true })
 	return forUpdate
+}
+
+// IncludeKeys reads, beside what the request includes, the related keys
+// of each named relation the scope may relate, at most limit a row, as an
+// include reads them: Row.Relations holds them and Row.Truncated names a
+// relation cut at limit. A relation the request includes too is read once,
+// at the larger cap; one it expands is read as the expansion reads it, at
+// its ExpandLimit. It is for the server's own reads of a row's state, such
+// as an ETag a tagger names from its memberships (quarry/exchange/rowtag),
+// and reads past the request's include caps, so limit bounds what one row
+// costs. It reads a relation clients may not include (Includable) as well.
+// A limit below 1, or a relation CheckIncludeKeys refuses, is an error
+// before anything is read.
+func IncludeKeys(limit int, relations ...string) GetOption {
+	includeKeys := getOption(func(c *getConfig) {
+		if c.keys == nil {
+			c.keys = make(map[string]int, len(relations))
+		}
+		for _, name := range relations {
+			c.keys[name] = limit
+		}
+	})
+	return includeKeys
 }
 
 // readOption is an option of every read.
@@ -171,8 +200,78 @@ func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) (
 		return nil, err
 	}
 	list.Snapshot, list.Lock = cfg.snapshot, cfg.lock
+	err := r.includeKeys(list, cfg.keys)
+	if err != nil {
+		return nil, err
+	}
 	reads := r.readsOn(cfg.listConfig)
 	return reads, nil
+}
+
+// CheckIncludeKeys reports whether IncludeKeys reads the related keys of
+// each of relations: a has-many or many-to-many of the resource whose
+// rows it correlates on its key, the key an include groups related keys
+// by. A belongs-to has no include: its related key is the row's own
+// foreign key.
+func (r *resourceCore) CheckIncludeKeys(relations ...string) error {
+	for _, name := range relations {
+		field, ok := r.filterSchema.Fields[name]
+		if !ok || field.Relation == nil {
+			err := fmt.Errorf("quarry: %s: IncludeKeys: %q is no relation of the resource", r.table, name)
+			return err
+		}
+		if field.Relation.Kind == core.BelongsTo {
+			err := fmt.Errorf("quarry: %s: IncludeKeys: %q is a belongs-to, whose related key is the row's own foreign key", r.table, name)
+			return err
+		}
+		owner := field.Relation.OwnerColumns()
+		if !slices.Equal(owner, r.pk) {
+			err := fmt.Errorf("quarry: %s: IncludeKeys: %q correlates on %s, and an include groups related keys by the owner's key (%s)",
+				r.table, name, strings.Join(owner, ", "), strings.Join(r.pk, ", "))
+			return err
+		}
+	}
+	return nil
+}
+
+// includeKeys adds the relations IncludeKeys named to list's includes,
+// each at its cap or the include's own, whichever is larger; a relation
+// list expands keeps the expansion's keys.
+func (r *resourceCore) includeKeys(list *backend.ListRequest, keys map[string]int) error {
+	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		limit := keys[name]
+		err := r.CheckIncludeKeys(name)
+		if err != nil {
+			return err
+		}
+		if limit < 1 {
+			err = fmt.Errorf("quarry: %s: IncludeKeys: %q: limit %d: must be at least 1", r.table, name, limit)
+			return err
+		}
+		expanded := slices.ContainsFunc(list.Expand, func(e backend.Expansion) bool {
+			ok := e.Relation.ExternalName == name
+			return ok
+		})
+		if expanded {
+			continue
+		}
+		// A relation the request includes too is read once, at the larger
+		// of the two caps; any other at IncludeKeys' own.
+		capped := limit
+		if slices.Contains(list.Include, name) {
+			capped = max(limit, list.IncludeLimit(name))
+		} else {
+			list.Include = append(list.Include, name)
+		}
+		if capped == filter.DefaultMaxIncludePerRelation {
+			continue
+		}
+		if list.IncludeLimits == nil {
+			list.IncludeLimits = make(map[string]int)
+		}
+		list.IncludeLimits[name] = capped
+	}
+	return nil
 }
 
 // readsOn is the executor a read cfg configures runs on: the writer's
@@ -214,8 +313,9 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 // (ListRequest.Fields), and selects only the columns its items need: the
 // columns of the fields the mask names, and the ones the page reads its
 // cursors and includes from, its key and its sort's columns. Each item
-// says which fields it carries (Partial) and encodes as those alone, as
-// quarryhttp.MaskPage narrows a List page. Without a mask it reads every
+// says which fields it carries (Partial) and encodes as those alone: its
+// item's JSON narrowed to the mask's members (ListRequest.FieldMembers).
+// Without a mask it reads every
 // column, and each item carries every field.
 func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
 	err := r.ready(ctx, s)

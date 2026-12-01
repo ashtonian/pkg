@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -44,6 +45,11 @@ type ListParams struct {
 	Cursor string
 	// PageSize is the number of rows per page; 0 is the server's default.
 	PageSize int
+	// NoRows asks for no rows, only the facets and the total
+	// (page_size=0), so the server reads no page. It needs Facets or
+	// IncludeTotal, and a PageSize, Cursor, Sort, Include, Fields or Expand
+	// beside it is E2067, since each shapes rows.
+	NoRows bool
 	// IncludeTotal asks for the number of matching rows.
 	IncludeTotal bool
 	// IncludeDeleted lists soft-deleted rows too.
@@ -75,9 +81,16 @@ type ListParams struct {
 	ExpandFields map[string][]string
 }
 
-// Values encodes p as query parameters. It fails only with the filter's
-// error (Filter.Err).
+// ErrRowsAndNoRows is a ListParams that sets NoRows beside a PageSize: it
+// asks for rows and for none.
+var ErrRowsAndNoRows = errors.New("client: a list for no rows has no page size")
+
+// Values encodes p as query parameters. It fails with the filter's error
+// (Filter.Err), and with ErrRowsAndNoRows.
 func (p ListParams) Values() (url.Values, error) {
+	if p.NoRows && p.PageSize != 0 {
+		return nil, ErrRowsAndNoRows
+	}
 	q := url.Values{}
 	if !p.Filter.IsZero() {
 		doc, err := json.Marshal(p.Filter)
@@ -91,6 +104,9 @@ func (p ListParams) Values() (url.Values, error) {
 	setNonEmpty(q, paramCursor, p.Cursor)
 	if p.PageSize != 0 {
 		q.Set(paramPageSize, strconv.Itoa(p.PageSize))
+	}
+	if p.NoRows {
+		q.Set(paramPageSize, "0")
 	}
 	if p.IncludeTotal {
 		q.Set(paramIncludeTotal, "true")
@@ -113,14 +129,17 @@ func (p ListParams) Values() (url.Values, error) {
 // POST (quarry's Resource.ParseListBody), for a request too large for a URL.
 // Its members are the query parameters Values sets, with the filter as a
 // document and the name lists as arrays, each of ExpandFields under its
-// parameter's name (fields[relation]); zero members are left out. It fails
-// only with the filter's error (Filter.Err).
+// parameter's name (fields[relation]); zero members are left out, and
+// NoRows is page_size 0. It fails as Values does.
 func (p ListParams) Body() ([]byte, error) {
+	if p.NoRows && p.PageSize != 0 {
+		return nil, ErrRowsAndNoRows
+	}
 	var b struct {
 		Filter         json.RawMessage `json:"filter,omitempty"`
 		Sort           string          `json:"sort,omitempty"`
 		Cursor         string          `json:"cursor,omitempty"`
-		PageSize       int             `json:"page_size,omitempty"`
+		PageSize       *int            `json:"page_size,omitempty"`
 		IncludeTotal   bool            `json:"include_total,omitempty"`
 		IncludeDeleted bool            `json:"include_deleted,omitempty"`
 		Search         string          `json:"search,omitempty"`
@@ -137,7 +156,11 @@ func (p ListParams) Body() ([]byte, error) {
 		}
 		b.Filter = doc
 	}
-	b.Sort, b.Cursor, b.PageSize = p.Sort.String(), p.Cursor, p.PageSize
+	b.Sort, b.Cursor = p.Sort.String(), p.Cursor
+	if p.PageSize != 0 || p.NoRows {
+		size := p.PageSize
+		b.PageSize = &size
+	}
 	b.IncludeTotal, b.IncludeDeleted, b.Search = p.IncludeTotal, p.IncludeDeleted, p.Search
 	b.Facets, b.Include, b.Fields, b.Expand = p.Facets, p.Include, p.Fields, p.Expand
 	doc, err := json.Marshal(b)

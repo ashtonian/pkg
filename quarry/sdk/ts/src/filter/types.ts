@@ -206,6 +206,12 @@ export interface ListOptions<X> {
   cursor?: string;
   /** `page_size`; 0 or unset is the server's default. */
   pageSize?: number;
+  /** `page_size=0` — no rows, only the facets and the total, so the server
+   *  reads no page. It needs `facets` or `includeTotal`; beside a
+   *  `pageSize` it throws `RangeError` before sending, and the server
+   *  refuses `cursor`, `sort`, `include`, `fields` and `expand` beside it
+   *  (E2067), since each shapes rows. */
+  noRows?: boolean;
   /** `include_total` — populate `page_info.total_count`. */
   includeTotal?: boolean;
   /** `include_deleted` — include soft-deleted rows. */

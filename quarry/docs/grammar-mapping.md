@@ -185,7 +185,7 @@ What quarry refuses that one of the others accepts:
 
 What quarry offers that the cited documentation of the others does not:
 
-- **One grammar on every transport.** A JSON filter document, flat parameters and a `POST` body compile to one validated filter, held to a schema the server publishes (`quarryhttp.SchemaHandler`), with a stable error code per failure; a misspelt field is an error, never an unfiltered list.
+- **One grammar on every transport.** A JSON filter document, flat parameters and a `POST` body compile to one validated filter, held to a schema the server publishes (`exchange.SchemaRoutes`), with a stable error code per failure; a misspelt field is an error, never an unfiltered list.
 - **Relation predicates written where they apply.** `$some` holds every predicate on one related row wherever it stands under `$and`, `$or` and `$not`, two relations deep, without the embed per set of conditions PostgREST declares in `select` (aliased for a second set on one relation), and unlike django-filter, which applies each filter in a `filter()` call of its own.
 - **Element conditions** on scalar arrays and arrays of objects (`{"items":{"$some":{"sku":"a","qty":{"$gt":2}}}}`, [array elements](queries.md#array-elements)).
 - **Keyset cursors under any allowed sort**, both directions, opaque and bound to their sort, where DRF's cursor pagination needs a unique, unchanging ordering and PostgREST and ent's core page by offset.

@@ -98,7 +98,7 @@ describe("filter conformance corpus", () => {
       const resource = c.resource ?? entities;
       const fetchFn: typeof globalThis.fetch = (input) => {
         const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
-        const schema = /^\/([^/]+)\/schema$/.exec(path);
+        const schema = /^\/schemas\/([^/]+)$/.exec(path);
         const body = schema ? schemaOf(decodeURIComponent(schema[1] ?? "")) : { items: [], page_info: { has_next_page: false, has_prev_page: false } };
         return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
       };

@@ -2,13 +2,13 @@ package client
 
 import "encoding/json"
 
-// FacetsAnswer is a facets request's answer (an OPTIONS of the collection
-// with the list's filter and facets): the counts by field.
+// FacetsAnswer is the counts a list for no rows answers beside its
+// total (page_size=0 with facets): the buckets by field.
 type FacetsAnswer struct {
 	Facets map[string][]FacetBucket `json:"facets"`
 }
 
-// MarshalJSON writes Facets as {} when it is nil, as the server does.
+// MarshalJSON writes Facets as {} when it is nil.
 func (a FacetsAnswer) MarshalJSON() ([]byte, error) {
 	facets := a.Facets
 	if facets == nil {
@@ -21,13 +21,33 @@ func (a FacetsAnswer) MarshalJSON() ([]byte, error) {
 	return data, err
 }
 
-// PatchAnswer is a patch's answer, for one row or for the rows a batch
-// names. Updated holds the rows the patch matched, as the update left them;
-// none means the row was not found. Failed holds, for a batch, the keys that
-// updated no row.
+// CreateAnswer is a create's answer, for one row or a batch: the rows as
+// the create wrote them, in the request's order. A nil Created is written
+// as [], never null.
+type CreateAnswer[T any] struct {
+	Created []T `json:"created"`
+}
+
+// MarshalJSON writes Created as [] when it is nil, as the server does.
+func (a CreateAnswer[T]) MarshalJSON() ([]byte, error) {
+	created := a.Created
+	if created == nil {
+		created = []T{}
+	}
+	answer := struct {
+		Created []T `json:"created"`
+	}{created}
+	data, err := json.Marshal(answer)
+	return data, err
+}
+
+// PatchAnswer is the answer of a write that leaves its rows in place: a
+// patch, a replace or a restore, for one row or the rows a batch names.
+// Updated holds the rows the write matched, as it left them. Failed holds,
+// for a batch, the keys that matched no row.
 type PatchAnswer[T any] struct {
-	Updated []T            `json:"updated"`
-	Failed  []PatchFailure `json:"failed,omitempty"`
+	Updated []T       `json:"updated"`
+	Failed  []Failure `json:"failed,omitempty"`
 }
 
 // MarshalJSON writes Updated as [] when it is nil, as the server does.
@@ -37,17 +57,39 @@ func (a PatchAnswer[T]) MarshalJSON() ([]byte, error) {
 		updated = []T{}
 	}
 	answer := struct {
-		Updated []T            `json:"updated"`
-		Failed  []PatchFailure `json:"failed,omitempty"`
+		Updated []T       `json:"updated"`
+		Failed  []Failure `json:"failed,omitempty"`
 	}{updated, a.Failed}
 	data, err := json.Marshal(answer)
 	return data, err
 }
 
-// PatchFailure is one key of a batch patch that updated no row. Code and
-// Error are the server application's: quarry defines no code for a key that
-// names no row.
-type PatchFailure struct {
+// DeleteAnswer is a delete's answer, for one row or the rows a batch
+// names: Deleted holds the rows as they were before the delete, and
+// Failed, for a batch, the keys that matched no row.
+type DeleteAnswer[T any] struct {
+	Deleted []T       `json:"deleted"`
+	Failed  []Failure `json:"failed,omitempty"`
+}
+
+// MarshalJSON writes Deleted as [] when it is nil, as the server does.
+func (a DeleteAnswer[T]) MarshalJSON() ([]byte, error) {
+	deleted := a.Deleted
+	if deleted == nil {
+		deleted = []T{}
+	}
+	answer := struct {
+		Deleted []T       `json:"deleted"`
+		Failed  []Failure `json:"failed,omitempty"`
+	}{deleted, a.Failed}
+	data, err := json.Marshal(answer)
+	return data, err
+}
+
+// Failure is one key of a batch write that matched no row: the key's
+// text as the request named it, and the code and message it failed with
+// (E2101 for a key the scope reaches no row with, from quarry's routes).
+type Failure struct {
 	ID    string `json:"id"`
 	Code  string `json:"code"`
 	Error string `json:"error"`

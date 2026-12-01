@@ -150,6 +150,21 @@
     "message": "member differs from the stored value"
   },
   {
+    "code": "E2093",
+    "status": 409,
+    "message": "a unique value or the key is held already"
+  },
+  {
+    "code": "E2094",
+    "status": 412,
+    "message": "precondition failed"
+  },
+  {
+    "code": "E2095",
+    "status": 428,
+    "message": "precondition required"
+  },
+  {
     "code": "E2096",
     "status": 422,
     "message": "too many rows in a create batch"
@@ -158,6 +173,31 @@
     "code": "E2097",
     "status": 422,
     "message": "rows of a batch share a key or unique value"
+  },
+  {
+    "code": "E2098",
+    "status": 422,
+    "message": "the request reaches too many rows"
+  },
+  {
+    "code": "E2099",
+    "status": 409,
+    "message": "a reference refuses the write"
+  },
+  {
+    "code": "E2100",
+    "status": 422,
+    "message": "a check constraint refuses the row"
+  },
+  {
+    "code": "E2101",
+    "status": 404,
+    "message": "no row with this key"
+  },
+  {
+    "code": "E2102",
+    "status": 400,
+    "message": "preference not applied"
   },
   {
     "code": "E2112",

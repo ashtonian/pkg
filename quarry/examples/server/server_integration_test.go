@@ -21,12 +21,13 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/ashtonian/pkg/httpx/codec/msgpack"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // call sends body as application/json, as the SDK does: Content-Type goes
@@ -105,8 +106,8 @@ func TestServer_ListWalk(t *testing.T) {
 	})
 }
 
-// A list sent as a POST body to the list's path reads the pages a GET
-// reads, and each transport's cursors continue a walk on the other.
+// A list sent as a POST body to the collection's /query reads the pages a
+// GET reads, and each transport's cursors continue a walk on the other.
 func TestServer_ListThroughAPOSTBody(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
@@ -130,7 +131,7 @@ func TestServer_ListThroughAPOSTBody(t *testing.T) {
 			body, err := json.Marshal(members)
 			require.NoError(t, err)
 			var p page
-			require.Equal(t, http.StatusOK, send(t, srv, http.MethodPost, "/api/products", "application/json", string(body), &p))
+			require.Equal(t, http.StatusOK, send(t, srv, http.MethodPost, "/api/products/query", "application/json", string(body), &p))
 			return p
 		}
 		walk := func(transports ...func(cursor string) page) []page {
@@ -162,18 +163,18 @@ func TestServer_POSTListRefusals(t *testing.T) {
 		srv := b.server(t)
 		tests := []struct {
 			name, path, contentType, body string
-			code                          string
+			code                          client.Code
 			param                         string
 		}{
-			{"a list parameter in the query", "/api/products?sort=-price", "application/json", `{}`, filter.ECodeInvalidListParam.String(), "sort"},
-			{"a field filter in the query", "/api/products?category=books", "application/json", `{}`, filter.ECodeInvalidListParam.String(), "category"},
-			{"a form body", "/api/products", "application/x-www-form-urlencoded", "filter=%7B%7D", filter.ECodeInvalidListParam.String(), "content-type"},
-			{"an unknown member", "/api/products", "application/json", `{"filtr":{"category":"books"}}`, filter.ECodeInvalidListParam.String(), "filtr"},
-			{"a body over the list body limit", "/api/products", "application/json", `{"cursor":"` + strings.Repeat("c", 80<<10) + `"}`, filter.ECodeInputTooLarge.String(), ""},
+			{"a list parameter in the query", "/api/products/query?sort=-price", "application/json", `{}`, client.CodeInvalidListParam, "sort"},
+			{"a field filter in the query", "/api/products/query?category=books", "application/json", `{}`, client.CodeInvalidListParam, "category"},
+			{"a form body", "/api/products/query", "application/x-www-form-urlencoded", "filter=%7B%7D", client.CodeInvalidListParam, "content-type"},
+			{"an unknown member", "/api/products/query", "application/json", `{"filtr":{"category":"books"}}`, client.CodeInvalidListParam, "filtr"},
+			{"a body over the list body limit", "/api/products/query", "application/json", `{"cursor":"` + strings.Repeat("c", 80<<10) + `"}`, client.CodeInputTooLarge, ""},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				var body quarryhttp.Body
+				var body client.Error
 				status := send(t, srv, http.MethodPost, tt.path, tt.contentType, tt.body, &body)
 				assert.Equal(t, http.StatusUnprocessableEntity, status)
 				assert.Equal(t, tt.code, body.Code)
@@ -221,7 +222,7 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 			}
 			body, err := json.Marshal(members)
 			require.NoError(t, err)
-			return call(t, srv, http.MethodPost, "/api/products", string(body), out)
+			return call(t, srv, http.MethodPost, "/api/products/query", string(body), out)
 		}
 		const cheap = `{"price":{"$lte":50}}`
 		mask := []string{"price", "name"}
@@ -264,9 +265,9 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 				assert.NotNil(t, none.Items, "items is [], not null")
 				assert.Empty(t, none.Items)
 
-				var refused quarryhttp.Body
+				var refused client.Error
 				assert.Equal(t, http.StatusUnprocessableEntity, tt.list(t, cheap, []string{"name", "nmae"}, "", &refused))
-				assert.Equal(t, filter.ECodeUnknownField.String(), refused.Code)
+				assert.Equal(t, client.CodeUnknownField, refused.Code)
 				assert.Equal(t, map[string]any{"field": "nmae"}, refused.Details)
 			})
 		}
@@ -287,14 +288,17 @@ func TestServer_JSONFilterAndFlatParamsCombine(t *testing.T) {
 	})
 }
 
+// Facets alone are a list for no rows (page_size=0): a page with no items
+// and the counts of the whole match.
 func TestServer_Facets(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
-		q := url.Values{filter.ParamFacets: {"category"}, filter.ParamFilter: {`{"price":{"$lte":50}}`}}
-		var body struct {
-			Facets map[string][]filter.FacetBucket `json:"facets"`
-		}
-		require.Equal(t, http.StatusOK, call(t, srv, http.MethodOptions, "/api/products?"+q.Encode(), "", &body))
+		q := url.Values{filter.ParamFacets: {"category"}, filter.ParamFilter: {`{"price":{"$lte":50}}`}, filter.ParamPageSize: {"0"}}
+		var body filter.Page[Product]
+		require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, "/api/products?"+q.Encode(), "", &body))
+		assert.NotNil(t, body.Items, "items is [], not null")
+		assert.Empty(t, body.Items)
+		assert.False(t, body.PageInfo.HasNextPage)
 		assert.ElementsMatch(t, []filter.FacetBucket{{Key: "books", Count: 3}, {Key: "electronics", Count: 2}, {Key: "clothing", Count: 1}}, body.Facets["category"])
 	})
 }
@@ -354,7 +358,7 @@ func TestServer_BatchMergePatch(t *testing.T) {
 		failed := make([]string, len(res.Failed))
 		for i, f := range res.Failed {
 			failed[i] = f.ID
-			assert.Equal(t, codeNotFound, f.Code)
+			assert.Equal(t, string(client.CodeNotFound), f.Code)
 		}
 		// encoding/json writes invalid UTF-8 as U+FFFD.
 		assert.ElementsMatch(t, []string{"nope", "\x00", "\ufffd"}, failed, "a key without a product fails once, however often it is named")
@@ -367,7 +371,7 @@ func TestServer_BatchMergePatch(t *testing.T) {
 		require.Equal(t, http.StatusOK, call(t, srv, http.MethodPatch, "/api/products?id[]=%FF", `{"price":8}`, &none))
 		assert.Empty(t, none.Updated)
 		require.Len(t, none.Failed, 1)
-		assert.Equal(t, codeNotFound, none.Failed[0].Code)
+		assert.Equal(t, string(client.CodeNotFound), none.Failed[0].Code)
 
 		var single struct {
 			Updated []Product `json:"updated"`
@@ -381,27 +385,27 @@ func TestServer_BatchMergePatch(t *testing.T) {
 func TestServer_BatchMergePatchRefusals(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
-		var body quarryhttp.Body
-		assert.Equal(t, http.StatusBadRequest, call(t, srv, http.MethodPatch, "/api/products", `{"price":7}`, &body), "no keys")
-		assert.Equal(t, codeBadRequest, body.Code)
+		var body client.Error
+		assert.Equal(t, http.StatusUnprocessableEntity, call(t, srv, http.MethodPatch, "/api/products", `{"price":7}`, &body), "no keys")
+		assert.Equal(t, client.CodeInvalidListParam, body.Code)
 
 		many := url.Values{}
 		for i := range maxPatchIDs + 1 {
 			many.Add("id[]", fmt.Sprintf("p%03d", i))
 		}
-		assert.Equal(t, http.StatusBadRequest, call(t, srv, http.MethodPatch, "/api/products?"+many.Encode(), `{"price":7}`, &body), "too many keys")
-		assert.Equal(t, codeBadRequest, body.Code)
+		assert.Equal(t, http.StatusUnprocessableEntity, call(t, srv, http.MethodPatch, "/api/products?"+many.Encode(), `{"price":7}`, &body), "too many keys")
+		assert.Equal(t, client.CodeTooManyRows, body.Code)
 
 		for _, path := range []string{
 			"/api/products?id[]=p01&filter=" + url.QueryEscape(`{"category":"books"}`),
 			"/api/products/p01?category=books",
 		} {
-			assert.Equal(t, http.StatusBadRequest, call(t, srv, http.MethodPatch, path, `{"price":7}`, &body), "a parameter the route does not read could have meant to narrow it: %s", path)
-			assert.Equal(t, codeBadRequest, body.Code)
+			assert.Equal(t, http.StatusUnprocessableEntity, call(t, srv, http.MethodPatch, path, `{"price":7}`, &body), "a parameter the route does not read could have meant to narrow it: %s", path)
+			assert.Equal(t, client.CodeInvalidListParam, body.Code)
 		}
 
 		assert.Equal(t, http.StatusUnprocessableEntity, call(t, srv, http.MethodPatch, "/api/products?id[]=p01", `{"category":"toys"}`, &body))
-		assert.Equal(t, "E2077", body.Code, "the patch is validated as a single patch is")
+		assert.Equal(t, client.CodePatchValueInvalid, body.Code, "the patch is validated as a single patch is")
 
 		var res struct {
 			Updated []Product `json:"updated"`
@@ -414,33 +418,33 @@ func TestServer_BatchMergePatchRefusals(t *testing.T) {
 func TestServer_ErrorsCarryECodes(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
-		var body quarryhttp.Body
+		var body client.Error
 		status := call(t, srv, http.MethodGet, "/api/products?"+url.Values{filter.ParamFilter: {`{"nope":1}`}}.Encode(), "", &body)
 		assert.Equal(t, http.StatusUnprocessableEntity, status)
-		assert.Equal(t, filter.ECodeUnknownField.String(), body.Code)
+		assert.Equal(t, client.CodeUnknownField, body.Code)
 
 		status = call(t, srv, http.MethodGet, "/api/products?colour=red", "", &body)
 		assert.Equal(t, http.StatusUnprocessableEntity, status, "strict flat parameters reject unknown fields")
-		assert.Equal(t, filter.ECodeUnknownField.String(), body.Code)
+		assert.Equal(t, client.CodeUnknownField, body.Code)
 
 		status = call(t, srv, http.MethodPatch, "/api/products/p01", `{"category":"toys"}`, &body)
 		assert.Equal(t, http.StatusUnprocessableEntity, status)
-		assert.Equal(t, "E2077", body.Code)
+		assert.Equal(t, client.CodePatchValueInvalid, body.Code)
 
 		status = call(t, srv, http.MethodPatch, "/api/products/nope", `{"price":1}`, &body)
 		assert.Equal(t, http.StatusNotFound, status)
-		assert.Equal(t, codeNotFound, body.Code, "a missing row is the application's code, not a patch path error")
+		assert.Equal(t, client.CodeNotFound, body.Code, "a missing row is E2101, not a patch path error")
 
 		// The key's segment is escaped on its own: an escaped slash is part of
-		// the key the item route reads, not another segment.
+		// the key the item route reads, not another segment the router would
+		// answer 404 without a code.
 		status = call(t, srv, http.MethodPatch, "/api/products/p01%2Fx", `{"price":1}`, &body)
 		assert.Equal(t, http.StatusNotFound, status)
-		assert.Equal(t, codeNotFound, body.Code)
-		assert.Equal(t, "product p01%2Fx not found", body.Message)
+		assert.Equal(t, client.CodeNotFound, body.Code)
 
-		status = call(t, srv, http.MethodGet, "/api/unknown/schema", "", &body)
+		status = call(t, srv, http.MethodGet, "/api/schemas/unknown", "", &body)
 		assert.Equal(t, http.StatusNotFound, status)
-		assert.Equal(t, quarry.ECodeSchemaNotFound.String(), body.Code)
+		assert.Equal(t, client.CodeSchemaNotFound, body.Code)
 	})
 }
 
@@ -460,10 +464,10 @@ func TestServer_CombinedFiltersShareOneCostBudget(t *testing.T) {
 			var p page
 			require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, "/api/products?"+q.Encode(), "", &p))
 		}
-		var body quarryhttp.Body
+		var body client.Error
 		status := call(t, srv, http.MethodGet, "/api/products?"+parts.Encode(), "", &body)
 		require.Equal(t, http.StatusUnprocessableEntity, status)
-		require.Equal(t, filter.ECodeQueryTooExpensive.String(), body.Code)
+		require.Equal(t, client.CodeQueryTooExpensive, body.Code)
 	})
 }
 
@@ -478,18 +482,18 @@ func TestServer_QueriesThatLoseAParameterAreRefused(t *testing.T) {
 			{http.MethodGet, "/api/products?category=books%", "", ""},
 			{http.MethodGet, "/api/products?category=books;x=1", "", ""},
 			{http.MethodGet, "/api/products?filter=%7B%22category%22%3A%22books%22%7D%", "", ""},
-			{http.MethodPost, "/api/products?filter=%zz", "application/json", `{"filter":{"category":"books"}}`},
-			{http.MethodOptions, "/api/products?facets=category&category=%zz", "", ""},
+			{http.MethodPost, "/api/products/query?filter=%zz", "application/json", `{"filter":{"category":"books"}}`},
+			{http.MethodGet, "/api/products?facets=category&page_size=0&category=%zz", "", ""},
 			{http.MethodPatch, "/api/products?id[]=p02&id[]=%zz", "", `{"price":7}`},
 			{http.MethodPatch, "/api/products/p03?category=%zz", "", `{"price":7}`},
 			{http.MethodGet, "/api/products?sort=name&sort=-name", "", ""},
 			{http.MethodGet, "/api/products?" + url.Values{filter.ParamFilter: {`{"category":"books"}`, `{"category":"toys"}`}}.Encode(), "", ""},
 			{http.MethodGet, "/api/products?page_size=2&page_size=500", "", ""},
 		} {
-			var body quarryhttp.Body
+			var body client.Error
 			status := send(t, srv, tt.method, tt.path, tt.contentType, tt.body, &body)
 			assert.Equal(t, http.StatusUnprocessableEntity, status, "%s %s", tt.method, tt.path)
-			assert.Equal(t, filter.ECodeInvalidListParam.String(), body.Code, "%s %s: %s", tt.method, tt.path, body.Message)
+			assert.Equal(t, client.CodeInvalidListParam, body.Code, "%s %s: %s", tt.method, tt.path, body.Message)
 		}
 
 		var res struct {
@@ -509,15 +513,15 @@ func TestServer_RequestBodies(t *testing.T) {
 		for _, tt := range []struct {
 			method, path, contentType, body string
 			status                          int
-			code                            string
+			code                            client.Code
 		}{
-			{http.MethodPatch, "/api/products/p03", "application/json", `{"name":"` + strings.Repeat("x", 70000) + `"}`, http.StatusUnprocessableEntity, "E2063"},
-			{http.MethodPatch, "/api/products/p03", "text/plain", `{"price":7}`, http.StatusUnprocessableEntity, "E2086"},
-			{http.MethodPatch, "/api/products/p03", "", `{"price":7}`, http.StatusUnprocessableEntity, "E2086"},
-			{http.MethodPatch, "/api/products?id[]=p03", "text/plain", `{"price":7}`, http.StatusUnprocessableEntity, "E2086"},
-			{http.MethodPost, "/api/products", "application/json", `{"search":"` + strings.Repeat("x", 90000) + `"}`, http.StatusUnprocessableEntity, "E2063"},
+			{http.MethodPatch, "/api/products/p03", "application/json", `{"name":"` + strings.Repeat("x", 70000) + `"}`, http.StatusUnprocessableEntity, client.CodeInputTooLarge},
+			{http.MethodPatch, "/api/products/p03", "text/plain", `{"price":7}`, http.StatusUnprocessableEntity, client.CodeInvalidJSON},
+			{http.MethodPatch, "/api/products/p03", "", `{"price":7}`, http.StatusUnprocessableEntity, client.CodeInvalidJSON},
+			{http.MethodPatch, "/api/products?id[]=p03", "text/plain", `{"price":7}`, http.StatusUnprocessableEntity, client.CodeInvalidJSON},
+			{http.MethodPost, "/api/products/query", "application/json", `{"search":"` + strings.Repeat("x", 90000) + `"}`, http.StatusUnprocessableEntity, client.CodeInputTooLarge},
 		} {
-			var body quarryhttp.Body
+			var body client.Error
 			assert.Equal(t, tt.status, send(t, srv, tt.method, tt.path, tt.contentType, tt.body, &body), "%s %s %s", tt.method, tt.path, tt.contentType)
 			assert.Equal(t, tt.code, body.Code, "%s %s %s: %s", tt.method, tt.path, tt.contentType, body.Message)
 		}
@@ -535,7 +539,7 @@ func TestServer_RequestBodies(t *testing.T) {
 		require.NoError(t, err)
 		for _, tt := range []struct{ method, path string }{
 			{http.MethodPatch, "/api/products/p03"},
-			{http.MethodPost, "/api/products"},
+			{http.MethodPost, "/api/products/query"},
 		} {
 			logs.Reset()
 			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path,
@@ -545,24 +549,98 @@ func TestServer_RequestBodies(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusBadRequest, rec.Code, tt.method)
-			var body quarryhttp.Body
+			var body client.Error
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-			assert.Equal(t, codeBadRequest, body.Code, tt.method)
+			assert.Equal(t, client.Code(codeBadRequest), body.Code, tt.method)
 			assert.Contains(t, logs.String(), `"level":"WARN"`, tt.method)
 			assert.NotContains(t, logs.String(), `"level":"ERROR"`, tt.method)
 		}
 	})
 }
 
-// A facets request refuses the list parameters that shape a page instead of
-// validating and ignoring them.
-func TestServer_FacetsRefusePageParameters(t *testing.T) {
+// sendMessagePack sends body, already encoded, as contentType (none when
+// empty) with srv's bearer token, accepting MessagePack, and returns the
+// answer's status, header and body.
+func sendMessagePack(t *testing.T, srv *apiServer, method, path, contentType string, body []byte) (int, http.Header, []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Accept", "application/msgpack")
+	req.Header.Set("Authorization", "Bearer "+srv.token)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	res, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	data, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
+	return res.StatusCode, res.Header, data
+}
+
+// encodeMessagePack is v in MessagePack, as httpx's codec writes it.
+func encodeMessagePack(t *testing.T, v any) []byte {
+	t.Helper()
+	data, err := msgpack.Codec.Encode(v)
+	require.NoError(t, err)
+	return data
+}
+
+// The routes speak MessagePack through httpx's codec: an answer in it where
+// Accept prefers it, and a list body or a merge patch sent in it, each read
+// as the JSON document it carries. A body the codec does not decode is
+// E2086, answered in MessagePack too.
+func TestServer_SpeaksMessagePack(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
-		for _, query := range []string{"facets=category&cursor=x", "facets=category&sort=name", "facets=category&page_size=2"} {
-			var body quarryhttp.Body
-			assert.Equal(t, http.StatusUnprocessableEntity, call(t, srv, http.MethodOptions, "/api/products?"+query, "", &body), query)
-			assert.Equal(t, filter.ECodeInvalidListParam.String(), body.Code, "%s: %s", query, body.Message)
+
+		status, header, data := sendMessagePack(t, srv, http.MethodGet, "/api/products?id=p01", "", nil)
+		require.Equal(t, http.StatusOK, status, string(data))
+		assert.Equal(t, "application/msgpack", header.Get("Content-Type"))
+		assert.Contains(t, header.Values("Vary"), "Accept")
+		var p page
+		require.NoError(t, msgpack.Codec.Decode(data, &p))
+		require.Len(t, p.Items, 1)
+		assert.Equal(t, "Gaming Laptop", p.Items[0].Name)
+
+		list := encodeMessagePack(t, map[string]any{"filter": map[string]any{"category": "books"}, "sort": "-price", "page_size": 2})
+		status, _, data = sendMessagePack(t, srv, http.MethodPost, "/api/products/query", "application/msgpack", list)
+		require.Equal(t, http.StatusOK, status, string(data))
+		p = page{}
+		require.NoError(t, msgpack.Codec.Decode(data, &p))
+		require.Len(t, p.Items, 2)
+		assert.Equal(t, []string{"Go Programming", "Clean Code"}, []string{p.Items[0].Name, p.Items[1].Name})
+
+		patch := encodeMessagePack(t, map[string]any{"price": 12.5})
+		status, _, data = sendMessagePack(t, srv, http.MethodPatch, "/api/products/p02", "application/merge-patch+msgpack", patch)
+		require.Equal(t, http.StatusOK, status, string(data))
+		var updated client.PatchAnswer[Product]
+		require.NoError(t, msgpack.Codec.Decode(data, &updated))
+		require.Len(t, updated.Updated, 1)
+		assert.InDelta(t, 12.5, updated.Updated[0].Price, 0)
+
+		status, _, data = sendMessagePack(t, srv, http.MethodPatch, "/api/products/p02", "application/msgpack", []byte{0xc1})
+		assert.Equal(t, http.StatusUnprocessableEntity, status)
+		var refused client.Error
+		require.NoError(t, msgpack.Codec.Decode(data, &refused))
+		assert.Equal(t, client.CodeInvalidJSON, refused.Code)
+	})
+}
+
+// A list for no rows refuses the list parameters that shape a page instead
+// of validating and ignoring them, and asks for facets or the total.
+func TestServer_AListForNoRowsRefusesPageParameters(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		srv := b.server(t)
+		for _, query := range []string{
+			"facets=category&page_size=0&cursor=x",
+			"facets=category&page_size=0&sort=name",
+			"facets=category&page_size=0&fields=name",
+			"page_size=0",
+		} {
+			var body client.Error
+			assert.Equal(t, http.StatusUnprocessableEntity, call(t, srv, http.MethodGet, "/api/products?"+query, "", &body), query)
+			assert.Equal(t, client.CodeInvalidListParam, body.Code, "%s: %s", query, body.Message)
 		}
 	})
 }
@@ -583,8 +661,8 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 
 		routes := []struct{ method, path, body string }{
 			{http.MethodGet, "/api/products", ""},
-			{http.MethodPost, "/api/products", `{"page_size":2}`},
-			{http.MethodOptions, "/api/products?facets=category", ""},
+			{http.MethodPost, "/api/products/query", `{"page_size":2}`},
+			{http.MethodGet, "/api/products?facets=category&page_size=0", ""},
 			{http.MethodPatch, "/api/products/p03", `{"price":7}`},
 			{http.MethodPatch, "/api/products?id[]=p03", `{"price":7}`},
 		}
@@ -603,9 +681,9 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 			t.Run("deadline "+rt.method+" "+rt.path, func(t *testing.T) {
 				rec := serve(expired, rt.method, rt.path, rt.body)
 				assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
-				var body quarryhttp.Body
+				var body client.Error
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-				assert.Equal(t, codeTimeout, body.Code)
+				assert.Equal(t, client.Code(codeTimeout), body.Code)
 				assert.Contains(t, logs.String(), `"level":"WARN"`)
 				assert.NotContains(t, logs.String(), `"level":"ERROR"`)
 			})
@@ -629,14 +707,14 @@ func TestServer_ServesEveryRouteItsREADMEDocuments(t *testing.T) {
 		readme, err := os.ReadFile("README.md")
 		require.NoError(t, err)
 		requests := map[string]struct{ method, path, body string }{
-			"GET /api/products":              {http.MethodGet, "/api/products?page_size=2", ""},
-			"POST /api/products":             {http.MethodPost, "/api/products", `{"page_size":2}`},
-			"OPTIONS /api/products?facets=…": {http.MethodOptions, "/api/products?facets=category", ""},
-			"PATCH /api/products/{id}":       {http.MethodPatch, "/api/products/p01", `{}`},
-			"PATCH /api/products?id[]=…":     {http.MethodPatch, "/api/products?id[]=p01&id[]=p02", `{}`},
-			"GET /api/{resource}/schema":     {http.MethodGet, "/api/products/schema", ""},
-			"GET /api/schemas":               {http.MethodGet, "/api/schemas", ""},
-			"GET /readyz":                    {http.MethodGet, "/readyz", ""},
+			"GET /api/products":                      {http.MethodGet, "/api/products?page_size=2", ""},
+			"POST /api/products/query":               {http.MethodPost, "/api/products/query", `{"page_size":2}`},
+			"GET /api/products?page_size=0&facets=…": {http.MethodGet, "/api/products?page_size=0&facets=category", ""},
+			"PATCH /api/products/{id}":               {http.MethodPatch, "/api/products/p01", `{}`},
+			"PATCH /api/products?id[]=…":             {http.MethodPatch, "/api/products?id[]=p01&id[]=p02", `{}`},
+			"GET /api/schemas/{resource}":            {http.MethodGet, "/api/schemas/products", ""},
+			"GET /api/schemas":                       {http.MethodGet, "/api/schemas", ""},
+			"GET /readyz":                            {http.MethodGet, "/readyz", ""},
 		}
 		assert.ElementsMatch(t, slices.Collect(maps.Keys(requests)), readmeRoutes(t, string(readme)))
 

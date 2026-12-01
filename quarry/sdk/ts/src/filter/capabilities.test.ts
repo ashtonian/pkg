@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { createClient } from "../client.js";
 import type { ResourceSchema } from "../schema.js";
-import { exchange, fakeServer, json, page, related, replay, schema, wire, type WireItem } from "../wire.testing.js";
+import { exchange, fakeServer, json, noRows, page, related, replay, schema, wire, type WireItem } from "../wire.testing.js";
 import { and, filter, not, or, sort } from "./builder.js";
 import type { ExpandableField, ExpandFields, FieldCapability, ResourceCapabilities } from "./capabilities.js";
 import type { FacetResult, FilterExpression, FilterOperator, GeoPoint, ListOptions, ListResult, SortField } from "./types.js";
@@ -514,7 +514,7 @@ describe("typed list options", () => {
   });
 
   it("ask for facetable fields only, in a list and in facets()", async () => {
-    const items = createClient({ baseURL: "https://api.test", fetch: fakeServer(() => json({ facets: {} })).fetch }).resource<WireItem, string, WireItems>("wire_items");
+    const items = createClient({ baseURL: "https://api.test", fetch: fakeServer(() => json(noRows())).fetch }).resource<WireItem, string, WireItems>("wire_items");
     expect(itemsList({ facets: ["name"] }).facets).toEqual(["name"]);
     // @ts-expect-error id is not facetable
     itemsList({ facets: ["id"] });
@@ -633,8 +633,8 @@ describe("a typed resource handle", () => {
 
   it("validates a typed relation filter against the target's recorded document", async () => {
     const server = fakeServer(({ url }) => {
-      if (url.pathname.endsWith("/wire_parts/schema")) return json(related["wire_parts"]);
-      if (url.pathname.endsWith("/schema")) return json(schema);
+      if (url.pathname.endsWith("/schemas/wire_parts")) return json(related["wire_parts"]);
+      if (url.pathname.includes("/schemas/")) return json(schema);
       return json(page(0));
     });
     await expect(typed(server.fetch, true).list({ filter: { parts: { $some: { state: "worn" } } } })).resolves.toEqual(page(0));
@@ -644,12 +644,12 @@ describe("a typed resource handle", () => {
   // against the recorded documents as the server reads them.
   it("validates every declared mask and expansion against the recorded documents", async () => {
     const server = fakeServer(({ url }) => {
-      if (url.pathname.endsWith("/wire_parts/schema")) return json(related["wire_parts"]);
-      if (url.pathname.endsWith("/schema")) return json(schema);
+      if (url.pathname.endsWith("/schemas/wire_parts")) return json(related["wire_parts"]);
+      if (url.pathname.includes("/schemas/")) return json(schema);
       return json(page(0));
     });
     const items = typed(server.fetch, true);
     await expect(items.list({ fields: [...wireItems.mask], expand: [...wireItems.expand], expandFields: { parts: [...wireParts.mask] } })).resolves.toEqual(page(0));
-    expect(server.calls.filter((call) => !call.url.pathname.endsWith("/schema"))).toHaveLength(1);
+    expect(server.calls.filter((call) => !call.url.pathname.includes("/schemas/"))).toHaveLength(1);
   });
 });

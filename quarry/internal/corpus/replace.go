@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
+	"github.com/ashtonian/pkg/quarry/exchange"
 )
 
 // The cases of Resource.Replace: a row written whole from a body, what a
@@ -225,10 +224,9 @@ func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine) {
 				assert.Equal(t, quarry.ECodeStoredValueDiffers.String(), pe.Code, pe.Message)
 				assert.Equal(t, tc.path, pe.Path)
 				assert.Equal(t, stored, f.get(t, "i0"), "nothing is written")
-				w := httptest.NewRecorder()
-				put := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/items/i0", nil)
-				require.True(t, quarryhttp.WriteError(w, put, err))
-				assert.Equal(t, http.StatusConflict, w.Code, "a replace that contradicts the stored row conflicts with it")
+				problem, err := exchange.Problem(err)
+				require.NoError(t, err)
+				assert.Equal(t, http.StatusConflict, problem.Status, "a replace that contradicts the stored row conflicts with it")
 			})
 		}
 

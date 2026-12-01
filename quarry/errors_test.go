@@ -17,9 +17,9 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 type isEntity struct {
@@ -128,7 +128,7 @@ func TestQuarryCodesCatalog(t *testing.T) {
 		assert.False(t, seen[code], "duplicate code %s", code)
 		seen[code] = true
 		assert.NotEmpty(t, code.ErrorMessage(), code)
-		assert.Contains(t, []int{400, 404, 409, 422, 500}, quarryhttp.Status(code), code)
+		assert.Contains(t, []int{400, 404, 409, 412, 422, 428, 500}, exchange.Status(code), code)
 		assert.True(t, code.IsErrorUserFacing(), code)
 	}
 	assert.Contains(t, seen, quarry.Code("E2061"))
@@ -176,7 +176,7 @@ func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	slices.Sort(codes)
 	got := make([]entry, len(codes))
 	for i, code := range codes {
-		got[i] = entry{code.String(), quarryhttp.Status(code), code.ErrorMessage()}
+		got[i] = entry{code.String(), exchange.Status(code), code.ErrorMessage()}
 	}
 	encoded, err := json.Marshal(got)
 	require.NoError(t, err)
@@ -185,13 +185,13 @@ func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	assert.JSONEq(t, string(want), string(encoded))
 }
 
-// quarryhttp answers each code with its status, an undefined code as
+// exchange answers each code with its status, an undefined code as
 // invalid input.
 func TestStatus_AnswersEachCode(t *testing.T) {
-	assert.Equal(t, http.StatusUnprocessableEntity, quarryhttp.Status("E9999"))
-	assert.Equal(t, http.StatusBadRequest, quarryhttp.Status(filter.ECodeInvalidUUID))
-	assert.Equal(t, http.StatusNotFound, quarryhttp.Status(quarry.ECodeSchemaNotFound))
-	assert.Equal(t, http.StatusConflict, quarryhttp.Status(quarry.ECodeStoredValueDiffers))
+	assert.Equal(t, http.StatusUnprocessableEntity, exchange.Status("E9999"))
+	assert.Equal(t, http.StatusBadRequest, exchange.Status(filter.ECodeInvalidUUID))
+	assert.Equal(t, http.StatusNotFound, exchange.Status(quarry.ECodeSchemaNotFound))
+	assert.Equal(t, http.StatusConflict, exchange.Status(quarry.ECodeStoredValueDiffers))
 }
 
 // tagMarker is a tag value an error must not repeat: reflect writes an

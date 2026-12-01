@@ -18,7 +18,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make test-quarry-cockroach` | The CockroachDB provider's integration race tests, its corpus and workload among them, on the server `QUARRY_COCKROACH_DSN` names (`make quarry-cockroach-up` starts one) |
 | `make test-quarry-cross-server` | The pgx providers' tests that need both servers, each provider's `New` refusing the other's, on `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` |
 | `make test-quarry-sdk` | The repository's pnpm contract, then TypeScript checks, lint, shared corpora and production build |
-| `make quarry-release-check` | Fresh module-archive consumer, tagged tests, README program and dependency audit |
+| `make quarry-release-check` | Fresh module-archive consumer of quarry and its providers against quarry/client archived beside them at their shared version: tagged tests, README program and dependency audit |
 | `make test-quarry-client` / `make quarry-client-release-check` | quarry/client and quarry/client/quarryclient race tests against quarry's recorded wire and corpora / fresh module-archive consumer whose module graph holds the client alone, standard-library imports and no `net/http`, and the README program |
 | `make quarryclient-release-check` | Fresh module-archive consumer of quarry/client/quarryclient against quarry/client archived beside it at their shared version, and the released httpx it requires: tests, no module beyond those and httpx's dependencies linked, no quarry server module in the graph, and the README program |
 | `make quarry-sdk-release-check` | Packed SDK consumer, TypeScript declarations, runtime subpaths and sourcemaps |

@@ -1,6 +1,6 @@
 //go:build unit
 
-package quarryhttp
+package quarryhttp_test
 
 import (
 	"context"
@@ -16,9 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
+	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 type widget struct {
@@ -26,153 +29,119 @@ type widget struct {
 	Name string `json:"name" db:"name" quarry:"filter"`
 }
 
+// schemaServer serves reg's schema routes below /api through a binding
+// with rec's reporter and error handler.
+func schemaServer(t *testing.T, rec *recorder, reg *quarry.SchemaRegistry, middleware func(http.Handler) http.Handler) *httptest.Server {
+	t.Helper()
+	routes, err := exchange.SchemaRoutes(reg)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	require.NoError(t, newBinding(t, rec).Mount(mux, "/api", routes))
+	var handler http.Handler = mux
+	if middleware != nil {
+		handler = middleware(mux)
+	}
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 func widgetRegistry(t *testing.T) *quarry.SchemaRegistry {
 	t.Helper()
-	widgets, err := quarry.New[widget](onSQLite, "widgets")
-	require.NoError(t, err)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, widgets))
+	for _, table := range []string{"widgets", "gadgets"} {
+		res, err := quarry.New[widget](onSQLite, table)
+		require.NoError(t, err)
+		require.NoError(t, quarry.RegisterResource(reg, res))
+	}
 	return reg
 }
 
-// errorRecorder is a WithErrorHandler hook that keeps what it is handed.
-type errorRecorder struct {
-	reqs []*http.Request
-	errs []error
-}
-
-func (e *errorRecorder) handle(r *http.Request, err error) {
-	e.reqs = append(e.reqs, r)
-	e.errs = append(e.errs, err)
-}
-
-// Schema discovery answers with the schema, or the error body the SDKs read;
-// neither is a failure to report.
-func TestSchemaHandler(t *testing.T) {
+// A resource's document is the bytes its encoding gives, its revision its
+// ETag; the list holds every document; a resource the registry lacks is
+// E2078. None of them is a failure to report.
+func TestSchemaRoutes_AnswerTheRegistrysDocuments(t *testing.T) {
 	reg := widgetRegistry(t)
-	var hook errorRecorder
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/{resource}/schema", SchemaHandler(reg, WithErrorHandler(hook.handle)))
-	mux.HandleFunc("GET /api/resources", SchemaHandler(reg, WithErrorHandler(hook.handle)))
+	var rec recorder
+	srv := schemaServer(t, &rec, reg, nil)
 
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/widgets/schema", nil))
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	assert.Equal(t, strconv.Itoa(rec.Body.Len()), rec.Header().Get("Content-Length"))
-	var schema quarry.SchemaResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &schema))
-	assert.Contains(t, schema.Filter.Fields, "name")
+	resp := fetch(t, srv, "/api/schemas/widgets", nil)
+	require.Equal(t, http.StatusOK, resp.status)
+	assert.Equal(t, "application/json", resp.header.Get("Content-Type"))
+	assert.Equal(t, strconv.Itoa(len(resp.body)), resp.header.Get("Content-Length"))
 	want, err := httpjson.Encode(reg.SchemaFor("widgets"))
 	require.NoError(t, err)
-	assert.Equal(t, string(want), rec.Body.String(), "the cached document is the bytes encoding the document gives")
-	assert.Empty(t, rec.Header().Values("Cache-Control"), "caching a document that is every request's stays the application's")
+	assert.Equal(t, string(want), string(resp.body), "the cached document is the bytes encoding the document gives")
+	assert.Equal(t, `"`+reg.SchemaFor("widgets").Revision+`"`, resp.header.Get("ETag"))
+	assert.Equal(t, []string{"Prefer"}, resp.header.Values("Vary"))
+	assert.Empty(t, resp.header.Values("Cache-Control"), "caching a document that is every request's stays the application's")
 
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/nope/schema", nil))
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-	var body Body
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Equal(t, quarry.ECodeSchemaNotFound.String(), body.Code)
-	assert.Equal(t, "nope", body.Details["resource"])
+	resp = fetch(t, srv, "/api/schemas/nope", nil)
+	assert.Equal(t, http.StatusNotFound, resp.status)
+	refused := client.DecodeError(resp.status, resp.body)
+	assert.Equal(t, client.CodeSchemaNotFound, refused.Code)
+	assert.Equal(t, "nope", refused.Details["resource"])
 
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/resources", nil))
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"resources": ["widgets"]}`, rec.Body.String())
-	assert.Empty(t, rec.Header().Values("Cache-Control"))
-
-	assert.Empty(t, hook.errs)
-}
-
-func TestSchemaListHandler(t *testing.T) {
-	reg := widgetRegistry(t)
-	gadgets, err := quarry.New[widget](onSQLite, "gadgets")
-	require.NoError(t, err)
-	require.NoError(t, quarry.RegisterResource(reg, gadgets))
-	var hook errorRecorder
-
-	rec := httptest.NewRecorder()
-	SchemaListHandler(reg, WithErrorHandler(hook.handle)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/schemas", nil))
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, strconv.Itoa(rec.Body.Len()), rec.Header().Get("Content-Length"))
-	var list struct {
+	resp = fetch(t, srv, "/api/schemas", nil)
+	require.Equal(t, http.StatusOK, resp.status)
+	assert.Equal(t, strconv.Itoa(len(resp.body)), resp.header.Get("Content-Length"))
+	list := struct {
 		Schemas []*quarry.SchemaResponse `json:"schemas"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
-	require.Len(t, list.Schemas, 2)
-	assert.Equal(t, "gadgets", list.Schemas[0].Resource)
-	assert.Equal(t, "widgets", list.Schemas[1].Resource)
-	list.Schemas = []*quarry.SchemaResponse{reg.SchemaFor("gadgets"), reg.SchemaFor("widgets")}
-	want, err := httpjson.Encode(list)
+	}{Schemas: []*quarry.SchemaResponse{reg.SchemaFor("gadgets"), reg.SchemaFor("widgets")}}
+	want, err = httpjson.Encode(list)
 	require.NoError(t, err)
-	assert.Equal(t, string(want), rec.Body.String(), "the cached documents are the bytes encoding the list gives")
-	assert.Empty(t, rec.Header().Values("Cache-Control"), "no resource has views")
-	assert.Empty(t, hook.errs)
+	assert.Equal(t, string(want), string(resp.body), "the cached documents are the bytes encoding the list gives")
+	assert.Empty(t, resp.header.Get("ETag"), "the list has no entity tag of its own")
+	assert.Empty(t, resp.header.Values("Cache-Control"), "no resource has views")
+
+	assert.Empty(t, rec.reported())
+	assert.Empty(t, rec.handled())
 }
 
-// A body that cannot be written after its status is sent changes nothing
-// the client sees; it reaches the hook as the write error, not as E2120.
-func TestSchemaHandlers_ReportWriteErrors(t *testing.T) {
+// A document reaches a codec's client through the codec, the same document
+// as JSON's.
+func TestSchemaRoutes_AnswerThroughACodec(t *testing.T) {
 	reg := widgetRegistry(t)
-	for name, handler := range map[string]func(*quarry.SchemaRegistry, ...Option) http.HandlerFunc{
-		"schema": SchemaHandler,
-		"list":   SchemaListHandler,
-	} {
-		t.Run(name, func(t *testing.T) {
-			var hook errorRecorder
+	routes, err := exchange.SchemaRoutes(reg)
+	require.NoError(t, err)
+	var rec recorder
+	b := newBinding(t, &rec, quarryhttp.WithCodec(testCodec{media: "application/x-test"}))
+	mux := http.NewServeMux()
+	require.NoError(t, b.Mount(mux, "/api", routes))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	resp := fetch(t, srv, "/api/schemas/widgets", map[string]string{"Accept": "application/x-test"})
+	require.Equal(t, http.StatusOK, resp.status)
+	assert.Equal(t, "application/x-test", resp.header.Get("Content-Type"))
+	assert.Equal(t, []string{"Accept", "Prefer"}, resp.header.Values("Vary"))
+	want, err := json.Marshal(reg.SchemaFor("widgets"))
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(resp.body))
+}
+
+// A body that cannot be written once its status is sent changes nothing
+// the client sees; it reaches the reporter as the write error, not as
+// E2120.
+func TestSchemaRoutes_ReportWriteErrors(t *testing.T) {
+	reg := widgetRegistry(t)
+	routes, err := exchange.SchemaRoutes(reg)
+	require.NoError(t, err)
+	for _, route := range routes {
+		t.Run(route.Path, func(t *testing.T) {
+			var rec recorder
+			b := newBinding(t, &rec)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/widgets", nil)
+			r.SetPathValue("resource", "widgets")
 			w := &failingWriter{header: http.Header{}}
-			req := httptest.NewRequest(http.MethodGet, "/api/schemas", nil)
-			handler(reg, WithErrorHandler(hook.handle)).ServeHTTP(w, req)
+			b.Handler(route).ServeHTTP(w, r)
 
 			assert.Equal(t, http.StatusOK, w.status)
-			require.Len(t, hook.errs, 1)
-			assert.Same(t, req, hook.reqs[0])
-			assert.ErrorIs(t, hook.errs[0], io.ErrClosedPipe)
-			assert.NotErrorIs(t, hook.errs[0], quarry.ECodeSchemaEncodingFailed)
+			require.Len(t, rec.reported(), 1)
+			require.ErrorIs(t, rec.reported()[0], io.ErrClosedPipe)
+			assert.NotErrorIs(t, rec.reported()[0], quarry.ECodeSchemaEncodingFailed)
 		})
 	}
-}
-
-// Without a hook a write error is dropped; the handler still answers.
-func TestSchemaHandler_WithoutErrorHandler(t *testing.T) {
-	w := &failingWriter{header: http.Header{}}
-	SchemaHandler(widgetRegistry(t)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/schemas", nil))
-	assert.Equal(t, http.StatusOK, w.status)
-}
-
-var errUnencodable = errors.New("unencodable member")
-
-// unencodableSchema stands in for a schema document that cannot be encoded;
-// no document SchemaFor builds can fail, so the test reaches the handlers'
-// writer directly.
-type unencodableSchema struct{}
-
-func (unencodableSchema) MarshalJSON() ([]byte, error) { return nil, errUnencodable }
-
-// A document that fails to encode is answered 500/E2120 before any of it is
-// written, and its cause reaches the hook, never the client.
-func TestSchemaHandler_EncodingFailure(t *testing.T) {
-	var hook errorRecorder
-	o := newOptions([]Option{WithErrorHandler(hook.handle)})
-	req := httptest.NewRequest(http.MethodGet, "/api/widgets/schema", nil)
-	rec := httptest.NewRecorder()
-
-	o.serveSchema(rec, req, http.StatusOK, unencodableSchema{})
-
-	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	assert.Equal(t, strconv.Itoa(rec.Body.Len()), rec.Header().Get("Content-Length"))
-	var body Body
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Equal(t, Body{Code: "E2120", Message: "schema encoding failed"}, body)
-
-	require.Len(t, hook.errs, 1)
-	assert.Same(t, req, hook.reqs[0])
-	require.ErrorIs(t, hook.errs[0], quarry.ECodeSchemaEncodingFailed)
-	assert.ErrorIs(t, hook.errs[0], errUnencodable)
-	var marshalErr *json.MarshalerError
-	assert.ErrorAs(t, hook.errs[0], &marshalErr)
 }
 
 // gizmo has a JSON document a tenant's view declares paths into.
@@ -188,8 +157,10 @@ type tenantKey struct{}
 // tenantServer serves the schema routes of a registry whose gizmos each
 // tenant sees through its view: tenant t1 declares custom.tier, t2
 // custom.tier too, and t3 custom.rank; no tenant sees the base resource,
-// and the tenant "missing" is a parse error the view function chose.
-func tenantServer(t *testing.T, hook *errorRecorder, viewErr error) (*httptest.Server, *quarry.Resource[gizmo]) {
+// and the tenant "missing" is a parse error the view function chose. Its
+// middleware sets the Cache-Control X-Cache-Control names, as an
+// application's own caching would.
+func tenantServer(t *testing.T, rec *recorder, viewErr error) (*httptest.Server, *quarry.Resource[gizmo]) {
 	t.Helper()
 	gizmos, err := quarry.New[gizmo](onSQLite, "gizmos")
 	require.NoError(t, err)
@@ -205,54 +176,30 @@ func tenantServer(t *testing.T, hook *errorRecorder, viewErr error) (*httptest.S
 		case "failing":
 			return nil, viewErr
 		case "missing":
-			newErrorErr := core.NewError(quarry.ECodeSchemaNotFound, "no tenant missing")
-			return nil, newErrorErr
+			missing := core.NewError(quarry.ECodeSchemaNotFound, "no tenant missing")
+			return nil, missing
 		case "other":
 			return others, nil
 		}
-		view, withPathsErr := gizmos.WithPaths(decls[tenant])
-		return view, withPathsErr
+		viewed, withPathsErr := gizmos.WithPaths(decls[tenant])
+		return viewed, withPathsErr
 	}
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResourceViews(reg, gizmos, view))
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{resource}/schema", SchemaHandler(reg, WithErrorHandler(hook.handle)))
-	mux.HandleFunc("GET /schemas", SchemaListHandler(reg, WithErrorHandler(hook.handle)))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The application's own caching, as a middleware sets it.
-		own := r.Header.Get("X-Cache-Control")
-		if own != "" {
-			w.Header().Set("Cache-Control", own)
+	middleware := func(next http.Handler) http.Handler {
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			own := r.Header.Get("X-Cache-Control")
+			if own != "" {
+				w.Header().Set("Cache-Control", own)
+			}
+			ctx := context.WithValue(r.Context(), tenantKey{}, r.Header.Get("X-Tenant"))
+			next.ServeHTTP(w, r.WithContext(ctx))
 		}
-		ctx := context.WithValue(r.Context(), tenantKey{}, r.Header.Get("X-Tenant"))
-		mux.ServeHTTP(w, r.WithContext(ctx))
-	}))
-	t.Cleanup(srv.Close)
-	return srv, gizmos
-}
-
-// fetched is an answer, its body read and closed.
-type fetched struct {
-	status int
-	header http.Header
-	body   []byte
-}
-
-// fetch sends a GET of path to srv with header.
-func fetch(t *testing.T, srv *httptest.Server, path string, header map[string]string) fetched {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
-	require.NoError(t, err)
-	for name, value := range header {
-		req.Header.Set(name, value)
+		tenanted := http.HandlerFunc(handler)
+		return tenanted
 	}
-	resp, err := srv.Client().Do(req)
-	require.NoError(t, err)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	got := fetched{status: resp.StatusCode, header: resp.Header, body: body}
-	return got
+	srv := schemaServer(t, rec, reg, middleware)
+	return srv, gizmos
 }
 
 func schemaOf(t *testing.T, body []byte) quarry.SchemaResponse {
@@ -264,22 +211,22 @@ func schemaOf(t *testing.T, body []byte) quarry.SchemaResponse {
 
 // Each request is served the document of its own view, identified by the
 // paths the view declares, with its revision as the ETag.
-func TestSchemaHandler_ServesTheRequestsView(t *testing.T) {
-	var hook errorRecorder
-	srv, gizmos := tenantServer(t, &hook, nil)
+func TestSchemaRoutes_ServeTheRequestsView(t *testing.T) {
+	var rec recorder
+	srv, gizmos := tenantServer(t, &rec, nil)
 
-	resp := fetch(t, srv, "/gizmos/schema", nil)
-	require.Equal(t, http.StatusOK, resp.status)
-	base := schemaOf(t, resp.body)
+	unviewed := fetch(t, srv, "/api/schemas/gizmos", nil)
+	require.Equal(t, http.StatusOK, unviewed.status)
+	base := schemaOf(t, unviewed.body)
 	assert.NotContains(t, base.Filter.Fields, "custom.tier")
-	assert.Equal(t, `"`+base.Revision+`"`, resp.header.Get("ETag"))
+	assert.Equal(t, `"`+base.Revision+`"`, unviewed.header.Get("ETag"))
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(reg, gizmos))
 	assert.Equal(t, reg.SchemaFor("gizmos"), &base, "the base resource's document, as SchemaFor serves it")
 
 	revisions := map[string]string{}
 	for _, tenant := range []string{"t1", "t2", "t3"} {
-		resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": tenant})
+		resp := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": tenant})
 		require.Equal(t, http.StatusOK, resp.status, "%s: %s", tenant, resp.body)
 		doc := schemaOf(t, resp.body)
 		assert.Equal(t, "gizmos", doc.Resource, "a view is its resource's")
@@ -294,121 +241,126 @@ func TestSchemaHandler_ServesTheRequestsView(t *testing.T) {
 	assert.Equal(t, revisions["t1"], revisions["t2"], "views that declare the same paths share their revision")
 	assert.NotEqual(t, revisions["t1"], revisions["t3"])
 	assert.NotEqual(t, revisions["t1"], base.Revision)
-	again := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1"})
+	again := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "t1"})
 	assert.Equal(t, revisions["t1"], schemaOf(t, again.body).Revision, "a view built again has the same revision")
 
-	resp = fetch(t, srv, "/schemas", map[string]string{"X-Tenant": "t3"})
-	require.Equal(t, http.StatusOK, resp.status)
+	listed := fetch(t, srv, "/api/schemas", map[string]string{"X-Tenant": "t3"})
+	require.Equal(t, http.StatusOK, listed.status)
 	var list struct {
 		Schemas []quarry.SchemaResponse `json:"schemas"`
 	}
-	require.NoError(t, json.Unmarshal(resp.body, &list))
+	require.NoError(t, json.Unmarshal(listed.body, &list))
 	require.Len(t, list.Schemas, 1)
 	assert.Equal(t, revisions["t3"], list.Schemas[0].Revision, "the list serves each resource as the request sees it")
-	assert.Empty(t, resp.header.Get("ETag"), "the list has no entity tag of its own")
-	assert.Empty(t, hook.errs)
+	assert.Empty(t, rec.reported())
 }
 
-// A request that names the document's ETag in If-None-Match is answered
+// A GET or a HEAD whose If-None-Match names the document's ETag is answered
 // 304 with no body, as RFC 9110 has it.
-func TestSchemaHandler_AnswersAConditionalGET(t *testing.T) {
-	var hook errorRecorder
-	srv, _ := tenantServer(t, &hook, nil)
-	resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1"})
-	etag := resp.header.Get("ETag")
+func TestSchemaRoutes_AnswerAConditionalGET(t *testing.T) {
+	var rec recorder
+	srv, _ := tenantServer(t, &rec, nil)
+	first := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "t1"})
+	etag := first.header.Get("ETag")
 	require.NotEmpty(t, etag)
 
 	for _, header := range []string{etag, "W/" + etag, `"x", ` + etag, `"a,b",` + etag, "*"} {
-		resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1", "If-None-Match": header})
+		resp := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "t1", "If-None-Match": header})
 		assert.Equal(t, http.StatusNotModified, resp.status, header)
 		assert.Empty(t, resp.body, header)
 		assert.Equal(t, etag, resp.header.Get("ETag"), header)
 	}
 	for _, header := range []string{`"x"`, `"a,` + etag[1:], etag[1 : len(etag)-1], `W/"x"`} {
-		resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1", "If-None-Match": header})
+		resp := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "t1", "If-None-Match": header})
 		assert.Equal(t, http.StatusOK, resp.status, header)
 		assert.NotEmpty(t, resp.body, header)
 	}
-	resp = fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t3", "If-None-Match": etag})
-	assert.Equal(t, http.StatusOK, resp.status, "another view's document is another representation")
-	assert.Empty(t, hook.errs)
+	head, err := http.NewRequestWithContext(t.Context(), http.MethodHead, srv.URL+"/api/schemas/gizmos", nil)
+	require.NoError(t, err)
+	head.Header.Set("X-Tenant", "t1")
+	head.Header.Set("If-None-Match", etag)
+	assert.Equal(t, http.StatusNotModified, do(t, srv, head).status, "a HEAD revalidates as its GET does")
+	other := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "t3", "If-None-Match": etag})
+	assert.Equal(t, http.StatusOK, other.status, "another view's document is another representation")
+	assert.Empty(t, rec.reported())
 }
 
 // Every answer of a resource registered with views, its view's document,
 // the 304 that revalidates it and the view function's error alike, is kept
 // out of shared caches and revalidated by a private one, on both routes,
 // when the application set no Cache-Control of its own.
-func TestSchemaHandlers_KeepAViewsAnswersOutOfSharedCaches(t *testing.T) {
-	var hook errorRecorder
-	srv, _ := tenantServer(t, &hook, nil)
-	for _, path := range []string{"/gizmos/schema", "/schemas"} {
+func TestSchemaRoutes_KeepAViewsAnswersOutOfSharedCaches(t *testing.T) {
+	var rec recorder
+	srv, _ := tenantServer(t, &rec, nil)
+	for _, path := range []string{"/api/schemas/gizmos", "/api/schemas"} {
 		for _, tenant := range []string{"", "t1", "missing"} {
 			resp := fetch(t, srv, path, map[string]string{"X-Tenant": tenant})
 			assert.Equal(t, "private, no-cache", resp.header.Get("Cache-Control"), "%s for %q: %d", path, tenant, resp.status)
 		}
 	}
-	etag := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1"}).header.Get("ETag")
-	resp := fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "t1", "If-None-Match": etag})
+	etag := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "t1"}).header.Get("ETag")
+	resp := fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "t1", "If-None-Match": etag})
 	require.Equal(t, http.StatusNotModified, resp.status)
 	assert.Equal(t, "private, no-cache", resp.header.Get("Cache-Control"), "a 304 carries the Cache-Control its 200 does")
 	assert.Equal(t, etag, resp.header.Get("ETag"))
-	assert.Empty(t, hook.errs)
+	assert.Empty(t, rec.reported())
 }
 
-// A Cache-Control the application set before the handler is the answer's,
+// A Cache-Control the application set before the route is the answer's,
 // on both routes, the 304 and the view function's error too.
-func TestSchemaHandlers_KeepTheApplicationsCacheControl(t *testing.T) {
-	var hook errorRecorder
-	srv, _ := tenantServer(t, &hook, nil)
+func TestSchemaRoutes_KeepTheApplicationsCacheControl(t *testing.T) {
+	var rec recorder
+	srv, _ := tenantServer(t, &rec, nil)
 	own := map[string]string{"X-Tenant": "t1", "X-Cache-Control": "private, max-age=60"}
-	for _, path := range []string{"/gizmos/schema", "/schemas"} {
+	for _, path := range []string{"/api/schemas/gizmos", "/api/schemas"} {
 		resp := fetch(t, srv, path, own)
 		require.Equal(t, http.StatusOK, resp.status, path)
 		assert.Equal(t, []string{"private, max-age=60"}, resp.header.Values("Cache-Control"), path)
 	}
-	etag := fetch(t, srv, "/gizmos/schema", own).header.Get("ETag")
+	etag := fetch(t, srv, "/api/schemas/gizmos", own).header.Get("ETag")
 	own["If-None-Match"] = etag
-	resp := fetch(t, srv, "/gizmos/schema", own)
+	resp := fetch(t, srv, "/api/schemas/gizmos", own)
 	require.Equal(t, http.StatusNotModified, resp.status)
 	assert.Equal(t, []string{"private, max-age=60"}, resp.header.Values("Cache-Control"))
-	resp = fetch(t, srv, "/gizmos/schema", map[string]string{"X-Tenant": "missing", "X-Cache-Control": "no-store"})
+	resp = fetch(t, srv, "/api/schemas/gizmos", map[string]string{"X-Tenant": "missing", "X-Cache-Control": "no-store"})
 	require.Equal(t, http.StatusNotFound, resp.status)
 	assert.Equal(t, []string{"no-store"}, resp.header.Values("Cache-Control"), "the view's error keeps it too")
-	assert.Empty(t, hook.errs)
+	assert.Empty(t, rec.reported())
 }
 
-// A view function's parse error is answered as WriteError answers it; any
-// other failure is 500/E2121 with the catalog message, its cause going to
-// the hook alone.
-func TestSchemaHandlers_AnswerAViewThatFails(t *testing.T) {
+// A view function's parse error is answered as its problem; any other
+// failure is 500 E2121 with the catalog message, its cause going to the
+// reporter alone.
+func TestSchemaRoutes_AnswerAViewThatFails(t *testing.T) {
 	cause := errors.New("loading tenant settings: connection refused")
-	for _, path := range []string{"/gizmos/schema", "/schemas"} {
+	for _, path := range []string{"/api/schemas/gizmos", "/api/schemas"} {
 		t.Run(path, func(t *testing.T) {
-			var hook errorRecorder
-			srv, _ := tenantServer(t, &hook, cause)
+			var rec recorder
+			srv, _ := tenantServer(t, &rec, cause)
 
 			resp := fetch(t, srv, path, map[string]string{"X-Tenant": "missing"})
 			assert.Equal(t, http.StatusNotFound, resp.status)
-			var answer Body
-			require.NoError(t, json.Unmarshal(resp.body, &answer))
-			assert.Equal(t, Body{Code: "E2078", Message: "no tenant missing"}, answer)
-			assert.Empty(t, hook.errs, "a parse error is the answer, not a failure")
+			assert.JSONEq(t, `{"code":"E2078","message":"no tenant missing"}`, string(resp.body))
+			assert.Empty(t, rec.reported(), "a parse error is the answer, not a failure")
 
+			reported := 0
 			for tenant, want := range map[string]error{"failing": cause, "other": nil} {
-				hook = errorRecorder{}
 				resp = fetch(t, srv, path, map[string]string{"X-Tenant": tenant})
 				assert.Equal(t, http.StatusInternalServerError, resp.status, tenant)
 				assert.Empty(t, resp.header.Get("ETag"), tenant)
-				require.NoError(t, json.Unmarshal(resp.body, &answer))
-				assert.Equal(t, Body{Code: "E2121", Message: "schema view failed"}, answer, tenant)
-				require.Len(t, hook.errs, 1, tenant)
-				require.ErrorIs(t, hook.errs[0], quarry.ECodeSchemaViewFailed, tenant)
+				assert.JSONEq(t, `{"code":"E2121","message":"schema view failed"}`, string(resp.body), tenant)
+				reported++
+				errs := rec.reported()
+				require.Len(t, errs, reported, tenant)
+				last := errs[reported-1]
+				require.ErrorIs(t, last, quarry.ECodeSchemaViewFailed, tenant)
 				if want != nil {
-					require.ErrorIs(t, hook.errs[0], want)
+					require.ErrorIs(t, last, want)
 				} else {
-					require.ErrorContains(t, hook.errs[0], "quarry: gizmos: view: the view function returned a resource that is neither gizmos nor a view of it")
+					require.ErrorContains(t, last, "quarry: gizmos: view: the view function returned a resource that is neither gizmos nor a view of it")
 				}
 			}
+			assert.Empty(t, rec.handled())
 		})
 	}
 }

@@ -192,6 +192,11 @@ func WithMaxIncludePerRelation(n int) IncludeQueryOption {
 // has-many's live children in the tenant, a many-to-many's pairs whose
 // target is live and in the tenant — or, for a policy-scoped relation,
 // admitted by its target policy (ErrRelatedPolicyRequired without it).
+//
+// It compiles the read of any relation field: whether a client may name
+// the field in its include parameter (Includable) is the request's, which
+// ParseIncludeNames holds it to, and a server reads a relation's keys for
+// itself whether or not clients may.
 func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key, opts ...IncludeQueryOption) (IncludeQuery, error) {
 	cfg, err := includeConfig(field, opts...)
 	if err != nil {
@@ -1020,10 +1025,6 @@ func includeConfig(field *FieldSchema, opts ...IncludeQueryOption) (*includeQuer
 	}
 	if field.Relation == nil {
 		err := fmt.Errorf("field %q has no relation; only relation fields are includable", field.ExternalName)
-		return nil, err
-	}
-	if !field.Includable {
-		err := fmt.Errorf("field %q is not opted into include via quarry:\"include\"", field.ExternalName)
 		return nil, err
 	}
 	if field.Relation.Policy && field.Related == nil {

@@ -27,10 +27,10 @@
 // outside its array, and an operand with no spelling (a non-finite number, a
 // distance that is not positive, a relative time finer than a second).
 //
-// The routes are the server application's: a list is a GET or POST of the
-// collection's path, its facets an OPTIONS of it, a patch a PATCH of the
-// item's path (the collection's, a slash and ItemPath). A refused request's
-// body reads with DecodeError:
+// The routes are those quarry/exchange builds (exchange.Routes): a list is a
+// GET of the collection's path or a POST of its "/query", its facets a list
+// with page_size=0, a patch a PATCH of the item's path (the collection's, a
+// slash and ItemPath). A refused request's body reads with DecodeError:
 //
 //	var page client.Page[Device]
 //	if resp.StatusCode != http.StatusOK {

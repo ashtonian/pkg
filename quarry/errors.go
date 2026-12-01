@@ -15,8 +15,7 @@ type Code = core.Code
 // ParseError carries a code and the location and context of a refused request.
 type ParseError = core.ParseError
 
-// The schema discovery codes quarryhttp.SchemaHandler and
-// quarryhttp.SchemaListHandler answer.
+// The schema discovery codes exchange.SchemaRoutes answer.
 const (
 	// ECodeSchemaNotFound is a resource the registry has not registered,
 	// answered 404.

@@ -12,6 +12,8 @@ github.com/ashtonian/pkg/gowalker v0.10.0 h1:t02FUxGfYgBiaB8MZ8L/+ZnGaErpnmxFo6Z
 github.com/ashtonian/pkg/gowalker v0.10.0/go.mod h1:xJM4ID4zwmfvussuRaLJMGn+3bUeNGLlETMCdOfmn0o=
 github.com/ashtonian/pkg/httpx v0.6.0 h1:xjwus+kH1aYZeJbgYAvVyKljspziUbAe3T8vAIeYx+o=
 github.com/ashtonian/pkg/httpx v0.6.0/go.mod h1:oLFQmeD4ZqDFBITukwUdu4XKLHPdERFim+IPXrNtU9M=
+github.com/ashtonian/pkg/httpx/codec/msgpack v0.3.0 h1:APpPSAOw1IX5btvRpgj2FSgRXN9o6P6udu6mwz7mKxo=
+github.com/ashtonian/pkg/httpx/codec/msgpack v0.3.0/go.mod h1:S4slO9yfM2mgtQMG90OMyZzvupz4lCaBdoQIFQiNS/4=
 github.com/ashtonian/pkg/jsonvalue v0.1.0 h1:6eMnJyohNfMXkzFqD6etKKMv5+fNStyE3+4bagbKcvI=
 github.com/ashtonian/pkg/jsonvalue v0.1.0/go.mod h1:bt3GZ4sYHK2uHQXRc+/msoqE1lVvyeLF3rz6m5QjP5M=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

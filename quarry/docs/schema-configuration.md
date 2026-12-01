@@ -237,7 +237,7 @@ The limits follow one rule, which filters and patches read alike through `(*Pars
 | `WithMaxConditions(n)` | int | `20` | Filter leaf conditions. `0` is the default; negative is refused |
 | `WithMaxArraySize(n)` | int | `100` | `$in` / `$nin` members, array `$contains` elements, values in a JSON filter document. `0` is the default; negative is refused. A set or an array `$contains` list binds as one parameter whatever its size, so this alone bounds it; raise it with `WithMaxInputSize` for endpoints filtering by large sets |
 | `WithMaxPatchCopyBytes(n)` | int64 | `1048576` | Bytes a patch's `copy` operations may add during typed apply; `0` or less is unlimited |
-| `WithCodec(c)` | `Codec` | `StdlibJSON` (numbers decode as `json.Number`, trailing data rejected) | Decodes request bodies and undeclared documents in typed apply; declared JSON storage uses fresh Go JSON decoding. Cursors use Quarry's internal bounded MessagePack envelope |
+| `WithCodec(c)` | `Codec` | `StdlibJSON` (numbers decode as `json.Number`, trailing data rejected) | The JSON implementation that decodes request bodies, which are JSON text whatever the request's encoding (a binding transcodes another, [`quarryhttp.WithCodec`](../quarryhttp/README.md#encodings)), and undeclared documents in typed apply; declared JSON storage uses fresh Go JSON decoding. Cursors use Quarry's internal bounded MessagePack envelope |
 | `WithClock(fn)` | `func() time.Time` | `time.Now().UTC` | Anchor for relative-time tokens (`now-7d`), read once per request ([values](queries.md#type-capabilities)) |
 | `WithGeneratorOptions(o...)` | `...GeneratorOption` | none | Schema generation options a `Resource` generates its schemas with; each use adds to the earlier ones, a later option overriding one it conflicts with |
 
@@ -310,7 +310,7 @@ Every document carries a `revision`: the first 128 bits of the SHA-256 of its JS
 
 The registry builds, hashes and encodes each document once, on its first request, and again only after `Relate` changes the resource's schemas (a relation declared after the resource was registered). `EncodedSchemaForContext(ctx, name)` returns that encoding, a read-only `EncodedSchema` with its `Revision`, its `ETag` (the revision quoted) and its JSON (`Len`, `WriteTo`); it is what the schema routes write, so a discovery request costs the view function and one write. `SchemaFor` and `SchemaForContext` build a document of the caller's own on each call and take its revision from the cache. The cache holds one document per resource or view the application holds, so its size is bounded by them, never by requests.
 
-A resource whose grammar differs per request, such as a tenant's declared custom fields ([per-request paths](queries.md#json-paths)), is registered with `quarry.RegisterResourceViews(registry, resource, view)` (or `MustRegisterResourceViews`), where `view func(context.Context) (*Resource[T], error)` returns the view a request sees: the resource itself, or one of its `WithPaths` views. `SchemaForContext(ctx, name)` is the document a request with `ctx` sees, the one the schema routes serve; `SchemaFor(name)` stays the resource's own. Parse the resource's lists and patches with the resource the same function returns, so discovery and parsing name the same fields:
+A resource whose grammar differs per request, such as a tenant's declared custom fields ([per-request paths](queries.md#json-paths)), is registered with `quarry.RegisterResourceViews(registry, resource, view)` (or `MustRegisterResourceViews`), where `view func(context.Context) (*Resource[T], error)` returns the view a request sees: the resource itself, or one of its `WithPaths` views. `SchemaForContext(ctx, name)` is the document a request with `ctx` sees, the one the schema routes serve; `SchemaFor(name)` stays the resource's own. Serve the resource's routes with the same function (`exchange.WithViews`), so each request is parsed and run with the view its schema document describes, and discovery and parsing name the same fields:
 
 ```go
 func tenantView(ctx context.Context) (*quarry.Resource[Item], error) {
@@ -322,31 +322,16 @@ func tenantView(ctx context.Context) (*quarry.Resource[Item], error) {
 }
 
 quarry.MustRegisterResourceViews(registry, items, tenantView)
-mux.HandleFunc("GET /api/{resource}/schema", quarryhttp.SchemaHandler(registry))
-mux.HandleFunc("GET /api/items", func(w http.ResponseWriter, r *http.Request) {
-	view, err := tenantView(r.Context())
-	if err != nil {
-		answerError(w, r, err) // the application's: quarryhttp.WriteError, else 500
-		return
-	}
-	req, err := quarryhttp.ParseList(r, view)
-	if err != nil {
-		answerError(w, r, err)
-		return
-	}
-	page, err := view.List(r.Context(), req, scopeOf(r))
-	if err != nil {
-		answerError(w, r, err)
-		return
-	}
-	err = quarryhttp.WriteList(w, r, req, page)
-	if err != nil {
-		answerError(w, r, err)
-	}
-})
+schemas, err := exchange.SchemaRoutes(registry)
+// …
+routes, err := exchange.Routes(items, scopeOf, exchange.WithViews(tenantView))
+// …
+err = binding.Mount(mux, "/api", schemas)     // GET /api/schemas/items: the tenant's document
+// …
+err = binding.Mount(mux, "/api/items", routes) // each request parsed and run with the tenant's view
 ```
 
-The function runs on every discovery request, concurrently, so it must be safe for concurrent use. A view's document is cached with the view value: a function that builds a view on every request, as above, builds, hashes and encodes its document on every request, as it parses. One that holds a view per set of declarations, built again only when the declarations change, serves its cached document. A view of the same paths has the same revision for every tenant that declares them. Its error fails the request: a `*core.ParseError` is answered as it is (an unknown tenant as 404/E2078, say), any other 500/E2121 ([HTTP and errors](http-errors.md#schema-routes)). A resource the function returns that is neither the registered one nor a view of it is an error too. `HasViews(name)` reports a resource registered with views; the schema routes keep every answer for one out of shared caches (`Cache-Control: private, no-cache`, [HTTP and errors](http-errors.md#schema-routes)). See [HTTP and errors](http-errors.md) for routing and [TypeScript integration](integrations.md#typescript-client) for consuming the schema.
+The function runs on every discovery request and every request of the resource's routes, concurrently, so it must be safe for concurrent use. A view's document is cached with the view value: a function that builds a view on every request, as above, builds, hashes and encodes its document on every request, as it parses. One that holds a view per set of declarations, built again only when the declarations change, serves its cached document. A view of the same paths has the same revision for every tenant that declares them. Its error fails the request: a `*core.ParseError` is answered as it is (an unknown tenant as 404/E2078, say); any other is 500/E2121 from a schema route ([HTTP and errors](http-errors.md#schema-routes)) and left to the application by the resource's routes, as a scope function's error is. A resource the function returns that is neither the registered one nor a view of it (`Resource.IsViewOf`) is an error too. `HasViews(name)` reports a resource registered with views; the schema routes keep every answer for one out of shared caches (`Cache-Control: private, no-cache`, [HTTP and errors](http-errors.md#schema-routes)). See [HTTP and errors](http-errors.md) for routing and [TypeScript integration](integrations.md#typescript-client) for consuming the schema.
 
 ## Request-specific options
 

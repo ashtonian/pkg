@@ -60,8 +60,16 @@ const (
 	CodeRequiredMember         Code = "E2090"
 	CodeMemberNotWritable      Code = "E2091"
 	CodeStoredValueDiffers     Code = "E2092"
+	CodeConflict               Code = "E2093"
+	CodePreconditionFailed     Code = "E2094"
+	CodePreconditionRequired   Code = "E2095"
 	CodeTooManyCreateRows      Code = "E2096"
 	CodeDuplicateBatchRows     Code = "E2097"
+	CodeTooManyRows            Code = "E2098"
+	CodeReferenceViolated      Code = "E2099"
+	CodeCheckViolated          Code = "E2100"
+	CodeNotFound               Code = "E2101"
+	CodePreferenceRefused      Code = "E2102"
 	CodeInvalidGeoCoords       Code = "E2112"
 	CodeInvalidDistance        Code = "E2113"
 	CodeInvalidGeoPolygon      Code = "E2114"
@@ -106,8 +114,16 @@ var codeMessages = map[Code]string{ //nolint:gochecknoglobals // the catalog, re
 	CodeRequiredMember:         "required member missing",
 	CodeMemberNotWritable:      "member not writable",
 	CodeStoredValueDiffers:     "member differs from the stored value",
+	CodeConflict:               "a unique value or the key is held already",
+	CodePreconditionFailed:     "precondition failed",
+	CodePreconditionRequired:   "precondition required",
 	CodeTooManyCreateRows:      "too many rows in a create batch",
 	CodeDuplicateBatchRows:     "rows of a batch share a key or unique value",
+	CodeTooManyRows:            "the request reaches too many rows",
+	CodeReferenceViolated:      "a reference refuses the write",
+	CodeCheckViolated:          "a check constraint refuses the row",
+	CodeNotFound:               "no row with this key",
+	CodePreferenceRefused:      "preference not applied",
 	CodeInvalidGeoCoords:       "invalid geo coordinates",
 	CodeInvalidDistance:        "invalid distance value",
 	CodeInvalidGeoPolygon:      "invalid geo polygon",
@@ -121,8 +137,8 @@ var codeMessages = map[Code]string{ //nolint:gochecknoglobals // the catalog, re
 }
 
 // Codes returns every code in order. The table is the catalog: a code
-// exists when it has a message; its HTTP status is quarryhttp's
-// (quarryhttp.Status).
+// exists when it has a message; its HTTP status is the HTTP contract's
+// (quarry/exchange's Status).
 func Codes() []Code {
 	codes := slices.Sorted(maps.Keys(codeMessages))
 	return codes

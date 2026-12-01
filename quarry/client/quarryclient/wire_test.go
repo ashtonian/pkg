@@ -290,11 +290,22 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		}
 	})
 
-	t.Run("facets", func(t *testing.T) {
-		counts, err := items.Facets(ctx, FacetParams{Filter: name.Ne("echo"), Facets: []string{"name"}})
+	t.Run("facets are a list for no rows", func(t *testing.T) {
+		params := FacetParams{Filter: name.Ne("echo"), Facets: []string{"name"}}
+		q, err := client.ListParams{Filter: params.Filter, Facets: params.Facets, NoRows: true}.Values()
 		must(t, err)
-		checkDeep(t, client.FacetBucket{Key: "alpha", Count: 1}, counts.Facets["name"][0])
-		checkJSON(t, string(wire.Exchanges["facets"].Response.Body), encode(t, counts))
+		getURL := srv.URL + "/wire_items?" + q.Encode()
+		for limit, exchange := range map[int]string{len(getURL) - 1: "facets_post", len(getURL): "facets"} {
+			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
+			before := served.count(exchange)
+			counts, err := newClient[wireItem, wireItemPatch](t, bounded, "wire_items").Facets(ctx, params)
+			must(t, err)
+			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
+			checkDeep(t, client.FacetBucket{Key: "alpha", Count: 1}, counts.Facets["name"][0], exchange)
+			var recorded client.FacetsAnswer
+			must(t, json.Unmarshal(wire.Exchanges[exchange].Response.Body, &recorded))
+			checkDeep(t, recorded, counts, exchange)
+		}
 	})
 
 	t.Run("patches", func(t *testing.T) {
@@ -310,9 +321,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		many, err := items.PatchMany(ctx, []any{"d", "zz"}, wireItemPatch{Labels: client.Set(map[string]string{"env": "test"})})
 		must(t, err)
 		check(t, 1, len(many.Updated))
-		if len(many.Failed) != 1 || many.Failed[0].ID != "zz" || many.Failed[0].Code == "" {
-			t.Errorf("the batch's failures are %#v, want the key zz with its code", many.Failed)
-		}
+		checkDeep(t, []client.Failure{{ID: "zz", Code: string(client.CodeNotFound), Error: "the scope reaches no row with key zz"}}, many.Failed)
 	})
 
 	t.Run("schemas", func(t *testing.T) {
@@ -380,13 +389,17 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		checkErrorIs(t, err, client.CodeUnknownField)
 
 		var doc client.Schema
-		err = api.Do(ctx, http.MethodGet, Call{Path: "gadgets/schema"}, &doc)
+		err = api.Do(ctx, http.MethodGet, Call{Path: "schemas/gadgets"}, &doc)
 		checkErrorIs(t, err, client.CodeSchemaNotFound)
 	})
 
-	// The client reads a schema document whole on each call and keeps none,
-	// so it sends no conditional GET.
-	unsent := map[string]bool{"schema_not_modified": true}
+	t.Run("Do sends the reads and writes of a row", func(t *testing.T) {
+		doRowExchanges(t, api, wire)
+	})
+
+	// The client keeps no row or schema document between calls, so it
+	// sends no conditional GET.
+	unsent := map[string]bool{"schema_not_modified": true, "get_not_modified": true}
 	for _, name := range slices.Sorted(maps.Keys(served.calls)) {
 		count := served.count(name)
 		if count == 0 && !unsent[name] {
@@ -400,4 +413,87 @@ func (r *replay) count(name string) int {
 	defer r.mu.Unlock()
 	count := r.sent[name]
 	return count
+}
+
+// wireItemCreate is a create body of wire_items: the members a client
+// writes, without the unit a create leaves null.
+type wireItemCreate struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels"`
+}
+
+// doRowExchanges sends the recorded reads and writes of one row through
+// Do, each answer decoding into its wire type: a get, under a mask, of a
+// row deleted; creates of one row, of two, and of a key held already; a
+// replace guarded by the create's ETag, and by that tag once stale; a
+// patch under return=minimal, and a preference refused under
+// handling=strict; deletes of a row and of the rows id[] names; and a row
+// of two key columns deleted and restored.
+func doRowExchanges(t *testing.T, api *API, wire sdkWire) {
+	t.Helper()
+	ctx := t.Context()
+	items := newClient[wireItem, wireItemPatch](t, api, "wire_items")
+	answers := func(name string, got any) {
+		t.Helper()
+		checkJSON(t, string(wire.Exchanges[name].Response.Body), encode(t, got), name)
+	}
+
+	var row wireItem
+	must(t, items.Do(ctx, http.MethodGet, Key{"b"}, Call{}, &row))
+	answers("get", row)
+	var masked map[string]any
+	must(t, items.Do(ctx, http.MethodGet, Key{"b"}, Call{Query: url.Values{"fields": {"name"}}}, &masked))
+	answers("get_masked", masked)
+	err := items.Do(ctx, http.MethodGet, Key{"f"}, Call{}, &row)
+	checkErrorIs(t, err, client.CodeNotFound)
+	check(t, http.StatusNotFound, errorAs[*client.Error](t, err).Status)
+
+	var created client.CreateAnswer[wireItem]
+	must(t, items.Do(ctx, http.MethodPost, nil, Call{Body: wireItemCreate{ID: "f", Name: "alpha", Labels: map[string]string{}}}, &created))
+	answers("create", created)
+	var createdMany client.CreateAnswer[wireItem]
+	twoRows := []wireItemCreate{{ID: "g", Name: "bravo", Labels: map[string]string{}}, {ID: "h", Name: "charlie", Labels: map[string]string{}}}
+	must(t, items.Do(ctx, http.MethodPost, nil, Call{Body: twoRows}, &createdMany))
+	answers("create_many", createdMany)
+	check(t, 2, len(createdMany.Created))
+	err = items.Do(ctx, http.MethodPost, nil, Call{Body: wireItemCreate{ID: "f", Name: "delta", Labels: map[string]string{}}}, &created)
+	checkErrorIs(t, err, client.CodeConflict)
+	check(t, http.StatusConflict, errorAs[*client.Error](t, err).Status)
+
+	tag := wire.Exchanges["create"].Response.Header["ETag"]
+	guarded := http.Header{"If-Match": {tag}}
+	kg := "kg"
+	var replaced client.PatchAnswer[wireItem]
+	put := wireItem{ID: "f", Name: "bravo", Labels: map[string]string{"env": "dev"}, Unit: &kg}
+	must(t, items.Do(ctx, http.MethodPut, Key{"f"}, Call{Header: guarded, Body: put}, &replaced))
+	answers("replace", replaced)
+	stale := wireItem{ID: "f", Name: "charlie", Labels: map[string]string{}}
+	err = items.Do(ctx, http.MethodPut, Key{"f"}, Call{Header: guarded, Body: stale}, &replaced)
+	checkErrorIs(t, err, client.CodePreconditionFailed)
+	check(t, http.StatusPreconditionFailed, errorAs[*client.Error](t, err).Status)
+
+	minimal := http.Header{"Prefer": {"return=minimal"}}
+	must(t, items.Do(ctx, http.MethodPatch, Key{"f"}, Call{Header: minimal, Body: map[string]string{"name": "delta"}}, nil), "a 204 nobody reads")
+	strict := http.Header{"Prefer": {"handling=strict, respond-async"}}
+	err = items.Do(ctx, http.MethodPatch, Key{"f"}, Call{Header: strict, Body: map[string]string{"name": "echo"}}, nil)
+	checkErrorIs(t, err, client.CodePreferenceRefused)
+	check(t, http.StatusBadRequest, errorAs[*client.Error](t, err).Status)
+
+	var deleted client.DeleteAnswer[wireItem]
+	must(t, items.Do(ctx, http.MethodDelete, Key{"f"}, Call{}, &deleted))
+	answers("delete", deleted)
+	var deletedMany client.DeleteAnswer[wireItem]
+	must(t, items.Do(ctx, http.MethodDelete, nil, Call{Query: url.Values{"id[]": {"g", "zz"}}}, &deletedMany))
+	answers("delete_many", deletedMany)
+	checkDeep(t, []client.Failure{{ID: "zz", Code: string(client.CodeNotFound), Error: "the scope reaches no row with key zz"}}, deletedMany.Failed)
+
+	stock := newClient[stockRow, stockPatch](t, api, "wire_stock")
+	var gone client.DeleteAnswer[stockRow]
+	must(t, stock.Do(ctx, http.MethodDelete, Key{"w2", "a/b"}, Call{}, &gone))
+	answers("delete_composite_key", gone)
+	var restored client.PatchAnswer[stockRow]
+	must(t, stock.Do(ctx, http.MethodPost, Key{"w2", "a/b"}, Call{Path: "restore"}, &restored))
+	answers("restore_composite_key", restored)
+	checkDeep(t, []stockRow{{WarehouseID: "w2", SKU: "a/b", Qty: 0}}, restored.Updated)
 }

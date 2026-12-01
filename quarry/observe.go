@@ -97,12 +97,15 @@ type PlanDescription struct {
 	Stages []StageDescription `json:"stages"`
 }
 
-// Describe describes the list's stages: page, then count and facets when
-// asked for, then an include for each relation the list includes. An
-// include is compiled once the page's keys are known, so it is described
-// without parameters.
+// Describe describes the list's stages: page, unless the list asks for no
+// rows (NoRows), then count and facets when asked for, then an include for
+// each relation the list includes. An include is compiled once the page's
+// keys are known, so it is described without parameters.
 func (p *ListPlan) Describe() PlanDescription {
-	stages := []StageDescription{core.DescribeStage(StagePage, "", p.Page.Args)}
+	var stages []StageDescription
+	if !p.NoRows {
+		stages = append(stages, core.DescribeStage(StagePage, "", p.Page.Args))
+	}
 	if p.Count != nil {
 		stages = append(stages, core.DescribeStage(StageCount, "", p.Count.Args))
 	}

@@ -20,8 +20,8 @@ import (
 // change to the file is one review sees.
 const envelopeBaseline = "testdata/wire_envelopes.json"
 
-// recordedExchange is one request of testdata/sdk_wire.json and the answer a
-// handler gave it.
+// recordedExchange is one request of testdata/sdk_wire.json and the answer
+// quarry's routes gave it.
 type recordedExchange struct {
 	Request struct {
 		Method string `json:"method"`
@@ -47,13 +47,19 @@ type envelopeLayout struct {
 // answer with, by envelope.
 func envelopeLayouts() map[string]envelopeLayout {
 	layouts := map[string]envelopeLayout{
-		"error": {},
-		"facets": {
-			keyed: []string{"$.facets"},
+		"created": {
+			opaque: []string{"$.created[]"},
 		},
+		"deleted": {
+			opaque: []string{"$.deleted[]"},
+		},
+		"error": {},
 		"page": {
 			keyed:  []string{"$.facets", "$._relations", "$._relations.*", "$._truncated", "$._expanded", "$._expanded.*"},
 			opaque: []string{"$.items[]", "$._expanded.*.*"},
+		},
+		"row": {
+			opaque: []string{"$"},
 		},
 		"schema": {
 			keyed: []string{"$.filter.fields", "$.sort.fields", "$.patch.paths"},
@@ -69,24 +75,32 @@ func envelopeLayouts() map[string]envelopeLayout {
 	return layouts
 }
 
-// envelopeOf names the envelope the recording server's routes answered e
-// with; a 304 carries none.
+// envelopeOf names the envelope the route e reached answered it with, as
+// exchange.Routes and exchange.SchemaRoutes lay them out; a 204 or a 304
+// carries none. A recorded collection's path is one segment ("/wire_items"),
+// and an item's adds a segment per key column.
 func envelopeOf(e recordedExchange) string {
+	path := e.Request.Path
+	collection := strings.Count(path, "/") == 1
 	switch {
-	case e.Response.Status == http.StatusNotModified:
+	case e.Response.Status == http.StatusNoContent, e.Response.Status == http.StatusNotModified:
 		return ""
 	case e.Response.Status >= http.StatusBadRequest:
 		return "error"
-	case e.Request.Path == "/schemas":
+	case path == "/schemas":
 		return "schema_list"
-	case strings.HasSuffix(e.Request.Path, "/schema"):
+	case strings.HasPrefix(path, "/schemas/"):
 		return "schema"
-	case e.Request.Method == http.MethodOptions:
-		return "facets"
-	case e.Request.Method == http.MethodPatch:
-		return "update"
+	case e.Request.Method == http.MethodGet && collection, strings.HasSuffix(path, "/query"):
+		return "page"
+	case e.Request.Method == http.MethodGet:
+		return "row"
+	case e.Request.Method == http.MethodPost && collection:
+		return "created"
+	case e.Request.Method == http.MethodDelete:
+		return "deleted"
 	}
-	return "page"
+	return "update"
 }
 
 // envelopeShape is one envelope's members: each path's JSON types.

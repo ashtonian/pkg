@@ -141,7 +141,7 @@ func TestNewClient_RefusesAPathNoCollectionIs(t *testing.T) {
 	checkErrorHas(t, err, "needs the API")
 }
 
-// The schema route is {base}/{prefix}/{name}/schema, the name the client's
+// The schema route is {base}/{prefix}/schemas/{name}, the name the client's
 // option or its path's last segment, and the document must be that one's.
 func TestClient_SchemaIsTheNamedResourcesDocument(t *testing.T) {
 	var served atomic.Value
@@ -154,13 +154,13 @@ func TestClient_SchemaIsTheNamedResourcesDocument(t *testing.T) {
 	doc, err := orders.Schema(t.Context())
 	must(t, err)
 	check(t, "work_orders", doc.Resource)
-	check(t, "/api/meta/work_orders/schema", rec.sent()[0].path)
+	check(t, "/api/meta/schemas/work_orders", rec.sent()[0].path)
 
 	devices := newClient[device, devicePatch](t, api, "/sites/s1/devices/")
 	_, err = devices.Schema(t.Context())
 	refused := errorAs[*SchemaResourceError](t, err)
 	checkDeep(t, SchemaResourceError{Requested: "devices", Resource: "work_orders"}, *refused)
-	check(t, "/api/meta/devices/schema", rec.sent()[1].path)
+	check(t, "/api/meta/schemas/devices", rec.sent()[1].path)
 
 	served.Store(`{"version":3,"resource":"work_orders"}`)
 	_, err = orders.Schema(t.Context())
@@ -205,7 +205,9 @@ func TestClient_AnAnswerThatIsNotTheCallsIsAResponseError(t *testing.T) {
 		{"a proxy's page", list, answer(http.StatusOK, "text/html", `<html>ok</html>`), `the body is not JSON (Content-Type "text/html")`},
 		{"an item of another type", list, answer(http.StatusOK, jsonMediaType, `{"items":[{"id":7}],"page_info":{"has_next_page":false}}`), "decoding the answer"},
 		{"an empty object for a patch", patch, answer(http.StatusOK, jsonMediaType, `{}`), "the patch answer has no updated array"},
-		{"facets that are a list", facets, answer(http.StatusOK, jsonMediaType, `{"facets":[]}`), "facets is not an object"},
+		{"facets that are a list", facets, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false},"facets":[]}`), "the page has no facets object"},
+		{"no rows without facets", facets, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false}}`), "the page has no facets object"},
+		{"facets beside no page", facets, answer(http.StatusOK, jsonMediaType, `{"facets":{}}`), "the page has no items array"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -395,7 +397,29 @@ func TestClient_RefusesWhatItCannotSend(t *testing.T) {
 	checkErrorHas(t, err, "encoding the body")
 	err = devices.Do(ctx, http.MethodGet, Key{}, Call{}, nil)
 	checkErrorIs(t, err, client.ErrKeyValue, "Do with a key of no value")
+	for _, name := range []string{"Accept", "content-type"} {
+		err = devices.Do(ctx, http.MethodPut, Key{"d1"}, Call{Header: http.Header{name: {"text/plain"}}, Body: device{}}, nil)
+		checkErrorIs(t, err, ErrCallHeader, name)
+	}
 	check(t, 0, len(rec.sent()), "requests sent")
+}
+
+// A call's header fields are sent beside the ones the call sets, each
+// value as given.
+func TestClient_DoSendsTheCallsHeader(t *testing.T) {
+	var got atomic.Value
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.Header.Clone())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	header := http.Header{"if-match": {`"t1"`}, "Prefer": {"return=minimal", "handling=strict"}}
+	must(t, devices.Do(t.Context(), http.MethodPut, Key{"d1"}, Call{Header: header, Body: device{ID: "d1"}}, nil))
+	sent := got.Load().(http.Header)
+	checkDeep(t, []string{`"t1"`}, sent.Values("If-Match"))
+	checkDeep(t, []string{"return=minimal", "handling=strict"}, sent.Values("Prefer"))
+	check(t, jsonMediaType, sent.Get("Accept"))
+	check(t, jsonMediaType, sent.Get("Content-Type"))
 }
 
 // Patches go to the row's path, or the collection's with an id[] per row:
@@ -497,7 +521,8 @@ func TestAPI_ARequestThatCannotBeBuiltFailsWithoutItsQuery(t *testing.T) {
 }
 
 // The list body a long URL becomes is the one client.ListParams.Body
-// encodes, sent to the collection.
+// encodes, sent to {collection}/query; facets are sent the same way, as a
+// list for no rows.
 func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
 	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false}}`))
 	params := client.ListParams{Filter: client.NewField[string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id"}}
@@ -514,11 +539,28 @@ func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
 	sent := rec.sent()
 	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[0], "no bound")
 	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[1], "a URL at the bound")
-	check(t, http.MethodPost, sent[2].method, "a URL past the bound")
-	check(t, "", sent[2].query)
-	check(t, jsonMediaType, sent[2].contentType)
-	checkJSON(t, string(body), sent[2].body)
+	check(t, recorded{http.MethodPost, "/devices/query", "", jsonMediaType, string(body)}, sent[2], "a URL past the bound")
 	var members map[string]json.RawMessage
 	must(t, json.Unmarshal([]byte(sent[2].body), &members))
 	checkJSON(t, `["id"]`, string(members["fields"]))
+
+	srv, rec = serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false},"facets":{"name":[{"key":"a","count":2}]}}`))
+	counts := FacetParams{Filter: client.NewField[string]("id").In("a", "b"), Facets: []string{"name"}}
+	asList := client.ListParams{Filter: counts.Filter, Facets: counts.Facets, NoRows: true}
+	q, err = asList.Values()
+	must(t, err)
+	check(t, "0", q.Get("page_size"), "a list for no rows")
+	limit = len(srv.URL + "/devices?" + q.Encode())
+	for _, bound := range []int{0, limit - 1} {
+		devices := newClient[device, devicePatch](t, newAPI(t, srv, Config{MaxURLLength: bound}), "devices")
+		answer, err := devices.Facets(t.Context(), counts)
+		must(t, err)
+		checkDeep(t, []client.FacetBucket{{Key: "a", Count: 2}}, answer.Facets["name"])
+	}
+	body, err = asList.Body()
+	must(t, err)
+	checkJSON(t, `{"filter":{"id":{"$in":["a","b"]}},"facets":["name"],"page_size":0}`, string(body))
+	sent = rec.sent()
+	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[0], "facets with no bound")
+	check(t, recorded{http.MethodPost, "/devices/query", "", jsonMediaType, string(body)}, sent[1], "facets past the bound")
 }

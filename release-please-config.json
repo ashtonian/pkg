@@ -42,6 +42,10 @@
       ],
       "extra-files": [
         {
+          "type": "generic",
+          "path": "go.mod"
+        },
+        {
           "type": "json",
           "path": "sdk/ts/package.json",
           "jsonpath": "$.version"

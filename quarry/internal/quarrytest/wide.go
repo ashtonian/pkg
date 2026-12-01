@@ -12,7 +12,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
+	"github.com/ashtonian/pkg/quarry/internal/jsonmask"
 )
 
 // WideRow is a row of wide_rows, wider than the field masks a list reads it
@@ -88,8 +88,8 @@ func WideValues(tb testing.TB, i int) []any {
 // BenchWideLists benchmarks lists of r, a resource over wide_rows holding at
 // least wideBenchPage rows: a page sorted by rank, read whole and under a
 // mask of two of its sixteen fields, through List and through ListPartial,
-// alone and encoded as a handler writes the page (List's masked page
-// through quarryhttp.MaskPage). List reads every column under a mask too;
+// alone and encoded as a handler writes the page (List's page masked as
+// a Partial item encodes, jsonmask.MaskPage). List reads every column under a mask too;
 // ListPartial reads the mask's and the page's own.
 func BenchWideLists(b *testing.B, r *quarry.Resource[WideRow]) {
 	b.Helper()
@@ -104,7 +104,7 @@ func BenchWideLists(b *testing.B, r *quarry.Resource[WideRow]) {
 			if failed {
 				return page, err
 			}
-			maskPage, err := quarryhttp.MaskPage(page, req.FieldMembers())
+			maskPage, err := jsonmask.MaskPage(page, req.FieldMembers())
 			return maskPage, err
 		}
 		return fn

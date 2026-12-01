@@ -23,10 +23,10 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // governedTables are the fixture's tables, each with its rows: the memory
@@ -612,7 +612,14 @@ func runListBodyTransport(t *testing.T, b sqlBackend) {
 
 	page := func(r *http.Request) *filter.Page[gizmo] {
 		t.Helper()
-		req, err := quarryhttp.ParseList(r, gizmos)
+		q, err := exchange.ParseQuery(r.URL.RawQuery)
+		require.NoError(t, err)
+		var req *quarry.ListRequest
+		if r.Method == http.MethodPost {
+			req, err = gizmos.ParseListPost(q, r.Header.Get("Content-Type"), r.Body)
+		} else {
+			req, err = gizmos.ParseList(q)
+		}
 		require.NoError(t, err)
 		page := listPage(t, gizmos, req, quarry.Scope{})
 		return page

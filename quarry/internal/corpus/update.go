@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
@@ -27,7 +25,6 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 func mergePatchMapKeys(t *testing.T, engine Engine) {
@@ -273,7 +270,7 @@ func typedMergePatchPreservesSiblings(t *testing.T, engine Engine) {
 
 // runTypedMergePatch serves the merge patches the TypeScript SDK's typed
 // calls send (sdk/ts/src/patch/types.test.ts) as a quarry server does:
-// quarryhttp.ParsePatch reads the body, BuildUpdate and the dialect's
+// ParsePatchRequest reads the body, BuildUpdate and the dialect's
 // executor write it. A partial document changes the members it names and
 // keeps its siblings, in the row the update returns, in the stored row and
 // in ApplyValidatedPatch alike. null removes a member the document may
@@ -306,7 +303,7 @@ func runTypedMergePatch(t *testing.T, b sqlBackend) {
 				column[string]("id").required(), column[mergePrefs]("prefs").required(),
 			}}, [][]any{{initial.ID, string(stored)}})
 
-			parsed, err := quarryhttp.ParsePatch(sdkPatchRequest(t, tc.body), r)
+			parsed, err := parseSDKPatch(r, tc.body)
 			require.NoError(t, err)
 			res, err := applyUpdate(t, r, false, parsed, quarry.ByID(initial.ID), quarry.Scope{})
 			require.NoError(t, err)
@@ -329,7 +326,7 @@ func runTypedMergePatch(t *testing.T, b sqlBackend) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider, _ := b.open(t)
-			_, err := quarryhttp.ParsePatch(sdkPatchRequest(t, tc.body), resource(t, provider))
+			_, err := parseSDKPatch(resource(t, provider), tc.body)
 			pe, ok := errors.AsType[*core.ParseError](err)
 			require.True(t, ok, "%v is no ParseError", err)
 			assert.Equal(t, core.CodePatchValueInvalid.String(), pe.Code)
@@ -337,13 +334,11 @@ func runTypedMergePatch(t *testing.T, b sqlBackend) {
 	}
 }
 
-// sdkPatchRequest is the request the SDK's patch sends: body as its JSON
+// parseSDKPatch reads body as r reads the patch the SDK sends: a JSON
 // Merge Patch, Content-Type application/json.
-func sdkPatchRequest(t *testing.T, body string) *http.Request {
-	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/merge_prefs/one", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	return r
+func parseSDKPatch(r *quarry.Resource[mergePrefsRow], body string) (*patch.ParsedPatch, error) {
+	parsed, err := r.ParsePatchRequest("application/json", strings.NewReader(body))
+	return parsed, err
 }
 
 func updateBatchDatabase(t *testing.T, engine Engine) {

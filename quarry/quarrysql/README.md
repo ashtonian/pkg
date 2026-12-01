@@ -383,3 +383,4 @@ SQL text comes from the resource's compiled plans, never from request strings, a
 | [`drivers_test.go`](drivers_test.go) | The [supported SQLite](#supported-sqlite) check: the required driver's release and the constructs the minimum is for |
 | [`violation_internal_test.go`](violation_internal_test.go) | The violations `modernc.org/sqlite`'s errors report, and SQLite's messages without a result code, classified |
 | [`export_test.go`](export_test.go) | `NewBackend`: the provider's `backend.Provider`, which the corpus drives below the root package |
+| [`imports_test.go`](imports_test.go) | No HTTP stack linked (`net/http`) |

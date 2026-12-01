@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math/big"
 	"mime"
 	"reflect"
 	"slices"
-	"strconv"
 
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/canonical"
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
@@ -391,99 +388,22 @@ func (r *Resource[T]) judgeHeld(held []heldMember, targets []T) error {
 
 // sameStoredValue reports whether sent, a replace body member's JSON, holds
 // the value stored, the JSON a get answers for the member, of a column of
-// type t: as JSON documents compare (canonical.Document: whatever the
-// spacing and member order, a number by its value and scale), or else as
-// the column compares its values: a number by its value (sameNumber), and
-// a value type by its canonical text (canonical.KindOf), so 5.0 for an
-// integer, a timestamp at the same instant or a UUID in either case is the
-// stored value. A sent value the column's kind cannot read is not the
-// stored one.
+// type t: whether the two have one stored text (storedText), so 5.0 for an
+// integer, a timestamp at the same instant, a UUID in either case or a
+// document with its members in another order is the stored value. A sent
+// value that is no JSON is not the stored one.
 func sameStoredValue(t core.TypeInfo, stored, sent []byte) (bool, error) {
-	storedDoc, err := canonical.Text(canonical.Document, stored)
+	storedValue, err := storedText(t, stored)
 	if err != nil {
 		err = fmt.Errorf("stored value: %w", err)
 		return false, err
 	}
-	sentDoc, err := canonical.Text(canonical.Document, sent)
+	sentValue, err := storedText(t, sent)
 	if err != nil {
 		return false, nil
 	}
-	if storedDoc == sentDoc {
-		return true, nil
-	}
-	kind, typed := canonical.KindOf(t)
-	if !typed {
-		same := sameNumber(t.Type, stored, sent)
-		return same, nil
-	}
-	if kind == canonical.Document {
-		return false, nil
-	}
-	var storedValue, sentValue any = stored, sent
-	if !kind.IsArray() {
-		var ok bool
-		storedValue, ok = jsonScalar(stored)
-		if !ok {
-			return false, nil
-		}
-		sentValue, ok = jsonScalar(sent)
-		if !ok {
-			return false, nil
-		}
-	}
-	storedText, err := canonical.Text(kind, storedValue)
-	if err != nil {
-		return false, nil
-	}
-	sentText, err := canonical.Text(kind, sentValue)
-	if err != nil {
-		return false, nil
-	}
-	same := storedText == sentText
+	same := storedValue == sentValue
 	return same, nil
-}
-
-// jsonScalar is the string or number data, one JSON scalar, holds, a
-// number as its literal's text; false for anything else.
-// sameNumber reports whether stored and sent, JSON numbers or strings that
-// spell one (`json:",string"`), hold one value of a column of type t: an
-// integer's exactly, whatever the spelling (5, 5.0, 50e-1), a float's as a
-// float64 holds it. A column of any other type canonical.KindOf leaves as
-// stored (text, a boolean) has no value its document text does not give.
-func sameNumber(t core.FieldType, stored, sent []byte) bool {
-	if t != core.FieldTypeInt && t != core.FieldTypeFloat {
-		return false
-	}
-	storedText, ok := numberText(stored)
-	if !ok {
-		return false
-	}
-	sentText, ok := numberText(sent)
-	if !ok {
-		return false
-	}
-	if t == core.FieldTypeFloat {
-		storedFloat, err := strconv.ParseFloat(storedText, 64)
-		if err != nil {
-			return false
-		}
-		sentFloat, err := strconv.ParseFloat(sentText, 64)
-		if err != nil {
-			return false
-		}
-		same := storedFloat == sentFloat
-		return same
-	}
-	storedRat, ok := new(big.Rat).SetString(storedText)
-	if !ok {
-		return false
-	}
-	sentRat, ok := new(big.Rat).SetString(sentText)
-	if !ok {
-		return false
-	}
-	same := storedRat.Cmp(sentRat) == 0
-	return same
 }
 
 // numberText is the JSON number literal data holds, as a number or as a

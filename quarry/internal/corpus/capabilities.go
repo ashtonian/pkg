@@ -120,6 +120,12 @@ const (
 	ApplicationTx     Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
 	LockingReads      Capability = "Locking reads (`quarry.ForUpdate`)"
 	Transact          Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
+	// RowTags is a row's state named for its ETag: alike for every read
+	// of one state on every provider, and by the keys the scope relates.
+	RowTags Capability = "Row tags (`rowtag.Version`, `rowtag.Digest`, an application's `exchange.Tagger`)"
+	// ConditionalWrites is a write held to the If-Match and If-None-Match
+	// its request names, against the state it replaces.
+	ConditionalWrites Capability = "Writes under `If-Match` and `If-None-Match` (`exchange.Conditional`)"
 	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`, `Resource.BuildDelete`, `Resource.BuildRestore`)"
 	Statements        Capability = "The application's own statements (`Resource.Query`)"
 	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
@@ -266,6 +272,10 @@ func capabilityTables() []capabilityTable {
 			{capability: ApplicationTx},
 			{capability: LockingReads},
 			{capability: Transact},
+		}},
+		{name: "capabilities-conditions", header: "Condition", rows: []capabilityRow{
+			{capability: RowTags},
+			{capability: ConditionalWrites},
 		}},
 		{name: "capabilities-sql", header: "Operation", rows: []capabilityRow{
 			{capability: SQLBuilders, needs: backend.SQLBuilders, support: refusedBy(Memory)},

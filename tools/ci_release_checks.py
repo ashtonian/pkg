@@ -53,6 +53,7 @@ NESTED = {
 # module requires them at the version they release with it: each tree, and
 # the modules nested in it, which that archive does not hold.
 ARCHIVED = {
+    "quarry-release-check": {"quarry/client/": ("quarry/client/quarryclient/",)},
     "quarryclient-release-check": {"quarry/client/": ("quarry/client/quarryclient/",)},
 }
 # Prose outside every module, and the scripts only their own job runs: the

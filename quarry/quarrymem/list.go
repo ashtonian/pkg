@@ -27,6 +27,10 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 		return err
 	}
 	op := e.request(l.table, req.Operation())
+	if req.NoRows {
+		err = l.listNoRows(ctx, op, req, sink)
+		return err
+	}
 	var res passResult
 	err = runStage(ctx, op, core.StagePage, "", func(ctx context.Context, span backend.StageSpan) error {
 		var err error
@@ -75,11 +79,51 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	err = l.includes(ctx, op, req.Include, groups, sink)
+	err = l.includes(ctx, op, req, groups, sink)
 	if err != nil {
 		return err
 	}
 	err = l.expansions(ctx, op, req.Expand, groups, sink)
+	return err
+}
+
+// listNoRows reads a list for no rows (backend.ListRequest.NoRows): its
+// count, the count stage, and its facets, the facets stage, from one pass
+// over the table's rows, which the count stage makes when the list counts
+// and the facets stage otherwise.
+func (l *lister) listNoRows(ctx context.Context, op backend.Request, req backend.ListRequest, sink backend.ListSink) error {
+	var res passResult
+	passed := false
+	if req.List.Count() {
+		err := runStage(ctx, op, core.StageCount, "", func(ctx context.Context, _ backend.StageSpan) error {
+			var err error
+			res, err = l.pass(ctx)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		passed = true
+		sink.Count(res.count)
+	}
+	if len(l.facets) == 0 {
+		return nil
+	}
+	err := runStage(ctx, op, core.StageFacets, "", func(ctx context.Context, _ backend.StageSpan) error {
+		if !passed {
+			var err error
+			res, err = l.pass(ctx)
+			if err != nil {
+				return err
+			}
+		}
+		results, err := l.facetResults(ctx, res)
+		if err != nil {
+			return err
+		}
+		sink.Facets(results)
+		return nil
+	})
 	return err
 }
 
@@ -838,14 +882,14 @@ func (l *lister) related(ctx context.Context, field *filter.FieldSchema, o owner
 // includes reads each included relation's related keys for the page's
 // owners from the list's snapshot, per tenant for a governed list, whose
 // owners' tenants the page's rows hold.
-func (l *lister) includes(ctx context.Context, op backend.Request, fields []string, o owners, sink backend.ListSink) error {
+func (l *lister) includes(ctx context.Context, op backend.Request, req backend.ListRequest, o owners, sink backend.ListSink) error {
 	resolve := func(ctx context.Context, field *filter.FieldSchema, keys []core.Key, lookup filter.IncludeLookup, opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
 		rows, err := filter.ResolveInclude(ctx, field, keys, lookup, opts...)
 		return rows, nil, err
 	}
-	for _, name := range fields {
+	for _, name := range req.Include {
 		err := runStage(ctx, op, core.StageInclude, name, func(ctx context.Context, span backend.StageSpan) error {
-			rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve)
+			rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve, filter.WithMaxIncludePerRelation(req.IncludeLimit(name)))
 			if err != nil {
 				return err
 			}

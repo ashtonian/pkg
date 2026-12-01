@@ -4,24 +4,24 @@ A resource's writes are declared once ([definitions and writes](schema-configura
 
 ## Creates
 
-A create serves a collection endpoint in two calls: a parser validates the body into `*quarry.CreateRequest`s, and `Create` composes and inserts them under the server's scope.
+A create serves `POST {collection}` in two calls: a parser validates the body into `*quarry.CreateRequest`s, and `Create` composes and inserts them under the server's scope. The create route `exchange.Routes` builds is these two calls, answered 201 with `{"created": [...]}` and, for one row, its `Location` and `ETag`; a handler of the application's own makes them so:
 
 ```go
 rows, err := devices.ParseCreateRequest(r.Header.Get("Content-Type"), r.Body)
 if err != nil {
-	quarryhttp.WriteError(w, r, err) // E2063, E2076, E2086, E2090, E2091, E2096, or a member's own code
+	s.answer(w, r, err) // exchange.Problem: E2063, E2076, E2086, E2090, E2091, E2096, or a member's own code
 	return
 }
 res, err := devices.Create(ctx, rows, quarry.Scope{Tenant: tenantID, Policy: policy})
 if err != nil {
-	/* a *core.ParseError (E2096, E2097, E2085) is the request's: WriteError answers it;
-	   ErrConflict is a key or unique value the table holds; ErrTenantRequired, ErrTenantInvalid,
+	/* a *core.ParseError (E2096, E2097, E2085) and ErrConflict (E2093, a key or unique value the
+	   table holds) are the request's: exchange.Problem answers them; ErrTenantRequired, ErrTenantInvalid,
 	   ErrWriteScope and ErrForeign are the server's. Nothing was kept, unless ErrCommitUnknown */
 }
 // res.Created: the rows as stored, in the request's order. res.RelationRows: the pairs written.
 ```
 
-`quarryhttp.ParseList` reads a `POST` on the collection path as a list body ([the same request as a POST body](http-errors.md#the-same-request-as-a-post-body)), so a server that serves list bodies there routes its create on another path.
+A list body travels to the collection's `/query` ([the same request as a POST body](http-errors.md#the-same-request-as-a-post-body)), so `POST {collection}` is the create's alone.
 
 ### Reading a create body
 
@@ -103,13 +103,14 @@ A replace serves `PUT` on an item: its body is the row whole, what a get answers
 ```go
 put, err := devices.ParseReplaceRequest(r.Header.Get("Content-Type"), r.Body)
 if err != nil {
-	quarryhttp.WriteError(w, r, err) // E2063, E2076, E2086, E2090, E2091, or a member's own code
+	s.answer(w, r, err) // exchange.Problem: E2063, E2076, E2086, E2090, E2091, or a member's own code
 	return
 }
 res, err := devices.Replace(ctx, put, quarry.Key{id}, quarry.Scope{Tenant: tenantID})
 if err != nil {
-	/* E2092 is the request's (409): WriteError answers it; ErrNotFound is a key the scope reaches
-	   no row of; ErrConflict a unique value another row holds. Nothing was kept, unless ErrCommitUnknown */
+	/* E2092 (409), ErrNotFound (E2101, a key the scope reaches no row of) and ErrConflict (E2093, a
+	   unique value another row holds) are the request's: exchange.Problem answers them. Nothing was
+	   kept, unless ErrCommitUnknown */
 }
 // res.Changed: the row as stored, or res.Unchanged under SkipUnchanged when nothing changed.
 ```
@@ -231,7 +232,7 @@ Three tools keep concurrent writers from losing each other's work, each on every
 
 `quarry.VersionColumn(column)` declares a lifecycle column quarry moves on every write that changes a row: 1 on create, one more on each update, batch row or replace that writes the row's columns, and one more on a row whose memberships a write changed on their own. A write that changes both moves it once. A row a `SkipUnchanged` write leaves, and a membership write that changes no pair, keep their version. The column is an integer that holds no NULL, and no call increments or stamps it (`Increment` and `Stamp` of it are refused). On a SQL provider a versioned resource's membership changes run owner by owner, so each statement's row count says whose pairs changed, then one `UPDATE … SET version = version + 1` covers the owners that changed only that way (the `version` stage).
 
-A server compares the version a client read with the row's, in the transaction that writes it after a get with `ForUpdate`, so a client that read a stale row is refused instead of overwriting the newer one.
+A server compares the version a client read with the row's, in the transaction that writes it after a get with `ForUpdate`, so a client that read a stale row is refused instead of overwriting the newer one. Over HTTP the item routes do this for an `If-Match` (`exchange.Conditional`), with `rowtag.Version` naming each row's state by its version ([conditional requests](../exchange/README.md#conditional-requests)).
 
 ### Locking reads
 

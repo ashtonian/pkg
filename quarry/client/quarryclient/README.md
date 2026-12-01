@@ -4,7 +4,7 @@
 
 The Go resource client of a quarry server: it sends the requests [`quarry/client`](../README.md) builds and decodes their answers, over an `*http.Client` built with [`httpx`](../../../httpx/README.md). A generated Go SDK emits a resource's row, merge-patch and catalog types and binds the resource to a `Client`; everything between a typed call and the server's answer is here, once, instead of in every SDK.
 
-A `Client` serves the routes quarry defines for a collection: a list (a GET with the query, or the same request as a POST body once the URL would pass `Config.MaxURLLength`), a walk over its pages, its facets, a merge patch or JSON Patch of one row or of a batch, and the resource's schema document. `Do` sends the routes an application serves beside quarry's (a create, a get, a delete, an action) through the same transport, encoding and error decoding, so quarry grows no route it does not serve.
+A `Client` serves the routes quarry defines for a collection: a list (a GET with the query, or the same request as a POST body once the URL would pass `Config.MaxURLLength`), a walk over its pages, its facets, a merge patch or JSON Patch of one row or of a batch, and the resource's schema document. `Do` sends any other route, quarry's (a create, a get, a replace, a delete, a restore) or one the application serves beside them (an action), through the same transport, encoding and error decoding, with the header fields the call names (`Call.Header`: an `If-Match`, a `Prefer`).
 
 It is a module of its own, `github.com/ashtonian/pkg/quarry/client/quarryclient`, released with quarry at its version and requiring `quarry/client` at that version, the released `httpx`, and nothing of the quarry server: a program that imports it links the client's wire types, httpx's transports and httpx's two dependencies (`github.com/sony/gobreaker/v2`, `golang.org/x/time`), and no quarry server package. Its tests replay the exchanges quarry records from its handlers, and the [example server](../../examples/server/README.md) drives it on every provider ([Testing](#testing)).
 
@@ -115,19 +115,19 @@ A collection's path is below `Config.BaseURL`: `NewClient(api, "devices")`, or `
 
 | Call | Request | Answer |
 |---|---|---|
-| `Client.List` | `GET {collection}?{ListParams.Values}`; once that URL is longer than `Config.MaxURLLength`, `POST {collection}` with `ListParams.Body` as `application/json` | `client.Page[T]` |
+| `Client.List` | `GET {collection}?{ListParams.Values}`; once that URL is longer than `Config.MaxURLLength`, `POST {collection}/query` with `ListParams.Body` as `application/json` | `client.Page[T]` |
 | `Client.Pages` | `List`, then `List` again with each page's `end_cursor` as the cursor while `has_next_page` is true | `iter.Seq2[client.Page[T], error]` |
-| `Client.Facets` | `OPTIONS {collection}?{facets, filter, search, include_deleted}`, never a body | `client.FacetsAnswer` |
+| `Client.Facets` | `List` of `{facets, filter, search, include_deleted}` with `NoRows` (`page_size=0`): a GET, or past `Config.MaxURLLength` a POST to `{collection}/query` | `client.FacetsAnswer` |
 | `Client.Patch` | `PATCH {collection}/{client.ItemPath(key…)}`, the merge patch as `application/json` | `client.PatchAnswer[T]` |
 | `Client.PatchOps` | The same path, the JSON Patch as `application/json-patch+json` | `client.PatchAnswer[T]` |
 | `Client.PatchMany` | `PATCH {collection}?id[]=…&id[]=…`, the merge patch as `application/json` | `client.PatchAnswer[T]`, its `Failed` the ids that updated no row |
 | `Client.PatchManyOps` | The same query, the JSON Patch as `application/json-patch+json` | `client.PatchAnswer[T]` |
-| `Client.Schema` | `GET {SchemaPrefix}/{schema name}/schema` | `client.Schema` |
+| `Client.Schema` | `GET {SchemaPrefix}/schemas/{schema name}` | `client.Schema` |
 | `API.Schemas` | `GET {SchemaPrefix}/schemas` | `client.SchemaList` |
-| `Client.Do` | Any method to `Call.Path` below the collection, or below a row when the key is not nil; `Call.Query`; `Call.Body` as `application/json` | Decoded into `out`; `out` nil reads no body |
+| `Client.Do` | Any method to `Call.Path` below the collection, or below a row when the key is not nil; `Call.Query`; `Call.Header`; `Call.Body` as `application/json` | Decoded into `out`; `out` nil reads no body |
 | `API.Do` | Any method to `Call.Path` below the base URL | As `Client.Do` |
 
-Every request carries `Accept: application/json`. A merge patch travels as `application/json`, which quarry's `quarryhttp.ParsePatch` reads as a merge patch beside `application/merge-patch+json`, as the TypeScript SDK sends it and quarry records it. A key value is one path segment, escaped on its own: `Key{"w1", "a/b"}` is `{collection}/w1/a%2Fb`. A batch's ids travel as `id[]` parameters in the URL whatever `Config.MaxURLLength` says, as the route has no body form for them, and each id is the value of a key of one column. The schema name is the path's last segment unless `WithSchemaName` names it, for a collection served under a path other than its registry name.
+Every request carries `Accept: application/json`. A merge patch travels as `application/json`, which quarry's patch route reads as a merge patch beside `application/merge-patch+json` (`Resource.ParsePatchRequest`), as the TypeScript SDK sends it and quarry records it. A key value is one path segment, escaped on its own: `Key{"w1", "a/b"}` is `{collection}/w1/a%2Fb`. A batch's ids travel as `id[]` parameters in the URL whatever `Config.MaxURLLength` says, as the route has no body form for them, and each id is the value of a key of one column. The schema name is the path's last segment unless `WithSchemaName` names it, for a collection served under a path other than its registry name.
 
 A list's includes and expansions (`ListParams.Include`, `Expand`, `ExpandFields`) travel with its other parameters, in the query or the POST body. The page answers them in `Relations`, `Truncated` and `Expanded`: `page.Relations[relation][owner]` names an item's related keys, and `client.ExpandedRows[U](page, relation)` decodes the expanded rows by those keys into `U`, the target's row type or a narrower one for the relation's mask.
 
@@ -167,7 +167,7 @@ The SDK takes the `Config` and `*http.Client` from its caller, so the applicatio
 - `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps` — merge patches and JSON Patch documents, of one row or a batch
 - `Key` — a row's key, a value per key column
 - `FacetParams` — what a facets request counts
-- `Call` — a request to a route quarry does not serve
+- `Call`, `ErrCallHeader` — a request `Do` sends: its path, query, header fields and body; a `Header` naming `Accept` or `Content-Type`, which the call sets itself, is refused
 - `ResponseError`, `SchemaResourceError` — a 2xx answer the call cannot read, and a schema document of another resource
 
 | Option | Default | Effect |
@@ -181,8 +181,8 @@ The SDK takes the `Config` and `*http.Client` from its caller, so the applicatio
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `base_url` | string | required | The quarry server's API: an `http` or `https` origin and path prefix (`https://api.example.com/api`), with no query, fragment or credentials; every collection's path is below it |
-| `schema_prefix` | string | `""` | Path below `base_url` of the schema routes (`{prefix}/{name}/schema`, `{prefix}/schemas`); empty, they are beside the collections |
-| `max_url_length` | int | `0` | Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body in a POST to the collection, which the server must route (`quarryhttp.ParseList`). `0` sends every list as a GET |
+| `schema_prefix` | string | `""` | Path below `base_url` of the schema routes (`{prefix}/schemas/{name}`, `{prefix}/schemas`); empty, they are beside the collections |
+| `max_url_length` | int | `0` | Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body in a POST to `{collection}/query`, which `exchange.Routes` serves. `0` sends every list as a GET |
 | `max_response_bytes` | int64 | `10485760` | Largest answer body a call reads, error bodies included; `0` is `httpx.DefaultMaxResponseBytes` (10 MiB) |
 
 `NewAPI` refuses a nil `*http.Client`, a base URL that is not an absolute `http` or `https` URL or that holds credentials, a query or a fragment, a schema prefix with a query, a fragment, a `.` or `..` segment or a control character, and a negative bound. The timeouts, retries, connection limits, credentials, metrics and logging are the `*http.Client`'s ([`httpx`](../../../httpx/README.md)); a call's context bounds it as well.
@@ -234,7 +234,7 @@ Credentials are the transport's: `httpx.WithAuth` binds a provider to the API's 
 | File | Responsibility |
 |------|----------------|
 | `doc.go` | Package overview |
-| `api.go` | `Config`, `API`, `NewAPI`, `Call`, `API.Do`, `API.Schemas`: the base URL, its validation, sending a request and reading its answer within the bound |
+| `api.go` | `Config`, `API`, `NewAPI`, `Call`, `ErrCallHeader`, `API.Do`, `API.Schemas`: the base URL, its validation, sending a request and reading its answer within the bound |
 | `client.go` | `Client`, `NewClient`, `ClientOption`, `WithSchemaName`, `FacetParams`: lists with the POST fallback, the page walk, facets, the schema document, `Client.Do` |
 | `patch.go` | `Key`, `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps`: a row's or a batch's merge patch or JSON Patch |
 | `shape.go` | The members each answer must hold before it decodes: a page, a patch answer, a facets answer, a schema list |

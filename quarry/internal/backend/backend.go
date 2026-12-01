@@ -342,9 +342,17 @@ type ListRequest struct {
 	// merged in, keyset, cursor, limit, search, count and facets, and the
 	// scope its relations are reached under.
 	List *filter.ComposedList
+	// NoRows asks for no page, only the count and the facets the list
+	// asks for (quarry.ListRequest.NoRows): no page statement or stage
+	// runs, and neither do the includes and expansions, which have no
+	// owners.
+	NoRows bool
 	// Include names the relation fields whose related keys the page
 	// carries.
 	Include []string
+	// IncludeLimits is the per-owner cap of each included relation that
+	// is not filter.DefaultMaxIncludePerRelation (quarry.IncludeKeys).
+	IncludeLimits map[string]int
 	// Snapshot asks for every part of a list (page, count, facets and
 	// includes) to read one snapshot of the database (quarry.OneSnapshot).
 	Snapshot bool
@@ -370,6 +378,16 @@ type ListRequest struct {
 	// Get marks the list a get composed (quarry.Resource.Get), its keys
 	// the filter's and its limit their number (Operation).
 	Get bool
+}
+
+// IncludeLimit is the per-owner cap of the included relation field:
+// IncludeLimits', or filter.DefaultMaxIncludePerRelation.
+func (r ListRequest) IncludeLimit(field string) int {
+	limit, ok := r.IncludeLimits[field]
+	if !ok {
+		return filter.DefaultMaxIncludePerRelation
+	}
+	return limit
 }
 
 // Operation is the operation the list's stages report under:

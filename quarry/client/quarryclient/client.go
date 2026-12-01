@@ -80,8 +80,8 @@ func NewClient[T, P any](api *API, path string, opts ...ClientOption) (*Client[T
 
 // List is one page of the list p describes: a GET of the collection with p
 // as its query, or, when that URL is longer than Config.MaxURLLength, a POST
-// of p as the list body (client.ListParams.Body) to the collection. p's
-// filter error (client.Filter.Err) fails the call before anything is sent.
+// of p as the list body (client.ListParams.Body) to {collection}/query. p's
+// error (client.ListParams.Values) fails the call before anything is sent.
 func (c *Client[T, P]) List(ctx context.Context, p client.ListParams) (client.Page[T], error) {
 	page, _, err := c.list(ctx, p)
 	return page, err
@@ -89,21 +89,10 @@ func (c *Client[T, P]) List(ctx context.Context, p client.ListParams) (client.Pa
 
 // list is List with the request it sent, which Pages names in its errors.
 func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Page[T], request, error) {
-	q, err := p.Values()
+	r, err := c.listRequest(p)
 	if err != nil {
 		err = fmt.Errorf("resource: listing %s: %w", c.collection, err)
 		return client.Page[T]{}, request{}, err
-	}
-	r := request{method: http.MethodGet, url: withQuery(c.url, q)}
-	if c.api.maxURLLength > 0 && len(r.url) > c.api.maxURLLength {
-		// Body encodes the filter Values just encoded, so it cannot fail
-		// where Values did not.
-		body, err := p.Body()
-		if err != nil {
-			err = fmt.Errorf("resource: listing %s: %w", c.collection, err)
-			return client.Page[T]{}, request{}, err
-		}
-		r = request{method: http.MethodPost, url: c.url, body: body, contentType: jsonMediaType}
 	}
 	var page client.Page[T]
 	err = c.api.call(ctx, r, &page, pageShape)
@@ -111,6 +100,27 @@ func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Pa
 		return client.Page[T]{}, r, err
 	}
 	return page, r, nil
+}
+
+// listRequest is the request that lists p: a GET of the collection with p
+// as its query, or a POST of p's body to {collection}/query when that URL
+// is longer than Config.MaxURLLength.
+func (c *Client[T, P]) listRequest(p client.ListParams) (request, error) {
+	q, err := p.Values()
+	if err != nil {
+		return request{}, err
+	}
+	r := request{method: http.MethodGet, url: withQuery(c.url, q)}
+	if c.api.maxURLLength == 0 || len(r.url) <= c.api.maxURLLength {
+		return r, nil
+	}
+	// Body fails where Values does, and Values did not.
+	body, err := p.Body()
+	if err != nil {
+		return request{}, err
+	}
+	r = request{method: http.MethodPost, url: joinURL(c.url, "query"), body: body, contentType: jsonMediaType}
+	return r, nil
 }
 
 // Pages walks the list p describes page by page, from p.Cursor (empty: the
@@ -151,7 +161,7 @@ func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2
 
 // FacetParams is a facets request: the fields to count values of, over the
 // rows the filter, search and soft-delete choice match. It holds only what
-// the facets route reads; a page's own facets come with List
+// a list for no rows reads; a page's own facets come with List
 // (client.ListParams.Facets).
 type FacetParams struct {
 	Facets         []string
@@ -160,18 +170,19 @@ type FacetParams struct {
 	IncludeDeleted bool
 }
 
-// Facets is the counts p asks for: an OPTIONS of the collection with p as
-// its query. The query has no body form, so Config.MaxURLLength does not
-// apply; for counts under a filter too large for a URL, ask List for
-// client.ListParams.Facets, which a long list sends in its POST body.
+// Facets is the counts p asks for: the list of p for no rows
+// (client.ListParams.NoRows), which the server answers with the facets
+// alone. It is sent as List sends a list, a GET or, past
+// Config.MaxURLLength, a POST to {collection}/query.
 func (c *Client[T, P]) Facets(ctx context.Context, p FacetParams) (client.FacetsAnswer, error) {
-	q, err := client.ListParams{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets}.Values()
+	params := client.ListParams{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets, NoRows: true}
+	r, err := c.listRequest(params)
 	if err != nil {
 		err = fmt.Errorf("resource: counting facets of %s: %w", c.collection, err)
 		return client.FacetsAnswer{}, err
 	}
 	var answer client.FacetsAnswer
-	err = c.api.call(ctx, request{method: http.MethodOptions, url: withQuery(c.url, q)}, &answer, facetsShape)
+	err = c.api.call(ctx, r, &answer, facetsShape)
 	if err != nil {
 		return client.FacetsAnswer{}, err
 	}
@@ -179,11 +190,11 @@ func (c *Client[T, P]) Facets(ctx context.Context, p FacetParams) (client.Facets
 }
 
 // Schema is the resource's schema document, from
-// {BaseURL}/{SchemaPrefix}/{name}/schema. A document for another resource
+// {BaseURL}/{SchemaPrefix}/schemas/{name}. A document for another resource
 // is a *SchemaResourceError, and one in a format version this module's
 // client package does not read a *client.SchemaVersionError (errors.As).
 func (c *Client[T, P]) Schema(ctx context.Context) (client.Schema, error) {
-	r := request{method: http.MethodGet, url: joinURL(c.api.base, c.api.schemaPrefix, url.PathEscape(c.schemaName), "schema")}
+	r := request{method: http.MethodGet, url: joinURL(c.api.base, c.api.schemaPrefix, "schemas", url.PathEscape(c.schemaName))}
 	var doc client.Schema
 	err := c.api.call(ctx, r, &doc, nil)
 	if err != nil {
@@ -197,10 +208,10 @@ func (c *Client[T, P]) Schema(ctx context.Context) (client.Schema, error) {
 }
 
 // Do sends method to call.Path below the row key names, or below the
-// collection when key is nil, and reads the answer as API.Do does. It is
-// for the routes the application serves beside quarry's: create (a POST of
-// the collection), get, replace and delete (of a row), an action on a row.
-// key is written as Patch writes it.
+// collection when key is nil, and reads the answer as API.Do does: a
+// create (a POST of the collection), a get, replace, delete or restore of a
+// row, or a route the application serves beside quarry's. key is written as
+// Patch writes it.
 func (c *Client[T, P]) Do(ctx context.Context, method string, key Key, call Call, out any) error {
 	target := c.url
 	if key != nil {

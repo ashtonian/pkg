@@ -1,10 +1,11 @@
-// Command server is a runnable API built on github.com/ashtonian/pkg/quarry. It speaks the
-// list contract HTTP handlers and the TypeScript SDK share
-// (filter.Param*): keyset-paginated lists with JSON or flat-parameter
-// filters, relation filters among them, read from a GET's query string or a
-// POST's JSON body, facets over OPTIONS, JSON Merge Patch updates under a
-// role's write policy, and schema discovery, each for the tenant a bearer
-// token names. It runs on the database its db settings name, which
+// Command server is a runnable API built on github.com/ashtonian/pkg/quarry. It serves
+// the routes quarry/exchange builds and the TypeScript SDK and the Go
+// client call, mounted by quarryhttp: keyset-paginated lists with JSON or
+// flat-parameter filters, relation filters among them, read from a GET's
+// query string or a JSON body POSTed to the collection's /query, facets as
+// a list for no rows (page_size=0), JSON Merge Patch updates under a role's
+// write policy, and schema discovery, each for the tenant a bearer token
+// names. It runs on the database its db settings name, which
 // quarryprovider opens among the providers the binary links (quarrysql,
 // quarrypgx, quarrycrdb, quarrymem): an in-memory SQLite database by
 // default, PostgreSQL, CockroachDB, or the memory provider, which holds the

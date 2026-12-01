@@ -1,4 +1,41 @@
 {
+  "created": {
+    "$": [
+      "object"
+    ],
+    "$.created": [
+      "array"
+    ],
+    "$.created[]": [
+      "object"
+    ]
+  },
+  "deleted": {
+    "$": [
+      "object"
+    ],
+    "$.deleted": [
+      "array"
+    ],
+    "$.deleted[]": [
+      "object"
+    ],
+    "$.failed": [
+      "array"
+    ],
+    "$.failed[]": [
+      "object"
+    ],
+    "$.failed[].code": [
+      "string"
+    ],
+    "$.failed[].error": [
+      "string"
+    ],
+    "$.failed[].id": [
+      "string"
+    ]
+  },
   "error": {
     "$": [
       "object"
@@ -12,30 +49,22 @@
     "$.details.field": [
       "string"
     ],
+    "$.details.key": [
+      "boolean"
+    ],
     "$.details.resource": [
       "string"
     ],
-    "$.message": [
-      "string"
-    ]
-  },
-  "facets": {
-    "$": [
-      "object"
-    ],
-    "$.facets": [
-      "object"
-    ],
-    "$.facets.*": [
+    "$.details.tokens": [
       "array"
     ],
-    "$.facets.*[]": [
-      "object"
+    "$.details.tokens[]": [
+      "string"
     ],
-    "$.facets.*[].count": [
+    "$.index": [
       "number"
     ],
-    "$.facets.*[].key": [
+    "$.message": [
       "string"
     ]
   },
@@ -111,6 +140,11 @@
     ],
     "$.page_info.total_count": [
       "number"
+    ]
+  },
+  "row": {
+    "$": [
+      "object"
     ]
   },
   "schema": {

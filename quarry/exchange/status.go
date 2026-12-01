@@ -1,13 +1,9 @@
-package quarryhttp
+package exchange
 
-import (
-	"net/http"
-
-	"github.com/ashtonian/pkg/quarry"
-)
+import "github.com/ashtonian/pkg/quarry"
 
 // statuses is each code's HTTP status, by the code's text. core keeps
-// each code's message, the catalog; its status is the transport's.
+// each code's message, the catalog; its status is the HTTP contract's.
 var statuses = map[string]int{ //nolint:gochecknoglobals // the status table, read-only after init
 	"E2061": 422, // query too expensive
 	"E2062": 422, // invalid array value
@@ -39,8 +35,16 @@ var statuses = map[string]int{ //nolint:gochecknoglobals // the status table, re
 	"E2090": 422, // required member missing
 	"E2091": 422, // member not writable
 	"E2092": 409, // member differs from the stored value
+	"E2093": 409, // a unique value or the key is held already
+	"E2094": 412, // precondition failed
+	"E2095": 428, // precondition required
 	"E2096": 422, // too many rows in a create batch
 	"E2097": 422, // rows of a batch share a key or unique value
+	"E2098": 422, // the request reaches too many rows
+	"E2099": 409, // a reference refuses the write
+	"E2100": 422, // a check constraint refuses the row
+	"E2101": 404, // no row with this key
+	"E2102": 400, // preference not applied
 	"E2112": 400, // invalid geo coordinates
 	"E2113": 400, // invalid distance value
 	"E2114": 400, // invalid geo polygon
@@ -53,17 +57,21 @@ var statuses = map[string]int{ //nolint:gochecknoglobals // the status table, re
 	"E2121": 500, // schema view failed
 }
 
+// statusUnprocessable is the status of a code the table does not hold.
+const statusUnprocessable = 422
+
 // Status is the HTTP status a code is answered with: 400 for a value the
-// request cannot hold (a geometry, a UUID), 404 for a schema the registry
-// lacks, 500 for one the server could not build, 409 for a replace body
-// that contradicts the stored row, and 422 for every other code and for
-// one quarry does not define. WriteError and the schema routes answer
-// through it, so a handler that writes Body itself sends
-// Status(quarry.Code(pe.Code)).
+// request cannot hold (a geometry, a UUID) or a preference refused under
+// handling=strict, 404 for a schema the registry lacks or a row the scope
+// does not reach, 409 for a write the stored rows refuse (a held member,
+// a unique value, a reference), 412 and 428 for a precondition that fails
+// or is missing, 500 for a schema the server could not build, and 422 for
+// every other code and for one quarry does not define. Problem answers
+// through it.
 func Status(code quarry.Code) int {
 	status, ok := statuses[code.String()]
 	if !ok {
-		return http.StatusUnprocessableEntity
+		return statusUnprocessable
 	}
 	return status
 }

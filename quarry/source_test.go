@@ -16,7 +16,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,28 +28,30 @@ import (
 	// binary: go test's cache does not see what the go list subprocess reads.
 	_ "github.com/ashtonian/pkg/quarry"
 	_ "github.com/ashtonian/pkg/quarry/core"
+	_ "github.com/ashtonian/pkg/quarry/exchange"
+	_ "github.com/ashtonian/pkg/quarry/exchange/rowtag"
 	_ "github.com/ashtonian/pkg/quarry/filter"
 	_ "github.com/ashtonian/pkg/quarry/internal/backend"
 	_ "github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	_ "github.com/ashtonian/pkg/quarry/internal/sqlplan"
 	_ "github.com/ashtonian/pkg/quarry/patch"
+
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
 // The packages a server compiles whatever its transport link no HTTP stack:
-// net/http, and crypto/tls with it, belong to quarryhttp.
+// the grammar, the store and the contract (exchange, and rowtag's tags).
+// net/http, and crypto/tls with it, belong to quarryhttp. Each provider
+// module holds itself to the same.
 func TestTransportFreePackages_ImportNoNetHTTP(t *testing.T) {
-	for _, pkg := range []string{
+	quarrytest.RequireNoImport(t, "net/http",
 		"github.com/ashtonian/pkg/quarry",
 		"github.com/ashtonian/pkg/quarry/core",
 		"github.com/ashtonian/pkg/quarry/filter",
 		"github.com/ashtonian/pkg/quarry/patch",
-	} {
-		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", pkg).Output()
-		require.NoError(t, err, pkg)
-		deps := strings.Fields(string(out))
-		require.Contains(t, deps, pkg, "go list named the package")
-		require.False(t, slices.Contains(deps, "net/http"), "%s imports net/http", pkg)
-	}
+		"github.com/ashtonian/pkg/quarry/exchange",
+		"github.com/ashtonian/pkg/quarry/exchange/rowtag",
+	)
 }
 
 // The packages around the provider contract import across it in one
@@ -101,8 +102,7 @@ type importedPackage struct {
 // packageImports is what go list reports of pkgs' imports, by import path.
 func packageImports(t *testing.T, pkgs ...string) map[string]importedPackage {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "go", append([]string{"list", "-json"}, pkgs...)...).Output()
-	require.NoError(t, err)
+	out := quarrytest.GoOutput(t, append([]string{"list", "-json"}, pkgs...)...)
 	listed := make(map[string]importedPackage, len(pkgs))
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for {
@@ -191,11 +191,7 @@ type listedPackage struct {
 func modulePackages(t *testing.T) []listedPackage {
 	t.Helper()
 	readModuleTree(t)
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-e", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export,DepOnly,Module", "./...")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	require.NoError(t, err, stderr.String())
+	out := quarrytest.GoOutput(t, "list", "-e", "-export", "-deps", "-json=ImportPath,Dir,GoFiles,Export,DepOnly,Module", "./...")
 	var packages []listedPackage
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for {

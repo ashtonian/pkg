@@ -6,6 +6,7 @@ require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/ashtonian/pkg/config v0.14.0
 	github.com/ashtonian/pkg/config/kongprovider v0.6.0
+	github.com/ashtonian/pkg/httpx/codec/msgpack v0.3.0
 	github.com/ashtonian/pkg/quarry v0.21.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/client v0.21.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/client/quarryclient v0.21.0 // x-release-please-version

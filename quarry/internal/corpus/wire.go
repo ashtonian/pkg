@@ -3,7 +3,6 @@
 package corpus
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,19 +11,23 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/exchange/exchangetest"
+	"github.com/ashtonian/pkg/quarry/exchange/rowtag"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -32,12 +35,15 @@ import (
 )
 
 // The wire fixture the SDKs are held to: the requests a client sends and
-// the answers quarry's handlers gave them, recorded by serving resources
-// with quarryhttp on each engine, whose answers all equal the one fixture.
-// The Go client's tests (quarry/client, a module of its own) and the
-// TypeScript client's (sdk/ts/src/client.test.ts) replay each exchange: the
-// request they build must equal the recorded one, and they decode the
-// recorded answer, so both SDKs and the handlers agree on every byte.
+// the answers quarry's routes gave them, recorded by serving resources
+// through quarryhttp on each engine, whose answers all equal the one
+// fixture. The Go client's tests (quarry/client, a module of its own) and
+// the TypeScript client's (sdk/ts/src/client.test.ts) replay each exchange:
+// the request they build must equal the recorded one, and they decode the
+// recorded answer, so both SDKs and the routes agree on every byte. The
+// recorded sequence is replayed through every binding of the contract too
+// (exchangetest.Check): the bare routes, and quarryhttp in JSON and in a
+// second encoding.
 //
 // Regenerate after an intentional wire change, from quarry (-update after the
 // package, which go test passes to the test binary):
@@ -62,48 +68,22 @@ type wirePart struct {
 }
 
 // wireStock is keyed by two columns, so its item URL holds a segment per
-// column, each escaped on its own.
+// column, each escaped on its own. It is soft-deleted; its deletion stamp,
+// the clock's instant, is not sent, so the record does not hold it.
 type wireStock struct {
-	WarehouseID string `json:"warehouse_id" db:"warehouse_id"`
-	SKU         string `json:"sku"          db:"sku"`
-	Qty         int    `json:"qty"          db:"qty" quarry:"patch"`
+	WarehouseID string     `json:"warehouse_id" db:"warehouse_id"`
+	SKU         string     `json:"sku"          db:"sku"`
+	Qty         int        `json:"qty"          db:"qty" quarry:"patch"`
+	DeletedAt   *time.Time `json:"-"            db:"deleted_at"`
 }
 
-// wireRequest is a request as the server receives it. Query holds every
-// value of each parameter; Header the headers the exchange is about beside
-// Content-Type (the view a request asks for, a conditional GET's
-// If-None-Match); Body is JSON.
-type wireRequest struct {
-	Method      string              `json:"method"`
-	Path        string              `json:"path"`
-	Query       map[string][]string `json:"query,omitempty"`
-	Header      map[string]string   `json:"header,omitempty"`
-	ContentType string              `json:"content_type,omitempty"`
-	Body        json.RawMessage     `json:"body,omitempty"`
-}
-
-// wireResponse is an answer as the client receives it. Header holds the
-// headers a client reads beside Content-Type: a schema document's ETag, its
-// revision. Body is JSON, absent for a 304.
-type wireResponse struct {
-	Status      int               `json:"status"`
-	Header      map[string]string `json:"header,omitempty"`
-	ContentType string            `json:"content_type,omitempty"`
-	Body        json.RawMessage   `json:"body,omitempty"`
-}
-
-// wireViewHeader names the view of wire_items a request asks for. The
-// recording server puts it in the request's context, as an application
+// wireViewHeader names the view of wire_items a request asks for. Each
+// route puts it in the request's context (inWireView), as an application
 // puts the tenant its authentication found, and the view function reads it
 // there.
 const wireViewHeader = "X-Wire-View"
 
 type wireViewKey struct{}
-
-type wireCall struct {
-	Request  wireRequest  `json:"request"`
-	Response wireResponse `json:"response"`
-}
 
 type sdkWire struct {
 	// Params are the list request parameter names (filter.Param*), keyed by
@@ -113,10 +93,10 @@ type sdkWire struct {
 	Sort     string            `json:"sort"`
 	// List is a keyset walk of the list route, a page per call, each
 	// request carrying the end cursor of the page before it.
-	List []wireCall `json:"list"`
+	List []exchangetest.Exchange `json:"list"`
 	// Exchanges are the other requests the SDK sends, by name, with the
 	// answers the handlers gave.
-	Exchanges map[string]wireCall `json:"exchanges"`
+	Exchanges map[string]exchangetest.Exchange `json:"exchanges"`
 }
 
 func sdkWireFixture(t *testing.T, engine Engine) {
@@ -125,14 +105,52 @@ func sdkWireFixture(t *testing.T, engine Engine) {
 
 func runSDKWireFixture(t *testing.T, b sqlBackend) {
 	path := repositoryFixture(t, "sdk_wire.json")
-	got := buildSDKWire(t, b)
+	got, sequence := buildSDKWire(t, b)
 	if updating() {
 		require.NoError(t, os.WriteFile(path, got, 0o644))
-		return
+	} else {
+		want, err := os.ReadFile(path)
+		require.NoError(t, err, "missing fixture; regenerate with -update")
+		require.JSONEq(t, string(want), string(got), "wire fixture is stale; regenerate with -update")
 	}
-	want, err := os.ReadFile(path)
-	require.NoError(t, err, "missing fixture; regenerate with -update")
-	require.JSONEq(t, string(want), string(got), "wire fixture is stale; regenerate with -update")
+	checkWireBindings(t, b, sequence)
+}
+
+// checkWireBindings replays sequence, every exchange the fixture recorded in
+// the order it was sent, through each binding of the contract, each on a
+// database of its own seeded as the recording's was: the bare routes, with
+// no HTTP stack; quarryhttp in JSON; and quarryhttp with a second encoding,
+// in it and in JSON. Every answer equals the recorded one.
+func checkWireBindings(t *testing.T, b sqlBackend, sequence []exchangetest.Exchange) {
+	t.Helper()
+	routes := func(t *testing.T) exchangetest.Binding {
+		router, err := exchangetest.NewRouter(wireMounts(t, wireDB(t, b))...)
+		require.NoError(t, err)
+		return router
+	}
+	plain := func(t *testing.T) exchangetest.Binding {
+		binding := exchangetest.Handler(wireServer(t, wireDB(t, b)))
+		return binding
+	}
+	hex := func(t *testing.T) exchangetest.Binding {
+		binding := exchangetest.Handler(wireServer(t, wireDB(t, b), quarryhttp.WithCodec(exchangetest.HexJSON)))
+		return binding
+	}
+	for _, tt := range []struct {
+		name     string
+		binding  func(t *testing.T) exchangetest.Binding
+		encoding exchangetest.Codec
+	}{
+		{"routes", routes, exchangetest.JSON},
+		{"quarryhttp/json", plain, exchangetest.JSON},
+		{"quarryhttp+hexjson/hexjson", hex, exchangetest.HexJSON},
+		{"quarryhttp+hexjson/json", hex, exchangetest.JSON},
+	} {
+		t.Run("binding/"+tt.name, func(t *testing.T) {
+			err := exchangetest.Check(t.Context(), tt.binding(t), sequence, tt.encoding)
+			require.NoError(t, err)
+		})
+	}
 }
 
 // repositoryFixture is the path of one of quarry's testdata files, which in
@@ -194,195 +212,142 @@ func wireDB(t *testing.T, b sqlBackend) *quarry.Provider {
 	b.load(t, db, sqlTable{name: "wire_item_tags", key: []string{"item_id", "tag_id"}, columns: []sqlColumn{text("item_id"), text("tag_id")}}, tags)
 	// Each column alone, and the SKU's text up to its slash, names another
 	// row than the pair does.
-	b.load(t, db, sqlTable{name: "wire_stock", key: []string{"warehouse_id", "sku"}, columns: []sqlColumn{text("warehouse_id"), text("sku"), column[int64]("qty").required()}},
-		[][]any{{"w1", "a/b", 0}, {"w1", "a", 0}, {"w2", "a/b", 0}})
+	b.load(t, db, sqlTable{name: "wire_stock", key: []string{"warehouse_id", "sku"}, columns: []sqlColumn{text("warehouse_id"), text("sku"), column[int64]("qty").required(), column[time.Time]("deleted_at")}},
+		[][]any{{"w1", "a/b", 0, nil}, {"w1", "a", 0, nil}, {"w2", "a/b", 0, nil}})
 	return p
 }
 
-// wireServer serves wire_items as a quarry server does: lists by GET and
-// POST, facets by OPTIONS, merge patches of one row or of the rows id[]
-// names, and the schema routes; and merge patches of one wire_stock row by
-// its key of two columns. A request whose X-Wire-View is "env" sees
-// wire_items through a view declaring the path labels.env, in its lists,
-// its facets and its schema document alike.
-func wireServer(t *testing.T, p *quarry.Provider) http.Handler {
+// wireMounts are the routes quarry/exchange builds for wire_items,
+// wire_stock and the schema documents, as a quarry server mounts them.
+// wire_items' rows are tagged by digest (rowtag.Digest); wire_stock's,
+// keyed by two columns and soft-deleted, carry no tag. A request whose
+// X-Wire-View is "env" sees wire_items through a view declaring the path
+// labels.env, in its lists, its facets and its schema document alike.
+func wireMounts(t *testing.T, p *quarry.Provider) []exchangetest.Mount {
 	t.Helper()
 	items := quarry.MustNew[wireItem](p, "wire_items")
 	parts := quarry.MustNew[wirePart](p, "wire_parts")
 	items.MustRelate("parts", quarry.HasMany(parts, "item_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(wirePartsPerOwner), quarry.OnDelete(quarry.Orphan)))
-	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"))
+	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("deleted_at"))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
+	envItems, err := items.WithPaths(env)
+	require.NoError(t, err)
 	view := func(ctx context.Context) (*quarry.Resource[wireItem], error) {
-		v := ctx.Value(wireViewKey{})
-		if v != "env" {
-			return items, nil
+		picked := ctx.Value(wireViewKey{})
+		if picked == "env" {
+			return envItems, nil
 		}
-		view, err := items.WithPaths(env)
-		return view, err
+		return items, nil
 	}
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResourceViews(reg, items, view))
 	require.NoError(t, quarry.RegisterResource(reg, parts))
 	require.NoError(t, quarry.RegisterResource(reg, stock))
 
-	// handle answers a parse error with its body; any other error fails
-	// the recording.
-	handle := func(serve func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
-		handlerFunc := func(w http.ResponseWriter, r *http.Request) {
-			err := serve(w, r)
-			if err != nil && !quarryhttp.WriteError(w, r, err) {
-				t.Fatalf("%s %s: %v", r.Method, r.URL, err)
-			}
-		}
-		return handlerFunc
+	scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) {
+		return quarry.Scope{}, nil
 	}
-
-	mux := http.NewServeMux()
-	routeItem(t, mux, items, handle)
-	routeItem(t, mux, stock, handle)
-	list := handle(func(w http.ResponseWriter, r *http.Request) error {
-		res, err := view(r.Context())
-		if err != nil {
-			return err
-		}
-		req, err := quarryhttp.ParseList(r, res)
-		if err != nil {
-			return err
-		}
-		page, err := res.ListPartial(r.Context(), req, quarry.Scope{})
-		if err != nil {
-			return err
-		}
-		err = quarryhttp.WriteJSON(w, r, http.StatusOK, page)
-		return err
-	})
-	mux.Handle("GET /wire_items", list)
-	mux.Handle("POST /wire_items", list)
-	mux.Handle("OPTIONS /wire_items", handle(func(w http.ResponseWriter, r *http.Request) error {
-		res, err := view(r.Context())
-		if err != nil {
-			return err
-		}
-		req, err := quarryhttp.ParseFacets(r, res)
-		if err != nil {
-			return err
-		}
-		facets, err := res.Facets(r.Context(), req, quarry.Scope{})
-		if err != nil {
-			return err
-		}
-		err = quarryhttp.WriteJSON(w, r, http.StatusOK, quarryhttp.FacetsAnswer{Facets: facets})
-		return err
-	}))
-	mux.Handle("PATCH /wire_items", handle(func(w http.ResponseWriter, r *http.Request) error {
-		q, err := quarryhttp.Query(r)
-		if err != nil {
-			return err
-		}
-		ids := q["id[]"]
-		updated, err := wireUpdate(r, items, quarry.ByIDs(anys(ids)...))
-		if err != nil {
-			return err
-		}
-		answer := quarryhttp.PatchAnswer[wireItem]{Updated: updated}
-		for _, id := range ids {
-			if !slices.ContainsFunc(updated, func(it wireItem) bool {
-				ok := it.ID == id
-				return ok
-			}) {
-				answer.Failed = append(answer.Failed, quarryhttp.PatchFailure{ID: id, Code: "E4004", Error: "wire item " + id + " not found"})
-			}
-		}
-		err = quarryhttp.WriteJSON(w, r, http.StatusOK, answer)
-		return err
-	}))
-	mux.Handle("GET /{resource}/schema", quarryhttp.SchemaHandler(reg))
-	mux.Handle("GET /schemas", quarryhttp.SchemaListHandler(reg))
-	server := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), wireViewKey{}, r.Header.Get(wireViewHeader))
-		mux.ServeHTTP(w, r.WithContext(ctx))
-	})
-	return server
-}
-
-// routeItem serves the merge patch of one row of res below its table's
-// collection path, at a segment per key column (quarryhttp.ItemPattern),
-// read back as the row's key (quarryhttp.ItemKey).
-func routeItem[T any](t *testing.T, mux *http.ServeMux, res *quarry.Resource[T],
-	handle func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc,
-) {
-	t.Helper()
-	pattern, err := quarryhttp.ItemPattern(res)
+	digest, err := rowtag.Digest(items)
 	require.NoError(t, err)
-	mux.Handle("PATCH /"+res.Table()+"/"+pattern, handle(func(w http.ResponseWriter, r *http.Request) error {
-		key, err := quarryhttp.ItemKey(r, res)
-		if err != nil {
-			return err
-		}
-		updated, err := wireUpdate(r, res, quarry.ByKey(key))
-		if err != nil {
-			return err
-		}
-		err = quarryhttp.WriteJSON(w, r, http.StatusOK, quarryhttp.PatchAnswer[T]{Updated: updated})
-		return err
-	}))
-}
-
-// wireUpdate applies r's merge patch to target's rows of res and returns
-// them as the update left them.
-func wireUpdate[T any](r *http.Request, res *quarry.Resource[T], target quarry.Target) ([]T, error) {
-	parsed, err := quarryhttp.ParsePatch(r, res)
-	if err != nil {
-		return nil, err
+	itemRoutes, err := exchange.Routes(items, scopeOf, exchange.WithTagger[wireItem](digest), exchange.WithViews(view))
+	require.NoError(t, err)
+	stockRoutes, err := exchange.Routes(stock, scopeOf)
+	require.NoError(t, err)
+	schemaRoutes, err := exchange.SchemaRoutes(reg)
+	require.NoError(t, err)
+	mounts := []exchangetest.Mount{
+		{Prefix: "/wire_items", Routes: inWireView(itemRoutes)},
+		{Prefix: "/wire_stock", Routes: stockRoutes},
+		{Prefix: "", Routes: inWireView(schemaRoutes)},
 	}
-	updated, err := res.Update(r.Context(), parsed, target, quarry.Scope{})
-	concat := slices.Concat(updated.Changed, updated.Unchanged)
-	return concat, err
+	return mounts
 }
 
-func anys[T any](vs []T) []any {
-	out := make([]any, len(vs))
-	for i, v := range vs {
-		out[i] = v
-	}
-	return out
-}
-
-// record sends req to h and returns it with h's answer.
-func record(t *testing.T, h http.Handler, req wireRequest) wireCall {
+// wireServer serves wireMounts on p through quarryhttp with opts, as a
+// quarry server does. Every request the recording sends is answered by a
+// route: an error left to the application, or a failure reported, fails
+// it.
+func wireServer(t *testing.T, p *quarry.Provider, opts ...quarryhttp.Option) http.Handler {
 	t.Helper()
-	target := req.Path
-	if len(req.Query) > 0 {
-		target += "?" + url.Values(req.Query).Encode()
+	opts = append(opts,
+		quarryhttp.WithErrorHandler(func(w http.ResponseWriter, r *http.Request, err error) {
+			t.Fatalf("%s %s: %v", r.Method, r.URL, err)
+		}),
+		quarryhttp.WithReporter(func(r *http.Request, err error) {
+			t.Errorf("%s %s: %v", r.Method, r.URL, err)
+		}),
+	)
+	binding, err := quarryhttp.New(opts...)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	for _, m := range wireMounts(t, p) {
+		require.NoError(t, binding.Mount(mux, m.Prefix, m.Routes))
 	}
-	r := httptest.NewRequestWithContext(t.Context(), req.Method, target, bytes.NewReader(req.Body))
-	for name, value := range req.Header {
-		r.Header.Set(name, value)
+	return mux
+}
+
+// inWireView is routes, each serving a request under the view its
+// X-Wire-View names, put in the request's context, where the view
+// function the routes and the registry share reads it.
+func inWireView(routes []exchange.Route) []exchange.Route {
+	viewed := slices.Clone(routes)
+	for i := range viewed {
+		serve := routes[i].Serve
+		viewed[i].Serve = func(ctx context.Context, req exchange.Request) (exchange.Response, error) {
+			view := ""
+			if req.Header != nil {
+				values := req.Header.Values(wireViewHeader)
+				if len(values) > 0 {
+					view = values[0]
+				}
+			}
+			inView := context.WithValue(ctx, wireViewKey{}, view)
+			res, err := serve(inView, req)
+			return res, err
+		}
 	}
-	if req.ContentType != "" {
-		r.Header.Set("Content-Type", req.ContentType)
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, r)
-	body := bytes.TrimSpace(rec.Body.Bytes())
-	if rec.Code == http.StatusNotModified {
-		require.Empty(t, body, "%s %s answered 304 with a body", req.Method, target)
+	return viewed
+}
+
+// wireRecorder records exchanges through a binding, keeping each in the
+// order it was sent: a replay reproduces the recording only in that order.
+type wireRecorder struct {
+	t       *testing.T
+	binding exchangetest.Binding
+	// exchanges are the named exchanges, the fixture's Exchanges.
+	exchanges map[string]exchangetest.Exchange
+	// sequence is every exchange sent, in order.
+	sequence []exchangetest.Exchange
+}
+
+// send sends req through the binding and returns it with the answer,
+// appended to the sequence as name.
+func (r *wireRecorder) send(name string, req exchangetest.Request) exchangetest.Exchange {
+	r.t.Helper()
+	res, err := exchangetest.Record(r.t.Context(), r.binding, req)
+	require.NoError(r.t, err, name)
+	if res.Status == http.StatusNotModified || res.Status == http.StatusNoContent {
+		require.Empty(r.t, res.Body, "%s: answered %d with a body", name, res.Status)
 	} else {
-		require.True(t, json.Valid(body), "%s %s answered %d %s", req.Method, target, rec.Code, rec.Body)
+		require.NotEmpty(r.t, res.Body, "%s: answered %d with no body", name, res.Status)
 	}
-	call := wireCall{Request: req, Response: wireResponse{
-		Status: rec.Code, ContentType: rec.Header().Get("Content-Type"), Body: body,
-	}}
-	etag := rec.Header().Get("ETag")
-	if etag != "" {
-		call.Response.Header = map[string]string{"ETag": etag}
-	}
-	return call
+	ex := exchangetest.Exchange{Name: name, Request: req, Response: res}
+	r.sequence = append(r.sequence, ex)
+	return ex
+}
+
+// record is send, the exchange kept as one of the fixture's named
+// exchanges.
+func (r *wireRecorder) record(name string, req exchangetest.Request) exchangetest.Exchange {
+	r.t.Helper()
+	ex := r.send(name, req)
+	r.exchanges[name] = ex
+	return ex
 }
 
 // listGET is the GET of the list q's parameters ask for.
-func listGET(q url.Values) wireRequest {
-	request := wireRequest{Method: http.MethodGet, Path: "/wire_items", Query: q}
+func listGET(q url.Values) exchangetest.Request {
+	request := exchangetest.Request{Method: http.MethodGet, Path: "/wire_items", Query: q}
 	return request
 }
 
@@ -395,7 +360,7 @@ const (
 )
 
 // pageOf decodes the page of a list call.
-func pageOf(t *testing.T, c wireCall) filter.Page[wireItem] {
+func pageOf(t *testing.T, c exchangetest.Exchange) filter.Page[wireItem] {
 	t.Helper()
 	require.Equal(t, http.StatusOK, c.Response.Status, "%s", c.Response.Body)
 	var page filter.Page[wireItem]
@@ -403,9 +368,8 @@ func pageOf(t *testing.T, c wireCall) filter.Page[wireItem] {
 	return page
 }
 
-func buildSDKWire(t *testing.T, b sqlBackend) []byte {
+func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) {
 	t.Helper()
-	h := wireServer(t, wireDB(t, b))
 	wire := sdkWire{
 		Params: map[string]string{
 			"ParamFilter": filter.ParamFilter, "ParamSort": filter.ParamSort, "ParamCursor": filter.ParamCursor,
@@ -416,8 +380,9 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 		},
 		PageSize:  2,
 		Sort:      "name",
-		Exchanges: map[string]wireCall{},
+		Exchanges: map[string]exchangetest.Exchange{},
 	}
+	rec := &wireRecorder{t: t, binding: exchangetest.Handler(wireServer(t, wireDB(t, b))), exchanges: wire.Exchanges}
 
 	pageSize := strconv.Itoa(wire.PageSize)
 	walk := url.Values{
@@ -431,7 +396,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 	}
 	for q, n := walk, 0; ; n++ {
 		require.Less(t, n, 10, "walk did not terminate")
-		call := record(t, h, listGET(q))
+		call := rec.send("list["+strconv.Itoa(n)+"]", listGET(q))
 		wire.List = append(wire.List, call)
 		page := pageOf(t, call)
 		if !page.PageInfo.HasNextPage {
@@ -442,21 +407,21 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 	require.Len(t, wire.List, 3)
 
 	// The page before the walk's second: its start cursor seeks backwards.
-	wire.Exchanges["list_backward"] = record(t, h, listGET(from(pageOf(t, wire.List[1]).PageInfo.StartCursor)))
+	rec.record("list_backward", listGET(from(pageOf(t, wire.List[1]).PageInfo.StartCursor)))
 
 	filtered := url.Values{
 		filter.ParamFilter: {wireNotEcho}, filter.ParamSort: {"-name"},
 		filter.ParamPageSize: {pageSize}, filter.ParamIncludeTotal: {"true"},
 	}
-	wire.Exchanges["list_total"] = record(t, h, listGET(filtered))
+	rec.record("list_total", listGET(filtered))
 	body := json.RawMessage(`{"filter":` + wireNotEcho + `,"sort":"-name","page_size":` + pageSize + `,"include_total":true}`)
-	wire.Exchanges["list_post"] = record(t, h, wireRequest{Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json", Body: body})
+	rec.record("list_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: body})
 
 	// The same list under a field mask: each item has the masked members
 	// only, and the page info is the unmasked list's.
 	masked := maps.Clone(filtered)
 	masked.Set(filter.ParamFields, "name")
-	wire.Exchanges["list_masked"] = record(t, h, listGET(masked))
+	rec.record("list_masked", listGET(masked))
 	var maskedPage struct{ Items []map[string]any }
 	require.NoError(t, json.Unmarshal(wire.Exchanges["list_masked"].Response.Body, &maskedPage))
 	require.NotEmpty(t, maskedPage.Items)
@@ -471,9 +436,9 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 		filter.ParamSort: {wire.Sort}, filter.ParamPageSize: {pageSize},
 		filter.ParamExpand: {"parts"}, filter.ExpandFieldsParam("parts"): {"state"},
 	}
-	wire.Exchanges["list_expanded"] = record(t, h, listGET(expanded))
+	rec.record("list_expanded", listGET(expanded))
 	expandedBody := json.RawMessage(`{"sort":"` + wire.Sort + `","page_size":` + pageSize + `,"expand":["parts"],"` + filter.ExpandFieldsParam("parts") + `":["state"]}`)
-	wire.Exchanges["list_expanded_post"] = record(t, h, wireRequest{Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json", Body: expandedBody})
+	rec.record("list_expanded_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: expandedBody})
 	require.JSONEq(t, string(wire.Exchanges["list_expanded"].Response.Body), string(wire.Exchanges["list_expanded_post"].Response.Body))
 	var expandedPage struct {
 		Relations map[string]map[string][]string `json:"_relations"`
@@ -490,35 +455,39 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 		filter.ParamFilter: {wireNoRow}, filter.ParamIncludeTotal: {"true"},
 		filter.ParamInclude: {"tags"}, filter.ParamFacets: {"name"},
 	}
-	wire.Exchanges["list_empty"] = record(t, h, listGET(none))
+	rec.record("list_empty", listGET(none))
 	require.Contains(t, string(wire.Exchanges["list_empty"].Response.Body), `"items":[]`)
 
-	facets := listGET(url.Values{filter.ParamFilter: {wireNotEcho}, filter.ParamFacets: {"name"}})
-	facets.Method = http.MethodOptions
-	wire.Exchanges["facets"] = record(t, h, facets)
-	wire.Exchanges["error"] = record(t, h, listGET(url.Values{filter.ParamFilter: {wireUnknown}}))
-	wire.Exchanges["schema"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/wire_items/schema"})
-	wire.Exchanges["schemas"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/schemas"})
-	wire.Exchanges["schema_not_found"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/gadgets/schema"})
+	// Facets ride the list: page_size=0 reads no rows, only the facets,
+	// by GET and by the body form.
+	rec.record("facets", listGET(url.Values{filter.ParamFilter: {wireNotEcho}, filter.ParamFacets: {"name"}, filter.ParamPageSize: {"0"}}))
+	facetsBody := json.RawMessage(`{"filter":` + wireNotEcho + `,"facets":["name"],"page_size":0}`)
+	rec.record("facets_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: facetsBody})
+	require.JSONEq(t, string(wire.Exchanges["facets"].Response.Body), string(wire.Exchanges["facets_post"].Response.Body))
+	require.Contains(t, string(wire.Exchanges["facets"].Response.Body), `"items":[]`)
+	rec.record("error", listGET(url.Values{filter.ParamFilter: {wireUnknown}}))
+	rec.record("schema", exchangetest.Request{Method: http.MethodGet, Path: "/schemas/wire_items"})
+	rec.record("schemas", exchangetest.Request{Method: http.MethodGet, Path: "/schemas"})
+	rec.record("schema_not_found", exchangetest.Request{Method: http.MethodGet, Path: "/schemas/gadgets"})
 	// A request's view: its own document, with its own revision, and a
 	// conditional GET of the base document by the revision it was served
 	// with, answered 304.
-	wire.Exchanges["schema_view"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/wire_items/schema", Header: map[string]string{wireViewHeader: "env"}})
+	rec.record("schema_view", exchangetest.Request{Method: http.MethodGet, Path: "/schemas/wire_items", Header: map[string]string{wireViewHeader: "env"}})
 	etag := wire.Exchanges["schema"].Response.Header["ETag"]
 	require.NotEmpty(t, etag)
 	require.NotEqual(t, etag, wire.Exchanges["schema_view"].Response.Header["ETag"], "a view has the revision of the paths it declares")
-	wire.Exchanges["schema_not_modified"] = record(t, h, wireRequest{Method: http.MethodGet, Path: "/wire_items/schema", Header: map[string]string{"If-None-Match": etag}})
+	rec.record("schema_not_modified", exchangetest.Request{Method: http.MethodGet, Path: "/schemas/wire_items", Header: map[string]string{"If-None-Match": etag}})
 
-	// Patches last: they change the rows the lists read.
-	wire.Exchanges["patch"] = record(t, h, wireRequest{Method: http.MethodPatch, Path: "/wire_items/b", ContentType: "application/json", Body: json.RawMessage(`{"labels":{"env":"prod"}}`)})
-	wire.Exchanges["patch_many"] = record(t, h, wireRequest{
+	// Patches next: they change the rows the lists read.
+	rec.record("patch", exchangetest.Request{Method: http.MethodPatch, Path: "/wire_items/b", ContentType: "application/json", Body: json.RawMessage(`{"labels":{"env":"prod"}}`)})
+	rec.record("patch_many", exchangetest.Request{
 		Method: http.MethodPatch, Path: "/wire_items", Query: url.Values{"id[]": {"d", "zz"}},
 		ContentType: "application/json", Body: json.RawMessage(`{"labels":{"env":"test"}}`),
 	})
 	// The row keyed (w1, a/b): a segment per key column, each escaped on
 	// its own, so the SKU's slash stays in its segment.
 	item := url.PathEscape("w1") + "/" + url.PathEscape("a/b")
-	wire.Exchanges["patch_composite_key"] = record(t, h, wireRequest{
+	rec.record("patch_composite_key", exchangetest.Request{
 		Method: http.MethodPatch, Path: "/wire_stock/" + item, ContentType: "application/json", Body: json.RawMessage(`{"qty":3}`),
 	})
 	// After the patches, which gave b and d an env: a list through the view
@@ -527,31 +496,130 @@ func buildSDKWire(t *testing.T, b sqlBackend) []byte {
 		filter.ParamFilter: {`{"labels.env":{"$in":["prod","test"]}}`}, filter.ParamSort: {"-labels.env"}, filter.ParamFacets: {"labels.env"},
 	})
 	byEnv.Header = map[string]string{wireViewHeader: "env"}
-	wire.Exchanges["list_view"] = record(t, h, byEnv)
+	rec.record("list_view", byEnv)
 	require.Equal(t, []string{"d", "b"}, quarrytest.ItemIDs(pageOf(t, wire.Exchanges["list_view"]).Items, func(it wireItem) string { return it.ID }))
 
-	for name, call := range wire.Exchanges {
-		wantStatus := http.StatusOK
-		switch name {
-		case "error":
-			wantStatus = http.StatusUnprocessableEntity
-		case "schema_not_found":
-			wantStatus = http.StatusNotFound
-		case "schema_not_modified":
-			wantStatus = http.StatusNotModified
-		}
-		require.Equal(t, wantStatus, call.Response.Status, "%s: %s", name, call.Response.Body)
+	recordWireWrites(rec)
+
+	wantStatus := map[string]int{
+		"error": http.StatusUnprocessableEntity, "schema_not_found": http.StatusNotFound, "schema_not_modified": http.StatusNotModified,
+		"get_not_modified": http.StatusNotModified, "get_not_found": http.StatusNotFound,
+		"create": http.StatusCreated, "create_many": http.StatusCreated, "create_conflict": http.StatusConflict,
+		"replace_stale": http.StatusPreconditionFailed, "patch_minimal": http.StatusNoContent, "preference_refused": http.StatusBadRequest,
 	}
-	require.Equal(t, []string{"error", "facets", "list_backward", "list_empty", "list_expanded", "list_expanded_post", "list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "schema", "schema_not_found", "schema_not_modified", "schema_view", "schemas"},
-		slices.Sorted(maps.Keys(wire.Exchanges)))
-	var stocked quarryhttp.PatchAnswer[wireStock]
+	for name, call := range wire.Exchanges {
+		want, ok := wantStatus[name]
+		if !ok {
+			want = http.StatusOK
+		}
+		require.Equal(t, want, call.Response.Status, "%s: %s", name, call.Response.Body)
+		require.Contains(t, call.Response.Header["Vary"], "Prefer", "%s: every answer varies by Prefer", name)
+	}
+	require.Equal(t, []string{
+		"create", "create_conflict", "create_many", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
+		"get", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_expanded", "list_expanded_post",
+		"list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
+		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified",
+		"schema_view", "schemas",
+	}, slices.Sorted(maps.Keys(wire.Exchanges)))
+	requireDistinctRequests(t, wire)
+	var stocked client.PatchAnswer[wireStock]
 	require.NoError(t, json.Unmarshal(wire.Exchanges["patch_composite_key"].Response.Body, &stocked))
 	require.Equal(t, []wireStock{{WarehouseID: "w1", SKU: "a/b", Qty: 3}}, stocked.Updated, "the pair names one row")
 
 	out, err := json.MarshalIndent(wire, "", "  ")
 	require.NoError(t, err)
 	out = append(out, '\n')
-	return out
+	return out, rec.sequence
+}
+
+// requireDistinctRequests fails when two of wire's exchanges hold the same
+// request: a replay answers a request by the exchange that records it, so
+// each request must name one answer.
+func requireDistinctRequests(t *testing.T, wire sdkWire) {
+	t.Helper()
+	calls := maps.Clone(wire.Exchanges)
+	for i, call := range wire.List {
+		calls["list["+strconv.Itoa(i)+"]"] = call
+	}
+	seen := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(calls)) {
+		req := calls[name].Request
+		var body any
+		if len(req.Body) > 0 {
+			require.NoError(t, json.Unmarshal(req.Body, &body), name)
+		}
+		// json.Marshal sorts a map's members, so two requests that differ
+		// only in member order or spacing encode alike.
+		key, err := json.Marshal([]any{req.Method, req.Path, req.Query, req.Header, req.ContentType, body})
+		require.NoError(t, err, name)
+		other, ok := seen[string(key)]
+		require.False(t, ok, "%s and %s record the same request", other, name)
+		seen[string(key)] = name
+	}
+}
+
+// recordWireWrites records the reads and writes of one row the contract
+// adds, into exchanges: a get, tagged, by its ETag and under a mask; a
+// create of one row and of two, and of a key held already; a replace
+// guarded by the create's ETag, and again by that stale tag; a patch under
+// return=minimal and a preference refused under handling=strict; deletes
+// of one row and of the rows id[] names, then a get of the deleted row;
+// and a soft delete of a row keyed by two columns, restored.
+func recordWireWrites(rec *wireRecorder) {
+	t := rec.t
+	t.Helper()
+	exchanges := rec.exchanges
+	rec.record("get", exchangetest.Request{Method: http.MethodGet, Path: "/wire_items/b"})
+	etag := exchanges["get"].Response.Header["ETag"]
+	require.NotEmpty(t, etag, "a tagged row's get sends its ETag")
+	rec.record("get_masked", exchangetest.Request{Method: http.MethodGet, Path: "/wire_items/b", Query: url.Values{filter.ParamFields: {"name"}}})
+	require.Equal(t, etag, exchanges["get_masked"].Response.Header["ETag"], "a masked read carries the row's tag")
+	rec.record("get_not_modified", exchangetest.Request{Method: http.MethodGet, Path: "/wire_items/b", Header: map[string]string{"If-None-Match": etag}})
+
+	rec.record("create", exchangetest.Request{
+		Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json",
+		Body: json.RawMessage(`{"id":"f","name":"alpha","labels":{}}`),
+	})
+	created := exchanges["create"].Response.Header["ETag"]
+	require.NotEmpty(t, created)
+	require.Equal(t, "/wire_items/f", exchanges["create"].Response.Header["Location"])
+	rec.record("create_many", exchangetest.Request{
+		Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json",
+		Body: json.RawMessage(`[{"id":"g","name":"bravo","labels":{}},{"id":"h","name":"charlie","labels":{}}]`),
+	})
+	rec.record("create_conflict", exchangetest.Request{
+		Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json",
+		Body: json.RawMessage(`{"id":"f","name":"delta","labels":{}}`),
+	})
+
+	replaced := json.RawMessage(`{"id":"f","name":"bravo","labels":{"env":"dev"},"unit/si~v":"kg"}`)
+	rec.record("replace", exchangetest.Request{
+		Method: http.MethodPut, Path: "/wire_items/f", ContentType: "application/json", Body: replaced,
+		Header: map[string]string{"If-Match": created},
+	})
+	require.NotEqual(t, created, exchanges["replace"].Response.Header["ETag"], "the replace moved the row's tag")
+	rec.record("replace_stale", exchangetest.Request{
+		Method: http.MethodPut, Path: "/wire_items/f", ContentType: "application/json",
+		Body:   json.RawMessage(`{"id":"f","name":"charlie","labels":{},"unit/si~v":null}`),
+		Header: map[string]string{"If-Match": created},
+	})
+	rec.record("patch_minimal", exchangetest.Request{
+		Method: http.MethodPatch, Path: "/wire_items/f", ContentType: "application/json", Body: json.RawMessage(`{"name":"delta"}`),
+		Header: map[string]string{"Prefer": "return=minimal"},
+	})
+	rec.record("preference_refused", exchangetest.Request{
+		Method: http.MethodPatch, Path: "/wire_items/f", ContentType: "application/json", Body: json.RawMessage(`{"name":"echo"}`),
+		Header: map[string]string{"Prefer": "handling=strict, respond-async"},
+	})
+
+	rec.record("delete", exchangetest.Request{Method: http.MethodDelete, Path: "/wire_items/f"})
+	rec.record("delete_many", exchangetest.Request{Method: http.MethodDelete, Path: "/wire_items", Query: url.Values{"id[]": {"g", "zz"}}})
+	rec.record("get_not_found", exchangetest.Request{Method: http.MethodGet, Path: "/wire_items/f"})
+
+	item := url.PathEscape("w2") + "/" + url.PathEscape("a/b")
+	rec.record("delete_composite_key", exchangetest.Request{Method: http.MethodDelete, Path: "/wire_stock/" + item})
+	rec.record("restore_composite_key", exchangetest.Request{Method: http.MethodPost, Path: "/wire_stock/" + item + "/restore"})
 }
 
 // A facet's statement names the field by its external name, which is no

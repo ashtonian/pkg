@@ -132,7 +132,6 @@ func (rel Relation) limitOfExpansion() int {
 // grouped by the owner's key as every include is.
 func (r *resourceCore) newExpansion(field *filter.FieldSchema, rel Relation) *expansion {
 	read := *field
-	read.Includable = true
 	if rel.kind == core.BelongsTo {
 		rs := field.Relation
 		kc := r.keyColumns()
