@@ -32,7 +32,7 @@ import (
 // Name is the provider's name in configuration (quarry.Provider.Name).
 const Name = "postgres"
 
-// savepoint names the savepoint an update takes in a caller's transaction.
+// savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrypgx_update"
 
 // Option configures New.
@@ -69,7 +69,7 @@ func ContainmentMaxValues(n int) Option {
 }
 
 // SettleTimeout bounds each statement that settles a transaction past the
-// caller's cancellation: an update's COMMIT, ROLLBACK, RELEASE SAVEPOINT
+// caller's cancellation: a write's COMMIT, ROLLBACK, RELEASE SAVEPOINT
 // and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
 // failed. It must be positive; the default is quarry.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {

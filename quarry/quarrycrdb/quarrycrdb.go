@@ -15,11 +15,11 @@
 // update keeps its guarantees too, its targets locked as it reads them.
 // CockroachDB aborts a transaction that conflicts with another (SQLSTATE
 // 40001, quarry.ErrSerialization), which READ COMMITTED makes rare by
-// retrying the statement itself. An update in a transaction of its own runs
+// retrying the statement itself. A write in a transaction of its own runs
 // again from its start on 40001 alone, under a bounded, jittered backoff
 // (RetryPolicy), until it commits, fails otherwise or runs out of attempts;
 // a COMMIT whose outcome is unknown (quarry.ErrCommitUnknown) is never run
-// again, as the update may have been applied. A list that reads one
+// again, as the write may have been applied. A list that reads one
 // snapshot in a transaction of its own (quarry.OneSnapshot) runs again under
 // the same policy on 40001 at any of its statements, its COMMIT included,
 // and on a COMMIT whose outcome is unknown: a SERIALIZABLE read holds only
@@ -51,7 +51,7 @@ import (
 // Name is the provider's name in configuration (quarry.Provider.Name).
 const Name = "cockroachdb"
 
-// savepoint names the savepoint an update takes in a caller's transaction.
+// savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrycrdb_update"
 
 // The default retry policy (RetryPolicy).
@@ -61,7 +61,7 @@ const (
 	DefaultRetryBackoffMax = time.Second
 )
 
-// RetryPolicy bounds how a transaction of the provider's own, an update's
+// RetryPolicy bounds how a transaction of the provider's own, a write's
 // or a one-snapshot list's, or an application's run by
 // quarry.Provider.Transact, runs again after CockroachDB aborted it to keep
 // transactions serializable (quarry.ErrSerialization), or, for a list, after
@@ -213,7 +213,7 @@ func ContainmentMaxValues(n int) Option {
 }
 
 // SettleTimeout bounds each statement that settles a transaction past the
-// caller's cancellation: an update's COMMIT, ROLLBACK, RELEASE SAVEPOINT
+// caller's cancellation: a write's COMMIT, ROLLBACK, RELEASE SAVEPOINT
 // and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
 // failed. It must be positive; the default is quarry.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
@@ -232,7 +232,7 @@ func CatalogTimeout(d time.Duration) Option {
 	return option
 }
 
-// Retries sets how an update, or a one-snapshot list, in a transaction of
+// Retries sets how a write, or a one-snapshot list, in a transaction of
 // its own, and a quarry.Provider.Transact function, runs again after a
 // serialization failure, and a list after a COMMIT whose outcome is unknown
 // too (RetryPolicy). The default is

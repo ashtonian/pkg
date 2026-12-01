@@ -75,9 +75,10 @@ type options struct {
 // Observer reports every part the provider runs to o, as the SQL
 // providers report their statements (quarry.Observer): a list's page (its
 // one pass, which counts too), facets, include and expand; an update's
-// current, owner and relations; the begin, commit and rollback of the
-// write an update runs in, or the savepoint and rollback to savepoint of
-// the transaction it runs in; and the begin, commit and rollback of a
+// current, owner and relations; a create's insert; a hard delete's delete
+// and relations; the begin, commit and rollback of the write each runs
+// in, or the savepoint and rollback to savepoint of the transaction it
+// runs in; and the begin, commit and rollback of a
 // transaction the provider began (quarry.Provider.Begin). The commit and
 // rollback of a transaction the application began and wrapped (Tx) are
 // its own, and not reported. Without it nothing is reported, at the cost

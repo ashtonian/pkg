@@ -1,7 +1,7 @@
 // Package pgxconn is the transport quarry's pgx providers share (quarrypgx,
 // quarrycrdb): a pgx pool or transaction as the connection the SQL executor
 // sends its statements on (internal/sqlexec). The statements of one step go
-// in one pgx batch, one round trip; an update runs in a transaction of its
+// in one pgx batch, one round trip; a write runs in a transaction of its
 // own, or under a savepoint of the caller's; a one-snapshot list reads in a
 // read-only transaction whose BEGIN and COMMIT ride its own batches; and
 // every failure is reported as the stage it is (quarry.StatementFailed),
@@ -49,10 +49,10 @@ type Config struct {
 	// Provider is the provider's name (quarry.Provider.Name), which a
 	// capability the database refuses names (quarry.UnsupportedError).
 	Provider string
-	// Savepoint names the savepoint an update takes in a transaction Begin
+	// Savepoint names the savepoint a write takes in a transaction Begin
 	// began.
 	Savepoint string
-	// Retry runs each transaction of the database's own, an update's
+	// Retry runs each transaction of the database's own, a write's
 	// (Transact) or a one-snapshot read's (Snapshot); nil runs each once.
 	Retry Retry
 	// CatalogTimeout bounds each read of the database's catalog
@@ -78,14 +78,14 @@ type Retry func(ctx context.Context, op backend.Request, attempt Attempt) error
 // reports its failure and whether running the whole transaction again is
 // sound: whether the failure kept nothing and another run may pass. Which
 // failures those are is the transport's to say, as it knows what the
-// transaction does (updateAgain, snapshotAgain); how often and how soon to
+// transaction does (writeAgain, snapshotAgain); how often and how soon to
 // run again is the Retry's.
 type Attempt func(op backend.Request) (again bool, err error)
 
 // DB is a pgx pool as a SQL provider's database (sqlexec.DB). A request
 // takes one of its connections as its acquire stage (acquire), the one
 // stage the wait for a connection is in, so pool saturation has one name: a
-// request outside a transaction for each batch it sends, an update or a
+// request outside a transaction for each batch it sends, a write or a
 // one-snapshot list for each attempt of its transaction, Begin for the
 // transaction it begins.
 type DB struct {
@@ -164,11 +164,11 @@ func (d DB) Attempts(ctx context.Context, op backend.Request, attempt func(op ba
 	return err
 }
 
-// updateAgain reports whether an update's attempt that failed with err may
+// writeAgain reports whether a write's attempt that failed with err may
 // run again: after a serialization failure alone, which kept nothing. A
 // commit whose outcome is unknown never does, whatever it wraps, since the
-// update may have been applied.
-func updateAgain(err error) bool {
+// write may have been applied.
+func writeAgain(err error) bool {
 	ok := errors.Is(err, quarry.ErrSerialization) && !errors.Is(err, quarry.ErrCommitUnknown)
 	return ok
 }
@@ -177,7 +177,7 @@ func updateAgain(err error) bool {
 // with err may run again: after a serialization failure at any of its
 // statements, its COMMIT included, or a COMMIT whose outcome is unknown.
 // Its reads hold only once its COMMIT has succeeded, and it wrote nothing
-// another run could apply twice, unlike an update.
+// another run could apply twice, unlike a write.
 func snapshotAgain(err error) bool {
 	ok := errors.Is(err, quarry.ErrSerialization) || errors.Is(err, quarry.ErrCommitUnknown)
 	return ok
@@ -194,10 +194,10 @@ func snapshotAgain(err error) bool {
 // transaction back on its way out, and a connection still in it (a
 // rollback that failed) goes back to the pool, which discards it, so no
 // transaction stays open. The retry (Config.Retry) runs apply again after a
-// serialization failure alone (updateAgain), each attempt on a connection
+// serialization failure alone (writeAgain), each attempt on a connection
 // and in a transaction of its own, released before the next.
 func (d DB) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
-	err := d.attempts(ctx, op, updateAgain, func(op backend.Request) error {
+	err := d.attempts(ctx, op, writeAgain, func(op backend.Request) error {
 		err := d.transact(ctx, op, settle, apply)
 		return err
 	})
@@ -358,7 +358,7 @@ func (d DB) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, error) {
 // on a connection it takes (acquire) and holds until Commit or Rollback:
 // pgx reads ctx for the wait and the BEGIN alone. A connection whose BEGIN
 // failed, or that the observer's panic keeps from the caller, goes back to
-// the pool, which discards one still in a transaction. An update in the
+// the pool, which discards one still in a transaction. A write in the
 // transaction runs under the database's savepoint.
 func (d DB) BeginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions) (sqlexec.Tx, error) {
 	conn, err := d.acquire(ctx, op)
@@ -388,8 +388,8 @@ func (d DB) BeginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions)
 }
 
 // NewTx is tx, a transaction of the application's own on a provider's
-// pool, as a SQL provider's transaction: an update in it runs under
-// savepoint, released once the update succeeds and rolled back to
+// pool, as a SQL provider's transaction: a write in it runs under
+// savepoint, released once the write succeeds and rolled back to
 // otherwise. Its connection is the application's to release.
 func NewTx(tx pgx.Tx, savepoint string) sqlexec.Tx {
 	t := transaction{tx: tx, savepoint: savepoint}
@@ -398,8 +398,8 @@ func NewTx(tx pgx.Tx, savepoint string) sqlexec.Tx {
 
 // transaction is a transaction on a provider's pool: one BeginTx began on
 // conn, which goes back to the pool once the transaction settles, or the
-// application's (NewTx) or an update's own (DB.Transact), whose connection
-// is not the transaction's to release (conn nil). An update in it runs
+// application's (NewTx) or a write's own (DB.Transact), whose connection
+// is not the transaction's to release (conn nil). A write in it runs
 // under savepoint.
 type transaction struct {
 	tx        pgx.Tx

@@ -29,7 +29,7 @@ import (
 // setting whichever way the Config was built.
 type Config struct {
 	DSN                  string        `koanf:"dsn" sensitive:"true" desc:"PostgreSQL connection string: a postgres:// URL or a keyword/value string; required when the application runs on PostgreSQL"`
-	SettleTimeout        time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: an update's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
+	SettleTimeout        time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: a write's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
 	CatalogTimeout       time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks what the resources declare of their columns, unique constraints and has-many rules (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
 	SkipCatalogCheck     bool          `koanf:"skip_catalog_check" default:"false" desc:"Read no constraint from the catalog, for a role that cannot inspect the schema's indexes: no declared unique constraint or has-many rule is checked, and a violation of the key is not told from one of another unique constraint (SkipCatalogCheck)"`
 	Collation            string        `koanf:"collation" default:"pg_c_utf8" validate:"oneof=pg_c_utf8 C" desc:"Code-point collation string sorts and ranges compile under: pg_c_utf8 (PostgreSQL 17+) or C (PostgreSQL 14 to 16)"`

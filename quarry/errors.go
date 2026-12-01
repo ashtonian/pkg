@@ -50,9 +50,9 @@ var ErrNoSuchKey = errors.New("no key of the key columns has this text")
 // server's mistake, never the request's.
 var ErrTenantInvalid = errors.New("Scope.Tenant is not a value of the tenant column's type")
 
-// ErrTenantRequired is a list of a tenant-scoped resource built with
-// neither Scope.Tenant nor Scope.Governance, or an update or a create
-// without Scope.Tenant. It is the server's mistake, never the request's.
+// ErrTenantRequired is a list or a get of a tenant-scoped resource built
+// with neither Scope.Tenant nor Scope.Governance, or a write without
+// Scope.Tenant. It is the server's mistake, never the request's.
 var ErrTenantRequired = errors.New("a tenant-scoped resource needs Scope.Tenant")
 
 // ErrNoTarget is an update built without keys or a non-empty filter.

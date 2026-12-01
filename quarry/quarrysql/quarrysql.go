@@ -88,10 +88,10 @@
 // A statement on a connection without the functions fails with SQLite's
 // "no such function: parse_decimal" rather than comparing a rounded double.
 //
-// SQLite has no row lock: an update that reads before it writes (a
+// SQLite has no row lock: a write that reads before it writes (a
 // SkipUnchanged plan's Current, a batch's preimages) holds its targets only
 // while it holds the write lock from its read to its write. The provider
-// begins the transactions it settles itself, an update's own and
+// begins the transactions it settles itself, a write's own and
 // Provider.Begin's, with BEGIN IMMEDIATE, which takes the lock as the
 // transaction begins, waiting for it up to the connection's busy timeout,
 // whatever mode the connection string names. database/sql begins an
@@ -123,7 +123,7 @@ import (
 // Name is the provider's name in configuration (quarry.Provider.Name).
 const Name = "sqlite"
 
-// savepoint names the savepoint an update takes in a caller's transaction.
+// savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrysql_update"
 
 // Option configures New.
@@ -139,7 +139,7 @@ type options struct {
 	readerSet bool
 }
 
-// SettleTimeout bounds each statement that settles an update in a
+// SettleTimeout bounds each statement that settles a write in a
 // transaction the resource is scoped to (quarry.Resource.In): RELEASE
 // SAVEPOINT and ROLLBACK TO SAVEPOINT. It must be positive; the default is
 // quarry.DefaultSettleTimeout. The COMMIT or ROLLBACK of a transaction the

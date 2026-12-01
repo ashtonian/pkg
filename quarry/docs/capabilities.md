@@ -191,7 +191,7 @@ A resource's updates ([resource updates](patches.md#resource-updates)). An updat
 
 ## Scopes and policies
 
-What a request's `quarry.Scope` holds a list or an update to: its tenant, its deleted rows and the server's policies ([policy constraints](queries.md#policy-constraints)). The memory provider evaluates no SQL, so it refuses a policy holding raw SQL.
+What a request's `quarry.Scope` holds a list or a write to: its tenant, its deleted rows and the server's policies ([policy constraints](queries.md#policy-constraints)). The memory provider evaluates no SQL, so it refuses a policy holding raw SQL.
 
 <!-- BEGIN rendered capabilities-scopes: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
 
