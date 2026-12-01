@@ -60,8 +60,12 @@ case $ready_seconds in
 '' | *[!0-9]* | 0) echo "$name: --ready-seconds must be a positive integer, got '$ready_seconds'" >&2 && exit 2 ;;
 esac
 case $gc_ttl_seconds in
-'' | *[!0-9]* | 0) echo "$name: --gc-ttl-seconds must be a positive integer, got '$gc_ttl_seconds'" >&2 && exit 2 ;;
+'' | *[!0-9]*) echo "$name: --gc-ttl-seconds must be a positive integer, got '$gc_ttl_seconds'" >&2 && exit 2 ;;
 esac
+if ! [ "$gc_ttl_seconds" -gt 0 ] 2>/dev/null || ! [ "$gc_ttl_seconds" -le 2147483647 ] 2>/dev/null; then
+	echo "$name: --gc-ttl-seconds must be from 1 to 2147483647, got '$gc_ttl_seconds'" >&2
+	exit 2
+fi
 # CockroachDB's database is named in SQL, unquoted.
 case $engine:$user in
 cockroachdb:*[!a-z0-9_]*) echo "$name: --user must be lower-case letters, digits and underscores, got '$user'" >&2 && exit 2 ;;

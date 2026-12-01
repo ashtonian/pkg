@@ -113,7 +113,7 @@ class DBUp(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e ALTER DATABASE quarry CONFIGURE ZONE USING gc.ttlseconds = 300",
                       calls)
-        for seconds in ("0", "-1", "ten", ""):
+        for seconds in ("0", "00", "-1", "ten", "", "2147483648", "999999999999999999999999"):
             with self.subTest(seconds=seconds):
                 result, calls = self.run_script(engine="cockroachdb", extra=("--gc-ttl-seconds", seconds))
                 self.assertEqual(result.returncode, 2, result.stderr)

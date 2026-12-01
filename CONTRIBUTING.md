@@ -699,7 +699,7 @@ Quarry requires Go 1.27 and publishes as `github.com/ashtonian/pkg/quarry`, with
 | `QUARRY_CRDB_PORT` | `56257` | Make variable: the node's SQL port on 127.0.0.1 |
 | `QUARRY_CRDB_MEMORY` | `2g` | Make variable: the container's memory limit (docker's `--memory`) |
 | `QUARRY_CRDB_READY_SECONDS` | `120` | Make variable: how many seconds from the container's start `quarry-cockroach-up` waits for the node to serve SQL and hold the database |
-| `QUARRY_CRDB_GC_TTL_SECONDS` | `600` | Make variable: positive retention in seconds for dropped data and schema descriptors in the test database; applied before the server is reported ready |
+| `QUARRY_CRDB_GC_TTL_SECONDS` | `600` | Make variable: retention in seconds (integer, 1–2147483647) for dropped data and schema descriptors in the test database; applied before the server is reported ready |
 
 - **`<name>: stopped while starting: exited (exit code 137)`**: the container ran out of memory; raise `QUARRY_CRDB_MEMORY`.
 - **`<name>: not ready after Ns`**, then the log: the node was still starting, or `CREATE DATABASE` failed; the log says which. Raise `QUARRY_CRDB_READY_SECONDS` on a loaded host.
