@@ -117,8 +117,6 @@ class ReleaseChecks(unittest.TestCase):
             ("tools/doccheck/check.go",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
             ("tools/release-please/first-parent.mjs",): ["release-please-check"],
-            # The API comparer, which the stability check's tests build.
-            ("tools/apicompat/compare.go",): ["tool-check", "release-please-check", "docs-check"],
             ("tools/check-pnpm.mjs", "tools/check-pnpm.test.mjs"): ["release-please-check"],
             ("tools/check-quarry-sdk-release.sh",): [],
             ("CONTRIBUTING.md", "README.md"): [],

@@ -274,23 +274,15 @@ function branchSummaries({ mergeOf, branchCommits = new Map(), revertedWithin = 
   return summaries;
 }
 
-// commitsByPath lists commits in each release path of repositoryConfig as
-// release-please does before cutting each path's list at its last release:
-// by their files, with its own split and exclude-paths rules, the root path
-// listing every commit.
-export function commitsByPath(commits, repositoryConfig) {
+// touchingByPath maps each release path to the branch commits release-please
+// would list there by their files: its own split and exclude-paths rules.
+function touchingByPath({ branchCommits = new Map() }, repositoryConfig) {
+  const commits = [...branchCommits].map(([sha, { files }]) => ({ sha, message: '', files }));
   const paths = Object.keys(repositoryConfig);
   const split = new CommitSplit({ includeEmpty: true, packagePaths: paths }).split(commits);
   const byPath = {};
   for (const path of paths) byPath[path] = path === ROOT_PROJECT_PATH ? commits : split[path] ?? [];
-  return new CommitExclude(repositoryConfig).excludeCommits(byPath);
-}
-
-// touchingByPath maps each release path to the branch commits release-please
-// would list there by their files.
-function touchingByPath({ branchCommits = new Map() }, repositoryConfig) {
-  const commits = [...branchCommits].map(([sha, { files }]) => ({ sha, message: '', files }));
-  const kept = commitsByPath(commits, repositoryConfig);
+  const kept = new CommitExclude(repositoryConfig).excludeCommits(byPath);
   return new Map(Object.entries(kept).map(([path, list]) => [path, new Set(list.map(commit => commit.sha))]));
 }
 

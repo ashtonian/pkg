@@ -206,8 +206,6 @@ quarrypgx/contract.go:21:84: cannot use [releaseMajor][releaseMinor][releasePatc
 
 Here quarrypgx 0.18.0 meets quarry 0.19.0: move both to one release. Dependabot updates them as one group.
 
-What a release may change, and what it keeps for databases and clients, is quarry's [stability policy](../docs/stability.md).
-
 ## Operations
 
 - *Health*: `Database.Ping` for readiness; the pool's health check closes expired connections every `health_check_period`.

@@ -221,8 +221,6 @@ quarry and its provider modules release together, at one version: require `quarr
 
 The CI job `quarry-cockroach` runs the integration tests and the corpus on CockroachDB v26.4.1, the release `make quarry-cockroach-up` pins by digest.
 
-What a release may change, and what it keeps for databases and clients, is quarry's [stability policy](../docs/stability.md).
-
 ## Operations
 
 - *Health*: `Database.Ping` for readiness; the pool's health check closes expired connections every `health_check_period`.

@@ -19,9 +19,6 @@ import os
 from pathlib import Path
 
 ARCHIVE_TOOLING = "tools/modarchive/"
-# The API comparer the release-notes workflow's api job builds; its check's
-# tests build it too.
-API_TOOLING = "tools/apicompat/"
 # Make targets in the order release-check runs them, with the trees each reads.
 CHECKS = {
     "gitx-release-check": ("gitx/",),
@@ -36,13 +33,13 @@ CHECKS = {
     "quarryclient-release-check": ("quarry/client/quarryclient/", "tools/check-quarryclient-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
-    "tool-check": (ARCHIVE_TOOLING, API_TOOLING),
+    "tool-check": (ARCHIVE_TOOLING,),
     # With the pnpm contract every pnpm project keeps, which it runs and tests.
-    "release-please-check": ("tools/release-please/", "tools/check-pnpm", API_TOOLING),
+    "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
     # The documentation check reads every module's Markdown, API and comments,
     # the workspace's and those kept out of it.
     "docs-check": ("config/", "gitx/", "gowalker/", "httpx/", "jsonvalue/", "onepassword/", "quarry/", "process/",
-                   "state/", "tools/doccheck/", "tools/modarchive/", API_TOOLING),
+                   "state/", "tools/doccheck/", "tools/modarchive/"),
 }
 # Modules nested in another module's directory are not part of its archive,
 # nor of a replacement by its directory.

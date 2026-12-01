@@ -16,9 +16,8 @@ import (
 )
 
 // envelopeBaseline is the file that records the wire envelopes: by envelope,
-// each member's path and the JSON types it takes. The release-notes
-// workflow's api job holds it to quarry's latest release (docs/stability.md,
-// Tier 1).
+// each member's path and the JSON types it takes. Clients decode these, so a
+// change to the file is one review sees.
 const envelopeBaseline = "testdata/wire_envelopes.json"
 
 // recordedExchange is one request of testdata/sdk_wire.json and the answer a
@@ -196,9 +195,7 @@ func recordedEnvelopes(t *testing.T) map[string]map[string][]string {
 }
 
 // The recorded exchanges' envelopes are the baseline's, so a change to one
-// changes the baseline in the same change, where review sees it. The api job
-// refuses a change that drops a member a release recorded or changes its
-// JSON types.
+// changes the baseline in the same change, where review sees it.
 func TestWireEnvelopes_MatchTheirBaseline(t *testing.T) {
 	got := recordedEnvelopes(t)
 	for envelope := range envelopeLayouts() {
@@ -242,7 +239,7 @@ func TestWireEnvelopes_MatchTheirBaseline(t *testing.T) {
 	slices.Sort(dropped)
 	slices.Sort(retyped)
 	slices.Sort(added)
-	assert.Empty(t, dropped, "%s records these members and no exchange shows them: record an exchange that does; the api job refuses dropping a member a release recorded", envelopeBaseline)
-	assert.Empty(t, retyped, "these members' JSON types differ from %s's: record them with -update; the api job refuses changing a member a release recorded", envelopeBaseline)
+	assert.Empty(t, dropped, "%s records these members and no exchange shows them: record an exchange that does, or record their removal with -update", envelopeBaseline)
+	assert.Empty(t, retyped, "these members' JSON types differ from %s's: record them with -update", envelopeBaseline)
 	assert.Empty(t, added, "%s lacks these members: record them with go test -tags=unit -run TestWireEnvelopes -update", envelopeBaseline)
 }

@@ -159,7 +159,7 @@ A generator emits, per resource, from its schema document (`Schema`):
 
 The routes are the server application's (the TypeScript SDK's [server contract](../sdk/ts/README.md#server-contract) lists the ones quarry serves): send `ListParams.Values` on a GET of the collection's path, or `ListParams.Body` as a POST when the URL would be too long; the facets as an OPTIONS with the same parameters; a patch as a PATCH of the collection's path, a slash and `ItemPath`. Decode a 2xx answer into its type and any other with `DecodeError`. [`quarry/client/quarryclient`](quarryclient/README.md) does all of that over an httpx client, so a generated SDK binds each resource to a `quarryclient.Client` instead of sending requests itself ([its generator notes](quarryclient/README.md#for-generated-sdks)). The generated code then re-declares no wire type and imports no quarry server package.
 
-The module releases with quarry, at quarry's version, as `quarry/client/quarryclient` does: a client and the server it was generated against share a release. What holds them together across releases is the wire, which both sides' tests pin to the exchanges quarry records, and the schema document's `version`: regenerate when it changes. The wire changes only by adding ([stability](../docs/stability.md)).
+The module releases with quarry, at quarry's version, as `quarry/client/quarryclient` does: a client and the server it was generated against share a release. What holds them together across releases is the wire, which both sides' tests pin to the exchanges quarry records, and the schema document's `version`: regenerate when it changes.
 
 ## API reference
 
