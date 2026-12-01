@@ -180,6 +180,8 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		require.Len(t, list.Schemas, 2, "the products and the suppliers")
 		assert.Equal(t, doc, list.Schemas[0])
 		assert.Equal(t, "suppliers", list.Schemas[1].Resource)
+		assert.Equal(t, []string{"list", "facets", "get", "create", "replace", "update", "delete", "restore"}, doc.Operations)
+		assert.Empty(t, list.Schemas[1].Operations, "no route serves the suppliers")
 		gadgets, err := quarryclient.NewClient[Product, Product, productPatch](apiAt(t, srv, "/api", quarryclient.Config{}), "products", quarryclient.WithSchemaName("gadgets"))
 		require.NoError(t, err)
 		_, err = gadgets.Schema(ctx)

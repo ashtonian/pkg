@@ -44,7 +44,7 @@ type Schema struct {
 	// Operations are the verbs the server serves for the resource ("list",
 	// "facets", "get", "create", "replace", "update", "delete",
 	// "restore"): offer only those. Absent for a schema the server
-	// registered without a resource.
+	// registered without a resource, and for a resource that serves none.
 	Operations []string `json:"operations,omitempty"`
 	// KeySource is where a created row's key comes from: "client" (the
 	// create body names it), "generated" or "database". Absent for a

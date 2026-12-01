@@ -353,7 +353,8 @@ type SchemaResponse struct {
 	Key []string `json:"key,omitempty"`
 	// Operations are the verbs the server serves a client for the
 	// resource (Operations), so a client or admin interface offers only
-	// those. Absent for a schema registered without a resource (Register).
+	// those. Absent for a schema registered without a resource (Register),
+	// and for a resource that serves none (Operations()).
 	Operations []Operation `json:"operations,omitempty"`
 	// KeySource is where a created row's key comes from: "client" (the
 	// create body names it), "generated" or "database". Absent for a

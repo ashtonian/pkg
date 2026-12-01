@@ -218,7 +218,7 @@ A constraint is checked row by row as each row is written, as SQLite, PostgreSQL
 
 ### Served operations
 
-`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. The default is every verb the resource serves, `list`, `facets`, `get`, `create`, `replace`, `update`, `delete` and, on a resource with a `DeletedColumn`, `restore`, in that order; the document lists the named ones in that order whatever order they were named in. `Define` refuses a verb the resource does not serve, `restore` without a `DeletedColumn` among them, and one named twice. The server's own code is not held to it.
+`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. Without the option a resource serves every verb it can, `list`, `facets`, `get`, `create`, `replace`, `update`, `delete` and, on a resource with a `DeletedColumn`, `restore`, in that order; the document lists the named ones in that order whatever order they were named in. `quarry.Operations()` names none: a resource registered for its schema document alone, such as a relation's target that no route serves, offers no verb, its document has no `operations`, and `exchange.Routes` refuses it. `Define` refuses a verb the resource does not serve, `restore` without a `DeletedColumn` among them, and one named twice. The server's own code is not held to it.
 
 ## Parser and generator options
 

@@ -291,12 +291,17 @@ func (l Limits) over(base Limits) Limits {
 
 // Operations names the verbs the resource serves a client: the schema
 // document's operations (SchemaResponse.Operations), which clients and
-// admin interfaces offer. The default is every verb the resource serves,
-// listed in servedOperations' order. Define refuses an operation the
-// resource does not serve and one named twice. Code of the application's
-// own is not held to it: the server calls every verb.
+// admin interfaces offer. A resource without the option serves every verb
+// it can, listed in servedOperations' order. Operations() names none: a
+// resource registered for its schema document alone, such as a relation's
+// target that no route serves, offers no verb. Define refuses an
+// operation the resource does not serve and one named twice. Code of the
+// application's own is not held to it: the server calls every verb.
 func Operations(ops ...Operation) ResourceOption {
-	operations := func(c *resourceConfig) { c.operations = slices.Clone(ops) }
+	operations := func(c *resourceConfig) {
+		c.operations = slices.Clone(ops)
+		c.operationsNamed = true
+	}
 	return operations
 }
 
@@ -395,7 +400,7 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		return writeDeclaration{}, err
 	}
 	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows})
-	w.operations, err = checkOperations(cfg.operations, r.deleted != "")
+	w.operations, err = checkOperations(cfg.operations, cfg.operationsNamed, r.deleted != "")
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
@@ -693,11 +698,11 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 }
 
 // checkOperations is ops, the verbs Operations named, checked as verbs the
-// resource serves (servedOperations), each once; none named is every verb
-// it serves.
-func checkOperations(ops []Operation, softDeletes bool) ([]Operation, error) {
+// resource serves (servedOperations), each once; without the option
+// (named false) it is every verb the resource serves.
+func checkOperations(ops []Operation, named, softDeletes bool) ([]Operation, error) {
 	served := servedOperations(softDeletes)
-	if ops == nil {
+	if !named {
 		return served, nil
 	}
 	seen := map[Operation]bool{}
@@ -714,8 +719,8 @@ func checkOperations(ops []Operation, softDeletes bool) ([]Operation, error) {
 	}
 	// The document lists them in one order, whatever order they were named.
 	listed := slices.DeleteFunc(served, func(op Operation) bool {
-		named := !seen[op]
-		return named
+		unnamed := !seen[op]
+		return unnamed
 	})
 	return listed, nil
 }

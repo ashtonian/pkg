@@ -32,9 +32,10 @@ type resourceConfig struct {
 	defaults                      []columnDefault
 	uniques                       []uniqueConstraint
 	limits                        Limits
-	// operations are the verbs Operations named; nil is every verb the
-	// resource serves.
-	operations []Operation
+	// operations are the verbs Operations named, and operationsNamed
+	// whether it was given: a resource without it serves every verb.
+	operations      []Operation
+	operationsNamed bool
 }
 
 // searchMode is a search's Language: empty for substring search.

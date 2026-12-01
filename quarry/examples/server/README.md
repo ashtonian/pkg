@@ -349,7 +349,7 @@ The write routes read no query parameter but a batch's `id[]`, and answer any ot
 
 The item route derives from the resource's key: products, keyed by `id`, are `/api/products/{id}`, and a resource keyed by several columns, `quarry.PrimaryKey("warehouse_id", "sku")`, would be `/api/stock/{warehouse_id}/{sku}` from the same code. Each key value is a path segment escaped on its own, so the SKU `a/b` travels as `a%2Fb` and stays in its segment: `PATCH /api/stock/w1/a%2Fb`, as the TypeScript SDK's `patch(["w1", "a/b"], …)` sends it, and so on for the get, replace, delete and restore of the row. The binding unescapes each segment, and the route reads it as its column's text (`Resource.ParseKey`, an integer column's as decimal digits). A batch's `id[]` holds one value per row, so `exchange.Routes` builds the batch route only for a key of one column.
 
-Suppliers have no list route: they are registered for schema discovery, so a client reads the relation target's fields to build a `supplier` filter.
+Suppliers have no route: they are registered for schema discovery, so a client reads the relation target's fields to build a `supplier` filter, and declare `quarry.Operations()`, so their document offers no verb.
 
 `E4001` (a request body the client did not finish sending), `E4010` (no bearer token, or one that does not verify or has expired), `E5001` (internal error), `E5003` (the database does not answer) and `E5004` (the request timeout expired) are the example's own codes: quarry's catalog holds the codes its routes answer, and whether a request is authenticated, or the server failed, is the application's to say. Every other code is quarry's ([HTTP contract](../../docs/http-errors.md)).
 

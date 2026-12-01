@@ -64,7 +64,10 @@ type catalog struct {
 // relation reaches only the request's tenant's suppliers. now is the
 // products' clock, which stamps their creation and deletion times.
 func newCatalog(p *quarry.Provider, now func() time.Time) (catalog, error) {
-	suppliers, err := quarry.New[Supplier](p, "suppliers", quarry.TenantColumn(tenantColumn))
+	// Suppliers are registered for their schema document alone, the
+	// relation's target a client builds a supplier filter from; no route
+	// serves them, so their document offers no verb.
+	suppliers, err := quarry.New[Supplier](p, "suppliers", quarry.TenantColumn(tenantColumn), quarry.Operations())
 	if err != nil {
 		return catalog{}, fmt.Errorf("suppliers resource: %w", err)
 	}

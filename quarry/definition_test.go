@@ -4,6 +4,7 @@ package quarry_test
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 	"testing"
@@ -236,6 +237,11 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 
 	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GenerateKeys(issueKeys{}), quarry.Operations(quarry.OperationList))...).Schema()
 	assert.Equal(t, []quarry.Operation{quarry.OperationList}, generated.Operations)
+	discovered := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Operations())...).Schema()
+	assert.Empty(t, discovered.Operations, "Operations() names no verb")
+	encoded, err := json.Marshal(discovered)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), `"operations"`, "the document offers none")
 	assert.Equal(t, quarry.KeySourceGenerated, generated.KeySource)
 	assert.NotContains(t, generated.Create.Fields, "id", "a generated key is no member of a create body")
 	assert.Empty(t, generated.Filter.Fields["id"].Writable)

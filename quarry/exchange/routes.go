@@ -150,9 +150,9 @@ type routes[T any] struct {
 //
 // A batch route names its rows by id[], one key column's text each, so it
 // is served only for a key of one column. A key column whose name is no
-// identifier, a resource that serves facets but not list, a tagger or a
-// view function of another row type and RequirePreconditions without a
-// tagger are refused.
+// identifier, a resource that serves no operation or facets but not list,
+// a tagger or a view function of another row type and RequirePreconditions
+// without a tagger are refused.
 func Routes[T any](res *quarry.Resource[T], scopeOf ScopeFunc, opts ...Option) ([]Route, error) {
 	if res == nil || scopeOf == nil {
 		err := errors.New("exchange: routes need a resource and a scope function")
@@ -183,8 +183,13 @@ func Routes[T any](res *quarry.Resource[T], scopeOf ScopeFunc, opts ...Option) (
 		err := fmt.Errorf("exchange: %s: RequirePreconditions needs a tagger (WithTagger)", res.Table())
 		return nil, err
 	}
+	operations := res.Operations()
+	if len(operations) == 0 {
+		err := fmt.Errorf("exchange: %s: the resource serves no operation (quarry.Operations names none)", res.Table())
+		return nil, err
+	}
 	r.serves = make(map[quarry.Operation]bool)
-	for _, op := range res.Operations() {
+	for _, op := range operations {
 		r.serves[op] = true
 	}
 	if r.serves[quarry.OperationFacets] && !r.serves[quarry.OperationList] {

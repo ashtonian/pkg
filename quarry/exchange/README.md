@@ -46,7 +46,7 @@ The [server example](../examples/server) is a complete server built this way.
 
 ## Routes
 
-`Routes` serves only the operations the resource declares (`quarry.Operations`); a route of an operation it does not declare is not in the table, so a router answers it 404 or 405 as it answers any unknown route. `{item}` is a path segment per key column, in key order, each named for its column: `{id}`, or `{warehouse_id}/{sku}`. Each value is escaped on its own, so the key `("w1", "a/b")` is `/stock/w1/a%2Fb`.
+`Routes` serves only the operations the resource declares (`quarry.Operations`); a route of an operation it does not declare is not in the table, so a router answers it 404 or 405 as it answers any unknown route. A resource that declares none, registered for its schema document alone (`quarry.Operations()`), has no routes to build and is refused. `{item}` is a path segment per key column, in key order, each named for its column: `{id}`, or `{warehouse_id}/{sku}`. Each value is escaped on its own, so the key `("w1", "a/b")` is `/stock/w1/a%2Fb`.
 
 | Method | Path | Operation | Body | Answer |
 |--------|------|-----------|------|--------|
@@ -114,7 +114,7 @@ The body limits are the resource's: a list body `Resource.ListBodyLimit` (`core.
 
 ## API Reference
 
-- `Routes[T](res *quarry.Resource[T], scopeOf ScopeFunc, opts ...Option) ([]Route, error)` — the route table above. A key column whose name is no identifier, a resource that serves facets but not list, a tagger or view function of another row type, and `RequirePreconditions` without a tagger are refused.
+- `Routes[T](res *quarry.Resource[T], scopeOf ScopeFunc, opts ...Option) ([]Route, error)` — the route table above. A key column whose name is no identifier, a resource that serves no operation or facets but not list, a tagger or view function of another row type, and `RequirePreconditions` without a tagger are refused.
 - `SchemaRoutes(reg *quarry.SchemaRegistry) ([]Route, error)` — the schema routes above.
 - `Route{Operation, Method, Path, Params, BodyLimit, Serve}` — one entry: the verb (`""` for a schema route), the HTTP method, the path below the mount (`""`, `"query"`, `"{id}"`, `"{warehouse_id}/{sku}/restore"`, `"schemas/{resource}"`), the path parameters' names in order, the most body bytes it reads (0 for none), and `Serve`. `Serve` returns an answer and nil; no answer and an error, for the application to answer; or an answer and an error, a server failure it answered without disclosing it, to send and report.
 - `Request{Method, Collection, Params, Query, Header, Media, Body}` — what a binding read: the method; the collection's path as the client spelled it (a created row's `Location` starts from it); the path parameters, unescaped; the decoded query (`ParseQuery`); the header fields (`Header`, `Values(name)`, which `http.Header` and `textproto.MIMEHeader` satisfy); and the body as JSON text with its JSON media type (`application/json`, `application/merge-patch+json`, `application/json-patch+json`). Nothing in it is trusted.

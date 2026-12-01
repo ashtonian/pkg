@@ -38,7 +38,7 @@ export interface ResourceSchema {
   /**
    * The verbs the server serves a client for the resource, so a client or
    * admin interface offers only those. Absent for a schema registered
-   * without a resource.
+   * without a resource, and for a resource that serves none.
    */
   operations?: ResourceOperation[];
   /** Where a created row's key comes from. Absent for a schema registered without a resource. */
