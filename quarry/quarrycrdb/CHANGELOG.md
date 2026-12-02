@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.23.0](https://github.com/ashtonian/pkg/compare/quarry/quarrycrdb/v0.22.0...quarry/quarrycrdb/v0.23.0) (2026-12-02)
+## [0.23.0](https://github.com/ashtonian/pkg/compare/parse/parsecrdb/v0.22.0...quarry/quarrycrdb/v0.23.0) (2026-12-02)
 
 
 ### ⚠ BREAKING CHANGES

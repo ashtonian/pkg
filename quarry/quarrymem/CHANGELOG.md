@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.23.0](https://github.com/ashtonian/pkg/compare/quarry/quarrymem/v0.22.0...quarry/quarrymem/v0.23.0) (2026-12-02)
+## [0.23.0](https://github.com/ashtonian/pkg/compare/parse/parsememory/v0.22.0...quarry/quarrymem/v0.23.0) (2026-12-02)
 
 
 ### ⚠ BREAKING CHANGES
