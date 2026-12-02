@@ -1,5 +1,7 @@
 # parse/client
 
+> **Deprecated: parse is renamed quarry.** Import `github.com/ashtonian/pkg/quarry/client` in place of `github.com/ashtonian/pkg/parse/client`, which has no further release; [parse's notice](../README.md) lists what else moved.
+
 ## Overview
 
 The Go side of parse's wire, for SDKs that call a parse server. It builds requests in parse's grammar: typed filters, sort orders, list parameters, a row's item path, merge-patch members and JSON Patch operations. It decodes the answers: a list's page with its page info, includes, expanded related rows and facets, a facets answer, a patch answer, a refused request's error with its code, and the schema document.

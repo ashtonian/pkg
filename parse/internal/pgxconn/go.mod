@@ -1,3 +1,4 @@
+// Deprecated: parse is renamed quarry; use github.com/ashtonian/pkg/quarry/internal/pgxconn.
 module github.com/ashtonian/pkg/parse/internal/pgxconn
 
 go 1.27.0

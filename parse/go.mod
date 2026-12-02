@@ -1,3 +1,5 @@
+// Deprecated: parse is renamed github.com/ashtonian/pkg/quarry; parsehttp is quarry/quarryhttp
+// and parseprovider is quarry/quarryprovider.
 module github.com/ashtonian/pkg/parse
 
 go 1.27.0

@@ -1,5 +1,7 @@
 # parse/client/resource
 
+> **Deprecated: parse is renamed quarry.** Import `github.com/ashtonian/pkg/quarry/client/quarryclient` in place of `github.com/ashtonian/pkg/parse/client/resource`, which has no further release; [parse's notice](../../README.md) lists what else moved.
+
 ## Overview
 
 The Go resource client of a parse server: it sends the requests [`parse/client`](../README.md) builds and decodes their answers, over an `*http.Client` built with [`httpx`](../../../httpx/README.md). A generated Go SDK emits a resource's row, merge-patch and catalog types and binds the resource to a `Client`; everything between a typed call and the server's answer is here, once, instead of in every SDK.

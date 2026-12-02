@@ -1,3 +1,4 @@
+// Deprecated: parse is renamed quarry; use github.com/ashtonian/pkg/quarry/quarrysql.
 module github.com/ashtonian/pkg/parse/parsesql
 
 go 1.27.0
