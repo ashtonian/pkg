@@ -5,6 +5,7 @@ package quarry_test
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -109,6 +110,34 @@ func TestParseCreate_TheKeySourceDecidesTheKeyMember(t *testing.T) {
 			requireFieldCode(t, err, quarry.ECodeMemberNotWritable, "id")
 		})
 	}
+}
+
+// A client's create names only keys an item path carries: URL parsing
+// drops a "", "." or ".." segment from a path, so a create naming one is
+// E2077 on its member, in a batch with its row's index. Other texts are
+// keys like any other, and the server's own create names any key.
+func TestParseCreate_RefusesAKeyNoItemPathCarries(t *testing.T) {
+	r := issues(t)
+	body := func(id string) []byte {
+		b := []byte(`{"id":` + strconv.Quote(id) + `,"title":"one"}`)
+		return b
+	}
+	for _, id := range []string{"", ".", ".."} {
+		_, err := r.ParseCreate(body(id))
+		pe := codedError(t, err, patch.ECodePatchValueInvalid, "id")
+		assert.Equal(t, "/id", pe.Path, "%q", id)
+		assert.Nil(t, pe.Index, "%q", id)
+	}
+	for _, id := range []string{"...", " ", "a/b", ".a"} {
+		_, err := r.ParseCreate(body(id))
+		require.NoError(t, err, "%q", id)
+	}
+	_, err := r.ParseCreateBatch([]byte(`[{"id":"a","title":"one"},{"id":"..","title":"two"}]`))
+	pe := codedError(t, err, patch.ECodePatchValueInvalid, "id")
+	require.NotNil(t, pe.Index)
+	assert.Equal(t, 1, *pe.Index, "the batch row")
+	_, err = r.ServerCreateMap(map[string]any{"id": "", "title": "server"})
+	require.NoError(t, err, "the server's own create")
 }
 
 // A create batch is a JSON array of create bodies, each refused as one

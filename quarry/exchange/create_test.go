@@ -47,3 +47,21 @@ func TestRoutes_AnEmptyCreateMakesNothing(t *testing.T) {
 	require.ErrorIs(t, err, providertest.ErrNoDatabase)
 }
 
+// A create naming a key no item path carries is refused before it reaches
+// the database: the row would have no item URL, and its Location would
+// name the collection.
+func TestRoutes_ACreateRefusesAKeyWithNoItemPath(t *testing.T) {
+	items, err := quarry.New[viewItem](onSQLite, "items")
+	require.NoError(t, err)
+	routes, err := Routes(items, unscoped)
+	require.NoError(t, err)
+	for _, body := range []string{`{"id":""}`, `[{"id":"a"},{"id":"."}]`} {
+		req := Request{Collection: "/items", Media: "application/json", Body: strings.NewReader(body)}
+		res := served(t, routes, http.MethodPost, "", req)
+		assert.Equal(t, http.StatusUnprocessableEntity, res.Status, body)
+		problem, ok := res.Body.(client.Error)
+		require.True(t, ok, "a problem answer: %#v", res.Body)
+		assert.Equal(t, client.CodePatchValueInvalid, problem.Code, body)
+		assert.Equal(t, "/id", problem.Path, body)
+	}
+}

@@ -56,7 +56,10 @@ type CreateRequest struct {
 // relations included. A member the client does not write on a create is
 // E2091 naming it; a member no field has is E2076, as in a patch; a
 // required member, or a key column under ClientKeys, that the body leaves
-// out is E2090. A `null` member clears a nullable field. A member left out
+// out is E2090. A key value whose text (KeyTexts) is "", "." or ".." is
+// E2077 naming its member: URL parsing drops such a segment from a path,
+// so no item route would reach the row, and client.ItemPath refuses the
+// value alike. A `null` member clears a nullable field. A member left out
 // takes its default at the create (Default, GeneratedDefault), or NULL.
 func (r *resourceCore) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequest, error) {
 	members, err := r.decodeMembers(body, "create")
@@ -105,8 +108,53 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 	if err != nil {
 		return nil, err
 	}
+	err = r.checkKeyPath(body)
+	if err != nil {
+		return nil, err
+	}
 	req := &CreateRequest{body: body}
 	return req, nil
+}
+
+// checkKeyPath refuses body, a client's create under ClientKeys, naming a
+// key value no item path carries: one whose text is "", "." or "..", which
+// URL parsing drops from a path (E2077 on its member). A value its column
+// cannot hold is left to the create's own refusal (ErrKeyInvalid).
+func (r *resourceCore) checkKeyPath(body *patch.ParsedPatch) error {
+	source := r.writes.keys.kind()
+	if source != KeySourceClient {
+		return nil
+	}
+	kc := r.keyColumns()
+	for _, op := range body.Operations {
+		column := slices.Index(kc.names, op.Schema.SQLColumn)
+		if column < 0 {
+			continue
+		}
+		types := kc.types[column : column+1]
+		normalized, err := core.NormalizeKey(types, core.Key{op.Value})
+		if err != nil {
+			continue
+		}
+		text, err := core.CanonicalText(types[0], normalized[0])
+		if err != nil {
+			continue
+		}
+		switch text {
+		case "", ".", "..":
+		default:
+			continue
+		}
+		name, err := core.ParsePointer(op.Path)
+		if err != nil {
+			return err
+		}
+		refused := core.NewError(patch.ECodePatchValueInvalid,
+			fmt.Sprintf("invalid value for path '%s': key value %q has no item path, since URL parsing drops it from a path", op.Path, text),
+			core.WithPath(op.Path), core.WithField(name[0]))
+		return refused
+	}
+	return nil
 }
 
 // checkCreateMembers refuses a member of members, a create body's, that
