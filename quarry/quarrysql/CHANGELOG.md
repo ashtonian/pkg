@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.23.0](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.22.0...quarry/quarrysql/v0.23.0) (2026-12-02)
+## [0.23.0](https://github.com/ashtonian/pkg/compare/parse/parsesql/v0.22.0...quarry/quarrysql/v0.23.0) (2026-12-02)
 
 
 ### ⚠ BREAKING CHANGES

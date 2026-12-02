@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.23.0](https://github.com/ashtonian/pkg/compare/quarry/v0.22.0...quarry/v0.23.0) (2026-12-02)
+## [0.23.0](https://github.com/ashtonian/pkg/compare/parse/v0.22.0...quarry/v0.23.0) (2026-12-02)
 
 
 ### ⚠ BREAKING CHANGES
