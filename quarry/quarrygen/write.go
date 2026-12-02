@@ -21,6 +21,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/client"
+	"github.com/ashtonian/pkg/quarry/core"
 )
 
 // Definition supplies the application's Go row type and public schema.
@@ -53,8 +54,7 @@ func (o Options) Write(dir string, defs ...Definition) error {
 			return err
 		}
 		doc := d.Schema()
-		row := d.RowType()
-		m, err := schemaModel(doc, row)
+		m, err := schemaModel(doc, d)
 		if err != nil {
 			return err
 		}
@@ -83,8 +83,7 @@ func (o Options) WriteModel(dir string, graph *quarry.Model, selected ...quarry.
 	targets := make(map[string]model, len(definitions))
 	for _, def := range definitions {
 		doc := graph.Schema(def)
-		row := def.RowType()
-		m, err := schemaModel(doc, row)
+		m, err := schemaModel(doc, def)
 		if err != nil {
 			return err
 		}
@@ -107,7 +106,7 @@ func (o Options) WriteModel(dir string, graph *quarry.Model, selected ...quarry.
 	return err
 }
 
-func schemaModel(doc *quarry.SchemaResponse, row reflect.Type) (model, error) {
+func schemaModel(doc *quarry.SchemaResponse, def interface{ RowType() reflect.Type }) (model, error) {
 	if doc == nil {
 		err := fmt.Errorf("quarrygen: definition has no schema")
 		return model{}, err
@@ -121,13 +120,21 @@ func schemaModel(doc *quarry.SchemaResponse, row reflect.Type) (model, error) {
 	if err != nil {
 		return model{}, err
 	}
+	row := def.RowType()
 	text := gowalker.TypeText(row)
 	if !namedRow(row) {
 		err = fmt.Errorf("quarrygen: %s needs a named struct row, got %s", schema.Resource, text)
 		return model{}, err
 	}
 	pkg, _, _ := strings.Cut(text, ".")
-	m := model{schema: schema, pkg: pkg, path: row.PkgPath(), name: row.Name(), typ: row}
+	fields := core.JSONFieldsOf
+	source, mapped := def.(interface {
+		StructFields(reflect.Type) (*core.StructFields, error)
+	})
+	if mapped {
+		fields = source.StructFields
+	}
+	m := model{schema: schema, pkg: pkg, path: row.PkgPath(), name: row.Name(), typ: row, fields: fields}
 	return m, nil
 }
 
@@ -145,6 +152,7 @@ type model struct {
 	schema          client.Schema
 	pkg, path, name string
 	typ             reflect.Type
+	fields          func(reflect.Type) (*core.StructFields, error)
 }
 
 func (o Options) writeModels(dir string, models []model, targets map[string]model) error {
@@ -229,6 +237,7 @@ type catalog struct {
 	imports   map[string]string
 	local     string
 	modelPath string
+	fieldsOf  func(reflect.Type) (*core.StructFields, error)
 	names     map[string]bool
 }
 
@@ -267,7 +276,7 @@ func (c *catalog) rowName(m model) (string, error) {
 }
 
 func render(m model, pkg string, own bool, targets map[string]model) ([]byte, error) {
-	c := &catalog{modelPath: m.path, imports: map[string]string{}, names: map[string]bool{"Fields": true, "Patch": true}}
+	c := &catalog{modelPath: m.path, fieldsOf: m.fields, imports: map[string]string{}, names: map[string]bool{"Fields": true, "Patch": true}}
 	if own {
 		c.local = m.path
 	}

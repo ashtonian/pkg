@@ -33,7 +33,10 @@ func (c *catalog) patch(m model) error {
 				return err
 			}
 			used[id] = true
-			typ := memberType(m.typ, name)
+			typ, err := c.memberType(m.typ, name)
+			if err != nil {
+				return err
+			}
 			v, err := c.patchType(p, typ)
 			if err != nil {
 				return err

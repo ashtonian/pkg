@@ -51,7 +51,7 @@ func (q Query[T]) Into[U any]() Projection[T, U] {
 }
 
 // Page selects the projected columns and preserves every page envelope member.
-func (p Projection[T, U]) Page(ctx context.Context, scope Scope) (*filter.Page[U], error) {
+func (p Projection[T, U]) Page(ctx context.Context, scope Scope, opts ...ListOption) (*filter.Page[U], error) {
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -59,7 +59,7 @@ func (p Projection[T, U]) Page(ctx context.Context, scope Scope) (*filter.Page[U
 	if err != nil {
 		return nil, err
 	}
-	page, err := p.query.resource.ListPartial(ctx, req, scope)
+	page, err := p.query.resource.ListPartial(ctx, req, scope, opts...)
 	if err != nil {
 		return nil, err
 	}

@@ -110,6 +110,12 @@ func (d *Definition[T]) RowType() reflect.Type {
 	return row
 }
 
+// StructFields describes a row or document struct using the definition's field tags.
+func (d *Definition[T]) StructFields(t reflect.Type) (*core.StructFields, error) {
+	fields, err := d.decl.gen.StructFields(t)
+	return fields, err
+}
+
 // Table is the table the definition declares.
 func (d *Definition[T]) Table() string { return d.decl.table }
 

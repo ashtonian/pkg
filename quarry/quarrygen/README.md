@@ -12,7 +12,7 @@ Generate query handles from the public schema of a Quarry resource. An applicati
 | -schema | file | required | Served schema or schema-list JSON |
 | -row | repeated binding | required per document | Bind resource=import/path.Type to the SDK's actual model |
 
-Call `Write(dir, defs...)` from an application-owned main. For a package that queries its own definition, call the Write method of `Options` with `OwnPackage` set. Each `Definition` supplies its schema and its Go row identity. Only the schema declares capabilities. Definition generation takes a named struct row. The schema-file command uses exported SDK row names. Catalogs for resources with no query fields still provide their typed Patch. Each generated field exposes exactly its declared operators, with additional ascending and descending order methods for sort fields. Optional equality and pattern comparisons take pointers. A nil pointer yields the empty condition.
+Call `Write(dir, defs...)` from an application-owned main. For a package that queries its own definition, call the Write method of `Options` with `OwnPackage` set. Each `Definition` supplies its schema and its Go row identity. Only the schema declares capabilities. StructFields supplies the definition’s configured field names for Go operands and patches. Sources supplying only a row type and schema use the row’s JSON names. Document operands preserve inline structs, their tags and instantiated Go types. An element member whose Go name overlaps a handle operation uses the Member_ prefix, as in Member_Contains. A composite membership key whose Go name already names a field uses the _Key suffix. Definition generation takes a named struct row. The schema-file command uses exported SDK row names. Catalogs for resources with no query fields still provide their typed Patch. Each generated field exposes exactly its declared operators, with additional ascending and descending order methods for sort fields. Optional equality and pattern comparisons take pointers. A nil pointer yields the empty condition.
 
 `WriteSchema` consumes the same served documents as the command. Bind each relation target's SDK row, including targets whose own catalog is generated separately. A generated Patch holds a nullable member for each merge-patch field. Writable relations expose membership operations. A range facet reports labels, and a numeric terms facet reports numeric keys of its declared kind. A standalone definition describes its own columns. To include declared relations without a database, call `WriteModel` with the same Model the server binds. The WriteModel method of Options accepts a subset of its definitions. Select one member with OwnPackage to generate its Fields in place. All model members remain available to type its relation predicates.
 
@@ -34,6 +34,7 @@ Run generation during development or CI. Check generated files into the consumin
 | File | Responsibility |
 |---|---|
 | [`write.go`](write.go) | Definition input, package naming and file output |
+| [`types.go`](types.go) | Go operand types and imports |
 | [`patch.go`](patch.go) | Merge-patch structs and nullable members |
 | [`handles.go`](handles.go) | Schema capabilities and typed vocabulary methods |
 | [`schema.go`](schema.go) | Served schema documents and SDK model bindings |

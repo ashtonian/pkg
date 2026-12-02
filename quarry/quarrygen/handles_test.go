@@ -4,6 +4,7 @@ package quarrygen
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -19,6 +20,8 @@ import (
 	"testing"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/quarrygen/testdata/shapes"
 )
 
 type imports struct {
@@ -72,31 +75,7 @@ func TestGeneratedCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-export", "-f", "{{.ImportPath}}={{.Export}}", clientPath)
-	// Use a writable consumer directory when the tests run from a module archive.
-	workspace := os.Getenv("GOWORK")
-	if workspace == "off" {
-		cmd.Dir = t.TempDir()
-		mod, readErr := os.ReadFile("../go.mod")
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		err = os.WriteFile(filepath.Join(cmd.Dir, "go.mod"), mod, 0600)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	exports, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("reading Go export data: %v: %s", err, exports)
-	}
-	archives := map[string]string{}
-	for line := range strings.SplitSeq(string(exports), "\n") {
-		path, archive, _ := strings.Cut(line, "=")
-		archives[path] = archive
-	}
-	lookup := func(path string) (io.ReadCloser, error) { f, openErr := os.Open(archives[path]); return f, openErr }
-	std := importer.ForCompiler(fset, "gc", lookup)
+	std := catalogImporter(t, fset)
 	models := types.NewPackage("example.org/f", "model")
 	for name := range rows {
 		decl := types.NewTypeName(token.NoPos, models, identifier(name), nil)
@@ -229,5 +208,104 @@ func TestModelOwnPackageSelection(t *testing.T) {
 	err = opts.WriteModel(dir, graph, outside)
 	if err == nil {
 		t.Fatal("accepted a definition outside the model")
+	}
+}
+
+func catalogImporter(t *testing.T, fset *token.FileSet) types.Importer {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-export", "-f", "{{.ImportPath}}={{.Export}}", clientPath)
+	// Use a writable consumer directory when the tests run from a module archive.
+	workspace := os.Getenv("GOWORK")
+	if workspace == "off" {
+		cmd.Dir = t.TempDir()
+		mod, readErr := os.ReadFile("../go.mod")
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		err := os.WriteFile(filepath.Join(cmd.Dir, "go.mod"), mod, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exports, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("reading Go export data: %v: %s", err, exports)
+	}
+	archives := map[string]string{}
+	for line := range strings.SplitSeq(string(exports), "\n") {
+		path, archive, _ := strings.Cut(line, "=")
+		archives[path] = archive
+	}
+	lookup := func(path string) (io.ReadCloser, error) { f, openErr := os.Open(archives[path]); return f, openErr }
+	std := importer.ForCompiler(fset, "gc", lookup)
+	return std
+}
+
+func TestDefinitionCatalogTypes(t *testing.T) {
+	nameTag := core.WithFieldNameTag("bson")
+	generator := core.WithGeneratorOptions(nameTag)
+	options := quarry.ParserOptions(generator)
+	def, err := quarry.Define[shapes.Row]("rows", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const modelPath = "github.com/ashtonian/pkg/quarry/quarrygen/testdata/shapes"
+	const useCatalog = `package %[1]s
+%[2]s
+import client "%[3]s"
+func use(row %[4]sRow) {
+	_ = Patch{Spec: client.Set(row.Document), Stamped: client.Set(row.Stamped), Archive: client.Set(row.Archive), Inline: client.Set(row.Inline)}
+	%[5]sParts.Some(%[5]sParts.Member_Contains().Eq("x"))
+	%[5]sSpec.Eq(row.Document)
+	%[5]sInline.Eq(row.Inline)
+	%[5]sTags.Some(%[5]sTags.Element().Eq("a"))
+	%[5]sTagsValue.Eq("a")
+}`
+	for _, tt := range []struct {
+		name, pkg, subdir, modelImport, qualifier, handles string
+		own                                                bool
+	}{
+		{"sibling", "rowsq", "rowsq", `import model "` + modelPath + `"`, "model.", "", false},
+		{"own", "shapes", "", "", "", "Fields.", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := Options{OwnPackage: tt.own}
+			writeErr := opts.Write(dir, def)
+			if writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			fset := token.NewFileSet()
+			std := catalogImporter(t, fset)
+			modelFile, parseErr := parser.ParseFile(fset, "testdata/shapes/row.go", nil, 0)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			config := types.Config{Importer: std}
+			files := []*ast.File{modelFile}
+			if !tt.own {
+				models, checkErr := config.Check(modelPath, fset, files, nil)
+				if checkErr != nil {
+					t.Fatal(checkErr)
+				}
+				config.Importer = imports{models: models, std: std}
+				files = nil
+			}
+			file := filepath.Join(dir, tt.subdir, "catalog_gen.go")
+			generated, parseErr := parser.ParseFile(fset, file, nil, 0)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			source := fmt.Sprintf(useCatalog, tt.pkg, tt.modelImport, clientPath, tt.qualifier, tt.handles)
+			use, parseErr := parser.ParseFile(fset, "use.go", source, 0)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			files = append(files, generated, use)
+			_, checkErr := config.Check("example.org/"+tt.pkg, fset, files, nil)
+			if checkErr != nil {
+				t.Fatal(checkErr)
+			}
+		})
 	}
 }

@@ -67,20 +67,24 @@ func (q Query[T]) Request() (*ListRequest, error) {
 }
 
 // Page reads one page under scope.
-func (q Query[T]) Page(ctx context.Context, scope Scope) (*filter.Page[T], error) {
+func (q Query[T]) Page(ctx context.Context, scope Scope, opts ...ListOption) (*filter.Page[T], error) {
 	req, err := q.Request()
 	if err != nil {
 		return nil, err
 	}
-	page, err := q.resource.List(ctx, req, scope)
+	page, err := q.resource.List(ctx, req, scope, opts...)
 	return page, err
 }
 
 // First returns the first row and whether one matched.
-func (q Query[T]) First(ctx context.Context, scope Scope) (T, bool, error) {
+func (q Query[T]) First(ctx context.Context, scope Scope, opts ...ListOption) (T, bool, error) {
 	var zero T
-	first := q.Take(1)
-	page, err := first.Page(ctx, scope)
+	req, err := q.Request()
+	if err != nil {
+		return zero, false, err
+	}
+	req.pageSize = 1
+	page, err := q.resource.List(ctx, req, scope, opts...)
 	if err != nil || len(page.Items) == 0 {
 		return zero, false, err
 	}
@@ -90,31 +94,42 @@ func (q Query[T]) First(ctx context.Context, scope Scope) (T, bool, error) {
 
 // populationRequest preserves parser checks on any row-shaping options before
 // removing them for the totals-only request that the list route executes.
-func (q Query[T]) populationRequest(totals client.ListParams[T]) (*ListRequest, error) {
+func (q Query[T]) populationRequest(ctx context.Context, scope Scope, total client.Total, facets []string) (*ListRequest, error) {
+	q.params.IncludeTotal = total
+	q.params.Facets = facets
 	p := q.params
 	shapesRows := p.PageSize != 0 || p.Cursor != "" || len(p.Sort) != 0 || len(p.Include) != 0 || len(p.Expand) != 0
-	if shapesRows {
-		q.params.Facets = totals.Facets
-		q.params.IncludeTotal = totals.IncludeTotal
-		_, err := q.Request()
-		if err != nil {
-			return nil, err
-		}
+	if !shapesRows {
+		q.takeZero = true
 	}
-	totals.Filter = p.Filter
-	totals.NoRows = true
-	q.params = totals
 	req, err := q.Request()
-	return req, err
+	if err != nil || req.noRows {
+		return req, err
+	}
+	err = q.resource.ready(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	_, err = q.resource.composeList(req, scope)
+	if err != nil {
+		return nil, err
+	}
+	input := ListInput{NoRows: true, IncludeTotal: req.total, Facets: req.facets}
+	population, err := q.resource.parseListInputAt(input, req.now)
+	if err != nil {
+		return nil, err
+	}
+	population.filter = req.filter
+	return population, nil
 }
 
 // Count returns the exact size of the scoped matching population.
-func (q Query[T]) Count(ctx context.Context, scope Scope) (int64, error) {
-	req, err := q.populationRequest(client.ListParams[T]{IncludeTotal: client.TotalExact})
+func (q Query[T]) Count(ctx context.Context, scope Scope, opts ...ListOption) (int64, error) {
+	req, err := q.populationRequest(ctx, scope, client.TotalExact, nil)
 	if err != nil {
 		return 0, err
 	}
-	page, err := q.resource.List(ctx, req, scope)
+	page, err := q.resource.List(ctx, req, scope, opts...)
 	if err != nil {
 		return 0, err
 	}
@@ -127,14 +142,19 @@ func (q Query[T]) Count(ctx context.Context, scope Scope) (int64, error) {
 }
 
 // All walks pages by cursor. Each iteration starts from the query's initial cursor.
-func (q Query[T]) All(ctx context.Context, scope Scope) iter.Seq2[T, error] {
+func (q Query[T]) All(ctx context.Context, scope Scope, opts ...ListOption) iter.Seq2[T, error] {
 	walk := func(yield func(T, error) bool) {
-		current := q
+		req, err := q.Request()
+		if err != nil {
+			var zero T
+			yield(zero, err)
+			return
+		}
 		for {
-			page, err := current.Page(ctx, scope)
-			if err != nil {
+			page, readErr := q.resource.List(ctx, req, scope, opts...)
+			if readErr != nil {
 				var zero T
-				yield(zero, err)
+				yield(zero, readErr)
 				return
 			}
 			for _, item := range page.Items {
@@ -145,7 +165,9 @@ func (q Query[T]) All(ctx context.Context, scope Scope) iter.Seq2[T, error] {
 			if !page.PageInfo.HasNextPage {
 				return
 			}
-			current = current.After(page.PageInfo.EndCursor)
+			req.cursor = string(page.PageInfo.EndCursor)
+			// The filter stays fixed. Time-dependent scope policies apply at each read.
+			req.now = q.resource.cfg.Now()
 		}
 	}
 	return walk

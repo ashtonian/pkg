@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/quarry/client"
 )
 
@@ -46,17 +44,24 @@ func (c *catalog) fields(m model, row string, targets map[string]model) ([]handl
 	}
 	var handles []handle
 	fieldNames := maps.Keys(fields)
-	for _, name := range slices.Sorted(fieldNames) {
-		f := fields[name]
+	ordered := slices.Sorted(fieldNames)
+	for _, name := range ordered {
 		goName := identifier(name)
 		if !token.IsExported(goName) || c.names[goName] {
 			err := fmt.Errorf("ambiguous or invalid Go field %q for %q", goName, name)
 			return nil, err
 		}
 		c.names[goName] = true
+	}
+	for _, name := range ordered {
+		f := fields[name]
+		goName := identifier(name)
 		h := handle{goName, "field" + goName}
-		typ := memberType(m.typ, name)
-		err := c.field(h.typ, row, name, f, typ, targets)
+		typ, err := c.memberType(m.typ, name)
+		if err != nil {
+			return nil, err
+		}
+		err = c.field(h.typ, row, name, f, typ, targets)
 		if err != nil {
 			return nil, err
 		}
@@ -97,37 +102,44 @@ func (c *catalog) fields(m model, row string, targets map[string]model) ([]handl
 	return handles, nil
 }
 
-func memberType(row reflect.Type, path string) reflect.Type {
-	for part := range strings.SplitSeq(path, ".") {
-		for kind := kindOf(row); kind == reflect.Pointer || kind == reflect.Slice; kind = kindOf(row) {
-			row = row.Elem()
+func (c *catalog) memberType(row reflect.Type, path string) (reflect.Type, error) {
+	for row != nil {
+		row = dereference(row)
+		kind := row.Kind()
+		if kind == reflect.Slice || kind == reflect.Array {
+			elem := row.Elem()
+			row = dereference(elem)
+			kind = row.Kind()
 		}
-		kind := kindOf(row)
 		if kind != reflect.Struct {
-			return nil
+			break
 		}
-		fields := reflect.VisibleFields(row)
-		row = nil
-		for _, f := range fields {
-			if !f.IsExported() {
-				continue
-			}
-			tag := f.Tag.Get("json")
-			name, _, _ := strings.Cut(tag, ",")
-			if name == "-" {
-				continue
-			}
-			normalized := strings.ReplaceAll(part, "_", "")
-			if name == part || name == "" && strings.EqualFold(f.Name, normalized) {
-				row = f.Type
-				break
-			}
+		fields, err := c.fieldsOf(row)
+		if err != nil {
+			return nil, err
 		}
+		// A field tag may name a literal dotted member.
+		field, found := fields.External(path)
+		if found {
+			t := field.Type()
+			member := dereference(t)
+			return member, nil
+		}
+		root, rest, nested := strings.Cut(path, ".")
+		field, found = fields.External(root)
+		if !nested || !found {
+			break
+		}
+		row, path = field.Type(), rest
 	}
-	for kind := kindOf(row); kind == reflect.Pointer; kind = kindOf(row) {
-		row = row.Elem()
+	return nil, nil
+}
+
+func dereference(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
 	}
-	return row
+	return t
 }
 
 func kindOf(t reflect.Type) reflect.Kind {
@@ -136,54 +148,6 @@ func kindOf(t reflect.Type) reflect.Kind {
 	}
 	kind := t.Kind()
 	return kind
-}
-
-func (c *catalog) goType(t reflect.Type) (string, error) {
-	typeName := t.Name()
-	pkgPath := t.PkgPath()
-	kind := t.Kind()
-	if typeName != "" {
-		if pkgPath != "" && pkgPath != c.local && !token.IsExported(typeName) {
-			text := gowalker.TypeText(t)
-			err := fmt.Errorf("type %s is private to its package", text)
-			return "", err
-		}
-		name := c.qualify(pkgPath, typeName)
-		return name, nil
-	}
-	switch kind {
-	case reflect.Map:
-		key := t.Key()
-		k, err := c.goType(key)
-		if err != nil {
-			return "", err
-		}
-		elem := t.Elem()
-		v, err := c.goType(elem)
-		name := "map[" + k + "]" + v
-		return name, err
-	case reflect.Slice, reflect.Pointer, reflect.Array:
-		prefix := "[]"
-		if kind == reflect.Pointer {
-			prefix = "*"
-		}
-		if kind == reflect.Array {
-			size := t.Len()
-			prefix = fmt.Sprintf("[%d]", size)
-		}
-		elem := t.Elem()
-		v, err := c.goType(elem)
-		name := prefix + v
-		return name, err
-	case reflect.Interface:
-		methods := t.NumMethod()
-		if methods == 0 {
-			return "any", nil
-		}
-	}
-	text := gowalker.TypeText(t)
-	err := fmt.Errorf("field type %s needs a named Go type", text)
-	return "", err
 }
 
 func (c *catalog) value(data, wire string, t reflect.Type) (string, error) {
@@ -281,7 +245,7 @@ func (c *catalog) field(receiver, row, name string, f client.FilterFieldSchema, 
 		args += "," + v
 		nested = "client.ArrayElement[" + v + "]"
 		if len(elem.Operators) > 0 {
-			child := receiver + "Value"
+			child := receiver + "_value"
 			err = c.field(child, nested, "", *elem, elemType, targets)
 			if err != nil {
 				return err
@@ -294,19 +258,40 @@ func (c *catalog) field(receiver, row, name string, f client.FilterFieldSchema, 
 		if err != nil {
 			return err
 		}
-		nested = receiver + "Element"
+		nested = receiver + "_element"
 		fmt.Fprintf(&c.Buffer, "type %s struct{}\n", nested)
 		kind = "Elements"
 		args += "," + nested + "," + v
+		reserved := map[string]bool{"Asc": true, "Desc": true, "FacetField": true, "IncludeField": true, "ExpandField": true}
+		for _, op := range f.Operators {
+			methodName := identifier(op)
+			reserved[methodName] = true
+			if op == "eq" {
+				reserved["OptionalEq"] = true
+			}
+		}
+		used := make(map[string]bool, len(f.Elements))
 		members := maps.Keys(f.Elements)
 		for _, member := range slices.Sorted(members) {
-			child := receiver + "Member" + identifier(member)
-			elemType := memberType(t, member)
+			accessor := identifier(member)
+			if !token.IsExported(accessor) || used[accessor] {
+				err = fmt.Errorf("%s: ambiguous or invalid Go element member %q for %q", name, accessor, member)
+				return err
+			}
+			used[accessor] = true
+			if reserved[accessor] {
+				accessor = "Member_" + accessor
+			}
+			child := receiver + "_member" + accessor
+			elemType, memberErr := c.memberType(t, member)
+			if memberErr != nil {
+				return memberErr
+			}
 			err = c.field(child, nested, member, f.Elements[member], elemType, targets)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(&c.Buffer, "func (%s) %s() %s {return %s{}}\n", receiver, identifier(member), child, child)
+			fmt.Fprintf(&c.Buffer, "func (%s) %s() %s {return %s{}}\n", receiver, accessor, child, child)
 		}
 	default:
 		var err error
@@ -433,7 +418,11 @@ func (c *catalog) operand(f client.FilterFieldSchema, t reflect.Type) (string, e
 func (c *catalog) memberships(receiver, row, name string, p client.PatchPathSchema) error {
 	key := ""
 	if len(p.Key) > 0 {
-		key = strings.TrimPrefix(receiver, "field") + "Key"
+		base := strings.TrimPrefix(receiver, "field")
+		key = base + "Key"
+		if c.names[key] {
+			key = base + "_Key"
+		}
 		fmt.Fprintf(&c.Buffer, "type %s struct {", key)
 		for i, k := range p.Key {
 			f := client.FilterFieldSchema{DataType: k.DataType, Wire: k.Wire, NumberKind: k.NumberKind}

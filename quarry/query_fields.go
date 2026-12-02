@@ -42,18 +42,19 @@ type Bucket[V any] struct {
 // their declared string labels. Terms buckets use the field's key type.
 func (q Query[T]) Facet[V any](ctx context.Context, scope Scope, field interface {
 	FacetField() client.FacetField[T, V]
-}) ([]Bucket[V], error) {
+}, opts ...ListOption) ([]Bucket[V], error) {
 	name := string(field.FacetField())
-	req, err := q.populationRequest(client.ListParams[T]{Facets: []string{name}})
+	req, err := q.populationRequest(ctx, scope, "", []string{name})
 	if err != nil {
 		return nil, err
 	}
-	result, err := q.resource.Facets(ctx, req, scope)
+	page, err := q.resource.List(ctx, req, scope, opts...)
 	if err != nil {
 		return nil, err
 	}
-	buckets := make([]Bucket[V], 0, len(result[name]))
-	for _, raw := range result[name] {
+	result := page.Facets[name]
+	buckets := make([]Bucket[V], 0, len(result))
+	for _, raw := range result {
 		var key V
 		value := reflect.ValueOf(&key).Elem()
 		kind := value.Kind()

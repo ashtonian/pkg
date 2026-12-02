@@ -231,10 +231,16 @@ type ListInput struct {
 // field it can serve is E2071 (an include or expansion that is no such
 // relation, E2083). The expansions are bounded as parseExpand bounds them.
 func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
+	now := r.cfg.Now()
+	req, err := r.parseListInputAt(in, now)
+	return req, err
+}
+
+func (r *resourceCore) parseListInputAt(in ListInput, now time.Time) (*ListRequest, error) {
 	req := &ListRequest{
 		cursor: in.Cursor, pageSize: r.pageSize,
 		total: in.IncludeTotal, includeDeleted: in.IncludeDeleted,
-		now: r.cfg.Now(), schema: r.filterSchema,
+		now: now, schema: r.filterSchema,
 	}
 	switch {
 	case in.PageSize < 0:
