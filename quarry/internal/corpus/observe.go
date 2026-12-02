@@ -744,9 +744,11 @@ func runObserver(t *testing.T, b sqlBackend) {
 				require.NoError(t, err)
 				_, _ = panics.Update(t.Context(), renaming, quarry.ByID("p1"), quarry.Scope{}, quarry.SkipUnchanged())
 			},
+			// Current is sent alone, its rows' keys binding Owner, so the
+			// panic ends the update before Owner starts.
 			want: on(
 				[]string{"begin", "current", "rollback"},
-				[]string{"acquire", "begin", "current", "owner", "rollback"},
+				[]string{"acquire", "begin", "current", "rollback"},
 				[]string{"begin", "owner", "rollback"},
 			),
 			// The memory provider reads its targets in the owner part.

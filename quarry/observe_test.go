@@ -105,10 +105,16 @@ func TestDescribe(t *testing.T) {
 				require.NotNil(t, guarded.Current)
 				unguarded, err := accounts.BuildUpdate(p, quarry.ByIDs(77001, 77002), scope)
 				require.NoError(t, err)
-				// relations and reread are compiled once the owner's rows
-				// are known.
+				// The owner is compiled once the rows the first statement
+				// locked are known, and relations and reread once the
+				// owner's are; a plan without a first statement compiles
+				// its owner as built.
 				rest := func(plan *quarry.UpdatePlan) []stage {
-					want := []stage{{"owner", plan.Owner.Args}, {"relations", nil}, {"reread", nil}}
+					var params []any
+					if plan.Current == nil && plan.Lock == nil {
+						params = ownerOf(t, plan).Args
+					}
+					want := []stage{{"owner", params}, {"relations", nil}, {"reread", nil}}
 					return want
 				}
 				var lock []stage

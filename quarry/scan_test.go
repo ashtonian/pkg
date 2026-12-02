@@ -546,7 +546,7 @@ func TestDecimalMergePatch(t *testing.T) {
 
 			update, err := resource.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 			require.NoError(t, err)
-			assert.Contains(t, update.Owner.Args, tt.wantAmount, "SET binds the canonical text")
+			assert.Contains(t, ownerOf(t, update).Args, tt.wantAmount, "SET binds the canonical text")
 		})
 	}
 
@@ -670,7 +670,7 @@ func TestSQLTextValuePatch(t *testing.T) {
 		require.NoError(t, err)
 		plan, err := events.BuildUpdate(patch, quarry.ByID("one"), quarry.Scope{})
 		require.NoError(t, err)
-		args := boundText(plan.Owner.Args)
+		args := boundText(ownerOf(t, plan).Args)
 		for _, canonical := range []string{"10:30:00.5", "PT1H30M", "192.168.0.5", "10.0.0.0/8", "08:00:2b:01:02:03", "P1Y2M"} {
 			assert.Contains(t, args, canonical, "%s writes the canonical text", provider.Name())
 		}

@@ -552,7 +552,7 @@ func tagPairs(t *testing.T, b sqlBackend, db *sql.DB) []string {
 // engine, those its plan's owner statement returns, run alone
 // (BuildUpdate); on the Memory engine, which compiles no statement, those
 // the update itself reports, changed and unchanged.
-func ownerRows(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.Gadget], p *patch.ParsedPatch, target quarry.Target, scope quarry.Scope, opts ...quarry.UpdateOption) []quarrytest.Gadget {
+func ownerRows(t *testing.T, b sqlBackend, db *sql.DB, r *quarry.Resource[quarrytest.Gadget], p *patch.ParsedPatch, target quarry.Target, scope quarry.Scope, opts ...quarry.UpdateOption) []quarrytest.Gadget {
 	t.Helper()
 	if b.engine == Memory {
 		res, err := r.Update(t.Context(), p, target, scope, opts...)
@@ -564,7 +564,7 @@ func ownerRows(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.Gadget]
 	plan, err := r.BuildUpdate(p, target, scope, opts...)
 	require.NoError(t, err)
 	require.True(t, plan.Writes)
-	rows := quarrytest.ResourceRows(t, r, plan.Owner)
+	rows := planOwnerRows(t, db, r, plan)
 	return rows
 }
 
@@ -618,7 +618,7 @@ func buildUpdateChangesOnlyTheScopedTargetRows(t *testing.T, engine Engine) {
 				r := quarrytest.Gadgets(t, provider)
 				p, err := r.ParseMergePatch([]byte(`{"name":"renamed","rank":7}`))
 				require.NoError(t, err)
-				got := ownerRows(t, b, r, p, tc.target(r), tc.scope)
+				got := ownerRows(t, b, db, r, p, tc.target(r), tc.scope)
 				assert.Equal(t, tc.want, sortedIDs(got, gadgetID), "the rows the update reports")
 				for _, g := range got {
 					assert.Equal(t, "renamed", g.Name)
@@ -641,11 +641,11 @@ func buildUpdateChangesOnlyTheScopedTargetRows(t *testing.T, engine Engine) {
 func buildUpdateStamps(t *testing.T, engine Engine) {
 	at := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		provider, _ := loadGadgets(t, b)
+		provider, db := loadGadgets(t, b)
 		r := quarrytest.Gadgets(t, provider)
 		p, err := r.ParseMergePatch([]byte(`{"name":"x"}`))
 		require.NoError(t, err)
-		got := ownerRows(t, b, r, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at))
+		got := ownerRows(t, b, db, r, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at))
 		require.Len(t, got, 1)
 		require.NotNil(t, got[0].UpdatedAt)
 		assert.True(t, at.Equal(*got[0].UpdatedAt), "stamped %v", *got[0].UpdatedAt)
@@ -654,7 +654,7 @@ func buildUpdateStamps(t *testing.T, engine Engine) {
 			_, err := r.Update(t.Context(), p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 			require.ErrorIs(t, err, quarry.ErrUnsupported)
 		} else {
-			got = ownerRows(t, b, r, p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", b.clock()))
+			got = ownerRows(t, b, db, r, p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", b.clock()))
 			require.Len(t, got, 1, "h1 is t2's")
 			require.NotNil(t, got[0].UpdatedAt)
 			assert.WithinDuration(t, time.Now(), *got[0].UpdatedAt, time.Minute, "the database clock")
@@ -662,7 +662,7 @@ func buildUpdateStamps(t *testing.T, engine Engine) {
 
 		rel, err := r.ParseMergePatch([]byte(`{"tags":["blue"]}`))
 		require.NoError(t, err)
-		got = ownerRows(t, b, r, rel, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at.Add(time.Hour)))
+		got = ownerRows(t, b, db, r, rel, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at.Add(time.Hour)))
 		require.Len(t, got, 1)
 		require.NotNil(t, got[0].UpdatedAt)
 		assert.True(t, at.Equal(*got[0].UpdatedAt), "a relation change alone writes no column, so it stamps none")
@@ -731,7 +731,7 @@ func buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched(t *testing.T, engine E
 			require.NoError(t, err)
 			assert.True(t, plan.Writes)
 			assert.True(t, plan.HasRelations())
-			assert.True(t, strings.HasPrefix(plan.Owner.SQL, "SELECT "), "a relation-only patch selects its owners")
+			assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, "SELECT "), "a relation-only patch selects its owners, in key order, in one statement")
 		}
 
 		res, err := applyUpdate(t, r, false, p, quarry.ByIDs("g1", "h1", "g3"), quarry.Scope{Tenant: "t1"})
@@ -760,7 +760,7 @@ func buildUpdateColumnsAndRelationsTogether(t *testing.T, engine Engine) {
 			quarrytest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
 			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(plan.Owner.SQL, `UPDATE "gadgets" SET `))
+			assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, `UPDATE "gadgets" SET `))
 			assert.True(t, plan.HasRelations())
 		}
 		res, err := applyUpdate(t, r, false, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
@@ -813,7 +813,8 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 	defer func() { require.NoError(t, tx.Rollback(ctx)) }()
 	scoped, err := r.In(tx)
 	require.NoError(t, err)
-	owners, err := scoped.QueryStatement(ctx, plan.Owner)
+	owner := unlockedOwner(t, plan)
+	owners, err := scoped.QueryStatement(ctx, owner)
 	require.NoError(t, err)
 	require.Len(t, owners, 1)
 
@@ -821,7 +822,7 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 	require.NoError(t, err)
 	_, err = other.ExecContext(ctx, `SET LOCAL lock_timeout = '200ms'`)
 	require.NoError(t, err)
-	_, err = other.ExecContext(ctx, plan.Owner.SQL, plan.Owner.Args...)
+	_, err = other.ExecContext(ctx, owner.SQL, owner.Args...)
 	var pgErr sqlStateError
 	require.ErrorAs(t, err, &pgErr, "a second writer waits for the owner rows")
 	assert.Equal(t, "55P03", pgErr.SQLState(), "lock_not_available")

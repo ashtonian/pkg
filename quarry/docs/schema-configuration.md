@@ -112,11 +112,11 @@ SELECT "stock"."warehouse_id", "stock"."sku", "stock"."qty" FROM "stock" WHERE "
 [0]
 UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id" = $2 AND "stock"."sku" = $3) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
 [7 w1 a]
-UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
-[7 {w1,w2} {a,a}]
+UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) AND ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($4, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($5, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
+[7 {w1,w2} {a,a} {w1,w2} {a,a}]
 ```
 
-The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as a parameter per key column, however many keys it holds. PostgreSQL reads the set as rows of the key columns alone (`unnest`), each array typed as its column (`ARRAY[(NULL::"stock")."sku"]`) and each key bound as its canonical text, which the column reads whatever its type: a key of a uuid, citext or domain column compares as that column, a date key a text column holds binds as that text, and no other column of the table is read. SQLite reads the set as one JSON parameter with `json_each`, each column by position (`json_extract(value, '$[0]')`).
+The list sorts by `qty` and ends its keyset on both key columns; the first update reaches one row by its whole key, the second a set of keys bound as a parameter per key column, however many keys it holds, and, as `plan.Owner` renders it for the rows its `Lock` locked, those rows' keys as a second set ([locked targets](patches.md#locked-targets)). PostgreSQL reads the set as rows of the key columns alone (`unnest`), each array typed as its column (`ARRAY[(NULL::"stock")."sku"]`) and each key bound as its canonical text, which the column reads whatever its type: a key of a uuid, citext or domain column compares as that column, a date key a text column holds binds as that text, and no other column of the table is read. SQLite reads the set as one JSON parameter with `json_each`, each column by position (`json_extract(value, '$[0]')`).
 
 ## Definitions and writes
 

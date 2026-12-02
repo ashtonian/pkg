@@ -592,6 +592,34 @@ func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) 
 	return rulesFor, nil
 }
 
+// lockedKeys scans rows, a write's Lock's, which hold the key columns
+// alone in key order, as the keys of the rows it locked, normalized as the
+// statements bound to them bind them (normalizedKeys).
+func (r *Resource[T]) lockedKeys(rows backend.Rows) ([]core.Key, error) {
+	items, err := r.scanRowsOver(rows, r.pk, 0)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := r.normalizedKeys(items)
+	return keys, err
+}
+
+// normalizedKeys are the rows' keys, in the rows' order, normalized
+// (ownerKeys) as statements over the rows bind them; a row without a key
+// is refused (storedKey).
+func (r *Resource[T]) normalizedKeys(items []T) ([]core.Key, error) {
+	keys := make([]Key, len(items))
+	for i, item := range items {
+		k, err := r.storedKey(item)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = k
+	}
+	normalized, err := r.ownerKeys(keys)
+	return normalized, err
+}
+
 // keys are the rows' keys (Key), in the rows' order.
 func (r *Resource[T]) keys(items []T) ([]Key, error) {
 	keys := make([]Key, len(items))

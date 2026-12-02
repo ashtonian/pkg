@@ -331,18 +331,18 @@ func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
 
 	plan, err := r.BuildUpdate(p, quarry.ByID("a"), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1 microseconds') `)
-	assert.Equal(t, core.FormatTimestamp(at), plan.Owner.Args[1], "the resource clock")
+	assert.Contains(t, ownerOf(t, plan).SQL, `SET "title" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1 microseconds') `)
+	assert.Equal(t, core.FormatTimestamp(at), ownerOf(t, plan).Args[1], "the resource clock")
 
 	later := at.Add(time.Hour)
 	plan, err = r.BuildUpdate(p, quarry.ByID("a"), scope, quarry.Stamp("updated_at", later.Add(time.Hour)), quarry.Stamp("updated_at", later))
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = $2 `)
-	assert.Equal(t, core.FormatTimestamp(later), plan.Owner.Args[1], "the call's last stamp of the column")
+	assert.Contains(t, ownerOf(t, plan).SQL, `SET "title" = $1, "updated_at" = $2 `)
+	assert.Equal(t, core.FormatTimestamp(later), ownerOf(t, plan).Args[1], "the call's last stamp of the column")
 
 	plan, err = r.BuildUpdate(p, quarry.ByID("a"), scope, quarry.Increment("version"))
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1 microseconds'), "version" = "version" + 1 `, "a version column is data, moved by the call")
+	assert.Contains(t, ownerOf(t, plan).SQL, `SET "title" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1 microseconds'), "version" = "version" + 1 `, "a version column is data, moved by the call")
 
 	for _, tc := range []struct {
 		name string
@@ -369,9 +369,9 @@ func TestBuildRestore_ClearsTheDeletedColumn(t *testing.T) {
 	scope := quarry.Scope{Tenant: "t1"}
 	plan, err := r.BuildRestore(quarry.ByID("a"), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `"deleted_at" = NULL`)
-	assert.Contains(t, plan.Owner.SQL, `"updated_at" = GREATEST($`)
-	assert.NotContains(t, plan.Owner.SQL, `"deleted_at" IS NULL`, "a restore reaches deleted rows")
+	assert.Contains(t, ownerOf(t, plan, quarry.Key{"a"}).SQL, `"deleted_at" = NULL`)
+	assert.Contains(t, ownerOf(t, plan, quarry.Key{"a"}).SQL, `"updated_at" = GREATEST($`)
+	assert.NotContains(t, ownerOf(t, plan, quarry.Key{"a"}).SQL, `"deleted_at" IS NULL`, "a restore reaches deleted rows")
 	assert.NotNil(t, plan.Current, "a restore reads its targets, so a live row is left unchanged")
 	assert.Equal(t, quarry.OperationRestore, plan.Describe().Operation)
 

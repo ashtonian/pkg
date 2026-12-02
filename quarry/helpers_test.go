@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -62,4 +63,15 @@ func newSchema(resource string, maxOperations int, paths map[string]*patch.PathS
 func pathOf(s *patch.PatchSchema, key string) *patch.PathSchema {
 	ps, _ := s.Path(key)
 	return ps
+}
+
+// ownerOf is plan's Owner for the rows of locked, the keys its first
+// statement, Current or Lock, returned (UpdatePlan.Owner); a plan without
+// one takes none.
+func ownerOf(t testing.TB, plan *quarry.UpdatePlan, locked ...quarry.Key) quarry.Statement {
+	t.Helper()
+	owner, err := plan.Owner(locked)
+	require.NoError(t, err)
+	require.NotNil(t, owner, "a plan whose first statement locked rows writes them")
+	return *owner
 }

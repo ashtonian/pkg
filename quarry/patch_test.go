@@ -801,7 +801,7 @@ func TestPatch_RemoveCarriesNoValue(t *testing.T) {
 
 	plan, err := docs.BuildUpdate(parsed, quarry.ByID("1"), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `SET "status" = NULL`)
+	assert.Contains(t, ownerOf(t, plan).SQL, `SET "status" = NULL`)
 }
 
 type transferRow struct {

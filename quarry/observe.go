@@ -1,6 +1,9 @@
 package quarry
 
-import "github.com/ashtonian/pkg/quarry/core"
+import (
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/sqlplan"
+)
 
 // Observer is told of each stage a provider runs (core.Observer). A
 // provider takes one when it is opened (quarrysql.Observer,
@@ -144,23 +147,38 @@ func (p *GetPlan) Describe() PlanDescription {
 	return d
 }
 
+// describeBound describes the stage name of b: without parameters when b
+// is compiled once the rows its write's first statement locked are known
+// (sqlplan.Bound.Keyed), by its parameters otherwise.
+func describeBound(name StageName, b sqlplan.Bound) StageDescription {
+	if b.Keyed() {
+		described := core.DescribeStage(name, "", nil)
+		return described
+	}
+	described := core.DescribeStage(name, "", b.Args())
+	return described
+}
+
 // Describe describes the update's stages in the order Update runs them:
-// current, conflict and lock when the plan has them, then owner; then,
-// for a patch that changes relations, relations, version for a resource
-// with a version column (VersionColumn), and reread for one with computed
-// columns. Those last three are compiled once Owner's rows are known, so
-// each is described once and without parameters, however many statements
-// it runs.
+// current or lock, whichever the plan has, conflict when it has it, then
+// owner; then, for a patch that changes relations, relations, version for
+// a resource with a version column (VersionColumn), and reread for one
+// with computed columns. Conflict and owner are compiled once the first
+// statement's rows are known when the plan has one, and the last three
+// once Owner's are, so each of those is described without parameters,
+// once however many statements it runs.
 func (p *UpdatePlan) Describe() PlanDescription {
 	var stages []StageDescription
-	for _, s := range []struct {
-		name StageName
-		stmt *Statement
-	}{{StageCurrent, p.Current}, {StageConflict, p.Conflict}, {StageLock, p.Lock}, {StageOwner, &p.Owner}} {
-		if s.stmt != nil {
-			stages = append(stages, core.DescribeStage(s.name, "", s.stmt.Args))
-		}
+	if p.Current != nil {
+		stages = append(stages, core.DescribeStage(StageCurrent, "", p.Current.Args))
 	}
+	if p.Lock != nil {
+		stages = append(stages, core.DescribeStage(StageLock, "", p.Lock.Args))
+	}
+	if p.compiled.Conflict != nil {
+		stages = append(stages, describeBound(StageConflict, *p.compiled.Conflict))
+	}
+	stages = append(stages, describeBound(StageOwner, p.compiled.Owner))
 	if p.HasRelations() {
 		stages = append(stages, core.DescribeStage(StageRelations, "", nil))
 		if p.versioned {
@@ -180,20 +198,22 @@ func (p *UpdatePlan) Describe() PlanDescription {
 
 // Describe describes the delete's stages in the order Delete runs them: a
 // soft delete's, its update's under OperationDelete; a hard delete's, the
-// lock, each relation's pairs, then the delete.
+// lock, each relation's pairs, then the delete, the last two described
+// without parameters when the plan has a lock, since they are compiled
+// once its rows are known.
 func (p *DeletePlan) Describe() PlanDescription {
 	if p.Soft != nil {
 		d := p.Soft.Describe()
 		return d
 	}
-	stages := make([]StageDescription, 0, len(p.Pairs)+2)
+	stages := make([]StageDescription, 0, len(p.compiled.Pairs)+2)
 	if p.Lock != nil {
 		stages = append(stages, core.DescribeStage(StageLock, "", p.Lock.Args))
 	}
-	for _, pairs := range p.Pairs {
-		stages = append(stages, core.DescribeStage(StageRelations, "", pairs.Args))
+	for _, pairs := range p.compiled.Pairs {
+		stages = append(stages, describeBound(StageRelations, pairs))
 	}
-	stages = append(stages, core.DescribeStage(StageDelete, "", p.Owner.Args))
+	stages = append(stages, describeBound(StageDelete, p.compiled.Owner))
 	d := PlanDescription{Operation: OperationDelete, Table: p.table, Stages: stages}
 	return d
 }

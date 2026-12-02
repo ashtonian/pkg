@@ -184,10 +184,11 @@ func (e executor) Query(ctx context.Context, req backend.QueryRequest, sink back
 
 // Update runs the update in one transaction, or under a savepoint of the
 // one the executor runs in. Its statements run in order. Current goes
-// first when the plan has it (SkipUnchanged, or a patch of document
-// members), locking every target; then Conflict, whose row fails the update
-// before anything is written (E2077); then Lock, which takes a multi-row
-// target's rows in key order; then Owner. A patch that changes relation
+// first when the plan has it (SkipUnchanged, a patch of document members,
+// a judged update), reading and locking every target; otherwise Lock,
+// which takes a multi-row target's rows in key order. Then Conflict, whose
+// row fails the update (E2077), and Owner, both reaching the rows the
+// first statement locked and no other. A patch that changes relation
 // memberships changes them for the keys of the rows Owner returned
 // (changed, then unchanged), never the requested keys (relate).
 func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink backend.UpdateSink) error {
@@ -217,77 +218,65 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 }
 
 // updateTargets runs plan's statements up to its owner statement in tx.
-// The reads that lock the targets go first: Current, which reads them, or
-// Lock, which takes them in key order, then Conflict. They share Owner's
-// send unless something must be decided before Owner runs: a Conflict row,
-// which fails the update; a filter target that reads more rows than its
-// bound (sqlplan.Update.MaxRows), ErrTooManyRows; or targets the sink
-// refuses (backend.UpdateSink.Judge). Current's lock holds every target
-// while the guarded update compares them, so the rows it read and the
-// update did not return are exactly the unchanged ones. An UPDATE that
-// returns more rows than the bound, a row committed between the two, fails
-// the update after Owner. Without Current, Owner is a SELECT that reads
-// the targets itself, and the sink judges its rows before any relation
-// changes. A constraint Owner violates is reported as violation reports it.
+// A plan with a first statement, Current or Lock, sends it alone
+// (lockTargets): the rows it locks are the update's targets, and Conflict
+// and Owner, sent together once they are known, reach no other. No
+// locked row writes nothing. A Conflict row fails the update with its
+// operation's E2077 whatever Owner did, which the transaction's rollback
+// undoes. Without Current, Owner is a SELECT that reads the targets
+// itself, counted against the bound, and the sink judges its rows before
+// any relation changes. A constraint Owner violates is reported as
+// violation reports it.
 func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) error {
-	bound := &targetBound{table: op.Table, max: plan.MaxRows}
+	var locked []core.Key
+	var err error
+	if plan.Owner.Keyed() {
+		locked, err = lockTargets(ctx, tx, op, plan, sink)
+		if err != nil || len(locked) == 0 {
+			return err
+		}
+	}
 	var steps []Step
-	if plan.Current != nil {
-		steps = append(steps, rowsStep(core.StageCurrent, *plan.Current, bound.counted(sink.Targets)))
-	}
-	if plan.Lock != nil {
-		steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(drain)})
-	}
 	var unmet *int64
 	if plan.Conflict != nil {
-		steps = append(steps, Step{Name: core.StageConflict, SQL: plan.Conflict.SQL, Args: plan.Conflict.Args, Read: func(rows backend.Rows) error {
+		var conflict sqlplan.Statement
+		conflict, err = plan.Conflict.For(locked)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, rowsStep(core.StageConflict, conflict, func(rows backend.Rows) error {
 			if rows.Next() {
-				var op int64
-				err := rows.Scan(&op)
-				if err != nil {
-					return err
+				var index int64
+				scanErr := rows.Scan(&index)
+				if scanErr != nil {
+					return scanErr
 				}
-				unmet = &op
+				unmet = &index
 			}
-			err := rows.Err()
-			return err
-		}})
+			rowsErr := rows.Err()
+			return rowsErr
+		}))
 	}
-	decideFirst := plan.Conflict != nil || bound.max > 0 || plan.Judged
-	if decideFirst && len(steps) > 0 {
-		err := tx.Send(ctx, op, steps...)
-		if err != nil {
-			return err
-		}
-		steps = nil
-		if unmet != nil {
-			err = plan.ConflictError(*unmet)
-			return err
-		}
-		err = bound.check()
-		if err != nil {
-			return err
-		}
-		// Owner's rows are counted apart: the targets it writes, which a
-		// row committed since Current or Lock would push past the bound.
-		bound.read = 0
-		if plan.Judged && plan.Current != nil {
-			err = sink.Judge()
-			if err != nil {
-				return err
-			}
-		}
+	var owner sqlplan.Statement
+	owner, err = plan.Owner.For(locked)
+	if err != nil {
+		return err
 	}
 	// The rows an UPDATE returns are the ones it wrote; a SELECT's are the
 	// targets it left.
-	owner := sink.Unchanged
+	read := sink.Unchanged
 	if plan.Assigns {
-		owner = sink.Changed
+		read = sink.Changed
 	}
-	ownerStep := rowsStep(core.StageOwner, plan.Owner, bound.counted(owner))
+	bound := &targetBound{table: op.Table, max: plan.MaxRows}
+	ownerStep := rowsStep(core.StageOwner, owner, bound.counted(read))
 	ownerStep.Violation = violation
 	steps = append(steps, ownerStep)
-	err := tx.Send(ctx, op, steps...)
+	err = tx.Send(ctx, op, steps...)
+	if unmet != nil {
+		err = plan.ConflictError(*unmet)
+		return err
+	}
 	if err != nil {
 		return err
 	}
@@ -297,6 +286,38 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 	}
 	err = sink.Judge()
 	return err
+}
+
+// lockTargets sends plan's first statement, Current or Lock, alone and
+// returns the keys of the rows it locked, which the update's later
+// statements are bound to. A filter target that reads more rows than its
+// bound (sqlplan.Update.MaxRows) is ErrTooManyRows, and a judged update's
+// targets are judged (backend.UpdateSink.Judge), before anything is
+// written.
+func lockTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink) ([]core.Key, error) {
+	bound := &targetBound{table: op.Table, max: plan.MaxRows}
+	var first Step
+	if plan.Current != nil {
+		first = rowsStep(core.StageCurrent, *plan.Current, bound.counted(sink.Targets))
+	} else {
+		first = rowsStep(core.StageLock, *plan.Lock, bound.counted(sink.Locked))
+	}
+	err := tx.Send(ctx, op, first)
+	if err != nil {
+		return nil, err
+	}
+	err = bound.check()
+	if err != nil {
+		return nil, err
+	}
+	if plan.Judged && plan.Current != nil {
+		err = sink.Judge()
+		if err != nil {
+			return nil, err
+		}
+	}
+	locked, err := sink.LockedKeys()
+	return locked, err
 }
 
 // targetBound counts the rows the statements that read a filter target
@@ -623,11 +644,12 @@ func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.Inser
 }
 
 // Delete runs the delete in one transaction, or under a savepoint of the
-// one the executor runs in. Lock goes first when the plan has it, taking a
-// target of several rows in key order, and reading a filter target to one
-// row past its bound, which fails the delete before the DELETE is sent;
-// a DELETE that returns more, a row committed between the two, fails it
-// after. The pairs the delete removes go before the DELETE, each counted
+// one the executor runs in. Lock goes first when the plan has it, alone:
+// it takes a target of several rows in key order, reads a filter target to
+// one row past its bound, which fails the delete before anything is
+// deleted, and returns the keys of the rows it locked, which the pair
+// removals and the DELETE reach and no other row; no locked row deletes
+// nothing. The pairs the delete removes go before the DELETE, each counted
 // into the sink's relation rows. A foreign key that restricts the delete
 // is a violation of the resource's (core.ConstraintReference). The sink
 // judges the deleted rows last, and its refusal rolls the delete back.
@@ -641,13 +663,10 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 		if op.Attempt > 1 {
 			sink.Reset()
 		}
-		bound := &targetBound{table: op.Table, max: plan.MaxRows}
-		var steps []Step
+		var locked []core.Key
 		if plan.Lock != nil {
-			steps = append(steps, Step{Name: core.StageLock, SQL: plan.Lock.SQL, Args: plan.Lock.Args, Read: bound.counted(drain)})
-		}
-		if bound.max > 0 && len(steps) > 0 {
-			lockErr := tx.Send(ctx, op, steps...)
+			bound := &targetBound{table: op.Table, max: plan.MaxRows}
+			lockErr := tx.Send(ctx, op, rowsStep(core.StageLock, *plan.Lock, bound.counted(sink.Locked)))
 			if lockErr != nil {
 				return lockErr
 			}
@@ -655,20 +674,31 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 			if lockErr != nil {
 				return lockErr
 			}
-			steps = nil
-			bound.read = 0
+			locked, lockErr = sink.LockedKeys()
+			if lockErr != nil {
+				return lockErr
+			}
+			if len(locked) == 0 {
+				lockErr = sink.Judge()
+				return lockErr
+			}
 		}
+		steps := make([]Step, 0, len(plan.Pairs)+1)
 		for _, pairs := range plan.Pairs {
-			steps = append(steps, Step{Name: core.StageRelations, SQL: pairs.SQL, Args: pairs.Args, Changed: sink.RelationRows})
+			removal, pairsErr := pairs.For(locked)
+			if pairsErr != nil {
+				return pairsErr
+			}
+			steps = append(steps, Step{Name: core.StageRelations, SQL: removal.SQL, Args: removal.Args, Changed: sink.RelationRows})
 		}
-		deleteStep := rowsStep(core.StageDelete, plan.Owner, bound.counted(sink.Deleted))
-		deleteStep.Violation = e.violation(req.Resource, -1)
-		steps = append(steps, deleteStep)
-		attemptErr := tx.Send(ctx, op, steps...)
+		owner, attemptErr := plan.Owner.For(locked)
 		if attemptErr != nil {
 			return attemptErr
 		}
-		attemptErr = bound.check()
+		deleteStep := rowsStep(core.StageDelete, owner, sink.Deleted)
+		deleteStep.Violation = e.violation(req.Resource, -1)
+		steps = append(steps, deleteStep)
+		attemptErr = tx.Send(ctx, op, steps...)
 		if attemptErr != nil {
 			return attemptErr
 		}
@@ -676,15 +706,6 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 		return attemptErr
 	})
 	return transactErr
-}
-
-// drain reads a lock's rows through, keeping none: the rows are locked as
-// they are read.
-func drain(rows backend.Rows) error {
-	for rows.Next() {
-	}
-	err := rows.Err()
-	return err
 }
 
 // rowsStep runs stmt, a statement over the resource's Columns, and hands

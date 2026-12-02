@@ -358,8 +358,8 @@ func TestReadColumns_LimitWhatTheResourceReads(t *testing.T) {
 	require.NoError(t, err)
 	upd, err := r.BuildUpdate(p, quarry.ByID("a1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", "NOW()"))
 	require.NoError(t, err)
-	assert.True(t, strings.HasSuffix(upd.Owner.SQL, ` RETURNING "accounts"."id", "accounts"."tenant_id", "accounts"."email", "accounts"."updated_at"`), upd.Owner.SQL)
-	assert.NotContains(t, upd.Owner.SQL+plan.Page.SQL, "secret_hash")
+	assert.True(t, strings.HasSuffix(ownerOf(t, upd).SQL, ` RETURNING "accounts"."id", "accounts"."tenant_id", "accounts"."email", "accounts"."updated_at"`), ownerOf(t, upd).SQL)
+	assert.NotContains(t, ownerOf(t, upd).SQL+plan.Page.SQL, "secret_hash")
 }
 
 func TestReadColumns_RefusesWhatPagesCannotRead(t *testing.T) {
@@ -632,7 +632,7 @@ func TestColumnType_PlansReadTheProjection(t *testing.T) {
 	require.NoError(t, err)
 	upd, err := r.BuildUpdate(p, quarry.ByID("s1"), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Contains(t, upd.Owner.SQL, ` RETURNING "sessions"."id", abbrev("sessions"."addr") AS "addr", `)
+	assert.Contains(t, ownerOf(t, upd).SQL, ` RETURNING "sessions"."id", abbrev("sessions"."addr") AS "addr", `)
 }
 
 func TestColumnType_RefusesWhatItCannotRead(t *testing.T) {
@@ -730,19 +730,19 @@ func TestColumnStorage_JSONFilterAndPatchBinding(t *testing.T) {
 			assert.Contains(t, plan.Page.SQL, "::jsonb")
 
 			body := `{"` + tt.field + `":` + tt.input + `}`
-			assert.Contains(t, update(t, r, body).Owner.Args, tt.encoded)
-			assert.Contains(t, update(t, lite, body).Owner.Args, tt.encoded)
+			assert.Contains(t, ownerOf(t, update(t, r, body)).Args, tt.encoded)
+			assert.Contains(t, ownerOf(t, update(t, lite, body)).Args, tt.encoded)
 		})
 	}
 
-	assert.Contains(t, update(t, r, `{"native":["one","two"]}`).Owner.Args, `{one,two}`)
-	assert.Contains(t, update(t, lite, `{"native":["one","two"]}`).Owner.Args, `["one","two"]`)
+	assert.Contains(t, ownerOf(t, update(t, r, `{"native":["one","two"]}`)).Args, `{one,two}`)
+	assert.Contains(t, ownerOf(t, update(t, lite, `{"native":["one","two"]}`)).Args, `["one","two"]`)
 
 	p, err := r.ParseServerMergePatch([]byte(`{"private_document":"hidden"}`))
 	require.NoError(t, err)
 	pg, err := r.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Contains(t, pg.Owner.Args, `"hidden"`)
+	assert.Contains(t, ownerOf(t, pg).Args, `"hidden"`)
 }
 
 func TestColumnStorage_ResourceProfilesAreIndependent(t *testing.T) {
@@ -764,7 +764,7 @@ func TestColumnStorage_ResourceProfilesAreIndependent(t *testing.T) {
 		require.NoError(t, err)
 		plan, err := tt.r.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 		require.NoError(t, err)
-		assert.Contains(t, plan.Owner.Args, tt.encoded)
+		assert.Contains(t, ownerOf(t, plan).Args, tt.encoded)
 	}
 }
 
@@ -799,13 +799,13 @@ func TestColumnStorage_DeclaredJSONControlsDriverValues(t *testing.T) {
 			require.NoError(t, err)
 			switch {
 			case declared:
-				assert.Contains(t, plan.Owner.Args, `"200"`)
+				assert.Contains(t, ownerOf(t, plan).Args, `"200"`)
 			case provider == onSQLite:
 				// SQLite binds what the row stores (core.StorageValue): the
 				// Valuer's value, which database/sql would pass on as it is.
-				assert.Contains(t, plan.Owner.Args, "200")
+				assert.Contains(t, ownerOf(t, plan).Args, "200")
 			default:
-				assert.Contains(t, plan.Owner.Args, columnStorageAmount{Text: "200"})
+				assert.Contains(t, ownerOf(t, plan).Args, columnStorageAmount{Text: "200"})
 			}
 		}
 	}
@@ -824,7 +824,7 @@ func TestColumnStorage_AppliedJSONMatchesSQLDecode(t *testing.T) {
 	plan, err := r.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 	require.NoError(t, err)
 	var expected columnStorageTransform
-	raw, ok := plan.Owner.Args[0].(string)
+	raw, ok := ownerOf(t, plan).Args[0].(string)
 	require.True(t, ok)
 	require.NoError(t, json.Unmarshal([]byte(raw), &expected))
 	applied, err := r.ApplyValidatedPatch(p, row{ID: "one"})

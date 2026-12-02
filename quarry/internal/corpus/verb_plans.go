@@ -202,8 +202,15 @@ func buildReplaceDescribesWhatRuns(t *testing.T, engine Engine) {
 				require.NoError(t, err)
 				relations, err := plan.Relations(owners)
 				require.NoError(t, err)
+				var locked []quarry.Key
+				if plan.Current != nil || plan.Lock != nil {
+					locked = owners
+				}
+				owner, err := plan.Owner(locked)
+				require.NoError(t, err)
+				require.False(t, plan.HasConflict(), "a replace has no precondition")
 				var want []string
-				for _, stmt := range []*quarry.Statement{plan.Current, plan.Lock, plan.Conflict, &plan.Owner} {
+				for _, stmt := range []*quarry.Statement{plan.Current, plan.Lock, owner} {
 					if stmt != nil {
 						want = append(want, stmt.SQL)
 					}
@@ -271,26 +278,24 @@ var errReplaceConflicts = errors.New("a replace plan with a conflict statement")
 
 // runReplacePlan runs plan, a replace's, as an application that takes the
 // statements and runs them itself: on db, in one transaction of its own,
-// in the order BuildReplace gives, scanning rows with r's RowScanner. It
-// returns what Replace returns: the row Changed when Owner writes it,
-// Unchanged when Owner writes no column or SkipUnchanged leaves it,
-// ErrNotFound when no statement returns it, and Judge's refusal before
+// in the order BuildReplace gives, scanning rows with r's RowScanner and
+// the keys Lock returns with its KeyScanner. Owner reaches the row the
+// first statement, Current or Lock, locked, and runs not at all when it
+// locked none. It returns what Replace returns: the row Changed when Owner
+// writes it, Unchanged when Owner writes no column or SkipUnchanged leaves
+// it, ErrNotFound when no statement returns it, and Judge's refusal before
 // anything is written. A replace writes one row, so the relation
 // statements are all that row's, and a version Bump follows them when they
 // changed a pair of a row Owner left.
 func runReplacePlan[T any](ctx context.Context, db *sql.DB, r *quarry.Resource[T], plan *quarry.ReplacePlan[T]) (quarry.UpdateResult[T], error) {
-	if plan.Conflict != nil {
+	if plan.HasConflict() {
 		return quarry.UpdateResult[T]{}, errReplaceConflicts
-	}
-	scanner, err := r.RowScanner()
-	if err != nil {
-		return quarry.UpdateResult[T]{}, err
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return quarry.UpdateResult[T]{}, err
 	}
-	res, err := replaceIn(ctx, tx, scanner, r, plan)
+	res, err := replaceIn(ctx, tx, r, plan)
 	if err != nil {
 		rollbackErr := tx.Rollback()
 		err = errors.Join(err, rollbackErr)
@@ -304,46 +309,27 @@ func runReplacePlan[T any](ctx context.Context, db *sql.DB, r *quarry.Resource[T
 }
 
 // replaceIn runs plan's statements in tx (runReplacePlan).
-func replaceIn[T any](ctx context.Context, tx *sql.Tx, scanner *quarry.RowScanner[T], r *quarry.Resource[T], plan *quarry.ReplacePlan[T]) (quarry.UpdateResult[T], error) {
-	query := func(stmt quarry.Statement) ([]T, error) {
-		rows, err := tx.QueryContext(ctx, stmt.SQL, stmt.Args...)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = rows.Close() }()
-		var out []T
-		for rows.Next() {
-			var item T
-			item, err = scanner.Scan(rows.Scan)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, item)
-		}
-		err = rows.Err()
-		return out, err
+func replaceIn[T any](ctx context.Context, tx *sql.Tx, r *quarry.Resource[T], plan *quarry.ReplacePlan[T]) (quarry.UpdateResult[T], error) {
+	current, locked, err := lockTargets(ctx, tx, r, plan.UpdatePlan)
+	if err != nil {
+		return quarry.UpdateResult[T]{}, err
 	}
-	var current []T
-	var err error
 	if plan.Current != nil {
-		current, err = query(*plan.Current)
-		if err != nil {
-			return quarry.UpdateResult[T]{}, err
-		}
 		err = plan.Judge(current)
 		if err != nil {
 			return quarry.UpdateResult[T]{}, err
 		}
 	}
-	if plan.Lock != nil {
-		_, err = tx.ExecContext(ctx, plan.Lock.SQL, plan.Lock.Args...)
+	ownerStmt, err := plan.Owner(locked)
+	if err != nil {
+		return quarry.UpdateResult[T]{}, err
+	}
+	var owner []T
+	if ownerStmt != nil {
+		owner, err = queryRows(ctx, tx, r, *ownerStmt)
 		if err != nil {
 			return quarry.UpdateResult[T]{}, err
 		}
-	}
-	owner, err := query(plan.Owner)
-	if err != nil {
-		return quarry.UpdateResult[T]{}, err
 	}
 	var res quarry.UpdateResult[T]
 	switch {
@@ -367,14 +353,14 @@ func replaceIn[T any](ctx context.Context, tx *sql.Tx, scanner *quarry.RowScanne
 	if !plan.HasRelations() {
 		return res, nil
 	}
-	err = relateReplaced(ctx, tx, query, r, plan, &res)
+	err = relateReplaced(ctx, tx, r, plan, &res)
 	return res, err
 }
 
 // relateReplaced runs plan's relation statements for res's row, then the
 // version bump of a row Owner left whose pairs they changed, then the
 // reread (runReplacePlan).
-func relateReplaced[T any](ctx context.Context, tx *sql.Tx, query func(quarry.Statement) ([]T, error), r *quarry.Resource[T], plan *quarry.ReplacePlan[T], res *quarry.UpdateResult[T]) error {
+func relateReplaced[T any](ctx context.Context, tx *sql.Tx, r *quarry.Resource[T], plan *quarry.ReplacePlan[T], res *quarry.UpdateResult[T]) error {
 	owners, err := rowKeys(r, slices.Concat(res.Changed, res.Unchanged))
 	if err != nil {
 		return err
@@ -402,7 +388,7 @@ func relateReplaced[T any](ctx context.Context, tx *sql.Tx, query func(quarry.St
 			return bumpErr
 		}
 		if bump != nil {
-			res.Changed, err = query(*bump)
+			res.Changed, err = queryRows(ctx, tx, r, *bump)
 			if err != nil {
 				return err
 			}
@@ -414,7 +400,7 @@ func relateReplaced[T any](ctx context.Context, tx *sql.Tx, query func(quarry.St
 	if err != nil || reread == nil {
 		return err
 	}
-	rows, err := query(*reread)
+	rows, err := queryRows(ctx, tx, r, *reread)
 	if err != nil {
 		return err
 	}

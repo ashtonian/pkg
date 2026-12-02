@@ -12,19 +12,20 @@ import (
 )
 
 // Delete is a composed delete compiled for a dialect: Lock, when the plan
-// has it, takes the target's rows first, Pairs remove their pairs, and
-// Owner deletes them, RETURNING the resource's Columns as they stood.
+// has it, takes the target's rows first and returns their keys, Pairs
+// remove their pairs, and Owner deletes them, RETURNING the resource's
+// Columns as they stood. With Lock, Pairs and Owner are Keyed to the rows
+// it locked (Bound).
 type Delete struct {
 	Lock *Statement
 	// Pairs remove the pairs of the rows Owner deletes, a statement per
 	// relation of backend.DeleteRequest.Pairs, in their order.
-	Pairs []Statement
-	Owner Statement
+	Pairs []Bound
+	Owner Bound
 	// MaxRows is the most rows a filter target may hold
 	// (backend.DeleteRequest.MaxRows), zero for a key target: Lock reads at
 	// most one more, so an executor that reads more refuses the delete
-	// before Pairs and Owner run, and one whose DELETE returns more refuses
-	// it after.
+	// before Pairs and Owner run.
 	MaxRows int
 }
 
@@ -36,10 +37,10 @@ type Delete struct {
 //
 // A delete that removes pairs (req.Pairs) locks its rows on a dialect with
 // row locks whatever its target, since an owner's row is the lock unit of
-// its memberships, then removes the pairs of the rows req.Where selects,
-// then deletes those rows that hold no pair: a row another transaction
-// commits between the two with pairs of its own was never the delete's,
-// and is left with them.
+// its memberships, then removes the pairs of the rows it locked, then
+// deletes those of them that hold no pair: a pair a write that does not
+// lock the row adds in between, from the relation's other side without a
+// foreign key, keeps the row and its pairs.
 func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, error) {
 	res := req.Resource
 	d, err := Typed(untyped, req.Catalog, res)
@@ -67,14 +68,20 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 		if req.MaxRows > 0 {
 			bound = " LIMIT " + strconv.Itoa(req.MaxRows+1)
 		}
-		plan.Lock = &Statement{SQL: "SELECT 1 FROM " + table + " WHERE " + where + order + bound + lock, Args: args}
+		var keys string
+		keys, err = keyProjection(res, sql)
+		if err != nil {
+			return nil, err
+		}
+		plan.Lock = &Statement{SQL: "SELECT " + keys + " FROM " + table + " WHERE " + where + order + bound + lock, Args: args}
 	}
+	first := plan.Lock != nil
 	var ownerWhere strings.Builder
 	ownerWhere.WriteString(where)
 	ownerArgs := slices.Clone(args)
 	for _, rel := range pairs {
-		var removal Statement
-		removal, err = pairRemoval(d, res, rel, where, args, req.Relations.Tenant)
+		var removal Bound
+		removal, err = pairRemoval(d, res, rel, where, args, req.Relations.Tenant, first)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: pairs of %s: %w", res.Table, rel.JoinTable, err)
 			return nil, err
@@ -90,33 +97,34 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 		ownerWhere.WriteString(" AND NOT " + held)
 		ownerArgs = append(ownerArgs, heldArgs...)
 	}
-	plan.Owner = Statement{SQL: "DELETE FROM " + table + " WHERE " + ownerWhere.String() + " RETURNING " + sql.Projection, Args: ownerArgs}
+	plan.Owner = keyedTo(d, res, first, "DELETE FROM "+table+" WHERE "+ownerWhere.String(), " RETURNING "+sql.Projection, ownerArgs)
 	return plan, nil
 }
 
 // pairRemoval is the statement that removes rel's pairs of the rows where,
-// res's WHERE with its args, selects: every pair whose source columns hold
-// such a row's key, a soft-deleted pair's too, of the pair table's tenant
-// tenant when it has a tenant column.
-func pairRemoval(d filter.Dialect, res *backend.Resource, rel *core.RelationSchema, where string, args []any, tenant any) (Statement, error) {
+// res's WHERE with its args, selects, of those the delete's Lock locked
+// when first holds: every pair whose source columns hold such a row's
+// key, a soft-deleted pair's too, of the pair table's tenant tenant when
+// it has a tenant column.
+func pairRemoval(d filter.Dialect, res *backend.Resource, rel *core.RelationSchema, where string, args []any, tenant any, first bool) (Bound, error) {
 	pairs := d.QuoteIdent(rel.JoinTable)
 	owner := d.QuoteIdent(res.Table)
 	correlated, err := pairCorrelation(d, res, rel)
 	if err != nil {
-		return Statement{}, err
+		return Bound{}, err
 	}
 	removalArgs := slices.Clone(args)
-	var b strings.Builder
-	b.WriteString("DELETE FROM " + pairs + " WHERE EXISTS (SELECT 1 FROM " + owner + " WHERE " + correlated + " AND " + where + ")")
+	head := "DELETE FROM " + pairs + " WHERE EXISTS (SELECT 1 FROM " + owner + " WHERE " + correlated + " AND " + where
+	tail := ")"
 	if rel.TenantColumn != "" {
 		if tenant == nil {
 			err = fmt.Errorf("the pair table's tenant column %s holds the scope's tenant, and the delete binds none", rel.TenantColumn)
-			return Statement{}, err
+			return Bound{}, err
 		}
 		removalArgs = append(removalArgs, tenant)
-		b.WriteString(" AND " + pairs + "." + d.QuoteIdent(rel.TenantColumn) + " = " + d.Placeholder(len(removalArgs)))
+		tail += " AND " + pairs + "." + d.QuoteIdent(rel.TenantColumn) + " = " + d.Placeholder(len(removalArgs))
 	}
-	removal := Statement{SQL: b.String(), Args: removalArgs}
+	removal := keyedTo(d, res, first, head, tail, removalArgs)
 	return removal, nil
 }
 

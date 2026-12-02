@@ -86,6 +86,9 @@ type writtenRows struct {
 	first   []int
 	sizes   []int
 	resets  int
+	// locked are the keys of the rows a delete's Lock returned: write_items'
+	// key is its text id.
+	locked []core.Key
 }
 
 func newWrittenRows(desc *backend.Resource) *writtenRows {
@@ -131,8 +134,28 @@ func (w *writtenRows) Deleted(rows backend.Rows) error {
 
 func (w *writtenRows) Judge() error { return nil }
 
+// Locked keeps the ids of the rows a delete's Lock returned, each row its
+// key column alone.
+func (w *writtenRows) Locked(rows backend.Rows) error {
+	w.locked = nil
+	for rows.Next() {
+		var id any
+		err := rows.Scan(&id)
+		if err != nil {
+			return err
+		}
+		w.locked = append(w.locked, core.Key{valueText(id)})
+	}
+	err := rows.Err()
+	return err
+}
+
+func (w *writtenRows) LockedKeys() ([]core.Key, error) {
+	return w.locked, nil
+}
+
 func (w *writtenRows) Reset() {
-	w.rows, w.first, w.sizes = nil, nil, nil
+	w.rows, w.first, w.sizes, w.locked = nil, nil, nil, nil
 	w.resets++
 }
 

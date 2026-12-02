@@ -165,7 +165,14 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			statements := []quarry.Statement{plan.Owner}
+			// One key's update locks no row first, so its owner statement
+			// binds no locked keys.
+			owner, err := plan.Owner(nil)
+			if err != nil {
+				return nil, err
+			}
+			require.NotNil(t, owner)
+			statements := []quarry.Statement{*owner}
 			return statements, nil
 		}, 1},
 		"BuildUpdateBatch": {func() ([]quarry.Statement, error) {
@@ -426,7 +433,10 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 				update := mergePatch(t, b, `{"code":"x1"}`)
 				plan, err := b.BuildUpdate(update.Patch, quarry.ByID("a"), quarry.Scope{})
 				require.NoError(t, err)
-				assert.Equal(t, 1, countRows(t, pool, plan.Owner), "a domain update")
+				owner, err := plan.Owner(nil)
+				require.NoError(t, err)
+				require.NotNil(t, owner)
+				assert.Equal(t, 1, countRows(t, pool, *owner), "a domain update")
 			})
 		})
 	}

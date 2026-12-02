@@ -357,7 +357,13 @@ func buildDeleteAndRestoreDescribeWhatRuns(t *testing.T, engine Engine) {
 		hard, err := f.items.BuildDelete(i0, t1, quarry.Hard())
 		require.NoError(t, err)
 		assert.Nil(t, hard.Soft)
-		assert.Len(t, hard.Pairs, 1)
+		var locked []quarry.Key
+		if hard.Lock != nil {
+			locked = []quarry.Key{{"i0"}}
+		}
+		pairs, err := hard.Pairs(locked)
+		require.NoError(t, err)
+		assert.Len(t, pairs, 1)
 		_, err = f.items.Delete(ctx, i0, t1, quarry.Hard())
 		require.NoError(t, err)
 		described := hard.Describe()
@@ -380,9 +386,10 @@ func buildDeleteAndRestoreDescribeWhatRuns(t *testing.T, engine Engine) {
 // for a connection and the transaction's statements, are no plan's. A
 // stage compiled once the rows before it are known (an include, an
 // update's relations, version and reread) is described once and without
-// parameters, and stands for every statement of it that ran in a row. The
-// description carries none of the request's values, the tenant's or the
-// key's.
+// parameters, and stands for every statement of it that ran in a row; a
+// write's statement bound to the rows its first statement (current, lock)
+// locked is described without parameters too. The description carries none
+// of the request's values, the tenant's or the key's.
 func describesWhatRan(t *testing.T, described quarry.PlanDescription, op quarry.Operation, stages []observedStage) {
 	t.Helper()
 	assert.Equal(t, op, described.Operation)
@@ -395,6 +402,8 @@ func describesWhatRan(t *testing.T, described quarry.PlanDescription, op quarry.
 		return providerOwn
 	})
 	compiledLate := []quarry.StageName{quarry.StageInclude, quarry.StageRelations, quarry.StageVersion, quarry.StageReread}
+	boundToLocked := []quarry.StageName{quarry.StageConflict, quarry.StageOwner, quarry.StageDelete}
+	locks := false
 	ran := 0
 	for _, s := range described.Stages {
 		inPlan := assert.Less(t, ran, len(statements), "the plan's stages %v, the verb's %v", described.Stages, stageNames(statements))
@@ -406,6 +415,12 @@ func describesWhatRan(t *testing.T, described quarry.PlanDescription, op quarry.
 		assert.Equal(t, observed.Name, s.Name, "the plan's stages %v, the verb's %v", described.Stages, stageNames(statements))
 		assert.Equal(t, observed.Relation, s.Relation, "stage %q", s.Name)
 		ran++
+		if s.Name == quarry.StageCurrent || s.Name == quarry.StageLock {
+			locks = true
+		}
+		if s.Params == nil && locks && slices.Contains(boundToLocked, s.Name) {
+			continue
+		}
 		if s.Params == nil && slices.Contains(compiledLate, s.Name) {
 			for ran < len(statements) && statements[ran].Name == s.Name && statements[ran].Relation == s.Relation {
 				ran++

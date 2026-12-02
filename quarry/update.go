@@ -82,45 +82,37 @@ func (t Target) bound(limits Limits) (*filter.FilterAST, int) {
 
 // UpdatePlan is a patch compiled for its resource's provider
 // (BuildUpdate): the statements Update runs, in one transaction.
+//
+// Current or Lock, whichever the plan has, is its first statement: it
+// locks the targets, and its rows decide them. Conflict and Owner are
+// rendered for the keys of the rows it returned (Conflict, Owner) and
+// reach no other row. Under READ COMMITTED each statement reads its own
+// snapshot, so a row another transaction restores, or writes to match the
+// target, after the first statement ran is not the update's: the
+// statements that follow would otherwise lock it after rows of higher
+// keys, outside the key order that keeps two updates from deadlocking,
+// and write a row a judge (ReplacePlan.Judge) never saw.
 type UpdatePlan struct {
-	// Owner returns the target rows' Columns as the update leaves them:
-	// an UPDATE … RETURNING when the patch writes a column; a SELECT that
-	// locks the rows (filter.Dialect.RowLock) when it changes relations
-	// alone; a plain SELECT — a scoped read — when it changes nothing. It
-	// matches only rows the scope admits. Under SkipUnchanged the UPDATE
-	// returns only the rows it changed. It runs before the relation
-	// statements, so a computed column (ReadExpr) over a relation's pairs
-	// reads them as they were; Update reads the rows again once the pairs
-	// have changed.
-	Owner Statement
-	// Current, set when SkipUnchanged or Conflict guards Owner's UPDATE,
-	// selects every target row the scope admits, as it stands, and locks it
-	// (filter.Dialect.RowLock): Owner's WHERE without the change predicate
-	// and the patch's precondition. It runs first, then Conflict, then
-	// Owner, in one transaction: its lock holds every target while the
-	// others judge them, so Owner and Current split one set of rows. The
-	// rows it returns whose keys Owner's do not include are the ones the
-	// patch left unchanged (UpdateResult.Unchanged); neither returning a row
-	// means the target is not found. Nil when Owner returns every target
-	// row.
+	// Current, set when SkipUnchanged, a patch's precondition or a judged
+	// replace guards Owner's UPDATE, selects every target row the scope
+	// admits, as it stands, and locks it (filter.Dialect.RowLock): Owner's
+	// WHERE without the change predicate and the patch's precondition. It
+	// runs first, then Conflict, then Owner, in one transaction: its lock
+	// holds every target while the others judge them, so Owner and Current
+	// split one set of rows. The rows it returns whose keys Owner's do not
+	// include are the ones the patch left unchanged
+	// (UpdateResult.Unchanged); neither returning a row means the target
+	// is not found. Nil when Owner returns every target row.
 	Current *Statement
-	// Lock, set when Owner's UPDATE can write several target rows on a
-	// dialect with row locks and no Current locks them first, locks every
-	// target row the scope admits in key order and returns nothing Update
-	// reads. It runs just before Owner, in one transaction: an
+	// Lock, set when Owner's UPDATE can write several target rows, or a
+	// filter target is bounded (MaxRows), and no Current reads them first,
+	// locks every target row the scope admits, in key order on a dialect
+	// with row locks, and returns its key columns in key order: the keys
+	// Owner is rendered for. It runs before Owner, in one transaction: an
 	// UPDATE locks rows in the order its plan reads them, and two updates of
 	// overlapping rows whose plans read them in opposite orders would each
 	// hold a row the other waits for (40P01).
 	Lock *Statement
-	// Conflict, set when the patch writes members of a JSON document (an
-	// add, replace or remove below a field), selects the index of the first
-	// operation RFC 6902 cannot apply to a target row's stored document:
-	// a member a replace or a remove names that is missing, or an object an
-	// add sets a member of that is not there (patch.Precondition). It
-	// returns at most one row; a row is the update's failure, that
-	// operation's E2077, and Owner, whose WHERE holds the same precondition,
-	// does not run.
-	Conflict *Statement
 	// Writes reports whether the plan changes anything: a column Owner
 	// assigns, or a relation membership. False for an empty patch, whose
 	// Owner is a scoped read.
@@ -134,8 +126,8 @@ type UpdatePlan struct {
 	// for a target of keys, which BuildUpdate bounds itself. Current or
 	// Lock, whichever the plan has, and an Owner that is a SELECT read at
 	// most one row more: a caller that runs the plan refuses the update
-	// when one reads more than MaxRows, before Owner writes, or when an
-	// UPDATE Owner returns more, and rolls back.
+	// when one reads more than MaxRows, before Owner writes, and rolls
+	// back.
 	MaxRows int
 
 	// compiled is the plan as internal/sqlplan compiled it, which judges
@@ -157,6 +149,74 @@ type UpdatePlan struct {
 	req       backend.UpdateRequest
 	dialect   filter.Dialect
 	ownerKeys func([]Key) ([]core.Key, error)
+}
+
+// Owner is the statement that returns the target rows' Columns as the
+// update leaves them: an UPDATE … RETURNING when the patch writes a
+// column; a SELECT that locks the rows (filter.Dialect.RowLock) when it
+// changes relations alone; a plain SELECT — a scoped read — when it
+// changes nothing. It matches only rows the scope admits. Under
+// SkipUnchanged the UPDATE returns only the rows it changed. It runs before
+// the relation statements, so a computed column (ReadExpr) over a
+// relation's pairs reads them as they were; Update reads the rows again
+// once the pairs have changed.
+//
+// locked are the keys (Key) of the rows the plan's first statement
+// returned, Current's or Lock's, and Owner reaches those rows alone; nil
+// when none returned a row, as the update then writes nothing. A plan with
+// neither takes no keys and refuses them.
+func (p *UpdatePlan) Owner(locked []Key) (*Statement, error) {
+	stmt, err := p.bound(p.compiled.Owner, locked)
+	return stmt, err
+}
+
+// Conflict, set when the patch writes members of a JSON document (an add,
+// replace or remove below a field), selects the index of the first
+// operation RFC 6902 cannot apply to a row of locked, Current's rows: a
+// member a replace or a remove names that is missing, or an object an add
+// sets a member of that is not there (patch.Precondition). It returns at
+// most one row; a row is the update's failure, that operation's E2077,
+// whatever Owner, whose WHERE holds the same precondition, did, so the
+// caller rolls back. Nil without such a member or without locked rows.
+func (p *UpdatePlan) Conflict(locked []Key) (*Statement, error) {
+	if p.compiled.Conflict == nil {
+		return nil, nil
+	}
+	stmt, err := p.bound(*p.compiled.Conflict, locked)
+	return stmt, err
+}
+
+// HasConflict reports whether the plan judges a patch of document members
+// (Conflict).
+func (p *UpdatePlan) HasConflict() bool {
+	hasConflict := p.compiled.Conflict != nil
+	return hasConflict
+}
+
+// bound is b rendered for the plan's locked keys (sqlplan.Bound.For):
+// nil for a Keyed statement without them, which writes nothing.
+func (p *UpdatePlan) bound(b sqlplan.Bound, locked []Key) (*Statement, error) {
+	stmt, err := boundStatement(b, locked, p.ownerKeys)
+	return stmt, err
+}
+
+// boundStatement is b rendered for locked, normalized by normalize: nil for
+// a statement Keyed to locked rows when there are none. Both name the
+// write's table in their refusals.
+func boundStatement(b sqlplan.Bound, locked []Key, normalize func([]Key) ([]core.Key, error)) (*Statement, error) {
+	if b.Keyed() && len(locked) == 0 {
+		return nil, nil
+	}
+	keys, err := normalize(locked)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := b.For(keys)
+	if err != nil {
+		return nil, err
+	}
+	stmt := new(Statement(rendered))
+	return stmt, nil
 }
 
 // conflictError is the failure of an update whose Conflict statement
@@ -289,10 +349,8 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 // updatePlan is compiled, req compiled, as BuildUpdate describes it.
 func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRequest) *UpdatePlan {
 	plan := &UpdatePlan{
-		Owner:     Statement(compiled.Owner),
 		Current:   (*Statement)(compiled.Current),
 		Lock:      (*Statement)(compiled.Lock),
-		Conflict:  (*Statement)(compiled.Conflict),
 		Writes:    compiled.Writes,
 		Assigns:   compiled.Assigns,
 		MaxRows:   compiled.MaxRows,
@@ -444,25 +502,36 @@ func (r *resourceCore) targetKeys(keys []Key) ([]Key, error) {
 	return out, nil
 }
 
-// rowKey is row's key as a map key (keyColumns.identity), so rows scanned
-// apart that hold equal keys, through pointers or not, share one. A key
-// column the database holds as NULL (core.StoredValue: a nil pointer, a
-// Valuer of nil) is a row without a key.
-func (r *resourceCore) rowKey(row any) (string, error) {
+// storedKey is row's key (Key), refusing a key column the database holds
+// as NULL (core.StoredValue: a nil pointer, a Valuer of nil): a row
+// without a key, which no statement can reach by its key.
+func (r *resourceCore) storedKey(row any) (Key, error) {
 	k, err := r.Key(row)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for i, v := range k {
-		_, null, err := core.StoredValue(v)
+		var null bool
+		_, null, err = core.StoredValue(v)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: row key: key column %s: %w", r.table, r.pk[i], err)
-			return "", err
+			return nil, err
 		}
 		if null {
 			err = fmt.Errorf("quarry: %s: a row has no key: key column %s holds no value", r.table, r.pk[i])
-			return "", err
+			return nil, err
 		}
+	}
+	return k, nil
+}
+
+// rowKey is row's key as a map key (keyColumns.identity), so rows scanned
+// apart that hold equal keys, through pointers or not, share one; a row
+// without a key is refused (storedKey).
+func (r *resourceCore) rowKey(row any) (string, error) {
+	k, err := r.storedKey(row)
+	if err != nil {
+		return "", err
 	}
 	id, err := r.keyColumns().identity(k)
 	if err != nil {

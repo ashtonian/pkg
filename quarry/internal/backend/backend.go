@@ -767,8 +767,24 @@ type TableDelete struct {
 	Children []*core.RelationSchema
 }
 
+// LockSink keeps the keys of the rows a write's first statement locks:
+// an update's Current or Lock, a delete's Lock. The write's later
+// statements reach those rows and no other (sqlplan.Bound), so a row that
+// comes to match the write after that statement ran is not the write's,
+// and none is locked out of the key order the first statement locked in.
+type LockSink interface {
+	// Locked scans the rows a write's Lock returned: the key columns
+	// (Resource.Key), in key order, of each row it locked.
+	Locked(Rows) error
+	// LockedKeys are the keys of the rows the write's first statement
+	// locked, normalized to the key columns' types: the rows Locked
+	// scanned, or the rows an update's Current read (UpdateSink.Targets).
+	LockedKeys() ([]core.Key, error)
+}
+
 // DeleteSink keeps a delete's rows.
 type DeleteSink interface {
+	LockSink
 	// Deleted scans the rows the delete removed, of the resource's
 	// Columns, as they stood, in any order. Each scan replaces the rows
 	// scanned before it.
@@ -826,6 +842,7 @@ type QuerySink interface {
 // UpdateSink keeps an update's rows. Each scan replaces the rows the same
 // method scanned before it.
 type UpdateSink interface {
+	LockSink
 	// Targets scans every target row the update's filter selects as it
 	// stands before the update writes, the rows it will leave among them:
 	// for an executor that reads the targets apart from the rows it writes.

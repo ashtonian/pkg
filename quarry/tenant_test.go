@@ -481,7 +481,8 @@ func tenantKeyStatements[T any](t *testing.T, tenant string) (quarry.Statement, 
 	if err != nil {
 		return quarry.Statement{}, quarry.Statement{}, quarry.Statement{}, err
 	}
-	return plan.Page, *plan.Count, update.Owner, nil
+	owner := ownerOf(t, update)
+	return plan.Page, *plan.Count, owner, nil
 }
 
 func tenantKeyCases() []tenantKeyCase {

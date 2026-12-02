@@ -157,9 +157,12 @@ type updateSink[T any] struct {
 	// targetsRead.
 	targets     []T
 	targetsRead bool
-	changed     []T
-	unchanged   []T
-	relations   int64
+	// locked are the keys of the rows Lock locked, for an update without
+	// Current: its Owner writes those rows and no other.
+	locked    []core.Key
+	changed   []T
+	unchanged []T
+	relations int64
 	// judge refuses the targets before the update writes them (Judge); nil
 	// judges nothing.
 	judge func(targets []T) error
@@ -169,6 +172,22 @@ func (s *updateSink[T]) Targets(rows backend.Rows) error {
 	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.targets, s.targetsRead = items, true
 	return err
+}
+
+func (s *updateSink[T]) Locked(rows backend.Rows) error {
+	locked, err := s.r.lockedKeys(rows)
+	s.locked = locked
+	return err
+}
+
+// LockedKeys are the keys of the targets Current read, when the update
+// read them, or of the rows Lock locked.
+func (s *updateSink[T]) LockedKeys() ([]core.Key, error) {
+	if !s.targetsRead {
+		return s.locked, nil
+	}
+	keys, err := s.r.normalizedKeys(s.targets)
+	return keys, err
 }
 
 func (s *updateSink[T]) Changed(rows backend.Rows) error {
@@ -200,12 +219,8 @@ func (s *updateSink[T]) Split() error {
 }
 
 func (s *updateSink[T]) Keys() (changed, unchanged []core.Key, err error) {
-	keys, err := s.r.keys(slices.Concat(s.changed, s.unchanged))
-	if err != nil || len(keys) == 0 {
-		return nil, nil, err
-	}
-	owners, err := s.r.ownerKeys(keys)
-	if err != nil {
+	owners, err := s.r.normalizedKeys(slices.Concat(s.changed, s.unchanged))
+	if err != nil || len(owners) == 0 {
 		return nil, nil, err
 	}
 	changed = owners[:len(s.changed)]

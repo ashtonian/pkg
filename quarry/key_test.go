@@ -118,7 +118,7 @@ func TestResource_ParseKeyTargetsAsByKey(t *testing.T) {
 	require.NoError(t, err)
 	fromValues, err := r.BuildUpdate(p, quarry.ByKey(quarry.Key{"w1", 42}), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Equal(t, fromValues.Owner, fromText.Owner)
+	assert.Equal(t, ownerOf(t, fromValues), ownerOf(t, fromText))
 }
 
 // A key field takes equality, the range operators and $in, those its type
@@ -282,14 +282,16 @@ func TestCompositeKey_UpdateTargets(t *testing.T) {
 
 	plan, err := r.BuildUpdate(p, quarry.ByKey(quarry.Key{"w1", "a"}), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `WHERE (("stock_rows"."tenant_id" = $2 AND "stock_rows"."deleted_at" IS NULL) AND ("stock_rows"."warehouse_id" = $3 AND "stock_rows"."sku" = $4))`)
-	assert.Equal(t, []any{"7", "t1", "w1", "a"}, plan.Owner.Args)
+	assert.Contains(t, ownerOf(t, plan).SQL, `WHERE (("stock_rows"."tenant_id" = $2 AND "stock_rows"."deleted_at" IS NULL) AND ("stock_rows"."warehouse_id" = $3 AND "stock_rows"."sku" = $4))`)
+	assert.Equal(t, []any{"7", "t1", "w1", "a"}, ownerOf(t, plan).Args)
 
 	plan, err = r.BuildUpdate(p, quarry.ByKeys(quarry.Key{"w1", "a"}, quarry.Key{"w2", "b"}), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `("stock_rows"."warehouse_id", "stock_rows"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM `+
+	require.NotNil(t, plan.Lock, "several rows are locked in key order first")
+	owner := ownerOf(t, plan, quarry.Key{"w1", "a"}, quarry.Key{"w2", "b"})
+	assert.Contains(t, owner.SQL, `("stock_rows"."warehouse_id", "stock_rows"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM `+
 		`unnest(COALESCE($3, ARRAY[(NULL::"stock_rows")."warehouse_id"]), COALESCE($4, ARRAY[(NULL::"stock_rows")."sku"])) AS "k"("warehouse_id", "sku"))`)
-	assert.Len(t, plan.Owner.Args, 4, "the set binds a parameter per key column however many keys it holds")
+	assert.Len(t, owner.Args, 6, "each set, the target's and the locked rows', binds a parameter per key column however many keys it holds")
 
 	for _, tc := range []struct {
 		name   string

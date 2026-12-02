@@ -67,24 +67,54 @@ type DeletePlan struct {
 	// Soft is the update a soft delete runs: the deleted column and
 	// UpdatedAt stamped, the version counted. Nil for a hard delete.
 	Soft *UpdatePlan
-	// Lock, set for a hard delete of a filter target, of several rows or
-	// of rows with pairs on a dialect with row locks, locks the target's
-	// rows in key order and returns nothing Delete reads, at most MaxRows+1
-	// of a filter target's: a caller that runs the plan refuses the delete
-	// when it reads more, before anything is deleted.
+	// Lock, set for a hard delete of a filter target, or of several rows
+	// or of rows with pairs on a dialect with row locks, locks the target's
+	// rows, in key order on such a dialect, and returns their key columns
+	// in key order, at most MaxRows+1 rows of a filter target's: a caller
+	// that runs the plan refuses the delete when it reads more, before
+	// anything is deleted. Pairs and Owner are rendered for the keys it
+	// returned and reach no other row, as an update's statements reach
+	// the rows its first statement locked (UpdatePlan).
 	Lock *Statement
-	// Pairs remove the pairs of the rows Owner deletes, a statement per
-	// Writable many-to-many relation, each counted into RelationRows.
-	Pairs []Statement
-	// Owner deletes the target's rows, RETURNING the resource's Columns as
-	// they stood; a hard delete that removes pairs deletes only the rows
-	// that hold none once Pairs ran.
-	Owner Statement
 	// MaxRows is the most rows a ByFilter target may hold (Limits), zero
 	// for a target of keys.
 	MaxRows int
 
-	table string
+	compiled  *sqlplan.Delete
+	table     string
+	ownerKeys func([]Key) ([]core.Key, error)
+}
+
+// Pairs remove the pairs of the rows Owner deletes, a statement per
+// Writable many-to-many relation, each counted into RelationRows; they run
+// before Owner. locked are the keys (Key) of the rows Lock returned, when
+// the plan has it; nil when it returned none, as the delete then removes
+// nothing. A plan without Lock takes no keys and refuses them.
+func (p *DeletePlan) Pairs(locked []Key) ([]Statement, error) {
+	if p.compiled == nil {
+		return nil, nil
+	}
+	var out []Statement
+	for _, pairs := range p.compiled.Pairs {
+		stmt, err := boundStatement(pairs, locked, p.ownerKeys)
+		if err != nil || stmt == nil {
+			return nil, err
+		}
+		out = append(out, *stmt)
+	}
+	return out, nil
+}
+
+// Owner deletes the target's rows, RETURNING the resource's Columns as
+// they stood; a hard delete that removes pairs deletes only the rows that
+// hold none once Pairs ran. locked are as Pairs takes them: nil when Lock
+// returned no row. Nil for a soft delete, whose statements are Soft's.
+func (p *DeletePlan) Owner(locked []Key) (*Statement, error) {
+	if p.compiled == nil {
+		return nil, nil
+	}
+	stmt, err := boundStatement(p.compiled.Owner, locked, p.ownerKeys)
+	return stmt, err
 }
 
 // BuildDelete compiles a delete of target under scope s as Delete runs it:
@@ -118,10 +148,7 @@ func (r *resourceCore) BuildDelete(target Target, s Scope, opts ...DeleteOption)
 	if err != nil {
 		return nil, err
 	}
-	plan := &DeletePlan{Lock: (*Statement)(compiled.Lock), Owner: Statement(compiled.Owner), MaxRows: compiled.MaxRows, table: r.table}
-	for _, pairs := range compiled.Pairs {
-		plan.Pairs = append(plan.Pairs, Statement(pairs))
-	}
+	plan := &DeletePlan{Lock: (*Statement)(compiled.Lock), MaxRows: compiled.MaxRows, compiled: compiled, table: r.table, ownerKeys: r.ownerKeys}
 	return plan, nil
 }
 
@@ -464,12 +491,23 @@ func (r *Resource[T]) rowIDs(rows []T) (map[string]bool, error) {
 
 // deleteSink keeps a hard delete's rows (backend.DeleteSink).
 type deleteSink[T any] struct {
-	r         *Resource[T]
+	r *Resource[T]
+	// locked are the keys of the rows Lock locked, which the delete's
+	// pair removals and DELETE reach and no other.
+	locked    []core.Key
 	rows      []T
 	relations int64
 	// judge refuses the deleted rows (Judge); nil judges nothing.
 	judge func(rows []T) error
 }
+
+func (s *deleteSink[T]) Locked(rows backend.Rows) error {
+	locked, err := s.r.lockedKeys(rows)
+	s.locked = locked
+	return err
+}
+
+func (s *deleteSink[T]) LockedKeys() ([]core.Key, error) { return s.locked, nil }
 
 func (s *deleteSink[T]) Deleted(rows backend.Rows) error {
 	items, err := s.r.scanRows(rows)
@@ -487,4 +525,4 @@ func (s *deleteSink[T]) Judge() error {
 
 func (s *deleteSink[T]) RelationRows(n int64) { s.relations += n }
 
-func (s *deleteSink[T]) Reset() { s.rows, s.relations = nil, 0 }
+func (s *deleteSink[T]) Reset() { s.locked, s.rows, s.relations = nil, nil, 0 }

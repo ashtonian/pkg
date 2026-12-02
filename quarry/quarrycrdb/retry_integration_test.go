@@ -225,6 +225,7 @@ func (d *declaredOn) Declare(res *backend.Resource) error {
 type keptKeys struct {
 	keys   []string
 	resets int
+	locked []core.Key
 }
 
 func (k *keptKeys) Inserted(_ int, rows backend.Rows) error {
@@ -240,8 +241,28 @@ func (k *keptKeys) Deleted(rows backend.Rows) error {
 
 func (k *keptKeys) Judge() error { return nil }
 
+// Locked keeps the keys of the rows a delete's Lock returned, each row the
+// text id alone.
+func (k *keptKeys) Locked(rows backend.Rows) error {
+	k.locked = nil
+	for rows.Next() {
+		var id string
+		err := rows.Scan(&id)
+		if err != nil {
+			return err
+		}
+		k.locked = append(k.locked, core.Key{id})
+	}
+	err := rows.Err()
+	return err
+}
+
+func (k *keptKeys) LockedKeys() ([]core.Key, error) {
+	return k.locked, nil
+}
+
 func (k *keptKeys) Reset() {
-	k.keys = nil
+	k.keys, k.locked = nil, nil
 	k.resets++
 }
 

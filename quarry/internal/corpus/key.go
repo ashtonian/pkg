@@ -798,6 +798,24 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 			}))
 	})
 
+	// A plan of an update by keys, run by the application: its first
+	// statement's rows are scanned to their keys (KeyScanner, Resource.Key),
+	// the timestamp keys at their instants and the decimals by value, and
+	// Owner reaches the rows of those keys alone.
+	t.Run("an update plan's owner reaches the keys its first statement locked", func(t *testing.T) {
+		b.sqlOnly(t, "runs an update's plan (Resource.BuildUpdate)")
+		db, g := setup(t)
+		quarrytest.Checked(t, g.readings.Provider())
+		readings, err := g.readings.BuildUpdate(ktPatch(t, g.readings, `{"value":9}`), quarry.ByKeys(quarry.Key{"d1", t1Elsewhere}, quarry.Key{"d2", ktT0}), quarry.Scope{})
+		require.NoError(t, err)
+		written := planOwnerRows(t, db, g.readings, readings)
+		assert.ElementsMatch(t, []string{"d1/" + ktText(ktT1), "d2/" + ktText(ktT0)}, quarrytest.ItemIDs(written, ktReadingKey))
+		prices, err := g.prices.BuildUpdate(ktPatch(t, g.prices, `{"name":"x"}`), quarry.ByKeys(quarry.Key{"1.500"}, quarry.Key{"12345678901234567891"}), quarry.Scope{})
+		require.NoError(t, err)
+		renamed := planOwnerRows(t, db, g.prices, prices)
+		assert.ElementsMatch(t, []string{"1.5", "12345678901234567891"}, quarrytest.ItemIDs(renamed, ktPriceKey))
+	})
+
 	t.Run("relation writes", func(t *testing.T) {
 		for _, tt := range []struct {
 			name   string

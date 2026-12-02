@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -63,15 +64,15 @@ func TestBuildUpdate_LocksRelationOwnersOnPostgres(t *testing.T) {
 	require.NoError(t, err)
 	plan, err := r.BuildUpdate(p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
 	require.NoError(t, err)
-	assert.True(t, strings.HasSuffix(plan.Owner.SQL, " FOR UPDATE"), plan.Owner.SQL)
+	assert.True(t, strings.HasSuffix(ownerOf(t, plan).SQL, " FOR UPDATE"), ownerOf(t, plan).SQL)
 
 	sc, err := r.ParseMergePatch([]byte(`{"name":"n","rank":2}`))
 	require.NoError(t, err)
 	plan, err = r.BuildUpdate(sc, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", "NOW()"))
 	require.NoError(t, err)
 	assert.Equal(t, `UPDATE "gadgets" SET "name" = $1, "rank" = $2, "updated_at" = NOW() WHERE (("gadgets"."tenant_id" = $3 AND "gadgets"."deleted_at" IS NULL) AND "gadgets"."id" = $4) `+
-		`RETURNING "gadgets"."id", "gadgets"."tenant_id", "gadgets"."name", "gadgets"."rank", "gadgets"."version", "gadgets"."updated_at", "gadgets"."deleted_at"`, plan.Owner.SQL)
-	assert.Equal(t, []any{"n", "2", "t1", "g1"}, plan.Owner.Args)
+		`RETURNING "gadgets"."id", "gadgets"."tenant_id", "gadgets"."name", "gadgets"."rank", "gadgets"."version", "gadgets"."updated_at", "gadgets"."deleted_at"`, ownerOf(t, plan).SQL)
+	assert.Equal(t, []any{"n", "2", "t1", "g1"}, ownerOf(t, plan).Args)
 }
 
 func TestUpdateBatchRefusals(t *testing.T) {
@@ -162,27 +163,27 @@ func TestSkipUnchanged_SQL(t *testing.T) {
 	const columns = `"notes"."id", "notes"."tenant_id", "notes"."title", "notes"."rank", "notes"."version", "notes"."updated_at", "notes"."deleted_at"`
 	for _, tc := range []struct {
 		provider       *quarry.Provider
-		rank           any
+		rank, locked   any
 		owner, current string
 	}{
-		{onPostgres, "2",
+		{onPostgres, "2", "{n1}",
 			`UPDATE "notes" SET "rank" = $1, "title" = $2, "updated_at" = $3, "version" = "version" + 1 ` +
 				`WHERE (("notes"."tenant_id" = $4 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $5) ` +
 				`AND ("rank" IS DISTINCT FROM $1 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($1)::text ` +
 				`OR "title" IS DISTINCT FROM $2 OR "title"::text COLLATE "C" IS DISTINCT FROM ($2)::text) ` +
-				`RETURNING ` + columns,
+				`AND "notes"."id" = ANY($6) RETURNING ` + columns,
 			`SELECT ` + columns + ` FROM "notes" WHERE (("notes"."tenant_id" = $1 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $2) FOR UPDATE`},
-		{onSQLite, int64(2),
+		{onSQLite, int64(2), `["n1"]`,
 			`UPDATE "notes" SET "rank" = ?1, "title" = ?2, "updated_at" = ?3, "version" = "version" + 1 ` +
 				`WHERE (("notes"."tenant_id" = ?4 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = ?5) ` +
 				`AND ("rank" COLLATE BINARY IS NOT ?1 OR "title" COLLATE BINARY IS NOT ?2) ` +
-				`RETURNING ` + columns,
+				`AND "notes"."id" IN (SELECT +value AS v FROM json_each(?6)) RETURNING ` + columns,
 			`SELECT ` + columns + ` FROM "notes" WHERE (("notes"."tenant_id" = ?1 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = ?2)`},
 	} {
 		t.Run(tc.provider.Name(), func(t *testing.T) {
 			plan := quarrytest.SkipUpdate(t, quarrytest.Notes(t, tc.provider), `{"title":"n","rank":2}`, quarry.ByID("n1"))
-			assert.Equal(t, tc.owner, plan.Owner.SQL)
-			assert.Equal(t, []any{tc.rank, "n", at, "t1", "n1"}, plan.Owner.Args, "the predicate binds nothing of its own")
+			assert.Equal(t, tc.owner, ownerOf(t, plan, quarry.Key{"n1"}).SQL)
+			assert.Equal(t, []any{tc.rank, "n", at, "t1", "n1", tc.locked}, ownerOf(t, plan, quarry.Key{"n1"}).Args, "the predicate binds nothing of its own; the rows Current locked bind last")
 			require.NotNil(t, plan.Current)
 			assert.Equal(t, tc.current, plan.Current.SQL)
 			assert.Equal(t, []any{"t1", "n1"}, plan.Current.Args)
@@ -226,7 +227,7 @@ func TestBuildUpdate_LocksSeveralRowsInKeyOrder(t *testing.T) {
 			current := build(t, pg, `{"title":"x"}`, tc.target, quarry.SkipUnchanged()).Current
 			require.NotNil(t, current)
 			assert.True(t, strings.HasSuffix(current.SQL, tc.suffix), current.SQL)
-			owner := build(t, pg, `{"tags":["blue"]}`, tc.target).Owner
+			owner := ownerOf(t, build(t, pg, `{"tags":["blue"]}`, tc.target))
 			assert.True(t, strings.HasSuffix(owner.SQL, tc.suffix), owner.SQL)
 
 			unguarded := build(t, pg, `{"title":"x"}`, tc.target)
@@ -236,7 +237,7 @@ func TestBuildUpdate_LocksSeveralRowsInKeyOrder(t *testing.T) {
 				return
 			}
 			require.NotNil(t, unguarded.Lock)
-			assert.True(t, strings.HasPrefix(unguarded.Lock.SQL, `SELECT 1 FROM "notes" WHERE `), unguarded.Lock.SQL)
+			assert.True(t, strings.HasPrefix(unguarded.Lock.SQL, `SELECT "notes"."id" FROM "notes" WHERE `), "Lock returns the keys it locks: %s", unguarded.Lock.SQL)
 			assert.True(t, strings.HasSuffix(unguarded.Lock.SQL, tc.suffix), unguarded.Lock.SQL)
 			assert.Nil(t, build(t, pg, `{"title":"x"}`, tc.target, quarry.SkipUnchanged()).Lock, "Current locks the rows of a guarded update")
 		})
@@ -250,6 +251,66 @@ func TestBuildUpdate_LocksSeveralRowsInKeyOrder(t *testing.T) {
 	})
 }
 
+// A write whose first statement, Current or Lock, decides its targets
+// binds the statements after it to the keys of the rows that statement
+// locked: no locked row is no statement, and a key of another arity is
+// refused. A plan without a first statement binds no keys and refuses
+// them. A hard delete binds its pair removals and its DELETE alike.
+func TestWritePlans_LaterStatementsReachTheLockedRows(t *testing.T) {
+	r := quarrytest.Notes(t, onPostgres)
+	t1 := quarry.Scope{Tenant: "t1"}
+	p, err := r.ParseMergePatch([]byte(`{"title":"x"}`))
+	require.NoError(t, err)
+
+	several, err := r.BuildUpdate(p, quarry.ByIDs("n2", "n1"), t1)
+	require.NoError(t, err)
+	require.NotNil(t, several.Lock)
+	none, err := several.Owner(nil)
+	require.NoError(t, err)
+	assert.Nil(t, none, "no locked row, nothing to write")
+	owner := ownerOf(t, several, quarry.Key{"n1"})
+	assert.Contains(t, owner.SQL, ` AND "notes"."id" = ANY($`+strconv.Itoa(len(owner.Args))+`) RETURNING `)
+	_, err = several.Owner([]quarry.Key{{"n1", "n2"}})
+	require.ErrorIs(t, err, quarry.ErrKeyInvalid)
+
+	one, err := r.BuildUpdate(p, quarry.ByID("n1"), t1)
+	require.NoError(t, err)
+	require.Nil(t, one.Lock)
+	require.Nil(t, one.Current)
+	assert.NotContains(t, ownerOf(t, one).SQL, "ANY(", "one key's UPDATE locks its row itself")
+	_, err = one.Owner([]quarry.Key{{"n1"}})
+	require.ErrorContains(t, err, "quarry: notes: 1 locked keys given to a statement that binds none")
+
+	hard, err := r.BuildDelete(quarry.ByIDs("n2", "n1"), t1, quarry.Hard())
+	require.NoError(t, err)
+	require.NotNil(t, hard.Lock)
+	assert.True(t, strings.HasPrefix(hard.Lock.SQL, `SELECT "notes"."id" FROM "notes" WHERE `), hard.Lock.SQL)
+	pairs, err := hard.Pairs(nil)
+	require.NoError(t, err)
+	assert.Empty(t, pairs, "no locked row, no pairs to remove")
+	deleted, err := hard.Owner(nil)
+	require.NoError(t, err)
+	assert.Nil(t, deleted)
+	locked := []quarry.Key{{"n1"}, {"n2"}}
+	pairs, err = hard.Pairs(locked)
+	require.NoError(t, err)
+	require.NotEmpty(t, pairs)
+	for _, removal := range pairs {
+		assert.Contains(t, removal.SQL, ` AND "notes"."id" = ANY($`+strconv.Itoa(len(removal.Args))+`))`, removal.SQL)
+	}
+	deleted, err = hard.Owner(locked)
+	require.NoError(t, err)
+	require.NotNil(t, deleted)
+	assert.Contains(t, deleted.SQL, ` AND "notes"."id" = ANY($`+strconv.Itoa(len(deleted.Args))+`) RETURNING `)
+
+	soft, err := r.BuildDelete(quarry.ByIDs("n2", "n1"), t1)
+	require.NoError(t, err)
+	require.NotNil(t, soft.Soft)
+	softOwner, err := soft.Owner(locked)
+	require.NoError(t, err)
+	assert.Nil(t, softOwner, "a soft delete's statements are Soft's")
+}
+
 func TestSkipUnchanged_LeavesTheDefaultAlone(t *testing.T) {
 	r := quarrytest.Notes(t, onPostgres)
 	p, err := r.ParseMergePatch([]byte(`{"title":"n","rank":2}`))
@@ -257,7 +318,7 @@ func TestSkipUnchanged_LeavesTheDefaultAlone(t *testing.T) {
 	plan, err := r.BuildUpdate(p, quarry.ByID("n1"), quarry.Scope{Tenant: "t1"}, quarry.Increment("version"))
 	require.NoError(t, err)
 	assert.Nil(t, plan.Current)
-	assert.NotContains(t, plan.Owner.SQL, "DISTINCT")
+	assert.NotContains(t, ownerOf(t, plan).SQL, "DISTINCT")
 }
 
 // A patch of document members is planned to fail on a row it does not apply
@@ -270,15 +331,23 @@ func TestBuildUpdate_MembersPlanAConflictRead(t *testing.T) {
 	plan, err := r.BuildUpdate(parsed, quarry.ByID(int64(1)), quarry.Scope{})
 	require.NoError(t, err)
 	require.NotNil(t, plan.Current)
-	require.NotNil(t, plan.Conflict)
-	assert.Contains(t, plan.Owner.SQL, `#> $3::text[]) IS NOT NULL`)
-	assert.Contains(t, plan.Conflict.SQL, `SELECT CASE WHEN NOT (("attrs"::jsonb #> $2::text[]) IS NOT NULL) THEN 0 END`)
+	require.True(t, plan.HasConflict())
+	locked := quarry.Key{int64(1)}
+	assert.Contains(t, ownerOf(t, plan, locked).SQL, `#> $3::text[]) IS NOT NULL`)
+	conflict, err := plan.Conflict([]quarry.Key{locked})
+	require.NoError(t, err)
+	require.NotNil(t, conflict)
+	assert.Contains(t, conflict.SQL, `SELECT CASE WHEN NOT (("attrs"::jsonb #> $2::text[]) IS NOT NULL) THEN 0 END`)
+	assert.True(t, strings.HasSuffix(conflict.SQL, `AND "gadget_attrs"."id" = ANY($3) LIMIT 1`), "Conflict reads the rows Current locked alone: %s", conflict.SQL)
+	none, err := plan.Conflict(nil)
+	require.NoError(t, err)
+	assert.Nil(t, none, "no locked row, nothing to judge")
 
 	whole, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/attrs","value":{"color":"red"}}]`))
 	require.NoError(t, err)
 	plan, err = r.BuildUpdate(whole, quarry.ByID(int64(1)), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Nil(t, plan.Conflict, "a whole-document write needs nothing of the stored row")
+	assert.False(t, plan.HasConflict(), "a whole-document write needs nothing of the stored row")
 }
 
 // A batch compiles its rows' documents whole: a member operation the stored
@@ -493,7 +562,7 @@ func TestClock_OneInstantPerUpdatePlan(t *testing.T) {
 		require.NoError(t, err)
 		read := at
 		require.NotNil(t, plan.Current)
-		assert.Equal(t, []time.Time{read.Add(time.Hour)}, timestamps(t, plan.Owner.Args), "the policy's now is the clock's one reading")
+		assert.Equal(t, []time.Time{read.Add(time.Hour)}, timestamps(t, ownerOf(t, plan, quarry.Key{"i1"}).Args), "the policy's now is the clock's one reading")
 		assert.Equal(t, []time.Time{read.Add(time.Hour)}, timestamps(t, plan.Current.Args), "Current admits the rows Owner does")
 	})
 	t.Run("batch", func(t *testing.T) {

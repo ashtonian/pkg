@@ -347,8 +347,15 @@ func ExampleResource_BuildUpdate() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(plan.Owner.SQL)
-	fmt.Println(plan.Owner.Args)
+	// One key's update has no first statement to lock rows for it: Owner
+	// takes no locked keys.
+	owner, err := plan.Owner(nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(owner.SQL)
+	fmt.Println(owner.Args)
 	// Output:
 	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
 	// [offline t1 d1]
@@ -358,7 +365,8 @@ func ExampleResource_BuildUpdate() {
 // compares the status with the value it is set to, reusing its placeholder.
 // Current, run first in the update's transaction, reads and locks the target
 // as it stands, so a device it returns and the update does not is found and
-// unchanged; neither returning it means it is not found.
+// unchanged; neither returning it means it is not found. Owner is rendered
+// for the keys of the rows Current returned, and reaches no other row.
 func ExampleSkipUnchanged() {
 	devices := quarry.MustNew[Device](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
 
@@ -372,15 +380,20 @@ func ExampleSkipUnchanged() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(plan.Owner.SQL)
-	fmt.Println(plan.Owner.Args)
 	fmt.Println(plan.Current.SQL)
 	fmt.Println(plan.Current.Args)
+	owner, err := plan.Owner([]quarry.Key{{"d1"}})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(owner.SQL)
+	fmt.Println(owner.Args)
 	// Output:
-	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) AND ("status" IS DISTINCT FROM $1 OR "status"::text COLLATE "C" IS DISTINCT FROM ($1)::text) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
-	// [offline t1 d1]
 	// SELECT "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status" FROM "devices" WHERE ("devices"."tenant_id" = $1 AND "devices"."id" = $2) FOR UPDATE
 	// [t1 d1]
+	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) AND ("status" IS DISTINCT FROM $1 OR "status"::text COLLATE "C" IS DISTINCT FROM ($1)::text) AND "devices"."id" = ANY($4) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
+	// [offline t1 d1 {d1}]
 }
 
 type Command struct {
@@ -470,23 +483,33 @@ func ExamplePrimaryKey() {
 		fmt.Println(err)
 		return
 	}
-	for _, target := range []quarry.Target{
-		quarry.ByKey(quarry.Key{"w1", "a"}),
-		quarry.ByKeys(quarry.Key{"w1", "a"}, quarry.Key{"w2", "a"}),
+	// One key's update is Owner alone; several keys' are locked in key
+	// order first (Lock), and Owner writes the rows Lock returned.
+	for _, tc := range []struct {
+		target quarry.Target
+		locked []quarry.Key
+	}{
+		{quarry.ByKey(quarry.Key{"w1", "a"}), nil},
+		{quarry.ByKeys(quarry.Key{"w1", "a"}, quarry.Key{"w2", "a"}), []quarry.Key{{"w1", "a"}, {"w2", "a"}}},
 	} {
-		update, err := stock.BuildUpdate(parsed, target, quarry.Scope{})
+		update, err := stock.BuildUpdate(parsed, tc.target, quarry.Scope{})
 		if err != nil {
 			fmt.Println(err)
 			return
 		}
-		fmt.Println(update.Owner.SQL)
-		fmt.Println(update.Owner.Args)
+		owner, err := update.Owner(tc.locked)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Println(owner.SQL)
+		fmt.Println(owner.Args)
 	}
 	// Output:
 	// SELECT "stock"."warehouse_id", "stock"."sku", "stock"."qty" FROM "stock" WHERE "stock"."qty" > $1 ORDER BY "stock"."qty" DESC, "stock"."warehouse_id" COLLATE pg_c_utf8 DESC, "stock"."sku" COLLATE pg_c_utf8 DESC LIMIT 3
 	// [0]
 	// UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id" = $2 AND "stock"."sku" = $3) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
 	// [7 w1 a]
-	// UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
-	// [7 {w1,w2} {a,a}]
+	// UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) AND ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($4, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($5, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
+	// [7 {w1,w2} {a,a} {w1,w2} {a,a}]
 }

@@ -83,7 +83,7 @@ func TestReadExpr_SchemasCompileAgainstEachDialectsExpression(t *testing.T) {
 			require.NoError(t, err)
 			update, err := accounts.BuildUpdate(computedPatch(t, accounts, `{"name":"x"}`), quarry.ByFilter(p), quarry.Scope{Tenant: "t1"})
 			require.NoError(t, err)
-			assert.Contains(t, update.Owner.SQL, "WHERE ("+email+" = ")
+			assert.Contains(t, ownerOf(t, update, quarry.Key{int64(1)}).SQL, "WHERE ("+email+" = ")
 
 			assert.Equal(t, `"accounts"."member_count"`, filter.FieldExpr(filter.PostgresDialect{}, accounts.FilterSchema().Fields["member_count"]), "the schema names the column")
 			assert.Empty(t, accounts.SortSchema().Fields["email"].Expr, "the schema names the column")
@@ -432,7 +432,7 @@ func TestReadExpr_PolicyFieldsCompileAgainstEachDialectsExpression(t *testing.T)
 
 			update, err := accounts.BuildUpdate(computedPatch(t, accounts, `{"name":"x"}`), quarry.ByID(2), quarry.Scope{Tenant: "t1", Policy: contact})
 			require.NoError(t, err)
-			assert.Contains(t, update.Owner.SQL, expr)
+			assert.Contains(t, ownerOf(t, update).SQL, expr)
 
 			sql := pageSQL(t, tenants, `{"shared_accounts":{"$some":{}}}`, quarry.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{"accounts": contact}})
 			assert.Contains(t, sql, expr, "the target's policy")
@@ -441,7 +441,7 @@ func TestReadExpr_PolicyFieldsCompileAgainstEachDialectsExpression(t *testing.T)
 				name := other.dialect.Name()
 				dialect := tt.dialect.Name()
 				if name != dialect {
-					assert.NotContains(t, plan.Page.SQL+update.Owner.SQL+sql, other.contact)
+					assert.NotContains(t, plan.Page.SQL+ownerOf(t, update).SQL+sql, other.contact)
 				}
 			}
 

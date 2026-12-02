@@ -134,7 +134,7 @@ The parsers take `PatchOption`s, as `ParseMergePatch` does ([policy](patches.md#
 `Replace(ctx, req, key, scope, opts...)` composes one patch that writes every member the request writes and every member it resets, and runs it as `Update` runs a patch by key: under the floor a list in the scope reads (the tenant, live rows, `Scope.Policy`), in one transaction or under a savepoint of the one the resource runs in (`In`), with the lifecycle columns, the call's `UpdateOption`s and the resource's observer. It needs no executor operation of its own.
 
 - A key the scope reaches no row of, none, another tenant's or a soft-deleted one, is `quarry.ErrNotFound`: a replace never creates a row; creating is `Create`'s.
-- A replace that names members it holds to the stored row reads the row first under its lock (the `current` stage), the sink compares them, and only then does the `owner` statement write.
+- A replace that names members it holds to the stored row reads the row first under its lock (the `current` stage), the sink compares them, and only then does the `owner` statement write, reaching that row alone: a row restored after `current` read none is not found, never written uncompared ([locked targets](patches.md#locked-targets)).
 - Under `SkipUnchanged` a replace that writes the stored values reports the row `Unchanged` and leaves its `UpdatedAt` and version, so an ETag computed from the row does not move.
 - Its stages run under `quarry.OperationReplace`.
 
@@ -146,7 +146,7 @@ A conditional replace runs in the application's own `Provider.Transact`, after a
 
 1. `Current`, when the plan has it, reads the row as it stands and locks it. A plan that holds members (`Judges`) always has it, unless `Owner` writes no column (`Assigns`), when `Owner`'s locking `SELECT` reads the row instead.
 2. `Judge(rows)` compares the held members with `Current`'s rows, before `Owner` runs, or, for a plan without `Current`, with `Owner`'s rows before the relation statements. It returns E2092, or E2064 for a null that would clear a value no patch may clear, and the application rolls back: nothing is written. A plan that holds nothing passes every row.
-3. `Owner`, then `Relations`, `Bump` and `Reread` for the key of the row it returned, as an update's plan runs them.
+3. `Owner(locked)`, `locked` the key of the row `Current` returned (nil without `Current`), then `Relations`, `Bump` and `Reread` for the key of the row `Owner` returned, as an update's plan runs them ([locked targets](patches.md#locked-targets)). With `Current` and no row from it, `Owner(nil)` is nil: nothing is written.
 
 No row from `Current` or `Owner` is `ErrNotFound`: a replace never creates a row. `Describe` lists the stages under `OperationReplace`. `BuildReplace` compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`). Its other refusals are `Replace`'s, before anything is compiled.
 
@@ -204,15 +204,15 @@ quarry.Related(owners, "devices", quarry.HasMany(devices, "owner_id", quarry.OnD
 
 A delete runs in one transaction, or under a savepoint of the transaction the resource runs in (`Resource.In`), which a failed delete leaves usable. An error means nothing it wrote is kept, unless `errors.Is(err, quarry.ErrCommitUnknown)`.
 
-- A soft delete runs as an update ([resource updates](patches.md#resource-updates)): under `RequireAll` it reads the target's rows under their lock first (`current`); otherwise it locks a filter's or several keys' rows in key order (`lock`). Then one `UPDATE … RETURNING` writes them (`owner`).
-- A hard delete on PostgreSQL and CockroachDB locks the target's rows in key order first (`lock`, `SELECT 1 … ORDER BY … FOR UPDATE`) when it targets a filter, several keys or rows with pairs, so two deletes over overlapping rows lock them in one order and a filter is counted before anything is deleted. SQLite's write transaction already holds every other writer off, so there it reads only a filter's count. Then one `DELETE` a `Writable` many-to-many removes the rows' pairs (`relations`), and one `DELETE … RETURNING` removes the rows that hold no pair (`delete`), so a row another transaction pairs between the two is left with its pairs.
+- A soft delete runs as an update ([resource updates](patches.md#resource-updates)): under `RequireAll` it reads the target's rows under their lock first (`current`); otherwise it locks a filter's or several keys' rows in key order (`lock`). Then one `UPDATE … RETURNING` writes the rows that statement locked (`owner`).
+- A hard delete on PostgreSQL and CockroachDB locks the target's rows in key order first (`lock`, `SELECT <key columns> … ORDER BY … FOR UPDATE`) when it targets a filter, several keys or rows with pairs, so two deletes over overlapping rows lock them in one order and a filter is counted before anything is deleted. SQLite's write transaction already holds every other writer off, so there it reads only a filter's keys, to count them. Then, for the rows `lock` returned and no other ([locked targets](patches.md#locked-targets)), one `DELETE` per `Writable` many-to-many removes the rows' pairs (`relations`), and one `DELETE … RETURNING` removes the rows that hold no pair (`delete`): a row a write that does not lock it pairs in between, from the relation's other side without a foreign key, is left with its pairs. A row that comes to match the target after `lock` ran is not the delete's: the owner row stays the lock unit of its memberships ([locking reads](#locking-reads)). No row from `lock` deletes nothing.
 
 ### Building a delete's statements
 
 `BuildDelete(target, scope, opts...)` composes the delete as `Delete` does and returns its `*quarry.DeletePlan` for an application that runs the statements itself, in one transaction:
 
 - A soft delete is `Soft`, the `*UpdatePlan` it runs.
-- A hard delete is `Lock`, when set, then `Pairs` in order, then `Owner`. When `MaxRows` is set, the application refuses the delete (`ErrTooManyRows`) and rolls back when `Lock` returns more than `MaxRows` rows, or `Owner` does.
+- A hard delete is `Lock`, when set, which returns the key columns of the rows it locked, in key order; then `Pairs(locked)` in order and `Owner(locked)`, `locked` the keys `Lock` returned, or nil without `Lock`. Both reach those rows alone, and are nil when `Lock` returned no row: nothing is deleted. When `MaxRows` is set, the application refuses the delete (`ErrTooManyRows`) and rolls back when `Lock` returns more than `MaxRows` rows.
 
 `Describe` lists the stages under `OperationDelete`. `BuildDelete` compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`).
 
