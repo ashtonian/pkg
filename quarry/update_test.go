@@ -383,7 +383,7 @@ func TestClock_OneInstantPerListRequest(t *testing.T) {
 		return at
 	}
 	types := quarry.MustNew[clockType](onPostgres, "clock_types")
-	devices, err := quarry.New[clockDevice](onPostgres, "clock_devices", quarry.ParserOptions(core.WithClock(stepping), core.WithMaxCost(1<<10)))
+	devices, err := quarry.New[clockDevice](onPostgres, "clock_devices", quarry.ParserOptions(core.WithMaxCost(1<<10)), quarry.WithClock(stepping))
 	require.NoError(t, err)
 	devices.MustRelate("type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped()))
 	devices.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("clock_device_types", "device_id", "type_id"), quarry.PolicyScoped(), quarry.Includable()))
@@ -471,7 +471,7 @@ func TestClock_OneInstantPerUpdatePlan(t *testing.T) {
 		return at
 	}
 	types := quarry.MustNew[clockType](onPostgres, "clock_types")
-	items, err := quarry.New[clockItem](onPostgres, "clock_items", quarry.ParserOptions(core.WithClock(stepping)))
+	items, err := quarry.New[clockItem](onPostgres, "clock_items", quarry.WithClock(stepping))
 	require.NoError(t, err)
 	items.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable()))
 	scope := quarry.Scope{

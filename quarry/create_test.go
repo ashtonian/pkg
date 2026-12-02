@@ -19,11 +19,21 @@ import (
 
 // issues is the issue resource on PostgreSQL's compiler, declared with
 // issueOptions and opts.
-func issues(t *testing.T, opts ...quarry.ResourceOption) *quarry.Resource[issue] {
+func issues(t *testing.T, opts ...quarry.Option) *quarry.Resource[issue] {
 	t.Helper()
-	r, err := quarry.New[issue](onPostgres, "tickets", issueOptions(opts...)...)
+	all := slices.Concat(newOptions(issueOptions()...), opts)
+	r, err := quarry.New[issue](onPostgres, "tickets", all...)
 	require.NoError(t, err)
 	return r
+}
+
+// newOptions are opts as New's options.
+func newOptions[O quarry.Option](opts ...O) []quarry.Option {
+	all := make([]quarry.Option, len(opts))
+	for i, opt := range opts {
+		all[i] = opt
+	}
+	return all
 }
 
 // requireFieldCode requires err to be a *core.Error of code, naming field
@@ -82,17 +92,17 @@ func TestParseCreate_HoldsTheBodyToTheCreateSchema(t *testing.T) {
 }
 
 // The key source decides the key's member: a body must name it under
-// ClientKeys and may not under GenerateKeys or DatabaseKeys.
+// ClientKeys and may not under GeneratedKeys or DatabaseKeys.
 func TestParseCreate_TheKeySourceDecidesTheKeyMember(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		keys quarry.ResourceOption
+		keys []quarry.Option
 	}{
-		{"generated", quarry.GenerateKeys(issueKeys{})},
-		{"database", quarry.DatabaseKeys()},
+		{"generated", []quarry.Option{quarry.GeneratedKeys(), quarry.WithKeyGenerator(issueKeys{})}},
+		{"database", []quarry.Option{quarry.DatabaseKeys()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := issues(t, tc.keys)
+			r := issues(t, tc.keys...)
 			_, err := r.ParseCreate([]byte(`{"title":"one"}`))
 			require.NoError(t, err)
 			_, err = r.ParseCreate([]byte(`{"id":"i1","title":"one"}`))
@@ -237,7 +247,7 @@ func TestBuildCreate_RefusesBeforeAnyStatement(t *testing.T) {
 		assert.Equal(t, "tickets_note", pe.Details[core.DetailConstraint])
 	})
 	t.Run("a generator's one key", func(t *testing.T) {
-		generated := issues(t, quarry.GenerateKeys(issueKeys{}))
+		generated := issues(t, quarry.GeneratedKeys(), quarry.WithKeyGenerator(issueKeys{}))
 		_, err := generated.BuildCreate(ctx, parse(t, generated, `[{"title":"one"},{"title":"two"}]`), t1)
 		require.ErrorContains(t, err, "KeyGenerator gave create rows 0 and 1 one key")
 		_, isParse := errors.AsType[*core.Error](err)

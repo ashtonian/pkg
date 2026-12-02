@@ -37,11 +37,11 @@ type widget struct {
 
 // atOneInstant pins a resource's clock: a list request holds the instant
 // it was parsed at, so two parses of one request are equal only at one.
-func atOneInstant() quarry.ResourceOption {
-	oneInstant := quarry.ParserOptions(core.WithClock(func() time.Time {
+func atOneInstant() quarry.BindOption {
+	oneInstant := quarry.WithClock(func() time.Time {
 		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		return now
-	}))
+	})
 	return oneInstant
 }
 
@@ -897,11 +897,11 @@ type narrowUser struct {
 	Secret   string `json:"-"         db:"secret"`
 }
 
-func ownershipResources(t *testing.T, opts ...quarry.ResourceOption) (*quarry.Resource[wideUser], *quarry.Resource[narrowUser]) {
+func ownershipResources(t *testing.T, opts ...quarry.Option) (*quarry.Resource[wideUser], *quarry.Resource[narrowUser]) {
 	t.Helper()
 	wide, err := quarry.New[wideUser](onPostgres, "users", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	narrow, err := quarry.New[narrowUser](onPostgres, "users", append([]quarry.ResourceOption{
+	narrow, err := quarry.New[narrowUser](onPostgres, "users", append([]quarry.Option{
 		quarry.TenantColumn("tenant_id"), quarry.ReadColumns("id", "tenant_id", "name"),
 	}, opts...)...)
 	require.NoError(t, err)

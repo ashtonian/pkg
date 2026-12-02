@@ -67,9 +67,9 @@ func loadWidgets(t *testing.T, b sqlBackend) (*quarry.Provider, *sql.DB) {
 
 // newWidgets builds the widgets resource on p, tenant-scoped and
 // soft-deleted, with opts after its own.
-func newWidgets(p *quarry.Provider, opts ...quarry.ResourceOption) (*quarry.Resource[pagedWidget], error) {
-	clock := core.WithClock(widgetDeletion)
-	all := append([]quarry.ResourceOption{quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"), quarry.PageSize(2, 3), quarry.ParserOptions(clock)}, opts...)
+func newWidgets(p *quarry.Provider, opts ...quarry.Option) (*quarry.Resource[pagedWidget], error) {
+	clock := quarry.WithClock(widgetDeletion)
+	all := append([]quarry.Option{quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"), quarry.PageSize(2, 3), clock}, opts...)
 	r, err := quarry.New[pagedWidget](p, "widgets", all...)
 	return r, err
 }

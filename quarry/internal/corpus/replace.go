@@ -66,7 +66,7 @@ type replaceFixture struct {
 }
 
 // openReplaces opens a replace fixture on b, cr_items declared with opts.
-func openReplaces(t *testing.T, b sqlBackend, opts ...quarry.ResourceOption) replaceFixture {
+func openReplaces(t *testing.T, b sqlBackend, opts ...quarry.Option) replaceFixture {
 	t.Helper()
 	p, db := b.open(t)
 	at := createClock
@@ -122,7 +122,7 @@ func codeOf(t *testing.T, err error) string {
 
 // replaceResetsWhatTheBodyLeavesOut: a replace writes every member a patch
 // writes: a member the body names takes its value, one it leaves out its
-// default (Default, DefaultFunc) or NULL, and the relation the body names
+// default (Default, GeneratedDefault) or NULL, and the relation the body names
 // its keys exactly, none for null or when left out. What a patch does not
 // write stays as stored: the create-only and server members, the key, the
 // tenant and CreatedAt; UpdatedAt is stamped. Replace returns the row as a
@@ -146,7 +146,7 @@ func replaceResetsWhatTheBodyLeavesOut(t *testing.T, engine Engine) {
 		assert.Equal(t, "renamed", row.Name)
 		assert.Nil(t, row.SKU, "a nullable member left out is NULL")
 		assert.Equal(t, "open", row.State, "Default")
-		assert.Equal(t, int64(createRank), row.Rank, "DefaultFunc")
+		assert.Equal(t, int64(createRank), row.Rank, "GeneratedDefault")
 		assert.Equal(t, new("k0"), row.Kind, "a create-only member stays")
 		assert.Equal(t, new("s0"), row.Secret, "a server member stays")
 		assert.Equal(t, "t1", row.TenantID)

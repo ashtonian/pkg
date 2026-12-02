@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -334,7 +333,6 @@ var parserOptions = []parserOption{
 	{"`WithMaxArraySize(n)`", core.WithMaxArraySize, core.WithMaxArraySize(7)},
 	{"`WithMaxPatchCopyBytes(n)`", core.WithMaxPatchCopyBytes, core.WithMaxPatchCopyBytes(7)},
 	{"`WithCodec(c)`", core.WithCodec, core.WithCodec(core.StdlibJSON{})},
-	{"`WithClock(fn)`", core.WithClock, core.WithClock(time.Now)},
 	{"`WithGeneratorOptions(o...)`", core.WithGeneratorOptions, core.WithGeneratorOptions(core.WithSQLTableName("t"))},
 }
 
@@ -381,7 +379,8 @@ func parserOptionRows(t *testing.T, kept doctable.Kept) [][]string {
 	}
 	for i := range configType.NumField() {
 		f := configType.Field(i)
-		if f.IsExported() {
+		// A resource's clock is Bind's (WithClock), so no Option sets it.
+		if f.IsExported() && f.Name != "Clock" {
 			assert.Contains(t, setBy, f.Name, "no row's option sets ParserConfig.%s", f.Name)
 		}
 	}

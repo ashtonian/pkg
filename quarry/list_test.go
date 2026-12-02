@@ -701,7 +701,7 @@ type searchedPart struct {
 
 // searchedPumps is the pumps resource on p advertising search as param,
 // the default when param is empty.
-func searchedPumps(t *testing.T, p *quarry.Provider, param string, opts ...quarry.ResourceOption) (*quarry.Resource[searchedPump], error) {
+func searchedPumps(t *testing.T, p *quarry.Provider, param string, opts ...quarry.Option) (*quarry.Resource[searchedPump], error) {
 	t.Helper()
 	if param != "" {
 		opts = append(opts, quarry.ParserOptions(core.WithGeneratorOptions(core.WithSearchParam(param))))
@@ -806,14 +806,14 @@ func TestSearchParam_GivenOnce(t *testing.T) {
 func TestSearchParam_CollisionsAreRefusedAtConstruction(t *testing.T) {
 	for _, tt := range []struct {
 		name, param string
-		opts        []quarry.ResourceOption
+		opts        []quarry.Option
 		want        string
 	}{
 		{"a list parameter", "sort", nil, `search parameter "sort" is the list parameter sort`},
 		{"a field", "name", nil, `search parameter "name" is a flat filter on field "name"`},
 		{"a field's operator", "name_like", nil, `search parameter "name_like" is a flat filter on field "name"`},
 		{"the key", "id", nil, `search parameter "id" is a flat filter on field "id"`},
-		{"an accepted parameter", "q", []quarry.ResourceOption{quarry.AcceptParams("q")}, `search parameter "q" is a parameter the endpoint reads itself (AcceptParams "q")`},
+		{"an accepted parameter", "q", []quarry.Option{quarry.AcceptParams("q")}, `search parameter "q" is a parameter the endpoint reads itself (AcceptParams "q")`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := searchedPumps(t, onSQLite, tt.param, tt.opts...)
@@ -916,9 +916,8 @@ func TestParseFilterWithCostPreservesResolvedOptions(t *testing.T) {
 		decodes := 0
 		parser, err := quarry.New[limitsDevice](onSQLite, "filter_budget_devices", quarry.ParserOptions(
 			core.WithMaxCost(1),
-			core.WithClock(func() time.Time { return frozen }),
 			core.WithCodec(countingCodec{unmarshals: &decodes}),
-		))
+		), quarry.WithClock(func() time.Time { return frozen }))
 		require.NoError(t, err)
 		parsed, err := parser.ParseFilterWithCost(`{"created_at":{"$gt":"now-7d"}}`, 10)
 		require.NoError(t, err)

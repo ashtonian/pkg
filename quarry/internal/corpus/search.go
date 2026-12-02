@@ -30,7 +30,7 @@ func searchedItemID(i searchedItem) string { return i.ID }
 
 // searchedItems loads rows into a fresh database on b and builds the
 // resource searching them.
-func searchedItems(t *testing.T, b sqlBackend, rows [][]any, opts ...quarry.ResourceOption) (*quarry.Resource[searchedItem], error) {
+func searchedItems(t *testing.T, b sqlBackend, rows [][]any, opts ...quarry.Option) (*quarry.Resource[searchedItem], error) {
 	t.Helper()
 	p, db := b.open(t)
 	b.load(t, db, sqlTable{name: "searched", key: []string{"id"}, columns: []sqlColumn{

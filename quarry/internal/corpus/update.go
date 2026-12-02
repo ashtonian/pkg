@@ -1341,7 +1341,7 @@ func updateClockMembershipAtThePlansInstant(t *testing.T, engine Engine) {
 		}
 		p, db := b.open(t)
 		types := quarry.MustNew[clockType](p, "clock_types")
-		items, err := quarry.New[clockItem](p, "clock_items", quarry.ParserOptions(core.WithClock(stepping)))
+		items, err := quarry.New[clockItem](p, "clock_items", quarry.WithClock(stepping))
 		require.NoError(t, err)
 		items.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable()))
 		scope := quarry.Scope{

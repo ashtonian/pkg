@@ -30,15 +30,16 @@ type CreateResult[T any] struct {
 //
 // Each row is composed before anything runs: the members its request
 // names, then each member it leaves out that has a default (Default, or
-// DefaultFunc called with ctx), then the key (the request's under
-// ClientKeys, KeyGenerator.NewKey(ctx)'s under GenerateKeys, the
-// database's under DatabaseKeys), the tenant from s.Tenant, the CreatedAt
-// and UpdatedAt columns at the resource clock's time (or a call's Stamp),
-// and NULL for every other column, the soft-delete column included. A
-// tenant-scoped resource needs s.Tenant (ErrTenantRequired), which its
-// tenant column must hold (ErrTenantInvalid); Governance or IncludeDeleted
-// is ErrWriteScope, since a create writes its tenant's live rows. A
-// request another resource parsed is ErrForeign.
+// GeneratedDefault's DefaultFunc called with ctx), then the key (the
+// request's under ClientKeys, KeyGenerator.NewKey(ctx)'s under
+// GeneratedKeys, the database's under DatabaseKeys), the tenant from
+// s.Tenant, the CreatedAt and UpdatedAt columns at the resource clock's
+// time (or a call's Stamp), and NULL for every other column, the
+// soft-delete column included. A tenant-scoped resource needs s.Tenant
+// (ErrTenantRequired), which its tenant column must hold
+// (ErrTenantInvalid); Governance or IncludeDeleted is ErrWriteScope, since
+// a create writes its tenant's live rows. A request another resource
+// parsed is ErrForeign.
 //
 // Refused before any statement: more rows than MaxRows (Limits) is E2096,
 // which also matches ErrTooManyRows; two rows with one key, or with the
@@ -421,10 +422,11 @@ func (c *createRow) apply(p *patch.ParsedPatch) error {
 }
 
 // applyDefaults writes the default of each column the row leaves out that
-// declares one (Default, DefaultFunc called with ctx), held to what a
-// server patch of the column takes, as ServerMergePatchMap holds it. A
-// DefaultFunc that fails, or returns a value its field does not take, is
-// the server's error, never a request's.
+// declares one (Default, or GeneratedDefault's DefaultFunc called with
+// ctx), held to what a server patch of the column takes, as
+// ServerMergePatchMap holds it. A DefaultFunc that fails, or returns a
+// value its field does not take, is the server's error, never a
+// request's.
 func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error {
 	members := map[string]any{}
 	for _, column := range r.columnOrder {
@@ -437,9 +439,10 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 			continue
 		}
 		value := def.value
-		if def.kind == defaultFunc {
+		if def.kind == defaultGenerated {
 			var err error
-			value, err = def.fn(ctx)
+			fn := r.bindings.defaultFuncs[column]
+			value, err = fn(ctx)
 			if err != nil {
 				err = fmt.Errorf("DefaultFunc of column %s: %w", column, err)
 				return err
@@ -459,7 +462,7 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 	return err
 }
 
-// applyGeneratedKey writes the row's key under GenerateKeys: the
+// applyGeneratedKey writes the row's key under GeneratedKeys: the
 // generator's values for the key columns but the tenant's, in key order,
 // each held to its column's type (core.NormalizeKey).
 func (r *resourceCore) applyGeneratedKey(ctx context.Context, row *createRow) error {
@@ -469,7 +472,7 @@ func (r *resourceCore) applyGeneratedKey(ctx context.Context, row *createRow) er
 		return nil
 	}
 	columns := scopedKeyColumns(r.pk, r.tenant)
-	key, err := keys.generator.NewKey(ctx)
+	key, err := r.bindings.keys.NewKey(ctx)
 	if err != nil {
 		err = fmt.Errorf("KeyGenerator: %w", err)
 		return err

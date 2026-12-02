@@ -13,8 +13,8 @@ import (
 )
 
 // CreatedAt names the column that holds when a row was created: a create
-// sets it to the resource clock's time (ParserOptions(core.WithClock)), and
-// no write changes it after. Its field is a timestamp, or a pointer to or
+// sets it to the resource clock's time (WithClock, given to Bind), and no
+// write changes it after. Its field is a timestamp, or a pointer to or
 // nullable wrapper of one.
 //
 // A lifecycle column (CreatedAt, UpdatedAt) is quarry's to write:
@@ -63,17 +63,17 @@ const (
 	// KeySourceClient: the create body names the key (ClientKeys).
 	KeySourceClient KeySource = "client"
 	// KeySourceGenerated: quarry asks the resource's KeyGenerator for one
-	// (GenerateKeys).
+	// (GeneratedKeys).
 	KeySourceGenerated KeySource = "generated"
 	// KeySourceDatabase: the key columns' database defaults fill it
 	// (DatabaseKeys).
 	KeySourceDatabase KeySource = "database"
 )
 
-// KeyGenerator makes the keys of created rows (GenerateKeys). The
-// application implements it, with the clock and entropy it injects, so a
-// test's keys are deterministic: UUIDv7 from an injected clock, for
-// example. quarry ships none.
+// KeyGenerator makes the keys of created rows (GeneratedKeys), given to
+// Bind (WithKeyGenerator). The application implements it, with the clock
+// and entropy it injects, so a test's keys are deterministic: UUIDv7 from
+// an injected clock, for example. quarry ships none.
 type KeyGenerator interface {
 	// NewKey returns a new row's key: a value for each key column but the
 	// tenant column, which the scope fills, in key order.
@@ -88,11 +88,14 @@ func ClientKeys() ResourceOption {
 	return clientKeys
 }
 
-// GenerateKeys makes quarry ask g for each created row's key (KeyGenerator),
-// and a create body naming a key column refused. Define refuses a nil g.
-func GenerateKeys(g KeyGenerator) ResourceOption {
-	generateKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceGenerated, generator: g} }
-	return generateKeys
+// GeneratedKeys makes the server make each created row's key, and a create
+// body naming a key column refused. The KeyGenerator that makes them is a
+// dependency, not a fact of the declaration, so Bind takes it
+// (WithKeyGenerator) and refuses the definition without one
+// (ErrBindOptionMissing).
+func GeneratedKeys() ResourceOption {
+	generatedKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceGenerated} }
+	return generatedKeys
 }
 
 // DatabaseKeys makes the key columns' database defaults (an identity
@@ -108,8 +111,7 @@ func DatabaseKeys() ResourceOption {
 // keySource is the key source an option chose; the zero value is
 // ClientKeys.
 type keySource struct {
-	source    KeySource
-	generator KeyGenerator
+	source KeySource
 }
 
 // kind is the source, the zero value's KeySourceClient.
@@ -149,8 +151,8 @@ func scopedKeyColumns(pk []string, tenant string) []string {
 // enum, bounds and document schema included (ServerMergePatchMap), and
 // the schema document gives it as the member's default. The column is a
 // field a client or the server writes (`quarry:"patch"`, `"create"` or
-// `"server"`), not `required`, and has one default (Default, DefaultFunc
-// or DatabaseDefault); Define refuses any other.
+// `"server"`), not `required`, and has one default (Default,
+// GeneratedDefault or DatabaseDefault); Define refuses any other.
 func Default(column string, value any) ResourceOption {
 	def := func(c *resourceConfig) {
 		c.defaults = append(c.defaults, columnDefault{column: column, value: value, kind: defaultValue})
@@ -158,13 +160,16 @@ func Default(column string, value any) ResourceOption {
 	return def
 }
 
-// DefaultFunc is Default with the value fn returns for each row a create
-// fills, such as a value derived from the request's context. Its value is
-// checked when the create runs, and the schema document gives the member no
-// default. Define refuses a nil fn and holds the column to Default's rules.
-func DefaultFunc(column string, fn func(ctx context.Context) (any, error)) ResourceOption {
+// GeneratedDefault is Default with a value the server computes for each
+// row a create fills or a replace resets, such as one derived from the
+// request's context. The function that computes it is Bind's
+// (WithDefaultFunc), which refuses the definition without one
+// (ErrBindOptionMissing). Its value is checked when the write runs, and the
+// schema document gives the member no default. Define holds the column to
+// Default's rules.
+func GeneratedDefault(column string) ResourceOption {
 	def := func(c *resourceConfig) {
-		c.defaults = append(c.defaults, columnDefault{column: column, fn: fn, kind: defaultFunc})
+		c.defaults = append(c.defaults, columnDefault{column: column, kind: defaultGenerated})
 	}
 	return def
 }
@@ -189,7 +194,7 @@ type defaultKind uint8
 
 const (
 	defaultValue defaultKind = iota + 1
-	defaultFunc
+	defaultGenerated
 	defaultDatabase
 )
 
@@ -197,19 +202,19 @@ func (k defaultKind) option() string {
 	switch k {
 	case defaultValue:
 		return "Default"
-	case defaultFunc:
-		return "DefaultFunc"
+	case defaultGenerated:
+		return "GeneratedDefault"
 	}
 	return "DatabaseDefault"
 }
 
-// columnDefault is a column's default: value, fn's value, or the
-// database's. member is the member a body names the column by, and
-// document the value as the schema document gives it, for a value.
+// columnDefault is a column's default: value, the value of the function
+// Bind gives the column (bindings.defaultFuncs), or the database's. member
+// is the member a body names the column by, and document the value as the
+// schema document gives it, for a value.
 type columnDefault struct {
 	column   string
 	value    any
-	fn       func(ctx context.Context) (any, error)
 	kind     defaultKind
 	member   string
 	document json.RawMessage
@@ -379,11 +384,6 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
 	}
-	source := w.keys.kind()
-	if source == KeySourceGenerated && w.keys.generator == nil {
-		err = fmt.Errorf("quarry: %s: GenerateKeys has no KeyGenerator", r.table)
-		return writeDeclaration{}, err
-	}
 	w.defaults, err = r.checkDefaults(cfg.defaults, w)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
@@ -432,7 +432,7 @@ func (r *declaration) documentWrites(w writeDeclaration) *documentWrites {
 func (r *declaration) checkWritableColumns(cfg resourceConfig) error {
 	owners := map[string]string{}
 	for _, column := range cfg.pk {
-		owners[column] = "key column %q is tagged %s: its key source writes it (ClientKeys, GenerateKeys, DatabaseKeys)"
+		owners[column] = "key column %q is tagged %s: its key source writes it (ClientKeys, GeneratedKeys, DatabaseKeys)"
 	}
 	if cfg.tenant != "" {
 		owners[cfg.tenant] = "tenant column %q is tagged %s: Scope.Tenant writes it"
@@ -567,11 +567,8 @@ func (r *declaration) checkDefaults(decls []columnDefault, w writeDeclaration) (
 			if written {
 				err = fmt.Errorf("DatabaseDefault column %q is a field the resource writes, so the database's default is never consulted", d.column)
 			}
-		case defaultFunc:
+		case defaultGenerated:
 			err = r.checkWrittenDefault(d, written)
-			if err == nil && d.fn == nil {
-				err = fmt.Errorf("DefaultFunc column %q has no function", d.column)
-			}
 		default:
 			err = r.checkWrittenDefault(d, written)
 			if err == nil {
@@ -587,8 +584,9 @@ func (r *declaration) checkDefaults(decls []columnDefault, w writeDeclaration) (
 	return defaults, nil
 }
 
-// checkWrittenDefault refuses a Default or DefaultFunc on a column no write
-// sets from a body or the server (written false), and one a body must name.
+// checkWrittenDefault refuses a Default or GeneratedDefault on a column no
+// write sets from a body or the server (written false), and one a body
+// must name.
 func (r *declaration) checkWrittenDefault(d columnDefault, written bool) error {
 	option := d.kind.option()
 	if !written {

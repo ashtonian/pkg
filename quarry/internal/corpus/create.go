@@ -62,7 +62,8 @@ const createdSKU = "cr_items_sku"
 // createClock is the resource clock every create fixture stamps at.
 var createClock = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // a constant instant; time.Time has no constant form
 
-// createRank is the rank DefaultFunc gives a row that names none.
+// createRank is the rank the GeneratedDefault function gives a row that
+// names none.
 const createRank = 7
 
 func createdItemTable() sqlTable {
@@ -97,22 +98,22 @@ type createFixture struct {
 	items *quarry.Resource[createdItem]
 }
 
-// createdItemOptions are cr_items' declarations, with opts.
-func createdItemOptions(opts ...quarry.ResourceOption) []quarry.ResourceOption {
+// createdItemOptions are cr_items' declarations and bindings, with opts.
+func createdItemOptions(opts ...quarry.Option) []quarry.Option {
 	rank := func(context.Context) (any, error) { return int64(createRank), nil }
 	clock := func() time.Time { return createClock }
-	base := []quarry.ResourceOption{
+	base := []quarry.Option{
 		quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"),
 		quarry.CreatedAt("created_at"), quarry.UpdatedAt("updated_at"),
-		quarry.Default("state", "open"), quarry.DefaultFunc("rank", rank),
-		quarry.Unique(createdSKU, "sku"), quarry.ParserOptions(core.WithClock(clock)),
+		quarry.Default("state", "open"), quarry.GeneratedDefault("rank"), quarry.WithDefaultFunc("rank", rank),
+		quarry.Unique(createdSKU, "sku"), quarry.WithClock(clock),
 	}
 	all := slices.Concat(base, opts)
 	return all
 }
 
 // openCreates opens a create fixture on b, cr_items declared with opts.
-func openCreates(t *testing.T, b sqlBackend, opts ...quarry.ResourceOption) createFixture {
+func openCreates(t *testing.T, b sqlBackend, opts ...quarry.Option) createFixture {
 	t.Helper()
 	p, db := b.open(t)
 	at := createClock
@@ -160,12 +161,12 @@ func (f createFixture) pairs(t *testing.T, b sqlBackend) []string {
 }
 
 // createComposesTheRow: a created row holds what its request names, and
-// for each member it leaves out, its default: Default's value,
-// DefaultFunc's, or NULL. Its tenant is the scope's, its CreatedAt and
-// UpdatedAt the resource clock's (a call's Stamp of UpdatedAt stamps it
-// instead), and it is live. The server's create writes the server's own
-// fields and leaves nothing to a default. Create returns each row as a
-// get then reads it, in the order of the requests.
+// for each member it leaves out, its default: Default's value, the
+// GeneratedDefault function's, or NULL. Its tenant is the scope's, its
+// CreatedAt and UpdatedAt the resource clock's (a call's Stamp of
+// UpdatedAt stamps it instead), and it is live. The server's create writes
+// the server's own fields and leaves nothing to a default. Create returns
+// each row as a get then reads it, in the order of the requests.
 func createComposesTheRow(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openCreates(t, b)
@@ -196,7 +197,7 @@ func createComposesTheRow(t *testing.T, engine Engine) {
 		stamped(t, named, createClock, createClock)
 		assert.Equal(t, "a", defaulted.ID)
 		assert.Equal(t, "open", defaulted.State, "Default")
-		assert.Equal(t, int64(createRank), defaulted.Rank, "DefaultFunc")
+		assert.Equal(t, int64(createRank), defaulted.Rank, "GeneratedDefault")
 		assert.Nil(t, defaulted.SKU)
 		assert.Nil(t, defaulted.Kind, "NULL")
 		stamped(t, defaulted, createClock, createClock)
@@ -244,13 +245,13 @@ func (k countingKeys) NewKey(ctx context.Context) (quarry.Key, error) {
 	return key, nil
 }
 
-// createGeneratesKeys: under GenerateKeys each row's key is the
+// createGeneratesKeys: under GeneratedKeys each row's key is the
 // generator's, called with the create's context once a row, in the
 // requests' order; a generator's failure fails the create before anything
 // runs.
 func createGeneratesKeys(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		f := openCreates(t, b, quarry.GenerateKeys(countingKeys{n: &atomic.Int64{}}))
+		f := openCreates(t, b, quarry.GeneratedKeys(), quarry.WithKeyGenerator(countingKeys{n: &atomic.Int64{}}))
 		t1 := quarry.Scope{Tenant: "t1"}
 		ctx := context.WithValue(t.Context(), keyPrefix{}, "new")
 		res, err := f.items.Create(ctx, batch(t, f.items, `[{"name":"one"},{"name":"two"}]`), t1)
@@ -261,6 +262,47 @@ func createGeneratesKeys(t *testing.T, engine Engine) {
 		_, err = f.items.Create(t.Context(), batch(t, f.items, `[{"name":"three"}]`), t1)
 		require.ErrorContains(t, err, "KeyGenerator: no key prefix in the context")
 		assert.Equal(t, []string{"i0", "new-1", "new-2"}, f.ids(t))
+	})
+}
+
+// createBindsEachResourcesDependencies: one definition bound twice, each
+// binding with a key generator, a clock and a default function of its own,
+// creates rows with its own keys, stamps and defaults. The definition
+// holds none of them, so a package-level one names no dependency.
+func createBindsEachResourcesDependencies(t *testing.T, engine Engine) {
+	def := quarry.MustDefine[createdItem]("cr_items",
+		quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"),
+		quarry.CreatedAt("created_at"), quarry.UpdatedAt("updated_at"),
+		quarry.Default("state", "open"), quarry.GeneratedDefault("rank"), quarry.GeneratedKeys())
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openCreates(t, b)
+		t1 := quarry.Scope{Tenant: "t1"}
+		for _, binding := range []struct {
+			prefix string
+			at     time.Time
+			rank   int64
+		}{
+			{"first", createClock.Add(time.Hour), 1},
+			{"second", createClock.Add(2 * time.Hour), 2},
+		} {
+			at := binding.at
+			rank := binding.rank
+			r, err := def.Bind(f.p,
+				quarry.WithKeyGenerator(countingKeys{n: &atomic.Int64{}}),
+				quarry.WithClock(func() time.Time { return at }),
+				quarry.WithDefaultFunc("rank", func(context.Context) (any, error) { return rank, nil }))
+			require.NoError(t, err)
+			ctx := context.WithValue(t.Context(), keyPrefix{}, binding.prefix)
+			res, err := r.Create(ctx, batch(t, r, `[{"name":"one"}]`), t1)
+			require.NoError(t, err)
+			require.Len(t, res.Created, 1)
+			row := res.Created[0]
+			assert.Equal(t, binding.prefix+"-1", row.ID, "the binding's generator")
+			assert.True(t, at.Equal(row.CreatedAt), "the binding's clock, not %v", row.CreatedAt)
+			assert.True(t, at.Equal(row.UpdatedAt), "the binding's clock, not %v", row.UpdatedAt)
+			assert.Equal(t, rank, row.Rank, "the binding's default function")
+		}
+		assert.Equal(t, []string{"first-1", "i0", "second-1"}, f.ids(t))
 	})
 }
 

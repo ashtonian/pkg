@@ -133,15 +133,15 @@ func TestNew_SearchModes(t *testing.T) {
 	tests := []struct {
 		name     string
 		provider *quarry.Provider
-		opts     []quarry.ResourceOption
+		opts     []quarry.Option
 		mode     filter.SearchMode
 		language string
 	}{
 		{name: "substring by default", provider: onPostgres, mode: filter.SearchModeSubstring},
-		{name: "language on PostgreSQL", provider: onPostgres, opts: []quarry.ResourceOption{quarry.SearchLanguage("english")}, mode: filter.SearchModeLanguage, language: "english"},
-		{name: "language on CockroachDB", provider: onCockroach, opts: []quarry.ResourceOption{quarry.SearchLanguage("pg_catalog.simple")}, mode: filter.SearchModeLanguage, language: "pg_catalog.simple"},
-		{name: "the last mode wins", provider: onPostgres, opts: []quarry.ResourceOption{quarry.SearchLanguage("english"), quarry.SearchSubstring()}, mode: filter.SearchModeSubstring},
-		{name: "a customization after the option", provider: onPostgres, opts: []quarry.ResourceOption{
+		{name: "language on PostgreSQL", provider: onPostgres, opts: []quarry.Option{quarry.SearchLanguage("english")}, mode: filter.SearchModeLanguage, language: "english"},
+		{name: "language on CockroachDB", provider: onCockroach, opts: []quarry.Option{quarry.SearchLanguage("pg_catalog.simple")}, mode: filter.SearchModeLanguage, language: "pg_catalog.simple"},
+		{name: "the last mode wins", provider: onPostgres, opts: []quarry.Option{quarry.SearchLanguage("english"), quarry.SearchSubstring()}, mode: filter.SearchModeSubstring},
+		{name: "a customization after the option", provider: onPostgres, opts: []quarry.Option{
 			quarry.SearchLanguage("english"),
 			quarry.CustomizeSchemas(func(s quarry.Schemas) error {
 				s.Search.Language = "simple"

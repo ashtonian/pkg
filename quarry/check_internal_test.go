@@ -559,7 +559,7 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		name     string
-		declared []ResourceOption
+		declared []Option
 		// indexes are the table's unique indexes; unread is a reader that
 		// reads no constraints.
 		indexes []backend.UniqueIndex
@@ -568,40 +568,40 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 	}{
 		{
 			name:     "a named index over its columns",
-			declared: []ResourceOption{sku},
+			declared: []Option{sku},
 			indexes:  []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku"}}},
 		},
 		{
 			name:     "an unnamed index over its columns in another order",
-			declared: []ResourceOption{skuName},
+			declared: []Option{skuName},
 			indexes:  []backend.UniqueIndex{{Columns: []string{"name", "sku"}}},
 		},
 		{
 			name:     "an index of another name",
-			declared: []ResourceOption{sku},
+			declared: []Option{sku},
 			indexes:  []backend.UniqueIndex{{Name: "other", Columns: []string{"sku"}}, {Name: "items_pkey", Columns: []string{"id"}, Primary: true}},
 			want:     []string{refusal(`Unique("items_sku", "sku")`, "no unique index of its holds it; it holds other (sku), items_pkey (id), the key")},
 		},
 		{
 			name:     "its name over other columns",
-			declared: []ResourceOption{sku},
+			declared: []Option{sku},
 			indexes:  []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku", "name"}}},
 			want:     []string{refusal(`Unique("items_sku", "sku")`, "its unique index items_sku is over (sku, name)")},
 		},
 		{
 			name:     "a subset of its columns",
-			declared: []ResourceOption{skuName},
+			declared: []Option{skuName},
 			indexes:  []backend.UniqueIndex{{Columns: []string{"sku"}}},
 			want:     []string{refusal(`Unique("items_sku_name", "sku", "name")`, "no unique index of its holds it; it holds (sku)")},
 		},
 		{
 			name:     "no unique index",
-			declared: []ResourceOption{sku},
+			declared: []Option{sku},
 			want:     []string{refusal(`Unique("items_sku", "sku")`, "it holds no unique index")},
 		},
 		{
 			name:     "each refused",
-			declared: []ResourceOption{sku, skuName},
+			declared: []Option{sku, skuName},
 			indexes:  []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"id"}, Primary: true}},
 			want: []string{
 				refusal(`Unique("items_sku", "sku")`, "no unique index of its holds it; it holds items_pkey (id), the key"),
@@ -610,7 +610,7 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 		},
 		{
 			name:     "a reader that reads no constraints",
-			declared: []ResourceOption{sku},
+			declared: []Option{sku},
 			unread:   true,
 		},
 	} {

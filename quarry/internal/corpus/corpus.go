@@ -106,6 +106,7 @@ func sqlCases() []sqlCase {
 		{name: "Create_ComposesTheRow", covers: []Capability{Creates, Lifecycle, Stamps, Tenants}, run: createComposesTheRow},
 		{name: "Create_Conflicts", covers: []Capability{UniqueConstraints}, run: createConflicts},
 		{name: "Create_GeneratesKeys", covers: []Capability{GeneratedKeys}, run: createGeneratesKeys},
+		{name: "Create_BindsEachResourcesDependencies", run: createBindsEachResourcesDependencies},
 		{name: "Create_HoldsThePolicy", covers: []Capability{CreatePolicies, Memberships}, run: createHoldsThePolicy},
 		{name: "Create_InTheCallersTransaction", covers: []Capability{ProviderTx, CreateRelations}, run: createInTheCallersTransaction},
 		{name: "Create_RefusesBeforeAnyStatement", covers: []Capability{CreateBatches, WriteLimits}, run: createRefusesBeforeAnyStatement},

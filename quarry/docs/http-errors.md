@@ -160,7 +160,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2088 | 422 | Array or document exceeds `MaxArraySize` |
 | E2089 | 422 | Too many filter conditions |
 | E2090 | 422 | A create body leaves out a member it must name: a `quarry:"required"` field, or a key column under `ClientKeys`; a replace body leaves out a `required` member, or one whose field holds no NULL and declares no default |
-| E2091 | 422 | A create body names a member a create does not take from a client: a server, read-only, tenant, lifecycle or computed field, or the key under `GenerateKeys` or `DatabaseKeys`; a replace body names a member the resource stores no column of |
+| E2091 | 422 | A create body names a member a create does not take from a client: a server, read-only, tenant, lifecycle or computed field, or the key under `GeneratedKeys` or `DatabaseKeys`; a replace body names a member the resource stores no column of |
 | E2092 | 409 | A replace body carries a member the replace does not write (the key, the tenant, a lifecycle, `create`, `server`, computed or read-only field) with a value other than the stored one; nothing is written |
 | E2093 | 409 | A write the key or a declared `Unique` refuses: the value is held by another row; `details.key` or `details.constraint` names which, and `Index` the batch row (`quarry.ErrConflict`) |
 | E2094 | 412 | `If-Match` names no tag the row has, or `If-None-Match: *` names a row that exists; nothing is written ([conditional requests](../exchange/README.md#conditional-requests)) |

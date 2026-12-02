@@ -314,11 +314,11 @@ func TestLimitsThreadThroughResource(t *testing.T) {
 	})
 }
 
-// TestClockThreadsThroughResource asserts core.WithClock pins the
+// TestClockThreadsThroughResource asserts quarry.WithClock pins the
 // relative-time anchor for `now±N` tokens through the primary API.
 func TestClockThreadsThroughResource(t *testing.T) {
 	frozen := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
-	tp, err := quarry.New[limitsDevice](onSQLite, "limits_devices", quarry.ParserOptions(core.WithClock(func() time.Time { return frozen })))
+	tp, err := quarry.New[limitsDevice](onSQLite, "limits_devices", quarry.WithClock(func() time.Time { return frozen }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,13 +412,13 @@ type apiKey struct {
 func TestReadColumns_RefusesAFacetOnAnUnreadColumn(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"a column's facet", []quarry.ResourceOption{quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
-		{"a document path's facet", []quarry.ResourceOption{quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
-		{"a mapped column's facet", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
-		{"a mapped document path's facet", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
+		{"a column's facet", []quarry.Option{quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
+		{"a document path's facet", []quarry.Option{quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
+		{"a mapped column's facet", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
+		{"a mapped document path's facet", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[apiKey](onSQLite, "api_keys", tc.opts...)
@@ -444,13 +444,13 @@ type ticket struct {
 func TestReadColumns_RefusesAPredicateOnAnUnreadColumn(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"a filter field", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"; QueryOnlyColumns admits`},
-		{"a search field", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"; QueryOnlyColumns admits`},
-		{"a mapped filter field", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"`},
-		{"a mapped search field", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"`},
+		{"a filter field", []quarry.Option{quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"; QueryOnlyColumns admits`},
+		{"a search field", []quarry.Option{quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"; QueryOnlyColumns admits`},
+		{"a mapped filter field", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"`},
+		{"a mapped search field", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[ticket](onSQLite, "tickets", tc.opts...)
@@ -514,14 +514,14 @@ func TestQueryOnlyColumns_FilterAndSearchUnreadColumns(t *testing.T) {
 func TestQueryOnlyColumns_NameUnreadColumnsForPredicatesOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"not a column", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "nope")}, `query-only column "nope" is not a column`},
-		{"listed twice", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "body")}, `query-only column "body" is listed twice`},
-		{"a read column", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "title")}, `query-only column "title" is read`},
-		{"every column read", []quarry.ResourceOption{quarry.QueryOnlyColumns("body")}, `query-only column "body" is read`},
-		{"a sort key", []quarry.ResourceOption{quarry.ReadColumns("id", "status"), quarry.QueryOnlyColumns("title", "body")}, `sort key "title": tickets does not read column "title"`},
+		{"not a column", []quarry.Option{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "nope")}, `query-only column "nope" is not a column`},
+		{"listed twice", []quarry.Option{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "body")}, `query-only column "body" is listed twice`},
+		{"a read column", []quarry.Option{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "title")}, `query-only column "title" is read`},
+		{"every column read", []quarry.Option{quarry.QueryOnlyColumns("body")}, `query-only column "body" is read`},
+		{"a sort key", []quarry.Option{quarry.ReadColumns("id", "status"), quarry.QueryOnlyColumns("title", "body")}, `sort key "title": tickets does not read column "title"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[ticket](onSQLite, "tickets", tc.opts...)
@@ -541,9 +541,9 @@ type session struct {
 	Count   int      `json:"count"   db:"count"`
 }
 
-func sessionResource(t *testing.T, p *quarry.Provider, opts ...quarry.ResourceOption) (*quarry.Resource[session], error) {
+func sessionResource(t *testing.T, p *quarry.Provider, opts ...quarry.Option) (*quarry.Resource[session], error) {
 	t.Helper()
-	resource, err := quarry.New[session](p, "sessions", append([]quarry.ResourceOption{
+	resource, err := quarry.New[session](p, "sessions", append([]quarry.Option{
 		quarry.ColumnType("addr", core.SQLInet),
 		quarry.ColumnType("net", core.SQLCIDR),
 		quarry.ColumnType("every", core.SQLInterval),
@@ -785,7 +785,7 @@ func TestColumnStorage_DeclaredJSONControlsDriverValues(t *testing.T) {
 		Amount columnStorageAmount `json:"amount" db:"amount" quarry:"patch" patch_ops:"replace"`
 	}
 	for _, declared := range []bool{false, true} {
-		var opts []quarry.ResourceOption
+		var opts []quarry.Option
 		if declared {
 			opts = append(opts, quarry.ColumnType("amount", core.SQLJSONB))
 		}
@@ -881,7 +881,7 @@ func TestColumnStorage_JSONPredicatesAndPathsFollowPhysicalType(t *testing.T) {
 		{"json again", core.SQLJSON, filter.StorageJSON, `("documents"."data")::jsonb`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var opts []quarry.ResourceOption
+			var opts []quarry.Option
 			if tt.storage != "" {
 				opts = append(opts, quarry.ColumnType("data", tt.storage))
 			}
@@ -928,7 +928,7 @@ func TestColumnStorage_ConflictingDocumentStorageFailsConstruction(t *testing.T)
 	_, err := quarry.New[row](onPostgres, "documents", quarry.ColumnType("data", core.SQLJSONB))
 	require.ErrorContains(t, err, `field Data: storage "json" conflicts with declared column type "jsonb"`)
 	for _, declared := range []core.SQLType{core.SQLJSON, "", core.SQLJSON} {
-		var opts []quarry.ResourceOption
+		var opts []quarry.Option
 		if declared != "" {
 			opts = append(opts, quarry.ColumnType("data", declared))
 		}

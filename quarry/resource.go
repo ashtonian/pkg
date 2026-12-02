@@ -49,6 +49,8 @@ type resourceCore struct {
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
+	// bindings are the dependencies Bind gave the resource.
+	bindings bindings
 	// view marks a WithPaths view or a resource scoped to a transaction
 	// (In): a value for one request that shares its base's patch schemas
 	// and tenant graph, so it declares no relation and is no relation's
@@ -160,18 +162,20 @@ func (r *declaration) customizeSchemas(fns []func(Schemas) error) error {
 }
 
 // New builds the resource for T stored in table on provider p, for p's
-// whole life: Define, then Bind. Identifiers are declared here, never taken
-// from a request: table and every column option must be SQL identifiers,
-// and the columns must be T's (a `db` tag, or the snake-case field name).
-// What the provider's dialect decides is decided here too: a computed
-// column's expression (ReadExpr) the dialect refuses, or a column type the
-// dialect stores as text no row scan decodes, fails construction.
-func New[T any](p *Provider, table string, opts ...ResourceOption) (*Resource[T], error) {
-	def, err := Define[T](table, opts...)
+// whole life: Define with the ResourceOptions among opts, then Bind with
+// the BindOptions. Identifiers are declared here, never taken from a
+// request: table and every column option must be SQL identifiers, and the
+// columns must be T's (a `db` tag, or the snake-case field name). What the
+// provider's dialect decides is decided here too: a computed column's
+// expression (ReadExpr) the dialect refuses, or a column type the dialect
+// stores as text no row scan decodes, fails construction.
+func New[T any](p *Provider, table string, opts ...Option) (*Resource[T], error) {
+	split := splitOptions(opts)
+	def, err := Define[T](table, split.declare...)
 	if err != nil {
 		return nil, err
 	}
-	r, err := def.Bind(p)
+	r, err := def.Bind(p, split.bind...)
 	return r, err
 }
 
@@ -553,7 +557,7 @@ func (r *declaration) checkRelation(name string, rs *core.RelationSchema, target
 
 // MustNew is New for declarations that cannot fail but for a
 // programming error; it panics on a declaration error.
-func MustNew[T any](p *Provider, table string, opts ...ResourceOption) *Resource[T] {
+func MustNew[T any](p *Provider, table string, opts ...Option) *Resource[T] {
 	r, err := New[T](p, table, opts...)
 	if err != nil {
 		panic(err)
@@ -1066,6 +1070,10 @@ func (r *declaration) generateSchemas(opts []core.Option, generate schemaGenerat
 	err := cfg.Validate()
 	if err != nil {
 		err = fmt.Errorf("parser options: %w", err)
+		return err
+	}
+	if cfg.Clock != nil {
+		err = errors.New("parser options set the clock, which is the resource's: give it to Bind (WithClock)")
 		return err
 	}
 	cfg = cfg.Effective()

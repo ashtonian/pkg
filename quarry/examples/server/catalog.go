@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/quarry"
-	"github.com/ashtonian/pkg/quarry/core"
 )
 
 // Product is the resource the example serves: its tags declare what
@@ -77,7 +76,7 @@ func newCatalog(p *quarry.Provider, now func() time.Time) (catalog, error) {
 	products, err := quarry.New[Product](p, "products", quarry.TenantColumn(tenantColumn), quarry.PageSize(defaultPageSize, maxPageSize),
 		quarry.CreatedAt("created_at"), quarry.VersionColumn("version"), quarry.DeletedColumn("deleted_at"),
 		quarry.Default("labels", map[string]any{}), quarry.WriteLimits(quarry.Limits{MaxRows: maxBatchRows}),
-		quarry.ParserOptions(core.WithClock(now)))
+		quarry.WithClock(now))
 	if err != nil {
 		return catalog{}, fmt.Errorf("products resource: %w", err)
 	}

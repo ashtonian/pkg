@@ -262,7 +262,7 @@ func products(p *quarry.Provider) *quarry.Resource[Product] {
 		clock := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 		return clock
 	}
-	tp, err := quarry.New[Product](p, "products", quarry.ParserOptions(core.WithClock(clock)))
+	tp, err := quarry.New[Product](p, "products", quarry.WithClock(clock))
 	if err != nil {
 		panic(err)
 	}

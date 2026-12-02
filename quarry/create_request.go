@@ -24,7 +24,7 @@ const (
 	// ECodeMemberNotWritable is a create body naming a member the client
 	// does not write on a create: a `quarry:"server"` or read-only field,
 	// the tenant, soft-delete or a lifecycle column, a computed column, the
-	// key under GenerateKeys or DatabaseKeys, or a field whose operations
+	// key under GeneratedKeys or DatabaseKeys, or a field whose operations
 	// allow no replace.
 	ECodeMemberNotWritable = core.CodeMemberNotWritable
 	// ECodeTooManyCreateRows is a create batch of more rows than its
@@ -57,7 +57,7 @@ type CreateRequest struct {
 // E2091 naming it; a member no field has is E2076, as in a patch; a
 // required member, or a key column under ClientKeys, that the body leaves
 // out is E2090. A `null` member clears a nullable field. A member left out
-// takes its default at the create (Default, DefaultFunc), or NULL.
+// takes its default at the create (Default, GeneratedDefault), or NULL.
 func (r *resourceCore) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequest, error) {
 	members, err := r.decodeMembers(body, "create")
 	if err != nil {

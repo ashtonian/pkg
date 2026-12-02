@@ -177,6 +177,16 @@ var ErrProviderMismatch = errors.New("not the resource's provider")
 // ErrRegistered is a registration under a name the registry already holds.
 var ErrRegistered = errors.New("already registered")
 
+// ErrBindOptionMissing is a Bind, or a New, not given a dependency its
+// definition declares it needs: WithKeyGenerator under GeneratedKeys, or
+// WithDefaultFunc for a GeneratedDefault column.
+var ErrBindOptionMissing = errors.New("the definition needs a bind option it was not given")
+
+// ErrBindOptionUndeclared is a Bind, or a New, given a dependency its
+// definition does not declare: WithKeyGenerator for keys from elsewhere, or
+// WithDefaultFunc for a column with no GeneratedDefault.
+var ErrBindOptionUndeclared = errors.New("a bind option the definition does not declare")
+
 // ErrUnsupported is an operation the resource's provider does not support,
 // refused before anything runs and never approximated: a Query, a search,
 // a StampSQL stamp, a computed column (ReadExpr), or a SQL builder (BuildList,

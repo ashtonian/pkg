@@ -554,7 +554,7 @@ type BodyFieldResponse struct {
 	Required bool `json:"required,omitempty"`
 	// Default is the value an absent member takes when the resource
 	// declares a constant one (Default); absent otherwise, as for a value
-	// computed per row (DefaultFunc).
+	// computed per row (GeneratedDefault).
 	Default json.RawMessage `json:"default,omitempty"`
 }
 

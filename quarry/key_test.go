@@ -219,15 +219,15 @@ func stockRows(t *testing.T, p *quarry.Provider) *quarry.Resource[stockRow] {
 func TestPrimaryKey_RefusesBadKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"no column", []quarry.ResourceOption{quarry.PrimaryKey()}, "the key names no column"},
-		{"repeated", []quarry.ResourceOption{quarry.PrimaryKey("sku", "sku")}, `key column "sku" is listed twice`},
-		{"unknown", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "bin")}, `key column "bin" is not a column of quarry_test.stockRow`},
-		{"computed", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadExpr("sku", quarry.SQL("'x'"))}, `computed column "sku"`},
-		{"unread", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadColumns("warehouse_id", "qty")}, `the read columns omit the key column "sku"`},
-		{"soft-delete column", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("sku")}, `deleted column "sku" is a key column`},
+		{"no column", []quarry.Option{quarry.PrimaryKey()}, "the key names no column"},
+		{"repeated", []quarry.Option{quarry.PrimaryKey("sku", "sku")}, `key column "sku" is listed twice`},
+		{"unknown", []quarry.Option{quarry.PrimaryKey("warehouse_id", "bin")}, `key column "bin" is not a column of quarry_test.stockRow`},
+		{"computed", []quarry.Option{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadExpr("sku", quarry.SQL("'x'"))}, `computed column "sku"`},
+		{"unread", []quarry.Option{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadColumns("warehouse_id", "qty")}, `the read columns omit the key column "sku"`},
+		{"soft-delete column", []quarry.Option{quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("sku")}, `deleted column "sku" is a key column`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[stockRow](onSQLite, "stock_rows", tc.opts...)

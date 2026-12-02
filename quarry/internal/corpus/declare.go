@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
-	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
@@ -31,10 +30,10 @@ func gadgetDefinition(opts ...quarry.ResourceOption) *quarry.Definition[quarryte
 func lifecycleColumnsOnUpdate(t *testing.T, engine Engine) {
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return at }
-	def := gadgetDefinition(quarry.UpdatedAt("updated_at"), quarry.ParserOptions(core.WithClock(clock)))
+	def := gadgetDefinition(quarry.UpdatedAt("updated_at"))
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		provider, _ := loadGadgets(t, b)
-		r, err := def.Bind(provider)
+		r, err := def.Bind(provider, quarry.WithClock(clock))
 		require.NoError(t, err)
 		scope := quarry.Scope{Tenant: "t1"}
 		rename, err := r.ParseMergePatch([]byte(`{"name":"renamed"}`))

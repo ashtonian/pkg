@@ -83,8 +83,8 @@ type heldMember struct {
 // no field has is E2076, as in a patch.
 //
 // A writable member a response carries that the body leaves out is reset
-// at the replace: to its default (Default, DefaultFunc), or NULL, and a
-// relation's memberships emptied. One that is required, or whose field
+// at the replace: to its default (Default, GeneratedDefault), or NULL, and
+// a relation's memberships emptied. One that is required, or whose field
 // holds no NULL and declares no default, is E2090. A writable member no
 // response carries — a Writable relation T has no field of, a patch column
 // the resource does not read (ReadColumns) — is not part of what the
@@ -329,9 +329,9 @@ func (r *resourceCore) composeReplace(ctx context.Context, req *ReplaceRequest) 
 
 // absentMembers are the operations that reset resets, the members a
 // client's replace left out: a relation's memberships emptied, a column's
-// value its default (Default, DefaultFunc called with ctx) or NULL. A
-// DefaultFunc that fails, or a default its field does not take, is the
-// server's error, never the request's.
+// value its default (Default, GeneratedDefault's DefaultFunc called with
+// ctx) or NULL. A DefaultFunc that fails, or a default its field does not
+// take, is the server's error, never the request's.
 func (r *resourceCore) absentMembers(ctx context.Context, resets []resetMember) ([]patch.RawPatchOp, error) {
 	ops := make([]patch.RawPatchOp, 0, len(resets))
 	for _, m := range resets {
@@ -359,10 +359,11 @@ func (r *resourceCore) resetValue(ctx context.Context, ps *patch.PathSchema) (an
 	if !defaulted {
 		return nil, nil
 	}
-	if def.kind != defaultFunc {
+	if def.kind != defaultGenerated {
 		return def.value, nil
 	}
-	value, err := def.fn(ctx)
+	fn := r.bindings.defaultFuncs[ps.SQLColumn]
+	value, err := fn(ctx)
 	if err != nil {
 		err = fmt.Errorf("DefaultFunc of column %s: %w", ps.SQLColumn, err)
 		return nil, err

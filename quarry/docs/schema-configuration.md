@@ -124,18 +124,33 @@ The list sorts by `qty` and ends its keyset on both key columns; the first updat
 
 `quarry.Define[T](table, opts...)` declares a resource without a provider and returns a `*quarry.Definition[T]`. It runs every check `New` runs that needs no database: the table and every column option are SQL identifiers and the columns are T's, T's struct tags and the schemas they generate, each option against the others, and the read set ([`ReadColumns`](../README.md#configuration)). A definition can therefore live in the resource's own package as a package-level `quarry.MustDefine` (which panics with `Define`'s error), fail the program at start, and serve its schema document (`Definition.Schema()`) to a tool that opens no database, such as a client generator. `Definition.Table()` is its table.
 
-`Definition.Bind(provider)` builds the `*quarry.Resource[T]` on a provider and runs the checks that need one: a computed column's expression the dialect refuses (`ReadExpr`), a key or facet the dialect cannot compare, a column type it stores as text no row scan decodes, and a declaration that needs a capability the provider lacks, refused with `quarry.ErrUnsupported` ([capability matrix](capabilities.md)): stemmed search (`SearchLanguage`), computed columns, and a column the database fills (`DatabaseKeys`, `DatabaseDefault`), which the memory provider refuses. `quarry.New(provider, table, opts...)` is `Define` then `Bind`.
+A definition takes facts about the schema (`ResourceOption`) and holds no dependency, so a package-level one makes nothing else package-level. Where a declaration needs something with effects, it says so, and `Bind` is given it:
 
-A definition is immutable and safe for concurrent use. Each resource bound from it holds schemas of its own, so a relation one declares (`Relate`) changes neither the definition nor another resource bound from it, and a patch one resource parsed is `quarry.ErrForeign` to another: its paths were checked against that resource's relations. `Definition.Schema()` is the document `RegisterResource` serves for a bound resource before any `Relate`, revision included.
+| The definition declares | `Bind` is given (`BindOption`) |
+|---|---|
+| `quarry.GeneratedKeys()`: the server makes each created row's key | `quarry.WithKeyGenerator(g)`, a `quarry.KeyGenerator` |
+| `quarry.GeneratedDefault(column)`: the server computes the column's default per row | `quarry.WithDefaultFunc(column, fn)`, a `quarry.DefaultFunc` |
+| nothing: every resource has a clock | `quarry.WithClock(fn)`, optional: the wall clock in UTC by default ([lifecycle columns](#lifecycle-columns)) |
+
+`Definition.Bind(provider, opts...)` builds the `*quarry.Resource[T]` on a provider with those dependencies. It refuses a dependency the definition needs and is not given (`quarry.ErrBindOptionMissing`: `quarry: devices: the definition needs a bind option it was not given: GeneratedKeys needs WithKeyGenerator`), one it does not declare (`quarry.ErrBindOptionUndeclared`), and one given nil or twice. `Define` refuses parser options that set the clock (a hand-built `core.Option` setting `ParserConfig.Clock`), naming `WithClock`. `Bind` then runs the checks that need a provider: a computed column's expression the dialect refuses (`ReadExpr`), a key or facet the dialect cannot compare, a column type it stores as text no row scan decodes, and a declaration that needs a capability the provider lacks, refused with `quarry.ErrUnsupported` ([capability matrix](capabilities.md)): stemmed search (`SearchLanguage`), computed columns, and a column the database fills (`DatabaseKeys`, `DatabaseDefault`), which the memory provider refuses. `quarry.New(provider, table, opts...)` is `Define` then `Bind`, and takes both kinds of option (`quarry.Option`).
+
+A definition is immutable and safe for concurrent use. Each resource bound from it holds schemas and dependencies of its own, so two bindings of one definition, such as two tests', create rows with their own generators and stamp them with their own clocks, a relation one declares (`Relate`) changes neither the definition nor another resource bound from it, and a patch one resource parsed is `quarry.ErrForeign` to another: its paths were checked against that resource's relations. `Definition.Schema()` is the document `RegisterResource` serves for a bound resource before any `Relate`, revision included.
 
 ```go
+// package device: no dependency here
 var Devices = quarry.MustDefine[Device]("devices",
 	quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"),
 	quarry.CreatedAt("created_at"), quarry.UpdatedAt("updated_at"),
+	quarry.GeneratedKeys(), quarry.GeneratedDefault("region"),
 	quarry.Default("state", "active"), quarry.Unique("devices_serial_key", "tenant_id", "serial"),
 )
 
-devices, err := Devices.Bind(provider) // in main, once the provider is open
+// main, once the provider is open
+devices, err := device.Devices.Bind(provider,
+	quarry.WithKeyGenerator(keys),                  // the application's KeyGenerator
+	quarry.WithDefaultFunc("region", regionOf),     // func(ctx) (any, error)
+	quarry.WithClock(clock.Now),
+)
 ```
 
 ### Who writes a field
@@ -160,7 +175,7 @@ One option says where a created row's key comes from, served as the document's `
 | Option | `key_source` | The create body |
 |---|---|---|
 | `quarry.ClientKeys()` (the default) | `client` (`quarry.KeySourceClient`) | Carries every key column but the tenant column, which the scope fills, each a required member: `writable` `["create"]` |
-| `quarry.GenerateKeys(g)` | `generated` (`quarry.KeySourceGenerated`) | Names no key column; quarry asks `g.NewKey(ctx)` (a `quarry.KeyGenerator`) for each row's `quarry.Key`, in key order without the tenant column. The application implements it with the clock and entropy it injects, such as a UUIDv7 from an injected clock, so tests get deterministic keys; quarry ships none. `Define` refuses a nil `g` |
+| `quarry.GeneratedKeys()` | `generated` (`quarry.KeySourceGenerated`) | Names no key column; quarry asks the `quarry.KeyGenerator` `Bind` is given (`WithKeyGenerator(g)`) for each row's `quarry.Key`, `g.NewKey(ctx)`, in key order without the tenant column. The application implements it with the clock and entropy it injects, such as a UUIDv7 from an injected clock, so tests get deterministic keys; quarry ships none. `Bind` refuses the definition without a generator, and a nil one |
 | `quarry.DatabaseKeys()` | `database` (`quarry.KeySourceDatabase`) | Names no key column; the key columns' database defaults (an identity column, `gen_random_uuid()`) fill the key, read back with the row. `Bind` refuses it on the memory provider (`ErrUnsupported`) |
 
 ### Lifecycle columns
@@ -173,7 +188,7 @@ Quarry writes the lifecycle columns a resource declares, and no request or write
 | `quarry.UpdatedAt(column)` | timestamp | The resource clock's time | Stamped at the resource clock's time on every row the update writes, read once for the whole write; a call's `Stamp` or `StampSQL` of the column stamps that call's rows instead (`StampSQL("updated_at", "now()")`: the database's clock) |
 | `quarry.VersionColumn(column)` | integer, never NULL | 1 | One more on every row an update, batch row or replace writes the columns of, and on every row whose memberships a write changed on their own; once for a write that does both ([version columns](writes.md#version-columns)) |
 
-A timestamp field is a `time.Time`, or a pointer to or nullable wrapper of one; a version field is an integer type that holds no NULL (`int64`, not `*int64`). The resource clock is `quarry.ParserOptions(core.WithClock(fn))`, `time.Now().UTC` by default. An update batch writes them as an update does, and a row a `SkipUnchanged` update leaves unchanged keeps its stamp, which says it did not change. `Define` refuses a lifecycle column that is not a column of T, that is the key, tenant, soft-delete or a computed column, that two lifecycle options name, whose field has the wrong type, or whose field a writability word writes. A call's `Stamp`, `StampSQL` or `Increment` of a lifecycle column other than `UpdatedAt`'s stamp, or of the soft-delete column, is refused before anything runs, as one of the key or tenant is ([resource updates](patches.md#resource-updates)): `quarry: gadgets: increment: writes the UpdatedAt column "updated_at", which quarry writes`. A counter column the application keeps without `VersionColumn` is an ordinary column: it moves only when a call increments it (`quarry.Increment("hits")`).
+A timestamp field is a `time.Time`, or a pointer to or nullable wrapper of one; a version field is an integer type that holds no NULL (`int64`, not `*int64`). The resource clock is `Bind`'s `quarry.WithClock(fn)`, `time.Now().UTC` by default, so each binding of a definition can have its own. An update batch writes them as an update does, and a row a `SkipUnchanged` update leaves unchanged keeps its stamp, which says it did not change. `Define` refuses a lifecycle column that is not a column of T, that is the key, tenant, soft-delete or a computed column, that two lifecycle options name, whose field has the wrong type, or whose field a writability word writes. A call's `Stamp`, `StampSQL` or `Increment` of a lifecycle column other than `UpdatedAt`'s stamp, or of the soft-delete column, is refused before anything runs, as one of the key or tenant is ([resource updates](patches.md#resource-updates)): `quarry: gadgets: increment: writes the UpdatedAt column "updated_at", which quarry writes`. A counter column the application keeps without `VersionColumn` is an ordinary column: it moves only when a call increments it (`quarry.Increment("hits")`).
 
 ### Defaults
 
@@ -182,10 +197,10 @@ A default fills a member a create body leaves out, and a replace resets an absen
 | Option | Value | In the schema document |
 |---|---|---|
 | `quarry.Default(column, value)` | `value`, held when `Define` runs to what a server patch of the column takes: type, `enum`, bounds and document schema (`ServerMergePatchMap`) | The member's `default`, in `create` and `replace` |
-| `quarry.DefaultFunc(column, fn)` | `fn(ctx)` for each row a create fills or a replace resets, such as a value derived from the request's context; checked when the write runs | No `default` |
+| `quarry.GeneratedDefault(column)` | `fn(ctx)` of the `quarry.DefaultFunc` `Bind` is given (`WithDefaultFunc(column, fn)`), for each row a create fills or a replace resets, such as a value derived from the request's context or from a dependency; checked when the write runs | No `default` |
 | `quarry.DatabaseDefault(column)` | The database's default on create, read back with the row | No member: the resource never writes the column |
 
-`Default` and `DefaultFunc` take a field a writability word writes that is not `required`. `DatabaseDefault` takes a column the resource never writes: a field with no writability word that is not the key (see `DatabaseKeys`), tenant, soft-delete, a lifecycle or a computed column. A database default on a column the resource writes is never consulted, since quarry always sends that column, so every provider stores the same row. A column has one default; a second is refused, naming both options. `Bind` refuses `DatabaseDefault` on the memory provider.
+`Default` and `GeneratedDefault` take a field a writability word writes that is not `required`. `DatabaseDefault` takes a column the resource never writes: a field with no writability word that is not the key (see `DatabaseKeys`), tenant, soft-delete, a lifecycle or a computed column. A database default on a column the resource writes is never consulted, since quarry always sends that column, so every provider stores the same row. A column has one default; a second is refused, naming both options. `Bind` refuses `DatabaseDefault` on the memory provider.
 
 ### Unique constraints
 
@@ -238,7 +253,6 @@ The limits follow one rule, which filters and patches read alike through `(*Pars
 | `WithMaxArraySize(n)` | int | `100` | `$in` / `$nin` members, array `$contains` elements, values in a JSON filter document. `0` is the default; negative is refused. A set or an array `$contains` list binds as one parameter whatever its size, so this alone bounds it; raise it with `WithMaxInputSize` for endpoints filtering by large sets |
 | `WithMaxPatchCopyBytes(n)` | int64 | `1048576` | Bytes a patch's `copy` operations may add during typed apply; `0` or less is unlimited |
 | `WithCodec(c)` | `Codec` | `StdlibJSON` (numbers decode as `json.Number`, trailing data rejected) | The JSON implementation that decodes request bodies, which are JSON text whatever the request's encoding (a binding transcodes another, [`quarryhttp.WithCodec`](../quarryhttp/README.md#encodings)), and undeclared documents in typed apply; declared JSON storage uses fresh Go JSON decoding. Cursors use Quarry's internal bounded MessagePack envelope |
-| `WithClock(fn)` | `func() time.Time` | `time.Now().UTC` | Anchor for relative-time tokens (`now-7d`), read once per request ([values](queries.md#type-capabilities)) |
 | `WithGeneratorOptions(o...)` | `...GeneratorOption` | none | Schema generation options a `Resource` generates its schemas with; each use adds to the earlier ones, a later option overriding one it conflicts with |
 
 <!-- END rendered parser-options -->

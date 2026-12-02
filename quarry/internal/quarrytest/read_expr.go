@@ -141,8 +141,8 @@ func NewAccountTenants(accounts *quarry.Resource[ComputedAccount]) *quarry.Resou
 
 // ComputedAccountOptions declares accounts and its computed columns, its
 // group keys read through groupIDs.
-func ComputedAccountOptions(groupIDs quarry.ColumnExpr, opts ...quarry.ResourceOption) []quarry.ResourceOption {
-	computedAccountOptions := append([]quarry.ResourceOption{
+func ComputedAccountOptions(groupIDs quarry.ColumnExpr, opts ...quarry.Option) []quarry.Option {
+	computedAccountOptions := append([]quarry.Option{
 		quarry.TenantColumn("tenant_id"), quarry.PageSize(2, 10),
 		quarry.ReadExpr("member_count", quarry.SQL(MemberCountExpr)),
 		quarry.ReadExpr("email", emailExpr),

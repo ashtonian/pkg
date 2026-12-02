@@ -152,7 +152,7 @@ func confResources(t *testing.T) confCorpusResources {
 	require.NoError(t, err)
 	owners, err := quarry.New[confOwner](onSQLite, "owners")
 	require.NoError(t, err)
-	entities, err := quarry.New[confEntity](onSQLite, confEntities, quarry.ParserOptions(core.WithClock(confClock), core.WithMaxCost(1<<20)))
+	entities, err := quarry.New[confEntity](onSQLite, confEntities, quarry.ParserOptions(core.WithMaxCost(1<<20)), quarry.WithClock(confClock))
 	require.NoError(t, err)
 	require.NoError(t, entities.Relate("parts", quarry.HasMany(parts, "entity_id", quarry.Indexed(), quarry.Includable())))
 	require.NoError(t, entities.Relate("owner", quarry.BelongsTo(owners, "owner_id", quarry.Indexed())))

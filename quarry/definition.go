@@ -15,13 +15,15 @@ import (
 
 // Definition is a resource's declaration apart from any provider: its
 // table, the schemas T's struct tags declare and every ResourceOption. A
-// declaration needs no database, so it can live in the resource's package
-// and be checked when the program starts, and a tool that reads its schema
-// document (Schema), such as a client generator, opens none. Bind builds
-// the resource on a provider. A definition is immutable and safe for
-// concurrent use: each resource bound from it, on one provider or on
-// several as tests bind them, holds schemas of its own, so a relation one
-// declares (Relate) reaches no other.
+// declaration needs no database and holds no dependency, so it can live in
+// the resource's package and be checked when the program starts, and a tool
+// that reads its schema document (Schema), such as a client generator,
+// opens none. Bind builds the resource on a provider, with the
+// dependencies the application chooses (BindOption). A definition is
+// immutable and safe for concurrent use: each resource bound from it, on
+// one provider or on several as tests bind them, holds schemas and
+// dependencies of its own, so a relation one declares (Relate) reaches no
+// other.
 type Definition[T any] struct {
 	decl *declaration
 	// applier applies either patch schema's patches to a T; it reads only
@@ -36,7 +38,9 @@ type Definition[T any] struct {
 // column option are SQL identifiers and the columns T's (a `db` tag, or the
 // snake-case field name); T's struct tags and the schemas they generate;
 // the options, each against the others; and the read set and what it must
-// hold (ReadColumns). What a provider decides is Bind's.
+// hold (ReadColumns). What a provider decides is Bind's, and so are the
+// dependencies with effects (BindOption): Define refuses parser options
+// that set the clock, which is WithClock's.
 func Define[T any](table string, opts ...ResourceOption) (*Definition[T], error) {
 	decl, err := define(table, reflect.TypeFor[T](), generateSchemas[T], opts)
 	if err != nil {
@@ -69,16 +73,26 @@ func MustDefine[T any](table string, opts ...ResourceOption) *Definition[T] {
 	return def
 }
 
-// Bind builds the resource d declares on provider p, for p's whole life.
-// It runs the checks that need the provider: a computed column's
-// expression (ReadExpr) the dialect refuses, a key or facet the dialect
-// cannot compare, a column type it stores as text no row scan decodes, and
-// a declaration that needs a capability p lacks (ErrUnsupported): stemmed
-// search (SearchLanguage), computed columns, and a column the database
-// fills (DatabaseKeys, DatabaseDefault). On a provider whose database holds
-// its tables itself (the memory provider), it declares the table there.
-func (d *Definition[T]) Bind(p *Provider) (*Resource[T], error) {
-	c, err := d.decl.bind(p)
+// Bind builds the resource d declares on provider p, for p's whole life,
+// with the dependencies opts give it: the key generator GeneratedKeys
+// needs (WithKeyGenerator), the function of each GeneratedDefault column
+// (WithDefaultFunc) and the clock (WithClock). It refuses an option d needs
+// and is not given (ErrBindOptionMissing), one d does not declare
+// (ErrBindOptionUndeclared), and one given twice or given nil. It runs the
+// checks that need the provider: a computed column's expression (ReadExpr)
+// the dialect refuses, a key or facet the dialect cannot compare, a column
+// type it stores as text no row scan decodes, and a declaration that needs
+// a capability p lacks (ErrUnsupported): stemmed search (SearchLanguage),
+// computed columns, and a column the database fills (DatabaseKeys,
+// DatabaseDefault). On a provider whose database holds its tables itself
+// (the memory provider), it declares the table there.
+func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], error) {
+	given, err := newBindConfig(opts)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", d.decl.table, err)
+		return nil, err
+	}
+	c, err := d.decl.bind(p, given)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +124,9 @@ func (d *Definition[T]) Schema() *SchemaResponse {
 // (Relate) change its copy alone.
 type declaration struct {
 	// cfg is shared by every parser, so limits, codec and clock apply
-	// consistently through the resource API; gen generated the schemas.
+	// consistently through the resource API; gen generated the schemas. A
+	// definition's has no clock: bind gives each resource a copy holding
+	// the one WithClock gave it.
 	cfg   *core.ParserConfig
 	gen   *core.SchemaGenerator
 	codec core.Codec
@@ -446,14 +462,26 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 
 // bind is the resource core of d on provider p (Definition.Bind): d copied
 // with schemas of its own, a tenant graph and an expansion set of its own,
-// and the checks that need p.
-func (d *declaration) bind(p *Provider) (*resourceCore, error) {
+// the dependencies given checked against what d declares, and the checks
+// that need p.
+func (d *declaration) bind(p *Provider, given bindConfig) (*resourceCore, error) {
 	if p == nil {
 		err := fmt.Errorf("quarry: %s: no provider", d.table)
 		return nil, err
 	}
+	bound, err := d.bindWith(given)
+	if err != nil {
+		return nil, err
+	}
+	decl := d.clone()
+	if given.clock != nil {
+		cfg := *d.cfg
+		cfg.Clock = given.clock
+		decl.cfg = &cfg
+	}
 	r := &resourceCore{
-		declaration: d.clone(),
+		declaration: decl,
+		bindings:    bound,
 		expansions:  map[string]*expansion{},
 		children:    map[string]RelatedResource{},
 		tenantNode:  newTenantNode(d.table, d.tenantColumn),
@@ -463,7 +491,7 @@ func (d *declaration) bind(p *Provider) (*resourceCore, error) {
 		exec:        p.db,
 		reads:       p.reads,
 	}
-	err := r.checkSearchSupport()
+	err = r.checkSearchSupport()
 	if err != nil {
 		return nil, err
 	}

@@ -79,6 +79,59 @@ func TestDefinition_BindsResourcesOfTheirOwn(t *testing.T) {
 	assert.ErrorContains(t, err, "quarry: tickets: no provider")
 }
 
+// Bind takes what has effects, which a definition declares it needs and
+// never holds: it refuses a dependency the definition needs and is not
+// given, one it does not declare, and one given nil or twice.
+func TestBind_HoldsTheDependenciesToTheDefinition(t *testing.T) {
+	note := func(context.Context) (any, error) { return "n", nil }
+	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GeneratedKeys(), quarry.GeneratedDefault("note"))...)
+	client := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"))...)
+	_, err := generated.Bind(onPostgres, quarry.WithKeyGenerator(issueKeys{}), quarry.WithDefaultFunc("note", note), quarry.WithClock(time.Now))
+	require.NoError(t, err)
+	_, err = client.Bind(onPostgres)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		def  *quarry.Definition[issue]
+		opts []quarry.BindOption
+		is   error
+		want string
+	}{
+		{"generated keys without a generator", generated, []quarry.BindOption{quarry.WithDefaultFunc("note", note)},
+			quarry.ErrBindOptionMissing, `quarry: tickets: the definition needs a bind option it was not given: GeneratedKeys needs WithKeyGenerator`},
+		{"a generated default without its function", generated, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{})},
+			quarry.ErrBindOptionMissing, `GeneratedDefault column "note" needs WithDefaultFunc`},
+		{"a generator of client keys", client, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{})},
+			quarry.ErrBindOptionUndeclared, `quarry: tickets: a bind option the definition does not declare: WithKeyGenerator, and the keys come from client`},
+		{"the function of a constant default", client, []quarry.BindOption{quarry.WithDefaultFunc("state", note)},
+			quarry.ErrBindOptionUndeclared, `WithDefaultFunc column "state", which declares no GeneratedDefault`},
+		{"the function of no default", client, []quarry.BindOption{quarry.WithDefaultFunc("note", note)},
+			quarry.ErrBindOptionUndeclared, `WithDefaultFunc column "note", which declares no GeneratedDefault`},
+		{"a nil generator", generated, []quarry.BindOption{quarry.WithKeyGenerator(nil), quarry.WithDefaultFunc("note", note)},
+			nil, `quarry: tickets: WithKeyGenerator has no KeyGenerator`},
+		{"a nil clock", client, []quarry.BindOption{quarry.WithClock(nil)}, nil, `quarry: tickets: WithClock has no clock`},
+		{"a nil function", generated, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{}), quarry.WithDefaultFunc("note", nil)},
+			nil, `WithDefaultFunc column "note" has no function`},
+		{"a clock given twice", client, []quarry.BindOption{quarry.WithClock(time.Now), quarry.WithClock(time.Now)}, nil, `WithClock is given 2 times`},
+		{"a generator given twice", generated, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{}), quarry.WithKeyGenerator(issueKeys{}), quarry.WithDefaultFunc("note", note)},
+			nil, `WithKeyGenerator is given 2 times`},
+		{"a function given twice", generated, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{}), quarry.WithDefaultFunc("note", note), quarry.WithDefaultFunc("note", note)},
+			nil, `WithDefaultFunc column "note" is given twice`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.def.Bind(onPostgres, tc.opts...)
+			require.ErrorContains(t, err, tc.want)
+			if tc.is != nil {
+				require.ErrorIs(t, err, tc.is)
+			}
+		})
+	}
+
+	_, err = quarry.New[issue](onPostgres, "tickets", quarry.GeneratedKeys())
+	require.ErrorIs(t, err, quarry.ErrBindOptionMissing, "New binds as Bind does")
+}
+
 func TestMustDefine_PanicsWithDefinesError(t *testing.T) {
 	assert.PanicsWithError(t, `quarry: tickets: CreatedAt column "nope" is not a column of the resource`, func() {
 		quarry.MustDefine[issue]("tickets", quarry.CreatedAt("nope"))
@@ -160,13 +213,15 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 			_, err := quarry.Define[written]("rows", quarry.UpdatedAt("stamp"), quarry.ReadExpr("stamp", quarry.SQL("now()")))
 			return err
 		}, `UpdatedAt column "stamp" is computed (ReadExpr)`},
-		{"a generator of no keys", define(quarry.GenerateKeys(nil)), `GenerateKeys has no KeyGenerator`},
+		{"parser options that set the clock", define(quarry.ParserOptions(func(c *core.ParserConfig) { c.Clock = time.Now })),
+			`quarry: tickets: parser options set the clock, which is the resource's: give it to Bind (WithClock)`},
 		{"a default of a field no write sets", define(quarry.Default("serial", 1)), `Default column "serial" is a field no write sets`},
 		{"a default of a required field", define(quarry.Default("title", "x")), `Default column "title" is required, so a create never leaves it out`},
 		{"a default its field refuses", define(quarry.Default("state", "lost")), `Default column "state"`},
 		{"a default of the right type for another", define(quarry.Default("note", 7)), `Default column "note"`},
 		{"two defaults of one column", define(quarry.Default("state", "open"), quarry.DatabaseDefault("state")), `Default and DatabaseDefault both default column "state"`},
-		{"a default function of none", define(quarry.DefaultFunc("state", nil)), `DefaultFunc column "state" has no function`},
+		{"a generated default of a required field", define(quarry.GeneratedDefault("title")), `GeneratedDefault column "title" is required, so a create never leaves it out`},
+		{"a generated default of a field no write sets", define(quarry.GeneratedDefault("serial")), `GeneratedDefault column "serial" is a field no write sets`},
 		{"a default of a lifecycle column", define(quarry.Default("created_at", time.Time{})), `Default column "created_at" is the key, tenant, deleted or a lifecycle column`},
 		{"a database default of a written field", define(quarry.DatabaseDefault("note")), `DatabaseDefault column "note" is a field the resource writes`},
 		{"a database default of the key", define(quarry.DatabaseDefault("id")), `DatabaseDefault column "id" is the key, tenant, deleted or a lifecycle column`},
@@ -215,7 +270,7 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 // and replace bodies with their required members and constant defaults,
 // and the verbs that take each field.
 func TestSchema_StatesTheWrites(t *testing.T) {
-	doc := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"), quarry.DefaultFunc("note", func(context.Context) (any, error) { return nil, nil }))...).Schema()
+	doc := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"), quarry.GeneratedDefault("note"))...).Schema()
 	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet, quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate, quarry.OperationDelete, quarry.OperationRestore}, doc.Operations)
 	assert.Equal(t, quarry.KeySourceClient, doc.KeySource)
 
@@ -235,7 +290,7 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 	assert.Equal(t, every, fields["title"].Writable)
 	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["kind"].Writable)
 
-	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GenerateKeys(issueKeys{}), quarry.Operations(quarry.OperationList))...).Schema()
+	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GeneratedKeys(), quarry.Operations(quarry.OperationList))...).Schema()
 	assert.Equal(t, []quarry.Operation{quarry.OperationList}, generated.Operations)
 	discovered := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Operations())...).Schema()
 	assert.Empty(t, discovered.Operations, "Operations() names no verb")
@@ -255,7 +310,7 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
 	at := time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return at }
-	r, err := quarry.New[issue](onPostgres, "tickets", issueOptions(quarry.ParserOptions(core.WithClock(clock)))...)
+	r, err := quarry.MustDefine[issue]("tickets", issueOptions()...).Bind(onPostgres, quarry.WithClock(clock))
 	require.NoError(t, err)
 	p, err := r.ParseMergePatch([]byte(`{"title":"t"}`))
 	require.NoError(t, err)
@@ -296,7 +351,7 @@ func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
 // target's rows, deleted or not, reading them first so a live row is left
 // unchanged; a resource without a deleted column refuses it.
 func TestBuildRestore_ClearsTheDeletedColumn(t *testing.T) {
-	r, err := quarry.New[issue](onPostgres, "tickets", issueOptions()...)
+	r, err := quarry.MustDefine[issue]("tickets", issueOptions()...).Bind(onPostgres)
 	require.NoError(t, err)
 	scope := quarry.Scope{Tenant: "t1"}
 	plan, err := r.BuildRestore(quarry.ByID("a"), scope)
@@ -316,7 +371,7 @@ func TestBuildRestore_ClearsTheDeletedColumn(t *testing.T) {
 // A target of keys is bounded before anything is composed, and a filter's
 // bound reaches the plan: its reads stop a row past it.
 func TestBuildUpdate_BoundsItsTargets(t *testing.T) {
-	r, err := quarry.New[issue](onPostgres, "tickets", issueOptions(quarry.WriteLimits(quarry.Limits{MaxRows: 2}))...)
+	r, err := quarry.MustDefine[issue]("tickets", issueOptions(quarry.WriteLimits(quarry.Limits{MaxRows: 2}))...).Bind(onPostgres)
 	require.NoError(t, err)
 	p, err := r.ParseMergePatch([]byte(`{"title":"t"}`))
 	require.NoError(t, err)
