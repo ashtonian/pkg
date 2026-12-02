@@ -419,6 +419,10 @@ func (u *updater) pair(pt *pairs, owners, values []core.Key) (int64, error) {
 			if held {
 				continue
 			}
+			err = u.w.index(pt.def, rec, -1)
+			if err != nil {
+				return 0, err
+			}
 			err = u.w.put(pt.def, t, rec)
 			if err != nil {
 				return 0, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
@@ -102,6 +103,17 @@ func (u *updater) references(ctx context.Context, def *tableDef, rows []*record,
 			err := fmt.Errorf("quarrymem: table %q: no resource declares it", rel.JoinTable)
 			return err
 		}
+		if rel.OnDelete != core.DeleteCascade && rel.OnDelete != core.DeleteSetNull {
+			named, err := u.referenced(ctx, def, rows, child, rel)
+			if err != nil {
+				return err
+			}
+			if named {
+				err = &core.ConstraintError{Table: u.res.Table, Kind: core.ConstraintReference, Columns: slices.Clone(rel.SourceColumns), Index: -1}
+				return err
+			}
+			continue
+		}
 		referencing, err := u.referencing(ctx, def, rows, child, rel)
 		if err != nil {
 			return err
@@ -109,15 +121,15 @@ func (u *updater) references(ctx context.Context, def *tableDef, rows []*record,
 		if len(referencing) == 0 {
 			continue
 		}
-		switch rel.OnDelete {
-		case core.DeleteCascade:
-			*removed = append(*removed, removal{def: child, rows: referencing})
-			err = u.cascade(ctx, child, referencing, tables, removed)
-		case core.DeleteSetNull:
+		if rel.OnDelete == core.DeleteSetNull {
 			err = u.setNull(child, referencing, rel.SourceColumns)
-		default:
-			err = &core.ConstraintError{Table: u.res.Table, Kind: core.ConstraintReference, Columns: slices.Clone(rel.SourceColumns), Index: -1}
+			if err != nil {
+				return err
+			}
+			continue
 		}
+		*removed = append(*removed, removal{def: child, rows: referencing})
+		err = u.cascade(ctx, child, referencing, tables, removed)
 		if err != nil {
 			return err
 		}
@@ -145,63 +157,90 @@ func (u *updater) cascade(ctx context.Context, def *tableDef, rows []*record, ta
 
 // referencing are the rows of child, rel's JoinTable, whose foreign key,
 // rel's SourceColumns, holds what one of rows, def's, holds in rel's
-// OwnerColumns, compared as the referenced columns hold values. A foreign
-// key holding NULL references no row.
+// OwnerColumns (eachReferencing), in key order.
 func (u *updater) referencing(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema) ([]*record, error) {
-	t := u.w.rows(child.name)
-	if t == nil {
-		return nil, nil
-	}
-	referenced, err := def.positions(rel.OwnerColumns())
-	if err != nil {
-		return nil, err
-	}
-	foreign, err := child.positions(rel.SourceColumns)
-	if err != nil {
-		return nil, err
-	}
-	types := make([]core.TypeInfo, len(referenced))
-	for i, pos := range referenced {
-		types[i] = def.columns[pos].typ
-	}
-	owners := make([]core.Key, len(rows))
-	for i, rec := range rows {
-		owners[i] = valuesAt(rec, referenced)
-	}
-	deleted, err := keyTexts(types, owners)
-	if err != nil {
-		err = fmt.Errorf("quarrymem: table %q: deleted keys: %w", def.name, err)
-		return nil, err
-	}
 	var out []*record
-	var scanErr error
-	n := 0
-	t.Scan(func(rec *record) bool {
-		n++
-		if n%checkEvery == 0 {
-			scanErr = ctx.Err()
-			if scanErr != nil {
-				return false
-			}
-		}
-		key := valuesAt(rec, foreign)
-		if slices.ContainsFunc(key, isNull) {
-			return true
-		}
-		text, keyErr := core.KeyTextOf(types, key)
-		if keyErr != nil {
-			scanErr = fmt.Errorf("quarrymem: table %q: foreign key (%s): %w", child.name, rel.SourceColumns, keyErr)
-			return false
-		}
-		if deleted[text] {
-			out = append(out, rec)
-		}
+	err := u.eachReferencing(ctx, def, rows, child, rel, func(rec *record) bool {
+		out = append(out, rec)
 		return true
 	})
-	if scanErr != nil {
-		return nil, scanErr
+	if err != nil {
+		return nil, err
 	}
+	slices.SortFunc(out, func(a, b *record) int {
+		order := compareKeys(a.keys, b.keys)
+		return order
+	})
 	return out, nil
+}
+
+// referenced reports whether a row of child, rel's JoinTable, names one of
+// rows, def's (eachReferencing): a restrict needs one, not every one.
+func (u *updater) referenced(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema) (bool, error) {
+	named := false
+	err := u.eachReferencing(ctx, def, rows, child, rel, func(*record) bool {
+		named = true
+		return false
+	})
+	return named, err
+}
+
+// eachReferencing calls fn with each row of child, rel's JoinTable, whose
+// foreign key, rel's SourceColumns, holds what one of rows, def's, holds
+// in rel's OwnerColumns, until fn returns false. It finds them through
+// child's index of the foreign key (tableDef.foreignKeys), in O(log n) a
+// row of rows, comparing values as the foreign key's columns hold them. A
+// foreign key holding NULL names no row, nor does one of rows holding a
+// value the foreign key's column cannot hold.
+func (u *updater) eachReferencing(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema, fn func(rec *record) bool) error {
+	t := u.w.rows(child.name)
+	if t == nil {
+		return nil
+	}
+	ix, indexed := child.foreignKey(rel.SourceColumns)
+	if !indexed {
+		err := fmt.Errorf("quarrymem: table %q: no index of its foreign key (%s): no declared relation finds its rows by it", child.name, strings.Join(rel.SourceColumns, ", "))
+		return err
+	}
+	index, err := u.w.indexTree(child, ix)
+	if err != nil {
+		return err
+	}
+	// referenced are the positions in def of the columns each indexed
+	// column of the foreign key references, in the index's order.
+	ownerColumns := rel.OwnerColumns()
+	names := make([]string, len(ix.names))
+	for i, name := range ix.names {
+		names[i] = ownerColumns[slices.Index(rel.SourceColumns, name)]
+	}
+	referenced, err := def.positions(names)
+	if err != nil {
+		return err
+	}
+	more := true
+	for n, rec := range rows {
+		if n%checkEvery == 0 {
+			err = ctx.Err()
+			if err != nil {
+				return err
+			}
+		}
+		values, held := ix.scalarsOf(child, valuesAt(rec, referenced))
+		if !held {
+			continue
+		}
+		ix.eachRow(index, values, func(key []core.Scalar) bool {
+			row, found := t.Get(&record{keys: key})
+			if found {
+				more = fn(row)
+			}
+			return more
+		})
+		if !more {
+			return nil
+		}
+	}
+	return nil
 }
 
 // setNull sets columns, each of which holds NULL (OnDelete(SetNull)), to

@@ -155,7 +155,7 @@ func compareKeys(a, b []core.Scalar) int {
 
 // snapshot is one published state of the database: every table's rows as
 // one commit left them, and the unique indexes the writes so far built of
-// them (uniqueIndex). Nothing writes a published snapshot or its trees.
+// them (indexTree). Nothing writes a published snapshot or its trees.
 // A table with no tree holds no row.
 type snapshot struct {
 	tables  map[string]*tree

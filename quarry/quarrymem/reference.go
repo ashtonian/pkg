@@ -71,7 +71,7 @@ type referenceLookup struct {
 	// the target's constraint over ref.Referenced and byUnique the
 	// position in ref.Referenced of each of its columns, in its order.
 	byKey    []int
-	unique   *uniqueDef
+	unique   *indexDef
 	byUnique []int
 	// tenant and targetTenant are the positions of owner's and the
 	// target's tenant columns, -1 when ref holds no tenant.
@@ -188,7 +188,7 @@ func (l *referenceLookup) find(w *write, values core.Key) (*record, error) {
 		if !held {
 			return nil, nil
 		}
-		index, err := w.uniqueIndex(l.target, *l.unique)
+		index, err := w.indexTree(l.target, *l.unique)
 		if err != nil {
 			return nil, err
 		}
@@ -224,20 +224,12 @@ func (l *referenceLookup) keyProbe(values core.Key) (*record, bool) {
 // constraint's column order; false when a column cannot hold its value,
 // which no row then holds.
 func (l *referenceLookup) uniqueScalars(values core.Key) ([]core.Scalar, bool) {
-	scalars := make([]core.Scalar, len(l.byUnique))
+	ordered := make(core.Key, len(l.byUnique))
 	for i, at := range l.byUnique {
-		c := l.target.columns[l.unique.columns[i]]
-		stored, err := core.StorageValue(c.typ, values[at])
-		if err != nil {
-			return nil, false
-		}
-		s, present, err := core.StoredScalarOf(c.typ, stored)
-		if err != nil || !present {
-			return nil, false
-		}
-		scalars[i] = s
+		ordered[i] = values[at]
 	}
-	return scalars, true
+	scalars, held := l.unique.scalarsOf(l.target, ordered)
+	return scalars, held
 }
 
 // sameTenant reports whether row, the target's row rec names, is of rec's
@@ -424,9 +416,9 @@ func sameValues(def *tableDef, at []int, a, b *record) bool {
 }
 
 // restrictNamed refuses the write when a row of in's owner table names
-// one of rows, rows of def's table it removed or rewrote, found by a scan
-// of the owner's table as a has-many's referencing rows are
-// (referencing), with the violation of in's relation.
+// one of rows, rows of def's table it removed or rewrote, found through
+// the owner table's index of the foreign key as a has-many's referencing
+// rows are (referenced), with the violation of in's relation.
 func (u *updater) restrictNamed(ctx context.Context, def *tableDef, rows []*record, in incomingReference) error {
 	if len(rows) == 0 {
 		return nil
@@ -437,11 +429,11 @@ func (u *updater) restrictNamed(ctx context.Context, def *tableDef, rows []*reco
 		return err
 	}
 	rel := &core.RelationSchema{Kind: core.HasMany, JoinTable: in.owner, SourceColumns: in.ref.Columns, OwnerKey: in.ref.Referenced}
-	naming, err := u.referencing(ctx, def, rows, owner, rel)
+	named, err := u.referenced(ctx, def, rows, owner, rel)
 	if err != nil {
 		return err
 	}
-	if len(naming) == 0 {
+	if !named {
 		return nil
 	}
 	err = violation(u.res.Table, in.ref, -1)
