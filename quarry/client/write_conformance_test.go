@@ -23,6 +23,7 @@ type confWriteCreate struct {
 	Status Nullable[string]   `json:"status,omitzero"`
 	Rank   Nullable[int32]    `json:"rank,omitzero"`
 	Note   Nullable[string]   `json:"note,omitzero"`
+	Pin    Nullable[string]   `json:"pin,omitzero"`
 	Kind   Nullable[string]   `json:"kind,omitzero"`
 	Tags   Nullable[[]string] `json:"tags,omitzero"`
 }
@@ -35,6 +36,7 @@ type confWriteRow struct {
 	Status string   `json:"status"`
 	Rank   int32    `json:"rank"`
 	Note   *string  `json:"note"`
+	Pin    *string  `json:"pin"`
 	Kind   *string  `json:"kind"`
 	Secret *string  `json:"secret"`
 	Seen   int64    `json:"seen"`
@@ -45,17 +47,18 @@ type confWriteRow struct {
 
 func createBuilt() map[string]any {
 	built := map[string]any{
-		"required_members":           confWriteCreate{ID: "w1", Name: "a", Rank: Set[int32](1)},
-		"every_member_written":       confWriteCreate{ID: "w1", Name: "a", Status: Set("closed"), Rank: Set[int32](9), Note: Set("n"), Kind: Set("k"), Tags: Set([]string{"t1", "t2"})},
-		"null_clears_nullable":       confWriteCreate{ID: "w1", Name: "a", Rank: Set[int32](1), Note: Null[string]()},
-		"left_out_takes_the_default": confWriteCreate{ID: "w1", Name: "a"},
-		"empty_relation":             confWriteCreate{ID: "w1", Name: "a", Tags: Set([]string{})},
-		"err_enum":                   confWriteCreate{ID: "w1", Name: "a", Status: Set("busy")},
-		"err_int_max":                confWriteCreate{ID: "w1", Name: "a", Rank: Set[int32](10)},
-		"err_maxlen":                 confWriteCreate{ID: "w1", Name: "abcdefghi"},
-		"batch":                      []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b", Tags: Set([]string{"t1"})}},
-		"batch_at_the_maximum":       []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b"}, {ID: "w3", Name: "c"}},
-		"err_batch_past_the_maximum": []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b"}, {ID: "w3", Name: "c"}, {ID: "w4", Name: "d"}},
+		"required_members":                     confWriteCreate{ID: "w1", Name: "a", Rank: Set[int32](1)},
+		"every_member_written":                 confWriteCreate{ID: "w1", Name: "a", Status: Set("closed"), Rank: Set[int32](9), Note: Set("n"), Kind: Set("k"), Tags: Set([]string{"t1", "t2"})},
+		"null_clears_nullable":                 confWriteCreate{ID: "w1", Name: "a", Rank: Set[int32](1), Note: Null[string]()},
+		"null_of_a_member_that_takes_no_clear": confWriteCreate{ID: "w1", Name: "a", Pin: Null[string]()},
+		"left_out_takes_the_default":           confWriteCreate{ID: "w1", Name: "a"},
+		"empty_relation":                       confWriteCreate{ID: "w1", Name: "a", Tags: Set([]string{})},
+		"err_enum":                             confWriteCreate{ID: "w1", Name: "a", Status: Set("busy")},
+		"err_int_max":                          confWriteCreate{ID: "w1", Name: "a", Rank: Set[int32](10)},
+		"err_maxlen":                           confWriteCreate{ID: "w1", Name: "abcdefghi"},
+		"batch":                                []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b", Tags: Set([]string{"t1"})}},
+		"batch_at_the_maximum":                 []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b"}, {ID: "w3", Name: "c"}},
+		"err_batch_past_the_maximum":           []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b"}, {ID: "w3", Name: "c"}, {ID: "w4", Name: "d"}},
 	}
 	return built
 }
@@ -102,14 +105,15 @@ func replaceBuilt() map[string]any {
 func replaceInexpressible() map[string]string {
 	whole := "a replace sends the row type whole, every member a get answers"
 	inexpressible := map[string]string{
-		"writable_members_alone":          whole,
-		"left_out_writable_members_reset": whole,
-		"null_relation_empties_it":        whole,
-		"err_required_left_out":           whole,
-		"err_value_member_left_out":       whole,
-		"err_unstored_member":             "the row type holds the members the resource stores",
-		"err_unknown_member":              "the row type holds declared members only",
-		"err_not_an_object":               "a replace body is the row type",
+		"writable_members_alone":                  whole,
+		"left_out_writable_members_reset":         whole,
+		"null_relation_empties_it":                whole,
+		"err_required_left_out":                   whole,
+		"err_value_member_left_out":               whole,
+		"err_member_that_takes_no_clear_left_out": whole,
+		"err_unstored_member":                     "the row type holds the members the resource stores",
+		"err_unknown_member":                      "the row type holds declared members only",
+		"err_not_an_object":                       "a replace body is the row type",
 	}
 	return inexpressible
 }

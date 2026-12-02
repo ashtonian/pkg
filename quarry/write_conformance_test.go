@@ -37,15 +37,17 @@ const (
 // confWrite is the resource the write corpora create and replace rows of:
 // a key the client gives, a required member, an enum with a default,
 // bounds, a member that holds no NULL and has no default, a nullable
-// member, a create-only and a server-only member, a read-only column, a
-// writable relation, a member the service fills, which no column stores,
-// and an append-only array, which no body writes.
+// member, a nullable member a patch may set but never clear, a
+// create-only and a server-only member, a read-only column, a writable
+// relation, a member the service fills, which no column stores, and an
+// append-only array, which no body writes.
 type confWrite struct {
 	ID     string   `json:"id"     db:"id"`
 	Name   string   `json:"name"   db:"name"   quarry:"patch,required" maxlen:"8"`
 	Status string   `json:"status" db:"status" quarry:"patch" enum:"open,closed"`
 	Rank   int32    `json:"rank"   db:"rank"   quarry:"patch" min:"0" max:"9"`
 	Note   *string  `json:"note"   db:"note"   quarry:"patch"`
+	Pin    *string  `json:"pin"    db:"pin"    quarry:"patch" patch_ops:"replace"`
 	Kind   *string  `json:"kind"   db:"kind"   quarry:"create"`
 	Secret *string  `json:"secret" db:"secret" quarry:"server"`
 	Seen   int64    `json:"seen"   db:"seen"`
@@ -82,6 +84,7 @@ func createInputs() []writeInput {
 		{"required_members", `{"id":"w1","name":"a","rank":1}`},
 		{"every_member_written", `{"id":"w1","name":"a","status":"closed","rank":9,"note":"n","kind":"k","tags":["t1","t2"]}`},
 		{"null_clears_nullable", `{"id":"w1","name":"a","rank":1,"note":null}`},
+		{"null_of_a_member_that_takes_no_clear", `{"id":"w1","name":"a","pin":null}`},
 		{"left_out_takes_the_default", `{"id":"w1","name":"a"}`},
 		{"empty_relation", `{"id":"w1","name":"a","tags":[]}`},
 		{"err_required_left_out", `{"id":"w1","rank":1}`},
@@ -109,17 +112,18 @@ func createInputs() []writeInput {
 
 func replaceInputs() []writeInput {
 	inputs := []writeInput{
-		{"the_row_as_read", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"log":["e"]}`},
-		{"writable_members_alone", `{"name":"a","status":"closed","rank":1,"note":"n","tags":[]}`},
-		{"left_out_writable_members_reset", `{"name":"a","rank":1}`},
-		{"null_relation_empties_it", `{"name":"a","rank":1,"tags":null}`},
-		{"err_required_left_out", `{"rank":1}`},
-		{"err_value_member_left_out", `{"name":"a"}`},
-		{"err_unstored_member", `{"name":"a","rank":1,"score":1}`},
-		{"err_unknown_member", `{"name":"a","rank":1,"colour":"red"}`},
-		{"err_enum", `{"id":"w1","name":"a","status":"busy","rank":1,"note":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
-		{"err_int_max", `{"id":"w1","name":"a","status":"open","rank":10,"note":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
-		{"err_maxlen", `{"id":"w1","name":"abcdefghi","status":"open","rank":1,"note":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
+		{"the_row_as_read", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"log":["e"]}`},
+		{"writable_members_alone", `{"name":"a","status":"closed","rank":1,"note":"n","pin":"p","tags":[]}`},
+		{"left_out_writable_members_reset", `{"name":"a","rank":1,"pin":null}`},
+		{"null_relation_empties_it", `{"name":"a","rank":1,"pin":null,"tags":null}`},
+		{"err_required_left_out", `{"rank":1,"pin":null}`},
+		{"err_value_member_left_out", `{"name":"a","pin":null}`},
+		{"err_member_that_takes_no_clear_left_out", `{"name":"a","rank":1}`},
+		{"err_unstored_member", `{"name":"a","rank":1,"pin":null,"score":1}`},
+		{"err_unknown_member", `{"name":"a","rank":1,"pin":null,"colour":"red"}`},
+		{"err_enum", `{"id":"w1","name":"a","status":"busy","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
+		{"err_int_max", `{"id":"w1","name":"a","status":"open","rank":10,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
+		{"err_maxlen", `{"id":"w1","name":"abcdefghi","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
 		{"err_not_an_object", `["w1"]`},
 	}
 	return inputs

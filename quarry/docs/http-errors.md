@@ -135,7 +135,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2061 | 422 | Filter cost exceeds `MaxCost` |
 | E2062 | 422 | `$in` / `$nin` value is not an array |
 | E2063 | 422 | Filter or patch body exceeds `MaxInputSize` (for a patch body read from a request, 1 MiB when `MaxInputSize` is unlimited), or a POST list body exceeds `MaxListBodySize` |
-| E2064 | 422 | Patch operation not allowed on the path |
+| E2064 | 422 | Patch operation not allowed on the path, or a null that clears a field whose operations allow no `remove`: a JSON Patch `replace` or `add` of null, a merge-patch null, or a replace body's null over a stored value |
 | E2065 | 422 | Sort values at a page boundary too large for a cursor |
 | E2066 | 422 | Too many patch operations |
 | E2067 | 422 | Malformed or unsupported list parameter, a list parameter given twice, a query string that does not decode, or a query parameter a write route does not read (any but a batch's `id[]`) |

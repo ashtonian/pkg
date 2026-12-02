@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_writes",
-    "revision": "f2bf6777d6270207db8ce1af57449af3",
+    "revision": "f90b3aa9b4f4bc7a535768b1635105b2",
     "key": [
       "id"
     ],
@@ -62,6 +62,13 @@
           "data_type": "string",
           "nullable": true
         },
+        "/pin": {
+          "allowed_ops": [
+            "replace"
+          ],
+          "data_type": "string",
+          "nullable": true
+        },
         "/rank": {
           "allowed_ops": [
             "replace"
@@ -115,6 +122,10 @@
           "data_type": "string",
           "nullable": true
         },
+        "pin": {
+          "data_type": "string",
+          "nullable": true
+        },
         "rank": {
           "data_type": "int",
           "minimum": "0",
@@ -154,6 +165,11 @@
         "note": {
           "data_type": "string",
           "nullable": true
+        },
+        "pin": {
+          "data_type": "string",
+          "nullable": true,
+          "required": true
         },
         "rank": {
           "data_type": "int",
@@ -196,6 +212,7 @@
         "log",
         "name",
         "note",
+        "pin",
         "rank",
         "score",
         "secret",
@@ -246,6 +263,15 @@
         "name": "a",
         "rank": 1,
         "note": null
+      },
+      "valid": true
+    },
+    {
+      "name": "null_of_a_member_that_takes_no_clear",
+      "input": {
+        "id": "w1",
+        "name": "a",
+        "pin": null
       },
       "valid": true
     },

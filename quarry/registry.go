@@ -593,8 +593,9 @@ type BodyFieldResponse struct {
 	ValueSchemaResponse
 	// Required reports a member the body must name (E2090): a field tagged
 	// `quarry:"required"`; in a create body a key it names (ClientKeys);
-	// in a replace body a member a response carries whose field holds no
-	// NULL and declares no default, which the replace could not reset.
+	// in a replace body a member a response carries that declares no
+	// default and whose field holds no NULL or allows no remove, which the
+	// replace could not reset to NULL.
 	Required bool `json:"required,omitempty"`
 	// Default is the value an absent member takes when the resource
 	// declares a constant one (Default); absent otherwise, as for a value

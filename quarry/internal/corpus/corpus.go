@@ -127,6 +127,7 @@ func sqlCases() []sqlCase {
 
 		{name: "Replace_ByTheServer", covers: []Capability{Replaces}, run: replaceByTheServer},
 		{name: "Replace_HoldsWhatItDoesNotWrite", covers: []Capability{ReplaceHolds}, run: replaceHoldsWhatItDoesNotWrite},
+		{name: "Replace_HoldsANullItCannotClear", covers: []Capability{ReplaceHolds}, run: replaceHoldsANullItCannotClear},
 		{name: "Replace_InTheCallersTransaction", covers: []Capability{Replaces, ProviderTx}, run: replaceInTheCallersTransaction},
 		{name: "Replace_KeepsWhatNoResponseCarries", covers: []Capability{Replaces}, run: replaceKeepsWhatNoResponseCarries},
 		{name: "Replace_LeavesWhatOnlyItsPatchesWrite", covers: []Capability{ReplaceHolds}, run: replaceLeavesWhatOnlyItsPatchesWrite},

@@ -240,7 +240,7 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 	}
 	checker := newValueChecker(p.schema, p.codec)
 	supplied := value
-	value, failures := checker.check(pathSchema, op, value, depth, false)
+	value, failures := checker.check(pathSchema, op, value, depth, false, false)
 	if len(failures) > 0 {
 		err = operationFailures(failures, op, raw.Path, at)
 		return nil, err
@@ -293,6 +293,11 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 func operationFailures(failures []stepFailure, op PatchOp, path string, at position) error {
 	errs := make([]error, len(failures))
 	for j, f := range failures {
+		if f.code == ECodeOpNotAllowed && f.cause != nil {
+			errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'%s: %v", op, path, at.phrase(), f.cause),
+				at.options(core.WithPath(path))...)
+			continue
+		}
 		if f.code == ECodeOpNotAllowed {
 			errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'%s", op, path, at.phrase()),
 				at.options(core.WithPath(path))...)
@@ -496,7 +501,7 @@ func checkNullability(ps *PathSchema, op PatchOp, value any, depth int) error {
 	if depth != 1 || ps.Relation != nil || ps.Nullable() {
 		return nil
 	}
-	clears := op == PatchOpRemove || (value == nil && (op == PatchOpReplace || op == PatchOpAdd))
+	clears := clearsField(op, value)
 	if !clears {
 		return nil
 	}
@@ -513,6 +518,28 @@ func checkNullability(ps *PathSchema, op PatchOp, value any, depth int) error {
 	}
 	err := errors.New(reason)
 	return err
+}
+
+// clearsField reports whether op writes NULL to the field it reaches: a
+// remove, or a replace or an add of null.
+func clearsField(op PatchOp, value any) bool {
+	if op == PatchOpRemove {
+		return true
+	}
+	clears := value == nil && (op == PatchOpReplace || op == PatchOpAdd)
+	return clears
+}
+
+// clearsStored reports whether op, of a value at depth, clears the stored
+// value of the field ps by a spelling other than remove: a replace or an
+// add of null at the field itself. A relation's null names its
+// memberships, and a document member's null is a JSON null within it.
+func clearsStored(ps *PathSchema, op PatchOp, value any, depth int) bool {
+	if depth != 1 || ps.Relation != nil || op == PatchOpRemove {
+		return false
+	}
+	clears := clearsField(op, value)
+	return clears
 }
 
 // checkItems refuses an array a replace or add sets whole outside the path's

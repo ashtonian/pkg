@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_writes",
-    "revision": "f2bf6777d6270207db8ce1af57449af3",
+    "revision": "f90b3aa9b4f4bc7a535768b1635105b2",
     "key": [
       "id"
     ],
@@ -62,6 +62,13 @@
           "data_type": "string",
           "nullable": true
         },
+        "/pin": {
+          "allowed_ops": [
+            "replace"
+          ],
+          "data_type": "string",
+          "nullable": true
+        },
         "/rank": {
           "allowed_ops": [
             "replace"
@@ -115,6 +122,10 @@
           "data_type": "string",
           "nullable": true
         },
+        "pin": {
+          "data_type": "string",
+          "nullable": true
+        },
         "rank": {
           "data_type": "int",
           "minimum": "0",
@@ -154,6 +165,11 @@
         "note": {
           "data_type": "string",
           "nullable": true
+        },
+        "pin": {
+          "data_type": "string",
+          "nullable": true,
+          "required": true
         },
         "rank": {
           "data_type": "int",
@@ -196,6 +212,7 @@
         "log",
         "name",
         "note",
+        "pin",
         "rank",
         "score",
         "secret",
@@ -222,6 +239,7 @@
         "status": "open",
         "rank": 1,
         "note": null,
+        "pin": null,
         "kind": "k",
         "secret": null,
         "seen": 0,
@@ -241,6 +259,7 @@
         "status": "closed",
         "rank": 1,
         "note": "n",
+        "pin": "p",
         "tags": []
       },
       "valid": true
@@ -249,7 +268,8 @@
       "name": "left_out_writable_members_reset",
       "input": {
         "name": "a",
-        "rank": 1
+        "rank": 1,
+        "pin": null
       },
       "valid": true
     },
@@ -258,6 +278,7 @@
       "input": {
         "name": "a",
         "rank": 1,
+        "pin": null,
         "tags": null
       },
       "valid": true
@@ -265,7 +286,8 @@
     {
       "name": "err_required_left_out",
       "input": {
-        "rank": 1
+        "rank": 1,
+        "pin": null
       },
       "valid": false,
       "errorCode": "E2090"
@@ -273,7 +295,17 @@
     {
       "name": "err_value_member_left_out",
       "input": {
-        "name": "a"
+        "name": "a",
+        "pin": null
+      },
+      "valid": false,
+      "errorCode": "E2090"
+    },
+    {
+      "name": "err_member_that_takes_no_clear_left_out",
+      "input": {
+        "name": "a",
+        "rank": 1
       },
       "valid": false,
       "errorCode": "E2090"
@@ -283,6 +315,7 @@
       "input": {
         "name": "a",
         "rank": 1,
+        "pin": null,
         "score": 1
       },
       "valid": false,
@@ -293,6 +326,7 @@
       "input": {
         "name": "a",
         "rank": 1,
+        "pin": null,
         "colour": "red"
       },
       "valid": false,
@@ -306,6 +340,7 @@
         "status": "busy",
         "rank": 1,
         "note": null,
+        "pin": null,
         "kind": "k",
         "secret": null,
         "seen": 0,
@@ -324,6 +359,7 @@
         "status": "open",
         "rank": 10,
         "note": null,
+        "pin": null,
         "kind": "k",
         "secret": null,
         "seen": 0,
@@ -342,6 +378,7 @@
         "status": "open",
         "rank": 1,
         "note": null,
+        "pin": null,
         "kind": "k",
         "secret": null,
         "seen": 0,

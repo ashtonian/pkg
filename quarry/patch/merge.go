@@ -97,7 +97,7 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 	var failures []error
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		var operation *PatchOperation
-		operation, err = validateMergeMember(schema, codec, key, raw[key])
+		operation, err = validateMergeMember(schema, codec, key, raw[key], form)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -114,7 +114,9 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 	return result, nil
 }
 
-func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, value any) (*PatchOperation, error) {
+// validateMergeMember validates value as the member key of raw, a merge
+// patch or, by form, the members of a document written whole.
+func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, value any, form opsForm) (*PatchOperation, error) {
 	path := core.FormatPointer(key)
 	err := core.CheckText(key)
 	var pathSchema *PathSchema
@@ -134,7 +136,7 @@ func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, valu
 		op = PatchOpRemove
 	}
 	_, merges := value.(map[string]any)
-	value, failures := newValueChecker(schema, codec).check(pathSchema, op, value, 1, true)
+	value, failures := newValueChecker(schema, codec).check(pathSchema, op, value, 1, true, form == memberOps)
 	if len(failures) > 0 {
 		errs := make([]error, len(failures))
 		for i, f := range failures {

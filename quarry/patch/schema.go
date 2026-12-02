@@ -435,6 +435,17 @@ func (p *PathSchema) AllowsOp(op PatchOp) bool {
 	return allowsOp
 }
 
+// RefusesClear reports whether a replace of the field p with value, written
+// whole, clears it where its operations allow no remove: value is null (a
+// typed nil pointer included), p is no relation's, and p.AllowedOps lacks
+// remove. A parser refuses such a replace (E2064); a body written whole
+// over a stored row holds it to the stored NULL instead.
+func (p *PathSchema) RefusesClear(value any) bool {
+	null := normalizeNilPointer(value) == nil
+	refuses := null && clearsStored(p, PatchOpReplace, nil, 1) && !p.AllowsOp(PatchOpRemove)
+	return refuses
+}
+
 // PatchOperation represents a validated patch operation.
 type PatchOperation struct {
 	Op   PatchOp

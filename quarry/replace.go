@@ -56,10 +56,16 @@ type resetMember struct {
 
 // heldMember is a member a replace body names that the replace does not
 // write: its JSON name, its column and the value the body gives it.
+// clears marks a null of a field whose operations allow no remove
+// (patch.PathSchema.RefusesClear), held to the stored NULL rather than
+// written: a body carrying back the null a get answered writes nothing,
+// and one that would clear a stored value is refused as a patch's clear
+// is (E2064).
 type heldMember struct {
 	name   string
 	column string
 	value  any
+	clears bool
 }
 
 // ParseReplace validates body, one JSON object, as the replacement of one
@@ -82,13 +88,19 @@ type heldMember struct {
 // member no response carries whose operations allow no replace. A member
 // no field has is E2076, as in a patch.
 //
+// A null for a field whose operations allow no remove
+// (patch.PathSchema.RefusesClear) would clear what no patch may clear, so
+// Replace holds it to the stored row as well: it passes where the stored
+// value is NULL, so what a get answers goes back whole, and is E2064 where
+// one is stored.
+//
 // A writable member a response carries that the body leaves out is reset
 // at the replace: to its default (Default, GeneratedDefault), or NULL, and
-// a relation's memberships emptied. One that is required, or whose field
-// holds no NULL and declares no default, is E2090. A writable member no
-// response carries — a Writable relation T has no field of, a patch column
-// the resource does not read (ReadColumns) — is not part of what the
-// client read, so leaving it out keeps it as stored.
+// a relation's memberships emptied. One that is required, or that declares
+// no default and whose field holds no NULL or allows no remove, is E2090.
+// A writable member no response carries — a Writable relation T has no
+// field of, a patch column the resource does not read (ReadColumns) — is
+// not part of what the client read, so leaving it out keeps it as stored.
 func (r *resourceCore) ParseReplace(body []byte, opts ...PatchOption) (*ReplaceRequest, error) {
 	members, err := r.decodeMembers(body, "replace")
 	if err != nil {
@@ -131,6 +143,9 @@ func (r *resourceCore) clientReplace(members map[string]any, opts []PatchOption)
 		case writable && ps.Relation != nil && value == nil:
 			// A get answers a relation field it does not fill as null.
 			value = []any{}
+		case writable && responds && column != "" && ps.RefusesClear(value):
+			req.held = append(req.held, heldMember{name: name, column: column, clears: true})
+			continue
 		case writable:
 		case responds && column != "":
 			req.held = append(req.held, heldMember{name: name, column: column, value: value})
@@ -202,17 +217,20 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 }
 
 // replaceRequires reports whether a replace body must name the member of
-// path p: one tagged required, or one a response carries (responds) whose
-// field holds no NULL and declares no default (defaulted), which a replace
-// that left it out could not reset. A relation's member never is: left
-// out, its memberships empty. The schema document's replace section marks
-// each such member required.
+// path p: one tagged required, or one a response carries (responds) that
+// declares no default (defaulted) and whose field holds no NULL or allows
+// no remove, which a replace that left it out could not reset to NULL. A
+// relation's member never is: left out, its memberships empty. The schema
+// document's replace section marks each such member required.
 func replaceRequires(p *patch.PathSchema, responds, defaulted bool) bool {
 	if p.Required {
 		return true
 	}
-	resettable := p.Relation != nil || p.Nullable() || defaulted
-	requires := responds && !resettable
+	if !responds || p.Relation != nil || defaulted {
+		return false
+	}
+	resettable := p.Nullable() && p.AllowsOp(patch.PatchOpRemove)
+	requires := !resettable
 	return requires
 }
 
@@ -224,7 +242,9 @@ func replaceRequires(p *patch.PathSchema, responds, defaulted bool) bool {
 // tenant, the lifecycle columns, read-only fields and a field whose
 // operations allow no replace (an append-only array's) are neither
 // written nor compared, so row may be one the server read or built, and a
-// Writable relation T has no field of keeps its memberships.
+// Writable relation T has no field of keeps its memberships. A nil field
+// whose operations allow no remove is held to the stored NULL, as
+// ParseReplace holds a client's null (E2064 where a value is stored).
 func (r *Resource[T]) ServerReplace(row T) (*ReplaceRequest, error) {
 	rv := reflect.ValueOf(row)
 	req := &ReplaceRequest{schema: r.patchSchema}
@@ -242,6 +262,10 @@ func (r *Resource[T]) ServerReplace(row T) (*ReplaceRequest, error) {
 		}
 		if ps.Relation != nil && isNilSlice(value) {
 			value = []any{}
+		}
+		if ps.SQLColumn != "" && ps.RefusesClear(value) {
+			req.held = append(req.held, heldMember{name: name[0], column: ps.SQLColumn, clears: true})
+			continue
 		}
 		req.writes = append(req.writes, patch.RawPatchOp{Op: replaceOp, Path: key, Value: value, HasValue: true})
 	}
@@ -403,6 +427,11 @@ func (r *Resource[T]) judgeHeld(held []heldMember, targets []T) error {
 				continue
 			}
 			pointer := core.FormatPointer(m.name)
+			if m.clears {
+				refused := core.NewError(patch.ECodeOpNotAllowed, fmt.Sprintf("member %q is null, which clears the stored value, and its operations allow no remove", m.name),
+					core.WithPath(pointer), core.WithField(m.name))
+				return refused
+			}
 			refused := core.NewError(ECodeStoredValueDiffers, fmt.Sprintf("member %q is not written by a replace, and its value is not the stored one", m.name),
 				core.WithPath(pointer), core.WithField(m.name))
 			return refused

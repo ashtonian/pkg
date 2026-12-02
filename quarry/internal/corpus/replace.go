@@ -16,6 +16,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // The cases of Resource.Replace: a row written whole from a body, what a
@@ -47,6 +48,23 @@ type clearOnlyItem struct {
 	TenantID  string     `json:"-"          db:"tenant_id"`
 	Name      string     `json:"name"       db:"name"       quarry:"patch,required"`
 	SKU       *string    `json:"sku"        db:"sku"        quarry:"patch" patch_ops:"remove"`
+	State     string     `json:"state"      db:"state"      quarry:"patch" enum:"open,closed"`
+	Rank      int64      `json:"rank"       db:"rank"       quarry:"patch"`
+	Kind      *string    `json:"kind"       db:"kind"       quarry:"create"`
+	Secret    *string    `json:"secret"     db:"secret"     quarry:"server"`
+	CreatedAt time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at" db:"updated_at"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+// setOnlyItem is a row of cr_items whose SKU a patch may set but never
+// clear (patch_ops): a null for it clears the stored value only where it
+// is NULL already.
+type setOnlyItem struct {
+	ID        string     `json:"id"         db:"id"`
+	TenantID  string     `json:"-"          db:"tenant_id"`
+	Name      string     `json:"name"       db:"name"       quarry:"patch,required"`
+	SKU       *string    `json:"sku"        db:"sku"        quarry:"patch" patch_ops:"replace"`
 	State     string     `json:"state"      db:"state"      quarry:"patch" enum:"open,closed"`
 	Rank      int64      `json:"rank"       db:"rank"       quarry:"patch"`
 	Kind      *string    `json:"kind"       db:"kind"       quarry:"create"`
@@ -306,6 +324,97 @@ func replaceLeavesWhatOnlyItsPatchesWrite(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		require.Len(t, patched.Changed, 1)
 		assert.Nil(t, patched.Changed[0].SKU, "a patch clears it")
+	})
+}
+
+// replaceHoldsANullItCannotClear: a SKU whose operations allow no remove
+// is cleared by no spelling. A replace body must name it, as a field that
+// holds no NULL; its null is held to the stored row under the row's lock,
+// passing where the stored SKU is NULL, so what a get answers goes back
+// whole, and E2064 with nothing written where it would clear one; the
+// server's replace holds a nil SKU the same. A merge patch's null and a
+// JSON Patch replace of null are E2064 as they are parsed, and a create's
+// null clears nothing stored, so it passes.
+func replaceHoldsANullItCannotClear(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openReplaces(t, b)
+		items, err := quarry.New[setOnlyItem](f.p, "cr_items", createdItemOptions()...)
+		require.NoError(t, err)
+		ctx := t.Context()
+		t1, t2 := quarry.Scope{Tenant: "t1"}, quarry.Scope{Tenant: "t2"}
+		parsed := func(t *testing.T, body string) *quarry.ReplaceRequest {
+			t.Helper()
+			req, err := items.ParseReplace([]byte(body))
+			require.NoError(t, err)
+			return req
+		}
+		get := func(t *testing.T, id string, scope quarry.Scope) setOnlyItem {
+			t.Helper()
+			row, err := items.Get(t.Context(), nil, quarry.Key{id}, scope)
+			require.NoError(t, err)
+			return row.Item
+		}
+		refusedClear := func(t *testing.T, err error) {
+			t.Helper()
+			require.Error(t, err)
+			pe, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, patch.ECodeOpNotAllowed.String(), pe.Code, pe.Message)
+			assert.Equal(t, "/sku", pe.Path)
+		}
+
+		_, err = items.ParseReplace([]byte(`{"name":"left","rank":1}`))
+		require.Error(t, err)
+		pe, ok := errors.AsType[*core.Error](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, quarry.ECodeRequiredMember.String(), pe.Code)
+		assert.Equal(t, "/sku", pe.Path, "left out, a replace could not reset it")
+
+		read := get(t, "o0", t2)
+		read.Name = "renamed"
+		body, err := json.Marshal(read)
+		require.NoError(t, err)
+		res, err := items.Replace(ctx, parsed(t, string(body)), quarry.Key{"o0"}, t2)
+		require.NoError(t, err, "the null a get answers goes back whole")
+		require.Len(t, res.Changed, 1)
+		assert.Equal(t, "renamed", res.Changed[0].Name)
+		assert.Nil(t, res.Changed[0].SKU)
+
+		stored := get(t, "i0", t1)
+		_, err = items.Replace(ctx, parsed(t, `{"name":"cleared","rank":1,"sku":null}`), quarry.Key{"i0"}, t1)
+		refusedClear(t, err)
+		assert.Equal(t, stored, get(t, "i0", t1), "nothing is written")
+		problem, err := exchange.Problem(err)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusUnprocessableEntity, problem.Status)
+
+		server, err := items.ServerReplace(setOnlyItem{Name: "server", State: "open", Rank: 2})
+		require.NoError(t, err)
+		_, err = items.Replace(ctx, server, quarry.Key{"i0"}, t1)
+		refusedClear(t, err)
+		assert.Equal(t, stored, get(t, "i0", t1), "nothing is written")
+		res, err = items.Replace(ctx, server, quarry.Key{"o0"}, t2)
+		require.NoError(t, err, "the server's nil SKU is the stored NULL")
+		require.Len(t, res.Changed, 1)
+		assert.Equal(t, "server", res.Changed[0].Name)
+
+		res, err = items.Replace(ctx, parsed(t, `{"name":"set","rank":1,"sku":"new"}`), quarry.Key{"i0"}, t1)
+		require.NoError(t, err)
+		require.Len(t, res.Changed, 1)
+		assert.Equal(t, new("new"), res.Changed[0].SKU, "a value is written")
+
+		_, err = items.ParseMergePatch([]byte(`{"sku":null}`))
+		refusedClear(t, err)
+		_, err = items.ParsePatch([]byte(`[{"op":"replace","path":"/sku","value":null}]`))
+		refusedClear(t, err)
+		assert.Contains(t, err.Error(), "no remove", "the refusal says why")
+
+		created, err := items.ParseCreate([]byte(`{"id":"n0","name":"new","sku":null}`))
+		require.NoError(t, err, "a create's null clears nothing stored")
+		createdRes, err := items.Create(ctx, []*quarry.CreateRequest{created}, t1)
+		require.NoError(t, err)
+		require.Len(t, createdRes.Created, 1)
+		assert.Nil(t, createdRes.Created[0].SKU)
 	})
 }
 

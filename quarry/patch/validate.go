@@ -97,8 +97,14 @@ func newValueChecker(schema *PatchSchema, codec core.Codec) valueChecker {
 //
 // merge marks an RFC 7396 member: an object merges into the document rather
 // than replacing it, and a null reports that the field is not nullable
-// before that its remove is not allowed.
-func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, merge bool) (any, []stepFailure) {
+// before that its remove is not allowed. whole marks a merge member of a
+// document written whole, a create body's, whose null clears nothing
+// stored, so it needs no remove.
+//
+// Clearing a field's stored value needs remove by every spelling: a
+// remove, a merge member's null, and a replace or an add of null at the
+// field itself.
+func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, merge, whole bool) (any, []stepFailure) {
 	notAllowed := []stepFailure{{code: ECodeOpNotAllowed}}
 	if merge {
 		err := checkNullability(ps, op, value, depth)
@@ -106,7 +112,11 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			stepFailures := invalidValue(err)
 			return nil, stepFailures
 		}
-		if !ps.AllowsOp(op) {
+		permitted := ps.AllowsOp(op)
+		if whole && op == PatchOpRemove {
+			permitted = true
+		}
+		if !permitted {
 			return nil, notAllowed
 		}
 	} else {
@@ -118,10 +128,18 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			stepFailures := invalidValue(err)
 			return nil, stepFailures
 		}
+		if clearsStored(ps, op, value, depth) && !ps.AllowsOp(PatchOpRemove) {
+			clearing := []stepFailure{{code: ECodeOpNotAllowed, cause: errClearNeedsRemove}}
+			return nil, clearing
+		}
 	}
 	checkValue, cCheckValue := c.checkValue(ps, op, value, depth, merge)
 	return checkValue, cCheckValue
 }
+
+// errClearNeedsRemove is why a replace or an add of null at a field is
+// refused where the field's operations allow no remove.
+var errClearNeedsRemove = errors.New("a null clears the field, which its operations allow no remove of")
 
 // appendedElement is the check an array_append of the native array ps
 // holds its value to, whatever operations ps allows: value normalizes as

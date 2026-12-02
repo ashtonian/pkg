@@ -248,6 +248,8 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		core.CodeOpNotAllowed: {requests: []fieldRequest{
 			{"JSON Patch", jsonPatch(`[{"op":"remove","path":"/name"}]`), "name"},
 			{"merge patch", merge(`{"memo":null}`), "memo"},
+			{"JSON Patch null", jsonPatch(`[{"op":"replace","path":"/memo","value":null}]`), "memo"},
+			{"replace", judged(`{"name":"a","title":"t","status":"active","rank":1,"memo":null}`, fieldRuleItem{Memo: new("kept")}), "memo"},
 		}},
 		core.CodeCursorTooLarge:   {noField: "a page boundary's cursor, which every sort key writes"},
 		core.CodeTooManyOps:       {noField: "the patch's operation count"},
@@ -387,7 +389,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		core.CodeRequiredMember: {requests: []fieldRequest{
 			{"create", create(`{"name":"a"}`), "id"},
 			{"batch row", createBatch(`[{"id":1},{"name":"a"}]`), "id"},
-			{"replace", replace(`{"title":"t","status":"active","rank":1}`), "name"},
+			{"replace", replace(`{"title":"t","status":"active","rank":1,"memo":null}`), "name"},
 		}},
 		core.CodeMemberNotWritable: {requests: []fieldRequest{
 			{"create", create(`{"id":1,"owner":"00000000-0000-0000-0000-000000000001"}`), "owner"},
@@ -395,7 +397,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 			{"replace", replace(`{"derived":"x"}`), "derived"},
 		}},
 		core.CodeStoredValueDiffers: {requests: []fieldRequest{
-			{"replace", judged(`{"name":"a","title":"t","status":"active","rank":1,"owner":"00000000-0000-0000-0000-000000000002"}`,
+			{"replace", judged(`{"name":"a","title":"t","status":"active","rank":1,"memo":null,"owner":"00000000-0000-0000-0000-000000000002"}`,
 				fieldRuleItem{Owner: uuid.MustParse("00000000-0000-0000-0000-000000000001")}), "owner"},
 		}},
 		core.CodeTooManyCreateRows:    {noField: "the batch's row count"},

@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "4ceba1527bec6c318dbf434541042f90",
+    "revision": "6112eedef0f7bbbf9b0dad1f0a000021",
     "key": [
       "id"
     ],
@@ -585,7 +585,8 @@
         },
         "pinned": {
           "data_type": "string",
-          "nullable": true
+          "nullable": true,
+          "required": true
         },
         "price": {
           "data_type": "decimal",

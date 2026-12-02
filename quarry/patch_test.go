@@ -1057,7 +1057,7 @@ func TestValidateOperations_TypedNilValidatorValue(t *testing.T) {
 			calls := 0
 			p := patch.NewParser(newSchema("", 0, map[string]*patch.PathSchema{
 				"/value": {
-					AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, GoType: goType,
+					AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove}, GoType: goType,
 					Validators: []patch.Validator{func(value any) error {
 						calls++
 						assert.Nil(t, value, "validators receive canonical null")

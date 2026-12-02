@@ -58,8 +58,8 @@ export interface BodyFieldSchema extends ValueSchema {
   /**
    * The body must name the member (E2090): a field tagged required; in a
    * create body a key the client names; in a replace body a member a
-   * response carries whose field holds no NULL and declares no default,
-   * which the replace could not reset.
+   * response carries that declares no default and whose field holds no
+   * NULL or allows no `remove`, which the replace could not reset to NULL.
    */
   required?: boolean;
   /**
